@@ -58,8 +58,37 @@ struct PQualCallLast<T, requires { T::A::B::nope(); }> {
   static constexpr int v = 1;
 };
 
+struct H4 {
+  struct A {
+    template <class X> struct M {
+      using x = X;
+      static constexpr int v = 1;
+    };
+    template <class X> static int g() { return 0; }
+  };
+};
+struct H4U {};
+
+template <class T, class U, bool B> struct PMArgExpr {
+  static constexpr int v = 0;
+};
+template <class T, class U>
+struct PMArgExpr<T, U, requires { T::A::template M<typename U::Nope>::v; }> {
+  static constexpr int v = 1;
+};
+
+template <class T, class U, bool B> struct PTidArg {
+  static constexpr int v = 0;
+};
+template <class T, class U>
+struct PTidArg<T, U, requires { T::A::template g<typename U::Nope>(); }> {
+  static constexpr int v = 1;
+};
+
 static_assert(PP<S, false>::v == 1);
 static_assert(PP<int, false>::v == 1);
 static_assert(PE<S, false>::v == 1);
 static_assert(PQualLast<D4, false>::v == 1);
 static_assert(PQualCallLast<D4, false>::v == 1);
+static_assert(PMArgExpr<H4, H4U, false>::v == 1);
+static_assert(PTidArg<H4, H4U, false>::v == 1);

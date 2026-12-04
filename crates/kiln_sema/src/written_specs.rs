@@ -590,11 +590,27 @@ impl Sema<'_, '_> {
     /// already-substituted prefix components before it (WP-4254). Never touches
     /// `specs()` and never attributes the failure to the unreached terminal
     /// name.
+    /// Records bound prefix qualifier rows (and optionally an `(unresolved)`
+    /// row on the failing component or terminal entry) when substitution of a
+    /// dependent type or expression fails under SFINAE inside a requirement of
+    /// a `requires`-expression (WP-4254).
+    ///
+    /// - `stop_loc = Some(loc)`: locates the dependent qualifier entry at `loc`
+    ///   (`mark_unresolved = true` marks that component `(unresolved)` and
+    ///   records `prefix` to its left; `mark_unresolved = false` leaves that
+    ///   component rowless — e.g. when its template arguments failed — and
+    ///   records only `prefix` to its left).
+    /// - `stop_loc = None`: operates on `node`'s own entry `w`, recording
+    ///   `prefix` to its left (and marking `w` `(unresolved)` iff
+    ///   `mark_unresolved`).
+    ///
+    /// Never touches `specs()`.
     pub(crate) fn note_written_spec_nns_failed(
         &mut self,
         node: PatternNode,
-        fail_loc: Loc,
+        stop_loc: Option<Loc>,
         prefix: Option<NnsId>,
+        mark_unresolved: bool,
     ) {
         if !self.inst.stack.is_sfinae() || !self.ast.written_refs.has_pattern_nodes() {
             return;
@@ -602,23 +618,30 @@ impl Sema<'_, '_> {
         let Some(w) = self.ast.written_refs.pattern_entry(node) else {
             return;
         };
-        let mut link = self.ast.written_refs.get(w).qualifier;
-        let mut target = None;
-        for _ in 0..64 {
-            let QualLink::Entry(qid) = link.link() else { break };
-            let q = *self.ast.written_refs.get(qid);
-            if q.range.lo == fail_loc && q.flags & REF_DEPENDENT != 0 {
-                target = Some(qid);
-                break;
+        let target = if let Some(fail_loc) = stop_loc {
+            let mut link = self.ast.written_refs.get(w).qualifier;
+            let mut found = None;
+            for _ in 0..64 {
+                let QualLink::Entry(qid) = link.link() else { break };
+                let q = *self.ast.written_refs.get(qid);
+                if q.range.lo == fail_loc && q.flags & REF_DEPENDENT != 0 {
+                    found = Some(qid);
+                    break;
+                }
+                link = q.qualifier;
             }
-            link = q.qualifier;
-        }
+            found
+        } else {
+            (self.ast.written_refs.get(w).flags & REF_DEPENDENT != 0).then_some(w)
+        };
         let Some(qid) = target else { return };
         let keys = self.written_row_keys(qid, Some(node));
         if let Some(k) = keys.key
             && self.in_requirement_for_scope(k)
         {
-            self.key_scope_unresolved_or_poison(qid, k);
+            if mark_unresolved {
+                self.key_scope_unresolved_or_poison(qid, k);
+            }
             self.note_written_spec_qualifiers(
                 qid,
                 RowKeys { spec: None, key: Some(k), miss: None },

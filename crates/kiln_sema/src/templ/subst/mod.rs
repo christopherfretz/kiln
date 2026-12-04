@@ -249,17 +249,26 @@ pub struct Substituter<'s, 'a, 'sm> {
     /// Whether [`Self::enclosing_fns`] have already been expanded into
     /// [`Self::locals`].
     pub(crate) enclosing_locals_seeded: bool,
-    /// Deepest failing dependent nested-name-specifier component `(fail_loc,
-    /// substituted_prefix)` encountered during the current `nns()` call so the
-    /// enclosing type or expression can attribute an `(unresolved)` keyed row
-    /// to that component rather than dropping it or blaming the terminal name
-    /// (WP-4254).
-    pub(crate) failed_nns: Option<(Loc, Option<NnsId>)>,
+    /// Deepest failing dependent nested-name-specifier component encountered
+    /// during the current `nns()` call so the enclosing type or expression can
+    /// record bound prefix rows (and, when `mark_unresolved` is true, attribute
+    /// an `(unresolved)` keyed row to that component rather than dropping it or
+    /// blaming the terminal name; WP-4254).
+    pub(crate) failed_nns: Option<FailedNns>,
     /// Substituted nested-name-specifier for the expression `e` currently being
     /// rebuilt, so `note_written_spec_expr` still records bound prefix rows
     /// when lookup of the terminal name fails and returns a qualifier-less
     /// recovery expression (WP-4254).
     pub(crate) subst_expr_nns: Option<(kiln_ast::ExprId, NnsId)>,
+}
+
+/// Bound qualifier state captured on a SFINAE failure inside `nns()` /
+/// `member_nns()` (WP-4254).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct FailedNns {
+    pub(crate) stop_loc: Option<Loc>,
+    pub(crate) prefix: Option<NnsId>,
+    pub(crate) mark_unresolved: bool,
 }
 
 impl std::fmt::Debug for Substituter<'_, '_, '_> {
@@ -327,17 +336,60 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         }
     }
 
-    /// Records the deepest failing middle nested-name-specifier component
-    /// `(fail_loc, substituted_prefix)` for WP-4254 attribution when not
-    /// unwinding from a pack-expansion probe.
+    /// Records a failing middle nested-name-specifier component at `fail_loc`
+    /// with bound `prefix` to its left, marking that component `(unresolved)`
+    /// (WP-4254).
     #[inline]
     pub(crate) fn note_failed_nns(&mut self, fail_loc: Loc, prefix: Option<NnsId>) {
+        self.record_failed_nns(Some(fail_loc), prefix, true);
+    }
+
+    /// Records bound `prefix` to the left of the component at `stop_loc`
+    /// without marking that component `(unresolved)` (e.g. when its template
+    /// arguments failed before the template name was reached; WP-4254).
+    #[inline]
+    pub(crate) fn note_failed_nns_prefix(&mut self, stop_loc: Loc, prefix: Option<NnsId>) {
+        self.record_failed_nns(Some(stop_loc), prefix, false);
+    }
+
+    /// Records a failure on the terminal entry after its full qualifier `nns`
+    /// bound (e.g. `nns_context` failed in `member_nns`; WP-4254).
+    #[inline]
+    pub(crate) fn note_failed_nns_terminal(&mut self, nns: Option<NnsId>) {
+        self.record_failed_nns(None, nns, true);
+    }
+
+    #[inline]
+    fn record_failed_nns(
+        &mut self,
+        stop_loc: Option<Loc>,
+        prefix: Option<NnsId>,
+        mark_unresolved: bool,
+    ) {
         if self.failed_nns.is_none()
             && self.pack.found.is_none()
             && self.sema.inst.stack.is_sfinae()
+            && self.sema.ast.written_refs.has_pattern_nodes()
         {
-            self.failed_nns = Some((fail_loc, prefix));
+            self.failed_nns = Some(FailedNns { stop_loc, prefix, mark_unresolved });
         }
+    }
+
+    /// Saves and clears `failed_nns` only when pattern nodes are recorded (L3).
+    #[inline]
+    pub(crate) fn take_failed_nns(&mut self) -> Option<FailedNns> {
+        if self.sema.ast.written_refs.has_pattern_nodes() { self.failed_nns.take() } else { None }
+    }
+
+    /// Flushes any captured `failed_nns` against `node` and restores `saved`.
+    #[inline]
+    pub(crate) fn flush_failed_nns(&mut self, node: PatternNode, saved: Option<FailedNns>) {
+        if let Some(f) = self.failed_nns.take()
+            && self.pack.found.is_none()
+        {
+            self.sema.note_written_spec_nns_failed(node, f.stop_loc, f.prefix, f.mark_unresolved);
+        }
+        self.failed_nns = saved;
     }
 
     /// Remembers the unconverted substituted operands of the pattern
@@ -1278,7 +1330,18 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
                 );
                 let ty = self.ty(ty, at);
                 self.nns_template_id = false;
-                let ty = ty?;
+                let ty = match ty {
+                    Ok(t) => t,
+                    Err(err) => {
+                        if let Some(p) = prefix {
+                            self.note_failed_nns_prefix(
+                                self.written(WrittenKey::Nns(n), loc),
+                                Some(p),
+                            );
+                        }
+                        return Err(err);
+                    }
+                };
                 Nns::Type { prefix, ty, template_kw }
             }
             Nns::Identifier { prefix, name } => {

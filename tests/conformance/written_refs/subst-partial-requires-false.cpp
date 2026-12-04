@@ -225,3 +225,118 @@ static_assert(PQualCallLast<D4, false>::v == 1);
 static_assert(PQualAddrLast<D4, false>::v == 1);
 static_assert(PQualTypeAsExpr<D4, false>::v == 1);
 static_assert(PQualTmplNnsLast<TAnoc, false>::v == 1);
+
+// 7. Failing template-id arguments and systematic qualifier-prefix audit (H4):
+//    bound prefix components to the left of a failing template-id argument
+//    keep their resolved rows while the unreached template-id stays rowless;
+//    non-type / class-template-without-args typename failures and non-scope
+//    member qualifiers keep their bound prefix rows beside `(unresolved)`.
+struct H4 {
+  struct A {
+    template <class X> struct M {
+      using x = X;
+      static constexpr int v = 1;
+    };
+    template <class X> static constexpr int ok = 1;
+    template <class X> static int g() { return 0; }
+    static constexpr int k = 1;
+  };
+  struct AInt {
+    using A = int;
+  };
+};
+struct H4Obj : H4::A {};
+struct H4U {
+  struct Z {};
+};
+
+template <class T, class U, bool B> struct PMArgExpr {
+  static constexpr int v = 0;
+};
+template <class T, class U>
+struct PMArgExpr<T, U, requires { T::A::template M<typename U::Nope>::v; }> {
+  static constexpr int v = 1;
+};
+
+template <class T, class U, bool B> struct PMArgType {
+  static constexpr int v = 0;
+};
+template <class T, class U>
+struct PMArgType<T, U, requires { typename T::A::template M<typename U::Nope>::x; }> {
+  static constexpr int v = 1;
+};
+
+template <class T, class U, bool B> struct PMArgDirectType {
+  static constexpr int v = 0;
+};
+template <class T, class U>
+struct PMArgDirectType<T, U, requires { typename T::A::template M<typename U::Nope>; }> {
+  static constexpr int v = 1;
+};
+
+template <class T, class U, bool B> struct PTidArgVar {
+  static constexpr int v = 0;
+};
+template <class T, class U>
+struct PTidArgVar<T, U, requires { T::A::template ok<typename U::Nope>; }> {
+  static constexpr int v = 1;
+};
+
+template <class T, class U, bool B> struct PTidArgDecltype {
+  static constexpr int v = 0;
+};
+template <class T, class U>
+struct PTidArgDecltype<T, U, requires { T::A::template g<decltype(U::Z::nope)>(); }> {
+  static constexpr int v = 1;
+};
+
+template <class T, class U, bool B> struct PMemTidArg {
+  static constexpr int v = 0;
+};
+template <class T, class U>
+struct PMemTidArg<T, U, requires(H4Obj t) { t.T::A::template g<typename U::Nope>(); }> {
+  static constexpr int v = 1;
+};
+
+template <class T, bool B> struct PNonTypeAsTypename {
+  static constexpr int v = 0;
+};
+template <class T>
+struct PNonTypeAsTypename<T, requires { typename T::A::k; }> {
+  static constexpr int v = 1;
+};
+
+template <class T, bool B> struct PTmplNoArgsAsTypename {
+  static constexpr int v = 0;
+};
+template <class T>
+struct PTmplNoArgsAsTypename<T, requires { typename T::A::M; }> {
+  static constexpr int v = 1;
+};
+
+template <class T, bool B> struct PMBadArityInNns {
+  static constexpr int v = 0;
+};
+template <class T>
+struct PMBadArityInNns<T, requires { typename T::A::template M<int, int>::x; }> {
+  static constexpr int v = 1;
+};
+
+template <class T, bool B> struct PMemNonScopeQual {
+  static constexpr int v = 0;
+};
+template <class T>
+struct PMemNonScopeQual<T, requires(H4Obj t) { t.T::A::x; }> {
+  static constexpr int v = 1;
+};
+
+static_assert(PMArgExpr<H4, H4U, false>::v == 1);
+static_assert(PMArgType<H4, H4U, false>::v == 1);
+static_assert(PMArgDirectType<H4, H4U, false>::v == 1);
+static_assert(PTidArgVar<H4, H4U, false>::v == 1);
+static_assert(PTidArgDecltype<H4, H4U, false>::v == 1);
+static_assert(PMemTidArg<H4, H4U, false>::v == 1);
+static_assert(PNonTypeAsTypename<H4, false>::v == 1);
+static_assert(PTmplNoArgsAsTypename<H4, false>::v == 1);
+static_assert(PMBadArityInNns<H4, false>::v == 1);
+static_assert(PMemNonScopeQual<H4::AInt, false>::v == 1);

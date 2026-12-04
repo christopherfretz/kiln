@@ -836,30 +836,34 @@ impl Substituter<'_, '_, '_> {
                 Ok(self.sema.tag_type(i))
             }
             TypeView::DependentName { keyword, nns, name } => {
-                let saved_nns = self.failed_nns.take();
+                let saved_nns = self.take_failed_nns();
                 let n = match self.nns(nns, loc) {
                     Ok(n) => {
-                        self.failed_nns = saved_nns;
+                        if saved_nns.is_some() {
+                            self.failed_nns = saved_nns;
+                        }
                         n
                     }
                     Err(e) => {
-                        if let Some((fail_loc, prefix)) = self.failed_nns.take()
+                        if self.failed_nns.is_some()
                             && self.pack.found.is_none()
                             && self.sema.ast.written_refs.has_pattern_nodes()
                         {
                             let at = self.pattern_loc(q, self.written(WrittenKey::Type(q), loc));
-                            if !self.guessed(at) {
-                                self.sema.note_written_spec_nns_failed(
+                            if self.guessed(at) {
+                                self.failed_nns = saved_nns;
+                            } else {
+                                self.flush_failed_nns(
                                     kiln_ast::written_refs::PatternNode::Type(
                                         q.without_quals(),
                                         at,
                                     ),
-                                    fail_loc,
-                                    prefix,
+                                    saved_nns,
                                 );
                             }
+                        } else {
+                            self.failed_nns = saved_nns;
                         }
-                        self.failed_nns = saved_nns;
                         return Err(e);
                     }
                 };
@@ -922,6 +926,9 @@ impl Substituter<'_, '_, '_> {
                     // ([dcl.type.class.deduct]/1, [temp.res.general]/5),
                     // only as a variable's whole declared type.
                     if self.ctad_typename != Some(q.without_quals()) {
+                        if self.sema.inst.stack.is_sfinae() && self.pack.found.is_none() {
+                            self.note_spec_type(q, loc, None, None, Some(n), None);
+                        }
                         let at = self.sema.ast.decls.get(d).loc();
                         let note = self.sema.diag(DiagId::note_template_decl_here, at);
                         let d = self
@@ -949,6 +956,9 @@ impl Substituter<'_, '_, '_> {
                     self.sema.kind_of(d),
                     DeclKind::Typedef | DeclKind::TypeAlias | DeclKind::CXXRecord | DeclKind::Enum
                 ) {
+                    if self.sema.inst.stack.is_sfinae() && self.pack.found.is_none() {
+                        self.note_spec_type(q, loc, None, None, Some(n), None);
+                    }
                     let at = self.sema.ast.decls.get(d).loc();
                     let n = crate::decl::sym_str(self.sema, name);
                     let note = self.sema.diag(DiagId::note_typename_member_refers_here, at).arg(n);
@@ -1175,39 +1185,68 @@ impl Substituter<'_, '_, '_> {
                 // Not for a template-id among the arguments (WP-1192).
                 let no_kw = std::mem::take(&mut self.dtor_template_name);
                 let as_nns = std::mem::take(&mut self.nns_template_id);
-                let saved_nns = if as_nns { None } else { self.failed_nns.take() };
+                let saved_nns = if as_nns { None } else { self.take_failed_nns() };
                 let n = match self.nns(nns, loc) {
                     Ok(n) => {
-                        if !as_nns {
+                        if !as_nns && saved_nns.is_some() {
                             self.failed_nns = saved_nns;
                         }
                         n
                     }
                     Err(e) => {
                         if !as_nns {
-                            if let Some((fail_loc, prefix)) = self.failed_nns.take()
+                            if self.failed_nns.is_some()
                                 && self.pack.found.is_none()
                                 && self.sema.ast.written_refs.has_pattern_nodes()
                             {
                                 let at =
                                     self.pattern_loc(q, self.written(WrittenKey::Type(q), loc));
-                                if !self.guessed(at) {
-                                    self.sema.note_written_spec_nns_failed(
+                                if self.guessed(at) {
+                                    self.failed_nns = saved_nns;
+                                } else {
+                                    self.flush_failed_nns(
                                         kiln_ast::written_refs::PatternNode::Type(
                                             q.without_quals(),
                                             at,
                                         ),
-                                        fail_loc,
-                                        prefix,
+                                        saved_nns,
                                     );
                                 }
+                            } else {
+                                self.failed_nns = saved_nns;
                             }
-                            self.failed_nns = saved_nns;
                         }
                         return Err(e);
                     }
                 };
-                let args = self.args(args, loc)?;
+                let args = match self.args(args, loc) {
+                    Ok(args) => args,
+                    Err(err) => {
+                        if self.sema.inst.stack.is_sfinae()
+                            && self.pack.found.is_none()
+                            && self.sema.ast.written_refs.has_pattern_nodes()
+                        {
+                            let at = self.written(WrittenKey::Type(q), loc);
+                            if !as_nns || self.has_spec_type_node(q, at) {
+                                let pat_at = self.pattern_loc(q, at);
+                                if !self.guessed(pat_at) {
+                                    self.sema.note_written_spec_nns_failed(
+                                        kiln_ast::written_refs::PatternNode::Type(
+                                            q.without_quals(),
+                                            pat_at,
+                                        ),
+                                        None,
+                                        Some(n),
+                                        false,
+                                    );
+                                }
+                            } else {
+                                self.note_failed_nns_prefix(at, Some(n));
+                            }
+                        }
+                        return Err(err);
+                    }
+                };
                 if self.nns_still_dependent(n) {
                     let r = self
                         .sema
@@ -1262,6 +1301,9 @@ impl Substituter<'_, '_, '_> {
                 });
                 let v = self.sema.ast.types.args(args).to_vec();
                 let Ok(TemplateIdRef::Type(t)) = self.sema.act_template_id(tn, &v, loc, loc) else {
+                    if as_nns && !self.has_spec_type_node(q, loc) {
+                        self.note_failed_nns(loc, Some(n));
+                    }
                     return Err(SubstFail);
                 };
                 let named = match self.sema.ast.types.view(t.ty()) {

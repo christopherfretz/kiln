@@ -8991,7 +8991,10 @@ substitution (§18.14.3), so a committed key of the kinds other than
 requires-parameter) of a `requires`-expression: a failing requirement
 evaluates the `requires`-expression to `false` without failing the
 enclosing substitution, and requirements after the first failing
-requirement are never reached and stay rowless (WP-4254).
+requirement are never reached and stay rowless (WP-4254). When a
+found variable template's template-id fails to specialize inside a
+requirement, it likewise records `(unresolved)` on that variable
+template entry, following the convention for failed calls.
 
 #### 18.14.3 Key scopes
 

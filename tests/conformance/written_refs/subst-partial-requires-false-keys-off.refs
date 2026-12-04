@@ -23,17 +23,43 @@
 57:42-57:43  nns  'B' -> (dependent) q=57:39 in=PQualCallLast@57:8
 57:45-57:49  expr  'nope' -> (dependent) q=57:42 in=PQualCallLast@57:8
 57:8-57:21  spec-target  'PQualCallLast' -> PQualCallLast@53:35 in=PQualCallLast@57:8
-61:18-61:19  type  'S' -> S@9:8 in=static_assert@61:1
-61:15-61:17  nns  'PP' -> PP@16:35 in=static_assert@61:1
-61:29-61:30  expr  'v' -> PP<S, false>::v@25:24 q=61:15 in=static_assert@61:1
-62:15-62:17  nns  'PP' -> PP@16:35 in=static_assert@62:1
-62:31-62:32  expr  'v' -> PP<int, false>::v@25:24 q=62:15 in=static_assert@62:1
-63:18-63:19  type  'S' -> S@9:8 in=static_assert@63:1
-63:15-63:17  nns  'PE' -> PE@28:35 in=static_assert@63:1
-63:29-63:30  expr  'v' -> PE<S, false>::v@36:24 q=63:15 in=static_assert@63:1
-64:25-64:27  type  'D4' -> D4@39:8 in=static_assert@64:1
-64:15-64:24  nns  'PQualLast' -> PQualLast@45:35 in=static_assert@64:1
-64:37-64:38  expr  'v' -> PQualLast<D4, false>::v@50:24 q=64:15 in=static_assert@64:1
-65:29-65:31  type  'D4' -> D4@39:8 in=static_assert@65:1
-65:15-65:28  nns  'PQualCallLast' -> PQualCallLast@53:35 in=static_assert@65:1
-65:41-65:42  expr  'v' -> PQualCallLast<D4, false>::v@58:24 q=65:15 in=static_assert@65:1
+64:17-64:18  type  'X' -> X@63:21 in=H4::A::M::x@64:13
+76:18-76:19  type  'T' -> T@75:17 in=PMArgExpr@76:8
+76:21-76:22  type  'U' -> U@75:26 in=PMArgExpr@76:8
+76:35-76:36  nns  'T' -> T@75:17 in=PMArgExpr@76:8
+76:38-76:39  nns  'A' -> (dependent) q=76:35 in=PMArgExpr@76:8
+76:61-76:62  nns  'U' -> U@75:26 in=PMArgExpr@76:8
+76:64-76:68  type  'Nope' -> (dependent) q=76:61 in=PMArgExpr@76:8
+76:50-76:51  nns  'M' -> (dependent) q=76:38 in=PMArgExpr@76:8
+76:71-76:72  expr  'v' -> (dependent) q=76:50 in=PMArgExpr@76:8
+76:8-76:17  spec-target  'PMArgExpr' -> PMArgExpr@72:44 in=PMArgExpr@76:8
+84:16-84:17  type  'T' -> T@83:17 in=PTidArg@84:8
+84:19-84:20  type  'U' -> U@83:26 in=PTidArg@84:8
+84:33-84:34  nns  'T' -> T@83:17 in=PTidArg@84:8
+84:36-84:37  nns  'A' -> (dependent) q=84:33 in=PTidArg@84:8
+84:59-84:60  nns  'U' -> U@83:26 in=PTidArg@84:8
+84:62-84:66  type  'Nope' -> (dependent) q=84:59 in=PTidArg@84:8
+84:48-84:49  expr  'g' -> (dependent) q=84:36 in=PTidArg@84:8
+84:8-84:15  spec-target  'PTidArg' -> PTidArg@80:44 in=PTidArg@84:8
+88:18-88:19  type  'S' -> S@9:8 in=static_assert@88:1
+88:15-88:17  nns  'PP' -> PP@16:35 in=static_assert@88:1
+88:29-88:30  expr  'v' -> PP<S, false>::v@25:24 q=88:15 in=static_assert@88:1
+89:15-89:17  nns  'PP' -> PP@16:35 in=static_assert@89:1
+89:31-89:32  expr  'v' -> PP<int, false>::v@25:24 q=89:15 in=static_assert@89:1
+90:18-90:19  type  'S' -> S@9:8 in=static_assert@90:1
+90:15-90:17  nns  'PE' -> PE@28:35 in=static_assert@90:1
+90:29-90:30  expr  'v' -> PE<S, false>::v@36:24 q=90:15 in=static_assert@90:1
+91:25-91:27  type  'D4' -> D4@39:8 in=static_assert@91:1
+91:15-91:24  nns  'PQualLast' -> PQualLast@45:35 in=static_assert@91:1
+91:37-91:38  expr  'v' -> PQualLast<D4, false>::v@50:24 q=91:15 in=static_assert@91:1
+92:29-92:31  type  'D4' -> D4@39:8 in=static_assert@92:1
+92:15-92:28  nns  'PQualCallLast' -> PQualCallLast@53:35 in=static_assert@92:1
+92:41-92:42  expr  'v' -> PQualCallLast<D4, false>::v@58:24 q=92:15 in=static_assert@92:1
+93:25-93:27  type  'H4' -> H4@61:8 in=static_assert@93:1
+93:29-93:32  type  'H4U' -> H4U@70:8 in=static_assert@93:1
+93:15-93:24  nns  'PMArgExpr' -> PMArgExpr@72:44 in=static_assert@93:1
+93:42-93:43  expr  'v' -> PMArgExpr<H4, H4U, false>::v@77:24 q=93:15 in=static_assert@93:1
+94:23-94:25  type  'H4' -> H4@61:8 in=static_assert@94:1
+94:27-94:30  type  'H4U' -> H4U@70:8 in=static_assert@94:1
+94:15-94:22  nns  'PTidArg' -> PTidArg@80:44 in=static_assert@94:1
+94:40-94:41  expr  'v' -> PTidArg<H4, H4U, false>::v@85:24 q=94:15 in=static_assert@94:1

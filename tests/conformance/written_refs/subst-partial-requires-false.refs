@@ -227,6 +227,142 @@
 227:32-227:37  type  'TAnoc' -> TAnoc@178:8 in=static_assert@227:1
 227:15-227:31  nns  'PQualTmplNnsLast' -> PQualTmplNnsLast@215:35 in=static_assert@227:1
 227:47-227:48  expr  'v' -> PQualTmplNnsLast<TAnoc, false>::v@220:24 q=227:15 in=static_assert@227:1
+237:17-237:18  type  'X' -> X@236:21 in=H4::A::M::x@237:13
+248:16-248:18  nns  'H4' -> H4@234:8 in=H4Obj@248:8
+248:20-248:21  base  'A' -> H4::A@235:10 q=248:16 in=H4Obj@248:8
+257:18-257:19  type  'T' -> T@256:17 in=PMArgExpr@257:8
+257:21-257:22  type  'U' -> U@256:26 in=PMArgExpr@257:8
+257:35-257:36  nns  'T' -> T@256:17 in=PMArgExpr@257:8
+257:38-257:39  nns  'A' -> (dependent) q=257:35 in=PMArgExpr@257:8
+257:38-257:39  nns  'A' -> H4::A@235:10 key=partial:PMArgExpr@257:8<H4, H4U, false>
+257:61-257:62  nns  'U' -> U@256:26 in=PMArgExpr@257:8
+257:64-257:68  type  'Nope' -> (dependent) q=257:61 in=PMArgExpr@257:8
+257:64-257:68  type  'Nope' -> (unresolved) key=partial:PMArgExpr@257:8<H4, H4U, false>
+257:50-257:51  nns  'M' -> (dependent) q=257:38 in=PMArgExpr@257:8
+257:71-257:72  expr  'v' -> (dependent) q=257:50 in=PMArgExpr@257:8
+257:8-257:17  spec-target  'PMArgExpr' -> PMArgExpr@253:44 in=PMArgExpr@257:8
+265:18-265:19  type  'T' -> T@264:17 in=PMArgType@265:8
+265:21-265:22  type  'U' -> U@264:26 in=PMArgType@265:8
+265:44-265:45  nns  'T' -> T@264:17 in=PMArgType@265:8
+265:47-265:48  nns  'A' -> (dependent) q=265:44 in=PMArgType@265:8
+265:47-265:48  nns  'A' -> H4::A@235:10 key=partial:PMArgType@265:8<H4, H4U, false>
+265:70-265:71  nns  'U' -> U@264:26 in=PMArgType@265:8
+265:73-265:77  type  'Nope' -> (dependent) q=265:70 in=PMArgType@265:8
+265:73-265:77  type  'Nope' -> (unresolved) key=partial:PMArgType@265:8<H4, H4U, false>
+265:59-265:60  nns  'M' -> (dependent) q=265:47 in=PMArgType@265:8
+265:80-265:81  type  'x' -> (dependent) q=265:59 in=PMArgType@265:8
+265:8-265:17  spec-target  'PMArgType' -> PMArgType@261:44 in=PMArgType@265:8
+273:24-273:25  type  'T' -> T@272:17 in=PMArgDirectType@273:8
+273:27-273:28  type  'U' -> U@272:26 in=PMArgDirectType@273:8
+273:50-273:51  nns  'T' -> T@272:17 in=PMArgDirectType@273:8
+273:53-273:54  nns  'A' -> (dependent) q=273:50 in=PMArgDirectType@273:8
+273:53-273:54  nns  'A' -> H4::A@235:10 key=partial:PMArgDirectType@273:8<H4, H4U, false>
+273:76-273:77  nns  'U' -> U@272:26 in=PMArgDirectType@273:8
+273:79-273:83  type  'Nope' -> (dependent) q=273:76 in=PMArgDirectType@273:8
+273:79-273:83  type  'Nope' -> (unresolved) key=partial:PMArgDirectType@273:8<H4, H4U, false>
+273:65-273:66  template  'M' -> (dependent) q=273:53 in=PMArgDirectType@273:8
+273:8-273:23  spec-target  'PMArgDirectType' -> PMArgDirectType@269:44 in=PMArgDirectType@273:8
+281:19-281:20  type  'T' -> T@280:17 in=PTidArgVar@281:8
+281:22-281:23  type  'U' -> U@280:26 in=PTidArgVar@281:8
+281:36-281:37  nns  'T' -> T@280:17 in=PTidArgVar@281:8
+281:39-281:40  nns  'A' -> (dependent) q=281:36 in=PTidArgVar@281:8
+281:39-281:40  nns  'A' -> H4::A@235:10 key=partial:PTidArgVar@281:8<H4, H4U, false>
+281:63-281:64  nns  'U' -> U@280:26 in=PTidArgVar@281:8
+281:66-281:70  type  'Nope' -> (dependent) q=281:63 in=PTidArgVar@281:8
+281:66-281:70  type  'Nope' -> (unresolved) key=partial:PTidArgVar@281:8<H4, H4U, false>
+281:51-281:53  expr  'ok' -> (dependent) q=281:39 in=PTidArgVar@281:8
+281:8-281:18  spec-target  'PTidArgVar' -> PTidArgVar@277:44 in=PTidArgVar@281:8
+289:24-289:25  type  'T' -> T@288:17 in=PTidArgDecltype@289:8
+289:27-289:28  type  'U' -> U@288:26 in=PTidArgDecltype@289:8
+289:41-289:42  nns  'T' -> T@288:17 in=PTidArgDecltype@289:8
+289:44-289:45  nns  'A' -> (dependent) q=289:41 in=PTidArgDecltype@289:8
+289:44-289:45  nns  'A' -> H4::A@235:10 key=partial:PTidArgDecltype@289:8<H4, H4U, false>
+289:67-289:68  nns  'U' -> U@288:26 in=PTidArgDecltype@289:8
+289:70-289:71  nns  'Z' -> (dependent) q=289:67 in=PTidArgDecltype@289:8
+289:70-289:71  nns  'Z' -> H4U::Z@250:10 key=partial:PTidArgDecltype@289:8<H4, H4U, false>
+289:73-289:77  expr  'nope' -> (dependent) q=289:70 in=PTidArgDecltype@289:8
+289:73-289:77  expr  'nope' -> (unresolved) key=partial:PTidArgDecltype@289:8<H4, H4U, false>
+289:56-289:57  expr  'g' -> (dependent) q=289:44 in=PTidArgDecltype@289:8
+289:8-289:23  spec-target  'PTidArgDecltype' -> PTidArgDecltype@285:44 in=PTidArgDecltype@289:8
+297:19-297:20  type  'T' -> T@296:17 in=PMemTidArg@297:8
+297:22-297:23  type  'U' -> U@296:26 in=PMemTidArg@297:8
+297:34-297:39  type  'H4Obj' -> H4Obj@248:8 in=PMemTidArg@297:8
+297:45-297:46  expr  't' -> t@297:40 in=PMemTidArg@297:8
+297:47-297:48  nns  'T' -> T@296:17 in=PMemTidArg@297:8
+297:50-297:51  nns  'A' -> (dependent) q=297:47 in=PMemTidArg@297:8
+297:50-297:51  nns  'A' -> H4::A@235:10 key=partial:PMemTidArg@297:8<H4, H4U, false>
+297:73-297:74  nns  'U' -> U@296:26 in=PMemTidArg@297:8
+297:76-297:80  type  'Nope' -> (dependent) q=297:73 in=PMemTidArg@297:8
+297:76-297:80  type  'Nope' -> (unresolved) key=partial:PMemTidArg@297:8<H4, H4U, false>
+297:62-297:63  template  'g' -> (dependent) q=297:50 in=PMemTidArg@297:8
+297:8-297:18  spec-target  'PMemTidArg' -> PMemTidArg@293:44 in=PMemTidArg@297:8
+305:27-305:28  type  'T' -> T@304:17 in=PNonTypeAsTypename@305:8
+305:50-305:51  nns  'T' -> T@304:17 in=PNonTypeAsTypename@305:8
+305:53-305:54  nns  'A' -> (dependent) q=305:50 in=PNonTypeAsTypename@305:8
+305:53-305:54  nns  'A' -> H4::A@235:10 key=partial:PNonTypeAsTypename@305:8<H4, false>
+305:56-305:57  type  'k' -> (dependent) q=305:53 in=PNonTypeAsTypename@305:8
+305:56-305:57  type  'k' -> (unresolved) key=partial:PNonTypeAsTypename@305:8<H4, false>
+305:8-305:26  spec-target  'PNonTypeAsTypename' -> PNonTypeAsTypename@301:35 in=PNonTypeAsTypename@305:8
+313:30-313:31  type  'T' -> T@312:17 in=PTmplNoArgsAsTypename@313:8
+313:53-313:54  nns  'T' -> T@312:17 in=PTmplNoArgsAsTypename@313:8
+313:56-313:57  nns  'A' -> (dependent) q=313:53 in=PTmplNoArgsAsTypename@313:8
+313:56-313:57  nns  'A' -> H4::A@235:10 key=partial:PTmplNoArgsAsTypename@313:8<H4, false>
+313:59-313:60  type  'M' -> (dependent) q=313:56 in=PTmplNoArgsAsTypename@313:8
+313:59-313:60  type  'M' -> (unresolved) key=partial:PTmplNoArgsAsTypename@313:8<H4, false>
+313:8-313:29  spec-target  'PTmplNoArgsAsTypename' -> PTmplNoArgsAsTypename@309:35 in=PTmplNoArgsAsTypename@313:8
+321:24-321:25  type  'T' -> T@320:17 in=PMBadArityInNns@321:8
+321:47-321:48  nns  'T' -> T@320:17 in=PMBadArityInNns@321:8
+321:50-321:51  nns  'A' -> (dependent) q=321:47 in=PMBadArityInNns@321:8
+321:50-321:51  nns  'A' -> H4::A@235:10 key=partial:PMBadArityInNns@321:8<H4, false>
+321:62-321:63  nns  'M' -> (dependent) q=321:50 in=PMBadArityInNns@321:8
+321:62-321:63  nns  'M' -> (unresolved) key=partial:PMBadArityInNns@321:8<H4, false>
+321:75-321:76  type  'x' -> (dependent) q=321:62 in=PMBadArityInNns@321:8
+321:8-321:23  spec-target  'PMBadArityInNns' -> PMBadArityInNns@317:35 in=PMBadArityInNns@321:8
+329:25-329:26  type  'T' -> T@328:17 in=PMemNonScopeQual@329:8
+329:37-329:42  type  'H4Obj' -> H4Obj@248:8 in=PMemNonScopeQual@329:8
+329:48-329:49  expr  't' -> t@329:43 in=PMemNonScopeQual@329:8
+329:50-329:51  nns  'T' -> T@328:17 in=PMemNonScopeQual@329:8
+329:53-329:54  nns  'A' -> (dependent) q=329:50 in=PMemNonScopeQual@329:8
+329:53-329:54  nns  'A' -> (unresolved) key=partial:PMemNonScopeQual@329:8<H4::AInt, false>
+329:56-329:57  member  'x' -> (dependent) q=329:53 in=PMemNonScopeQual@329:8
+329:8-329:24  spec-target  'PMemNonScopeQual' -> PMemNonScopeQual@325:35 in=PMemNonScopeQual@329:8
+333:25-333:27  type  'H4' -> H4@234:8 in=static_assert@333:1
+333:29-333:32  type  'H4U' -> H4U@249:8 in=static_assert@333:1
+333:15-333:24  nns  'PMArgExpr' -> PMArgExpr@253:44 in=static_assert@333:1
+333:42-333:43  expr  'v' -> PMArgExpr<H4, H4U, false>::v@258:24 q=333:15 in=static_assert@333:1
+334:25-334:27  type  'H4' -> H4@234:8 in=static_assert@334:1
+334:29-334:32  type  'H4U' -> H4U@249:8 in=static_assert@334:1
+334:15-334:24  nns  'PMArgType' -> PMArgType@261:44 in=static_assert@334:1
+334:42-334:43  expr  'v' -> PMArgType<H4, H4U, false>::v@266:24 q=334:15 in=static_assert@334:1
+335:31-335:33  type  'H4' -> H4@234:8 in=static_assert@335:1
+335:35-335:38  type  'H4U' -> H4U@249:8 in=static_assert@335:1
+335:15-335:30  nns  'PMArgDirectType' -> PMArgDirectType@269:44 in=static_assert@335:1
+335:48-335:49  expr  'v' -> PMArgDirectType<H4, H4U, false>::v@274:24 q=335:15 in=static_assert@335:1
+336:26-336:28  type  'H4' -> H4@234:8 in=static_assert@336:1
+336:30-336:33  type  'H4U' -> H4U@249:8 in=static_assert@336:1
+336:15-336:25  nns  'PTidArgVar' -> PTidArgVar@277:44 in=static_assert@336:1
+336:43-336:44  expr  'v' -> PTidArgVar<H4, H4U, false>::v@282:24 q=336:15 in=static_assert@336:1
+337:31-337:33  type  'H4' -> H4@234:8 in=static_assert@337:1
+337:35-337:38  type  'H4U' -> H4U@249:8 in=static_assert@337:1
+337:15-337:30  nns  'PTidArgDecltype' -> PTidArgDecltype@285:44 in=static_assert@337:1
+337:48-337:49  expr  'v' -> PTidArgDecltype<H4, H4U, false>::v@290:24 q=337:15 in=static_assert@337:1
+338:26-338:28  type  'H4' -> H4@234:8 in=static_assert@338:1
+338:30-338:33  type  'H4U' -> H4U@249:8 in=static_assert@338:1
+338:15-338:25  nns  'PMemTidArg' -> PMemTidArg@293:44 in=static_assert@338:1
+338:43-338:44  expr  'v' -> PMemTidArg<H4, H4U, false>::v@298:24 q=338:15 in=static_assert@338:1
+339:34-339:36  type  'H4' -> H4@234:8 in=static_assert@339:1
+339:15-339:33  nns  'PNonTypeAsTypename' -> PNonTypeAsTypename@301:35 in=static_assert@339:1
+339:46-339:47  expr  'v' -> PNonTypeAsTypename<H4, false>::v@306:24 q=339:15 in=static_assert@339:1
+340:37-340:39  type  'H4' -> H4@234:8 in=static_assert@340:1
+340:15-340:36  nns  'PTmplNoArgsAsTypename' -> PTmplNoArgsAsTypename@309:35 in=static_assert@340:1
+340:49-340:50  expr  'v' -> PTmplNoArgsAsTypename<H4, false>::v@314:24 q=340:15 in=static_assert@340:1
+341:31-341:33  type  'H4' -> H4@234:8 in=static_assert@341:1
+341:15-341:30  nns  'PMBadArityInNns' -> PMBadArityInNns@317:35 in=static_assert@341:1
+341:43-341:44  expr  'v' -> PMBadArityInNns<H4, false>::v@322:24 q=341:15 in=static_assert@341:1
+342:32-342:34  nns  'H4' -> H4@234:8 in=static_assert@342:1
+342:36-342:40  type  'AInt' -> H4::AInt@244:10 q=342:32 in=static_assert@342:1
+342:15-342:31  nns  'PMemNonScopeQual' -> PMemNonScopeQual@325:35 in=static_assert@342:1
+342:50-342:51  expr  'v' -> PMemNonScopeQual<H4::AInt, false>::v@330:24 q=342:15 in=static_assert@342:1
 keys  key=partial:PCall@89:8<L<S, HasAll>, true> rows=3
 keys  key=partial:PCall@89:8<L<S, HasAll>, true> root[0]=L<S, HasAll>
 keys  key=partial:PCall@89:8<L<S, HasAll>, true> root[1]=requires { }
@@ -245,6 +381,28 @@ keys  key=partial:PFold@81:8<L<S>, true> root[1]=requires { }
 keys  key=partial:PInit@97:8<L<S>, true> rows=1
 keys  key=partial:PInit@97:8<L<S>, true> root[0]=L<S>
 keys  key=partial:PInit@97:8<L<S>, true> root[1]=requires { }
+keys  key=partial:PMArgDirectType@273:8<H4, H4U, false> rows=2
+keys  key=partial:PMArgDirectType@273:8<H4, H4U, false> root[0]=H4
+keys  key=partial:PMArgDirectType@273:8<H4, H4U, false> root[1]=H4U
+keys  key=partial:PMArgDirectType@273:8<H4, H4U, false> root[2]=requires { }
+keys  key=partial:PMArgExpr@257:8<H4, H4U, false> rows=2
+keys  key=partial:PMArgExpr@257:8<H4, H4U, false> root[0]=H4
+keys  key=partial:PMArgExpr@257:8<H4, H4U, false> root[1]=H4U
+keys  key=partial:PMArgExpr@257:8<H4, H4U, false> root[2]=requires { }
+keys  key=partial:PMArgType@265:8<H4, H4U, false> rows=2
+keys  key=partial:PMArgType@265:8<H4, H4U, false> root[0]=H4
+keys  key=partial:PMArgType@265:8<H4, H4U, false> root[1]=H4U
+keys  key=partial:PMArgType@265:8<H4, H4U, false> root[2]=requires { }
+keys  key=partial:PMBadArityInNns@321:8<H4, false> rows=2
+keys  key=partial:PMBadArityInNns@321:8<H4, false> root[0]=H4
+keys  key=partial:PMBadArityInNns@321:8<H4, false> root[1]=requires { }
+keys  key=partial:PMemNonScopeQual@329:8<H4::AInt, false> rows=1
+keys  key=partial:PMemNonScopeQual@329:8<H4::AInt, false> root[0]=H4::AInt
+keys  key=partial:PMemNonScopeQual@329:8<H4::AInt, false> root[1]=requires (H4Obj t) { }
+keys  key=partial:PMemTidArg@297:8<H4, H4U, false> rows=2
+keys  key=partial:PMemTidArg@297:8<H4, H4U, false> root[0]=H4
+keys  key=partial:PMemTidArg@297:8<H4, H4U, false> root[1]=H4U
+keys  key=partial:PMemTidArg@297:8<H4, H4U, false> root[2]=requires (H4Obj t) { }
 keys  key=partial:PMidExpr@139:8<S, false> rows=1
 keys  key=partial:PMidExpr@139:8<S, false> root[0]=S
 keys  key=partial:PMidExpr@139:8<S, false> root[1]=requires { }
@@ -278,6 +436,9 @@ keys  key=partial:PN@57:8<S, false> root[1]=requires { }
 keys  key=partial:PNestedPack@105:8<L<S>, true> rows=3
 keys  key=partial:PNestedPack@105:8<L<S>, true> root[0]=L<S>
 keys  key=partial:PNestedPack@105:8<L<S>, true> root[1]=requires { }
+keys  key=partial:PNonTypeAsTypename@305:8<H4, false> rows=2
+keys  key=partial:PNonTypeAsTypename@305:8<H4, false> root[0]=H4
+keys  key=partial:PNonTypeAsTypename@305:8<H4, false> root[1]=requires { }
 keys  key=partial:PP@30:8<HasAll, true> rows=3
 keys  key=partial:PP@30:8<HasAll, true> root[0]=HasAll
 keys  key=partial:PP@30:8<HasAll, true> root[1]=requires { }
@@ -302,3 +463,14 @@ keys  key=partial:PQualTmplNnsLast@219:8<TAnoc, false> root[1]=requires { }
 keys  key=partial:PQualTypeAsExpr@211:8<D4, false> rows=2
 keys  key=partial:PQualTypeAsExpr@211:8<D4, false> root[0]=D4
 keys  key=partial:PQualTypeAsExpr@211:8<D4, false> root[1]=requires { }
+keys  key=partial:PTidArgDecltype@289:8<H4, H4U, false> rows=3
+keys  key=partial:PTidArgDecltype@289:8<H4, H4U, false> root[0]=H4
+keys  key=partial:PTidArgDecltype@289:8<H4, H4U, false> root[1]=H4U
+keys  key=partial:PTidArgDecltype@289:8<H4, H4U, false> root[2]=requires { }
+keys  key=partial:PTidArgVar@281:8<H4, H4U, false> rows=2
+keys  key=partial:PTidArgVar@281:8<H4, H4U, false> root[0]=H4
+keys  key=partial:PTidArgVar@281:8<H4, H4U, false> root[1]=H4U
+keys  key=partial:PTidArgVar@281:8<H4, H4U, false> root[2]=requires { }
+keys  key=partial:PTmplNoArgsAsTypename@313:8<H4, false> rows=2
+keys  key=partial:PTmplNoArgsAsTypename@313:8<H4, false> root[0]=H4
+keys  key=partial:PTmplNoArgsAsTypename@313:8<H4, false> root[1]=requires { }
