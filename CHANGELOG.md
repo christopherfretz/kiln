@@ -8,6 +8,16 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4244)
+
+- Eliminated exponential (`O(2^k)`) compile-time blowup in `kiln_abi::mangle`
+  linkage queries on deeply nested local classes (`C1::f -> C2::f -> ... -> Ck::f`):
+  `has_internal_linkage` now delegates enclosing-record visibility once to
+  `Vis::tag` instead of redundantly walking the enclosing context loop, and
+  `is_internal_symbol`, `has_internal_linkage`, `is_unique_external`, and
+  `Vis::tag` share per-query memoization tables in `Vis` (depth 32–64 drops
+  from >9.5 min to ~0.03–0.12 s in a debug build). No PCH/BMI format change.
+
 ### Fixed (WP-4225)
 
 - Instantiating an out-of-line static data member definition applies its
