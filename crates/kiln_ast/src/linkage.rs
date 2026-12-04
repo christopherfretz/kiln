@@ -1323,7 +1323,7 @@ impl<'a> LinkageWalk<'a> {
                     }
                     l
                 }
-                // Matches `kiln_abi::mangle::reflect::reflection_externally_visible`
+                // Matches `kiln_abi::mangle::reflect::reflection_externally_visible_in`
                 // (emits TU-local `ds_<id>_` when no DMS description is attached).
                 None => Linkage::Internal,
             },

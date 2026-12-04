@@ -900,6 +900,9 @@ impl<'a> Vis<'a> {
     }
 
     pub(super) fn reflection(&mut self, id: ReflectionId) -> bool {
+        if self.spec_has_linkage {
+            return Vis::new(self.ast).reflection(id);
+        }
         if id == ReflectionId::NULL {
             return true;
         }
