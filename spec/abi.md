@@ -1084,7 +1084,7 @@ points, thunks and method indices are clang's.
   classes in first-mangle order instead; kiln uses declaration order
   for those too, which differs only when a later same-named class is
   mangled first. `tests/codegen/local_class_template.cpp` checks this.
-- **Typedef- and alias-named unnamed tags** (WP-4122, WP-4237, WP-4263 Stages 1–2):
+- **Typedef- and alias-named unnamed tags** (WP-4122, WP-4237, WP-4263 Stages 1–3):
   namespace-scope, class-scope, class-template, and function-local
   unnamed classes, unions, and enumerations named by a `typedef` or
   alias-declaration (`using L = struct { ... };`, `using E = enum { ... };`,
@@ -1124,8 +1124,13 @@ points, thunks and method indices are clang's.
   departures D1–D6 (`tests/conformance/mangle/local-anon-window-d{1..6}-*-ir.cpp`,
   xfail) and PCH (D7). D1, D2, D4, D5 and D6 are permanent departures; D3
   (non-generic lambdas reached from a tagged dynamic initializer) is the
-  optional Stage 4. None of them is Stage 3 work: Stage 3 is module BMI
-  persistence of `anon_window_tags`.
+  optional Stage 4. Stage 3 (`crates/kiln_sema/src/bmi_image.rs`) collects
+  `Scopes::anon_typedefs` after `walk_roots` so local unnamed classes and
+  their `typedef` / `using` aliases inside function and template bodies retain
+  `typedef_for_anon` across BMI declaration images (no `IMAGE_VERSION` bump),
+  giving identical mangling across plain `#include`, PCH replay, PCH snapshot,
+  header-unit BMI kind-1/2, named-module BMI kind-1/2 replay, and blanked-source
+  BMI declaration images (`crates/kiln_driver/tests/local_anon_mangle.rs`).
 
 ### 8.11 Landed (WP-140): inline-asm target rules (`asm.rs`)
 Per-target (aarch64, x86_64) data and checks behind clang's `TargetInfo`

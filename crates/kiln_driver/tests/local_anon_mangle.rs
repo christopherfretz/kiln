@@ -511,3 +511,558 @@ int main() { return rec<int>() - 1; }
     }
     let _ = std::fs::remove_dir_all(&d);
 }
+
+/// Blanks the embedded source of module BMI `pcm` and writes the result to
+/// `out`, proving the importer genuinely builds from `SECTION_IMAGE`.
+fn blank_bmi_source(dir: &Path, pcm: &str, out: &str) {
+    use kiln_pp::bmi;
+    let mut c = bmi::read(&std::fs::read(dir.join(pcm)).unwrap()).unwrap();
+    let text = &mut c.files[0].text;
+    *text = text.bytes().map(|b| if b == b'\n' { '\n' } else { ' ' }).collect();
+    std::fs::write(dir.join(out), bmi::write(&c)).unwrap();
+}
+
+/// Runs `prog` in `dir`, asserts success and no panic, and returns
+/// `(stdout, stderr)`.
+fn run_ok_both(dir: &Path, prog: &Path, args: &[&str]) -> (String, String) {
+    let o = Command::new(prog)
+        .args(args)
+        .current_dir(dir)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap_or_else(|e| panic!("failed to run {}: {e}", prog.display()));
+    let stdout = String::from_utf8_lossy(&o.stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&o.stderr).into_owned();
+    assert!(
+        o.status.success(),
+        "{} {:?} failed (code {:?}):\nstdout:\n{stdout}\nstderr:\n{stderr}",
+        prog.display(),
+        args,
+        o.status.code()
+    );
+    assert!(!stderr.contains("panicked"), "{} panicked:\n{stderr}", prog.display());
+    (stdout, stderr)
+}
+
+/// All defined and declared `_Z*` symbols in LLVM IR text `ir`.
+fn ir_mangled_syms(ir: &str) -> BTreeSet<String> {
+    let mut syms = BTreeSet::new();
+    for line in ir.lines() {
+        if !(line.starts_with("define ") || line.starts_with("declare ") || line.starts_with("@_Z"))
+        {
+            continue;
+        }
+        if let Some(at) = line.find('@') {
+            let rest = &line[at + 1..];
+            let end = rest.find(['(', ' ', ',']).unwrap_or(rest.len());
+            let sym = rest[..end].trim_matches('"');
+            if sym.starts_with("_Z") {
+                syms.insert(sym.to_owned());
+            }
+        }
+    }
+    syms
+}
+
+const STAGE3_HEADER_FIXTURE: &str = r"
+#pragma once
+template <class T> int take(T) {
+    static int sl = 1;
+    return sl++;
+}
+template <class T> int after(T) { return 2; }
+template <class T> int pin_fn(T) { return 3; }
+template <class T> int late_take(T);
+template <class T> constexpr int deep_ce(T) { return 7; }
+template <class T> constexpr int mid_ce(T x) { return deep_ce(x) + 1; }
+template <class T> int vt = sizeof(T);
+template <class T> struct Box { static int val; };
+template <class T> int Box<T>::val = sizeof(T) + 4;
+
+template <class T> int rec_all() {
+    typedef struct {
+        int p = pin_fn(this);
+        int c = init();
+        constexpr int init() const { return mid_ce(this); }
+        virtual int v() { return take(*this); }
+        int g() {
+            typedef struct {
+                int k() { return take(*this); }
+            } L2;
+            L2 l2;
+            return p + c + v() + l2.k() + after(l2) + late_take(*this)
+                   + vt<decltype(*this)> + Box<decltype(*this)>::val;
+        }
+    } L1;
+    L1 l1;
+    return l1.g() + after(l1);
+}
+
+template <class T> int rec_alias() {
+    using A = struct {
+        int g() { return take(*this); }
+    };
+    A a;
+    return a.g() + after(a);
+}
+
+template <class T> constexpr int ce_rec() {
+    typedef struct {
+        constexpr int g() const { return deep_ce(this); }
+    } L;
+    return L{}.g();
+}
+
+constexpr int K = ce_rec<int>();
+inline int from_header() { return K + rec_all<int>() + rec_alias<int>(); }
+";
+
+/// WP-4263 Stage 3: 5-way PCH / header-unit equality across plain `#include`,
+/// PCH replay, PCH snapshot (verified restored), header unit BMI kind-1, and
+/// header unit BMI kind-2 (`SECTION_CONSTS`), covering `typedef struct`,
+/// `using L = struct`, NSDMI pin, `constexpr` local method (MED-2), nested
+/// `L1`/`L2` windows, virtual/vtable, variable templates, static data members,
+/// static locals, and consumer-TU late definitions (`late_take`).
+#[test]
+fn stage3_header_five_way_equality() {
+    let d = scratch::scratch("wp4263_s3_header_5way");
+    let body = r"
+template <class T> int after_hdr(T) { return 5; }
+template <class T> int late_take(T x) { return after_hdr(x); }
+int main() { return from_header() + rec_all<long>() + rec_alias<long>(); }
+";
+    std::fs::write(d.join("h.h"), STAGE3_HEADER_FIXTURE).unwrap();
+    std::fs::write(d.join("u_inc.cpp"), format!("#include \"h.h\"\n{body}")).unwrap();
+    std::fs::write(d.join("u_pch.cpp"), body).unwrap();
+    std::fs::write(d.join("u_hu.cpp"), format!("import \"h.h\";\n{body}")).unwrap();
+
+    let k = kilnpp();
+    run_ok(&d, &k, &["-std=c++20", "-x", "c++-header", "h.h", "-o", "h.pch"]);
+    run_ok(
+        &d,
+        &k,
+        &["-std=c++20", "-fkiln-bmi-kind=1", "-fmodule-header=user", "h.h", "-o", "hu1.pcm"],
+    );
+    let (_, hu2_err) = run_ok_both(
+        &d,
+        &k,
+        &["-std=c++20", "-v", "-fkiln-bmi-kind=2", "-fmodule-header=user", "h.h", "-o", "hu2.pcm"],
+    );
+    assert!(
+        hu2_err.contains("as kind 2"),
+        "expected kind-2 header unit for constexpr K:\n{hu2_err}"
+    );
+
+    let (plain_ir, _) =
+        run_ok_both(&d, &k, &["-std=c++20", "-S", "-emit-llvm", "u_inc.cpp", "-o", "-"]);
+    let (pch_replay_ir, _) = run_ok_both(
+        &d,
+        &k,
+        &[
+            "-std=c++20",
+            "-fno-kiln-pch-snapshot",
+            "-include-pch",
+            "h.pch",
+            "-S",
+            "-emit-llvm",
+            "u_pch.cpp",
+            "-o",
+            "-",
+        ],
+    );
+    let (pch_snap_ir, pch_snap_err) = run_ok_both(
+        &d,
+        &k,
+        &[
+            "-std=c++20",
+            "-v",
+            "-fkiln-pch-snapshot",
+            "-include-pch",
+            "h.pch",
+            "-S",
+            "-emit-llvm",
+            "u_pch.cpp",
+            "-o",
+            "-",
+        ],
+    );
+    assert!(
+        pch_snap_err.contains("restored PCH snapshot") || !pch_snap_err.contains("replaying"),
+        "expected PCH snapshot restore:\n{pch_snap_err}"
+    );
+    let (hu1_ir, _) = run_ok_both(
+        &d,
+        &k,
+        &["-std=c++20", "-fmodule-file=hu1.pcm", "-S", "-emit-llvm", "u_hu.cpp", "-o", "-"],
+    );
+    let (hu2_ir, _) = run_ok_both(
+        &d,
+        &k,
+        &["-std=c++20", "-fmodule-file=hu2.pcm", "-S", "-emit-llvm", "u_hu.cpp", "-o", "-"],
+    );
+
+    let plain = ir_mangled_syms(&plain_ir);
+    assert!(plain.iter().any(|s| s.contains("Ut_")), "expected Ut_ symbols in {plain:#?}");
+    assert!(plain.iter().any(|s| s.contains("2L1")), "expected 2L1 symbols in {plain:#?}");
+    assert!(plain.iter().any(|s| s.contains("2L2")), "expected 2L2 symbols in {plain:#?}");
+    assert!(plain.iter().any(|s| s.contains("1A")), "expected 1A alias symbols in {plain:#?}");
+    assert_eq!(ir_mangled_syms(&pch_replay_ir), plain, "PCH replay differs from plain");
+    assert_eq!(ir_mangled_syms(&pch_snap_ir), plain, "PCH snapshot differs from plain");
+    assert_eq!(ir_mangled_syms(&hu1_ir), plain, "header-unit kind-1 differs from plain");
+    assert_eq!(ir_mangled_syms(&hu2_ir), plain, "header-unit kind-2 differs from plain");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+const STAGE3_MODULE_FIXTURE: &str = r"
+export module m;
+export template <class T> int take(T) {
+    static int sl = 1;
+    return sl++;
+}
+export template <class T> int after(T) { return 2; }
+export template <class T> int pin_fn(T) { return 3; }
+export template <class T> constexpr int deep_ce(T) { return 7; }
+export template <class T> constexpr int mid_ce(T x) { return deep_ce(x) + 1; }
+export template <class T> int vt = sizeof(T);
+export template <class T> struct Box { static int val; };
+template <class T> int Box<T>::val = sizeof(T) + 4;
+
+export template <class T> int rec_all() {
+    typedef struct {
+        int p = pin_fn(this);
+        int c = init();
+        constexpr int init() const { return mid_ce(this); }
+        virtual int v() { return take(*this); }
+        int g() {
+            auto gl = [](auto x) { return take(x); };
+            typedef struct {
+                int k() { return take(*this); }
+            } L2;
+            L2 l2;
+            return p + c + v() + gl(*this) + l2.k() + after(l2)
+                   + vt<decltype(*this)> + Box<decltype(*this)>::val;
+        }
+    } L1;
+    L1 l1;
+    return l1.g() + after(l1);
+}
+
+export template <class T> int rec_alias_and_multi() {
+    using A1 = struct { int g() { return take(*this); } };
+    typedef struct { int h() { return take(*this); } } A2;
+    A1 a1;
+    A2 a2;
+    return a1.g() + a2.h() + after(a1) + after(a2);
+}
+
+export template <class T> struct CT {
+    int mf() {
+        typedef struct { int g() { return take(*this); } } L;
+        L l;
+        return l.g() + after(l);
+    }
+    template <class U> static int smf() {
+        typedef struct { int g() { return take(*this); } } L;
+        L l;
+        return l.g() + after(l);
+    }
+};
+template struct CT<int>;
+
+export template <class T> constexpr int ce_rec() {
+    typedef struct {
+        constexpr int g() const { return deep_ce(this); }
+    } L;
+    return L{}.g();
+}
+export constexpr int K = ce_rec<int>();
+
+export template <class T> const void *addr_of_take() {
+    typedef struct {
+        int g() { return take(*this); }
+    } L;
+    L l;
+    (void)l.g();
+    int (*fn)(L) = &take<L>;
+    return reinterpret_cast<const void *>(fn);
+}
+
+export inline int from_mod_inline() {
+    CT<int> ct;
+    return K + rec_all<int>() + rec_alias_and_multi<int>() + ct.mf() + CT<int>::smf<int>();
+}
+export const void *from_mod_obj() { return addr_of_take<int>(); }
+";
+
+/// WP-4263 Stage 3: named-module BMI persistence across kind-1, kind-2 replay,
+/// and kind-2 declaration image (`-fkiln-bmi-image` with blanked source), plus
+/// two-TU link-and-run ODR unity between `m.o` and an image-imported consumer.
+#[test]
+fn stage3_module_bmi_three_way_and_link_odr() {
+    let d = scratch::scratch("wp4263_s3_mod_3way");
+    let user_src = r#"
+#include <cstdio>
+import m;
+int main() {
+    CT<long> ct;
+    int total = from_mod_inline() + rec_all<long>() + rec_alias_and_multi<long>()
+                + ct.mf() + CT<long>::smf<long>();
+    const void *p1 = from_mod_obj();
+    const void *p2 = addr_of_take<int>();
+    std::printf("same=%d total=%d\n", p1 == p2 ? 1 : 0, total > 0 ? 1 : 0);
+    return p1 == p2 ? 0 : 1;
+}
+"#;
+    std::fs::write(d.join("m.cppm"), STAGE3_MODULE_FIXTURE).unwrap();
+    std::fs::write(d.join("u.cpp"), user_src).unwrap();
+
+    let k = kilnpp();
+    let (_, pre_err) = run_ok_both(
+        &d,
+        &k,
+        &["-std=c++20", "-v", "-fkiln-bmi-image", "--precompile", "m.cppm", "-o", "k2.pcm"],
+    );
+    assert!(
+        pre_err.contains("with a declaration image"),
+        "expected declaration image for module m:\n{pre_err}"
+    );
+    assert!(!pre_err.contains("no declaration image"), "unexpected fallback:\n{pre_err}");
+    run_ok(&d, &k, &["-std=c++20", "-fkiln-bmi-kind=1", "--precompile", "m.cppm", "-o", "k1.pcm"]);
+    blank_bmi_source(&d, "k2.pcm", "blank.pcm");
+
+    let emit = |args: &[&str]| {
+        run_ok_both(
+            &d,
+            &k,
+            &[&["-std=c++20"], args, &["-S", "-emit-llvm", "u.cpp", "-o", "-"]].concat(),
+        )
+    };
+    let (kind1_ir, _) = emit(&["-fno-kiln-bmi-image", "-fmodule-file=m=k1.pcm"]);
+    let (replay_ir, _) = emit(&["-fno-kiln-bmi-image", "-fmodule-file=m=k2.pcm"]);
+    let (image_ir, import_err) = emit(&["-v", "-fkiln-bmi-image", "-fmodule-file=m=blank.pcm"]);
+    assert!(
+        import_err.contains("imported 'm' from its declaration image"),
+        "expected import from declaration image:\n{import_err}"
+    );
+
+    let syms_kind1 = ir_mangled_syms(&kind1_ir);
+    assert!(
+        syms_kind1.iter().any(|s| s.contains("Ut_")),
+        "expected Ut_ symbols in {syms_kind1:#?}"
+    );
+    assert!(
+        syms_kind1.iter().any(|s| s.contains("_ZTV") && s.contains("2L1")),
+        "expected 2L1 vtable"
+    );
+    assert!(
+        syms_kind1.iter().any(|s| s.contains("2sl") && s.contains("2L1")),
+        "expected 2L1 static local"
+    );
+    assert_eq!(ir_mangled_syms(&replay_ir), syms_kind1, "BMI kind-2 replay differs from kind-1");
+    assert_eq!(
+        ir_mangled_syms(&image_ir),
+        syms_kind1,
+        "BMI kind-2 image (blanked) differs from kind-1"
+    );
+
+    run_ok(&d, &k, &["-std=c++20", "-c", "k2.pcm", "-o", "m.o"]);
+    run_ok(
+        &d,
+        &k,
+        &[
+            "-std=c++20",
+            "-fkiln-bmi-image",
+            "-fmodule-file=m=blank.pcm",
+            "-c",
+            "u.cpp",
+            "-o",
+            "u.o",
+        ],
+    );
+    let m_syms = defined_syms_matching(&d, "m.o", "addr_of_take");
+    let u_syms = defined_syms_matching(&d, "u.o", "addr_of_take");
+    assert!(!m_syms.is_empty(), "expected addr_of_take symbols in m.o");
+    assert_eq!(m_syms, u_syms, "m.o and image-imported u.o disagree on mangled names");
+
+    run_ok(&d, &k, &["m.o", "u.o", "-o", "prog"]);
+    let out = run_ok(&d, &d.join("prog"), &[]);
+    assert_eq!(out.trim(), "same=1 total=1");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+const STAGE3_IMPL_IFACE_FIXTURE: &str = r"
+export module m;
+export template <class T> int late_take(T);
+export template <class T> int rec_inline() {
+    typedef struct {
+        int g() { return late_take(*this); }
+    } L;
+    return L{}.g();
+}
+export template <class T> constexpr int rec_ce(bool call_late) {
+    typedef struct {
+        constexpr int g(bool c) const { return c ? late_take(*this) : 1; }
+    } L;
+    return L{}.g(call_late);
+}
+export constexpr int K = rec_ce<int>(false);
+export inline int from_m() { return rec_inline<int>(); }
+export int entry_in_iface() { return rec_inline<int>(); }
+export int entry_in_impl();
+";
+
+/// WP-4263 Stage 3: module implementation unit (`module m;`) defining a
+/// template (`late_take`) declared in the interface and referenced from `L::g`
+/// under both `inline` and `constexpr` callers; kind-1, kind-2 replay, and
+/// kind-2 blanked-source image must emit identical `Ut_` symbols and link
+/// cleanly with `m.o`.
+#[test]
+fn stage3_module_impl_unit_late_def_bmi_image() {
+    let d = scratch::scratch("wp4263_s3_mod_impl");
+    let impl_src = r"
+module m;
+template <class T> int after_mod(T) { return 5; }
+template <class T> int late_take(T x) { return after_mod(x); }
+int entry_in_impl() { return K + from_m() + rec_ce<int>(true); }
+";
+    let main_src = r"
+import m;
+int main() { return (entry_in_iface() == 5 && entry_in_impl() == 11) ? 0 : 1; }
+";
+    std::fs::write(d.join("m.cppm"), STAGE3_IMPL_IFACE_FIXTURE).unwrap();
+    std::fs::write(d.join("m_impl.cpp"), impl_src).unwrap();
+    std::fs::write(d.join("main.cpp"), main_src).unwrap();
+
+    let k = kilnpp();
+    let (_, pre_err) = run_ok_both(
+        &d,
+        &k,
+        &["-std=c++20", "-v", "-fkiln-bmi-image", "--precompile", "m.cppm", "-o", "k2.pcm"],
+    );
+    assert!(pre_err.contains("with a declaration image"), "expected image:\n{pre_err}");
+    run_ok(&d, &k, &["-std=c++20", "-fkiln-bmi-kind=1", "--precompile", "m.cppm", "-o", "k1.pcm"]);
+    blank_bmi_source(&d, "k2.pcm", "blank.pcm");
+
+    let emit = |args: &[&str]| {
+        run_ok_both(
+            &d,
+            &k,
+            &[&["-std=c++20"], args, &["-S", "-emit-llvm", "m_impl.cpp", "-o", "-"]].concat(),
+        )
+    };
+    let (kind1_ir, _) = emit(&["-fno-kiln-bmi-image", "-fmodule-file=m=k1.pcm"]);
+    let (replay_ir, _) = emit(&["-fno-kiln-bmi-image", "-fmodule-file=m=k2.pcm"]);
+    let (image_ir, import_err) = emit(&["-v", "-fkiln-bmi-image", "-fmodule-file=m=blank.pcm"]);
+    assert!(
+        import_err.contains("imported 'm' from its declaration image"),
+        "expected image import in impl unit:\n{import_err}"
+    );
+    let syms_kind1 = ir_mangled_syms(&kind1_ir);
+    assert!(
+        syms_kind1.iter().any(|s| s.contains("after_mod") && s.contains("Ut_")),
+        "expected Ut_ on after_mod in {syms_kind1:#?}"
+    );
+    assert_eq!(ir_mangled_syms(&replay_ir), syms_kind1, "impl unit k2-replay differs from k1");
+    assert_eq!(ir_mangled_syms(&image_ir), syms_kind1, "impl unit k2-image differs from k1");
+
+    run_ok(&d, &k, &["-std=c++20", "-c", "k2.pcm", "-o", "m.o"]);
+    for (src, obj) in [("m_impl.cpp", "m_impl.o"), ("main.cpp", "main.o")] {
+        run_ok(
+            &d,
+            &k,
+            &["-std=c++20", "-fkiln-bmi-image", "-fmodule-file=m=blank.pcm", "-c", src, "-o", obj],
+        );
+    }
+    run_ok(&d, &k, &["m.o", "m_impl.o", "main.o", "-o", "prog"]);
+    run_ok(&d, &d.join("prog"), &[]);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// WP-4263 Stage 3: a consumer TU combining a restored PCH snapshot AND a
+/// blanked-source BMI declaration image emits the exact same symbol set as
+/// plain `#include` + BMI kind-1.
+#[test]
+fn stage3_pch_snapshot_plus_bmi_image_combined() {
+    let d = scratch::scratch("wp4263_s3_pch_plus_bmi");
+    let header = r"
+#pragma once
+template <class T> int h_take(T) { static int sl = 1; return sl++; }
+template <class T> int h_after(T) { return 2; }
+template <class T> int h_rec() {
+    typedef struct { int g() { return h_take(*this); } } L;
+    L l;
+    return l.g() + h_after(l);
+}
+inline int from_pch() { return h_rec<int>(); }
+";
+    let mod_src = r"
+export module m;
+export template <class T> int m_take(T) { static int sl = 1; return sl++; }
+export template <class T> int m_after(T) { return 2; }
+export template <class T> int m_rec() {
+    using L = struct { int g() { return m_take(*this); } };
+    L l;
+    return l.g() + m_after(l);
+}
+export inline int from_mod() { return m_rec<int>(); }
+";
+    let u_body = "import m;\nint main() { return from_pch() + h_rec<long>() + from_mod() + m_rec<long>(); }\n";
+    std::fs::write(d.join("h.h"), header).unwrap();
+    std::fs::write(d.join("m.cppm"), mod_src).unwrap();
+    std::fs::write(d.join("u_inc.cpp"), format!("#include \"h.h\"\n{u_body}")).unwrap();
+    std::fs::write(d.join("u_pch.cpp"), u_body).unwrap();
+
+    let k = kilnpp();
+    run_ok(&d, &k, &["-std=c++20", "-x", "c++-header", "h.h", "-o", "h.pch"]);
+    run_ok(&d, &k, &["-std=c++20", "-fkiln-bmi-kind=1", "--precompile", "m.cppm", "-o", "m1.pcm"]);
+    let (_, m2_err) = run_ok_both(
+        &d,
+        &k,
+        &["-std=c++20", "-v", "-fkiln-bmi-image", "--precompile", "m.cppm", "-o", "m2.pcm"],
+    );
+    assert!(m2_err.contains("with a declaration image"), "expected image:\n{m2_err}");
+    blank_bmi_source(&d, "m2.pcm", "blank.pcm");
+
+    let (base_ir, _) = run_ok_both(
+        &d,
+        &k,
+        &[
+            "-std=c++20",
+            "-fno-kiln-bmi-image",
+            "-fmodule-file=m=m1.pcm",
+            "-S",
+            "-emit-llvm",
+            "u_inc.cpp",
+            "-o",
+            "-",
+        ],
+    );
+    let (comb_ir, comb_err) = run_ok_both(
+        &d,
+        &k,
+        &[
+            "-std=c++20",
+            "-v",
+            "-fkiln-pch-snapshot",
+            "-include-pch",
+            "h.pch",
+            "-fkiln-bmi-image",
+            "-fmodule-file=m=blank.pcm",
+            "-S",
+            "-emit-llvm",
+            "u_pch.cpp",
+            "-o",
+            "-",
+        ],
+    );
+    assert!(
+        comb_err.contains("imported 'm' from its declaration image"),
+        "expected declaration image import:\n{comb_err}"
+    );
+    assert_eq!(
+        ir_mangled_syms(&comb_ir),
+        ir_mangled_syms(&base_ir),
+        "PCH snapshot + BMI image differs from plain include + BMI kind-1"
+    );
+    let _ = std::fs::remove_dir_all(&d);
+}
