@@ -296,6 +296,12 @@ reach run time is a *value*, never a type. The one predicate lives in
   namespace and block scope, to static data members, structured bindings,
   expansion statement variables and template instantiations alike; all
   reach the same `check_consteval_only_var`.
+  Constant initialization checks the entire initializer in manifest mode.
+  This also validates immediate invocations whose results cannot stand
+  alone, such as a temporary vector from `template_arguments_of`. The
+  variable rule checks the final value even if no consteval-only leaf
+  was found. Code generation reuses materializable results, including
+  a reflected sequence's size or a comparison of reflections (WP-4403).
 - **odr-use before the definition.** "If an immediate object is odr-used
   ... reachable from a point where it is not defined, the program is
   ill-formed": within one translation unit an earlier use is always

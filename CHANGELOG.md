@@ -314,6 +314,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   locations. Written-reference rollback skips scanning declarative owner
   links when the surviving entries and declarations keep them all.
 
+### Fixed (WP-4403)
+
+- Emit constant-initialized variables whose initializers consume reflection
+  sequences, including comparisons and sequence sizes. Diagnose non-`constexpr`
+  variables initialized to consteval-only values.
+
 ### Fixed (WP-4170, WP-4171)
 
 - Fixed enumerations use the natural alignment of the underlying integer.
