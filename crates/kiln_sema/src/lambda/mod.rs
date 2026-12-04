@@ -1181,10 +1181,11 @@ impl Sema<'_, '_> {
 
     /// Whether the innermost lambda (the one being numbered) is written in
     /// the *lambda-declarator* or template head of the lambda enclosing it,
-    /// before that lambda's body opened.
+    /// before that lambda's body opened, within the current instantiation
+    /// frame ([`Sema::lambda_base`]; WP-4354).
     fn in_lambda_declarator(&self) -> bool {
-        let n = self.lambdas.len();
-        n >= 2 && self.lambdas.get(n - 2).is_some_and(|l| !l.body_open)
+        let active = self.lambdas.get(self.lambda_base..).unwrap_or_default();
+        active.len() >= 2 && active.get(active.len() - 2).is_some_and(|l| !l.body_open)
     }
 
     /// clang `isInLineFunction`: `dc` or a lexically enclosing function

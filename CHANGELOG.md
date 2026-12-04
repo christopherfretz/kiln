@@ -8,6 +8,23 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4354)
+
+- Inline variable-template lambdas instantiated from another lambda's
+  declarator (`kiln_sema`, `kiln_abi`):
+  - `Sema::in_lambda_declarator` now slices `self.lambdas` from
+    `self.lambda_base` so an instantiation entered via `in_inst_context` (such
+    as `lam<3>` instantiated from `lam2<3>`'s parameter `decltype(lam<N>)`)
+    does not mistake the suspended outer lambda's unclosed declarator for its
+    own enclosing declarator. Closures in inline variable template
+    specializations now retain their variable mangling context and
+    `linkonce_odr` linkage across TUs, matching clang 19 and 22.
+  - `kiln_abi::mangle::Vis` shares a single lazily-created inner non-spec
+    `Vis` across delegating `is_internal_symbol` / `has_internal_linkage` /
+    `reflection` calls when `spec_has_linkage` is set, preserving cycle-safe
+    `VisMemo::Done`-only memoization and resetting `saw_cycle` on each entry.
+    No PCH/BMI format change.
+
 ### Fixed (WP-4392)
 
 - `respell_admissible` can keep unqualified explicit specializations in

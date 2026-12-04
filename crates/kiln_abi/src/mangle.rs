@@ -599,6 +599,14 @@ pub(super) struct Vis<'a> {
     /// consulted ([`type_has_external_linkage`]).
     spec_has_linkage: bool,
     saw_cycle: bool,
+    /// Lazily-created non-spec `Vis` shared across `spec_has_linkage`
+    /// delegations (`is_internal_symbol`, `has_internal_linkage`,
+    /// `reflection`; WP-4354). Because the inner `Vis` has
+    /// `spec_has_linkage == false`, it never calls back into the outer `Vis`
+    /// and retains only completed `VisMemo::Done` entries between delegations
+    /// (cycle-tainted `InProgress` entries are removed on unwind, and
+    /// `inner.saw_cycle` is reset at each entry).
+    inner: Option<Box<Vis<'a>>>,
     #[cfg(test)]
     value_visits: usize,
 }
@@ -615,14 +623,23 @@ impl<'a> Vis<'a> {
             refl_memo: FxHashMap::default(),
             spec_has_linkage: false,
             saw_cycle: false,
+            inner: None,
             #[cfg(test)]
             value_visits: 0,
         }
     }
 
+    fn inner_non_spec(&mut self) -> &mut Vis<'a> {
+        let ast = self.ast;
+        let inner = self.inner.get_or_insert_with(|| Box::new(Vis::new(ast)));
+        debug_assert!(!inner.spec_has_linkage);
+        inner.saw_cycle = false;
+        inner
+    }
+
     pub(super) fn is_internal_symbol(&mut self, d: DeclId) -> bool {
         if self.spec_has_linkage {
-            return Vis::new(self.ast).is_internal_symbol(d);
+            return self.inner_non_spec().is_internal_symbol(d);
         }
         let first = self.ast.first(d);
         match self.sym_internal.get(&first).copied() {
@@ -648,7 +665,7 @@ impl<'a> Vis<'a> {
 
     pub(super) fn has_internal_linkage(&mut self, d: DeclId) -> bool {
         if self.spec_has_linkage {
-            return Vis::new(self.ast).has_internal_linkage(d);
+            return self.inner_non_spec().has_internal_linkage(d);
         }
         let first = self.ast.first(d);
         match self.decl_internal.get(&first).copied() {
@@ -917,7 +934,7 @@ impl<'a> Vis<'a> {
 
     pub(super) fn reflection(&mut self, id: ReflectionId) -> bool {
         if self.spec_has_linkage {
-            return Vis::new(self.ast).reflection(id);
+            return self.inner_non_spec().reflection(id);
         }
         if id == ReflectionId::NULL {
             return true;
@@ -4852,5 +4869,18 @@ mod tests {
             vis.value_visits
         );
         assert!(!is_internal_symbol(&ast, cur_tpo));
+
+        // WP-4354: a `spec_has_linkage` Vis delegates to a single shared inner
+        // non-spec Vis so repeated queries hit `VisMemo::Done` in O(1) without
+        // retaining `InProgress` or leaking `saw_cycle`.
+        let mut spec_vis = Vis { spec_has_linkage: true, ..Vis::new(&ast) };
+        assert!(!spec_vis.is_internal_symbol(cur_tpo));
+        let visits_first = spec_vis.inner.as_ref().expect("inner vis created").value_visits;
+        assert!(visits_first <= 2 * DEPTH + 4);
+        spec_vis.inner.as_mut().unwrap().saw_cycle = true;
+        assert!(!spec_vis.is_internal_symbol(cur_tpo));
+        let inner = spec_vis.inner.as_ref().unwrap();
+        assert_eq!(inner.value_visits, visits_first, "second query must hit inner Done memo");
+        assert!(!inner.saw_cycle, "inner_non_spec must reset stale saw_cycle");
     }
 }
