@@ -8,6 +8,24 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4300)
+
+- Allow qualified lookup inside a reachable enumeration (`Sema::lookup_qualified_walk`
+  and `Sema::lookup_in_dn` for `DeclKind::Enum`) to find all enumerators of
+  the enumeration regardless of global-module-fragment ownership
+  (`[module.reach]/5`), fixing `"no member named"` errors in importers across
+  BMI kind 1, BMI kind 2, and BMI declaration image (`--bmi-image`) for
+  `export using ::En;` (`En::ea`), scoped enums (`Sc::sa`), `typedef enum { ... } E;`
+  (`E::ea`), `using U = enum { ... };` (`U::ua`), and aliases to named enums
+  (`EnAlias::ea`).
+- Make unscoped enumerators visible to unqualified and namespace-qualified
+  lookup (`ea`, `::ea`, `N::ea`) in a namespace `ns` when `ns` holds a visible
+  `UsingShadow` targeting that enumeration (`Ast::is_exported_unscoped_enumerator_in_edges`
+  in `walk_ns_qualified`, `Sema::lookup_in_dn`, and `Sema::lookup_name_walk`),
+  matching clang 22 and GCC while keeping plain enumerators hidden when only a
+  typedef/alias is exported or when the `export using` targets a different
+  namespace. No PCH/BMI format change.
+
 ### Added (WP-4245)
 
 - Substitution-key completeness accounts, stage 1 (`spec/ast.md` §18.14.11):

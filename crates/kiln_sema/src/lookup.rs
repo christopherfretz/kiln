@@ -310,7 +310,29 @@ impl Sema<'_, '_> {
     pub(crate) fn lookup_in_dn(&self, ctx: DeclId, name: DeclName, kind: LookupKind) -> Found {
         self.note_lookup_mark();
         let r = self.ast.lookup_local(ctx, name);
-        self.filter(r.iter_ordinary(), kind)
+        match self.kind_of(ctx) {
+            DeclKind::Enum => {
+                // [module.reach]/5: enumerators of a reachable enumeration
+                // are visible when looked up in that enumeration (WP-4300).
+                let filtered = self.ast.filter_lookup(
+                    r.iter_ordinary(),
+                    kind,
+                    &mut |d| self.accept(d, kind),
+                    &mut Some,
+                );
+                Found { decls: filtered.decls, found: filtered.found, ..Found::default() }
+            }
+            DeclKind::Namespace | DeclKind::TranslationUnit => {
+                let filtered = self.ast.filter_lookup(
+                    r.iter_ordinary(),
+                    kind,
+                    &mut |d| self.accept(d, kind),
+                    &mut |raw| self.module_visible_redecl_in(ctx, raw),
+                );
+                Found { decls: filtered.decls, found: filtered.found, ..Found::default() }
+            }
+            _ => self.filter(r.iter_ordinary(), kind),
+        }
     }
 
     /// Qualified lookup of `name` in `ctx` ([namespace.qual],
@@ -355,6 +377,23 @@ impl Sema<'_, '_> {
                 p.in_class = true;
             }
             return (self.lookup_in_class_dn(ctx, name, kind), p);
+        }
+        if self.kind_of(ctx) == DeclKind::Enum {
+            if prov {
+                p.scope = Some(ctx);
+            }
+            self.note_lookup_mark();
+            // [module.reach]/5: once an enumeration is reachable (named as
+            // the qualifier of `En::ea` / `E::ea`), every enumerator of its
+            // definition is visible, whether scoped or unscoped (WP-4300).
+            let holder = self.ast.primary_context(ctx);
+            let filtered = self.ast.filter_lookup(
+                self.ast.lookup_local(holder, name).iter_ordinary(),
+                kind,
+                &mut |d| self.accept(d, kind),
+                &mut Some,
+            );
+            return (Found { decls: filtered.decls, found: filtered.found, ..Found::default() }, p);
         }
         if prov {
             p.scope = Some(ctx);
@@ -1053,14 +1092,15 @@ impl Sema<'_, '_> {
             for j in 0..dirs.len() {
                 if self.encloses(entity, dirs[j].1) {
                     let (n, _, via, _) = dirs[j];
-                    let before = nominated.len();
-                    nominated.extend(self.ast.lookup_local(n, dname).iter_ordinary());
-                    if prov {
-                        p.udirs.extend(nominated[before..].iter().map(|&decl| UdirHit {
-                            decl,
-                            nominated: n,
-                            via,
-                        }));
+                    for decl in self.ast.lookup_local(n, dname).iter_ordinary() {
+                        if prov {
+                            p.udirs.push(UdirHit { decl, nominated: n, via });
+                        }
+                        if self.ast.decls.hidden_shadow(decl).is_none()
+                            && let Some(resolved) = self.module_visible_redecl_in(n, decl)
+                        {
+                            nominated.push(resolved);
+                        }
                     }
                 } else {
                     dirs.swap(kept, j);
@@ -1070,7 +1110,17 @@ impl Sema<'_, '_> {
             dirs.truncate(kept);
             // United with the namespace's own declarations (clang's
             // `CppNamespaceLookup`); nothing found filters to nothing.
-            let found = self.filter(local.iter_ordinary().chain(nominated), kind);
+            let local_visible = local
+                .iter_ordinary()
+                .filter(|&raw| self.ast.decls.hidden_shadow(raw).is_none())
+                .filter_map(|raw| self.module_visible_redecl_in(entity, raw));
+            let filtered = self.ast.filter_lookup(
+                local_visible.chain(nominated),
+                kind,
+                &mut |d| self.accept(d, kind),
+                &mut Some,
+            );
+            let found = Found { decls: filtered.decls, found: filtered.found, ..Found::default() };
             if !found.is_empty() {
                 if prov {
                     p.scope = Some(entity);

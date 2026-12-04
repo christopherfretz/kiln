@@ -424,9 +424,14 @@ belong, for that unit, to another translation unit (WP-1156). Both are
 - *An opaque enum redeclaration* (which creates no declaration of its
   own) merges the hidden enumeration it redeclares
   (`module_merge_hidden_redecl`).
-- *A scoped enumerator* is visible whenever it is found: it is reached only
-  by a qualified lookup naming its enumeration, which is then reachable
-  ([module.reach]/5). An unscoped enumerator follows its enumeration.
+- *An enumerator looked up in its enumeration* (`En::ea`, `Sc::sa`, `E::ea`,
+  `EnAlias::ea`, `decltype(e)::ea`) is always visible once its enumeration
+  is named, whether scoped or unscoped ([module.reach]/5; WP-4300). In
+  unqualified or namespace-qualified lookup (`ea`, `::ea`, `N::ea`), an
+  unscoped enumerator follows its enumeration and is also visible in a
+  namespace `ns` that holds a visible `UsingShadow` targeting that
+  enumeration (`export using ::En;`, `export namespace N { using N::En; }`;
+  matching clang 22 and GCC, WP-4300).
 
 The new definition is not checked against the old for ODR equivalence
 (clang checks with its ODR hash): a documented deviation (§10, item 11).
