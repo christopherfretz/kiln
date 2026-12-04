@@ -2884,8 +2884,14 @@ argument deduction not allowed in function prototype"); the ids
     ordinary unnamed class, so a member of type `I` keeps its default
     member initializer (WP-782). Test:
     class.union.anon/alias-of-unnamed-class-is-not-anonymous-run.cpp.
-- **Unnamed tags named by a typedef** record their typedef with
-  `set_typedef_for_anon` ([dcl.typedef]/9).
+- **Unnamed tags named by a typedef or alias-declaration** record their
+  typedef-name with `set_typedef_for_anon` ([dcl.typedef]/9; WP-4237 extends
+  this to `using L = struct { ... };` / `using E = enum { ... };` for
+  unqualified, unchunked tag definitions, includes any tag declared in an
+  alias-declaration's type-id in the enclosing `DeclStmt` so local tags inside
+  class-template member functions and member templates instantiate before the
+  alias, and propagates `typedef_for_anon` through template instantiation for
+  `DeclKind::TypeAlias` as well as `DeclKind::Typedef`).
 - **Elaborated-type-specifier checks** (WP-1017, [dcl.type.elab]):
   - *Wrong class-key or `enum`*. `use of 'X' with tag type that does not
     match previous declaration` is reported at the class-key, with
@@ -7540,6 +7546,7 @@ constant and never look at the operand.
 | `__attribute__((nothrow))` on the callee | yes (WP-186: the function type is non-throwing, §3 "GNU `nothrow`") |
 | a dependent operand (value-dependent `CXXNoexceptExpr`) | yes (lazily instantiated member specs, §4.7) |
 | a pseudo-destructor call `t.~T()` ([expr.prim.id.dtor]/2: no effect) | yes (WP-275): never potentially-throwing, and, as clang's `canThrow`, its object expression is not walked either (`noexcept(f().~I())` is true) |
+| default arguments (`CXXDefaultArgExpr`) and default member initializers (`CXXDefaultInitExpr`) ([expr.call], [except.spec]/6) | yes (WP-4216): both `resolve_operand_exc_specs` and `can_throw` descend into `ast.default_arg_expr` / `ast.default_init_expr`, covering conversions, temporaries, destructors of default-argument temporaries, `__LINE__`-dependent default arguments, nested default arguments, and aggregate default member initializers (`tests/conformance/expr.unary.noexcept/default-arg-throws.cpp`) |
 
 The operands of nested `sizeof`, `alignof` and `noexcept` are not
 looked at (they are unevaluated). An erroneous operand gives an error

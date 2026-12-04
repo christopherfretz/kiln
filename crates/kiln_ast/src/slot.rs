@@ -131,6 +131,7 @@ impl<K: Copy + Eq + Hash, V> ColdMap<K, V> {
 /// round trip of an empty `Ast` in the snapshot tests reports.
 const COLD_MAP_NAMES: &[&str] = &[
     "alignment",
+    "anon_window_tags",
     "annot_bases",
     "annot_decls",
     "array_trait",

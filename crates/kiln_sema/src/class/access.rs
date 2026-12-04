@@ -715,7 +715,8 @@ impl Sema<'_, '_> {
         // instantiation note is not lost when its frame pops.
         if !self.inst.stack.is_sfinae()
             && self.delayed_access_depth.last().is_some_and(|&(_, ctx, _)| {
-                ctx == self.ctx && (self.inst.stack.is_empty() || !self.kind_of(ctx).is_function())
+                ctx == self.access_start()
+                    && (self.inst.stack.is_empty() || !self.kind_of(ctx).is_function())
             })
         {
             self.delayed_access.push(check);

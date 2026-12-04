@@ -2097,8 +2097,19 @@ impl Sema<'_, '_> {
 
     /// The innermost enclosing namespace (or translation unit) of `d`,
     /// skipping transparent contexts (`extern "C"`, `export`).
+    /// For tag and class-template redeclarations (`struct L::C {}` defining
+    /// `L::v1::C`), follows `first(d)` so routes preserve the entity's owning
+    /// inline namespace even though `Decl::ctx()` keeps `L` (WP-4235).
     fn enclosing_ns_of(&self, d: DeclId) -> Option<DeclId> {
-        let mut cur = self.ast.decls.get(d).ctx();
+        let start = match self.kind_of(d) {
+            DeclKind::CXXRecord
+            | DeclKind::Enum
+            | DeclKind::ClassTemplate
+            | DeclKind::ClassTemplateSpecialization
+            | DeclKind::ClassTemplatePartialSpecialization => self.ast.first(d),
+            _ => d,
+        };
+        let mut cur = self.ast.decls.get(start).ctx();
         for _ in 0..64 {
             let c = cur?;
             if self.ast.is_transparent(c) {
@@ -2684,7 +2695,14 @@ impl Sema<'_, '_> {
         if let Some(ns) = qual_ns
             && r.role != RefRole::Redecl
             && !self.ast.written_refs.routes_complete(id)
-            && r.found.is_none_or(|raw| found.found.contains(&raw))
+            && r.found.is_none_or(|raw| {
+                found.found.contains(&raw)
+                    || (self.kind_of(raw) != DeclKind::UsingShadow
+                        && found.found.iter().any(|&f| {
+                            self.kind_of(f) != DeclKind::UsingShadow
+                                && self.ast.first(f) == self.ast.first(raw)
+                        }))
+            })
         {
             self.record_qualified_routes(id, ns, &p);
         }
