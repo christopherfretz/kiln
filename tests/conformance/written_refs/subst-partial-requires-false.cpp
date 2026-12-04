@@ -340,3 +340,114 @@ static_assert(PNonTypeAsTypename<H4, false>::v == 1);
 static_assert(PTmplNoArgsAsTypename<H4, false>::v == 1);
 static_assert(PMBadArityInNns<H4, false>::v == 1);
 static_assert(PMemNonScopeQual<H4::AInt, false>::v == 1);
+
+// 9. Round 5 fail-closed families + H5 + M1 (nested requires-expressions).
+template <template <class> class> struct W {};
+
+template <class T, bool B> struct PW {
+  static constexpr int v = 0;
+};
+template <class T>
+struct PW<T, requires { typename W<T::A::template Nope>; }> {
+  static constexpr int v = 1;
+};
+
+template <class T, bool B> struct PPseudoDtor {
+  static constexpr int v = 0;
+};
+template <class T>
+struct PPseudoDtor<T, requires(H4Obj t) { t.T::A::~nope(); }> {
+  static constexpr int v = 1;
+};
+
+template <class T, class U, bool B> struct PMemConv {
+  static constexpr int v = 0;
+};
+template <class T, class U>
+struct PMemConv<T, U, requires(H4Obj t) { t.T::A::operator typename U::Nope(); }> {
+  static constexpr int v = 1;
+};
+
+namespace RelookA {
+struct Other {};
+}
+struct RelookObj {
+  struct RelookA {
+    struct B {
+      int m;
+    };
+  };
+};
+template <class T, bool B> struct PRelookFail {
+  static constexpr int v = 0;
+};
+template <class T>
+struct PRelookFail<T, requires(T t) { t.RelookA::Other::m; }> {
+  static constexpr int v = 1;
+};
+
+struct H5Obj {
+  struct OnlyInObj {
+    template <class X> struct Xm {
+      int m;
+    };
+  };
+};
+template <class T, class U, bool B> struct PH5MemRoot {
+  static constexpr int v = 0;
+};
+template <class T, class U>
+struct PH5MemRoot<T, U, requires(T t) { t.OnlyInObj::template Xm<typename U::Nope>::m; }> {
+  static constexpr int v = 1;
+};
+
+struct H4Bool {
+  struct A {
+    template <bool B> struct MBool {};
+  };
+};
+template <class T, class U, bool B> struct PNestedReqInnerThenOuter {
+  static constexpr int v = 0;
+};
+template <class T, class U>
+struct PNestedReqInnerThenOuter<
+    T, U,
+    requires {
+      requires(!requires { typename U::Nope::x; });
+      typename T::A::nope;
+    }> {
+  static constexpr int v = 1;
+};
+
+template <class T, class U, bool B> struct PNestedReqInTmplArg {
+  static constexpr int v = 0;
+};
+template <class T, class U>
+struct PNestedReqInTmplArg<
+    T, U,
+    requires {
+      typename T::A::template MBool<requires { typename U::Nope::x; }>::Nope2;
+    }> {
+  static constexpr int v = 1;
+};
+
+template <class T, class U, bool B> struct PNestedReqInnerThenSilentOuter {
+  static constexpr int v = 0;
+};
+template <class T, class U>
+struct PNestedReqInnerThenSilentOuter<
+    T, U,
+    requires(H4Obj t) {
+      (requires { typename U::Nope; }, t.T::A::~nope());
+    }> {
+  static constexpr int v = 1;
+};
+
+static_assert(PW<H4, false>::v == 1);
+static_assert(PPseudoDtor<H4, false>::v == 1);
+static_assert(PMemConv<H4, H4U, false>::v == 1);
+static_assert(PRelookFail<RelookObj, false>::v == 1);
+static_assert(PH5MemRoot<H5Obj, H4U, false>::v == 1);
+static_assert(PNestedReqInnerThenOuter<H4, H4U, false>::v == 1);
+static_assert(PNestedReqInTmplArg<H4Bool, H4U, false>::v == 1);
+static_assert(PNestedReqInnerThenSilentOuter<H4, H4U, false>::v == 1);

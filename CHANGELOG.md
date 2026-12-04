@@ -22,8 +22,10 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   off, names inside requirements in partial-specialization template
   arguments likewise fall under the `PartialSpecDeductionWithoutKeys`
   exemption (no `spec-miss`), keeping `specs()` identical with keys on and
-  off (`spec/ast.md` §18.14.2–§18.14.3; `PCH: NO, BMI capsule: NO, BMI
-  image: NO`).
+  off. Requirements that fail during substitution without recording an
+  `(unresolved)` row (or a miss) — or with an unsubstituted qualifier
+  prefix — fail closed by poisoning the key scope (`spec/ast.md`
+  §18.14.2–§18.14.3). No PCH/BMI format change.
 
 ### Fixed (WP-4225)
 

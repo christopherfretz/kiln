@@ -363,6 +363,112 @@
 342:36-342:40  type  'AInt' -> H4::AInt@244:10 q=342:32 in=static_assert@342:1
 342:15-342:31  nns  'PMemNonScopeQual' -> PMemNonScopeQual@325:35 in=static_assert@342:1
 342:50-342:51  expr  'v' -> PMemNonScopeQual<H4::AInt, false>::v@330:24 q=342:15 in=static_assert@342:1
+351:11-351:12  type  'T' -> T@350:17 in=PW@351:8
+351:36-351:37  nns  'T' -> T@350:17 in=PW@351:8
+351:39-351:40  nns  'A' -> (dependent) q=351:36 in=PW@351:8
+351:51-351:55  template  'Nope' -> (dependent) q=351:39 in=PW@351:8
+351:34-351:35  template  'W' -> W@345:42 in=PW@351:8
+351:8-351:10  spec-target  'PW' -> PW@347:35 in=PW@351:8
+359:20-359:21  type  'T' -> T@358:17 in=PPseudoDtor@359:8
+359:32-359:37  type  'H4Obj' -> H4Obj@248:8 in=PPseudoDtor@359:8
+359:43-359:44  expr  't' -> t@359:38 in=PPseudoDtor@359:8
+359:45-359:46  nns  'T' -> T@358:17 in=PPseudoDtor@359:8
+359:48-359:49  nns  'A' -> (dependent) q=359:45 in=PPseudoDtor@359:8
+359:52-359:56  type  'nope' -> (dependent) q=359:48 tilde=359:51 in=PPseudoDtor@359:8
+359:8-359:19  spec-target  'PPseudoDtor' -> PPseudoDtor@355:35 in=PPseudoDtor@359:8
+367:17-367:18  type  'T' -> T@366:17 in=PMemConv@367:8
+367:20-367:21  type  'U' -> U@366:26 in=PMemConv@367:8
+367:32-367:37  type  'H4Obj' -> H4Obj@248:8 in=PMemConv@367:8
+367:43-367:44  expr  't' -> t@367:38 in=PMemConv@367:8
+367:45-367:46  nns  'T' -> T@366:17 in=PMemConv@367:8
+367:48-367:49  nns  'A' -> (dependent) q=367:45 in=PMemConv@367:8
+367:69-367:70  nns  'U' -> U@366:26 in=PMemConv@367:8
+367:72-367:76  type  'Nope' -> (dependent) q=367:69 in=PMemConv@367:8
+367:51-367:76  member  'operator typename U::Nope' -> (dependent) q=367:48 in=PMemConv@367:8
+367:8-367:16  spec-target  'PMemConv' -> PMemConv@363:44 in=PMemConv@367:8
+385:20-385:21  type  'T' -> T@384:17 in=PRelookFail@385:8
+385:32-385:33  type  'T' -> T@384:17 in=PRelookFail@385:8
+385:39-385:40  expr  't' -> t@385:34 in=PRelookFail@385:8
+385:41-385:48  nns  'RelookA' -> RelookA@371:11 in=PRelookFail@385:8 routes=ord(::->RelookA@371:11)
+385:50-385:55  nns  'Other' -> RelookA::Other@372:8 q=385:41 in=PRelookFail@385:8 routes=qual(RelookA@371:11->RelookA::Other@372:8)
+385:57-385:58  member  'm' -> (dependent) q=385:50 in=PRelookFail@385:8
+385:8-385:19  spec-target  'PRelookFail' -> PRelookFail@381:35 in=PRelookFail@385:8
+400:19-400:20  type  'T' -> T@399:17 in=PH5MemRoot@400:8
+400:22-400:23  type  'U' -> U@399:26 in=PH5MemRoot@400:8
+400:34-400:35  type  'T' -> T@399:17 in=PH5MemRoot@400:8
+400:41-400:42  expr  't' -> t@400:36 in=PH5MemRoot@400:8
+400:43-400:52  nns  'OnlyInObj' -> (dependent) in=PH5MemRoot@400:8
+400:75-400:76  nns  'U' -> U@399:26 in=PH5MemRoot@400:8
+400:78-400:82  type  'Nope' -> (dependent) q=400:75 in=PH5MemRoot@400:8
+400:63-400:65  nns  'Xm' -> (dependent) q=400:43 in=PH5MemRoot@400:8
+400:85-400:86  member  'm' -> (dependent) q=400:63 in=PH5MemRoot@400:8
+400:8-400:18  spec-target  'PH5MemRoot' -> PH5MemRoot@396:44 in=PH5MemRoot@400:8
+414:5-414:6  type  'T' -> T@412:17 in=PNestedReqInnerThenOuter@413:8
+414:8-414:9  type  'U' -> U@412:26 in=PNestedReqInnerThenOuter@413:8
+416:37-416:38  nns  'U' -> U@412:26 in=PNestedReqInnerThenOuter@413:8
+416:40-416:44  nns  'Nope' -> (dependent) q=416:37 in=PNestedReqInnerThenOuter@413:8
+416:40-416:44  nns  'Nope' -> (unresolved) key=partial:PNestedReqInnerThenOuter@413:8<H4, H4U, false>
+416:46-416:47  type  'x' -> (dependent) q=416:40 in=PNestedReqInnerThenOuter@413:8
+417:16-417:17  nns  'T' -> T@412:17 in=PNestedReqInnerThenOuter@413:8
+417:19-417:20  nns  'A' -> (dependent) q=417:16 in=PNestedReqInnerThenOuter@413:8
+417:19-417:20  nns  'A' -> H4::A@235:10 key=partial:PNestedReqInnerThenOuter@413:8<H4, H4U, false>
+417:22-417:26  type  'nope' -> (dependent) q=417:19 in=PNestedReqInnerThenOuter@413:8
+417:22-417:26  type  'nope' -> (unresolved) key=partial:PNestedReqInnerThenOuter@413:8<H4, H4U, false>
+413:8-413:32  spec-target  'PNestedReqInnerThenOuter' -> PNestedReqInnerThenOuter@409:44 in=PNestedReqInnerThenOuter@413:8
+427:5-427:6  type  'T' -> T@425:17 in=PNestedReqInTmplArg@426:8
+427:8-427:9  type  'U' -> U@425:26 in=PNestedReqInTmplArg@426:8
+429:16-429:17  nns  'T' -> T@425:17 in=PNestedReqInTmplArg@426:8
+429:19-429:20  nns  'A' -> (dependent) q=429:16 in=PNestedReqInTmplArg@426:8
+429:19-429:20  nns  'A' -> H4Bool::A@405:10 key=partial:PNestedReqInTmplArg@426:8<H4Bool, H4U, false>
+429:57-429:58  nns  'U' -> U@425:26 in=PNestedReqInTmplArg@426:8
+429:60-429:64  nns  'Nope' -> (dependent) q=429:57 in=PNestedReqInTmplArg@426:8
+429:60-429:64  nns  'Nope' -> (unresolved) key=partial:PNestedReqInTmplArg@426:8<H4Bool, H4U, false>
+429:66-429:67  type  'x' -> (dependent) q=429:60 in=PNestedReqInTmplArg@426:8
+429:31-429:36  nns  'MBool' -> (dependent) q=429:19 in=PNestedReqInTmplArg@426:8
+429:31-429:36  nns  'MBool' -> H4Bool::A::MBool@406:30 key=partial:PNestedReqInTmplArg@426:8<H4Bool, H4U, false>
+429:73-429:78  type  'Nope2' -> (dependent) q=429:31 in=PNestedReqInTmplArg@426:8
+429:73-429:78  type  'Nope2' -> (unresolved) key=partial:PNestedReqInTmplArg@426:8<H4Bool, H4U, false>
+426:8-426:27  spec-target  'PNestedReqInTmplArg' -> PNestedReqInTmplArg@422:44 in=PNestedReqInTmplArg@426:8
+439:5-439:6  type  'T' -> T@437:17 in=PNestedReqInnerThenSilentOuter@438:8
+439:8-439:9  type  'U' -> U@437:26 in=PNestedReqInnerThenSilentOuter@438:8
+440:14-440:19  type  'H4Obj' -> H4Obj@248:8 in=PNestedReqInnerThenSilentOuter@438:8
+441:28-441:29  nns  'U' -> U@437:26 in=PNestedReqInnerThenSilentOuter@438:8
+441:31-441:35  type  'Nope' -> (dependent) q=441:28 in=PNestedReqInnerThenSilentOuter@438:8
+441:40-441:41  expr  't' -> t@440:20 in=PNestedReqInnerThenSilentOuter@438:8
+441:42-441:43  nns  'T' -> T@437:17 in=PNestedReqInnerThenSilentOuter@438:8
+441:45-441:46  nns  'A' -> (dependent) q=441:42 in=PNestedReqInnerThenSilentOuter@438:8
+441:49-441:53  type  'nope' -> (dependent) q=441:45 tilde=441:48 in=PNestedReqInnerThenSilentOuter@438:8
+441:38-441:39  operator  ',' -> (dependent) in=PNestedReqInnerThenSilentOuter@438:8 search=operator,:unqualified+per-instantiation(member,adl) def=0+adl
+438:8-438:38  spec-target  'PNestedReqInnerThenSilentOuter' -> PNestedReqInnerThenSilentOuter@434:44 in=PNestedReqInnerThenSilentOuter@438:8
+446:18-446:20  type  'H4' -> H4@234:8 in=static_assert@446:1
+446:15-446:17  nns  'PW' -> PW@347:35 in=static_assert@446:1
+446:30-446:31  expr  'v' -> PW<H4, false>::v@352:24 q=446:15 in=static_assert@446:1
+447:27-447:29  type  'H4' -> H4@234:8 in=static_assert@447:1
+447:15-447:26  nns  'PPseudoDtor' -> PPseudoDtor@355:35 in=static_assert@447:1
+447:39-447:40  expr  'v' -> PPseudoDtor<H4, false>::v@360:24 q=447:15 in=static_assert@447:1
+448:24-448:26  type  'H4' -> H4@234:8 in=static_assert@448:1
+448:28-448:31  type  'H4U' -> H4U@249:8 in=static_assert@448:1
+448:15-448:23  nns  'PMemConv' -> PMemConv@363:44 in=static_assert@448:1
+448:41-448:42  expr  'v' -> PMemConv<H4, H4U, false>::v@368:24 q=448:15 in=static_assert@448:1
+449:27-449:36  type  'RelookObj' -> RelookObj@374:8 in=static_assert@449:1
+449:15-449:26  nns  'PRelookFail' -> PRelookFail@381:35 in=static_assert@449:1
+449:46-449:47  expr  'v' -> PRelookFail<RelookObj, false>::v@386:24 q=449:15 in=static_assert@449:1
+450:26-450:31  type  'H5Obj' -> H5Obj@389:8 in=static_assert@450:1
+450:33-450:36  type  'H4U' -> H4U@249:8 in=static_assert@450:1
+450:15-450:25  nns  'PH5MemRoot' -> PH5MemRoot@396:44 in=static_assert@450:1
+450:46-450:47  expr  'v' -> PH5MemRoot<H5Obj, H4U, false>::v@401:24 q=450:15 in=static_assert@450:1
+451:40-451:42  type  'H4' -> H4@234:8 in=static_assert@451:1
+451:44-451:47  type  'H4U' -> H4U@249:8 in=static_assert@451:1
+451:15-451:39  nns  'PNestedReqInnerThenOuter' -> PNestedReqInnerThenOuter@409:44 in=static_assert@451:1
+451:57-451:58  expr  'v' -> PNestedReqInnerThenOuter<H4, H4U, false>::v@419:24 q=451:15 in=static_assert@451:1
+452:35-452:41  type  'H4Bool' -> H4Bool@404:8 in=static_assert@452:1
+452:43-452:46  type  'H4U' -> H4U@249:8 in=static_assert@452:1
+452:15-452:34  nns  'PNestedReqInTmplArg' -> PNestedReqInTmplArg@422:44 in=static_assert@452:1
+452:56-452:57  expr  'v' -> PNestedReqInTmplArg<H4Bool, H4U, false>::v@431:24 q=452:15 in=static_assert@452:1
+453:46-453:48  type  'H4' -> H4@234:8 in=static_assert@453:1
+453:50-453:53  type  'H4U' -> H4U@249:8 in=static_assert@453:1
+453:15-453:45  nns  'PNestedReqInnerThenSilentOuter' -> PNestedReqInnerThenSilentOuter@434:44 in=static_assert@453:1
+453:63-453:64  expr  'v' -> PNestedReqInnerThenSilentOuter<H4, H4U, false>::v@443:24 q=453:15 in=static_assert@453:1
 keys  key=partial:PCall@89:8<L<S, HasAll>, true> rows=3
 keys  key=partial:PCall@89:8<L<S, HasAll>, true> root[0]=L<S, HasAll>
 keys  key=partial:PCall@89:8<L<S, HasAll>, true> root[1]=requires { }
@@ -436,6 +542,14 @@ keys  key=partial:PN@57:8<S, false> root[1]=requires { }
 keys  key=partial:PNestedPack@105:8<L<S>, true> rows=3
 keys  key=partial:PNestedPack@105:8<L<S>, true> root[0]=L<S>
 keys  key=partial:PNestedPack@105:8<L<S>, true> root[1]=requires { }
+keys  key=partial:PNestedReqInTmplArg@426:8<H4Bool, H4U, false> rows=4
+keys  key=partial:PNestedReqInTmplArg@426:8<H4Bool, H4U, false> root[0]=H4Bool
+keys  key=partial:PNestedReqInTmplArg@426:8<H4Bool, H4U, false> root[1]=H4U
+keys  key=partial:PNestedReqInTmplArg@426:8<H4Bool, H4U, false> root[2]=requires { }
+keys  key=partial:PNestedReqInnerThenOuter@413:8<H4, H4U, false> rows=3
+keys  key=partial:PNestedReqInnerThenOuter@413:8<H4, H4U, false> root[0]=H4
+keys  key=partial:PNestedReqInnerThenOuter@413:8<H4, H4U, false> root[1]=H4U
+keys  key=partial:PNestedReqInnerThenOuter@413:8<H4, H4U, false> root[2]=requires { }
 keys  key=partial:PNonTypeAsTypename@305:8<H4, false> rows=2
 keys  key=partial:PNonTypeAsTypename@305:8<H4, false> root[0]=H4
 keys  key=partial:PNonTypeAsTypename@305:8<H4, false> root[1]=requires { }

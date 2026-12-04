@@ -8994,7 +8994,14 @@ enclosing substitution, and requirements after the first failing
 requirement are never reached and stay rowless (WP-4254). When a
 found variable template's template-id fails to specialize inside a
 requirement, it likewise records `(unresolved)` on that variable
-template entry, following the convention for failed calls.
+template entry, following the convention for failed calls; when a
+qualifier names a non-class, the bound qualifier prefix is recorded and
+the terminal name is marked `(unresolved)` per the same convention.
+Fail-closed: if a requirement fails during substitution without
+recording an `(unresolved)` row (or a miss) for the failing name — or
+if a bound qualifier prefix still holds an unsubstituted component
+(such as a member-rooted qualifier before relook) — the enclosing key
+scope is poisoned so no incomplete key is committed.
 
 #### 18.14.3 Key scopes
 

@@ -50,7 +50,11 @@ impl Substituter<'_, '_, '_> {
             fr.sfinae = Some(true);
         }
         self.sema.push_sfinae_state();
+        let saved_failed_nns = self.failed_nns.take();
+        let saved_expr_nns = self.subst_expr_nns.take();
         let r = f(self);
+        self.failed_nns = saved_failed_nns;
+        self.subst_expr_nns = saved_expr_nns;
         let st = self.sema.pop_sfinae_state();
         self.sema.pop_inst_frame();
         let failed = if st.errors > 0 { Err(st.first) } else { Ok(()) };
@@ -87,6 +91,7 @@ impl Substituter<'_, '_, '_> {
                 // element, or still a pack when its expansion names a
                 // retained level (§7.2, `requires(T... t, U... u)` in a
                 // member template with only `T` known).
+                let mark = self.sema.req_key_mark();
                 let r = self.sfinae(body, n.loc(), |s| {
                     s.expand_pattern(|s| s.element_ty(pat, n.loc())).ok()
                 });
@@ -120,6 +125,7 @@ impl Substituter<'_, '_, '_> {
                         continue;
                     }
                     Some((_, st)) => {
+                        self.sema.req_key_fail_closed(mark);
                         let first = st.err().flatten();
                         recs.push(invalid_record(
                             self.sema,
@@ -131,11 +137,13 @@ impl Substituter<'_, '_, '_> {
                         break;
                     }
                     None => {
+                        self.sema.req_key_fail_closed(mark);
                         ok = false;
                         break;
                     }
                 }
             }
+            let mark = self.sema.req_key_mark();
             let r = self.sfinae(body, n.loc(), |s| s.ty(ty, n.loc()).ok());
             match r {
                 Some((Some(t), Ok(()))) => {
@@ -145,12 +153,14 @@ impl Substituter<'_, '_, '_> {
                     new_params.push(np);
                 }
                 Some((_, st)) => {
+                    self.sema.req_key_fail_closed(mark);
                     let first = st.err().flatten();
                     recs.push(invalid_record(self.sema, first.as_ref(), n.loc(), String::new()));
                     ok = false;
                     break;
                 }
                 None => {
+                    self.sema.req_key_fail_closed(mark);
                     ok = false;
                     break;
                 }
@@ -165,6 +175,7 @@ impl Substituter<'_, '_, '_> {
             return self.deferred_requires_expr(&d, loc);
         }
         let Some(rq) = self.sema.ast.requires_of(e).copied() else { return Err(SubstFail) };
+        let outer_req_mark = self.sema.req_key_mark();
         let items: Vec<Requirement> = self.sema.ast.templates.requirements(&rq).to_vec();
         let params: Vec<DeclId> = self.sema.ast.lists.iter::<DeclId>(rq.params).collect();
         let at = self.sema.ast.exprs.get(e).loc();
@@ -207,6 +218,7 @@ impl Substituter<'_, '_, '_> {
                 if !was && dependent && i + 1 < n && self.can_defer_requires(e) {
                     self.sema.exit_unevaluated();
                     self.sema.srcloc.satisfying = srcloc;
+                    self.sema.req_key_restore_mark(outer_req_mark);
                     return Ok(self.defer_requires(e, &rq, at, rbrace));
                 }
             }
@@ -227,6 +239,7 @@ impl Substituter<'_, '_, '_> {
         }
         self.sema.exit_unevaluated();
         self.sema.srcloc.satisfying = srcloc;
+        self.sema.req_key_restore_mark(outer_req_mark);
         if ok && (dependent || pending) {
             let x = self.sema.builder().requires_expr(
                 rq.body,
@@ -415,6 +428,7 @@ impl Substituter<'_, '_, '_> {
         // same type in two requirements takes its own occurrence
         // (spec/sema-templates.md §5.8, spec/ast.md §18.9.4).
         let scope = crate::templ::written::WrittenScope::after(loc);
+        let mark = self.sema.req_key_mark();
         let sub = |s: &mut Self| s.with_written_scope(scope, |s| s.ty(t, loc).ok());
         match self.sfinae_as(kind, body, loc, sub) {
             Some((Some(x), Ok(()))) => {
@@ -424,12 +438,16 @@ impl Substituter<'_, '_, '_> {
                 Some(Requirement::Type(x, loc))
             }
             Some((_, st)) => {
+                self.sema.req_key_fail_closed(mark);
                 let first = st.err().flatten();
                 let text = self.sema.type_requirement_text(t);
                 recs.push(invalid_record(self.sema, first.as_ref(), loc, text));
                 None
             }
-            None => None,
+            None => {
+                self.sema.req_key_fail_closed(mark);
+                None
+            }
         }
     }
 
@@ -493,6 +511,7 @@ impl Substituter<'_, '_, '_> {
             }
             Requirement::Nested(e) => {
                 let loc = self.sema.begin_loc(e);
+                let mark = self.sema.req_key_mark();
                 let Some(x) = self.req_subst_constraint(body, e, loc) else {
                     // A substitution failure in a nested requirement's
                     // constraint makes it unsatisfied, unless its atoms
@@ -505,6 +524,7 @@ impl Substituter<'_, '_, '_> {
                         let t = self.sema.builder().bool_literal(QualType::BOOL, true, loc);
                         return Some(Requirement::Nested(t));
                     }
+                    self.sema.req_key_fail_closed(mark);
                     recs.push(SatRecord {
                         id: DiagId::note_atomic_constraint_false,
                         loc,
@@ -515,6 +535,7 @@ impl Substituter<'_, '_, '_> {
                     return None;
                 };
                 if self.sema.has_errors_in(x) {
+                    self.sema.req_key_fail_closed(mark);
                     return None;
                 }
                 if self.sema.expr_is_value_dependent(x) || dep_expr(self, x) {
@@ -540,9 +561,12 @@ impl Substituter<'_, '_, '_> {
 
     /// Substitutes `e` in a SFINAE context.
     fn req_subst(&mut self, body: DeclId, e: ExprId, loc: Loc) -> Option<ExprId> {
-        match self.sfinae(body, loc, |s| s.expr(e).ok()) {
-            Some((Some(x), Ok(()))) => Some(x),
-            _ => None,
+        let mark = self.sema.req_key_mark();
+        if let Some((Some(x), Ok(()))) = self.sfinae(body, loc, |s| s.expr(e).ok()) {
+            Some(x)
+        } else {
+            self.sema.req_key_fail_closed(mark);
+            None
         }
     }
 
@@ -578,9 +602,11 @@ impl Substituter<'_, '_, '_> {
             }
             (!s.sema.check_overload_use(x)).then_some(x)
         };
+        let mark = self.sema.req_key_mark();
         match self.sfinae_as(FrameKind::RequirementInstantiation, body, loc, checked) {
             Some((Some(x), Ok(()))) => Some(x),
             Some((_, st)) => {
+                self.sema.req_key_fail_closed(mark);
                 let first = st.err().flatten();
                 if let Some(d) = first
                     .as_ref()
@@ -596,7 +622,10 @@ impl Substituter<'_, '_, '_> {
                 recs.push(invalid_record(self.sema, first.as_ref(), loc, text));
                 None
             }
-            None => None,
+            None => {
+                self.sema.req_key_fail_closed(mark);
+                None
+            }
         }
     }
 

@@ -839,9 +839,7 @@ impl Substituter<'_, '_, '_> {
                 let saved_nns = self.take_failed_nns();
                 let n = match self.nns(nns, loc) {
                     Ok(n) => {
-                        if saved_nns.is_some() {
-                            self.failed_nns = saved_nns;
-                        }
+                        self.failed_nns = saved_nns;
                         n
                     }
                     Err(e) => {
@@ -852,6 +850,7 @@ impl Substituter<'_, '_, '_> {
                             let at = self.pattern_loc(q, self.written(WrittenKey::Type(q), loc));
                             if self.guessed(at) {
                                 self.failed_nns = saved_nns;
+                                self.sema.poison_requirement_key_scope();
                             } else {
                                 self.flush_failed_nns(
                                     kiln_ast::written_refs::PatternNode::Type(
@@ -1188,7 +1187,7 @@ impl Substituter<'_, '_, '_> {
                 let saved_nns = if as_nns { None } else { self.take_failed_nns() };
                 let n = match self.nns(nns, loc) {
                     Ok(n) => {
-                        if !as_nns && saved_nns.is_some() {
+                        if !as_nns {
                             self.failed_nns = saved_nns;
                         }
                         n
@@ -1203,6 +1202,7 @@ impl Substituter<'_, '_, '_> {
                                     self.pattern_loc(q, self.written(WrittenKey::Type(q), loc));
                                 if self.guessed(at) {
                                     self.failed_nns = saved_nns;
+                                    self.sema.poison_requirement_key_scope();
                                 } else {
                                     self.flush_failed_nns(
                                         kiln_ast::written_refs::PatternNode::Type(
@@ -1229,7 +1229,9 @@ impl Substituter<'_, '_, '_> {
                             let at = self.written(WrittenKey::Type(q), loc);
                             if !as_nns || self.has_spec_type_node(q, at) {
                                 let pat_at = self.pattern_loc(q, at);
-                                if !self.guessed(pat_at) {
+                                if self.guessed(pat_at) {
+                                    self.sema.poison_requirement_key_scope();
+                                } else {
                                     self.sema.note_written_spec_nns_failed(
                                         kiln_ast::written_refs::PatternNode::Type(
                                             q.without_quals(),
