@@ -91,9 +91,7 @@ fn fenv_round(cx: &PragmaCx<'_, '_>, rest: &[Token], end: Loc) -> Option<Event> 
         "FE_DYNAMIC",
     ];
     let first = rest.first();
-    let mode = cx.word(first).filter(|_| {
-        !matches!(first.map(|t| t.kind), Some(TokKind::Identifier(s)) if cx.macros.is_defined(s))
-    });
+    let mode = cx.word(first);
     let Some(mode) = mode else {
         cx.report_what(
             DiagId::parse_pragma_expected_identifier,

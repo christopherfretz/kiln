@@ -1520,7 +1520,11 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
         if let Some(t) = self.pending.take() {
             return PpItem::Token(t);
         }
-        let t = self.lex().tok;
+        let Some(t) = self.lex_inner(true).map(|pt| pt.tok) else {
+            let m = self.markers.pop_front().expect("yield_markers returned without a marker");
+            self.marker_out(&m);
+            return PpItem::Marker(m);
+        };
         if self.record.is_some() && t.span.lo.is_macro() && t.kind != TokKind::Eof {
             self.sm.record_macro_output(t.span.lo);
         }
@@ -1755,14 +1759,28 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
     /// The main loop: the next token, macro-expanded unless
     /// `disable_expand`, with directives executed.
     pub(crate) fn lex(&mut self) -> PpTok {
+        self.lex_inner(false).expect("lex_inner(false) always yields a token")
+    }
+
+    /// Core of [`Self::lex`]. When `yield_markers` is true (only at the top
+    /// level of [`Self::next_item_kept`]), returns `None` as soon as a
+    /// directive, `_Pragma`, or file exit queues a marker, so pragma
+    /// diagnostics run before subsequent directives are lexed.
+    fn lex_inner(&mut self, yield_markers: bool) -> Option<PpTok> {
         loop {
+            if yield_markers
+                && self.opts.parser_pragmas
+                && self.markers.iter().any(|m| matches!(m, Marker::Pragma { .. }))
+            {
+                return None;
+            }
             if self.in_directive
                 && let Some(e) = self.dir_eod
             {
-                return PpTok::new(e);
+                return Some(PpTok::new(e));
             }
             match self.frames.last_mut() {
-                None => return PpTok::new(eof_tok(Span::INVALID)),
+                None => return Some(PpTok::new(eof_tok(Span::INVALID))),
                 Some(Frame::Macro(m)) => {
                     if m.idx >= m.toks.len() {
                         self.pop_macro();
@@ -1774,7 +1792,7 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
                         if self.in_directive {
                             self.dir_eod = Some(t.tok);
                         }
-                        return t;
+                        return Some(t);
                     }
                     if let Some(s) = t.ident() {
                         let no_expand = match self.frames.last() {
@@ -1787,7 +1805,7 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
                             }
                             if self.macros.is_defined(s) {
                                 match self.handle_identifier(t) {
-                                    Some(t) => return t,
+                                    Some(t) => return Some(t),
                                     None => continue,
                                 }
                             } else if self.rec_scratch_depth > 0
@@ -1798,7 +1816,7 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
                             self.shadow_mention(s, t.tok.span.lo);
                         }
                     }
-                    return t;
+                    return Some(t);
                 }
                 Some(Frame::File(_)) => {
                     let (t, phys_sol) = self.lex_file_tok_phys();
@@ -1814,7 +1832,7 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
                         }
                         TokKind::Eof => {
                             if self.end_of_file(t) {
-                                return PpTok::new(t);
+                                return Some(PpTok::new(t));
                             }
                         }
                         TokKind::Identifier(s) => {
@@ -1835,7 +1853,7 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
                                 }
                                 if self.macros.is_defined(s) {
                                     match self.handle_identifier(PpTok::new(t)) {
-                                        Some(t) => return t,
+                                        Some(t) => return Some(t),
                                         None => continue,
                                     }
                                 } else if self.rec_scratch_depth > 0 {
@@ -1843,9 +1861,9 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
                                 }
                                 self.shadow_mention(s, t.span.lo);
                             }
-                            return PpTok::new(t);
+                            return Some(PpTok::new(t));
                         }
-                        _ => return PpTok::new(t),
+                        _ => return Some(PpTok::new(t)),
                     }
                 }
             }

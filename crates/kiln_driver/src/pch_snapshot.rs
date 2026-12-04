@@ -301,7 +301,9 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// `sema_attribute_independent_class_typedef_only`); typedef alignment for
 /// reflection values and the `TypeContext::reflection_arg_keys` map of
 /// witness-free template arguments (WP-4171).
-pub(crate) const FORMAT_VERSION: u32 = 248;
+/// version 249 (batch50 on top of 248): new pragma diagnostic IDs
+/// (WP-4072: `parse_numeric_udl`, `parse_pragma_max_tokens_*`).
+pub(crate) const FORMAT_VERSION: u32 = 249;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

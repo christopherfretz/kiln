@@ -260,8 +260,6 @@ pub(crate) struct PragmaCx<'x, 'sm> {
     pub interner: &'x Interner,
     pub sm: &'sm SourceManager,
     pub lex_opts: &'x LexOptions,
-    /// The macros defined where the pragma is (a macro-expanded operand).
-    pub macros: &'x kiln_pp::MacroTable,
 }
 
 impl PragmaCx<'_, '_> {
@@ -322,6 +320,12 @@ pub(crate) fn classify(
                 ("clang", "fp") => crate::fp_pragma::clang_fp(cx, loc, &rest[1..], end),
                 ("clang", "attribute") => crate::attr_pragma::classify(cx, loc, &rest[1..], end),
                 ("clang", "optimize") => clang_optimize(cx, loc, &rest[1..], end),
+                ("clang", "max_tokens_here") => {
+                    clang_max_tokens(cx, "max_tokens_here", &rest[1..], end)
+                }
+                ("clang", "max_tokens_total") => {
+                    clang_max_tokens(cx, "max_tokens_total", &rest[1..], end)
+                }
                 // Validated and applied by the preprocessor (`diagnostic`), or
                 // accepted without semantic effect by Kiln.
                 (ns, s) if ParsedIgnoredPragma::from_scoped(ns, s).is_some() => {
@@ -382,20 +386,12 @@ pub(crate) fn classify(
 /// `pack` token. The forms: `()`, `(N)`, `(show)`, `(push|pop [, id]
 /// [, N])`; a malformed one is ignored with clang's warning.
 fn pack(cx: &PragmaCx<'_, '_>, loc: Loc, rest: &[Token], end: Loc) -> Option<Event> {
-    use kiln_sema::pragma_pack::{PackAction, PackAlignArg};
+    use kiln_sema::pragma_pack::PackAction;
     const WHAT: &str = "pack";
     let at = |i: usize| rest.get(i).map_or(end, |t| t.span.lo);
     let kind = |i: usize| rest.get(i).map(|t| t.kind);
-    let num = |i: usize| -> Option<PackAlignArg> {
-        let t = rest.get(i).filter(|t| t.kind == TokKind::PpNumber)?;
-        let text = kiln_lex::spelling(cx.sm, t, cx.lex_opts);
-        let n = kiln_lex::literal::classify_number(&text, cx.lex_opts.std);
-        Some(match n.class {
-            kiln_lex::literal::NumberClass::Integer(i) if i.ud_suffix.is_none() => {
-                PackAlignArg::Int(i.value().and_then(|v| u64::try_from(v).ok()))
-            }
-            _ => PackAlignArg::NotInteger,
-        })
+    let num = |i: usize| -> Option<Token> {
+        rest.get(i).filter(|t| t.kind == TokKind::PpNumber).copied()
     };
     if kind(0) != Some(TokKind::Punct(Punct::LParen)) {
         cx.report_what(DiagId::parse_pragma_expected_lparen, WHAT, at(0));
@@ -953,7 +949,107 @@ fn clang_loop(
     Some(Event::LoopHints { before: Loc::INVALID, hints })
 }
 
+/// `#pragma clang max_tokens_here N` / `#pragma clang max_tokens_total N`
+/// (clang's `PragmaMaxTokensHereHandler` / `PragmaMaxTokensTotalHandler`).
+fn clang_max_tokens(cx: &PragmaCx<'_, '_>, name: &str, rest: &[Token], end: Loc) -> Option<Event> {
+    let Some(first) = rest.first() else {
+        cx.report_what(DiagId::parse_pragma_max_tokens_missing_arg, name, end);
+        return None;
+    };
+    let valid = if first.kind == TokKind::PpNumber {
+        let sp = kiln_lex::spelling(cx.sm, first, cx.lex_opts);
+        let n = kiln_lex::literal::classify_number_in(&sp, cx.lex_opts.std, cx.lex_opts.c);
+        for d in kiln_pp::literal_diags(cx.sm, first, &sp, &n.diags, None, cx.lex_opts) {
+            d.emit(cx.diags);
+        }
+        !n.has_error
+            && matches!(
+                n.class,
+                kiln_lex::literal::NumberClass::Integer(i)
+                    if i.ud_suffix.is_none()
+                        && i.value().and_then(|v| u64::try_from(v).ok()).is_some()
+            )
+    } else {
+        false
+    };
+    if !valid {
+        cx.report_what(DiagId::parse_pragma_max_tokens_expected_int, name, first.span.lo);
+        return None;
+    }
+    if let Some(extra) = rest.get(1) {
+        cx.report_what(DiagId::parse_pragma_extra_tokens, &format!("clang {name}"), extra.span.lo);
+    }
+    None
+}
+
+/// Low 64 bits of an overflowing integer literal, matching clang's
+/// `NumericLiteralParser::GetIntegerValue` wrap-on-overflow behavior.
+fn wrapping_u64(l: &kiln_lex::literal::IntegerLiteral<'_>) -> u64 {
+    let base = match l.radix {
+        kiln_lex::literal::Radix::Binary => 2u64,
+        kiln_lex::literal::Radix::Octal => 8,
+        kiln_lex::literal::Radix::Decimal => 10,
+        kiln_lex::literal::Radix::Hex => 16,
+    };
+    let mut acc = 0u64;
+    for b in l.digits.bytes() {
+        let d = match b {
+            b'0'..=b'9' => u64::from(b - b'0'),
+            b'a'..=b'f' => u64::from(b - b'a' + 10),
+            b'A'..=b'F' => u64::from(b - b'A' + 10),
+            _ => continue,
+        };
+        acc = acc.wrapping_mul(base).wrapping_add(d);
+    }
+    acc
+}
+
 impl Parser<'_, '_> {
+    /// Parses the numeric alignment token of `#pragma pack(...)` (clang's
+    /// `Parser::HandlePragmaPack` calling `Actions.ActOnNumericConstant`):
+    /// diagnoses malformed literals, UDLs, and 64-bit overflows before handing
+    /// the argument to [`kiln_sema::Sema::act_on_pragma_pack`].
+    fn eval_pack_align(&mut self, t: Token) -> Option<kiln_sema::pragma_pack::PackAlignArg> {
+        use kiln_lex::literal::{NumberClass, classify_number_in};
+        use kiln_sema::pragma_pack::PackAlignArg;
+        let sp = self.spelling_of(&t);
+        let n = classify_number_in(&sp, self.std, self.lex_opts.c);
+        self.literal_diags(&t, &sp, &n.diags, None);
+        if n.has_error {
+            return None;
+        }
+        match &n.class {
+            NumberClass::Integer(l) => {
+                if let Some(r) = self.ud_suffix_span(&t, &sp, l.ud_suffix) {
+                    self.emit(self.s.diag(DiagId::parse_numeric_udl, r.lo));
+                    return None;
+                }
+                match kiln_sema::literal::classify_integer_literal(&self.s, l) {
+                    Ok(typed) => {
+                        if let Some(w) = &typed.warning {
+                            let d = w.diag(&self.s, t.span.lo);
+                            self.emit(d);
+                        }
+                        Some(PackAlignArg::Int(u64::try_from(typed.value).ok()))
+                    }
+                    Err(err) => {
+                        let d = err.diag(&self.s, t.span.lo);
+                        self.emit(d);
+                        Some(PackAlignArg::Int(Some(wrapping_u64(l))))
+                    }
+                }
+            }
+            NumberClass::Floating(l) => {
+                if let Some(r) = self.ud_suffix_span(&t, &sp, l.ud_suffix) {
+                    self.emit(self.s.diag(DiagId::parse_numeric_udl, r.lo));
+                    return None;
+                }
+                Some(PackAlignArg::NotInteger)
+            }
+            NumberClass::Invalid => None,
+        }
+    }
+
     /// Acts on a preprocessor event (clang's annotation-token handlers).
     #[allow(clippy::too_many_lines, reason = "exhaustive Event variant dispatch")]
     pub(crate) fn on_event(&mut self, e: Event) {
@@ -972,6 +1068,13 @@ impl Parser<'_, '_> {
         match e {
             Event::ModuleDirective(_) | Event::UnitBegin { .. } | Event::UnitEnd { .. } => {}
             Event::PragmaPack { loc, action, label, align } => {
+                let align = match align {
+                    Some(t) => {
+                        let Some(a) = self.eval_pack_align(t) else { return };
+                        Some(a)
+                    }
+                    None => None,
+                };
                 self.s.act_on_pragma_pack(loc, action, label.as_deref(), align);
             }
             Event::PragmaOptionsAlign { loc, kind } => {

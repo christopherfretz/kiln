@@ -26,6 +26,11 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
     against clang 19 and clang 22 on both `x86_64` and `aarch64`) and
     conformance tests in `tests/conformance/temp.dep.type/`. No PCH/BMI format
     change.
+### Fixed (WP-4072)
+
+- Parser pragma handlers (`pack`, `clang loop`, `unroll`/`nounroll`/`unroll_and_jam`/`nounroll_and_jam`, `GCC unroll`/`nounroll`, `clang attribute`, `weak`, `options align`/`align`, `redefine_extname`, `ms_struct`, `clang fp`, `float_control`, `STDC FENV_ROUND`, `clang optimize`, `clang max_tokens_here`, and `clang max_tokens_total`) now macro-expand operands lazily token-by-token under `PpOptions::parser_pragmas`, stopping where Clang's handler stops so unconsumed trailing tokens are discarded unexpanded without macro argument errors or `__COUNTER__` increments, and yielding pragma markers immediately so diagnostics print in source order (`-E` remains unexpanded).
+- `#pragma pack(...)` now parses its alignment literal through the parser/sema numeric literal path (emitting Clang's 64-bit overflow error, `-Wimplicitly-unsigned-literal` warning, invalid numeric literal errors, and numeric user-defined suffix error, while suppressing them on malformed pragma syntax).
+- `#pragma weak` now lazily macro-expands its identifier operands; `#pragma clang max_tokens_here`, and `#pragma clang max_tokens_total` now diagnose missing, invalid, and extra arguments matching Clang 19 & 22 (PCH snapshot `FORMAT_VERSION` bumped to 249 for the new diagnostic IDs; BMI capsule and BMI image unchanged).
 
 ### Fixed (WP-4392)
 
