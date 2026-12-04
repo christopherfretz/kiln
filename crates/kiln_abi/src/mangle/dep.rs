@@ -2017,6 +2017,11 @@ impl Mangler<'_, '_> {
             // as opposed to the written template-id `C<T>::`) is clang's
             // `case Type::InjectedClassName`: the bare class name without
             // template arguments (`sr1CE5value`, `sr1C2InE1Q`, WP-4303).
+            // Likewise an injected-class-name written without template arguments
+            // (`O::template In<int>::Q` inside `O<T>`) is a simple-id:
+            // clang's `mangleUnresolvedTypeOrSimpleId` writes the bare
+            // record name (`sr1O2InIiEE1Q`), not the specialization's
+            // template arguments (`sr1OIT_E2InIiEE1Q`, WP-4385).
             TypeView::InjectedClassName { pattern, .. } => {
                 let DeclNameView::Identifier(s) = ast.names.view(ast.decls.get(pattern).name())
                 else {
