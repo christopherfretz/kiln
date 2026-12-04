@@ -1550,8 +1550,8 @@ impl Sema<'_, '_> {
             let mut bound: HashSet<WrittenRefId> = HashSet::new();
             let mut recomputed_foreign = 0u16;
             for r in rows {
-                let qualifying =
-                    r.entity.is_some() || r.flags & (SPEC_BUILTIN | SUBST_DEPENDENT) != 0;
+                let qualifying = r.entity.is_some()
+                    || r.flags & (SPEC_BUILTIN | SUBST_DEPENDENT | REF_UNRESOLVED) != 0;
                 if !qualifying {
                     emit_err(
                         at,

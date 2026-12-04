@@ -9598,8 +9598,9 @@ Under a key, an entry has a row when its name bound during the key's
 substitution; an entry the substitution did not reach, or whose name
 did not bind, has none. A name that resolves to nothing fails the
 substitution (§18.14.3), so a committed key of the kinds other than
-`Satisfaction` has an unresolved row (`entity: None`, printed
-`(unresolved)`) only for a failing name written in a requirement (or
+`Satisfaction` has an unresolved row (`entity: None`, `REF_UNRESOLVED` —
+qualifying for §18.14.11 close accounting — printed `(unresolved)`) only for a
+failing name written in a requirement (or
 requires-parameter) of a `requires`-expression: a failing requirement
 evaluates the `requires`-expression to `false` without failing the
 enclosing substitution, and requirements after the first failing

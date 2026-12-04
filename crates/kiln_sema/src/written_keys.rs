@@ -22,9 +22,9 @@
 //! committed with the rows.
 
 use kiln_ast::written_refs::{
-    OuterBoundEntry, PatternNode, QualLink, REF_DEPENDENT, RootSlot, SPEC_BUILTIN, SPEC_DEAD,
-    SUBST_DEPENDENT, SUBST_EXPANDED, SUBST_NO_ACCOUNT, SUBST_UNACCOUNTED_MAX, ScopeRef, SpecMiss,
-    SubstAccountCommit, SubstDelegation, SubstKeyId, SubstKind, SubstOutcome, SubstRef,
+    OuterBoundEntry, PatternNode, QualLink, REF_DEPENDENT, REF_UNRESOLVED, RootSlot, SPEC_BUILTIN,
+    SPEC_DEAD, SUBST_DEPENDENT, SUBST_EXPANDED, SUBST_NO_ACCOUNT, SUBST_UNACCOUNTED_MAX, ScopeRef,
+    SpecMiss, SubstAccountCommit, SubstDelegation, SubstKeyId, SubstKind, SubstOutcome, SubstRef,
     WrittenRefId, WrittenRefs,
 };
 use kiln_ast::{ArgListId, DeclId, ExprId, RawId};
@@ -225,10 +225,12 @@ impl KeyScopes {
     }
 }
 
-/// Whether a keyed row qualifies to bind its pattern entry (§6.1).
+/// Whether a keyed row qualifies to bind its pattern entry (§6.1): entity
+/// present, `SPEC_BUILTIN`, `SUBST_DEPENDENT`, or `REF_UNRESOLVED` (a failing
+/// name inside a requirement of a `requires`-expression, WP-4254).
 #[inline]
 pub(crate) fn is_qualifying_subst_row(row: &SubstRef) -> bool {
-    row.entity.is_some() || row.flags & (SPEC_BUILTIN | SUBST_DEPENDENT) != 0
+    row.entity.is_some() || row.flags & (SPEC_BUILTIN | SUBST_DEPENDENT | REF_UNRESOLVED) != 0
 }
 
 /// Where the rows of a dependent name resolved now go (§18.14.3): the
@@ -903,7 +905,7 @@ impl Sema<'_, '_> {
                 routes: None,
                 udir: None,
                 naming_class: None,
-                flags: 0,
+                flags: REF_UNRESOLVED,
                 how: kiln_ast::written_refs::RefLookup::None,
             };
             let _ = self.key_scope_push(scope, row);
@@ -1426,7 +1428,7 @@ mod tests {
             assert_eq!(rows.len(), 1);
             assert_eq!(rows[0].entry, w1);
             assert_eq!(rows[0].entity, None);
-            assert_eq!(rows[0].flags, 0);
+            assert_eq!(rows[0].flags, super::REF_UNRESOLVED);
             // Outside a requirement, the same helper still poisons.
             let args2 =
                 s.ast.types.arg_list(&[kiln_ast::types::TemplateArg::ty(kiln_ast::QualType::INT)]);
