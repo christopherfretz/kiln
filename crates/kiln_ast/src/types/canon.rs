@@ -677,6 +677,21 @@ impl TypeContext {
         info: FuncInfo,
         exc: ExcSpec,
     ) -> QualType {
+        self.function_with_flags(ret, params, info, exc, TypeFlags::NONE)
+    }
+
+    /// [`Self::function`] with extra type flags on the sugared node (for
+    /// example `TypeFlags::INSTANTIATION_DEPENDENT` when `exc` is a
+    /// non-value-dependent `noexcept(expr)` whose operand is
+    /// instantiation-dependent, CWG 1558). The canonical type is unaffected.
+    pub fn function_with_flags(
+        &mut self,
+        ret: QualType,
+        params: &[QualType],
+        info: FuncInfo,
+        exc: ExcSpec,
+        extra_flags: TypeFlags,
+    ) -> QualType {
         let t: TypeId = {
             let dyn_types: Vec<QualType> = match exc {
                 ExcSpec::Dynamic(l) => self.type_list_types(l).to_vec(),
@@ -685,7 +700,7 @@ impl TypeContext {
             let Some(exc_key) = Self::exc_key(exc, &dyn_types) else {
                 return self.exhaust().into();
             };
-            let mut flags = self.qflags(ret);
+            let mut flags = self.qflags(ret) | extra_flags;
             for &p in params {
                 flags |= self.qflags(p);
             }
@@ -706,9 +721,19 @@ impl TypeContext {
                     params.iter().map(|&p| ctx.canonical(p).without_quals()).collect();
                 let cinfo = info.with_trailing_return(false);
                 let cexc = ctx.canonical_exc(exc);
-                let same =
-                    cret == ret && cparams.as_slice() == params && cinfo == info && cexc == exc;
-                (!same).then(|| Self::uq(ctx.function(cret, &cparams, cinfo, cexc)))
+                let same = cret == ret
+                    && cparams.as_slice() == params
+                    && cinfo == info
+                    && cexc == exc
+                    && extra_flags == TypeFlags::NONE;
+                (!same).then(|| {
+                    let c = Self::uq(ctx.function(cret, &cparams, cinfo, cexc));
+                    if let ExcSpec::NoexceptExpr { expr, value: NoexceptValue::Dependent(_) } = exc
+                    {
+                        ctx.note_expr_origin(c.ty(), expr);
+                    }
+                    c
+                })
             })
         };
         if !self.opts.noexcept_in_type

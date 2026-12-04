@@ -239,6 +239,7 @@ impl Cg<'_> {
 
     /// clang `EmitCheckSourceLocation`: `{ ptr file, i32 line, i32 col }`
     /// of `loc`'s presumed position (`{ null, 0, 0 }` without one).
+    #[expect(clippy::disallowed_methods, reason = "position: ubsan runtime diagnostic")]
     pub(crate) fn ub_loc(&mut self, loc: Option<Loc>) -> R<Value> {
         let p = match (self.sm, loc) {
             (Some(sm), Some(l)) => {

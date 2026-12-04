@@ -266,10 +266,12 @@ pub struct PpOptions {
     /// directives are consumed and imports performed (spec/modules.md).
     pub modules: Option<crate::ModuleOptions>,
     /// The parser runs on this stream: pragmas whose parser handlers expand
-    /// macros in clang (`pack`, `clang attribute`, and the loop hints
-    /// `unroll`, `nounroll`, `unroll_and_jam`, `nounroll_and_jam`,
-    /// `GCC unroll`, `GCC nounroll`, `clang loop`) macro-expand their tokens;
-    /// `-E` keeps them unexpanded (spec/parse.md "Loop hints").
+    /// macros in clang (`pack`, `comment`, `unused`, `clang attribute`,
+    /// `clang optimize`, and the loop hints `unroll`, `nounroll`,
+    /// `unroll_and_jam`, `nounroll_and_jam`, `GCC unroll`, `GCC nounroll`,
+    /// `clang loop`) macro-expand their tokens; `-E` keeps them unexpanded
+    /// (and expands `omp` only under `-E`, not during compilation without
+    /// `-fopenmp`; spec/parse.md "Loop hints").
     pub parser_pragmas: bool,
     /// `-f[no-]char8_t`: a `u8` character literal in `#if` is unsigned
     /// as `char8_t` (`None`: from C++20 on).
@@ -333,6 +335,11 @@ pub struct PpOptions {
     /// [`PpRecordScope::Full`]. Default: off. Changes no token,
     /// diagnostic or location.
     pub shadow: Option<Shadow>,
+    /// Record every `#` directive (active and inside skipped conditional
+    /// groups) and every `_Pragma(...)` operator in execution order
+    /// ([`crate::Preprocessor::observed_directives`], WP-3994). Default: off.
+    /// Changes no token, diagnostic, or location.
+    pub record_directives: bool,
 }
 
 impl PpOptions {
@@ -371,6 +378,7 @@ impl PpOptions {
             pp_record_resolve_skipped: false,
             builtin_literals: false,
             shadow: None,
+            record_directives: false,
         }
     }
 

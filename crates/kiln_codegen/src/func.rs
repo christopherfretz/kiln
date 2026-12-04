@@ -211,6 +211,9 @@ pub(crate) struct Fx {
     /// The call expression being emitted, for diagnostics of the call
     /// lowering itself (WP-810).
     pub call_loc: Option<Loc>,
+    /// clang's `getExprLoc` of the call expression being emitted: the
+    /// `!srcloc` of a call of a function with `"dontcall-*"` (WP-4308).
+    pub call_expr_loc: Option<Loc>,
     /// The `(real, imag)` value of the last call returning `_Complex`
     /// (`call_vals_to` returns no scalar for it; spec/codegen.md §3.12).
     pub cx_ret: Option<(V, V)>,
@@ -359,6 +362,7 @@ impl Fx {
             mustprogress: true,
             vector_width: 0,
             call_loc: None,
+            call_expr_loc: None,
             cx_ret: None,
             cx_promoted: false,
             calls: Vec::new(),

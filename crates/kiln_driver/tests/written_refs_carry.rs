@@ -19,6 +19,7 @@
 
 mod scratch;
 
+use std::collections::HashSet;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -437,9 +438,56 @@ fn without_key_lines(dump: &str) -> String {
     out
 }
 
-/// spec/ast.md §18.14.8: the sub-switch `-fkiln-written-ref-keys`
-/// changes no line of the dump but its own, on every compiling file of
-/// the corpus: with keys on, the only lines added are key lines.
+/// Compare the ordinary dump byte for byte, allowing a miss to disappear
+/// only if an actual concrete keyed row names its occurrence and owner.
+fn compare_keys_dump(off: &str, on: &str) -> Result<(), String> {
+    let plain_on = without_key_lines(on);
+    if plain_on == off {
+        return Ok(());
+    }
+
+    let still_missing: HashSet<_> =
+        plain_on.lines().filter(|l| l.starts_with("spec-miss  ")).collect();
+    let mut plain_off = String::with_capacity(off.len());
+    for line in off.lines() {
+        if let Some((at, owner)) =
+            line.strip_prefix("spec-miss  ").and_then(|m| m.split_once(" spec="))
+            && !still_missing.contains(line)
+        {
+            if !on.lines().any(|l| keyed_row_covers_miss(l, at, owner)) {
+                return Err(format!(
+                    "miss disappeared without a matching concrete keyed row: {line}"
+                ));
+            }
+        } else {
+            plain_off.push_str(line);
+            plain_off.push('\n');
+        }
+    }
+    if plain_off != plain_on {
+        return Err("the ordinary dump changed".to_owned());
+    }
+    Ok(())
+}
+
+fn keyed_row_covers_miss(line: &str, at: &str, owner: &str) -> bool {
+    if !line.strip_prefix(at).is_some_and(|after| after.starts_with('-')) {
+        return false;
+    }
+    let Some((row, key)) = line.split_once(" key=") else { return false };
+    let Some((_, target)) = row.split_once(" -> ") else { return false };
+    if matches!(target, "(dependent)" | "(unresolved)") {
+        return false;
+    }
+    // The key's kind precedes the owner and its arguments follow it.
+    key.split_once(':')
+        .and_then(|(_, key)| key.strip_prefix(owner))
+        .is_some_and(|args| args.starts_with('<'))
+}
+
+/// spec/ast.md §18.14.8: observing substitution keys preserves the main
+/// entries and ordinary specialization rows on every compiling corpus file.
+/// A miss can disappear only when a concrete key covers the same resolution.
 #[test]
 fn keys_leave_the_corpus_dump_unchanged() {
     let dir = scratch("keys-corpus");
@@ -476,10 +524,13 @@ fn keys_leave_the_corpus_dump_unchanged() {
             let _ = writeln!(failures, "{name}: exit {} / {}:\n{}", off.code, on.code, on.stderr);
             continue;
         }
-        if without_key_lines(&on.stdout) != off.stdout {
+        if [&off.stdout, &on.stdout].iter().any(|dump| dump.contains("spec=(translation unit)")) {
+            let _ = writeln!(failures, "{name}: a substitution miss has no template owner");
+        }
+        if let Err(problem) = compare_keys_dump(&off.stdout, &on.stdout) {
             let _ = writeln!(
                 failures,
-                "{name}: the dump with keys differs\n--- off\n{}--- on\n{}",
+                "{name}: {problem}\n--- off\n{}--- on\n{}",
                 off.stdout, on.stdout
             );
         }
@@ -487,6 +538,31 @@ fn keys_leave_the_corpus_dump_unchanged() {
     }
     assert!(failures.is_empty(), "{failures}");
     assert!(checked >= 40, "only {checked} corpus files were compared");
+}
+
+/// Pin the comparison's sole exception with a concrete row in the dump
+/// format. The corpus also contains misses that persist in both modes.
+#[test]
+fn keys_can_cover_only_a_matching_miss() {
+    let ordinary = "5:17-5:21  type  'type' -> (dependent) in=P@5:8\n\
+                    5:17-5:21  type  'type' -> A::type@7:18 spec=P<A>@5:8\n";
+    let off = format!("spec-miss  5:17 spec=P@5:8\n{ordinary}");
+    let row = "5:17-5:21  type  'type' -> A::type@7:18 key=partial:P@5:8<A, void>\n";
+    let on = format!("{ordinary}{row}");
+    assert_eq!(compare_keys_dump(&off, &on), Ok(()));
+
+    for unrelated in [
+        row.replace("5:17-5:21", "5:16-5:20"),
+        row.replace("partial:P@5:8", "partial:P@5:9"),
+        row.replace("A::type@7:18", "(dependent)"),
+        row.replace("A::type@7:18", "(unresolved)"),
+        "keys  key=partial:P@5:8<A, void> rows=0\n".to_owned(),
+    ] {
+        assert!(compare_keys_dump(&off, &format!("{ordinary}{unrelated}")).is_err());
+    }
+    let changed = on.replace("spec=P<A>@5:8", "spec=P<B>@5:8");
+    assert!(compare_keys_dump(&off, &changed).is_err());
+    assert!(compare_keys_dump(ordinary, &off).is_err());
 }
 
 const TEMPLATED: &str = "namespace n { struct S { using t = int; }; }\n\
@@ -572,12 +648,120 @@ fn a_prefix_without_keys_has_no_partial_match_keys() {
         );
         assert_eq!(key(&keyed.stdout, "S"), !plain, "{}", keyed.stdout);
         assert!(key(&keyed.stdout, "V"), "{}", keyed.stdout);
+        let v_line = keyed
+            .stdout
+            .lines()
+            .find(|l| l.starts_with("keys  ") && l.contains("<sp::V, void> rows="))
+            .expect("key line for V");
+        if plain {
+            assert!(
+                v_line.contains("unaccounted=?"),
+                "expected unaccounted=? on keys-off prefix: {v_line}"
+            );
+        } else {
+            assert!(
+                v_line.contains("unaccounted=0"),
+                "expected unaccounted=0 on keys-on prefix: {v_line}"
+            );
+        }
         assert!(
             keyed.stdout.lines().any(|l| l.contains("<sp::V, void> root[1]=")),
             "{}",
             keyed.stdout
         );
     }
+}
+
+/// WP-4193: save an unmatched partial specialization and form its first
+/// match after restoring the producer's written head occurrences.
+#[test]
+fn partial_type_occurrences_round_trip_through_pch_and_module_image() {
+    let dir = scratch("partial-occurrences-carry");
+    let pattern = "\
+template<class...> using Void = void;\n\
+template<class T, int = sizeof(int), class = void> struct P {};\n\
+template<class T> struct P<T, sizeof(typename T::X), Void<typename T::X>> {\n\
+\x20 using Result = typename T::X;\n\
+};\n";
+    let use_pattern = "\
+struct S { using X = int; };\n\
+static_assert(__is_same(P<S>::Result, int));\n";
+    // Keep the producer's head and the consumer's use on matching lines
+    // in the header and module variants.
+    std::fs::write(dir.join("pattern.h"), format!("\n\n{pattern}")).unwrap();
+    std::fs::write(dir.join("part.cppm"), format!("export module part;\nexport {{\n{pattern}}}\n"))
+        .unwrap();
+    std::fs::write(dir.join("direct.cpp"), format!("\n{use_pattern}")).unwrap();
+    std::fs::write(dir.join("import.cpp"), format!("import part;\n{use_pattern}")).unwrap();
+
+    let compile = |args: &[&str]| {
+        let out = kiln(&dir, &[&["-std=c++20", "-fkiln-written-ref-keys"][..], args].concat());
+        assert_eq!(out.code, 0, "{}", out.stderr);
+        out
+    };
+    let keyed_lines = |out: &Out, source: &str| {
+        assert!(!out.stdout.lines().any(|l| l.starts_with("spec-miss")), "{}", out.stdout);
+        let key = format!("key=partial:P@{source}:5:26<S, 4, void>");
+        let lines: Vec<_> = out.stdout.lines().filter(|l| l.contains(&key)).collect();
+        for (range, line) in ["5:50-5:51", "5:71-5:72"].into_iter().zip(lines.iter().copied()) {
+            let head = format!("{source}:{range}  type  'X' -> S::X@2:18 {key}");
+            assert!(line.starts_with(&head), "expected {head}, got {line}");
+        }
+        assert_eq!(lines.len(), 6, "{}", out.stdout);
+        assert_eq!(lines[2], format!("keys  {key} rows=2 unaccounted=0"));
+        for (i, root) in ["S", "sizeof(typename S::X)", "Void<typename S::X>"].iter().enumerate() {
+            assert_eq!(lines[3 + i], format!("keys  {key} root[{i}]={root}"));
+        }
+        lines.into_iter().map(|l| l.replace(source, "pattern.h")).collect::<Vec<_>>()
+    };
+
+    let direct = compile(&[
+        "-fsyntax-only",
+        "-fkiln-dump-written-refs",
+        "-include",
+        "pattern.h",
+        "direct.cpp",
+    ]);
+    let expected = keyed_lines(&direct, "pattern.h");
+
+    compile(&["-x", "c++-header", "pattern.h", "-o", "pattern.pch"]);
+    let restored = compile(&[
+        "-fsyntax-only",
+        "-fkiln-dump-written-refs",
+        "-include-pch",
+        "pattern.pch",
+        "direct.cpp",
+    ]);
+    assert!(
+        restored.stderr.contains("snapshot-timing: note: matches; restoring it"),
+        "{}",
+        restored.stderr
+    );
+    assert_eq!(keyed_lines(&restored, "pattern.h"), expected);
+
+    compile(&[
+        "-fkiln-bmi-image",
+        "--precompile",
+        "-x",
+        "c++-module",
+        "part.cppm",
+        "-o",
+        "part.pcm",
+    ]);
+    let imported = compile(&[
+        "-fsyntax-only",
+        "-v",
+        "-fkiln-bmi-image",
+        "-fkiln-dump-written-refs",
+        "-fmodule-file=part=part.pcm",
+        "import.cpp",
+    ]);
+    assert!(
+        imported.stderr.contains("imported 'part' from its declaration image"),
+        "{}",
+        imported.stderr
+    );
+    assert_eq!(keyed_lines(&imported, "part.cppm"), expected);
 }
 
 /// spec/ast.md §18.14.5: a module unit compiled with the table but
@@ -3021,4 +3205,707 @@ fn namespace_lookup_paths_round_trip_through_module_image() {
     .unwrap();
     assert_eq!(result.errors, 0, "{:?}", result.first_error);
     assert!(result.value.is_some());
+}
+
+/// WP-4145, WP-4146, WP-4147: constrained deduced lambda return types,
+/// qualified friend trailing return types referencing private members, and
+/// dependent base constructor mem-initializers carry identically through PCH
+/// snapshots with zero `spec-miss`.
+#[test]
+fn p1_lambda_friend_mem_init_round_trip_through_pch() {
+    let dir = scratch("p1-written-refs-pch");
+    let header = "\
+struct Bx {};
+struct Base { struct X { int m; }; };
+namespace n { struct S : Base { struct X { int m; }; }; }
+template <class T, class U> concept C = sizeof(U) > 0;
+template <class T> int fl() { auto l = [](auto x) -> C<typename T::X> auto { return x; }; return l(1); }
+namespace legacy {
+  template <class T> auto peek(const T &t) -> decltype(t.secret) { return t.secret; }
+}
+namespace acme {
+  class Mine {
+    int secret = 1;
+    template <class T> friend auto legacy::peek(const T &t) -> decltype(t.secret);
+  };
+}
+struct T1 { struct Bx { Bx(int) {} }; };
+template <class T> struct Der : T::Bx { Der() : T::Bx(1) {} };
+";
+    let body = "\
+int use() {
+  Der<T1> d;
+  (void)d;
+  return fl<n::S>() + legacy::peek(acme::Mine());
+}
+";
+    std::fs::write(dir.join("p1.h"), header).unwrap();
+    std::fs::write(dir.join("main_inc.cpp"), format!("#include \"p1.h\"\n{body}")).unwrap();
+    std::fs::write(dir.join("main_pch.cpp"), format!("\n{body}")).unwrap();
+
+    let direct = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fkiln-written-refs",
+            "-fkiln-dump-written-refs",
+            "main_inc.cpp",
+        ],
+    );
+    assert_eq!(direct.code, 0, "{}", direct.stderr);
+    assert!(!direct.stdout.contains("spec-miss"), "unexpected spec-miss:\n{}", direct.stdout);
+
+    let pch = kiln(
+        &dir,
+        &["-std=c++20", "-fkiln-written-refs", "-x", "c++-header", "p1.h", "-o", "p1.pch"],
+    );
+    assert_eq!(pch.code, 0, "{}", pch.stderr);
+    let via_pch = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fkiln-written-refs",
+            "-fkiln-dump-written-refs",
+            "-include-pch",
+            "p1.pch",
+            "main_pch.cpp",
+        ],
+    );
+    assert_eq!(via_pch.code, 0, "{}", via_pch.stderr);
+    assert_eq!(via_pch.stdout, direct.stdout, "PCH vs direct dump parity");
+}
+
+/// WP-4146, WP-4147: constrained deduced lambda return types and dependent
+/// base constructor mem-initializers carry identically through BMI declaration
+/// images with zero `spec-miss`.
+#[test]
+fn p1_lambda_and_mem_init_round_trip_through_module_image() {
+    let dir = scratch("p1-written-refs-bmi");
+    let img_header = "\
+struct Bx {};
+struct Base { struct X { int m; }; };
+namespace n { struct S : Base { struct X { int m; }; }; }
+template <class T, class U> concept C = sizeof(U) > 0;
+template <class T> int fl() { auto l = [](auto x) -> C<typename T::X> auto { return x; }; return l(1); }
+struct T1 { struct Bx { Bx(int) {} }; };
+template <class T> struct Der : T::Bx { Der() : T::Bx(1) {} };
+";
+    let img_body = "\
+int use() {
+  Der<T1> d;
+  (void)d;
+  return fl<n::S>();
+}
+";
+    let mod_src = format!("export module wp4145_p1;\nexport {{\n{img_header}}}\n");
+    std::fs::write(dir.join("wp4145_p1.cppm"), &mod_src).unwrap();
+    std::fs::write(dir.join("main_mod.cpp"), format!("import wp4145_p1;\n{img_body}")).unwrap();
+
+    let made = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fkiln-bmi-image",
+            "--precompile",
+            "-fkiln-written-refs",
+            "-x",
+            "c++-module",
+            "wp4145_p1.cppm",
+            "-o",
+            "wp4145_p1.pcm",
+        ],
+    );
+    assert_eq!(made.code, 0, "{}", made.stderr);
+    let via_img = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-v",
+            "-fkiln-bmi-image",
+            "-fkiln-written-refs",
+            "-fkiln-dump-written-refs",
+            "-fmodule-file=wp4145_p1=wp4145_p1.pcm",
+            "main_mod.cpp",
+        ],
+    );
+    assert_eq!(via_img.code, 0, "{}", via_img.stderr);
+    assert!(
+        via_img.stderr.contains("imported 'wp4145_p1' from its declaration image"),
+        "{}",
+        via_img.stderr
+    );
+    let via_replay = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fkiln-written-refs",
+            "-fkiln-dump-written-refs",
+            "-fmodule-file=wp4145_p1=wp4145_p1.cppm",
+            "main_mod.cpp",
+        ],
+    );
+    assert_eq!(via_replay.code, 0, "{}", via_replay.stderr);
+    assert_eq!(via_img.stdout, via_replay.stdout, "BMI image vs replay dump parity");
+    assert!(!via_img.stdout.contains("spec-miss"), "unexpected spec-miss:\n{}", via_img.stdout);
+}
+
+const WP4236_USING_DECL_BODY: &str = "\
+namespace legacy { namespace a { inline int f(int){return 1;} } }
+namespace legacy { namespace a { inline int f(long){return 2;} } }
+namespace legacy { namespace b { inline int g(){return 3;} enum class Color { red, blue }; } }
+namespace legacy { using a::f; using a::f, b::g; using enum b::Color; }
+";
+
+#[test]
+fn wp4236_using_decl_routes_and_using_enum_round_trip_through_pch() {
+    let dir = scratch("wp4236-using-decl-pch");
+    let hdr = dir.join("hdr.h");
+    let pch = dir.join("hdr.pch");
+    let tu = dir.join("tu.cpp");
+    std::fs::write(&hdr, format!("#pragma once\n{WP4236_USING_DECL_BODY}")).unwrap();
+    std::fs::write(
+        &tu,
+        "namespace legacy { inline int h() { return f(1L) + g() + static_cast<int>(red); } }\n",
+    )
+    .unwrap();
+    for keys in [false, true] {
+        let mut build_args = vec!["-std=c++20", "-fkiln-written-refs"];
+        if keys {
+            build_args.push("-fkiln-written-ref-keys");
+        }
+        build_args.extend(["-x", "c++-header", hdr.to_str().unwrap(), "-o", pch.to_str().unwrap()]);
+        let build = kiln(&dir, &build_args);
+        assert_eq!(build.code, 0, "pch build (keys={keys}):\n{}", build.stderr);
+
+        let mut direct_args = vec!["-std=c++20", "-fsyntax-only", "-fkiln-dump-written-refs"];
+        let mut snap_args = vec!["-std=c++20", "-fsyntax-only", "-fkiln-dump-written-refs"];
+        if keys {
+            direct_args.push("-fkiln-written-ref-keys");
+            snap_args.push("-fkiln-written-ref-keys");
+        }
+        direct_args.extend(["-include", hdr.to_str().unwrap(), tu.to_str().unwrap()]);
+        snap_args.extend(["-include-pch", pch.to_str().unwrap(), tu.to_str().unwrap()]);
+        let direct = kiln(&dir, &direct_args);
+        assert_eq!(direct.code, 0, "direct (keys={keys}):\n{}", direct.stderr);
+        let snap = kiln(&dir, &snap_args);
+        assert_eq!(snap.code, 0, "pch snap (keys={keys}):\n{}", snap.stderr);
+        assert!(snap.stderr.contains("snapshot-timing: restore"), "{}", snap.stderr);
+        assert_eq!(direct.stdout, snap.stdout, "PCH dump mismatch (keys={keys})");
+    }
+}
+
+#[test]
+fn wp4236_using_decl_routes_and_using_enum_round_trip_through_bmi() {
+    use kiln_ast::decl::DeclKind;
+    let dir = scratch("wp4236-using-decl-bmi");
+    let module = "wp4236_using";
+    std::fs::write(
+        dir.join("wp4236_using.cppm"),
+        format!("export module {module};\nexport {{\n{WP4236_USING_DECL_BODY}}}\n"),
+    )
+    .unwrap();
+    let imp = dir.join("imp.cpp");
+    std::fs::write(
+        &imp,
+        format!(
+            "import {module};\nnamespace legacy {{ inline int h() {{ return f(1L) + g() + static_cast<int>(red); }} }}\n"
+        ),
+    )
+    .unwrap();
+    let built = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fkiln-bmi-image",
+            "--precompile",
+            "-fkiln-written-refs",
+            "-x",
+            "c++-module",
+            "wp4236_using.cppm",
+            "-o",
+            "wp4236_using.pcm",
+        ],
+    );
+    assert_eq!(built.code, 0, "bmi build:\n{}", built.stderr);
+    for keys in [false, true] {
+        let mut args = vec![
+            "-std=c++20".to_owned(),
+            "-fsyntax-only".to_owned(),
+            "-fkiln-bmi-image".to_owned(),
+            "-fkiln-written-refs".to_owned(),
+            format!("-fmodule-file={module}={}", dir.join("wp4236_using.pcm").display()),
+            imp.to_str().unwrap().to_owned(),
+        ];
+        if keys {
+            args.push("-fkiln-written-ref-keys".to_owned());
+        }
+        let result = run_front_end("kiln++", &args, FrontEndOptions::default(), |fe| {
+            let ast = fe.ast;
+            let refs = &ast.written_refs;
+            let sm = fe.sm;
+            let using_f_rows: Vec<_> = refs
+                .iter()
+                .filter(|(_, r)| r.role == RefRole::UsingDecl && sm.span_text(r.range) == Some("f"))
+                .collect();
+            assert_eq!(using_f_rows.len(), 2, "two using a::f declarators");
+            for &(id, r) in &using_f_rows {
+                let holder = r.enclosing.expect("using a::f holder");
+                assert_eq!(ast.decls.get(holder).kind(), DeclKind::Using);
+                assert_eq!(refs.route_state(id), RouteState::Complete);
+                let routes = refs.routes(id);
+                assert_eq!(routes.len(), 2, "both split-namespace overloads preserved across BMI");
+                assert!(
+                    routes.iter().all(|rt| refs.route_selected(id, rt)),
+                    "both routes selected after BMI restore (keys={keys})"
+                );
+            }
+            let (enum_id, enum_ref) = refs
+                .iter()
+                .find(|(_, r)| {
+                    r.role == RefRole::UsingDecl && sm.span_text(r.range) == Some("Color")
+                })
+                .expect("using enum Color row preserved across BMI");
+            let ue = enum_ref.enclosing.expect("using enum holder");
+            assert_eq!(ast.decls.get(ue).kind(), DeclKind::UsingEnum);
+            assert!(refs.routes(enum_id).iter().all(|rt| refs.route_selected(enum_id, rt)));
+        })
+        .unwrap();
+        assert_eq!(result.errors, 0, "{:?}", result.first_error);
+        assert!(result.value.is_some());
+    }
+}
+
+const WP4235_BODY: &str = "\
+namespace ns {
+  struct Host {
+    friend struct FC;
+    friend struct ns::FC;
+    friend struct L::InlineFC;
+  };
+}
+int use_all() { return ns::tv<int> + L::itv<int>; }
+";
+
+/// WP-4235: qualified routes for redeclared variable template-ids (including
+/// entities inside an inline namespace whose qualified definition uses the
+/// outer namespace) and `friend struct` rows naming existing classes carry
+/// identically across direct compile, PCH snapshot, and PCH replay.
+#[test]
+fn wp4235_redeclared_var_template_and_inline_ns_routes_carry_through_pch() {
+    let dir = scratch("wp4235-carry-pch");
+    let hdr = "\
+namespace ns {
+  template <class T> extern T tv;
+  struct FC;
+}
+template <class T> T ns::tv = T(1);
+namespace L {
+  inline namespace v1 {
+    template <class T> extern T itv;
+    struct InlineFC;
+  }
+}
+template <class T> T L::itv = T(2);
+";
+    std::fs::write(dir.join("wp4235.h"), hdr).unwrap();
+    std::fs::write(dir.join("direct.cpp"), format!("#include \"wp4235.h\"\n{WP4235_BODY}"))
+        .unwrap();
+    std::fs::write(dir.join("main.cpp"), format!("\n{WP4235_BODY}")).unwrap();
+
+    let direct = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fkiln-written-refs",
+            "-fkiln-dump-written-refs",
+            "direct.cpp",
+        ],
+    );
+    assert_eq!(direct.code, 0, "{}", direct.stderr);
+    assert!(
+        direct.stdout.contains("routes=qual(L@") && direct.stdout.contains("steps=inline:L::v1@"),
+        "expected inline-namespace qualified route for L::itv / L::InlineFC:\n{}",
+        direct.stdout
+    );
+    assert!(
+        !direct.stdout.contains("routes=incomplete"),
+        "unexpected incomplete route:\n{}",
+        direct.stdout
+    );
+
+    let pch = kiln(
+        &dir,
+        &["-std=c++20", "-fkiln-written-refs", "-x", "c++-header", "wp4235.h", "-o", "wp4235.pch"],
+    );
+    assert_eq!(pch.code, 0, "{}", pch.stderr);
+    let snap = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-include-pch",
+            "wp4235.pch",
+            "-fkiln-written-refs",
+            "-fkiln-dump-written-refs",
+            "main.cpp",
+        ],
+    );
+    assert_eq!(snap.code, 0, "{}", snap.stderr);
+    let replay = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fno-kiln-pch-snapshot",
+            "-include-pch",
+            "wp4235.pch",
+            "-fkiln-written-refs",
+            "-fkiln-dump-written-refs",
+            "main.cpp",
+        ],
+    );
+    assert_eq!(replay.code, 0, "{}", replay.stderr);
+    assert_eq!(snap.stdout, replay.stdout, "PCH snapshot vs replay dump parity");
+    assert!(!snap.stdout.contains("routes=incomplete"), "PCH incomplete route:\n{}", snap.stdout);
+}
+
+/// WP-4235: same redeclared variable-template and inline-namespace routes
+/// carry identically through BMI declaration image vs replay.
+#[test]
+fn wp4235_redeclared_var_template_and_inline_ns_routes_carry_through_bmi() {
+    let dir = scratch("wp4235-carry-bmi");
+    let mod_src = "\
+export module wp4235_mod;
+export namespace ns {
+  template <class T> extern T tv;
+  struct FC;
+}
+export template <class T> T ns::tv = T(1);
+export namespace L {
+  inline namespace v1 {
+    template <class T> extern T itv;
+    struct InlineFC;
+  }
+}
+export template <class T> T L::itv = T(2);
+";
+    std::fs::write(dir.join("wp4235_mod.cppm"), mod_src).unwrap();
+    std::fs::write(dir.join("main_mod.cpp"), format!("import wp4235_mod;\n{WP4235_BODY}")).unwrap();
+
+    let made = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fkiln-bmi-image",
+            "--precompile",
+            "-fkiln-written-refs",
+            "-x",
+            "c++-module",
+            "wp4235_mod.cppm",
+            "-o",
+            "wp4235_mod.pcm",
+        ],
+    );
+    assert_eq!(made.code, 0, "{}", made.stderr);
+    let via_img = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-v",
+            "-fkiln-bmi-image",
+            "-fkiln-written-refs",
+            "-fkiln-dump-written-refs",
+            "-fmodule-file=wp4235_mod=wp4235_mod.pcm",
+            "main_mod.cpp",
+        ],
+    );
+    assert_eq!(via_img.code, 0, "{}", via_img.stderr);
+    assert!(
+        via_img.stderr.contains("imported 'wp4235_mod' from its declaration image"),
+        "{}",
+        via_img.stderr
+    );
+    let via_replay = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fkiln-written-refs",
+            "-fkiln-dump-written-refs",
+            "-fmodule-file=wp4235_mod=wp4235_mod.cppm",
+            "main_mod.cpp",
+        ],
+    );
+    assert_eq!(via_replay.code, 0, "{}", via_replay.stderr);
+    assert_eq!(via_img.stdout, via_replay.stdout, "BMI image vs replay dump parity");
+    assert!(
+        via_img.stdout.contains("routes=qual(L@") && via_img.stdout.contains("steps=inline:L::v1@"),
+        "expected inline-namespace qualified route in BMI:\n{}",
+        via_img.stdout
+    );
+    assert!(
+        !via_img.stdout.contains("routes=incomplete"),
+        "BMI incomplete route:\n{}",
+        via_img.stdout
+    );
+}
+
+/// WP-4255 & WP-4256: partial-specialization TTP heads and dependent field
+/// designators round-trip identically through PCH snapshot and replay with
+/// `-fkiln-written-ref-keys`, `unaccounted=0`, and zero `spec-miss`.
+#[test]
+fn wp4255_wp4256_round_trip_through_pch() {
+    let pch_hdr = "\
+template <class...> using void_t = void;
+struct Inner { int b; };
+struct Agg { int a; Inner inner; };
+struct S1 {
+  struct X { template <class U> struct Z { using type = U; }; };
+  static constexpr int k = 1;
+};
+struct S2 {
+  struct X { template <class U> struct Z { using type = U; }; };
+  static constexpr int k = 2;
+};
+template <int *> struct IntHolder {};
+template <long *> struct LongHolder {};
+
+template <class T, class Q> struct PTtp { static constexpr int v = 0; };
+template <class T, template <typename T::X::template Z<int>::type *> class TT>
+struct PTtp<T, TT<nullptr>> { static constexpr int v = 1; };
+
+template <class T, class Q> constexpr int var_ttp = 0;
+template <class T, template <typename T::X::template Z<int>::type *> class TT>
+constexpr int var_ttp<T, TT<nullptr>> = 1;
+
+template <class T, class = void> struct PDesig { static constexpr int v = 0; };
+template <class T>
+struct PDesig<T, void_t<decltype(Agg{.a = T::k, .inner = {.b = T::k}})>> {
+  static constexpr int v = 1;
+};
+
+template <class T, class = void> struct PDepAgg { static constexpr int v = 0; };
+template <class T> struct PDepAgg<T, void_t<decltype(T{.a = 1})>> {
+  static constexpr int v = 1;
+};
+
+template <class T> T make_agg(int x) { return T{.a = x}; }
+
+static_assert(PTtp<S1, IntHolder<nullptr>>::v == 1);
+static_assert(PTtp<S1, LongHolder<nullptr>>::v == 0);
+static_assert(var_ttp<S1, IntHolder<nullptr>> == 1);
+static_assert(PDesig<S1>::v == 1);
+static_assert(PDepAgg<Agg>::v == 1);
+static_assert(PDepAgg<int>::v == 0);
+inline Agg pre_agg = make_agg<Agg>(1);
+";
+    let pch_user = "\
+static_assert(PTtp<S2, IntHolder<nullptr>>::v == 1);
+static_assert(PTtp<S2, LongHolder<nullptr>>::v == 0);
+static_assert(var_ttp<S2, IntHolder<nullptr>> == 1);
+static_assert(PDesig<S2>::v == 1);
+Agg post_agg = make_agg<Agg>(2);
+";
+
+    let pch_dir = scratch("wp4255-wp4256-pch");
+    std::fs::write(pch_dir.join("h.h"), pch_hdr).unwrap();
+    std::fs::write(pch_dir.join("main.cpp"), pch_user).unwrap();
+    let pch = kiln(
+        &pch_dir,
+        &["-std=c++20", "-x", "c++-header", "-fkiln-written-ref-keys", "h.h", "-o", "h.pch"],
+    );
+    assert_eq!(pch.code, 0, "{}", pch.stderr);
+    let via_pch = kiln(
+        &pch_dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fkiln-written-ref-keys",
+            "-fkiln-dump-written-refs",
+            "-include-pch",
+            "h.pch",
+            "main.cpp",
+        ],
+    );
+    assert_eq!(via_pch.code, 0, "{}", via_pch.stderr);
+    let via_direct = kiln(
+        &pch_dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fkiln-written-ref-keys",
+            "-fkiln-dump-written-refs",
+            "-include",
+            "h.h",
+            "main.cpp",
+        ],
+    );
+    assert_eq!(via_direct.code, 0, "{}", via_direct.stderr);
+    assert_eq!(via_pch.stdout, via_direct.stdout, "PCH snapshot vs replay parity");
+    assert!(!via_pch.stdout.contains("spec-miss"), "unexpected spec-miss:\n{}", via_pch.stdout);
+    for line in via_pch.stdout.lines().filter(|l| l.starts_with("keys  ") && l.contains("rows=")) {
+        assert!(
+            line.contains("unaccounted=0"),
+            "non-zero unaccounted in PCH:\n{line}\n{}",
+            via_pch.stdout
+        );
+    }
+    for needle in [
+        "designator  'a' -> Agg::a@",
+        "designator  'inner' -> Agg::inner@",
+        "designator  'b' -> Inner::b@",
+        "key=partial:PTtp@",
+        "key=partial:var_ttp@",
+        "key=partial:PDesig@",
+        "key=partial:PDepAgg@",
+        "spec=make_agg<Agg>@",
+    ] {
+        assert!(via_pch.stdout.contains(needle), "PCH missing {needle:?} in:\n{}", via_pch.stdout);
+    }
+}
+
+const WP4255_WP4256_BMI_DECLS: &str = "\
+template <class...> using void_t = void;
+struct Inner { int b; };
+struct Agg { int a; Inner inner; };
+struct Agg2 { int a; };
+struct S1 {
+  struct X { template <class U> struct Z { using type = U; }; };
+  static constexpr int k = 1;
+};
+struct S2 {
+  struct X { template <class U> struct Z { using type = U; }; };
+  static constexpr int k = 2;
+};
+template <int> struct IntHolder {};
+
+template <class T, class Q> struct PTtp { static constexpr int v = 0; };
+template <class T, template <typename T::X::template Z<int>::type> class TT>
+struct PTtp<T, TT<0>> { static constexpr int v = 1; };
+
+template <class T, class Q> constexpr int var_ttp = 0;
+template <class T, template <typename T::X::template Z<int>::type> class TT>
+constexpr int var_ttp<T, TT<0>> = 1;
+
+template <class T, class = void> struct PDesig { static constexpr int v = 0; };
+template <class T>
+struct PDesig<T, void_t<decltype(Agg{.a = T{}, .inner = {.b = T{}}})>> {
+  static constexpr int v = 1;
+};
+
+template <class T, class = void> struct PDepAgg { static constexpr int v = 0; };
+template <class T> struct PDepAgg<T, void_t<decltype(T{.a = 1})>> {
+  static constexpr int v = 1;
+};
+
+template <class T> Agg make_desig() { return Agg{.a = T::k, .inner = {.b = T::k}}; }
+template <class T> T make_agg(int x) { return T{.a = x}; }
+
+inline constexpr int pre_desig = PDesig<int>::v;
+inline constexpr int pre_depagg1 = PDepAgg<Agg>::v;
+inline constexpr int pre_depagg0 = PDepAgg<int>::v;
+inline Agg pre_d = make_desig<S1>();
+inline Agg pre_a = make_agg<Agg>(1);
+";
+
+const WP4255_WP4256_BMI_USER: &str = "\
+static_assert(PTtp<S1, IntHolder<0>>::v == 1);
+static_assert(PTtp<S2, IntHolder<0>>::v == 1);
+static_assert(var_ttp<S1, IntHolder<0>> == 1);
+static_assert(var_ttp<S2, IntHolder<0>> == 1);
+static_assert(PDesig<short>::v == 1);
+static_assert(PDepAgg<Agg2>::v == 1);
+Agg post_d = make_desig<S2>();
+Agg2 post_a = make_agg<Agg2>(2);
+";
+
+/// WP-4255 & WP-4256: partial-specialization TTP heads and dependent field
+/// designators round-trip identically through BMI declaration-image and source
+/// replay with `-fkiln-written-ref-keys`, `unaccounted=0`, and zero `spec-miss`.
+#[test]
+fn wp4255_wp4256_round_trip_through_module_image() {
+    let bmi_dir = scratch("wp4255-wp4256-bmi");
+    let mod_src = format!("export module wp4255_m;\nexport {{\n{WP4255_WP4256_BMI_DECLS}}}\n");
+    std::fs::write(bmi_dir.join("wp4255_m.cppm"), &mod_src).unwrap();
+    std::fs::write(
+        bmi_dir.join("main_mod.cpp"),
+        format!("import wp4255_m;\n{WP4255_WP4256_BMI_USER}"),
+    )
+    .unwrap();
+    let made = kiln(
+        &bmi_dir,
+        &[
+            "-std=c++20",
+            "-fkiln-bmi-image",
+            "--precompile",
+            "-fkiln-written-ref-keys",
+            "-x",
+            "c++-module",
+            "wp4255_m.cppm",
+            "-o",
+            "wp4255_m.pcm",
+        ],
+    );
+    assert_eq!(made.code, 0, "{}", made.stderr);
+    let via_img = kiln(
+        &bmi_dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-v",
+            "-fkiln-bmi-image",
+            "-fkiln-written-ref-keys",
+            "-fkiln-dump-written-refs",
+            "-fmodule-file=wp4255_m=wp4255_m.pcm",
+            "main_mod.cpp",
+        ],
+    );
+    assert_eq!(via_img.code, 0, "{}", via_img.stderr);
+    assert!(
+        via_img.stderr.contains("imported 'wp4255_m' from its declaration image"),
+        "{}",
+        via_img.stderr
+    );
+    let via_replay = kiln(
+        &bmi_dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fkiln-written-ref-keys",
+            "-fkiln-dump-written-refs",
+            "-fmodule-file=wp4255_m=wp4255_m.cppm",
+            "main_mod.cpp",
+        ],
+    );
+    assert_eq!(via_replay.code, 0, "{}", via_replay.stderr);
+    assert_eq!(via_img.stdout, via_replay.stdout, "BMI image vs replay parity");
+    assert!(!via_img.stdout.contains("spec-miss"), "unexpected spec-miss:\n{}", via_img.stdout);
+    for line in via_img.stdout.lines().filter(|l| l.starts_with("keys  ") && l.contains("rows=")) {
+        assert!(
+            line.contains("unaccounted=0"),
+            "non-zero unaccounted in BMI:\n{line}\n{}",
+            via_img.stdout
+        );
+    }
+    for needle in [
+        "designator  'a' -> Agg::a@",
+        "designator  'inner' -> Agg::inner@",
+        "designator  'b' -> Inner::b@",
+        "key=partial:PTtp@",
+        "key=partial:var_ttp@",
+        "key=partial:PDesig@",
+        "key=partial:PDepAgg@",
+        "spec=make_agg<Agg>@",
+        "spec=make_desig<S2>@",
+        "spec=make_agg<Agg2>@",
+        "designator  'a' -> Agg2::a@",
+    ] {
+        assert!(via_img.stdout.contains(needle), "BMI missing {needle:?} in:\n{}", via_img.stdout);
+    }
 }

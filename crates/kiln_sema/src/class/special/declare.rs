@@ -755,12 +755,12 @@ impl Sema<'_, '_> {
             self.templ.explicit_inst = None;
             self.templ.cur = None;
             let exc_loc = if ds.loc.is_valid() { ds.loc } else { sloc };
+            self.note_explicit_inst_named(p);
+            self.note_written_inst_target(sloc, first);
             if !self.check_inst_exc_spec(first, ty, exc_loc) {
                 self.builder().push_explicit_inst_qualifier(first, inst_loc, d.qualifier_nns);
                 return None;
             }
-            self.note_explicit_inst_named(p);
-            self.note_written_inst_target(sloc, first);
             self.act_on_explicit_member_inst(first, ext.is_some(), inst_loc, d.qualifier_nns, sloc);
             return None;
         }
@@ -1139,7 +1139,7 @@ impl Sema<'_, '_> {
         }
         let exc = self.written_exc_spec(ty);
         let _: FuncInfo = info;
-        self.ast.types.function(ret, &ps, info, exc)
+        self.fn_type(ret, &ps, info, exc)
     }
 
     /// Function type `ty` with exception specification `exc`.
@@ -1147,7 +1147,7 @@ impl Sema<'_, '_> {
         let t = &self.ast.types;
         let Some(p) = t.proto_of(ty.ty()).or_else(|| t.proto(ty)).copied() else { return ty };
         let ps = self.ast.types.params(&p).to_vec();
-        self.ast.types.function(p.ret(), &ps, p.info(), exc)
+        self.fn_type(p.ret(), &ps, p.info(), exc)
     }
 }
 

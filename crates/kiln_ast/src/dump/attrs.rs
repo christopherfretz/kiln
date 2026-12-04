@@ -92,6 +92,7 @@ pub(crate) fn class_name(a: &AttrNode) -> Option<&'static str> {
         AttrKind::CODE_MODEL => "CodeModel",
         AttrKind::X86_INTERRUPT => "AnyX86Interrupt",
         AttrKind::WEAK_IMPORT => "WeakImport",
+        AttrKind::ERROR => "Error",
         AttrKind::SWIFT_PARAM_ABI | AttrKind::PRAGMA_CLANG_SECTION => variant_class_name(a),
         AttrKind::RETURNS_NONNULL => "ReturnsNonNull",
         AttrKind::LOOP_HINT => "LoopHint",

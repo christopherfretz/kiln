@@ -8,6 +8,7 @@
 19:36-19:48  type  'promise_type' -> ttask::promise_type@62:10 spec=std::coroutine_traits<ttask>@18:39
 22:20-22:36  spec-target  'coroutine_handle' -> std::coroutine_handle@21:34 in=std::coroutine_handle@22:20
 23:10-23:26  type  'coroutine_handle' -> std::coroutine_handle@22:20 in=std::coroutine_handle<>::from_address@23:27 how=injected
+26:27-26:43  redecl  'coroutine_handle' -> std::coroutine_handle@21:34 in=std::coroutine_handle@26:27
 26:46-26:62  base  'coroutine_handle' -> std::coroutine_handle@21:34 in=std::coroutine_handle@26:27 how=injected
 27:10-27:26  type  'coroutine_handle' -> std::coroutine_handle@26:27 in=std::coroutine_handle::from_address@27:27 how=injected
 33:22-33:25  nns  'std' -> std@17:11 in=(anonymous)@33:45 routes=ord(::->std@17:11)

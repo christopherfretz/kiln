@@ -463,6 +463,10 @@ pub struct TemplateTables {
     /// `N <class> F <name>`, spec/abi.md §"Member-like constrained
     /// friends"; WP-1146).
     pub member_like_friend: ColdMap<DeclId, DeclId>,
+    /// Unnamed local classes (canonical first `DeclId`s in a `ListId`) whose
+    /// typedef/alias linkage name is suppressed while mangling eligible
+    /// symbols of an instantiated function or variable (WP-4263).
+    pub anon_window_tags: ColdMap<DeclId, ListId>,
     /// Set by sema right before it creates a template's pattern: the next
     /// declaration the builder adds is neither a member nor a name (its
     /// template decl is both, [`AstBuilder::template_decl`]).
@@ -633,6 +637,7 @@ impl Default for TemplateTables {
             unresolved_found: ColdMap::new("unresolved_found"),
             ttp_owner: ColdMap::new("ttp_owner"),
             member_like_friend: ColdMap::new("member_like_friend"),
+            anon_window_tags: ColdMap::new("anon_window_tags"),
             expr_nns: ColdMap::new("expr_nns"),
             oper_lookups: crate::oper_lookup::OperLookups::new(),
             pattern_next: false,
@@ -1017,6 +1022,26 @@ impl TemplateTables {
         self.param_object_values.get(&d).copied()
     }
 
+    /// True if no entity has suppressed unnamed-local-class window tags
+    /// (O(1) fast path for the mangler, WP-4263).
+    pub fn anon_window_tags_empty(&self) -> bool {
+        self.anon_window_tags.is_empty()
+    }
+
+    /// The `ListId` of suppressed unnamed-local-class `DeclId`s for
+    /// canonical entity `first`, if any (WP-4263).
+    pub fn anon_window_tags_of(&self, first: DeclId) -> Option<ListId> {
+        self.anon_window_tags.get(first).copied()
+    }
+
+    /// Records or updates the suppressed unnamed-local-class `ListId` for
+    /// canonical entity `first` (WP-4263).
+    pub fn set_anon_window_tags(&mut self, first: DeclId, tags: ListId) {
+        if !self.anon_window_tags.refine(first, tags) {
+            let _ = self.anon_window_tags.insert(first, tags);
+        }
+    }
+
     /// `h` with `DEPENDENT_CTX` added while inside a template.
     pub(crate) fn dependent_head(&self, mut h: DeclHead) -> DeclHead {
         if self.dependent_depth > 0 {
@@ -1066,6 +1091,7 @@ impl HeapSize for TemplateTables {
         r.push(self.pseudo_dtor_first.mem_row());
         r.push(self.template_kw.mem_row());
         r.push(self.unresolved_found.mem_row());
+        r.push(self.anon_window_tags.mem_row());
         r.push(self.expr_nns.mem_row());
         self.oper_lookups.mem_rows(&mut r);
         r.push(MemRow::of_vec("templ.specs", &self.specs));
@@ -1351,15 +1377,18 @@ impl Ast {
         }
     }
 
-    /// Whether variable `v`, declared without an initializer, is an
-    /// explicit specialization of a static data member or of a static data
-    /// member template, which is then a declaration, not a definition
-    /// ([temp.expl.spec]/14; clang `VarDecl::isThisDeclarationADefinition`
-    /// returns `DeclarationOnly`): `template<> int C<char>::n;` and
-    /// `template<> const int S::v<int>;` are neither default-initialized
-    /// nor emitted, and a later one with an initializer defines them.
+    /// Whether variable `v`, declared outside its class without an
+    /// initializer, is an explicit specialization of a static data member
+    /// or of a static data member template, which is then a declaration,
+    /// not a definition ([temp.expl.spec]/14; clang
+    /// `VarDecl::isThisDeclarationADefinition` returns `DeclarationOnly`):
+    /// `template<> int C<char>::n;` and `template<> const int S::v<int>;`
+    /// are neither default-initialized nor emitted, and a later one with an
+    /// initializer defines them. An in-class specialization (CWG 727, e.g.
+    /// `template<> constexpr int v<int>;`) follows the ordinary in-class
+    /// static member rules instead (`inline`/`constexpr` defines).
     pub fn is_member_spec_declaration(&self, v: DeclId) -> bool {
-        if self.decls.var(v).is_none_or(|x| x.init.is_some()) {
+        if self.is_in_class_static(v) || self.decls.var(v).is_none_or(|x| x.init.is_some()) {
             return false;
         }
         let in_record = self

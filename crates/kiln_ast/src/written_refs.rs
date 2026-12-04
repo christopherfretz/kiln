@@ -185,6 +185,11 @@ impl RefRole {
         Self::ALL.get(usize::from(b)).copied()
     }
 
+    /// Whether this role can carry a link to the declaration it writes.
+    pub const fn supports_declared(self) -> bool {
+        matches!(self, Self::Redecl | Self::SpecTarget | Self::Elaborated)
+    }
+
     /// The role as the dump spells it.
     pub const fn spelling(self) -> &'static str {
         match self {
@@ -1332,6 +1337,9 @@ pub struct WrittenRefs {
     /// "Front-end library entry"). Never carried.
     raw_dump: bool,
     entries: Vec<WrittenRef>,
+    /// Declarative names' written declarations, or the specialization an
+    /// explicit instantiation targets. Independent of lexical claims.
+    declared: HashMap<WrittenRefId, DeclId>,
     /// Entries of overloaded names awaiting overload resolution, by the
     /// overload set's expression.
     pending: HashMap<ExprId, WrittenRefId>,
@@ -1399,7 +1407,7 @@ pub struct WrittenRefs {
     found_index: HashMap<FoundKey, FoundSetId>,
     /// Rebuilt overload sets awaiting overload resolution in an
     /// instantiation: their pattern entry and specialization.
-    spec_pending: HashMap<ExprId, (WrittenRefId, DeclId)>,
+    spec_pending: HashMap<ExprId, (WrittenRefId, PendingSpec)>,
     /// The live per-specialization entries by content, so one resolution
     /// is kept once (§18.9.1).
     spec_seen: HashMap<SpecRef, u32>,
@@ -1519,6 +1527,44 @@ struct SubstTable {
     root_spans: Vec<(u32, u32)>,
     /// The roots' slots, one contiguous run per key.
     root_slots: Vec<RootSlot>,
+    /// Per key (parallel to `keys`), its explicit delegations: start and
+    /// length in `delegations` (§18.14, WP-4245 D1a).
+    delegation_spans: Vec<(u32, u32)>,
+    /// Explicit delegation records naming sub-substitutions run by keys.
+    delegations: Vec<SubstDelegation>,
+    /// Per written declaration (first declaration or redeclaration; for
+    /// `DefaultArg`, the template parameter), its run of [`RegionSpan`]s
+    /// in `region_spans`. Presence in this map means the declaration's
+    /// region was recorded (even if its spans hold zero dependent entries).
+    regions: HashMap<DeclId, (u32, u16)>,
+    /// Contiguous runs of parse-time entry-id spans for template patterns.
+    region_spans: Vec<RegionSpan>,
+    /// Per instantiated member partial specialization `M`, its run of
+    /// [`OuterBoundEntry`] records in `outer_bound_entries` naming each
+    /// region entry bound by an enclosing class specialization and that
+    /// specialization's `DeclId` (§18.14, WP-4245 D7).
+    outer_bound: HashMap<DeclId, (u32, u32)>,
+    /// Sorted, deduplicated `(entry, enclosing_spec)` pairs for member
+    /// partial specializations.
+    outer_bound_entries: Vec<OuterBoundEntry>,
+    /// Sparse map for keys whose matched written/member declaration differs
+    /// from `key.template` (e.g. a redeclaration of a partial specialization).
+    key_region_decl: HashMap<SubstKeyId, DeclId>,
+    /// Sparse count of foreign rows (outside region spans, not `expanded`)
+    /// per key, stored only when non-zero.
+    key_foreign: HashMap<SubstKeyId, u16>,
+    /// Sparse count of key-scoped misses per key, stored only when non-zero.
+    key_misses: HashMap<SubstKeyId, u16>,
+    /// Sparse runs of region entries positively marked not-reached (e.g. via
+    /// `EmptySweep`) on a key, stored only when non-empty.
+    key_not_reached_spans: HashMap<SubstKeyId, (u32, u32)>,
+    /// Entry pool for `key_not_reached_spans`.
+    key_not_reached: Vec<WrittenRefId>,
+    /// Sparse runs of multi-reach region entries whose qualifying row count
+    /// fell short of their reach count (WP-4245 D8), stored only when non-empty.
+    key_reach_short_spans: HashMap<SubstKeyId, (u32, u32)>,
+    /// Entry pool for `key_reach_short_spans`.
+    key_reach_short: Vec<WrittenRefId>,
     /// Per kind (`SubstKind as usize - 1`), the recording runs that
     /// closed without committing (this parse's own, never carried).
     not_completed: [u32; 4],
@@ -1682,15 +1728,26 @@ pub const SPEC_DEAD: u8 = 0x80;
 /// discarded `if constexpr` branch has no row).
 pub const SPEC_BUILTIN: u8 = 32;
 
+/// Where a rebuilt overload set's concrete resolution belongs once chosen.
+#[derive(Clone, Copy, Debug)]
+pub enum PendingSpec {
+    /// Record a row for this specialization.
+    Row(DeclId),
+    /// Record a miss with this key if no substitution row covers it.
+    Miss(DeclId),
+}
+
 /// A per-specialization row a recording site could not place
 /// (spec/ast.md §18.9.4 "Misses"): an instantiation keyed by `spec`
-/// resolved a dependent name substituted at `at` whose pattern entry it
-/// could not find. The rows of `spec` (and so of the entries of the
-/// template it specializes) are incomplete: a client reads an entry with
-/// no rows as "never substituted" only while this list is empty.
+/// resolved a dependent name at `at` that could not be recorded as a row.
+/// The rows of `spec` (and so of the entries of its template) are
+/// incomplete: a client reads an entry with no rows as "never substituted"
+/// only while this list is empty.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, kiln_snap::Snap)]
 pub struct SpecMiss {
-    /// The specialization the row would have been keyed by (§18.9.2).
+    /// The row's specialization key (§18.9.2), or the nearest written
+    /// template when no specialization key exists. The translation unit
+    /// is the key when the recording site cannot identify a written owner.
     pub spec: DeclId,
     /// Where the name was substituted: its written occurrence, or the
     /// substitution's anchor when it has none.
@@ -1815,6 +1872,156 @@ impl SubstOutcome {
     }
 }
 
+/// Sentinel value for [`SubstKey::unaccounted_raw`]: no completeness account
+/// is available for this key (e.g. its partial specialization was imported
+/// without parse-time region spans; spec/ast.md §18.14, WP-4245).
+pub const SUBST_NO_ACCOUNT: u16 = u16::MAX;
+
+/// Maximum saturating value for [`SubstKey::unaccounted`] (`0xFFFE`;
+/// `0xFFFF` is reserved for [`SUBST_NO_ACCOUNT`]).
+pub const SUBST_UNACCOUNTED_MAX: u16 = u16::MAX - 1;
+
+/// Which syntactic part of a template pattern a [`RegionSpan`] covers
+/// (spec/ast.md §18.14, WP-4245).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, kiln_snap::Snap)]
+#[repr(u8)]
+#[non_exhaustive]
+pub enum RegionPart {
+    /// A partial specialization's template argument list.
+    Args = 0,
+    /// A non-type template parameter's type in the innermost template-head.
+    NttpType = 1,
+    /// A template template parameter's own template-parameter-list.
+    TtpParams = 2,
+    /// An alias template's defining-type-id.
+    AliasType = 3,
+    /// A template parameter's default template argument.
+    DefaultArg = 4,
+    /// A concept's constraint-expression, or a declaration's head/trailing
+    /// requires-clause or type-constraint.
+    Constraint = 5,
+}
+
+impl RegionPart {
+    /// The part of discriminant `b`.
+    pub const fn from_u8(b: u8) -> Option<RegionPart> {
+        match b {
+            0 => Some(RegionPart::Args),
+            1 => Some(RegionPart::NttpType),
+            2 => Some(RegionPart::TtpParams),
+            3 => Some(RegionPart::AliasType),
+            4 => Some(RegionPart::DefaultArg),
+            5 => Some(RegionPart::Constraint),
+            _ => None,
+        }
+    }
+
+    /// Whether this part belongs to a substitution key of `kind`.
+    pub const fn belongs_to(self, kind: SubstKind) -> bool {
+        match kind {
+            SubstKind::PartialMatch => {
+                matches!(self, RegionPart::Args | RegionPart::NttpType | RegionPart::TtpParams)
+            }
+            SubstKind::Alias => {
+                matches!(self, RegionPart::AliasType | RegionPart::NttpType | RegionPart::TtpParams)
+            }
+            SubstKind::DefaultArg => matches!(self, RegionPart::DefaultArg),
+            SubstKind::Satisfaction => matches!(self, RegionPart::Constraint),
+        }
+    }
+}
+
+/// One contiguous entry-id span `[lo, hi)` of a template pattern's
+/// substitution region (spec/ast.md §18.14, WP-4245; 12 bytes).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, kiln_snap::Snap)]
+pub struct RegionSpan {
+    /// Inclusive lower bound (raw `WrittenRefId::index()`).
+    pub lo: u32,
+    /// Exclusive upper bound (raw `WrittenRefId::index()`).
+    pub hi: u32,
+    /// Which syntactic part of the pattern this span covers.
+    pub part: RegionPart,
+    /// Parameter position for `NttpType`/`TtpParams`, or 0 for `Args`/others.
+    pub index: u16,
+}
+
+/// Explicit delegation record persisted on a substitution key naming a
+/// sub-substitution (alias expansion, default template argument, or
+/// satisfaction check) that the key's substitution ran (spec/ast.md §18.14,
+/// WP-4245 D1a).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, kiln_snap::Snap)]
+pub struct SubstDelegation {
+    /// Kind of sub-substitution (`Alias`, `DefaultArg`, or `Satisfaction`).
+    pub kind: SubstKind,
+    /// Target template (first declaration): alias template, template owning
+    /// the default parameter, or concept/constrained declaration.
+    pub template: DeclId,
+    /// Canonical arguments of the sub-substitution.
+    pub args: ArgListId,
+    /// `DefaultArg`'s parameter (`DeclId` raw), else 0.
+    pub extra: u32,
+}
+
+impl SubstDelegation {
+    /// The key identity of the target sub-substitution.
+    pub fn identity(&self) -> SubstIdentity {
+        SubstIdentity::new(self.kind, self.template, self.args, self.extra)
+    }
+
+    /// A `DefaultArg` delegation's template parameter.
+    pub fn parameter(&self) -> Option<DeclId> {
+        if self.kind == SubstKind::DefaultArg { DeclId::try_new(self.extra) } else { None }
+    }
+}
+
+/// Explicit record naming a region entry of a member partial specialization
+/// bound during instantiation of an enclosing class specialization, together
+/// with that enclosing specialization's `DeclId` (spec/ast.md §18.14,
+/// WP-4245 D7).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, kiln_snap::Snap)]
+pub struct OuterBoundEntry {
+    /// The pattern entry in the written partial's region.
+    pub entry: WrittenRefId,
+    /// The enclosing class specialization whose `specs()` row bound `entry`.
+    pub spec: DeclId,
+}
+
+/// Completeness-account payload committed alongside a [`SubstKey`]
+/// (spec/ast.md §18.14, WP-4245).
+#[derive(Clone, Copy, Debug)]
+pub struct SubstAccountCommit<'a> {
+    /// Stored saturating unaccounted count (`0..=0xFFFE`), or
+    /// [`SUBST_NO_ACCOUNT`] (`0xFFFF`) when no account is available.
+    pub unaccounted: u16,
+    /// Non-zero foreign row count (outside region spans, not `expanded`).
+    pub foreign: u16,
+    /// Non-zero key-scoped miss count.
+    pub misses: u16,
+    /// The matched declaration when it differs from `key.template` (e.g. a
+    /// redeclaration of a partial specialization).
+    pub region_decl: Option<DeclId>,
+    /// Explicit delegation records for sub-substitutions run by this key.
+    pub delegations: &'a [SubstDelegation],
+    /// Region entries positively marked not-reached on this key.
+    pub not_reached: &'a [WrittenRefId],
+    /// Multi-reach region entries whose qualifying rows fell short of reaches.
+    pub reach_short: &'a [WrittenRefId],
+}
+
+impl Default for SubstAccountCommit<'_> {
+    fn default() -> Self {
+        Self {
+            unaccounted: SUBST_NO_ACCOUNT,
+            foreign: 0,
+            misses: 0,
+            region_decl: None,
+            delegations: &[],
+            not_reached: &[],
+            reach_short: &[],
+        }
+    }
+}
+
 /// One completed substitution of a template pattern with concrete
 /// arguments (spec/ast.md §18.14.1; 24 bytes).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, kiln_snap::Snap)]
@@ -1823,6 +2030,10 @@ pub struct SubstKey {
     pub kind: SubstKind,
     /// How it completed.
     pub outcome: SubstOutcome,
+    /// Saturating unaccounted count (`0..=0xFFFE`), or [`SUBST_NO_ACCOUNT`]
+    /// (`0xFFFF`) when no account is available (occupies the 2 padding bytes
+    /// after `outcome`, keeping `SubstKey` at 24 bytes).
+    pub(crate) unaccounted: u16,
     /// The template (first declaration): the partial specialization, the
     /// constrained declaration or concept, the template whose parameter
     /// has the default, the alias template.
@@ -1849,6 +2060,19 @@ impl SubstKey {
     #[inline]
     pub fn row_len(&self) -> u32 {
         self.rows.1
+    }
+
+    /// The saturating count of unaccounted items for this key (`0..=0xFFFE`),
+    /// or `None` when no account is available (`0xFFFF`, `unaccounted=?`).
+    #[inline]
+    pub const fn unaccounted(&self) -> Option<u16> {
+        if self.unaccounted == SUBST_NO_ACCOUNT { None } else { Some(self.unaccounted) }
+    }
+
+    /// The raw stored unaccounted field (`0xFFFF` = no account).
+    #[inline]
+    pub const fn unaccounted_raw(&self) -> u16 {
+        self.unaccounted
     }
 
     /// A `PartialMatch`'s deduced argument list.
@@ -2160,6 +2384,33 @@ impl WrittenRefs {
         self.entries.iter().enumerate().map(|(i, r)| (WrittenRefId::from_index(i), r))
     }
 
+    /// The redeclaration, specialization or Friend declaration written at
+    /// `id`. An explicit instantiation gives the first declaration of the
+    /// specialization or member it instantiates. No link is inferred from
+    /// the referenced entity or lexical holder.
+    pub fn declared(&self, id: WrittenRefId) -> Option<DeclId> {
+        self.declared.get(&id).copied()
+    }
+
+    /// Associates a declarative entry with its written declaration.
+    pub fn set_declared(&mut self, id: WrittenRefId, declared: DeclId) {
+        if self.on && self.entries.get(id.index()).is_some_and(|r| r.role.supports_declared()) {
+            self.declared.insert(id, declared);
+        }
+    }
+
+    /// The entries in `range` with their ids, in recording order.
+    pub fn iter_range(
+        &self,
+        range: std::ops::Range<usize>,
+    ) -> impl Iterator<Item = (WrittenRefId, &WrittenRef)> + '_ {
+        let start = range.start;
+        self.slice(range)
+            .iter()
+            .enumerate()
+            .map(move |(i, r)| (WrittenRefId::from_index(start + i), r))
+    }
+
     /// The entries whose `enclosing` is `d` (an entry a declarator group
     /// shares is enclosed by the group's first declaration only; see
     /// [`holders`](Self::holders)).
@@ -2454,10 +2705,14 @@ impl WrittenRefs {
         }
     }
 
-    /// Changes the role of entry `id` (a type name that turned out to be
-    /// a base-specifier's or mem-initializer's class name, §18.4).
+    /// Changes the role of entry `id` once its enclosing syntax gives
+    /// the type name a more specific role (§18.4).
     pub fn set_role(&mut self, id: WrittenRefId, role: RefRole) {
-        self.entries[id.index()].role = role;
+        let entry = &mut self.entries[id.index()];
+        if entry.role.supports_declared() && !role.supports_declared() {
+            self.declared.remove(&id);
+        }
+        entry.role = role;
     }
 
     /// Sets what entry `id` names (a name recorded before it was
@@ -2790,16 +3045,19 @@ impl WrittenRefs {
         self.route_set_id(id).map_or(&[], |s| self.routes_of(s))
     }
 
-    /// Whether `route` from [`Self::routes`] reaches the entity selected by
+    /// Whether `route` from [`Self::routes`] reaches a declaration selected by
     /// `id` in the finished unit. Ambiguity and unresolved names select
-    /// no route. An exact raw declaration takes precedence when available.
+    /// no route. A `using-decl` row selects every found declaration in its
+    /// complete, unambiguous route set (`[namespace.udecl]/1`, WP-4236).
+    /// Otherwise an exact raw declaration takes precedence when available.
     pub fn route_selected(&self, id: WrittenRefId, route: &Route) -> bool {
         let r = self.get(id);
-        self.selects_route(self.route_set_id(id), r.entity, r.found, route)
+        self.selects_route(r.role, self.route_set_id(id), r.entity, r.found, route)
     }
 
     fn selects_route(
         &self,
+        role: RefRole,
         set: Option<RouteSetId>,
         entity: Option<DeclId>,
         found: Option<DeclId>,
@@ -2808,6 +3066,9 @@ impl WrittenRefs {
         let (Some(set), Some(entity)) = (set, entity) else { return false };
         if self.route_flags_of(set) & (ROUTES_COMPLETE | ROUTES_AMBIGUOUS) != ROUTES_COMPLETE {
             return false;
+        }
+        if role == RefRole::UsingDecl {
+            return self.routes_of(set).contains(route);
         }
         let selected = found.unwrap_or(entity);
         if route.found == selected {
@@ -3171,7 +3432,12 @@ impl WrittenRefs {
     /// The rebuilt overload set `x` of pattern entry `entry` awaits
     /// overload resolution in specialization `spec`.
     pub fn defer_spec(&mut self, x: ExprId, entry: WrittenRefId, spec: DeclId) {
-        self.spec_pending.insert(x, (entry, spec));
+        self.defer_spec_outcome(x, entry, PendingSpec::Row(spec));
+    }
+
+    /// As [`Self::defer_spec`], for a set with no specialization key yet.
+    pub fn defer_spec_outcome(&mut self, x: ExprId, entry: WrittenRefId, target: PendingSpec) {
+        self.spec_pending.insert(x, (entry, target));
     }
 
     /// True when a rebuilt overload set awaits resolution.
@@ -3183,7 +3449,8 @@ impl WrittenRefs {
     /// The pattern entry and specialization of the rebuilt overload set
     /// `x` while it awaits resolution.
     pub fn spec_pending_for(&self, x: ExprId) -> Option<(WrittenRefId, DeclId)> {
-        self.spec_pending.get(&x).copied()
+        let &(entry, PendingSpec::Row(spec)) = self.spec_pending.get(&x)? else { return None };
+        Some((entry, spec))
     }
 
     /// Whether the rebuilt overload set `x` awaits resolution, for a
@@ -3192,8 +3459,15 @@ impl WrittenRefs {
         self.spec_pending.contains_key(&x) || self.subst.pending.contains_key(&x)
     }
 
-    /// Takes the pending resolution of `x` (it is being resolved).
+    /// Takes the pending specialization row of `x` (it is being resolved).
     pub fn take_spec_pending(&mut self, x: ExprId) -> Option<(WrittenRefId, DeclId)> {
+        let pair = self.spec_pending_for(x)?;
+        self.spec_pending.remove(&x);
+        Some(pair)
+    }
+
+    /// Takes the pending resolution of `x`, including unresolved row ownership.
+    pub fn take_spec_outcome(&mut self, x: ExprId) -> Option<(WrittenRefId, PendingSpec)> {
         if self.spec_pending.is_empty() { None } else { self.spec_pending.remove(&x) }
     }
 
@@ -3206,6 +3480,37 @@ impl WrittenRefs {
     /// Takes the keyed half of the pending resolution of `x`.
     pub fn take_subst_pending(&mut self, x: ExprId) -> Option<(WrittenRefId, ScopeRef)> {
         if self.subst.pending.is_empty() { None } else { self.subst.pending.remove(&x) }
+    }
+
+    /// Removes pending overload-set entries `exprs` belonging to `scope`
+    /// (used when a discarded pack probe is truncated).
+    pub fn prune_subst_pending(&mut self, exprs: &[ExprId], scope: ScopeRef) {
+        if self.subst.pending.is_empty() {
+            return;
+        }
+        for &x in exprs {
+            if self
+                .subst
+                .pending
+                .get(&x)
+                .is_some_and(|&(_, s)| s.index == scope.index && s.serial == scope.serial)
+            {
+                self.subst.pending.remove(&x);
+            }
+        }
+    }
+
+    /// Counts pending overload-set entries still awaiting resolution for
+    /// `scope` (and removes them when the scope closes).
+    pub fn drain_subst_pending_for(&mut self, scope: ScopeRef) -> usize {
+        if self.subst.pending.is_empty() {
+            return 0;
+        }
+        let before = self.subst.pending.len();
+        self.subst
+            .pending
+            .retain(|_, &mut (_, s)| !(s.index == scope.index && s.serial == scope.serial));
+        before - self.subst.pending.len()
     }
 
     /// Remembers that resolving the overload set `x` made the keyed row
@@ -3339,6 +3644,20 @@ impl WrittenRefs {
         self.specs.len() as u32
     }
 
+    /// Raw length of `specs` (including dropped rows), for capturing
+    /// member-partial `outer_bound` slices.
+    #[inline]
+    pub fn spec_len_raw(&self) -> usize {
+        self.specs.len()
+    }
+
+    /// Slice of raw `specs` rows added since `before` (caller checks
+    /// `flags & SPEC_DEAD == 0`).
+    #[inline]
+    pub fn specs_raw_since(&self, before: usize) -> &[SpecRef] {
+        self.specs.get(before..).unwrap_or(&[])
+    }
+
     /// Drops the entries recorded since `mark` whose specialization
     /// `drop` selects (a SFINAE substitution's, §18.9.3).
     pub fn drop_specs_since(&mut self, mark: u32, drop: impl Fn(DeclId) -> bool) {
@@ -3431,7 +3750,7 @@ impl WrittenRefs {
 
     /// [`Self::route_selected`] for a route of a per-specialization entry.
     pub fn spec_route_selected(&self, r: &SpecRef, route: &Route) -> bool {
-        self.selects_route(r.routes, r.entity, r.found, route)
+        self.selects_route(self.get(r.entry).role, r.routes, r.entity, r.found, route)
     }
 
     /// True when per-specialization entry `r` has [`ROUTES_COMPLETE`] set.
@@ -3855,6 +4174,7 @@ impl WrittenRefs {
         }
         let n = m.entries as usize;
         self.truncate_subst(m);
+        self.declared.retain(|id, d| id.index() < n && d.index() <= m.decls);
         if n >= self.entries.len() {
             return;
         }
@@ -4062,6 +4382,7 @@ impl WrittenRefs {
             return None;
         }
         let sz = size_of::<WrittenRef>() as u64;
+        let declared = (size_of::<(WrittenRefId, DeclId)>() as u64) * 2;
         let pend = (size_of::<(ExprId, WrittenRefId)>() as u64) * 2;
         let desig = (size_of::<(Loc, WrittenRefId)>() as u64) * 2;
         let lead = size_of::<RefLead>() as u64;
@@ -4079,6 +4400,7 @@ impl WrittenRefs {
             "written_refs",
             self.entries.len() as u64,
             self.entries.len() as u64 * sz
+                + self.declared.len() as u64 * declared
                 + self.pending.len() as u64 * pend
                 + self.designators.len() as u64 * desig
                 + self.leads.len() as u64 * lead
@@ -4093,6 +4415,7 @@ impl WrittenRefs {
                 + self.group_decls.len() as u64 * gdecl
                 + self.friend_head_refs.len() as u64 * fhr,
             self.entries.capacity() as u64 * sz
+                + self.declared.capacity() as u64 * declared
                 + self.pending.capacity() as u64 * pend
                 + self.designators.capacity() as u64 * desig
                 + self.leads.capacity() as u64 * lead
@@ -4116,7 +4439,7 @@ impl WrittenRefs {
     pub fn spec_mem(&self) -> (u64, u64) {
         let row = size_of::<SpecRef>() as u64;
         let node = (size_of::<(PatternNode, WrittenRefId)>() as u64) * 2;
-        let pend = (size_of::<(ExprId, (WrittenRefId, DeclId))>() as u64) * 2;
+        let pend = (size_of::<(ExprId, (WrittenRefId, PendingSpec))>() as u64) * 2;
         let seen = (size_of::<(SpecRef, u32)>() as u64) * 2;
         let udir = (size_of::<((WrittenRefId, DeclId), DeclId)>() as u64) * 2;
         let path = (size_of::<((WrittenRefId, DeclId), RefUdirPath)>() as u64) * 2;
@@ -4207,6 +4530,7 @@ impl WrittenRefs {
 
     /// The dump's first lines: the sources whose names were not recorded
     /// (§18.10.3).
+    #[expect(clippy::disallowed_methods, reason = "position: written-refs dump output")]
     fn dump_unrecorded(&self, sm: &SourceManager, out: &mut String) {
         for u in &self.unrecorded {
             match u {
@@ -4323,6 +4647,7 @@ impl WrittenRefs {
 
     /// The dump (spec/ast.md §18.6): one line per entry.
     #[allow(clippy::too_many_lines, reason = "one block per kind of line, in the dump's order")]
+    #[expect(clippy::disallowed_methods, reason = "position: written-refs dump output")]
     pub fn dump(&self, ast: &crate::Ast, sm: &SourceManager, main: Option<FileId>) -> String {
         let names = crate::diag_names::DiagNames::new(ast, Some(sm), 22)
             .closures_as_lambda()
@@ -4394,7 +4719,11 @@ impl WrittenRefs {
             .iter()
             .map(|m| {
                 let mut l = format!("spec-miss  {} spec=", pos(m.at));
-                Self::write_spec_decl(m.spec, ast, &canon, &pos, &mut l);
+                if m.spec == ast.tu {
+                    l.push_str("(translation unit)");
+                } else {
+                    Self::write_spec_decl(m.spec, ast, &canon, &pos, &mut l);
+                }
                 l.push('\n');
                 l
             })
@@ -4502,6 +4831,7 @@ impl WrittenRefs {
         out: &mut String,
     ) {
         type TokenLessSortKey = (String, u32, u32, u8, u32, String, String);
+        #[expect(clippy::disallowed_methods, reason = "position: written-refs dump output")]
         let loc_key = |l: Loc| match sm.line_col(sm.spelling_loc(l)) {
             Some(lc) if Some(lc.file) == main => (String::new(), lc.line, lc.col),
             Some(lc) => {
@@ -4604,6 +4934,7 @@ impl WrittenRefs {
         out: &mut String,
     ) {
         // (another file's name, line, column): the main file first.
+        #[expect(clippy::disallowed_methods, reason = "position: written-refs dump output")]
         let key = |d: DeclId| match sm.line_col(sm.spelling_loc(ast.decls.get(d).loc())) {
             Some(lc) if Some(lc.file) == main => (String::new(), lc.line, lc.col),
             Some(lc) => {

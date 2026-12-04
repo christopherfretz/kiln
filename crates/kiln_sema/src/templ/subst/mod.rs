@@ -186,6 +186,8 @@ pub struct Substituter<'s, 'a, 'sm> {
     /// The occurrence rule of the declaration whose type is being
     /// substituted (§5.8; [`Substituter::with_written_scope`]).
     pub(crate) written_scope: Option<crate::templ::written::WrittenScope>,
+    /// Substituting the source arguments of a partial specialization.
+    in_partial_head: bool,
     /// The occurrences an *after* `written_scope` has used, per dependent
     /// type: a type the declarator writes again (`T::type (*f)(T::type)`)
     /// resolves to its next occurrence (§5.8).
@@ -297,6 +299,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             dtor_template_name: false,
             nns_template_id: false,
             written_scope: None,
+            in_partial_head: false,
             written_used: std::cell::RefCell::default(),
             written_guessed: std::cell::RefCell::default(),
             expansions: Vec::new(),
@@ -328,6 +331,18 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         }
     }
 
+    /// Substitutes one partial specialization's written argument list.
+    pub(crate) fn with_partial_written_scope<T>(
+        &mut self,
+        scope: crate::templ::written::WrittenScope,
+        f: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        let was_in_head = std::mem::replace(&mut self.in_partial_head, true);
+        let result = self.with_written_scope(scope, f);
+        self.in_partial_head = was_in_head;
+        result
+    }
+
     /// Runs `f` with `scope` as the declaration-level occurrence rule
     /// (§5.8), restoring the previous one.
     pub(crate) fn with_written_scope<T>(
@@ -335,9 +350,38 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         scope: crate::templ::written::WrittenScope,
         f: impl FnOnce(&mut Self) -> T,
     ) -> T {
+        use crate::templ::written::WrittenSide;
         let saved = self.written_scope.replace(scope);
-        let used = self.written_used.take();
+        let mut used = self.written_used.take();
         let r = f(self);
+        // A nested expression (such as sizeof) consumes its own type
+        // occurrences. Those proven to belong to the enclosing partial
+        // head must also advance that head's cursor.
+        if self.in_partial_head
+            && scope.side == WrittenSide::After
+            && scope.limit.is_valid()
+            && saved.is_some_and(|outer| {
+                outer.side == WrittenSide::After
+                    && outer.bound <= scope.bound
+                    && scope.limit <= outer.limit
+            })
+        {
+            for (&key, &at) in self.written_used.borrow().iter() {
+                if let WrittenKey::Type(q) = key
+                    && scope.bound <= at
+                    && at <= scope.limit
+                    && self
+                        .sema
+                        .ast
+                        .written_refs
+                        .pattern_entry(PatternNode::Type(q.without_quals(), at))
+                        .is_some()
+                {
+                    let prev = used.entry(key).or_insert(at);
+                    *prev = (*prev).max(at);
+                }
+            }
+        }
         self.written_scope = saved;
         let _ = self.written_used.replace(used);
         r
@@ -371,7 +415,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             // the one substituted: a miss, never a row there.
             if self.guessed(at) {
                 if entity.is_some() || !self.sema.inst.stack.is_sfinae() {
-                    self.sema.note_written_spec_miss(at);
+                    self.sema.note_written_spec_miss(at, entity.is_some());
                 }
                 return;
             }
@@ -410,7 +454,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             let at = self.template_name_loc(n, loc);
             // Chosen by distance: a miss, never a row there.
             if self.guessed(at) {
-                self.sema.note_written_spec_miss(at);
+                self.sema.note_written_spec_miss(at, true);
                 return;
             }
             let node = PatternNode::Template(n, at);
@@ -503,7 +547,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         self.sema.ast.written_refs.note_pattern_node(new, w);
         // Its keyed row and expanded mark (spec/ast.md §18.14.2).
         if self.sema.ast.written_refs.subst_keys_on() {
-            let key = self.sema.written_row_keys(w, Some(old)).and_then(|k| k.key);
+            let key = self.sema.written_row_keys(w, Some(old)).key;
             self.sema.note_keyed_still_dependent(w, key, old, new);
         }
     }
@@ -521,6 +565,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
                     && match sc.side {
                         WrittenSide::Before => r > sc.bound,
                         WrittenSide::After => r < sc.bound,
+                        WrittenSide::Alignment => false,
                     }
             }
             None => self.sema.templ.written_locs.get(&key).is_some_and(|v| v.len() > 1),
@@ -603,7 +648,9 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
     fn occurrence(&self, key: WrittenKey, loc: Loc, remember: bool) -> Loc {
         use crate::templ::written::WrittenSide;
         let Some(sc) = self.written_scope.filter(|sc| {
-            sc.side == WrittenSide::After && sc.anchor == loc && matches!(key, WrittenKey::Type(_))
+            matches!(sc.side, WrittenSide::After | WrittenSide::Alignment)
+                && sc.anchor == loc
+                && matches!(key, WrittenKey::Type(_))
         }) else {
             let r = self.sema.written_loc_in(key, loc, self.written_scope);
             if matches!(key, WrittenKey::Type(_) | WrittenKey::Template(_))
@@ -617,8 +664,17 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         let found = if let Some(p) = prev {
             let next = crate::templ::written::WrittenScope { bound: p.with_offset(1), ..sc };
             let l = self.sema.written_loc_in(key, loc, Some(next));
+            if self.in_partial_head
+                && sc.limit.is_valid()
+                && remember
+                && (l < next.bound || l > sc.limit)
+            {
+                self.written_guessed.borrow_mut().insert(loc);
+                return loc;
+            }
             // None after the previous one: it stays.
-            let l = if l > p { l } else { p };
+            let advances = if sc.side == WrittenSide::Alignment { l != loc } else { l > p };
+            let l = if advances { l } else { p };
             self.unguess(l);
             l
         } else {
@@ -1162,6 +1218,12 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
     /// Substitutes into a nested-name-specifier (§5.3): the result
     /// names the instantiated context.
     pub fn nns(&mut self, n: NnsId, loc: Loc) -> SubstResult<NnsId> {
+        if let Some(qual) = self.ci_rebuild {
+            return Ok(self
+                .sema
+                .rebuild_ci_nns_info(n, qual, loc, true, 0)
+                .map_or(n, crate::decl::CiNns::nns));
+        }
         let flags = self.sema.ast.types.nns_flags(n);
         if !flags.intersects(TypeFlags::DEPENDENT_INSTANTIATION | TypeFlags::UNEXPANDED_PACK) {
             // `A::y` in the pattern of `A` names the specialization being

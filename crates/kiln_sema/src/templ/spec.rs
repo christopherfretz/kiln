@@ -41,6 +41,9 @@ pub struct SpecDeclaratorId {
     pub loc: Loc,
     /// The template-id, name to `>`.
     pub range: Span,
+    /// Parse-time entry-id span `[lo, hi)` of the template arguments
+    /// (`(0, 0)` when `-fkiln-written-ref-keys` is off; WP-4245).
+    pub arg_refs: (u32, u32),
 }
 
 /// What a class template-id after a class-key declares.
@@ -150,6 +153,11 @@ impl Sema<'_, '_> {
         self.templ.explicit_inst_named.take()
     }
 
+    /// The specialization just named by a written explicit instantiation.
+    pub fn explicit_inst_named(&self) -> Option<DeclId> {
+        self.templ.explicit_inst_named
+    }
+
     /// The explicit instantiation being parsed names `d`; its first
     /// declaration, the row's key, is returned.
     pub(crate) fn note_explicit_inst_named(&mut self, d: DeclId) -> DeclId {
@@ -218,6 +226,7 @@ impl Sema<'_, '_> {
     /// The explicit instantiation ended.
     pub fn act_explicit_inst_end(&mut self) {
         self.templ.explicit_inst = None;
+        self.templ.explicit_inst_named = None;
         self.templ.typo_corrected = None;
     }
 
@@ -231,6 +240,7 @@ impl Sema<'_, '_> {
     /// diagnostic (a definition's body is then skipped).
     #[allow(clippy::result_unit_err, reason = "`Err` means already diagnosed")]
     #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+    #[allow(clippy::too_many_arguments, reason = "parsed class template-id tag parts")]
     pub fn act_on_class_template_id_tag(
         &mut self,
         keyword: TagKeyword,
@@ -241,6 +251,7 @@ impl Sema<'_, '_> {
         name_loc: Loc,
         (l_angle, r_angle): (Loc, Loc),
         kw_loc: Loc,
+        arg_refs: (u32, u32),
     ) -> Result<(Option<DeclId>, QualType), ()> {
         let qualifier = qual.map(|q| q.ctx);
         let qual_nns = qual.map(|q| q.nns);
@@ -314,7 +325,7 @@ impl Sema<'_, '_> {
         }
         match form {
             TagForm::Partial => {
-                let r = self.act_on_partial_spec(keyword, tmpl, args, &locs, use_, range);
+                let r = self.act_on_partial_spec(keyword, tmpl, args, &locs, use_, range, arg_refs);
                 self.templ.cur = None;
                 let p = r?;
                 if let Some(nns) = qual_nns {
@@ -691,6 +702,7 @@ impl Sema<'_, '_> {
     /// `template<params> class X<args>` ([temp.spec.partial]): checks the
     /// arguments ([temp.spec.partial.general]/8-9) and finds or creates
     /// the partial specialization. The head is in `templ.cur`.
+    #[allow(clippy::too_many_arguments, reason = "parsed partial specialization parts")]
     fn act_on_partial_spec(
         &mut self,
         keyword: TagKeyword,
@@ -699,6 +711,7 @@ impl Sema<'_, '_> {
         locs: &[Loc],
         use_: TagUse,
         range: Span,
+        arg_refs: (u32, u32),
     ) -> Result<DeclId, ()> {
         let name_loc = range.lo;
         let Some(head) = self.templ.cur else { return Err(()) };
@@ -769,6 +782,8 @@ impl Sema<'_, '_> {
         // WP-3016, WP-3740).
         let w = self.resolved_written_arg_list(args);
         self.ast.templates.set_args_as_written(p, w, false);
+        self.note_partial_arg_range(p, range);
+        self.note_partial_region(p, head, arg_refs);
         // [basic.link]/14: what its head names (WP-1855).
         self.module_check_head_exposure(p, head);
         if self.kind_of(self.ctx) == DeclKind::CXXRecord {
@@ -1472,6 +1487,7 @@ impl Sema<'_, '_> {
         let n = self.decl_name(m);
         self.check_explicit_inst_scope(pattern, n, true, name_loc);
         self.explicit_member_class_inst(m, ext, template_loc, qual_nns, name_loc);
+        self.note_explicit_inst_named(m);
         true
     }
 

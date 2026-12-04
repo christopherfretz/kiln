@@ -410,13 +410,7 @@ impl Substituter<'_, '_, '_> {
         // context an error in it is an error, under an exception
         // specification frame. (clang 22 still treats it as a
         // substitution failure; outside SFINAE nothing changes.)
-        let dependent = matches!(
-            self.sema.ast.types.exc_spec(&p),
-            kiln_ast::types::ExcSpec::NoexceptExpr {
-                value: kiln_ast::types::NoexceptValue::Dependent(_),
-                ..
-            } | kiln_ast::types::ExcSpec::DependentNoexcept(_)
-        );
+        let dependent = self.sema.noexcept_needs_subst(self.sema.ast.types.exc_spec(&p));
         let framed = dependent
             && self.sema.inst.stack.is_sfinae()
             && self.sema.push_inst_frame(FrameKind::ExceptionSpec, call_op, call_op, loc);
@@ -435,6 +429,9 @@ impl Substituter<'_, '_, '_> {
         // The trailing requires-clause, unsubstituted (checked through
         // `member_constraints`).
         d.trailing_requires = self.sema.ast.templates.trailing_requires.get(call_op).copied();
+        if let Some(&(l, _)) = self.sema.inst.concepts.placeholder_locs.get(&call_op) {
+            d.trailing_constraint = l;
+        }
         d.chunks.push(Chunk::Function {
             params,
             variadic: info.variadic(),

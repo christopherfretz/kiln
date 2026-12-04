@@ -770,7 +770,7 @@ impl Sema<'_, '_> {
                 let s = *self.ast.decls.base_spec(spec);
                 let Some(base) = self.ast.types.as_record(s.ty) else { return bad() };
                 let base = self.ast.first(base);
-                let Some(lay) = kiln_abi::ensure_layout(&mut self.ast, def, &self.abi) else {
+                let Some(lay) = self.query_ensure_layout(def) else {
                     return bad();
                 };
                 let list = if s.is_virtual { lay.vbases.clone() } else { lay.bases.clone() };
@@ -851,7 +851,7 @@ impl Sema<'_, '_> {
             let p = self.abi.pointer_size;
             return Some((p, p));
         }
-        crate::target::size_align(&self.ast, t, &self.abi)
+        self.query_type_size_align_ref(t)
     }
 
     fn layout_size(
@@ -932,7 +932,7 @@ impl Sema<'_, '_> {
             if self.kind_of(d) == DeclKind::Field && self.ast.types.is_reference(t) {
                 return Ok(self.abi.pointer_size);
             }
-            return Ok(kiln_abi::layout::decl_align(&self.ast, d, &self.abi, true));
+            return Ok(self.query_decl_align(d, true));
         }
         Ok(self.measured(t).map_or(1, |x| x.1))
     }

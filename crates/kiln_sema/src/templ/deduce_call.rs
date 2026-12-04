@@ -9,7 +9,7 @@
 use kiln_ast::decl::{DeclFlags, DeclKind};
 use kiln_ast::expr::{ExprKind, ValueCategory};
 use kiln_ast::ids::{ArgListId, NnsId, TemplateNameId};
-use kiln_ast::types::{ArgView, ExcSpec, RefQual, TemplateArg, TemplateName, TypeView};
+use kiln_ast::types::{ArgView, ExcSpec, RefQual, TemplateArg, TemplateName, TypeFlags, TypeView};
 use kiln_ast::{DeclId, ExprId, QualType};
 use kiln_diag::{Diag, DiagId};
 use kiln_source::Loc;
@@ -752,6 +752,7 @@ impl Sema<'_, '_> {
         }
         stat_step!("explicit");
         let mut explicit_cap = crate::templ::NttpCapture::default();
+        let mut explicit_checked = 0usize;
         if !written.is_empty() {
             #[cfg(feature = "op-stats")]
             let _te = crate::templ::deduce_stats::timer("step-explicit");
@@ -789,6 +790,7 @@ impl Sema<'_, '_> {
                     let mut wi = 0usize;
                     for (i, &parm) in params.iter().enumerate() {
                         let Some(&w) = written.get(wi) else { break };
+                        explicit_checked = i + 1;
                         let prior: Vec<TemplateArg> = d.args[..i].to_vec();
                         // An expanded parameter pack takes one argument per
                         // element type ([temp.variadic]/5).
@@ -1322,13 +1324,22 @@ impl Sema<'_, '_> {
                     }
                 }
                 // [temp.deduct.general]/5: a deduced non-type argument
-                // whose parameter's type uses a defaulted parameter
-                // (`template<class T = void, typename T::type M>`) is
-                // converted to that type once it is substituted (clang
-                // `ConvertDeducedTemplateArgument`; WP-1471).
-                if defaulted
+                // whose parameter's type is dependent or instantiation-
+                // dependent (`template<class T = void, typename T::type M>`,
+                // `template<class T, void_t<typename T::Nope> *P>`; CWG
+                // 1558, WP-1471, WP-4191) has its parameter type
+                // substituted once prior arguments are known (clang
+                // `ConvertDeducedTemplateArgument`).
+                if (defaulted || j >= explicit_checked)
                     && self.kind_of(p) == DeclKind::NonTypeTemplateParm
-                    && self.ast.decls.get(p).ty().is_some_and(|t| self.ast.types.is_dependent(t))
+                    && self.ast.decls.get(p).ty().is_some_and(|t| {
+                        self.is_instantiation_dependent_type(t)
+                            && !self.ast.types.qflags(t).contains(TypeFlags::UNEXPANDED_PACK)
+                            && !matches!(
+                                self.ast.types.view(self.ast.types.desugar_top(t).ty()),
+                                TypeView::Auto { .. }
+                            )
+                    })
                 {
                     let prior: Vec<TemplateArg> = d.args[..j].to_vec();
                     let shown = self.ast.types.arg_list(&prior);
@@ -1363,6 +1374,40 @@ impl Sema<'_, '_> {
                 // deduced is deduced as empty.
                 let l = self.ast.types.arg_list(&[]);
                 d.args[j] = TemplateArg::pack(l);
+                // [temp.deduct.general]/5, CWG 1558 (WP-4191): an empty
+                // non-type parameter pack whose declared type is dependent
+                // or instantiation-dependent (`template<class T,
+                // void_t<typename T::Nope> *...Ps> int f(T)`) still has
+                // its type substituted during deduction (clang
+                // `SubstTemplateParameterList`).
+                if self.kind_of(p) == DeclKind::NonTypeTemplateParm
+                    && self.ast.decls.get(p).ty().is_some_and(|t| {
+                        self.is_instantiation_dependent_type(t)
+                            && !self.ast.types.qflags(t).contains(TypeFlags::UNEXPANDED_PACK)
+                    })
+                {
+                    let prior: Vec<TemplateArg> = d.args[..j].to_vec();
+                    let shown = self.ast.types.arg_list(&prior);
+                    let r = self.in_sfinae_frame(
+                        FrameKind::DeducedArgSubstitution,
+                        ft,
+                        Some(shown),
+                        loc,
+                        &mut held,
+                        true,
+                        |s| s.nttp_type(ft, depth, p, &prior, loc),
+                    );
+                    match r {
+                        None => return Err(DeductionFailure::new(Tdk::InstantiationDepth, d)),
+                        Some((Ok(_), Ok(()))) => {}
+                        Some((_, failed)) => {
+                            let mut f = DeductionFailure::new(Tdk::SubstitutionFailure, d);
+                            f.args = Some(shown);
+                            f.diag = failed.err().flatten();
+                            return Err(f);
+                        }
+                    }
+                }
                 continue;
             }
             let Some(def) = self.template_default(p) else {
@@ -2773,10 +2818,7 @@ impl Sema<'_, '_> {
         }
         let explicit = self.set_explicit_args(set);
         if explicit.is_some_and(|l| {
-            self.ast
-                .types
-                .arg_list_flags(l)
-                .intersects(kiln_ast::types::TypeFlags::DEPENDENT_INSTANTIATION)
+            self.ast.types.arg_list_flags(l).intersects(TypeFlags::DEPENDENT_INSTANTIATION)
         }) {
             return None;
         }

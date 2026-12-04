@@ -140,9 +140,11 @@ and `header_unit_key_in` resolve against the source manager's.
 
 **Realizing the list.** `SearchList::build(specs, cplusplus, fs)`
 implements clang `InitHeaderSearch::AddPath`, `Realize` and
-`RemoveDuplicates`. It takes `SearchDirSpec { path, group, toolchain }`
+`RemoveDuplicates`. It takes `SearchDirSpec { path, group, toolchain, origin }`
 in `cc1` order (`toolchain` marks the toolchain's own directories,
-WP-3275).
+WP-3275; `origin: SearchDirOrigin` distinguishes `User`, `CxxStdlib`,
+`ResourceDir`, `System`, and `ExternCSystem`, carried onto `SearchDir::origin`
+and `LookupLog::list_origins`, WP-4218).
 
 - A nonexistent directory is dropped with an
   `ignoring nonexistent directory` note.
@@ -252,7 +254,8 @@ search record what the PCH snapshot's lookup-tolerant search path needs
 `None`) and `Preprocessor::take_lookup_log` hand it over. A
 `LookupLog` holds a table of directory names and, in the order first
 seen, one `Lookup` per distinct key, and the search list the lookups
-used (`list`, `angled_start`), the `--embed-dir` list
+used (`list`, `list_origins` carrying each directory's `SearchDirOrigin`
+per WP-4218, `angled_start`), the `--embed-dir` list
 (`embed_dirs`, WP-2829) and the search directories the command named
 that the list does not search (`dropped`, WP-3275, below):
 
@@ -379,6 +382,7 @@ The default is `NoIncludes`, which finds nothing.
 
 ```rust
 pub trait IfEvaluator {
+    fn header_input_digest(&self) -> Option<u64> { None }
     fn eval(&mut self, cx: &mut dyn IfContext) -> bool;
     fn eval_value(&mut self, cx: &mut dyn IfContext) -> Option<i64> { self.nested().eval_value(cx) }
     fn nested(&self) -> IfEval { IfEval::default() }
@@ -401,6 +405,13 @@ The core keeps the structure of conditional groups: nesting, skipping
 the unterminated-conditional and stray-`#else` diagnostics. Only the
 value of an expression comes from the evaluator. The `__has_*` operators
 expand as builtin macros before the evaluator sees them, as in clang.
+
+For header-unit constant reuse (spec/modules.md §11.6),
+`header_input_digest` identifies the evaluator's semantics and effective
+inputs across compiler runs. For the same expression and preprocessor
+inputs, equal digests promise the same evaluation. `IfEval` includes its
+character encoding parameters. The default `None` leaves the evaluator
+unverified and prevents reuse. It still evaluates conditions normally.
 
 An expression read while the installed evaluator runs, the `limit(e)`
 or `clang::offset(e)` parameter of a `__has_embed` inside `#if` / `#elif`,
@@ -511,6 +522,7 @@ differences) and `tests/ifeval_conformance.rs` (the corpus cases below).
 
 ```rust
 pub trait FeatureQueries {
+    fn header_input_digest(&self) -> Option<u64> { None }
     fn has_feature(&self, name: &str) -> bool { false }
     fn has_extension(&self, name: &str) -> bool { self.has_feature(name) }
     fn has_builtin(&self, name: &str) -> u32 { 0 }
@@ -533,6 +545,15 @@ clang's wording and spells the result. Values other than 0 and 1 get an
 
 The default is `NoFeatures`, which uses the trait defaults (only Table 23
 and the keyword list). A driver installs `ClangFeatures`.
+
+For header-unit constant reuse, a provider can return a stable digest
+that covers every input to its query answers. Equal digests promise equal
+answers across compiler runs. The default `None` leaves the answers
+unverified and only prevents reuse of carried constants (spec/modules.md
+§11.6). `ClangFeatures` treats a custom target-builtin hook as unverified
+unless it is installed with `with_keyed_target_builtins`. The caller's
+key identifies the hook's required-feature answers, and the digest also
+covers the hook's prefix and enabled features.
 
 #### Feature queries: `ClangFeatures` (WP-015)
 

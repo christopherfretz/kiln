@@ -227,6 +227,7 @@ fn loc_key(
 /// The section path index of file `f` (the table's when `table` is set,
 /// else the recorder's, which adds it), or `None` for a file whose
 /// positions a replay does not reproduce.
+#[expect(clippy::disallowed_methods, reason = "position: BMI file table metadata")]
 fn file_index(
     bmi: &mut BmiState,
     table: Option<usize>,
@@ -547,7 +548,7 @@ impl Sema<'_, '_> {
                 Scalar::Null { ty, kind: NullKind::Pointer }
             }
             Carried::Aggregate { bytes, padding } => {
-                let (size, _) = crate::target::size_align(&self.ast, ty, self.abi())?;
+                let (size, _) = self.query_type_size_align_ref(ty)?;
                 if size != bytes.len() as u64 || builtin.is_some() || self.ast.types.is_pointer(ty)
                 {
                     return None;

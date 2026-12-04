@@ -3396,7 +3396,7 @@ impl Sema<'_, '_> {
         // `getTypeSizeInChars` of a reference type).
         let size_of = |s: &mut Self, t: QualType| {
             let t = if s.ast.types.is_reference(t) { s.ast.types.pointer_to(t) } else { t };
-            crate::target::size_align(&s.ast, t, &s.abi).map_or(0, |x| x.0)
+            s.query_type_size_align(t).map_or(0, |x| x.0)
         };
         let (ss, ds) = (size_of(self, src), size_of(self, ty));
         if ss != ds {
@@ -3484,6 +3484,14 @@ pub(crate) struct SrcLocCache {
 /// The bit of `SourceLocKind::SourceLocStruct` in a kinds mask.
 const SRC_LOC_STRUCT_BIT: u8 = 1 << SourceLocKind::SourceLocStruct as u8;
 
+/// The mask of `SourceLocKind` bits whose value depends on file, line,
+/// column, or enclosing scope (everything except `__builtin_FUNCTION`).
+const SRC_LOC_POS_MASK: u8 = (1 << SourceLocKind::File as u8)
+    | (1 << SourceLocKind::FileName as u8)
+    | (1 << SourceLocKind::Line as u8)
+    | (1 << SourceLocKind::Column as u8)
+    | (1 << SourceLocKind::SourceLocStruct as u8);
+
 impl Sema<'_, '_> {
     /// `__builtin_FILE()`, `__builtin_FILE_NAME()`, `__builtin_FUNCTION()`,
     /// `__builtin_LINE()`, `__builtin_COLUMN()` and
@@ -3509,7 +3517,10 @@ impl Sema<'_, '_> {
         };
         let ctx = self.srcloc_ctx();
         let e = self.builder().source_loc_expr(kind, ty, ctx, loc, rparen);
-        self.record_source_loc(e, loc, ctx, kind == SourceLocKind::SourceLocStruct);
+        if kind != SourceLocKind::Function && self.ast.written_refs.records_ns_layout() {
+            self.ast.written_refs.note_compiler_position(loc);
+        }
+        self.record_source_loc(e, loc, ctx, 1u8 << (kind as u8));
         if matches!(kind, SourceLocKind::Function | SourceLocKind::SourceLocStruct) {
             self.mark_function_name_dependent(e, ctx);
         }
@@ -3545,7 +3556,15 @@ impl Sema<'_, '_> {
                 _ => return,
             }
         }
-        self.record_source_loc(e, loc, ctx, location);
+        let mask = if location {
+            SRC_LOC_STRUCT_BIT
+        } else {
+            (1u8 << SourceLocKind::File as u8)
+                | (1u8 << SourceLocKind::FileName as u8)
+                | (1u8 << SourceLocKind::Line as u8)
+                | (1u8 << SourceLocKind::Column as u8)
+        };
+        self.record_source_loc(e, loc, ctx, mask);
     }
 
     /// The type `std::source_location::__impl`, spelled with its scope as
@@ -3641,18 +3660,44 @@ impl Sema<'_, '_> {
     /// at `loc` in context `ctx` (clang `SourceLocExpr::EvaluateInContext`
     /// with `getExpansionRange(Loc).getEnd()`, kiln's expansion location);
     /// `location` builds the `__impl` object too.
-    fn record_source_loc(&mut self, e: ExprId, loc: Loc, ctx: DeclId, location: bool) {
+    fn record_source_loc(&mut self, e: ExprId, loc: Loc, ctx: DeclId, kinds_mask: u8) {
+        use crate::ambient::PosChannel;
+        let location = kinds_mask & SRC_LOC_STRUCT_BIT != 0;
+        let mut channels = [PosChannel::Line; 4];
+        let mut nch = 0usize;
+        if location {
+            channels[nch] = PosChannel::SourceLoc;
+            nch += 1;
+        } else {
+            if kinds_mask & (1u8 << SourceLocKind::Line as u8) != 0 {
+                channels[nch] = PosChannel::Line;
+                nch += 1;
+            }
+            if kinds_mask & (1u8 << SourceLocKind::Column as u8) != 0 {
+                channels[nch] = PosChannel::Column;
+                nch += 1;
+            }
+            if kinds_mask & (1u8 << SourceLocKind::File as u8) != 0 {
+                channels[nch] = PosChannel::File;
+                nch += 1;
+            }
+            if kinds_mask & (1u8 << SourceLocKind::FileName as u8) != 0 {
+                channels[nch] = PosChannel::FileName;
+                nch += 1;
+            }
+        }
         // The file as `-fkiln-source-path-style=` spells it (clang's as
         // written by default, GCC 16.1's search-built path under
         // `gcc`; spec/reflection.md §3.9), then `-fmacro-prefix-map=`
         // applies (clang `SourceLocExpr::EvaluateInContext`).
-        let sm = self.diags.sm();
-        let (file, line, column) = match sm.presumed_line_col(loc) {
-            Some(p) => (sm.remap_macro_path(&sm.presumed_file_name(&p, loc)), p.line, p.col),
-            None => (String::new(), 0, 0),
-        };
+        let (file, line, column) = self.pos_read_presumed(loc, &channels[..nch]);
         let file_name = file.rsplit('/').next().unwrap_or(&file).to_owned();
-        let (plain, pretty) = self.predefined_function_names(ctx);
+        let record_fn_pos = location || (kinds_mask & (1u8 << SourceLocKind::Function as u8) != 0);
+        let (plain, pretty) = if location {
+            self.predefined_function_names_recording(ctx, record_fn_pos)
+        } else {
+            self.predefined_function_names(ctx, record_fn_pos)
+        };
         let Some(file_p) = self.srcloc_string(&file, SrcLocRole::File, ctx) else { return };
         let Some(file_name_p) = self.srcloc_string(&file_name, SrcLocRole::FileName, ctx) else {
             return;
@@ -3704,7 +3749,7 @@ impl Sema<'_, '_> {
     ) -> Option<kiln_ast::ConstValueId> {
         let m = self.ast.exprs.source_loc_values(own).copied()?;
         let u = self.ast.exprs.source_loc_values(at).copied()?;
-        let (_, pretty) = self.predefined_function_names(u.ctx);
+        let (_, pretty) = self.predefined_function_names_recording(u.ctx, true);
         let pretty_p = self.srcloc_string(&pretty, SrcLocRole::PrettyFunction, u.ctx)?;
         self.source_location_object(m.file, pretty_p, m.line, m.column)
     }
@@ -3722,7 +3767,7 @@ impl Sema<'_, '_> {
         let (mine, rest): (Vec<_>, Vec<_>) =
             std::mem::take(&mut self.srcloc.deferred).into_iter().partition(|&(_, c)| c == f);
         self.srcloc.deferred = rest;
-        let (_, pretty) = self.predefined_function_names(f);
+        let (_, pretty) = self.predefined_function_names_recording(f, true);
         let Some(pretty_p) = self.srcloc_string(&pretty, SrcLocRole::PrettyFunction, f) else {
             return;
         };
@@ -3839,15 +3884,15 @@ impl Sema<'_, '_> {
             }
             self.srcloc.impl_decl = Some(d);
         }
+        if self.ast.written_refs.records_ns_layout() {
+            self.ast.written_refs.note_compiler_position(loc);
+        }
         // The file as `-fkiln-source-path-style=` spells it (clang's as
         // written by default, GCC 16.1's search-built path under
         // `gcc`; spec/reflection.md §3.9), then `-fmacro-prefix-map=`
         // applies (clang `SourceLocExpr::EvaluateInContext`).
-        let sm = self.diags.sm();
-        let (file, line, column) = match sm.presumed_line_col(loc) {
-            Some(p) => (sm.remap_macro_path(&sm.presumed_file_name(&p, loc)), p.line, p.col),
-            None => (String::new(), 0, 0),
-        };
+        let (file, line, column) =
+            self.pos_read_presumed(loc, &[crate::ambient::PosChannel::SourceLoc]);
         let file = self.reflection_string(&file, false)?;
         let function = self.reflection_string(function, false)?;
         self.source_location_object(file, function, line, column)
@@ -3870,7 +3915,7 @@ impl Sema<'_, '_> {
             .members(d)
             .filter(|&m| self.ast.decls.get(m).kind() == DeclKind::Field)
             .collect();
-        let layout = kiln_abi::ensure_layout(&mut self.ast, d, &self.abi)?;
+        let layout = self.query_ensure_layout(d)?;
         let size = layout.size as usize;
         let offsets: Vec<u64> = layout.fields.to_vec();
         let mut bytes = vec![0u8; size];
@@ -3888,7 +3933,7 @@ impl Sema<'_, '_> {
                 covered.get_mut(at..at + ptr_bytes)?.fill(true);
             } else {
                 let v = if name.as_deref() == Some("_M_line") { line } else { column };
-                let (w, _) = crate::target::size_align(&self.ast, fty, &self.abi)?;
+                let (w, _) = self.query_type_size_align(fty)?;
                 let w = usize::try_from(w).ok()?;
                 let le = u64::from(v).to_le_bytes();
                 for i in 0..w {
@@ -3940,14 +3985,49 @@ impl Sema<'_, '_> {
     /// `__builtin_FUNCTION` (`Function`: the unqualified name) and
     /// `_M_function_name` (`PrettyFunction`); both empty outside a
     /// function.
-    pub(crate) fn predefined_function_names(&self, ctx: DeclId) -> (String, String) {
+    pub(crate) fn predefined_function_names(
+        &mut self,
+        ctx: DeclId,
+        record_pos: bool,
+    ) -> (String, String) {
         if !self.ast.decls.get(ctx).kind().is_function() {
             return (String::new(), String::new());
         }
         (
-            self.compute_predefined_name(kiln_ast::expr::PredefinedKind::Func, ctx),
-            self.compute_predefined_name(kiln_ast::expr::PredefinedKind::PrettyFunction, ctx),
+            self.compute_predefined_name(kiln_ast::expr::PredefinedKind::Func, ctx, record_pos),
+            self.compute_predefined_name(
+                kiln_ast::expr::PredefinedKind::PrettyFunction,
+                ctx,
+                record_pos,
+            ),
         )
+    }
+
+    /// Like [`Self::predefined_function_names`], recording any unnamed-tag
+    /// source locations formatted into the pretty name for namespace views.
+    fn predefined_function_names_recording(
+        &mut self,
+        ctx: DeclId,
+        record_pos: bool,
+    ) -> (String, String) {
+        if !self.ast.decls.get(ctx).kind().is_function() {
+            return (String::new(), String::new());
+        }
+        let unnamed = self.ast.written_refs.records_ns_layout().then(std::cell::RefCell::default);
+        let plain =
+            self.compute_predefined_name(kiln_ast::expr::PredefinedKind::Func, ctx, record_pos);
+        let pretty = self.compute_predefined_name_with_locs(
+            kiln_ast::expr::PredefinedKind::PrettyFunction,
+            ctx,
+            record_pos,
+            unnamed.as_ref(),
+        );
+        if let Some(locs) = unnamed {
+            for tag_loc in locs.into_inner() {
+                self.ast.written_refs.note_compiler_position(tag_loc);
+            }
+        }
+        (plain, pretty)
     }
 
     /// Records the source-location values at a use of `param`'s default
@@ -3958,8 +4038,11 @@ impl Sema<'_, '_> {
     pub(crate) fn note_default_arg_use(&mut self, e: ExprId, param: DeclId, call_begin: Loc) {
         let kinds = self.default_arg_srcloc_kinds(param);
         if kinds != 0 {
+            if kinds & SRC_LOC_POS_MASK != 0 && self.ast.written_refs.records_ns_layout() {
+                self.ast.written_refs.note_compiler_position(call_begin);
+            }
             let ctx = self.srcloc_ctx();
-            self.record_source_loc(e, call_begin, ctx, kinds & SRC_LOC_STRUCT_BIT != 0);
+            self.record_source_loc(e, call_begin, ctx, kinds);
             // An immediate invocation in the argument is evaluated where
             // the call is built (clang's rewritten default argument), so
             // it sees the function name as it is now.
@@ -3989,7 +4072,10 @@ impl Sema<'_, '_> {
     ) {
         let kinds = self.default_arg_srcloc_kinds(field);
         if kinds != 0 {
-            self.record_source_loc(e, loc, ctx, kinds & SRC_LOC_STRUCT_BIT != 0);
+            if kinds & SRC_LOC_POS_MASK != 0 && self.ast.written_refs.records_ns_layout() {
+                self.ast.written_refs.note_compiler_position(loc);
+            }
+            self.record_source_loc(e, loc, ctx, kinds);
             if self.default_arg_has_immediate(field, 0) {
                 self.srcloc.deferred.retain(|&(x, _)| x != e);
             }

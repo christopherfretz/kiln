@@ -6,6 +6,7 @@
 pub mod normal;
 pub mod requires;
 pub mod sat;
+mod sat_cache;
 pub mod subsume;
 mod used;
 
@@ -94,8 +95,10 @@ pub struct DeferredRequires {
 #[derive(Debug, Default, kiln_snap::Snap)]
 pub struct ConceptState {
     pub(crate) sats: Vec<Satisfaction>,
-    /// `(entity or concept, canonical args) -> SatId`.
-    pub(crate) sat_cache: FxHashMap<(DeclId, ArgListId), SatId>,
+    /// `(entity or concept, canonical args) -> SatId`, sealed inside
+    /// [`sat_cache::SealedSatCache`] so every hit or miss records its result
+    /// into the active reader's `sat_digest` (`R-sat`).
+    pub(crate) sat_cache: sat_cache::SealedSatCache,
     /// The satisfaction of a non-dependent `ConceptSpecializationExpr`
     /// or `RequiresExpr`, for the notes.
     pub(crate) expr_sat: FxHashMap<ExprId, SatId>,

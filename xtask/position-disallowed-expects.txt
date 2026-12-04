@@ -1,0 +1,56 @@
+# Pinned list of `#[expect(clippy::disallowed_methods, reason = "position: ...")]`
+# sites in `kiln_ast`, `kiln_sema`, `kiln_oven`, and `kiln_codegen` (spec/ast.md
+# §4.3.3, Rule C-lint).
+# Format: `<relative-path>\t<reason>` (sorted).
+# Adding a new coordinate-decoding site requires auditing whether it is a semantic
+# coordinate read (must go through `AstNames::pos_observer` /
+# `Sema::pos_read_presumed` / `Sema::note_pos_read`) or a diagnostic/dump/metadata-
+# only read (add its `#[expect]` and update this file).
+crates/kiln_ast/src/decl_extents.rs	position: decl-extents dump output
+crates/kiln_ast/src/decl_extents.rs	position: synthetic buffer check
+crates/kiln_ast/src/decl_order.rs	position: decl-order TU comparison
+crates/kiln_ast/src/decl_order.rs	position: decl-order violation report
+crates/kiln_ast/src/dump/mod.rs	position: ast dump output
+crates/kiln_ast/src/dump/mod.rs	position: ast dump output
+crates/kiln_ast/src/dump/names.rs	position: logged via AstNames::pos_observer for semantic callers
+crates/kiln_ast/src/exact_map.rs	position: exact-path TU include chain
+crates/kiln_ast/src/exact_map.rs	position: exact-path TU order check
+crates/kiln_ast/src/exact_map.rs	position: exact-path file identity
+crates/kiln_ast/src/exact_map.rs	position: exact-path floor diagnostic
+crates/kiln_ast/src/fn_names.rs	position: fn-names dump output
+crates/kiln_ast/src/friend_form.rs	position: friend-forms dump output
+crates/kiln_ast/src/written_refs.rs	position: written-refs dump output
+crates/kiln_ast/src/written_refs.rs	position: written-refs dump output
+crates/kiln_ast/src/written_refs.rs	position: written-refs dump output
+crates/kiln_ast/src/written_refs.rs	position: written-refs dump output
+crates/kiln_ast/src/written_refs_marks.rs	position: written-refs mark filter
+crates/kiln_codegen/src/annotate.rs	position: logged in kiln_sema::annotate_attr
+crates/kiln_codegen/src/class_b.rs	position: sanitizer ignorelist
+crates/kiln_codegen/src/class_b.rs	position: sanitizer ignorelist
+crates/kiln_codegen/src/coverage/mapping.rs	position: coverage metadata
+crates/kiln_codegen/src/coverage/mapping.rs	position: coverage metadata
+crates/kiln_codegen/src/coverage/mapping.rs	position: coverage metadata
+crates/kiln_codegen/src/coverage/mapping.rs	position: coverage metadata
+crates/kiln_codegen/src/coverage/records.rs	position: coverage metadata
+crates/kiln_codegen/src/debuginfo/mod.rs	position: debuginfo metadata
+crates/kiln_codegen/src/debuginfo/mod.rs	position: debuginfo metadata
+crates/kiln_codegen/src/debuginfo/mod.rs	position: debuginfo metadata
+crates/kiln_codegen/src/debuginfo/mod.rs	position: debuginfo metadata
+crates/kiln_codegen/src/debuginfo/mod.rs	position: debuginfo metadata
+crates/kiln_codegen/src/mason_defs.rs	position: mason metadata
+crates/kiln_codegen/src/ubsan.rs	position: ubsan runtime diagnostic
+crates/kiln_oven/src/notes.rs	position: diagnostic text
+crates/kiln_sema/src/ambient.rs	position: logged through Sema::pos_read_presumed
+crates/kiln_sema/src/bmi_ast.rs	position: BMI file table metadata
+crates/kiln_sema/src/bmi_image.rs	position: BMI file table metadata
+crates/kiln_sema/src/bmi_image.rs	position: BMI image main file name
+crates/kiln_sema/src/bmi_image.rs	position: diagnostic text
+crates/kiln_sema/src/bmi_image/members.rs	position: BMI image serialization record ordering
+crates/kiln_sema/src/empty_body.rs	position: diagnostic text
+crates/kiln_sema/src/empty_body.rs	position: diagnostic text
+crates/kiln_sema/src/implicit_fallthrough.rs	position: diagnostic ordering in -Wimplicit-fallthrough and candidate notes
+crates/kiln_sema/src/modules/mod.rs	position: diagnostic text
+crates/kiln_sema/src/overload/diag.rs	position: diagnostic note candidate ordering
+crates/kiln_sema/src/templ/report.rs	position: diagnostic text
+crates/kiln_sema/src/templ/stack.rs	position: time-trace metadata
+crates/kiln_sema/src/unused_file_scope.rs	position: diagnostic text

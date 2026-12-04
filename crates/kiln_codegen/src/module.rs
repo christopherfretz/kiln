@@ -151,6 +151,9 @@ pub(crate) struct Cg<'a> {
     /// Functions declared for an `optnone` declaration: neither they nor
     /// their call sites get the `-Os`/`-Oz` size attributes.
     pub optnone_fns: FxHashSet<FuncId>,
+    /// Functions with `"dontcall-error"` / `"dontcall-warn"` (GNU `error`
+    /// / `warning`; WP-4308): their direct calls carry `!srcloc`.
+    pub dontcall_fns: FxHashSet<FuncId>,
     /// Functions declared for a declaration with a `no_builtin` attribute
     /// (its first declaration): their call sites carry its
     /// `"no-builtin*"` attributes ([`Self::call_size_attrs`]; WP-808).
@@ -361,6 +364,11 @@ pub(crate) struct Cg<'a> {
     pub anon: mangle::AnonIds,
     /// Dynamic initialization of static-storage variables.
     pub gi: crate::global_init::GlobalInits,
+    /// Dynamic global variable initializers deferred in a named module unit
+    /// until after top-level declarations and before `emit_deferred`, matching
+    /// clang's `$_N` lambda ordinal assignment in module units (WP-4144).
+    /// `None` in non-module units or once flushed.
+    module_deferred_var_inits: Option<Vec<(DeclId, GlobalId, bool)>>,
     /// TBAA node caches (`!tbaa`, `!tbaa.struct`).
     pub tbaa: crate::tbaa::TbaaCache,
     /// `annotate` attribute state (WP-1113).
@@ -439,6 +447,7 @@ impl<'a> Cg<'a> {
             c_sig_decl: FxHashMap::default(),
             nounwind: FxHashMap::default(),
             optnone_fns: FxHashSet::default(),
+            dontcall_fns: FxHashSet::default(),
             nba_fns: FxHashMap::default(),
             gvars: FxHashMap::default(),
             main_header_units: if ast.modules.active {
@@ -524,6 +533,10 @@ impl<'a> Cg<'a> {
             diags: Vec::new(),
             f: Fx::empty(),
             gi: crate::global_init::GlobalInits::default(),
+            module_deferred_var_inits: (opts.clang_compat >= 22
+                && ast.modules.active
+                && ast.modules.units.first().is_some_and(|u| u.kind.is_named()))
+            .then(Vec::new),
             cov: crate::coverage::records::CovModule::default(),
             anon: mangle::AnonIds::with_reflection_mangling(opts.reflection_mangling)
                 .with_clang_compat(opts.clang_compat),
@@ -651,6 +664,11 @@ impl<'a> Cg<'a> {
         self.emit_key_function_vtables()?;
         self.emit_end_of_tu_instantiations()?;
         self.emit_remaining_local_inline_defs()?;
+        if let Some(inits) = self.module_deferred_var_inits.take() {
+            for (d, g, perform) in inits {
+                self.emit_var_init_fn(d, g, perform)?;
+            }
+        }
         self.emit_deferred()?;
         if !self.imported_explicit_vtables.is_empty() {
             self.emit_imported_explicit_vtables()?;
@@ -1992,16 +2010,18 @@ impl<'a> Cg<'a> {
         }
         ast.redecls_of(first).find(|&r| {
             let n = ast.decls.get(r);
+            let defines = ast.is_var_definition(r)
+                || ast.spec_info(r).is_some_and(|(_, i)| {
+                    i.kind == SpecKind::ImplicitInstantiation && !ast.is_in_class_static(i.from)
+                });
             !n.has(DeclFlags::INVALID)
                 && !n.has(DeclFlags::DEPENDENT_CTX)
                 && (self.discardable_var(r) || !self.owned_by_imported_unit(r))
-                && ast.decls.var(r).is_some_and(|v| {
-                    let is_var_tmpl_spec =
-                        matches!(v.templ.get(), Some((TemplLinkKind::Specialization, _)));
-                    (ast.is_var_definition(r) || is_var_tmpl_spec)
-                        && (v.init.is_some() || (ast.is_in_class_static(r) && v.spec.is_inline()))
-                        && !matches!(v.templ.get(), Some((TemplLinkKind::Pattern, _)))
-                })
+                && defines
+                && ast
+                    .decls
+                    .var(r)
+                    .is_some_and(|v| !matches!(v.templ.get(), Some((TemplLinkKind::Pattern, _))))
         })
     }
 
@@ -3188,6 +3208,27 @@ impl<'a> Cg<'a> {
         names.split(',').any(|n| n == "*" || Some(n) == name)
     }
 
+    /// clang `SetFunctionAttributes` for a function with an `ErrorAttr`
+    /// (GNU `error` / `warning`, inherited from any redeclaration or the
+    /// instantiated pattern; WP-4308): `"dontcall-error"` /
+    /// `"dontcall-warn"` with the message, on its declaration and its
+    /// definition alike. Returns whether `d` has one.
+    pub(crate) fn dontcall_attr(&self, d: DeclId, out: &mut Vec<Attr>) -> bool {
+        use kiln_ast::attr::{AttrKind as K, AttrNode};
+        let Some(n) = self.ast.inherited_attr(d, K::ERROR) else { return false };
+        let Some(lit) = <kiln_ast::ids::StringLitId as kiln_ast::ids::RawId>::from_raw(n.a) else {
+            return false;
+        };
+        let msg = String::from_utf8_lossy(self.ast.strings.bytes(lit));
+        let key = if n.flags & AttrNode::ERROR_IS_WARNING != 0 {
+            "dontcall-warn"
+        } else {
+            "dontcall-error"
+        };
+        out.push(Attr::string(key, &msg));
+        true
+    }
+
     /// The function attributes of clang `addNoBuiltinAttributes`, on a
     /// declaration, a definition and a call site alike, for function `d`
     /// (`None`: a helper without a declaration, or an indirect call):
@@ -3464,6 +3505,10 @@ impl<'a> Cg<'a> {
         }
         self.ann_note_fn(&name, first);
         self.fns.insert(first, f);
+        // Its calls carry `!srcloc` (WP-4308), known before any is emitted.
+        if ast.inherited_attr(first, kiln_ast::attr::AttrKind::ERROR).is_some() {
+            self.dontcall_fns.insert(f);
+        }
         if let Some(def) = self.deferred.remove(&first) {
             if self.read_with_imported_body(def) {
                 // clang reads this part of the imported body only now
@@ -3796,6 +3841,9 @@ impl<'a> Cg<'a> {
             fa.push(Attr::Flag(AttrKind::NonLazyBind));
         }
         self.target_attrs_of(&mut fa, Some(first));
+        if self.dontcall_attr(first, &mut fa) {
+            self.dontcall_fns.insert(f);
+        }
         let optnone = self.has_fn_attr(first, kiln_ast::attr::AttrKind::OPTNONE);
         if optnone {
             strip_size_attrs(&mut fa);
@@ -3930,6 +3978,9 @@ impl<'a> Cg<'a> {
             a.push(Attr::Flag(AttrKind::OptimizeNone));
         }
         a.extend(extra);
+        if let Some(d) = decl {
+            self.dontcall_attr(d, &mut a);
+        }
         self.def_attrs(&mut a);
         self.vscale_attr(&mut a, decl);
         self.target_attrs_of(&mut a, decl);
@@ -4082,13 +4133,27 @@ impl<'a> Cg<'a> {
     /// points it at the importer's own copy); both stay `external`.
     fn available_externally(&mut self, first: DeclId, g: GlobalId, ty: QualType) -> R<()> {
         let ast = self.ast;
-        let in_record = ast.decls.get(first).ctx().is_some_and(|c| {
-            ast.decls.get(c).kind().payload() == kiln_ast::decl::PayloadClass::Record
-        });
+        if self.m.global(g).linkage == Linkage::ExternWeak {
+            return Ok(());
+        }
         let owner = ast.modules.owner(first);
         let from_module = owner.purview
             && ast.modules.is_imported_named_unit(owner.unit)
             && !mangle::is_internal_symbol(ast, first);
+        // [temp.explicit]/14 (WP-4180): a variable under an explicit
+        // instantiation declaration (`extern template`) has no definition
+        // emitted here; clang `GetOrCreateLLVMGlobal` still exposes a constant
+        // initializer on its defining (or sole in-class) declaration as
+        // `available_externally constant`.
+        if self.is_explicit_inst_declaration(first) {
+            let init_decl =
+                ast.redecls_of(first).find(|&r| ast.is_var_definition(r)).unwrap_or(first);
+            let init = ast.decls.var(init_decl).and_then(|v| v.init);
+            return self.available_externally_init(first, g, ty, init, from_module);
+        }
+        let in_record = ast.decls.get(first).ctx().is_some_and(|c| {
+            ast.decls.get(c).kind().payload() == kiln_ast::decl::PayloadClass::Record
+        });
         if !in_record {
             let strong = from_module
                 && !self.var_is_inline(first)
@@ -4098,7 +4163,9 @@ impl<'a> Cg<'a> {
                     .var(first)
                     .is_some_and(|v| v.spec.tls() == kiln_ast::decl::TlsKind::None);
             if strong {
-                return self.available_externally_value(first, g, ty, true);
+                let init =
+                    ast.redecls_of(first).find_map(|r| ast.decls.var(r).and_then(|v| v.init));
+                return self.available_externally_init(first, g, ty, init, true);
             }
             return Ok(());
         }
@@ -4118,48 +4185,50 @@ impl<'a> Cg<'a> {
         {
             return Ok(());
         }
-        self.available_externally_value(first, g, ty, false)
+        let init = ast.decls.var(first).and_then(|v| v.init);
+        self.available_externally_init(first, g, ty, init, false)
     }
 
     /// The value part of [`Self::available_externally`]: a `const`
-    /// variable without `mutable` members whose initializer folded
-    /// gets it as an `available_externally` constant. For a
-    /// namespace-scope variable of a module (`ns`) the initializer may
-    /// be on any redeclaration (`export extern const int c; const int
-    /// c = 1;`), its destruction must be constant (clang's constant
-    /// emitter fails otherwise, as the module's own definition is then
-    /// not `constant`), and the value must name no internal-linkage
-    /// entity.
-    fn available_externally_value(
+    /// variable without `mutable` members or non-trivial destruction (or a
+    /// reference) whose initializer `init` folded gets it as an
+    /// `available_externally constant`. When `check_local` is set (an imported
+    /// named-module variable), the value must name no internal-linkage entity.
+    fn available_externally_init(
         &mut self,
         first: DeclId,
         g: GlobalId,
         ty: QualType,
-        ns: bool,
+        init: Option<kiln_ast::ExprId>,
+        check_local: bool,
     ) -> R<()> {
         let ast = self.ast;
-        if !ast.types.effective_quals(ty).is_const() || has_mutable(ast, ty) {
+        let is_ref = ast.types.is_reference(ty);
+        if !is_ref && (!ast.types.effective_quals(ty).is_const() || has_mutable(ast, ty)) {
             return Ok(());
         }
-        if ns && self.var_destructed_class(first, ty).is_some() {
+        if !is_ref && self.var_destructed_class(first, ty).is_some() {
             return Ok(());
         }
         // A member of a class with internal linkage too (clang: its
         // odr-use without a definition is ill-formed, no diagnostic
         // required, and fails to link either way; WP-1517).
-        let init = if ns {
-            ast.redecls_of(first).find_map(|r| ast.decls.var(r).and_then(|v| v.init))
-        } else {
-            ast.decls.var(first).and_then(|v| v.init)
-        };
         let Some(init) = init else { return Ok(()) };
-        let Some(c) = self.folds.get(init) else { return Ok(()) };
-        let c = self.const_value(c, ty, Some(init), true)?;
-        if self.m.const_type(c) != self.m.global(g).value_type() {
+        let c = if ast.is_trivial_default_construction(init) {
+            self.null_const(ty)?
+        } else {
+            let Some(c) = self.folds.get(init) else { return Ok(()) };
+            self.const_value(c, ty, Some(init), true)?
+        };
+        if check_local && self.names_local_global(c) {
             return Ok(());
         }
-        if ns && self.names_local_global(c) {
-            return Ok(());
+        let ity = self.m.const_type(c);
+        if ity != self.m.global(g).value_type() {
+            if self.m.global(g).initializer().is_some() {
+                return Ok(());
+            }
+            self.m.retype_global_to_end(g, ity);
         }
         if let Err(e) = self.m.set_initializer(g, Some(c)) {
             return err(Some(ast.decls.get(first).loc()), format!("bad initializer: {e:?}"));
@@ -4441,7 +4510,12 @@ impl<'a> Cg<'a> {
         self.add_global_annotations(d, gval(g))?;
         self.note_used_attrs(d, gval(g));
         if needs_init || needs_dtor {
-            self.emit_var_init_fn(d, g, needs_init)?;
+            if let Some(q) = &mut self.module_deferred_var_inits {
+                q.push((d, g, needs_init));
+                self.reserve_module_var_init_slot(first, d);
+            } else {
+                self.emit_var_init_fn(d, g, needs_init)?;
+            }
         }
         self.di_global_var(d, g);
         Ok(())
@@ -4740,6 +4814,16 @@ impl<'a> Cg<'a> {
         // has modules (C++20 and later); clang 20+ emits none.
         if self.opts.clang_compat < 22 && self.opts.cxx_modules {
             m.add_named_metadata("llvm.linker.options", &[]);
+        }
+        // `#pragma comment(lib, "...")` (ELF; WP-4111): `!llvm.dependent-libraries`
+        // (after `!llvm.linker.options`, before `!llvm.module.flags`).
+        if !self.ast.dependent_libraries.is_empty() {
+            let mut nodes = Vec::with_capacity(self.ast.dependent_libraries.len());
+            for &lit in &self.ast.dependent_libraries {
+                let s = m.md_string(self.ast.strings.bytes(lit));
+                nodes.push(m.md_tuple(&[Some(s)]));
+            }
+            m.add_named_metadata("llvm.dependent-libraries", &nodes);
         }
         // clang `CodeGenModule::Release`: the DWARF version (whenever one
         // was given), then the debug metadata version (spec/codegen.md

@@ -315,11 +315,19 @@ impl Substituter<'_, '_, '_> {
     /// C++17, a `constexpr` static data member is not inline, so its in-class
     /// initializer is instantiated with the class definition (matching clang).
     pub(crate) fn defers_init(&self, d: DeclId) -> bool {
+        self.sema.ast.decls.var(d).is_some_and(|v| v.spec.storage() == VarStorage::Static)
+            && self.defers_inline_member_init(d)
+    }
+
+    /// Shared `[temp.inst]/4` inline-member deferral check for
+    /// [`Self::defers_init`] and class-scope explicit specializations of
+    /// member variable templates ([`Self::member_explicit_var_spec`], where
+    /// `static` is usually omitted).
+    pub(crate) fn defers_inline_member_init(&self, d: DeclId) -> bool {
         let ast = &self.sema.ast;
         let Some(v) = ast.decls.var(d) else { return false };
         let t = self.decl_ty(d);
         v.spec.is_inline()
-            && v.spec.storage() == VarStorage::Static
             && !Self::has_placeholder(ast, t)
             && !matches!(ast.types.view(ast.types.canonical(t).ty()), TypeView::IncompleteArray(_))
     }
@@ -885,13 +893,7 @@ impl Substituter<'_, '_, '_> {
         let lazy_exc = self.sema.lazy_exc_spec(d, p)
             || (friend.is_none()
                 && self.defers_to_local_late(d)
-                && matches!(
-                    self.sema.ast.types.exc_spec(p),
-                    kiln_ast::types::ExcSpec::NoexceptExpr {
-                        value: kiln_ast::types::NoexceptValue::Dependent(_),
-                        ..
-                    }
-                ));
+                && self.sema.noexcept_needs_subst(self.sema.ast.types.exc_spec(p)));
         let this = self.sema.act_on_start_this_scope(method, info.this_quals());
         // A static member function's substituted declaration may not use
         // `this` either ([expr.prim.this]/3): reported per instantiation,
@@ -973,10 +975,13 @@ impl Substituter<'_, '_, '_> {
         let mut ds = self.pattern_declspec(d, ret);
         // `explicit(expr)`: substituted, so the declaration resolves it
         // when it no longer depends on these levels ([dcl.fct.spec]/3,
-        // [temp.inst]/3; clang `InstantiateExplicitSpecifier`).
-        if ds.explicit.is_some()
-            && let Some(&e) = self.sema.ast.decls.cold.explicit_expr.get(d)
+        // [temp.inst]/3; clang `InstantiateExplicitSpecifier`). Also
+        // substituted when `explicit(expr)` evaluated to `false` at
+        // definition time with an instantiation-dependent operand (CWG 1558).
+        if let Some(&e) = self.sema.ast.decls.cold.explicit_expr.get(d)
+            && (ds.explicit.is_some() || self.needs_rebuild(e))
         {
+            ds.explicit = ds.explicit.or(Some(loc));
             // Resolved here once it no longer depends on anything: an
             // invalid one drops the member ([temp.inst]/3, clang
             // `InstantiateExplicitSpecifier`), the declaration then sees
@@ -1170,6 +1175,31 @@ impl Substituter<'_, '_, '_> {
                     .find(|n| n.kind == AttrKind::WEAK)
             });
             if let Some(n) = weak {
+                let a = self.sema.ast.attrs.push(n);
+                self.sema.builder().append_attrs(f, &[a]);
+            }
+        }
+        // Similarly, `optnone` (explicit or from `#pragma clang optimize off`)
+        // on an out-of-line redeclaration or definition of the pattern already
+        // seen when the class specialization is instantiated carries onto `f`
+        // (WP-4111), unless `f` already has `optnone`, `always_inline`, or
+        // `minsize`.
+        let has_opt_attr =
+            self.sema.ast.lists.iter::<AttrId>(self.sema.ast.attrs.of_decl(f)).any(|a| {
+                matches!(
+                    self.sema.ast.attrs.get(a).kind,
+                    AttrKind::OPTNONE | AttrKind::ALWAYS_INLINE | AttrKind::MINSIZE
+                )
+            });
+        if !has_opt_attr {
+            let ast = &self.sema.ast;
+            let optnone = ast.redecls_of(d).filter(|&r| r != d).find_map(|r| {
+                ast.lists
+                    .iter::<AttrId>(ast.attrs.of_decl(r))
+                    .map(|a| *ast.attrs.get(a))
+                    .find(|n| n.kind == AttrKind::OPTNONE)
+            });
+            if let Some(n) = optnone {
                 let a = self.sema.ast.attrs.push(n);
                 self.sema.builder().append_attrs(f, &[a]);
             }
@@ -1425,29 +1455,61 @@ impl Substituter<'_, '_, '_> {
         let Some(mark) = self.sema.written_spec_mark() else { return };
         let frame = self.sema.inst.stack.frames.last_mut().map(|f| f.sfinae.replace(true));
         self.sema.push_sfinae_state();
+        // Check access in the specialization's own context (matching
+        // `get_function_spec_signature`, WP-4145): a friend redeclaration's
+        // trailing return type (`decltype(t.secret)`) needs the friendship
+        // granted to `key`, which the enclosing namespace context lacks.
+        let saved_access = self
+            .sema
+            .kind_of(key)
+            .is_function()
+            .then(|| self.sema.access_ctx.replace(self.sema.friend_template_access_ctx(key)));
         let loc = self.sema.ast.decls.get(pdef).loc();
         let t = self.decl_ty(pdef);
         let ok = if let TypeView::Function(p) = self.sema.ast.types.view(t.ty()) {
+            // Map this redeclaration's own parameters onto `key`'s so a
+            // trailing return type naming them resolves directly without
+            // re-substituting parameter types under the return scope.
+            let pp = self.params_of(pdef);
+            let fp = self.params_of(key);
+            let saved_locals: Vec<_> =
+                pp.iter().map(|&q| (q, self.locals.get(&q).copied())).collect();
+            self.map_params(&pp, &fp);
             let (ret_scope, _) = self.ret_written_scope(pdef, p.info().trailing_return(), loc);
             let r = self.sema.templ.conv_written_ret.get(&pdef).copied().unwrap_or(p.ret());
             let ret = self.with_written_scope(ret_scope, |s| s.ty(r, loc)).is_ok();
-            ret && self.params_of(pdef).into_iter().all(|q| {
-                let at = self.sema.ast.decls.get(q).loc();
-                let pd = self.sema.ast.decls.param(q).copied();
-                let t = pd.and_then(|x| x.original_ty).unwrap_or_else(|| self.decl_ty(q));
-                let scope = self.decl_written_scope(q, at);
-                let pack = pd.is_some_and(|x| x.flags & ParamData::PACK != 0);
-                self.with_written_scope(scope, |s| {
-                    match crate::templ::pack::type_pattern(s.sema, t).filter(|_| pack) {
-                        Some(pat) => s.expand_pattern(|s| s.element_ty(pat, at)).is_ok(),
-                        None => s.ty(t, at).is_ok(),
+            let params_ok = ret
+                && pp.into_iter().all(|q| {
+                    let at = self.sema.ast.decls.get(q).loc();
+                    let pd = self.sema.ast.decls.param(q).copied();
+                    let t = pd.and_then(|x| x.original_ty).unwrap_or_else(|| self.decl_ty(q));
+                    let scope = self.decl_written_scope(q, at);
+                    let pack = pd.is_some_and(|x| x.flags & ParamData::PACK != 0);
+                    self.with_written_scope(scope, |s| {
+                        match crate::templ::pack::type_pattern(s.sema, t).filter(|_| pack) {
+                            Some(pat) => s.expand_pattern(|s| s.element_ty(pat, at)).is_ok(),
+                            None => s.ty(t, at).is_ok(),
+                        }
+                    })
+                });
+            for (q, old) in saved_locals {
+                match old {
+                    Some(v) => {
+                        let _ = self.locals.insert(q, v);
                     }
-                })
-            })
+                    None => {
+                        let _ = self.locals.remove(&q);
+                    }
+                }
+            }
+            params_ok
         } else {
             let scope = self.decl_written_scope(pdef, loc);
             self.with_written_scope(scope, |s| s.ty(t, loc)).is_ok()
         };
+        if let Some(old) = saved_access {
+            self.sema.access_ctx = old;
+        }
         let st = self.sema.pop_sfinae_state();
         if let (Some(old), Some(f)) = (frame, self.sema.inst.stack.frames.last_mut()) {
             f.sfinae = old;
@@ -1456,7 +1518,7 @@ impl Substituter<'_, '_, '_> {
             let refs = &mut self.sema.ast.written_refs;
             refs.drop_specs_since(mark.0, |k| k == key);
             refs.drop_token_less_since(mark.1, |k| k == key);
-            self.sema.note_written_spec_miss(loc);
+            self.sema.note_written_spec_miss(loc, false);
         }
     }
 
@@ -1517,13 +1579,8 @@ impl Substituter<'_, '_, '_> {
             // `InitFunctionInstantiation` -> `EST_Uninstantiated`), from
             // the specialization's own context. A local-scope pattern's is
             // substituted now, as clang.
-            let exc = if (matches!(
-                self.sema.ast.types.exc_spec(&p),
-                kiln_ast::types::ExcSpec::NoexceptExpr {
-                    value: kiln_ast::types::NoexceptValue::Dependent(_),
-                    ..
-                }
-            ) || self.sema.deferred_dynamic_exc_spec(&p))
+            let exc = if (self.sema.noexcept_needs_subst(self.sema.ast.types.exc_spec(&p))
+                || self.sema.deferred_dynamic_exc_spec(&p))
                 && !self.sema.decl_in_local_scope(pat)
             {
                 self.sema.uninstantiated_exc.insert(spec, pat);
@@ -1574,7 +1631,7 @@ impl Substituter<'_, '_, '_> {
             }
         }
         let info = self.sema.info_with_param_abis(info, &params);
-        let fty = self.sema.ast.types.function(ret, &ptys, info, exc);
+        let fty = self.sema.fn_type(ret, &ptys, info, exc);
         self.sema.ast.decls.set_ty(spec, fty);
         if self.sema.kind_of(spec) == DeclKind::CXXConversion {
             // Its printed name (`operator int<int>`); the declaration
@@ -1598,22 +1655,19 @@ impl Substituter<'_, '_, '_> {
     /// failure), and resolved ([dcl.fct.spec]/3): `explicit(false)` makes
     /// the specialization a converting constructor (conversion function).
     pub(crate) fn function_spec_explicit(&mut self, pat: DeclId, spec: DeclId) -> SubstResult<()> {
-        if !self.sema.fn_spec(pat).is_explicit() {
-            return Ok(());
-        }
         let Some(&e) = self.sema.ast.decls.cold.explicit_expr.get(pat) else { return Ok(()) };
-        let x = self.sema.ast.exprs.get(e);
-        if !x.is_value_dependent() && !x.is_type_dependent() {
+        if !self.needs_rebuild(e) {
             return Ok(());
         }
         let e = self.expr(e)?;
         match self.sema.resolve_explicit(e) {
-            Ok(Some((_, true))) => {}
-            Ok(Some((_, false))) => {
-                let s = self.sema.fn_spec(spec).with_explicit(false);
+            Ok(Some((_, v))) => {
+                let s = self.sema.fn_spec(spec).with_explicit(v);
                 self.sema.ast.decls.respecify_function(spec, s);
             }
             Ok(None) => {
+                let s = self.sema.fn_spec(spec).with_explicit(true);
+                self.sema.ast.decls.respecify_function(spec, s);
                 let _ = self.sema.ast.decls.cold.explicit_expr.insert(spec, e);
             }
             Err(()) => return Err(SubstFail),
@@ -1645,7 +1699,9 @@ impl Substituter<'_, '_, '_> {
     ) -> SubstResult<kiln_ast::types::ExcSpec> {
         use kiln_ast::types::{ExcSpec, NoexceptValue};
         Ok(match self.sema.ast.types.exc_spec(p) {
-            ExcSpec::NoexceptExpr { expr, value: NoexceptValue::Dependent(_) } => {
+            ExcSpec::NoexceptExpr { expr, value }
+                if matches!(value, NoexceptValue::Dependent(_)) || self.needs_rebuild(expr) =>
+            {
                 let e = self.expr(expr)?;
                 self.sema.act_on_noexcept_spec(e, loc, loc)
             }
@@ -2038,34 +2094,39 @@ impl Substituter<'_, '_, '_> {
             Err(f) => return Err(f),
         };
         let ty = self.sema.apply_pattern_mode(d, ty);
-        if n.kind() == DeclKind::TypeAlias {
+        let td = if n.kind() == DeclKind::TypeAlias {
             let name = n.name().as_ident().ok_or(SubstFail)?;
             let outer = std::mem::replace(&mut self.sema.in_typedef_instantiation, true);
-            let a = self.sema.act_on_alias_decl(name, loc, ty, &[], 0, Loc::INVALID, Loc::INVALID);
+            let a = self.sema.act_on_alias_decl(
+                name,
+                loc,
+                ty,
+                &[],
+                0,
+                Loc::INVALID,
+                Loc::INVALID,
+                None,
+            );
             self.sema.in_typedef_instantiation = outer;
-            self.sema.infer_gsl_instantiated_typedef(d, a);
-            if failed {
-                self.sema.invalidate(a);
-            }
-            self.var_align_attrs(a, d);
-            return Ok(a);
-        }
-        let mut ds = self.pattern_declspec(d, ty);
-        ds.storage = Some((StorageSpec::Typedef, loc));
-        let dr = self.pattern_declarator(d, ctx)?;
-        let outer = std::mem::replace(&mut self.sema.in_typedef_instantiation, true);
-        let td = self.sema.act_on_declarator(&ds, ty, &dr);
-        self.sema.in_typedef_instantiation = outer;
-        let td = td.ok_or(SubstFail)?;
+            a
+        } else {
+            let mut ds = self.pattern_declspec(d, ty);
+            ds.storage = Some((StorageSpec::Typedef, loc));
+            let dr = self.pattern_declarator(d, ctx)?;
+            let outer = std::mem::replace(&mut self.sema.in_typedef_instantiation, true);
+            let td = self.sema.act_on_declarator(&ds, ty, &dr);
+            self.sema.in_typedef_instantiation = outer;
+            td.ok_or(SubstFail)?
+        };
         // clang `InstantiateTypedefNameDecl`: inferred again only for a
         // `typename T::iterator` pattern.
         self.sema.infer_gsl_instantiated_typedef(d, td);
         if failed {
             self.sema.invalidate(td);
         }
-        // `typedef enum { } D;` in a template: the instantiated unnamed
-        // tag takes the instantiated typedef's name for linkage purposes
-        // as the pattern's did ([dcl.typedef]/9; clang
+        // `typedef enum { } D;` / `using D = enum { };` in a template: the
+        // instantiated unnamed tag takes the instantiated typedef-name for
+        // linkage purposes as the pattern's did ([dcl.typedef]/9; clang
         // `VisitTypedefNameDecl`), so `S<false>::D` mangles as
         // `N1SILb0EE1DE`, not as the unnamed type `Ut_`.
         if !failed {
@@ -2086,7 +2147,9 @@ impl Substituter<'_, '_, '_> {
         // object as `typedef _Tp _Aligned_Tp
         // __attribute__((aligned(required_alignment)))`).
         self.var_align_attrs(td, d);
-        self.copy_begin_loc(d, td, ty);
+        if n.kind() != DeclKind::TypeAlias {
+            self.copy_begin_loc(d, td, ty);
+        }
         Ok(td)
     }
 

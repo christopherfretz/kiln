@@ -273,7 +273,7 @@ impl Sema<'_, '_> {
         {
             return None;
         }
-        let (size, _) = crate::target::size_align(&self.ast, ty, self.abi())?;
+        let (size, _) = self.query_type_size_align_ref(ty)?;
         let bytes = r.bytes().ok()?;
         if size != bytes.len() as u64 {
             return None;

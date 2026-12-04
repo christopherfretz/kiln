@@ -14,11 +14,264 @@ use crate::callbacks::{
     Chain, FileChange, NoCallbacks, PpCallbacks, PragmaIntroducer, PragmaMessageKind,
 };
 use crate::cond::IfEvaluator;
+use crate::directive::Dir;
 use crate::ifeval::IfEval;
 use crate::include::{IncludeResolver, NoIncludes};
 use crate::macros::{MacroDef, MacroTable, SymMap};
 use crate::options::PpOptions;
 use crate::tok::PpTok;
+
+/// Kind of a preprocessor-observed `#` directive or `_Pragma(...)` operator
+/// recorded when [`PpOptions::record_directives`] is enabled (WP-3994).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
+pub enum ObservedDirectiveKind {
+    /// Null directive (`#`).
+    Null,
+    /// GNU line marker (`# 42 "foo.c"`).
+    LineMarker,
+    /// `#if`.
+    If,
+    /// `#ifdef`.
+    Ifdef,
+    /// `#ifndef`.
+    Ifndef,
+    /// `#elif`.
+    Elif,
+    /// `#elifdef`.
+    Elifdef,
+    /// `#elifndef`.
+    Elifndef,
+    /// `#else`.
+    Else,
+    /// `#endif`.
+    Endif,
+    /// `#include`.
+    Include,
+    /// `#include_next`.
+    IncludeNext,
+    /// `#import`.
+    Import,
+    /// `#embed`.
+    Embed,
+    /// `#define`.
+    Define,
+    /// `#undef`.
+    Undef,
+    /// `#line`.
+    Line,
+    /// `#error`.
+    Error,
+    /// `#warning`.
+    Warning,
+    /// `#pragma`.
+    Pragma,
+    /// `#ident`.
+    Ident,
+    /// `#sccs`.
+    Sccs,
+    /// Internal `-imacros` (`#__include_macros`).
+    IncludeMacros,
+    /// Unrecognized `#...` directive.
+    Invalid,
+    /// `_Pragma("...")` operator (direct or macro-expanded).
+    PragmaOp,
+}
+
+impl ObservedDirectiveKind {
+    pub(crate) fn from_dir_token(
+        name: &PpTok,
+        dir: Option<Dir>,
+        imacros: bool,
+    ) -> ObservedDirectiveKind {
+        match name.kind() {
+            TokKind::Eod => ObservedDirectiveKind::Null,
+            TokKind::PpNumber => ObservedDirectiveKind::LineMarker,
+            _ => match dir {
+                Some(Dir::If) => ObservedDirectiveKind::If,
+                Some(Dir::Ifdef) => ObservedDirectiveKind::Ifdef,
+                Some(Dir::Ifndef) => ObservedDirectiveKind::Ifndef,
+                Some(Dir::Elif) => ObservedDirectiveKind::Elif,
+                Some(Dir::Elifdef) => ObservedDirectiveKind::Elifdef,
+                Some(Dir::Elifndef) => ObservedDirectiveKind::Elifndef,
+                Some(Dir::Else) => ObservedDirectiveKind::Else,
+                Some(Dir::Endif) => ObservedDirectiveKind::Endif,
+                Some(Dir::Include) => ObservedDirectiveKind::Include,
+                Some(Dir::IncludeNext) => ObservedDirectiveKind::IncludeNext,
+                Some(Dir::Import) => ObservedDirectiveKind::Import,
+                Some(Dir::Embed) => ObservedDirectiveKind::Embed,
+                Some(Dir::Define) => ObservedDirectiveKind::Define,
+                Some(Dir::Undef) => ObservedDirectiveKind::Undef,
+                Some(Dir::Line) => ObservedDirectiveKind::Line,
+                Some(Dir::Error) => ObservedDirectiveKind::Error,
+                Some(Dir::Warning) => ObservedDirectiveKind::Warning,
+                Some(Dir::Pragma) => ObservedDirectiveKind::Pragma,
+                Some(Dir::Ident) => ObservedDirectiveKind::Ident,
+                Some(Dir::Sccs) => ObservedDirectiveKind::Sccs,
+                None if imacros => ObservedDirectiveKind::IncludeMacros,
+                None => ObservedDirectiveKind::Invalid,
+            },
+        }
+    }
+}
+
+/// One `#` directive (active or inside a skipped conditional group) or
+/// `_Pragma(...)` operator actually observed by the preprocessor in execution
+/// order when [`PpOptions::record_directives`] is enabled.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
+pub struct ObservedDirective {
+    /// Physical file buffer in [`SourceManager`] where the directive or
+    /// `_Pragma` expansion occurred.
+    pub file: FileId,
+    /// File-local start byte offset (`#` / `%:` or expansion start of `_Pragma`).
+    pub start: u32,
+    /// File-local end byte offset (`Eod` for `#` directives, or expansion end
+    /// of `_Pragma(...)`).
+    pub end: u32,
+    /// Directive or `_Pragma` kind.
+    pub kind: ObservedDirectiveKind,
+    /// `true` when executed in an active group (or entering/closing a skipped
+    /// group, or an executed `_Pragma`); `false` when dead inside a skipped
+    /// group.
+    pub active: bool,
+    /// For conditional directives: whether the conditional's branch was
+    /// entered; for non-conditional directives: equals `active`.
+    pub taken: bool,
+    /// 128-bit FNV-1a digest of the directive's source text `[start, end)`
+    /// (or the destringized `_Pragma` string payload).
+    pub digest: u128,
+}
+
+/// Canonical digest of a macro definition, independent of source locations
+/// (WP-3994 exact-path macro-environment check).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
+pub struct MacroDefDigest {
+    /// Whether the macro is function-like (`#define F(...)`).
+    pub is_function_like: bool,
+    /// 128-bit FNV-1a digest of the macro's canonical signature and body
+    /// (function-like, variadic, named-variadic, parameter names, replacement
+    /// token kinds + spellings + leading-space flags, or builtin kind).
+    pub digest: u128,
+}
+
+/// One macro definition/undefinition event recorded in execution order when
+/// [`PpOptions::record_directives`] is enabled (covers built-in macros,
+/// `<built-in>` / `<command line>` `-D`/`-U`, `#define`, `#undef`,
+/// `#pragma pop_macro`, and header-unit macro imports).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct ObservedMacroEvent {
+    /// File-level expansion location where the change took effect
+    /// (`Loc::INVALID` for initial built-in registration before any source).
+    pub loc: Loc,
+    /// Interned macro identifier name.
+    pub name: Symbol,
+    /// Active definition digest after this event (`None` when undefined).
+    pub def: Option<MacroDefDigest>,
+    /// Physical/source `(FileId, byte_offset)` where the macro name was
+    /// defined, if user-defined in a source buffer.
+    pub def_loc: Option<(FileId, u32)>,
+}
+
+/// One macro mention/expansion recorded when [`PpOptions::record_directives`]
+/// is enabled, mapped to its outermost file-level expansion site so transitive
+/// expansions inside macro bodies are attributed to their call site.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct ObservedMacroUse {
+    /// Outermost file-level expansion location (`sm.expansion_loc`).
+    pub exp_loc: Loc,
+    /// File containing `exp_loc`.
+    pub file: FileId,
+    /// Byte offset of `exp_loc` in `file`.
+    pub offset: u32,
+    /// Interned macro identifier name.
+    pub name: Symbol,
+}
+
+/// Which position- or state-dependent builtin macro expanded: the exact range
+/// of [`crate::Builtin::position_class`] excluding `Constant` (Rule C-pp).
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Hash)]
+pub enum ObservedBuiltinMacroKind {
+    /// `__LINE__`.
+    Line,
+    /// `__FILE__`.
+    File,
+    /// `__FILE_NAME__`.
+    FileName,
+    /// `__BASE_FILE__`.
+    BaseFile,
+    /// `__INCLUDE_LEVEL__`.
+    IncludeLevel,
+    /// `__COUNTER__`.
+    Counter,
+    /// `__TIMESTAMP__`.
+    Timestamp,
+    /// `__DATE__`.
+    Date,
+    /// `__TIME__`.
+    Time,
+}
+
+impl ObservedBuiltinMacroKind {
+    /// Converts a non-constant [`crate::BuiltinPositionClass`] into its
+    /// observed-use kind (`None` for `Constant`).
+    #[must_use]
+    pub const fn from_position_class(c: crate::BuiltinPositionClass) -> Option<Self> {
+        use crate::{
+            BuiltinPositionClass as C, CoordinateBuiltinKind as K, StatefulBuiltinKind as S,
+        };
+        match c {
+            C::Constant => None,
+            C::Coordinate(K::Line) => Some(Self::Line),
+            C::Coordinate(K::File) => Some(Self::File),
+            C::Coordinate(K::FileName) => Some(Self::FileName),
+            C::Coordinate(K::BaseFile) => Some(Self::BaseFile),
+            C::Coordinate(K::IncludeLevel) => Some(Self::IncludeLevel),
+            C::Stateful(S::Counter) => Some(Self::Counter),
+            C::Stateful(S::Timestamp) => Some(Self::Timestamp),
+            C::Stateful(S::Date) => Some(Self::Date),
+            C::Stateful(S::Time) => Some(Self::Time),
+        }
+    }
+}
+
+/// One expansion of a non-`Constant` builtin macro recorded centrally in the
+/// dispatcher when [`PpOptions::record_directives`] is enabled, mapped to its
+/// outermost file-level expansion site alongside a 64-bit value digest
+/// (spec/ast.md §4.3.3, Rule C-pp).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct ObservedBuiltinMacroUse {
+    /// Outermost file-level expansion location (`sm.expansion_loc`).
+    pub exp_loc: Loc,
+    /// File containing `exp_loc`.
+    pub file: FileId,
+    /// Byte offset of `exp_loc` in `file`.
+    pub offset: u32,
+    /// Which builtin macro expanded.
+    pub kind: ObservedBuiltinMacroKind,
+    /// 64-bit FNV-1a digest of the expanded token spelling produced by the builtin.
+    pub value_digest: u64,
+}
+
+pub(crate) fn fnv1a_64(bytes: &[u8]) -> u64 {
+    const OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+    const PRIME: u64 = 0x0000_0100_0000_01b3;
+    let mut h = OFFSET;
+    for &b in bytes {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(PRIME);
+    }
+    h
+}
+
+fn fnv1a_128(bytes: &[u8]) -> u128 {
+    const OFFSET: u128 = 0x6c62_272e_07bb_0142_62b8_2175_6295_c58d;
+    const PRIME: u128 = 0x0000_0000_0100_0000_0000_0000_0000_013b;
+    let mut h = OFFSET;
+    for &b in bytes {
+        h ^= u128::from(b);
+        h = h.wrapping_mul(PRIME);
+    }
+    h
+}
 
 /// One item of the preprocessed stream: a token, or an out-of-band event
 /// at that point of the stream.
@@ -48,8 +301,9 @@ pub enum Marker {
         /// the end of the pragma line, even after macro expansion).
         eod: Loc,
         /// The tokens after `pragma`, without the `Eod`: unexpanded, but
-        /// for those clang's handlers expand (`omp`; `pack`, `clang attribute`,
-        /// and the loop hints under [`crate::PpOptions::parser_pragmas`]).
+        /// for those clang's handlers expand (`omp` under `-E` only; `pack`,
+        /// `comment`, `unused`, `clang attribute`, `clang optimize`, and the
+        /// loop hints under [`crate::PpOptions::parser_pragmas`]).
         tokens: Vec<Token>,
     },
     /// `#pragma message` / `GCC warning` / `GCC error` (already diagnosed).
@@ -403,6 +657,29 @@ pub struct Preprocessor<'a, 'd> {
     pub(crate) date_time: Option<(String, String)>,
     /// The zone of `__TIMESTAMP__`, read at its first use.
     pub(crate) time_zone: Option<crate::localtime::TimeZone>,
+    /// Files in which `__TIMESTAMP__` was expanded during this run, along with
+    /// the unquoted spelling emitted (deduplicated).
+    pub(crate) timestamp_expansions: Vec<(FileId, String)>,
+    /// Preprocessor-observed `#` directives (active and skipped) and
+    /// `_Pragma(...)` operators in execution order when
+    /// [`PpOptions::record_directives`] is enabled.
+    pub(crate) observed_directives: Vec<ObservedDirective>,
+    /// Pending `#` directive currently being read (`(hash_loc, kind, active)`),
+    /// finalized in [`Self::finish_directive`].
+    pub(crate) pending_dir_obs: Option<(Loc, ObservedDirectiveKind, bool)>,
+    /// Optional expanded-token digest override for pragmas whose operands are
+    /// macro-expanded (`#pragma clang attribute`, `#pragma omp`, loop hints).
+    pub(crate) pending_dir_digest_override: Option<u128>,
+    /// Macro definition/undefinition events recorded in execution order when
+    /// [`PpOptions::record_directives`] is enabled (WP-3994).
+    pub(crate) observed_macro_events: Vec<ObservedMacroEvent>,
+    /// Macro mention/expansion uses (direct + transitive) recorded when
+    /// [`PpOptions::record_directives`] is enabled (WP-3994).
+    pub(crate) observed_macro_uses: Vec<ObservedMacroUse>,
+    /// `__COUNTER__`, `__LINE__`, `__FILE__`, and `__BASE_FILE__` expansions
+    /// recorded in execution order when [`PpOptions::record_directives`] is
+    /// enabled (WP-3994).
+    pub(crate) observed_builtin_uses: Vec<ObservedBuiltinMacroUse>,
     /// Reused buffer for token pasting.
     pub(crate) paste_buf: String,
     /// A directive line is being read (the lexer yields `Eod`).
@@ -498,6 +775,7 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
     /// A preprocessor with no main file yet. Builtin macros are defined
     /// now; predefines and `-D` / `-U` are applied by
     /// [`enter_main_file`](Self::enter_main_file).
+    #[allow(clippy::too_many_lines)]
     pub fn new(
         sm: &'a SourceManager,
         diags: &'d DiagEngine<'a>,
@@ -556,6 +834,13 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
             va_scope: false,
             date_time: None,
             time_zone: None,
+            timestamp_expansions: Vec::new(),
+            observed_directives: Vec::new(),
+            pending_dir_obs: None,
+            pending_dir_digest_override: None,
+            observed_macro_events: Vec::new(),
+            observed_macro_uses: Vec::new(),
+            observed_builtin_uses: Vec::new(),
             paste_buf: String::new(),
             in_directive: false,
             dir_eod: None,
@@ -754,6 +1039,254 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
     #[inline]
     pub(crate) fn rec_full(&self) -> bool {
         self.record.as_deref().is_some_and(crate::record::PpRecord::is_full)
+    }
+
+    /// The `(__DATE__, __TIME__)` spellings observed during this run, if either
+    /// builtin was expanded (or `None` if neither was expanded).
+    pub fn date_time(&self) -> Option<&(String, String)> {
+        self.date_time.as_ref()
+    }
+
+    /// Files in which `__TIMESTAMP__` was expanded during this run, paired with
+    /// the unquoted spelling emitted (deduplicated).
+    pub fn timestamp_expansions(&self) -> &[(FileId, String)] {
+        &self.timestamp_expansions
+    }
+
+    /// Preprocessor-observed `#` directives (both active and inside skipped
+    /// conditional groups) and `_Pragma(...)` operators in execution order,
+    /// recorded when [`PpOptions::record_directives`] is enabled.
+    pub fn observed_directives(&self) -> &[ObservedDirective] {
+        &self.observed_directives
+    }
+
+    /// Macro definition/undefinition events in execution order, recorded when
+    /// [`PpOptions::record_directives`] is enabled.
+    pub fn observed_macro_events(&self) -> &[ObservedMacroEvent] {
+        &self.observed_macro_events
+    }
+
+    /// Direct and transitive macro mentions/expansions, recorded when
+    /// [`PpOptions::record_directives`] is enabled.
+    pub fn observed_macro_uses(&self) -> &[ObservedMacroUse] {
+        &self.observed_macro_uses
+    }
+
+    /// `__COUNTER__`, `__LINE__`, `__FILE__`, and `__BASE_FILE__` expansions
+    /// in execution order, recorded when [`PpOptions::record_directives`] is
+    /// enabled.
+    pub fn observed_builtin_uses(&self) -> &[ObservedBuiltinMacroUse] {
+        &self.observed_builtin_uses
+    }
+
+    /// Spelling of an interned preprocessor symbol.
+    pub fn symbol_str(&self, s: Symbol) -> &str {
+        self.interner.as_str(s)
+    }
+
+    pub(crate) fn digest_macro_def(&self, def: &MacroDef) -> MacroDefDigest {
+        const OFFSET: u128 = 0x6c62_272e_07bb_0142_62b8_2175_6295_c58d;
+        const PRIME: u128 = 0x0000_0000_0100_0000_0000_0000_0000_013b;
+        let mut h = OFFSET;
+        let mut feed = |bytes: &[u8]| {
+            for &b in bytes {
+                h ^= u128::from(b);
+                h = h.wrapping_mul(PRIME);
+            }
+        };
+        if let Some(b) = def.builtin {
+            feed(b"builtin\0");
+            feed(&[b as u8]);
+            return MacroDefDigest { is_function_like: false, digest: h };
+        }
+        feed(b"user\0");
+        feed(&[u8::from(def.function_like), u8::from(def.variadic), u8::from(def.named_variadic)]);
+        feed(&(def.params.len() as u64).to_le_bytes());
+        for &p in &def.params {
+            let ps = self.interner.as_str(p).as_bytes();
+            feed(&(ps.len() as u64).to_le_bytes());
+            feed(ps);
+        }
+        feed(&(def.body.len() as u64).to_le_bytes());
+        for t in &def.body {
+            let ls = u8::from(t.tok.flags.contains(TokFlags::LEADING_SPACE));
+            let tag: u8 = match t.tok.kind {
+                TokKind::Identifier(_) => 1,
+                TokKind::PpNumber => 2,
+                TokKind::StringLit(_) => 3,
+                TokKind::RawStringLit(_) => 4,
+                TokKind::CharLit(_) => 5,
+                TokKind::Punct(_) => 6,
+                TokKind::HeaderName => 7,
+                TokKind::Other(_) => 8,
+                TokKind::Unknown => 9,
+                TokKind::Comment => 10,
+                TokKind::Eod => 11,
+                TokKind::Eof => 12,
+            };
+            feed(&[ls, tag]);
+            let sp = self.spelling(&t.tok);
+            feed(&(sp.len() as u64).to_le_bytes());
+            feed(sp.as_bytes());
+        }
+        MacroDefDigest { is_function_like: def.function_like, digest: h }
+    }
+
+    pub(crate) fn record_macro_event(&mut self, name: Symbol, def: Option<&MacroDef>, at: Loc) {
+        if !self.opts.record_directives
+            || self.modules.as_ref().is_some_and(|m| !m.building.is_empty())
+        {
+            return;
+        }
+        let loc = if at.is_valid() {
+            let exp = self.sm.expansion_loc(at);
+            if exp.is_file() { exp } else { at }
+        } else {
+            Loc::INVALID
+        };
+        let (digest, def_loc) = match def {
+            Some(d) => {
+                let dl = if d.name_span.is_valid() {
+                    let de = self.sm.expansion_loc(d.name_span.lo);
+                    let dl_loc = if de.is_file() { de } else { d.name_span.lo };
+                    self.sm.offset_of(dl_loc)
+                } else {
+                    None
+                };
+                (Some(self.digest_macro_def(d)), dl)
+            }
+            None => (None, None),
+        };
+        self.observed_macro_events.push(ObservedMacroEvent { loc, name, def: digest, def_loc });
+    }
+
+    pub(crate) fn record_macro_use(&mut self, name: Symbol, at: Loc) {
+        if !self.opts.record_directives || !at.is_valid() {
+            return;
+        }
+        let exp = self.sm.expansion_loc(at);
+        let site = if exp.is_file() { exp } else { at };
+        let Some((file, offset)) = self.sm.offset_of(site) else {
+            return;
+        };
+        if !self.sm.is_virtual(file) {
+            self.observed_macro_uses.push(ObservedMacroUse { exp_loc: site, file, offset, name });
+        }
+    }
+
+    pub(crate) fn record_builtin_use(
+        &mut self,
+        at: Loc,
+        kind: ObservedBuiltinMacroKind,
+        value_digest: u64,
+    ) {
+        if !self.opts.record_directives || !at.is_valid() {
+            return;
+        }
+        let exp = self.sm.expansion_loc(at);
+        let site = if exp.is_file() { exp } else { at };
+        let Some((file, offset)) = self.sm.offset_of(site) else {
+            return;
+        };
+        if !self.sm.is_virtual(file) {
+            self.observed_builtin_uses.push(ObservedBuiltinMacroUse {
+                exp_loc: site,
+                file,
+                offset,
+                kind,
+                value_digest,
+            });
+        }
+    }
+
+    pub(crate) fn digest_tokens(&self, toks: &[Token]) -> u128 {
+        const OFFSET: u128 = 0x6c62_272e_07bb_0142_62b8_2175_6295_c58d;
+        const PRIME: u128 = 0x0000_0000_0100_0000_0000_0000_0000_013b;
+        let mut h = OFFSET;
+        let mut feed = |bytes: &[u8]| {
+            for &b in bytes {
+                h ^= u128::from(b);
+                h = h.wrapping_mul(PRIME);
+            }
+        };
+        // Domain separator so expanded-token digests cannot collide with raw text.
+        feed(b"exp-toks\0");
+        for t in toks {
+            let tag: u8 = match t.kind {
+                TokKind::Identifier(_) => 1,
+                TokKind::PpNumber => 2,
+                TokKind::StringLit(_) => 3,
+                TokKind::RawStringLit(_) => 4,
+                TokKind::CharLit(_) => 5,
+                TokKind::Punct(_) => 6,
+                TokKind::HeaderName => 7,
+                TokKind::Other(_) => 8,
+                TokKind::Unknown => 9,
+                TokKind::Comment => 10,
+                TokKind::Eod => 11,
+                TokKind::Eof => 12,
+            };
+            feed(&[tag]);
+            let sp = self.spelling(t);
+            feed(sp.as_bytes());
+            feed(&[0xff]);
+        }
+        h
+    }
+
+    pub(crate) fn record_observed_directive(
+        &mut self,
+        hash_loc: Loc,
+        end_loc: Loc,
+        kind: ObservedDirectiveKind,
+        active: bool,
+        digest_override: Option<u128>,
+    ) {
+        let Some((file, start)) = self.sm.offset_of(hash_loc) else {
+            return;
+        };
+        let end = self
+            .sm
+            .offset_of(end_loc)
+            .filter(|(f, _)| *f == file)
+            .map_or(start, |(_, e)| e.max(start));
+        let digest = digest_override.unwrap_or_else(|| {
+            let bytes =
+                self.sm.text(file).as_bytes().get(start as usize..end as usize).unwrap_or(&[]);
+            fnv1a_128(bytes)
+        });
+        self.observed_directives.push(ObservedDirective {
+            file,
+            start,
+            end,
+            kind,
+            active,
+            taken: active,
+            digest,
+        });
+    }
+
+    pub(crate) fn record_observed_pragma_op(&mut self, at: Span, rp: Span, destringized: &str) {
+        if !self.opts.record_directives {
+            return;
+        }
+        let lo = if at.lo.is_macro() { self.sm.expansion_span(at.lo).lo } else { at.lo };
+        let hi = if rp.hi.is_macro() { self.sm.expansion_span(rp.lo).hi } else { rp.hi };
+        let Some((file, start)) = self.sm.offset_of(lo) else {
+            return;
+        };
+        let end =
+            self.sm.offset_of(hi).filter(|(f, _)| *f == file).map_or(start, |(_, e)| e.max(start));
+        let digest = fnv1a_128(destringized.as_bytes());
+        self.observed_directives.push(ObservedDirective {
+            file,
+            start,
+            end,
+            kind: ObservedDirectiveKind::PragmaOp,
+            active: true,
+            taken: true,
+            digest,
+        });
     }
 
     /// Whether the builtin-macro literal table is kept
@@ -1161,6 +1694,10 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
         self.in_directive = false;
         self.dir_eod = None;
         self.dir_end = eod.span.lo;
+        let digest_override = self.pending_dir_digest_override.take();
+        if let Some((hash_loc, kind, active)) = self.pending_dir_obs.take() {
+            self.record_observed_directive(hash_loc, eod.span.lo, kind, active, digest_override);
+        }
         let keep = self.lex_opts.keep_comments;
         if let Some(Frame::File(f)) = self.frames.last_mut() {
             f.lx.set_in_directive(false);
@@ -1698,5 +2235,141 @@ pub(crate) fn file_kind(system: bool, extern_c: bool) -> kiln_source::FileKind {
         (_, true) => kiln_source::FileKind::ExternCSystem,
         (true, false) => kiln_source::FileKind::System,
         (false, false) => kiln_source::FileKind::User,
+    }
+}
+
+#[cfg(test)]
+mod observed_directive_tests {
+    use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
+    use kiln_lex::{Interner, Std, TokKind};
+    use kiln_source::SourceManager;
+
+    use super::*;
+
+    #[test]
+    fn observed_directives_cover_active_skipped_pragma_op_and_ignore_comments_strings() {
+        let src = concat!(
+            "#define PACK1 _Pragma(\"pack(1)\")\n",
+            "%:define DIG 1\n",
+            "// comment with splice \\\n",
+            "#pragma pack(1)\n",
+            "/* block comment\n",
+            "#define HIDDEN 1\n",
+            "*/\n",
+            "const char* s1 = \"#define IN_STR 1\";\n",
+            "const char* s2 = R\"(#pragma IN_RAW)\";\n",
+            "#if 0\n",
+            "#define DEAD_DEF 1\n",
+            "#pragma dead_pragma\n",
+            "#endif\n",
+            "_Pragma(\"pack(2)\")\n",
+            "PACK1\n",
+        );
+        let sm = SourceManager::new();
+        let fid = sm.add_virtual("main.cpp", src.to_owned()).unwrap();
+        let interner = Interner::new();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let mut opts = PpOptions::new(Std::Cxx20);
+        opts.record_directives = true;
+        let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
+        pp.enter_main_file(fid);
+        while !matches!(pp.next_item(), PpItem::Token(t) if t.kind == TokKind::Eof) {}
+        let obs = pp.observed_directives();
+        let summary: Vec<(ObservedDirectiveKind, bool, bool, &str)> = obs
+            .iter()
+            .filter(|e| e.file == fid)
+            .map(|e| (e.kind, e.active, e.taken, &src[e.start as usize..e.end as usize]))
+            .collect();
+        assert_eq!(
+            summary,
+            vec![
+                (ObservedDirectiveKind::Define, true, true, "#define PACK1 _Pragma(\"pack(1)\")"),
+                (ObservedDirectiveKind::Define, true, true, "%:define DIG 1"),
+                (ObservedDirectiveKind::If, true, false, "#if 0"),
+                (ObservedDirectiveKind::Define, false, false, "#define DEAD_DEF 1"),
+                (ObservedDirectiveKind::Pragma, false, false, "#pragma dead_pragma"),
+                (ObservedDirectiveKind::Endif, true, true, "#endif"),
+                (ObservedDirectiveKind::PragmaOp, true, true, "_Pragma(\"pack(2)\")"),
+                (ObservedDirectiveKind::PragmaOp, true, true, "PACK1"),
+            ]
+        );
+        // Verify direct `_Pragma("pack(2)")` and macro-expanded `PACK1` (`pack(1)`)
+        // have distinct payload digests!
+        let pragmas: Vec<&ObservedDirective> =
+            obs.iter().filter(|e| e.kind == ObservedDirectiveKind::PragmaOp).collect();
+        assert_eq!(pragmas.len(), 2);
+        assert_ne!(pragmas[0].digest, pragmas[1].digest);
+    }
+
+    #[test]
+    fn observed_directives_expanded_pragma_digests_and_embedded_inactive() {
+        let run = |src: &str, parser_pragmas: bool| -> Vec<ObservedDirective> {
+            let sm = SourceManager::new();
+            let fid = sm.add_virtual("main.cpp", src.to_owned()).unwrap();
+            let interner = Interner::new();
+            let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+            let mut opts = PpOptions::new(Std::Cxx20);
+            opts.record_directives = true;
+            opts.parser_pragmas = parser_pragmas;
+            let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
+            pp.enter_main_file(fid);
+            while !matches!(pp.next_item(), PpItem::Token(t) if t.kind == TokKind::Eof) {}
+            pp.observed_directives().iter().filter(|e| e.file == fid).copied().collect()
+        };
+
+        // LOW-1 + WP-4111: shifting line number changes expanded `__LINE__`
+        // inside pragmas that macro-expand under compilation (`clang attribute`,
+        // `clang loop`, `pack`), while `#pragma omp` is NOT macro-expanded under
+        // compilation without `-fopenmp` (so its digest stays equal there, and
+        // differs under `-E` / `parser_pragmas = false`).
+        let body = concat!(
+            "#define STR1(x) #x\n",
+            "#define STR(x) STR1(x)\n",
+            "#pragma clang attribute push(__attribute__((annotate(STR(__LINE__)))), apply_to = function)\n",
+            "#pragma clang attribute pop\n",
+            "#pragma omp parallel num_threads(__LINE__)\n",
+            "#pragma clang loop unroll_count(__LINE__)\n",
+            "#pragma pack(push, __LINE__)\n",
+            "#pragma pack(pop)\n",
+        );
+        let a = run(body, true);
+        let b = run(&format!("\n\n{body}"), true);
+        let a_pragmas: Vec<u128> = a
+            .iter()
+            .filter(|e| e.kind == ObservedDirectiveKind::Pragma)
+            .map(|e| e.digest)
+            .collect();
+        let b_pragmas: Vec<u128> = b
+            .iter()
+            .filter(|e| e.kind == ObservedDirectiveKind::Pragma)
+            .map(|e| e.digest)
+            .collect();
+        assert_eq!(a_pragmas.len(), 6);
+        assert_eq!(b_pragmas.len(), 6);
+        assert_ne!(a_pragmas[0], b_pragmas[0], "clang attribute __LINE__ digest must differ");
+        assert_eq!(a_pragmas[1], b_pragmas[1], "clang attribute pop digest must stay equal");
+        assert_eq!(
+            a_pragmas[2], b_pragmas[2],
+            "omp without -fopenmp is not macro-expanded under parser_pragmas (WP-4111)"
+        );
+        assert_ne!(a_pragmas[3], b_pragmas[3], "clang loop __LINE__ digest must differ");
+        assert_ne!(a_pragmas[4], b_pragmas[4], "pack __LINE__ digest must differ");
+        assert_eq!(a_pragmas[5], b_pragmas[5], "pack pop digest must stay equal");
+
+        // Under `-E` (`parser_pragmas = false`), `#pragma omp` IS macro-expanded
+        // (WP-4111), so shifting `__LINE__` changes its digest.
+        let e_a = run("#pragma omp parallel num_threads(__LINE__)\n", false);
+        let e_b = run("\n\n#pragma omp parallel num_threads(__LINE__)\n", false);
+        assert_ne!(e_a[0].digest, e_b[0].digest, "omp __LINE__ digest must differ under -E");
+
+        // MED-2a: `#pragma pack(1)` embedded inside macro arguments (`IGN(...)`)
+        // hits `pp_embedded_directive` and MUST be recorded with `active == false`.
+        let emb = run(concat!("#define IGN(x)\n", "IGN(\n", "#pragma pack(1)\n", ")\n",), true);
+        let p = emb
+            .iter()
+            .find(|e| e.kind == ObservedDirectiveKind::Pragma)
+            .expect("embedded pragma recorded");
+        assert!(!p.active, "embedded directive dropped by pp_embedded_directive must be inactive");
+        assert!(!p.taken, "embedded directive dropped by pp_embedded_directive must not be taken");
     }
 }

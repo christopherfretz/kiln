@@ -50,7 +50,7 @@ pub enum Directive<'s> {
 
 /// Where the current unit is in its preamble ([module.unit]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, kiln_snap::Snap)]
-enum Phase {
+pub enum ModulePhase {
     /// Before any module directive.
     #[default]
     Start,
@@ -62,11 +62,74 @@ enum Phase {
     Private,
 }
 
-/// The parse state of one unit being read.
+/// Ambient part of C++20 module state (stored inside `Sema::ambient`): the
+/// active unit stack's `(unit, phase)` and the visible/same-module unit masks.
+#[derive(Clone, Debug, Default, PartialEq, Eq, kiln_snap::Snap)]
+pub(crate) struct ModuleAmbient {
+    /// `(unit_index, phase)` for each open unit being read, innermost last.
+    pub(crate) frames: Vec<(u16, ModulePhase)>,
+    /// Per unit: visible (imported, directly or transitively) from the current unit.
+    pub(crate) visible: Vec<bool>,
+    /// Per unit: a unit of the current unit's named module.
+    pub(crate) same: Vec<bool>,
+}
+
+impl ModuleAmbient {
+    pub(crate) fn cur(&self) -> u16 {
+        self.frames.last().map_or(0, |&(u, _)| u)
+    }
+
+    pub(crate) fn phase(&self) -> ModulePhase {
+        self.frames.last().map_or(ModulePhase::Start, |&(_, p)| p)
+    }
+
+    /// Builds a portable, index-free snapshot of the current module region and
+    /// visible imports (Rule A-digest).
+    pub(crate) fn portable(&self, ast: &kiln_ast::Ast) -> ModuleAmbientSnapshot {
+        let Some(&(cur_unit, phase)) = self.frames.last() else {
+            return ModuleAmbientSnapshot::default();
+        };
+        let info = ast.modules.units.get(usize::from(cur_unit));
+        let unit_kind = info.map_or(UnitKind::NonModule, |u| u.kind);
+        let module = info.and_then(|u| u.module.clone());
+        let partition = info.and_then(|u| u.partition.clone());
+        let mut visible_imports: Vec<String> = self
+            .visible
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &v)| {
+                if !v || i == usize::from(cur_unit) {
+                    return None;
+                }
+                ast.modules.units.get(i).map(|u| u.key.clone())
+            })
+            .collect();
+        visible_imports.sort();
+        visible_imports.dedup();
+        ModuleAmbientSnapshot { phase, unit_kind, module, partition, visible_imports }
+    }
+}
+
+/// Portable snapshot of the active C++20 module region and visible imports.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ModuleAmbientSnapshot {
+    /// Current module phase (`Start`, `Gmf`, `Purview`, `Private`).
+    pub phase: ModulePhase,
+    /// Kind of the current unit (`NonModule`, `Header`, `Interface`, ...).
+    pub unit_kind: UnitKind,
+    /// Named module of the current unit (if any).
+    pub module: Option<String>,
+    /// Partition of the current unit (if any).
+    pub partition: Option<String>,
+    /// Sorted keys of all other imported units currently visible.
+    pub visible_imports: Vec<String>,
+}
+
+/// The per-unit parse state of one unit being read (preamble diagnostics, open
+/// `export` declarations, and the enclosing unit's saved
+/// `Sema::ambient().optimize_off` restored on `act_on_unit_end`).
 #[derive(Clone, Debug, Default, kiln_snap::Snap)]
 struct Frame {
-    unit: u16,
-    phase: Phase,
     /// The first token (`export` / `module`) of the module declaration.
     module_kw: Loc,
     /// The module declaration's `module` keyword.
@@ -79,12 +142,17 @@ struct Frame {
     decl_seen: bool,
     /// Open export declarations: (decl, `export` location).
     exports: Vec<(DeclId, Loc)>,
+    /// Enclosing unit's `Sema::ambient().optimize_off`, restored on
+    /// `act_on_unit_end` so an open `#pragma clang optimize off` in an
+    /// imported module does not leak into the importer (WP-4111).
+    saved_optimize_off: Option<Loc>,
 }
 
-/// Module state of [`Sema`].
+/// Non-ambient module entity and diagnostic state of [`Sema`].
 #[derive(Debug, Default, kiln_snap::Snap)]
 pub(crate) struct ModSema {
-    /// The units being read, innermost last; `frames[0]` is the main file.
+    /// The units being read, innermost last; `frames[0]` is the main file
+    /// (kept in lockstep with `Sema::ambient().module_ambient.frames`).
     frames: Vec<Frame>,
     /// Unit index by key.
     keys: FxHashMap<String, u16>,
@@ -136,11 +204,6 @@ pub(crate) struct ModSema {
     /// built, while it is (where clang 22 warns for a TU-local
     /// enumerator).
     pub(crate) qualified_use_begin: Option<Loc>,
-    /// Per unit: visible (imported, directly or transitively) from the
-    /// current unit.
-    visible: Vec<bool>,
-    /// Per unit: a unit of the current unit's named module.
-    same: Vec<bool>,
     /// The `{` of each unnamed namespace opened while modules are active
     /// (clang reports unnamed-namespace export errors there).
     anon_braces: FxHashMap<DeclId, Loc>,
@@ -173,12 +236,6 @@ pub struct PrefixKey {
     pub ntoks: u32,
     pub lo: u32,
     pub hi: u32,
-}
-
-impl ModSema {
-    fn cur(&self) -> u16 {
-        self.frames.last().map_or(0, |f| f.unit)
-    }
 }
 
 /// True for a function or variable declared `static` at namespace scope,
@@ -230,6 +287,7 @@ impl Sema<'_, '_> {
                 self.ast.modules.units.push(UnitInfo::default());
             }
             self.modules.frames.push(Frame::default());
+            self.ambient_mut().module_ambient.frames.push((0, ModulePhase::Start));
             self.module_recompute();
         }
     }
@@ -268,7 +326,7 @@ impl Sema<'_, '_> {
 
     /// The unit the declarations made now belong to (0: the main file).
     pub(crate) fn module_cur_unit(&self) -> u16 {
-        self.modules.cur()
+        self.ambient().module_ambient.cur()
     }
 
     /// True while modules are tracked.
@@ -285,7 +343,7 @@ impl Sema<'_, '_> {
         if self.clang_compat < 20 {
             return false;
         }
-        if self.modules.frames.last().is_some_and(|f| f.phase != Phase::Start) {
+        if self.ambient().module_ambient.phase() != ModulePhase::Start {
             return true;
         }
         if !self.ast.modules.active {
@@ -303,28 +361,36 @@ impl Sema<'_, '_> {
         let kind = if header { UnitKind::Header } else { UnitKind::NonModule };
         self.ast.modules.units.push(UnitInfo { key: key.to_owned(), kind, ..UnitInfo::default() });
         self.modules.keys.insert(key.to_owned(), idx);
-        self.modules.frames.push(Frame { unit: idx, ..Frame::default() });
+        let saved_optimize_off = self.ambient_mut().optimize_off.take();
+        self.modules.frames.push(Frame { saved_optimize_off, ..Frame::default() });
+        self.ambient_mut().module_ambient.frames.push((idx, ModulePhase::Start));
         self.module_owner_changed();
         self.module_recompute();
     }
 
     /// The tokens of the imported unit `key` ended.
     pub fn act_on_unit_end(&mut self, _key: &str) {
-        if self.modules.frames.len() > 1 {
-            self.modules.frames.pop();
+        if self.modules.frames.len() > 1
+            && let Some(popped) = self.modules.frames.pop()
+        {
+            self.ambient_mut().optimize_off = popped.saved_optimize_off;
+            self.ambient_mut().module_ambient.frames.pop();
         }
         self.module_owner_changed();
         self.module_recompute();
         let mut memo = self.classify_memo.borrow_mut();
         memo.spec_lookahead.clear();
         memo.pattern_members.by_template.clear();
+        memo.template_spec_members.by_template.clear();
     }
 
     /// The owner of the declarations made from now on.
     fn module_owner(&self) -> Owner {
         let Some(f) = self.modules.frames.last() else { return Owner::default() };
-        let purview = matches!(f.phase, Phase::Purview | Phase::Private);
-        Owner { unit: f.unit, purview, exported: purview && !f.exports.is_empty() }
+        let &(unit, phase) =
+            self.ambient().module_ambient.frames.last().unwrap_or(&(0, ModulePhase::Start));
+        let purview = matches!(phase, ModulePhase::Purview | ModulePhase::Private);
+        Owner { unit, purview, exported: purview && !f.exports.is_empty() }
     }
 
     /// Whether a declaration made now in lexical context `lexical` is
@@ -357,7 +423,7 @@ impl Sema<'_, '_> {
     fn module_recompute(&mut self) {
         let units = &self.ast.modules.units;
         let n = units.len();
-        let cur = usize::from(self.modules.cur());
+        let cur = usize::from(self.ambient().module_ambient.cur());
         let cur_mod =
             units.get(cur).filter(|u| u.kind.is_named()).and_then(|u| u.module.as_deref());
         let same: Vec<bool> = units
@@ -383,8 +449,9 @@ impl Sema<'_, '_> {
                 }
             }
         }
-        self.modules.visible = vis;
-        self.modules.same = same;
+        let ma = &mut self.ambient_mut().module_ambient;
+        ma.visible = vis;
+        ma.same = same;
     }
 
     // -- directives ----------------------------------------------------------------
@@ -393,19 +460,21 @@ impl Sema<'_, '_> {
     /// at the start of a namespace-scope declaration.
     /// `loc` is the directive's first token, `export` whether it starts
     /// with `export`.
+    #[allow(clippy::too_many_lines)]
     pub fn act_on_module_directive(&mut self, loc: Loc, export: bool, d: Directive<'_>) {
         self.module_activate();
-        let cur = usize::from(self.modules.cur());
+        let cur = usize::from(self.ambient().module_ambient.cur());
+        let phase = self.ambient().module_ambient.phase();
         let Some(f) = self.modules.frames.last().cloned() else { return };
         match d {
             Directive::GlobalFragment => {
-                if f.phase != Phase::Start || f.first_decl.is_valid() {
+                if phase != ModulePhase::Start || f.first_decl.is_valid() {
                     let m = self.diag(DiagId::sema_module_gmf_not_first, loc);
                     self.emit(m);
                     return;
                 }
-                if let Some(f) = self.modules.frames.last_mut() {
-                    f.phase = Phase::Gmf;
+                if let Some(af) = self.ambient_mut().module_ambient.frames.last_mut() {
+                    af.1 = ModulePhase::Gmf;
                 }
             }
             Directive::Module { name, partition, kw_loc } => {
@@ -415,7 +484,7 @@ impl Sema<'_, '_> {
                     self.emit(m.with_note(note));
                     return;
                 }
-                if f.phase == Phase::Start && f.first_decl.is_valid() {
+                if phase == ModulePhase::Start && f.first_decl.is_valid() {
                     let note = self.diag(DiagId::note_module_add_gmf, f.first_decl);
                     let m = self.diag(DiagId::sema_module_decl_not_first, kw_loc);
                     self.emit(m.with_note(note));
@@ -436,8 +505,10 @@ impl Sema<'_, '_> {
                         u.imports.push((name.to_owned(), false));
                     }
                 }
+                if let Some(af) = self.ambient_mut().module_ambient.frames.last_mut() {
+                    af.1 = ModulePhase::Purview;
+                }
                 if let Some(f) = self.modules.frames.last_mut() {
-                    f.phase = Phase::Purview;
                     f.module_kw = loc;
                     f.module_loc = kw_loc;
                     f.decl_seen = false;
@@ -453,13 +524,15 @@ impl Sema<'_, '_> {
                 } else if !kind.is_interface() {
                     let m = self.diag(DiagId::sema_module_private_in_impl, ploc);
                     self.emit(m);
-                } else if f.phase == Phase::Private {
+                } else if phase == ModulePhase::Private {
                     let note = self.diag(DiagId::note_previous_definition, f.private_loc);
                     let m = self.diag(DiagId::sema_module_private_redefined, ploc);
                     self.emit(m.with_note(note));
                 } else {
+                    if let Some(af) = self.ambient_mut().module_ambient.frames.last_mut() {
+                        af.1 = ModulePhase::Private;
+                    }
                     if let Some(f) = self.modules.frames.last_mut() {
-                        f.phase = Phase::Private;
                         f.private_loc = loc;
                         f.decl_seen = false;
                     }
@@ -480,11 +553,11 @@ impl Sema<'_, '_> {
                     self.emit(m);
                     return;
                 }
-                if matches!(f.phase, Phase::Purview | Phase::Private) && f.decl_seen {
+                if matches!(phase, ModulePhase::Purview | ModulePhase::Private) && f.decl_seen {
                     let m = self.diag(DiagId::sema_module_import_not_first, loc);
                     self.emit(m);
                 } else if export
-                    && !(f.phase == Phase::Purview && self.module_unit_is_interface())
+                    && !(phase == ModulePhase::Purview && self.module_unit_is_interface())
                     && !self.in_header_unit()
                 {
                     let m = self.diag(DiagId::sema_module_export_not_interface, loc);
@@ -559,7 +632,7 @@ impl Sema<'_, '_> {
     }
 
     fn module_unit_is_interface(&self) -> bool {
-        let cur = usize::from(self.modules.cur());
+        let cur = usize::from(self.ambient().module_ambient.cur());
         self.ast.modules.units.get(cur).is_some_and(|u| u.kind.is_interface())
     }
 
@@ -573,8 +646,8 @@ impl Sema<'_, '_> {
             return;
         }
         self.module_activate();
-        if let Some(f) = self.modules.frames.last_mut()
-            && f.phase == Phase::Start
+        if self.ambient().module_ambient.phase() == ModulePhase::Start
+            && let Some(f) = self.modules.frames.last_mut()
             && !f.first_decl.is_valid()
         {
             f.first_decl = loc;
@@ -598,18 +671,19 @@ impl Sema<'_, '_> {
     /// opens the transparent export context.
     pub fn act_on_start_export(&mut self, loc: Loc) -> DeclId {
         self.module_activate();
+        let phase = self.ambient().module_ambient.phase();
         let f = self.modules.frames.last().cloned().unwrap_or_default();
         if let Some(&(_, outer)) = f.exports.last() {
             let note = self.diag(DiagId::note_module_export_block_begins, outer);
             let m = self.diag(DiagId::sema_module_export_nested, loc);
             self.emit(m.with_note(note));
-        } else if f.phase == Phase::Private {
+        } else if phase == ModulePhase::Private {
             let note = self.diag(DiagId::note_module_private_begins, f.private_loc);
             let m = self.diag(DiagId::sema_module_export_in_private, loc);
             self.emit(m.with_note(note));
-        } else if f.phase != Phase::Purview || !self.module_unit_is_interface() {
+        } else if phase != ModulePhase::Purview || !self.module_unit_is_interface() {
             let mut m = self.diag(DiagId::sema_module_export_not_interface, loc);
-            if f.phase == Phase::Purview {
+            if phase == ModulePhase::Purview {
                 m = m.with_note(self.diag(DiagId::note_module_add_export, f.module_kw));
             }
             self.emit(m);
@@ -804,32 +878,7 @@ impl Sema<'_, '_> {
     /// S6, since a later unit's own `#include` of a guarded header does
     /// not redeclare it.
     fn module_scope_decl(&self, raw: DeclId) -> Option<DeclId> {
-        let mut d = raw;
-        let n = self.ast.decls.get(d);
-        let purview_shadow =
-            n.kind() == DeclKind::UsingShadow && self.ast.modules.owner(raw).purview;
-        let implicit = n.has(DeclFlags::IMPLICIT) && !purview_shadow;
-        if n.kind() == DeclKind::Namespace || implicit || !n.loc().is_valid() {
-            return None;
-        }
-        let mut c = n.ctx()?;
-        loop {
-            match self.ast.decls.get(c).kind() {
-                DeclKind::LinkageSpec | DeclKind::Export => c = self.ast.decls.get(c).ctx()?,
-                DeclKind::Namespace | DeclKind::TranslationUnit => return Some(d),
-                // A scoped enumeration's enumerator is found only by a
-                // qualified lookup naming the enumeration, which is then
-                // reachable: the enumerator is a member, visible with it
-                // ([module.reach]/5, clang `isVisible` of a member of a
-                // reachable scope).
-                DeclKind::Enum if d == raw && self.is_scoped_enum(c) => return None,
-                DeclKind::Enum if d == raw => {
-                    d = c;
-                    c = self.ast.decls.get(c).ctx()?;
-                }
-                _ => return None,
-            }
-        }
+        self.ast.module_scope_decl(raw)
     }
 
     /// True if `raw` (a lookup result before looking through using
@@ -851,18 +900,7 @@ impl Sema<'_, '_> {
     /// (the global module is one module: [module.global.frag]/1,
     /// spec/modules.md §6). `None` when no declaration is visible.
     pub(crate) fn module_visible_redecl(&self, raw: DeclId) -> Option<DeclId> {
-        if self.module_visible(raw) {
-            return Some(raw);
-        }
-        // A template's redeclarations are its pattern's ([temp.decls]/1).
-        if let Some(pattern) = self.ast.template_info(raw).and_then(|t| t.pattern) {
-            return self
-                .ast
-                .redecls_of(pattern)
-                .filter_map(|p| self.ast.described_template(p))
-                .find(|&t| t != raw && self.module_visible(t));
-        }
-        self.ast.redecls_of(raw).find(|&x| x != raw && self.module_visible(x))
+        self.ast.module_visible_redecl_with(raw, |d| self.module_visible(d))
     }
 
     /// The declarations a lookup of `name` that found nothing would find
@@ -989,6 +1027,7 @@ impl Sema<'_, '_> {
     ///
     /// [`SourceManager::include_guarded_suggestion`]:
     ///     kiln_source::SourceManager::include_guarded_suggestion
+    #[expect(clippy::disallowed_methods, reason = "position: diagnostic text")]
     fn module_header_hint(&self, decl: Loc) -> Option<Box<str>> {
         let sm = self.diags.sm();
         let mut loc = sm.expansion_loc(decl);
@@ -1008,15 +1047,15 @@ impl Sema<'_, '_> {
     /// Makes unit `u` and the units it re-exports visible from the current
     /// unit ([module.import]/7), for error recovery.
     fn module_make_visible(&mut self, u: usize) {
-        let units = &self.ast.modules.units;
         let mut stack = vec![u];
         while let Some(u) = stack.pop() {
-            let Some(v) = self.modules.visible.get_mut(u) else { continue };
-            if *v {
+            if self.ambient().module_ambient.visible.get(u).copied().unwrap_or(true) {
                 continue;
             }
-            *v = true;
-            let Some(info) = units.get(u) else { continue };
+            if let Some(v) = self.ambient_mut().module_ambient.visible.get_mut(u) {
+                *v = true;
+            }
+            let Some(info) = self.ast.modules.units.get(u) else { continue };
             for (key, exported) in &info.imports {
                 if *exported && let Some(&w) = self.modules.keys.get(key) {
                     stack.push(usize::from(w));
@@ -1026,32 +1065,8 @@ impl Sema<'_, '_> {
     }
 
     fn module_visible_owner(&self, d: DeclId, o: Owner) -> bool {
-        let mt = &self.ast.modules;
-        let cur = self.modules.cur();
-        if o.unit == cur {
-            return true;
-        }
-        let i = d.index();
-        if let Some(u) = mt.units.get(usize::from(cur)) {
-            let k = u.merged.partition_point(|&(_, hi)| hi <= i);
-            if u.merged.get(k).is_some_and(|&(lo, _)| lo <= i) {
-                return true;
-            }
-        }
-        let u = usize::from(o.unit);
-        if !self.modules.visible.get(u).copied().unwrap_or(false) {
-            return false;
-        }
-        let Some(info) = mt.units.get(u) else { return true };
-        if !info.kind.is_named() {
-            return true;
-        }
-        if !o.purview {
-            return false;
-        }
-        o.exported
-            || self.modules.same.get(u).copied().unwrap_or(false)
-            || mt.owner(self.ast.first(d)).exported
+        let ma = &self.ambient().module_ambient;
+        self.ast.module_visible_owner(d, o, ma.cur(), &ma.visible, &ma.same)
     }
 
     /// ADL ([basic.lookup.argdep]/4): `raw` is found when it is visible,
@@ -1077,7 +1092,7 @@ impl Sema<'_, '_> {
             && !self.inst.stack.is_empty()
             && let Some(d) = self.module_scope_decl(raw)
             && let o = mt.owner(d)
-            && o.unit != self.modules.cur()
+            && o.unit != self.ambient_of_pattern().module_ambient.cur()
             && mt.units.get(usize::from(o.unit)).is_some_and(|u| u.kind.is_named())
             && internal(self, self.ast.strip_shadow(d))
         {
@@ -1126,14 +1141,16 @@ impl Sema<'_, '_> {
         }
         let Some(d) = self.module_scope_decl(raw) else { return true };
         let o = mt.owner(d);
-        let cur = self.modules.cur();
+        let cur = self.ambient().module_ambient.cur();
         if o.unit == cur {
             return true;
         }
         if internal(self, self.ast.strip_shadow(d)) {
             return false;
         }
-        if !o.purview || self.modules.same.get(usize::from(o.unit)).copied().unwrap_or(false) {
+        if !o.purview
+            || self.ambient().module_ambient.same.get(usize::from(o.unit)).copied().unwrap_or(false)
+        {
             return true;
         }
         o.exported || mt.owner(self.ast.first(d)).exported
@@ -1186,12 +1203,13 @@ impl Sema<'_, '_> {
         }
         let Some(s) = self.module_scope_decl(d) else { return false };
         let o = mt.owner(s);
-        if o.unit == self.modules.cur() || o.purview {
+        let ma = &self.ambient().module_ambient;
+        if o.unit == ma.cur() || o.purview {
             return false;
         }
         let u = usize::from(o.unit);
         mt.units.get(u).is_some_and(|info| {
-            info.kind.is_named() || !self.modules.visible.get(u).copied().unwrap_or(false)
+            info.kind.is_named() || !ma.visible.get(u).copied().unwrap_or(false)
         })
     }
 
@@ -1204,7 +1222,7 @@ impl Sema<'_, '_> {
     /// Merges the declarations `[lo, hi)` of another unit into the current
     /// one (spec/modules.md §6): they become visible as if declared here.
     pub fn module_merge_range(&mut self, lo: DeclId, hi: DeclId) {
-        let cur = usize::from(self.modules.cur());
+        let cur = usize::from(self.ambient().module_ambient.cur());
         let (lo, hi) = (lo.index(), hi.index());
         if lo >= hi {
             return;
@@ -1250,7 +1268,11 @@ impl Sema<'_, '_> {
 
     /// The current unit's key (`M`, `M:P`; empty for the main file).
     pub(crate) fn module_current_key(&self) -> &str {
-        self.ast.modules.units.get(usize::from(self.modules.cur())).map_or("", |u| u.key.as_str())
+        self.ast
+            .modules
+            .units
+            .get(usize::from(self.ambient().module_ambient.cur()))
+            .map_or("", |u| u.key.as_str())
     }
 
     /// Records that the current unit holds the explicit instantiation
@@ -1259,13 +1281,13 @@ impl Sema<'_, '_> {
     /// unit, in each importer.
     pub(crate) fn module_note_explicit_inst_def(&mut self, d: DeclId) {
         let first = self.ast.first(d);
-        let unit = self.modules.cur();
+        let unit = self.ambient().module_ambient.cur();
         self.ast.modules.note_explicit_inst_def(first, unit);
     }
 
     /// The current unit's index (spec/modules.md §6 dedup records).
     pub fn module_current_unit(&self) -> u16 {
-        self.modules.cur()
+        self.ambient().module_ambient.cur()
     }
 
     // -- [basic.link]/11 -----------------------------------------------------------

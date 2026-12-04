@@ -126,7 +126,14 @@ function; `constexpr` (implicitly, [expr.prim.lambda.closure]/5) unless
 only when `constexpr` was written (clang's `-Wc++17-extensions` warning
 "'constexpr' on lambda expressions is a C++17 extension", at the keyword);
 the return type is `auto` (deduced from the body) unless a trailing return
-type was written.
+type was written. When a trailing return type contains a constrained
+placeholder (`-> C auto`, `-> C decltype(auto)`), the parser records its
+type-constraint location on `Declarator::trailing_constraint` and
+`act_on_lambda_declarator` (and `Substituter::lambda_declarator` when
+instantiating a lambda inside a template) registers it in
+`inst.concepts.placeholder_locs`, so `deduced type ... does not satisfy ...`
+points at the type-constraint rather than at `[` (WP-4234c,
+`tests/conformance/dcl.spec.auto/lambda-constrained-deduced-return-loc.cpp`).
 
 **Before C++17** (WP-1666; C++11 [expr.const]/2, C++14 [expr.const]/2.6:
 a lambda-expression is not a core constant expression). A lambda-expression

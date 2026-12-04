@@ -44,6 +44,7 @@ fn manifest_is_complete() {
         "merge-gate",
         "oracle19",
         "pch-sweep",
+        "exact-path",
         "torture-gnu23",
         "torture-gnu17",
         "libcxx-aarch64",
@@ -630,4 +631,99 @@ fn staged_rows_in_a_run() {
     super::remove_oss_tree(&g, "llvm_clang");
     assert!(clang.is_dir());
     let _ = fs::remove_dir_all(&dir);
+}
+
+/// The pre-tag `exact-path` release-gate step wires all three `#[ignore]`
+/// exact-path tests (`stage2_r7_randomized_soak_full`,
+/// `stage2_r7_bits_stdcpp_noop_zero_evictions`,
+/// `stage2_r7_llvm19_support_cost_benchmark`), verifies each exists as an
+/// `#[ignore]` test in `exact_path_matrix.rs`, and fails the step if any test
+/// fails or goes missing.
+#[test]
+fn exact_path_gate_wires_ignored_tests() {
+    let steps = manifest::steps(&projects(), &[]);
+    let step = steps.iter().find(|s| s.id == "exact-path").expect("exact-path step in manifest");
+    assert_eq!(step.host, Host::Local);
+    assert_eq!(step.kind, Kind::ExactPath);
+    assert_eq!(step.section, "exact-path");
+    assert_eq!(step.min_units, 3);
+    assert!(!step.uses_kiln());
+
+    let want = [
+        "stage2_r7_randomized_soak_full",
+        "stage2_r7_bits_stdcpp_noop_zero_evictions",
+        "stage2_r7_llvm19_support_cost_benchmark",
+    ];
+    assert_eq!(manifest::EXACT_PATH_TESTS, want);
+
+    let args = manifest::exact_path_cargo_args();
+    for required in [
+        "test",
+        "-p",
+        "kiln_driver",
+        "--test",
+        "exact_path_matrix",
+        "--ignored",
+        "--exact",
+        "--nocapture",
+    ] {
+        assert!(args.iter().any(|a| a == required), "missing arg `{required}` in {args:?}");
+    }
+    for t in want {
+        assert!(args.iter().any(|a| a == t), "missing test `{t}` in {args:?}");
+    }
+
+    // Verify all 3 tests exist in exact_path_matrix.rs and carry `#[ignore`.
+    let matrix = fs::read_to_string(
+        crate::util::repo_root().join("crates/kiln_driver/tests/exact_path_matrix.rs"),
+    )
+    .unwrap();
+    for t in want {
+        let needle = format!("fn {t}()");
+        let pos = matrix.find(&needle).unwrap_or_else(|| panic!("missing `{needle}`"));
+        let header = &matrix[pos.saturating_sub(240)..pos];
+        assert!(header.contains("#[ignore"), "`{t}` must remain #[ignore] in exact_path_matrix.rs");
+    }
+
+    // `read_exact_path` passes only when all 3 tests report `... ok` and exit 0.
+    let all_ok = "running 3 tests\n\
+                  test stage2_r7_randomized_soak_full ... ok\n\
+                  test stage2_r7_bits_stdcpp_noop_zero_evictions ... ok\n\
+                  test stage2_r7_llvm19_support_cost_benchmark ... ok\n\
+                  test result: ok. 3 passed; 0 failed; 0 ignored;\n";
+    let m = manifest::read_exact_path(all_ok, true);
+    assert!(m.pass && m.units == 3 && m.count("passed") == Some(3) && m.count("failed") == Some(0));
+    assert!(!manifest::read_exact_path(all_ok, false).pass, "non-zero exit must fail");
+
+    let one_failed = all_ok.replace(
+        "test stage2_r7_bits_stdcpp_noop_zero_evictions ... ok",
+        "test stage2_r7_bits_stdcpp_noop_zero_evictions ... FAILED",
+    );
+    let mf = manifest::read_exact_path(&one_failed, false);
+    assert!(!mf.pass && mf.units == 2 && mf.count("failed") == Some(1));
+    assert!(mf.detail.contains("stage2_r7_bits_stdcpp_noop_zero_evictions (FAILED)"));
+
+    let one_missing = "test stage2_r7_randomized_soak_full ... ok\n\
+                       test stage2_r7_bits_stdcpp_noop_zero_evictions ... ok\n";
+    let mm = manifest::read_exact_path(one_missing, true);
+    assert!(!mm.pass && mm.units == 2);
+    assert!(mm.detail.contains("stage2_r7_llvm19_support_cost_benchmark (missing)"));
+
+    // `--nocapture` multi-line format (stderr between `test <name> ... ` and `ok`/`FAILED`).
+    let nocapture_ok = "running 3 tests\n\
+        test stage2_r7_bits_stdcpp_noop_zero_evictions ... [MED-3/LOW-5] lay=0\n\
+        ok\n\
+        test stage2_r7_llvm19_support_cost_benchmark ... [§5.4 StringRef.cpp]\n\
+        [§5.4 APInt.cpp]\n\
+        ok\n\
+        test stage2_r7_randomized_soak_full ... [§8 soak] escapes=0\n\
+        ok\n\n\
+        test result: ok. 3 passed; 0 failed; 0 ignored;\n";
+    let mn = manifest::read_exact_path(nocapture_ok, true);
+    assert!(mn.pass && mn.units == 3 && mn.count("passed") == Some(3), "{mn:?}");
+
+    let nocapture_fail = nocapture_ok.replace("[§8 soak] escapes=0\nok", "panicked!\nFAILED");
+    let mnf = manifest::read_exact_path(&nocapture_fail, false);
+    assert!(!mnf.pass && mnf.units == 2 && mnf.count("failed") == Some(1), "{mnf:?}");
+    assert!(mnf.detail.contains("stage2_r7_randomized_soak_full (FAILED)"));
 }

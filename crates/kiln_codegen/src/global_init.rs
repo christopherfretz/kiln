@@ -106,6 +106,20 @@ impl Cg<'_> {
         }
     }
 
+    /// Reserves an ordered-initializer slot for a dynamic-init/dtor variable
+    /// in a named module unit whose `__cxx_global_var_init` emission is
+    /// deferred until after top-level declarations (WP-4144).
+    pub(crate) fn reserve_module_var_init_slot(&mut self, first: DeclId, d: DeclId) {
+        if !self.var_is_tls(d)
+            && self.init_priority(d).is_none()
+            && !self.gi.delayed.contains_key(&first)
+        {
+            let pos = u32::try_from(self.gi.ordered.len()).expect("initializer count");
+            self.gi.delayed.insert(first, pos);
+            self.gi.ordered.push(None);
+        }
+    }
+
     /// clang `DeclMustBeEmitted` for a discardable variable: it has a
     /// non-trivial destructor, or an initializer that is not a constant
     /// and may have side effects, or it is a decomposition one of whose
@@ -849,6 +863,8 @@ impl Cg<'_> {
             } else {
                 Linkage::External
             }
+        } else if self.is_explicit_inst_declaration(vfirst) {
+            if init.is_some() { Linkage::AvailableExternally } else { Linkage::External }
         } else if let Some(&sg) = self.static_locals.get(&vfirst) {
             self.m.global(sg).linkage
         } else if mangle::is_internal_symbol(ast, vfirst) {

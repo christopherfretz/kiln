@@ -91,6 +91,8 @@ pub(crate) fn attr_name(node: &AttrNode) -> Option<&'static str> {
         AttrKind::CODE_MODEL => "model",
         AttrKind::X86_INTERRUPT => "interrupt",
         AttrKind::WEAK_IMPORT => "weak_import",
+        AttrKind::ERROR if node.flags & AttrNode::ERROR_IS_WARNING != 0 => "warning",
+        AttrKind::ERROR => "error",
         AttrKind::RETURNS_TWICE => "returns_twice",
         AttrKind::MUSTTAIL => "musttail",
         AttrKind::TRANSPARENT_UNION => "transparent_union",
@@ -569,6 +571,7 @@ impl Sema<'_, '_> {
         }
         self.check_tls_model_attrs(d, attrs);
         self.check_code_model_attrs(d, attrs);
+        self.check_error_attrs(d, attrs);
         self.check_visibility_attrs(d, attrs);
         self.check_weak_attrs(d, attrs);
         self.check_selectany_attrs(d, attrs);
@@ -1557,7 +1560,7 @@ impl Sema<'_, '_> {
             attrs.iter().map(|&a| *s.ast.attrs.get(a)).find(|n| n.kind == k)
         };
         let prior = |s: &Self, k: AttrKind| {
-            s.ast.redecls_of(d).filter(|&r| r != d).find_map(|r| {
+            s.ast.redecls_of(d).find_map(|r| {
                 s.ast
                     .lists
                     .iter::<AttrId>(s.ast.attrs.of_decl(r))

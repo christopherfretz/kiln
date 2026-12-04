@@ -67,6 +67,10 @@ impl IfEval {
 }
 
 impl IfEvaluator for IfEval {
+    fn header_input_digest(&self) -> Option<u64> {
+        Some(kiln_source::hash::content_hash(format!("IfEval {:?}", self.params).as_bytes()))
+    }
+
     fn eval(&mut self, cx: &mut dyn IfContext) -> bool {
         let mut ev = Ev::new(cx, self.params);
         ev.expression().is_ok_and(|v| v.v != 0)

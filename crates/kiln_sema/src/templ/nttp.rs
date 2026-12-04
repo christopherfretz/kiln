@@ -905,7 +905,7 @@ impl Sema<'_, '_> {
             let e = self.recover_err(&Self::list_exprs(l), l.lbrace);
             return self.mark_expr_error(e);
         }
-        self.dependent_init_list(l)
+        self.dependent_init_list_raw(l)
     }
 
     /// The braced-init-list behind template argument `e`, if it is one
