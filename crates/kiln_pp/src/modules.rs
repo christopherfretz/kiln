@@ -1116,6 +1116,7 @@ impl Preprocessor<'_, '_> {
         if self.in_header_unit() {
             let path = self.module_buffer(key).is_none().then(|| self.find_module(key)).flatten();
             self.note_header_lookup(HeaderLookup::ModuleImport(key.to_owned(), path));
+            self.note_header_imported_paths(None);
         }
         if self.already_built(key, span) {
             return;
@@ -2012,6 +2013,7 @@ impl Preprocessor<'_, '_> {
                 return;
             }
             let state = self.modules.as_ref().and_then(|m| m.header_files_state.get(&key)).cloned();
+            self.note_header_imported_paths(Some(&key));
             self.apply_header_macros(&defs, span.lo);
             if let Some((entered, once)) = state {
                 self.import_entered.extend(entered);
@@ -2321,6 +2323,9 @@ impl Preprocessor<'_, '_> {
                         .finish();
                 }
             }
+        }
+        if save.header {
+            self.note_header_imported_paths(Some(&save.key));
         }
         self.apply_header_macros(&exported, save.import_loc);
         self.reconcile_macro_history();

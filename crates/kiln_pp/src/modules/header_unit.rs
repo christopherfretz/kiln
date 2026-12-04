@@ -148,6 +148,31 @@ impl Preprocessor<'_, '_> {
         paths.sema_read = paths.sema_read.max(Some(path_use));
     }
 
+    /// An imported declaration can provide a default argument that
+    /// evaluates in the caller. Named modules may come from images
+    /// without preprocessing evidence for their declarations.
+    pub(super) fn note_header_imported_paths(&mut self, header: Option<&str>) {
+        if !self.in_header_unit() {
+            return;
+        }
+        let Some(m) = self.modules.as_mut() else { return };
+        let read = header
+            .and_then(|key| m.header_inputs.get(key))
+            .map_or(Some(PathUse::FullPath), |inputs| inputs.paths.sema_read);
+        if read.is_none() {
+            return;
+        }
+        if let Some(paths) = m
+            .building
+            .last()
+            .and_then(|key| m.header_inputs.get_mut(key))
+            .map(|inputs| &mut inputs.paths)
+        {
+            let paths = Rc::get_mut(paths).expect("active header inputs are unique");
+            paths.sema_read = paths.sema_read.max(read);
+        }
+    }
+
     fn note_header_path_read(&mut self, loc: Loc, path_use: PathUse) {
         let Some(presumed) = self.sm.presumed_line_col(loc) else { return };
         if presumed.file_name != self.sm.file_name(presumed.file) {

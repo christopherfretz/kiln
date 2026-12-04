@@ -3715,31 +3715,39 @@ fn header_unit_reuse_checks_observed_clang_include_spelling() {
     )
     .unwrap();
     let helper = d.join("location.h");
+    let definition = "inline constexpr const char *source(const char *name = __builtin_FILE()) { return name; }\n";
+    std::fs::write(&helper, definition).unwrap();
     std::fs::write(
-        &helper,
-        "inline constexpr const char *source(const char *name = __builtin_FILE()) { return name; }\n",
-    ).unwrap();
+        d.join("provider.cppm"),
+        format!("export module provider;\nexport {definition}"),
+    )
+    .unwrap();
+    ok(&d, &["--precompile", "provider.cppm", "-o", "provider.pcm"]);
+    let textual = format!("#include \"{}\"\n", helper.display());
+    let header_import = format!("import \"{}\";\n", helper.display());
+    let provider = "-fmodule-file=provider=provider.pcm";
     let abs_inc = format!("-I{}", d.join("inc").display());
-    let use_args = ["-fsyntax-only", "-fmodule-file=m=m.pcm", "-fmodule-file=hu.pcm", "u.cpp"];
-    for (observer, expected) in [
-        ("__FILE__", "inc/dep.h"),
-        ("__builtin_FILE()", "inc/dep.h"),
-        ("source()", "inc/dep.h"),
-        ("__FILE_NAME__", "dep.h"),
-        ("__builtin_FILE_NAME()", "dep.h"),
+    let use_args =
+        ["-fsyntax-only", "-fmodule-file=m=m.pcm", "-fmodule-file=hu.pcm", provider, "u.cpp"];
+    for (observer, expected, helper_include) in [
+        ("__FILE__", "inc/dep.h", ""),
+        ("__builtin_FILE()", "inc/dep.h", ""),
+        ("source()", "inc/dep.h", textual.as_str()),
+        ("source()", "inc/dep.h", header_import.as_str()),
+        ("source()", "inc/dep.h", "import provider;\n"),
+        ("__FILE_NAME__", "dep.h", ""),
+        ("__builtin_FILE_NAME()", "dep.h", ""),
     ] {
-        let helper_include = if observer == "source()" {
-            format!("#include \"{}\"\n", helper.display())
-        } else {
-            String::new()
-        };
         std::fs::write(
             d.join("inc/dep.h"),
             format!("{helper_include}inline constexpr const char *origin = {observer};\n"),
         )
         .unwrap();
-        ok(&d, &["-Iinc//", "-fmodule-header", "hu.h"]);
-        ok(&d, &["-Iinc//", "-fmodule-file=hu.pcm", "--precompile", "m.cppm", "-o", "m.pcm"]);
+        ok(&d, &["-Iinc//", provider, "-fmodule-header", "hu.h"]);
+        ok(
+            &d,
+            &["-Iinc//", provider, "-fmodule-file=hu.pcm", "--precompile", "m.cppm", "-o", "m.pcm"],
+        );
         for imports in ["import m;\nimport \"hu.h\";\n", "import \"hu.h\";\nimport m;\n"] {
             std::fs::write(
                 d.join("u.cpp"),

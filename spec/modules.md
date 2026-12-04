@@ -1557,7 +1557,9 @@ clang's spellings (spec/driver.md, "Modules"):
   file are equivalent unless a source-location builtin can observe the
   differing name. A semantic source-location builtin can observe the
   name of another file through a default argument, so that unit checks
-  all its file spellings. File-name builtins that return only the
+  all its file spellings. This includes defaults supplied by imported
+  header units, and named imports can supply defaults without
+  preprocessing evidence. File-name builtins that return only the
   basename compare only that part. Explicit GCC source-path mode also compares
   the requested spelling because its source-location builtins can
   distinguish paths such as `inc//dep.h` and `inc/dep.h`.
