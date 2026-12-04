@@ -8,6 +8,21 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4374)
+
+- Constant-expression caching across points of definition (`WP-4374`):
+  - Calling a `constexpr` or `consteval` function that tests
+    `__builtin_constant_p` on a forward-declared `extern const` variable,
+    forward-declared `constexpr` object, reference, array, or function, or a
+    variable mid-initialization no longer caches a stale `false` result once
+    the later definition appears (covering direct reads, pointers, direct
+    references, class NTTPs, virtual calls, `dynamic_cast`, `typeid`, address
+    comparisons, pointer arithmetic on unknown-bound arrays, and objects under
+    construction).
+  - Functions that only take the address of an initializer-less `extern`
+    variable without reading its value remain cached, and `consteval`
+    escalation diagnostics are unaffected. No PCH/BMI format change.
+
 ### Fixed (WP-4392)
 
 - `respell_admissible` can keep unqualified explicit specializations in

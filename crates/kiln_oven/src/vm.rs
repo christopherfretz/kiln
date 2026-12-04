@@ -89,6 +89,8 @@ struct Pending {
     d0: u32,
     /// `RunState::impure` at entry.
     impure0: u64,
+    /// `RunState::no_memo` at entry (WP-4374).
+    no_memo0: u64,
     /// `Memory::heap_ops` at entry.
     heap0: u64,
 }
@@ -115,6 +117,12 @@ pub(crate) struct RunState {
     /// that checks it) and nested evaluations (R-OVEN-1: their records and
     /// diagnostics). A call that executed one is not memoized.
     pub impure: u64,
+    /// Memo-only suppression counter (WP-4374): bumped when a speculative
+    /// trial (`__builtin_constant_p`) catches a `NotConstant` fault while any
+    /// provisional global, active object initialization, or undefined callee
+    /// is observed. Kept separate from `impure` so `Oven::impure_count` (read
+    /// by sema for immediate-invocation escalation) is unaffected.
+    pub no_memo: u64,
     /// Nested global initializations in progress.
     pub nesting: u32,
     /// Number of times a nested variable initialization was declined at
@@ -1175,7 +1183,21 @@ impl Oven {
         let out = match r {
             Ok(()) => Ok(Some(v)),
             Err((f, _)) if f.kind() != FailKind::NotConstant => Err(f),
-            Err(_) => {
+            Err((f, _)) => {
+                // Any NotConstant fault caught in a speculative trial
+                // (`__builtin_constant_p`) while provisional globals, active
+                // initializations, or an undefined callee are observed may
+                // change once those entities are defined later in the TU:
+                // suppress memoisation of enclosing calls via `no_memo`
+                // without perturbing `impure` / `Oven::impure_count` (WP-4374).
+                if !self.provisional.is_empty()
+                    || !self.run.nesting_provisional.is_empty()
+                    || self.run.object.is_some()
+                    || self.run.nesting > 0
+                    || matches!(f, Fault::Callee(c) if self.func_state(c) == FState::Undefined)
+                {
+                    self.run.no_memo += 1;
+                }
                 while self.run.pending.len() > pend {
                     if let Some(p) = self.run.pending.pop() {
                         self.mem.peak = self.mem.peak.max(p.peak_saved);
@@ -3108,6 +3130,7 @@ impl Oven {
                 maxd_saved: self.run.maxd,
                 d0: active + 1,
                 impure0: self.run.impure,
+                no_memo0: self.run.no_memo,
                 heap0: self.mem.heap_ops,
             });
             if self.run.checking {
@@ -3210,7 +3233,11 @@ impl Oven {
         // pointer to an object a later delete frees).
         // A lax fold's result may depend on a read a strict evaluation
         // rejects.
-        if self.run.impure == p.impure0 && self.mem.heap_ops == p.heap0 && !self.run.lax {
+        if self.run.impure == p.impure0
+            && self.run.no_memo == p.no_memo0
+            && self.mem.heap_ops == p.heap0
+            && !self.run.lax
+        {
             self.memo.insert(p.key, val);
         }
         self.mem.peak = self.mem.peak.max(p.peak_saved);
