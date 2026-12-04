@@ -176,6 +176,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   target, stays ignored, as clang ignores it; availability on functions,
   variables and types is unchanged.
 
+### Fixed (WP-4239)
+
+- Named-module Itanium mangling now omits the `W<module>` prefix for unnamed namespace-scope structs, unions, and enums without a typedef name for linkage, anonymous-namespace tags, and `internal_linkage` class-template specializations (while keeping `W<module>` on typedef-named unnamed tags, template-template arguments, and externally visible class templates instantiated with unnamed/internal arguments), matching clang 19 and 22.
+- Deferred dynamic global variable initializers in named module units now share the `DeferredDeclsToEmit` (`to_emit`) worklist with deferred `static`, inline, and template functions (for all named module units under `-fclang-compat=22` and for module implementation units under `-fclang-compat=19`), fixing `$_N` lambda ordinal divergence when `static` functions with lambdas are interleaved with global/static variable initializers.
+- `Cg::init_priority` now matches clang 19 and 22 across non-template redeclarations, non-member variable templates (taking `init_priority` from the pattern's first declaration, while explicit specializations follow their own redeclaration chain), member variable templates, and static data members of class templates (taking the pattern chain latest-first before the instantiation's copied in-class attribute, while explicit specializations follow their own redeclaration chain), placing prioritized variable-template initializers inside `_ZGIW<module>` ahead of ordered initializers while comdat inline-variable and variable-template entries continue to precede `_ZGIW<module>` in `@llvm.global_ctors`. No PCH/BMI format change.
+
 ### Added (WP-4245)
 
 - Substitution-key completeness accounts, stage 1 (`spec/ast.md` §18.14.11):

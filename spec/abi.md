@@ -1928,15 +1928,25 @@ a named module has module linkage, not internal (P2788).
 (target-neutral; no `check-x86_64` golden is needed). Unique-external
 entities whose own type mentions an anonymous-namespace or no-linkage
 type (including functions and function/variable template patterns in
-private module fragments, WP-4144) also omit the module prefix, whereas
-a module-linkage template instantiated with such a type argument keeps
-it; and under `-fclang-compat=22` (the default) in named module units,
-dynamic global variable initializer functions (`__cxx_global_var_init`)
-are deferred until after top-level declarations and before
-`emit_deferred` so internal `$_N` lambda ordinals match clang 22, while
-`-fclang-compat=19` preserves declaration-order emission matching clang
-19 (`modules_bmi::wp4144_module_anon_param_and_internal_lambda_ordinals`,
-`modules_bmi::wp4144_compat19_preserves_declaration_order_lambda_ordinals`).
+private module fragments, WP-4144), unnamed namespace-scope structs,
+unions, and enums without a typedef name for linkage, anonymous-namespace
+tags, and `internal_linkage` classes / class-template specializations
+(WP-4239) also omit the module prefix, whereas typedef-named unnamed tags,
+template-template arguments, and module-linkage templates instantiated
+with unnamed or anonymous-namespace type arguments keep it; and in named
+module units, dynamic global variable initializer functions
+(`__cxx_global_var_init`) are deferred into `DeferredDeclsToEmit`
+(`to_emit`) alongside deferred `static`/inline/template functions—in all
+named module units under `-fclang-compat=22` (the default) and in module
+implementation units under `-fclang-compat=19`—so interleaved `static`
+functions with lambdas and global/static variable initializers produce
+exact `$_N` ordinals matching clang 22 and clang 19, while interface and
+partition units under `-fclang-compat=19` preserve declaration-order
+emission matching clang 19 (`tests/mangle/module_unnamed_internal.cpp`,
+`modules_bmi::wp4144_module_anon_param_and_internal_lambda_ordinals`,
+`modules_bmi::wp4144_compat19_preserves_declaration_order_lambda_ordinals`,
+`modules_bmi::wp4239_unnamed_internal_module_types`,
+`modules_bmi::wp4239_static_fn_lambdas_module_ordinals`).
 
 ### 8.20 Landed (WP-373): standard abbreviations, tagged inline namespaces
 - **Standard abbreviations** (Itanium `<substitution>`, clang
