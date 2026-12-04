@@ -1092,6 +1092,13 @@ pub static ATTR_ROLES: &[AttrRoles] = {
             Z,
             &[bit("SPACE_DEPENDENT", 2)],
         ),
+        // Checked: the message; `warning` is the flag.
+        atf(
+            K::ERROR,
+            Role::Cond { when: CHECKED, then: &Role::Opt(&Role::StringLit), otherwise: &ARG0 },
+            Role::Cond { when: CHECKED, then: &Z, otherwise: &ARGC },
+            &[bit("ERROR_IS_WARNING", 2)],
+        ),
     ]
 };
 

@@ -3326,6 +3326,26 @@ instantiation unless stated.
     this one, is the error `'X' and 'Y' attributes are not compatible`
     (X the later) with `conflicting attribute is here` at the earlier, and
     is dropped. Test: `tests/conformance/dcl.attr/gnu-disable-tail-calls.cpp`.
+  - `error("msg")` / `warning("msg")` (`AttrKind::ERROR`, the
+    `ERROR_IS_WARNING` flag for `warning`; GNU syntax or `gnu::`),
+    WP-4308, clang `ErrorAttr`: `error_attribute` wants a string literal
+    first (`expected string literal as argument of 'X' attribute`);
+    `check_error_attrs` then checks, in clang's order, the subject
+    (`'X' attribute only applies to functions`; in a type position the
+    parser's `-Wignored-attributes` warning) and the count (`takes one
+    argument`). A second one on a declaration replaces the first
+    (`mergeErrorAttr`): the other spelling is `'X' and 'Y' attributes are
+    not compatible` and is dropped, a different message warns `attribute
+    'X' is already applied with different arguments`
+    [-Wignored-attributes]. A function redeclaration may not add one
+    (`'X' attribute does not appear on the first declaration`) and
+    inherits the previous one (flag `INHERITED`, first in its list; the
+    previous message wins). The checked node keeps the message (`a`, a
+    `StringLitId`), so the AST dump, PCH snapshots and module images
+    carry it; codegen gives the function `"dontcall-error"` /
+    `"dontcall-warn"` on its declaration and definition and `!srcloc` on
+    each call, and LLVM reports a call that survives optimization. Tests:
+    `tests/conformance/ext.gnu.error/`, `tests/codegen/error_warning_attr.cpp`.
   - `no_builtin` (`AttrKind::NO_BUILTIN`; GNU syntax or `clang::`),
     WP-808, clang `handleNoBuiltinAttr`: `no_builtin_attribute` reads
     its arguments, each a string literal (else `expected string literal

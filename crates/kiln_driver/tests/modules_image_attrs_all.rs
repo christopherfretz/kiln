@@ -86,6 +86,9 @@ int via_ifunc(int) __attribute__((ifunc("wd_resolve")));
 __attribute__((selectany)) int sel = 5;
 inline int indet(int x [[indeterminate]]) { int y [[indeterminate]]; y = x; return y; }
 inline int mu(int x __attribute__((maybe_undef))) { return x; }
+__attribute__((warning("wa_warn"))) int dcw(int);
+int dcw(int);
+[[gnu::error("wa_err")]] inline int dce(int x) { return x; }
 }
 "#;
 
@@ -99,7 +102,7 @@ int use() {
        + (int)sizeof(wa::MS) + wa::nob(5) + wa::pfe(6) + wa::slh(7) + wa::xa(9) + wa::xl(10)
        + (wa::aligned_ptr() != nullptr) + (int)wa::first(&d) + wa::ann(11) + wa::psec(12)
        + (&wa::wi != nullptr) + wa_ov(1) + wa::lu + wa::alias_of(1) + wa::via_ifunc(2)
-       + wa::sel + wa::indet(4) + wa::mu(z);
+       + wa::sel + wa::indet(4) + wa::mu(z) + wa::dcw(1) + wa::dce(2);
 }
 ";
 
@@ -198,6 +201,8 @@ fn neutral_attributes_behave_as_replayed() {
             "\"patchable-function-entry\"=\"1\"",
             "\"patchable-function-prefix\"=\"1\"",
             "speculative_load_hardening",
+            "\"dontcall-warn\"=\"wa_warn\"",
+            "\"dontcall-error\"=\"wa_err\"",
         ],
     );
     // The xray attributes under -fxray-instrument; the trivial
