@@ -107,6 +107,23 @@ impl MainInput {
     }
 }
 
+/// Builds the realized [`SearchList`] for `args` and `tc` (shared by
+/// [`Job::search_list_in`] and [`crate::search_list`], WP-4220).
+pub(crate) fn build_search_list(
+    args: &Args,
+    tc: &Toolchain,
+    cplusplus: bool,
+    overlay: Option<&Arc<Overlay>>,
+) -> SearchList {
+    let header_sysroot = args.isysroot.as_deref().or(args.sysroot.as_deref()).unwrap_or("");
+    let specs = Job::search_specs(args, tc, header_sysroot, cplusplus);
+    let wd = args.work_dir.clone();
+    match overlay {
+        Some(o) => SearchList::build(&specs, cplusplus, &mut OverlayFs::new(wd, Arc::clone(o))),
+        None => SearchList::build(&specs, cplusplus, &mut RealFs::in_dir(wd)),
+    }
+}
+
 /// One input to preprocess.
 #[derive(Debug)]
 pub struct Job<'j> {
@@ -513,15 +530,7 @@ impl Job<'_> {
     /// kept, as in a copy of the tree with the edit applied (spec/source.md
     /// "Overlay").
     pub(crate) fn search_list_in(&self, overlay: Option<&Arc<Overlay>>) -> SearchList {
-        let cplusplus = self.std.cplusplus;
-        let header_sysroot =
-            self.args.isysroot.as_deref().or(self.args.sysroot.as_deref()).unwrap_or("");
-        let specs = Self::search_specs(self.args, self.toolchain, header_sysroot, cplusplus);
-        let wd = self.args.work_dir.clone();
-        match overlay {
-            Some(o) => SearchList::build(&specs, cplusplus, &mut OverlayFs::new(wd, Arc::clone(o))),
-            None => SearchList::build(&specs, cplusplus, &mut RealFs::in_dir(wd)),
-        }
+        build_search_list(self.args, self.toolchain, self.std.cplusplus, overlay)
     }
 
     /// The search list (printed for `-v`), the main file and the

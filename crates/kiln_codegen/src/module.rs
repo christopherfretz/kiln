@@ -361,6 +361,11 @@ pub(crate) struct Cg<'a> {
     pub anon: mangle::AnonIds,
     /// Dynamic initialization of static-storage variables.
     pub gi: crate::global_init::GlobalInits,
+    /// Dynamic global variable initializers deferred in a named module unit
+    /// until after top-level declarations and before `emit_deferred`, matching
+    /// clang's `$_N` lambda ordinal assignment in module units (WP-4144).
+    /// `None` in non-module units or once flushed.
+    module_deferred_var_inits: Option<Vec<(DeclId, GlobalId, bool)>>,
     /// TBAA node caches (`!tbaa`, `!tbaa.struct`).
     pub tbaa: crate::tbaa::TbaaCache,
     /// `annotate` attribute state (WP-1113).
@@ -524,6 +529,10 @@ impl<'a> Cg<'a> {
             diags: Vec::new(),
             f: Fx::empty(),
             gi: crate::global_init::GlobalInits::default(),
+            module_deferred_var_inits: (opts.clang_compat >= 22
+                && ast.modules.active
+                && ast.modules.units.first().is_some_and(|u| u.kind.is_named()))
+            .then(Vec::new),
             cov: crate::coverage::records::CovModule::default(),
             anon: mangle::AnonIds::with_reflection_mangling(opts.reflection_mangling)
                 .with_clang_compat(opts.clang_compat),
@@ -651,6 +660,11 @@ impl<'a> Cg<'a> {
         self.emit_key_function_vtables()?;
         self.emit_end_of_tu_instantiations()?;
         self.emit_remaining_local_inline_defs()?;
+        if let Some(inits) = self.module_deferred_var_inits.take() {
+            for (d, g, perform) in inits {
+                self.emit_var_init_fn(d, g, perform)?;
+            }
+        }
         self.emit_deferred()?;
         if !self.imported_explicit_vtables.is_empty() {
             self.emit_imported_explicit_vtables()?;
@@ -4461,7 +4475,12 @@ impl<'a> Cg<'a> {
         self.add_global_annotations(d, gval(g))?;
         self.note_used_attrs(d, gval(g));
         if needs_init || needs_dtor {
-            self.emit_var_init_fn(d, g, needs_init)?;
+            if let Some(q) = &mut self.module_deferred_var_inits {
+                q.push((d, g, needs_init));
+                self.reserve_module_var_init_slot(first, d);
+            } else {
+                self.emit_var_init_fn(d, g, needs_init)?;
+            }
         }
         self.di_global_var(d, g);
         Ok(())

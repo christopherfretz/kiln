@@ -629,7 +629,7 @@ mod tests {
                 for (path, spec) in dirs.iter().zip(&specs[..dirs.len()]) {
                     assert_eq!(path.as_os_str(), Path::new(&spec.path).as_os_str());
                     assert_eq!(spec.group, DirGroup::System);
-                    assert!(spec.toolchain);
+                    assert!(spec.is_toolchain());
                 }
             }
             assert!(tc.cxx_stdlib_dirs(StdLib::LibCxx)[0].join("__config_site").is_file());

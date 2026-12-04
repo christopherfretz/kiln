@@ -272,12 +272,17 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// definition-resolved template-pattern expression and mem-initializer entries.
 /// version 237 (WP-4142) qualified routes and interned namespace steps in
 /// `WrittenRefsSection`.
+/// version 238 (WP-4189) `Sema::written_memos` (alias-RHS, satisfaction, and
+/// atom written-lookup memos).
 /// version 239 (WP-4111 + WP-4162 on top of 238) `Sema::optimize_off`, `ModSema::Frame::saved_optimize_off`,
 /// `Ast::dependent_libraries`, `#pragma clang optimize` / `#pragma comment` /
 /// `#pragma unused` diagnostics, and `DiagId::sema_used_but_marked_unused`.
 /// version 240 (WP-4193 on top of 239) the location of each recorded partial
 /// specialization's closing template-argument angle in `WrittenRefsSection`.
-pub(crate) const FORMAT_VERSION: u32 = 240;
+/// version 241 (WP-4215 + WP-4218 on top of 240) `WrittenRefsSection::declared`
+/// links written declarations, and `LookupLog::list_origins` (`SearchDirOrigin`
+/// per search-list entry).
+pub(crate) const FORMAT_VERSION: u32 = 241;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
@@ -1704,7 +1709,7 @@ pub(crate) fn produce(
 
 /// A standard error that keeps what is written (`=check`'s runs).
 #[derive(Clone, Default)]
-struct Capture(Arc<Mutex<Vec<u8>>>);
+pub(super) struct Capture(Arc<Mutex<Vec<u8>>>);
 
 impl std::io::Write for Capture {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
@@ -1718,7 +1723,7 @@ impl std::io::Write for Capture {
 }
 
 impl Capture {
-    fn text(&self) -> String {
+    pub(super) fn text(&self) -> String {
         let b = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         String::from_utf8_lossy(&b).into_owned()
     }

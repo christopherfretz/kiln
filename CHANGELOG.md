@@ -12,6 +12,34 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 - Instantiating an out-of-line static data member definition applies its
   alignment specifiers and records dependent lookups at the written operands.
+### Added (WP-4215)
+
+- Written references expose the declaration behind redeclaration,
+  specialization, instantiation and friend target entries.
+- Redeclaration entries also cover unqualified function and variable
+  declarations and definitions, and class and enum definitions after a
+  forward declaration.
+### Fixed (WP-4211, WP-4122, WP-4144)
+
+- **WP-4211:** Itanium mangling now encodes both value-dependent (`noexcept(noexcept(T()))` -> `DO nxcvS2__E`) and non-dependent instantiation-dependent (`noexcept(sizeof(void_t<typename T::X>*) > 0)` -> `DO gtstPvLi0EE`) `noexcept(...)` function types while preserving canonical `Nothrow` / throwing type identity, and skips canonicalization and substitution matching for non-dependent instantiation-dependent types (such as `void_t<typename T::X>*` in `Tn Pv LPv0E`) to match clang 19 and 22.
+- **WP-4122:** Function-local unnamed classes with a `typedef` name for linkage now share unnamed-tag numbering and local discriminators (`Ut0_`, `1L3_1`) with other unnamed local tags (`tests/mangle/local_anon_multi.cpp`). Template-instantiation suppression (`Ut_` vs `1L`) is split to WP-4263 (`local-anon-class-template-mangle-ir.cpp`, xfail), and alias-named unnamed classes (`using L = struct { ... };`) are tracked in WP-4237 (`alias-anon-local-class-mangle-ir.cpp`, xfail).
+- **WP-4144:** Named-module functions and template patterns whose own signature has unique-external/internal linkage (such as private module fragment functions taking anonymous-namespace parameter types) no longer receive a `W<module>` prefix; dynamic global variable initializers in named module units are deferred after top-level declarations under `-fclang-compat=22` so internal `$_N` lambda ordinals match clang 22 (while preserving declaration-order emission matching clang 19 under `-fclang-compat=19`); and `wp4117_mixed_link_with_clang22` logs a visible skip notice when `clang++-22` is unavailable.
+### Added (WP-4218, WP-4219, WP-4220, WP-4221)
+
+- Added `Toolchain::clang_driver(&self) -> Option<PathBuf>` returning
+  `<llvm>/bin/clang++` of the selected LLVM installation (WP-4219).
+- Added `kiln_pp::SearchDirOrigin` (`User`, `CxxStdlib`, `ResourceDir`,
+  `System`, `ExternCSystem`) on `SearchDirSpec`, `SearchDir`, and
+  `LookupLog::list_origins` (recording the exact origin of each realized search
+  directory, including `<resource>/include-clang22` and `<resource>/include` as
+  `ResourceDir`; bumps PCH snapshot `FORMAT_VERSION` `240 -> 241`, zero BMI
+  schema change; WP-4218).
+- Exposed `kiln_driver::search_list(&Args) -> SearchList` sharing `toolchain_of`
+  and `pp_cmd::build_search_list` with compile jobs (WP-4220).
+- Specified `-E -dM -fclang-compat=N` predefined-macro parity against
+  `clang++-N -E -dM` in `spec/driver.md` and pinned it across C++17–C++26
+  against `clang++-19` and `clang++-22` (WP-4221).
+
 ### Fixed (WP-4178)
 
 - Counterfactual namespace and friend views (`FriendView::new`,
