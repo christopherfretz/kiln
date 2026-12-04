@@ -12,7 +12,7 @@
 //! they mangle with it: `TL0__` for the first parameter at depth 1, as
 //! clang's `mangleTemplateParameter`.
 
-use super::{AnonIds, Mangler, Structor};
+use super::{Mangler, Structor};
 use kiln_ast::decl::DeclKind;
 use kiln_ast::expr::{BinaryOp, ExprDeps, ExprKind};
 use kiln_ast::ids::{ArgListId, DeclId, ExprId, TemplateParamListId};
@@ -158,14 +158,14 @@ impl Mangler<'_, '_> {
         else {
             return true;
         };
-        let head = |anon: &mut AnonIds, list: TemplateParamListId| {
-            let mut m = Mangler::new(ast, anon, "");
+        let head = |s: &mut Self, list: TemplateParamListId| {
+            let mut m = s.sub_mangler("");
             m.head_only = true;
             m.template_param_list(list);
             m.out
         };
-        let ph = head(self.anon, pl);
-        let ah = head(self.anon, info.params);
+        let ph = head(self, pl);
+        let ah = head(self, info.params);
         ph != ah
     }
 

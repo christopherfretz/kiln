@@ -2245,24 +2245,13 @@ impl Substituter<'_, '_, '_> {
         self.sema.infer_gsl_instantiated_typedef(d, td);
         if failed {
             self.sema.invalidate(td);
-        }
-        // `typedef enum { } D;` / `using D = enum { };` in a template: the
-        // instantiated unnamed tag takes the instantiated typedef-name for
-        // linkage purposes as the pattern's did ([dcl.typedef]/9; clang
-        // `VisitTypedefNameDecl`), so `S<false>::D` mangles as
-        // `N1SILb0EE1DE`, not as the unnamed type `Ut_`.
-        if !failed {
-            let types = &self.sema.ast.types;
-            let tag_of = |q: QualType| types.as_record(q).or_else(|| types.as_enum(q));
-            if let Some(old) = tag_of(u)
-                && self.sema.ast.decls.typedef_for_anon(old) == Some(d)
-                && let Some(new) = tag_of(ty)
-                && new != old
-                && self.sema.ast.decls.get(new).name().is_empty()
-                && self.sema.ast.decls.typedef_for_anon(new).is_none()
-            {
-                let _ = self.sema.ast.decls.set_typedef_for_anon(new, td);
-            }
+        } else {
+            // `typedef enum { } D;` / `using D = enum { };` in a template: the
+            // instantiated unnamed tag takes the instantiated typedef-name for
+            // linkage purposes as the pattern's did ([dcl.typedef]/9; clang
+            // `VisitTypedefNameDecl`), so `S<false>::D` mangles as
+            // `N1SILb0EE1DE`, not as the unnamed type `Ut_`.
+            self.propagate_typedef_for_anon(d, td, u, ty);
         }
         // A typedef's `__attribute__((aligned(N)))` is instantiated with
         // it (clang `InstantiateAttrs`; libc++'s `atomic_ref` names its
@@ -2273,6 +2262,24 @@ impl Substituter<'_, '_, '_> {
             self.copy_begin_loc(d, td, ty);
         }
         Ok(td)
+    }
+
+    /// Transfers `typedef_for_anon` from pattern typedef/alias `d` to
+    /// instantiated `td` when `u` names an unnamed tag whose linkage name was
+    /// `d` ([dcl.typedef]/9), and closes any open WP-4263 window on `new`.
+    fn propagate_typedef_for_anon(&mut self, d: DeclId, td: DeclId, u: QualType, ty: QualType) {
+        let types = &self.sema.ast.types;
+        let tag_of = |q: QualType| types.as_record(q).or_else(|| types.as_enum(q));
+        if let Some(old) = tag_of(u)
+            && self.sema.ast.decls.typedef_for_anon(old) == Some(d)
+            && let Some(new) = tag_of(ty)
+            && new != old
+            && self.sema.ast.decls.get(new).name().is_empty()
+            && self.sema.ast.decls.typedef_for_anon(new).is_none()
+        {
+            let _ = self.sema.ast.decls.set_typedef_for_anon(new, td);
+            self.sema.close_anon_window(new);
+        }
     }
 
     /// Keeps pattern `d`'s decl-specifier start on its instantiation `new`

@@ -218,7 +218,11 @@ macro-expansion locations, and the link from an explicitly specialized
 member function template's generated first declaration to its written
 in-class signature (spec/ast.md §18.9.4). It also adds (WP-4194) the
 header-unit input conflict diagnostic and records captured source
-spellings on header-unit file ranges.
+spellings on header-unit file ranges, and (WP-4263 Stage 2)
+`InstState::anon_window` (`AnonWindowGraph`: request edges, pins, seeds,
+tag sets, and deferred vtable requesters) so tag propagation continues
+identically across PCH boundaries
+(`reproducible::anon_window_tags_round_trip`).
 
 ### SCHEMA_HASH and SHAPE_HASH
 

@@ -1954,4 +1954,162 @@ mod reproducible {
         assert!(fixed == sb, "the snapshot depends on the directory beyond the identity");
         let _ = std::fs::remove_dir_all(&root);
     }
+
+    /// Header fixture for [`anon_window_tags_round_trip`].
+    const ANON_WINDOW_HEADER: &str = r"
+template <class T> int take(T) {
+    static int sl = 1;
+    return sl++;
+}
+template <class T> int late_take(T);
+template <class T> int vt = sizeof(T) + 7;
+template <class T> int after_use(T) { return 3; }
+
+template <class T>
+int rec() {
+    typedef struct {
+        int g() {
+            struct N {};
+            return take(N{}) + late_take(N{}) + vt<N>;
+        }
+    } L;
+    L l;
+    return l.g() + after_use(l);
+}
+
+// Instantiate inside the header so `anon_window_tags` and `anon_window` graph
+// are non-empty at the PCH snapshot boundary.
+inline int from_header() { return rec<int>(); }
+template int rec<int>();
+";
+
+    fn extract_ir_syms(path: &Path) -> Vec<String> {
+        let ir = std::fs::read_to_string(path).unwrap();
+        let mut syms = Vec::new();
+        for line in ir.lines() {
+            if let Some(rest) = line.strip_prefix("define ")
+                && let Some(at) = rest.find('@')
+            {
+                let name = &rest[at + 1..];
+                let end = name.find('(').unwrap_or(name.len());
+                syms.push(name[..end].to_owned());
+            } else if line.starts_with("@_Z")
+                && let Some(end) = line.find(" = ")
+            {
+                syms.push(line[1..end].to_owned());
+            }
+        }
+        syms.sort();
+        syms.dedup();
+        syms
+    }
+
+    /// WP-4263 Stage 2 (PCH round-trip with non-empty `anon_window_tags` and
+    /// carried `InstState::anon_window` graph): a header instantiates
+    /// `rec<int>()` (populating `anon_window_tags` and `req_edges` before the
+    /// snapshot) and references a template `late_take` whose definition lives
+    /// in the consumer TU (calling `after_pch`), while the consumer TU also
+    /// instantiates `rec<long>()`. Plain TU, snapshot PCH, and replay PCH must
+    /// emit the exact same mangled symbol set.
+    #[test]
+    fn anon_window_tags_round_trip() {
+        let d = scratch("anon_window_tags_rt");
+        let main_with_include = r#"#include "h.h"
+template <class T> int after_pch(T) { return 5; }
+template <class T> int late_take(T x) { return after_pch(x); }
+int main() { return from_header() + rec<long>(); }
+"#;
+        let main_with_pch = r"
+template <class T> int after_pch(T) { return 5; }
+template <class T> int late_take(T x) { return after_pch(x); }
+int main() { return from_header() + rec<long>(); }
+";
+        std::fs::write(d.join("h.h"), ANON_WINDOW_HEADER).unwrap();
+        std::fs::write(d.join("direct.cpp"), main_with_include).unwrap();
+        std::fs::write(d.join("consumer.cpp"), main_with_pch).unwrap();
+
+        let kilnpp = Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++");
+        let run = |args: &[&str]| {
+            let o = Command::new(&kilnpp)
+                .args(args)
+                .current_dir(&d)
+                .stdin(Stdio::null())
+                .output()
+                .unwrap();
+            let stderr = String::from_utf8_lossy(&o.stderr).into_owned();
+            assert!(o.status.success(), "kiln++ {args:?} failed:\n{stderr}");
+            stderr
+        };
+
+        let build_err = run(&[
+            "-std=c++20",
+            "-fkiln-pch-snapshot",
+            "-v",
+            "-x",
+            "c++-header",
+            "h.h",
+            "-o",
+            "h.pch",
+        ]);
+        assert!(
+            build_err.contains("': snapshot written"),
+            "expected snapshot written:\n{build_err}"
+        );
+        run(&["-std=c++20", "-S", "-emit-llvm", "direct.cpp", "-o", "direct.ll"]);
+        let snap_err = run(&[
+            "-std=c++20",
+            "-fkiln-pch-snapshot",
+            "-v",
+            "-include-pch",
+            "h.pch",
+            "-S",
+            "-emit-llvm",
+            "consumer.cpp",
+            "-o",
+            "snap.ll",
+        ]);
+        assert!(
+            snap_err.contains("': snapshot matches; restoring it"),
+            "expected snapshot restore:\n{snap_err}"
+        );
+        run(&[
+            "-std=c++20",
+            "-fno-kiln-pch-snapshot",
+            "-include-pch",
+            "h.pch",
+            "-S",
+            "-emit-llvm",
+            "consumer.cpp",
+            "-o",
+            "replay.ll",
+        ]);
+
+        let direct = extract_ir_syms(&d.join("direct.ll"));
+        let snap = extract_ir_syms(&d.join("snap.ll"));
+        let replay = extract_ir_syms(&d.join("replay.ll"));
+        assert_eq!(snap, direct, "snapshot PCH symbols differ from direct compile");
+        assert_eq!(replay, direct, "replay PCH symbols differ from direct compile");
+
+        for expected in [
+            "_ZZ3recIiEivENUt_1gEv",
+            "_Z4takeIZZ3recIiEivENUt_1gEvE1NEiT_",
+            "_Z9late_takeIZZ3recIiEivENUt_1gEvE1NEiT_",
+            "_Z9after_pchIZZ3recIiEivENUt_1gEvE1NEiT_",
+            "_Z2vtIZZ3recIiEivENUt_1gEvE1NE",
+            "_Z9after_useIZ3recIiEivE1LEiT_",
+            "_ZZ4takeIZZ3recIiEivEN1L1gEvE1NEiT_E2sl",
+            "_ZZ3recIlEivENUt_1gEv",
+            "_Z4takeIZZ3recIlEivENUt_1gEvE1NEiT_",
+            "_Z9late_takeIZZ3recIlEivENUt_1gEvE1NEiT_",
+            "_Z9after_pchIZZ3recIlEivENUt_1gEvE1NEiT_",
+            "_Z2vtIZZ3recIlEivENUt_1gEvE1NE",
+            "_Z9after_useIZ3recIlEivE1LEiT_",
+        ] {
+            assert!(
+                snap.iter().any(|s| s == expected),
+                "missing expected symbol {expected} in {snap:#?}"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
 }

@@ -1877,6 +1877,9 @@ impl Sema<'_, '_> {
     /// defined or its pattern has no definition (a link-time reference).
     pub fn instantiate_function_definition(&mut self, f: DeclId, poi: Loc) {
         let f = self.member_redecl_instance(f);
+        if self.inst.anon_window.tracking && self.ast.instantiated_from(f).is_some() {
+            self.note_anon_inst_entry(f);
+        }
         if self.ast.definition(f).is_some() || self.instantiation_stopped() {
             // Instantiated by an earlier run of an evaluation session: this
             // use reaches it (spec/eval-session.md §5.1).
@@ -2157,6 +2160,13 @@ impl Sema<'_, '_> {
     /// only the declaration (an unevaluated operand written in the
     /// source).
     fn note_var_reference(&mut self, v: DeclId, loc: Loc, odr: bool, decl_only: bool) {
+        if self.inst.anon_window.tracking
+            && !decl_only
+            && (odr || self.might_be_constant_var(v))
+            && self.is_anon_trackable_var(v)
+        {
+            self.note_anon_request(v);
+        }
         let deferred = self.inst.deferred_inits.contains(&v);
         // A reference that would instantiate the initializer an earlier
         // run of an evaluation session instantiated reaches its record
@@ -2402,6 +2412,9 @@ impl Sema<'_, '_> {
     /// happens while the pattern has no out-of-line definition (a later
     /// one is found at the next reference or at the end of the TU).
     pub fn instantiate_static_member_def(&mut self, v: DeclId, poi: Loc) {
+        if self.inst.anon_window.tracking && self.is_anon_trackable_var(v) {
+            self.note_anon_inst_entry(v);
+        }
         if self.inst.fatal || !self.inst.member_defs.contains(&v) {
             return;
         }
@@ -2544,6 +2557,9 @@ impl Sema<'_, '_> {
 
     /// Instantiates the deferred initializer of static data member `v`.
     pub fn instantiate_static_member_init(&mut self, v: DeclId, poi: Loc) {
+        if self.inst.anon_window.tracking && self.is_anon_trackable_var(v) {
+            self.note_anon_inst_entry(v);
+        }
         if self.inst.fatal || !self.inst.deferred_inits.contains(&v) {
             return;
         }
@@ -2753,11 +2769,24 @@ impl Sema<'_, '_> {
     /// the end of the translation unit ([temp.point]/7).
     pub(crate) fn note_used_for_instantiation(&mut self, f: DeclId, loc: Loc) {
         let f = self.member_redecl_instance(f);
+        if self.inst.anon_window.tracking && self.ast.instantiated_from(f).is_some() {
+            self.note_anon_request(f);
+        }
         if self.ast.definition(f).is_some() || self.ast.instantiated_from(f).is_none() {
             // Instantiated already: a session's run reaches the kept work
             // (spec/eval-session.md §7).
             if self.eval_replay.is_some() && self.ast.instantiated_from(f).is_some() {
                 self.sess_reach_at(&crate::session::Key::Inst(f), loc);
+            }
+            // Keep default-argument replay order-independent when `f` was
+            // already defined earlier in the TU (WP-4263 hook 5).
+            if self.inst.anon_window.tracking && self.ast.instantiated_from(f).is_some() {
+                let cur = self.func.as_ref().map(|s| s.decl);
+                if let Some((at, uses)) = self.inst.default_arg_uses.as_mut()
+                    && *at == cur
+                {
+                    uses.push((f, loc));
+                }
             }
             return;
         }

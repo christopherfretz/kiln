@@ -6,7 +6,7 @@
 // non-generic lambdas, vtables/RTTI, and non-template functions.
 //@ expect: ir
 //@ std: c++20
-//@ xfail(kiln): WP-4263, typedef-named unnamed local class suppression in templates deferred to WP-4263 design study
+//@ xfail(kiln): WP-4263 mangling now matches; remaining IR diffs are unrelated (clang 22 internal linkage on local-class generic lambda, clang 19 anonymous-struct LLVM type name)
 
 struct NT {
   NT() {}

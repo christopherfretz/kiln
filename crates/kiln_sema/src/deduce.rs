@@ -1031,6 +1031,17 @@ impl Sema<'_, '_> {
             s.contains_undeduced_auto(ret).then_some(())
         };
         if undeduced(self).is_none() {
+            // Order-independence (WP-4263): if `d` had a deduced return type
+            // in its pattern that was already deduced earlier in the TU, this
+            // use still depends on `d`'s definition for return-type deduction.
+            if self.inst.anon_window.tracking
+                && let Some(pat) = self.ast.instantiated_from(d)
+                && let Some(pty) = self.ast.decls.get(pat).ty()
+                && let Some(pret) = self.ast.types.proto(pty).map(kiln_ast::types::FuncProto::ret)
+                && self.contains_undeduced_auto(pret)
+            {
+                self.note_anon_request(d);
+            }
             return false;
         }
         if self.ast.instantiated_from(d).is_some() {

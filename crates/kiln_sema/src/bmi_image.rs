@@ -5432,7 +5432,6 @@ impl Writer<'_, '_, '_> {
         self.shadow_hiders()?;
         self.shadow_nameds()?;
         self.friend_lists()?;
-        self.anon_typedefs()?;
         self.decl_locs()?;
         self.spec_implicit_members()?;
         for (i, k, f) in std::mem::take(&mut self.bs.init_fields) {
@@ -5448,6 +5447,11 @@ impl Writer<'_, '_, '_> {
         }
         self.walk_roots()?;
         self.lambda_contexts()?;
+        // WP-4263 Stage 3: after `walk_roots` so local unnamed classes and
+        // their `typedef` / `using` aliases inside function and template
+        // bodies are already in `self.recs` when `typedef_for_anon` is
+        // recorded.
+        self.anon_typedefs()?;
         self.written_decl_types()?;
         self.conv_written_rets()?;
         self.decl_qualifiers()?;

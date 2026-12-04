@@ -4234,7 +4234,11 @@ New tags and kinds come from the end of each enumeration.
   functions and member initializers are patched as a namespace-scope
   class's are, and its declaration locations are merged into the
   location table. While one tag is being written, a tag named by it falls back:
-  a tag is never written inside another.
+  a tag is never written inside another. `Scopes::anon_typedefs` is collected
+  after `walk_roots` (WP-4263 Stage 3; no `IMAGE_VERSION` bump) so local
+  unnamed classes and their `typedef` / `using` aliases inside function and
+  template bodies carry `typedef_for_anon` into the importer before template
+  instantiation runs.
 - *Closure records.* A closure type is a class definition with
   `DefinitionBits::LAMBDA` (and `LAMBDA_CAPTURES` when it captures). The
   call operator, the conversion function to pointer to function

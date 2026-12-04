@@ -119,6 +119,14 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   heads and for unsupported template qualifiers, including qualifiers that
   name an enclosing inline parent.
 
+### Fixed (WP-4263 Stage 3)
+
+- **WP-4263 (Stage 3):** BMI declaration images (`-fkiln-bmi-image`) now record `typedef_for_anon` for local unnamed classes and their `typedef` / `using` aliases inside function and template bodies (`Writer::anon_typedefs` runs after `walk_roots`, no `IMAGE_VERSION` or PCH/BMI format change), restoring identical `Ut_` / `1L` mangling and cross-module ODR unity across plain `#include`, PCH replay, PCH snapshot, header units (BMI kind-1 and kind-2), named modules (BMI kind-1, kind-2 replay, and blanked-source kind-2 declaration images), module implementation units with late definitions, and combined PCH snapshot + BMI image consumers.
+
+### Fixed (WP-4263 Stage 2)
+
+- **WP-4263 (Stage 2):** Template instantiations of unnamed local classes with a `typedef` name for linkage now compute suppressed linkage-name tags (`Ut_` / `$_N` vs `1L`) via an order-independent Sema request graph (`InstState::anon_window`), matching clang 19 and 22 across local member functions (including `constexpr` methods instantiated on use before `local_methods`), transitive function/class/variable template specializations, vtable-reached virtuals, generic lambdas, and libstdc++ STL instantiations while remaining ODR-safe across TU instantiation-order permutations, late definitions, and PCH snapshots. Hardens nested partial `Mangler` construction (`sub_mangler`) against dropping `suppressed` and verifies `C5`/`D5` structor comdat names against clang 19 and 22. Bumps PCH snapshot `FORMAT_VERSION` to `249` (no BMI capsule or BMI image format change).
+
 ### Fixed (WP-4392)
 
 - `respell_admissible` can keep unqualified explicit specializations in
