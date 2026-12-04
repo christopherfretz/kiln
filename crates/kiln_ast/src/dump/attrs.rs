@@ -58,6 +58,7 @@ pub(crate) fn class_name(a: &AttrNode) -> Option<&'static str> {
         AttrKind::GSL_OWNER => "Owner",
         AttrKind::GSL_POINTER => "Pointer",
         AttrKind::UNAVAILABLE => "Unavailable",
+        AttrKind::AVAILABILITY => "Availability",
         AttrKind::REQUIRE_CONSTANT_INIT => "ConstInit",
         AttrKind::ANNOTATE => "Annotate",
         AttrKind::NO_SANITIZE => "NoSanitize",

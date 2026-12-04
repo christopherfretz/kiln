@@ -3249,13 +3249,38 @@ instantiation unless stated.
   instrumentation, debug, hardening) and class C (diagnostics or
   analyses only) are accepted silently. A name clang does not know keeps
   the `unknown attribute` warning. spec/landed/sema/WP-805.md.
-  `availability` is class C only while it names a platform other than
-  the target's (clang ignores it then): one that names the target's
-  platform (`android` for a `*-linux-android*` triple,
-  `Sema::availability_platform`) on a namespace definition's head, or
-  applied to namespaces by `#pragma clang attribute`, is the interim
-  error `sema_namespace_availability_unsupported` (WP-4305) until
-  WP-4306 implements its semantics; elsewhere it is still ignored.
+  `availability` (WP-4306) is implemented, not triaged: see
+  **Availability** below.
+- **Availability** (WP-4306): clang's `availability` attribute, in each
+  spelling clang accepts (`__attribute__((availability))`,
+  `__availability__`, `[[clang::availability]]`, `[[_Clang::]]`, and
+  `#pragma clang attribute`), on every declaration kind clang accepts
+  (functions, variables, fields, types, enumerators, namespaces,
+  templates). The parser (`kiln_parse::attr_availability`) reads the
+  platform and the `introduced=`/`deprecated=`/`obsoleted=` versions,
+  `unavailable`, `strict`, `message=`, `replacement=` and
+  `environment=` clauses with clang's errors; the stored attribute is
+  `AttrKind::AVAILABILITY` with the platform in `a` and a 12-word list
+  (`kiln_ast::availability`) in `b`; a pragma-applied one carries
+  `AVAIL_PRAGMA` (clang's lower merge priority). The target platform and
+  version come from the triple (`android` and the API level of
+  `*-linux-android<N>`; `ParseOptions::availability_target`); a target
+  without a version makes every declaration available, as in clang.
+  Each declaration stores only its own attributes after clang's
+  in-declaration merge (`mergeAvailabilityAttr`: a mismatching pair
+  warns "availability does not match previous declaration" and drops
+  both; misordered versions warn); the inherited set is recomputed at a
+  use by replaying the redeclaration chain (`chain_availability`), and
+  the merge warnings are emitted once, at the declaration. A use is
+  checked as clang's `CheckAvailability`: unavailable, introduced later
+  (an error for `strict`, else silent), obsoleted, deprecated, with
+  clang's message text ("introduced in Android 31 android") and the note
+  at the declaration that wrote the effective attribute. The verdict
+  feeds the `deprecated`/`unavailable` machinery (`deprecated.rs`):
+  context suppression, the typedef-to-tag and enumerator-to-enum
+  fallbacks. A namespace's latest opening counts. The attribute is
+  carried by PCH (format 243) and the declaration image (`Op::Avail`,
+  IMAGE_VERSION 135).
 - **Truthful feature tests** (WP-805): in compile modes
   `__has_attribute` / `__has_cpp_attribute` answer as clang does,
   also for a class-A name (clang rejects it with the same error; WP-1803

@@ -18,46 +18,46 @@
 use kiln_ast::attr::{AttrKind, AttrNode};
 use kiln_ast::decl::DeclKind;
 use kiln_ast::expr::{BinaryOp, ExprKind};
-use kiln_ast::ids::RawId;
 use kiln_ast::templates::SpecKind;
 use kiln_ast::{AttrId, DeclId, ExprId, QualType};
 use kiln_diag::{Diag, DiagId};
 use kiln_source::Loc;
 
 use crate::Sema;
+use crate::availability::{AvailResult, Verdict};
 use crate::declspec::ParamInfo;
 
 impl Sema<'_, '_> {
-    /// The availability attribute governing a use of `d` and the
-    /// declaration it was found on (the one the note names): `d`'s own
-    /// (`unavailable` before `deprecated`, clang `Decl::getAvailability`);
-    /// an enumerator's enumeration's; the class or enumeration a typedef
-    /// or alias names, when the typedef itself is available (clang
+    /// The availability governing a use of `d` and the declaration it
+    /// was found on (the one the note names), when the use is diagnosed
+    /// (deprecated or unavailable): `d`'s own (clang
+    /// `Decl::getAvailability`, [`Sema::availability_verdict`]); when `d`
+    /// is available, an enumerator's enumeration's, or the class or
+    /// enumeration a typedef or alias names (clang
     /// `ShouldDiagnoseAvailabilityOfDecl`).
-    fn deprecation_of(&self, d: DeclId) -> Option<(AttrId, DeclId)> {
-        if let Some(a) = self.own_availability(d) {
-            return Some((a, d));
-        }
-        match self.kind_of(d) {
-            DeclKind::EnumConstant => {
-                let e = self.ast.decls.get(d).ctx()?;
-                (self.kind_of(e) == DeclKind::Enum)
-                    .then(|| self.own_availability(e).map(|a| (a, e)))
-                    .flatten()
+    fn deprecation_of(&mut self, d: DeclId) -> Option<(Verdict, DeclId)> {
+        let v = self.availability_verdict(d);
+        let (v, owner) = if v.result == AvailResult::Available {
+            match self.kind_of(d) {
+                DeclKind::EnumConstant => {
+                    let e = self.ast.decls.get(d).ctx()?;
+                    if self.kind_of(e) != DeclKind::Enum {
+                        return None;
+                    }
+                    (self.availability_verdict(e), e)
+                }
+                DeclKind::Typedef | DeclKind::TypeAlias => {
+                    let u = self.ast.decls.typedef(d)?.underlying;
+                    let tag = self.ast.types.as_record(u).or_else(|| self.ast.types.as_enum(u))?;
+                    let tag = self.ast.latest(tag);
+                    (self.availability_verdict(tag), tag)
+                }
+                _ => return None,
             }
-            DeclKind::Typedef | DeclKind::TypeAlias => {
-                let u = self.ast.decls.typedef(d)?.underlying;
-                let tag = self.ast.types.as_record(u).or_else(|| self.ast.types.as_enum(u))?;
-                let tag = self.ast.latest(tag);
-                self.own_availability(tag).map(|a| (a, tag))
-            }
-            _ => None,
-        }
-    }
-
-    /// `d`'s own `unavailable` attribute, else its own `deprecated` one.
-    fn own_availability(&self, d: DeclId) -> Option<AttrId> {
-        self.own_avail(d, AttrKind::UNAVAILABLE).or_else(|| self.own_avail(d, AttrKind::DEPRECATED))
+        } else {
+            (v, d)
+        };
+        (v.result >= AvailResult::Deprecated).then_some((v, owner))
     }
 
     /// `d`'s own `kind` attribute (`deprecated` or `unavailable`; clang
@@ -65,7 +65,7 @@ impl Sema<'_, '_> {
     /// specialization not yet instantiated has its template pattern's:
     /// clang's `CheckTemplateIdType` instantiates the pattern's
     /// attributes onto it before diagnosing the use.
-    fn own_avail(&self, d: DeclId, kind: AttrKind) -> Option<AttrId> {
+    pub(crate) fn own_avail(&self, d: DeclId, kind: AttrKind) -> Option<AttrId> {
         if self.kind_of(d) == DeclKind::Namespace {
             // Not inherited by a reopening (`act_on_namespace_attrs`).
             let l = self.ast.latest(d);
@@ -78,12 +78,19 @@ impl Sema<'_, '_> {
         if let Some(a) = self.find_attr(self.ast.latest(d), kind) {
             return Some(a);
         }
+        let from = self.avail_pattern(d)?;
+        self.find_attr(self.ast.latest(from), kind)
+    }
+
+    /// The declaration whose attributes `d` has when it has none of its
+    /// own: a specialization's template pattern, whose attributes clang
+    /// instantiates onto it.
+    pub(crate) fn avail_pattern(&self, d: DeclId) -> Option<DeclId> {
         if self.kind_of(d) == DeclKind::EnumConstant {
             // An enumerator of a member enumeration of a class template
             // specialization has its pattern's (clang `InstantiateAttrs` in
             // `TemplateDeclInstantiator::VisitEnumConstantDecl`; WP-1552).
-            let from = self.ast.instantiated_from(d)?;
-            return self.find_attr(self.ast.latest(from), kind);
+            return self.ast.instantiated_from(d);
         }
         if self.ast.decls.var(d).is_some() {
             // An implicit or explicitly instantiated variable template
@@ -97,15 +104,14 @@ impl Sema<'_, '_> {
             {
                 return None;
             }
-            return self.find_attr(self.ast.latest(info.from), kind);
+            return Some(info.from);
         }
         self.ast.decls.record(d)?;
         let (_, info) = self.ast.spec_info(d)?;
         if info.kind != SpecKind::Undeclared {
             return None;
         }
-        let pattern = self.pattern_of(info.template)?;
-        self.find_attr(self.ast.latest(pattern), kind)
+        self.pattern_of(info.template)
     }
 
     /// Whether `ctx` or a context enclosing it is unavailable (`unavail`)
@@ -113,15 +119,13 @@ impl Sema<'_, '_> {
     /// warned, an unavailable one only in an unavailable context (clang
     /// `ShouldDiagnoseAvailabilityInContext`, which walks the semantic
     /// contexts).
-    fn in_avail_context(&self, ctx: DeclId, unavail: bool) -> bool {
+    fn in_avail_context(&mut self, ctx: DeclId, unavail: bool) -> bool {
         let mut cur = Some(ctx);
         for _ in 0..256 {
             let Some(x) = cur else { return false };
-            let hit = if unavail {
-                self.own_avail(x, AttrKind::UNAVAILABLE).is_some()
-            } else {
-                self.own_availability(x).is_some()
-            };
+            let r = self.availability_verdict(x).result;
+            let hit =
+                if unavail { r == AvailResult::Unavailable } else { r >= AvailResult::Deprecated };
             if hit {
                 return true;
             }
@@ -186,8 +190,8 @@ impl Sema<'_, '_> {
     /// `PerformConstructorInitialization`'s `DiagnoseUseOfDecl`), whose
     /// `diagnose_if` conditions the call checks with its arguments.
     pub(crate) fn warn_deprecated_use(&mut self, d: DeclId, loc: Loc) {
-        if let Some((a, owner)) = self.deprecation_of(d) {
-            self.warn_availability(d, a, owner, None, loc);
+        if let Some((v, owner)) = self.deprecation_of(d) {
+            self.warn_availability(d, v, owner, None, loc);
         }
         self.warn_used_but_marked_unused(d, loc);
     }
@@ -245,25 +249,24 @@ impl Sema<'_, '_> {
     /// `'operator()'` and `'operator()<int>'` for a generic lambda).
     pub(crate) fn warn_deprecated_template_use(&mut self, t: DeclId, loc: Loc) {
         let Some(pattern) = self.pattern_of(t) else { return };
-        let Some((a, _)) = self.deprecation_of(pattern) else { return };
+        let Some((v, _)) = self.deprecation_of(pattern) else { return };
         let at = self.ast.decls.get(t).loc();
-        self.warn_availability(t, a, t, Some(at), loc);
+        self.warn_availability(t, v, t, Some(at), loc);
     }
 
-    /// The warning of a use at `loc` of `d`, whose availability attribute
-    /// `a` is on `owner`; the note at `note_at` or else at the attribute.
+    /// The warning of a use at `loc` of `d`, whose availability `v` is
+    /// `owner`'s; a deprecation's note at `note_at`, if given.
     fn warn_availability(
         &mut self,
         d: DeclId,
-        a: AttrId,
+        v: Verdict,
         owner: DeclId,
         note_at: Option<Loc>,
         loc: Loc,
     ) {
-        let attr = *self.ast.attrs.get(a);
-        let unavail = attr.kind == AttrKind::UNAVAILABLE;
+        let unavail = v.result == AvailResult::Unavailable;
         let name = self.name_for_diagnostic(d);
-        let text = ExprId::from_raw(attr.a).and_then(|m| self.string_msg(m));
+        let text = v.text;
         let (plain, with_msg) = if unavail {
             (DiagId::sema_unavailable, DiagId::sema_unavailable_msg)
         } else {
@@ -273,14 +276,25 @@ impl Sema<'_, '_> {
             Some(t) => self.diag(with_msg, loc).arg(name).arg(t),
             None => self.diag(plain, loc).arg(name),
         };
-        // clang `DoEmitAvailabilityWarning`: a deprecation's note is at
-        // its attribute; an unavailable one's at the declaration the use
-        // found (its latest redeclaration).
+        // clang `DoEmitAvailabilityWarning`: the note is at the
+        // declaration the use found (its latest redeclaration, or the
+        // one that wrote an inherited `availability`); a deprecation's at
+        // its `deprecated` attribute when it has one.
+        let deprecated_at = if unavail {
+            None
+        } else {
+            note_at.or_else(|| {
+                self.own_avail(owner, AttrKind::DEPRECATED).map(|a| self.ast.attrs.get(a).loc)
+            })
+        };
+        let at = match deprecated_at {
+            Some(at) => at,
+            None => self.availability_note_loc(owner),
+        };
         let note = if unavail {
-            let at = self.ast.decls.get(self.ast.latest(owner)).loc();
             self.diag(DiagId::note_marked_unavailable, at)
         } else {
-            self.diag(DiagId::note_marked_deprecated, note_at.unwrap_or(attr.loc))
+            self.diag(DiagId::note_marked_deprecated, at)
         };
         let mut msg = msg.with_note(note.arg(self.name_for_diagnostic(owner)));
         if note_at.is_some() {
@@ -299,45 +313,6 @@ impl Sema<'_, '_> {
             return;
         }
         self.emit(msg);
-    }
-
-    /// Starts watching the attributes of a namespace definition's head
-    /// (or of a `#pragma clang attribute`) for an `availability`
-    /// attribute that names the target's platform (WP-4305).
-    pub fn begin_namespace_availability(&mut self) {
-        self.ns_availability_on = true;
-        self.ns_availability = None;
-    }
-
-    /// Ends [`Sema::begin_namespace_availability`]: the location of the
-    /// first `availability` attribute for the target's platform seen
-    /// since, if any.
-    pub fn end_namespace_availability(&mut self) -> Option<Loc> {
-        self.ns_availability_on = false;
-        self.ns_availability.take()
-    }
-
-    /// Notes an `availability` attribute (clang `handleAvailabilityAttr`)
-    /// at `loc` whose platform is `args`' leading identifier, while a
-    /// namespace head is watched (WP-4305).
-    pub(crate) fn note_availability_attr(&mut self, args: &[crate::decl::AttrArg], loc: Loc) {
-        if !self.ns_availability_on || self.ns_availability.is_some() {
-            return;
-        }
-        let Some(&crate::decl::AttrArg::Ident(platform, _)) = args.first() else { return };
-        let Some(active) = self.availability_platform else { return };
-        if self.ast.symbols().as_str(platform) == active {
-            self.ns_availability = Some(loc);
-        }
-    }
-
-    /// An `availability` attribute for the target's platform at `loc` on a
-    /// namespace: until its semantics are implemented (WP-4306), an error,
-    /// so a unit clang may reject is never accepted (WP-4305). An
-    /// `availability` attribute for another platform is ignored, as clang
-    /// ignores it.
-    pub fn reject_namespace_availability(&mut self, loc: Loc) {
-        self.error(DiagId::sema_namespace_availability_unsupported, loc);
     }
 
     /// The attribute-specifier-seq of namespace definition `ns`
@@ -405,10 +380,17 @@ impl Sema<'_, '_> {
                 kept.push(a);
                 continue;
             }
+            if attr.kind == AttrKind::AVAILABILITY {
+                if self.check_availability_subject(DeclKind::Namespace, attr) {
+                    kept.push(a);
+                }
+                continue;
+            }
             if self.check_namespace_attr(ns, a, attr) {
                 kept.push(a);
             }
         }
+        self.merge_availability_attrs(ns, &mut kept);
         if !kept.is_empty() {
             self.ast.attrs.mark_checked(&kept);
             let _ = self.builder().attach_attrs(ns, &kept);

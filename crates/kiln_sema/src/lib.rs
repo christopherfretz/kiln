@@ -27,6 +27,7 @@ mod asm;
 pub mod attr_args;
 mod attr_cond;
 pub mod attr_triage;
+mod availability;
 mod bit_int;
 mod bitfield_constant;
 mod bmi_ast;
@@ -408,6 +409,10 @@ pub struct Sema<'a, 'sm> {
     /// target selects (`android` for a `*-linux-android*` triple), `None`
     /// when the target has none (WP-4305).
     pub availability_platform: Option<&'static str>,
+    /// The target platform's version (clang `getPlatformMinVersion`: the
+    /// `30` of `aarch64-linux-android30`); empty when the triple names
+    /// none, which makes every declaration available (WP-4306).
+    pub availability_version: kiln_ast::availability::Version,
     /// Whether `name` is an `AArch64` CPU of clang 22 (`true`) or clang 19
     /// (`isValidCPUName`, case-sensitive): the `cpu=` and `tune=` check of
     /// a `target("...")` attribute (WP-1187; set by the driver from its
@@ -989,14 +994,6 @@ pub struct Sema<'a, 'sm> {
     /// declaration's attributes are processed, after the syntax errors
     /// later in the list (`Sema::hold_unknown_attrs`, WP-1854).
     pub(crate) unknown_attr_held: Option<Vec<HeldAttrDiag>>,
-    /// Whether a namespace definition's head (or a `#pragma clang
-    /// attribute`) is being parsed, its `availability` attributes watched
-    /// (WP-4305).
-    pub(crate) ns_availability_on: bool,
-    /// While [`Sema::ns_availability_on`]: the location of the first
-    /// `availability` attribute seen that names
-    /// [`Sema::availability_platform`].
-    pub(crate) ns_availability: Option<Loc>,
     /// Set when [`Sema::act_on_decl_spec_only`] reported the held unknown
     /// attributes of its decl-specifier-seq (WP-1882).
     pub(crate) unknown_attrs_reported: bool,
@@ -1726,6 +1723,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             sve: false,
             sve_vector_bits: None,
             availability_platform: None,
+            availability_version: kiln_ast::availability::Version::default(),
             aarch64_cpu_valid: |_, _| true,
             target_features: Vec::new(),
             x86_features: Vec::new(),
@@ -1859,8 +1857,6 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             after_def_prev: None,
             after_def_held: Vec::new(),
             unknown_attr_held: None,
-            ns_availability_on: false,
-            ns_availability: None,
             unknown_attrs_reported: false,
             pending_param_abis: Vec::new(),
             this_watch: class::ThisWatch::Off,

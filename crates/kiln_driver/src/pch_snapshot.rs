@@ -284,7 +284,10 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// per search-list entry).
 /// version 242 (WP-4305) the diagnostic ID
 /// `sema_namespace_availability_unsupported`.
-pub(crate) const FORMAT_VERSION: u32 = 242;
+/// version 243 (WP-4306) the `availability` attribute (`AttrKind::AVAILABILITY`
+/// and its argument list), its diagnostic IDs (WP-4305's removed), and
+/// `Sema::availability_version`.
+pub(crate) const FORMAT_VERSION: u32 = 243;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

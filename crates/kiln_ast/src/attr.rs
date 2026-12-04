@@ -518,6 +518,16 @@ impl AttrKind {
     /// `swift_error_result`, `swift_indirect_result`; WP-1745): `a` is
     /// the [`crate::types::ParamAbi`], which the function type records.
     pub const SWIFT_PARAM_ABI: AttrKind = AttrKind(288);
+    /// clang `availability(platform, introduced=V, deprecated=V,
+    /// obsoleted=V, unavailable, strict, message="m", replacement="r")`
+    /// (`AvailabilityAttr`; WP-4306): `a` is the platform's `Symbol`
+    /// (canonicalized as clang's parser does: `macosx` is `macos`), `b`
+    /// the raw `ListId` of its [`crate::availability::Availability`]
+    /// words. Flag [`AttrNode::AVAIL_PRAGMA`] marks one a `#pragma clang
+    /// attribute` applied (clang's lower `AP_PragmaClangAttribute`
+    /// priority); [`AttrNode::INHERITED`] one copied from a previous
+    /// declaration (clang `mergeAvailabilityAttr`).
+    pub const AVAILABILITY: AttrKind = AttrKind(289);
     /// clang `address_space(N)` and the `opencl_*` address-space type
     /// attributes (`AddressSpaceAttr`; WP-1803), consumed into the
     /// declared type as an `ExtQual` qualifier: `a` is the
@@ -883,6 +893,11 @@ impl AttrNode {
     /// *p)(...)`), so clang applies it to the type there, after the
     /// function type it reaches was built (WP-1827).
     pub const IN_CHUNK: u8 = 16;
+
+    /// [`AttrKind::AVAILABILITY`] flag (bit 2): applied by a `#pragma
+    /// clang attribute` region, so an explicit attribute for the same
+    /// platform wins over it (clang `AP_PragmaClangAttribute`, WP-4306).
+    pub const AVAIL_PRAGMA: u8 = 4;
 
     /// [`AttrKind::ALIGN_VALUE`] flag (bit 2): `align_value(N)` of a
     /// value-dependent `N`, so `a` is the expression (an `ExprId`), not

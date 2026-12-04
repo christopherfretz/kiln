@@ -79,7 +79,7 @@ impl Sema<'_, '_> {
         } || args.iter().any(|a| match *a {
             AttrArg::Expr(e) => self.ast.exprs.get(e).deps().intersects(ExprDeps::TYPE_VALUE_INST),
             AttrArg::Type(t) => self.is_dependent_type(t),
-            AttrArg::Ident(..) => false,
+            AttrArg::Ident(..) | AttrArg::Availability(..) => false,
         });
         // GCC 16.1 also refuses a class member access in a template
         // definition, dependent or not (its own tests expect that).

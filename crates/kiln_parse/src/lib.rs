@@ -8,6 +8,7 @@
 
 mod asm;
 mod attr;
+mod attr_availability;
 mod attr_pragma;
 mod class;
 pub mod clause_extent;
@@ -138,9 +139,10 @@ pub struct ParseOptions {
     pub sve: bool,
     /// `-msve-vector-bits=N` ([`kiln_sema::Sema::sve_vector_bits`]).
     pub sve_vector_bits: Option<u32>,
-    /// The target's platform of clang's `availability` attribute
-    /// ([`kiln_sema::Sema::availability_platform`]).
-    pub availability_platform: Option<&'static str>,
+    /// The target's platform of clang's `availability` attribute and its
+    /// version ([`kiln_sema::Sema::availability_platform`],
+    /// [`kiln_sema::Sema::availability_version`]).
+    pub availability_target: Option<(&'static str, kiln_ast::availability::Version)>,
     /// The `AArch64` CPU names ([`kiln_sema::Sema::aarch64_cpu_valid`]).
     pub aarch64_cpu_valid: fn(&str, bool) -> bool,
     /// The `AArch64` module features ([`kiln_sema::Sema::target_features`]).
@@ -277,7 +279,7 @@ impl Default for ParseOptions {
             complex_promoted: false,
             sve: false,
             sve_vector_bits: None,
-            availability_platform: None,
+            availability_target: None,
             aarch64_cpu_valid: |_, _| true,
             target_features: Vec::new(),
             x86_features: Vec::new(),
@@ -507,7 +509,10 @@ fn configure(s: &mut Sema<'_, '_>, opts: &ParseOptions) {
     s.complex_promoted = opts.complex_promoted;
     s.sve = opts.sve;
     s.sve_vector_bits = opts.sve_vector_bits;
-    s.availability_platform = opts.availability_platform;
+    if let Some((platform, version)) = opts.availability_target {
+        s.availability_platform = Some(platform);
+        s.availability_version = version;
+    }
     s.aarch64_cpu_valid = opts.aarch64_cpu_valid;
     s.target_features.clone_from(&opts.target_features);
     s.x86_features.clone_from(&opts.x86_features);

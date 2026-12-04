@@ -216,7 +216,7 @@ impl Sema<'_, '_> {
             AttrArg::Expr(e) => {
                 s.string_lit_of(*e).map(|l| (l, s.begin_loc(*e))).ok_or(s.begin_loc(*e))
             }
-            AttrArg::Ident(_, at) => Err(*at),
+            AttrArg::Ident(_, at) | AttrArg::Availability(_, at, _) => Err(*at),
             AttrArg::Type(_) => Err(loc),
         };
         let mut node = AttrNode { kind, syntax, flags: 0, loc, a: 0, b: 0 };

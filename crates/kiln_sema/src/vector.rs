@@ -424,7 +424,7 @@ impl Sema<'_, '_> {
         for (i, arg) in args[1..].iter().enumerate() {
             let v = match arg {
                 AttrArg::Expr(e) => self.fold_int(*e),
-                AttrArg::Type(_) | AttrArg::Ident(..) => None,
+                AttrArg::Type(_) | AttrArg::Ident(..) | AttrArg::Availability(..) => None,
             };
             let Some(v) = v else {
                 let msg = self
@@ -472,7 +472,7 @@ impl Sema<'_, '_> {
         for (i, arg) in args.iter().enumerate() {
             let v = match arg {
                 AttrArg::Expr(e) => self.fold_int(*e).map(|v| (v, self.ast.exprs.get(*e).loc())),
-                AttrArg::Type(_) | AttrArg::Ident(..) => None,
+                AttrArg::Type(_) | AttrArg::Ident(..) | AttrArg::Availability(..) => None,
             };
             let Some((v, at)) = v else {
                 let msg = self

@@ -8,6 +8,26 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Added (WP-4306)
+
+- clang's `availability` attribute is implemented for every declaration
+  kind clang accepts (functions, variables, fields, types, enumerators,
+  namespaces, templates) and in each of its spellings
+  (`__attribute__((availability))`, `__availability__`,
+  `[[clang::availability]]`, `[[_Clang::availability]]`, `#pragma clang
+  attribute`), instead of being ignored. The platform and the API level
+  come from a `*-linux-android<N>` target; a use of an unavailable,
+  obsoleted or (with `strict`) not yet introduced declaration is an error
+  and a deprecated one a warning, with clang's messages and notes;
+  `message=`/`replacement=` are shown, redeclarations merge and inherit
+  the attribute (with clang's `-Wavailability` warnings), and unavailable
+  or deprecated contexts suppress uses as in clang. The bionic-style
+  `__availability__(android, strict, introduced=N)` behaves as in clang.
+  WP-4305's interim error for namespaces is removed. The attribute
+  survives precompiled headers and module declaration images.
+  Diagnostics about a `[[clang::availability(...)]]` attribute point at
+  its name, as clang's do.
+
 ### Fixed (WP-4305)
 
 - An `availability` attribute that names the target's platform (Android
