@@ -2223,9 +2223,20 @@ impl<'a, 'b> Mangler<'a, 'b> {
         let d = ast.decls.inherited_ctor(d).unwrap_or(d);
         let mut src = d;
         let mut with_ret = false;
+        let mut first_pat = None;
         if let Some((t, _)) = self.spec_of(d) {
             if let Some(p) = ast.template_info(t).and_then(|i| i.pattern) {
-                src = p;
+                first_pat = Some(p);
+                // When the specialization recorded the specific redeclaration
+                // of `p` visible at the point of specialization (e.g. a
+                // pre-C++17 redeclaration whose parameter/return exception
+                // specification differs, or a redeclaration with different
+                // alias sugar), mangle that declaration's signature (WP-4238).
+                src = ast
+                    .spec_info(d)
+                    .map(|(_, s)| s.from)
+                    .filter(|&f| ast.first(f) == p)
+                    .unwrap_or(p);
             }
             with_ret = !matches!(
                 kind,
@@ -2268,6 +2279,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
             .templates
             .trailing_requires
             .get(src)
+            .or_else(|| first_pat.and_then(|p| ast.templates.trailing_requires.get(p)))
             .or_else(|| ast.templates.trailing_requires.get(d));
         if let Some(&r) = trailing {
             self.requires_clause(r, true);
@@ -3692,22 +3704,19 @@ impl<'a, 'b> Mangler<'a, 'b> {
         self.subs.push(key);
     }
 
-    /// Desugars outer sugar of `q` for mangling, stopping at an instantiation-
-    /// dependent non-dependent class template specialization so its written
-    /// arguments (e.g. `Box<void() noexcept(N)>` in C++14) are mangled rather
-    /// than replaced by the canonical `Record` (WP-4238).
+    /// Desugars outer sugar of `q` for mangling, stopping at any non-alias
+    /// class template specialization (matching clang's `mangleType` desugar
+    /// loop) so its written arguments (e.g. `Box<void() noexcept(N)>` in C++14,
+    /// or `Two<char>` reached through `first<Two<char>, typename T::X>` under
+    /// `-fclang-compat=22`) are mangled rather than replaced by the canonical
+    /// `Record` (WP-4238).
     fn desugar_for_mangle(&self, mut q: QualType) -> QualType {
         let types = &self.ast.types;
         loop {
             if let TypeView::TemplateSpecialization { underlying: Some(_), alias: false, .. } =
                 types.view(q.ty())
             {
-                let f = types.flags(q.ty());
-                if f.contains(TypeFlags::INSTANTIATION_DEPENDENT)
-                    && !f.contains(TypeFlags::DEPENDENT)
-                {
-                    return q;
-                }
+                return q;
             }
             let n = types.desugar_once(q);
             if n == q {
@@ -3724,16 +3733,16 @@ impl<'a, 'b> Mangler<'a, 'b> {
     ///   `Sub::Type(canon)`.
     /// - When `q` IS `INSTANTIATION_DEPENDENT && !DEPENDENT`, skips
     ///   canonicalization and peels top-level sugar (`desugar_for_mangle`):
+    ///   - If the peeled node is an unqualified non-alias
+    ///     `TemplateSpecialization` whose canonical type is a `Record(d)`, its
+    ///     written arguments are mangled while its substitution key is
+    ///     `Sub::Decl(first(d))` (matching `tag(d)`).
     ///   - If the peeled node is no longer instantiation-dependent (e.g. an
     ///     alias template `first<A, T::X>` whose target `A` is non-dependent),
     ///     `top` is mangled un-canonicalized and keyed by `Sub::Type(top)`:
     ///     it matches canonical lookups iff `top` is already canonical (under
     ///     `-fclang-compat=19` alias args are canonicalized at substitution;
     ///     under `-fclang-compat=22` alias args stay sugared).
-    ///   - If the peeled node is an unqualified non-alias
-    ///     `TemplateSpecialization` whose canonical type is a `Record(d)`, its
-    ///     written arguments are mangled while its substitution key is
-    ///     `Sub::Decl(first(d))` (matching `tag(d)`).
     ///   - Otherwise (`top` itself is instantiation-dependent non-dependent,
     ///     e.g. `void_t<T::X>*` or `void(*)() noexcept(N)` in C++14), `top`
     ///     occupies a non-matching substitution slot (`Sub::Opaque`).
@@ -3747,18 +3756,18 @@ impl<'a, 'b> Mangler<'a, 'b> {
             return (c, Sub::Type(c), false);
         }
         let top = self.desugar_for_mangle(q);
-        let tf = types.flags(top.ty());
-        let top_inst_only =
-            tf.contains(TypeFlags::INSTANTIATION_DEPENDENT) && !tf.contains(TypeFlags::DEPENDENT);
-        if !top_inst_only {
-            return (top, Sub::Type(top), true);
-        }
         if types.effective_quals(top).is_empty()
             && let TypeView::TemplateSpecialization { underlying: Some(u), alias: false, .. } =
                 types.view(top.ty())
             && let TypeView::Record(d) = types.canonical_view(u)
         {
             return (top, Sub::Decl(self.ast.first(d)), true);
+        }
+        let tf = types.flags(top.ty());
+        let top_inst_only =
+            tf.contains(TypeFlags::INSTANTIATION_DEPENDENT) && !tf.contains(TypeFlags::DEPENDENT);
+        if !top_inst_only {
+            return (top, Sub::Type(top), true);
         }
         (top, Sub::Opaque, true)
     }

@@ -1017,7 +1017,9 @@ impl TypeContext {
             let nf = self.template_name_flags(name);
             let af = self.arg_list_flags(args);
             let mut flags = (nf & TypeFlags::UNEXPANDED_PACK) | af.without(TypeFlags::DEPENDENT);
-            if underlying.is_none() && (nf | af).intersects(TypeFlags::DEPENDENT_INSTANTIATION) {
+            if let Some(u) = underlying {
+                flags |= self.qflags(u);
+            } else if (nf | af).intersects(TypeFlags::DEPENDENT_INSTANTIATION) {
                 flags |= TypeFlags::DEPENDENT_INSTANTIATION;
             }
             let key = Key::triple(

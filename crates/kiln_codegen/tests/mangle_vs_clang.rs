@@ -349,18 +349,27 @@ int call_all() {
 ///     instantiation-dependent alias-template substitution shapes match clang 22
 ///     under `-fclang-compat=22` and clang 19 under `-fclang-compat=19`.
 #[test]
-fn wp4238_noexcept_pre_cxx17_and_alias_subst_compat() {
+fn wp4238_noexcept_pre_cxx17_compat() {
     use kiln_lex::Std;
 
     let src_noexcept = r"
 struct S {};
+struct A { static constexpr bool v = true; using X = int; };
 template <class U> struct Box {};
+template <class T, class U = int> using first = T;
+template <class T, class U> using outer = first<T, U>;
+template <class T, class U = void (*)() noexcept(T::v)> using def_exc = U;
 template <int N> void a(void (*)() noexcept(N)) {}
 template <int N> void a_ref(void (&)() noexcept(N)) {}
 template <int N> void a_mem(void (S::*)() noexcept(N)) {}
 template <int N> void a_same(void (*)() noexcept(N), void (*)() noexcept(N)) {}
 template <int N> void a_nd(void (*)() noexcept(true)) {}
 template <int N> void a_box(Box<void() noexcept(N)>, Box<void()>) {}
+template <class T> void n6(first<void (*)() noexcept(T::v), int>, void (*)()) {}
+template <class T> void n6_nested(outer<void (*)() noexcept(T::v), int>, void (*)()) {}
+template <class T> void n6_def(def_exc<T>, void (*)()) {}
+template <class T> void n6_nd(first<void (*)() noexcept, typename T::X>, void (*)()) {}
+template <class T> void n6_same(first<void (*)() noexcept(T::v), int>, void (*)() noexcept(T::v)) {}
 void use() {
     void (*p)() noexcept = nullptr;
     a<1>(nullptr);
@@ -369,33 +378,157 @@ void use() {
     a_same<1>(nullptr, nullptr);
     a_nd<1>(nullptr);
     a_box<1>({}, {});
+    n6<A>(nullptr, nullptr);
+    n6_nested<A>(nullptr, nullptr);
+    n6_def<A>(nullptr, nullptr);
+    n6_nd<A>(nullptr, nullptr);
+    n6_same<A>(nullptr, nullptr);
 }
 ";
     for std in [Std::Cxx11, Std::Cxx14] {
-        let opts = ParseOptions { std, ..ParseOptions::default() };
-        let names = kiln_names_with_opts(src_noexcept, Arch::AArch64, &opts, 22).expect("mangle");
-        assert!(names.contains("_Z1aILi1EEvPDOT_EFvvE"), "{std:?}: {names:#?}");
-        assert!(names.contains("_Z5a_refILi1EEvRDOT_EFvvE"), "{std:?}: {names:#?}");
-        assert!(names.contains("_Z5a_memILi1EEvM1SDOT_EFvvE"), "{std:?}: {names:#?}");
-        assert!(names.contains("_Z6a_sameILi1EEvPDOT_EFvvEPDOT_EFvvE"), "{std:?}: {names:#?}");
-        assert!(names.contains("_Z4a_ndILi1EEvPFvvE"), "{std:?}: {names:#?}");
-        assert!(names.contains("_Z5a_boxILi1EEv3BoxIDOT_EFvvEES2_"), "{std:?}: {names:#?}");
+        let opts22 = ParseOptions { std, clang_compat: 22, ..ParseOptions::default() };
+        let names = kiln_names_with_opts(src_noexcept, Arch::AArch64, &opts22, 22).expect("mangle");
+        for sym in [
+            "_Z1aILi1EEvPDOT_EFvvE",
+            "_Z5a_refILi1EEvRDOT_EFvvE",
+            "_Z5a_memILi1EEvM1SDOT_EFvvE",
+            "_Z6a_sameILi1EEvPDOT_EFvvEPDOT_EFvvE",
+            "_Z4a_ndILi1EEvPFvvE",
+            "_Z5a_boxILi1EEv3BoxIDOT_EFvvEES2_",
+            "_Z2n6I1AEvPDOsrT_1vEFvvEPFvvE",
+            "_Z9n6_nestedI1AEvPDOsrT_1vEFvvEPFvvE",
+            "_Z6n6_defI1AEvPDOsrT_1vEFvvEPFvvE",
+            "_Z5n6_ndI1AEvPFvvEPS1_",
+            "_Z7n6_sameI1AEvPDOsrT_1vEFvvEPDOsrS1_1vEFvvE",
+        ] {
+            assert!(names.contains(sym), "{std:?} c22 missing {sym}: {names:#?}");
+        }
+
+        let opts19 = ParseOptions { std, clang_compat: 19, ..ParseOptions::default() };
+        let n19 = kiln_names_with_opts(src_noexcept, Arch::AArch64, &opts19, 19).expect("mangle19");
+        for sym in [
+            "_Z1aILi1EEvPDOT_EFvvE",
+            "_Z5a_boxILi1EEv3BoxIDOT_EFvvEES2_",
+            "_Z2n6I1AEvPFvvES2_",
+            "_Z9n6_nestedI1AEvPFvvES2_",
+            "_Z6n6_defI1AEvPFvvES2_",
+            "_Z5n6_ndI1AEvPFvvES2_",
+            "_Z7n6_sameI1AEvPFvvEPDOsrT_1vEFvvE",
+        ] {
+            assert!(n19.contains(sym), "{std:?} c19 missing {sym}: {n19:#?}");
+        }
     }
     for std in [Std::Cxx17, Std::Cxx20] {
-        let opts = ParseOptions { std, ..ParseOptions::default() };
-        let names = kiln_names_with_opts(src_noexcept, Arch::AArch64, &opts, 22).expect("mangle");
-        assert!(names.contains("_Z1aILi1EEvPDOT_EFvvE"), "{std:?}: {names:#?}");
-        assert!(names.contains("_Z5a_refILi1EEvRDOT_EFvvE"), "{std:?}: {names:#?}");
-        assert!(names.contains("_Z5a_memILi1EEvM1SDOT_EFvvE"), "{std:?}: {names:#?}");
-        assert!(names.contains("_Z6a_sameILi1EEvPDOT_EFvvES1_"), "{std:?}: {names:#?}");
-        assert!(names.contains("_Z4a_ndILi1EEvPDoFvvE"), "{std:?}: {names:#?}");
-        assert!(names.contains("_Z5a_boxILi1EEv3BoxIDOT_EFvvEES0_IFvvEE"), "{std:?}: {names:#?}");
+        for compat in [22u32, 19] {
+            let opts = ParseOptions { std, clang_compat: compat, ..ParseOptions::default() };
+            let names =
+                kiln_names_with_opts(src_noexcept, Arch::AArch64, &opts, compat).expect("mangle");
+            for sym in [
+                "_Z1aILi1EEvPDOT_EFvvE",
+                "_Z5a_refILi1EEvRDOT_EFvvE",
+                "_Z5a_memILi1EEvM1SDOT_EFvvE",
+                "_Z6a_sameILi1EEvPDOT_EFvvES1_",
+                "_Z4a_ndILi1EEvPDoFvvE",
+                "_Z5a_boxILi1EEv3BoxIDOT_EFvvEES0_IFvvEE",
+                "_Z2n6I1AEvPDOsrT_1vEFvvEPFvvE",
+                "_Z9n6_nestedI1AEvPDOsrT_1vEFvvEPFvvE",
+                "_Z6n6_defI1AEvPDOsrT_1vEFvvEPFvvE",
+                "_Z5n6_ndI1AEvPDoFvvEPFvvE",
+                "_Z7n6_sameI1AEvPDOsrT_1vEFvvES3_",
+            ] {
+                assert!(names.contains(sym), "{std:?} c{compat} missing {sym}: {names:#?}");
+            }
+        }
     }
+}
 
+/// WP-4238: Pre-C++17 redeclared function templates with differing parameter /
+/// return exception specs instantiate and mangle the most recent visible
+/// declaration at the point of specialization (and accept `k1<A>(&h)` /
+/// `k6<A>(&h)`).
+#[test]
+fn wp4238_redeclared_pre_cxx17_noexcept_compat() {
+    use kiln_lex::Std;
+
+    let src_redecl = r"
+struct A { static constexpr bool v = true; };
+void g() noexcept {}
+void h() {}
+
+template<class T> void k1(void(*)() noexcept(T::v));
+template<class T> void k1(void(*)()) {}
+
+template<class T> void k2(void(*)());
+template<class T> void k2(void(*)() noexcept(T::v)) {}
+
+template<class T> void k3(void(*)() noexcept(T::v));
+template<class T> void k3(void(*)());
+template<class T> void k3(void(*)() noexcept(T::v)) {}
+
+template<class T> void k4(void(*)() noexcept(T::v));
+void use_k4_mid() { k4<A>(&g); }
+template<class T> void k4(void(*)()) {}
+
+template<class T> void k6(void(*)() noexcept(T::v)) {}
+template<class T> void k6(void(*)());
+
+template<class T> void k7(void(*)()) {}
+template<class T> void k7(void(*)() noexcept(T::v));
+
+template<class T> auto r1() -> void(*)() noexcept(T::v);
+template<class T> auto r1() -> void(*)() { return nullptr; }
+
+template<class T> auto r2() -> void(*)();
+template<class T> auto r2() -> void(*)() noexcept(T::v) { return nullptr; }
+
+void use() {
+    k1<A>(&g);
+    k1<A>(&h);
+    k2<A>(&g);
+    k3<A>(&g);
+    k4<A>(&g);
+    k6<A>(&g);
+    k6<A>(&h);
+    k7<A>(&g);
+    (void)r1<A>();
+    (void)r2<A>();
+}
+";
+    for std in [Std::Cxx11, Std::Cxx14] {
+        for compat in [22u32, 19] {
+            let opts = ParseOptions { std, clang_compat: compat, ..ParseOptions::default() };
+            let names =
+                kiln_names_with_opts(src_redecl, Arch::AArch64, &opts, compat).expect("redecl");
+            for sym in [
+                "_Z2k1I1AEvPFvvE",
+                "_Z2k2I1AEvPDOsrT_1vEFvvE",
+                "_Z2k3I1AEvPDOsrT_1vEFvvE",
+                "_Z2k4I1AEvPDOsrT_1vEFvvE",
+                "_Z2k6I1AEvPFvvE",
+                "_Z2k7I1AEvPDOsrT_1vEFvvE",
+                "_Z2r1I1AEPFvvEv",
+                "_Z2r2I1AEPDOsrT_1vEFvvEv",
+            ] {
+                assert!(names.contains(sym), "{std:?} c{compat} missing {sym}: {names:#?}");
+            }
+        }
+    }
+}
+
+/// WP-4238: Instantiation-dependent non-dependent alias-template substitution
+/// shapes (`za`, `ze` written class-template defaults, redeclared alias sugar)
+/// match clang 22 under `-fclang-compat=22` and clang 19 under
+/// `-fclang-compat=19`.
+#[test]
+fn wp4238_alias_subst_compat() {
     let src_alias = r"
 struct S {};
 struct HasX { using X = int; };
+template <typename A, typename B = int> struct Two {};
+template <typename A, typename B = int, typename C = double> struct Three {};
+namespace Ns { template <typename A, typename B = int> struct Two {}; }
 template <typename A, typename B> using first = A;
+template <typename A, typename B> using outer = first<A, B>;
 template <typename B> using always_mptr = void (S::*)();
 template <typename T> void za(first<void(S::*)(), typename T::X>, void(S::*)()) {}
 template <typename T> void za_fn(first<void(*)(), typename T::X>, void(*)()) {}
@@ -403,6 +536,14 @@ template <typename T> void za_sp(first<S*, typename T::X>, S*) {}
 template <typename T> void za_md(first<int S::*, typename T::X>, int S::*) {}
 template <typename T> void za_fsub(first<void(S::*)(), typename T::X>, void(*)()) {}
 template <typename T> void za_body(always_mptr<typename T::X>, void(S::*)()) {}
+template <typename T> void ze(first<Two<char>, typename T::X>, Two<char>) {}
+template <typename T> void ze_multi(first<Three<char>, typename T::X>, Three<char>) {}
+template <typename T> void ze_nested(outer<Two<char>, typename T::X>, Two<char>) {}
+template <typename T> void ze_ns(first<Ns::Two<char>, typename T::X>, Ns::Two<char>, Ns::Two<int>) {}
+template <typename T> void z_redecl1(first<void(S::*)(), typename T::X>, void(S::*)());
+template <typename T> void z_redecl1(void(S::*)(), void(S::*)()) {}
+template <typename T> void z_redecl2(void(S::*)(), void(S::*)());
+template <typename T> void z_redecl2(first<void(S::*)(), typename T::X>, void(S::*)()) {}
 void use() {
     za<HasX>(nullptr, nullptr);
     za_fn<HasX>(nullptr, nullptr);
@@ -410,23 +551,49 @@ void use() {
     za_md<HasX>(nullptr, nullptr);
     za_fsub<HasX>(nullptr, nullptr);
     za_body<HasX>(nullptr, nullptr);
+    ze<HasX>({}, {});
+    ze_multi<HasX>({}, {});
+    ze_nested<HasX>({}, {});
+    ze_ns<HasX>({}, {}, {});
+    z_redecl1<HasX>(nullptr, nullptr);
+    z_redecl2<HasX>(nullptr, nullptr);
 }
 ";
     let opts22 = ParseOptions { clang_compat: 22, ..ParseOptions::default() };
     let n22 = kiln_names_with_opts(src_alias, Arch::AArch64, &opts22, 22).expect("mangle 22");
-    assert!(n22.contains("_Z2zaI4HasXEvM1SFvvEMS1_FvvE"), "compat 22: {n22:#?}");
-    assert!(n22.contains("_Z5za_fnI4HasXEvPFvvEPS1_"), "compat 22: {n22:#?}");
-    assert!(n22.contains("_Z5za_spI4HasXEvP1SPS1_"), "compat 22: {n22:#?}");
-    assert!(n22.contains("_Z5za_mdI4HasXEvM1SiMS1_i"), "compat 22: {n22:#?}");
-    assert!(n22.contains("_Z7za_fsubI4HasXEvM1SFvvEPS2_"), "compat 22: {n22:#?}");
-    assert!(n22.contains("_Z7za_bodyI4HasXEvM1SFvvEMS1_FvvE"), "compat 22: {n22:#?}");
+    for sym in [
+        "_Z2zaI4HasXEvM1SFvvEMS1_FvvE",
+        "_Z5za_fnI4HasXEvPFvvEPS1_",
+        "_Z5za_spI4HasXEvP1SPS1_",
+        "_Z5za_mdI4HasXEvM1SiMS1_i",
+        "_Z7za_fsubI4HasXEvM1SFvvEPS2_",
+        "_Z7za_bodyI4HasXEvM1SFvvEMS1_FvvE",
+        "_Z2zeI4HasXEv3TwoIcES2_",
+        "_Z8ze_multiI4HasXEv5ThreeIcES2_",
+        "_Z9ze_nestedI4HasXEv3TwoIcES2_",
+        "_Z5ze_nsI4HasXEvN2Ns3TwoIcEES3_NS2_IiiEE",
+        "_Z9z_redecl1I4HasXEvM1SFvvES3_",
+        "_Z9z_redecl2I4HasXEvM1SFvvEMS1_FvvE",
+    ] {
+        assert!(n22.contains(sym), "compat 22 missing {sym}: {n22:#?}");
+    }
 
     let opts19 = ParseOptions { clang_compat: 19, ..ParseOptions::default() };
     let n19 = kiln_names_with_opts(src_alias, Arch::AArch64, &opts19, 19).expect("mangle 19");
-    assert!(n19.contains("_Z2zaI4HasXEvM1SFvvES3_"), "compat 19: {n19:#?}");
-    assert!(n19.contains("_Z5za_fnI4HasXEvPFvvES2_"), "compat 19: {n19:#?}");
-    assert!(n19.contains("_Z5za_spI4HasXEvP1SS2_"), "compat 19: {n19:#?}");
-    assert!(n19.contains("_Z5za_mdI4HasXEvM1SiS2_"), "compat 19: {n19:#?}");
-    assert!(n19.contains("_Z7za_fsubI4HasXEvM1SFvvEPFvvE"), "compat 19: {n19:#?}");
-    assert!(n19.contains("_Z7za_bodyI4HasXEvM1SFvvEMS1_FvvE"), "compat 19: {n19:#?}");
+    for sym in [
+        "_Z2zaI4HasXEvM1SFvvES3_",
+        "_Z5za_fnI4HasXEvPFvvES2_",
+        "_Z5za_spI4HasXEvP1SS2_",
+        "_Z5za_mdI4HasXEvM1SiS2_",
+        "_Z7za_fsubI4HasXEvM1SFvvEPFvvE",
+        "_Z7za_bodyI4HasXEvM1SFvvEMS1_FvvE",
+        "_Z2zeI4HasXEv3TwoIciES2_",
+        "_Z8ze_multiI4HasXEv5ThreeIcidES2_",
+        "_Z9ze_nestedI4HasXEv3TwoIciES2_",
+        "_Z5ze_nsI4HasXEvN2Ns3TwoIciEES3_NS2_IiiEE",
+        "_Z9z_redecl1I4HasXEvM1SFvvES3_",
+        "_Z9z_redecl2I4HasXEvM1SFvvES3_",
+    ] {
+        assert!(n19.contains(sym), "compat 19 missing {sym}: {n19:#?}");
+    }
 }

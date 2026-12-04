@@ -145,10 +145,17 @@ impl Sema<'_, '_> {
             QualType::ERROR,
             fspec,
         );
+        // Its parameters' attributes (and signature declaration, for pre-C++17
+        // redeclarations whose parameter/return exception specifications differ
+        // or redeclarations with different alias sugar): the template's latest
+        // valid non-friend declaration visible at the point of specialization
+        // (spec/sema.md §4.5 "Parameter attributes" rule 5; WP-4238).
+        let attrs_from = self.param_attrs_source(tmpl, pattern);
+        let sig_from = attrs_from.unwrap_or(pattern);
         if let Some((i, _)) = self.ast.spec_info(spec) {
             self.ast.templates.update_spec(i, |s| {
                 s.kind = SpecKind::ImplicitInstantiation;
-                s.from = pattern;
+                s.from = sig_from;
                 s.point_of_instantiation = poi;
             });
         }
@@ -179,9 +186,6 @@ impl Sema<'_, '_> {
         let wkey = self
             .records_written_refs()
             .then(|| self.ast.written_refs.set_spec_key(Some((depth, spec))));
-        // Its parameters' attributes: the template's latest declaration's
-        // (spec/sema.md §4.5 "Parameter attributes" rule 5).
-        let attrs_from = self.param_attrs_source(tmpl, pattern);
         let r = self.in_inst_context(ctx, |s| {
             s.access_ctx = Some(access);
             let saved = if guide { s.requires_access_replay.replace(false) } else { None };

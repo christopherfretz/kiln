@@ -30,6 +30,12 @@ template <typename B> using always_fnptr = void (*)();
 template <typename B> using always_mdata = int S::*;
 
 template <typename U> struct Box {};
+template <typename A, typename B = int> struct Two {};
+template <typename A, typename B = int, typename C = double> struct Three {};
+namespace Ns {
+template <typename A, typename B = int> struct Two {};
+}
+template <typename A, typename B> using outer = first<A, B>;
 struct HasXY {
   using X = int;
   using Y = int;
@@ -116,6 +122,37 @@ void canon_mptr_two(void (S::*)(), void (T2::*)(), int *, int *) {}
 void canon_mptr_box(void (S::*)(), Box<void()>) {}
 void canon_box_mptr(Box<void()>, void (S::*)()) {}
 
+// Written class-template arguments with defaults inside an instantiation-
+// dependent alias (MED-2): compat 22 stops at the non-alias
+// TemplateSpecialization and mangles written args (`3TwoIcES2_`), while
+// compat 19 canonicalizes alias args (`3TwoIciES2_`).
+template <typename T> void ze(first<Two<char>, typename T::X>, Two<char>) {}
+template <typename T>
+void ze_multi(first<Three<char>, typename T::X>, Three<char>) {}
+template <typename T>
+void ze_nested(outer<Two<char>, typename T::X>, Two<char>) {}
+template <typename T>
+void ze_top_const(first<const Two<char>, typename T::X>, Two<char>) {}
+template <typename T>
+void ze_cref(first<const Two<char> &, typename T::X>, const Two<char> &) {}
+template <typename T>
+void ze_const_outer(const first<Two<char>, typename T::X> &,
+                    const Two<char> &) {}
+template <typename T>
+void ze_ptr(first<Two<char> *, typename T::X>, Two<char> *) {}
+template <typename T>
+void ze_ns(first<Ns::Two<char>, typename T::X>, Ns::Two<char>, Ns::Two<int>) {}
+
+// Redeclared function templates with different alias sugar (MED-4): mangle
+// the most recent declaration visible at the point of specialization.
+template <typename T>
+void z_redecl1(first<void (S::*)(), typename T::X>, void (S::*)());
+template <typename T> void z_redecl1(void (S::*)(), void (S::*)()) {}
+
+template <typename T> void z_redecl2(void (S::*)(), void (S::*)());
+template <typename T>
+void z_redecl2(first<void (S::*)(), typename T::X>, void (S::*)()) {}
+
 void use() {
   za<HasXY>(nullptr, nullptr);
   za_fnptr<HasXY>(nullptr, nullptr);
@@ -156,4 +193,14 @@ void use() {
   canon_mptr_two(nullptr, nullptr, nullptr, nullptr);
   canon_mptr_box(nullptr, {});
   canon_box_mptr({}, nullptr);
+  ze<HasXY>({}, {});
+  ze_multi<HasXY>({}, {});
+  ze_nested<HasXY>({}, {});
+  ze_top_const<HasXY>({}, {});
+  ze_cref<HasXY>({}, {});
+  ze_const_outer<HasXY>({}, {});
+  ze_ptr<HasXY>(nullptr, nullptr);
+  ze_ns<HasXY>({}, {}, {});
+  z_redecl1<HasXY>(nullptr, nullptr);
+  z_redecl2<HasXY>(nullptr, nullptr);
 }

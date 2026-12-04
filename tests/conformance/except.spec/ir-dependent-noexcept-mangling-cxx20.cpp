@@ -5,7 +5,14 @@
 //@ std: c++20
 
 template <class...> using void_t = void;
+template <class T, class U = int> using first = T;
+template <class T, class U> using outer = first<T, U>;
+template <class T, class U = void (*)() noexcept(T::v)> using def_exc = U;
 struct S {
+  using X = int;
+};
+struct A {
+  static constexpr bool v = true;
   using X = int;
 };
 template <class U> struct Box {};
@@ -61,6 +68,17 @@ void g_nondep_true(void (*)() noexcept(true)) {}
 void g_nondep_bare(void (*)() noexcept) {}
 void g_nondep_false(void (*)() noexcept(false)) {}
 
+template <typename T>
+void n6(first<void (*)() noexcept(T::v), int>, void (*)()) {}
+template <typename T>
+void n6_nested(outer<void (*)() noexcept(T::v), int>, void (*)()) {}
+template <typename T> void n6_def(def_exc<T>, void (*)()) {}
+template <typename T>
+void n6_nd(first<void (*)() noexcept, typename T::X>, void (*)()) {}
+template <typename T>
+void n6_same(first<void (*)() noexcept(T::v), int>, void (*)() noexcept(T::v)) {
+}
+
 void use() {
   CheckIdentity<1> ci;
   (void)ci;
@@ -95,4 +113,9 @@ void use() {
   g_nondep_true(nullptr);
   g_nondep_bare(nullptr);
   g_nondep_false(nullptr);
+  n6<A>(nullptr, nullptr);
+  n6_nested<A>(nullptr, nullptr);
+  n6_def<A>(nullptr, nullptr);
+  n6_nd<A>(nullptr, nullptr);
+  n6_same<A>(nullptr, nullptr);
 }

@@ -1660,22 +1660,31 @@ trip through llvm-cxxfilt / c++filt),
   - `Mangler::normalize_ty` checks `INSTANTIATION_DEPENDENT && !DEPENDENT`
     *before* peeling outer sugar (`desugar_for_mangle`), matching clang's
     `mangleType`:
+    - `desugar_for_mangle` stops at any non-alias `TemplateSpecialization`
+      (matching clang's `mangleType` desugar loop). An unqualified non-alias
+      `TemplateSpecialization` whose canonical type is `Record(d)` (e.g.
+      `Box<void() noexcept(N)>` in C++14 or `Two<char>` reached through
+      `first<Two<char>, typename T::X>` under `-fclang-compat=22`) mangles its
+      written arguments while keying its substitution by `Sub::Decl(first(d))`.
     - When peeling stops at a still instantiation-dependent non-dependent node
       (e.g. `void_t<typename T::X>*` in `TnPvLPv0E`, or `void(*)() noexcept(N)`
       in C++14), it skips canonicalization and pushes an unmatchable
-      `Sub::Opaque` slot; an unqualified non-alias `TemplateSpecialization`
-      with instantiation-dependent written arguments (e.g.
-      `Box<void() noexcept(N)>` in C++14) mangles its written arguments while
-      keying its substitution by `Sub::Decl(first(d))`.
+      `Sub::Opaque` slot.
     - When outer instantiation-dependent sugar (such as an alias template
       `first<A, typename T::X>` or `always_mptr<typename T::X>`) peels to a
       non-instantiation-dependent type `top`, `top` is mangled un-canonicalized
       and keyed by `Sub::Type(top)`. Under `-fclang-compat=22` alias arguments
       keep their written sugar (`ParenType` around function types in
       `void(*)()` / `void(S::*)()`, `Elaborated` qualifier sugar on `S*` and
-      `T S::*`, `Typedef` on `Int*`), so `za(first<void(S::*)(), typename T::X>,
+      `T S::*`, `Typedef` on `Int*`, and pre-C++17 exception specifications on
+      alias template arguments), so `za(first<void(S::*)(), typename T::X>,
       void(S::*)())` mangles `M1SFvvEMS1_FvvE`; under `-fclang-compat=19` alias
       arguments are canonicalized at alias substitution, giving `M1SFvvES3_`.
+  - `Mangler::bare_function_type` mangles the signature of the specific
+    redeclaration recorded on `spec_info.from` when it is a redeclaration of
+    the template's pattern (the latest valid non-friend declaration visible at
+    the point of specialization), matching clang when pre-C++17 redeclarations
+    differ in parameter/return exception specifications or alias sugar.
   - `Mangler::member_pointer` emits a directly-canonical `TypeView::Function`
     pointee without looking up substitutions and pushes `Sub::Opaque`, while a
     sugared pointee (such as `Paren(Function)` inside a non-canonical
@@ -1683,7 +1692,7 @@ trip through llvm-cxxfilt / c++filt),
   Checked by `tests/mangle/noexcept_inst_dep.cpp`,
   `tests/conformance/except.spec/ir-dependent-noexcept-mangling-cxx{11,14,17,20}.cpp`,
   `tests/conformance/temp.alias/alias-inst-dep-mangle-ir.cpp`, and
-  `mangle_vs_clang::wp4238_noexcept_pre_cxx17_and_alias_subst_compat`.
+  `mangle_vs_clang::wp4238_{noexcept_pre_cxx17,redeclared_pre_cxx17_noexcept,alias_subst}_compat`.
 
 ### 8.16 Landed (WP-204): constrained templates (`mangle/constraint.rs`)
 clang 19's mangling of C++20 constraints (cxx-abi #24, #47), checked by
