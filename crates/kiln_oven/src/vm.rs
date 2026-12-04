@@ -272,9 +272,21 @@ impl RunState {
 impl RunState {
     /// Heap bytes held (see `Oven::footprint`).
     pub(crate) fn footprint(&self) -> usize {
+        fn set<T>(s: &kiln_source::fx::FxHashSet<T>) -> usize {
+            s.capacity() * (size_of::<T>() + 1)
+        }
         self.pending.capacity() * size_of::<Pending>()
             + self.pending_rej.capacity()
             + self.overflows.capacity() * size_of::<(u32, i128)>()
+            + self.thaw_globals.capacity() * size_of::<u32>()
+            + self.thaw_lets.capacity() * size_of::<DeclId>()
+            + self.thaw_consts.capacity() * size_of::<kiln_ast::ConstValueId>()
+            + set(&self.provisional_set)
+            + set(&self.bound_tainted)
+            + set(&self.bound_tainted_lets)
+            + set(&self.bound_tainted_thawed)
+            + set(&self.provisional_lets)
+            + set(&self.provisional_thawed)
     }
 }
 

@@ -3197,45 +3197,43 @@ impl Oven {
             }
             PtrBase::Decl(d) => {
                 let g = self.global_index(b.ast(), d);
-                match self.globals[g as usize].state {
+                let (p, check_eph) = match self.globals[g as usize].state {
                     GState::Bound(p) => {
                         self.run.impure += 1;
                         self.note_thaw_ephemeral(true);
-                        p
+                        (p, false)
                     }
-                    state => {
-                        let p = match state {
-                            GState::Resolved(p) => {
-                                if !self.run.nesting_provisional.is_empty()
-                                    && let Some(&prov_depth) = self.run.nesting_provisional.get(&g)
-                                {
-                                    if self.run.nesting < prov_depth {
-                                        self.run.nesting_provisional.remove(&g);
-                                        self.globals[g as usize].state = GState::Unresolved;
-                                        self.resolve_global(b, g, top)
-                                    } else {
-                                        self.run.nesting_hits += 1;
-                                        self.run.impure += 1;
-                                        self.note_thaw_ephemeral(false);
-                                        p
-                                    }
-                                } else {
-                                    p
-                                }
-                            }
-                            GState::Unresolved => self.resolve_global(b, g, top),
-                            GState::Bound(p) => p,
-                        };
-                        let (eph, bound) = self.is_ephemeral_global(g, p);
-                        if eph {
-                            if bound {
+                    GState::Resolved(p) => {
+                        let p = if !self.run.nesting_provisional.is_empty()
+                            && let Some(&prov_depth) = self.run.nesting_provisional.get(&g)
+                        {
+                            if self.run.nesting < prov_depth {
+                                self.run.nesting_provisional.remove(&g);
+                                self.globals[g as usize].state = GState::Unresolved;
+                                self.resolve_global(b, g, top)
+                            } else {
+                                self.run.nesting_hits += 1;
                                 self.run.impure += 1;
+                                self.note_thaw_ephemeral(false);
+                                p
                             }
-                            self.note_thaw_ephemeral(bound);
+                        } else {
+                            p
+                        };
+                        (p, true)
+                    }
+                    GState::Unresolved => (self.resolve_global(b, g, top), true),
+                };
+                if check_eph {
+                    let (eph, bound) = self.is_ephemeral_global(g, p);
+                    if eph {
+                        if bound {
+                            self.run.impure += 1;
                         }
-                        p
+                        self.note_thaw_ephemeral(bound);
                     }
                 }
+                p
             }
             // The object of the literal's own evaluation: a pointer frozen
             // from `"a"` thaws to the object `"a"` creates, so it compares

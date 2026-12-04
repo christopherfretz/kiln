@@ -1,6 +1,5 @@
-//! WP-4294: O(1) `bound_tainted` and `provisional` tracking on large rings of
-//! mutually pointing forward-declared `constexpr` globals whose closing
-//! initializer runs a global-name-loading loop, followed by NTTP instantiation.
+//! Forward-declared `constexpr` global rings whose closing initializer runs a
+//! global-address-loading loop, followed by NTTP instantiation (WP-4294).
 
 use std::fmt::Write as _;
 use std::sync::Arc;
@@ -58,18 +57,22 @@ fn compile_ring(src: &str, steps: u64) {
     assert!(errs.is_empty(), "unexpected diagnostics: {errs:?}");
 }
 
-/// Regression guard: a 500-node ring whose closing initializer runs 20k
-/// global-address loads evaluates cleanly and instantiates `A<m0>` without
-/// quadratic `bound_tainted`/`provisional` scans.
+/// Evaluates a 500-node ring whose closing initializer runs a 20k-iteration
+/// global-address loop and verifies subsequent `A<m0>` NTTP instantiation.
 #[test]
 fn ring_bound_tainted_nttp_ok() {
     let src = ring_source(500, 20_000);
-    compile_ring(&src, 1_048_576);
+    std::thread::Builder::new()
+        .stack_size(256 << 20)
+        .spawn(move || compile_ring(&src, 1_048_576))
+        .expect("spawn")
+        .join()
+        .expect("parse thread");
 }
 
 /// Benchmark reproducing the 20,000-node ring with a 2,000,000-iteration loop
 /// in the closing initializer (`cargo test --release -p kiln_parse --test
-/// wp4294_ring_scaling -- --ignored --nocapture`).
+/// ring_scaling -- --ignored --nocapture`).
 #[test]
 #[ignore = "benchmark"]
 fn bench_ring_20k_bound_tainted() {
