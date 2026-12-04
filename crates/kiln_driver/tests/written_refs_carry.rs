@@ -3479,7 +3479,6 @@ fn wp4236_using_decl_routes_and_using_enum_round_trip_through_bmi() {
     }
 }
 
-
 const WP4235_BODY: &str = "\
 namespace ns {
   struct Host {

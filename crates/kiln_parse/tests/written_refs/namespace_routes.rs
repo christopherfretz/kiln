@@ -728,7 +728,6 @@ namespace same_ty {
     assert_eq!(specs_by_mode[0], specs_by_mode[1], "specs() must stay identical with keys on/off");
 }
 
-
 fn find_decl_at(
     ast: &Ast,
     sm: &SourceManager,
