@@ -10,7 +10,8 @@ use kiln_ast::decl::DeclKind;
 use kiln_ast::lookup::LookupKind;
 use kiln_ast::names::DeclName;
 use kiln_ast::ns_lookup::{
-    DeclarativeSpelling, NamespaceLookupAt, NewNs, NsCounterfactual, NsRef, lookup_in_namespace,
+    DeclarativeOwnership, DeclarativeSpelling, NamespaceLookupAt, NewNs, NsCounterfactual, NsRef,
+    lookup_in_namespace,
 };
 use kiln_ast::written_refs::{RefRole, WrittenRefId};
 use kiln_ast::{Ast, DeclId};
@@ -690,7 +691,7 @@ fn keeps_partial_specializations_and_instantiations_in_inline_parents() {
 fn ownership_requires_an_inline_path_at_every_step() {
     let src = concat!(
         "namespace N {\n",
-        "inline namespace I { inline namespace J { template<class> struct Inline {}; } }\n",
+        "inline namespace I { inline namespace J { template<class> struct Inline {}; void own_site(); } }\n",
         "namespace O { template<class> struct Ordinary {};\n",
         "inline namespace V { template<class> struct BehindOrdinary {}; } }\n",
         "namespace M { void inner_site(); }\n",
@@ -737,6 +738,25 @@ fn ownership_requires_an_inline_path_at_every_step() {
             Ok(false),
             "the inline set of the enclosing namespace cannot own the template in its sibling"
         );
+        let lexical_owner = ns(ast, &["N", "I", "J"]);
+        let inside = ast.decls.get(lookup(ast, lexical_owner, "own_site")).loc();
+        let qualified = DeclarativeSpelling::QualifiedSpecialization { rooted: false };
+        for (loc, here, want) in [
+            (at, sibling, DeclarativeOwnership::Unowned),
+            (inside, lexical_owner, DeclarativeOwnership::SemanticNamespaceOnly),
+        ] {
+            assert_eq!(
+                view.declarative_ownership_at(
+                    loc,
+                    here,
+                    Some(NsRef::Real(parent)),
+                    entity,
+                    LookupKind::Ordinary,
+                    qualified,
+                ),
+                Ok(want)
+            );
+        }
     });
 }
 
@@ -829,6 +849,32 @@ fn gcc_portability_allows_a_rooted_instantiation_of_an_existing_specialization()
             assert_eq!(respell_admissible(&session, r, 0, NsRef::Real(ast.tu), false), Ok(vec![]));
         }
     });
+}
+
+#[test]
+fn gcc_portability_allows_qualified_class_specialization_declarations() {
+    for (declaration, token) in [
+        ("template<> struct ::N::C<int>;", "C<int>"),
+        ("template<class T> struct ::N::C<T*>;", "C<T*>"),
+        ("namespace N { template<> struct N::C<int>; }", "C<int>"),
+    ] {
+        let src = format!("namespace N {{ template<class> struct C {{}}; }}\n{declaration}");
+        parse(&src, |fe, _, _| {
+            let ast = fe.ast;
+            let target = NsRef::Real(ns(ast, &["N"]));
+            let r = row(fe, src.find(token).unwrap(), RefRole::SpecTarget);
+            let session =
+                RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+            assert_eq!(
+                respell_admissible(&session, r, 0, NsRef::Real(ast.tu), false),
+                Ok(Vec::new()),
+                "{declaration}"
+            );
+            let rooted = declaration.contains("::N");
+            let path = respell_admissible(&session, r, 1, target, rooted).unwrap();
+            assert_eq!(spell(ast, &path, rooted), if rooted { "::N::" } else { "N::" });
+        });
+    }
 }
 
 #[test]

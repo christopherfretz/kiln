@@ -2684,8 +2684,10 @@ establish this ownership. These checks can give `QualifierUnstable`.
 
 The query returns `GccPortability` for a rooted class-head or enum-head
 name in a definition, including a template definition or specialization
-and a query on a prefix of a nested head. For class specializations it
-also refuses a qualifier that names the lexical namespace. A qualified
+and a query on a prefix of a nested head. A class specialization
+definition also refuses a qualifier that names the lexical namespace.
+A declaration without a body can retain either qualification when its
+lookup and ownership checks pass. A qualified
 variable-template specialization or instantiation that names the lexical
 namespace gives the same reason. When a qualified specialization or
 function or variable instantiation names an enclosing inline parent, the query reports

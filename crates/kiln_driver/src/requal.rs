@@ -315,7 +315,8 @@ fn check_spelling(
     let path = lookup.path(target).map_err(|_| R::NoEvidence)?.ok_or(R::UnsupportedForm)?;
     let unchanged = replaced == 0 && path.is_empty() && !rooted;
     let rooted = rooted || (unchanged && original.rooted);
-    if rooted && is_tag_definition_head(session, id, row) {
+    let tag_definition = (rooted || needs_ownership) && is_tag_definition_head(session, id, row);
+    if rooted && tag_definition {
         return Err(R::GccPortability);
     }
     if !unchanged && let Some(reason) = tag_hazard(lookup, row.range.lo)? {
@@ -383,7 +384,7 @@ fn check_spelling(
             after.namespace,
             entity,
             kind,
-            spelling,
+            (spelling, tag_definition),
         )?;
     }
     Ok(path)
@@ -403,11 +404,6 @@ fn is_tag_definition_head(
     }
     let Some(declared) = refs.declared(terminal) else { return false };
     let d = ast.decls.get(declared);
-    if d.loc() != row.range.lo {
-        // An explicit instantiation that reuses an earlier definition is
-        // an occurrence of the specialization, not a class-head-name.
-        return false;
-    }
     matches!(
         d.kind(),
         DeclKind::Enum
@@ -415,7 +411,10 @@ fn is_tag_definition_head(
             | DeclKind::ClassTemplate
             | DeclKind::ClassTemplateSpecialization
             | DeclKind::ClassTemplatePartialSpecialization
-    ) && ast.decl_extent(declared).is_some_and(|extent| extent.body.is_valid())
+    ) && ast
+        .decl_extents
+        .rows_of(declared)
+        .any(|extent| extent.name.lo == row.range.lo && extent.body.is_valid())
 }
 
 fn declarative_spelling(
@@ -463,7 +462,7 @@ fn check_declarative_ownership(
     namespace: Option<NsRef>,
     entity: DeclId,
     kind: LookupKind,
-    spelling: DeclarativeSpelling,
+    (spelling, tag_definition): (DeclarativeSpelling, bool),
 ) -> Result<(), RequalReason> {
     use DeclarativeSpelling::{QualifiedInstantiation, QualifiedSpecialization};
     use RequalReason as R;
@@ -488,7 +487,12 @@ fn check_declarative_ownership(
         && let Some(namespace) = namespace
     {
         let scope = lookup.edit_namespace(at, enclosing).map_err(|_| R::NoEvidence)?;
-        if gcc_rejects_template_qualification(ast, entity, spelling, scope == namespace) {
+        if gcc_rejects_template_qualification(
+            entity_kind,
+            spelling,
+            tag_definition,
+            scope == namespace,
+        ) {
             return Err(R::GccPortability);
         }
     }
@@ -496,17 +500,17 @@ fn check_declarative_ownership(
 }
 
 fn gcc_rejects_template_qualification(
-    ast: &Ast,
-    entity: DeclId,
+    kind: DeclKind,
     spelling: DeclarativeSpelling,
+    tag_definition: bool,
     local: bool,
 ) -> bool {
-    let entity = ast.first(ast.strip_shadow(entity));
-    match ast.decls.get(entity).kind() {
-        DeclKind::ClassTemplate => matches!(
-            spelling,
-            DeclarativeSpelling::QualifiedSpecialization { rooted } if rooted || local
-        ),
+    match kind {
+        DeclKind::ClassTemplate => {
+            local
+                && tag_definition
+                && matches!(spelling, DeclarativeSpelling::QualifiedSpecialization { .. })
+        }
         DeclKind::VarTemplate => local,
         _ => false,
     }
