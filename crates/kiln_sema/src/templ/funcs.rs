@@ -497,6 +497,11 @@ impl Sema<'_, '_> {
             sub.rename_params_from_pattern(&pp);
             if !sub.sema.ast.types.options().noexcept_in_type
                 && sub.sema.ast.spec_info(f).is_some_and(|(_, s)| s.from != pdef)
+                && !sub
+                    .sema
+                    .ast
+                    .types
+                    .is_dependent(sub.sema.ast.types.without_exc_sugar(sub.decl_ty(pdef)))
             {
                 sub.retype_params_from_pattern(&pp);
             }

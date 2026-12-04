@@ -2883,7 +2883,14 @@ impl Substituter<'_, '_, '_> {
         // a definition parameter `__f` is no redefinition of the
         // declaration's `__p` ([basic.scope.block]/2, [temp.inst]/4).
         sub.rename_params_from_pattern(&pp);
-        if !sub.sema.ast.types.options().noexcept_in_type && pdef != sub.sema.ast.first(pdef) {
+        if !sub.sema.ast.types.options().noexcept_in_type
+            && pdef != sub.sema.ast.first(pdef)
+            && !sub
+                .sema
+                .ast
+                .types
+                .is_dependent(sub.sema.ast.types.without_exc_sugar(sub.decl_ty(pdef)))
+        {
             sub.retype_params_from_pattern(&pp);
         }
         sub.sema.act_on_start_function_def(f);

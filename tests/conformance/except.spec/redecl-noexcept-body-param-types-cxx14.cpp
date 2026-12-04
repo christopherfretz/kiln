@@ -69,6 +69,48 @@ void S<T>::mt(void (*p)() noexcept(T::v)) {
   (void)q;
 }
 
+template <class T> void d1(T, void (*p)()) {
+  static_assert(sizeof(T) && noexcept(p()), "");
+}
+template <class T> void d1(T, void (*p)() noexcept(T::v));
+
+template <class T> void d2(T, void (*p)() noexcept(T::v)) {
+  static_assert(sizeof(T) && !noexcept(p()), "");
+}
+template <class T> void d2(T, void (*p)());
+
+template <class T> T ret_dep(void (*p)()) {
+  static_assert(sizeof(T) && noexcept(p()), "");
+  return T{};
+}
+template <class T> T ret_dep(void (*p)() noexcept(T::v));
+
+template <class U> struct M {
+  void m(U, void (*p)() noexcept(U::v));
+  void n(U, void (*p)());
+};
+template <class U> void M<U>::m(U, void (*p)()) {
+  static_assert(sizeof(U) && noexcept(p()), "");
+}
+template <class U> void M<U>::n(U, void (*p)() noexcept(U::v)) {
+  static_assert(sizeof(U) && !noexcept(p()), "");
+}
+
+template <class U> struct N {
+  template <class T> void m(U, void (*p)());
+  template <class T> void m2(U, void (*p)() noexcept(T::v));
+};
+template <class U>
+template <class T>
+void N<U>::m(U, void (*p)() noexcept(T::v)) {
+  static_assert(sizeof(T) && !noexcept(p()), "");
+}
+template <class U>
+template <class T>
+void N<U>::m2(U, void (*p)()) {
+  static_assert(sizeof(T) && noexcept(p()), "");
+}
+
 void use_all() {
   b1<A>(&f_ne);
   b2<A>(&f_th);
@@ -84,4 +126,13 @@ void use_all() {
   b4<A>(&f_th);
   s.m1(&f_th);
   s.m2(&f_ne);
+  d1<A>(A{}, &f_ne);
+  d2<A>(A{}, &f_th);
+  (void)ret_dep<A>(&f_ne);
+  M<A> m;
+  m.m(A{}, &f_ne);
+  m.n(A{}, &f_th);
+  N<A> n;
+  n.m<A>(A{}, &f_th);
+  n.m2<A>(A{}, &f_ne);
 }
