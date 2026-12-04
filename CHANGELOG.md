@@ -8,6 +8,19 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4376)
+
+- Weak pointer-to-member-function null comparisons and boolean conversions
+  (`kiln_oven`): `Op::MpCmp` now consults `Ast::is_weak` (covering GNU `weak`,
+  `weakref`, and clang `weak_import` — and automatically any availability-weak
+  members once `Ast::is_weak_imported` expands), failing equality comparisons
+  with `Fault::MpWeakCmp` (`"comparison against pointer to weak member '...'
+  can only be performed at runtime"`, checked before virtuality) and failing
+  `CastKind::MemberPointerToBoolean` quietly (`Fault::Quiet`). Because Oven no
+  longer folds weak member-pointer comparisons or conditions, codegen preserves
+  runtime null checks (`if (&S::a) s.a();`, `bool b = &S::a != nullptr;`) at
+  both `-O0` and `-O2`, matching clang 19 and 22. No PCH/BMI format change.
+
 ### Fixed (WP-4255, WP-4256)
 
 - Partial-specialization template template parameter checks (`WP-4255`):

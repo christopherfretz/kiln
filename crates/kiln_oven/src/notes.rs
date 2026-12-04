@@ -530,6 +530,17 @@ impl Oven {
                     name_of(ast, member)
                 ),
             ),
+            Fault::MpWeakCmp { member } => {
+                let mut name = String::new();
+                AstNames::new(ast).write_scope_prefix(member, true, &mut name);
+                write_name_for_diag(ast, member, &mut name);
+                (
+                    site.loc,
+                    format!(
+                        "comparison against pointer to weak member '{name}' can only be performed at runtime"
+                    ),
+                )
+            }
             Fault::PtrSub => {
                 (site.loc, "subtracted pointers are not elements of the same array".into())
             }

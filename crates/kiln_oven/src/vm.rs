@@ -356,6 +356,12 @@ pub(crate) enum Fault {
     MpVirtCmp {
         member: DeclId,
     },
+    /// An equality comparison involving a pointer to weak member function
+    /// `member` (clang `note_constexpr_mem_pointer_weak_comparison`,
+    /// WP-4376).
+    MpWeakCmp {
+        member: DeclId,
+    },
     /// Subtraction of pointers into different complete objects (or a
     /// null one): clang 19's generic note, clang 22's
     /// `note_constexpr_pointer_arith_unspecified`.
@@ -2434,14 +2440,36 @@ impl Oven {
                 pc += 3;
             }
             Op::MpCmp => {
-                // [expr.eq]/4.1-2: a comparison with the null member
-                // pointer is specified.
-                let both = reg!(0) != 0 && reg!(1) != 0;
-                for v in [reg!(0), reg!(1)].into_iter().filter(|_| both) {
-                    if let Some(e) = self.mp.get(v)
-                        && e.virt
+                // Weak member functions may resolve to null at link time
+                // (clang `CheckMemberPointerComparison` /
+                // `EvalMemberPointerAsBool`, WP-4376).
+                if aux != 0 {
+                    if reg!(0) != 0
+                        && let Some(e) = self.mp.get(reg!(0))
+                        && e.func
+                        && b.ast().is_weak(e.member)
                     {
-                        fail!(Fault::MpVirtCmp { member: e.member });
+                        fail!(Fault::Quiet);
+                    }
+                } else {
+                    for v in [reg!(0), reg!(1)] {
+                        if v != 0
+                            && let Some(e) = self.mp.get(v)
+                            && e.func
+                            && b.ast().is_weak(e.member)
+                        {
+                            fail!(Fault::MpWeakCmp { member: e.member });
+                        }
+                    }
+                    // [expr.eq]/4.1-2: a comparison with the null member
+                    // pointer is specified.
+                    let both = reg!(0) != 0 && reg!(1) != 0;
+                    for v in [reg!(0), reg!(1)].into_iter().filter(|_| both) {
+                        if let Some(e) = self.mp.get(v)
+                            && e.virt
+                        {
+                            fail!(Fault::MpVirtCmp { member: e.member });
+                        }
                     }
                 }
                 pc += 3;

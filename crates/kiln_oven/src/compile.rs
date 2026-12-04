@@ -5889,6 +5889,7 @@ impl Compiler<'_> {
                 let r = self.rv(op);
                 let z = self.reg();
                 self.konst(z, 0);
+                self.emit_at(Op::MpCmp, 1, &[r, z], e);
                 self.emit(Op::ICmp, int_aux(64, false) | cmp::NE << 9, &[dst, r, z]);
                 self.next = z;
             }
