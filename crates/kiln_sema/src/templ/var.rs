@@ -911,6 +911,9 @@ impl Sema<'_, '_> {
                     self.emit(msg);
                     return Err(());
                 }
+                if defines {
+                    self.inst.deferred_inits.remove(&spec);
+                }
                 let lexical = self.ctx;
                 let v = self.builder().var_spec_redecl(spec, lexical, loc, ty, vspec);
                 if self.kind_of(lexical) == DeclKind::CXXRecord {
