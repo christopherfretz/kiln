@@ -927,6 +927,7 @@ mod tests {
             angled_start: 0,
             embed_dirs: vec![1],
             dropped: vec![],
+            list_origins: vec![SearchDirOrigin::User; 2],
         };
         let log_b = LookupLog {
             dirs: vec!["/d2".into(), "/d1".into()],
@@ -952,6 +953,7 @@ mod tests {
             angled_start: 0,
             embed_dirs: vec![0],
             dropped: vec![],
+            list_origins: vec![SearchDirOrigin::User; 2],
         };
         assert_eq!(log_a.first_difference(&log_b), None);
 
