@@ -688,6 +688,80 @@ impl Substituter<'_, '_, '_> {
         }
     }
 
+    /// Before C++17 (`!noexcept_in_type`), when a function template
+    /// specialization or class-template member function was declared from a
+    /// different declaration than its definition `pdef`, give the parameter
+    /// declarations seen inside the instantiated body `pdef`'s substituted
+    /// parameter types while leaving the function's signature (`FuncProto`,
+    /// used for mangling, call checks, and return checks) on the declaration
+    /// it was formed from (WP-4238).
+    pub(crate) fn retype_params_from_pattern(&mut self, pp: &[DeclId]) {
+        use crate::templ::subst::DeclOrPack;
+        use kiln_ast::decl::ParamData;
+        if self.sema.ast.types.options().noexcept_in_type {
+            return;
+        }
+        let was_wr = self.sema.ast.written_refs.is_on();
+        if was_wr {
+            self.sema.ast.written_refs.set_on(false);
+        }
+        for &a in pp {
+            let at = self.sema.ast.decls.get(a).loc();
+            let pd = self.sema.ast.decls.param(a).copied();
+            let raw = pd.and_then(|x| x.original_ty).unwrap_or_else(|| self.decl_ty(a));
+            let pack = pd.is_some_and(|x| x.flags & ParamData::PACK != 0);
+            match self.locals.get(&a).copied() {
+                Some(DeclOrPack::Decl(b)) => {
+                    let old = self.decl_ty(b);
+                    if let Ok(ty) = self.ty(raw, at) {
+                        let declared = self.sema.apply_pattern_mode(a, ty);
+                        if let Ok(mut ty) = self.param_type(declared, at) {
+                            let types = &mut self.sema.ast.types;
+                            if types.is_array(ty) {
+                                let e = types.element(ty).unwrap_or(QualType::ERROR);
+                                ty = types.pointer_to(e);
+                            } else if types.is_function(ty) {
+                                ty = types.pointer_to(ty);
+                            }
+                            if ty != old && types.canonical(ty) == types.canonical(old) {
+                                self.sema.ast.decls.set_ty(b, ty);
+                            }
+                        }
+                    }
+                }
+                Some(DeclOrPack::Pack(l)) if pack => {
+                    let elems: Vec<DeclId> = self.sema.ast.lists.iter(l).collect();
+                    if let Some(pat) = type_pattern(self.sema, raw)
+                        && let Ok(Expansion::Elements(tys)) =
+                            self.expand_pattern(|s| s.element_ty(pat, at))
+                        && tys.len() == elems.len()
+                    {
+                        for (b, ty) in elems.into_iter().zip(tys) {
+                            let old = self.decl_ty(b);
+                            let declared = self.sema.apply_pattern_mode(a, ty);
+                            if let Ok(mut ty) = self.param_type(declared, at) {
+                                let types = &mut self.sema.ast.types;
+                                if types.is_array(ty) {
+                                    let e = types.element(ty).unwrap_or(QualType::ERROR);
+                                    ty = types.pointer_to(e);
+                                } else if types.is_function(ty) {
+                                    ty = types.pointer_to(ty);
+                                }
+                                if ty != old && types.canonical(ty) == types.canonical(old) {
+                                    self.sema.ast.decls.set_ty(b, ty);
+                                }
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        if was_wr {
+            self.sema.ast.written_refs.set_on(true);
+        }
+    }
+
     /// A fold-expression (§7.3, [temp.variadic]/11): the elements of its
     /// pattern combined by `act_on_binary` in a loop (no recursion per
     /// element, R-WALK), wrapped in a `ParenExpr`. Each combination, and a

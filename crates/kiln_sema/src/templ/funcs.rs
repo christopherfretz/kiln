@@ -495,6 +495,11 @@ impl Sema<'_, '_> {
             // redefinition of a forward declaration's `e`; an expanded
             // pack's elements take the pack's name.
             sub.rename_params_from_pattern(&pp);
+            if !sub.sema.ast.types.options().noexcept_in_type
+                && sub.sema.ast.spec_info(f).is_some_and(|(_, s)| s.from != pdef)
+            {
+                sub.retype_params_from_pattern(&pp);
+            }
             sub.sema.act_on_start_function_def(f);
             let mut inits_failed = false;
             if sub.sema.kind_of(f) == DeclKind::CXXConstructor {
