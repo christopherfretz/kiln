@@ -3352,3 +3352,257 @@ int use() {
     assert_eq!(via_img.stdout, via_replay.stdout, "BMI image vs replay dump parity");
     assert!(!via_img.stdout.contains("spec-miss"), "unexpected spec-miss:\n{}", via_img.stdout);
 }
+
+/// WP-4255 & WP-4256: partial-specialization TTP heads and dependent field
+/// designators round-trip identically through PCH snapshot and replay with
+/// `-fkiln-written-ref-keys`, `unaccounted=0`, and zero `spec-miss`.
+#[test]
+fn wp4255_wp4256_round_trip_through_pch() {
+    let pch_hdr = "\
+template <class...> using void_t = void;
+struct Inner { int b; };
+struct Agg { int a; Inner inner; };
+struct S1 {
+  struct X { template <class U> struct Z { using type = U; }; };
+  static constexpr int k = 1;
+};
+struct S2 {
+  struct X { template <class U> struct Z { using type = U; }; };
+  static constexpr int k = 2;
+};
+template <int *> struct IntHolder {};
+template <long *> struct LongHolder {};
+
+template <class T, class Q> struct PTtp { static constexpr int v = 0; };
+template <class T, template <typename T::X::template Z<int>::type *> class TT>
+struct PTtp<T, TT<nullptr>> { static constexpr int v = 1; };
+
+template <class T, class Q> constexpr int var_ttp = 0;
+template <class T, template <typename T::X::template Z<int>::type *> class TT>
+constexpr int var_ttp<T, TT<nullptr>> = 1;
+
+template <class T, class = void> struct PDesig { static constexpr int v = 0; };
+template <class T>
+struct PDesig<T, void_t<decltype(Agg{.a = T::k, .inner = {.b = T::k}})>> {
+  static constexpr int v = 1;
+};
+
+template <class T, class = void> struct PDepAgg { static constexpr int v = 0; };
+template <class T> struct PDepAgg<T, void_t<decltype(T{.a = 1})>> {
+  static constexpr int v = 1;
+};
+
+template <class T> T make_agg(int x) { return T{.a = x}; }
+
+static_assert(PTtp<S1, IntHolder<nullptr>>::v == 1);
+static_assert(PTtp<S1, LongHolder<nullptr>>::v == 0);
+static_assert(var_ttp<S1, IntHolder<nullptr>> == 1);
+static_assert(PDesig<S1>::v == 1);
+static_assert(PDepAgg<Agg>::v == 1);
+static_assert(PDepAgg<int>::v == 0);
+inline Agg pre_agg = make_agg<Agg>(1);
+";
+    let pch_user = "\
+static_assert(PTtp<S2, IntHolder<nullptr>>::v == 1);
+static_assert(PTtp<S2, LongHolder<nullptr>>::v == 0);
+static_assert(var_ttp<S2, IntHolder<nullptr>> == 1);
+static_assert(PDesig<S2>::v == 1);
+Agg post_agg = make_agg<Agg>(2);
+";
+
+    let pch_dir = scratch("wp4255-wp4256-pch");
+    std::fs::write(pch_dir.join("h.h"), pch_hdr).unwrap();
+    std::fs::write(pch_dir.join("main.cpp"), pch_user).unwrap();
+    let pch = kiln(
+        &pch_dir,
+        &["-std=c++20", "-x", "c++-header", "-fkiln-written-ref-keys", "h.h", "-o", "h.pch"],
+    );
+    assert_eq!(pch.code, 0, "{}", pch.stderr);
+    let via_pch = kiln(
+        &pch_dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fkiln-written-ref-keys",
+            "-fkiln-dump-written-refs",
+            "-include-pch",
+            "h.pch",
+            "main.cpp",
+        ],
+    );
+    assert_eq!(via_pch.code, 0, "{}", via_pch.stderr);
+    let via_direct = kiln(
+        &pch_dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fkiln-written-ref-keys",
+            "-fkiln-dump-written-refs",
+            "-include",
+            "h.h",
+            "main.cpp",
+        ],
+    );
+    assert_eq!(via_direct.code, 0, "{}", via_direct.stderr);
+    assert_eq!(via_pch.stdout, via_direct.stdout, "PCH snapshot vs replay parity");
+    assert!(!via_pch.stdout.contains("spec-miss"), "unexpected spec-miss:\n{}", via_pch.stdout);
+    for line in via_pch.stdout.lines().filter(|l| l.starts_with("keys  ") && l.contains("rows=")) {
+        assert!(
+            line.contains("unaccounted=0"),
+            "non-zero unaccounted in PCH:\n{line}\n{}",
+            via_pch.stdout
+        );
+    }
+    for needle in [
+        "designator  'a' -> Agg::a@",
+        "designator  'inner' -> Agg::inner@",
+        "designator  'b' -> Inner::b@",
+        "key=partial:PTtp@",
+        "key=partial:var_ttp@",
+        "key=partial:PDesig@",
+        "key=partial:PDepAgg@",
+        "spec=make_agg<Agg>@",
+    ] {
+        assert!(via_pch.stdout.contains(needle), "PCH missing {needle:?} in:\n{}", via_pch.stdout);
+    }
+}
+
+const WP4255_WP4256_BMI_DECLS: &str = "\
+template <class...> using void_t = void;
+struct Inner { int b; };
+struct Agg { int a; Inner inner; };
+struct Agg2 { int a; };
+struct S1 {
+  struct X { template <class U> struct Z { using type = U; }; };
+  static constexpr int k = 1;
+};
+struct S2 {
+  struct X { template <class U> struct Z { using type = U; }; };
+  static constexpr int k = 2;
+};
+template <int> struct IntHolder {};
+
+template <class T, class Q> struct PTtp { static constexpr int v = 0; };
+template <class T, template <typename T::X::template Z<int>::type> class TT>
+struct PTtp<T, TT<0>> { static constexpr int v = 1; };
+
+template <class T, class Q> constexpr int var_ttp = 0;
+template <class T, template <typename T::X::template Z<int>::type> class TT>
+constexpr int var_ttp<T, TT<0>> = 1;
+
+template <class T, class = void> struct PDesig { static constexpr int v = 0; };
+template <class T>
+struct PDesig<T, void_t<decltype(Agg{.a = T{}, .inner = {.b = T{}}})>> {
+  static constexpr int v = 1;
+};
+
+template <class T, class = void> struct PDepAgg { static constexpr int v = 0; };
+template <class T> struct PDepAgg<T, void_t<decltype(T{.a = 1})>> {
+  static constexpr int v = 1;
+};
+
+template <class T> Agg make_desig() { return Agg{.a = T::k, .inner = {.b = T::k}}; }
+template <class T> T make_agg(int x) { return T{.a = x}; }
+
+inline constexpr int pre_desig = PDesig<int>::v;
+inline constexpr int pre_depagg1 = PDepAgg<Agg>::v;
+inline constexpr int pre_depagg0 = PDepAgg<int>::v;
+inline Agg pre_d = make_desig<S1>();
+inline Agg pre_a = make_agg<Agg>(1);
+";
+
+const WP4255_WP4256_BMI_USER: &str = "\
+static_assert(PTtp<S1, IntHolder<0>>::v == 1);
+static_assert(PTtp<S2, IntHolder<0>>::v == 1);
+static_assert(var_ttp<S1, IntHolder<0>> == 1);
+static_assert(var_ttp<S2, IntHolder<0>> == 1);
+static_assert(PDesig<short>::v == 1);
+static_assert(PDepAgg<Agg2>::v == 1);
+Agg post_d = make_desig<S2>();
+Agg2 post_a = make_agg<Agg2>(2);
+";
+
+/// WP-4255 & WP-4256: partial-specialization TTP heads and dependent field
+/// designators round-trip identically through BMI declaration-image and source
+/// replay with `-fkiln-written-ref-keys`, `unaccounted=0`, and zero `spec-miss`.
+#[test]
+fn wp4255_wp4256_round_trip_through_module_image() {
+    let bmi_dir = scratch("wp4255-wp4256-bmi");
+    let mod_src = format!("export module wp4255_m;\nexport {{\n{WP4255_WP4256_BMI_DECLS}}}\n");
+    std::fs::write(bmi_dir.join("wp4255_m.cppm"), &mod_src).unwrap();
+    std::fs::write(
+        bmi_dir.join("main_mod.cpp"),
+        format!("import wp4255_m;\n{WP4255_WP4256_BMI_USER}"),
+    )
+    .unwrap();
+    let made = kiln(
+        &bmi_dir,
+        &[
+            "-std=c++20",
+            "-fkiln-bmi-image",
+            "--precompile",
+            "-fkiln-written-ref-keys",
+            "-x",
+            "c++-module",
+            "wp4255_m.cppm",
+            "-o",
+            "wp4255_m.pcm",
+        ],
+    );
+    assert_eq!(made.code, 0, "{}", made.stderr);
+    let via_img = kiln(
+        &bmi_dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-v",
+            "-fkiln-bmi-image",
+            "-fkiln-written-ref-keys",
+            "-fkiln-dump-written-refs",
+            "-fmodule-file=wp4255_m=wp4255_m.pcm",
+            "main_mod.cpp",
+        ],
+    );
+    assert_eq!(via_img.code, 0, "{}", via_img.stderr);
+    assert!(
+        via_img.stderr.contains("imported 'wp4255_m' from its declaration image"),
+        "{}",
+        via_img.stderr
+    );
+    let via_replay = kiln(
+        &bmi_dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fkiln-written-ref-keys",
+            "-fkiln-dump-written-refs",
+            "-fmodule-file=wp4255_m=wp4255_m.cppm",
+            "main_mod.cpp",
+        ],
+    );
+    assert_eq!(via_replay.code, 0, "{}", via_replay.stderr);
+    assert_eq!(via_img.stdout, via_replay.stdout, "BMI image vs replay parity");
+    assert!(!via_img.stdout.contains("spec-miss"), "unexpected spec-miss:\n{}", via_img.stdout);
+    for line in via_img.stdout.lines().filter(|l| l.starts_with("keys  ") && l.contains("rows=")) {
+        assert!(
+            line.contains("unaccounted=0"),
+            "non-zero unaccounted in BMI:\n{line}\n{}",
+            via_img.stdout
+        );
+    }
+    for needle in [
+        "designator  'a' -> Agg::a@",
+        "designator  'inner' -> Agg::inner@",
+        "designator  'b' -> Inner::b@",
+        "key=partial:PTtp@",
+        "key=partial:var_ttp@",
+        "key=partial:PDesig@",
+        "key=partial:PDepAgg@",
+        "spec=make_agg<Agg>@",
+        "spec=make_desig<S2>@",
+        "spec=make_agg<Agg2>@",
+        "designator  'a' -> Agg2::a@",
+    ] {
+        assert!(via_img.stdout.contains(needle), "BMI missing {needle:?} in:\n{}", via_img.stdout);
+    }
+}

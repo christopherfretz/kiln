@@ -1,6 +1,6 @@
-files=242
-kind=partial keys=80 complete=70 no-account=0
-  unaccounted by role:   designator 1  expr 1  nns 1  type 2
-  unaccounted by reason: silent 4  miss 2  delegation:alias 2  delegation:sat 2  delegation:default 1  ttp-head 1  nttp-type 0  reach-short 0
-  not-reached by reason: empty-expansion 6
+files=244
+kind=partial keys=93 complete=85 no-account=0
+  unaccounted by role:   expr 1  nns 1  type 1
+  unaccounted by reason: silent 3  miss 2  delegation:alias 2  delegation:sat 2  delegation:default 1  ttp-head 0  nttp-type 0  reach-short 0
+  not-reached by reason: empty-expansion 7
   foreign: 0  expanded: 0

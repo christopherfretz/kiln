@@ -2467,15 +2467,39 @@ impl Sema<'_, '_> {
     /// A braced-init-list kept unanalyzed in a dependent context: an
     /// `InitListExpr` of type `void` ([temp.dep.expr]/3).
     pub(crate) fn dependent_init_list(&mut self, l: &crate::init::InitList) -> ExprId {
-        self.dependent_init_list_in(l, false)
+        self.dependent_init_list_in(l, false, true)
+    }
+
+    /// [`Self::dependent_init_list`] without marking field designators as
+    /// still-dependent (used when the list is a temporary carrier that will
+    /// still be checked against a concrete target, such as a braced NTTP
+    /// argument or a BMI/syntactic replay).
+    pub(crate) fn dependent_init_list_raw(&mut self, l: &crate::init::InitList) -> ExprId {
+        self.dependent_init_list_in(l, false, false)
     }
 
     /// [`Sema::dependent_init_list`]; with `reuse`, a nested list whose
     /// written form [`Sema::note_syntactic_list`] already recorded
     /// (`written_lists`) is that form, not a new copy.
-    fn dependent_init_list_in(&mut self, l: &crate::init::InitList, reuse: bool) -> ExprId {
+    fn dependent_init_list_in(
+        &mut self,
+        l: &crate::init::InitList,
+        reuse: bool,
+        record_dependent: bool,
+    ) -> ExprId {
+        let note_dep = record_dependent
+            && !reuse
+            && self.records_written_refs()
+            && !self.inst.stack.is_empty();
         let mut inits = Vec::with_capacity(l.items.len());
         for it in &l.items {
+            if note_dep {
+                for d in &it.designator {
+                    if let crate::init::Designator::Field(_, dloc, _) = *d {
+                        self.note_written_spec_designator_dependent(dloc);
+                    }
+                }
+            }
             let e = match &it.value {
                 crate::init::InitValue::Expr(e) => *e,
                 crate::init::InitValue::List(n) => {
@@ -2484,7 +2508,7 @@ impl Sema<'_, '_> {
                         .flatten();
                     match known {
                         Some(w) => w,
-                        None => self.dependent_init_list_in(n, reuse),
+                        None => self.dependent_init_list_in(n, reuse, record_dependent),
                     }
                 }
             };
@@ -2573,7 +2597,7 @@ impl Sema<'_, '_> {
         {
             return;
         }
-        let w = self.dependent_init_list_in(l, true);
+        let w = self.dependent_init_list_in(l, true, false);
         self.ast.exprs.set_syntactic_list(sem, w);
         if l.lbrace.is_valid() {
             let _ = self.written_lists.insert((l.lbrace, l.rbrace), w);

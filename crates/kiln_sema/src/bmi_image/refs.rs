@@ -2428,6 +2428,12 @@ impl Sema<'_, '_> {
             // An imported entry's mark is `Imported` (spec/ast.md §18.17.5).
             let Some(id) = self.ast.written_refs.push_marked(r, MARK_IMPORTED) else { return };
             pushed.push(id);
+            if r.role == RefRole::Designator
+                && r.flags & REF_DEPENDENT != 0
+                && r.range.lo.is_valid()
+            {
+                self.ast.written_refs.defer_designator(r.range.lo, id);
+            }
             if let Some(u) = dec(udir) {
                 self.ast.written_refs.set_using_directive(id, Some(u));
             }

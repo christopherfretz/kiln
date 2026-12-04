@@ -910,21 +910,38 @@ impl Sema<'_, '_> {
         self.key_scope_records(id).then_some(id)
     }
 
+    /// True when the innermost non-`PartialOrderingTtp` instantiation frame is
+    /// a `PartialSpecDeduction` for `decl` (WP-4255).
+    pub(crate) fn is_active_partial_deduction(&self, decl: DeclId) -> bool {
+        self.inst
+            .stack
+            .frames
+            .iter()
+            .rev()
+            .find(|f| f.kind != FrameKind::PartialOrderingTtp)
+            .is_some_and(|f| f.kind == FrameKind::PartialSpecDeduction && f.entity == decl)
+    }
+
     /// The scope owning the substitution, including a skipped scope: its
     /// first run may already have committed the concrete result.
     ///
     /// Walk from the innermost frame. Lambda substitutions, binding
-    /// initializers and requirement instantiations are transparent; a
-    /// frame that owns a scope gives it; a constraint substitution
-    /// continues outward only to the satisfaction check of the same
-    /// entity. Any other frame gives none. `None` after one bool test
-    /// when keys are off or no scope is open.
+    /// initializers, requirement instantiations, and template-template
+    /// parameter ordering frames (when not overridden by `set_spec_key` for a
+    /// foreign template) are transparent; a frame that owns a scope gives it;
+    /// a constraint substitution continues outward only to the satisfaction
+    /// check of the same entity. Any other frame gives none. `None` after one
+    /// bool test when keys are off or no scope is open.
     fn written_key_owner(&self) -> Option<KeyScopeId> {
         if self.key_scopes.scopes.is_empty() || self.in_written_current_instantiation_rebuild() {
             return None;
         }
+        let over = self.ast.written_refs.spec_key().map(|(d, _)| d as usize);
         let mut sat_of: Option<DeclId> = None;
-        for f in self.inst.stack.frames.iter().rev() {
+        for (i, f) in self.inst.stack.frames.iter().enumerate().rev() {
+            if over.is_some_and(|d| i < d) {
+                return None;
+            }
             if f.key_scope != 0 {
                 if sat_of.is_some_and(|e| !(f.kind.is_satisfaction_check() && f.entity == e)) {
                     return None;
@@ -934,7 +951,8 @@ impl Sema<'_, '_> {
             match f.kind {
                 FrameKind::LambdaSubstitution
                 | FrameKind::BindingInit
-                | FrameKind::RequirementInstantiation => {}
+                | FrameKind::RequirementInstantiation
+                | FrameKind::PartialOrderingTtp => {}
                 k if k.is_constraint_substitution() && sat_of.is_none() => sat_of = Some(f.entity),
                 _ => return None,
             }
@@ -1022,6 +1040,34 @@ impl Sema<'_, '_> {
             self.inst.stack.frames.last().is_some_and(|f| f.kind == FrameKind::AliasTemplate);
         if in_alias || self.ast.written_refs.is_expanded_node(old) {
             self.ast.written_refs.note_expanded_node(new);
+        }
+        if let Some(k) = key {
+            let row = SubstRef {
+                entry: w,
+                entity: None,
+                found: None,
+                adl: None,
+                routes: None,
+                udir: None,
+                naming_class: None,
+                flags: SUBST_DEPENDENT,
+                how: kiln_ast::written_refs::RefLookup::None,
+            };
+            let _ = self.key_scope_push(k, row);
+        } else {
+            self.key_scope_mark_empty_sweep(w);
+        }
+    }
+
+    /// The keyed row of a dependent field designator whose designated
+    /// initializer remains dependent after substitution (WP-4256).
+    pub(crate) fn note_keyed_designator_still_dependent(
+        &mut self,
+        w: WrittenRefId,
+        key: Option<ScopeRef>,
+    ) {
+        if !self.ast.written_refs.subst_keys_on() {
+            return;
         }
         if let Some(k) = key {
             let row = SubstRef {

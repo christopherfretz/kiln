@@ -8,6 +8,33 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4255, WP-4256)
+
+- Partial-specialization template template parameter checks (`WP-4255`):
+  - `check_deduced_template_template_args` in `deduce_partial` now runs inside
+    the `PartialMatch` key scope rather than before `key_scope_open`.
+  - Dependent non-type parameter types of a partial specialization's own
+    template template parameters (`ttp_nttp_type`, `ttp22_nttp_type`) no longer
+    override `spec_key` during `PartialSpecDeduction`, substitute under
+    `WrittenScope::Before` so repeated types resolve their exact occurrences,
+    and walk through `PartialOrderingTtp` frames into the owning `PartialMatch`
+    key scope (while keeping foreign template template parameters isolated).
+    This eliminates leaked template-level `spec=` rows on matching and
+    non-matching partial specializations, drops `ttp-head` `unaccounted` to 0,
+    and preserves identical `specs()` with keys on and keys off.
+- Dependent field designators (`WP-4256`):
+  - Field designators (`RefRole::Designator`) resolved during template
+    instantiation now record keyed `SubstRef` rows in partial-specialization
+    matching (`unaccounted == 0`) and `SpecRef` rows in ordinary template
+    instantiations (including nested, C99 nested, anonymous-member, and
+    overload-selected designators), `SUBST_DEPENDENT` rows when still dependent
+    (such as inside generic lambdas), `NotReached` marks in empty pack
+    expansions, SFINAE key-scope poisoning or `(unresolved)` rows on failure,
+    and `SpecMiss` backstops when the pattern entry is absent.
+  - BMI declaration-image import repopulates the transient `designators` map
+    from imported `REF_DEPENDENT` `RefRole::Designator` entries so post-import
+    instantiations match replay bit-for-bit. No PCH/BMI format change.
+
 ### Added (WP-4245)
 
 - Substitution-key completeness accounts, stage 1 (`spec/ast.md` §18.14.11):
