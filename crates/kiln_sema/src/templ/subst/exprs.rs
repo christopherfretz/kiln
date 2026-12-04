@@ -127,6 +127,7 @@ impl Substituter<'_, '_, '_> {
         // A dependent name's resolution in this specialization (spec/ast.md
         // §18.9): one test of the switch while nothing is recorded.
         let written = self.sema.written_spec_errors();
+        let saved_expr_nns = self.subst_expr_nns.take();
         let r = if self.written_locs && self.writes_template_args(e) {
             // Its template arguments are written after its name, inside
             // it (spec/sema-templates.md §5.8).
@@ -136,6 +137,8 @@ impl Substituter<'_, '_, '_> {
         } else {
             self.expr_node(e)
         };
+        let expr_nns = self.subst_expr_nns.take().filter(|(p, _)| *p == e).map(|(_, n)| n);
+        self.subst_expr_nns = saved_expr_nns;
         let oper_ops = self.oper_operands.take().filter(|(p, _, _)| *p == e);
         if let Ok(r) = r {
             self.inherit_written_extent(e, r);
@@ -148,7 +151,7 @@ impl Substituter<'_, '_, '_> {
         if let Some(errors) = written {
             match r {
                 Ok(r) => {
-                    self.sema.note_written_spec_expr(e, r);
+                    self.sema.note_written_spec_expr(e, r, expr_nns);
                     let ops = oper_ops.as_ref().map(|(_, buf, n)| &buf[..*n as usize]);
                     self.sema.note_written_spec_oper(e, r, ops);
                 }
@@ -1064,6 +1067,9 @@ impl Substituter<'_, '_, '_> {
                     Some(l) => Some(self.args(l, loc)?),
                     None => None,
                 };
+                if let Some(q) = qual {
+                    self.subst_expr_nns = Some((e, q.nns));
+                }
                 let kw = n.aux() & 2 != 0;
                 let op = self.sema.ast.templates.member_op_loc.get(e).copied().unwrap_or(loc);
                 let r =
@@ -1102,6 +1108,7 @@ impl Substituter<'_, '_, '_> {
                         return Err(err);
                     }
                 };
+                self.subst_expr_nns = Some((e, nns));
                 if let Some(r) = self.ci_member_ref(e, nns, name, (begin, loc), callee) {
                     return Ok(r);
                 }
@@ -1172,7 +1179,12 @@ impl Substituter<'_, '_, '_> {
                         Ok(crate::templ::actions::TemplateIdRef::Type(_)) => {
                             Ok(self.type_template_id_expr(t, nns, name, l, (begin, loc), callee))
                         }
-                        Err(()) => Err(SubstFail),
+                        Err(()) => {
+                            if self.pack.found.is_none() {
+                                self.sema.note_written_spec_expr_unresolved(e, Some(nns));
+                            }
+                            Err(SubstFail)
+                        }
                     };
                 }
                 let Ok(ctx) = self.nns_context(nns, begin) else {
@@ -2908,7 +2920,7 @@ impl Substituter<'_, '_, '_> {
         if let Some(errors) = written {
             match r {
                 Ok(r) => {
-                    self.sema.note_written_spec_expr(c, r);
+                    self.sema.note_written_spec_expr(c, r, None);
                     self.sema.note_written_spec_oper(c, r, None);
                 }
                 Err(_) => self.sema.note_written_spec_failed(c, errors),

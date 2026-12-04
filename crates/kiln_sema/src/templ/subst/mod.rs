@@ -255,6 +255,11 @@ pub struct Substituter<'s, 'a, 'sm> {
     /// to that component rather than dropping it or blaming the terminal name
     /// (WP-4254).
     pub(crate) failed_nns: Option<(Loc, Option<NnsId>)>,
+    /// Substituted nested-name-specifier for the expression `e` currently being
+    /// rebuilt, so `note_written_spec_expr` still records bound prefix rows
+    /// when lookup of the terminal name fails and returns a qualifier-less
+    /// recovery expression (WP-4254).
+    pub(crate) subst_expr_nns: Option<(kiln_ast::ExprId, NnsId)>,
 }
 
 impl std::fmt::Debug for Substituter<'_, '_, '_> {
@@ -318,6 +323,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             enclosing_fns: Vec::new(),
             enclosing_locals_seeded: false,
             failed_nns: None,
+            subst_expr_nns: None,
         }
     }
 

@@ -36,6 +36,30 @@ struct PE<T, requires {
   static constexpr int v = 1;
 };
 
+struct D4 {
+  struct A {
+    struct B {};
+  };
+};
+
+template <class T, bool B> struct PQualLast {
+  static constexpr int v = 0;
+};
+template <class T>
+struct PQualLast<T, requires { T::A::nope; }> {
+  static constexpr int v = 1;
+};
+
+template <class T, bool B> struct PQualCallLast {
+  static constexpr int v = 0;
+};
+template <class T>
+struct PQualCallLast<T, requires { T::A::B::nope(); }> {
+  static constexpr int v = 1;
+};
+
 static_assert(PP<S, false>::v == 1);
 static_assert(PP<int, false>::v == 1);
 static_assert(PE<S, false>::v == 1);
+static_assert(PQualLast<D4, false>::v == 1);
+static_assert(PQualCallLast<D4, false>::v == 1);

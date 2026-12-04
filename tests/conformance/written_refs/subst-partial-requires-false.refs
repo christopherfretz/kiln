@@ -171,6 +171,62 @@
 167:26-167:27  type  'S' -> S@11:8 in=static_assert@167:1
 167:15-167:25  nns  'PMidPrefix' -> PMidPrefix@151:35 in=static_assert@167:1
 167:37-167:38  expr  'v' -> PMidPrefix<S, false>::v@156:24 q=167:15 in=static_assert@167:1
+187:18-187:19  type  'T' -> T@186:17 in=PQualLast@187:8
+187:32-187:33  nns  'T' -> T@186:17 in=PQualLast@187:8
+187:35-187:36  nns  'A' -> (dependent) q=187:32 in=PQualLast@187:8
+187:35-187:36  nns  'A' -> D4::A@173:10 key=partial:PQualLast@187:8<D4, false>
+187:38-187:42  expr  'nope' -> (dependent) q=187:35 in=PQualLast@187:8
+187:38-187:42  expr  'nope' -> (unresolved) key=partial:PQualLast@187:8<D4, false>
+187:8-187:17  spec-target  'PQualLast' -> PQualLast@183:35 in=PQualLast@187:8
+195:22-195:23  type  'T' -> T@194:17 in=PQualCallLast@195:8
+195:36-195:37  nns  'T' -> T@194:17 in=PQualCallLast@195:8
+195:39-195:40  nns  'A' -> (dependent) q=195:36 in=PQualCallLast@195:8
+195:39-195:40  nns  'A' -> D4::A@173:10 key=partial:PQualCallLast@195:8<D4, false>
+195:42-195:43  nns  'B' -> (dependent) q=195:39 in=PQualCallLast@195:8
+195:42-195:43  nns  'B' -> D4::A::B@174:12 key=partial:PQualCallLast@195:8<D4, false>
+195:45-195:49  expr  'nope' -> (dependent) q=195:42 in=PQualCallLast@195:8
+195:45-195:49  expr  'nope' -> (unresolved) key=partial:PQualCallLast@195:8<D4, false>
+195:8-195:21  spec-target  'PQualCallLast' -> PQualCallLast@191:35 in=PQualCallLast@195:8
+203:22-203:23  type  'T' -> T@202:17 in=PQualAddrLast@203:8
+203:37-203:38  nns  'T' -> T@202:17 in=PQualAddrLast@203:8
+203:40-203:41  nns  'A' -> (dependent) q=203:37 in=PQualAddrLast@203:8
+203:40-203:41  nns  'A' -> D4::A@173:10 key=partial:PQualAddrLast@203:8<D4, false>
+203:43-203:47  expr  'nope' -> (dependent) q=203:40 in=PQualAddrLast@203:8
+203:43-203:47  expr  'nope' -> (unresolved) key=partial:PQualAddrLast@203:8<D4, false>
+203:36-203:37  operator  '&' -> (dependent) in=PQualAddrLast@203:8 search=operator&:unqualified+per-instantiation(member,adl) def=0+adl
+203:8-203:21  spec-target  'PQualAddrLast' -> PQualAddrLast@199:35 in=PQualAddrLast@203:8
+211:24-211:25  type  'T' -> T@210:17 in=PQualTypeAsExpr@211:8
+211:38-211:39  nns  'T' -> T@210:17 in=PQualTypeAsExpr@211:8
+211:41-211:42  nns  'A' -> (dependent) q=211:38 in=PQualTypeAsExpr@211:8
+211:41-211:42  nns  'A' -> D4::A@173:10 key=partial:PQualTypeAsExpr@211:8<D4, false>
+211:44-211:45  expr  'w' -> (dependent) q=211:41 in=PQualTypeAsExpr@211:8
+211:44-211:45  expr  'w' -> (unresolved) key=partial:PQualTypeAsExpr@211:8<D4, false>
+211:8-211:23  spec-target  'PQualTypeAsExpr' -> PQualTypeAsExpr@207:35 in=PQualTypeAsExpr@211:8
+219:25-219:26  type  'T' -> T@218:17 in=PQualTmplNnsLast@219:8
+219:39-219:40  nns  'T' -> T@218:17 in=PQualTmplNnsLast@219:8
+219:62-219:63  nns  'T' -> T@218:17 in=PQualTmplNnsLast@219:8
+219:65-219:66  type  'B' -> (dependent) q=219:62 in=PQualTmplNnsLast@219:8
+219:65-219:66  type  'B' -> TAnoc::B@180:10 key=partial:PQualTmplNnsLast@219:8<TAnoc, false>
+219:51-219:52  nns  'A' -> (dependent) q=219:39 in=PQualTmplNnsLast@219:8
+219:51-219:52  nns  'A' -> TAnoc::A@179:29 key=partial:PQualTmplNnsLast@219:8<TAnoc, false>
+219:69-219:70  expr  'v' -> (dependent) q=219:51 in=PQualTmplNnsLast@219:8
+219:69-219:70  expr  'v' -> (unresolved) key=partial:PQualTmplNnsLast@219:8<TAnoc, false>
+219:8-219:24  spec-target  'PQualTmplNnsLast' -> PQualTmplNnsLast@215:35 in=PQualTmplNnsLast@219:8
+223:25-223:27  type  'D4' -> D4@172:8 in=static_assert@223:1
+223:15-223:24  nns  'PQualLast' -> PQualLast@183:35 in=static_assert@223:1
+223:37-223:38  expr  'v' -> PQualLast<D4, false>::v@188:24 q=223:15 in=static_assert@223:1
+224:29-224:31  type  'D4' -> D4@172:8 in=static_assert@224:1
+224:15-224:28  nns  'PQualCallLast' -> PQualCallLast@191:35 in=static_assert@224:1
+224:41-224:42  expr  'v' -> PQualCallLast<D4, false>::v@196:24 q=224:15 in=static_assert@224:1
+225:29-225:31  type  'D4' -> D4@172:8 in=static_assert@225:1
+225:15-225:28  nns  'PQualAddrLast' -> PQualAddrLast@199:35 in=static_assert@225:1
+225:41-225:42  expr  'v' -> PQualAddrLast<D4, false>::v@204:24 q=225:15 in=static_assert@225:1
+226:31-226:33  type  'D4' -> D4@172:8 in=static_assert@226:1
+226:15-226:30  nns  'PQualTypeAsExpr' -> PQualTypeAsExpr@207:35 in=static_assert@226:1
+226:43-226:44  expr  'v' -> PQualTypeAsExpr<D4, false>::v@212:24 q=226:15 in=static_assert@226:1
+227:32-227:37  type  'TAnoc' -> TAnoc@178:8 in=static_assert@227:1
+227:15-227:31  nns  'PQualTmplNnsLast' -> PQualTmplNnsLast@215:35 in=static_assert@227:1
+227:47-227:48  expr  'v' -> PQualTmplNnsLast<TAnoc, false>::v@220:24 q=227:15 in=static_assert@227:1
 keys  key=partial:PCall@89:8<L<S, HasAll>, true> rows=3
 keys  key=partial:PCall@89:8<L<S, HasAll>, true> root[0]=L<S, HasAll>
 keys  key=partial:PCall@89:8<L<S, HasAll>, true> root[1]=requires { }
@@ -231,3 +287,18 @@ keys  key=partial:PP@30:8<S, false> root[1]=requires { }
 keys  key=partial:PP@30:8<int, false> rows=1
 keys  key=partial:PP@30:8<int, false> root[0]=int
 keys  key=partial:PP@30:8<int, false> root[1]=requires { }
+keys  key=partial:PQualAddrLast@203:8<D4, false> rows=2
+keys  key=partial:PQualAddrLast@203:8<D4, false> root[0]=D4
+keys  key=partial:PQualAddrLast@203:8<D4, false> root[1]=requires { }
+keys  key=partial:PQualCallLast@195:8<D4, false> rows=3
+keys  key=partial:PQualCallLast@195:8<D4, false> root[0]=D4
+keys  key=partial:PQualCallLast@195:8<D4, false> root[1]=requires { }
+keys  key=partial:PQualLast@187:8<D4, false> rows=2
+keys  key=partial:PQualLast@187:8<D4, false> root[0]=D4
+keys  key=partial:PQualLast@187:8<D4, false> root[1]=requires { }
+keys  key=partial:PQualTmplNnsLast@219:8<TAnoc, false> rows=3
+keys  key=partial:PQualTmplNnsLast@219:8<TAnoc, false> root[0]=TAnoc
+keys  key=partial:PQualTmplNnsLast@219:8<TAnoc, false> root[1]=requires { }
+keys  key=partial:PQualTypeAsExpr@211:8<D4, false> rows=2
+keys  key=partial:PQualTypeAsExpr@211:8<D4, false> root[0]=D4
+keys  key=partial:PQualTypeAsExpr@211:8<D4, false> root[1]=requires { }

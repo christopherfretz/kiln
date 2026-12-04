@@ -3340,16 +3340,27 @@ int use() {
 const WP4254_HEADER_BODY: &str = "\
 struct S { struct X { int m; }; static constexpr int k = 1; };
 struct S2 { struct X { int m; }; static constexpr int k = 2; };
+struct D4 { struct A { struct B {}; }; };
 template <class T, bool B> struct PP { static constexpr int v = 0; };
 template <class T> struct PP<T, requires { typename T::Nope; typename T::X; T::k; }> {
   static constexpr int v = 1;
 };
+template <class T, bool B> struct PQualLast { static constexpr int v = 0; };
+template <class T> struct PQualLast<T, requires { T::A::nope; }> {
+  static constexpr int v = 1;
+};
+template <class T, bool B> struct PQualCallLast { static constexpr int v = 0; };
+template <class T> struct PQualCallLast<T, requires { T::A::B::nope(); }> {
+  static constexpr int v = 1;
+};
 static_assert(PP<S, false>::v == 1);
+static_assert(PQualLast<D4, false>::v == 1);
 ";
 
 const WP4254_MAIN_BODY: &str = "\
 static_assert(PP<S2, false>::v == 1);
 static_assert(PP<int, false>::v == 1);
+static_assert(PQualCallLast<D4, false>::v == 1);
 ";
 
 /// WP-4254: a partial-specialization match completing through a `false`
@@ -3402,8 +3413,11 @@ fn wp4254_false_requires_partial_match_round_trips_through_pch() {
         "keys on vs off must keep non-key dump identical"
     );
     assert!(
-        direct_on.stdout.contains("key=partial:PP@") && direct_on.stdout.contains("(unresolved)"),
-        "expected committed PartialMatch key with (unresolved) row:\n{}",
+        direct_on.stdout.contains("key=partial:PP@")
+            && direct_on.stdout.contains("-> D4::A@")
+            && direct_on.stdout.contains("-> D4::A::B@")
+            && direct_on.stdout.contains("(unresolved)"),
+        "expected committed PartialMatch keys with bound prefixes and (unresolved) rows:\n{}",
         direct_on.stdout
     );
 
@@ -3513,8 +3527,11 @@ fn wp4254_false_requires_partial_match_round_trips_through_bmi() {
     assert_eq!(via_replay.code, 0, "bmi replay:\n{}", via_replay.stderr);
     assert_eq!(via_bmi.stdout, via_replay.stdout, "BMI vs replay dump parity");
     assert!(
-        via_bmi.stdout.contains("key=partial:PP@") && via_bmi.stdout.contains("(unresolved)"),
-        "expected committed PartialMatch key with (unresolved) row in BMI:\n{}",
+        via_bmi.stdout.contains("key=partial:PP@")
+            && via_bmi.stdout.contains("-> D4::A@")
+            && via_bmi.stdout.contains("-> D4::A::B@")
+            && via_bmi.stdout.contains("(unresolved)"),
+        "expected committed PartialMatch keys with bound prefixes and (unresolved) rows in BMI:\n{}",
         via_bmi.stdout
     );
 }

@@ -12,11 +12,28 @@
 34:3-34:4  nns  'T' -> T@31:17 in=PE@32:8
 34:6-34:13  expr  'missing' -> (dependent) q=34:3 in=PE@32:8
 32:8-32:10  spec-target  'PE' -> PE@28:35 in=PE@32:8
-39:18-39:19  type  'S' -> S@9:8 in=static_assert@39:1
-39:15-39:17  nns  'PP' -> PP@16:35 in=static_assert@39:1
-39:29-39:30  expr  'v' -> PP<S, false>::v@25:24 q=39:15 in=static_assert@39:1
-40:15-40:17  nns  'PP' -> PP@16:35 in=static_assert@40:1
-40:31-40:32  expr  'v' -> PP<int, false>::v@25:24 q=40:15 in=static_assert@40:1
-41:18-41:19  type  'S' -> S@9:8 in=static_assert@41:1
-41:15-41:17  nns  'PE' -> PE@28:35 in=static_assert@41:1
-41:29-41:30  expr  'v' -> PE<S, false>::v@36:24 q=41:15 in=static_assert@41:1
+49:18-49:19  type  'T' -> T@48:17 in=PQualLast@49:8
+49:32-49:33  nns  'T' -> T@48:17 in=PQualLast@49:8
+49:35-49:36  nns  'A' -> (dependent) q=49:32 in=PQualLast@49:8
+49:38-49:42  expr  'nope' -> (dependent) q=49:35 in=PQualLast@49:8
+49:8-49:17  spec-target  'PQualLast' -> PQualLast@45:35 in=PQualLast@49:8
+57:22-57:23  type  'T' -> T@56:17 in=PQualCallLast@57:8
+57:36-57:37  nns  'T' -> T@56:17 in=PQualCallLast@57:8
+57:39-57:40  nns  'A' -> (dependent) q=57:36 in=PQualCallLast@57:8
+57:42-57:43  nns  'B' -> (dependent) q=57:39 in=PQualCallLast@57:8
+57:45-57:49  expr  'nope' -> (dependent) q=57:42 in=PQualCallLast@57:8
+57:8-57:21  spec-target  'PQualCallLast' -> PQualCallLast@53:35 in=PQualCallLast@57:8
+61:18-61:19  type  'S' -> S@9:8 in=static_assert@61:1
+61:15-61:17  nns  'PP' -> PP@16:35 in=static_assert@61:1
+61:29-61:30  expr  'v' -> PP<S, false>::v@25:24 q=61:15 in=static_assert@61:1
+62:15-62:17  nns  'PP' -> PP@16:35 in=static_assert@62:1
+62:31-62:32  expr  'v' -> PP<int, false>::v@25:24 q=62:15 in=static_assert@62:1
+63:18-63:19  type  'S' -> S@9:8 in=static_assert@63:1
+63:15-63:17  nns  'PE' -> PE@28:35 in=static_assert@63:1
+63:29-63:30  expr  'v' -> PE<S, false>::v@36:24 q=63:15 in=static_assert@63:1
+64:25-64:27  type  'D4' -> D4@39:8 in=static_assert@64:1
+64:15-64:24  nns  'PQualLast' -> PQualLast@45:35 in=static_assert@64:1
+64:37-64:38  expr  'v' -> PQualLast<D4, false>::v@50:24 q=64:15 in=static_assert@64:1
+65:29-65:31  type  'D4' -> D4@39:8 in=static_assert@65:1
+65:15-65:28  nns  'PQualCallLast' -> PQualCallLast@53:35 in=static_assert@65:1
+65:41-65:42  expr  'v' -> PQualCallLast<D4, false>::v@58:24 q=65:15 in=static_assert@65:1

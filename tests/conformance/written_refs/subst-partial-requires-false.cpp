@@ -165,3 +165,63 @@ static_assert(PMidExpr<int, false>::v == 1);
 static_assert(PMidTmplExpr<S, false>::v == 1);
 static_assert(PMidTmplExpr<int, false>::v == 1);
 static_assert(PMidPrefix<S, false>::v == 1);
+
+// 6. Qualified expressions failing on their LAST component (H3: bound prefix
+//    components keep their resolved rows beside the terminal `(unresolved)`
+//    row).
+struct D4 {
+  struct A {
+    struct B {};
+    using w = int;
+  };
+};
+struct TAnoc {
+  template <class U> struct A {};
+  struct B {};
+};
+
+template <class T, bool B> struct PQualLast {
+  static constexpr int v = 0;
+};
+template <class T>
+struct PQualLast<T, requires { T::A::nope; }> {
+  static constexpr int v = 1;
+};
+
+template <class T, bool B> struct PQualCallLast {
+  static constexpr int v = 0;
+};
+template <class T>
+struct PQualCallLast<T, requires { T::A::B::nope(); }> {
+  static constexpr int v = 1;
+};
+
+template <class T, bool B> struct PQualAddrLast {
+  static constexpr int v = 0;
+};
+template <class T>
+struct PQualAddrLast<T, requires { &T::A::nope; }> {
+  static constexpr int v = 1;
+};
+
+template <class T, bool B> struct PQualTypeAsExpr {
+  static constexpr int v = 0;
+};
+template <class T>
+struct PQualTypeAsExpr<T, requires { T::A::w; }> {
+  static constexpr int v = 1;
+};
+
+template <class T, bool B> struct PQualTmplNnsLast {
+  static constexpr int v = 0;
+};
+template <class T>
+struct PQualTmplNnsLast<T, requires { T::template A<typename T::B>::v; }> {
+  static constexpr int v = 1;
+};
+
+static_assert(PQualLast<D4, false>::v == 1);
+static_assert(PQualCallLast<D4, false>::v == 1);
+static_assert(PQualAddrLast<D4, false>::v == 1);
+static_assert(PQualTypeAsExpr<D4, false>::v == 1);
+static_assert(PQualTmplNnsLast<TAnoc, false>::v == 1);

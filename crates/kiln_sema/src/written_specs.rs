@@ -407,7 +407,12 @@ impl Sema<'_, '_> {
     /// `rebuilt`: when `pattern` is a dependent name's node, records what
     /// it resolved to in the current specialization (§18.9.4). Callers
     /// test `WrittenRefs::has_pattern_nodes` first.
-    pub(crate) fn note_written_spec_expr(&mut self, pattern: ExprId, rebuilt: ExprId) {
+    pub(crate) fn note_written_spec_expr(
+        &mut self,
+        pattern: ExprId,
+        rebuilt: ExprId,
+        fallback_nns: Option<NnsId>,
+    ) {
         if rebuilt == pattern {
             return;
         }
@@ -482,7 +487,7 @@ impl Sema<'_, '_> {
                         self.note_written_spec_qualifiers(
                             w,
                             RowKeys { spec: None, key: Some(k), miss: None },
-                            nns,
+                            nns.or(fallback_nns),
                         );
                     }
                 }
