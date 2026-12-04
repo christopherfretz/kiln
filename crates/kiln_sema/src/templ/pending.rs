@@ -121,23 +121,25 @@ impl Sema<'_, '_> {
     /// while draining ([temp.point]/7: the end of the TU is a point of
     /// instantiation of every specialization).
     pub fn end_of_tu_instantiations(&mut self) {
-        self.inst.at_end_of_tu = true;
-        // clang `ActOnEndOfTranslationUnit`: the used vtables' virtual
-        // members, then the pending instantiations, until neither adds
-        // more (class/virtual/used.rs).
-        loop {
-            self.define_used_vtables();
-            if self.instantiation_stopped() {
-                break;
-            }
-            if self.inst.pending.is_empty() {
-                if self.vtable_uses.is_empty() {
+        self.with_tu_diagnostic_frame(|s| {
+            s.inst.at_end_of_tu = true;
+            // clang `ActOnEndOfTranslationUnit`: the used vtables' virtual
+            // members, then the pending instantiations, until neither adds
+            // more (class/virtual/used.rs).
+            loop {
+                s.define_used_vtables();
+                if s.instantiation_stopped() {
                     break;
                 }
-                continue;
+                if s.inst.pending.is_empty() {
+                    if s.vtable_uses.is_empty() {
+                        break;
+                    }
+                    continue;
+                }
+                s.drain_pending_instantiations();
             }
-            self.drain_pending_instantiations();
-        }
+        });
     }
 
     /// clang `PerformPendingInstantiations` at the end of the TU, where

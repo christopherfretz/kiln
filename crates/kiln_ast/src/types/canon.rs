@@ -707,7 +707,17 @@ impl TypeContext {
             flags |= match exc {
                 ExcSpec::NoexceptExpr { value: NoexceptValue::Dependent(p), .. }
                 | ExcSpec::DependentNoexcept(p) => {
-                    sem(self.profile_flags(p)) | TypeFlags::DEPENDENT_INSTANTIATION
+                    if self.opts.noexcept_in_type {
+                        sem(self.profile_flags(p)) | TypeFlags::DEPENDENT_INSTANTIATION
+                    } else {
+                        // Before C++17 the exception specification is not part of the
+                        // canonical function type, so a dependent `noexcept(expr)` makes
+                        // the function type instantiation-dependent (not dependent), as
+                        // in clang: substitution still instantiates it and mangling emits
+                        // `DO <expr> E`, while canonical type identity ignores it (WP-4238).
+                        self.profile_flags(p).without(TypeFlags::SUGAR | TypeFlags::DEPENDENT)
+                            | TypeFlags::INSTANTIATION_DEPENDENT
+                    }
                 }
                 _ => TypeFlags::NONE,
             };
@@ -726,7 +736,14 @@ impl TypeContext {
                     && cinfo == info
                     && cexc == exc
                     && extra_flags == TypeFlags::NONE;
-                (!same).then(|| Self::uq(ctx.function(cret, &cparams, cinfo, cexc)))
+                (!same).then(|| {
+                    let c = Self::uq(ctx.function(cret, &cparams, cinfo, cexc));
+                    if let ExcSpec::NoexceptExpr { expr, value: NoexceptValue::Dependent(_) } = exc
+                    {
+                        ctx.note_expr_origin(c.ty(), expr);
+                    }
+                    c
+                })
             })
         };
         if !self.opts.noexcept_in_type
@@ -1000,7 +1017,9 @@ impl TypeContext {
             let nf = self.template_name_flags(name);
             let af = self.arg_list_flags(args);
             let mut flags = (nf & TypeFlags::UNEXPANDED_PACK) | af.without(TypeFlags::DEPENDENT);
-            if underlying.is_none() && (nf | af).intersects(TypeFlags::DEPENDENT_INSTANTIATION) {
+            if let Some(u) = underlying {
+                flags |= self.qflags(u);
+            } else if (nf | af).intersects(TypeFlags::DEPENDENT_INSTANTIATION) {
                 flags |= TypeFlags::DEPENDENT_INSTANTIATION;
             }
             let key = Key::triple(

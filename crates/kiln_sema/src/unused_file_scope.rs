@@ -83,11 +83,7 @@ impl Sema<'_, '_> {
                 .iter()
                 .copied()
                 .find(|&r| self.ast.is_var_definition(r))
-                .or_else(|| {
-                    redecls.iter().copied().find(|&r| {
-                        self.is_member_spec_declaration(r) && !self.ast.is_in_class_static(r)
-                    })
-                })
+                .or_else(|| redecls.iter().copied().find(|&r| self.is_member_spec_declaration(r)))
                 .unwrap_or(first);
             let n = *self.ast.decls.get(at);
             let msg = match kind {
@@ -250,6 +246,7 @@ impl Sema<'_, '_> {
 
     /// clang `isMainFileLoc`: `loc` (its expansion) is in the main file,
     /// not in an included one.
+    #[expect(clippy::disallowed_methods, reason = "position: diagnostic text")]
     pub(crate) fn in_main_file(&self, loc: kiln_source::Loc) -> bool {
         let sm = self.diags.sm();
         let e = sm.expansion_loc(loc);

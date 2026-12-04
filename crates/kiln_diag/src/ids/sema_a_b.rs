@@ -293,6 +293,13 @@ sema_auto_var_partial_spec_in_own_initializer = Error (2) "variable template par
 sema_auto_var_requires_init = Error (2) "declaration of variable '{0}' with deduced type {1} requires an initializer";
 sema_auto_var_template_in_own_initializer = Error (2) "variable template '{0}' declared with deduced type {1} cannot appear in its own initializer";
 sema_auto_var_template_spec_depends_on_itself = Error (2) "the type of variable template specialization '{0}' declared with deduced type {1} depends on itself";
+// WP-4306: clang `handleAvailabilityAttr` / `mergeAvailabilityAttr`.
+sema_availability_environment = Error (0) "unexpected parameter 'environment' in availability attribute, not permitted in C/C++";
+sema_availability_fuchsia_minor = Warning [Availability] (0) "Fuchsia API Level prohibits specifying a minor or sub-minor version";
+sema_availability_mismatch = Warning [Availability] (0) "availability does not match previous declaration";
+sema_availability_ordering = Warning [Availability] (5) "feature cannot be {0:introduced|deprecated|obsoleted} in {1} version {2} before it was {3:introduced|deprecated|obsoleted} in version {4}; attribute ignored";
+sema_availability_swift = Warning [Availability] (0) "only 'unavailable' and 'deprecated' are supported for Swift availability";
+sema_availability_unknown_platform = Warning [Availability] (1) "unknown platform {0} in availability macro";
 sema_await_suspend_invalid_return_type = Error (1) "return type of 'await_suspend' is required to be 'void' or 'bool' (have {0})";
 sema_bad_cast_incomplete = Error (1) "{0} is an incomplete type";
 sema_bad_cast_qualifiers_away = Error (3) "{0:const_cast|static_cast|reinterpret_cast|dynamic_cast|C-style cast|functional-style cast} from {1} to {2} casts away qualifiers";

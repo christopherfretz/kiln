@@ -49,6 +49,8 @@ pub(crate) enum WrittenSide {
     Leading(DeclId),
     /// The nearest occurrence at or after the bound.
     After,
+    /// The next occurrence inside an alignment specifier, in expansion order.
+    Alignment,
 }
 
 /// The declaration-level occurrence rule in force for one anchor
@@ -173,6 +175,21 @@ impl Sema<'_, '_> {
             function = source;
         }
         function
+    }
+
+    /// Extends translation-unit order with positions inside an expansion.
+    /// Two uses of one macro argument have different positions in the
+    /// replacement list, even with the same spelling.
+    pub(crate) fn alignment_loc_order(&self, mut loc: Loc) -> Vec<u32> {
+        let sm = self.diags.sm();
+        let mut order = kiln_ast::decl_order::tu_position(sm, loc);
+        let depth = order.len();
+        while let Some(entry) = sm.expansion_info(loc) {
+            order.push(loc.to_raw());
+            loc = entry.expansion.lo;
+        }
+        order[depth..].reverse();
+        order
     }
 
     /// Keeps the partial's written template-id separate from its body.
@@ -344,6 +361,19 @@ impl Sema<'_, '_> {
                 WrittenSide::After => v
                     .get(v.partition_point(|&l| l < sc.bound))
                     .filter(|&&l| !sc.limit.is_valid() || l <= sc.limit),
+                WrittenSide::Alignment => {
+                    let start = self.alignment_loc_order(sc.bound);
+                    let end = sc.limit.is_valid().then(|| self.alignment_loc_order(sc.limit));
+                    return v
+                        .iter()
+                        .copied()
+                        .map(|at| (self.alignment_loc_order(at), at))
+                        .filter(|(pos, _)| {
+                            start <= *pos && end.as_ref().is_none_or(|end| pos < end)
+                        })
+                        .min()
+                        .map_or(anchor, |(_, at)| at);
+                }
             };
             if let Some(&l) = found {
                 return l;

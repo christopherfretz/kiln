@@ -8,6 +8,7 @@
 
 mod asm;
 mod attr;
+mod attr_availability;
 mod attr_pragma;
 mod class;
 pub mod clause_extent;
@@ -61,6 +62,8 @@ pub use kiln_sema::session::{
 };
 pub use kiln_sema::{HostCalls, HostError, HostOut};
 pub use parser::{PExpr, Parser};
+#[doc(hidden)]
+pub use pragma::wrap_differential_parse_pragmas;
 pub use stmt_extents::StmtExtents;
 pub use tentative::TypeIdContext;
 pub use token_table::{TokenRow, TokenTable};
@@ -138,6 +141,9 @@ pub struct ParseOptions {
     pub sve: bool,
     /// `-msve-vector-bits=N` ([`kiln_sema::Sema::sve_vector_bits`]).
     pub sve_vector_bits: Option<u32>,
+    /// The target's platform of clang's `availability` attribute and its
+    /// version ([`kiln_ast::Ast::availability_target`]).
+    pub availability_target: Option<(&'static str, kiln_ast::availability::Version)>,
     /// The `AArch64` CPU names ([`kiln_sema::Sema::aarch64_cpu_valid`]).
     pub aarch64_cpu_valid: fn(&str, bool) -> bool,
     /// The `AArch64` module features ([`kiln_sema::Sema::target_features`]).
@@ -274,6 +280,7 @@ impl Default for ParseOptions {
             complex_promoted: false,
             sve: false,
             sve_vector_bits: None,
+            availability_target: None,
             aarch64_cpu_valid: |_, _| true,
             target_features: Vec::new(),
             x86_features: Vec::new(),
@@ -402,6 +409,23 @@ pub struct ParsedTu {
     /// token the parser split as its pieces. For
     /// [`continue_preprocessed`], the tokens after the prefix.
     pub token_table: Option<TokenTable>,
+    /// Declaration-entry/exit ambient-state log recorded when §19 declaration
+    /// extents are enabled (default empty otherwise; WP-3994, Rule A-sample).
+    pub ambient_log: kiln_sema::AmbientLog,
+    /// Rule A-pattern debug counter: `Sema::ambient()` reads while an
+    /// instantiation frame was active (counted, not asserted, in r5).
+    pub ambient_in_inst_reads: u64,
+    /// Rule C-sema semantic coordinate reads logged when §19 declaration
+    /// extents are enabled (empty otherwise; WP-3994).
+    pub pos_reads: Vec<kiln_sema::PosRead>,
+    /// Per-declaration semantic answer log recorded while checking
+    /// declarations when §19 declaration extents are enabled
+    /// (spec/ast.md §4.3.3, WP-3994 r7).
+    pub answers: kiln_ast::exact_map::AnswerLog,
+    /// `ORDERED` pragmas (`#pragma weak`, `#pragma redefine_extname`) recorded
+    /// in TU order when §19 declaration extents are enabled (empty otherwise;
+    /// WP-3994).
+    pub ordered_pragmas: Vec<kiln_sema::OrderedPragmaEvent>,
 }
 
 impl ParsedTu {
@@ -503,6 +527,7 @@ fn configure(s: &mut Sema<'_, '_>, opts: &ParseOptions) {
     s.complex_promoted = opts.complex_promoted;
     s.sve = opts.sve;
     s.sve_vector_bits = opts.sve_vector_bits;
+    s.ast.availability_target = opts.availability_target;
     s.aarch64_cpu_valid = opts.aarch64_cpu_valid;
     s.target_features.clone_from(&opts.target_features);
     s.x86_features.clone_from(&opts.x86_features);
@@ -695,7 +720,10 @@ fn finish_tu<'a, 'sm>(
     main: &str,
     opts: &ParseOptions,
 ) -> (ParsedTu, Preprocessor<'sm, 'a>) {
-    let (mut s, mut src) = p.finish();
+    let (mut s, mut src, ambient_log, ordered_pragmas) = p.finish_with_exact_logs();
+    let ambient_in_inst_reads = s.ambient_in_inst_reads();
+    let pos_reads = s.take_pos_reads();
+    let answers = s.take_answers();
     // The directive index of the lookup-time marks (spec/ast.md §18.17.3).
     s.ast.build_ref_directives();
     // The silent-failure marks are final now (spec/ast.md §4.1).
@@ -759,6 +787,11 @@ fn finish_tu<'a, 'sm>(
         image_census,
         tokens,
         token_table,
+        ambient_log,
+        ambient_in_inst_reads,
+        pos_reads,
+        answers,
+        ordered_pragmas,
     };
     (tu, src.into_preprocessor())
 }
@@ -875,6 +908,9 @@ pub fn continue_preprocessed<'a, 'sm>(
     p.s.set_written_ref_marks(opts.written_ref_marks);
     // The consumer records its own facts (spec/ast.md §25.5).
     p.s.ast.static_init_facts = opts.static_init_facts;
+    // The consumer's target decides availability (spec/sema.md
+    // "Availability").
+    p.s.ast.availability_target = opts.availability_target;
     // The consumer records from its own options; a restored prefix's
     // strings have no records (spec/ast.md §24.6, stage A).
     p.s.ast.fn_names.set_on(opts.fn_names);

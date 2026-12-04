@@ -248,9 +248,11 @@ ops! {
     // (`u32::MAX`: none) receives the covariant return adjustment as
     // `VCall`'s does (0 for a non-virtual function)
     MpFn = 4,
-    // [a, b]: the operands of an equality comparison of pointers to
-    // member function: unspecified, so not constant, when either is a
-    // pointer to a virtual function ([expr.eq]/4.3, WP-948)
+    // [a, b]: the operands of an equality comparison (aux 0) or boolean
+    // conversion (aux 1, `b` = 0) of pointers to member function:
+    // non-constant when either operand names a weak member (clang
+    // `CheckMemberPointerComparison` / `EvalMemberPointerAsBool`, WP-4376),
+    // or (aux 0, both non-null) a virtual function ([expr.eq]/4.3, WP-948)
     MpCmp = 2,
     // [p, type]: binding a reference variable to the `type` object at `p`
     // (clang 22 `EvaluateVarDecl`): a pointer past the end of its object

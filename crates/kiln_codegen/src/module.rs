@@ -123,6 +123,14 @@ impl Sig {
     }
 }
 
+/// Whether dynamic global variable initializers in this unit are emitted
+/// eagerly or deferred into `to_emit` until `emit_deferred` (WP-4144, WP-4239).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ModuleVarInitMode {
+    Eager,
+    Deferred,
+}
+
 /// A definition to emit (clang `DeferredDeclsToEmit` entry).
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Def {
@@ -130,6 +138,9 @@ pub(crate) enum Def {
     Decl(DeclId),
     /// One variant of a constructor or destructor definition.
     Structor(DeclId, mangle::Structor),
+    /// A dynamic global variable initializer deferred into `to_emit` in a
+    /// named module unit (`__cxx_global_var_init`, WP-4144 / WP-4239).
+    VarInit(DeclId, GlobalId, bool),
 }
 
 /// Module emission state.
@@ -151,6 +162,9 @@ pub(crate) struct Cg<'a> {
     /// Functions declared for an `optnone` declaration: neither they nor
     /// their call sites get the `-Os`/`-Oz` size attributes.
     pub optnone_fns: FxHashSet<FuncId>,
+    /// Functions with `"dontcall-error"` / `"dontcall-warn"` (GNU `error`
+    /// / `warning`; WP-4308): their direct calls carry `!srcloc`.
+    pub dontcall_fns: FxHashSet<FuncId>,
     /// Functions declared for a declaration with a `no_builtin` attribute
     /// (its first declaration): their call sites carry its
     /// `"no-builtin*"` attributes ([`Self::call_size_attrs`]; WP-808).
@@ -361,6 +375,11 @@ pub(crate) struct Cg<'a> {
     pub anon: mangle::AnonIds,
     /// Dynamic initialization of static-storage variables.
     pub gi: crate::global_init::GlobalInits,
+    /// Whether dynamic global variable initializers in this named module unit
+    /// are deferred into `to_emit` until `emit_deferred`, matching clang's
+    /// `DeferredDeclsToEmit` ordering and `$_N` lambda ordinals (WP-4144,
+    /// WP-4239). Switched to `Eager` once `emit_deferred` begins.
+    module_var_inits: ModuleVarInitMode,
     /// TBAA node caches (`!tbaa`, `!tbaa.struct`).
     pub tbaa: crate::tbaa::TbaaCache,
     /// `annotate` attribute state (WP-1113).
@@ -439,6 +458,7 @@ impl<'a> Cg<'a> {
             c_sig_decl: FxHashMap::default(),
             nounwind: FxHashMap::default(),
             optnone_fns: FxHashSet::default(),
+            dontcall_fns: FxHashSet::default(),
             nba_fns: FxHashMap::default(),
             gvars: FxHashMap::default(),
             main_header_units: if ast.modules.active {
@@ -524,6 +544,18 @@ impl<'a> Cg<'a> {
             diags: Vec::new(),
             f: Fx::empty(),
             gi: crate::global_init::GlobalInits::default(),
+            module_var_inits: if ast.modules.active
+                && ast.modules.units.first().is_some_and(|u| {
+                    if opts.clang_compat >= 22 {
+                        u.kind.is_named()
+                    } else {
+                        u.kind == kiln_ast::modules::UnitKind::Implementation
+                    }
+                }) {
+                ModuleVarInitMode::Deferred
+            } else {
+                ModuleVarInitMode::Eager
+            },
             cov: crate::coverage::records::CovModule::default(),
             anon: mangle::AnonIds::with_reflection_mangling(opts.reflection_mangling)
                 .with_clang_compat(opts.clang_compat),
@@ -651,6 +683,7 @@ impl<'a> Cg<'a> {
         self.emit_key_function_vtables()?;
         self.emit_end_of_tu_instantiations()?;
         self.emit_remaining_local_inline_defs()?;
+        self.module_var_inits = ModuleVarInitMode::Eager;
         self.emit_deferred()?;
         if !self.imported_explicit_vtables.is_empty() {
             self.emit_imported_explicit_vtables()?;
@@ -1869,6 +1902,13 @@ impl<'a> Cg<'a> {
                     }
                     continue;
                 }
+                Def::VarInit(d, g, perform) => {
+                    self.emit_var_init_fn(d, g, perform)?;
+                    if !self.to_emit.is_empty() || !self.deferred_vtables.is_empty() {
+                        self.emit_deferred()?;
+                    }
+                    continue;
+                }
             };
             let first = self.ast.first(d);
             if self.ast.decls.get(d).kind() == DeclKind::Var {
@@ -1992,16 +2032,18 @@ impl<'a> Cg<'a> {
         }
         ast.redecls_of(first).find(|&r| {
             let n = ast.decls.get(r);
+            let defines = ast.is_var_definition(r)
+                || ast.spec_info(r).is_some_and(|(_, i)| {
+                    i.kind == SpecKind::ImplicitInstantiation && !ast.is_in_class_static(i.from)
+                });
             !n.has(DeclFlags::INVALID)
                 && !n.has(DeclFlags::DEPENDENT_CTX)
                 && (self.discardable_var(r) || !self.owned_by_imported_unit(r))
-                && ast.decls.var(r).is_some_and(|v| {
-                    let is_var_tmpl_spec =
-                        matches!(v.templ.get(), Some((TemplLinkKind::Specialization, _)));
-                    (ast.is_var_definition(r) || is_var_tmpl_spec)
-                        && (v.init.is_some() || (ast.is_in_class_static(r) && v.spec.is_inline()))
-                        && !matches!(v.templ.get(), Some((TemplLinkKind::Pattern, _)))
-                })
+                && defines
+                && ast
+                    .decls
+                    .var(r)
+                    .is_some_and(|v| !matches!(v.templ.get(), Some((TemplLinkKind::Pattern, _))))
         })
     }
 
@@ -2390,9 +2432,30 @@ impl<'a> Cg<'a> {
             let s = mangle::decl_name(ast, d);
             if s.is_empty() { "anon".to_owned() } else { s }
         };
+        let parent_of = |x: DeclId| {
+            let n = ast.decls.get(x);
+            match n.kind() {
+                // A namespace reopened through an inline namespace set prints
+                // under its lexical parent, as clang's `printQualifiedName`
+                // does (`struct.A::R::U`, spec/sema.md §4.6).
+                DeclKind::Namespace => ast.decls.lexical_ctx(x).or(n.ctx()),
+                // A non-template tag with a definition prints under its
+                // definition's semantic context (`struct.L::C`, not
+                // `struct.L::v1::C`; WP-4292). `ast.definition(x)` returns
+                // `Some(x)` when `x` has no redeclaration group (and `None`
+                // when a redeclaration group has no definition).
+                DeclKind::CXXRecord | DeclKind::Enum
+                    if ast.described_template(x).is_none() && ast.spec_info(x).is_none() =>
+                {
+                    let def = ast.definition(x).unwrap_or(x);
+                    ast.decls.get(def).ctx()
+                }
+                _ => n.ctx(),
+            }
+        };
         // clang `printQualifiedName` on a function-local declaration
         // prints only its name.
-        let mut ctx = ast.decls.get(d).ctx();
+        let mut ctx = parent_of(d);
         while let Some(c) = ctx {
             match ast.decls.get(c).kind() {
                 DeclKind::LinkageSpec | DeclKind::Export => ctx = ast.decls.get(c).ctx(),
@@ -2401,7 +2464,7 @@ impl<'a> Cg<'a> {
             }
         }
         let mut parts = vec![leaf()];
-        let mut cur = ast.decls.get(d).ctx();
+        let mut cur = parent_of(d);
         while let Some(x) = cur {
             let n = ast.decls.get(x);
             match n.kind() {
@@ -2445,13 +2508,7 @@ impl<'a> Cg<'a> {
                     });
                 }
             }
-            // A namespace reopened through an inline namespace set prints
-            // under its lexical parent, as clang's `printQualifiedName`
-            // does (`struct.A::R::U`, spec/sema.md §4.6).
-            cur = match n.kind() {
-                DeclKind::Namespace => ast.decls.lexical_ctx(x).or(n.ctx()),
-                _ => n.ctx(),
-            };
+            cur = parent_of(x);
         }
         parts.reverse();
         parts.join("::")
@@ -3188,6 +3245,27 @@ impl<'a> Cg<'a> {
         names.split(',').any(|n| n == "*" || Some(n) == name)
     }
 
+    /// clang `SetFunctionAttributes` for a function with an `ErrorAttr`
+    /// (GNU `error` / `warning`, inherited from any redeclaration or the
+    /// instantiated pattern; WP-4308): `"dontcall-error"` /
+    /// `"dontcall-warn"` with the message, on its declaration and its
+    /// definition alike. Returns whether `d` has one.
+    pub(crate) fn dontcall_attr(&self, d: DeclId, out: &mut Vec<Attr>) -> bool {
+        use kiln_ast::attr::{AttrKind as K, AttrNode};
+        let Some(n) = self.ast.inherited_attr(d, K::ERROR) else { return false };
+        let Some(lit) = <kiln_ast::ids::StringLitId as kiln_ast::ids::RawId>::from_raw(n.a) else {
+            return false;
+        };
+        let msg = String::from_utf8_lossy(self.ast.strings.bytes(lit));
+        let key = if n.flags & AttrNode::ERROR_IS_WARNING != 0 {
+            "dontcall-warn"
+        } else {
+            "dontcall-error"
+        };
+        out.push(Attr::string(key, &msg));
+        true
+    }
+
     /// The function attributes of clang `addNoBuiltinAttributes`, on a
     /// declaration, a definition and a call site alike, for function `d`
     /// (`None`: a helper without a declaration, or an indirect call):
@@ -3464,6 +3542,10 @@ impl<'a> Cg<'a> {
         }
         self.ann_note_fn(&name, first);
         self.fns.insert(first, f);
+        // Its calls carry `!srcloc` (WP-4308), known before any is emitted.
+        if ast.inherited_attr(first, kiln_ast::attr::AttrKind::ERROR).is_some() {
+            self.dontcall_fns.insert(f);
+        }
         if let Some(def) = self.deferred.remove(&first) {
             if self.read_with_imported_body(def) {
                 // clang reads this part of the imported body only now
@@ -3796,6 +3878,9 @@ impl<'a> Cg<'a> {
             fa.push(Attr::Flag(AttrKind::NonLazyBind));
         }
         self.target_attrs_of(&mut fa, Some(first));
+        if self.dontcall_attr(first, &mut fa) {
+            self.dontcall_fns.insert(f);
+        }
         let optnone = self.has_fn_attr(first, kiln_ast::attr::AttrKind::OPTNONE);
         if optnone {
             strip_size_attrs(&mut fa);
@@ -3930,6 +4015,9 @@ impl<'a> Cg<'a> {
             a.push(Attr::Flag(AttrKind::OptimizeNone));
         }
         a.extend(extra);
+        if let Some(d) = decl {
+            self.dontcall_attr(d, &mut a);
+        }
         self.def_attrs(&mut a);
         self.vscale_attr(&mut a, decl);
         self.target_attrs_of(&mut a, decl);
@@ -4459,7 +4547,12 @@ impl<'a> Cg<'a> {
         self.add_global_annotations(d, gval(g))?;
         self.note_used_attrs(d, gval(g));
         if needs_init || needs_dtor {
-            self.emit_var_init_fn(d, g, needs_init)?;
+            if self.module_var_inits == ModuleVarInitMode::Deferred {
+                self.to_emit.push(Def::VarInit(d, g, needs_init));
+                self.reserve_module_var_init_slot(first, d);
+            } else {
+                self.emit_var_init_fn(d, g, needs_init)?;
+            }
         }
         self.di_global_var(d, g);
         Ok(())

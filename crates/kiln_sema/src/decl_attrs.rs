@@ -35,6 +35,7 @@ pub(crate) fn attr_name(node: &AttrNode) -> Option<&'static str> {
         AttrKind::UNINITIALIZED => "uninitialized",
         AttrKind::DEPRECATED => "deprecated",
         AttrKind::UNAVAILABLE => "unavailable",
+        AttrKind::AVAILABILITY => "availability",
         AttrKind::REQUIRE_CONSTANT_INIT => "require_constant_initialization",
         AttrKind::ANNOTATE => "annotate",
         AttrKind::FALLTHROUGH => "fallthrough",
@@ -91,6 +92,8 @@ pub(crate) fn attr_name(node: &AttrNode) -> Option<&'static str> {
         AttrKind::CODE_MODEL => "model",
         AttrKind::X86_INTERRUPT => "interrupt",
         AttrKind::WEAK_IMPORT => "weak_import",
+        AttrKind::ERROR if node.flags & AttrNode::ERROR_IS_WARNING != 0 => "warning",
+        AttrKind::ERROR => "error",
         AttrKind::RETURNS_TWICE => "returns_twice",
         AttrKind::MUSTTAIL => "musttail",
         AttrKind::TRANSPARENT_UNION => "transparent_union",
@@ -569,6 +572,7 @@ impl Sema<'_, '_> {
         }
         self.check_tls_model_attrs(d, attrs);
         self.check_code_model_attrs(d, attrs);
+        self.check_error_attrs(d, attrs);
         self.check_visibility_attrs(d, attrs);
         self.check_weak_attrs(d, attrs);
         self.check_selectany_attrs(d, attrs);
@@ -595,6 +599,7 @@ impl Sema<'_, '_> {
         self.check_mutual_exclusions(d, attrs);
         self.check_fmv_attrs(d, attrs);
         self.check_new_attrs_after_def(d, attrs, false);
+        self.merge_availability_attrs(d, attrs);
         self.unify_fn_section(d, attrs);
         self.check_no_builtin_attrs(d, attrs);
         self.check_pure_const(d, attrs);
@@ -1006,6 +1011,8 @@ impl Sema<'_, '_> {
             AttrKind::PREFERRED_NAME => self.check_preferred_name(d, node),
             // clang `handleDeprecatedAttr`: not (yet) on a
             // using-declaration.
+            // clang `handleAvailabilityAttr` (WP-4306).
+            AttrKind::AVAILABILITY => self.check_availability_subject(kind, node),
             AttrKind::DEPRECATED if kind == DeclKind::Using => {
                 let msg = self
                     .diag(DiagId::sema_attribute_no_effect_on_using, node.loc)

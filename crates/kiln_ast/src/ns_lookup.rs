@@ -41,6 +41,11 @@ use crate::written_refs::{
     ElaboratedOutcome, ElaboratedUse, QualLink, RefRole, RefUdirPath, WrittenRefId,
 };
 
+#[path = "ns_lookup_exact.rs"]
+mod exact;
+pub use exact::{DeclarativeSpelling, NamespaceLookupAt, PositionedLookup, RequalTag};
+use exact::{ExactPositions, LookupLimit};
+
 /// The bound on every walk up a chain of enclosing namespaces (a
 /// counterfactual re-homing can make a cycle).
 const CHAIN_BOUND: usize = 4096;
@@ -953,6 +958,8 @@ impl StableOpts {
 pub(crate) struct View<'a, 'c> {
     pub(crate) ast: &'a Ast,
     pub(crate) cf: &'c NsCounterfactual<'c>,
+    /// Source order and known placements for an exact-site lookup.
+    exact: Option<Box<ExactPositions<'a>>>,
     /// `new_ns` or `rehome_ns` is not empty: the namespace tree (and with
     /// it the inline namespace sets) differs from the unit's.
     pub(crate) layout: bool,
@@ -1329,7 +1336,7 @@ type StableMemo = RefCell<HashMap<(DeclId, NsRef, StableOpts), Result<(), &'stat
 /// [`View::tag_names`]'s type.
 type TagNames = RefCell<HashMap<(DeclId, DeclName), std::rc::Rc<Vec<DeclId>>>>;
 /// [`View::dir_index`]'s type.
-type DirIndex = RefCell<HashMap<(NsRef, Option<DeclId>), HashMap<NsRef, Option<DeclId>>>>;
+type DirIndex = RefCell<HashMap<(NsRef, Option<LookupLimit>), HashMap<NsRef, Option<DeclId>>>>;
 /// [`View::base_hierarchies`]'s type.
 type BaseHierarchyMemo =
     RefCell<HashMap<(DeclId, Friends), Result<std::rc::Rc<BaseHierarchy>, &'static str>>>;
@@ -1478,10 +1485,19 @@ enum Written {
 impl<'a, 'c> View<'a, 'c> {
     /// The view, after checking every entry of `cf`.
     pub(crate) fn new(ast: &'a Ast, cf: &'c NsCounterfactual<'c>) -> Result<Self, NsViewError> {
+        Self::new_with_positions(ast, cf, None)
+    }
+
+    fn new_with_positions(
+        ast: &'a Ast,
+        cf: &'c NsCounterfactual<'c>,
+        exact: Option<Box<ExactPositions<'a>>>,
+    ) -> Result<Self, NsViewError> {
         let layout = !cf.new_ns.is_empty() || !cf.rehome_ns.is_empty();
         let v = View {
             ast,
             cf,
+            exact,
             layout,
             using_stack: RefCell::default(),
             dir_cache: RefCell::default(),
@@ -1908,7 +1924,7 @@ impl<'a, 'c> View<'a, 'c> {
     /// `limit`. Always true without a limit. Where the view moves one of
     /// them relative to the other the order is not known: a refusal
     /// ([`View::precedes`]).
-    fn visible(&self, d: DeclId, limit: Option<DeclId>) -> bool {
+    fn visible(&self, d: DeclId, limit: Option<LookupLimit>) -> bool {
         let Some(l) = limit else {
             self.note(d);
             if self.unplaced.get()
@@ -1922,7 +1938,7 @@ impl<'a, 'c> View<'a, 'c> {
         };
         let ast = self.ast;
         let home = semantic_namespace(ast, d);
-        ast.redecls_of(d).any(|r| self.ordinary_in(r, home) && self.precedes(r, l))
+        ast.redecls_of(d).any(|r| self.ordinary_in(r, home) && self.before_limit(r, l))
     }
 
     /// True when declaration `r` makes its entity a member of namespace
@@ -2558,7 +2574,9 @@ impl<'a, 'c> View<'a, 'c> {
     }
 
     /// PP2/PP3. The floor is for the lookup tally harness until WP-4076.
-    /// Production checks every placement by passing `None`.
+    /// An edit without an exact position is checked at every eligible
+    /// placement, after the floor when one is given.
+    #[allow(clippy::too_many_lines, reason = "one pass over each edit's preprocessor evidence")]
     fn check_macro_state(&self, floor: Option<Loc>) -> Result<(), NsViewError> {
         let rehomes = self.effective_rehomes();
         if self.cf.new_ns.is_empty()
@@ -2588,11 +2606,14 @@ impl<'a, 'c> View<'a, 'c> {
             let orig = NsRef::Real(semantic_namespace(self.ast, primary));
             self.ast.redecls_of(primary).flat_map(move |o| [(false, orig, o), (true, dest, o)])
         });
-        let member_edits =
-            self.cf.remove.iter().map(|&(at, d)| (false, at, self.using_of(d).unwrap_or(d))).chain(
-                self.cf.add.iter().map(|&(at, d)| (true, at, self.using_of(d).unwrap_or(d))),
-            );
-        for (adding, at, d) in member_edits.chain(rehome_edits) {
+        let member_edits = self
+            .cf
+            .remove
+            .iter()
+            .map(|&(at, d)| (false, at, d))
+            .chain(self.cf.add.iter().map(|&(at, d)| (true, at, d)));
+        for (adding, at, entry) in member_edits.chain(rehome_edits) {
+            let d = self.using_of(entry).unwrap_or(entry);
             if self.ast.decls.get(d).has(DeclFlags::IMPLICIT) {
                 continue;
             }
@@ -2639,6 +2660,17 @@ impl<'a, 'c> View<'a, 'c> {
                 return Err(position_error());
             }
             let Some(names) = names else { continue };
+            if let Some(paste) = self.exact.as_ref().and_then(|exact| exact.placement(entry)) {
+                let before = history.epoch_in(source, extent.lo);
+                let after = self.exact_paste_epoch(paste, table, history, &rehomes)?;
+                for &name in &*names {
+                    if history.state_at(name, before) != history.state_at(name, after) {
+                        tally(rule::MACRO_STATE);
+                        return Err(NsViewError::MacroStateDiffers(name));
+                    }
+                }
+                continue;
+            }
             let scope = self.real_above(self.norm(at));
             let destination = table
                 .macro_destination(scope, || self.macro_destination_epochs(scope, table, history))
@@ -2662,6 +2694,31 @@ impl<'a, 'c> View<'a, 'c> {
         Ok(())
     }
 
+    /// The known epoch of an actual paste, provided any shifted sites
+    /// in that file keep their preprocessing and compiler meaning.
+    fn exact_paste_epoch(
+        &self,
+        paste: Loc,
+        table: &crate::written_refs::NsLayout,
+        history: &kiln_source::macro_history::MacroHistory,
+        rehomes: &[(DeclId, NsRef)],
+    ) -> Result<u32, NsViewError> {
+        let dest = history.run_at(paste).ok_or(NsViewError::MacroStateUnknown)?;
+        let offset = dest.offset_of(paste);
+        if history.hazards_after(dest.file, offset).iter().any(|site| {
+            self.keeps_position_site(site.span, table, rehomes)
+                && (site.start < offset || !table.is_safe_kept_hazard(*site))
+                && !history.has_line_reset_between(*site, offset)
+        }) || table.compiler_hazards_after(dest.file, offset).iter().any(|site| {
+            self.keeps_position_site(site.span, table, rehomes)
+                && !history.has_line_reset_between_range(site.start, site.span.lo, offset)
+        }) {
+            tally(rule::POSITION_BUILTIN);
+            return Err(NsViewError::PositionBuiltin);
+        }
+        Ok(history.epoch_in(dest, paste))
+    }
+
     fn check_generated_openings(
         &self,
         floor: u32,
@@ -2670,7 +2727,7 @@ impl<'a, 'c> View<'a, 'c> {
         rehomes: &[(DeclId, NsRef)],
     ) -> Result<(), NsViewError> {
         use kiln_source::macro_history::MacroState;
-        for n in self.cf.new_ns {
+        for (index, n) in self.cf.new_ns.iter().enumerate() {
             let names = [
                 Some(n.name),
                 history.namespace_macro,
@@ -2682,6 +2739,16 @@ impl<'a, 'c> View<'a, 'c> {
                 && history.kept_hazards.is_empty()
                 && table.compiler_hazards.is_empty()
             {
+                continue;
+            }
+            if let Some(paste) = self.new_ns_position(NsRef::New(index as u32)) {
+                let epoch = self.exact_paste_epoch(paste, table, history, rehomes)?;
+                for name in names {
+                    if history.state_at(name, epoch) != MacroState::Undefined {
+                        tally(rule::MACRO_STATE);
+                        return Err(NsViewError::MacroStateDiffers(name));
+                    }
+                }
                 continue;
             }
             let scope = self.real_above(self.norm(n.parent));
@@ -3137,7 +3204,7 @@ impl<'a, 'c> View<'a, 'c> {
                 // WP-3868). Refuse when an edit can affect lookup in the
                 // qualifier scope. Non-friend out-of-line declarators record
                 // the same enclosing namespace on both (WP-4055).
-                if self.ast.enclosing_namespace(use_.context) != use_.namespace {
+                if self.ast.enclosing_namespace_by_ctx(use_.context) != use_.namespace {
                     return false;
                 }
                 // Even with no new edges or tag additions, an enclosing
@@ -6474,7 +6541,7 @@ impl<'a, 'c> View<'a, 'c> {
         &self,
         x: NsRef,
         name: DeclName,
-        limit: Option<DeclId>,
+        limit: Option<LookupLimit>,
         accept: &dyn Fn(NsRef) -> bool,
         friends: Friends,
         f: &mut dyn FnMut(NsRef, NsHeld),
@@ -6629,7 +6696,7 @@ impl<'a, 'c> View<'a, 'c> {
         &self,
         x: NsRef,
         name: DeclName,
-        limit: Option<DeclId>,
+        limit: Option<LookupLimit>,
         usings: &RefCell<Vec<DeclId>>,
         accept: &dyn Fn(NsRef) -> bool,
         f: &mut dyn FnMut(NsRef, NsHeld),
@@ -6664,6 +6731,7 @@ impl<'a, 'c> View<'a, 'c> {
             if ast.decls.get(r).name() == name
                 && self.parent(NsRef::Real(r)) == Some(p)
                 && let Some(held) = self.holds(p, x)
+                && self.rehome_before(r, limit)
                 && self.visible(r, limit)
             {
                 let item = NsRef::Real(ast.latest(r));
@@ -6677,7 +6745,7 @@ impl<'a, 'c> View<'a, 'c> {
                 && let Some(held) = self.holds(self.norm(n.parent), x)
             {
                 let item = NsRef::New(i as u32);
-                if accept(item) {
+                if accept(item) && self.new_ns_before(item, limit) {
                     f(item, held);
                 }
             }
@@ -6693,7 +6761,7 @@ impl<'a, 'c> View<'a, 'c> {
         &self,
         x: NsRef,
         name: DeclName,
-        limit: Option<DeclId>,
+        limit: Option<LookupLimit>,
         usings: &RefCell<Vec<DeclId>>,
         accept: &dyn Fn(NsRef) -> bool,
         friends: Friends,
@@ -6751,9 +6819,7 @@ impl<'a, 'c> View<'a, 'c> {
                             step(1);
                             ast.decls.get(s).name() == name
                         });
-                    if named && (limit.is_some() || self.unplaced.get()) {
-                        self.refuse(NsViewError::Unanswerable(ud));
-                    } else if named && !usings.borrow().contains(&ud) {
+                    if named && self.added_before(ud, limit) && !usings.borrow().contains(&ud) {
                         usings.borrow_mut().push(ud);
                         self.using_set(ud, name, t, accept, f);
                     }
@@ -6764,12 +6830,11 @@ impl<'a, 'c> View<'a, 'c> {
                     self.refuse(NsViewError::Unanswerable(d));
                 }
                 _ if ast.decls.get(d).name() != name => {}
+                _ if !self.added_before(d, limit) => {}
                 _ if let Some(r) = self.added_regroup(d, t) => {
                     self.refuse(NsViewError::Unanswerable(r));
                 }
-                _ if limit.is_some()
-                    || self.unplaced.get()
-                    || self.partial_move(d, friends)
+                _ if self.partial_move(d, friends)
                     || self.dest_conflict(t, name, d, &[d], Side::Decl) =>
                 {
                     self.refuse(NsViewError::Unanswerable(d));
@@ -6961,7 +7026,7 @@ impl<'a, 'c> View<'a, 'c> {
         let saved_fail = self.fail.take();
         let saved_cut = self.cut.replace(false);
         self.using_stack.borrow_mut().push(u);
-        let r = self.lookup(tns, name, &|_| true, limit, false);
+        let r = self.lookup(tns, name, &|_| true, limit.map(LookupLimit::Decl), false);
         self.using_stack.borrow_mut().pop();
         let inner = self.fail.replace(saved_fail);
         self.cut.set(saved_cut || self.cut.get());
@@ -7506,7 +7571,12 @@ impl<'a, 'c> View<'a, 'c> {
     /// declarations (else `None`: the unit's tables). Under a non-empty
     /// view a directive whose written name the view may change is a
     /// refusal ([`NsViewError::Unanswerable`]).
-    fn edges(&self, x: NsRef, limit: Option<DeclId>, f: &mut dyn FnMut(NsRef, Option<DeclId>)) {
+    fn edges(
+        &self,
+        x: NsRef,
+        limit: Option<LookupLimit>,
+        f: &mut dyn FnMut(NsRef, Option<DeclId>),
+    ) {
         let mut seen: HashSet<NsRef> = HashSet::new();
         self.edges_all(x, limit, &mut |t, d, _| {
             if seen.insert(t) {
@@ -7522,7 +7592,7 @@ impl<'a, 'c> View<'a, 'c> {
     fn edges_all(
         &self,
         x: NsRef,
-        limit: Option<DeclId>,
+        limit: Option<LookupLimit>,
         f: &mut dyn FnMut(NsRef, Option<DeclId>, bool),
     ) {
         let ast = self.ast;
@@ -7534,7 +7604,7 @@ impl<'a, 'c> View<'a, 'c> {
             }
             return;
         }
-        let before = |d: DeclId| limit.is_none_or(|l| self.precedes(d, l));
+        let before = |d: DeclId| limit.is_none_or(|l| self.before_limit(d, l));
         let mut holders = vec![x];
         holders.extend(self.inline_set(x));
         let mut decls: Vec<DeclId> = Vec::new();
@@ -7565,16 +7635,15 @@ impl<'a, 'c> View<'a, 'c> {
         for i in positions {
             let (t, d) = self.cf.add[i as usize];
             if ast.decls.get(d).kind() == DeclKind::UsingDirective {
-                if limit.is_some() || self.unplaced.get() {
-                    // Where it goes relative to the using-declaration
-                    // being recomputed is not given.
-                    self.refuse(NsViewError::Unanswerable(d));
-                } else if !self.added_directive_same(d, self.norm(t)) {
+                if !self.added_before(d, limit) {
+                    continue;
+                }
+                if self.added_directive_same(d, self.norm(t)) {
+                    decls.push(d);
+                } else {
                     // Its written name, looked up from its new place,
                     // may name another namespace (or none).
                     self.refuse(NsViewError::Unanswerable(d));
-                } else {
-                    decls.push(d);
                 }
             }
         }
@@ -7591,7 +7660,7 @@ impl<'a, 'c> View<'a, 'c> {
     /// `target`.
     /// Indexed once per `(x, limit)` per query, so a lookup reaching
     /// many namespaces through `x`'s directives stays linear.
-    fn directive_for(&self, x: NsRef, target: NsRef, limit: Option<DeclId>) -> Option<DeclId> {
+    fn directive_for(&self, x: NsRef, target: NsRef, limit: Option<LookupLimit>) -> Option<DeclId> {
         if let Some(index) = self.dir_index.borrow().get(&(x, limit)) {
             return index.get(&target).copied().flatten();
         }
@@ -7642,7 +7711,7 @@ impl<'a, 'c> View<'a, 'c> {
         n: NsRef,
         name: DeclName,
         accept: &dyn Fn(NsRef) -> bool,
-        limit: Option<DeclId>,
+        limit: Option<LookupLimit>,
         routes: bool,
     ) -> NsLookup {
         self.lookup_with(n, name, accept, limit, routes, Friends::Attached)
@@ -7654,7 +7723,7 @@ impl<'a, 'c> View<'a, 'c> {
         n: NsRef,
         name: DeclName,
         accept: &dyn Fn(NsRef) -> bool,
-        limit: Option<DeclId>,
+        limit: Option<LookupLimit>,
         routes: bool,
         friends: Friends,
     ) -> NsLookup {

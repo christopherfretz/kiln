@@ -437,6 +437,7 @@ impl Sema<'_, '_> {
                 | TypeView::LValueRef(p)
                 | TypeView::RValueRef(p)
                 | TypeView::IncompleteArray(p)
+                | TypeView::Paren(p)
                 | TypeView::MemberPointer { pointee: p, .. } => cur = p,
                 TypeView::ConstantArray(a) => cur = a.elem,
                 _ => return false,
@@ -555,7 +556,44 @@ impl Sema<'_, '_> {
         &mut self,
         declared: QualType,
         deduced: QualType,
+        at: (Loc, Loc),
+    ) -> bool {
+        self.check_placeholder_constraint_in(declared, deduced, at, true)
+    }
+
+    /// Silent satisfaction check of a constrained placeholder in `declared`
+    /// against `deduced` ([dcl.type.auto.deduct]/4), used during SFINAE /
+    /// partial-specialization matching for non-bare constrained placeholders
+    /// (`C auto (*)(int)`, `C auto *`, `C auto &`, `C decltype(auto)`).
+    pub(crate) fn placeholder_constraint_satisfied(
+        &mut self,
+        declared: QualType,
+        deduced: QualType,
+    ) -> bool {
+        if self.ast.types.is_dependent(deduced)
+            || self.is_error_type(deduced)
+            || self.contains_undeduced_auto(deduced)
+            || self.placeholder_constraint_dependent(declared)
+        {
+            return true;
+        }
+        self.push_sfinae_state();
+        let ok = self.check_placeholder_constraint_in(
+            declared,
+            deduced,
+            (Loc::INVALID, Loc::INVALID),
+            false,
+        );
+        let failed = self.pop_sfinae_state().errors > 0;
+        ok && !failed
+    }
+
+    fn check_placeholder_constraint_in(
+        &mut self,
+        declared: QualType,
+        deduced: QualType,
         (loc, auto_at): (Loc, Loc),
+        diagnose: bool,
     ) -> bool {
         let found = self.contained_placeholder(declared).and_then(|leaf| {
             match self.ast.types.canonical_view(leaf) {
@@ -604,16 +642,18 @@ impl Sema<'_, '_> {
         if self.sat_ok(sat) {
             return true;
         }
-        let shown = match extra {
-            Some(x) => self.spec_name(c, x),
-            None => self.qualified_decl_name(c),
-        };
-        let d = self
-            .diag(DiagId::sema_placeholder_constraints_not_satisfied, loc)
-            .arg(self.ty_arg(t))
-            .arg(format!("'{shown}'"));
-        let d = self.with_sat_notes(d, sat);
-        self.emit(d);
+        if diagnose {
+            let shown = match extra {
+                Some(x) => self.spec_name(c, x),
+                None => self.qualified_decl_name(c),
+            };
+            let d = self
+                .diag(DiagId::sema_placeholder_constraints_not_satisfied, loc)
+                .arg(self.ty_arg(t))
+                .arg(format!("'{shown}'"));
+            let d = self.with_sat_notes(d, sat);
+            self.emit(d);
+        }
         false
     }
 

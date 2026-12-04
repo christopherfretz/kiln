@@ -948,7 +948,7 @@ fn regression_gate_written_refs_corpus_orphans() {
             let e = ExprId::new(raw);
             let Some(ext) = extents.get(e) else { continue };
             if is_nttp_param_arg(&p.ast, e)
-                || is_synth_protocol_node(&p.ast, e, &protocol, &methods)
+                || is_synth_protocol_node(&p.ast, &p.sm, e, &protocol, &methods)
             {
                 continue;
             }
@@ -1155,8 +1155,12 @@ fn protocol_locs(ast: &Ast) -> HashSet<Loc> {
 /// `CXXThisExpr` and the dereference), built at the member function's
 /// name, where nothing written is a `this` (`methods`,
 /// [`method_name_locs`]; [dcl.fct.def.coroutine]/5).
+/// Also an empty unary `&&`/`||` fold's synthesized identity `CXXBoolLiteralExpr`
+/// placed at the `...` ellipsis (`[temp.fold]/2`, `pack.rs`), where source text
+/// begins with `...` rather than `true`/`false`.
 fn is_synth_protocol_node(
     ast: &Ast,
+    sm: &SourceManager,
     e: ExprId,
     locs: &HashSet<Loc>,
     methods: &HashSet<Loc>,
@@ -1165,6 +1169,9 @@ fn is_synth_protocol_node(
     match x.kind() {
         ExprKind::UnresolvedLookupExpr | ExprKind::DeclRefExpr => locs.contains(&x.loc()),
         ExprKind::CXXThisExpr => methods.contains(&x.loc()),
+        ExprKind::CXXBoolLiteralExpr => sm
+            .span_text(kiln_source::Span::new(x.loc(), x.loc().with_offset(3)))
+            .is_some_and(|s| s == "..."),
         ExprKind::UnaryOperator => {
             ast.exprs.unary_op(e) == UnaryOp::Deref
                 && ast.exprs.get(ast.exprs.operand(e)).kind() == ExprKind::CXXThisExpr

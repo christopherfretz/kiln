@@ -1,0 +1,45 @@
+25:32-25:33  type  'T' -> T@25:19 in=Outer::PP@25:29
+25:51-25:52  nns  'U' -> U@21:17 in=Outer::PP@25:29
+25:54-25:55  type  'X' -> (dependent) q=25:51 in=Outer::PP@25:29
+25:54-25:55  type  'X' -> S1::X@12:9 spec=Outer<S1>@21:27
+25:54-25:55  type  'X' -> S2::X@16:9 spec=Outer<S2>@21:27
+25:66-25:67  nns  'T' -> T@25:19 in=Outer::PP@25:29
+25:69-25:70  type  'Y' -> (dependent) q=25:66 in=Outer::PP@25:29
+25:69-25:70  type  'Y' -> S1::Y@13:9 key=partial:Outer<S2>::PP@25:29<S1, void>
+25:69-25:70  type  'Y' -> S2::Y@17:9 key=partial:Outer<S1>::PP@25:29<S2, void>
+25:35-25:41  template  'void_t' -> void_t@10:27 in=Outer::PP@25:29
+25:29-25:31  spec-target  'PP' -> Outer::PP@22:43 in=Outer::PP@25:29
+31:37-31:38  type  'T' -> T@31:17 in=vt@31:34
+31:56-31:57  nns  'T' -> T@31:17 in=vt@31:34
+31:59-31:60  type  'Y' -> (dependent) q=31:56 in=vt@31:34
+31:59-31:60  type  'Y' -> S1::Y@13:9 key=partial:vt@31:34<S1, void>
+31:40-31:46  template  'void_t' -> void_t@10:27 in=vt@31:34
+31:34-31:36  spec-target  'vt' -> vt@30:48 in=vt@31:34
+33:21-33:23  type  'S1' -> S1@11:8 in=static_assert@33:1
+33:15-33:20  nns  'Outer' -> Outer@21:27 in=static_assert@33:1
+33:29-33:31  type  'S2' -> S2@15:8 in=static_assert@33:1
+33:26-33:28  nns  'PP' -> Outer<S1>::PP@22:43 q=33:15 in=static_assert@33:1
+33:34-33:35  expr  'v' -> Outer<S1>::PP<S2>::v@26:26 q=33:26 in=static_assert@33:1
+34:21-34:23  type  'S2' -> S2@15:8 in=static_assert@34:1
+34:15-34:20  nns  'Outer' -> Outer@21:27 in=static_assert@34:1
+34:29-34:31  type  'S1' -> S1@11:8 in=static_assert@34:1
+34:26-34:28  nns  'PP' -> Outer<S2>::PP@22:43 q=34:15 in=static_assert@34:1
+34:34-34:35  expr  'v' -> Outer<S2>::PP<S1>::v@26:26 q=34:26 in=static_assert@34:1
+35:21-35:23  type  'S1' -> S1@11:8 in=static_assert@35:1
+35:15-35:20  nns  'Outer' -> Outer@21:27 in=static_assert@35:1
+35:29-35:32  type  'NoY' -> NoY@19:8 in=static_assert@35:1
+35:26-35:28  nns  'PP' -> Outer<S1>::PP@22:43 q=35:15 in=static_assert@35:1
+35:35-35:36  expr  'v' -> Outer<S1>::PP<NoY>::v@23:26 q=35:26 in=static_assert@35:1
+36:18-36:20  type  'S1' -> S1@11:8 in=static_assert@36:1
+36:15-36:17  expr  'vt' -> vt@31:34 found=vt@30:48 in=static_assert@36:1
+37:18-37:21  type  'NoY' -> NoY@19:8 in=static_assert@37:1
+37:15-37:17  expr  'vt' -> vt@30:48 found=vt@30:48 in=static_assert@37:1
+keys  key=partial:Outer<S1>::PP@25:29<S2, void> rows=1 unaccounted=0
+keys  key=partial:Outer<S1>::PP@25:29<S2, void> root[0]=S2
+keys  key=partial:Outer<S1>::PP@25:29<S2, void> root[1]=void_t<typename S1::X, typename S2::Y>
+keys  key=partial:Outer<S2>::PP@25:29<S1, void> rows=1 unaccounted=0
+keys  key=partial:Outer<S2>::PP@25:29<S1, void> root[0]=S1
+keys  key=partial:Outer<S2>::PP@25:29<S1, void> root[1]=void_t<typename S2::X, typename S1::Y>
+keys  key=partial:vt@31:34<S1, void> rows=1 unaccounted=0
+keys  key=partial:vt@31:34<S1, void> root[0]=S1
+keys  key=partial:vt@31:34<S1, void> root[1]=void_t<typename S1::Y>

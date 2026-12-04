@@ -124,7 +124,7 @@ fn ctad_guide_param_ty(
     loc: Loc,
 ) -> SubstResult<QualType> {
     if let TypeView::PackExpansion { pattern, .. } = s.sema.ast.types.view(t.ty()) {
-        match s.expand_pattern(|s| s.ty(pattern, loc))? {
+        match s.expand_type_pattern(pattern, loc, None, false, |s| s.ty(pattern, loc))? {
             Expansion::Unexpanded(x) => Ok(s.sema.ast.types.pack_expansion(x, None)),
             Expansion::Elements(es) if es.len() == 1 => Ok(s.sema.strip_expansion_ty(es[0])),
             Expansion::Elements(_) => Err(SubstFail),
@@ -1268,20 +1268,7 @@ impl Sema<'_, '_> {
                 for &t in &ptys {
                     // A trailing pack expansion element stays one, as a
                     // constructor's pack parameter does.
-                    let t = if let TypeView::PackExpansion { pattern, .. } =
-                        s.sema.ast.types.view(t.ty())
-                    {
-                        match s.expand_pattern(|s| s.ty(pattern, loc))? {
-                            Expansion::Unexpanded(x) => s.sema.ast.types.pack_expansion(x, None),
-                            Expansion::Elements(es) if es.len() == 1 => {
-                                s.sema.strip_expansion_ty(es[0])
-                            }
-                            Expansion::Elements(_) => return Err(SubstFail),
-                        }
-                    } else {
-                        s.ty(t, loc)?
-                    };
-                    out.push(t);
+                    out.push(ctad_guide_param_ty(&mut s, t, loc)?);
                 }
                 Ok::<_, SubstFail>(out)
             })();
@@ -1903,7 +1890,7 @@ impl Sema<'_, '_> {
             let mut aligned = true;
             for &t in &ptys {
                 if let TypeView::PackExpansion { pattern, .. } = s.sema.ast.types.view(t.ty()) {
-                    match s.expand_pattern_rewrap(None, |s| s.ty(pattern, loc))? {
+                    match s.expand_type_pattern(pattern, loc, None, true, |s| s.ty(pattern, loc))? {
                         Expansion::Unexpanded(x) => {
                             nptys.push(s.sema.ast.types.pack_expansion(x, None));
                         }

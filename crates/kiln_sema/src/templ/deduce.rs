@@ -216,6 +216,12 @@ pub struct DeducedArgs {
     /// of `A` are searched ([temp.deduct.call]/5, `deduce_from_bases`);
     /// `None` when nothing was given explicitly.
     pub call_seed: Option<std::sync::Arc<[TemplateArg]>>,
+    /// During partial ordering at `-fclang-compat=22`: non-deduced
+    /// dependent `noexcept(expr)` specifications from function prototypes
+    /// whose return or parameter types were dependent, paired with `A`'s
+    /// exception specification, to be substituted and compared once all
+    /// template arguments are deduced (`ordering_dep_noexcept_match`).
+    pub deferred_dep_noexcept: Vec<(kiln_ast::ids::ProfileId, ExcSpec)>,
 }
 
 impl DeducedArgs {
@@ -240,6 +246,7 @@ impl DeducedArgs {
             nttp_narrowed: None,
             loc: Loc::INVALID,
             call_seed: None,
+            deferred_dep_noexcept: Vec::new(),
         }
     }
 
@@ -860,12 +867,13 @@ impl Sema<'_, '_> {
     }
 
     /// [`DeducedArgs::nttp_types`]: the (argument's, parameter's) types
-    /// when the non-type parameter `e` names has a type that is neither
-    /// dependent, a placeholder nor a reference, and `a` (its deduction
-    /// from a template-id's argument) has another one: a type that is not
-    /// the parameter's once cv-qualifiers are dropped, or the unique type
-    /// of a synthesized placeholder-typed parameter (partial ordering).
-    /// An argument of a dependent type is not checked.
+    /// when the non-type parameter `e` names has a non-dependent type (either
+    /// a fixed non-reference type or a placeholder type such as `auto *` or
+    /// `auto (*)(int)`), and `a` (its deduction from a template-id's
+    /// argument) does not match it: a placeholder parameter must deduce from
+    /// `a`'s type ([`Sema::nttp_placeholder_matches`]), while a fixed
+    /// parameter requires the same unqualified type (and never matches a
+    /// synthesized placeholder-typed parameter in partial ordering).
     fn fixed_nttp_type_mismatch(
         &mut self,
         e: Option<ExprId>,
@@ -878,21 +886,25 @@ impl Sema<'_, '_> {
             TypeView::PackExpansion { pattern, .. } => pattern,
             _ => pt,
         };
-        let t = &self.ast.types;
-        if pt == QualType::ERROR
-            || t.is_dependent(pt)
-            || t.is_reference(pt)
-            || self.nttp_type_has_placeholder(pt)
-        {
+        if pt == QualType::ERROR || self.ast.types.is_dependent(pt) {
             return None;
         }
         let a = self.arg_expansion_pattern(a).unwrap_or(a);
         // A value has its parameter's type; an expression is checked only
         // when it names a non-type parameter (a synthesized argument of
-        // partial ordering), whose declared type it has: another one (a
-        // dependent `1` in `ie<I, 1>`) is converted to the parameter's
-        // type only when substituted.
-        let named = |s: &Self, x: ExprId| s.nttp_decl_of_expr(x).map(|_| s.ast.exprs.get(x).ty());
+        // partial ordering), whose declared type it has (retaining `&` for
+        // reference NTTPs): another one (a dependent `1` in `ie<I, 1>`) is
+        // converted to the parameter's type only when substituted.
+        let named = |s: &Self, x: ExprId| {
+            let p = s.nttp_decl_of_expr(x)?;
+            if let Some(t) = s.ast.decls.get(p).ty() {
+                return Some(match s.ast.types.canonical_view(t) {
+                    TypeView::PackExpansion { pattern, .. } => pattern,
+                    _ => t,
+                });
+            }
+            Some(s.ast.exprs.get(x).ty())
+        };
         let at = match a.view() {
             ArgView::Expr { expr, .. } => named(self, expr)?,
             ArgView::Profile(pr) => named(self, self.ast.types.profile_expr(pr)?)?,
@@ -900,6 +912,20 @@ impl Sema<'_, '_> {
             _ => return None,
         };
         if at == QualType::ERROR {
+            return None;
+        }
+        if self.nttp_type_has_placeholder(pt) {
+            if !d.ordering
+                && self.ast.types.is_dependent(at)
+                && !self.nttp_type_has_placeholder(at)
+                && !self.names_dependent_placeholder(at)
+            {
+                return None;
+            }
+            let at_canon = self.ast.types.canonical(crate::conv::strip_cv(self, at));
+            return (!self.nttp_placeholder_matches(pt, at_canon)).then_some((at, pt));
+        }
+        if self.ast.types.is_reference(pt) {
             return None;
         }
         if self.nttp_type_has_placeholder(at) || self.names_dependent_placeholder(at) {
@@ -913,10 +939,10 @@ impl Sema<'_, '_> {
         (!t.same_unqualified(cp, ca)).then_some((at, pt))
     }
 
-    /// Whether `q` is or points to a placeholder deduced as dependent: the
+    /// Whether `q` contains a placeholder, deduced as dependent or not: the
     /// type of a reference to a parameter declared `auto` (`auto *`,
-    /// `auto Q::*`) in its own template, as in a synthesized argument of
-    /// partial ordering.
+    /// `auto (*)(int)`, `auto Q::*`, etc.) in its own template, as in a
+    /// synthesized argument of partial ordering.
     fn names_dependent_placeholder(&self, q: QualType) -> bool {
         let mut cur = q;
         for _ in 0..256 {
@@ -924,9 +950,10 @@ impl Sema<'_, '_> {
                 TypeView::Auto { .. } | TypeView::DeducedTemplateSpecialization { .. } => {
                     return true;
                 }
-                TypeView::Pointer(p) | TypeView::LValueRef(p) | TypeView::RValueRef(p) => cur = p,
-                TypeView::MemberPointer { pointee, .. } => cur = pointee,
-                _ => return false,
+                _ => {
+                    let Some(next) = self.placeholder_step(cur) else { return false };
+                    cur = next;
+                }
             }
         }
         false
@@ -1298,39 +1325,13 @@ impl Sema<'_, '_> {
             d.info.second = Some(TemplateArg::ty(a));
             Tdk::NonDeducedMismatch
         };
-        // A non-dependent `P` must match exactly ([temp.deduct.type]/1).
-        if !t.qflags(p).intersects(TypeFlags::DEPENDENT) {
-            if flags.contains(TdfFlags::SKIP_NON_DEPENDENT) {
-                return Tdk::Success;
-            }
-            let (pq, aq) = (p.quals_bits(), a.quals_bits());
-            let same = if flags.contains(TdfFlags::IGNORE_QUALIFIERS) {
-                // clang `hasSameUnqualifiedType`: the space is a qualifier.
-                let (pu, au) = (t.without_addr_space(p), t.without_addr_space(a));
-                pu.without_quals() == au.without_quals()
-            } else if flags.contains(TdfFlags::PARAM_WITH_REFERENCE_TYPE) {
-                p.without_quals() == a.without_quals() && aq & pq == pq
-            } else {
-                p == a
-            };
-            // clang `isSameOrCompatibleFunctionType`: a non-dependent
-            // function type (the pointee of `void (C::*)(T)` once the
-            // explicit arguments are substituted) matches regardless of
-            // `noexcept`; the deduced `A` is checked afterwards
-            // ([temp.deduct.call]/4.2).
-            if !same
-                && flags.contains(TdfFlags::ALLOW_COMPATIBLE_FUNCTION_TYPE)
-                && t.is_function(p)
-                && t.is_function(a)
-            {
-                let pn = self.with_exc_spec(p.without_quals(), ExcSpec::None);
-                let an = self.with_exc_spec(a.without_quals(), ExcSpec::None);
-                let t = &self.ast.types;
-                if t.canonical(pn) == t.canonical(an) {
-                    return Tdk::Success;
-                }
-            }
-            return if same { Tdk::Success } else { mismatch(d) };
+        // A non-dependent `P` without an undeduced placeholder must match
+        // exactly ([temp.deduct.type]/1); an undeduced placeholder (`auto`,
+        // `auto *` inside `auto (*)(T)` or `auto (T::*)(int)`) behaves like
+        // an unconstrained wildcard here and is validated afterward by
+        // `nttp_placeholder_matches`.
+        if !t.qflags(p).intersects(TypeFlags::DEPENDENT | TypeFlags::UNDEDUCED) {
+            return self.deduce_non_dependent(p, a, flags, d);
         }
         if let TypeView::ExtQual { base, word } = t.view(p.ty()) {
             return self.deduce_spaced(p, base, word, a, flags, d, level);
@@ -1385,6 +1386,16 @@ impl Sema<'_, '_> {
                 d,
             );
         }
+        // An undeduced placeholder (`auto`, CTAD) deduces nothing here
+        // ([temp.deduct.type]/20; checked after deduction by
+        // `nttp_placeholder_matches`, including cv-qualifications).
+        if matches!(
+            pv,
+            TypeView::Auto { deduced: None, .. }
+                | TypeView::DeducedTemplateSpecialization { deduced: None, .. }
+        ) {
+            return Tdk::Success;
+        }
         // Outside of `T`, qualifiers must match ([temp.deduct.type]/1).
         if flags.contains(TdfFlags::PARAM_WITH_REFERENCE_TYPE) {
             if a.quals_bits() & p.quals_bits() != p.quals_bits() {
@@ -1394,6 +1405,52 @@ impl Sema<'_, '_> {
             return mismatch(d);
         }
         self.deduce_structural(p, a, flags, d, level + 1)
+    }
+
+    /// [`Self::deduce_ty`] for a non-dependent `P` without an undeduced
+    /// placeholder ([temp.deduct.type]/1).
+    fn deduce_non_dependent(
+        &mut self,
+        p: QualType,
+        a: QualType,
+        flags: TdfFlags,
+        d: &mut DeducedArgs,
+    ) -> Tdk {
+        if flags.contains(TdfFlags::SKIP_NON_DEPENDENT) {
+            return Tdk::Success;
+        }
+        let t = &self.ast.types;
+        let (pq, aq) = (p.quals_bits(), a.quals_bits());
+        let same = if flags.contains(TdfFlags::IGNORE_QUALIFIERS) {
+            // clang `hasSameUnqualifiedType`: the space is a qualifier.
+            let (pu, au) = (t.without_addr_space(p), t.without_addr_space(a));
+            pu.without_quals() == au.without_quals()
+        } else if flags.contains(TdfFlags::PARAM_WITH_REFERENCE_TYPE) {
+            p.without_quals() == a.without_quals() && aq & pq == pq
+        } else {
+            p == a
+        };
+        // clang `isSameOrCompatibleFunctionType`: a non-dependent function
+        // type matches regardless of `noexcept`; the deduced `A` is checked
+        // afterwards ([temp.deduct.call]/4.2).
+        if !same
+            && flags.contains(TdfFlags::ALLOW_COMPATIBLE_FUNCTION_TYPE)
+            && t.is_function(p)
+            && t.is_function(a)
+        {
+            let pn = self.with_exc_spec(p.without_quals(), ExcSpec::None);
+            let an = self.with_exc_spec(a.without_quals(), ExcSpec::None);
+            if self.ast.types.canonical(pn) == self.ast.types.canonical(an) {
+                return Tdk::Success;
+            }
+        }
+        if same {
+            Tdk::Success
+        } else {
+            d.info.first = Some(TemplateArg::ty(p));
+            d.info.second = Some(TemplateArg::ty(a));
+            Tdk::NonDeducedMismatch
+        }
     }
 
     /// [`Self::deduce_ty`] for `P` = `cv ExtQual{base, word}`, in an
@@ -1577,6 +1634,7 @@ impl Sema<'_, '_> {
                 let pps = t.params(&pf).to_vec();
                 let aps = t.params(&af).to_vec();
                 let (pexc, aexc) = (t.exc_spec(&pf), t.exc_spec(&af));
+                let body_dep = t.is_dependent(pf.ret()) || pps.iter().any(|&x| t.is_dependent(x));
                 let r = self.deduce_ty(pf.ret(), af.ret(), TdfFlags::NONE, d, next);
                 if r != Tdk::Success {
                     return r;
@@ -1586,7 +1644,7 @@ impl Sema<'_, '_> {
                 if r != Tdk::Success {
                     return r;
                 }
-                self.deduce_noexcept(pexc, aexc, flags, d, p, a)
+                self.deduce_noexcept(pexc, aexc, body_dep, flags, d, p, a)
             }
             TypeView::TemplateSpecialization { name, args, .. } => {
                 // The bases are tried from the deductions made before `A`
@@ -1779,16 +1837,22 @@ impl Sema<'_, '_> {
     }
 
     /// `noexcept(b)` of a function type `P` ([temp.deduct.type]/8).
+    #[allow(clippy::too_many_arguments, reason = "deduction state plus P/A and their ExcSpecs")]
     fn deduce_noexcept(
         &mut self,
         pexc: ExcSpec,
         aexc: ExcSpec,
+        body_dep: bool,
         flags: TdfFlags,
         d: &mut DeducedArgs,
         p: QualType,
         a: QualType,
     ) -> Tdk {
-        let a_nothrow = aexc.is_nothrow();
+        let a_dep = match aexc {
+            ExcSpec::DependentNoexcept(pr)
+            | ExcSpec::NoexceptExpr { value: NoexceptValue::Dependent(pr), .. } => Some(pr),
+            _ => None,
+        };
         if let ExcSpec::DependentNoexcept(pr)
         | ExcSpec::NoexceptExpr { value: NoexceptValue::Dependent(pr), .. } = pexc
         {
@@ -1796,24 +1860,48 @@ impl Sema<'_, '_> {
             if let Some(parm) = e.and_then(|e| self.nttp_of_expr(e))
                 && parm.depth == d.depth
             {
-                let v = self.int_const(QualType::BOOL, i128::from(a_nothrow));
-                let a = TemplateArg::value(QualType::BOOL, v);
-                return self.record_deduction(parm.index, parm.pack, a, d);
+                if matches!(aexc, ExcSpec::Deferred(_)) {
+                    return Tdk::Success;
+                }
+                let arg = if let Some(apr) = a_dep {
+                    TemplateArg::profile(apr)
+                } else {
+                    let v = self.int_const(QualType::BOOL, i128::from(aexc.is_nothrow()));
+                    TemplateArg::value(QualType::BOOL, v)
+                };
+                return self.record_deduction(parm.index, parm.pack, arg, d);
+            }
+            if d.ordering
+                && body_dep
+                && self.clang_compat >= 22
+                && !flags.contains(TdfFlags::ALLOW_COMPATIBLE_FUNCTION_TYPE)
+                && !flags.contains(TdfFlags::IGNORE_NONDEDUCED_NOEXCEPT)
+                && !matches!(aexc, ExcSpec::Deferred(_))
+            {
+                d.deferred_dep_noexcept.push((pr, aexc));
             }
             return Tdk::Success;
         }
         // Not yet instantiated (a member template of a class template
         // specialization, [temp.inst]/14): compared once known, as a
         // dependent one.
-        if matches!(pexc, ExcSpec::Deferred(_)) {
+        if matches!(pexc, ExcSpec::Deferred(_)) || matches!(aexc, ExcSpec::Deferred(_)) {
             return Tdk::Success;
         }
         // A call argument's (clang ignores a non-deduced mismatch there and
         // checks the deduced `A`, [temp.deduct.call]/4.2).
-        if pexc.is_nothrow() == a_nothrow
-            || flags.contains(TdfFlags::ALLOW_COMPATIBLE_FUNCTION_TYPE)
+        if flags.contains(TdfFlags::ALLOW_COMPATIBLE_FUNCTION_TYPE)
             || flags.contains(TdfFlags::IGNORE_NONDEDUCED_NOEXCEPT)
         {
+            return Tdk::Success;
+        }
+        // Under `-fclang-compat=19`, partial ordering of dependent function
+        // prototypes did not reject non-deduced exception-specification
+        // mismatches (clang 22 rejects them).
+        if d.ordering && self.clang_compat < 22 {
+            return Tdk::Success;
+        }
+        if a_dep.is_none() && pexc.is_nothrow() == aexc.is_nothrow() {
             Tdk::Success
         } else {
             d.info.first = Some(TemplateArg::ty(p));

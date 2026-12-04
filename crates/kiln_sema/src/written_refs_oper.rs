@@ -840,11 +840,22 @@ impl Sema<'_, '_> {
         picks: &[OperSel],
     ) {
         let node = PatternNode::Oper(pattern, slot);
-        let keys = if slot == 0 { keys } else { self.rekey(keys, w, node) };
+        let keys = if slot == 0 {
+            keys
+        } else {
+            let k = self.rekey(keys, w, node);
+            if let Some(sr) = k.key {
+                self.key_scope_note_reach(sr, w);
+            } else {
+                self.key_scope_mark_empty_sweep(w);
+            }
+            k
+        };
+        let mut credited = false;
         for sel in picks {
             match sel {
                 OperSel::Fn((d, f), flags, how, naming, adl, routes, search) => {
-                    let p = self.push_written_spec_with(
+                    let p = self.push_written_spec_with_credit(
                         w,
                         keys,
                         Some(*d),
@@ -854,11 +865,13 @@ impl Sema<'_, '_> {
                         *naming,
                         adl.as_ref().map(|a| a.0.clone()),
                         *routes,
+                        !credited,
                     );
+                    credited = true;
                     self.finish_written_oper_row(p.spec, adl.as_ref(), search.as_ref());
                 }
                 OperSel::Builtin(adl, routes, search) => {
-                    let p = self.push_written_spec_with(
+                    let p = self.push_written_spec_with_credit(
                         w,
                         keys,
                         None,
@@ -868,12 +881,14 @@ impl Sema<'_, '_> {
                         None,
                         adl.as_ref().map(|a| a.0.clone()),
                         *routes,
+                        !credited,
                     );
+                    credited = true;
                     self.finish_written_oper_row(p.spec, adl.as_ref(), search.as_ref());
                 }
                 OperSel::Unresolved if self.inst.stack.is_sfinae() => {
                     if let Some(k) = keys.key {
-                        self.key_scope_poison(k);
+                        self.key_scope_unresolved_or_poison(w, k);
                     }
                 }
                 OperSel::Unresolved => {
@@ -883,6 +898,7 @@ impl Sema<'_, '_> {
                     let new = PatternNode::Oper(rebuilt, slot);
                     self.ast.written_refs.note_pattern_node(new, w);
                     self.note_keyed_still_dependent(w, keys.key, node, new);
+                    credited = true;
                 }
             }
         }

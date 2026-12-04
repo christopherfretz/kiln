@@ -462,6 +462,7 @@ impl CodegenJob<'_> {
             complex_promoted: a.complex_promoted(),
             sve: feats.sve,
             sve_vector_bits: feats.sve_vector_bits,
+            availability_target: crate::toolchain::availability_target(a.target.as_deref()),
             aarch64_cpu_valid: crate::features::aarch64_attr_cpu_valid,
             target_features: if x86 { Vec::new() } else { feats.extra.clone() },
             x86_features: if x86 { feats.extra.clone() } else { Vec::new() },
@@ -602,6 +603,9 @@ impl CodegenJob<'_> {
         if a.dump_written_refs {
             tu.ast.written_refs.set_raw_dump(crate::env::wref_raw(&a.env));
             out.dumps.push_str(&tu.ast.written_refs.dump(&tu.ast, sm, main_id));
+        }
+        if a.dump_written_ref_census {
+            out.dumps.push_str(&tu.ast.written_refs.dump_census(&tu.ast));
         }
         if a.dump_decl_extents {
             out.dumps.push_str(&tu.ast.decl_extents.dump(&tu.ast, sm, main_id));

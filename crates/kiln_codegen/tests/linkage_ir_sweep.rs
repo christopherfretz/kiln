@@ -1617,7 +1617,7 @@ fn constexpr_static_member_var_template_spec_ir_linkage() {
     expect_global(&m14, "_ZN1MIcE1sE", LlvmLinkage::External, false);
 }
 
-const CLASS_SCOPE_NESTED_STATIC_CXX17_PLUS_SRC: &str = r"
+const CLASS_SCOPE_NESTED_STATIC_CXX17_PLUS_SRC: &str = r#"
 template <class T> struct O {
   template <class U> struct I;
   template <> struct I<int> {
@@ -1638,6 +1638,8 @@ template <class T> struct O {
     struct Ool;
     static const int dx = 7;
     static int dz;
+    static constexpr int dc_after_use = 5;
+    static constexpr int dc_redef = 5;
     template <class V> static constexpr int vt = 1;
     template <class V> static constexpr int vt_unused = 1;
     template <class V> static constexpr int ivt = 1;
@@ -1646,6 +1648,8 @@ template <class T> struct O {
     template <class V> static constexpr int cwg_vt = 1;
     template <> static constexpr int cwg_vt<long> = 15;
     template <> static constexpr int cwg_vt<short> = 16;
+    template <class V> static inline int cwg_inline_uninit = 1;
+    template <> inline int cwg_inline_uninit<long>;
   };
 };
 
@@ -1668,9 +1672,14 @@ struct O<char>::I<int>::Ool {
 };
 constexpr int O<char>::I<int>::Ool::x;
 
-// Control: direct members of I<int> remain strong definitions.
+// Control: direct members of I<int> remain strong definitions; in C++17+ a
+// redundant out-of-line redecl after use keeps linkonce_odr while a redefining
+// out-of-line constexpr definition gets weak_odr + comdat (WP-4174).
 const int O<char>::I<int>::dx;
 int O<char>::I<int>::dz;
+static_assert(O<char>::I<int>::dc_after_use == 5, "");
+constexpr int O<char>::I<int>::dc_after_use;
+constexpr int O<char>::I<int>::dc_redef = 5;
 
 // Control: non-template class static members.
 struct PlainS {
@@ -1698,6 +1707,8 @@ const int *use_ptrs() {
       &O<char>::I<int>::Nn::x_const_def,
       &O<char>::I<int>::Ool::x,
       &O<char>::I<int>::dx,
+      &O<char>::I<int>::dc_after_use,
+      &O<char>::I<int>::dc_redef,
       &PlainS::x,
       &PlainS::y,
       &O<char>::I<int>::vt<long>,
@@ -1708,10 +1719,13 @@ const int *use_ptrs() {
   };
   return ps[0];
 }
-int *use_mut() { return &O<char>::I<int>::dz; }
-";
+int *use_mut() {
+  static int *ps[] = {&O<char>::I<int>::dz, &O<char>::I<int>::cwg_inline_uninit<long>};
+  return ps[0];
+}
+"#;
 
-const CLASS_SCOPE_NESTED_STATIC_CXX14_SRC: &str = r"
+const CLASS_SCOPE_NESTED_STATIC_CXX14_SRC: &str = r#"
 template <class T> struct O {
   template <class U> struct I;
   template <> struct I<int> {
@@ -1725,6 +1739,10 @@ template <class T> struct O {
     struct Ool;
     static const int dx = 7;
     static int dz;
+    static constexpr int dc = 5;
+    static constexpr int dc_const = 6;
+    static constexpr int dc_after_use = 7;
+    static constexpr int dc_unused = 8;
     template <class V> static constexpr int vt = 1;
   };
 };
@@ -1737,6 +1755,11 @@ struct O<char>::I<int>::Ool {
 constexpr int O<char>::I<int>::Ool::x;
 const int O<char>::I<int>::dx;
 int O<char>::I<int>::dz;
+constexpr int O<char>::I<int>::dc;
+const int O<char>::I<int>::dc_const;
+static_assert(O<char>::I<int>::dc_after_use == 7, "");
+constexpr int O<char>::I<int>::dc_after_use;
+constexpr int O<char>::I<int>::dc_unused;
 struct PlainS {
   static constexpr int x = 7;
   static const int y = 8;
@@ -1751,6 +1774,9 @@ const int *use_ptrs() {
       &O<char>::I<int>::Nn::Nnn::w_decl,
       &O<char>::I<int>::Ool::x,
       &O<char>::I<int>::dx,
+      &O<char>::I<int>::dc,
+      &O<char>::I<int>::dc_const,
+      &O<char>::I<int>::dc_after_use,
       &PlainS::x,
       &PlainS::y,
       &O<char>::I<int>::vt<long>,
@@ -1758,7 +1784,7 @@ const int *use_ptrs() {
   return ps[0];
 }
 int *use_mut() { return &O<char>::I<int>::dz; }
-";
+"#;
 
 #[test]
 fn class_scope_nested_member_static_and_var_template_spec_ir_linkage() {
@@ -1808,6 +1834,8 @@ fn class_scope_nested_member_static_and_var_template_spec_ir_linkage() {
         expect_def(&m, std, "_ZN1OIcE1IIiE3Ool1xE", LlvmLinkage::WeakOdr, true);
         expect_def(&m, std, "_ZN1OIcE1IIiE2dxE", LlvmLinkage::External, false);
         expect_def(&m, std, "_ZN1OIcE1IIiE2dzE", LlvmLinkage::External, false);
+        expect_def(&m, std, "_ZN1OIcE1IIiE12dc_after_useE", LlvmLinkage::LinkOnceOdr, true);
+        expect_def(&m, std, "_ZN1OIcE1IIiE8dc_redefE", LlvmLinkage::WeakOdr, true);
         expect_def(&m, std, "_ZN6PlainS1xE", LlvmLinkage::WeakOdr, true);
         expect_def(&m, std, "_ZN6PlainS1yE", LlvmLinkage::External, false);
         // Bug 3: constexpr static member variable template explicit specializations in I<int>.
@@ -1819,9 +1847,11 @@ fn class_scope_nested_member_static_and_var_template_spec_ir_linkage() {
         expect_def(&m, std, "_ZN1OIcE1IIiE2Nn3nvtIlEE", LlvmLinkage::WeakOdr, true);
         expect_def(&m, std, "_ZN1OIcE1IIiE6cwg_vtIlEE", LlvmLinkage::LinkOnceOdr, true);
         expect_omitted(&m, std, "_ZN1OIcE1IIiE6cwg_vtIsEE");
+        expect_def(&m, std, "_ZN1OIcE1IIiE17cwg_inline_uninitIlEE", LlvmLinkage::LinkOnceOdr, true);
     }
 
-    // C++14: declaration-only Nn::x stays external decl; Ool/PlainS/vt stay strong External.
+    // C++14: declaration-only Nn::x stays external decl; direct constexpr I<int> members
+    // and Ool/PlainS/vt stay strong External (WP-4159, WP-4174).
     let m14 = emit_module_for_std(CLASS_SCOPE_NESTED_STATIC_CXX14_SRC, Std::Cxx14);
     expect_decl(&m14, Std::Cxx14, "_ZN1OIcE1IIiE2Nn12x_const_declE");
     expect_decl(&m14, Std::Cxx14, "_ZN1OIcE1IIiE2Nn12y_const_declE");
@@ -1829,6 +1859,10 @@ fn class_scope_nested_member_static_and_var_template_spec_ir_linkage() {
     expect_def(&m14, Std::Cxx14, "_ZN1OIcE1IIiE3Ool1xE", LlvmLinkage::External, false);
     expect_def(&m14, Std::Cxx14, "_ZN1OIcE1IIiE2dxE", LlvmLinkage::External, false);
     expect_def(&m14, Std::Cxx14, "_ZN1OIcE1IIiE2dzE", LlvmLinkage::External, false);
+    expect_def(&m14, Std::Cxx14, "_ZN1OIcE1IIiE2dcE", LlvmLinkage::External, false);
+    expect_def(&m14, Std::Cxx14, "_ZN1OIcE1IIiE8dc_constE", LlvmLinkage::External, false);
+    expect_def(&m14, Std::Cxx14, "_ZN1OIcE1IIiE12dc_after_useE", LlvmLinkage::External, false);
+    expect_def(&m14, Std::Cxx14, "_ZN1OIcE1IIiE9dc_unusedE", LlvmLinkage::External, false);
     expect_def(&m14, Std::Cxx14, "_ZN6PlainS1xE", LlvmLinkage::External, false);
     expect_def(&m14, Std::Cxx14, "_ZN6PlainS1yE", LlvmLinkage::External, false);
     expect_def(&m14, Std::Cxx14, "_ZN1OIcE1IIiE2vtIlEE", LlvmLinkage::External, false);
@@ -2122,5 +2156,281 @@ fn extern_template_def_and_cxx14_ir_linkage() {
         assert!(gv.initializer().is_none());
         assert_eq!(gv.linkage, LlvmLinkage::External);
         assert!(gv.comdat.is_none());
+    }
+}
+
+/// WP-4286: a 30-level `reflect_constant_array` constant DAG (`a_k = {p_{k-1}, p_{k-1}}`)
+/// must complete quickly (linear, not `2^30`) across `Ast::linkage`, `Ast::is_tu_local`,
+/// `kiln_abi::mangle` (`is_internal_symbol`, `mangle_decl`), and `kiln_codegen::emit`.
+#[test]
+fn shared_const_dag_30_levels_linkage_mangle_and_codegen() {
+    use std::fmt::Write as _;
+
+    let build_src = |leaf_decl: &str| {
+        let mut src = String::from(
+            "namespace std::meta {\n\
+               using info = decltype(^^int);\n\
+               template <class T> consteval T extract(info r);\n\
+               template <class R> consteval info __kiln_reflect_constant_array(R&& r);\n\
+             }\n\
+             template <auto V> struct A;\n",
+        );
+        src.push_str(leaf_decl);
+        for i in 1..=30 {
+            let prev = i - 1;
+            let _ = writeln!(
+                src,
+                "constexpr const void* a{i}[] = {{p{prev}, p{prev}}};\n\
+                 constexpr const void* const* p{i} = std::meta::extract<const void* const*>(\
+                 std::meta::__kiln_reflect_constant_array(a{i}));"
+            );
+        }
+        src.push_str(
+            "A<p30>* x;\n\
+             void use_a(A<p30>* p) { x = p; }\n\
+             const void* read_top() { return p30[0]; }\n",
+        );
+        src
+    };
+
+    let run_case = |src: &str, expect_link: Linkage, expect_tu_local: Option<bool>| {
+        let sm = SourceManager::new();
+        let file = sm.add_virtual("dag30.cpp", src.to_owned()).expect("location space");
+        let interner = Arc::new(Interner::new());
+        let sink = MemorySink::new();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+        let target = Target::for_arch(Arch::X86_64);
+        let opts = ParseOptions { std: Std::Cxx26, reflection: true, ..ParseOptions::default() };
+        let mut tu = parse_tu(
+            &sm,
+            &interner,
+            file,
+            &engine,
+            target.clone(),
+            &opts,
+            ConstexprLimits::default(),
+        );
+        let errors: Vec<String> = sink
+            .take()
+            .into_iter()
+            .filter(|d| d.level >= Level::Error)
+            .map(|d| d.message)
+            .collect();
+        assert!(errors.is_empty(), "parse errors: {errors:?}");
+
+        let mut anon = AnonIds::new();
+        let mut found_x = None;
+        let mut found_a_spec = None;
+        for d in tu.ast.decls.ids() {
+            let link = tu.ast.linkage(d);
+            let tu_local = tu.ast.is_tu_local(d);
+            let _ = is_internal_symbol(&tu.ast, d);
+            let node = tu.ast.decls.get(d);
+            let name = tu.ast.names.simple_spelling(node.name(), tu.ast.symbols());
+            if node.kind() == DeclKind::Var && name.as_deref() == Some("x") {
+                found_x = Some((link, tu_local));
+            }
+            if matches!(node.kind(), DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization)
+                && tu.ast.spec_info(d).is_some()
+                && name.as_deref() == Some("A")
+            {
+                found_a_spec = Some((link, tu_local));
+            }
+            if matches!(
+                node.kind(),
+                DeclKind::Function | DeclKind::Var | DeclKind::VarTemplateSpecialization
+            ) {
+                let _ = mangle_decl(&tu.ast, &mut anon, d);
+            }
+        }
+        assert_eq!(found_a_spec, Some((expect_link, expect_tu_local)), "A<p30> linkage/tu_local");
+        assert_eq!(found_x, Some((expect_link, Some(false))), "x linkage/tu_local");
+
+        let cg_opts =
+            CodegenOptions { source_filename: "dag30.cpp".to_owned(), ..CodegenOptions::default() };
+        let m = emit(&mut tu.ast, &mut tu.oven, &target, &cg_opts).expect("codegen");
+        let ir = m.to_string();
+        assert!(ir.contains("read_top"), "expected read_top in IR");
+    };
+
+    // Case 1: external leaf (`constexpr int a0[] = {1, 0};`).
+    let ext_src = build_src(
+        "constexpr int a0[] = {1, 0};\n\
+         constexpr const int* p0 = std::meta::extract<const int*>(\
+         std::meta::__kiln_reflect_constant_array(a0));\n",
+    );
+    run_case(&ext_src, Linkage::External, Some(false));
+
+    // Case 2: internal leaf (`static int s = 1;`).
+    let int_src = build_src(
+        "static int s = 1;\n\
+         constexpr const int* a0[] = {&s, &s};\n\
+         constexpr const int* const* p0 = std::meta::extract<const int* const*>(\
+         std::meta::__kiln_reflect_constant_array(a0));\n",
+    );
+    run_case(&int_src, Linkage::Internal, Some(true));
+}
+
+fn gen_nested_local_classes(header: &str, k: usize, typedef_anon: bool, footer: &str) -> String {
+    use std::fmt::Write as _;
+    let mut s = format!("{header}\n");
+    for i in 1..=k {
+        if typedef_anon {
+            let _ = writeln!(s, "  typedef struct {{ static int f() {{");
+        } else {
+            let _ = writeln!(s, "  struct C{i} {{ static int f() {{");
+        }
+    }
+    s.push_str("    return 42;\n");
+    for i in (1..=k).rev() {
+        if typedef_anon {
+            let _ = writeln!(s, "  }} }} L{i}; return L{i}::f();");
+        } else {
+            let _ = writeln!(s, "  }} }}; return C{i}::f();");
+        }
+    }
+    s.push_str("}\n");
+    s.push_str(footer);
+    s
+}
+
+fn gen_nested_local_pair_dag(k: usize) -> String {
+    use std::fmt::Write as _;
+    let mut s = String::from(
+        "template<class A, class B> struct Pair { static int v() { return sizeof(A) + sizeof(B); } };\n\
+         inline int top() {\n\
+           struct C1 { static int f(int) {\n",
+    );
+    for i in 2..=k {
+        let _ = writeln!(
+            s,
+            "    struct C{i} {{ static int f(Pair<C{p}, C{p}>*) {{ static int s = Pair<C{p}, C{i}>::v();",
+            p = i - 1
+        );
+    }
+    s.push_str("      return s;\n");
+    for i in (2..=k).rev() {
+        let _ = writeln!(s, "    }} }}; return C{i}::f(nullptr);");
+    }
+    s.push_str("  } }; return C1::f(0);\n}\nint call_top() { return top(); }\n");
+    s
+}
+
+fn assert_wp4244_case(name: &str, deep: &str, shallow: &str, expected: kiln_llvm::Linkage) {
+    check_ir_agreement(deep, false);
+    let m = emit_module_for_std(deep, Std::Cxx23);
+    let nested_fns: Vec<_> = m
+        .functions()
+        .map(|(_, f)| f)
+        .filter(|f| f.name().starts_with("_ZZ") && f.name().contains("1fE"))
+        .collect();
+    assert!(
+        nested_fns.len() >= 32,
+        "{name}: expected at least 32 nested local class methods, got {}",
+        nested_fns.len()
+    );
+    for f in nested_fns {
+        assert_eq!(
+            f.linkage,
+            expected,
+            "{name}: nested local method {} has linkage {:?}, expected {expected:?}",
+            f.name(),
+            f.linkage
+        );
+    }
+    check_ir_vs_clang(shallow);
+}
+
+/// WP-4244: nested local classes (`C1::f -> C2::f -> ... -> Ck::f`) used to
+/// blow up exponentially (`O(2^k)`) in `kiln_abi::mangle::has_internal_linkage`
+/// because each class walked both `!tag_externally_visible(ctx)` and the
+/// enclosing context loop, and `is_internal_symbol` / `tag` did not share a
+/// memo across recursive queries. Verify both deep nesting (`k = 32`) and
+/// exact IR linkage parity with clang at shallow depth (`k = 4`).
+#[test]
+fn wp4244_nested_local_class_linkage_scaling_and_clang_parity() {
+    use kiln_llvm::Linkage as LlvmLinkage;
+
+    let cases = [
+        (
+            "inline_named",
+            gen_nested_local_classes(
+                "inline int top() {",
+                32,
+                false,
+                "int use() { return top(); }\n",
+            ),
+            gen_nested_local_classes(
+                "inline int top() {",
+                4,
+                false,
+                "int use() { return top(); }\n",
+            ),
+            LlvmLinkage::LinkOnceOdr,
+        ),
+        (
+            "noninline_named",
+            gen_nested_local_classes("int top() {", 32, false, ""),
+            gen_nested_local_classes("int top() {", 4, false, ""),
+            LlvmLinkage::Internal,
+        ),
+        (
+            "static_inline_named",
+            gen_nested_local_classes(
+                "static inline int top() {",
+                32,
+                false,
+                "int use() { return top(); }\n",
+            ),
+            gen_nested_local_classes(
+                "static inline int top() {",
+                4,
+                false,
+                "int use() { return top(); }\n",
+            ),
+            LlvmLinkage::Internal,
+        ),
+        (
+            "inline_typedef_anon",
+            gen_nested_local_classes(
+                "inline int top() {",
+                32,
+                true,
+                "int use() { return top(); }\n",
+            ),
+            gen_nested_local_classes(
+                "inline int top() {",
+                4,
+                true,
+                "int use() { return top(); }\n",
+            ),
+            LlvmLinkage::LinkOnceOdr,
+        ),
+        (
+            "template_fn_named",
+            gen_nested_local_classes(
+                "template<class T> int top() {",
+                32,
+                false,
+                "int use() { return top<int>(); }\n",
+            ),
+            gen_nested_local_classes(
+                "template<class T> int top() {",
+                4,
+                false,
+                "int use() { return top<int>(); }\n",
+            ),
+            LlvmLinkage::LinkOnceOdr,
+        ),
+        (
+            "outer_pair_dag",
+            gen_nested_local_pair_dag(32),
+            gen_nested_local_pair_dag(4),
+            LlvmLinkage::LinkOnceOdr,
+        ),
+    ];
+
+    for (name, deep, shallow, expected) in cases {
+        assert_wp4244_case(name, &deep, &shallow, expected);
     }
 }

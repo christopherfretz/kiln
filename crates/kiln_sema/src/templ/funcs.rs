@@ -145,10 +145,17 @@ impl Sema<'_, '_> {
             QualType::ERROR,
             fspec,
         );
+        // Its parameters' attributes (and signature declaration, for pre-C++17
+        // redeclarations whose parameter/return exception specifications differ
+        // or redeclarations with different alias sugar): the template's latest
+        // valid non-friend declaration visible at the point of specialization
+        // (spec/sema.md §4.5 "Parameter attributes" rule 5; WP-4238).
+        let attrs_from = self.param_attrs_source(tmpl, pattern);
+        let sig_from = attrs_from.unwrap_or(pattern);
         if let Some((i, _)) = self.ast.spec_info(spec) {
             self.ast.templates.update_spec(i, |s| {
                 s.kind = SpecKind::ImplicitInstantiation;
-                s.from = pattern;
+                s.from = sig_from;
                 s.point_of_instantiation = poi;
             });
         }
@@ -179,9 +186,6 @@ impl Sema<'_, '_> {
         let wkey = self
             .records_written_refs()
             .then(|| self.ast.written_refs.set_spec_key(Some((depth, spec))));
-        // Its parameters' attributes: the template's latest declaration's
-        // (spec/sema.md §4.5 "Parameter attributes" rule 5).
-        let attrs_from = self.param_attrs_source(tmpl, pattern);
         let r = self.in_inst_context(ctx, |s| {
             s.access_ctx = Some(access);
             let saved = if guide { s.requires_access_replay.replace(false) } else { None };
@@ -249,7 +253,7 @@ impl Sema<'_, '_> {
     /// getTemplatedDecl())`), so a class that befriends the template by a
     /// later redeclaration (`template <class T> friend B<T::I> f();`)
     /// grants its signature access ([temp.friend]/1, WP-1493).
-    fn friend_template_access_ctx(&self, spec: DeclId) -> DeclId {
+    pub(crate) fn friend_template_access_ctx(&self, spec: DeclId) -> DeclId {
         self.ctor_guide_class(spec).unwrap_or(spec)
     }
 
@@ -491,6 +495,16 @@ impl Sema<'_, '_> {
             // redefinition of a forward declaration's `e`; an expanded
             // pack's elements take the pack's name.
             sub.rename_params_from_pattern(&pp);
+            if !sub.sema.ast.types.options().noexcept_in_type
+                && sub.sema.ast.spec_info(f).is_some_and(|(_, s)| s.from != pdef)
+                && !sub
+                    .sema
+                    .ast
+                    .types
+                    .is_dependent(sub.sema.ast.types.without_exc_sugar(sub.decl_ty(pdef)))
+            {
+                sub.retype_params_from_pattern(&pp);
+            }
             sub.sema.act_on_start_function_def(f);
             let mut inits_failed = false;
             if sub.sema.kind_of(f) == DeclKind::CXXConstructor {
@@ -701,6 +715,8 @@ impl Sema<'_, '_> {
             let inst_loc = ext.unwrap_or(template_loc);
             self.record_fn_inst_written_args(m.spec, d, name_loc);
             self.note_explicit_inst_type(m.spec, inst_loc, ty);
+            self.note_explicit_inst_named(m.spec);
+            self.note_written_inst_target(name_loc, m.template);
             if !self.check_inst_exc_spec(m.spec, ty, ds.loc) {
                 self.builder().push_explicit_inst_qualifier(m.spec, inst_loc, d.qualifier_nns);
                 return Ok(None);
@@ -711,8 +727,6 @@ impl Sema<'_, '_> {
             self.explicit_inst_annotations(m.spec, ds, d, name_loc);
             let n = self.decl_name(m.template);
             self.check_explicit_inst_scope(m.template, n, d.qualifier.is_some(), name_loc);
-            self.note_explicit_inst_named(m.spec);
-            self.note_written_inst_target(name_loc, m.template);
             self.act_on_explicit_function_inst(
                 m,
                 ext.is_some(),
@@ -753,6 +767,8 @@ impl Sema<'_, '_> {
             return;
         };
         self.note_explicit_inst_type(m.spec, inst_loc, ty);
+        self.note_explicit_inst_named(m.spec);
+        self.note_written_inst_target(loc, m.template);
         if !self.check_inst_exc_spec(m.spec, ty, ds.loc) {
             self.builder().push_explicit_inst_qualifier(m.spec, inst_loc, qual_nns);
             return;
@@ -760,8 +776,6 @@ impl Sema<'_, '_> {
         self.explicit_inst_attrs(m.spec, &ds.attrs);
         let n = self.decl_name(m.template);
         self.check_explicit_inst_scope(m.template, n, true, loc);
-        self.note_explicit_inst_named(m.spec);
-        self.note_written_inst_target(loc, m.template);
         self.act_on_explicit_function_inst(m, ext.is_some(), inst_loc, qual_nns, loc);
     }
 

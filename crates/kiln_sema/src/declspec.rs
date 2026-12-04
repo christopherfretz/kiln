@@ -287,6 +287,8 @@ pub struct DeclSpec {
     /// The name of a dependent elaborated-type-specifier (`Member` in
     /// `class A<T>::Member`): where a [temp.friend]/5 friend is reported.
     pub dependent_tag_name: Option<Loc>,
+    /// The written type name to attach to a type-only Friend declaration.
+    pub friend_written_ref: Option<kiln_ast::written_refs::WrittenRefId>,
     /// The width operand of a [`TypeSpecKind::BitInt`] specifier and the
     /// `_BitInt` keyword's location.
     pub bit_int_width: Option<(ExprId, Loc)>,

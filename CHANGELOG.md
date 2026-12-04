@@ -14,6 +14,650 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   at each written occurrence, including macro expansions.
   A missing pattern link reports a miss at the corresponding token.
 
+### Fixed (WP-4392)
+
+- `respell_admissible` can keep unqualified explicit specializations in
+  the enclosing namespace of an inline primary template. Qualified
+  class and variable specializations through that parent still require
+  a spelling accepted by Clang and GCC.
+
+### Fixed (WP-4393)
+
+- Strengthened the namespace-qualifier move tests to check complete
+  overload sets and lookup at the paste position of a template.
+  Documented unrooted class-head spellings for GCC compatibility.
+
+### Added (WP-4047, WP-4068, WP-4069, WP-4309)
+
+- Exact-site namespace qualifier insertion and replacement for written
+  references. The queries return the components for a target namespace
+  when lookup preserves the found set, checking macro state at the edit
+  and refusing declaring tag uses, comments and line splices in the name.
+
+### Fixed (WP-4389)
+
+- Written references record specialization rows for template redeclarations
+  inside C++ linkage blocks, module export blocks, and single-declaration
+  exports.
+
+### Fixed (WP-4375)
+
+- Written references record specialization rows for an unqualified friend
+  template's trailing return type when the friend redeclares a template
+  from an earlier opening of its namespace.
+
+### Fixed (WP-4238)
+
+- Itanium mangling now encodes dependent and instantiation-dependent
+  `noexcept(expr)` on function types as `DO <expr> E` in every C++ standard
+  mode (including C++11 and C++14, while keeping non-dependent `Do` gated to
+  C++17+ and preserving pre-C++17 canonical type identity), including inside
+  function pointers, references, member function pointers, direct function
+  parameters, return types, class template arguments (`Box<void()
+  noexcept(N)>`), and alias template arguments under `-fclang-compat=22`.
+- Redeclared function templates in C++11/14 whose parameter or return types
+  differ in exception specification (or redeclarations with different alias
+  sugar) now declare their specialization signature, call checks, return checks,
+  and mangling from the most recent valid non-friend declaration visible at the
+  point of specialization while instantiating the function body with the
+  definition's substituted parameter types, matching clang 19 and 22.
+- Itanium mangling now matches clang's `mangleType` canonicalization and
+  substitution rules for instantiation-dependent non-dependent alias templates
+  (such as `za(first<void(S::*)(), typename T::X>, void(S::*)())` and
+  `ze(first<Two<char>, typename T::X>, Two<char>)`): outer sugar is peeled
+  without re-canonicalizing, stopping at non-alias class-template
+  specializations so written arguments are mangled, while `ParenType` around
+  function declarators and written-qualifier sugar on `T S::*` are preserved
+  under `-fclang-compat=22`. This emits clang 22's `M1SFvvEMS1_FvvE` /
+  `3TwoIcES2_` under `-fclang-compat=22` and clang 19's `M1SFvvES3_` /
+  `3TwoIciES2_` under `-fclang-compat=19`. No PCH/BMI format change.
+
+### Fixed (WP-4387)
+
+- Empty pack expansions (`kiln_sema::templ::pack`, `pack_empty`):
+  - Pre-check unexpanded parameter packs in a pack-expansion pattern before
+    probing or substituting non-pack operands ([temp.variadic]/7). When every
+    unexpanded pack in the pattern is substituted to an empty pack (with no
+    retained, partial, or dynamically evaluated packs and no length mismatch),
+    the expansion now yields zero elements without probing earlier invalid
+    non-pack operands, regardless of operand order. Covers function types
+    (`void(typename T::X, Ts)...`), `decltype` / expression patterns
+    (`decltype(F2<typename T::X, Ts>())...`,
+    `decltype(declval<typename T::X>() + declval<Ts>())...`), arrays
+    (`F2<typename T::X, Ts>[2]...`), pointers-to-members
+    (`F2<int T::X::*, Ts>...`), dependent non-type arguments
+    (`F3<I<T::k>, Ts, int>...`), NTTP packs (`F2<typename T::X, I<Ns>>...`),
+    `I<sizeof(Ts)>`, fold-expressions (`(0 + ... + sizeof(F2<typename T::X, Ts>))`),
+    base lists, mem-initializers, using-declarator packs, function parameter
+    packs, and template template parameter packs.
+  - When two substituted unexpanded packs in a pattern have mismatched lengths,
+    the length mismatch is diagnosed before substituting an invalid non-pack
+    operand, matching clang and GCC.
+  - Skipped empty pack expansions advance `written_used` and mark all skipped
+    dependent written references as `NotReached` under `SuspendKind::EmptySweep`
+    so substitution-key completeness accounting stays at `unaccounted == 0`
+    across both operand orders. No PCH/BMI format change.
+
+### Fixed (WP-4380)
+
+- Function template partial ordering with dependent `noexcept` (`WP-4380`):
+  - `Sema::mark_used_type` now traverses `TypeView::Function` exception
+    specifications (`DependentNoexcept`, `NoexceptExpr`, `Dynamic`), so
+    template parameters referenced only in a dependent `noexcept(...)` of a
+    function-reference, function-pointer, pointer-to-member-function, or
+    decayed function parameter type are marked used under
+    `[temp.deduct.partial]/12` and cannot remain undeduced during partial
+    ordering (fixing false selection instead of ambiguity for
+    `void(&)()` vs `void(&)() noexcept(T::v)` and related forms in C++17+).
+  - `Sema::deduce_noexcept` now deduces a bare `bool` non-type template
+    parameter from a dependent `noexcept(expr)` argument via
+    `TemplateArg::profile` (fixing inconsistent deductions during partial
+    ordering), rejects non-deduced exception-specification mismatches against
+    dependent `noexcept` under `-fclang-compat=22` while matching clang 19
+    under `-fclang-compat=19`, and validates non-deduced dependent
+    `noexcept(expr)` specifications on dependent function prototypes after
+    deduction in `Sema::ordering_dep_noexcept_match`. No PCH/BMI format change.
+
+### Fixed (WP-4390)
+
+- Same-block `extern` variable redeclarations (`WP-4390`):
+  - `Sema::act_on_var` now routes repeated `extern` variable declarations in
+    the same block through the linkage-redeclaration path rather than the
+    local-variable error-only path, chaining them into one redeclaration group
+    together with enclosing-namespace and file-scope declarations in both C++
+    and C modes.
+  - Because every redeclaration now links to the entity's first declaration,
+    the second block-scope `extern` emits a `redecl` written-reference row and
+    the first declaration stays connected to the entity for downstream
+    refactoring tooling; array bounds, thread-local compatibility, and
+    type/storage diagnostics now match clang 19 and clang 22, and invalid
+    block-scope `extern` declarations no longer shadow earlier valid ones in
+    `find_prev_linkage`. No PCH/BMI format change.
+
+### Fixed (WP-4376)
+
+- Weak pointer-to-member-function null comparisons and boolean conversions
+  (`kiln_oven`): `Op::MpCmp` now consults `Ast::is_weak` (covering GNU `weak`,
+  `weakref`, and clang `weak_import` — and automatically any availability-weak
+  members once `Ast::is_weak_imported` expands), failing equality comparisons
+  with `Fault::MpWeakCmp` (`"comparison against pointer to weak member '...'
+  can only be performed at runtime"`, checked before virtuality) and failing
+  `CastKind::MemberPointerToBoolean` quietly (`Fault::Quiet`). Because Oven no
+  longer folds weak member-pointer comparisons or conditions, codegen preserves
+  runtime null checks (`if (&S::a) s.a();`, `bool b = &S::a != nullptr;`) at
+  both `-O0` and `-O2`, matching clang 19 and 22. No PCH/BMI format change.
+
+### Fixed (WP-4255, WP-4256)
+
+- Partial-specialization template template parameter checks (`WP-4255`):
+  - `check_deduced_template_template_args` in `deduce_partial` now runs inside
+    the `PartialMatch` key scope rather than before `key_scope_open`.
+  - Dependent non-type parameter types of a partial specialization's own
+    template template parameters (`ttp_nttp_type`, `ttp22_nttp_type`) no longer
+    override `spec_key` during `PartialSpecDeduction`, substitute under
+    `WrittenScope::Before` so repeated types resolve their exact occurrences,
+    and walk through `PartialOrderingTtp` frames into the owning `PartialMatch`
+    key scope (while keeping foreign template template parameters isolated).
+    This eliminates leaked template-level `spec=` rows on matching and
+    non-matching partial specializations, drops `ttp-head` `unaccounted` to 0,
+    and preserves identical `specs()` with keys on and keys off.
+- Dependent field designators (`WP-4256`):
+  - Field designators (`RefRole::Designator`) resolved during template
+    instantiation now record keyed `SubstRef` rows in partial-specialization
+    matching (`unaccounted == 0`) and `SpecRef` rows in ordinary template
+    instantiations (including nested, C99 nested, anonymous-member, and
+    overload-selected designators), `SUBST_DEPENDENT` rows when still dependent
+    (such as inside generic lambdas), `NotReached` marks in empty pack
+    expansions, SFINAE key-scope poisoning or `(unresolved)` rows on failure,
+    and `SpecMiss` backstops when the pattern entry is absent.
+  - BMI declaration-image import repopulates the transient `designators` map
+    from imported `REF_DEPENDENT` `RefRole::Designator` entries so post-import
+    instantiations match replay bit-for-bit. No PCH/BMI format change.
+
+### Fixed (WP-4259)
+
+- Exact-path edited re-run (`kiln_driver::exact_path`): classify
+  `Event::PragmaUnused` as `PragmaExactClass::Ordered`, add
+  `OrderedPragmaKind::Unused` (`"unused"`), and record `#pragma unused(...)`
+  in `Parser::ordered_pragmas` whenever any target does not resolve to a
+  parameter or non-`extern` function-local declaration (including all
+  namespace-scope pragmas and in-function / inline-member-body /
+  lambda-initializer pragmas referencing namespace-scope, block-scope
+  `extern`, or undeclared names), while leaving in-function pragmas whose
+  targets all resolve to parameters or non-`extern` function-local
+  declarations unrecorded so they do not refuse unrelated namespace-scope
+  moves. Refuses moves that cross an `ORDERED` pragma, contain one inside the
+  moved declaration, or declare a target named by one with
+  `InvalidMoveReason::OrderedPragmaConflict`. Updated stale `optimize_off` /
+  `Frame` / ambient-list / ordered-pragma docs in `crates/kiln_sema/src/modules/mod.rs`,
+  `spec/parse.md`, `spec/ast.md`, and `spec/driver.md`. No PCH/BMI format change.
+
+### Fixed (WP-4308)
+
+- GNU `error("msg")` / `warning("msg")` (and `[[gnu::error]]` /
+  `[[gnu::warning]]`) are no longer accepted and dropped. They stay on the
+  function declaration as clang's `ErrorAttr` (spelling and message, shown
+  by `-fdump-ast`, carried by PCH snapshots and module images), are
+  inherited by redeclarations, and lower to `"dontcall-error"` /
+  `"dontcall-warn"` on the function as clang does, with `!srcloc` on each
+  call. A call that survives to the back end now fails the compile (or
+  warns); an uncalled declaration, `sizeof`, or a discarded `if constexpr`
+  branch does not.
+- clang's checks: only functions (`'error' attribute only applies to
+  functions`, a `-Wignored-attributes` warning in a type position), a
+  string literal first, exactly one argument, conflicting spellings,
+  a different message (`-Wignored-attributes`), and one added by a
+  redeclaration (`does not appear on the first declaration`).
+- PCH snapshot format bumped.
+
+### Fixed (WP-4286)
+
+- Memoized constant-value and reflection walks (`ConstValueId` and
+  `ReflectionId` with cycle-safe `Memo<T>` / `saw_cycle`) in
+  `kiln_ast::linkage` (`LinkageWalk::value_linkage`, `TuLocalWalk::value`,
+  `reflection_linkage`, and `TuLocalWalk::reflection`) and in
+  `kiln_abi::mangle::Vis` (sharing `DeclId`, `ConstValueId`, and
+  `ReflectionId` memo tables across `is_internal_symbol`,
+  `has_internal_linkage`, `Vis::value`, and `Vis::reflection`),
+  fixing exponential `2^depth` blowup on shared constant-relocation DAGs such
+  as chained `reflect_constant_array` or `TemplateParamObject` pointers.
+  No PCH/BMI format change.
+
+### Fixed (WP-4300)
+
+- Allow qualified lookup inside a reachable enumeration (`Sema::lookup_qualified_walk`
+  and `Sema::lookup_in_dn` for `DeclKind::Enum`) to find all enumerators of
+  the enumeration regardless of global-module-fragment ownership
+  (`[module.reach]/5`), fixing `"no member named"` errors in importers across
+  BMI kind 1, BMI kind 2, and BMI declaration image (`--bmi-image`) for
+  `export using ::En;` (`En::ea`), scoped enums (`Sc::sa`), `typedef enum { ... } E;`
+  (`E::ea`), `using U = enum { ... };` (`U::ua`), and aliases to named enums
+  (`EnAlias::ea`).
+- Make unscoped enumerators visible to unqualified and namespace-qualified
+  lookup (`ea`, `::ea`, `N::ea`) in a namespace `ns` when `ns` holds a visible
+  `UsingShadow` targeting that enumeration (`Ast::is_exported_unscoped_enumerator_in_edges`
+  in `walk_ns_qualified`, `Sema::lookup_in_dn`, and `Sema::lookup_name_walk`),
+  matching clang 22 and GCC while keeping plain enumerators hidden when only a
+  typedef/alias is exported or when the `export using` targets a different
+  namespace. No PCH/BMI format change.
+
+### Fixed (WP-4254)
+
+- A partial-specialization match completing through a `false`
+  `requires`-expression in its template arguments now commits its
+  `PartialMatch` substitution key and records `(unresolved)` keyed rows
+  carrying `REF_UNRESOLVED` (qualifying for §18.14.11 close accounting)
+  for failing names (including failing middle nested-name-specifier
+  components such as `T::Nope::Deeper`, `T::template Miss<int>::type`,
+  `T::Nope::v`, and `T::template Miss<int>::v`) inside requirements (and
+  requires-parameters / nested requirements) instead of poisoning the key
+  scope, leaving unreached subsequent requirements rowless and avoiding
+  spurious rows during pack-expansion probes. Return-type-requirement
+  type-constraint arguments substitute under a `RequirementInstantiation`
+  SFINAE frame so non-name failures (`void&`, `int&*`) commit their keys
+  without poisoning while unrecorded name failures still poison. Empty-pack
+  fold sweeps (`EmptySweep`) with nested `requires`-expressions stay inside
+  the discarded-trial exemption (no spurious `spec-miss` with keys on). With
+  `-fkiln-written-ref-keys` off, names inside requirements in
+  partial-specialization template arguments likewise fall under the
+  `PartialSpecDeductionWithoutKeys` exemption (no `spec-miss`), keeping
+  `specs()` identical with keys on and off. Requirement sites that fail
+  without recording their bound qualifier prefix or failing name — or with
+  an unsubstituted qualifier prefix — explicitly poison the enclosing key
+  scope (skipped during pack-expansion probes) so no incomplete key is
+  committed, while requirements that fail after all names resolve still
+  commit their keys (`spec/ast.md` §18.14.2–§18.14.3, §18.14.11; `PCH: NO,
+  BMI capsule: NO, BMI image: NO`).
+
+### Added (WP-4306)
+
+- clang's `availability` attribute is implemented for every declaration
+  kind clang accepts (functions, variables, fields, types, enumerators,
+  namespaces, templates) and in each of its spellings
+  (`__attribute__((availability))`, `__availability__`,
+  `[[clang::availability]]`, `[[_Clang::availability]]`, `#pragma clang
+  attribute`), instead of being ignored. The platform and the API level
+  come from a `*-linux-android<N>` target; a use of an unavailable,
+  obsoleted or (with `strict`) not yet introduced declaration is an error
+  and a deprecated one a warning, with clang's messages and notes;
+  `message=`/`replacement=` are shown, redeclarations merge and inherit
+  the attribute (with clang's `-Wavailability` warnings), and unavailable
+  or deprecated contexts suppress uses as in clang. The bionic-style
+  `__availability__(android, strict, introduced=N)` is an error before
+  level N, as in clang; without `strict`, a function or variable
+  introduced after the target's level is a weak import as in clang (the
+  NDK's weak-symbol mode): a declaration the unit does not define (a
+  specialization under `extern template` whose body clang would not have
+  instantiated included) is an `extern_weak` reference, `&f != nullptr`
+  is not a constant expression and `if (&f)` stays a run-time test. A class template's attribute applies to a specialization
+  once it is instantiated (`TU<char> *p` is accepted); clang 22's
+  diagnostic at the point of instantiation is followed under
+  `-fclang-compat=22`, not under 19. WP-4305's interim error for
+  namespaces is removed. The attribute survives precompiled headers
+  (snapshot format 246) and module declaration images (IMAGE_VERSION
+  137).
+  Diagnostics about a `[[clang::availability(...)]]` attribute point at
+  its name, as clang's do.
+
+### Fixed (WP-4305)
+
+- An `availability` attribute that names the target's platform (Android
+  for a `*-linux-android*` target) on a namespace definition, in any
+  spelling clang accepts (`__attribute__((availability))`,
+  `__attribute__((__availability__))`, `[[clang::availability]]`,
+  `[[clang::__availability__]]`, before or after the name), or applied
+  to namespaces by `#pragma clang attribute`, is an error ("'availability'
+  attribute on a namespace is not supported yet") instead of being
+  silently ignored, so a unit clang may reject for a use of an
+  unavailable, obsoleted or deprecated namespace is never accepted. This
+  is interim until the attribute is implemented (WP-4306). An
+  `availability` attribute for another platform, or on a GNU/Linux
+  target, stays ignored, as clang ignores it; availability on functions,
+  variables and types is unchanged.
+
+### Added (WP-4311)
+
+- Added importer-first and module-first dynamic initialization execution coverage (`modules_bmi::wp4311_importer_first_standard_init_order`) across `--bmi-kind=1`, `--bmi-kind=2`, and `--bmi-kind=2 -fkiln-bmi-image`, pinning `[basic.start.dynamic]/3` guarantees that imported inline variables initialize ahead of the importer's ordered variables (including when read through non-inline module functions or non-inline class-member definitions, across chained inline variable initializers `a2`/`b2`, and alongside imported variable-template specializations and discarded/unevaluated references). No PCH/BMI format change.
+
+### Fixed (WP-4239)
+
+- Named-module Itanium mangling now omits the `W<module>` prefix for unnamed namespace-scope structs, unions, and enums without a typedef name for linkage, anonymous-namespace tags, and `internal_linkage` class-template specializations (while keeping `W<module>` on typedef-named unnamed tags, template-template arguments, and externally visible class templates instantiated with unnamed/internal arguments), matching clang 19 and 22.
+- Deferred dynamic global variable initializers in named module units now share the `DeferredDeclsToEmit` (`to_emit`) worklist with deferred `static`, inline, and template functions (for all named module units under `-fclang-compat=22` and for module implementation units under `-fclang-compat=19`), fixing `$_N` lambda ordinal divergence when `static` functions with lambdas are interleaved with global/static variable initializers.
+- `Cg::init_priority` now matches clang 19 and 22 across non-template redeclarations, non-member variable templates (taking `init_priority` from the pattern's first declaration, while explicit specializations follow their own redeclaration chain), member variable templates, and static data members of class templates (taking the pattern chain latest-first before the instantiation's copied in-class attribute, while explicit specializations follow their own redeclaration chain), placing prioritized variable-template initializers inside `_ZGIW<module>` ahead of ordered initializers while comdat inline-variable and variable-template entries continue to precede `_ZGIW<module>` in `@llvm.global_ctors`. No PCH/BMI format change.
+
+### Fixed (WP-4313)
+
+- Key per-expansion written-reference `SpecRef` rows of an expansion statement
+  (`template for`, [stmt.expand]) inside a non-template function (including
+  non-generic lambdas and explicit specializations) to the enclosing function
+  via `WrittenRefs::set_spec_key` during `Substituter::expansion_element`
+  (`spec/ast.md` §18.9.2), eliminating false `spec-miss` on `(translation unit)`
+  and recording real per-iteration operator, call, member, and dependent-type
+  resolutions with keys-on/keys-off `specs()` parity and PCH/BMI round-trip
+  carriage while keeping nested template, concept, partial-specialization, and
+  generic-lambda keys isolated. Token-less rows inside non-template expansion
+  bodies now record in the per-specialization table keyed to the enclosing
+  function, while a non-template coroutine's implicit initial/final suspend
+  rows remain in the main table regardless of whether the first `co_await`
+  appears inside or before the expansion. No PCH/BMI format change.
+
+### Fixed (WP-4294)
+
+- Track ephemeral pointer dependencies across `kiln_oven` thaw waves
+  (`resolve_global`, `resolve_let`, `thaw`, and `thaw_ptr_raw`) so a static
+  global, template parameter object, lifetime-extended temporary, or thawed
+  constant that observes a `GState::Bound` stack object under construction, a
+  `flags::RESOLVING` placeholder, or a forward-declared provisional global is
+  marked provisional (invalidated on `unbind_object` / `end_outermost` /
+  `begin_outermost`, reusing `Global.slot` outside trials without leaking
+  static storage, and marking `Op::GlobalAddr` impure so `Memo` never caches
+  provisional pointers). Fixes rejects-valid `"pointer to temporary"` and
+  stale-address failures on mutually recursive and forward-declared
+  `extern const` / `constexpr` class-type and pointer non-type template
+  arguments (`extern const N m1, m2; constexpr N m1{&m2}; constexpr N m2{&m1}; A<m1>`).
+  No PCH/BMI format change.
+
+### Added (WP-4245)
+
+- Substitution-key completeness accounts, stage 1 (`spec/ast.md` §18.14.11):
+  - Parse-time entry-id `RegionSpan` tables (`Args`, `NttpType`, `TtpParams`,
+    `AliasType`, `DefaultArg`, `Constraint`) recorded only when
+    `-fkiln-written-ref-keys` is enabled (zero cost and `subst_mem() == (0, 0)`
+    when off), with `WrittenRefs::subst_region`, `subst_region_spans`, and
+    rollback truncation of regions, `outer_bound`, and zero-row keys whose
+    region lost an entry.
+  - Per-key saturating `u16` `unaccounted` count in `SubstKey` (keeping
+    `size_of::<SubstKey>() == 24`, with `0xFFFF` = no account via
+    `SubstKey::unaccounted()`), multi-reach counting so a silent second
+    element in a pack expansion (`typename Ts::X...`) cannot read as bound,
+    `EmptySweep` not-reached marking, pack-probe truncation in
+    `expand_pattern_impl`, key-scoped misses, persisted explicit delegation
+    records (`SubstDelegation`) with `linked-trivial` classification, and
+    explicit member-partial `OuterBoundEntry { entry, spec }` records naming
+    the enclosing class specialization `DeclId`.
+  - Updated `keys` dump format (`unaccounted=<k>` / `unaccounted=?`, optional
+    `foreign=<f>`), PCH snapshot `FORMAT_VERSION` 242 and BMI `IMAGE_VERSION`
+    135 carriage with contiguity and structural validation, differential
+    verifier checks 1–3 under `KILN_VERIFY_WRITTEN_REFS=1`, hidden driver flag
+    `-fkiln-dump-written-ref-census`, and `cargo xtask written-refs census`
+    with tracked baselines under `tests/written_refs_census/`.
+### Fixed (WP-4133, WP-4196, WP-4197, WP-4198)
+
+- Index explicit and partial specializations of class templates and member class
+  templates incrementally in `ClassifyMemo::template_spec_members` (O(1)
+  amortized, zero PCH/BMI schema change), deferring to real specialization
+  scope annotation when a primary template and specialization disagree on
+  whether a member is a template, type, or value (`P<1+2>::Regular::New < 3 > c`,
+  `W<0+1>::template X<1+1>::name`, `X<1+1>::name`, CWG 727 class-scope
+  specializations, member alias templates, and nested member classes), and allow
+  extending already-annotated scopes for multi-level nested specializations
+  (WP-4133, WP-4197).
+- Pre-annotate unresolved non-dependent specialization and `decltype(e)::`
+  scopes in `new (...)` parenthesized type-id vs placement-new disambiguation
+  (`Parser::paren_is_type_id`), handling both directions (`new
+  (O<1+1>::Regular::name)(6)` and `new (O<1+1>::Regular::name) int(6)`),
+  pointer/const/template-id new-types, `decltype(e)::name`, and nested
+  functional-cast placement arguments via tentative type-id disambiguation
+  (WP-4196).
+- Treat failed pre-annotated scopes as ambiguous rather than fatal errors in
+  tentative parameter-clause disambiguation so trailing tokens (`, 1`, `+ 1`,
+  `* 2`) still resolve direct-initialization (`S a(Inc<0+1>::x, 1);`), and
+  suppress spurious follow-on `"excess elements in scalar initializer"` and
+  ambiguous `operator new` errors on error-typed operands, matching Clang's
+  single diagnostic (WP-4198).
+### Fixed (WP-4236)
+
+- Written-reference `using-decl` rows (`spec/ast.md` §18.4, §18.16.4, for
+  downstream refactoring tooling):
+  - `WrittenRefs::route_selected` (and `spec_route_selected` /
+    `subst_route_selected`) now marks every found declaration in a complete,
+    unambiguous `using-decl` route set selected (`[namespace.udecl]/1`), so
+    overload sets split across multiple namespace openings have every
+    introduced declaration selected.
+  - `using enum [qual::]E;` now records `E`'s name with role `using-decl` and
+    claims its qualifier and terminal rows under the `UsingEnum` declaration
+    returned by `Ast::shadow_using` for its enumerator shadows.
+  - `using a::f, b::g;` produces one `Using` declaration per declarator holding
+    its qualifier and `using-decl` rows, with `specs()` identical across key
+    modes and full PCH snapshot round-trip. No PCH/BMI format change.
+
+### Fixed (WP-4244)
+
+- Eliminated exponential (`O(2^k)`) compile-time blowup in `kiln_abi::mangle`
+  linkage queries on deeply nested local classes (`C1::f -> C2::f -> ... -> Ck::f`):
+  `has_internal_linkage` now delegates enclosing-record visibility once to
+  `Vis::tag` instead of redundantly walking the enclosing context loop, and
+  `is_internal_symbol`, `has_internal_linkage`, `is_unique_external`, and
+  `Vis::tag` share per-query memoization tables in `Vis` (depth 32–64 drops
+  from >9.5 min to ~0.03–0.12 s in a debug build). No PCH/BMI format change.
+
+### Fixed (WP-4237)
+
+- Alias-declarations naming an unnamed class, union, or enumeration
+  (`using L = struct { ... };`, `using E = enum { ... };`, `[dcl.typedef]/9`)
+  now record `typedef_for_anon` on the unnamed tag, emit the declared tag in
+  block `DeclStmt`s ahead of the `TypeAlias`, and propagate `typedef_for_anon`
+  through template instantiation (matching `typedef` and clang 19/22):
+  - Namespace-scope and class-scope alias-named unnamed tags now get external
+    linkage and emit their out-of-line members (`_ZN1L1gEv`, `_ZN1L1sEv`,
+    `_ZN5Outer1M1gEv`) while cv-qualified, pointer/reference/array, named-tag,
+    and second-alias forms preserve `[dcl.typedef]/9` rules.
+  - Named modules emit external/module-linkage symbols (`_ZW1m2t7S_2AS`,
+    `_ZNW1m2AS1gEv`, `_ZW1m2t8S_2AE`, `_ZW1m2t9S_2MS`), omit `W<module>` on
+    no-linkage unnamed namespace-scope tags without `typedef_for_anon`, and
+    round-trip across all three BMI modes (`kind=1`, `kind=2`,
+    `kind=2 --bmi-image`) and PCH.
+  - Fixed instantiation ICEs (`member '' of 'mf' was not instantiated` /
+    `no member named ''`) for local alias-named classes and enums inside member
+    functions of class templates and member function templates.
+  - Un-xfailed `tests/conformance/temp.deduct/alias-anon-local-class-mangle-ir.cpp`
+    and added `tests/mangle/alias_anon_tag.cpp` and `dcl.typedef/` run/PCH
+    tests. No PCH/BMI format change.
+
+### Fixed (WP-4222)
+
+- Out-of-line member definitions of class templates now rebuild leading return,
+  static-member, and `decltype`/NTTP types and qualifiers through concrete
+  template-ids over current-instantiation members (`W<typename C<T>::type>::it`,
+  `W<typename C<T>::type>::V`), aliases of non-dependent base members
+  (`C<T>::In2::type`, `C<T>::In2::Q`), base enumerations (`C<T>::E::e1`,
+  `C<T>::F::f1`), concrete base member templates (`C<T>::template Tm<int>::type`,
+  `::Q`), and nested class templates (`O<T>::template C<U>::In::type`,
+  `::Own::type`), while deferring lookups into unentered dependent member
+  classes and enumerations (`[temp.dep.type]/1`) so forward-declared nested
+  classes match consistently across in-class and out-of-line declarations;
+  every written name records an accurate definition-time or specialization row
+  with zero `SpecMiss`es and identical `specs()` in both key modes. No PCH/BMI
+  format change.
+
+### Fixed (WP-4235)
+
+- Pinned redeclaration `lexical_ctx`, `prev`, `enclosing_namespace`, and
+  `Route::found` invariants for qualified out-of-line redeclarations/definitions
+  (functions, variables, classes, opaque enums, and templates of each), friend
+  declarations, block-scope function / `extern` variable declarations, and
+  reopened namespaces (`spec/ast.md` §4.4, §18.16.4; unit tests `wp4235_*` in
+  `crates/kiln_parse/tests/written_refs/namespace_routes.rs`).
+- Fixed qualified out-of-line redeclarations/definitions targeting entities
+  inside an inline namespace: variables and variable templates (`L::iv`,
+  `L::tv`) now take the inline namespace `v1` as `Decl::ctx()` (matching
+  functions and clang), while tag kinds (`L::S`, `L::TC`, `L::E`) keep the
+  written outer namespace `L` as `Decl::ctx()` to match clang's ABI and derive
+  `Ast::enclosing_namespace` and inline-namespace lookup route steps from the
+  entity's first declaration.
+- Fixed qualified namespace route recording for redeclared variable template-ids
+  (`legacy::tv<int>` / `a::atv<int>` / `L::itv<int>`):
+  `Sema::written_lookup_provenance` now matches non-shadow
+  `DeclRefExtra::found_decl` against redeclarations of the same entity so
+  qualified routes stay `Complete` and report the latest visible
+  redeclaration. No PCH/BMI format change.
+
+### Fixed (WP-4263 Stage 1)
+
+- **WP-4263 (Stage 1):** In functions whose local types have no external linkage, a plain unnamed local class no longer shifts the mangling numbers of typedef-named local classes (`1A_0` -> `1A`, matching clang), alongside the AST/mangler suppression plumbing for Stage 2. Bumps PCH snapshot `FORMAT_VERSION` `242 -> 243` (no BMI capsule or BMI image format change).
+
+### Fixed (WP-4216, WP-4234)
+
+- **WP-4216** (`[expr.unary.noexcept]`, `[expr.call]`): `Sema::can_throw` and
+  `Sema::resolve_operand_exc_specs` now descend into `CXXDefaultArgExpr`
+  (`Ast::default_arg_expr`) and `CXXDefaultInitExpr` (`Ast::default_init_expr`),
+  so `noexcept(expr)` accounts for potentially-throwing default arguments
+  (including conversions, temporaries, destructors of default-argument
+  temporaries, `__LINE__`-dependent default arguments, nested default
+  arguments, and default member initializers) (`spec/sema.md`,
+  `tests/conformance/expr.unary.noexcept/default-arg-throws.cpp`).
+- **WP-4234a** (`[except.spec]/13`, `[temp.friend]/1`): `declare_friend_spec`,
+  `instantiate_friend_spec`, and `declare_member_template_spec_friend` now
+  resolve a specialization's pending exception specification before befriending
+  it even when the friend declarator's own `noexcept(...)` is late-parsed,
+  `act_on_friend_exception_spec` compares the replayed specification at the end
+  of the class, and `check_member_access` matches `delayed_access_depth`
+  against `access_start()` so an outer declaration's delay point never swallows
+  access checks inside a template instantiation (`spec/sema-templates.md`,
+  `tests/conformance/temp.friend/friend-spec-late-noexcept-access.cpp`).
+- **WP-4234b** (`[class.mem.general]/7`, `[except.spec]/5`): qualified friend
+  declarations inside a class body now delay parenthesized `noexcept(...)` /
+  `throw(...)` to the befriending class's complete-class context (re-entering a
+  namespace qualifier's scope for `[basic.lookup.unqual]/6` lookup while
+  keeping `ctx` on the class), and `check_delayed_exc_equiv` resolves a
+  previous declaration's uninstantiated exception specification once the
+  delayed specification is replayed after friendship has been granted,
+  eliminating spurious access errors on befriended member functions and their
+  friend declarators (`spec/sema-templates.md`,
+  `tests/conformance/temp.friend/qualified-friend-member-late-noexcept-access.cpp`).
+- **WP-4234c** (`[dcl.type.auto.deduct]/2`, `[expr.prim.lambda.closure]`):
+  lambdas with constrained deduced trailing return types (`-> C auto`,
+  `-> C decltype(auto)`) now record their `Declarator::trailing_constraint`
+  location in `inst.concepts.placeholder_locs` (and preserve it through
+  `Substituter::lambda_declarator`), so `"deduced type ... does not satisfy"`
+  points at the type-constraint rather than at `[` (`spec/sema-lambda.md`,
+  `tests/conformance/dcl.spec.auto/lambda-constrained-deduced-return-loc.cpp`).
+- No PCH/BMI format change.
+
+### Added (WP-4290)
+
+- Written references record transparent `QualStep::AnonRecord(DeclId)` route
+  steps (dumped as `anon:union@<l:c>` / `anon:struct@<l:c>`) with `Route::found`
+  pointing to the member `Field` for both qualified and unqualified lookups of
+  namespace-scope anonymous-union members, including nested anonymous
+  structs/unions, non-static anonymous unions in unnamed namespaces, inline
+  namespaces, and using-directives (`spec/ast.md` §18.16.4; class-scope and
+  block-scope anonymous-union lookups remain `RouteState::NotInScope`).
+- BMI declaration images now carry namespace-scope anonymous unions and
+  `QualStep::AnonRecord` route steps alongside PCH snapshots (`PCH: YES` —
+  `FORMAT_VERSION 244 -> 245`;
+  `BMI capsule: NO`; `BMI image: YES` — `IMAGE_VERSION 135 -> 136`).
+
+### Fixed (WP-4292)
+
+- Itanium mangling of type references, vtables (`_ZTV`), VTTs (`_ZTT`),
+  construction vtables (`_ZTC`), RTTI (`_ZTI`/`_ZTS`), thunks, pointer-to-member
+  types, template arguments, ABI substitutions, and LLVM IR named record types
+  for out-of-line definitions of non-template tags (`struct`/`union`/`enum`)
+  declared inside inline namespaces now uses the definition's enclosing
+  namespace (`L::C` -> `N1L1CE`, `%"struct.L::C"`) while forward-declared-only
+  tags and class templates and their specializations (implicit, explicit, and
+  partial) keep the inline namespace (`N1L2v1...E`), matching `clang++-19` and
+  `clang++-22`. No PCH/BMI format change.
+
+### Fixed (WP-4225)
+
+- Instantiating an out-of-line static data member definition applies its
+  alignment specifiers and records dependent lookups at the written operands.
+### Added (WP-4215)
+
+- Written references expose the declaration behind redeclaration,
+  specialization, instantiation and friend target entries.
+- Redeclaration entries also cover unqualified function and variable
+  declarations and definitions, and class and enum definitions after a
+  forward declaration.
+### Fixed (WP-4211, WP-4122, WP-4144)
+
+- **WP-4211:** Itanium mangling now encodes both value-dependent (`noexcept(noexcept(T()))` -> `DO nxcvS2__E`) and non-dependent instantiation-dependent (`noexcept(sizeof(void_t<typename T::X>*) > 0)` -> `DO gtstPvLi0EE`) `noexcept(...)` function types while preserving canonical `Nothrow` / throwing type identity, and skips canonicalization and substitution matching for non-dependent instantiation-dependent types (such as `void_t<typename T::X>*` in `Tn Pv LPv0E`) to match clang 19 and 22.
+- **WP-4122:** Function-local unnamed classes with a `typedef` name for linkage now share unnamed-tag numbering and local discriminators (`Ut0_`, `1L3_1`) with other unnamed local tags (`tests/mangle/local_anon_multi.cpp`). Template-instantiation suppression (`Ut_` vs `1L`) is split to WP-4263 (`local-anon-class-template-mangle-ir.cpp`, xfail), and alias-named unnamed classes (`using L = struct { ... };`) are tracked in WP-4237 (`alias-anon-local-class-mangle-ir.cpp`, xfail).
+- **WP-4144:** Named-module functions and template patterns whose own signature has unique-external/internal linkage (such as private module fragment functions taking anonymous-namespace parameter types) no longer receive a `W<module>` prefix; dynamic global variable initializers in named module units are deferred after top-level declarations under `-fclang-compat=22` so internal `$_N` lambda ordinals match clang 22 (while preserving declaration-order emission matching clang 19 under `-fclang-compat=19`); and `wp4117_mixed_link_with_clang22` logs a visible skip notice when `clang++-22` is unavailable.
+### Added (WP-4218, WP-4219, WP-4220, WP-4221)
+
+- Added `Toolchain::clang_driver(&self) -> Option<PathBuf>` returning
+  `<llvm>/bin/clang++` of the selected LLVM installation (WP-4219).
+- Added `kiln_pp::SearchDirOrigin` (`User`, `CxxStdlib`, `ResourceDir`,
+  `System`, `ExternCSystem`) on `SearchDirSpec`, `SearchDir`, and
+  `LookupLog::list_origins` (recording the exact origin of each realized search
+  directory, including `<resource>/include-clang22` and `<resource>/include` as
+  `ResourceDir`; bumps PCH snapshot `FORMAT_VERSION` `240 -> 241`, zero BMI
+  schema change; WP-4218).
+- Exposed `kiln_driver::search_list(&Args) -> SearchList` sharing `toolchain_of`
+  and `pp_cmd::build_search_list` with compile jobs (WP-4220).
+- Specified `-E -dM -fclang-compat=N` predefined-macro parity against
+  `clang++-N -E -dM` in `spec/driver.md` and pinned it across C++17–C++26
+  against `clang++-19` and `clang++-22` (WP-4221).
+### Fixed (WP-4224)
+
+- Partial specializations (class and variable templates) and function templates
+  with placeholder function-pointer, function-reference, pointer-to-member-function,
+  pointer-to-array, and constrained placeholder non-type template parameters
+  (such as `auto (*P)(int)`, `auto (C::*P)(int)`, `auto (&P)(int)`,
+  `auto (*...Ps)(int)`, `auto (*P)(T)`, `C auto (*P)(int)`, and `noexcept`
+  function pointers) now match and partially order properly:
+  - `contains_deduced`, `nttp_type_has_placeholder`, and
+    `names_dependent_placeholder` now walk every declarator supported by
+    `placeholder_step` (including function return types, member pointers, and
+    arrays).
+  - `deduce_match` enforces `[conv.qual]` and CWG 1584 so cv-qualifiers cannot
+    be added inside function return types or below non-`const` multi-level
+    pointers and `const auto *`/`const auto C::*` never match function types;
+    `deduce_match_exact_exc` (used by `nttp_placeholder_matches`) disables
+    the `noexcept`-to-throwing conversion in template-parameter matching so
+    placeholder patterns stay consistent with fixed and dependent ones.
+  - `deduce_ty` treats undeduced placeholders inside dependent NTTP types
+    (such as `auto (*P)(T)` and `auto (C::*P)(A)`) as wildcards validated by
+    `nttp_placeholder_matches`; `fixed_nttp_type_mismatch` and `nttp_arg_type`
+    preserve declared reference types of synthesized NTTPs and validate
+    placeholder NTTPs during function template deduction and partial ordering.
+  - Non-bare constrained placeholders (`C auto (*P)(int)`, `C auto *P`,
+    `C decltype(auto) P`) check their type-constraint silently against the
+    deduced placeholder during matching.
+  - `act_on_non_type_template_param` records `begin_loc` so written-reference
+    scopes for post-name declarator chunks (`auto (*P)(void_t<typename T::X> *)`)
+    attribute `PartialMatch` rows to the parameter's own written tokens.
+### Added (WP-3994)
+
+- Tooling clients: unified namespace-qualified lookup core and ambiguity
+  classification in `kiln_ast::lookup` (`LookupEdgeProvider`,
+  `Ast::walk_ns_qualified` delegating to `ns_lookup::walk_closure`,
+  `Ast::filter_lookup`, `Ast::designated_type`,
+  `Ast::is_ambiguous_ordinary_lookup`,
+  `Ast::is_ambiguous_namespace_scope_lookup`, `Ast::classify_ns_lookup`,
+  `Ast::lookup_ns_qualified*`, and C++20 module visibility via
+  `Ast::module_visibility` / `Ast::module_visible_redecl`, shared directly
+  with `Sema::lookup_qualified_walk`), exact-path edited re-run
+  (`kiln_driver::exact_path::run_exact_path` with mandatory
+  `ExactPathConfig`), total 1-to-1 old-to-new declaration map
+  (`kiln_ast::exact_map::DeclMap` with closed `UnmappedReason` including
+  structured `ReferentUnmapped { referent: UnmappedReferent, read: ReferentReadKind }`
+  enforcing both identity and value via result-equality `R-equal` across
+  `Sema::with_oven<R: EvalAnswer>` (`R-value`), sealed `SealedLayoutCache` +
+  traits (`R-layout`), sealed `SealedSatCache` (`R-sat`), stored-value
+  comparison, and structural class-layout `R-record`, per-unit
+  `unattributed_referent_count`, strict cross-pass injectivity, moved-declaration
+  verbatim/signature compatibility checks, inclusion-order disambiguation for
+  twice-included unedited headers, and owner-mapped implicit special members,
+  deduction guides, lambda closures with Itanium numbering checks, and unique
+  TU-scope builtins), and annotated plain
+  namespace-qualified lookup on `P'`. Re-parses `P'` under the TU's exact
+  configuration through `kiln_source::Overlay`, unconditionally verifies full
+  configuration equivalence (expanded `argv`, working directory, resolved
+  header-search list, sysroot, `-fmodule-file` map, environment variables,
+  predefines, language/target, and semantic parser options;
+  `ExactPathError::ConfigMismatch`), enforces position-state equivalence
+  (`Ambient` funnel, Rules A-sample/A-equal/A-inert/A-chain, C-pp/C-sema/C-lint,
+  S-state, and Rule T with closed `InvalidMoveReason`, `MovedLineFileNote`,
+  `KeptLineShift`, and `coordinate_read_count`), refuses PCH flags via
+  structured `DiagId` checks (`ExactPathError::PchRefused`), is parallel-safe,
+  bounded, and deterministic; bumps PCH snapshot `FORMAT_VERSION` (`241 -> 242`, shared with WP-4245)
+  for `Sema::ambient` with zero BMI schema changes (spec/ast.md §4.3.2–§4.3.3,
+  spec/driver.md "Exact-path edited re-run", spec/sema.md §8b).
+
 ### Fixed (WP-4178)
 
 - Counterfactual namespace and friend views (`FriendView::new`,
@@ -110,6 +754,51 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   and fixing silent omission of dynamic TLS initialization/destruction across
   translation units).
 - Zero PCH/BMI schema change.
+### Fixed (WP-4145, WP-4146, WP-4147)
+
+- Lambdas inside templates with constrained deduced trailing return types
+  (`-> C<typename T::X> auto` / `decltype(auto)`, generic or non-generic) now
+  keep their written placeholder constraint arguments through
+  `begin_lambda_body` (`sugared_proto`), recording exact `SpecRef` and keyed
+  `SubstRef` rows with zero `spec_misses` (WP-4146, also resolves WP-3964).
+- `Substituter::written_types_of` (and `instantiate_exception_spec`) now check
+  access in the function specialization's own context
+  (`friend_template_access_ctx`) and map each redeclaration's parameters onto
+  the specialization's, eliminating spurious `spec_misses` and access errors on
+  qualified friend function templates naming private members in trailing return
+  types or `noexcept` clauses (WP-4145).
+- Constructor mem-initializers naming dependent bases (`S() : T::Bx(1) {}`,
+  out-of-line definitions, template-ids, virtual bases, pack expansions, and
+  qualified `UnresolvedUsing` bases) now register their `PatternNode::Type` in
+  `resolve_written_mem_init` and substitute under `WrittenScope::after`,
+  recording exact `SpecRef` rows with zero `spec_misses` (WP-4147).
+### Fixed (WP-4175)
+
+- `Ast::is_member_spec_declaration` now excludes in-class static data members
+  (`!is_in_class_static`), so uninitialized in-class CWG 727 explicit
+  specializations of `constexpr` (and `inline`) static member variable
+  templates (`template<> constexpr int v<int>;`, `template<> static constexpr
+  int v<int>;`, `template<> inline const int cv<int>;`) are treated as in-class
+  definitions and diagnosed when lacking a required constant/const initializer
+  in C++17+ (and in C++14 for explicit `inline constexpr`), matching Clang 19
+  and 22. Inside class templates, `Substituter::member_explicit_var_spec`
+  defers `inline` (including C++17+ `constexpr`) specializations via
+  `defers_inline_member_init` / `deferred_inits` (`[temp.inst]/4`), so
+  dependent-type uninitialized specializations are accepted when unused and
+  diagnosed on first use.
+- Constant-expression uses of eagerly initialized static data members record
+  their point of instantiation on `MemberSpecInfo` so later explicit
+  specializations are diagnosed as specialization after instantiation, and
+  duplicate initializers on C++14 explicit specializations of in-class-initialized
+  `static constexpr` data members are diagnosed cleanly (`decl.rs` skips the
+  pre-C++17 missing-initializer check on out-of-line definitions).
+- `Cg::instantiated_var_def` now checks `Ast::is_var_definition` (or an
+  implicit specialization of an out-of-line member variable template
+  definition) rather than `v.init.is_some()`, so eagerly initialized pre-C++17
+  non-`inline` `static constexpr` members without an out-of-line definition
+  remain `available_externally` while uninitialized in-class `inline` CWG 727
+  variable template explicit specializations emit their `linkonce_odr`
+  definition. Zero PCH/BMI schema change.
 
 ### Fixed (WP-4156)
 ### Fixed (WP-4212)
@@ -286,6 +975,7 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   ends in repeated slashes. Header search removes one trailing slash
   when it realizes each directory. GCC source-location builtins use the
   directory's requested spelling.
+
 ### Fixed (WP-4182)
 
 - A `new` expression whose value-dependent initializer deduces a fixed
@@ -317,6 +1007,7 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 - Added regression, header-unit import (`import "t.h";`), `clang++-19` AST
   differential, and 250-seed randomized macro-redefinition soak coverage
   across all four namespace/friend views (`PCH: NO, BMI capsule: NO, BMI image: NO`).
+
 ### Added (WP-4168)
 
 - Added `kiln_ast::visibility::VisKind` (`Value`, `Type`) and
