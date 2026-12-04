@@ -326,6 +326,7 @@ impl Sema<'_, '_> {
         self.check_tls_model_attrs(ns, &mut attrs);
         self.check_code_model_attrs(ns, &mut attrs);
         self.check_error_attrs(ns, &mut attrs);
+        self.check_triaged_attrs(ns, &mut attrs);
         self.check_visibility_attrs(ns, &mut attrs);
         if attrs.iter().any(|&a| self.ast.attrs.get(a).kind == AttrKind::VISIBILITY) {
             self.push_namespace_visibility(ns);

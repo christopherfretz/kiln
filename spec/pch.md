@@ -127,7 +127,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 243)
+u32 FORMAT_VERSION                      little-endian (now 244)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -190,6 +190,10 @@ the four-way state census (`entity`, `ambient`, `order`, `diag`).
 Version 243 (WP-4308) adds the `sema_duplicate_attribute` diagnostic id
 (GNU `error` / `warning` kept as an `ErrorAttr`; the attribute itself
 travels in the attribute arena like any other).
+Version 244 (WP-4307) adds the class-C subject diagnostic ids
+(`sema_attribute_ivar_only`, `sema_attribute_nsobject_typedef_only`,
+`sema_attribute_independent_class_typedef_only`); the transient
+`AttrKind::TRIAGED` node is never attached, so no section changes.
 
 ### SCHEMA_HASH and SHAPE_HASH
 

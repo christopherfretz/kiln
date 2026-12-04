@@ -23,6 +23,9 @@ use crate::declspec::DeclSpec;
 /// a type position.
 pub(crate) fn attr_name(node: &AttrNode) -> Option<&'static str> {
     Some(match node.kind {
+        AttrKind::TRIAGED => return crate::attr_subjects::name_of(node),
+        AttrKind::NONSTRING => "nonstring",
+        AttrKind::NOCOMMON => "nocommon",
         AttrKind::NODISCARD if node.is_standard_nodiscard() => "nodiscard",
         AttrKind::NODISCARD => "warn_unused_result",
         AttrKind::ALIGNED if node.syntax == AttrSyntax::Keyword => {
@@ -285,6 +288,20 @@ impl Sema<'_, '_> {
             if matches!(node.syntax, AttrSyntax::Gnu | AttrSyntax::Declspec) {
                 return true;
             }
+            // A class-C attribute: clang's diagnostic for a type
+            // (WP-4307); a `gnu::` one after a ptr-operator as below.
+            if node.kind == AttrKind::TRIAGED {
+                if in_chunk && node.flags & AttrNode::GNU_SCOPED != 0 {
+                    let name = attr_name(&node).unwrap_or_default();
+                    let shown = format!("'{}'", self.attr_shown(&node, name));
+                    let msg =
+                        self.diag(DiagId::sema_attribute_ignored_on_type, node.loc).arg(shown);
+                    self.emit(msg);
+                } else {
+                    self.check_triaged_attr(&node, crate::attr_subjects::Pos::Type);
+                }
+                return false;
+            }
             // `[[clang::address_space(N)]]` and the `opencl_*` spaces: a
             // type attribute anywhere (WP-1803); after a ptr-operator the
             // parser applies it to that pointer.
@@ -393,6 +410,12 @@ impl Sema<'_, '_> {
                 // clang 22 `AnnotateAttr` is a `DeclOrStmtAttr` (WP-954).
                 || (!asm && node.kind == AttrKind::ANNOTATE && self.clang_compat >= 22)
             {
+                continue;
+            }
+            // A class-C attribute (WP-4307): clang's diagnostic for a
+            // statement; before an asm-declaration, as below.
+            if node.kind == AttrKind::TRIAGED && !asm {
+                self.check_triaged_attr(&node, crate::attr_subjects::Pos::Stmt);
                 continue;
             }
             let Some(name) = attr_name(&node) else { continue };
@@ -572,6 +595,7 @@ impl Sema<'_, '_> {
         self.check_tls_model_attrs(d, attrs);
         self.check_code_model_attrs(d, attrs);
         self.check_error_attrs(d, attrs);
+        self.check_triaged_attrs(d, attrs);
         self.check_visibility_attrs(d, attrs);
         self.check_weak_attrs(d, attrs);
         self.check_selectany_attrs(d, attrs);

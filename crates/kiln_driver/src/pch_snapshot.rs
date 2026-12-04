@@ -290,7 +290,10 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// `sema_fields!` four-way state census (`entity`, `ambient`, `order`, `diag`).
 /// version 243 (WP-4308 on top of 242) the `sema_duplicate_attribute`
 /// diagnostic id (GNU `error` / `warning` attributes kept as `ErrorAttr`).
-pub(crate) const FORMAT_VERSION: u32 = 243;
+/// version 244 (WP-4307 on top of 243) the class-C subject diagnostic ids
+/// (`sema_attribute_ivar_only`, `sema_attribute_nsobject_typedef_only`,
+/// `sema_attribute_independent_class_typedef_only`).
+pub(crate) const FORMAT_VERSION: u32 = 244;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

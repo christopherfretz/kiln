@@ -7518,6 +7518,7 @@ impl Sema<'_, '_> {
         self.check_tls_model_attrs(pd, &mut attrs);
         self.check_code_model_attrs(pd, &mut attrs);
         self.check_error_attrs(pd, &mut attrs);
+        self.check_triaged_attrs(pd, &mut attrs);
         attrs.retain(|&a| self.keep_param_attr(pd, a));
         self.check_param_pass_object_size(p.ty, p.range.0, &mut attrs);
         self.ast.attrs.mark_checked(&attrs);
@@ -18056,7 +18057,17 @@ impl Sema<'_, '_> {
                 let kind = match n.as_str() {
                     "nonstring" => AttrKind::NONSTRING,
                     "nocommon" => AttrKind::NOCOMMON,
-                    _ => return None,
+                    // Class C: kept until its subject is known, to give
+                    // clang's subject diagnostics (WP-4307).
+                    _ => {
+                        let sp = crate::attr_triage::spelling_of(syntax, scope_s.as_deref());
+                        let row = crate::attr_subjects::row_of(&n, sp, self.clang_compat, x86)
+                            .filter(|_| !self.is_c())?;
+                        let a = u32::try_from(row + 1).ok()?;
+                        let node =
+                            AttrNode { kind: AttrKind::TRIAGED, syntax, flags: 0, loc, a, b: 0 };
+                        return Some(self.ast.attrs.push(node));
+                    }
                 };
                 if !args.is_empty() {
                     return None;

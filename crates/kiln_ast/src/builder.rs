@@ -1062,10 +1062,21 @@ impl<'a> AstBuilder<'a> {
     /// # Errors
     /// If `d` already has attributes.
     pub fn attach_attrs(&mut self, d: DeclId, attrs: &[AttrId]) -> Result<(), AlreadySet> {
-        let list = self.ast.lists.push(attrs);
+        let attrs = self.untriaged(attrs);
+        let list = self.ast.lists.push(&attrs);
         self.ast.attrs.decl_attrs.insert(d, list)?;
         self.ast.decls.set_has_attrs(d);
         Ok(())
+    }
+
+    /// `attrs` without the transient [`crate::attr::AttrKind::TRIAGED`] attributes
+    /// (WP-4307): sema checks and drops them; none is ever attached.
+    fn untriaged(&self, attrs: &[AttrId]) -> Vec<AttrId> {
+        attrs
+            .iter()
+            .copied()
+            .filter(|&a| self.ast.attrs.get(a).kind != crate::attr::AttrKind::TRIAGED)
+            .collect()
     }
 
     /// Removes attribute `a` from `d`'s list: one kept provisionally and
@@ -1088,7 +1099,7 @@ impl<'a> AstBuilder<'a> {
         }
         let old = self.ast.attrs.of_decl(d);
         let mut all: Vec<AttrId> = self.ast.lists.iter(old).collect();
-        all.extend_from_slice(attrs);
+        all.extend(self.untriaged(attrs));
         let list = self.ast.lists.push(&all);
         if !self.ast.attrs.decl_attrs.refine(d, list) {
             let _ = self.ast.attrs.decl_attrs.insert(d, list);
@@ -1103,7 +1114,7 @@ impl<'a> AstBuilder<'a> {
             return;
         }
         let old = self.ast.attrs.of_decl(d);
-        let mut all = attrs.to_vec();
+        let mut all = self.untriaged(attrs);
         all.extend(self.ast.lists.iter::<AttrId>(old));
         let list = self.ast.lists.push(&all);
         if !self.ast.attrs.decl_attrs.refine(d, list) {
@@ -4583,7 +4594,8 @@ impl<'a> AstBuilder<'a> {
     /// `AttributedStmt`): `a` = the `AttrId` list, `b` = the statement.
     /// `loc` is the first attribute-specifier.
     pub fn attributed_stmt(&mut self, attrs: &[AttrId], sub: StmtId, loc: Loc) -> StmtId {
-        let list = self.ast.lists.push(attrs);
+        let attrs = self.untriaged(attrs);
+        let list = self.ast.lists.push(&attrs);
         self.stmt(StmtKind::AttributedStmt, 0, loc, list.raw(), sub.raw())
     }
 

@@ -27,6 +27,7 @@ mod array_align;
 mod asm;
 pub mod attr_args;
 mod attr_cond;
+mod attr_subjects;
 pub mod attr_triage;
 mod bit_int;
 mod bitfield_constant;

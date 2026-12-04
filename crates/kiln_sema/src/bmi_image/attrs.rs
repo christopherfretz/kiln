@@ -109,6 +109,7 @@ const ANY: u32 = u32::MAX;
 const NOT_CARRIED: &[(AttrKind, &str)] = &[
     (AttrKind::ANNOTATION, "moved into `Ast::annots` by sema (the image's annotations)"),
     (AttrKind::COMMON, "rejected in C++, never attached"),
+    (AttrKind::TRIAGED, "dropped by sema's subject check (WP-4307), never attached"),
     (AttrKind::CPU_DISPATCH, "never attached (invalid on AArch64, unsupported on x86)"),
     (AttrKind::CPU_SPECIFIC, "never attached (invalid on AArch64, unsupported on x86)"),
     (AttrKind::ASSUME, "a statement attribute (`body.rs` STMT_ATTRS, else the body falls back)"),
