@@ -31,3 +31,20 @@ using a::f, b::g;
 using enum b::Color;
 inline int use() { return f(1L) + g() + static_cast<int>(red); }
 } // namespace legacy
+
+namespace same_ty {
+namespace x {
+struct S {};
+} // namespace x
+namespace y {
+typedef x::S S;
+} // namespace y
+namespace y2 {
+typedef x::S S;
+} // namespace y2
+namespace z {
+using namespace y;
+using namespace y2;
+} // namespace z
+using z::S;
+} // namespace same_ty

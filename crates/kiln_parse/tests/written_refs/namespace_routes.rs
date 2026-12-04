@@ -630,6 +630,18 @@ fn assert_wp4236_multi_and_using_enum(ast: &Ast, sm: &SourceManager) {
         refs.routes(ambig_id).iter().all(|r| !refs.route_selected(ambig_id, r)),
         "ambiguous using-decl must select no route"
     );
+
+    // Two typedefs of the same type through separate using-directives are not
+    // ambiguous: every found route on `using z::S;` is selected (MED-1).
+    let same_ty_id = row(ast, sm, 23, "S");
+    assert_eq!(refs.get(same_ty_id).role, RefRole::UsingDecl);
+    assert_eq!(refs.route_state(same_ty_id), RouteState::Complete);
+    let same_ty_routes = refs.routes(same_ty_id);
+    assert_eq!(same_ty_routes.len(), 2, "both typedef routes present");
+    assert!(
+        same_ty_routes.iter().all(|r| refs.route_selected(same_ty_id, r)),
+        "equivalent typedefs via using-directives must select every route"
+    );
 }
 
 #[test]
@@ -651,6 +663,13 @@ namespace ambig {
 }
 namespace use_ambig {
   using ambig::z::v;
+}
+namespace same_ty {
+  namespace x { struct S {}; }
+  namespace y { typedef x::S S; }
+  namespace y2 { typedef x::S S; }
+  namespace z { using namespace y; using namespace y2; }
+  using z::S;
 }
 ";
     let mut specs_by_mode: Vec<Vec<_>> = Vec::new();

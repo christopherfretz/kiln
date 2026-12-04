@@ -9,3 +9,11 @@
 32:27-32:28  expr  'f' -> legacy::a::f@20:12 found=legacy::f@30:10 in=legacy::use@32:12 adl-ns= routes=ord(legacy@12:11->legacy::f@30:10)
 32:35-32:36  expr  'g' -> legacy::b::g@23:12 found=legacy::g@30:16 in=legacy::use@32:12 adl-ns= routes=ord(legacy@12:11->legacy::g@30:16)
 32:58-32:61  expr  'red' -> legacy::b::Color::red@24:20 found=legacy::red@31:15 in=legacy::use@32:12
+40:9-40:10  nns  'x' -> same_ty::x@36:11 in=same_ty::y::S@40:14 routes=ord(same_ty@35:11->same_ty::x@36:11)
+40:12-40:13  type  'S' -> same_ty::x::S@37:8 q=40:9 in=same_ty::y::S@40:14 routes=qual(same_ty::x@36:11->same_ty::x::S@37:8)
+43:9-43:10  nns  'x' -> same_ty::x@36:11 in=same_ty::y2::S@43:14 routes=ord(same_ty@35:11->same_ty::x@36:11)
+43:12-43:13  type  'S' -> same_ty::x::S@37:8 q=43:9 in=same_ty::y2::S@43:14 routes=qual(same_ty::x@36:11->same_ty::x::S@37:8)
+46:17-46:18  using-directive  'y' -> same_ty::y@39:11 in=using-directive@46:1 routes=ord(same_ty@35:11->same_ty::y@39:11)
+47:17-47:19  using-directive  'y2' -> same_ty::y2@42:11 in=using-directive@47:1 routes=ord(same_ty@35:11->same_ty::y2@42:11)
+49:7-49:8  nns  'z' -> same_ty::z@45:11 in=same_ty::S@49:10 routes=ord(same_ty@35:11->same_ty::z@45:11)
+49:10-49:11  using-decl  'S' -> same_ty::y::S@40:14 q=49:7 in=same_ty::S@49:10 udir=same_ty::y@46:1 routes=qual(same_ty::z@45:11,steps=udir:same_ty::y@46:1->same_ty::y::S@40:14),qual(same_ty::z@45:11,steps=udir:same_ty::y2@47:1->same_ty::y2::S@43:14)

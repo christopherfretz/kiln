@@ -20,10 +20,9 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   - `using enum [qual::]E;` now records `E`'s name with role `using-decl` and
     claims its qualifier and terminal rows under the `UsingEnum` declaration
     returned by `Ast::shadow_using` for its enumerator shadows.
-  - Confirmed and pinned with tests in both key modes that each declarator in
-    `using a::f, b::g;` produces its own `Using` declaration holding its
-    qualifier and `using-decl` rows, with `specs()` identical across key modes
-    and full PCH snapshot round-trip (`PCH: NO, BMI capsule: NO, BMI image: NO`).
+  - `using a::f, b::g;` produces one `Using` declaration per declarator holding
+    its qualifier and `using-decl` rows, with `specs()` identical across key
+    modes and full PCH snapshot round-trip. No PCH/BMI format change.
 
 ### Fixed (WP-4225)
 
