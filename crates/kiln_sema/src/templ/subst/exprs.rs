@@ -580,8 +580,19 @@ impl Substituter<'_, '_, '_> {
                 }
                 // The qualifier as written survives ([temp.inst]; clang's
                 // `TransformDeclRefExpr` transforms the qualifier loc).
+                // In clang 22, `ConstraintRefersToContainingTemplateChecker`
+                // does not treat a resolved `DeclRefExpr`'s syntactic
+                // qualifier (`In::Q`, `Out<T>::In::Q`) as referring to the
+                // enclosing template (WP-4351); clang 19's checker did.
                 let nns = match ex(self).decl_ref_extra(e).and_then(|x| x.qualifier) {
-                    Some(q) => Some(self.written_qualifier(e, q, loc)?),
+                    Some(q) => {
+                        let saved_used = self.outer_used.get();
+                        let n = self.written_qualifier(e, q, loc)?;
+                        if self.sema.clang_compat >= 22 {
+                            self.outer_used.set(saved_used);
+                        }
+                        Some(n)
+                    }
                     None => None,
                 };
                 if let Some(r) = self.respecialized_member_template(d, nns, loc)? {

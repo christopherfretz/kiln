@@ -1088,16 +1088,18 @@ impl Sema<'_, '_> {
                 || self.is_dependent_decl_context(ctx)))
             .then_some((ctx, None));
         }
-        // A member's signature or variable-template declared type substituted
-        // while a non-alias instantiation is active (clang
+        // A member's signature, requires-clause, static_assert or
+        // variable-template declared type in a dependent context or while a
+        // non-alias instantiation is active (clang
         // `getCurrentMangleNumberContext`, `Normal` with
-        // `inTemplateInstantiation()`: numbered in the class, namespace, or
-        // translation unit; WP-1077, WP-3956). A variable whose initializer
-        // triggered the instantiation is not the closure's context
+        // `inTemplateInstantiation() || CurContext->isDependentContext()`:
+        // numbered in the class, namespace, or translation unit; WP-1077,
+        // WP-3956, WP-4350). A variable whose initializer triggered the
+        // instantiation is not the closure's context
         // (`void *g = S<int>::f()();`); a variable in the same `ctx` is.
         if matches!(kind, DeclKind::TranslationUnit | DeclKind::Namespace | DeclKind::CXXRecord)
             && self.lambda_mangle.var.is_none_or(|v| self.ast.decls.get(v).ctx() != Some(ctx))
-            && self.inst.stack.in_non_alias_instantiation()
+            && (self.inst.stack.in_non_alias_instantiation() || self.is_dependent_decl_context(ctx))
         {
             return Some((ctx, None));
         }

@@ -8,6 +8,26 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4350, WP-4351)
+
+- Lambda mangling in member requires-clauses (`WP-4350`):
+  - `Sema::lambda_numbering_context` now includes
+    `self.is_dependent_decl_context(ctx)` alongside
+    `in_non_alias_instantiation()` for namespace/class contexts (matching clang
+    `getCurrentMangleNumberContext`'s `Normal` rule), so lambdas written in a
+    member function's requires-clause (or `static_assert`) inside a class
+    template receive class mangling numbers (`UlvE_`) rather than `$_N`,
+    matching clang 19 and 22.
+- Constrained friend templates naming enclosing-class members (`WP-4351`):
+  - In `kiln_sema` template substitution, under `-fclang-compat>=22`,
+    substituting the syntactic qualifier of a resolved `DeclRefExpr` (`In::Q`,
+    `Out<T>::In::Q`, `In::fn()`) or `TypeView::Elaborated` (`typename In::Ty`)
+    no longer marks `outer_used`, while substituting a dependent member typedef
+    (`using TyT = T;`) marks `outer_used`. Constrained friend templates whose
+    constraints only refer to non-dependent enclosing-class members now mangle
+    at namespace scope (matching clang 22), while compat 19 preserves clang 19
+    mangling. No PCH/BMI format change.
+
 ### Fixed (WP-4255, WP-4256)
 
 - Partial-specialization template template parameter checks (`WP-4255`):

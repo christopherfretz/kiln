@@ -702,6 +702,13 @@ impl Substituter<'_, '_, '_> {
                 {
                     let d = self.find_instantiated_decl(decl, loc)?;
                     if d != decl {
+                        // A dependent member typedef (`using TyT = T;`) refers
+                        // to the enclosing template's parameters (clang
+                        // `ConstraintRefersToContainingTemplateChecker` walks
+                        // the canonical type; WP-4351).
+                        if self.sema.ast.types.is_dependent(underlying) {
+                            self.outer_used.set(true);
+                        }
                         // Naming it in the instantiation is a use.
                         self.sema.mark_type_referenced(d);
                         return Ok(self.decl_type(d));
@@ -713,7 +720,14 @@ impl Substituter<'_, '_, '_> {
             TypeView::Using { underlying, .. } => self.ty(underlying, loc),
             TypeView::Elaborated { keyword, nns, named } => {
                 let nns = match nns {
-                    Some(n) => Some(self.nns(n, loc)?),
+                    Some(n) => {
+                        let saved_used = self.outer_used.get();
+                        let n = self.nns(n, loc)?;
+                        if self.sema.clang_compat >= 22 {
+                            self.outer_used.set(saved_used);
+                        }
+                        Some(n)
+                    }
                     None => None,
                 };
                 let named = self.ty(named, loc)?;
