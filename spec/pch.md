@@ -127,7 +127,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 242)
+u32 FORMAT_VERSION                      little-endian (now 243)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -187,6 +187,8 @@ per-key account metadata in `WrittenRefsSection` plus `HeadBuild::region_spans`
 (spec/ast.md §18.14.11), encapsulates live ambient pragma/module state
 (including `optimize_off`) in `Sema::ambient`, and splits `sema_fields!` into
 the four-way state census (`entity`, `ambient`, `order`, `diag`).
+Version 243 (WP-4263 Stage 1) adds `TemplateTables::anon_window_tags`
+(`ColdMap<DeclId, ListId>`).
 
 ### SCHEMA_HASH and SHAPE_HASH
 

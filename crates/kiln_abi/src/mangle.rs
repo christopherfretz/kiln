@@ -205,9 +205,11 @@ impl AnonIds {
     }
 }
 
-/// The class or function an unnamed class or enumeration without a
-/// typedef name for linkage is numbered under (`<unnamed-type-name>`);
-/// `None` for other declarations, redeclarations and closure types.
+/// The class or function an unnamed class or enumeration is numbered under
+/// (`<unnamed-type-name>` / local discriminator); `None` for other
+/// declarations, redeclarations, closure types, typedef-named class members,
+/// and plain unnamed tags inside non-externally-visible functions (which use
+/// `$_N` without advancing the function's unnamed-tag counter).
 fn unnamed_tag_ctx(ast: &Ast, d: DeclId) -> Option<DeclId> {
     let n = ast.decls.get(d);
     if !matches!(n.kind(), DeclKind::CXXRecord | DeclKind::Enum) || ast.first(d) != d {
@@ -223,6 +225,9 @@ fn unnamed_tag_ctx(ast: &Ast, d: DeclId) -> Option<DeclId> {
     }
     if ast.closure_lambda(d).is_some()
         || (is_record_kind(ck) && ast.decls.typedef_for_anon(d).is_some())
+        || (is_function_kind(ck)
+            && ast.decls.typedef_for_anon(d).is_none()
+            && !tag_externally_visible(ast, d))
     {
         return None;
     }
@@ -1191,6 +1196,19 @@ fn abi_tags(ast: &Ast, d: DeclId) -> Option<&str> {
     None
 }
 
+/// Unnamed local classes (canonical first `DeclId::raw` values) whose
+/// typedef/alias linkage name is suppressed while mangling eligible symbols of
+/// `d` (WP-4263). O(1) fast path when the TU has no entries.
+fn suppressed_tags(ast: &Ast, d: DeclId) -> &[u32] {
+    if ast.templates.anon_window_tags_empty() {
+        return &[];
+    }
+    match ast.templates.anon_window_tags_of(ast.first(d)) {
+        Some(list) => ast.lists.get(list),
+        None => &[],
+    }
+}
+
 /// The linkage name of a function, variable or static data member (a
 /// constructor or destructor gets its complete-object variant).
 pub fn mangle_decl(ast: &Ast, anon: &mut AnonIds, d: DeclId) -> String {
@@ -1200,6 +1218,17 @@ pub fn mangle_decl(ast: &Ast, anon: &mut AnonIds, d: DeclId) -> String {
 /// The linkage name of `d` with constructor/destructor variant `v`
 /// (ignored for other functions).
 pub fn mangle_structor(ast: &Ast, anon: &mut AnonIds, d: DeclId, v: Structor) -> String {
+    let suppressed = suppressed_tags(ast, d);
+    mangle_structor_impl(ast, anon, d, v, suppressed)
+}
+
+fn mangle_structor_impl(
+    ast: &Ast,
+    anon: &mut AnonIds,
+    d: DeclId,
+    v: Structor,
+    suppressed: &[u32],
+) -> String {
     if let Some(l) = asm_label(ast, d) {
         return l;
     }
@@ -1212,6 +1241,7 @@ pub fn mangle_structor(ast: &Ast, anon: &mut AnonIds, d: DeclId, v: Structor) ->
         return decl_name(ast, d);
     }
     let mut m = Mangler::new(ast, anon, "_Z");
+    m.suppressed = suppressed;
     m.encoding(d, v);
     m.out
 }
@@ -1300,9 +1330,10 @@ pub fn mangle_guard(ast: &Ast, anon: &mut AnonIds, d: DeclId, index: u32) -> Str
 /// The thread-local wrapper (`_ZTW`) or initialization function
 /// (`_ZTH`) of `thread_local` variable `d`: `prefix <name>` (clang
 /// `mangleItaniumThreadLocalWrapper` / `mangleItaniumThreadLocalInit`;
-/// Itanium ABI §3.4.3, [abi:mangling] <special-name>).
+/// Itanium ABI §3.4.3, [abi:mangling] <special-name>). Named late without
+/// `anon_window_tags` suppression (WP-4263).
 pub fn mangle_thread_local(ast: &Ast, anon: &mut AnonIds, d: DeclId, prefix: &str) -> String {
-    let name = mangle_decl(ast, anon, d);
+    let name = mangle_structor_impl(ast, anon, d, Structor::Complete, &[]);
     match name.strip_prefix("_Z") {
         Some(rest) => format!("{prefix}{rest}"),
         None => format!("{prefix}{}{name}", name.len()),
@@ -1559,6 +1590,11 @@ struct Mangler<'a, 'b> {
     /// True if a cyclic `<encoding>` was cut short so the enclosing
     /// expression can fail closed instead of overflowing the stack (WP-3926).
     cycle_hit: bool,
+    /// Unnamed local classes (canonical first `DeclId::raw` values) whose
+    /// typedef/alias linkage name is suppressed while mangling this symbol
+    /// (WP-4263): populated once from `ast.templates.anon_window_tags` for
+    /// eligible entities, empty otherwise.
+    suppressed: &'a [u32],
 }
 
 /// The structor-variant spelling of one [`Mangler`] run.
@@ -1680,7 +1716,14 @@ impl<'a, 'b> Mangler<'a, 'b> {
             encoding_stack: Vec::new(),
             active_requires: Vec::new(),
             cycle_hit: false,
+            suppressed: &[],
         }
+    }
+
+    /// True if `d` is an unnamed local class whose typedef/alias linkage name
+    /// is suppressed for this symbol (WP-4263).
+    fn is_suppressed_anon_tag(&self, d: DeclId) -> bool {
+        !self.suppressed.is_empty() && self.suppressed.contains(&self.ast.first(d).raw())
     }
 
     /// The semantic parent of `d`, looking through linkage
@@ -2354,7 +2397,10 @@ impl<'a, 'b> Mangler<'a, 'b> {
             if local_tag_key(ast, r).is_some() {
                 let i = self.anon.local_tag(ast, r);
                 push_discriminator(&mut self.out, i);
-            } else if ast.decls.typedef_for_anon(r).is_some() && unnamed_tag_ctx(ast, r).is_some() {
+            } else if !self.is_suppressed_anon_tag(r)
+                && ast.decls.typedef_for_anon(r).is_some()
+                && unnamed_tag_ctx(ast, r).is_some()
+            {
                 let i = self.anon.unnamed_tag(ast, r);
                 push_discriminator(&mut self.out, i);
             }
@@ -2817,7 +2863,9 @@ impl<'a, 'b> Mangler<'a, 'b> {
                     self.source_name("_GLOBAL__N_1");
                     return;
                 }
-                let nm = decl_name(ast, d);
+                let suppressed = self.is_suppressed_anon_tag(d)
+                    && ast.decls.typedef_for_anon(ast.first(d)).is_some();
+                let nm = if suppressed { String::new() } else { decl_name(ast, d) };
                 if let Some(dc) = crate::mangle_decomp::decomposition_name(ast, d) {
                     self.out.push_str(&dc);
                 } else if nm.is_empty()

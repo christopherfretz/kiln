@@ -288,7 +288,9 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// plus `HeadBuild::region_spans`), and `Sema::ambient` (`Ambient` struct
 /// encapsulating the ambient state fields, including `optimize_off`) with the
 /// `sema_fields!` four-way state census (`entity`, `ambient`, `order`, `diag`).
-pub(crate) const FORMAT_VERSION: u32 = 242;
+/// version 243 (WP-4263 Stage 1 on top of 242) `TemplateTables::anon_window_tags`
+/// (`ColdMap<DeclId, ListId>`).
+pub(crate) const FORMAT_VERSION: u32 = 243;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

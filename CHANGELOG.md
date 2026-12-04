@@ -143,6 +143,10 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   qualified routes stay `Complete` and report the latest visible
   redeclaration. No PCH/BMI format change.
 
+### Fixed (WP-4263 Stage 1)
+
+- **WP-4263 (Stage 1):** In functions whose local types have no external linkage, a plain unnamed local class no longer shifts the mangling numbers of typedef-named local classes (`1A_0` -> `1A`, matching clang), alongside the AST/mangler suppression plumbing for Stage 2. Bumps PCH snapshot `FORMAT_VERSION` `242 -> 243` (no BMI capsule or BMI image format change).
+
 ### Fixed (WP-4225)
 
 - Instantiating an out-of-line static data member definition applies its
