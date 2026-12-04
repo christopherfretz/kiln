@@ -8,6 +8,29 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4237)
+
+- Alias-declarations naming an unnamed class, union, or enumeration
+  (`using L = struct { ... };`, `using E = enum { ... };`, `[dcl.typedef]/9`)
+  now record `typedef_for_anon` on the unnamed tag, emit the declared tag in
+  block `DeclStmt`s ahead of the `TypeAlias`, and propagate `typedef_for_anon`
+  through template instantiation (matching `typedef` and clang 19/22):
+  - Namespace-scope and class-scope alias-named unnamed tags now get external
+    linkage and emit their out-of-line members (`_ZN1L1gEv`, `_ZN1L1sEv`,
+    `_ZN5Outer1M1gEv`) while cv-qualified, pointer/reference/array, named-tag,
+    and second-alias forms preserve `[dcl.typedef]/9` rules.
+  - Named modules emit external/module-linkage symbols (`_ZW1m2t7S_2AS`,
+    `_ZNW1m2AS1gEv`, `_ZW1m2t8S_2AE`, `_ZW1m2t9S_2MS`), omit `W<module>` on
+    no-linkage unnamed namespace-scope tags without `typedef_for_anon`, and
+    round-trip across all three BMI modes (`kind=1`, `kind=2`,
+    `kind=2 --bmi-image`) and PCH.
+  - Fixed instantiation ICEs (`member '' of 'mf' was not instantiated` /
+    `no member named ''`) for local alias-named classes and enums inside member
+    functions of class templates and member function templates.
+  - Un-xfailed `tests/conformance/temp.deduct/alias-anon-local-class-mangle-ir.cpp`
+    and added `tests/mangle/alias_anon_tag.cpp` and `dcl.typedef/` run/PCH
+    tests. No PCH/BMI format change.
+
 ### Fixed (WP-4225)
 
 - Instantiating an out-of-line static data member definition applies its

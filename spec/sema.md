@@ -2884,8 +2884,14 @@ argument deduction not allowed in function prototype"); the ids
     ordinary unnamed class, so a member of type `I` keeps its default
     member initializer (WP-782). Test:
     class.union.anon/alias-of-unnamed-class-is-not-anonymous-run.cpp.
-- **Unnamed tags named by a typedef** record their typedef with
-  `set_typedef_for_anon` ([dcl.typedef]/9).
+- **Unnamed tags named by a typedef or alias-declaration** record their
+  typedef-name with `set_typedef_for_anon` ([dcl.typedef]/9; WP-4237 extends
+  this to `using L = struct { ... };` / `using E = enum { ... };` for
+  unqualified, unchunked tag definitions, includes any tag declared in an
+  alias-declaration's type-id in the enclosing `DeclStmt` so local tags inside
+  class-template member functions and member templates instantiate before the
+  alias, and propagates `typedef_for_anon` through template instantiation for
+  `DeclKind::TypeAlias` as well as `DeclKind::Typedef`).
 - **Elaborated-type-specifier checks** (WP-1017, [dcl.type.elab]):
   - *Wrong class-key or `enum`*. `use of 'X' with tag type that does not
     match previous declaration` is reported at the class-key, with

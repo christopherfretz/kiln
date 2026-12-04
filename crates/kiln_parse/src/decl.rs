@@ -32,6 +32,14 @@ use crate::templ::TemplateDeclKind;
 /// `inline` written on it, if any (`A::inline B`).
 type NamespaceName = (Symbol, Loc, Option<Loc>);
 
+/// A parsed `type-id` together with any tag declared directly by its
+/// decl-specifier-seq (for alias-declarations, `[dcl.typedef]/9`).
+struct ParsedTypeId {
+    ty: QualType,
+    declared_tag: Option<DeclId>,
+    anon_tag: Option<(DeclId, TagKeyword)>,
+}
+
 /// True for a keyword that can begin a type-specifier-seq ([dcl.type]).
 pub(crate) fn is_type_specifier_kw(k: Kw) -> bool {
     matches!(
@@ -838,10 +846,11 @@ impl Parser<'_, '_> {
             } else {
                 TagSite::Alias
             });
-            let Some(ty) = self.parse_type_id_into(Some(&mut attrs), DeclSite::Alias) else {
+            let Some(parsed) = self.parse_type_id_full(Some(&mut attrs), DeclSite::Alias) else {
                 self.skip_to_semi();
                 return Vec::new();
             };
+            let ty = parsed.ty;
             // A type-id's substituted type reports at its first
             // type-specifier, past its attributes (clang's `TypeLoc`).
             let tl = match std::mem::replace(&mut self.type_id_spec_loc, Loc::INVALID) {
@@ -855,7 +864,7 @@ impl Parser<'_, '_> {
             let d = if self.s.alias_declares_nothing(ty) {
                 None
             } else {
-                Some(self.s.act_on_alias_decl(name, nl, ty, &attrs, own, tl, loc))
+                Some(self.s.act_on_alias_decl(name, nl, ty, &attrs, own, tl, loc, parsed.anon_tag))
             };
             if let Some(d) = d {
                 self.s.ast.clause_extents.bind_attrs_range(
@@ -878,7 +887,14 @@ impl Parser<'_, '_> {
                 self.emit(e.arg("alias declaration").arg("';'"));
             }
             self.expect_semi_after("alias declaration");
-            return d.into_iter().collect();
+            let mut decls = Vec::with_capacity(2);
+            if let Some(t) = parsed.declared_tag {
+                decls.push(t);
+            }
+            if let Some(d) = d {
+                decls.push(d);
+            }
+            return decls;
         }
         if self.eat_kw(Kw::Enum).is_some() {
             return self.parse_using_enum();
@@ -5631,6 +5647,14 @@ impl Parser<'_, '_> {
         out: Option<&mut Vec<AttrId>>,
         site: DeclSite,
     ) -> Option<QualType> {
+        self.parse_type_id_full(out, site).map(|p| p.ty)
+    }
+
+    fn parse_type_id_full(
+        &mut self,
+        out: Option<&mut Vec<AttrId>>,
+        site: DeclSite,
+    ) -> Option<ParsedTypeId> {
         let warn_mode = !std::mem::take(&mut self.named_cast_type_id);
         let keep_attrs = self.type_id_attrs.take();
         let mut ds = self.parse_decl_specifiers(DeclaratorContext::TypeName);
@@ -5680,7 +5704,7 @@ impl Parser<'_, '_> {
             // "unknown type name" or "cannot be defined in" was reported:
             // the type-id is clang's invalid type, so a cast or trait of it
             // says nothing more (WP-186, WP-946).
-            return Some(QualType::ERROR);
+            return Some(ParsedTypeId { ty: QualType::ERROR, declared_tag: None, anon_tag: None });
         }
         // Set after the declarator's own type-ids were parsed.
         self.type_id_spec_loc = ds.type_loc.unwrap_or(Loc::INVALID);
@@ -5697,7 +5721,18 @@ impl Parser<'_, '_> {
             .collect();
         attrs.extend(d.attrs.iter().copied());
         let ty = self.s.act_on_type_id_decl_attrs(ty, &attrs);
-        Some(self.s.check_qualified_fn_type(ty, &ds, &d))
+        let ty = self.s.check_qualified_fn_type(ty, &ds, &d);
+        let declared_tag = ds.tag.filter(|_| ds.tag_declares);
+        let anon_tag = declared_tag
+            .filter(|_| {
+                d.chunks.is_empty()
+                    && ds.cv.is_empty()
+                    && ds.atomic_qual.is_none()
+                    && ds.nullability.is_empty()
+                    && ty.quals().is_empty()
+            })
+            .map(|t| (t, ds.keyword));
+        Some(ParsedTypeId { ty, declared_tag, anon_tag })
     }
 
     /// Whether the current token starts a name qualified by a
