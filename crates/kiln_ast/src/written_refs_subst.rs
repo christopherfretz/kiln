@@ -16,8 +16,8 @@ use std::fmt::Write as _;
 use kiln_source::Loc;
 
 use super::{
-    AdlSet, OuterBoundEntry, PatternNode, REF_DEPENDENT, ROUTES_COMPLETE, RefMark, RegionPart,
-    RegionSpan, RootSlot, RootTag, Route, RouteState, SPEC_BUILTIN, SUBST_DEPENDENT,
+    AdlSet, OuterBoundEntry, PatternNode, REF_DEPENDENT, REF_UNRESOLVED, ROUTES_COMPLETE, RefMark,
+    RegionPart, RegionSpan, RootSlot, RootTag, Route, RouteState, SPEC_BUILTIN, SUBST_DEPENDENT,
     SUBST_EXPANDED, SubstAccountCommit, SubstDelegation, SubstIdentity, SubstKey, SubstKeyId,
     SubstKind, SubstOutcome, SubstRef, Unrecorded, WrittenRef, WrittenRefId, WrittenRefs, dump_adl,
     dump_rewrite_flags, dump_udir,
@@ -1090,7 +1090,7 @@ impl WrittenRefs {
                     .filter(|r| {
                         r.flags & SUBST_EXPANDED == 0
                             && (r.entity.is_some()
-                                || r.flags & (SPEC_BUILTIN | SUBST_DEPENDENT) != 0)
+                                || r.flags & (SPEC_BUILTIN | SUBST_DEPENDENT | REF_UNRESOLVED) != 0)
                     })
                     .map(|r| r.entry)
                     .collect();

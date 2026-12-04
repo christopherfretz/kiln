@@ -110,7 +110,9 @@ use locs::{FileRec, LocTable, SlocRec};
 /// Version 134 (WP-4215) carries exact declarations of written declaration names.
 /// Version 135 (WP-4245) carries substitution-key completeness accounts,
 /// parse-time region spans, outer-bound records and delegation records.
-pub(crate) const IMAGE_VERSION: u32 = 135;
+/// Version 136 (WP-4290) records whether a namespace-scope anonymous union
+/// object was declared `static`.
+pub(crate) const IMAGE_VERSION: u32 = 136;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
@@ -700,10 +702,12 @@ enum Payload {
         typename: bool,
         steps: Vec<NnsRec>,
     },
-    /// The unnamed member object of an anonymous union or struct
-    /// (WP-1345, [`anon`]): the class record.
+    /// The unnamed object of an anonymous union or struct
+    /// (WP-1345, WP-4290, [`anon`]): the class record and whether a
+    /// namespace-scope anonymous union was declared `static`.
     AnonObj {
         rec: u32,
+        is_static: bool,
     },
     /// A member name an anonymous union or struct injected (WP-1345,
     /// [`anon`]): the member object's record.
@@ -1462,8 +1466,11 @@ fn encode_decl(w: &mut Wr, d: &DeclRec) {
             w.u32(*hidden);
             w.u32(*named);
         }
-        Payload::AnonObj { rec: x }
-        | Payload::Indirect { obj: x }
+        Payload::AnonObj { rec, is_static } => {
+            w.u32(*rec);
+            w.u8(u8::from(*is_static));
+        }
+        Payload::Indirect { obj: x }
         | Payload::Asm { string: x }
         | Payload::UsingDir { ns: x }
         | Payload::NsAlias { target: x }
@@ -2126,7 +2133,15 @@ fn decode_decl(r: &mut Rd<'_>) -> Res<DeclRec> {
         K_SHADOW => {
             Payload::Shadow { target: r.u32()?, using: r.u32()?, hidden: r.u32()?, named: r.u32()? }
         }
-        K_ANON_OBJ => Payload::AnonObj { rec: r.u32()? },
+        K_ANON_OBJ => {
+            let rec = r.u32()?;
+            let is_static = match r.u8()? {
+                0 => false,
+                1 => true,
+                _ => return bad("bad flag byte"),
+            };
+            Payload::AnonObj { rec, is_static }
+        }
         K_INDIRECT => Payload::Indirect { obj: r.u32()? },
         K_ASM => Payload::Asm { string: r.u32()? },
         K_USING_DIR => Payload::UsingDir { ns: r.u32()? },
@@ -3297,11 +3312,7 @@ fn validate(img: &Image, lookup: &[(u32, u32, u32)]) -> Res<()> {
             };
             let member_only = matches!(
                 d.payload,
-                Payload::Field { .. }
-                    | Payload::Access
-                    | Payload::Assert { .. }
-                    | Payload::AnonObj { .. }
-                    | Payload::Indirect { .. }
+                Payload::Field { .. } | Payload::Access | Payload::Assert { .. }
             );
             if !ok || (member_only && !in_class) {
                 return bad("bad declaration context");
@@ -4480,9 +4491,9 @@ impl Writer<'_, '_, '_> {
             // Every shadow is implicit; the reader's builder marks it.
             extra &= !DeclFlags::IMPLICIT.bits();
         }
-        if matches!(n.kind(), DeclKind::Field | DeclKind::IndirectField) {
+        if matches!(n.kind(), DeclKind::Field | DeclKind::IndirectField) || self.is_anon_var(d) {
             // What an anonymous class declares, made again by the
-            // importer (WP-1345, `anon.rs`; the record refuses others).
+            // importer (WP-1345, WP-4290, `anon.rs`; the record refuses others).
             extra &= !DeclFlags::IMPLICIT.bits();
         }
         if n.kind() == DeclKind::TemplateTypeParm {
@@ -5877,9 +5888,8 @@ impl Writer<'_, '_, '_> {
         if n.has(DeclFlags::IMPLICIT) && self.builtin_record(d)? {
             return Ok(());
         }
-        if n.has(DeclFlags::IMPLICIT)
-            && !(self.in_lazy_write(d) && self.lazy_implicit(d))
-            && !matches!(
+        let carried_implicit = (self.in_lazy_write(d) && self.lazy_implicit(d))
+            || matches!(
                 n.kind(),
                 DeclKind::UsingShadow
                     | DeclKind::TemplateTypeParm
@@ -5888,7 +5898,8 @@ impl Writer<'_, '_, '_> {
                     | DeclKind::Field
                     | DeclKind::IndirectField
             )
-        {
+            || self.is_anon_var(d);
+        if n.has(DeclFlags::IMPLICIT) && !carried_implicit {
             // An implicitly declared special member: the importer
             // declares it again (spec/modules.md §11.11 "Classes").
             if n.kind() == DeclKind::IndirectField {
@@ -6374,6 +6385,9 @@ impl Sema<'_, '_> {
         let mut asms: Vec<(DeclId, u32)> = Vec::new();
         let mut ctors: Vec<(DeclId, usize)> = Vec::new();
         let mut defaulted: Vec<(DeclId, u8)> = Vec::new();
+        // Namespace-scope anonymous-union objects whose default-initialization
+        // waits until field default member initializers and bodies are restored.
+        let mut anon_vars: Vec<(DeclId, DeclId, Owner)> = Vec::new();
         // Special members defaulted outside their class (WP-1353).
         let mut out_of_line_defaulted: Vec<(DeclId, Loc)> = Vec::new();
         let mut nttp_defaults: Vec<(DeclId, u32, bool)> = Vec::new();
@@ -6919,9 +6933,13 @@ impl Sema<'_, '_> {
                 Payload::DepUsing { .. } => self.image_dep_using(img, r, h, &ids, &mut |s, q| {
                     s.image_ty(img, &mut tys, &ids, q)
                 }),
-                Payload::AnonObj { rec } => {
+                Payload::AnonObj { rec, is_static } => {
                     let a = (r.access != 0).then(|| access_of(r.access));
-                    self.image_anon_obj(&h, ids[*rec as usize], a)
+                    let d = self.image_anon_obj(&h, ids[*rec as usize], *is_static, a);
+                    if self.kind_of(d) == DeclKind::Var {
+                        anon_vars.push((ctx, d, owner));
+                    }
+                    d
                 }
                 Payload::Indirect { obj } => self.image_indirect(ctx, h.name, ids[*obj as usize]),
             };
@@ -7155,6 +7173,18 @@ impl Sema<'_, '_> {
                 self.mark_function_referenced(f, loc);
             } else if flags & DeclFlags::REFERENCED.bits() != 0 {
                 self.exc_spec_needed(f, loc);
+            }
+        }
+        // Namespace-scope anonymous-union objects are default-initialized once
+        // field default member initializers, bodies and implicit special
+        // members are restored.
+        for (ctx, v, owner) in anon_vars {
+            if !self.ast.decls.get(v).has(DeclFlags::INVALID) {
+                let next = self.ast.decls.next_id();
+                self.ast.modules.set_owner_from(next, owner);
+                let saved = std::mem::replace(&mut self.ctx, ctx);
+                self.act_on_uninit(v);
+                self.ctx = saved;
             }
         }
         // Source-location builtin calls get their values once every

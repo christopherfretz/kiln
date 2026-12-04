@@ -292,9 +292,11 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// (`ColdMap<DeclId, ListId>`).
 /// version 244 (WP-4308 on top of 243) the `sema_duplicate_attribute`
 /// diagnostic id (GNU `error` / `warning` attributes kept as `ErrorAttr`).
-/// version 245 (WP-4171) typedef alignment for reflection values and the
+/// version 245 (WP-4290 on top of 244) `QualStep::AnonRecord` route steps
+/// (transparent anonymous-union and anonymous-struct members).
+/// version 246 (WP-4171) typedef alignment for reflection values and the
 /// `TypeContext::reflection_arg_keys` map of witness-free template arguments.
-pub(crate) const FORMAT_VERSION: u32 = 245;
+pub(crate) const FORMAT_VERSION: u32 = 246;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

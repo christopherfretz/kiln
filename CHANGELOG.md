@@ -78,6 +78,65 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   redeclaration (`does not appear on the first declaration`).
 - PCH snapshot format bumped.
 
+### Fixed (WP-4286)
+
+- Memoized constant-value and reflection walks (`ConstValueId` and
+  `ReflectionId` with cycle-safe `Memo<T>` / `saw_cycle`) in
+  `kiln_ast::linkage` (`LinkageWalk::value_linkage`, `TuLocalWalk::value`,
+  `reflection_linkage`, and `TuLocalWalk::reflection`) and in
+  `kiln_abi::mangle::Vis` (sharing `DeclId`, `ConstValueId`, and
+  `ReflectionId` memo tables across `is_internal_symbol`,
+  `has_internal_linkage`, `Vis::value`, and `Vis::reflection`),
+  fixing exponential `2^depth` blowup on shared constant-relocation DAGs such
+  as chained `reflect_constant_array` or `TemplateParamObject` pointers.
+  No PCH/BMI format change.
+
+### Fixed (WP-4300)
+
+- Allow qualified lookup inside a reachable enumeration (`Sema::lookup_qualified_walk`
+  and `Sema::lookup_in_dn` for `DeclKind::Enum`) to find all enumerators of
+  the enumeration regardless of global-module-fragment ownership
+  (`[module.reach]/5`), fixing `"no member named"` errors in importers across
+  BMI kind 1, BMI kind 2, and BMI declaration image (`--bmi-image`) for
+  `export using ::En;` (`En::ea`), scoped enums (`Sc::sa`), `typedef enum { ... } E;`
+  (`E::ea`), `using U = enum { ... };` (`U::ua`), and aliases to named enums
+  (`EnAlias::ea`).
+- Make unscoped enumerators visible to unqualified and namespace-qualified
+  lookup (`ea`, `::ea`, `N::ea`) in a namespace `ns` when `ns` holds a visible
+  `UsingShadow` targeting that enumeration (`Ast::is_exported_unscoped_enumerator_in_edges`
+  in `walk_ns_qualified`, `Sema::lookup_in_dn`, and `Sema::lookup_name_walk`),
+  matching clang 22 and GCC while keeping plain enumerators hidden when only a
+  typedef/alias is exported or when the `export using` targets a different
+  namespace. No PCH/BMI format change.
+
+### Fixed (WP-4254)
+
+- A partial-specialization match completing through a `false`
+  `requires`-expression in its template arguments now commits its
+  `PartialMatch` substitution key and records `(unresolved)` keyed rows
+  carrying `REF_UNRESOLVED` (qualifying for §18.14.11 close accounting)
+  for failing names (including failing middle nested-name-specifier
+  components such as `T::Nope::Deeper`, `T::template Miss<int>::type`,
+  `T::Nope::v`, and `T::template Miss<int>::v`) inside requirements (and
+  requires-parameters / nested requirements) instead of poisoning the key
+  scope, leaving unreached subsequent requirements rowless and avoiding
+  spurious rows during pack-expansion probes. Return-type-requirement
+  type-constraint arguments substitute under a `RequirementInstantiation`
+  SFINAE frame so non-name failures (`void&`, `int&*`) commit their keys
+  without poisoning while unrecorded name failures still poison. Empty-pack
+  fold sweeps (`EmptySweep`) with nested `requires`-expressions stay inside
+  the discarded-trial exemption (no spurious `spec-miss` with keys on). With
+  `-fkiln-written-ref-keys` off, names inside requirements in
+  partial-specialization template arguments likewise fall under the
+  `PartialSpecDeductionWithoutKeys` exemption (no `spec-miss`), keeping
+  `specs()` identical with keys on and off. Requirement sites that fail
+  without recording their bound qualifier prefix or failing name — or with
+  an unsubstituted qualifier prefix — explicitly poison the enclosing key
+  scope (skipped during pack-expansion probes) so no incomplete key is
+  committed, while requirements that fail after all names resolve still
+  commit their keys (`spec/ast.md` §18.14.2–§18.14.3, §18.14.11; `PCH: NO,
+  BMI capsule: NO, BMI image: NO`).
+
 ### Added (WP-4245)
 
 - Substitution-key completeness accounts, stage 1 (`spec/ast.md` §18.14.11):
@@ -254,6 +313,20 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   points at the type-constraint rather than at `[` (`spec/sema-lambda.md`,
   `tests/conformance/dcl.spec.auto/lambda-constrained-deduced-return-loc.cpp`).
 - No PCH/BMI format change.
+
+### Added (WP-4290)
+
+- Written references record transparent `QualStep::AnonRecord(DeclId)` route
+  steps (dumped as `anon:union@<l:c>` / `anon:struct@<l:c>`) with `Route::found`
+  pointing to the member `Field` for both qualified and unqualified lookups of
+  namespace-scope anonymous-union members, including nested anonymous
+  structs/unions, non-static anonymous unions in unnamed namespaces, inline
+  namespaces, and using-directives (`spec/ast.md` §18.16.4; class-scope and
+  block-scope anonymous-union lookups remain `RouteState::NotInScope`).
+- BMI declaration images now carry namespace-scope anonymous unions and
+  `QualStep::AnonRecord` route steps alongside PCH snapshots (`PCH: YES` —
+  `FORMAT_VERSION 244 -> 245`;
+  `BMI capsule: NO`; `BMI image: YES` — `IMAGE_VERSION 135 -> 136`).
 
 ### Fixed (WP-4225)
 
