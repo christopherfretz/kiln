@@ -1224,8 +1224,11 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             // instantiated: `A<int>::` (clang's `TransformNestedNameSpecifierLoc`
             // over the injected-class-name; printed).
             if let Nns::Type { prefix, ty, template_kw } = self.sema.ast.types.nns_view(n)
-                && let kiln_ast::types::TypeView::InjectedClassName { pattern, .. }
-                | kiln_ast::types::TypeView::Record(pattern) = self.sema.ast.types.view(ty.ty())
+                && let Some(pattern) = match self.sema.ast.types.view(ty.ty()) {
+                    kiln_ast::types::TypeView::InjectedClassName { pattern, .. }
+                    | kiln_ast::types::TypeView::Record(pattern) => Some(pattern),
+                    _ => self.sema.ast.types.as_record(ty),
+                }
                 && let Some(&(_, i)) = self.pairs.iter().rev().find(|p| p.0 == pattern)
             {
                 let ty = self.sema.tag_type(i);

@@ -8,6 +8,23 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4303)
+
+- Mangle bare injected-class-name qualifiers (`TypeView::InjectedClassName`,
+  e.g. `C::value`, `C::In::Q`, `C::E::e1`, `C::template M<T>::v`) as the bare
+  class name `1C` matching clang 19 and clang 22 (`unresolved_type_or_simple_id`),
+  while preserving explicit template-id qualifiers (`C<T>::`, `1CIT_E`),
+  typedef qualifiers (`Self::`), and `decltype(...)` qualifiers through
+  `Sema::unknown_specialization_nns`.
+- Mangle `DeclRefExpr`s qualified by an unentered dependent member class or
+  enumeration (`In::Q`, `C::In::Q`, `C::E::e1`, `Outer::OIn::oq`) as
+  unresolved names (`sr...`), mangle canonical current-instantiation
+  `DependentIdentifier` template arguments as `sr<name>E`, and mark
+  `DependentTemplateSpecialization` nested-name components as dependent
+  contexts in `act_on_nested_name_template_id` so `C::template M<T>::v`
+  resolves through the dependent base instead of the enclosing class. No
+  PCH/BMI format change.
+
 ### Added (WP-4245)
 
 - Substitution-key completeness accounts, stage 1 (`spec/ast.md` §18.14.11):
