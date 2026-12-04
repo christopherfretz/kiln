@@ -3352,3 +3352,129 @@ int use() {
     assert_eq!(via_img.stdout, via_replay.stdout, "BMI image vs replay dump parity");
     assert!(!via_img.stdout.contains("spec-miss"), "unexpected spec-miss:\n{}", via_img.stdout);
 }
+
+const WP4236_USING_DECL_BODY: &str = "\
+namespace legacy { namespace a { inline int f(int){return 1;} } }
+namespace legacy { namespace a { inline int f(long){return 2;} } }
+namespace legacy { namespace b { inline int g(){return 3;} enum class Color { red, blue }; } }
+namespace legacy { using a::f; using a::f, b::g; using enum b::Color; }
+";
+
+#[test]
+fn wp4236_using_decl_routes_and_using_enum_round_trip_through_pch() {
+    let dir = scratch("wp4236-using-decl-pch");
+    let hdr = dir.join("hdr.h");
+    let pch = dir.join("hdr.pch");
+    let tu = dir.join("tu.cpp");
+    std::fs::write(&hdr, format!("#pragma once\n{WP4236_USING_DECL_BODY}")).unwrap();
+    std::fs::write(
+        &tu,
+        "namespace legacy { inline int h() { return f(1L) + g() + static_cast<int>(red); } }\n",
+    )
+    .unwrap();
+    for keys in [false, true] {
+        let mut build_args = vec!["-std=c++20", "-fkiln-written-refs"];
+        if keys {
+            build_args.push("-fkiln-written-ref-keys");
+        }
+        build_args.extend(["-x", "c++-header", hdr.to_str().unwrap(), "-o", pch.to_str().unwrap()]);
+        let build = kiln(&dir, &build_args);
+        assert_eq!(build.code, 0, "pch build (keys={keys}):\n{}", build.stderr);
+
+        let mut direct_args = vec!["-std=c++20", "-fsyntax-only", "-fkiln-dump-written-refs"];
+        let mut snap_args = vec!["-std=c++20", "-fsyntax-only", "-fkiln-dump-written-refs"];
+        if keys {
+            direct_args.push("-fkiln-written-ref-keys");
+            snap_args.push("-fkiln-written-ref-keys");
+        }
+        direct_args.extend(["-include", hdr.to_str().unwrap(), tu.to_str().unwrap()]);
+        snap_args.extend(["-include-pch", pch.to_str().unwrap(), tu.to_str().unwrap()]);
+        let direct = kiln(&dir, &direct_args);
+        assert_eq!(direct.code, 0, "direct (keys={keys}):\n{}", direct.stderr);
+        let snap = kiln(&dir, &snap_args);
+        assert_eq!(snap.code, 0, "pch snap (keys={keys}):\n{}", snap.stderr);
+        assert!(snap.stderr.contains("snapshot-timing: restore"), "{}", snap.stderr);
+        assert_eq!(direct.stdout, snap.stdout, "PCH dump mismatch (keys={keys})");
+    }
+}
+
+#[test]
+fn wp4236_using_decl_routes_and_using_enum_round_trip_through_bmi() {
+    use kiln_ast::decl::DeclKind;
+    let dir = scratch("wp4236-using-decl-bmi");
+    let module = "wp4236_using";
+    std::fs::write(
+        dir.join("wp4236_using.cppm"),
+        format!("export module {module};\nexport {{\n{WP4236_USING_DECL_BODY}}}\n"),
+    )
+    .unwrap();
+    let imp = dir.join("imp.cpp");
+    std::fs::write(
+        &imp,
+        format!(
+            "import {module};\nnamespace legacy {{ inline int h() {{ return f(1L) + g() + static_cast<int>(red); }} }}\n"
+        ),
+    )
+    .unwrap();
+    let built = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fkiln-bmi-image",
+            "--precompile",
+            "-fkiln-written-refs",
+            "-x",
+            "c++-module",
+            "wp4236_using.cppm",
+            "-o",
+            "wp4236_using.pcm",
+        ],
+    );
+    assert_eq!(built.code, 0, "bmi build:\n{}", built.stderr);
+    for keys in [false, true] {
+        let mut args = vec![
+            "-std=c++20".to_owned(),
+            "-fsyntax-only".to_owned(),
+            "-fkiln-bmi-image".to_owned(),
+            "-fkiln-written-refs".to_owned(),
+            format!("-fmodule-file={module}={}", dir.join("wp4236_using.pcm").display()),
+            imp.to_str().unwrap().to_owned(),
+        ];
+        if keys {
+            args.push("-fkiln-written-ref-keys".to_owned());
+        }
+        let result = run_front_end("kiln++", &args, FrontEndOptions::default(), |fe| {
+            let ast = fe.ast;
+            let refs = &ast.written_refs;
+            let sm = fe.sm;
+            let using_f_rows: Vec<_> = refs
+                .iter()
+                .filter(|(_, r)| r.role == RefRole::UsingDecl && sm.span_text(r.range) == Some("f"))
+                .collect();
+            assert_eq!(using_f_rows.len(), 2, "two using a::f declarators");
+            for &(id, r) in &using_f_rows {
+                let holder = r.enclosing.expect("using a::f holder");
+                assert_eq!(ast.decls.get(holder).kind(), DeclKind::Using);
+                assert_eq!(refs.route_state(id), RouteState::Complete);
+                let routes = refs.routes(id);
+                assert_eq!(routes.len(), 2, "both split-namespace overloads preserved across BMI");
+                assert!(
+                    routes.iter().all(|rt| refs.route_selected(id, rt)),
+                    "both routes selected after BMI restore (keys={keys})"
+                );
+            }
+            let (enum_id, enum_ref) = refs
+                .iter()
+                .find(|(_, r)| {
+                    r.role == RefRole::UsingDecl && sm.span_text(r.range) == Some("Color")
+                })
+                .expect("using enum Color row preserved across BMI");
+            let ue = enum_ref.enclosing.expect("using enum holder");
+            assert_eq!(ast.decls.get(ue).kind(), DeclKind::UsingEnum);
+            assert!(refs.routes(enum_id).iter().all(|rt| refs.route_selected(enum_id, rt)));
+        })
+        .unwrap();
+        assert_eq!(result.errors, 0, "{:?}", result.first_error);
+        assert!(result.value.is_some());
+    }
+}

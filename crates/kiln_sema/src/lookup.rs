@@ -585,8 +585,11 @@ impl Sema<'_, '_> {
             LookupKind::Namespace | LookupKind::Nested => {
                 self.is_ambiguous_namespace_scope_lookup(found)
             }
-            // An All lookup can legitimately name a tag and a function together.
-            LookupKind::All => false,
+            // An All lookup can legitimately name one tag alongside one
+            // non-tag (or function overload set), while applying the same
+            // type-equivalence, invalid-decl, unresolved-using, and ambiguity
+            // rules as `is_ambiguous_lookup` (WP-4236).
+            LookupKind::All => self.is_ambiguous_all_lookup(found),
             _ => {
                 found.decls.len() > 1
                     && found.decls.iter().any(|&d| {
@@ -596,6 +599,66 @@ impl Sema<'_, '_> {
                     && self.is_ambiguous_lookup(found)
             }
         };
+    }
+
+    /// Whether `found` from a `LookupKind::All` qualified lookup is ambiguous
+    /// ([basic.lookup.general]/1, [dcl.typedef]/3, WP-4236): mirrors
+    /// [`Self::is_ambiguous_lookup`] while allowing one tag alongside one
+    /// non-tag entity (or function overload set).
+    fn is_ambiguous_all_lookup(&self, found: &Found) -> bool {
+        if found.ambiguity.is_some() {
+            return true;
+        }
+        if found.decls.iter().any(|&x| {
+            matches!(
+                self.kind_of(self.ast.strip_shadow(x)),
+                DeclKind::UnresolvedUsingValue
+                    | DeclKind::UnresolvedUsingTypename
+                    | DeclKind::UnresolvedUsingIfExists
+            )
+        }) {
+            return false;
+        }
+        let mut tag_types: Vec<QualType> = Vec::new();
+        let mut tag_decls: Vec<DeclId> = Vec::new();
+        let mut nontag_types: Vec<QualType> = Vec::new();
+        let mut nontag_decls: Vec<DeclId> = Vec::new();
+        let mut all_nontag_fns = true;
+        for &x in &found.decls {
+            let s = self.ast.strip_shadow(x);
+            if self.ast.decls.get(s).has(DeclFlags::INVALID) {
+                continue;
+            }
+            let k = self.kind_of(s);
+            if is_tag_kind(k) {
+                if let Some(c) = self.designated_type(s) {
+                    if !tag_types.contains(&c) {
+                        tag_types.push(c);
+                    }
+                } else {
+                    let f = self.ast.first(s);
+                    if !tag_decls.contains(&f) {
+                        tag_decls.push(f);
+                    }
+                }
+            } else {
+                if !k.is_function() && k != DeclKind::FunctionTemplate {
+                    all_nontag_fns = false;
+                }
+                if let Some(c) = self.designated_type(s) {
+                    if !nontag_types.contains(&c) {
+                        nontag_types.push(c);
+                    }
+                } else {
+                    let f = self.ast.first(s);
+                    if !nontag_decls.contains(&f) {
+                        nontag_decls.push(f);
+                    }
+                }
+            }
+        }
+        tag_types.len() + tag_decls.len() > 1
+            || (!all_nontag_fns && nontag_types.len() + nontag_decls.len() > 1)
     }
 
     /// Keep the original qualified name lookup until the parser records the written name.

@@ -566,3 +566,164 @@ fn qualified_namespace_lookup_keeps_distinct_alias_declarations() {
         }
     });
 }
+
+fn assert_wp4236_multi_and_using_enum(ast: &Ast, sm: &SourceManager) {
+    let refs = &ast.written_refs;
+    // (a)+(b) Multi-declarator `using legacy::a::f, legacy::b::g;`:
+    // one distinct `Using` decl per declarator, each holding its own
+    // qualifier + `using-decl` rows and returned by `shadow_using`.
+    let first_id = row(ast, sm, 6, "f");
+    let second_id = row(ast, sm, 6, "g");
+    assert_eq!(refs.get(first_id).role, RefRole::UsingDecl);
+    assert_eq!(refs.get(second_id).role, RefRole::UsingDecl);
+    let first_decl = refs.get(first_id).enclosing.expect("multi f holder");
+    let second_decl = refs.get(second_id).enclosing.expect("multi g holder");
+    assert_ne!(first_decl, second_decl, "one Using decl per declarator");
+    assert_eq!(ast.decls.get(first_decl).kind(), DeclKind::Using);
+    assert_eq!(ast.decls.get(second_decl).kind(), DeclKind::Using);
+    assert_eq!(
+        refs.enclosed_by(first_decl).map(|(_, r)| r.role).collect::<Vec<_>>(),
+        [RefRole::Nns, RefRole::Nns, RefRole::UsingDecl]
+    );
+    assert_eq!(
+        refs.enclosed_by(second_decl).map(|(_, r)| r.role).collect::<Vec<_>>(),
+        [RefRole::Nns, RefRole::Nns, RefRole::UsingDecl]
+    );
+    for s in ast.using_shadows(first_decl) {
+        assert_eq!(ast.shadow_using(s), Some(first_decl));
+    }
+    for s in ast.using_shadows(second_decl) {
+        assert_eq!(ast.shadow_using(s), Some(second_decl));
+    }
+    assert_eq!(refs.routes(first_id).len(), 2);
+    assert!(refs.routes(first_id).iter().all(|r| refs.route_selected(first_id, r)));
+
+    // (c) `using enum legacy::b::Color;`: role `using-decl`, all rows
+    // held by the `UsingEnum` decl returned by `shadow_using` for each
+    // enumerator shadow, and enumerators resolve through it.
+    let enum_id = row(ast, sm, 7, "Color");
+    let enum_row = refs.get(enum_id);
+    assert_eq!(enum_row.role, RefRole::UsingDecl);
+    let using_enum_decl = enum_row.enclosing.expect("using enum held by UsingEnum decl");
+    assert_eq!(ast.decls.get(using_enum_decl).kind(), DeclKind::UsingEnum);
+    assert_eq!(
+        refs.enclosed_by(using_enum_decl).map(|(_, r)| r.role).collect::<Vec<_>>(),
+        [RefRole::Nns, RefRole::Nns, RefRole::UsingDecl]
+    );
+    let enum_shadows: Vec<_> = ast.using_shadows(using_enum_decl).collect();
+    assert_eq!(enum_shadows.len(), 2, "red and blue shadows");
+    for s in &enum_shadows {
+        assert_eq!(ast.shadow_using(*s), Some(using_enum_decl));
+    }
+    let enum_route = only_route(ast, enum_id);
+    qualified(ast, enum_route, "legacy::b", &[]);
+    assert!(refs.route_selected(enum_id, enum_route));
+
+    let red_id = row(ast, sm, 8, "red");
+    let red_found = refs.get(red_id).found.expect("enumerator found through shadow");
+    assert_eq!(ast.shadow_using(red_found), Some(using_enum_decl));
+
+    // Ambiguous using-declaration still selects no route.
+    let ambig_id = row(ast, sm, 16, "v");
+    assert_eq!(refs.get(ambig_id).role, RefRole::UsingDecl);
+    assert!(
+        refs.routes(ambig_id).iter().all(|r| !refs.route_selected(ambig_id, r)),
+        "ambiguous using-decl must select no route"
+    );
+
+    // Two typedefs of the same type through separate using-directives are not
+    // ambiguous: every found route on `using z::S;` is selected (MED-1).
+    let same_ty_id = row(ast, sm, 23, "S");
+    assert_eq!(refs.get(same_ty_id).role, RefRole::UsingDecl);
+    assert_eq!(refs.route_state(same_ty_id), RouteState::Complete);
+    let same_ty_routes = refs.routes(same_ty_id);
+    assert_eq!(same_ty_routes.len(), 2, "both typedef routes present");
+    assert!(
+        same_ty_routes.iter().all(|r| refs.route_selected(same_ty_id, r)),
+        "equivalent typedefs via using-directives must select every route"
+    );
+}
+
+#[test]
+fn wp4236_using_decl_holders_multi_using_enum_and_selected_routes() {
+    let src = "\
+namespace legacy { namespace a { inline int f(int){return 1;} } }
+namespace legacy { namespace a { inline int f(long){return 2;} } }
+namespace legacy { namespace b { inline int g(){return 3;} enum class Color { red, blue }; } }
+namespace legacy { using a::f; inline int h(){ return f(1L); } }
+namespace multi {
+  using legacy::a::f, legacy::b::g;
+  using enum legacy::b::Color;
+  inline int use() { return f(1) + g() + static_cast<int>(red); }
+}
+namespace ambig {
+  namespace x { int v = 1; }
+  namespace y { int v = 2; }
+  namespace z { using namespace x; using namespace y; }
+}
+namespace use_ambig {
+  using ambig::z::v;
+}
+namespace same_ty {
+  namespace x { struct S {}; }
+  namespace y { typedef x::S S; }
+  namespace y2 { typedef x::S S; }
+  namespace z { using namespace y; using namespace y2; }
+  using z::S;
+}
+";
+    let mut specs_by_mode: Vec<Vec<_>> = Vec::new();
+    for keys in [false, true] {
+        let opts =
+            ParseOptions { written_refs: true, written_ref_keys: keys, ..ParseOptions::default() };
+        with_ast_options(src, &opts, 1, |ast, sm| {
+            let refs = &ast.written_refs;
+            specs_by_mode.push(refs.specs().map(|(id, r)| (id, *r)).collect());
+
+            // (addition) Split-namespace overload `using a::f;` in `legacy`:
+            // two found routes, BOTH marked `route_selected`, held by the
+            // `Using` decl returned by `shadow_using` for every shadow.
+            let using_f_id = row(ast, sm, 4, "f");
+            let using_f = refs.get(using_f_id);
+            assert_eq!(using_f.role, RefRole::UsingDecl);
+            let using_f_decl = using_f.enclosing.expect("using a::f held by Using decl");
+            assert_eq!(ast.decls.get(using_f_decl).kind(), DeclKind::Using);
+            let shadows: Vec<_> = ast.using_shadows(using_f_decl).collect();
+            assert_eq!(shadows.len(), 2, "two overload shadows for using a::f");
+            for s in &shadows {
+                assert_eq!(ast.shadow_using(*s), Some(using_f_decl));
+            }
+            let held_roles: Vec<_> = refs.enclosed_by(using_f_decl).map(|(_, r)| r.role).collect();
+            assert_eq!(held_roles, [RefRole::Nns, RefRole::UsingDecl]);
+            assert_eq!(refs.route_state(using_f_id), RouteState::Complete);
+            let routes = refs.routes(using_f_id);
+            assert_eq!(routes.len(), 2, "both split-namespace overloads must appear in routes");
+            assert_ne!(routes[0].found, routes[1].found);
+            for route in routes {
+                qualified(ast, route, "legacy::a", &[]);
+                assert!(
+                    refs.route_selected(using_f_id, route),
+                    "every found declaration on a using-decl row must be selected (keys={keys})"
+                );
+            }
+
+            // Contrast: the call `f(1L)` inside `legacy::h()` still selects
+            // only the winning overload (not both).
+            let call_f_id = refs
+                .iter()
+                .find(|(_, r)| {
+                    line_col(sm, r.range.lo).0 == 4
+                        && r.role == RefRole::Expr
+                        && sm.span_text(r.range) == Some("f")
+                })
+                .map(|(id, _)| id)
+                .expect("call to f(1L)");
+            let call_selected =
+                refs.routes(call_f_id).iter().filter(|r| refs.route_selected(call_f_id, r)).count();
+            assert_eq!(call_selected, 1, "overload call selects only the winner");
+
+            assert_wp4236_multi_and_using_enum(ast, sm);
+        });
+    }
+    assert_eq!(specs_by_mode[0], specs_by_mode[1], "specs() must stay identical with keys on/off");
+}

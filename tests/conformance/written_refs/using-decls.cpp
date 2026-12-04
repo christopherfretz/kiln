@@ -4,7 +4,7 @@
 // first declaration the using-declarator introduced (`f` names two
 // overloads: the first, f(int)); an inheriting constructor's names the
 // first inherited constructor ([class.qual]/2, [namespace.udecl]/3); a
-// dependent one has none (`dep`). `using enum` names a type (stage 2).
+// dependent one has none (`dep`). `using enum` also uses `using-decl` (WP-4236).
 //@ written-refs: using-decls.refs
 namespace lib {
 int f(int);

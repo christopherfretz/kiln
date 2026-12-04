@@ -56,6 +56,21 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   suppress spurious follow-on `"excess elements in scalar initializer"` and
   ambiguous `operator new` errors on error-typed operands, matching Clang's
   single diagnostic (WP-4198).
+### Fixed (WP-4236)
+
+- Written-reference `using-decl` rows (`spec/ast.md` §18.4, §18.16.4, for
+  downstream refactoring tooling):
+  - `WrittenRefs::route_selected` (and `spec_route_selected` /
+    `subst_route_selected`) now marks every found declaration in a complete,
+    unambiguous `using-decl` route set selected (`[namespace.udecl]/1`), so
+    overload sets split across multiple namespace openings have every
+    introduced declaration selected.
+  - `using enum [qual::]E;` now records `E`'s name with role `using-decl` and
+    claims its qualifier and terminal rows under the `UsingEnum` declaration
+    returned by `Ast::shadow_using` for its enumerator shadows.
+  - `using a::f, b::g;` produces one `Using` declaration per declarator holding
+    its qualifier and `using-decl` rows, with `specs()` identical across key
+    modes and full PCH snapshot round-trip. No PCH/BMI format change.
 
 ### Fixed (WP-4225)
 
