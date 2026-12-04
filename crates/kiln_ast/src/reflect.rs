@@ -5,8 +5,9 @@
 //! into it, so a value the Oven hands back (a scalar of shadow kind
 //! `Reflection`, frozen as `Scalar::Reflection`) is looked up again with
 //! [`ReflectionTable::get`]. Ids are 1-based like every arena id; the
-//! Oven's 8-byte value is `index - 1` ([`ReflectionId::bits`]), so id 1 is
-//! the null reflection and an all-zero (value-initialized)
+//! Oven's 8-byte value keeps `index - 1` in its low word
+//! ([`ReflectionId::bits`]) and an optional typedef alignment in the high
+//! word. Id 1 is the null reflection and an all-zero (value-initialized)
 //! `std::meta::info` is null.
 //!
 //! Mapping (spec/reflection.md §2, spec/reflection-repr.md; P2996R13 [expr.reflect],
@@ -320,10 +321,25 @@ impl ReflectionId {
     /// The null reflection (a value-initialized `std::meta::info`).
     pub const NULL: ReflectionId = ReflectionId::new(1);
 
-    /// The Oven's 8-byte value of this reflection (`index - 1`, so null
-    /// is all zeros).
+    /// The identity word of the Oven's reflection value (`index - 1`,
+    /// so null is all zeros).
     pub fn bits(self) -> u64 {
         u64::from(self.index() - 1)
+    }
+
+    /// The evaluator's eight-byte representation, with optional typedef
+    /// alignment in its upper word. The lower word remains the identity.
+    pub fn bits_with_alignment(self, alignment: u32) -> u64 {
+        (u64::from(alignment) << 32) | self.bits()
+    }
+
+    /// Decodes the identity and optional alignment of an evaluator value.
+    pub fn decode_value(v: u128) -> Option<(Self, u32)> {
+        let v = u64::try_from(v).ok()?;
+        let id = Self::from_bits(u128::from(v as u32))?;
+        let alignment = (v >> 32) as u32;
+        (alignment == 0 || (id != Self::NULL && alignment.is_power_of_two()))
+            .then_some((id, alignment))
     }
 
     /// The reflection whose Oven value is `v` (`None` past the id space:

@@ -12,6 +12,13 @@ use kiln_source::fx::{FxHashMap, FxHashSet};
 
 use crate::Sema;
 
+#[derive(Clone, Copy)]
+enum DeclarativeSite {
+    Qualified,
+    Instantiation,
+    Redeclaration,
+}
+
 impl Sema<'_, '_> {
     pub(super) fn report_declarative_ref_faults(&self) {
         let ast = &self.ast;
@@ -97,12 +104,91 @@ impl Sema<'_, '_> {
                     at,
                     extent.map(|e| e.qual),
                     Some(nns),
-                    false,
+                    DeclarativeSite::Qualified,
                 );
             }
         }
 
         self.check_instantiation_refs(&by_name);
+        self.check_unqualified_redecl_refs(&by_name);
+    }
+
+    fn check_unqualified_redecl_refs(&self, by_name: &FxHashMap<Loc, Vec<WrittenRefId>>) {
+        let ast = &self.ast;
+        // A function or tag declared by a friend can share its written
+        // site with the Friend node. The Friend owns that single name.
+        let friend_names: FxHashMap<_, _> = ast
+            .decls
+            .ids()
+            .filter(|&d| ast.decls.get(d).kind() == DeclKind::Friend)
+            .filter_map(|friend| {
+                let target = match ast.decls.friend_target(friend) {
+                    FriendTarget::Decl(target) => target,
+                    FriendTarget::Type { ty, owned_tag } => {
+                        owned_tag.or_else(|| self.written_type_entity(ty, 0).map(|(d, _)| d))?
+                    }
+                };
+                let extent = ast.decl_extents.get(friend)?;
+                let first = ast.first(self.written_declarative_decl(target));
+                Some(((first, extent.full, extent.name.lo), friend))
+            })
+            .collect();
+        for d in ast.decls.ids() {
+            let decl = ast.decls.get(d);
+            if decl.has(DeclFlags::IMPLICIT)
+                || decl.has(DeclFlags::INVALID)
+                || !(decl.kind().is_function()
+                    || matches!(
+                        decl.kind(),
+                        DeclKind::Var
+                            | DeclKind::VarTemplateSpecialization
+                            | DeclKind::VarTemplatePartialSpecialization
+                            | DeclKind::CXXRecord
+                            | DeclKind::ClassTemplateSpecialization
+                            | DeclKind::ClassTemplatePartialSpecialization
+                            | DeclKind::Enum
+                            | DeclKind::TypeAlias
+                            | DeclKind::Typedef
+                    ))
+            {
+                continue;
+            }
+            // Templates share their extent with the written pattern, which
+            // owns the reference. A declaration without an extent may be an
+            // instantiation, a synthetic redeclaration or a carried one.
+            let linked = ast.prev(d).is_some();
+            for (i, extent) in ast.decl_extents.rows_of(d).enumerate() {
+                let at = extent.name.lo;
+                // An opaque enum can be written several times under the
+                // same DeclId, so the later extents have no `prev` of their own.
+                if !linked && i == 0
+                    || extent.qual.is_valid()
+                    || !at.is_valid()
+                    || self.unrecorded_declarative_site(at)
+                    || ast
+                        .explicit_inst_qualifiers(d)
+                        .any(|(directive, _)| self.at_instantiation_extent(directive, extent))
+                {
+                    continue;
+                }
+                let first = ast.first(d);
+                // A class-key friend puts its name on the tag's extent.
+                // Its Friend has the same full extent and no name span.
+                let owner = friend_names
+                    .get(&(first, extent.full, at))
+                    .or_else(|| friend_names.get(&(first, extent.full, Loc::INVALID)))
+                    .copied()
+                    .unwrap_or(d);
+                self.check_declarative_ref(
+                    by_name,
+                    owner,
+                    at,
+                    None,
+                    None,
+                    DeclarativeSite::Redeclaration,
+                );
+            }
+        }
     }
 
     fn check_instantiation_refs(&self, by_name: &FxHashMap<Loc, Vec<WrittenRefId>>) {
@@ -146,7 +232,7 @@ impl Sema<'_, '_> {
                     extent.name.lo,
                     Some(extent.qual),
                     nns,
-                    true,
+                    DeclarativeSite::Instantiation,
                 );
             }
         }
@@ -232,7 +318,7 @@ impl Sema<'_, '_> {
         name: Loc,
         qual_start: Option<Loc>,
         nns: Option<NnsId>,
-        instantiation: bool,
+        site: DeclarativeSite,
     ) {
         let ast = &self.ast;
         let refs = &ast.written_refs;
@@ -244,17 +330,22 @@ impl Sema<'_, '_> {
             return;
         };
         let r = refs.get(*id);
-        let owner = refs.declared(*id).map(|d| self.written_declarative_decl(d));
-        let correct_owner = owner.is_some_and(|d| {
-            if instantiation {
-                return r.role == RefRole::SpecTarget && ast.first(d) == decl;
+        let owner = refs.declared(*id);
+        let correct_owner = owner.is_some_and(|d| match site {
+            DeclarativeSite::Redeclaration => d == decl,
+            DeclarativeSite::Instantiation => {
+                r.role == RefRole::SpecTarget && ast.first(self.written_declarative_decl(d)) == decl
             }
-            d == decl
-                || (ast.decls.get(d).kind() == DeclKind::Friend
-                    && matches!(
-                        ast.decls.friend_target(d),
-                        FriendTarget::Decl(target) if self.written_declarative_decl(target) == decl
-                    ))
+            DeclarativeSite::Qualified => {
+                let d = self.written_declarative_decl(d);
+                d == decl
+                    || (ast.decls.get(d).kind() == DeclKind::Friend
+                        && matches!(
+                            ast.decls.friend_target(d),
+                            FriendTarget::Decl(target)
+                                if self.written_declarative_decl(target) == decl
+                        ))
+            }
         });
         if !correct_owner {
             let msg =

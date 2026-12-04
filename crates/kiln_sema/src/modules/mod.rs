@@ -802,7 +802,7 @@ impl Sema<'_, '_> {
                     // never exported.
                     let module_linkage = || {
                         let o = mt.owner(t);
-                        o.purview && !o.exported && !mt.owner(self.ast.first(t)).exported
+                        o.purview && !o.exported && !self.ast.entity_is_exported(t)
                     };
                     let linkage = if t == d {
                         None
@@ -986,7 +986,7 @@ impl Sema<'_, '_> {
         let mt = &self.ast.modules;
         let Some(d) = self.module_scope_decl(raw) else { return false };
         let o = mt.owner(d);
-        !o.purview || o.exported || mt.owner(self.ast.first(d)).exported
+        !o.purview || o.exported || self.ast.entity_is_exported(d)
     }
 
     /// Reports the use at `loc` of the non-visible declaration `found`
@@ -1014,7 +1014,7 @@ impl Sema<'_, '_> {
             .then(|| mt.units.get(usize::from(o.unit)))
             .flatten()
             .and_then(|u| u.module.clone());
-        let exported = scope.is_some_and(|s| o.exported || mt.owner(self.ast.first(s)).exported);
+        let exported = scope.is_some_and(|s| o.exported || self.ast.entity_is_exported(s));
         let msg = match module {
             Some(m) => self.diag(DiagId::sema_module_unimported_use, loc).arg(text).arg(m),
             None => match self.module_header_hint(self.ast.decls.get(d).loc()) {
@@ -1117,7 +1117,7 @@ impl Sema<'_, '_> {
         }
         let exported = self
             .module_scope_decl(raw)
-            .is_some_and(|d| mt.owner(d).exported || mt.owner(self.ast.first(d)).exported);
+            .is_some_and(|d| mt.owner(d).exported || self.ast.entity_is_exported(d));
         if !exported {
             return false;
         }
@@ -1167,7 +1167,7 @@ impl Sema<'_, '_> {
         {
             return true;
         }
-        o.exported || mt.owner(self.ast.first(d)).exported
+        o.exported || self.ast.entity_is_exported(d)
     }
 
     /// A redeclaration in the current unit of `prev`, an entity of the
@@ -1328,7 +1328,9 @@ impl Sema<'_, '_> {
             }
             // An out-of-line member is compared with its class: the member
             // declared in the class is attached like the class.
-            let member_of = if self.module_scope_decl(d).is_some() {
+            let member_of = if self.module_scope_decl(d).is_some()
+                || self.ast.is_block_scope_extern(d)
+            {
                 None
             } else if let Some(c) = self.out_of_line_member(d) {
                 // An exported one already has "cannot export" (clang 22);
@@ -1366,12 +1368,18 @@ impl Sema<'_, '_> {
                 self.emit(m.with_note(note));
                 continue;
             }
-            if member_of.is_some() {
+            if member_of.is_some() || self.ast.is_block_scope_extern(d) {
                 continue;
             }
             let mt = &self.ast.modules;
-            let (od, op) = (mt.owner(d), mt.owner(self.ast.first(prev)));
-            if od.exported && op.purview && !op.exported && a.is_some() {
+            let first_prev = self.ast.first(prev);
+            let (od, op) = (mt.owner(d), mt.owner(first_prev));
+            if od.exported
+                && op.purview
+                && !op.exported
+                && a.is_some()
+                && !self.ast.is_block_scope_extern(first_prev)
+            {
                 let note = self.diag(DiagId::note_previous_declaration, pn.loc());
                 let m =
                     self.diag(DiagId::sema_module_export_redecl_module_linkage, dn.loc()).arg(name);

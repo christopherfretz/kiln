@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use kiln_ast::Ast;
 use kiln_ast::decl::DeclKind::{
-    self, CXXMethod, CXXRecord, Enum, Friend, Function, UsingDirective, Var,
+    self, CXXMethod, CXXRecord, Enum, Friend, Function, TypeAlias, Typedef, UsingDirective, Var,
 };
 use kiln_ast::ids::DeclId;
 use kiln_ast::templates::SpecKind;
@@ -20,8 +20,9 @@ use kiln_ast::written_refs::{
     RefRole::{self, Elaborated, Redecl, SpecTarget},
     WrittenRef, WrittenRefId,
 };
-use kiln_diag::{DiagEngine, DiagOptions, Level, MemorySink};
+use kiln_diag::{DiagEngine, DiagId, DiagOptions, Level, MemorySink};
 use kiln_parse::{ConstexprLimits, ParseOptions, parse_tu};
+use kiln_sema::Sema;
 use kiln_sema::target::{Arch, Target};
 use kiln_source::symbol::Interner;
 use kiln_source::{FileId, Loc, SourceManager};
@@ -31,6 +32,7 @@ const SOURCE: &str = include_str!("../../../tests/conformance/written_refs/decla
 #[derive(Clone, Copy)]
 enum Declared {
     AtToken(DeclKind),
+    ElaboratedTag,
     FriendDecl,
     Instantiation(DeclKind, BuiltinType),
     Specialization(DeclKind, BuiltinType),
@@ -39,7 +41,8 @@ enum Declared {
 }
 
 use Declared::{
-    AtToken, FriendDecl, Instantiation, MemberInstantiation, PartialSpecialization, Specialization,
+    AtToken, ElaboratedTag, FriendDecl, Instantiation, MemberInstantiation, PartialSpecialization,
+    Specialization,
 };
 
 type Case = (&'static str, RefRole, Option<&'static str>, Declared);
@@ -97,6 +100,12 @@ const CASES: &[Case] = &[
     ("unqualified-class-template-definition", Redecl, Some("plain-template-class"), AtToken(CXXRecord)),
     ("unqualified-class-forward", Elaborated, Some("opaque-class"), AtToken(CXXRecord)),
     ("unqualified-opaque-enum", Elaborated, Some("opaque-enum"), AtToken(Enum)),
+    ("unqualified-type-alias", Redecl, Some("type-alias"), AtToken(TypeAlias)),
+    ("unqualified-typedef", Redecl, Some("typedef"), AtToken(Typedef)),
+    ("alias-after-typedef", Redecl, Some("typedef"), AtToken(TypeAlias)),
+    ("typedef-after-alias", Redecl, Some("type-alias"), AtToken(Typedef)),
+    ("unqualified-alias-template", Redecl, Some("alias-template"), AtToken(TypeAlias)),
+    ("friend-class-unqualified-template", Elaborated, Some("plain-class-friend"), FriendDecl),
     ("friend-class-template", Elaborated, Some("KT"), FriendDecl),
     ("friend-class-specialization", Elaborated, Some("KT"), FriendDecl),
     ("friend-class-dependent-member", Elaborated, None, FriendDecl),
@@ -106,6 +115,11 @@ const CASES: &[Case] = &[
     ("friend-returning-class", Elaborated, Some("returns-class"), FriendDecl),
     ("extern-member-class-instantiation", SpecTarget, None, MemberInstantiation(CXXRecord)),
     ("member-class-instantiation", SpecTarget, None, MemberInstantiation(CXXRecord)),
+    ("elaborated-member-tag", Elaborated, Some("member-tag"), ElaboratedTag),
+    ("elaborated-variable-tag", Elaborated, Some("variable-tag"), ElaboratedTag),
+    ("elaborated-argument-tag", Elaborated, Some("argument-tag"), ElaboratedTag),
+    ("elaborated-local-tag", Elaborated, Some("local-tag"), ElaboratedTag),
+    ("friend-class-dependent-template", Elaborated, None, FriendDecl),
 ];
 
 fn marked_offset(marker: &str) -> usize {
@@ -177,6 +191,13 @@ fn check_declared(
                 "{label}: redeclaration and target are distinct"
             );
         }
+        ElaboratedTag => {
+            assert_eq!(node.kind(), CXXRecord, "{label}");
+            assert_eq!(node.loc(), row.range.lo, "{label}");
+            assert_eq!(row.entity, Some(ast.first(declared)), "{label}");
+            assert_ne!(row.entity, Some(declared), "{label}");
+            assert_ne!(row.enclosing, Some(declared), "{label}");
+        }
         FriendDecl => {
             assert_eq!(node.kind(), Friend, "{label}");
             assert_eq!(
@@ -184,7 +205,11 @@ fn check_declared(
                 sm.line_col(row.range.lo).unwrap().line,
                 "{label}"
             );
-            if label.starts_with("friend-class") {
+            if label == "friend-class-unqualified-template" {
+                let pattern = ast.decls.get(row.enclosing.unwrap());
+                assert_eq!(pattern.kind(), CXXRecord, "{label}");
+                assert_eq!(pattern.loc(), row.range.lo, "{label}");
+            } else if label.starts_with("friend-class") {
                 assert_eq!(row.enclosing, ast.decls.lexical_ctx(declared), "{label}");
                 assert_ne!(row.enclosing, Some(declared), "{label}");
             } else {
@@ -325,4 +350,95 @@ fn targeting_names_link_to_the_written_declarations() {
         }
         baseline = Some(dump);
     }
+}
+
+#[test]
+fn verifier_reports_missing_duplicate_and_misowned_unqualified_redeclarations() {
+    let sm = SourceManager::new();
+    let file = sm.add_virtual("declared-targets.cpp", SOURCE.to_owned()).expect("location space");
+    let interner = Arc::new(Interner::new());
+    let options = DiagOptions::default();
+    let sink = MemorySink::new();
+    let engine = DiagEngine::new(&sm, &options, sink.clone());
+    let opts = ParseOptions {
+        std: kiln_lex::Std::Cxx20,
+        written_refs: true,
+        decl_extents: true,
+        ..ParseOptions::default()
+    };
+    let target = Target::for_arch(Arch::X86_64);
+    let mut ast =
+        parse_tu(&sm, &interner, file, &engine, target.clone(), &opts, ConstexprLimits::default())
+            .ast;
+    sink.take();
+    let refs = &mut ast.written_refs;
+    let find = |label| {
+        let loc = at(&sm, file, marked_offset(label));
+        refs.iter().find(|(_, row)| row.range.lo == loc).map(|(id, row)| (id, *row)).unwrap()
+    };
+    let (missing, _) = find("/*ref:unqualified-function-prototype*/");
+    let (misowned, _) = find("/*ref:unqualified-enum-definition*/");
+    let (_, duplicate) = find("/*ref:unqualified-type-alias*/");
+    refs.set_role(missing, RefRole::Type);
+    refs.set_declared(misowned, ast.tu);
+    refs.push(duplicate).unwrap();
+
+    Sema::for_target(ast, &engine, target).report_written_ref_faults();
+    let diagnostics = sink.take();
+    assert_eq!(diagnostics.len(), 3, "{diagnostics:?}");
+    assert!(diagnostics.iter().all(|d| d.id == Some(DiagId::drv_verify_written_refs)));
+    for (marker, fault) in [
+        ("/*ref:unqualified-function-prototype*/", "found 0"),
+        ("/*ref:unqualified-enum-definition*/", "wrong written declaration"),
+        ("/*ref:unqualified-type-alias*/", "found 2"),
+    ] {
+        let name = at(&sm, file, marked_offset(marker));
+        assert!(
+            diagnostics.iter().any(|d| d.span.lo == name && d.message.contains(fault)),
+            "{marker}: {diagnostics:?}"
+        );
+    }
+}
+
+#[test]
+fn elaborated_parameter_records_the_hidden_friends_redeclaration() {
+    let source = include_str!(
+        "../../../tests/conformance/temp.friend/qualified-friend-elaborated-param-refs.cpp"
+    );
+    let sm = SourceManager::new();
+    let file = sm.add_virtual("friend-params.cpp", source.to_owned()).expect("location space");
+    let interner = Arc::new(Interner::new());
+    let diag_options = DiagOptions::default();
+    let sink = MemorySink::new();
+    let engine = DiagEngine::new(&sm, &diag_options, sink.clone());
+    let opts = ParseOptions {
+        std: kiln_lex::Std::Cxx26,
+        written_refs: true,
+        decl_extents: true,
+        verify_written_refs: true,
+        ..ParseOptions::default()
+    };
+    let target = Target::for_arch(Arch::X86_64);
+    let ast =
+        parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default()).ast;
+    let diagnostics = sink.take();
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+
+    let params = source.find("fs<>(struct MB *, struct MB *)").unwrap() + "fs<>(".len();
+    let mut names = source[params..].match_indices("MB *");
+    let ref_at = |offset| {
+        let loc = at(&sm, file, params + offset);
+        ast.written_refs.iter().find(|(_, row)| row.range.lo == loc).unwrap()
+    };
+    let (redecl_id, redecl) = ref_at(names.next().unwrap().0);
+    let (type_id, type_ref) = ref_at(names.next().unwrap().0);
+    let owner = ast.written_refs.declared(redecl_id).unwrap();
+    assert_eq!(redecl.role, Elaborated);
+    assert_eq!(ast.decls.get(owner).kind(), CXXRecord);
+    assert_eq!(ast.decls.get(owner).loc(), redecl.range.lo);
+    assert_ne!(ast.first(owner), owner);
+    assert_eq!(redecl.entity, Some(ast.first(owner)));
+    assert_eq!(type_ref.role, RefRole::Type);
+    assert_eq!(type_ref.entity, redecl.entity);
+    assert_eq!(ast.written_refs.declared(type_id), None);
 }

@@ -115,6 +115,18 @@ struct /*target:opaque-class*/Opaque;
 struct /*ref:unqualified-class-forward*/Opaque;
 enum class /*target:opaque-enum*/State : int;
 enum class /*ref:unqualified-opaque-enum*/State : int;
+using /*target:type-alias*/Alias = int;
+using /*ref:unqualified-type-alias*/Alias = int;
+typedef int /*target:typedef*/Typedef;
+typedef int /*ref:unqualified-typedef*/Typedef;
+using /*ref:alias-after-typedef*/Typedef = int;
+typedef int /*ref:typedef-after-alias*/Alias;
+template<class T> using /*target:alias-template*/AliasTemplate = T;
+template<class U> using /*ref:unqualified-alias-template*/AliasTemplate = U;
+template<class T> struct /*target:plain-class-friend*/ClassFriend;
+struct UnqualifiedClassFriend {
+  template<class T> friend struct /*ref:friend-class-unqualified-template*/ClassFriend;
+};
 int /*no-ref*/fresh(int);
 }
 
@@ -124,4 +136,26 @@ template<class T> struct KT { struct Nested {}; };
 }
 extern template struct legacy::/*qual*/KT<long>::/*ref:extern-member-class-instantiation*/Nested;
 template struct legacy::/*qual*/KT<long>::/*ref:member-class-instantiation*/Nested;
+}
+
+namespace elaborated_tags {
+struct WithMember {
+  friend struct /*target:member-tag*/MemberTag;
+  struct /*ref:elaborated-member-tag*/MemberTag *p;
+};
+struct WithVariable { friend struct /*target:variable-tag*/VariableTag; };
+struct /*ref:elaborated-variable-tag*/VariableTag *p;
+template<class> struct Box {};
+struct WithArgument { friend struct /*target:argument-tag*/ArgumentTag; };
+Box<struct /*ref:elaborated-argument-tag*/ArgumentTag *> box;
+void local() {
+  struct WithLocal { friend struct /*target:local-tag*/LocalTag; };
+  struct /*ref:elaborated-local-tag*/LocalTag *p = nullptr;
+  (void)p;
+}
+template<class T> struct WithDependentFriend {
+  friend struct /*qual*/T::template /*ref:friend-class-dependent-template*/Member<int>;
+};
+struct FriendProvider { template<class> struct Member {}; };
+WithDependentFriend<FriendProvider> dependent_friend;
 }

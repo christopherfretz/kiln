@@ -167,7 +167,10 @@ replaceable allocation functions mangle as clang's: `_Znwm`, `_Znam`,
 
 A GCC `aligned` attribute on a typedef or an enum **replaces** the
 alignment and may lower it. `typedef int A1 __attribute__((aligned(1)))`
-has alignment 1.
+has alignment 1. A fixed enumeration uses its underlying integer's size
+and natural alignment before applying attributes on the enum declaration.
+Alignment on a typedef naming the integer does not transfer to the enum
+(WP-4170, [dcl.enum]).
 
 **Typedef-carried alignment** (one rule, `kiln_ast` `layout_sugar.rs`,
 WP-1567, WP-1547). Which sugar carries such an alignment is decided in
@@ -1195,7 +1198,50 @@ unadjusted alignment, as the classification does (WP-583).
   (`lvalue_path` compares via `consts::designate` → `AstNames::same_unqualified`
   (`TypeContext::similar`), WP-3914, `tests/mangle/nttp_array_qual.cpp`), `so` subobject paths for pointers or
   references at an offset or subobject, `di` designators for unions, and
-  `_ZTA` template parameter objects. `tests/mangle/class_nttp.cpp`. A member pointer
+  `_ZTA` template parameter objects. `tests/mangle/class_nttp.cpp`. For
+  class-type NTTP array members, kiln recursively strips cv-qualifiers from
+  array element types (`A<N>_<T>`, e.g. `tl1AtlA2_iLi1ELi2EEE`), matching
+  Clang 19 and Clang 22 (`mangleValueInTemplateArg`'s `getUnqualifiedType`;
+  GCC 16.1 keeps `A<N>_K<T>`, while kiln follows clang, its oracle, for class
+  NTTPs and preserves `A<N>_K<T>` for `_ZTA` frozen constant objects in all
+  reflection-mangling modes; WP-4356, `tests/mangle/nttp_const_array_member.cpp`).
+  Pointers and references to frozen constant objects (`PtrBase::Const`, e.g. P3491R3
+  `reflect_constant_array` / `reflect_constant_string` / `define_static_*`
+  results) mangle as Itanium C++ ABI template parameter objects
+  `L _ZTA <value> E` with `const` element qualification (`const T[N]` →
+  `A<N>_K<T>`, matching `[dcl.array]` and GCC 16.1; non-array objects such as
+  empty `reflect_constant_array`'s `std::array<T, 0>` drop top-level `const`
+  as for `TemplateParamObject`), shared substitutions, and `so` subobject paths
+  (e.g. `XadsoKiL_ZTAXtlA2_S0_Li10ELi20EEEEEE` for `define_static_array({10, 20}).data()`,
+  `XadL_ZTAXtlA2_KiLi10ELi20EEEEEE` for a whole-array pointer,
+  `L_ZTAXtlA2_KiLi10ELi20EEEE` for a whole-array reference, applying the
+  object's implicit `const` qualification when deciding whether a `cv`
+  conversion is needed; GCC 16.1 diverges on pointer NTTPs by using its
+  non-standard `L_Z<len>_ZTA...E` / non-`so` form, WP-4293). Codegen emits
+  every mangleable `PtrBase::Const` object — including `define_static_array`,
+  `define_static_string`, and `define_static_object` — as a `@_ZTA<value>`
+  template parameter object (`linkonce_odr` in its own comdat when externally
+  visible, `internal` when TU-local via `Ast::const_object_linkage` and
+  `mangle::const_object_externally_visible`, and never `unnamed_addr`,
+  matching GCC 16.1; compiler-internal objects holding non-template-argument
+  relocations such as `__builtin_source_location()`'s string-literal pointers
+  stay private `.constant` globals). `define_static_string` and 1-byte
+  character arrays (`char`, `signed char`, `unsigned char`, `char8_t` — both
+  top-level and nested inside class/array members, NUL-terminated or not,
+  `const`-qualified or not — WP-4355, WP-4398) therefore emit their own COMDAT
+  `@_ZTA` global (with unsigned-byte literals using the element's qualified
+  type — `LS_<u8>E` when `const`-qualified, `La<u8>E`/`Lc<u8>E`/`Lh<u8>E`/
+  `LDu<u8>E` when unqualified — on both `-fsigned-char` and `-funsigned-char`
+  to match GCC 16.1's `STRING_CST` COMDAT symbol names byte-for-byte, while
+  scalar `signed char`/`char` members keep signed `Lan1E`/`Lcn1E` and C++20
+  class-NTTP `TemplateParamObject`s via `mangle_param_object`, including
+  class-typed `define_static_object`, continue to follow Clang 19/22)
+  rather than sharing `.str` storage with string literals: by `[meta.reflection.array]` and `[temp.param]/8`, equal
+  template parameter objects across translation units denote the same object
+  and must compare equal at both compile time and run time (`[expr.eq]/3`,
+  `[expr.const]`), whereas string literals are potentially non-unique
+  (`[intro.object]/9`) and `std::is_string_literal(define_static_string(...))`
+  is `false`. A member pointer
   value converted along a base path is `mc <type> adL <member> E
   <offset> E`, `<offset>` being clang's `getMemberPointerPathAdjustment`
   from the record layouts; when a class on the path has no layout the
@@ -1503,7 +1549,20 @@ class template specialization its template-id (`sr1BIiEE1f`). A
 specialization the qualifier names without a written template-id (the
 current instantiation, `C::` or `C<X>::` in a member of `C<int>`) is
 clang's `Type::Record` case, the bare `sr1CE1f` (WP-1169,
-`tests/mangle/current_instantiation_qualifier.cpp`). The
+`tests/mangle/current_instantiation_qualifier.cpp`). Inside an
+uninstantiated expression (such as a `requires`-clause), a bare
+injected-class-name qualifier `C::` (`TypeView::InjectedClassName`) is
+clang's `Type::InjectedClassName` case, the bare class name `1C`
+(`sr1CE5value`, `sr1C2InE1Q`, `sr1C1EE2e1`), whereas an explicit
+template-id `C<T>::` (`TypeView::TemplateSpecialization`) keeps its
+template arguments (`sr1CIT_EE5value`, `sr1CIT_E2InE1Q`); qualified
+references through an unentered dependent member class or enumeration
+mangle as unresolved names (`sr...`) rather than `L_Z...E`, and a
+dependent template-template argument `C::template M` / `C<T>::template M`
+naming the current instantiation mangles its canonical injected-class-name
+qualifier `sr1CE1M` (WP-4303,
+`tests/mangle/injected_class_name_qualifier.cpp`, identical in clang 19
+and clang 22). The
 expression profile keeps those spellings apart (spec/types.md §7.2).
 Details, before/after names and the sweep: `spec/landed/abi/WP-1029.md`.
 **Pack indexes, lambdas, unresolved qualifiers (WP-1060).** A
@@ -2106,10 +2165,11 @@ std_substitutions.cpp`, `std_cxx11_abi_tag.cpp`, `std_libcxx_spelling.cpp`,
   elements, base subobjects and a union's active member) must be
   externally visible. A pointer's base is visible when it is a
   declaration or function that is not internal, a lifetime-extended
-  temporary whose extending declaration is not internal, or the
-  `type_info` of an externally visible type; a string literal or a
-  constant-evaluation object is not. A pointer to a template parameter
-  object follows that object's linkage. A template parameter object
+  temporary whose extending declaration is not internal, the `type_info` of
+  an externally visible type, or a frozen constant object (`PtrBase::Const`,
+  WP-4293) whose type and embedded values are externally visible (matching
+  `Ast::linkage` and `TuLocalWalk`); a string literal is not. A pointer to a
+  template parameter object follows that object's linkage. A template parameter object
   (`_ZTAX...`) is itself internal when its type or its value is not
   externally visible (`param_object_externally_visible`); codegen then
   emits it `internal` (clang 19 keeps its comdat, clang 22 drops it).

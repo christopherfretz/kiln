@@ -730,7 +730,7 @@ impl Sema<'_, '_> {
 
     /// clang `CXXRecordDecl::hasInClassInitializer`: a member (or a member
     /// of an anonymous member) has a default member initializer.
-    fn class_has_nsdmi(&self, r: DeclId, depth: usize) -> bool {
+    pub(crate) fn class_has_nsdmi(&self, r: DeclId, depth: usize) -> bool {
         if depth > 64 {
             return false;
         }

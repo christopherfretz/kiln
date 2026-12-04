@@ -174,7 +174,9 @@ gone; `__kiln_define_member` (spec/reflection.md §6.3) stays.
 - `size_of`, `alignment_of` and `bit_size_of` of a type, object, value,
   variable, non-static data member or direct base agree with `sizeof` /
   `alignof` (a variable's or member's `alignas` counts; a reference
-  member measures as a pointer). `bit_size_of` of a bit-field is its
+  member measures as a pointer). For a type reflected through a GNU
+  aligned typedef, `alignment_of` uses the requested alignment through
+  alias, cv and `decltype` sugar (WP-4171). `bit_size_of` of a bit-field is its
   width; `size_of` and `alignment_of` reject one.
 - All of it reads the record layout `offsetof`/`sizeof` use
   (`kiln_abi::ensure_layout`); `tests/conformance/meta.reflection.layout/`

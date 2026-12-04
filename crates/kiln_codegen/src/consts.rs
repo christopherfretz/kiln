@@ -311,49 +311,94 @@ impl Cg<'_> {
         }
     }
 
-    /// The private `.constant` global holding frozen constant object
-    /// `c` (clang `GetAddrOfUnnamedGlobalConstantDecl`: the object of a
-    /// `__builtin_source_location()`); one per value. Its initializer is
-    /// built first, so the strings it points to are named before it.
+    /// The global holding frozen constant object `c` (`PtrBase::Const`):
+    ///
+    /// - For a mangleable template parameter object (P3491R3
+    ///   `define_static_array` / `define_static_string` /
+    ///   `define_static_object` / `reflect_constant_array` /
+    ///   `reflect_constant_string`, [meta.reflection.array], [temp.param]/8,
+    ///   WP-4293): emitted as `@_ZTA<value>` with NO `unnamed_addr`, as a
+    ///   `linkonce_odr` constant in its own comdat when externally visible
+    ///   (preserving cross-TU pointer identity at both compile time and run
+    ///   time, matching GCC 16.1), or `internal` when TU-local (using
+    ///   `Ast::const_object_linkage` and `mangle::const_object_externally_visible`).
+    /// - For compiler-internal constant objects whose relocations contain
+    ///   non-template-argument bases such as string literals (e.g.
+    ///   `__builtin_source_location()`'s `__impl` struct, clang
+    ///   `GetAddrOfUnnamedGlobalConstantDecl`): emitted as a private
+    ///   `unnamed_addr` `.constant` global.
+    ///
+    /// Its initializer is built first, so any referenced globals/strings are
+    /// named before it.
     fn const_object(&mut self, c: ConstValueId) -> R<kiln_llvm::GlobalId> {
         if let Some(&g) = self.const_objects.get(&c) {
             return Ok(g);
         }
         let ty = self.ast.consts.ty(c);
-        if let Some(g) = self.const_chars(c, ty) {
+        let align = self.global_align(ty);
+        if kiln_abi::mangle::const_object_is_mangleable(self.ast, c) {
+            let name = kiln_abi::mangle::mangle_const_object(self.ast, &mut self.anon, c);
+            if let Some(g) = self.m.get_global(&name) {
+                self.const_objects.insert(c, g);
+                return Ok(g);
+            }
+            let init = match self.const_char_bytes_init(c, ty) {
+                Some(v) => v,
+                None => self.const_value(c, ty, None, true)?,
+            };
+            let ity = self.m.const_type(init);
+            let g = self.m.add_global(&name, ity);
             self.const_objects.insert(c, g);
+            if let Err(e) = self.m.set_initializer(g, Some(init)) {
+                return err(None, format!("bad constant object initializer: {e:?}"));
+            }
+            let internal = self.ast.const_object_linkage(c) != kiln_ast::linkage::Linkage::External
+                || !kiln_abi::mangle::const_object_externally_visible(self.ast, c);
+            let comdat = (!internal || self.opts.clang_compat < 22)
+                .then(|| self.m.comdat(&name, kiln_llvm::ComdatKind::Any));
+            let vis = if internal || !self.vis_active {
+                kiln_llvm::Visibility::Default
+            } else {
+                self.type_visibility(ty)
+            };
+            let gv = self.m.global_mut(g);
+            gv.is_constant = true;
+            gv.unnamed_addr = kiln_llvm::UnnamedAddr::None;
+            gv.visibility = vis;
+            gv.linkage = if internal {
+                kiln_llvm::Linkage::Internal
+            } else {
+                kiln_llvm::Linkage::LinkOnceOdr
+            };
+            gv.dso_local = !internal;
+            gv.comdat = comdat;
+            gv.align = Some(align);
             return Ok(g);
         }
         let init = self.const_value(c, ty, None, true)?;
-        let align = self.global_align(ty);
         let g = self.private_const(".constant", init, align);
         self.const_objects.insert(c, g);
         Ok(g)
     }
 
-    /// A constant character array (the object of P3491's
-    /// `reflect_constant_string`/`define_static_string`, or a
-    /// `reflect_constant_array` of characters): a string-pool global
-    /// (`.str.N`, internal; one per content, shared with an equal string
-    /// literal's, as either object may be potentially non-unique,
-    /// [intro.object]/9), not a `.constant`. WP-479.
-    fn const_chars(&mut self, c: ConstValueId, ty: QualType) -> Option<kiln_llvm::GlobalId> {
+    /// Compact `c"..."` constant initializer for a 1-byte character constant
+    /// array (`char` / `char8_t`, e.g. `define_static_string`) without
+    /// relocations.
+    fn const_char_bytes_init(&mut self, c: ConstValueId, ty: QualType) -> Option<Value> {
         use kiln_ast::types::{BuiltinType, TypeView};
         let ast = self.ast;
         let TypeView::ConstantArray(a) = ast.types.canonical_view(ty) else { return None };
-        let unit = match ast.types.builtin(ast.types.canonical(a.elem))? {
-            BuiltinType::Char | BuiltinType::Char8 => 1,
-            BuiltinType::Char16 => 2,
-            BuiltinType::Char32 => 4,
-            BuiltinType::WChar => self.size_align(a.elem).0,
-            _ => return None,
-        };
-        let img = ast.consts.aggregate(c)?;
-        if !img.relocs.is_empty() || unit == 0 || !(img.bytes.len() as u64).is_multiple_of(unit) {
+        if !matches!(
+            ast.types.builtin(ast.types.canonical(a.elem)),
+            Some(BuiltinType::Char | BuiltinType::Char8)
+        ) {
             return None;
         }
-        let n = img.bytes.len() as u64 / unit;
-        Some(self.string_global_named(img.bytes, unit, n, ".str"))
+        let img = ast.consts.aggregate(c)?;
+        if !img.relocs.is_empty() {
+            return None;
+        }
+        Some(self.m.const_bytes(img.bytes))
     }
 
     /// The value of source-location builtin `e` ([support.srcloc.cons]):
