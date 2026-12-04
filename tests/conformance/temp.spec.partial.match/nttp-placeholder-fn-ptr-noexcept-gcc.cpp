@@ -8,6 +8,7 @@
 //@ expect: compile-ok
 //@ strict-diags
 //@ oracle: gcc
+//@ skip(clang): clang 19 and 22 convert `noexcept` to throwing across all three placeholder patterns (WP-4272); the behaviour is kiln's (GCC 16.1)
 //@ args: -std=c++23
 
 inline int f_ne(int) noexcept { return 0; }
