@@ -2635,6 +2635,70 @@ merging a redeclaration walks it only when the walk can change the
 result; otherwise a file of N redeclarations of one entity is O(N²)
 (spec/landed/abi/WP-1076.md).
 
+**Context, predecessor, and namespace invariants on redeclarations (WP-4235):**
+
+- **Acyclic `prev` chains:** for every declaration `d`, following `Ast::prev`
+  always terminates, acyclic, at the entity's first declaration in the
+  translation unit (`Ast::first(d)`).
+- **Qualified redeclarations/definitions** written at file scope or in an
+  enclosing namespace's opening (functions, variables, classes, opaque
+  enumerations, and templates of each — including when the entity lives in an
+  inline namespace of the qualifier, e.g. `int L::iv = 3;` or `struct L::C {};`
+  for `L::v1::*`):
+  `DeclArena::lexical_ctx(d)` is the enclosing lexical declaration context
+  where `d` is written (`TranslationUnit`, the enclosing namespace opening, or
+  an enclosing `extern "C"` `LinkageSpec` block); `Ast::prev(d)` is `Some(p)`
+  naming the declaration `d` redeclares (never `None`); and
+  `Ast::enclosing_namespace(d)` is the entity's own primary namespace (the
+  inline namespace `v1` when the entity is declared in an inline namespace).
+  For functions, function templates, variables, and variable templates,
+  `Decl::ctx()` also takes `v1`. For tag kinds (`CXXRecord`, `Enum`,
+  `ClassTemplate`, and class-template specializations), `Decl::ctx()` keeps
+  the written outer namespace `L` following clang's ABI model, while
+  `Ast::enclosing_namespace(d)` and lookup routes derive `v1` from the entity
+  (`Ast::first(d)`). For an out-of-line unscoped enumeration definition
+  `enum L::E : int { le };`, `Ast::enclosing_namespace(E)` is `v1`, while
+  an unscoped enumerator `le` is injected into `L` only (matching lookup and
+  routes, where `L::v1::le` is ill-formed), so `Ast::enclosing_namespace(le)`
+  is `L`; scoped enumerators (`enum class L::SE : int { se0 };`) and nested
+  classes/members of `struct L::C` report `v1`.
+- **Friend declarations** inside a class `C`:
+  - For a friend function or non-dependent friend class template redeclaring
+    an entity already declared in its namespace,
+    `DeclArena::lexical_ctx(d) == Some(C)`, `Ast::prev(d)` is the earlier
+    declaration, and `Ast::enclosing_namespace(d)` is the entity's primary
+    namespace.
+  - For a friend's first declaration (`friend int f();`, `friend struct X;`,
+    `template <class T> friend struct Y;`), `DeclArena::lexical_ctx(d) == Some(C)`
+    and `Ast::prev(d) == None`; it declares a new entity in the innermost
+    enclosing non-class scope (`Ast::enclosing_namespace(d)`), invisible to
+    ordinary lookup until declared at namespace scope (a later namespace-scope
+    redeclaration links its `prev` back to it).
+  - For a non-template friend class naming an already-declared class
+    (`friend struct FC;`, `friend struct ns::FC;`), sema makes no new class
+    redeclaration: it reuses the existing `CXXRecord`, emits only a
+    `DeclKind::Friend` in `C` (`ctx == Some(C)`) targeting that record type,
+    and records a `written_refs` row on the written `FC` resolving to the
+    existing class (with its qualified route when qualified, just like any
+    other use).
+- **Block-scope function declarations and `extern` variable declarations**
+  (`[dcl.meaning.general]/3.5`, `[basic.link]/6`):
+  `DeclArena::lexical_ctx(d)` is the enclosing function (never a namespace
+  opening or `TranslationUnit`). `Ast::enclosing_namespace(d)` is the innermost
+  enclosing primary namespace (including when `d` is the entity's first
+  declaration in the translation unit). `Ast::prev(d)` is the most recent
+  earlier declaration of the same entity per `[basic.link]`, which may be
+  hidden by an intervening local declaration or may be a block-scope
+  declaration in a different function; when no earlier declaration exists,
+  `Ast::prev(d) == None`.
+- **Reopened namespaces:** for a redeclaration `d` in a subsequent opening `O`
+  of namespace `N`, `DeclArena::lexical_ctx(d)` is `Some(O)` (or an enclosing
+  `extern "C"` `LinkageSpec` block inside `O`), `Ast::prev(d)` links to the
+  prior declaration, and
+  `Ast::enclosing_namespace(O) == Ast::enclosing_namespace(d) == Ast::first(N)`.
+  Tested in `crates/kiln_parse/tests/written_refs/namespace_routes.rs`
+  (`wp4235_*`).
+
 ### 4.5 Linkage and language linkage (WP-2025)
 `kiln_ast::linkage` computes both, from the `Ast` alone, so that sema,
 mangling, reflection and tooling clients (which read the `Ast` after the
@@ -6773,22 +6837,32 @@ a separate table: the main table keeps one entry per written name.
   An unresolved recovery row for a hard error remains available as in
   §18.9.3. A still-dependent name can carry its pattern node to the next
   substitution.
-  **Out-of-line member definitions (WP-4212).** The declarator-id
+  **Out-of-line member definitions (WP-4212, WP-4222).** The declarator-id
   establishes the current instantiation for the preceding
-  decl-specifiers. Rebuilding a leading return or variable type can
-  resolve a qualified member name, including in a `decltype` operand.
-  The existing pattern entry names the selected declaration. It also
-  records a function selected when a call becomes non-dependent during
-  that rebuild. Each entry keeps its spelling, qualifier, and enclosing
-  declaration. These lookups happen at the definition. They produce a
-  `SpecMiss` only when the rebuild cannot record the resolved occurrence,
-  with the declarator's class supplying the enclosing written template
-  while the member is being defined. When a name remains dependent after
-  its qualifier is rebuilt, the rebuilt type links to the original
-  out-of-line occurrence. A later substitution records its outcome at
-  that occurrence. Repeated occurrences of one rebuilt type in the
-  leading type report a miss at substitution when the occurrence
-  rule cannot distinguish them.
+  decl-specifiers. Rebuilding a leading return or variable type resolves
+  qualified member names reached through the current instantiation —
+  including concrete template-ids over current-instantiation members
+  (`W<typename C<T>::type>::it`, `W<typename C<T>::type>::V`), aliases of
+  non-dependent base members (`C<T>::In2::type`, `C<T>::In2::Q`), base
+  enumerations (`C<T>::E::e1`), concrete base member templates
+  (`C<T>::template Tm<int>::type`, `::Q`), and nested class templates
+  (`O<T>::template C<U>::In::type`) — including in `decltype` operands
+  and non-type template arguments. The existing pattern entry names the
+  selected declaration, and any function selected when a call becomes
+  non-dependent during that rebuild is recorded on its entry. Each entry
+  keeps its spelling, qualifier, and enclosing declaration. These lookups
+  happen at the definition. They produce a `SpecMiss` only when the
+  rebuild cannot record the resolved occurrence, with the declarator's
+  class supplying the enclosing written template while the member is
+  being defined. When a qualifier resolves to a dependent member class
+  that is not entered (`C<T>::In::` when defining a member of `C<T>`, or
+  `O<T>::template C<U>::Own::`) or to a dependent alias/template-id, the
+  qualifier component itself resolves at definition time while the final
+  member name remains dependent and links its rebuilt node to the
+  original out-of-line occurrence so later substitution records its
+  outcome at that occurrence. Repeated occurrences of one rebuilt type in
+  the leading type report a miss at substitution when the occurrence rule
+  cannot distinguish them.
   A client that relies on "no rows, never substituted" refuses or falls
   back to a conservative answer when `spec_misses()` is not empty.
   A miss identifies the affected specialization or written template and
@@ -10599,7 +10673,30 @@ scopes via `first`: the `UsingShadow` when there is one (including when
 the selected entity is a function template specialization), or the
 visible redeclaration in the lookup scope (for example, an `extern "C"`
 redeclaration in the associated namespace or a block-local `extern`
-function declaration).
+function declaration). Specifically, after the redeclaration forms of
+§4.4 (WP-4235):
+
+- After a **qualified redeclaration or definition** at file scope or in an
+  enclosing namespace's opening (functions, variables, classes, opaque
+  enumerations, and templates of each — including entities inside an inline
+  namespace of the qualifier and qualified variable template-ids whose
+  `DeclRefExtra::found_decl` names the canonical template), qualified lookup
+  into the namespace (and, for function names, unqualified lookup inside it)
+  reports the **latest visible redeclaration** in the entity's namespace lookup
+  table at the lookup point (whether the qualified definition itself or a later
+  redeclaration), preserving any inline-namespace route step (`L -> v1 -> x`).
+- After a **friend redeclaration** of an already-declared namespace-scope
+  entity (`friend int f();`), both ordinary and qualified lookup report the
+  **earlier namespace-scope declaration** (the friend redeclaration does not
+  replace the namespace lookup table's entry). An ADL lookup finding a
+  first-declared hidden friend (`RouteKind::AdlFriend`) reports the hidden
+  friend declaration itself.
+- After a **block-scope function declaration** (`int f();` inside function
+  `g`), unqualified lookup inside the block
+  (`RouteKind::Ordinary { scope: g, .. }`) reports the **block-scope
+  declaration itself** (whose `prev` links to any visible namespace-scope
+  declaration); qualified lookup into the namespace (`N::f()`) reports the
+  namespace-scope declaration.
 
 **Agreement with `FoundDecl::found` (WP-4083).** `FoundDecl::found` in
 `found_at_definition` (§18.12.3) and in `OperSearch` (§18.13.10) follows

@@ -1218,6 +1218,12 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
     /// Substitutes into a nested-name-specifier (§5.3): the result
     /// names the instantiated context.
     pub fn nns(&mut self, n: NnsId, loc: Loc) -> SubstResult<NnsId> {
+        if let Some(qual) = self.ci_rebuild {
+            return Ok(self
+                .sema
+                .rebuild_ci_nns_info(n, qual, loc, true, 0)
+                .map_or(n, crate::decl::CiNns::nns));
+        }
         let flags = self.sema.ast.types.nns_flags(n);
         if !flags.intersects(TypeFlags::DEPENDENT_INSTANTIATION | TypeFlags::UNEXPANDED_PACK) {
             // `A::y` in the pattern of `A` names the specialization being
