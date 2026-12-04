@@ -877,9 +877,10 @@ anonymous union member itself is no variant member, so from C++26
 (P3074R7) its non-trivial default constructor (from such an initializer)
 still makes the enclosing union's non-trivial, and that constructor
 activates the member through every level. An anonymous STRUCT member of a
-union is a variant member: from C++26 its default member initializers do
-not make the union's default constructor non-trivial (the text; clang 22
-and GCC 16.1 implement no P3074R7). The unnamed object of an anonymous
+union is a variant member. From C++26, one without default member
+initializers follows P3074R7 like any other; one whose members have them
+is exempt (§4.2 "Exception"), so the union's default constructor is
+non-trivial and initializes the members. The unnamed object of an anonymous
 union at namespace or block scope is default-initialized
 (`act_on_uninit`, as clang's `BuildAnonymousStructOrUnion`), so its
 default member initializers run (`class.union.anon/nested-anonymous-union-*`,
