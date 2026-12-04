@@ -376,11 +376,15 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 - Mangle `DeclRefExpr`s qualified by an unentered dependent member class or
   enumeration (`In::Q`, `C::In::Q`, `C::E::e1`, `Outer::OIn::oq`) as
   unresolved names (`sr...`), mangle canonical current-instantiation
-  `DependentIdentifier` template arguments as `sr<name>E`, and mark
+  `DependentIdentifier` template arguments as `sr<name>E`, mark
   `DependentTemplateSpecialization` nested-name components as dependent
-  contexts in `act_on_nested_name_template_id` so `C::template M<T>::v`
-  resolves through the dependent base instead of the enclosing class. No
-  PCH/BMI format change.
+  contexts in `act_on_nested_name_template_id` (only when the template is not
+  already a dependent context) so `C::template M<T>::v` resolves through the
+  dependent base instead of the enclosing class, and skip Sema's transient
+  unlinked `decltype_scope_marker()` alias in the BMI declaration image writer
+  so named modules using `decltype(e)::name`, `C::template M<T>::`, or other
+  dependent-scope qualifiers emit declaration images instead of falling back to
+  replay (`PCH: NO, BMI capsule: NO, BMI image: NO`).
 
 ### Fixed (WP-4313)
 

@@ -5882,6 +5882,16 @@ impl Writer<'_, '_, '_> {
             let _ = st.skipped.insert(d);
             return Ok(());
         }
+        if Some(d) == s.templ.decltype_scope {
+            // Sema's transient dependent-scope marker
+            // (`Sema::decltype_scope_marker`): an unlinked implicit alias of
+            // `<dependent type>` linked into no context or lookup table. The
+            // importer creates its own on demand; do not add `d` to
+            // `st.skipped` so any declaration whose semantic context was set
+            // to the marker (e.g. a deferred qualified friend) is still
+            // visited and rejected rather than silently dropped.
+            return Ok(());
+        }
         if n.has(DeclFlags::IMPLICIT) && self.implicit_scope_decl(d) {
             // Declared again by the importer with its unnamed namespace.
             return Ok(());
