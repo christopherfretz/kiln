@@ -1084,13 +1084,20 @@ points, thunks and method indices are clang's.
   classes in first-mangle order instead; kiln uses declaration order
   for those too, which differs only when a later same-named class is
   mangled first. `tests/codegen/local_class_template.cpp` checks this.
-- **Typedef-named unnamed local classes** (WP-4122, WP-4263 Stages 1–2):
-  function-local unnamed classes and enumerations with a `typedef` name for
-  linkage participate in the function's shared unnamed-tag numbering
-  (`unnamed_tag_ctx`), so in externally visible functions a subsequent plain
-  unnamed local tag gets `Ut0_` and a subsequent typedef-named unnamed local
-  tag gets the shared unnamed-tag discriminator `_<n>`
-  (`tests/mangle/local_anon_multi.cpp`, `tests/mangle/local_anon_numbering.cpp`).
+- **Typedef- and alias-named unnamed tags** (WP-4122, WP-4237, WP-4263 Stages 1–2):
+  namespace-scope, class-scope, class-template, and function-local
+  unnamed classes, unions, and enumerations named by a `typedef` or
+  alias-declaration (`using L = struct { ... };`, `using E = enum { ... };`,
+  `[dcl.typedef]/9`) carry `typedef_for_anon` for linkage and mangling
+  (including external/module linkage in named modules; no-linkage unnamed
+  namespace-scope tags without `typedef_for_anon` omit `W<module>`).
+  Function-local ones participate in the function's shared unnamed-tag
+  numbering (`unnamed_tag_ctx`), so in externally visible functions a
+  subsequent plain unnamed local tag gets `Ut0_` and a subsequent
+  typedef/alias-named unnamed local tag gets the shared unnamed-tag
+  discriminator `_<n>` (`tests/mangle/local_anon_multi.cpp`,
+  `tests/mangle/local_anon_numbering.cpp`, `tests/mangle/alias_anon_tag.cpp`,
+  `tests/conformance/temp.deduct/alias-anon-local-class-mangle-ir.cpp`).
   In non-externally-visible functions (non-inline, `static`, `static inline`,
   unnamed-namespace, or template specializations with internal arguments), plain
   unnamed tags use `$_N` without advancing the counter while typedef-named
@@ -1116,10 +1123,7 @@ points, thunks and method indices are clang's.
   deliberately remaining ODR-safe and order-independent in the six clang
   departures D1–D6 (`tests/conformance/mangle/local-anon-window-d{1..6}-*-ir.cpp`,
   xfail) and PCH (D7). Module BMI persistence of `anon_window_tags` is WP-4263
-  Stage 3; alias-named unnamed classes `using L = struct { ... };` are tracked
-  separately in WP-4237
-  (`tests/conformance/temp.deduct/alias-anon-local-class-mangle-ir.cpp`,
-  xfail).
+  Stage 3.
 
 ### 8.11 Landed (WP-140): inline-asm target rules (`asm.rs`)
 Per-target (aarch64, x86_64) data and checks behind clang's `TargetInfo`

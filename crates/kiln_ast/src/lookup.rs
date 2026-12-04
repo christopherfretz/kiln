@@ -13,7 +13,9 @@
 
 use kiln_source::fx::FxHashMap;
 
-use crate::ids::DeclId;
+use crate::Ast;
+use crate::decl::{DeclFlags, DeclKind};
+use crate::ids::{DeclId, QualType};
 use crate::journal::Journal;
 use crate::mem::{HeapSize, MemReport, MemRow};
 use crate::names::DeclName;
@@ -418,13 +420,811 @@ impl HeapSize for LookupTables {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Unified namespace-qualified lookup core & ambiguity classification
+// (spec/ast.md §4.3.2)
+// ---------------------------------------------------------------------------
+
+/// What a lookup is for: which declarations it may find.
+///
+/// Shared by `Sema` and read-only lookups on a finished [`Ast`].
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+pub enum LookupKind {
+    /// Ordinary lookup: anything; non-tags hide tags of the same scope.
+    Ordinary,
+    /// An elaborated-type-specifier (`struct S`): tags only
+    /// (`[basic.lookup.elab]`).
+    Tag,
+    /// The name before `::` (`[basic.lookup.qual]/1`): namespaces, types,
+    /// enumerations, and type templates.
+    Nested,
+    /// A using-declarator's target (`[namespace.udecl]/1`): everything,
+    /// tags and non-tags alike (no hiding).
+    All,
+    /// A type-only lookup (`[basic.lookup.general]/4`): types and type
+    /// templates; namespaces and non-types are skipped (the class-name of
+    /// a base-specifier, `[class.derived.general]/2`).
+    Type,
+    /// A namespace-name (`[basic.lookup.udir]`): namespaces and namespace
+    /// aliases only, so a type or function of the same name in an inner
+    /// scope does not stop the lookup.
+    Namespace,
+}
+
+/// True if `k` declares a type.
+#[inline]
+pub fn is_type_kind(k: DeclKind) -> bool {
+    matches!(
+        k,
+        DeclKind::CXXRecord
+            | DeclKind::Enum
+            | DeclKind::Typedef
+            | DeclKind::TypeAlias
+            | DeclKind::TemplateTypeParm
+            | DeclKind::UnresolvedUsingTypename
+    )
+}
+
+/// True if `k` is a tag (class or enumeration).
+#[inline]
+pub fn is_tag_kind(k: DeclKind) -> bool {
+    matches!(k, DeclKind::CXXRecord | DeclKind::Enum)
+}
+
+/// True if `d` is a typedef or alias-declaration diagnosed as invalid.
+#[inline]
+pub fn is_invalid_typedef_name(ast: &Ast, d: DeclId) -> bool {
+    let n = ast.decls.get(d);
+    matches!(n.kind(), DeclKind::Typedef | DeclKind::TypeAlias) && n.has(DeclFlags::INVALID)
+}
+
+/// The scope used by `[basic.scope.hiding]/2` (`clang::getContextForScopeMatching`):
+/// the first non-transparent semantic context of `raw`, canonicalized to its
+/// first declaration.
+#[inline]
+pub fn scope_for_hiding(ast: &Ast, raw: DeclId) -> Option<DeclId> {
+    let mut c = ast.decls.get(raw).ctx()?;
+    for _ in 0..64 {
+        if !ast.is_transparent(c) {
+            break;
+        }
+        c = ast.decls.get(c).ctx()?;
+    }
+    Some(ast.first(c))
+}
+
+/// Edge provider for the unified namespace-qualified lookup walk
+/// ([`Ast::walk_ns_qualified`], spec/ast.md §4.3.2).
+///
+/// [`Ast`] implements this directly against its [`LookupTables`]; overlaid or
+/// counterfactual lookup views can implement it to supply modified local
+/// entries and using-directives while reusing the exact same walk, filtering,
+/// hiding, and ambiguity rules.
+pub trait LookupEdgeProvider {
+    /// Ordinary (non-`ADL_ONLY`) entries for `name` directly in primary
+    /// context `ctx` (its inline namespaces included).
+    fn local_ordinary(&self, ctx: DeclId, name: DeclName) -> impl Iterator<Item = DeclId> + '_;
+
+    /// Namespaces (primary contexts) nominated by using-directives in primary
+    /// context `ctx`, in declaration order.
+    fn using_directives(&self, ctx: DeclId) -> impl DoubleEndedIterator<Item = DeclId> + '_;
+
+    /// Fast path: true if no namespace-scope using-directives exist in this
+    /// edge provider.
+    fn has_no_using_directives(&self) -> bool;
+}
+
+impl LookupEdgeProvider for Ast {
+    #[inline]
+    fn local_ordinary(&self, ctx: DeclId, name: DeclName) -> impl Iterator<Item = DeclId> + '_ {
+        let res = self.lookup_local(ctx, name);
+        (0..res.len()).filter_map(move |i| {
+            let (d, f) = res.get_with_flags(i)?;
+            (!f.contains(LookupFlags::ADL_ONLY)).then_some(d)
+        })
+    }
+
+    #[inline]
+    fn using_directives(&self, ctx: DeclId) -> impl DoubleEndedIterator<Item = DeclId> + '_ {
+        self.lookup.using_directives(ctx).iter().copied()
+    }
+
+    #[inline]
+    fn has_no_using_directives(&self) -> bool {
+        self.lookup.has_no_using_directives()
+    }
+}
+
+/// Filtered result of a single scope or namespace walk: parallel `decls`
+/// (with `UsingShadow` stripped) and `found` (the declaration lookup actually
+/// hit, keeping any `UsingShadow`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FilteredLookup {
+    /// Resolved declarations (latest redeclaration per entity, shadow stripped).
+    pub decls: Vec<DeclId>,
+    /// Parallel to `decls`: the declaration actually hit (`UsingShadow` when
+    /// found through a using-declaration, else equal to `decls[i]`).
+    pub found: Vec<DeclId>,
+}
+
+impl FilteredLookup {
+    /// True if nothing was found.
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.decls.is_empty()
+    }
+}
+
+/// One declaration found by plain namespace-qualified lookup on an [`Ast`]
+/// (`[namespace.qual]`, spec/ast.md §4.3.2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct NsLookupEntry {
+    /// The resolved declaration (latest declaration of the entity, with any
+    /// `UsingShadow` stripped).
+    pub decl: DeclId,
+    /// The declaration lookup actually found (the `UsingShadow` when found
+    /// through a using-declaration, else equal to `decl`).
+    pub found: DeclId,
+}
+
+/// The structured answer of plain namespace-qualified lookup
+/// ([`Ast::lookup_ns_qualified`], spec/ast.md §4.3.2).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NsLookupResult {
+    /// No matching declaration was found.
+    NotFound,
+    /// Unambiguous result: a single entity, a valid overload set, equivalent
+    /// type/namespace aliases designating one entity, or (for
+    /// [`LookupKind::All`]) a same-scope tag + non-tag pair.
+    Found(Vec<NsLookupEntry>),
+    /// Ambiguous lookup result: multiple conflicting entities were found.
+    Ambiguous(Vec<NsLookupEntry>),
+}
+
+impl NsLookupResult {
+    /// True if nothing was found.
+    pub fn is_not_found(&self) -> bool {
+        matches!(self, Self::NotFound)
+    }
+
+    /// True if lookup succeeded unambiguously.
+    pub fn is_found(&self) -> bool {
+        matches!(self, Self::Found(_))
+    }
+
+    /// True if lookup was ambiguous.
+    pub fn is_ambiguous(&self) -> bool {
+        matches!(self, Self::Ambiguous(_))
+    }
+
+    /// The returned entries (empty for [`Self::NotFound`]).
+    pub fn entries(&self) -> &[NsLookupEntry] {
+        match self {
+            Self::NotFound => &[],
+            Self::Found(v) | Self::Ambiguous(v) => v,
+        }
+    }
+
+    /// The single resolved declaration, if lookup found exactly one entry
+    /// unambiguously.
+    pub fn single(&self) -> Option<DeclId> {
+        match self {
+            Self::Found(v) if v.len() == 1 => Some(v[0].decl),
+            _ => None,
+        }
+    }
+}
+
+fn all_namespaces(ast: &Ast, decls: &[DeclId]) -> bool {
+    decls.iter().all(|&d| {
+        matches!(
+            ast.decls.get(ast.strip_shadow(d)).kind(),
+            DeclKind::Namespace | DeclKind::NamespaceAlias
+        )
+    })
+}
+
+impl Ast {
+    /// True if declaration `d` is accepted by a lookup of `kind` under
+    /// language mode `is_c`.
+    #[inline]
+    pub fn accept_lookup(&self, d: DeclId, kind: LookupKind, is_c: bool) -> bool {
+        let k = self.decls.get(d).kind();
+        // C17 6.2.3p1: tags are a name space of their own.
+        if is_c && is_tag_kind(k) && kind != LookupKind::Tag {
+            return false;
+        }
+        match kind {
+            LookupKind::Ordinary | LookupKind::All => true,
+            LookupKind::Tag => is_tag_kind(k),
+            LookupKind::Nested => {
+                is_type_kind(k)
+                    || matches!(
+                        k,
+                        DeclKind::Namespace
+                            | DeclKind::NamespaceAlias
+                            | DeclKind::ClassTemplate
+                            | DeclKind::TypeAliasTemplate
+                            | DeclKind::TemplateTemplateParm
+                    )
+            }
+            LookupKind::Type => {
+                is_type_kind(k)
+                    || matches!(
+                        k,
+                        DeclKind::ClassTemplate
+                            | DeclKind::TypeAliasTemplate
+                            | DeclKind::TemplateTemplateParm
+                    )
+            }
+            LookupKind::Namespace => matches!(k, DeclKind::Namespace | DeclKind::NamespaceAlias),
+        }
+    }
+
+    /// Filters the raw lookup results of one scope (spec/ast.md §4.3.2):
+    /// skips hidden class shadows, applies `visible` (module visibility),
+    /// looks through using-shadows (`[namespace.udecl]/1`), applies `accept`,
+    /// collapses duplicate entities by [`Ast::first`] (keeping the later
+    /// path), suppresses invalid typedef-names when a tag is present, applies
+    /// `[basic.scope.hiding]/2` same-scope tag hiding for `Ordinary`, and
+    /// drops unresolved `using_if_exists` targets when anything else is found.
+    #[inline]
+    pub fn filter_lookup(
+        &self,
+        v: impl IntoIterator<Item = DeclId>,
+        kind: LookupKind,
+        accept: &mut impl FnMut(DeclId) -> bool,
+        visible: &mut impl FnMut(DeclId) -> Option<DeclId>,
+    ) -> FilteredLookup {
+        let mut out = FilteredLookup::default();
+        // The `first` of each kept result, by index (WP-655): one `first`
+        // per result instead of one per pair. Inline for the usual few.
+        let mut firsts = [self.tu; 8];
+        let mut firsts_spill: Vec<DeclId> = Vec::new();
+        for raw in v {
+            if self.decls.hidden_shadow(raw).is_some() {
+                continue;
+            }
+            let Some(raw) = visible(raw) else { continue };
+            let d = self.strip_shadow(raw);
+            if !accept(d) {
+                continue;
+            }
+            let f = self.first(d);
+            let n = out.decls.len();
+            let first_of = |i: usize| {
+                if i < firsts.len() { firsts[i] } else { firsts_spill[i - firsts.len()] }
+            };
+            if let Some(i) = (0..n).find(|&i| first_of(i) == f) {
+                out.decls[i] = d;
+                out.found[i] = raw;
+            } else {
+                if n < firsts.len() {
+                    firsts[n] = f;
+                } else {
+                    firsts_spill.push(f);
+                }
+                out.decls.push(d);
+                out.found.push(raw);
+            }
+        }
+        let keep = |out: &mut FilteredLookup, pred: &dyn Fn(DeclId) -> bool| {
+            let mut i = 0;
+            while i < out.decls.len() {
+                if pred(out.decls[i]) {
+                    i += 1;
+                } else {
+                    out.decls.remove(i);
+                    out.found.remove(i);
+                }
+            }
+        };
+        // clang `LookupResult::resolveKind` ignores an invalid declaration
+        // unless it is the only one left: a typedef-name diagnosed as
+        // redefining a class or enumeration of its scope (`struct t1 {};
+        // typedef long t1;`) leaves the name denoting the class.
+        if out.decls.len() > 1 && out.decls.iter().any(|&d| is_tag_kind(self.decls.get(d).kind())) {
+            keep(&mut out, &|d| !is_invalid_typedef_name(self, d));
+        }
+        if kind == LookupKind::Ordinary
+            && out.decls.iter().any(|&d| !is_tag_kind(self.decls.get(d).kind()))
+        {
+            // [basic.scope.hiding]/2 as clang applies it
+            // (`LookupResult::resolveKind`): a unique tag is hidden by a
+            // name declared in the same scope; a tag of another scope (a
+            // namespace nominated by a different using-directive) makes
+            // the lookup ambiguous instead ([basic.lookup.general]/1).
+            let mut unique_tag: Option<usize> = None;
+            let mut multiple_tags = false;
+            for (i, &d) in out.decls.iter().enumerate() {
+                if is_tag_kind(self.decls.get(d).kind()) {
+                    if unique_tag.is_some() {
+                        multiple_tags = true;
+                        break;
+                    }
+                    unique_tag = Some(i);
+                }
+            }
+            let hide = if !multiple_tags && let Some(t) = unique_tag {
+                let other = if t == 0 { out.decls.len() - 1 } else { 0 };
+                scope_for_hiding(self, out.found[t]) == scope_for_hiding(self, out.found[other])
+            } else {
+                false
+            };
+            if hide {
+                keep(&mut out, &|d| !is_tag_kind(self.decls.get(d).kind()));
+            }
+        }
+        let unresolved = |d: DeclId| self.decls.get(d).kind() == DeclKind::UnresolvedUsingIfExists;
+        if out.decls.iter().any(|&d| !unresolved(d)) {
+            keep(&mut out, &|d| !unresolved(d));
+        }
+        out
+    }
+
+    /// Unified core namespace-qualified lookup walk (`[namespace.qual]/2`,
+    /// spec/ast.md §4.3.2), shared by `Sema::lookup_qualified_walk` and
+    /// read-only lookups on a finished [`Ast`] (and counterfactual edge
+    /// providers).
+    ///
+    /// Searches `ctx`'s primary context (inline namespaces included) via
+    /// `edges.local_ordinary`. When nothing acceptable is found and
+    /// using-directives exist, performs a depth-first walk of nominated
+    /// namespaces in declaration order (visiting each namespace once,
+    /// stopping along any branch that yields an acceptable declaration),
+    /// notifying `on_arrive(nominated, via)` upon entering each nominated
+    /// namespace (before collecting local entries), reporting each contributed
+    /// raw entry to `on_udir_hit(decl, nominated, via)`, and uniting the
+    /// results through [`Ast::filter_lookup`].
+    #[inline]
+    #[allow(clippy::too_many_arguments)]
+    pub fn walk_ns_qualified<E: LookupEdgeProvider>(
+        &self,
+        edges: &E,
+        ctx: DeclId,
+        name: DeclName,
+        kind: LookupKind,
+        accept: &mut impl FnMut(DeclId) -> bool,
+        visible: &mut impl FnMut(DeclId) -> Option<DeclId>,
+        on_arrive: &mut impl FnMut(DeclId, DeclId),
+        on_udir_hit: &mut impl FnMut(DeclId, DeclId, DeclId),
+    ) -> FilteredLookup {
+        let holder = self.primary_context(ctx);
+        let found = self.filter_lookup(edges.local_ordinary(holder, name), kind, accept, visible);
+        if !found.is_empty() || edges.has_no_using_directives() {
+            return found;
+        }
+        // [namespace.qual]/2: when `ctx` (with its inline namespace set)
+        // declares nothing acceptable, the namespaces nominated by its
+        // using-directives are searched, each in the same way, and the
+        // results are united. Every namespace is searched once (depth-first
+        // in declaration order), sharing the single closure walker with
+        // `kiln_ast::ns_lookup` (§4.3.1).
+        let mut v = Vec::new();
+        crate::ns_lookup::walk_closure(
+            holder,
+            crate::ns_lookup::ClosureOrder::DepthFirst,
+            |n, out| {
+                out.extend(
+                    edges.using_directives(n).map(|m| self.primary_context(self.redecl_context(m))),
+                );
+            },
+            |n, via| {
+                on_arrive(n, via);
+                let here: Vec<DeclId> = edges.local_ordinary(n, name).collect();
+                if self.filter_lookup(here.iter().copied(), kind, accept, visible).is_empty() {
+                    return false;
+                }
+                for &decl in &here {
+                    on_udir_hit(decl, n, via);
+                }
+                v.extend(here);
+                true
+            },
+        );
+        self.filter_lookup(v, kind, accept, visible)
+    }
+
+    /// The type of tag `d` (shared by all its redeclarations).
+    #[inline]
+    pub fn tag_type(&self, d: DeclId) -> QualType {
+        self.decls.get(self.first(d)).ty().unwrap_or(QualType::ERROR)
+    }
+
+    /// The canonical type a type declaration `d` designates (a typedef's
+    /// underlying type, a class's type), the identity of a type name for
+    /// lookup (`[class.member.lookup]/3`, `[dcl.typedef]/3`); `None` for a
+    /// non-type or a dependent using-declaration.
+    #[inline]
+    pub fn designated_type(&self, d: DeclId) -> Option<QualType> {
+        let k = self.decls.get(d).kind();
+        if !is_type_kind(k) || k == DeclKind::UnresolvedUsingTypename {
+            return None;
+        }
+        let ty =
+            if matches!(k, DeclKind::Typedef | DeclKind::TypeAlias | DeclKind::TemplateTypeParm) {
+                self.decls.get(d).ty()?
+            } else {
+                self.tag_type(d)
+            };
+        Some(self.types.canonical(ty))
+    }
+
+    /// True if `decls`, the declarations of an ordinary lookup, are ambiguous
+    /// (`[basic.lookup.general]/1`, `[namespace.udir]/6`): distinct entities
+    /// that are not one overload set (type names designating the same
+    /// canonical type are not ambiguous; invalid declarations are ignored;
+    /// unresolved using-declarations defer to instantiation).
+    #[inline]
+    pub fn is_ambiguous_ordinary_lookup(&self, decls: &[DeclId]) -> bool {
+        let mut types: Vec<QualType> = Vec::new();
+        let mut entities: Vec<DeclId> = Vec::new();
+        for &x in decls {
+            let d = self.strip_shadow(x);
+            if self.decls.get(d).has(DeclFlags::INVALID) {
+                continue;
+            }
+            if let Some(c) = self.designated_type(d) {
+                if !types.contains(&c) {
+                    types.push(c);
+                }
+            } else if !entities.contains(&self.first(d)) {
+                entities.push(self.first(d));
+            }
+        }
+        types.len() + entities.len() > 1
+            && !decls.iter().any(|&x| {
+                matches!(
+                    self.decls.get(self.strip_shadow(x)).kind(),
+                    DeclKind::UnresolvedUsingValue
+                        | DeclKind::UnresolvedUsingTypename
+                        | DeclKind::UnresolvedUsingIfExists
+                )
+            })
+            && !decls.iter().all(|&x| {
+                let k = self.decls.get(self.strip_shadow(x)).kind();
+                k.is_function() || k == DeclKind::FunctionTemplate
+            })
+    }
+
+    /// True if `decls`, a lookup for a nested-name-specifier, namespace-name,
+    /// type-name, or template-name, holds distinct entities that are all
+    /// members of namespaces (`[basic.lookup.general]/1`): two namespaces
+    /// (a namespace alias counting as the namespace it names), two types (a
+    /// typedef-name counting as its canonical type), or two templates.
+    #[inline]
+    pub fn is_ambiguous_namespace_scope_lookup(&self, decls: &[DeclId]) -> bool {
+        #[derive(PartialEq)]
+        enum Key {
+            Namespace(DeclId),
+            Type(QualType),
+            Other(DeclId),
+        }
+        if decls.len() < 2 {
+            return false;
+        }
+        let mut keys: Vec<Key> = Vec::new();
+        for &x in decls {
+            let d = self.strip_shadow(x);
+            let in_namespace = self.decls.get(d).ctx().is_some_and(|c| {
+                matches!(
+                    self.decls.get(self.redecl_context(c)).kind(),
+                    DeclKind::Namespace | DeclKind::TranslationUnit
+                )
+            });
+            if !in_namespace || self.decls.get(d).has(DeclFlags::INVALID) {
+                return false;
+            }
+            let key = match self.decls.get(d).kind() {
+                DeclKind::Namespace => Key::Namespace(self.first(d)),
+                DeclKind::NamespaceAlias => Key::Namespace(self.first(self.resolve_alias(d))),
+                DeclKind::UnresolvedUsingTypename | DeclKind::UnresolvedUsingIfExists => {
+                    return false;
+                }
+                _ => match self.designated_type(d) {
+                    Some(t) => Key::Type(t),
+                    None => Key::Other(self.first(d)),
+                },
+            };
+            if !keys.contains(&key) {
+                keys.push(key);
+            }
+        }
+        keys.len() > 1
+    }
+
+    /// Classifies a filtered namespace-qualified lookup result into
+    /// [`NsLookupResult::NotFound`], [`NsLookupResult::Found`], or
+    /// [`NsLookupResult::Ambiguous`] according to `kind` (spec/ast.md §4.3.2).
+    ///
+    /// Owns the dispatch from [`LookupKind`] to the unified ambiguity
+    /// predicates ([`Ast::is_ambiguous_ordinary_lookup`],
+    /// [`Ast::is_ambiguous_namespace_scope_lookup`], and the
+    /// [`LookupKind::All`] same-scope tag + non-tag rule).
+    pub fn classify_ns_lookup(
+        &self,
+        filtered: &FilteredLookup,
+        kind: LookupKind,
+    ) -> NsLookupResult {
+        let entries: Vec<NsLookupEntry> = filtered
+            .decls
+            .iter()
+            .copied()
+            .zip(filtered.found.iter().copied())
+            .map(|(decl, found)| NsLookupEntry { decl, found })
+            .collect();
+        match entries.len() {
+            0 => NsLookupResult::NotFound,
+            1 => NsLookupResult::Found(entries),
+            _ => {
+                let ambiguous = match kind {
+                    LookupKind::Namespace
+                    | LookupKind::Nested
+                    | LookupKind::Type
+                    | LookupKind::Tag => self.is_ambiguous_namespace_scope_lookup(&filtered.decls),
+                    LookupKind::Ordinary => {
+                        if all_namespaces(self, &filtered.decls) {
+                            self.is_ambiguous_namespace_scope_lookup(&filtered.decls)
+                        } else {
+                            self.is_ambiguous_ordinary_lookup(&filtered.decls)
+                        }
+                    }
+                    LookupKind::All => {
+                        if all_namespaces(self, &filtered.decls) {
+                            self.is_ambiguous_namespace_scope_lookup(&filtered.decls)
+                        } else if !self.is_ambiguous_ordinary_lookup(&filtered.decls) {
+                            false
+                        } else {
+                            let first_scope = scope_for_hiding(self, filtered.found[0]);
+                            let same_scope = filtered
+                                .found
+                                .iter()
+                                .all(|&f| scope_for_hiding(self, f) == first_scope);
+                            let tags: Vec<DeclId> = filtered
+                                .decls
+                                .iter()
+                                .copied()
+                                .filter(|&d| is_tag_kind(self.decls.get(d).kind()))
+                                .collect();
+                            let non_tags: Vec<DeclId> = filtered
+                                .decls
+                                .iter()
+                                .copied()
+                                .filter(|&d| !is_tag_kind(self.decls.get(d).kind()))
+                                .collect();
+                            let tags_ok = !self.is_ambiguous_ordinary_lookup(&tags);
+                            let non_tags_ok = !self.is_ambiguous_ordinary_lookup(&non_tags);
+                            !(same_scope && tags_ok && non_tags_ok)
+                        }
+                    }
+                };
+                if ambiguous {
+                    NsLookupResult::Ambiguous(entries)
+                } else {
+                    NsLookupResult::Found(entries)
+                }
+            }
+        }
+    }
+
+    /// Plain namespace-qualified lookup of `name` in namespace (or translation
+    /// unit) `ns` (`[namespace.qual]`, spec/ast.md §4.3.2), delegating to the
+    /// unified [`Ast::walk_ns_qualified`] core, module-visibility rules, and
+    /// [`Ast::classify_ns_lookup`].
+    ///
+    /// Resolves `NamespaceAlias`es, searches `ns`'s own table (including its
+    /// inline namespaces, skipping `ADL_ONLY` hidden friends and non-visible
+    /// module declarations), and if nothing acceptable is found searches
+    /// namespaces nominated by `ns`'s using-directives transitively (each
+    /// visited at most once, stopping along any branch that yields a match).
+    /// Deterministic and read-only.
+    pub fn lookup_ns_qualified(
+        &self,
+        ns: DeclId,
+        name: DeclName,
+        kind: LookupKind,
+    ) -> NsLookupResult {
+        self.lookup_ns_qualified_with_edges(self, ns, name, kind)
+    }
+
+    /// Plain namespace-qualified lookup over an arbitrary
+    /// [`LookupEdgeProvider`] (for overlaid or counterfactual lookup views
+    /// sharing the same core walk, module visibility, and ambiguity rules).
+    pub fn lookup_ns_qualified_with_edges<E: LookupEdgeProvider>(
+        &self,
+        edges: &E,
+        ns: DeclId,
+        name: DeclName,
+        kind: LookupKind,
+    ) -> NsLookupResult {
+        let resolved = self.resolve_alias(ns);
+        let k = self.decls.get(resolved).kind();
+        if !matches!(k, DeclKind::TranslationUnit | DeclKind::Namespace) {
+            return NsLookupResult::NotFound;
+        }
+        let holder = self.primary_context(self.redecl_context(resolved));
+        let vis = self.module_visibility();
+        let filtered = self.walk_ns_qualified(
+            edges,
+            holder,
+            name,
+            kind,
+            &mut |d| self.accept_lookup(d, kind, self.lang_c),
+            &mut |raw| self.module_visible_redecl(raw, &vis),
+            &mut |_, _| {},
+            &mut |_, _, _| {},
+        );
+        self.classify_ns_lookup(&filtered, kind)
+    }
+
+    /// Plain namespace-qualified lookup of identifier `name` in namespace (or
+    /// translation unit) `ns`. Returns [`NsLookupResult::NotFound`] without
+    /// mutating the interner if `name` was never interned.
+    pub fn lookup_ns_qualified_name(
+        &self,
+        ns: DeclId,
+        name: &str,
+        kind: LookupKind,
+    ) -> NsLookupResult {
+        let Some(sym) = self.symbols().get(name) else {
+            return NsLookupResult::NotFound;
+        };
+        self.lookup_ns_qualified(ns, DeclName::ident(sym), kind)
+    }
+
+    /// Resolves a namespace path `ns_path` starting from `::` (`self.tu`) and
+    /// performs plain namespace-qualified lookup of identifier `name` in it.
+    pub fn lookup_ns_path(&self, ns_path: &[&str], name: &str, kind: LookupKind) -> NsLookupResult {
+        let mut cur = self.tu;
+        for &seg in ns_path {
+            match self.lookup_ns_qualified_name(cur, seg, LookupKind::Namespace) {
+                NsLookupResult::Found(v) if !v.is_empty() => {
+                    cur = self.resolve_alias(v[0].decl);
+                }
+                NsLookupResult::Ambiguous(v) => return NsLookupResult::Ambiguous(v),
+                _ => return NsLookupResult::NotFound,
+            }
+        }
+        self.lookup_ns_qualified_name(cur, name, kind)
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{LookupFlags, LookupTables};
+    use super::{LookupEdgeProvider, LookupFlags, LookupKind, LookupTables};
+    use crate::Ast;
+    use crate::builder::{AstBuilder, DeclHead};
+    use crate::decl::DeclKind;
     use crate::ids::DeclId;
     use crate::mem::HeapSize;
     use crate::names::DeclName;
+    use kiln_source::Loc;
     use kiln_source::symbol::Interner;
+
+    /// Custom [`LookupEdgeProvider`] demonstrating counterfactual lookup edges
+    /// over the unified [`Ast::walk_ns_qualified`] core.
+    struct CounterfactualEdges<'a> {
+        base: &'a Ast,
+        extra_dir: (DeclId, DeclId),
+        hidden_local: Option<(DeclId, DeclName)>,
+    }
+
+    impl LookupEdgeProvider for CounterfactualEdges<'_> {
+        fn local_ordinary(&self, ctx: DeclId, name: DeclName) -> impl Iterator<Item = DeclId> + '_ {
+            let hide = self.hidden_local == Some((ctx, name));
+            let base_iter = self.base.local_ordinary(ctx, name);
+            base_iter.filter(move |_| !hide)
+        }
+
+        fn using_directives(&self, ctx: DeclId) -> impl DoubleEndedIterator<Item = DeclId> + '_ {
+            let extra = (ctx == self.extra_dir.0).then_some(self.extra_dir.1);
+            self.base.using_directives(ctx).chain(extra)
+        }
+
+        fn has_no_using_directives(&self) -> bool {
+            false
+        }
+    }
+
+    #[test]
+    fn custom_edge_provider_reuses_unified_walk() {
+        let mut ast =
+            Ast::new(std::sync::Arc::new(Interner::new()), crate::types::TypeContext::default());
+        let sym_a = ast.symbols().intern("A");
+        let sym_b = ast.symbols().intern("B");
+        let sym_x = ast.symbols().intern("x");
+        let ns_a;
+        let ns_b;
+        let var_a;
+        let var_b;
+        {
+            let mut b = AstBuilder::new(&mut ast);
+            let tu = b.ast().tu;
+            ns_a =
+                b.namespace(DeclHead::new(tu, DeclName::ident(sym_a), Loc::INVALID), false, None);
+            ns_b =
+                b.namespace(DeclHead::new(tu, DeclName::ident(sym_b), Loc::INVALID), false, None);
+            let int_ty = crate::ids::QualType::unqual(crate::ids::TypeId::INT);
+            var_a = b.var(
+                DeclHead::new(ns_a, DeclName::ident(sym_x), Loc::INVALID),
+                int_ty,
+                crate::decl::VarSpec::default(),
+                None,
+            );
+            var_b = b.var(
+                DeclHead::new(ns_b, DeclName::ident(sym_x), Loc::INVALID),
+                int_ty,
+                crate::decl::VarSpec::default(),
+                None,
+            );
+            b.ast_mut().lookup.insert(ns_a, DeclName::ident(sym_x), var_a, None, false);
+            b.ast_mut().lookup.insert(ns_b, DeclName::ident(sym_x), var_b, None, false);
+        }
+        let name_x = DeclName::ident(sym_x);
+        // Plain AST finds A::x.
+        assert_eq!(
+            ast.lookup_ns_qualified(ns_a, name_x, LookupKind::Ordinary).single(),
+            Some(var_a)
+        );
+        // Counterfactual edges hide A::x and inject `using namespace B;` into A -> finds B::x.
+        let cf = CounterfactualEdges {
+            base: &ast,
+            extra_dir: (ns_a, ns_b),
+            hidden_local: Some((ns_a, name_x)),
+        };
+        assert_eq!(
+            ast.lookup_ns_qualified_with_edges(&cf, ns_a, name_x, LookupKind::Ordinary).single(),
+            Some(var_b)
+        );
+        assert_eq!(ast.decls.get(var_b).kind(), DeclKind::Var);
+    }
+
+    #[test]
+    fn classify_ns_lookup_dispatches_all_kinds() {
+        use super::FilteredLookup;
+        let mut ast =
+            Ast::new(std::sync::Arc::new(Interner::new()), crate::types::TypeContext::default());
+        let sym_a = ast.symbols().intern("A");
+        let sym_b = ast.symbols().intern("B");
+        let sym_t = ast.symbols().intern("Thing");
+        let (ns_a, ns_b, tag_a, var_a, var_b);
+        {
+            let mut b = AstBuilder::new(&mut ast);
+            let tu = b.ast().tu;
+            ns_a =
+                b.namespace(DeclHead::new(tu, DeclName::ident(sym_a), Loc::INVALID), false, None);
+            ns_b =
+                b.namespace(DeclHead::new(tu, DeclName::ident(sym_b), Loc::INVALID), false, None);
+            let int_ty = crate::ids::QualType::unqual(crate::ids::TypeId::INT);
+            tag_a = b.record(
+                DeclHead::new(ns_a, DeclName::ident(sym_t), Loc::INVALID),
+                crate::decl::TagKind::Struct,
+                None,
+            );
+            var_a = b.var(
+                DeclHead::new(ns_a, DeclName::ident(sym_t), Loc::INVALID),
+                int_ty,
+                crate::decl::VarSpec::default(),
+                None,
+            );
+            var_b = b.var(
+                DeclHead::new(ns_b, DeclName::ident(sym_t), Loc::INVALID),
+                int_ty,
+                crate::decl::VarSpec::default(),
+                None,
+            );
+        }
+        // Same-scope tag + non-tag is Found under LookupKind::All.
+        let same_scope = FilteredLookup { decls: vec![tag_a, var_a], found: vec![tag_a, var_a] };
+        assert!(ast.classify_ns_lookup(&same_scope, LookupKind::All).is_found());
+        // Cross-scope tag + non-tag is Ambiguous under LookupKind::All.
+        let cross_scope = FilteredLookup { decls: vec![tag_a, var_b], found: vec![tag_a, var_b] };
+        assert!(ast.classify_ns_lookup(&cross_scope, LookupKind::All).is_ambiguous());
+        // Empty filtered set is NotFound.
+        assert!(
+            ast.classify_ns_lookup(&FilteredLookup::default(), LookupKind::Ordinary).is_not_found()
+        );
+    }
 
     /// The kept sums (WP-313) equal the sums over the sets after
     /// singleton entries, set creation, appends, replacements and

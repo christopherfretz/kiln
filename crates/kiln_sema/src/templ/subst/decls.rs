@@ -2094,33 +2094,41 @@ impl Substituter<'_, '_, '_> {
             Err(f) => return Err(f),
         };
         let ty = self.sema.apply_pattern_mode(d, ty);
-        if n.kind() == DeclKind::TypeAlias {
+        let td = if n.kind() == DeclKind::TypeAlias {
             let name = n.name().as_ident().ok_or(SubstFail)?;
             let outer = std::mem::replace(&mut self.sema.in_typedef_instantiation, true);
-            let a = self.sema.act_on_alias_decl(name, loc, ty, &[], 0, Loc::INVALID, Loc::INVALID);
+            let a = self.sema.act_on_alias_decl(
+                name,
+                loc,
+                ty,
+                &[],
+                0,
+                Loc::INVALID,
+                Loc::INVALID,
+                None,
+            );
             self.sema.in_typedef_instantiation = outer;
-            self.sema.infer_gsl_instantiated_typedef(d, a);
-            if failed {
-                self.sema.invalidate(a);
-            } else {
-                self.propagate_typedef_for_anon(d, a, u, ty);
-            }
-            self.var_align_attrs(a, d);
-            return Ok(a);
-        }
-        let mut ds = self.pattern_declspec(d, ty);
-        ds.storage = Some((StorageSpec::Typedef, loc));
-        let dr = self.pattern_declarator(d, ctx)?;
-        let outer = std::mem::replace(&mut self.sema.in_typedef_instantiation, true);
-        let td = self.sema.act_on_declarator(&ds, ty, &dr);
-        self.sema.in_typedef_instantiation = outer;
-        let td = td.ok_or(SubstFail)?;
+            a
+        } else {
+            let mut ds = self.pattern_declspec(d, ty);
+            ds.storage = Some((StorageSpec::Typedef, loc));
+            let dr = self.pattern_declarator(d, ctx)?;
+            let outer = std::mem::replace(&mut self.sema.in_typedef_instantiation, true);
+            let td = self.sema.act_on_declarator(&ds, ty, &dr);
+            self.sema.in_typedef_instantiation = outer;
+            td.ok_or(SubstFail)?
+        };
         // clang `InstantiateTypedefNameDecl`: inferred again only for a
         // `typename T::iterator` pattern.
         self.sema.infer_gsl_instantiated_typedef(d, td);
         if failed {
             self.sema.invalidate(td);
         } else {
+            // `typedef enum { } D;` / `using D = enum { };` in a template: the
+            // instantiated unnamed tag takes the instantiated typedef-name for
+            // linkage purposes as the pattern's did ([dcl.typedef]/9; clang
+            // `VisitTypedefNameDecl`), so `S<false>::D` mangles as
+            // `N1SILb0EE1DE`, not as the unnamed type `Ut_`.
             self.propagate_typedef_for_anon(d, td, u, ty);
         }
         // A typedef's `__attribute__((aligned(N)))` is instantiated with
@@ -2128,7 +2136,9 @@ impl Substituter<'_, '_, '_> {
         // object as `typedef _Tp _Aligned_Tp
         // __attribute__((aligned(required_alignment)))`).
         self.var_align_attrs(td, d);
-        self.copy_begin_loc(d, td, ty);
+        if n.kind() != DeclKind::TypeAlias {
+            self.copy_begin_loc(d, td, ty);
+        }
         Ok(td)
     }
 

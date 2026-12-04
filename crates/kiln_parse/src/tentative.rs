@@ -383,8 +383,8 @@ impl<'x, 'a, 'sm> Scan<'x, 'a, 'sm> {
         if self.ident_at(self.i).is_none() && !self.at(Punct::ColonColon) {
             return Tpr::False;
         }
-        if self.p.is_failed_annotated_scope_at(self.i) {
-            return Tpr::Error;
+        if let Some(end) = self.p.failed_annotated_scope_end(self.i) {
+            return if self.punct_at(end) == Some(Punct::LBrace) { braced } else { Tpr::Ambiguous };
         }
         // `T...[i]::name` ([dcl.type.pack.index]): a dependent scope, so
         // the name after it is a type only where one must be (no
@@ -549,8 +549,8 @@ impl<'x, 'a, 'sm> Scan<'x, 'a, 'sm> {
     /// ([`Parser::peek_decltype_scope_name`], WP-843). `kw` is the index
     /// of `decltype`, `cc` that of the `::`.
     fn unparsed_decltype_scope(&self, kw: usize, cc: usize, braced: Tpr) -> Tpr {
-        if self.p.is_failed_annotated_scope_at(kw) {
-            return Tpr::Error;
+        if let Some(end) = self.p.failed_annotated_scope_end(kw) {
+            return if self.punct_at(end) == Some(Punct::LBrace) { braced } else { Tpr::Ambiguous };
         }
         if self.p.has_annotated_scope_at(kw) {
             return match self.p.scan_name(kw) {
@@ -598,6 +598,9 @@ impl<'x, 'a, 'sm> Scan<'x, 'a, 'sm> {
 
     /// clang's `isCXXDeclarationSpecifierAType`.
     fn decl_specifier_is_type(&self) -> bool {
+        if self.p.is_failed_annotated_scope_at(self.i) {
+            return false;
+        }
         match self.kw() {
             Some(
                 Kw::Const
@@ -620,6 +623,10 @@ impl<'x, 'a, 'sm> Scan<'x, 'a, 'sm> {
     /// clang's `TryConsumeDeclarationSpecifier`: skips one
     /// simple-type-specifier (or other decl-specifier).
     fn consume_decl_specifier(&mut self) -> Tpr {
+        if let Some(end) = self.p.failed_annotated_scope_end(self.i) {
+            self.i = end;
+            return Tpr::Ambiguous;
+        }
         if self.p.transform_at(self.i).is_some() {
             self.i += 1;
             if !self.skip_group_here() {
@@ -1098,9 +1105,13 @@ impl<'x, 'a, 'sm> Scan<'x, 'a, 'sm> {
             let mut seen_type = false;
             let is_auto = self.kw() == Some(Kw::Auto);
             loop {
+                let failed_scope = self.p.is_failed_annotated_scope_at(self.i);
                 seen_type |= self.decl_specifier_is_type();
                 if self.consume_decl_specifier() == Tpr::Error {
                     return Tpr::Error;
+                }
+                if failed_scope && !self.kw().is_some_and(is_decl_specifier_kw) {
+                    break;
                 }
                 if seen_type && self.ident_at(self.i).is_some() {
                     return Tpr::True;
@@ -1459,9 +1470,19 @@ impl Parser<'_, '_> {
     #[allow(dead_code)] // the entry point for WP-069 (template arguments)
     pub(crate) fn is_cxx_type_id(&mut self, ctx: TypeIdContext) -> (bool, bool) {
         self.annotate_decltype_scope_here();
+        self.is_cxx_type_id_annotating_at(self.pos(), ctx)
+    }
+
+    /// Like [`Parser::is_cxx_type_id`], starting at lookahead token index `i`
+    /// without advancing `self.pos` (used by `new (...)` disambiguation; WP-4196).
+    pub(crate) fn is_cxx_type_id_annotating_at(
+        &mut self,
+        i: usize,
+        ctx: TypeIdContext,
+    ) -> (bool, bool) {
         for _ in 0..64 {
             let need_scope = std::cell::Cell::new(None);
-            let r = Scan::with_annotate(self, self.pos(), &need_scope).type_id(ctx);
+            let r = Scan::with_annotate(self, i, &need_scope).type_id(ctx);
             if let Some((start, cc)) = need_scope.get()
                 && self.annotate_scope_at(start, cc)
             {
@@ -1469,7 +1490,7 @@ impl Parser<'_, '_> {
             }
             return r;
         }
-        self.is_cxx_type_id_at(self.pos(), ctx)
+        self.is_cxx_type_id_at(i, ctx)
     }
 
     /// Parses a `decltype(e)::` at the current token ahead, as clang
@@ -1480,12 +1501,15 @@ impl Parser<'_, '_> {
     /// ([`Parser::annotate_template_scope`]).
     pub(crate) fn annotate_decltype_scope_here(&mut self) {
         if self.promote_annotated_scope_here() {
+            if self.template_scope_end(self.pos()).is_some() {
+                self.annotate_template_scope_loop();
+            }
             return;
         }
         if self.decltype_scope_end(self.pos()).is_some() {
             self.annotate_decltype_scope();
         } else if self.template_scope_end(self.pos()).is_some() {
-            self.annotate_template_scope();
+            self.annotate_template_scope_loop();
         }
     }
 

@@ -599,7 +599,7 @@ impl<'s> Decoder<'s, '_, '_> {
     fn layout(&self, t: QualType) -> Option<&'s RecordLayout> {
         let ast = self.ast;
         let def = ast.definition(ast.types.as_record(t)?)?;
-        ast.layouts.get(ast.first(def))
+        crate::layout::cached_record_layout_for_decode(ast, def)
     }
 
     /// The bytes a base subobject of type `t` occupies, `full` (its

@@ -189,10 +189,14 @@ impl Parser<'_, '_> {
         specs.attrs.extend(lb);
         let mut trailing = None;
         if let Some(arrow) = self.eat(Punct::Arrow) {
+            self.type_id_constraint = Loc::INVALID;
             let tloc = self.loc();
             let mut ty = self.parse_type_id_no_ctad().unwrap_or(kiln_ast::QualType::ERROR);
             if self.s.gnu_auto_type_return_check(ty, tloc) {
                 ty = kiln_ast::QualType::ERROR;
+            }
+            if !d.trailing_constraint.is_valid() {
+                d.trailing_constraint = self.type_id_constraint;
             }
             trailing = Some((ty, arrow));
         }

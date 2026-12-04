@@ -429,6 +429,9 @@ impl Substituter<'_, '_, '_> {
         // The trailing requires-clause, unsubstituted (checked through
         // `member_constraints`).
         d.trailing_requires = self.sema.ast.templates.trailing_requires.get(call_op).copied();
+        if let Some(&(l, _)) = self.sema.inst.concepts.placeholder_locs.get(&call_op) {
+            d.trailing_constraint = l;
+        }
         d.chunks.push(Chunk::Function {
             params,
             variadic: info.variadic(),

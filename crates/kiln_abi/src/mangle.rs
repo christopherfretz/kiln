@@ -488,52 +488,7 @@ fn internal_by_storage(ast: &Ast, d: DeclId) -> bool {
 /// linkage, or a specialization whose template arguments do, [basic.link]/8;
 /// such an entity keeps its unmangled or `_Z` name).
 pub fn is_internal_symbol(ast: &Ast, d: DeclId) -> bool {
-    has_internal_linkage(ast, d) || is_unique_external(ast, d)
-}
-
-fn is_unique_external(ast: &Ast, d: DeclId) -> bool {
-    let first = ast.first(d);
-    if is_extern_c(ast, first) {
-        return false;
-    }
-    // A member of a class without linkage already has internal linkage
-    // (`has_internal_linkage`); one of an externally visible class is
-    // checked like a namespace-scope entity (clang `getLVForClassMember`).
-    let member =
-        ast.decls.get(first).ctx().is_some_and(|c| is_record_kind(ast.decls.get(c).kind()));
-    if !member && !is_file_context(ast, first) {
-        return false;
-    }
-    let n = ast.decls.get(first);
-    let own = match n.kind() {
-        DeclKind::TemplateParamObject => return !param_object_externally_visible(ast, first),
-        DeclKind::Var | DeclKind::VarTemplateSpecialization => {
-            n.ty().is_some_and(|t| !type_externally_visible(ast, t))
-        }
-        k if is_function_kind(k) => {
-            n.ty().is_some_and(|t| !fn_type_externally_visible(ast, first, t))
-        }
-        _ => return false,
-    };
-    // The template and template arguments of a function or variable template
-    // specialization (clang `mergeTemplateLV`); a member of a class
-    // template specialization takes its class's (`tag_externally_visible`,
-    // already checked by `has_internal_linkage`).
-    own || ast.spec_info(first).is_some_and(|(_, s)| {
-        let tmpl_internal =
-            if matches!(n.kind(), DeclKind::Var | DeclKind::VarTemplateSpecialization) {
-                // Explicit specializations of a `static` / `internal_linkage`
-                // variable template keep external linkage (clang
-                // `getLVForNamespaceScopeDecl`); instantiations copy `static` from
-                // their matched pattern (`s.from`), so only `internal_linkage` on
-                // `s.from` needs checking here.
-                s.kind != kiln_ast::templates::SpecKind::ExplicitSpecialization
-                    && var_spec_pattern_has_internal_attr(ast, s.from)
-            } else {
-                template_pattern_is_internal(ast, s.template)
-            };
-        tmpl_internal || !args_externally_visible(ast, s.args)
-    })
+    Vis::new(ast).is_internal_symbol(d)
 }
 
 /// O(1) check whether template `t`'s own declaration/pattern has internal
@@ -576,25 +531,6 @@ fn var_spec_pattern_has_internal_attr(ast: &Ast, from: DeclId) -> bool {
             .is_some_and(|p| ast.has_internal_linkage_attr(ast.first(p)))
 }
 
-/// clang's linkage of function `f`'s type as written: its parameter
-/// types and, unless deduced from a placeholder, its return type.
-fn fn_type_externally_visible(ast: &Ast, f: DeclId, ty: QualType) -> bool {
-    let TypeView::Function(p) = ast.types.canonical_view(ast.types.canonical(ty)) else {
-        return true;
-    };
-    let deduced =
-        ast.redecls_of(f).any(|r| ast.decls.function(r).is_some_and(|x| x.spec.return_deduced()));
-    let mut v = Vis::new(ast);
-    (deduced || v.ty(p.ret())) && ast.types.params(&p).iter().all(|&x| v.ty(x))
-}
-
-/// clang `getLVForTemplateArgumentList` is externally visible: every
-/// type argument's type, every entity a non-type argument names, and
-/// every template template argument.
-fn args_externally_visible(ast: &Ast, list: ArgListId) -> bool {
-    Vis::new(ast).args(list)
-}
-
 /// clang `getLVForValue` is externally visible: a pointer or reference
 /// to, or a member pointer naming, an entity without external linkage is
 /// not, and an aggregate is not when any of its pointer-like subobjects
@@ -608,14 +544,6 @@ fn args_externally_visible(ast: &Ast, list: ArgListId) -> bool {
 /// as clang's expression bases are.
 fn value_externally_visible(ast: &Ast, value: ConstValueId) -> bool {
     Vis::new(ast).value(value)
-}
-
-/// clang's linkage of a template parameter object (`getLVForDecl` of a
-/// `TemplateParamObjectDecl`): that of its type merged with its value's.
-fn param_object_externally_visible(ast: &Ast, d: DeclId) -> bool {
-    let mut v = Vis::new(ast);
-    ast.decls.get(d).ty().is_none_or(|t| v.ty(t))
-        && ast.templates.param_object_value(d).is_none_or(|x| v.value(x))
 }
 
 /// clang `Type::getLinkage` is externally visible, for the types kiln
@@ -639,18 +567,25 @@ pub fn type_has_external_linkage(ast: &Ast, q: QualType) -> bool {
     Vis { spec_has_linkage: true, ..Vis::new(ast) }.ty(q)
 }
 
-fn tag_externally_visible(ast: &Ast, d: DeclId) -> bool {
-    Vis::new(ast).tag(d)
+fn tag_externally_visible(ast: &Ast, first: DeclId) -> bool {
+    Vis::new(ast).tag(first)
 }
 
-/// One linkage query over a type, template argument list or constant
-/// value. A class or function type is visited once per query, not once
-/// per path to it: the template arguments of `A9 = F<A8, A8, …>` share
-/// their nodes, and an unmemoized walk is exponential in the nesting
-/// depth (clang caches the linkage in the type, WP-1076).
+fn args_externally_visible(ast: &Ast, args: ArgListId) -> bool {
+    Vis::new(ast).args(args)
+}
+
+/// One linkage query over declarations, types, template argument lists or
+/// constant values. Every type, tag, and declaration is visited at most once
+/// per query, avoiding exponential walks both on shared template-argument DAGs
+/// (`A9 = F<A8, A8, …>`, WP-1076) and on deeply nested local classes
+/// (`C1::f -> C2::f -> … -> Ck::f`, WP-4244).
 struct Vis<'a> {
     ast: &'a Ast,
     memo: FxHashMap<QualType, bool>,
+    tag_memo: FxHashMap<DeclId, bool>,
+    decl_internal: FxHashMap<DeclId, bool>,
+    sym_internal: FxHashMap<DeclId, bool>,
     /// A class template specialization's template arguments are not
     /// consulted ([`type_has_external_linkage`]).
     spec_has_linkage: bool,
@@ -658,7 +593,132 @@ struct Vis<'a> {
 
 impl<'a> Vis<'a> {
     fn new(ast: &'a Ast) -> Self {
-        Vis { ast, memo: FxHashMap::default(), spec_has_linkage: false }
+        Vis {
+            ast,
+            memo: FxHashMap::default(),
+            tag_memo: FxHashMap::default(),
+            decl_internal: FxHashMap::default(),
+            sym_internal: FxHashMap::default(),
+            spec_has_linkage: false,
+        }
+    }
+
+    fn is_internal_symbol(&mut self, d: DeclId) -> bool {
+        let first = self.ast.first(d);
+        if let Some(&r) = self.sym_internal.get(&first) {
+            return r;
+        }
+        let r = if self.spec_has_linkage {
+            Vis::new(self.ast).is_internal_symbol(first)
+        } else {
+            self.has_internal_linkage(first) || self.is_unique_external(first)
+        };
+        let _ = self.sym_internal.insert(first, r);
+        r
+    }
+
+    fn is_unique_external(&mut self, first: DeclId) -> bool {
+        let ast = self.ast;
+        if is_extern_c(ast, first) {
+            return false;
+        }
+        // A member of a class without linkage already has internal linkage
+        // (`has_internal_linkage`); one of an externally visible class is
+        // checked like a namespace-scope entity (clang `getLVForClassMember`).
+        let member =
+            ast.decls.get(first).ctx().is_some_and(|c| is_record_kind(ast.decls.get(c).kind()));
+        if !member && !is_file_context(ast, first) {
+            return false;
+        }
+        let n = ast.decls.get(first);
+        let own = match n.kind() {
+            DeclKind::TemplateParamObject => return !self.param_object_externally_visible(first),
+            DeclKind::Var | DeclKind::VarTemplateSpecialization => {
+                n.ty().is_some_and(|t| !self.ty(t))
+            }
+            k if is_function_kind(k) => {
+                n.ty().is_some_and(|t| !self.fn_type_externally_visible(first, t))
+            }
+            _ => return false,
+        };
+        // The template and template arguments of a function or variable template
+        // specialization (clang `mergeTemplateLV`); a member of a class
+        // template specialization takes its class's (`tag`, already checked by
+        // `has_internal_linkage`).
+        own || ast.spec_info(first).is_some_and(|(_, s)| {
+            let tmpl_internal =
+                if matches!(n.kind(), DeclKind::Var | DeclKind::VarTemplateSpecialization) {
+                    // Explicit specializations of a `static` / `internal_linkage`
+                    // variable template keep external linkage (clang
+                    // `getLVForNamespaceScopeDecl`); instantiations copy `static` from
+                    // their matched pattern (`s.from`), so only `internal_linkage` on
+                    // `s.from` needs checking here.
+                    s.kind != kiln_ast::templates::SpecKind::ExplicitSpecialization
+                        && var_spec_pattern_has_internal_attr(ast, s.from)
+                } else {
+                    template_pattern_is_internal(ast, s.template)
+                };
+            tmpl_internal || !self.args(s.args)
+        })
+    }
+
+    /// clang's linkage of function `f`'s type as written: its parameter
+    /// types and, unless deduced from a placeholder, its return type.
+    fn fn_type_externally_visible(&mut self, f: DeclId, ty: QualType) -> bool {
+        let ast = self.ast;
+        let TypeView::Function(p) = ast.types.canonical_view(ast.types.canonical(ty)) else {
+            return true;
+        };
+        let deduced = ast
+            .redecls_of(f)
+            .any(|r| ast.decls.function(r).is_some_and(|x| x.spec.return_deduced()));
+        (deduced || self.ty(p.ret())) && ast.types.params(&p).iter().all(|&x| self.ty(x))
+    }
+
+    /// clang's linkage of a template parameter object (`getLVForDecl` of a
+    /// `TemplateParamObjectDecl`): that of its type merged with its value's.
+    fn param_object_externally_visible(&mut self, d: DeclId) -> bool {
+        let ast = self.ast;
+        ast.decls.get(d).ty().is_none_or(|t| self.ty(t))
+            && ast.templates.param_object_value(d).is_none_or(|x| self.value(x))
+    }
+
+    fn has_internal_linkage(&mut self, d: DeclId) -> bool {
+        if self.spec_has_linkage {
+            return Vis::new(self.ast).has_internal_linkage(d);
+        }
+        let ast = self.ast;
+        let first = ast.first(d);
+        if let Some(&r) = self.decl_internal.get(&first) {
+            return r;
+        }
+        let r = if internal_by_storage(ast, first) || ast.has_internal_linkage_attr(first) {
+            true
+        } else if in_anon_ns(ast, first) && !ast.extern_c_escapes_unnamed_namespace(first) {
+            // A function or variable of an unnamed namespace (a block-scope
+            // `extern` one included) first declared in an `extern "C"` context
+            // keeps external linkage (clang `getLVForNamespaceScopeDecl`,
+            // `getLVForLocalDecl`; `Ast::linkage` gives the same answer).
+            true
+        } else if let Some(ctx) = effective_ctx(ast, first) {
+            // A local entity has no linkage unless its function is inline or a
+            // template instantiation (then it takes the function's); a member
+            // of a class takes its enclosing class's visibility (`self.tag`
+            // already walks the full enclosing class/function/namespace chain,
+            // avoiding exponential re-walks on nested local classes; WP-4244).
+            let k = ast.decls.get(ctx).kind();
+            if is_function_kind(k) {
+                !fn_shares_local_linkage(ast, ctx) || self.is_internal_symbol(ctx)
+            } else if is_record_kind(k) {
+                !self.tag(ast.first(ctx))
+            } else {
+                false
+            }
+        } else {
+            false
+        };
+        let _ = self.decl_internal.insert(first, r);
+        r
     }
 
     fn ty(&mut self, q: QualType) -> bool {
@@ -703,7 +763,7 @@ impl<'a> Vis<'a> {
             ArgView::Template(n) | ArgView::TemplateExpansion { name: n, .. } => {
                 match ast.types.template_name_view(ast.types.canonical_template_name(n)) {
                     TemplateName::Template(t) => {
-                        !has_internal_linkage(ast, t) && !template_pattern_is_internal(ast, t)
+                        !self.has_internal_linkage(t) && !template_pattern_is_internal(ast, t)
                     }
                     _ => true,
                 }
@@ -717,11 +777,11 @@ impl<'a> Vis<'a> {
         let ast = self.ast;
         match ast.consts.get(value) {
             ConstValue::Scalar(Scalar::Pointer { base, .. }) => match base {
-                PtrBase::Decl(d) | PtrBase::Function(d) => !is_internal_symbol(ast, d),
+                PtrBase::Decl(d) | PtrBase::Function(d) => !self.is_internal_symbol(d),
                 PtrBase::Temporary(t) => ast
                     .decls
                     .lifetime_extended(t)
-                    .is_none_or(|l| !is_internal_symbol(ast, l.extending)),
+                    .is_none_or(|l| !self.is_internal_symbol(l.extending)),
                 PtrBase::TypeInfo(t) => self.ty(t),
                 PtrBase::StringLit { .. }
                 | PtrBase::Const(_)
@@ -730,7 +790,7 @@ impl<'a> Vis<'a> {
                 | PtrBase::Absolute => false,
             },
             ConstValue::Scalar(Scalar::MemberPtr { member, .. }) => {
-                !is_internal_symbol(ast, member)
+                !self.is_internal_symbol(member)
             }
             // A reflection mangles as its reflectee (§8.3 of
             // spec/reflection.md) and has the reflectee's linkage.
@@ -743,6 +803,16 @@ impl<'a> Vis<'a> {
     }
 
     fn tag(&mut self, d: DeclId) -> bool {
+        let first = self.ast.first(d);
+        if let Some(&r) = self.tag_memo.get(&first) {
+            return r;
+        }
+        let r = self.tag_uncached(first);
+        let _ = self.tag_memo.insert(first, r);
+        r
+    }
+
+    fn tag_uncached(&mut self, d: DeclId) -> bool {
         let ast = self.ast;
         if let Some(l) = ast.closure_lambda(d) {
             if is_unnumbered_closure(ast, d) {
@@ -761,7 +831,7 @@ impl<'a> Vis<'a> {
                     ast.decls.get(c).kind(),
                     DeclKind::Var | DeclKind::VarTemplateSpecialization
                 )
-                && (has_internal_linkage(ast, c)
+                && (self.has_internal_linkage(c)
                     || ast.spec_info(c).is_some_and(|(_, s)| !self.args(s.args)))
             {
                 return false;
@@ -773,7 +843,7 @@ impl<'a> Vis<'a> {
             // `_ZZN2DA1fEiEd_NKUlvE_clEv` is `linkonce_odr` for an
             // out-of-line `DA::f`; WP-3942).
             if let Some(p) = closure_param_ctx(ast, d) {
-                return ast.decls.get(p).ctx().is_some_and(|f| !is_internal_symbol(ast, f));
+                return ast.decls.get(p).ctx().is_some_and(|f| !self.is_internal_symbol(f));
             }
             // A closure created in a function template specialization's
             // signature is externally visible if the template's pattern, its
@@ -781,7 +851,7 @@ impl<'a> Vis<'a> {
             // linkage; the pattern is no inline function or instantiation,
             // so `fn_shares_local_linkage` does not apply; WP-1077).
             if let Some(f) = closure_signature_fn(ast, d) {
-                return !is_internal_symbol(ast, f);
+                return !self.is_internal_symbol(f);
             }
             // A numbered closure with no context declaration takes its
             // owner's linkage, its semantic context's; at file scope (a
@@ -803,7 +873,7 @@ impl<'a> Vis<'a> {
                 if is_function_kind(ck) {
                     return !in_anon_ns(ast, d)
                         && !ast.has_internal_linkage_attr(d)
-                        && !is_internal_symbol(ast, c);
+                        && !self.is_internal_symbol(c);
                 }
             }
         } else if decl_name(ast, d).is_empty()
@@ -832,7 +902,7 @@ impl<'a> Vis<'a> {
         }
         match effective_ctx(ast, d) {
             Some(c) if is_function_kind(ast.decls.get(c).kind()) => {
-                fn_shares_local_linkage(ast, c) && !is_internal_symbol(ast, c)
+                fn_shares_local_linkage(ast, c) && !self.is_internal_symbol(c)
             }
             Some(c) if is_record_kind(ast.decls.get(c).kind()) => self.tag(ast.first(c)),
             _ => true,
@@ -852,51 +922,15 @@ fn is_file_context(ast: &Ast, d: DeclId) -> bool {
 /// one), or a member of a local class of a function with internal
 /// linkage.
 pub fn has_internal_linkage(ast: &Ast, d: DeclId) -> bool {
-    let first = ast.first(d);
-    if internal_by_storage(ast, first) || ast.has_internal_linkage_attr(first) {
-        return true;
-    }
-    // A function or variable of an unnamed namespace (a block-scope
-    // `extern` one included) first declared in an `extern "C"` context
-    // keeps external linkage (clang `getLVForNamespaceScopeDecl`,
-    // `getLVForLocalDecl`; `Ast::linkage` gives the same answer).
-    if in_anon_ns(ast, first) && !ast.extern_c_escapes_unnamed_namespace(first) {
-        return true;
-    }
-    // A local entity has no linkage unless its function is inline or a
-    // template instantiation (then it takes the function's); a member of a class without linkage (clang
-    // `isExternallyVisible`: an unnamed or local class, a closure type
-    // without a mangling number) has none either.
-    let mut c = effective_ctx(ast, first);
-    while let Some(ctx) = c {
-        let k = ast.decls.get(ctx).kind();
-        if is_function_kind(k) {
-            // The function's linkage includes its template arguments':
-            // `call<(anonymous)::A>`'s lambda is internal too (clang
-            // `getLVForLocalDecl` takes `getLVForDecl(FD)`).
-            return !fn_shares_local_linkage(ast, ctx) || is_internal_symbol(ast, ctx);
-        }
-        if !is_record_kind(k) {
-            break;
-        }
-        if !tag_externally_visible(ast, ast.first(ctx)) {
-            return true;
-        }
-        // Its owner's linkage is the closure's own (`tag_externally_visible`
-        // above already accounts for its enclosing function/class/namespace).
-        if ast.closure_lambda(ctx).is_some() {
-            return false;
-        }
-        c = effective_ctx(ast, ctx);
-    }
-    false
+    Vis::new(ast).has_internal_linkage(d)
 }
 
 /// True if class `rd` is not externally visible: it has internal linkage
 /// or no linkage (clang `getTypeInfoLinkage`, `getVTableLinkage`).
 pub fn class_is_internal(ast: &Ast, rd: DeclId) -> bool {
     let first = ast.first(rd);
-    has_internal_linkage(ast, first) || !tag_externally_visible(ast, first)
+    let mut v = Vis::new(ast);
+    v.has_internal_linkage(first) || !v.tag(first)
 }
 
 /// True if the local entities of function `f` take its linkage (clang
@@ -2739,6 +2773,14 @@ impl<'a, 'b> Mangler<'a, 'b> {
                     .template_info(first)
                     .and_then(|i| i.pattern)
                     .is_some_and(|p| is_internal_symbol(ast, p))
+        } else if matches!(ast.decls.get(first).kind(), DeclKind::CXXRecord | DeclKind::Enum)
+            && ast.decls.get(first).name().is_empty()
+            && ast.decls.typedef_for_anon(first).is_none()
+        {
+            // An unnamed namespace-scope class or enumeration with no typedef
+            // or alias name for linkage purposes has no linkage and carries no
+            // module prefix (`_Z4t_cl3$_0`, not `_Z4t_clW1m3$_0`, WP-4237).
+            true
         } else {
             is_internal_symbol(ast, first)
         };

@@ -844,6 +844,7 @@ impl Sema<'_, '_> {
             None => self.builder().var_partial_spec(h, tmpl, head, conv.sugared, ty, vspec),
         };
         self.note_partial_arg_range(p, range);
+        self.note_partial_region(p, head, sid.arg_refs);
         // [basic.link]/14: what its head names (WP-1855).
         self.module_check_head_exposure(p, head);
         if self.kind_of(self.ctx) == DeclKind::CXXRecord {
