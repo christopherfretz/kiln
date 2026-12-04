@@ -1243,7 +1243,7 @@ differs, [dcl.fct.def.default]/2).
 
 **Trivial unions (P3074R7, C++26; WP-743; `trivial_unions()`).** From
 `-std=c++26`, the rules change for a union's default constructor and
-destructor, named or anonymous. They change in two ways.
+destructor, named or anonymous. They change in two ways, with one exception.
 - **Deletion.** A variant member's non-trivial default constructor or
   destructor no longer deletes them. The bullet deleting the default
   constructor of a union whose members are all const is removed.
@@ -1252,6 +1252,14 @@ destructor, named or anonymous. They change in two ways.
   [class.dtor]/8.3). The defaulted default constructor is trivial unless
   a variant member has a default member initializer, and it begins no
   variant member's lifetime (spec/oven.md "C++26 union lifetime").
+- **Exception: anonymous struct members** (the clang/GCC extension). One whose
+  members have default member initializers, directly or through nested
+  anonymous members (`is_anonymous_struct_with_nsdmi`), is exempt from
+  both changes. The union's default constructor initializes its members
+  through their indirect fields, as before C++26, so it stays non-trivial,
+  and the member's own default constructor and destructor delete the
+  union's under the earlier rules (WP-4327). One without them is a variant
+  member like any other.
 
 What still deletes them (`delete_for_variant_member`):
 - **Default constructor.** A variant member with a default member

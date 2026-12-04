@@ -8,6 +8,20 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4327)
+
+- Wrong code at `-std=c++26`: the default member initializers of an anonymous
+  struct member of a union (`union { struct { float x = 1, y = 2; }; float v[2]; }`,
+  at namespace or class scope) were dropped, so default initialization left
+  `x` and `y` uninitialized (zero for a static). The P3074R7 trivial-union
+  rules treated the anonymous struct as a variant member the union's default
+  constructor does not initialize and made that constructor trivial. An
+  anonymous struct whose members have default member initializers now keeps
+  the union's default constructor non-trivial, and its default constructor and
+  destructor count as before C++26 (a non-trivial destructor deletes the
+  union's, [class.dtor]/7.2.2), in code generation and constant evaluation,
+  as clang and GCC do. An anonymous struct without them still follows P3074.
+
 ### Added (WP-4245)
 
 - Substitution-key completeness accounts, stage 1 (`spec/ast.md` §18.14.11):
