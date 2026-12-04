@@ -8,6 +8,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4375)
+
+- Written references record specialization rows for an unqualified friend
+  template's trailing return type when the friend redeclares a template
+  from an earlier opening of its namespace.
+
 ### Fixed (WP-4255, WP-4256)
 
 - Partial-specialization template template parameter checks (`WP-4255`):
