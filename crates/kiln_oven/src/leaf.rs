@@ -228,6 +228,7 @@ impl Oven {
                         self.globals[pg as usize].state = GState::Unresolved;
                     }
                 }
+                self.clear_provisional_caches();
             }
         }
         if let Some(g) = placed {

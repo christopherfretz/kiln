@@ -8,6 +8,22 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4294)
+
+- Track ephemeral pointer dependencies across `kiln_oven` thaw waves
+  (`resolve_global`, `resolve_let`, `thaw`, and `thaw_ptr_raw`) so a static
+  global, template parameter object, lifetime-extended temporary, or thawed
+  constant that observes a `GState::Bound` stack object under construction, a
+  `flags::RESOLVING` placeholder, or a forward-declared provisional global is
+  marked provisional (invalidated on `unbind_object` / `end_outermost` /
+  `begin_outermost`, reusing `Global.slot` outside trials without leaking
+  static storage, and marking `Op::GlobalAddr` impure so `Memo` never caches
+  provisional pointers). Fixes rejects-valid `"pointer to temporary"` and
+  stale-address failures on mutually recursive and forward-declared
+  `extern const` / `constexpr` class-type and pointer non-type template
+  arguments (`extern const N m1, m2; constexpr N m1{&m2}; constexpr N m2{&m1}; A<m1>`).
+  No PCH/BMI format change.
+
 ### Added (WP-4245)
 
 - Substitution-key completeness accounts, stage 1 (`spec/ast.md` §18.14.11):

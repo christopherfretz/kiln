@@ -2693,6 +2693,7 @@ impl Oven {
     /// Starts the outermost context: globals resolved provisionally are
     /// forgotten, the counters reset.
     fn begin_outermost(&mut self, silent: bool, enum_check: bool, const_context: bool) {
+        self.clear_provisional_caches();
         for g in self.provisional.drain(..) {
             self.globals[g as usize].state = compile::GState::Unresolved;
         }
@@ -2740,6 +2741,7 @@ impl Oven {
     /// Ends the outermost context: its cost; the frame and heap spaces
     /// are reset.
     fn end_outermost(&mut self) -> vm::Counters {
+        self.clear_provisional_caches();
         if !self.run.nesting_provisional.is_empty() {
             for (g, _) in self.run.nesting_provisional.drain() {
                 self.globals[g as usize].state = compile::GState::Unresolved;

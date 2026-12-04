@@ -126,6 +126,28 @@ pub(crate) struct RunState {
     /// re-resolution on DAGs), re-resolved from a shallower `nesting < depth`,
     /// and cleared to `Unresolved` at `end_outermost` if still provisional.
     pub nesting_provisional: kiln_source::fx::FxHashMap<u32, u32>,
+    /// Active thaw-wave nesting depth (`resolve_global` / `resolve_let` /
+    /// `thaw`): while `> 0`, newly resolved entries are collected below so an
+    /// ephemeral pointer (`GState::Bound` stack object, `flags::RESOLVING`
+    /// placeholder, or provisional global) marks the whole wave provisional.
+    pub thaw_depth: u32,
+    pub thaw_ephemeral: bool,
+    pub thaw_bound: bool,
+    pub thaw_globals: Vec<u32>,
+    pub thaw_lets: Vec<DeclId>,
+    pub thaw_consts: Vec<kiln_ast::ConstValueId>,
+    /// Globals, `lets`, and `thawed` entries whose current static storage holds
+    /// a pointer into a `GState::Bound` object: cleared immediately on
+    /// `unbind_object` so neither nested `unbound` evaluations nor later
+    /// evaluations observe a dangling stack pointer.
+    pub bound_tainted: Vec<u32>,
+    pub bound_tainted_lets: Vec<DeclId>,
+    pub bound_tainted_thawed: Vec<kiln_ast::ConstValueId>,
+    /// `Oven::lets` and `Oven::thawed` keys whose cached static storage holds
+    /// an ephemeral pointer: removed at `end_outermost` so they are never kept
+    /// across evaluations or PCH snapshots.
+    pub provisional_lets: Vec<DeclId>,
+    pub provisional_thawed: Vec<kiln_ast::ConstValueId>,
     /// Charge `eval_var_init` work directly to the enclosing evaluation and
     /// enforce its limits (active during `bi::CONST_LOCAL` outside sessions).
     pub charge_var_init: bool,
@@ -1841,6 +1863,9 @@ impl Oven {
                             self.resolve_global(b, g as u32, top as u32)
                         }
                     };
+                    if self.is_ephemeral_global(g as u32, p).0 {
+                        self.run.impure += 1;
+                    }
                     self.regs[d] = u128::from(p);
                     pc += 3;
                 }
