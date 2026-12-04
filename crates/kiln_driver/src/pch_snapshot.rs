@@ -296,7 +296,7 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// (transparent anonymous-union and anonymous-struct members).
 /// version 246 (WP-4305 + WP-4306 on top of 245) the `availability` attribute
 /// (`AttrKind::AVAILABILITY` and its argument list) and its diagnostic IDs.
-pub(crate) const FORMAT_VERSION: u32 = 246;
+pub(crate) const FORMAT_VERSION: u32 = 247;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
