@@ -22,7 +22,10 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
     arrays).
   - `deduce_match` enforces `[conv.qual]` and CWG 1584 so cv-qualifiers cannot
     be added inside function return types or below non-`const` multi-level
-    pointers and `const auto *`/`const auto C::*` never match function types.
+    pointers and `const auto *`/`const auto C::*` never match function types;
+    `deduce_match_exact_exc` (used by `nttp_placeholder_matches`) disables
+    the `noexcept`-to-throwing conversion in template-parameter matching so
+    placeholder patterns stay consistent with fixed and dependent ones.
   - `deduce_ty` treats undeduced placeholders inside dependent NTTP types
     (such as `auto (*P)(T)` and `auto (C::*P)(A)`) as wildcards validated by
     `nttp_placeholder_matches`; `fixed_nttp_type_mismatch` and `nttp_arg_type`
@@ -168,7 +171,6 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 - Imports rebuild a header unit from source when its primary header
   differs from a supplied module file, including same-size edits.
-
 ### Fixed (WP-4210)
 
 - Instantiation-dependent non-type template parameter types in class and

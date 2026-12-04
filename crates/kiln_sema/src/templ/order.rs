@@ -451,7 +451,7 @@ impl Sema<'_, '_> {
     pub(crate) fn nttp_placeholder_matches(&mut self, pt: QualType, at: QualType) -> bool {
         let pt = crate::conv::strip_cv(self, pt);
         if self.contains_undeduced_auto(pt) {
-            let Some(deduced) = self.deduce_match(pt, at) else { return false };
+            let Some(deduced) = self.deduce_match_exact_exc(pt, at) else { return false };
             // A bare `C auto` parameter has its immediately-declared constraint
             // attached by `attach_nttp_type_constraint` and checked by
             // `partial_constraints_ok`; any other constrained placeholder

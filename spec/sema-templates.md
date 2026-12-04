@@ -2366,8 +2366,9 @@ silently (`diag = None`) at those sites. S3O lists them.
      (C::*P)(int)` and `auto Q::*M` match matching member pointers;
      `auto (&P)(int)` matches function references; `nttp_type_has_placeholder`
      walks every declarator of `placeholder_step` via `contains_deduced`,
-     `nttp_placeholder_matches` delegates to `deduce_match` with `[conv.qual]`
-     and CWG 1584 rules and checks non-bare constrained placeholders silently,
+     `nttp_placeholder_matches` delegates to `deduce_match_exact_exc` with
+     `[conv.qual]`, CWG 1584, and exact exception-specification equality and
+     checks non-bare constrained placeholders silently,
      and `fixed_nttp_type_mismatch` / `nttp_arg_type` retain declared
      reference types of synthesized NTTPs; WP-4224), a deduced class template
      placeholder
