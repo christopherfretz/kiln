@@ -2705,6 +2705,14 @@ impl<'a, 'b> Mangler<'a, 'b> {
                     .template_info(first)
                     .and_then(|i| i.pattern)
                     .is_some_and(|p| is_internal_symbol(ast, p))
+        } else if matches!(ast.decls.get(first).kind(), DeclKind::CXXRecord | DeclKind::Enum)
+            && ast.decls.get(first).name().is_empty()
+            && ast.decls.typedef_for_anon(first).is_none()
+        {
+            // An unnamed namespace-scope class or enumeration with no typedef
+            // or alias name for linkage purposes has no linkage and carries no
+            // module prefix (`_Z4t_cl3$_0`, not `_Z4t_clW1m3$_0`, WP-4237).
+            true
         } else {
             is_internal_symbol(ast, first)
         };

@@ -5563,12 +5563,13 @@ impl Sema<'_, '_> {
         } else {
             None
         };
-        // `typedef struct { } T;`: T names the class for linkage purposes
-        // ([dcl.typedef]/9).
+        // `typedef struct { } T;` / `using T = struct { };`: T names the
+        // class or enumeration for linkage purposes ([dcl.typedef]/9).
         let anon_tag = ds.tag.filter(|&t| {
             ds.tag_declares
                 && d.chunks.is_empty()
                 && ds.cv.is_empty()
+                && !(alias && self.templ.cur.is_some())
                 && self.ast.decls.get(t).name().is_empty()
                 && self.ast.decls.typedef_for_anon(t).is_none()
         });
@@ -5784,7 +5785,9 @@ impl Sema<'_, '_> {
     /// `using name = type-id;` ([dcl.typedef]/2); `type_loc` is where
     /// the type-id starts and `using_loc` the `using` keyword (each
     /// invalid when not written). The first `own` of `attrs` follow the
-    /// name; the rest are the type-id's.
+    /// name; the rest are the type-id's. `anon_tag` carries an unqualified
+    /// tag declared directly by the type-id so an unnamed class or
+    /// enumeration takes `name` for linkage purposes ([dcl.typedef]/9).
     #[allow(clippy::too_many_arguments, reason = "the parsed alias-declaration's parts")]
     pub fn act_on_alias_decl(
         &mut self,
@@ -5795,6 +5798,7 @@ impl Sema<'_, '_> {
         own: usize,
         type_loc: Loc,
         using_loc: Loc,
+        anon_tag: Option<(DeclId, TagKeyword)>,
     ) -> DeclId {
         if let Some(id) = self.pending_alias_vla.take() {
             self.error(id, name_loc);
@@ -5805,7 +5809,12 @@ impl Sema<'_, '_> {
         d.name = Some((name, name_loc));
         // The spec's location is the `using` keyword: an alias template's
         // conflicts are reported there ([`Sema::act_on_typedef`]).
-        let ds = DeclSpec::new(if using_loc.is_valid() { using_loc } else { name_loc });
+        let mut ds = DeclSpec::new(if using_loc.is_valid() { using_loc } else { name_loc });
+        if let Some((tag, keyword)) = anon_tag {
+            ds.tag = Some(tag);
+            ds.tag_declares = true;
+            ds.keyword = keyword;
+        }
         let _ = self.take_template_head(None);
         let _ = self.check_template_in_local_class(false, Loc::INVALID);
         // The type-id's attributes modify its type; then those after the

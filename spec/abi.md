@@ -1084,18 +1084,24 @@ points, thunks and method indices are clang's.
   classes in first-mangle order instead; kiln uses declaration order
   for those too, which differs only when a later same-named class is
   mangled first. `tests/codegen/local_class_template.cpp` checks this.
-- **Typedef-named unnamed local classes** (WP-4122): function-local
-  unnamed classes with a `typedef` name for linkage participate in the
-  function's shared unnamed-tag numbering (`unnamed_tag_ctx`), so a
-  subsequent unnamed local class gets `Ut0_` and a subsequent
-  typedef-named unnamed local class gets the shared unnamed-tag
-  discriminator `_<n>` (`tests/mangle/local_anon_multi.cpp`). Template
-  instantiation suppression (`Ut_` vs `1L` inside instantiated
-  typedef-named local classes) is tracked separately in WP-4263
+- **Typedef- and alias-named unnamed tags** (WP-4122, WP-4237):
+  namespace-scope, class-scope, class-template, and function-local
+  unnamed classes, unions, and enumerations named by a `typedef` or
+  alias-declaration (`using L = struct { ... };`, `using E = enum { ... };`,
+  `[dcl.typedef]/9`) carry `typedef_for_anon` for linkage and mangling
+  (including external/module linkage in named modules; no-linkage unnamed
+  namespace-scope tags without `typedef_for_anon` omit `W<module>`).
+  Function-local unnamed classes with a `typedef` or alias name for
+  linkage participate in the function's shared unnamed-tag numbering
+  (`unnamed_tag_ctx`), so a subsequent unnamed local class gets `Ut0_`
+  and a subsequent typedef/alias-named unnamed local class gets the
+  shared unnamed-tag discriminator `_<n>` (`tests/mangle/local_anon_multi.cpp`,
+  `tests/mangle/alias_anon_tag.cpp`,
+  `tests/conformance/temp.deduct/alias-anon-local-class-mangle-ir.cpp`).
+  Template instantiation suppression (`Ut_` vs `1L` for user-written
+  instantiated member functions of local typedef/alias-named classes) is
+  tracked separately in WP-4263
   (`tests/conformance/temp.deduct/local-anon-class-template-mangle-ir.cpp`,
-  xfail), and alias-named unnamed classes `using L = struct { ... };` are
-  tracked separately in WP-4237
-  (`tests/conformance/temp.deduct/alias-anon-local-class-mangle-ir.cpp`,
   xfail).
 
 ### 8.11 Landed (WP-140): inline-asm target rules (`asm.rs`)
