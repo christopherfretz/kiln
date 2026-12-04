@@ -392,9 +392,33 @@ corpus against clang 19 as well.
 `.github/workflows/ci.yml` runs the same gate as `cargo xtask ci` (full
 form, clang self-check included) plus `KILN_ORACLE=19 cargo xtask ci --quick
 --oracle-only` (only the oracle-dependent `cargo test` targets and the kiln
-corpus; spec/harness.md "CI") on every push to `main`, on every pull request
-and every merge-queue group (`merge_group`). A newer push to the same ref
-cancels the older run (`concurrency: ci-<ref>`).
+corpus; spec/harness.md "CI") on every push to `main`, on every push to a
+`land/...` branch and on every merge-queue group (`merge_group`). A newer
+push to the same ref cancels the older run (`concurrency: ci-<ref>`).
+
+**Two tiers** (WP-4416). The full run is about 40 jobs, and hosted runners
+are shared, so pull requests do not get it on every push:
+
+- **Quick lane** (`.github/workflows/quick.yml`, on `pull_request`): the
+  jobs of `ci-lane.yml` called with `quick: true`, which are `lints` on
+  both architectures, `guard` and `unit xtask` on aarch64. Four jobs and
+  about 10 minutes. Its callers are `quick-arm` and `quick-x86_64`, so
+  the jobs show as `quick-arm / lints`; the other lane jobs show as
+  skipped. Reviewers run the oracle-19 unit tests and the corpus
+  locally.
+- **Full gate** (`ci.yml`): never triggered by a pull request. To gate a
+  pull request, push its head commit to a branch under `land/` (a stack
+  of pull requests: the top commit, to `land/<batch>`, at the same sha as
+  the top pull request's branch). Check runs belong to the commit, not
+  the branch, so the run's `check` and `check-x86_64` appear on every
+  pull request whose head is that commit, and satisfy the branch rules
+  there. A pull request whose head never went to `land/` or `main` shows
+  them as expected and waiting. That is why the gate is a separate
+  workflow rather than a job-level `if:` in a pull-request workflow: a
+  skipped required check counts as passing.
+  (`ci_tests::pull_requests_never_run_the_required_checks` pins both:
+  `ci.yml` has no `pull_request` trigger, and no job of a pull-request
+  workflow is named `check...`.)
 
 **Job graph** (WP-692). The gate is fanned out over parallel jobs, each a
 slice of `cargo xtask ci` (`--step`, `--shard`, `--unit-group`;
@@ -618,7 +642,7 @@ the local run is still the merge gate (docs/AGENTS.md rule 3).
 A pull request from a fork runs untrusted code, so it does not get the
 full CI straight away. A pipeline outside this repository screens it: a
 mechanical prefilter, then **tier-0**, then a static triage, then the full
-CI (`ci.yml`). The repository's "Require approval for all external
+CI (`ci.yml`, run by pushing the head to a `land/...` branch). The repository's "Require approval for all external
 contributors" holds every workflow run of such a pull request; the pipeline
 approves only the tier-0 run for a head sha and reads only its conclusion
 (the contract is in spec/harness.md "CI", "Tier-0").

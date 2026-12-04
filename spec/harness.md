@@ -2579,8 +2579,9 @@ The end-to-end tests in `xtask/src/test/tests.rs` and
 `xtask/src/bench/tests.rs` skip themselves with a note when clang 19 is
 missing. GitHub CI (`.github/workflows/ci.yml`) runs the equivalent of `cargo
 xtask ci` and then `KILN_ORACLE=19 cargo xtask ci --quick --oracle-only`,
-fanned out over parallel jobs (WP-692; the job graph is in
-docs/VALIDATION.md "GitHub Actions"), each in a
+fanned out over parallel jobs (WP-692; the job graph and its triggers,
+pushes to `main` and `land/**` while pull requests get the quick lane
+`quick.yml`, are in docs/VALIDATION.md "GitHub Actions"), each in a
 `gcc:16.1.0-trixie` container, on `ubuntu-24.04-arm`, the reference
 environment (aarch64 Debian 13, clang 19.1.7, GCC 14 for libstdc++
 detection, plus GCC 16.1 in `/usr/local` as the GCC oracle), with
@@ -2692,8 +2693,8 @@ dependency or package, a deleted `build.rs` and an edit of an existing
 one are not flagged (the edit is ordinary review).
 
 **Read-only default token.** Every workflow sets `permissions: contents:
-read` at top level (`ci.yml`, `ci-lane.yml`, `sweep.yml`,
-`release.yml`). No job of `ci.yml`/`ci-lane.yml` writes to the
+read` at top level (`ci.yml`, `quick.yml`, `ci-lane.yml`, `sweep.yml`,
+`release.yml`, `tier0.yml`). No job of `ci.yml`/`ci-lane.yml` writes to the
 repository or calls the API: caches (`Swatinem/rust-cache`) and
 artifacts use the runner's own token, and the merge queue needs only
 the checks. The one job with more is `release.yml`'s `release`

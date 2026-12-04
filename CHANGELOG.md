@@ -319,6 +319,14 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
     `extern` declarations from non-inlined function bodies of the same unit when
     recording a namespace-scope redeclaration. No PCH/BMI format change.
 
+### Changed (WP-4416)
+
+- CI: a pull request now runs only a quick lane (`.github/workflows/quick.yml`:
+  lints on both architectures, `guard` and `unit xtask` on aarch64). The full
+  fan-out in `ci.yml`, which produces the required checks `check` and
+  `check-x86_64`, runs on pushes to `main` and to `land/**` branches; a pull
+  request is gated by pushing its head commit to a `land/...` branch.
+
 ### Fixed (WP-4255, WP-4256)
 
 - Partial-specialization template template parameter checks (`WP-4255`):
