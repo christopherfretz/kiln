@@ -343,7 +343,7 @@ impl Sema<'_, '_> {
             else {
                 return false;
             };
-            let Some((stride, _)) = crate::target::size_align(&self.ast, elem, &self.abi) else {
+            let Some((stride, _)) = self.query_type_size_align(elem) else {
                 return false;
             };
             if stride == 0 {
@@ -366,7 +366,7 @@ impl Sema<'_, '_> {
             // part (C23 6.2.5p13), each an lvalue `__real__` / `__imag__`
             // designates; clang takes either as a reference template
             // argument (WP-1743).
-            let Some((size, _)) = crate::target::size_align(&self.ast, elem, &self.abi) else {
+            let Some((size, _)) = self.query_type_size_align(elem) else {
                 return false;
             };
             let imag = match offset {
@@ -383,7 +383,7 @@ impl Sema<'_, '_> {
         }
         let Some(rec) = self.ast.types.as_record(ty) else { return false };
         let Some(def) = self.ast.definition(rec) else { return false };
-        let Some(lay) = kiln_abi::ensure_layout(&mut self.ast, def, &self.abi) else {
+        let Some(lay) = self.query_ensure_layout(def) else {
             return false;
         };
         let mut bases = lay.bases.to_vec();
@@ -393,9 +393,7 @@ impl Sema<'_, '_> {
         let fields = lay.fields.clone();
         for (b, at) in bases {
             let Some(bdef) = self.ast.definition(b) else { continue };
-            let Some(size) =
-                kiln_abi::ensure_layout(&mut self.ast, bdef, &self.abi).map(|l| l.nv_size)
-            else {
+            let Some(size) = self.query_ensure_layout(bdef).map(|l| l.nv_size) else {
                 continue;
             };
             if at > offset || (offset >= at + size && !(offset == at && size == 0)) {
@@ -418,7 +416,7 @@ impl Sema<'_, '_> {
                 continue;
             }
             let at = bits / 8;
-            let Some((size, _)) = crate::target::size_align(&self.ast, ft, &self.abi) else {
+            let Some((size, _)) = self.query_type_size_align(ft) else {
                 continue;
             };
             if at > offset || (offset >= at + size && !(offset == at && size == 0)) {

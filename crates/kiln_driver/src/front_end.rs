@@ -265,6 +265,31 @@ pub struct FrontEnd<'r, 'sm> {
     pub consulted: &'r [Consulted],
     /// The lookup log, when `record_lookups` was set.
     pub lookups: Option<&'r LookupLog>,
+    /// Declaration-entry/exit ambient-state log recorded when §19 declaration
+    /// extents are enabled (default empty otherwise; WP-3994, Rule A-sample).
+    pub ambient_log: &'r kiln_sema::AmbientLog,
+    /// Rule A-pattern debug counter: `Sema::ambient()` reads while an
+    /// instantiation frame was active.
+    pub ambient_in_inst_reads: u64,
+    /// Rule C-sema semantic coordinate reads logged when §19 declaration
+    /// extents are enabled (empty otherwise; WP-3994).
+    pub pos_reads: &'r [kiln_sema::PosRead],
+    /// Per-declaration semantic answer log recorded while checking
+    /// declarations when §19 declaration extents are enabled
+    /// (spec/ast.md §4.3.3, WP-3994 r7).
+    pub answers: &'r kiln_ast::exact_map::AnswerLog,
+    /// `ORDERED` pragmas (`#pragma weak`, `#pragma redefine_extname`) recorded
+    /// in TU order when §19 declaration extents are enabled (empty otherwise;
+    /// WP-3994).
+    pub ordered_pragmas: &'r [kiln_sema::OrderedPragmaEvent],
+    /// Error/fatal diagnostics `(DiagId, message)` observed during this run
+    /// (empty on clean compiles; WP-3994).
+    pub(crate) error_diags: &'r [(Option<DiagId>, String)],
+    /// The parsed driver arguments of this run (expanded `argv`, working
+    /// directory, sysroot, `-fmodule-file` map, environment, etc.).
+    pub(crate) args: &'r Args,
+    /// Realized header search list identity ([`kiln_pp::SearchList::identity_text`]).
+    pub(crate) search_identity: &'r str,
 }
 
 impl std::fmt::Debug for FrontEnd<'_, '_> {
@@ -300,7 +325,7 @@ pub struct Consulted {
 /// The bytes of a [`Consulted`] path as the front end read them, by size
 /// and digest, so a caller need not read the file again to know what the
 /// unit saw.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Content {
     /// The size in bytes.
     pub size: u64,
@@ -327,7 +352,7 @@ pub fn content_digest(bytes: &[u8]) -> u128 {
 }
 
 /// How a [`Consulted`] path was consulted.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ConsultedKind {
     /// Found by `__has_include` or `__has_embed` and not otherwise read.
     Probe,
@@ -365,6 +390,8 @@ pub struct FrontEndReport<R> {
 pub struct FirstError {
     /// Its id; `None` for a free-text diagnostic.
     pub id: Option<DiagId>,
+    /// The structured template arguments of this diagnostic, if any.
+    pub args: Vec<String>,
     /// The message as the text sink prints it after `error: ` (with the
     /// ` [option]` suffix when the command line shows options).
     pub message: String,
@@ -461,6 +488,20 @@ pub fn run_front_end<R: Send>(
     options: FrontEndOptions,
     f: impl FnOnce(&FrontEnd<'_, '_>) -> R + Send,
 ) -> Result<FrontEndReport<R>, FrontEndError> {
+    run_front_end_with_fixed_clock(argv0, command_line, options, None, f)
+}
+
+/// Crate-internal variant of [`run_front_end`] that injects a fixed
+/// `(__DATE__, __TIME__)` pair into the preprocessor when the command line did
+/// not already fix reproducible time (used by [`crate::exact_path`] for D5).
+#[allow(clippy::needless_pass_by_value, reason = "matches run_front_end: options own the overlay")]
+pub(crate) fn run_front_end_with_fixed_clock<R: Send>(
+    argv0: &str,
+    command_line: &[String],
+    options: FrontEndOptions,
+    fixed_date_time: Option<(String, String)>,
+    f: impl FnOnce(&FrontEnd<'_, '_>) -> R + Send,
+) -> Result<FrontEndReport<R>, FrontEndError> {
     let base = options.base_work_dir()?;
     let command_line = if options.response_files {
         crate::rsp::expand_checked(command_line, &base).map_err(FrontEndError::ResponseFile)?.words
@@ -469,7 +510,7 @@ pub fn run_front_end<R: Send>(
     };
     if !options.own_thread {
         return panic::catch_unwind(AssertUnwindSafe(|| {
-            run_here(argv0, &command_line, &options, &base, f)
+            run_here(argv0, &command_line, &options, &base, fixed_date_time.as_ref(), f)
         }))
         .unwrap_or_else(|p| Err(FrontEndError::Panicked(payload_text(&*p))));
     }
@@ -480,7 +521,7 @@ pub fn run_front_end<R: Send>(
             .stack_size(size)
             .spawn_scoped(s, || {
                 StackGuard::install(size);
-                run_here(argv0, &command_line, &options, &base, f)
+                run_here(argv0, &command_line, &options, &base, fixed_date_time.as_ref(), f)
             })
             .map_err(FrontEndError::Thread)?;
         h.join().unwrap_or_else(|p| Err(FrontEndError::Panicked(payload_text(&*p))))
@@ -519,6 +560,8 @@ pub(crate) struct PpHooks {
     /// Set by the job: the overlay's entries whose loader failed when the
     /// run read them (`FrontEndReport::overlay_failures`).
     pub(crate) overlay_failures: Vec<(PathBuf, String)>,
+    /// Optional injected `(__DATE__, __TIME__)` spellings (exact-path D5).
+    pub(crate) fixed_date_time: Option<(String, String)>,
 }
 
 /// One of header search's events as the entry keeps it: the kind, the
@@ -567,7 +610,11 @@ pub(crate) struct Unit<'u, 'sm> {
     pub(crate) lang: &'u LangStd,
     pub(crate) popts: &'u ParseOptions,
     pub(crate) main: Option<FileId>,
+    pub(crate) args: &'u Args,
+    pub(crate) search_identity: &'u str,
 }
+
+type ErrorDiagLog = Arc<Mutex<Vec<(Option<DiagId>, String)>>>;
 
 /// The entry's hooks in the job: the preprocessor's, the parser's
 /// token table, and the closure.
@@ -575,6 +622,7 @@ pub(crate) struct Hooks<'h> {
     pub(crate) pp: PpHooks,
     /// `FrontEndOptions::token_table`.
     pub(crate) token_table: bool,
+    error_diags: ErrorDiagLog,
     see: &'h mut dyn FnMut(&FrontEnd<'_, '_>),
 }
 
@@ -584,6 +632,7 @@ impl Hooks<'_> {
     pub(crate) fn see<'sm>(&mut self, unit: &Unit<'_, 'sm>, pp: &mut Preprocessor<'sm, '_>) {
         let lookups = if self.pp.record_lookups { pp.take_lookup_log() } else { None };
         let consulted = consulted(unit.sm, pp, &self.pp.events.borrow(), self.pp.consulted_bytes);
+        let error_diags = self.error_diags.lock().unwrap_or_else(PoisonError::into_inner).clone();
         let fe = FrontEnd {
             sm: unit.sm,
             interner: unit.interner,
@@ -599,6 +648,14 @@ impl Hooks<'_> {
             token_table: unit.tu.token_table.as_ref(),
             consulted: &consulted,
             lookups: lookups.as_ref(),
+            ambient_log: &unit.tu.ambient_log,
+            ambient_in_inst_reads: unit.tu.ambient_in_inst_reads,
+            pos_reads: &unit.tu.pos_reads,
+            answers: &unit.tu.answers,
+            ordered_pragmas: &unit.tu.ordered_pragmas,
+            error_diags: &error_diags,
+            args: unit.args,
+            search_identity: unit.search_identity,
         };
         (self.see)(&fe);
     }
@@ -675,6 +732,7 @@ pub(crate) fn consulted(
 pub(crate) struct Host {
     out: Option<SharedWriter>,
     first: Arc<Mutex<Option<FirstError>>>,
+    error_diags: ErrorDiagLog,
     errors: Cell<u32>,
     warnings: Cell<u32>,
     fatal: Cell<bool>,
@@ -685,6 +743,7 @@ impl Host {
         Host {
             out,
             first: Arc::new(Mutex::new(None)),
+            error_diags: Arc::new(Mutex::new(Vec::new())),
             errors: Cell::new(0),
             warnings: Cell::new(0),
             fatal: Cell::new(false),
@@ -705,7 +764,12 @@ impl Engines for Host {
     ) -> DiagEngine<'s> {
         // As `crate::make_engine`.
         let inner = self.out.as_ref().map(|w| kiln_diag::format_sink(w.clone(), opts, prefix));
-        let tee = Tee { inner, first: Arc::clone(&self.first), show_option: opts.show_option };
+        let tee = Tee {
+            inner,
+            first: Arc::clone(&self.first),
+            error_diags: Arc::clone(&self.error_diags),
+            show_option: opts.show_option,
+        };
         DiagEngine::new(sm, opts, tee)
     }
 
@@ -720,12 +784,21 @@ impl Engines for Host {
 struct Tee {
     inner: Option<Box<dyn DiagSink + Send>>,
     first: Arc<Mutex<Option<FirstError>>>,
+    error_diags: ErrorDiagLog,
     show_option: bool,
 }
 
 impl DiagSink for Tee {
     fn emit(&mut self, sm: &SourceManager, d: &Diagnostic) {
+        self.emit_with_args(sm, d, &[]);
+    }
+
+    fn emit_with_args(&mut self, sm: &SourceManager, d: &Diagnostic, args: &[String]) {
         if matches!(d.level, Level::Error | Level::Fatal) {
+            self.error_diags
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push((d.id, d.message.clone()));
             let mut first = self.first.lock().unwrap_or_else(PoisonError::into_inner);
             if first.is_none() {
                 let mut message = d.message.clone();
@@ -741,11 +814,11 @@ impl DiagSink for Tee {
                     line,
                     column,
                 });
-                *first = Some(FirstError { id: d.id, message, at });
+                *first = Some(FirstError { id: d.id, args: args.to_vec(), message, at });
             }
         }
         if let Some(s) = &mut self.inner {
-            s.emit(sm, d);
+            s.emit_with_args(sm, d, args);
         }
     }
 
@@ -784,7 +857,7 @@ impl FrontEndOptions {
     /// `-working-directory`: [`FrontEndOptions::working_directory`]
     /// resolved and checked to be an existing directory, else the
     /// process's current directory, read now. Read once per run.
-    fn base_work_dir(&self) -> Result<WorkDir, FrontEndError> {
+    pub(crate) fn base_work_dir(&self) -> Result<WorkDir, FrontEndError> {
         let Some(d) = &self.working_directory else {
             return Ok(WorkDir::of_process());
         };
@@ -825,6 +898,7 @@ fn run_here<R>(
     command_line: &[String],
     options: &FrontEndOptions,
     base: &WorkDir,
+    fixed_date_time: Option<&(String, String)>,
     f: impl FnOnce(&FrontEnd<'_, '_>) -> R,
 ) -> Result<FrontEndReport<R>, FrontEndError> {
     let mut args = entry_args(argv0, command_line, &options.environment, base);
@@ -868,8 +942,14 @@ fn run_here<R>(
             events,
             overlay: overlay.cloned(),
             overlay_failures: Vec::new(),
+            fixed_date_time: fixed_date_time.cloned(),
         };
-        let mut hooks = Hooks { pp, token_table: options.token_table, see: &mut see };
+        let mut hooks = Hooks {
+            pp,
+            token_table: options.token_table,
+            error_diags: Arc::clone(&host.error_diags),
+            see: &mut see,
+        };
         SyntaxJob(job).run_hooked(&host, &mut hooks);
         overlay_failures = std::mem::take(&mut hooks.pp.overlay_failures);
     });

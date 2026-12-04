@@ -477,7 +477,7 @@ impl Sema<'_, '_> {
         let (have, want, bytes) = if same {
             (an, n, 0u8)
         } else {
-            let size = |q| crate::target::size_align(&self.ast, q, self.abi()).map(|(s, _)| s);
+            let size = |q| self.query_type_size_align_ref(q).map(|(s, _)| s);
             match (size(at), size(orig)) {
                 (Some(x), Some(y)) => (x, y, 1),
                 _ => return,

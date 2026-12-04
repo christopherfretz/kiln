@@ -1,0 +1,19 @@
+9:29-9:30  type  'T' -> T@9:19 in=ns::tv@9:31
+12:20-12:21  type  'T' -> T@12:17 in=ns::tv@12:26
+12:22-12:24  nns  'ns' -> ns@8:11 in=ns::tv@12:26 routes=ord(::->ns@8:11)
+12:26-12:28  redecl  'tv' -> ns::tv@9:31 q=12:22 in=ns::tv@12:26 routes=qual(ns@8:11->ns::tv@9:31)
+12:31-12:32  type  'T' -> T@12:17 in=ns::tv@12:26
+16:31-16:32  type  'T' -> T@16:21 in=L::itv@16:33
+20:20-20:21  type  'T' -> T@20:17 in=L::itv@20:25
+20:22-20:23  nns  'L' -> L@14:11 in=L::itv@20:25 routes=ord(::->L@14:11)
+20:25-20:28  redecl  'itv' -> L::itv@16:33 q=20:22 in=L::itv@20:25 routes=qual(L@14:11,steps=inline:L::v1@15:20->L::itv@16:33)
+20:31-20:32  type  'T' -> T@20:17 in=L::itv@20:25
+24:19-24:21  elaborated  'FC' -> ns::FC@10:10 in=ns::Host@23:10
+25:19-25:21  nns  'ns' -> ns@8:11 in=ns::Host@23:10 routes=ord(::->ns@22:11)
+25:23-25:25  elaborated  'FC' -> ns::FC@10:10 q=25:19 in=ns::Host@23:10 routes=qual(ns@8:11->ns::FC@10:10)
+26:19-26:20  nns  'L' -> L@14:11 in=ns::Host@23:10 routes=ord(::->L@14:11)
+26:22-26:30  elaborated  'InlineFC' -> L::InlineFC@17:12 q=26:19 in=ns::Host@23:10 routes=qual(L@14:11,steps=inline:L::v1@15:20->L::InlineFC@17:12)
+31:10-31:12  nns  'ns' -> ns@8:11 in=use_all@30:5 routes=ord(::->ns@22:11)
+31:14-31:16  expr  'tv' -> ns::tv@9:31 found=ns::tv@9:31 q=31:10 in=use_all@30:5 routes=qual(ns@8:11->ns::tv@12:26)
+31:24-31:25  nns  'L' -> L@14:11 in=use_all@30:5 routes=ord(::->L@14:11)
+31:27-31:30  expr  'itv' -> L::itv@16:33 found=L::itv@16:33 q=31:24 in=use_all@30:5 routes=qual(L@14:11,steps=inline:L::v1@15:20->L::itv@20:25)

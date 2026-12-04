@@ -701,6 +701,8 @@ impl Sema<'_, '_> {
             let inst_loc = ext.unwrap_or(template_loc);
             self.record_fn_inst_written_args(m.spec, d, name_loc);
             self.note_explicit_inst_type(m.spec, inst_loc, ty);
+            self.note_explicit_inst_named(m.spec);
+            self.note_written_inst_target(name_loc, m.template);
             if !self.check_inst_exc_spec(m.spec, ty, ds.loc) {
                 self.builder().push_explicit_inst_qualifier(m.spec, inst_loc, d.qualifier_nns);
                 return Ok(None);
@@ -711,8 +713,6 @@ impl Sema<'_, '_> {
             self.explicit_inst_annotations(m.spec, ds, d, name_loc);
             let n = self.decl_name(m.template);
             self.check_explicit_inst_scope(m.template, n, d.qualifier.is_some(), name_loc);
-            self.note_explicit_inst_named(m.spec);
-            self.note_written_inst_target(name_loc, m.template);
             self.act_on_explicit_function_inst(
                 m,
                 ext.is_some(),
@@ -753,6 +753,8 @@ impl Sema<'_, '_> {
             return;
         };
         self.note_explicit_inst_type(m.spec, inst_loc, ty);
+        self.note_explicit_inst_named(m.spec);
+        self.note_written_inst_target(loc, m.template);
         if !self.check_inst_exc_spec(m.spec, ty, ds.loc) {
             self.builder().push_explicit_inst_qualifier(m.spec, inst_loc, qual_nns);
             return;
@@ -760,8 +762,6 @@ impl Sema<'_, '_> {
         self.explicit_inst_attrs(m.spec, &ds.attrs);
         let n = self.decl_name(m.template);
         self.check_explicit_inst_scope(m.template, n, true, loc);
-        self.note_explicit_inst_named(m.spec);
-        self.note_written_inst_target(loc, m.template);
         self.act_on_explicit_function_inst(m, ext.is_some(), inst_loc, qual_nns, loc);
     }
 

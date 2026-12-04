@@ -628,6 +628,9 @@ impl Sema<'_, '_> {
                 _ => None,
             },
         });
+        if is_explicit_read_owner_frame(kind) {
+            self.push_explicit_reader(entity);
+        }
         true
     }
 
@@ -637,6 +640,9 @@ impl Sema<'_, '_> {
         #[cfg(feature = "op-stats")]
         let _t = crate::templ::deduce_stats::timer("pop_inst_frame");
         let Some(f) = self.inst.stack.pop() else { return };
+        if is_explicit_read_owner_frame(f.kind) {
+            self.pop_explicit_reader();
+        }
         if let Some(span) = f.trace {
             self.end_inst_trace(span, &f);
         }
@@ -772,6 +778,7 @@ impl Sema<'_, '_> {
                     return Vec::new();
                 }
                 let loc = self.ast.decls.get(f.entity).loc();
+                #[expect(clippy::disallowed_methods, reason = "position: time-trace metadata")]
                 let Some(p) = self.diags.sm().presumed_line_col(loc) else { return Vec::new() };
                 vec![
                     ("file".into(), Arg::Str(p.file_name.to_owned())),
@@ -1000,6 +1007,19 @@ pub struct SfinaeState {
     pub(crate) pending: Vec<crate::subst_failed::Pending>,
     /// The number of errors printed when it began.
     pub(crate) printed: u32,
+}
+
+fn is_explicit_read_owner_frame(kind: FrameKind) -> bool {
+    matches!(
+        kind,
+        FrameKind::ClassInstantiation
+            | FrameKind::MemberClass
+            | FrameKind::MemberFunction
+            | FrameKind::FunctionSpec
+            | FrameKind::StaticDataMember
+            | FrameKind::VarTemplateInstantiation
+            | FrameKind::VarTemplateInit
+    )
 }
 
 #[cfg(test)]

@@ -49,8 +49,8 @@ pub use filesystem::{CanonicalPathAliases, canonical_paths_equal};
 pub use loc::{FileId, Loc, Span};
 pub use manager::{
     ExpansionEntries, ExpansionEntry, ExpansionInfo, ExpansionKind, FileKind, FileOrigin, LazyCopy,
-    LazyFile, LazyOutcome, LineCol, LoadError, LoadReport, LocSpaceExhausted, PresumedLoc,
-    Replacement, SourceManager, SourcePathStyle, hard_link_identity, read_open_file,
+    LazyFile, LazyOutcome, LineCol, LoadError, LoadReport, LoadedFileKey, LocSpaceExhausted,
+    PresumedLoc, Replacement, SourceManager, SourcePathStyle, hard_link_identity, read_open_file,
     read_open_file_shared,
 };
 pub use overlay::{

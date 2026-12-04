@@ -31,6 +31,7 @@ mod r#virtual;
 use kiln_ast::decl::{Access, DeclFlags, DeclKind, DefinitionBits, TagKind};
 use kiln_ast::expr::ExprKind;
 use kiln_ast::types::ExcSpec;
+use kiln_ast::written_refs::RefRole;
 use kiln_ast::{AttrId, DeclId, ExprId, QualType};
 use kiln_diag::DiagId;
 use kiln_source::Loc;
@@ -339,7 +340,16 @@ impl Sema<'_, '_> {
                 self.emit(msg);
             }
         }
-        self.declare_friend(ds, base, d, friend_loc)
+        let friend = self.declare_friend(ds, base, d, friend_loc)?;
+        if d.is_none()
+            && let Some(id) = ds.friend_written_ref
+        {
+            if matches!(self.ast.written_refs.get(id).role, RefRole::Type | RefRole::Template) {
+                self.ast.written_refs.set_role(id, RefRole::Elaborated);
+            }
+            self.ast.written_refs.set_declared(id, friend);
+        }
+        Some(friend)
     }
 
     /// One friend-type-specifier of a friend-type-specifier-list
@@ -506,6 +516,10 @@ impl Sema<'_, '_> {
         if f != fd && self.set_member_exception_spec_applied(f, spec) {
             return f;
         }
+        let target_decl = match self.ast.decls.friend_target(fd) {
+            kiln_ast::decl::FriendTarget::Decl(t) => Some(t),
+            kiln_ast::decl::FriendTarget::Type { .. } => None,
+        };
         let Some(base_ty) = self
             .ast
             .decls
@@ -522,10 +536,48 @@ impl Sema<'_, '_> {
             return fd;
         };
         let nty = self.with_exc_spec(base_ty, spec);
+        if target_decl.is_none() {
+            self.ast.decls.set_ty(fd, nty);
+        }
         if self.ast.types.has_written_exprs(nty)
             && !self.ast.decls.cold.written_decl_type.refine(fd, nty)
         {
             self.builder().set_written_decl_type(fd, nty);
+        }
+        if !self.in_template()
+            && let Some(target) = target_decl
+        {
+            let loc = self.ast.decls.get(fd).loc();
+            match self.kind_of(target) {
+                DeclKind::CXXConstructor => {
+                    let _ = self.check_friend_exc_spec(
+                        target,
+                        friend::SpecialFriendKind::Ctor,
+                        nty,
+                        loc,
+                    );
+                }
+                DeclKind::CXXDestructor => {
+                    let _ = self.check_friend_exc_spec(
+                        target,
+                        friend::SpecialFriendKind::Dtor,
+                        nty,
+                        loc,
+                    );
+                }
+                DeclKind::CXXConversion => {
+                    let _ = self.check_friend_exc_spec(
+                        target,
+                        friend::SpecialFriendKind::Conversion,
+                        nty,
+                        loc,
+                    );
+                }
+                _ if self.is_function_spec(target) => {
+                    let _ = self.check_spec_exc_spec(target, nty, loc, None);
+                }
+                _ => {}
+            }
         }
         fd
     }
@@ -796,6 +848,26 @@ impl Sema<'_, '_> {
     pub fn act_on_finish_delayed_method(&mut self, f: DeclId) {
         let _ = f;
         if self.scopes.last().is_some_and(|s| s.kind == ScopeKind::Prototype) {
+            self.scopes.pop();
+        }
+    }
+
+    /// Temporarily enters namespace `ns` for unqualified lookup while
+    /// replaying a namespace-qualified friend's late-parsed noexcept-specifier
+    /// ([basic.lookup.unqual]/6), keeping `self.ctx` on the befriending class
+    /// so its private and later-declared members remain accessible.
+    pub fn act_on_enter_friend_ns_scope(&mut self, ns: DeclId) -> bool {
+        if self.kind_of(ns) != DeclKind::Namespace || self.encloses(ns, self.ctx) {
+            return false;
+        }
+        self.scopes.push(Scope::new(ScopeKind::Namespace, Some(ns)));
+        true
+    }
+
+    /// Leaves the namespace scope pushed by
+    /// [`Sema::act_on_enter_friend_ns_scope`].
+    pub fn act_on_exit_friend_ns_scope(&mut self, entered: bool) {
+        if entered && self.scopes.last().is_some_and(|s| s.kind == ScopeKind::Namespace) {
             self.scopes.pop();
         }
     }
