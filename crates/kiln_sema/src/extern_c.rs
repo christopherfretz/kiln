@@ -424,9 +424,7 @@ impl Sema<'_, '_> {
                     ) {
                         return;
                     }
-                    if crate::target::size_align(&self.ast, ty, self.abi())
-                        .is_none_or(|(s, _)| s != 0)
-                    {
+                    if self.query_type_size_align_ref(ty).is_none_or(|(s, _)| s != 0) {
                         return;
                     }
                     if !self.is_extern_c_pod_type(ty, 0) {

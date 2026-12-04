@@ -31,6 +31,7 @@ mod r#virtual;
 use kiln_ast::decl::{Access, DeclFlags, DeclKind, DefinitionBits, TagKind};
 use kiln_ast::expr::ExprKind;
 use kiln_ast::types::ExcSpec;
+use kiln_ast::written_refs::RefRole;
 use kiln_ast::{AttrId, DeclId, ExprId, QualType};
 use kiln_diag::DiagId;
 use kiln_source::Loc;
@@ -339,7 +340,16 @@ impl Sema<'_, '_> {
                 self.emit(msg);
             }
         }
-        self.declare_friend(ds, base, d, friend_loc)
+        let friend = self.declare_friend(ds, base, d, friend_loc)?;
+        if d.is_none()
+            && let Some(id) = ds.friend_written_ref
+        {
+            if matches!(self.ast.written_refs.get(id).role, RefRole::Type | RefRole::Template) {
+                self.ast.written_refs.set_role(id, RefRole::Elaborated);
+            }
+            self.ast.written_refs.set_declared(id, friend);
+        }
+        Some(friend)
     }
 
     /// One friend-type-specifier of a friend-type-specifier-list

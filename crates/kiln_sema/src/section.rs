@@ -87,7 +87,7 @@ impl ClangSectionKind {
 /// `PragmaClang*Section`), by [`ClangSectionKind`]: the name and the
 /// pragma's kind token.
 #[derive(Clone, Debug, Default, PartialEq, Eq, kiln_snap::Snap)]
-pub(crate) struct ClangSections([Option<(StringLitId, Loc)>; 5]);
+pub(crate) struct ClangSections(pub(crate) [Option<(StringLitId, Loc)>; 5]);
 
 impl Sema<'_, '_> {
     /// clang `handleSectionAttr`: function `d` declared with the checked
@@ -113,7 +113,7 @@ impl Sema<'_, '_> {
     pub fn act_on_pragma_clang_section(&mut self, kind: ClangSectionKind, loc: Loc, name: &[u8]) {
         let slot = kind as usize;
         if name.is_empty() {
-            self.clang_sections.0[slot] = None;
+            self.ambient_mut().clang_sections.0[slot] = None;
             return;
         }
         let flags = match kind {
@@ -144,7 +144,7 @@ impl Sema<'_, '_> {
             self.sections.insert(name.into(), SectionInfo { decl: None, pragma: Some(loc), flags });
         }
         let lit = self.ast.strings.intern(kiln_ast::strings::StringEncoding::Ordinary, name);
-        self.clang_sections.0[slot] = Some((lit, loc));
+        self.ambient_mut().clang_sections.0[slot] = Some((lit, loc));
     }
 
     /// clang `FinalizeDeclaration`: variable `v`, just declared, takes
@@ -152,8 +152,8 @@ impl Sema<'_, '_> {
     /// definition with static or thread storage duration without a
     /// `section` attribute, outside a template instantiation.
     pub(crate) fn clang_section_var(&mut self, v: DeclId) {
-        if self.clang_sections.0.iter().all(Option::is_none)
-            || self.inst.stack.in_instantiation_record()
+        if self.inst.stack.in_instantiation_record()
+            || self.ambient().clang_sections.0.iter().all(Option::is_none)
             || self.ast.section_of(v).is_some()
         {
             return;
@@ -173,9 +173,12 @@ impl Sema<'_, '_> {
             ClangSectionKind::Rodata,
             ClangSectionKind::Relro,
         ];
-        let attrs: Vec<AttrId> = kinds
+        let active: Vec<(ClangSectionKind, (StringLitId, Loc))> = kinds
             .iter()
-            .filter_map(|&k| self.clang_sections.0[k as usize].map(|s| (k, s)))
+            .filter_map(|&k| self.ambient().clang_sections.0[k as usize].map(|s| (k, s)))
+            .collect();
+        let attrs: Vec<AttrId> = active
+            .into_iter()
             .map(|(k, (lit, loc))| self.ast.attrs.push(clang_section_attr(k, lit, loc)))
             .collect();
         self.builder().append_attrs(v, &attrs);
@@ -188,13 +191,14 @@ impl Sema<'_, '_> {
     /// `section` attribute.
     pub fn act_on_function_definition_declarator(&mut self, f: DeclId) {
         self.add_range_based_optnone(f);
-        let Some((lit, loc)) = self.clang_sections.0[ClangSectionKind::Text as usize] else {
+        if self.inst.stack.in_instantiation_record() {
+            return;
+        }
+        let Some((lit, loc)) = self.ambient().clang_sections.0[ClangSectionKind::Text as usize]
+        else {
             return;
         };
-        if self.inst.stack.in_instantiation_record()
-            || !self.ast.decls.get(f).kind().is_function()
-            || self.ast.section_of(f).is_some()
-        {
+        if !self.ast.decls.get(f).kind().is_function() || self.ast.section_of(f).is_some() {
             return;
         }
         let a = self.ast.attrs.push(clang_section_attr(ClangSectionKind::Text, lit, loc));
@@ -205,7 +209,7 @@ impl Sema<'_, '_> {
     /// WP-4111): toggles range-based `optnone` for subsequent function
     /// definitions (`loc` is the `optimize` token).
     pub fn act_on_pragma_optimize(&mut self, loc: Loc, off: bool) {
-        self.optimize_off = off.then_some(loc);
+        self.ambient_mut().optimize_off = off.then_some(loc);
     }
 
     /// clang `AddRangeBasedOptnone` (WP-4111): when `#pragma clang optimize
@@ -215,11 +219,11 @@ impl Sema<'_, '_> {
     /// `optnone`, `always_inline`, or `minsize` (silently skipped, matching
     /// clang).
     pub(crate) fn add_range_based_optnone(&mut self, f: DeclId) {
-        let Some(loc) = self.optimize_off else { return };
         if self.inst.stack.in_instantiation_record() || !self.ast.decls.get(f).kind().is_function()
         {
             return;
         }
+        let Some(loc) = self.ambient().optimize_off else { return };
         let has_blocking = self.ast.redecls_of(f).any(|r| {
             self.ast.lists.iter::<AttrId>(self.ast.attrs.of_decl(r)).any(|a| {
                 matches!(

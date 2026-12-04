@@ -137,17 +137,54 @@ impl Parser<'_, '_> {
         }
     }
 
+    /// Advances `j` past a `decltype(e)::name` qualifier inside `new (...)`
+    /// when it names a type (`Some(Ok(end))`), returns `Some(Err(()))` when it
+    /// names a value (placement expression), or `None` for plain `decltype(e)`.
+    fn scan_new_decltype_spec(&mut self, j: usize) -> Option<Result<usize, ()>> {
+        self.annotate_scope_loop_at(j);
+        if self.has_annotated_scope_at(j) {
+            return match self.scan_name(j) {
+                Some((e, kiln_sema::NameClass::Type(..), _)) if e > j => Some(Ok(e)),
+                Some((_, kiln_sema::NameClass::Value(_), _)) => Some(Err(())),
+                _ => None,
+            };
+        }
+        let cc = self.decltype_scope_end(j)?;
+        match self.peek_decltype_scope_name(j, cc) {
+            Some((e, kiln_sema::NameClass::Type(..))) if e > j => Some(Ok(e)),
+            Some((_, kiln_sema::NameClass::Value(_))) => Some(Err(())),
+            _ => None,
+        }
+    }
+
     /// clang `isTypeIdInParens` after `new (`, for the shapes that need
     /// no tentative parse (TODO(M3)): a simple type followed by `{` or by
     /// a `(` that cannot open an abstract declarator or parameter list
-    /// (`new (short(n), 'x') int`) starts an expression.
-    fn paren_is_type_id(&self, i: usize) -> bool {
+    /// (`new (short(n), 'x') int`) starts an expression. Pre-annotates
+    /// unresolved non-dependent specialization and `decltype` scopes at
+    /// lookahead positions (`new (O<1+1>::Regular::name)(6)`, WP-4196) so
+    /// the real specialization's member classification decides.
+    fn paren_is_type_id(&mut self, i: usize) -> bool {
         // A decl-specifier that is no type-specifier (`new (static int)`)
         // starts no expression: clang `isCXXDeclarationSpecifier` takes it
         // as a type-id, whose storage class is then rejected.
         if self.kw_of(self.tok_at(i)).is_some_and(|k| {
             crate::decl::is_decl_specifier_kw(k) && !crate::decl::is_type_specifier_kw(k)
         }) {
+            return true;
+        }
+        self.annotate_scope_loop_at(i);
+        if self.is_failed_annotated_scope_at(i) {
+            // Already diagnosed: treat `(...)` as placement only when a
+            // type-id immediately follows the closing `)` (e.g. `new (Inc<1>::x) int(1)`),
+            // otherwise as a parenthesized type-id (`new (Inc<1>::x)(1)`).
+            if let Some(after_rparen) = self.skip_balanced(i.saturating_sub(1)) {
+                let starts_type = self.is_type_id_start(after_rparen)
+                    || self.scan_new_ctad_name(after_rparen).is_some()
+                    || (self.tok_at(after_rparen).kind == TokKind::Punct(Punct::LParen)
+                        && self.is_type_id_start(after_rparen + 1));
+                return !starts_type;
+            }
             return true;
         }
         if !self.is_type_id_start(i) && self.scan_new_ctad_name(i).is_none() {
@@ -157,9 +194,13 @@ impl Parser<'_, '_> {
         loop {
             let t = self.tok_at(j);
             match self.kw_of(t) {
+                Some(Kw::Decltype) => match self.scan_new_decltype_spec(j) {
+                    Some(Ok(e)) => j = e,
+                    Some(Err(())) => return false,
+                    None => return true,
+                },
                 Some(
-                    Kw::Decltype
-                    | Kw::Typeof
+                    Kw::Typeof
                     | Kw::TypeofUnqual
                     | Kw::Typename
                     | Kw::Struct
@@ -169,13 +210,18 @@ impl Parser<'_, '_> {
                 ) => return true,
                 Some(k) if crate::decl::is_type_specifier_kw(k) => j += 1,
                 Some(_) => break,
-                None => match self.scan_name(j) {
-                    Some((e, kiln_sema::NameClass::Type(..), _)) if e > j => j = e,
-                    _ => match self.scan_new_ctad_name(j) {
-                        Some(e) => j = e,
-                        None => break,
-                    },
-                },
+                None => {
+                    if self.ident_of(t).is_some() || t.kind == TokKind::Punct(Punct::ColonColon) {
+                        self.annotate_scope_loop_at(j);
+                    }
+                    match self.scan_name(j) {
+                        Some((e, kiln_sema::NameClass::Type(..), _)) if e > j => j = e,
+                        _ => match self.scan_new_ctad_name(j) {
+                            Some(e) => j = e,
+                            None => break,
+                        },
+                    }
+                }
             }
         }
         let next = self.tok_at(j);
@@ -203,23 +249,12 @@ impl Parser<'_, '_> {
                 || (k.kind == TokKind::Punct(Punct::Arrow)
                     && self.kw_of(self.tok_at(i)) == Some(Kw::Auto));
         }
-        match after.kind {
-            TokKind::Punct(
-                Punct::Star
-                | Punct::Amp
-                | Punct::AmpAmp
-                | Punct::Caret
-                | Punct::LSquare
-                | Punct::LParen
-                | Punct::Ellipsis,
-            ) => true,
-            // `new (void (T::*)())`: a member-pointer declarator.
-            _ => {
-                self.is_type_id_start(j + 1)
-                    || self.kw_of(after).is_some_and(crate::decl::is_decl_specifier_kw)
-                    || self.member_pointer_at(j + 1).is_some()
-            }
-        }
+        // Let tentative type-id disambiguation resolve nested abstract
+        // declarators / parameter lists vs placement expressions
+        // (`new (void (T::*)())`, `new (S(T(1))) int`, `new (Arena(*pb)) int`,
+        // `new (Arena((int)b)) int`, `new (S(O<1+1>::Regular::name))`;
+        // WP-4196, WP-4241).
+        self.is_cxx_type_id_annotating_at(i, crate::tentative::TypeIdContext::InParens).0
     }
 
     /// expression-list in a new-placement; `None`

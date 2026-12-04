@@ -1136,7 +1136,11 @@ impl Sema<'_, '_> {
         }
         if v.len() == 1 {
             self.init_from_expr(ty, v[0], ConvCtx::DirectInitialization, loc)
-        } else if !self.is_aggregate(ty) && !self.ast.types.is_reference(ty) {
+        } else if settled
+            && !self.is_aggregate(ty)
+            && !self.ast.types.is_reference(ty)
+            && self.ast.types.as_record(ty).is_none()
+        {
             // [dcl.init.general]/16.9: a scalar takes one expression.
             let d = self.diag(DiagId::sema_excess_initializers, loc).arg("2");
             self.emit(d);

@@ -711,6 +711,10 @@ impl Sema<'_, '_> {
         let chain = |l: kiln_source::Loc| {
             let mut v = vec![sm.expansion_loc(l)];
             while v.len() < 256 {
+                #[expect(
+                    clippy::disallowed_methods,
+                    reason = "position: diagnostic note candidate ordering"
+                )]
                 let up = sm.include_loc(v[v.len() - 1]);
                 if !up.is_valid() {
                     break;

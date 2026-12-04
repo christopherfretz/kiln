@@ -4,6 +4,8 @@
 //! resolution and records lambda captures. Every entry point is one
 //! branch on the table's flag when recording is off.
 
+mod declarative_verify;
+
 use kiln_ast::decl::{DeclFlags, DeclKind};
 use kiln_ast::expr::{ExprFlags, ExprKind};
 use kiln_ast::names::{DeclName, OverloadedOperator as OO};
@@ -1440,7 +1442,9 @@ impl Sema<'_, '_> {
     /// at the end of the unit, every entry whose range breaks the range
     /// contract is an error `drv_verify_written_refs` naming its role,
     /// its raw range and the fault. Run under `KILN_VERIFY_WRITTEN_REFS=1`
-    /// and with `-fkiln-dump-written-refs`.
+    /// and with `-fkiln-dump-written-refs`. When declaration extents
+    /// are also recorded, cross-check qualified declarations and
+    /// explicit instantiations against their written-reference rows.
     pub fn report_written_ref_faults(&self) {
         let sm = self.diags.sm();
         for (id, r) in self.ast.written_refs.iter() {
@@ -1456,6 +1460,7 @@ impl Sema<'_, '_> {
             );
             self.diag(DiagId::drv_verify_written_refs, at).arg(msg).emit(self.diags);
         }
+        self.report_declarative_ref_faults();
         if self.ast.written_refs.subst_keys_on() {
             self.verify_written_subst_accounts();
         }

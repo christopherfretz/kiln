@@ -610,7 +610,7 @@ fn clang_float_rank(b: kiln_ast::types::BuiltinType) -> Option<u8> {
 /// it.
 fn excess_precision(s: &mut Sema<'_, '_>, t: QualType) -> Option<(CastKind, QualType)> {
     use kiln_ast::fp::FpEval;
-    let ovr = &s.fp_pragma.0;
+    let ovr = s.ambient().fp_pragma.0;
     let eval = if ovr.mask & kiln_ast::fp::fp_bit::EVAL != 0 {
         ovr.vals.eval
     } else if ovr.mask != 0 || ovr.cx_limited.is_some() {

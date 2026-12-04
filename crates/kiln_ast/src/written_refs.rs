@@ -185,6 +185,11 @@ impl RefRole {
         Self::ALL.get(usize::from(b)).copied()
     }
 
+    /// Whether this role can carry a link to the declaration it writes.
+    pub const fn supports_declared(self) -> bool {
+        matches!(self, Self::Redecl | Self::SpecTarget | Self::Elaborated)
+    }
+
     /// The role as the dump spells it.
     pub const fn spelling(self) -> &'static str {
         match self {
@@ -1332,6 +1337,9 @@ pub struct WrittenRefs {
     /// "Front-end library entry"). Never carried.
     raw_dump: bool,
     entries: Vec<WrittenRef>,
+    /// Declarative names' written declarations, or the specialization an
+    /// explicit instantiation targets. Independent of lexical claims.
+    declared: HashMap<WrittenRefId, DeclId>,
     /// Entries of overloaded names awaiting overload resolution, by the
     /// overload set's expression.
     pending: HashMap<ExprId, WrittenRefId>,
@@ -2376,6 +2384,21 @@ impl WrittenRefs {
         self.entries.iter().enumerate().map(|(i, r)| (WrittenRefId::from_index(i), r))
     }
 
+    /// The redeclaration, specialization or Friend declaration written at
+    /// `id`. An explicit instantiation gives the first declaration of the
+    /// specialization or member it instantiates. No link is inferred from
+    /// the referenced entity or lexical holder.
+    pub fn declared(&self, id: WrittenRefId) -> Option<DeclId> {
+        self.declared.get(&id).copied()
+    }
+
+    /// Associates a declarative entry with its written declaration.
+    pub fn set_declared(&mut self, id: WrittenRefId, declared: DeclId) {
+        if self.on && self.entries.get(id.index()).is_some_and(|r| r.role.supports_declared()) {
+            self.declared.insert(id, declared);
+        }
+    }
+
     /// The entries in `range` with their ids, in recording order.
     pub fn iter_range(
         &self,
@@ -2682,10 +2705,14 @@ impl WrittenRefs {
         }
     }
 
-    /// Changes the role of entry `id` (a type name that turned out to be
-    /// a base-specifier's or mem-initializer's class name, §18.4).
+    /// Changes the role of entry `id` once its enclosing syntax gives
+    /// the type name a more specific role (§18.4).
     pub fn set_role(&mut self, id: WrittenRefId, role: RefRole) {
-        self.entries[id.index()].role = role;
+        let entry = &mut self.entries[id.index()];
+        if entry.role.supports_declared() && !role.supports_declared() {
+            self.declared.remove(&id);
+        }
+        entry.role = role;
     }
 
     /// Sets what entry `id` names (a name recorded before it was
@@ -3018,16 +3045,19 @@ impl WrittenRefs {
         self.route_set_id(id).map_or(&[], |s| self.routes_of(s))
     }
 
-    /// Whether `route` from [`Self::routes`] reaches the entity selected by
+    /// Whether `route` from [`Self::routes`] reaches a declaration selected by
     /// `id` in the finished unit. Ambiguity and unresolved names select
-    /// no route. An exact raw declaration takes precedence when available.
+    /// no route. A `using-decl` row selects every found declaration in its
+    /// complete, unambiguous route set (`[namespace.udecl]/1`, WP-4236).
+    /// Otherwise an exact raw declaration takes precedence when available.
     pub fn route_selected(&self, id: WrittenRefId, route: &Route) -> bool {
         let r = self.get(id);
-        self.selects_route(self.route_set_id(id), r.entity, r.found, route)
+        self.selects_route(r.role, self.route_set_id(id), r.entity, r.found, route)
     }
 
     fn selects_route(
         &self,
+        role: RefRole,
         set: Option<RouteSetId>,
         entity: Option<DeclId>,
         found: Option<DeclId>,
@@ -3036,6 +3066,9 @@ impl WrittenRefs {
         let (Some(set), Some(entity)) = (set, entity) else { return false };
         if self.route_flags_of(set) & (ROUTES_COMPLETE | ROUTES_AMBIGUOUS) != ROUTES_COMPLETE {
             return false;
+        }
+        if role == RefRole::UsingDecl {
+            return self.routes_of(set).contains(route);
         }
         let selected = found.unwrap_or(entity);
         if route.found == selected {
@@ -3717,7 +3750,7 @@ impl WrittenRefs {
 
     /// [`Self::route_selected`] for a route of a per-specialization entry.
     pub fn spec_route_selected(&self, r: &SpecRef, route: &Route) -> bool {
-        self.selects_route(r.routes, r.entity, r.found, route)
+        self.selects_route(self.get(r.entry).role, r.routes, r.entity, r.found, route)
     }
 
     /// True when per-specialization entry `r` has [`ROUTES_COMPLETE`] set.
@@ -4141,6 +4174,7 @@ impl WrittenRefs {
         }
         let n = m.entries as usize;
         self.truncate_subst(m);
+        self.declared.retain(|id, d| id.index() < n && d.index() <= m.decls);
         if n >= self.entries.len() {
             return;
         }
@@ -4348,6 +4382,7 @@ impl WrittenRefs {
             return None;
         }
         let sz = size_of::<WrittenRef>() as u64;
+        let declared = (size_of::<(WrittenRefId, DeclId)>() as u64) * 2;
         let pend = (size_of::<(ExprId, WrittenRefId)>() as u64) * 2;
         let desig = (size_of::<(Loc, WrittenRefId)>() as u64) * 2;
         let lead = size_of::<RefLead>() as u64;
@@ -4365,6 +4400,7 @@ impl WrittenRefs {
             "written_refs",
             self.entries.len() as u64,
             self.entries.len() as u64 * sz
+                + self.declared.len() as u64 * declared
                 + self.pending.len() as u64 * pend
                 + self.designators.len() as u64 * desig
                 + self.leads.len() as u64 * lead
@@ -4379,6 +4415,7 @@ impl WrittenRefs {
                 + self.group_decls.len() as u64 * gdecl
                 + self.friend_head_refs.len() as u64 * fhr,
             self.entries.capacity() as u64 * sz
+                + self.declared.capacity() as u64 * declared
                 + self.pending.capacity() as u64 * pend
                 + self.designators.capacity() as u64 * desig
                 + self.leads.capacity() as u64 * lead
@@ -4493,6 +4530,7 @@ impl WrittenRefs {
 
     /// The dump's first lines: the sources whose names were not recorded
     /// (§18.10.3).
+    #[expect(clippy::disallowed_methods, reason = "position: written-refs dump output")]
     fn dump_unrecorded(&self, sm: &SourceManager, out: &mut String) {
         for u in &self.unrecorded {
             match u {
@@ -4609,6 +4647,7 @@ impl WrittenRefs {
 
     /// The dump (spec/ast.md §18.6): one line per entry.
     #[allow(clippy::too_many_lines, reason = "one block per kind of line, in the dump's order")]
+    #[expect(clippy::disallowed_methods, reason = "position: written-refs dump output")]
     pub fn dump(&self, ast: &crate::Ast, sm: &SourceManager, main: Option<FileId>) -> String {
         let names = crate::diag_names::DiagNames::new(ast, Some(sm), 22)
             .closures_as_lambda()
@@ -4792,6 +4831,7 @@ impl WrittenRefs {
         out: &mut String,
     ) {
         type TokenLessSortKey = (String, u32, u32, u8, u32, String, String);
+        #[expect(clippy::disallowed_methods, reason = "position: written-refs dump output")]
         let loc_key = |l: Loc| match sm.line_col(sm.spelling_loc(l)) {
             Some(lc) if Some(lc.file) == main => (String::new(), lc.line, lc.col),
             Some(lc) => {
@@ -4894,6 +4934,7 @@ impl WrittenRefs {
         out: &mut String,
     ) {
         // (another file's name, line, column): the main file first.
+        #[expect(clippy::disallowed_methods, reason = "position: written-refs dump output")]
         let key = |d: DeclId| match sm.line_col(sm.spelling_loc(ast.decls.get(d).loc())) {
             Some(lc) if Some(lc.file) == main => (String::new(), lc.line, lc.col),
             Some(lc) => {

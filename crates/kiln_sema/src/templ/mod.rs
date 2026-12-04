@@ -1138,6 +1138,9 @@ impl Sema<'_, '_> {
             ty = self.ast.types.pack_expansion(ty, None);
         }
         let d = self.builder().non_type_template_parm(h, ty, depth, index, pack);
+        if p.range.0.is_valid() {
+            let _ = self.ast.decls.cold.begin_loc.insert(d, p.range.0);
+        }
         // [temp.variadic]/12: `template<Ts N>` (clang reports at the
         // parameter's name).
         let unexpanded = !pack && {

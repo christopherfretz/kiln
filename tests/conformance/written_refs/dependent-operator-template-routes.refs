@@ -29,6 +29,7 @@
 23:38-23:39  member  'v' -> B::v@17:16 in=operator==@23:6
 23:43-23:44  expr  'b' -> b@23:24 in=operator==@23:6
 23:45-23:46  member  'v' -> B::v@17:16 in=operator==@23:6
+23:6-23:16  redecl  'operator==' -> op_after(B, B)::operator==@19:8 in=operator==@23:6
 26:17-26:18  type  'C' -> C@25:8 in=a@26:19
 26:22-26:23  type  'C' -> C@25:8 in=b@26:24
 26:36-26:37  expr  'a' -> a@26:19 in=operator==@26:6

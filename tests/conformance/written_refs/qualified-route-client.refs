@@ -35,6 +35,7 @@
 36:26-36:27  spec-target  'C' -> C@35:40 in=C@36:26
 39:1-39:2  template  'C' -> C@35:40 in=i@39:8
 40:1-40:2  template  'C' -> C@35:40 in=j@40:9
+44:8-44:11  redecl  'Tag' -> redeclared::Tag@43:8 in=redeclared::Tag@44:8
 46:1-46:11  nns  'redeclared' -> redeclared@42:11 in=same_tag@46:17 routes=ord(::->redeclared@42:11)
 46:13-46:16  type  'Tag' -> redeclared::Tag@43:8 q=46:1 in=same_tag@46:17 routes=qual(redeclared@42:11->redeclared::Tag@44:8)
 keys  key=partial:C@36:26<int, void> rows=1 unaccounted=0

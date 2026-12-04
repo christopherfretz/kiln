@@ -55,6 +55,7 @@ use crate::names::{DeclName, DeclNameKind};
 #[derive(Clone, Debug, Default, kiln_snap::Snap)]
 pub struct WrittenRefsSection {
     entries: Vec<WrittenRef>,
+    declared: Vec<(WrittenRefId, DeclId)>,
     pending: Vec<(ExprId, WrittenRefId)>,
     extra: Vec<(WrittenRefId, RefExtra)>,
     adl_sets: Vec<AdlSet>,
@@ -169,6 +170,7 @@ impl WrittenRefs {
         let (marks_on, marks, spec_marks, inst_decls) = self.marks_section();
         WrittenRefsSection {
             entries: self.entries.clone(),
+            declared: sorted(&self.declared),
             pending: sorted(&self.pending),
             extra: sorted(&self.extra),
             adl_sets: self.adl_sets.clone(),
@@ -478,6 +480,17 @@ impl WrittenRefs {
         Ok(())
     }
 
+    fn validate_declared(s: &WrittenRefsSection) -> Result<(), &'static str> {
+        let declared_ok = s.declared.windows(2).all(|w| w[0].0 < w[1].0)
+            && s.declared.iter().all(|&(id, _)| {
+                s.entries.get(id.index()).is_some_and(|r| r.role.supports_declared())
+            });
+        if !declared_ok {
+            return Err("a declared link out of order or on an invalid written reference");
+        }
+        Ok(())
+    }
+
     /// [`from_section`](Self::from_section) but the keyed table (left
     /// empty).
     fn from_section_main(s: WrittenRefsSection, on: bool) -> Result<WrittenRefs, &'static str> {
@@ -489,6 +502,7 @@ impl WrittenRefs {
             |rt: Option<RouteSetId>| rt.is_none_or(|r| (r.0.get() as usize) <= s.route_sets.len());
         Self::validate_entries(&s.entries)?;
         Self::validate_leads(&s)?;
+        Self::validate_declared(&s)?;
         let ok = s.pending.iter().all(|&(_, id)| entry_ok(id))
             && s.extra.windows(2).all(|w| w[0].0 < w[1].0)
             && s.extra.iter().all(|&(id, x)| entry_ok(id) && set_ok(x.adl) && route_ok(x.routes))
@@ -531,6 +545,7 @@ impl WrittenRefs {
             no_nodes: false,
             raw_dump: false,
             entries: s.entries,
+            declared: s.declared.into_iter().collect(),
             pending: s.pending.into_iter().collect(),
             extra: s.extra.into_iter().collect(),
             adl_sets: s.adl_sets,
@@ -1076,6 +1091,36 @@ mod tests {
         let mut r = Reader::new(&[0]);
         back.get_written_refs(&mut r, (true, false), 3).expect("read");
         assert_eq!(back.written_refs.unrecorded(), &[Unrecorded::Prefix { files: 3 }]);
+    }
+
+    #[test]
+    fn declared_links_follow_rollback_and_validate() {
+        let mut ast = new_ast();
+        let refs = &mut ast.written_refs;
+        refs.set_on(true);
+        let redecl = WrittenRef { role: RefRole::Redecl, ..entry(RefQualifier::NONE) };
+        let keep = refs.push(redecl).unwrap();
+        let remove_decl = refs.push(redecl).unwrap();
+        let mark = refs.mark(ast.decls.len());
+        let remove_entry = refs.push(redecl).unwrap();
+        refs.set_declared(keep, ast.tu);
+        refs.set_declared(remove_decl, DeclId::new(ast.tu.index() + 1));
+        refs.set_declared(remove_entry, ast.tu);
+        let mut back = new_ast();
+        let bad = put(&ast);
+        assert!(back.get_written_refs(&mut Reader::new(&bad), (true, false), 0).is_err());
+
+        let refs = &mut ast.written_refs;
+        refs.truncate(mark);
+        assert_eq!(refs.declared(keep), Some(ast.tu));
+        assert_eq!(refs.declared(remove_decl), None);
+        assert_eq!(refs.declared(remove_entry), None);
+        let mut bad = refs.section();
+        bad.declared.push((keep, ast.tu));
+        assert!(WrittenRefs::from_section(bad, true).is_err());
+        let mut bad = refs.section();
+        bad.entries[keep.index()].role = RefRole::Type;
+        assert!(WrittenRefs::from_section(bad, true).is_err());
     }
 
     /// spec/ast.md §18.9.4 "Misses" (WP-3919): the misses round trip in

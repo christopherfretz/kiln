@@ -8458,6 +8458,83 @@ S6<T1> s6;
     assert_eq!(t.specs_of(id_unused).count(), 0, "line 16: unused template\n{dump_on}");
 }
 
+/// WP-4224 (`[temp.spec.partial.match]`, `[dcl.type.auto.deduct]`):
+/// instantiation-dependent placeholder function-pointer NTTP types in partial
+/// specialization heads (`auto (*P)(void_t<typename T::X> *)`,
+/// `auto (*P)(typename T::X)`) record keyed `PartialMatch` rows for `n::S::X`
+/// with zero `spec_misses`, while `T::Nope` twins SFINAE-reject cleanly with
+/// no keyed rows.
+#[test]
+fn placeholder_fn_ptr_partial_spec_head_rows() {
+    use kiln_ast::written_refs::{REF_DEPENDENT, SubstKind};
+
+    let src = "\
+struct Base { struct X { int m; }; };
+namespace n { struct S : Base { struct X { int m; }; }; }
+template <class...> using void_t = void;
+int f_vp(void *) { return 0; }
+int f_sx(n::S::X) { return 0; }
+template <class T, auto P> struct WNope { static constexpr int v = 1; };
+template <class T, auto (*P)(void_t<typename T::Nope> *)> struct WNope<T, P> { static constexpr int v = 2; };
+template <class T, auto P> struct WOk { static constexpr int v = 1; };
+template <class T, auto (*P)(void_t<typename T::X> *)> struct WOk<T, P> { static constexpr int v = 2; };
+template <class T, auto P> struct WDep { static constexpr int v = 1; };
+template <class T, auto (*P)(typename T::X)> struct WDep<T, P> { static constexpr int v = 2; };
+template <class T, auto P> constexpr int v_ok = 1;
+template <class T, auto (*P)(void_t<typename T::X> *)> constexpr int v_ok<T, P> = 2;
+static_assert(WNope<n::S, &f_vp>::v == 1);
+static_assert(WOk<n::S, &f_vp>::v == 2);
+static_assert(WDep<n::S, &f_sx>::v == 2);
+static_assert(v_ok<n::S, &f_vp> == 2);
+";
+    with_ast(src, |ast, _sm| {
+        assert!(
+            ast.written_refs.spec_misses().is_empty(),
+            "zero misses expected without keys: {:?}",
+            ast.written_refs.spec_misses()
+        );
+    });
+    with_keys(src, |ast, sm| {
+        let t = &ast.written_refs;
+        assert!(t.spec_misses().is_empty(), "zero misses expected: {:?}", t.spec_misses());
+        let (mut ok_entries, mut nope_entries) = (0usize, 0usize);
+        for (id, r) in t.iter() {
+            if r.flags & REF_DEPENDENT == 0 {
+                continue;
+            }
+            let (line, _) = line_col(sm, r.range.lo);
+            let keyed: Vec<_> = t.subst_rows_of(id).collect();
+            match line {
+                9 | 11 | 13 => {
+                    ok_entries += 1;
+                    assert_eq!(keyed.len(), 1, "line {line}: expected 1 row, got {keyed:?}");
+                    let &(kid, row) = &keyed[0];
+                    assert_eq!(
+                        t.subst_key(kid).kind,
+                        SubstKind::PartialMatch,
+                        "line {line}: expected PartialMatch key"
+                    );
+                    let e = row.entity.expect("resolved entity for T::X");
+                    assert_eq!(
+                        line_col(sm, ast.decls.get(e).loc()).0,
+                        2,
+                        "line {line}: expected n::S::X (line 2)"
+                    );
+                }
+                7 => {
+                    nope_entries += 1;
+                    assert!(
+                        keyed.is_empty(),
+                        "line {line}: SFINAE-rejected Nope partial spec must record no keyed rows"
+                    );
+                }
+                _ => {}
+            }
+        }
+        assert_eq!((ok_entries, nope_entries), (3, 1));
+    });
+}
+
 const WP4255_TTP_SRC: &str = "\
 struct S {
   struct X {

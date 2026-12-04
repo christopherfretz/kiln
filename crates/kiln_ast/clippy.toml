@@ -1,0 +1,13 @@
+# Rule C-lint (spec/ast.md §4.3.3, WP-3994):
+# Any semantic read of source coordinates (including unnamed-tag/lambda
+# `(unnamed ... at F:L:C)` / `(lambda at F:L:C)` formatting) must flow through
+# `AstNames::pos_observer` -> `Sema::note_pos_read` or `Sema::pos_read_presumed`.
+# Dump/exact-path-only sites carry `#[expect(clippy::disallowed_methods, reason = "position: ...")]`
+# and are pinned in `xtask/position-disallowed-expects.txt`.
+disallowed-methods = [
+    { path = "kiln_source::SourceManager::presumed_line_col", reason = "route semantic coordinate reads through AstNames::pos_observer / Sema::pos_read_presumed, or #[expect(clippy::disallowed_methods, reason = \"position: ...\")] for dump/non-semantic uses" },
+    { path = "kiln_source::SourceManager::line_col", reason = "route semantic coordinate reads through AstNames::pos_observer / Sema::pos_read_presumed, or #[expect(clippy::disallowed_methods, reason = \"position: ...\")] for dump/non-semantic uses" },
+    { path = "kiln_source::SourceManager::presumed_file_name", reason = "route semantic coordinate reads through AstNames::pos_observer / Sema::pos_read_presumed, or #[expect(clippy::disallowed_methods, reason = \"position: ...\")] for dump/non-semantic uses" },
+    { path = "kiln_source::SourceManager::file_name", reason = "route semantic coordinate reads through AstNames::pos_observer / Sema::pos_read_presumed, or #[expect(clippy::disallowed_methods, reason = \"position: ...\")] for dump/non-semantic uses" },
+    { path = "kiln_source::SourceManager::include_loc", reason = "route semantic coordinate reads through AstNames::pos_observer / Sema::pos_read_presumed, or #[expect(clippy::disallowed_methods, reason = \"position: ...\")] for dump/non-semantic uses" },
+]
