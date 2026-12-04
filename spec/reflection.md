@@ -1693,7 +1693,7 @@ built without the flag matches a consumer built without it.
   int f()`. The gcc body replaces `u6__info` with `Dm`. Every gcc row is
   byte-identical to `g++-16 -freflection`
   (`crates/kiln_driver/tests/reflection_mangling.rs`, the `KINDS` table, all
-  46 rows).
+  50 rows).
 
   | kind | operand | kiln body |
   |---|---|---|
@@ -1722,11 +1722,14 @@ built without the flag matches a consumer built without it.
   (`reflect_constant_array`, including empty `std::array<T, 0>`, and
   `reflect_constant_string`, WP-4293) writes `vr <len> _ZTA...`, matching
   GCC 16.1 byte-for-byte for non-empty and empty arrays, nested arrays,
-  class/enum/pointer arrays, and NUL-terminated `char`/`char8_t` strings;
+  class/enum/pointer arrays, and NUL-terminated 1-byte character arrays
+  (`char`, `signed char`, `unsigned char`, `char8_t`, emitting const-qualified
+  unsigned byte literals `LS_<u8>E` as GCC 16.1's `STRING_CST` mangling does
+  on both `-fsigned-char` and `-funsigned-char`, WP-4355);
   kiln intentionally does not replicate three GCC 16.1 bugs (dumping raw
   UTF-16/UTF-32 bytes for `u`/`U`/`L` strings, double-wrapping `tlS0_` on
-  non-NUL-terminated `char` arrays, and colliding `reflect_constant(p_elem)`
-  with `reflect_constant(p_arr)` by omitting `so`). In kiln mode an alias-template
+  non-NUL-terminated 1-byte character arrays, and colliding
+  `reflect_constant(p_elem)` with `reflect_constant(p_arr)` by omitting `so`). In kiln mode an alias-template
   specialization writes the alias's own arguments. In gcc mode it writes
   the arguments of the underlying class specialization, as g++-16 does,
   when those determine the alias's (every alias parameter appears

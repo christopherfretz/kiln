@@ -133,6 +133,30 @@ const KINDS: &[(&str, &str, &str, &str)] = &[
         "u6__infovr29_ZTAXtlA3_KDuLS_104ELS_105EEE",
         "Dmvr29_ZTAXtlA3_KDuLS_104ELS_105EEE",
     ),
+    (
+        "vr",
+        "reflect_constant_array(sc_nul)",
+        "u6__infovr20_ZTAXtlA2_KaLS_97EEE",
+        "Dmvr20_ZTAXtlA2_KaLS_97EEE",
+    ),
+    (
+        "vr",
+        "reflect_constant_array(sc_neg)",
+        "u6__infovr21_ZTAXtlA2_KaLS_255EEE",
+        "Dmvr21_ZTAXtlA2_KaLS_255EEE",
+    ),
+    (
+        "vr",
+        "reflect_constant_array(uc_hi)",
+        "u6__infovr21_ZTAXtlA2_KhLS_200EEE",
+        "Dmvr21_ZTAXtlA2_KhLS_200EEE",
+    ),
+    (
+        "vr",
+        "reflect_constant_array(c_neg)",
+        "u6__infovr21_ZTAXtlA2_KcLS_255EEE",
+        "Dmvr21_ZTAXtlA2_KcLS_255EEE",
+    ),
     ("ds", "data_member_spec(^^int, {.name = \"x\"})", "u6__infodsi_1x___", "Dmdsi_1x___"),
     ("ds", "data_member_spec(^^int, {.bit_width = 3})", "u6__infodsi___3_", "Dmdsi___3_"),
     ("an", "annotations_of(^^Ann)[0]", "u6__infoan_", "Dman_"),
@@ -163,6 +187,10 @@ struct Lit { int a; };
 int arr[2] = {1, 2};
 constexpr int carr[2] = {10, 20};
 constexpr Lit clit[2] = {{1}, {2}};
+constexpr signed char sc_nul[2] = {97, 0};
+constexpr signed char sc_neg[2] = {-1, 0};
+constexpr unsigned char uc_hi[2] = {200, 0};
+constexpr char c_neg[2] = {(char)-1, 0};
 auto [sb1, sb2] = arr;
 consteval info ctor_of(info c) {
   for (info m : members_of(c, access_context::unchecked())) if (is_constructor(m)) return m;
@@ -584,15 +612,23 @@ struct S { int x; int y; };
 constexpr int a1[] = {10, 20};
 constexpr S s1[] = {{1, 2}, {3, 4}};
 constexpr int a2d[2][2] = {{1, 2}, {3, 4}};
+constexpr signed char sc_nul[] = {97, 0};
+constexpr signed char sc_neg[] = {-1, 0};
+constexpr unsigned char uc_hi[] = {200, 0};
+constexpr char c_neg[] = {(char)-1, 0};
 template <std::meta::info R> int fi() { return 1; }
 const int* get_arr();
 const char* get_str();
 const S* get_s();
+const signed char* get_sc();
+const unsigned char* get_uc();
 int call_fi();
 #ifdef KILN_TU
 const int* get_arr() { return std::define_static_array(a1).data(); }
 const char* get_str() { return std::define_static_string("alpha"); }
 const S* get_s() { return std::define_static_array(s1).data(); }
+const signed char* get_sc() { return std::define_static_array(sc_neg).data(); }
+const unsigned char* get_uc() { return std::define_static_array(uc_hi).data(); }
 int call_fi() {
   return fi<std::meta::reflect_constant_array(a1)>()
        + fi<std::meta::reflect_constant_array(s1)>()
@@ -600,14 +636,21 @@ int call_fi() {
        + fi<std::meta::reflect_constant_array(std::span<const int>{})>()
        + fi<std::meta::reflect_constant_string("alpha")>()
        + fi<std::meta::reflect_constant_string("")>()
-       + fi<std::meta::reflect_constant_string(u8"hi")>();
+       + fi<std::meta::reflect_constant_string(u8"hi")>()
+       + fi<std::meta::reflect_constant_array(sc_nul)>()
+       + fi<std::meta::reflect_constant_array(sc_neg)>()
+       + fi<std::meta::reflect_constant_array(uc_hi)>()
+       + fi<std::meta::reflect_constant_array(c_neg)>();
 }
 #else
 int main() {
   const int* p = std::define_static_array(a1).data();
   const char* s = std::define_static_string("alpha");
   const S* ps = std::define_static_array(s1).data();
-  int ok = (p == get_arr()) && (s == get_str()) && (ps == get_s()) && (call_fi() == 7);
+  const signed char* psc = std::define_static_array(sc_neg).data();
+  const unsigned char* puc = std::define_static_array(uc_hi).data();
+  int ok = (p == get_arr()) && (s == get_str()) && (ps == get_s())
+        && (psc == get_sc()) && (puc == get_uc()) && (call_fi() == 11);
   return ok ? 0 : 1;
 }
 #endif
@@ -654,7 +697,7 @@ fn gcc_constant_array_and_string_link() {
             .collect()
     };
     let (k, g) = (syms("k.o"), syms("g.o"));
-    assert_eq!(k.len(), 10, "expected 7 fi<> + 3 _ZTA globals: {k:?}");
+    assert_eq!(k.len(), 16, "expected 11 fi<> + 5 _ZTA globals: {k:?}");
     assert_eq!(k, g);
     run(gcc_cmd().args(["main.o", "k.o", "-o", "a.out"]));
     let st = Command::new(d.join("a.out")).status().unwrap();

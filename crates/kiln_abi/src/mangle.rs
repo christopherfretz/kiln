@@ -397,6 +397,10 @@ enum Sub {
     Module(u32),
     /// The injected-class-name of a class template pattern.
     Injected(DeclId),
+    /// A canonical `ConstantArray` type (`dims`, innermost element `QualType`),
+    /// by index into `Mangler::const_arrays`, so `int[2]` and cv-stripped
+    /// `const int[2]` share substitution entries (WP-4356).
+    ConstArray(u32),
     /// A non-canonical instantiation-dependent (non-dependent) type entry:
     /// occupies a substitution index without matching any later lookup
     /// (clang `mangleType` skips canonicalization for such types, WP-4211).
@@ -1881,6 +1885,8 @@ struct Mangler<'a, 'b> {
     subs: Vec<Sub>,
     /// The module-name prefixes seen (`A`, `A.B`), for [`Sub::Module`].
     modnames: Vec<&'a str>,
+    /// Canonical `(dims, innermost element)` entries for [`Sub::ConstArray`].
+    const_arrays: Vec<(Vec<u64>, QualType)>,
     /// How constructor and destructor variants are spelled.
     structors: StructorSpelling,
     /// Template parameters mangle with their declared depth (`TL0__`):
@@ -1984,6 +1990,7 @@ struct Snapshot {
     out: usize,
     subs: usize,
     modnames: usize,
+    const_arrays: usize,
     used: usize,
     emitted: usize,
     fn_depth: (u32, bool),
@@ -2068,6 +2075,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
             out: String::from(prefix),
             subs: Vec::new(),
             modnames: Vec::new(),
+            const_arrays: Vec::new(),
             structors: StructorSpelling::Itanium,
             real_depth: false,
             head_only: false,
@@ -2568,6 +2576,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
             out: self.out.len(),
             subs: self.subs.len(),
             modnames: self.modnames.len(),
+            const_arrays: self.const_arrays.len(),
             used: self.used_tags.len(),
             emitted: self.emitted_tags.len(),
             fn_depth: self.fn_depth,
@@ -2578,6 +2587,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
         self.out.truncate(s.out);
         self.subs.truncate(s.subs);
         self.modnames.truncate(s.modnames);
+        self.const_arrays.truncate(s.const_arrays);
         self.used_tags.truncate(s.used);
         self.emitted_tags.truncate(s.emitted);
         self.fn_depth = s.fn_depth;
@@ -4080,10 +4090,18 @@ impl<'a, 'b> Mangler<'a, 'b> {
     }
 
     /// Mangled array or non-bit-packed vector constant: `[X]tl <type>
-    /// <elem>* E[E]`, trailing zero-initialized elements dropped, propagating
-    /// array cv-qualifiers down to elements (and using const-qualified element
-    /// literals for top-level NUL-terminated 1-byte `char`/`char8_t` arrays
-    /// when `self.const_char_lits` is set, WP-4293).
+    /// <elem>* E[E]`, trailing zero-initialized elements dropped.
+    ///
+    /// - When `self.const_char_lits` is set (GCC-mode `_ZTA` frozen constant
+    ///   objects for `reflect_constant_array` / `define_static_array`,
+    ///   WP-4293 / WP-4355): keeps array element cv-qualifiers (`A<N>_K<T>`)
+    ///   and emits const-qualified unsigned-byte literals (`LS_<u8>E`) for
+    ///   top-level NUL-terminated 1-byte character arrays (`char`,
+    ///   `signed char`, `unsigned char`, `char8_t`), matching GCC 16.1
+    ///   `STRING_CST` mangling on both `-fsigned-char` and `-funsigned-char`.
+    /// - Otherwise (C++20 class NTTP arrays, WP-4356): recursively drops
+    ///   cv-qualifiers from array element types (`A<N>_<T>`), matching Clang
+    ///   19 and Clang 22 (`mangleValueInTemplateArg`'s `getUnqualifiedType`).
     #[allow(clippy::too_many_arguments)]
     fn array_or_vector_value(
         &mut self,
@@ -4105,21 +4123,36 @@ impl<'a, 'b> Mangler<'a, 'b> {
             && img.relocs.is_empty()
             && matches!(
                 self.ast.types.builtin(self.ast.types.canonical(elem)),
-                Some(BuiltinType::Char | BuiltinType::Char8)
+                Some(
+                    BuiltinType::Char
+                        | BuiltinType::SChar
+                        | BuiltinType::UChar
+                        | BuiltinType::Char8
+                )
             )
             && img.bytes.get((at + len - 1) as usize) == Some(&0);
         self.out.push_str(if top { "Xtl" } else { "tl" });
-        self.ty(ty);
+        if is_array
+            && !self.const_char_lits
+            && let Some((dims, inner)) = Self::const_array_parts(self.ast, ty, true)
+        {
+            self.const_array_type(&dims, inner);
+        } else {
+            self.ty(ty);
+        }
         let mut n = len;
         while n > 0 && self.image_zero(img, elem, at + (n - 1) * stride) {
             n -= 1;
         }
         for i in 0..n {
             if gcc_char_lits {
-                let signed = matches!(self.ast.shape(elem), Shape::Int { signed: true, .. });
                 let w = read_bits(img.bytes, (at + i) * 8, 8);
                 if let Some(bits) = kiln_ast::consts::IntBits::from_words(8, &w) {
-                    self.int_literal(elem_q, signed, &bits);
+                    // GCC 16.1 builds a `STRING_CST` for NUL-terminated 1-byte
+                    // char arrays and mangles each raw byte as an unsigned
+                    // integer (`LS_255E` for `(signed char)-1` / `(char)-1` on
+                    // both `-fsigned-char` and `-funsigned-char`, WP-4355).
+                    self.int_literal(elem_q, false, &bits);
                 }
             } else {
                 self.image_value(img, elem_q, at + i * stride, false);
@@ -4409,11 +4442,75 @@ impl<'a, 'b> Mangler<'a, 'b> {
         if self.ty_leaf(view) {
             return;
         }
+        if !no_sub
+            && matches!(view, TypeView::ConstantArray(_))
+            && let Some((dims, inner)) = Self::const_array_parts(ast, q, false)
+        {
+            self.const_array_type(&dims, inner);
+            return;
+        }
         let key = if inst_only { Sub::Opaque } else { Sub::Type(q) };
         if !no_sub && self.try_sub(key) {
             return;
         }
         self.compound(q, view);
+        self.subs.push(key);
+    }
+
+    fn intern_const_array(&mut self, dims: Vec<u64>, elem: QualType) -> Sub {
+        if let Some(i) = self.const_arrays.iter().position(|(d, e)| *d == dims && *e == elem) {
+            return Sub::ConstArray(i as u32);
+        }
+        let i = self.const_arrays.len() as u32;
+        self.const_arrays.push((dims, elem));
+        Sub::ConstArray(i)
+    }
+
+    /// Unpacks nested canonical `ConstantArray` dimensions and the innermost
+    /// canonical element type. When `strip_cv` is true, cv-qualifiers carried
+    /// on the array layers and the innermost element type are dropped (clang
+    /// `QualType::getUnqualifiedType()` in `mangleValueInTemplateArg`,
+    /// WP-4356).
+    fn const_array_parts(
+        ast: &Ast,
+        mut q: QualType,
+        strip_cv: bool,
+    ) -> Option<(Vec<u64>, QualType)> {
+        let mut dims = Vec::new();
+        let mut quals = 0u8;
+        loop {
+            let c = ast.types.canonical(q);
+            quals |= c.quals_bits();
+            if let TypeView::ConstantArray(a) = ast.types.canonical_view(c) {
+                dims.push(a.size);
+                q = a.elem;
+            } else {
+                if dims.is_empty() {
+                    return None;
+                }
+                let elem = if strip_cv { c.without_quals() } else { QualType::new(c.ty(), quals) };
+                return Some((dims, elem));
+            }
+        }
+    }
+
+    /// Mangles a canonical `ConstantArray` type from its unpacked dimensions
+    /// and innermost element type, registering each nested suffix with
+    /// [`Sub::ConstArray`] so `int[2]` and cv-stripped `const int[2]` share
+    /// substitutions (WP-4356).
+    fn const_array_type(&mut self, dims: &[u64], elem: QualType) {
+        let key = self.intern_const_array(dims.to_vec(), elem);
+        if self.try_sub(key) {
+            return;
+        }
+        self.out.push('A');
+        self.out.push_str(&dims[0].to_string());
+        self.out.push('_');
+        if dims.len() > 1 {
+            self.const_array_type(&dims[1..], elem);
+        } else {
+            self.ty(elem);
+        }
         self.subs.push(key);
     }
 
