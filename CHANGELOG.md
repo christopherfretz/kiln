@@ -199,6 +199,22 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   resolves through the dependent base instead of the enclosing class. No
   PCH/BMI format change.
 
+### Fixed (WP-4313)
+
+- Key per-expansion written-reference `SpecRef` rows of an expansion statement
+  (`template for`, [stmt.expand]) inside a non-template function (including
+  non-generic lambdas and explicit specializations) to the enclosing function
+  via `WrittenRefs::set_spec_key` during `Substituter::expansion_element`
+  (`spec/ast.md` §18.9.2), eliminating false `spec-miss` on `(translation unit)`
+  and recording real per-iteration operator, call, member, and dependent-type
+  resolutions with keys-on/keys-off `specs()` parity and PCH/BMI round-trip
+  carriage while keeping nested template, concept, partial-specialization, and
+  generic-lambda keys isolated. Token-less rows inside non-template expansion
+  bodies now record in the per-specialization table keyed to the enclosing
+  function, while a non-template coroutine's implicit initial/final suspend
+  rows remain in the main table regardless of whether the first `co_await`
+  appears inside or before the expansion. No PCH/BMI format change.
+
 ### Added (WP-4245)
 
 - Substitution-key completeness accounts, stage 1 (`spec/ast.md` §18.14.11):
