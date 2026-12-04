@@ -32,6 +32,17 @@ use crate::keywords::Kw;
 use crate::parser::{ParamTypename, Parser, is_template_class};
 use crate::tentative::TypeIdContext;
 
+/// Parsed `= type-id` of a template type parameter, together with its
+/// written-ref span `[def_lo, def_hi)`.
+#[derive(Clone, Copy)]
+struct TypeParamDefault {
+    ty: QualType,
+    eq: Loc,
+    at: Loc,
+    def_lo: u32,
+    def_hi: u32,
+}
+
 /// The template-declaration state of one declarator group
 /// ([`Parser::template_group`], [`Parser::next_declarator`]).
 pub(crate) struct TemplateGroup {
@@ -202,6 +213,10 @@ impl Parser<'_, '_> {
     /// A declaration starting at `template` or `extern template`
     /// ([temp.pre]/1, [temp.explicit], [temp.expl.spec]) in namespace
     /// (`File`) or class (`Member`) scope.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "parses template header, requires-clause and declaration"
+    )]
     pub(crate) fn parse_template_declaration(&mut self, ctx: DeclaratorContext) {
         let extern_loc = self.eat_kw(Kw::Extern);
         let loc = self.bump().span.lo;
@@ -295,12 +310,16 @@ impl Parser<'_, '_> {
         let l_angle = self.bump().span.lo;
         let wmark = self.template_params_start(loc, l_angle);
         let r_angle = self.parse_template_param_list_tail();
+        let req_lo = self.s.written_ref_len();
         let requires = if self.at_kw(Kw::Requires) {
             self.bump();
             self.parse_requires_clause()
         } else {
             None
         };
+        if requires.is_some() {
+            self.s.note_head_constraint_span(req_lo);
+        }
         let head = self.s.act_template_head(requires, r_angle);
         self.trace(|_| "template_head".to_owned());
         if self.failed_head_as_empty(head, loc, ctx) {
@@ -809,6 +828,9 @@ impl Parser<'_, '_> {
         };
         let c = self.s.act_concept(c, head, name, name_loc, e);
         self.s.claim_written_refs(wmark, Some(c));
+        if let Some(m) = wmark {
+            self.s.note_concept_region(c, head, m.entries);
+        }
         self.expect_semi_after("concept definition");
         self.ext_name_span(c, Loc::INVALID, name_span);
         self.ext_finish(&[c], begin);
@@ -948,8 +970,9 @@ impl Parser<'_, '_> {
     fn parse_type_param_default(&mut self, make: impl FnOnce(&mut Self) -> DeclId) -> bool {
         let default = self.parse_type_param_default_arg();
         let p = make(self);
-        if let Ok(Some((t, eq, at))) = default {
-            self.s.act_on_template_param_default(p, TemplateArg::ty(t), eq, at);
+        if let Ok(Some(d)) = default {
+            self.s.act_on_template_param_default(p, TemplateArg::ty(d.ty), d.eq, d.at);
+            self.s.note_default_arg_region(p, d.def_lo, d.def_hi);
         }
         self.s.act_on_template_param_end(p);
         self.ext_tparam = Some(p);
@@ -957,24 +980,31 @@ impl Parser<'_, '_> {
     }
 
     /// `= type-id`: `Ok(None)` when there is none, `Err` when it failed
-    /// (diagnosed); else the type, the `=` and the type's location.
-    fn parse_type_param_default_arg(&mut self) -> Result<Option<(QualType, Loc, Loc)>, ()> {
+    /// (diagnosed); else the type, the `=`, the type's location, and the
+    /// written-ref span `[lo, hi)`.
+    fn parse_type_param_default_arg(&mut self) -> Result<Option<TypeParamDefault>, ()> {
         let Some(eq) = self.eat(Punct::Equal) else {
             return Ok(None);
         };
+        let def_lo = self.s.written_ref_len();
         // The default argument's location (clang's diagnostics point there).
         let at = self.loc();
-        let t = self
+        let ty = self
             .with_greater_op(false, |p| p.parse_type_id_into(None, DeclSite::TypeParamDefault))
             .ok_or(())?;
-        Ok(Some((t, eq, at)))
+        let def_hi = self.s.written_ref_len();
+        Ok(Some(TypeParamDefault { ty, eq, at, def_lo, def_hi }))
     }
 
     /// `C ...? T? (= type-id)?`: a constrained type parameter
     /// ([temp.param]/4).
     fn parse_constrained_param(&mut self, concept: DeclId) -> bool {
         let loc = self.loc();
+        let c_lo = self.s.written_ref_len();
         let Some((_, args, valid)) = self.parse_type_constraint(true) else { return false };
+        if valid {
+            self.s.note_head_constraint_span(c_lo);
+        }
         let (pack, name, at) = self.parse_param_pack_and_name();
         // An invalid type-constraint (diagnosed) leaves the parameter
         // unconstrained, so its uses are not reported again.
@@ -1047,6 +1077,7 @@ impl Parser<'_, '_> {
     fn parse_template_template_param(&mut self) -> bool {
         let tloc = self.bump().span.lo;
         let Some(l_angle) = self.expect(Punct::Less) else { return false };
+        let ttp_lo = self.s.written_ref_len();
         self.s.act_on_template_template_params_start(tloc, l_angle);
         let r_angle = self.parse_template_param_list_tail();
         let requires = if self.at_kw(Kw::Requires) {
@@ -1056,6 +1087,7 @@ impl Parser<'_, '_> {
             None
         };
         let params = self.s.act_template_head(requires, r_angle);
+        let ttp_hi = self.s.written_ref_len();
         let mut keyless = false;
         let mut kind = (TtpKind::Type, Loc::INVALID);
         let typename_kw = match self.kw() {
@@ -1113,6 +1145,7 @@ impl Parser<'_, '_> {
         }
         let (pack, name, at) = self.parse_param_pack_and_name();
         let p = self.s.act_on_template_template_param(params, typename_kw, pack, name, at);
+        self.s.note_head_ttp_span(ttp_lo, ttp_hi, p);
         if kind.0 != TtpKind::Type {
             self.s.act_on_ttp_kind(p, kind.0, kind.1);
         }
@@ -1161,10 +1194,15 @@ impl Parser<'_, '_> {
     /// A variable template or concept is, at clang compatibility 22, a
     /// template argument of the wrong kind (clang 22 parses it as a
     /// template name for P2841's template template parameters).
+    #[allow(
+        clippy::too_many_lines,
+        reason = "parses default template template argument and region"
+    )]
     fn parse_template_template_param_default(&mut self, p: DeclId) -> bool {
         let Some(eq) = self.eat(Punct::Equal) else {
             return true;
         };
+        let def_lo = self.s.written_ref_len();
         // The default argument's location (clang's diagnostics point there).
         let at = self.loc();
         // An invalid qualifier (`K::x` with `K` a class template) was
@@ -1270,6 +1308,8 @@ impl Parser<'_, '_> {
             self.s.note_written_template_arg(span, TemplateArg::template(tn), link, lookup);
         }
         self.s.act_on_template_param_default(p, TemplateArg::template(tn), eq, at);
+        let def_hi = self.s.written_ref_len();
+        self.s.note_default_arg_region(p, def_lo, def_hi);
         true
     }
 
@@ -1277,6 +1317,7 @@ impl Parser<'_, '_> {
     /// ([temp.param]/2).
     fn parse_non_type_param(&mut self) -> bool {
         let start = self.loc();
+        let nttp_lo = self.s.written_ref_len();
         // [dcl.type.general]/3: clang's `IsTemplateParamOrArg`.
         self.next_tag_site = Some(kiln_sema::TagSite::TypeSpecifier);
         let ds = self.parse_decl_specifiers(DeclaratorContext::Prototype);
@@ -1304,6 +1345,7 @@ impl Parser<'_, '_> {
             pack = true;
         }
         let mut info = self.s.act_on_param_declarator(&ds, &d);
+        let nttp_hi = self.s.written_ref_len();
         // An unnamed parameter is located where its name would be
         // (clang's identifier location of an abstract declarator).
         if info.name.is_none() {
@@ -1315,6 +1357,7 @@ impl Parser<'_, '_> {
         // in the default precede it (spec/ast.md §4.6).
         let mut default = None;
         if let Some(eq) = self.eat(Punct::Equal) {
+            let def_lo = self.s.written_ref_len();
             let at = self.loc();
             // P2308R1: a braced-init-list default ([temp.param]/12).
             let e = if self.at(Punct::LBrace) {
@@ -1322,15 +1365,18 @@ impl Parser<'_, '_> {
             } else {
                 self.with_greater_op(false, Self::parse_constant_expr)
             };
+            let def_hi = self.s.written_ref_len();
             match e {
-                Some(e) => default = Some((e, eq, at)),
+                Some(e) => default = Some((e, eq, at, def_lo, def_hi)),
                 None => ok = false,
             }
         }
         let p = self.s.act_on_non_type_template_param(&info, pack);
-        if let Some((e, eq, at)) = default {
+        self.s.note_head_nttp_span(nttp_lo, nttp_hi, p);
+        if let Some((e, eq, at, def_lo, def_hi)) = default {
             let a = self.s.builder().template_arg_expr(e);
             self.s.act_on_template_param_default(p, a, eq, at);
+            self.s.note_default_arg_region(p, def_lo, def_hi);
         }
         // Its name is not in scope in its own default
         // ([basic.scope.pdecl]/9).
@@ -1888,7 +1934,12 @@ impl Parser<'_, '_> {
                 self.set_decltype_scope(qual, loc);
             }
         } else if self.at_splice() && self.decltype_scope_end(self.pos()).is_none() {
-            return self.parse_splice_type();
+            // A bare splice has no terminal type name. Preserve the
+            // cursor across names parsed inside its operand.
+            let previous_type_name = self.last_tname;
+            let ty = self.parse_splice_type();
+            self.last_tname = previous_type_name;
+            return ty;
         }
         let Ok(qual) = self.parse_nested_name_nns() else {
             // clang annotates the whole (invalid) typename-specifier: the

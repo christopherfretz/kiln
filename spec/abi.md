@@ -1084,6 +1084,19 @@ points, thunks and method indices are clang's.
   classes in first-mangle order instead; kiln uses declaration order
   for those too, which differs only when a later same-named class is
   mangled first. `tests/codegen/local_class_template.cpp` checks this.
+- **Typedef-named unnamed local classes** (WP-4122): function-local
+  unnamed classes with a `typedef` name for linkage participate in the
+  function's shared unnamed-tag numbering (`unnamed_tag_ctx`), so a
+  subsequent unnamed local class gets `Ut0_` and a subsequent
+  typedef-named unnamed local class gets the shared unnamed-tag
+  discriminator `_<n>` (`tests/mangle/local_anon_multi.cpp`). Template
+  instantiation suppression (`Ut_` vs `1L` inside instantiated
+  typedef-named local classes) is tracked separately in WP-4263
+  (`tests/conformance/temp.deduct/local-anon-class-template-mangle-ir.cpp`,
+  xfail), and alias-named unnamed classes `using L = struct { ... };` are
+  tracked separately in WP-4237
+  (`tests/conformance/temp.deduct/alias-anon-local-class-mangle-ir.cpp`,
+  xfail).
 
 ### 8.11 Landed (WP-140): inline-asm target rules (`asm.rs`)
 Per-target (aarch64, x86_64) data and checks behind clang's `TargetInfo`
@@ -1633,6 +1646,18 @@ trip through llvm-cxxfilt / c++filt),
 `tests/conformance/temp.over.link/expression-kinds-two-units-run.cpp`,
 `crates/kiln_driver/tests/codegen.rs::unmangleable_kinds_are_clangs_errors`.
 
+- **Dependent and instantiation-dependent `noexcept(...)` and alias-template
+  NTTP types** (WP-4211): in C++17+, `Mangler::function_type` encodes
+  both value-dependent `ExcSpec::DependentNoexcept` (via `expr_origin`)
+  and non-dependent instantiation-dependent `ExcSpec::NoexceptExpr`
+  (preserving canonical `Nothrow`/throwing type identity) as
+  `DO <expression> E`. `Mangler::ty` and `member_pointer` desugar outer
+  sugar and skip canonicalization when the resulting node is
+  `INSTANTIATION_DEPENDENT` and not `DEPENDENT`, pushing an unmatchable
+  `Sub::Opaque` slot so e.g. `template<class T, void_t<typename T::X>* P =
+  nullptr>` mangles `TnPvLPv0E` without substituting the literal's type.
+  Checked by `tests/mangle/noexcept_inst_dep.cpp`.
+
 ### 8.16 Landed (WP-204): constrained templates (`mangle/constraint.rs`)
 clang 19's mangling of C++20 constraints (cxx-abi #24, #47), checked by
 `tests/mangle/constraints.cpp` (86 symbols, both triples):
@@ -1885,7 +1910,18 @@ a named module has module linkage, not internal (P2788).
 (not emitted yet). Tested differentially against clang by
 `crates/kiln_codegen/tests/mangle_vs_clang.rs` over
 `tests/mangle/modules.cpp` and `tests/mangle/module_partition.cpp`
-(target-neutral; no `check-x86_64` golden is needed).
+(target-neutral; no `check-x86_64` golden is needed). Unique-external
+entities whose own type mentions an anonymous-namespace or no-linkage
+type (including functions and function/variable template patterns in
+private module fragments, WP-4144) also omit the module prefix, whereas
+a module-linkage template instantiated with such a type argument keeps
+it; and under `-fclang-compat=22` (the default) in named module units,
+dynamic global variable initializer functions (`__cxx_global_var_init`)
+are deferred until after top-level declarations and before
+`emit_deferred` so internal `$_N` lambda ordinals match clang 22, while
+`-fclang-compat=19` preserves declaration-order emission matching clang
+19 (`modules_bmi::wp4144_module_anon_param_and_internal_lambda_ordinals`,
+`modules_bmi::wp4144_compat19_preserves_declaration_order_lambda_ordinals`).
 
 ### 8.20 Landed (WP-373): standard abbreviations, tagged inline namespaces
 - **Standard abbreviations** (Itanium `<substitution>`, clang

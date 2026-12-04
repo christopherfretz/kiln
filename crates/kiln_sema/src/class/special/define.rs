@@ -1906,7 +1906,7 @@ impl Sema<'_, '_> {
         };
         let a0 = addr(self, to, vp);
         let a1 = addr(self, from, cvp);
-        let size = crate::target::size_align(&self.ast, ty, &self.abi).map_or(0, |x| x.0);
+        let size = self.query_type_size_align_ref(ty).map_or(0, |x| x.0);
         let size_t = self.size_type();
         let a2 = self.builder().int_literal(size_t, size, Radix::Decimal, loc);
         let call = self.builder().call(

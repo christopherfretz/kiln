@@ -38,6 +38,8 @@ use kiln_ast::ids::{ArgListId, TypeId};
 use kiln_source::fx::FxHasher;
 use kiln_source::{FileId, SourceManager};
 
+mod written_declared;
+
 /// What a test does with the AST at the end of its translation unit.
 type Check = Box<dyn FnOnce(&mut Ast, &SourceManager, Option<FileId>)>;
 

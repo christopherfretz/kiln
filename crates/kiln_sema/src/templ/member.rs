@@ -132,6 +132,7 @@ impl Substituter<'_, '_, '_> {
             arg_locs,
             loc,
             range: kiln_source::Span::new(loc, loc),
+            arg_refs: (0, 0),
         });
         let saved_defer = if defer {
             std::mem::replace(&mut self.sema.inst.deferring_init, true)
@@ -197,6 +198,7 @@ impl Substituter<'_, '_, '_> {
                 arg_locs: Vec::new(),
                 loc,
                 range: kiln_source::Span::new(loc, loc),
+                arg_refs: (0, 0),
             }));
         };
         if info.kind != kiln_ast::templates::SpecKind::ExplicitSpecialization
@@ -219,6 +221,7 @@ impl Substituter<'_, '_, '_> {
             arg_locs,
             loc,
             range: kiln_source::Span::new(loc, loc),
+            arg_refs: (0, 0),
         }))
     }
 
@@ -240,6 +243,12 @@ impl Substituter<'_, '_, '_> {
             return Err(SubstFail);
         };
         let Some(new_tmpl) = self.sema.template_of(new_pattern) else { return Err(SubstFail) };
+        let spec_before = self
+            .sema
+            .ast
+            .written_refs
+            .subst_keys_on()
+            .then(|| self.sema.ast.written_refs.spec_len_raw());
         self.open_substituted_head(params)?;
         let r = (|| {
             let list = self.sema.templ.heads.last().and_then(|h| h.list).ok_or(SubstFail)?;
@@ -302,6 +311,9 @@ impl Substituter<'_, '_, '_> {
                 && let Ok(w) = self.args(w, n.loc())
             {
                 self.sema.ast.templates.set_args_as_written(p, w, false);
+            }
+            if let Some(before) = spec_before {
+                self.sema.capture_member_partial_outer_bound(p, m, before);
             }
             // Its constraints stay the original's, checked with this
             // specialization's levels outside its own (as for a member
@@ -404,6 +416,7 @@ impl Substituter<'_, '_, '_> {
             invented: false,
             uses: None,
             refs: (0, 0),
+            region_spans: Vec::new(),
         });
         let mut s = Scope::new(ScopeKind::TemplateParams, None);
         for &p in &params {
@@ -441,6 +454,7 @@ impl Substituter<'_, '_, '_> {
             invented: false,
             uses: None,
             refs: (0, 0),
+            region_spans: Vec::new(),
         });
         let mut s = Scope::new(ScopeKind::TemplateParams, None);
         for &p in &params {

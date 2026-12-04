@@ -988,7 +988,7 @@ impl Parser<'_, '_> {
         }
         let open = self.bump().span.lo;
         self.annotate_decltype_scope_here();
-        let (is_type, ambiguous) = self.is_cxx_type_id_at(self.pos(), TypeIdContext::InParens);
+        let (is_type, ambiguous) = self.is_cxx_type_id(TypeIdContext::InParens);
         Some((open, is_type, ambiguous))
     }
 
@@ -2499,7 +2499,7 @@ impl Parser<'_, '_> {
         // `X<A>::name` with `name` from a specialization of `X`: the
         // qualifier is parsed first too.
         if self.template_scope_end(self.pos()).is_some() {
-            self.annotate_template_scope();
+            self.annotate_template_scope_loop();
         }
         if self.at_decltype_scope() && !self.decltype_scope_ok() {
             self.skip_failed_decltype_scope();

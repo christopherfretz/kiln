@@ -505,6 +505,7 @@ impl Sema<'_, '_> {
             self.ast.written_refs.note_pattern_node(PatternNode::Expr(x), w);
         } else if let Some(k) = keys.key {
             self.ast.written_refs.defer_subst(x, w, k);
+            self.key_scope_note_deferred(k, w, x);
         }
         let pending = if let Some(spec) = keys.spec {
             Some(PendingSpec::Row(spec))
@@ -735,6 +736,9 @@ impl Sema<'_, '_> {
     /// substituted. A guide transform can also record a miss before a
     /// concrete specialization has been formed.
     pub(crate) fn note_written_spec_miss(&mut self, at: Loc, concrete: bool) {
+        if concrete {
+            self.note_key_scope_miss();
+        }
         match self.written_spec_context() {
             Some(WrittenSpecContext::Rows(spec) | WrittenSpecContext::GuideMiss(spec)) => {
                 self.record_written_spec_miss(spec, at);
@@ -1315,6 +1319,34 @@ impl Sema<'_, '_> {
         adl: Option<AdlSet>,
         routes: Option<RouteSetId>,
     ) -> WrittenPush {
+        self.push_written_spec_with_credit(
+            w,
+            keys,
+            entity,
+            found,
+            flags,
+            how,
+            naming_class,
+            adl,
+            routes,
+            true,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments, reason = "row fields")]
+    pub(crate) fn push_written_spec_with_credit(
+        &mut self,
+        w: WrittenRefId,
+        keys: RowKeys,
+        entity: Option<DeclId>,
+        found: Option<DeclId>,
+        flags: u8,
+        how: Option<RefLookup>,
+        naming_class: Option<DeclId>,
+        adl: Option<AdlSet>,
+        routes: Option<RouteSetId>,
+        credit: bool,
+    ) -> WrittenPush {
         let r = *self.ast.written_refs.get(w);
         let builtin = flags & SPEC_BUILTIN != 0;
         let (entity, found) = if builtin { (None, None) } else { (entity, found) };
@@ -1386,7 +1418,9 @@ impl Sema<'_, '_> {
                 self.key_scope_poison(k);
                 None
             }
-            Some(k) => self.key_scope_push(k, SubstRef::of_spec(&row)).map(|i| (k, i)),
+            Some(k) => {
+                self.key_scope_push_credit(k, SubstRef::of_spec(&row), credit).map(|i| (k, i))
+            }
             None => None,
         };
         let spec = keys.spec.map(|_| {
