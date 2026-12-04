@@ -8,6 +8,13 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Added (WP-4047, WP-4068, WP-4069, WP-4309)
+
+- Exact-site namespace qualifier insertion and replacement for written
+  references. The queries return the components for a target namespace
+  when lookup preserves the found set, checking macro state at the edit
+  and refusing declaring tag uses, comments and line splices in the name.
+
 ### Added (WP-4245)
 
 - Substitution-key completeness accounts, stage 1 (`spec/ast.md` §18.14.11):
