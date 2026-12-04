@@ -14,23 +14,28 @@ extern KMu kmu;
 namespace [[clang::acquire_capability]] n_0 {} // expected-warning {{attribute only applies to functions}}
 namespace [[clang::acquire_shared_capability]] n_1 {} // expected-warning {{attribute only applies to functions}}
 template <class T> [[clang::amdgpu_kernel]] void ft_2(T); // expected-warning {{calling convention is not supported for this target}}
-namespace [[clang::exclusive_locks_required(kmu)]] n_3 {} // expected-warning {{attribute only applies to functions}}
-[[clang::ownership_returns(kmod)]] void f_4(const char *, int, int, ...);
-struct mt_5 { template <class T> [[clang::ownership_returns(kmod)]] void f(T); };
-[[clang::ownership_returns(kmod)]] void (*fv_6)(const char *, int, int, ...);
-struct fs_7 { [[clang::ownership_returns(kmod)]] static void (*s)(const char *, int, int, ...); };
-void fl_8() { [[clang::ownership_returns(kmod)]] void (*x)(const char *, int, int, ...) = 0; (void)x; }
-struct ff_9 { [[clang::ownership_returns(kmod)]] void (*m)(const char *, int, int, ...); };
-void fp_10([[clang::ownership_returns(kmod)]] void (*a)(const char *, int, int, ...));
-[[clang::ownership_returns(kmod)]] typedef void ft_11(const char *, int, int, ...);
-using fa_12 [[clang::ownership_returns(kmod)]] = void(const char *, int, int, ...);
-namespace [[clang::release_capability]] n_13 {} // expected-warning {{attribute only applies to functions}}
-namespace [[clang::release_generic_capability]] n_14 {} // expected-warning {{attribute only applies to functions}}
-namespace [[clang::release_shared_capability]] n_15 {} // expected-warning {{attribute only applies to functions}}
-namespace [[clang::requires_capability(kmu)]] n_16 {} // expected-warning {{attribute only applies to functions}}
-namespace [[clang::requires_shared_capability(kmu)]] n_17 {} // expected-warning {{attribute only applies to functions}}
-namespace [[clang::shared_locks_required(kmu)]] n_18 {} // expected-warning {{attribute only applies to functions}}
-namespace [[clang::try_acquire_capability(1, kmu)]] n_19 {} // expected-error {{attribute only applies to functions}}
-namespace [[clang::try_acquire_shared_capability(1, kmu)]] n_20 {} // expected-error {{attribute only applies to functions}}
-namespace [[clang::unlock_function]] n_21 {} // expected-warning {{attribute only applies to functions}}
-namespace [[clang::unsafe_buffer_usage]] n_22 {} // expected-warning {{attribute only applies to functions}}
+struct pv_3 {}; [[clang::argument_with_type_tag(mpi, 1, 2)]] void (pv_3::*pvm_3)(const char *, int, int, ...); // expected-error {{attribute only applies to non-K&R-style functions}}
+namespace [[clang::exclusive_locks_required(kmu)]] n_4 {} // expected-warning {{attribute only applies to functions}}
+struct pv_5 {}; [[clang::ownership_holds(kmod, 1)]] void (pv_5::*pvm_5)(const char *, int, int, ...); // expected-warning {{attribute only applies to non-K&R-style functions}}
+[[clang::ownership_returns(kmod)]] void f_6(const char *, int, int, ...);
+struct mt_7 { template <class T> [[clang::ownership_returns(kmod)]] void f(T); };
+[[clang::ownership_returns(kmod)]] void (*fv_8)(const char *, int, int, ...);
+struct fs_9 { [[clang::ownership_returns(kmod)]] static void (*s)(const char *, int, int, ...); };
+void fl_10() { [[clang::ownership_returns(kmod)]] void (*x)(const char *, int, int, ...) = 0; (void)x; }
+struct ff_11 { [[clang::ownership_returns(kmod)]] void (*m)(const char *, int, int, ...); };
+void fp_12([[clang::ownership_returns(kmod)]] void (*a)(const char *, int, int, ...));
+[[clang::ownership_returns(kmod)]] typedef void ft_13(const char *, int, int, ...);
+using fa_14 [[clang::ownership_returns(kmod)]] = void(const char *, int, int, ...);
+struct pv_15 {}; [[clang::ownership_returns(kmod)]] void (pv_15::*pvm_15)(const char *, int, int, ...); // expected-warning {{attribute only applies to non-K&R-style functions}}
+struct pv_16 {}; [[clang::ownership_takes(kmod, 1)]] void (pv_16::*pvm_16)(const char *, int, int, ...); // expected-warning {{attribute only applies to non-K&R-style functions}}
+struct pv_17 {}; [[clang::pointer_with_type_tag(mpi, 1, 2)]] void (pv_17::*pvm_17)(const char *, int, int, ...); // expected-error {{attribute only applies to non-K&R-style functions}}
+namespace [[clang::release_capability]] n_18 {} // expected-warning {{attribute only applies to functions}}
+namespace [[clang::release_generic_capability]] n_19 {} // expected-warning {{attribute only applies to functions}}
+namespace [[clang::release_shared_capability]] n_20 {} // expected-warning {{attribute only applies to functions}}
+namespace [[clang::requires_capability(kmu)]] n_21 {} // expected-warning {{attribute only applies to functions}}
+namespace [[clang::requires_shared_capability(kmu)]] n_22 {} // expected-warning {{attribute only applies to functions}}
+namespace [[clang::shared_locks_required(kmu)]] n_23 {} // expected-warning {{attribute only applies to functions}}
+namespace [[clang::try_acquire_capability(1, kmu)]] n_24 {} // expected-error {{attribute only applies to functions}}
+namespace [[clang::try_acquire_shared_capability(1, kmu)]] n_25 {} // expected-error {{attribute only applies to functions}}
+namespace [[clang::unlock_function]] n_26 {} // expected-warning {{attribute only applies to functions}}
+namespace [[clang::unsafe_buffer_usage]] n_27 {} // expected-warning {{attribute only applies to functions}}

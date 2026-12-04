@@ -19,3 +19,8 @@ struct fs_5 { [[gsl::suppress("x")]] static void (*s)(const char *, int, int, ..
 void fl_6() { [[gsl::suppress("x")]] void (*x)(const char *, int, int, ...) = 0; (void)x; }
 struct ff_7 { [[gsl::suppress("x")]] void (*m)(const char *, int, int, ...); };
 void fp_8([[gsl::suppress("x")]] void (*a)(const char *, int, int, ...));
+struct pv_9 {}; [[gsl::suppress("x")]] void (pv_9::*pvm_9)(const char *, int, int, ...);
+struct ps_10 { [[gsl::suppress("x")]] static void (ps_10::*s)(const char *, int, int, ...); };
+void pl_11() { struct L {}; [[gsl::suppress("x")]] void (L::*x)(const char *, int, int, ...) = nullptr; (void)x; }
+struct pf_12 { [[gsl::suppress("x")]] void (pf_12::*m)(const char *, int, int, ...); };
+struct pq_13 {}; void pp_13([[gsl::suppress("x")]] void (pq_13::*a)(const char *, int, int, ...));

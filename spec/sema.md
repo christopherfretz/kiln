@@ -3266,13 +3266,15 @@ instantiation unless stated.
   enum, enumerator, typedef, alias, label, statement, function / class /
   variable template, bit-field, local variable, type, member function
   template, and the variables, static data members, locals, fields,
-  parameters, typedefs and aliases of function pointer or reference type)
-  and records clang++-19's and clang++-22's diagnostics on aarch64 and
-  x86-64. The function-typed positions exist because clang's subject
-  check looks through such a type (`getFunctionType`: "non-K&R-style
-  functions" accepts a function pointer variable or typedef, `sentinel` a
-  function pointer variable); a position written in several shapes (a
-  pointer and a reference) is modelled only where the shapes agree. Such an
+  parameters, typedefs and aliases of function pointer or reference type
+  and of pointer to member function type) and records clang++-19's and
+  clang++-22's diagnostics on aarch64 and x86-64. The function-typed
+  positions exist because clang's subject check looks through such a type
+  (`getFunctionType`: "non-K&R-style functions" accepts a function pointer
+  variable or typedef, `sentinel` a function pointer variable; clang 22,
+  not 19, also looks through a pointer to member function); a position
+  written in several shapes (a pointer and a reference) is modelled only
+  where the shapes agree. Such an
   attribute becomes a transient `AttrKind::TRIAGED` node (its table row)
   that the declaration's attribute check (`check_triaged_attrs`), a type
   position or a statement checks against its cell and drops; the builder

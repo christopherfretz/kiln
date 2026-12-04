@@ -8,7 +8,8 @@ written on (a namespace, a function, a member function, a variable, a
 static data member, a field, a parameter, a class, a union, an enum, an
 enumerator, a typedef, an alias, a label, a statement, a type, a member
 function template, and the variables, fields, parameters and typedefs of
-function pointer or reference type), one per line, and clang's
+function pointer, function reference or pointer to member function
+type), one per line, and clang's
 diagnostics are mapped back to (attribute, spelling, position). Run under clang 19 and 22, for aarch64 and x86-64.
 
 Writes two files in the repository (the one this script lives in, or
@@ -101,6 +102,22 @@ POSITIONS = [
                    (f"typedef void (*fu@){FN} A;", f"[[A]] typedef void (*fu@){FN};")]),
     ("fnalias", [(f"using fa@ A = void{FN};", f"using fa@ [[A]] = void{FN};"),
                  (f"using fb@ A = void (*){FN};", f"using fb@ [[A]] = void (*){FN};")]),
+    # Pointers to member function: clang 22 looks through them as well,
+    # clang 19 does not.
+    ("mfpvar", f"struct pv@ {{}}; void (pv@::*pvm@){FN} A;",
+     f"struct pv@ {{}}; [[A]] void (pv@::*pvm@){FN};"),
+    ("mfpstatic", f"struct ps@ {{ A static void (ps@::*s){FN}; }};",
+     f"struct ps@ {{ [[A]] static void (ps@::*s){FN}; }};"),
+    ("mfplocal", f"void pl@() {{ struct L {{}}; void (L::*x){FN} A = nullptr; (void)x; }}",
+     f"void pl@() {{ struct L {{}}; [[A]] void (L::*x){FN} = nullptr; (void)x; }}"),
+    ("mfpfield", f"struct pf@ {{ void (pf@::*m){FN} A; }};",
+     f"struct pf@ {{ [[A]] void (pf@::*m){FN}; }};"),
+    ("mfpparam", f"struct pq@ {{}}; void pp@(void (pq@::*a){FN} A);",
+     f"struct pq@ {{}}; void pp@([[A]] void (pq@::*a){FN});"),
+    ("mfptypedef", f"struct pt@ {{}}; typedef void (pt@::*ptt@){FN} A;",
+     f"struct pt@ {{}}; [[A]] typedef void (pt@::*ptt@){FN};"),
+    ("mfpalias", f"struct pa@ {{}}; using paa@ A = void (pa@::*){FN};",
+     f"struct pa@ {{}}; using paa@ [[A]] = void (pa@::*){FN};"),
 ]
 # Each position as a list of (GNU form, C++11 form) shapes.
 SHAPES = [(p[0], p[1] if isinstance(p[1], list) else [(p[1], p[2])]) for p in POSITIONS]
@@ -436,7 +453,8 @@ EXPECT = {
 # subject depends on the declaration's type (or its template-ness), so
 # one accepted subject per attribute would not catch a rejects-valid.
 TYPE_DEP = {"methodtmpl", "fnvar", "fnstatic", "fnlocal", "fnfield", "fnparam", "fntypedef",
-            "fnalias"}
+            "fnalias", "mfpvar", "mfpstatic", "mfplocal", "mfpfield", "mfpparam", "mfptypedef",
+            "mfpalias"}
 SP_ORDER = [G, GS, CL, GSL]
 SP_FILE = {G: "gnu-attribute", GS: "gnu-scoped", CL: "clang-scoped", GSL: "gsl-scoped"}
 TARGET_TRIPLES = {"a64": "aarch64-unknown-linux-gnu", "x86": "x86_64-unknown-linux-gnu"}

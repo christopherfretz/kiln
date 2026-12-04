@@ -22,6 +22,13 @@ struct ff_7 { [[gnu::format_matches(printf, 1, "%d")]] void (*m)(const char *, i
 void fp_8([[gnu::format_matches(printf, 1, "%d")]] void (*a)(const char *, int, int, ...));
 [[gnu::format_matches(printf, 1, "%d")]] typedef void ft_9(const char *, int, int, ...);
 using fa_10 [[gnu::format_matches(printf, 1, "%d")]] = void(const char *, int, int, ...);
-namespace [[gnu::nonstring]] n_11 {} // expected-warning {{attribute only applies to variables and non-static data members}}
-void st_12() { [[gnu::nonstring]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[gnu::nonstring]] *ty_13; // expected-error {{attribute cannot be applied to types}}
+struct pv_11 {}; [[gnu::format_matches(printf, 1, "%d")]] void (pv_11::*pvm_11)(const char *, int, int, ...);
+struct ps_12 { [[gnu::format_matches(printf, 1, "%d")]] static void (ps_12::*s)(const char *, int, int, ...); };
+void pl_13() { struct L {}; [[gnu::format_matches(printf, 1, "%d")]] void (L::*x)(const char *, int, int, ...) = nullptr; (void)x; }
+struct pf_14 { [[gnu::format_matches(printf, 1, "%d")]] void (pf_14::*m)(const char *, int, int, ...); };
+struct pq_15 {}; void pp_15([[gnu::format_matches(printf, 1, "%d")]] void (pq_15::*a)(const char *, int, int, ...));
+struct pt_16 {}; [[gnu::format_matches(printf, 1, "%d")]] typedef void (pt_16::*ptt_16)(const char *, int, int, ...);
+struct pa_17 {}; using paa_17 [[gnu::format_matches(printf, 1, "%d")]] = void (pa_17::*)(const char *, int, int, ...);
+namespace [[gnu::nonstring]] n_18 {} // expected-warning {{attribute only applies to variables and non-static data members}}
+void st_19() { [[gnu::nonstring]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[gnu::nonstring]] *ty_20; // expected-error {{attribute cannot be applied to types}}

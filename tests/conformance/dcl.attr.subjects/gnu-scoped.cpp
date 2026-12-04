@@ -21,13 +21,17 @@ int [[gnu::nocommon]] *ty_6; // expected-error {{attribute cannot be applied to 
 struct fs_8 { [[gnu::nocommon]] static void (*s)(const char *, int, int, ...); };
 void fl_9() { [[gnu::nocommon]] void (*x)(const char *, int, int, ...) = 0; (void)x; }
 void fp_10([[gnu::nocommon]] void (*a)(const char *, int, int, ...));
-namespace [[gnu::sentinel]] n_11 {} // expected-warning {{attribute only applies to functions, methods and blocks}}
-[[gnu::sentinel]] void f_12(const char *, int, int, ...);
-void st_13() { [[gnu::sentinel]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[gnu::sentinel]] *ty_14; // expected-error {{attribute cannot be applied to types}}
-struct fs_15 { [[gnu::sentinel]] static void (*s)(const char *, int, int, ...); };
-void fl_16() { [[gnu::sentinel]] void (*x)(const char *, int, int, ...) = 0; (void)x; }
-namespace [[gnu::warn_unused]] n_17 {} // expected-warning {{attribute only applies to structs, unions, and classes}}
-struct [[gnu::warn_unused]] s_18 {};
-void st_19() { [[gnu::warn_unused]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[gnu::warn_unused]] *ty_20; // expected-error {{attribute cannot be applied to types}}
+struct pv_11 {}; [[gnu::nocommon]] void (pv_11::*pvm_11)(const char *, int, int, ...);
+struct ps_12 { [[gnu::nocommon]] static void (ps_12::*s)(const char *, int, int, ...); };
+void pl_13() { struct L {}; [[gnu::nocommon]] void (L::*x)(const char *, int, int, ...) = nullptr; (void)x; }
+struct pq_14 {}; void pp_14([[gnu::nocommon]] void (pq_14::*a)(const char *, int, int, ...));
+namespace [[gnu::sentinel]] n_15 {} // expected-warning {{attribute only applies to functions, methods and blocks}}
+[[gnu::sentinel]] void f_16(const char *, int, int, ...);
+void st_17() { [[gnu::sentinel]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[gnu::sentinel]] *ty_18; // expected-error {{attribute cannot be applied to types}}
+struct fs_19 { [[gnu::sentinel]] static void (*s)(const char *, int, int, ...); };
+void fl_20() { [[gnu::sentinel]] void (*x)(const char *, int, int, ...) = 0; (void)x; }
+namespace [[gnu::warn_unused]] n_21 {} // expected-warning {{attribute only applies to structs, unions, and classes}}
+struct [[gnu::warn_unused]] s_22 {};
+void st_23() { [[gnu::warn_unused]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[gnu::warn_unused]] *ty_24; // expected-error {{attribute cannot be applied to types}}

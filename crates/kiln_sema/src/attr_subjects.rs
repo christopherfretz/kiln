@@ -20,6 +20,7 @@ use crate::Sema;
 use kiln_ast::attr::{AttrKind, AttrNode};
 use kiln_ast::decl::{DeclKind, TagKind};
 use kiln_ast::ids::{AttrId, DeclId};
+use kiln_ast::types::TypeKind;
 use kiln_diag::DiagId;
 
 #[path = "attr_subject_table.rs"]
@@ -107,6 +108,21 @@ pub(crate) enum Pos {
     FnTypedef,
     /// An alias-declaration of a function or function pointer type.
     FnAlias,
+    /// A [`Pos::Var`] of pointer to member function type (clang 22 looks
+    /// through it, clang 19 does not).
+    MfpVar,
+    /// A static data member of pointer to member function type.
+    MfpStaticMember,
+    /// A [`Pos::Local`] of pointer to member function type.
+    MfpLocal,
+    /// A non-static data member of pointer to member function type.
+    MfpField,
+    /// A parameter of pointer to member function type.
+    MfpParam,
+    /// A typedef of a pointer to member function type.
+    MfpTypedef,
+    /// An alias-declaration of a pointer to member function type.
+    MfpAlias,
 }
 
 /// What clang does with an attribute on a [`Pos`].
@@ -217,7 +233,24 @@ impl Sema<'_, '_> {
         // clang's `getFunctionType` looks through the declaration's type:
         // a variable, field, parameter or typedef of function (pointer or
         // reference) type has its own positions.
-        if templ || self.decl_function_type(d, kind).is_none() {
+        if templ {
+            return Some(pos);
+        }
+        // A pointer to member function (kept out of `decl_function_type`,
+        // which `[[nodiscard]]` also asks).
+        if self.decl_member_function_pointer(d, kind) {
+            return Some(match pos {
+                Pos::Var => Pos::MfpVar,
+                Pos::StaticMember => Pos::MfpStaticMember,
+                Pos::Local => Pos::MfpLocal,
+                Pos::Field => Pos::MfpField,
+                Pos::Param => Pos::MfpParam,
+                Pos::Typedef => Pos::MfpTypedef,
+                Pos::Alias => Pos::MfpAlias,
+                other => other,
+            });
+        }
+        if self.decl_function_type(d, kind).is_none() {
             return Some(pos);
         }
         Some(match pos {
@@ -230,6 +263,15 @@ impl Sema<'_, '_> {
             Pos::Alias => Pos::FnAlias,
             other => other,
         })
+    }
+
+    /// Whether the type of `d` (a typedef's underlying type) is a pointer
+    /// to member function.
+    fn decl_member_function_pointer(&self, d: DeclId, kind: DeclKind) -> bool {
+        let Some(ty) = self.decl_value_type(d, kind) else { return false };
+        let t = &self.ast.types;
+        t.canonical_kind(ty) == TypeKind::MemberPointer
+            && t.pointee(ty).is_some_and(|p| t.is_function(p))
     }
 
     /// [`Sema::subject_pos`] by declaration kind alone (`templ`: `d`
@@ -359,7 +401,7 @@ mod tests {
         assert!(rows.windows(2).all(|w| (w[0].name, w[0].mask) < (w[1].name, w[1].mask)));
         for r in rows {
             let cells: Vec<&str> = r.cells.split(' ').collect();
-            assert_eq!(cells.len(), Pos::FnAlias as usize + 1, "{}", r.name);
+            assert_eq!(cells.len(), Pos::MfpAlias as usize + 1, "{}", r.name);
             for c in cells {
                 match Cell::decode(c) {
                     Some(Cell::Warn(i) | Cell::Error(i)) => {

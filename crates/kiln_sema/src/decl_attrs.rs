@@ -1715,7 +1715,7 @@ impl Sema<'_, '_> {
 
     /// The declared type of a value declaration, or a typedef's
     /// underlying type.
-    fn decl_value_type(&self, d: DeclId, kind: DeclKind) -> Option<QualType> {
+    pub(crate) fn decl_value_type(&self, d: DeclId, kind: DeclKind) -> Option<QualType> {
         if matches!(kind, DeclKind::Typedef | DeclKind::TypeAlias) {
             return self.ast.decls.typedef(d).map(|t| t.underlying);
         }

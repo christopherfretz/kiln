@@ -24,498 +24,544 @@ struct mt_10 { template <class T> [[clang::acquire_handle("x")]] void f(T); };
 void fp_11([[clang::acquire_handle("x")]] void (*a)(const char *, int, int, ...));
 [[clang::acquire_handle("x")]] typedef void ft_12(const char *, int, int, ...);
 using fa_13 [[clang::acquire_handle("x")]] = void(const char *, int, int, ...);
-[[clang::acquire_shared_capability]] void f_14(const char *, int, int, ...);
-void st_15() { [[clang::acquire_shared_capability]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::acquire_shared_capability]] *ty_16; // expected-error {{attribute cannot be applied to types}}
-struct mt_17 { template <class T> [[clang::acquire_shared_capability]] void f(T); };
-namespace [[clang::allocating]] n_18 {} // expected-error {{attribute cannot be applied to a declaration}}
-void st_19() { [[clang::allocating]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-namespace [[clang::amdgpu_flat_work_group_size(1, 1)]] n_20 {} // expected-error {{attribute only applies to kernel functions}}
-void st_21() { [[clang::amdgpu_flat_work_group_size(1, 1)]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::amdgpu_flat_work_group_size(1, 1)]] *ty_22; // expected-error {{attribute cannot be applied to types}}
-[[clang::amdgpu_kernel]] void f_23(const char *, int, int, ...); // expected-warning {{calling convention is not supported for this target}}
-void st_24() { [[clang::amdgpu_kernel]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-namespace [[clang::amdgpu_max_num_work_groups(1)]] n_25 {} // expected-error {{attribute only applies to kernel functions}}
-[[clang::amdgpu_max_num_work_groups(1)]] void f_26(const char *, int, int, ...);
-void st_27() { [[clang::amdgpu_max_num_work_groups(1)]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::amdgpu_max_num_work_groups(1)]] *ty_28; // expected-error {{attribute cannot be applied to types}}
-struct mt_29 { template <class T> [[clang::amdgpu_max_num_work_groups(1)]] void f(T); };
-namespace [[clang::amdgpu_num_sgpr(1)]] n_30 {} // expected-error {{attribute only applies to kernel functions}}
-void st_31() { [[clang::amdgpu_num_sgpr(1)]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::amdgpu_num_sgpr(1)]] *ty_32; // expected-error {{attribute cannot be applied to types}}
-namespace [[clang::amdgpu_num_vgpr(1)]] n_33 {} // expected-error {{attribute only applies to kernel functions}}
-void st_34() { [[clang::amdgpu_num_vgpr(1)]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::amdgpu_num_vgpr(1)]] *ty_35; // expected-error {{attribute cannot be applied to types}}
-namespace [[clang::amdgpu_waves_per_eu(1)]] n_36 {} // expected-error {{attribute only applies to kernel functions}}
-void st_37() { [[clang::amdgpu_waves_per_eu(1)]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::amdgpu_waves_per_eu(1)]] *ty_38; // expected-error {{attribute cannot be applied to types}}
-namespace [[clang::annotate_type("x")]] n_39 {} // expected-error {{attribute cannot be applied to a declaration}}
-void st_40() { [[clang::annotate_type("x")]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::annotate_type("x")]] *ty_41;
-namespace [[clang::argument_with_type_tag(mpi, 1, 2)]] n_42 {} // expected-error {{attribute only applies to non-K&R-style functions}}
-[[clang::argument_with_type_tag(mpi, 1, 2)]] void f_43(const char *, int, int, ...);
-void st_44() { [[clang::argument_with_type_tag(mpi, 1, 2)]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::argument_with_type_tag(mpi, 1, 2)]] *ty_45; // expected-error {{attribute cannot be applied to types}}
-[[clang::argument_with_type_tag(mpi, 1, 2)]] void (*fv_46)(const char *, int, int, ...);
-struct fs_47 { [[clang::argument_with_type_tag(mpi, 1, 2)]] static void (*s)(const char *, int, int, ...); };
-void fl_48() { [[clang::argument_with_type_tag(mpi, 1, 2)]] void (*x)(const char *, int, int, ...) = 0; (void)x; }
-struct ff_49 { [[clang::argument_with_type_tag(mpi, 1, 2)]] void (*m)(const char *, int, int, ...); };
-void fp_50([[clang::argument_with_type_tag(mpi, 1, 2)]] void (*a)(const char *, int, int, ...));
-[[clang::argument_with_type_tag(mpi, 1, 2)]] typedef void ft_51(const char *, int, int, ...);
-using fa_52 [[clang::argument_with_type_tag(mpi, 1, 2)]] = void(const char *, int, int, ...);
-namespace [[clang::assert_capability]] n_53 {} // expected-warning {{attribute only applies to functions}}
-[[clang::assert_capability]] void f_54(const char *, int, int, ...);
-void st_55() { [[clang::assert_capability]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::assert_capability]] *ty_56; // expected-error {{attribute cannot be applied to types}}
-struct mt_57 { template <class T> [[clang::assert_capability]] void f(T); };
-namespace [[clang::assert_shared_capability]] n_58 {} // expected-warning {{attribute only applies to functions}}
-[[clang::assert_shared_capability]] void f_59(const char *, int, int, ...);
-void st_60() { [[clang::assert_shared_capability]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::assert_shared_capability]] *ty_61; // expected-error {{attribute cannot be applied to types}}
-struct mt_62 { template <class T> [[clang::assert_shared_capability]] void f(T); };
-namespace [[clang::availability(macos, introduced=10.1)]] n_63 {}
-void st_64() { [[clang::availability(macos, introduced=10.1)]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::availability(macos, introduced=10.1)]] *ty_65; // expected-error {{attribute cannot be applied to types}}
-struct mt_66 { template <class T> [[clang::availability(macos, introduced=10.1)]] void f(T); };
-[[clang::availability(macos, introduced=10.1)]] void (*fv_67)(const char *, int, int, ...);
-struct fs_68 { [[clang::availability(macos, introduced=10.1)]] static void (*s)(const char *, int, int, ...); };
-void fl_69() { [[clang::availability(macos, introduced=10.1)]] void (*x)(const char *, int, int, ...) = 0; (void)x; }
-struct ff_70 { [[clang::availability(macos, introduced=10.1)]] void (*m)(const char *, int, int, ...); };
-void fp_71([[clang::availability(macos, introduced=10.1)]] void (*a)(const char *, int, int, ...));
-[[clang::availability(macos, introduced=10.1)]] typedef void ft_72(const char *, int, int, ...);
-using fa_73 [[clang::availability(macos, introduced=10.1)]] = void(const char *, int, int, ...);
-namespace [[clang::available_only_in_default_eval_method]] n_74 {} // expected-error {{attribute only applies to typedefs}}
-[[clang::available_only_in_default_eval_method]] typedef int t_75;
-void st_76() { [[clang::available_only_in_default_eval_method]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::available_only_in_default_eval_method]] *ty_77; // expected-error {{attribute cannot be applied to types}}
-[[clang::available_only_in_default_eval_method]] typedef void ft_78(const char *, int, int, ...);
-using fa_79 [[clang::available_only_in_default_eval_method]] = void(const char *, int, int, ...);
-namespace [[clang::blocking]] n_80 {} // expected-error {{attribute cannot be applied to a declaration}}
-void st_81() { [[clang::blocking]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-namespace [[clang::blocks(byref)]] n_82 {}
-void st_83() { [[clang::blocks(byref)]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::blocks(byref)]] *ty_84; // expected-error {{attribute cannot be applied to types}}
-struct mt_85 { template <class T> [[clang::blocks(byref)]] void f(T); };
-void fl_86() { [[clang::blocks(byref)]] void (*x)(const char *, int, int, ...) = 0; (void)x; }
-struct ff_87 { [[clang::blocks(byref)]] void (*m)(const char *, int, int, ...); };
-[[clang::blocks(byref)]] typedef void ft_88(const char *, int, int, ...);
-using fa_89 [[clang::blocks(byref)]] = void(const char *, int, int, ...);
-namespace [[clang::callable_when("unconsumed")]] n_90 {} // expected-warning {{attribute only applies to functions}}
-struct m_91 { [[clang::callable_when("unconsumed")]] void f(const char *, int, int, ...); };
-void st_92() { [[clang::callable_when("unconsumed")]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::callable_when("unconsumed")]] *ty_93; // expected-error {{attribute cannot be applied to types}}
-struct mt_94 { template <class T> [[clang::callable_when("unconsumed")]] void f(T); };
-namespace [[clang::called_once]] n_95 {} // expected-warning {{attribute ignored}}
-int [[clang::called_once]] *ty_96; // expected-error {{attribute cannot be applied to types}}
-namespace [[clang::capability("mutex")]] n_97 {} // expected-error {{attribute only applies to structs, unions, classes, and typedefs}}
-struct [[clang::capability("mutex")]] s_98 {};
-void st_99() { [[clang::capability("mutex")]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::capability("mutex")]] *ty_100; // expected-error {{attribute cannot be applied to types}}
-[[clang::capability("mutex")]] typedef void ft_101(const char *, int, int, ...);
-using fa_102 [[clang::capability("mutex")]] = void(const char *, int, int, ...);
-namespace [[clang::cf_audited_transfer]] n_103 {} // expected-error {{attribute only applies to functions}}
-[[clang::cf_audited_transfer]] void f_104(const char *, int, int, ...);
-void st_105() { [[clang::cf_audited_transfer]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::cf_audited_transfer]] *ty_106; // expected-error {{attribute cannot be applied to types}}
-struct mt_107 { template <class T> [[clang::cf_audited_transfer]] void f(T); };
-namespace [[clang::cf_consumed]] n_108 {} // expected-warning {{attribute only applies to parameters}}
-void st_109() { [[clang::cf_consumed]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::cf_consumed]] *ty_110; // expected-error {{attribute cannot be applied to types}}
-namespace [[clang::cf_returns_not_retained]] n_111 {} // expected-warning {{attribute only applies to functions, methods, and parameters}}
-void st_112() { [[clang::cf_returns_not_retained]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::cf_returns_not_retained]] *ty_113; // expected-error {{attribute cannot be applied to types}}
-namespace [[clang::cf_returns_retained]] n_114 {} // expected-warning {{attribute only applies to functions, methods, and parameters}}
-void st_115() { [[clang::cf_returns_retained]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::cf_returns_retained]] *ty_116; // expected-error {{attribute cannot be applied to types}}
-namespace [[clang::cf_unknown_transfer]] n_117 {} // expected-error {{attribute only applies to functions}}
-[[clang::cf_unknown_transfer]] void f_118(const char *, int, int, ...);
-void st_119() { [[clang::cf_unknown_transfer]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::cf_unknown_transfer]] *ty_120; // expected-error {{attribute cannot be applied to types}}
-struct mt_121 { template <class T> [[clang::cf_unknown_transfer]] void f(T); };
-namespace [[clang::clspv_libclc_builtin]] n_122 {} // expected-warning {{attribute only applies to functions}}
-[[clang::clspv_libclc_builtin]] void f_123(const char *, int, int, ...);
-void st_124() { [[clang::clspv_libclc_builtin]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::clspv_libclc_builtin]] *ty_125; // expected-error {{attribute cannot be applied to types}}
-struct mt_126 { template <class T> [[clang::clspv_libclc_builtin]] void f(T); };
-namespace [[clang::consumable(unconsumed)]] n_127 {} // expected-warning {{attribute only applies to classes}}
-struct [[clang::consumable(unconsumed)]] s_128 {};
-void st_129() { [[clang::consumable(unconsumed)]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::consumable(unconsumed)]] *ty_130; // expected-error {{attribute cannot be applied to types}}
-namespace [[clang::consumable_auto_cast_state]] n_131 {} // expected-warning {{attribute only applies to classes}}
-struct [[clang::consumable_auto_cast_state]] s_132 {};
-void st_133() { [[clang::consumable_auto_cast_state]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::consumable_auto_cast_state]] *ty_134; // expected-error {{attribute cannot be applied to types}}
-namespace [[clang::consumable_set_state_on_read]] n_135 {} // expected-warning {{attribute only applies to classes}}
-struct [[clang::consumable_set_state_on_read]] s_136 {};
-void st_137() { [[clang::consumable_set_state_on_read]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::consumable_set_state_on_read]] *ty_138; // expected-error {{attribute cannot be applied to types}}
-namespace [[clang::coro_disable_lifetimebound]] n_139 {} // expected-warning {{attribute only applies to functions}}
-[[clang::coro_disable_lifetimebound]] void f_140(const char *, int, int, ...);
-void st_141() { [[clang::coro_disable_lifetimebound]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::coro_disable_lifetimebound]] *ty_142; // expected-error {{attribute cannot be applied to types}}
-struct mt_143 { template <class T> [[clang::coro_disable_lifetimebound]] void f(T); };
-namespace [[clang::coro_lifetimebound]] n_144 {} // expected-warning {{attribute only applies to classes}}
-struct [[clang::coro_lifetimebound]] s_145 {};
-void st_146() { [[clang::coro_lifetimebound]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::coro_lifetimebound]] *ty_147; // expected-error {{attribute cannot be applied to types}}
-namespace [[clang::coro_return_type]] n_148 {} // expected-warning {{attribute only applies to classes}}
-struct [[clang::coro_return_type]] s_149 {};
-void st_150() { [[clang::coro_return_type]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::coro_return_type]] *ty_151; // expected-error {{attribute cannot be applied to types}}
-namespace [[clang::coro_wrapper]] n_152 {} // expected-warning {{attribute only applies to functions}}
-[[clang::coro_wrapper]] void f_153(const char *, int, int, ...);
-void st_154() { [[clang::coro_wrapper]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::coro_wrapper]] *ty_155; // expected-error {{attribute cannot be applied to types}}
-struct mt_156 { template <class T> [[clang::coro_wrapper]] void f(T); };
-namespace [[clang::counted_by]] n_157 {} // expected-warning {{attribute ignored}}
-int [[clang::counted_by]] *ty_158;
-namespace [[clang::counted_by_or_null]] n_159 {} // expected-warning {{attribute ignored}}
-int [[clang::counted_by_or_null]] *ty_160;
-namespace [[clang::diagnose_as_builtin(__builtin_memcpy, 1, 2, 3)]] n_161 {} // expected-warning {{attribute only applies to functions}}
-void st_162() { [[clang::diagnose_as_builtin(__builtin_memcpy, 1, 2, 3)]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::diagnose_as_builtin(__builtin_memcpy, 1, 2, 3)]] *ty_163; // expected-error {{attribute cannot be applied to types}}
-namespace [[clang::enforce_read_only_placement]] n_164 {} // expected-warning {{attribute only applies to structs, unions, and classes}}
-struct [[clang::enforce_read_only_placement]] s_165 {};
-void st_166() { [[clang::enforce_read_only_placement]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::enforce_read_only_placement]] *ty_167; // expected-error {{attribute cannot be applied to types}}
-namespace [[clang::enforce_tcb("x")]] n_168 {} // expected-warning {{attribute only applies to functions and Objective-C methods}}
-[[clang::enforce_tcb("x")]] void f_169(const char *, int, int, ...);
-void st_170() { [[clang::enforce_tcb("x")]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::enforce_tcb("x")]] *ty_171; // expected-error {{attribute cannot be applied to types}}
-struct mt_172 { template <class T> [[clang::enforce_tcb("x")]] void f(T); };
-namespace [[clang::enforce_tcb_leaf("x")]] n_173 {} // expected-warning {{attribute only applies to functions and Objective-C methods}}
-[[clang::enforce_tcb_leaf("x")]] void f_174(const char *, int, int, ...);
-void st_175() { [[clang::enforce_tcb_leaf("x")]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::enforce_tcb_leaf("x")]] *ty_176; // expected-error {{attribute cannot be applied to types}}
-struct mt_177 { template <class T> [[clang::enforce_tcb_leaf("x")]] void f(T); };
-[[clang::exclusive_locks_required(kmu)]] void f_178(const char *, int, int, ...);
-void st_179() { [[clang::exclusive_locks_required(kmu)]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::exclusive_locks_required(kmu)]] *ty_180; // expected-error {{attribute cannot be applied to types}}
-struct mt_181 { template <class T> [[clang::exclusive_locks_required(kmu)]] void f(T); };
-namespace [[clang::external_source_symbol(language="Swift")]] n_182 {}
-void st_183() { [[clang::external_source_symbol(language="Swift")]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::external_source_symbol(language="Swift")]] *ty_184; // expected-error {{attribute cannot be applied to types}}
-struct mt_185 { template <class T> [[clang::external_source_symbol(language="Swift")]] void f(T); };
-[[clang::external_source_symbol(language="Swift")]] void (*fv_186)(const char *, int, int, ...);
-struct fs_187 { [[clang::external_source_symbol(language="Swift")]] static void (*s)(const char *, int, int, ...); };
-void fl_188() { [[clang::external_source_symbol(language="Swift")]] void (*x)(const char *, int, int, ...) = 0; (void)x; }
-struct ff_189 { [[clang::external_source_symbol(language="Swift")]] void (*m)(const char *, int, int, ...); };
-void fp_190([[clang::external_source_symbol(language="Swift")]] void (*a)(const char *, int, int, ...));
-[[clang::external_source_symbol(language="Swift")]] typedef void ft_191(const char *, int, int, ...);
-using fa_192 [[clang::external_source_symbol(language="Swift")]] = void(const char *, int, int, ...);
-namespace [[clang::guarded_var]] n_193 {} // expected-warning {{attribute only applies to non-static data members and global variables}}
-[[clang::guarded_var]] int v_194;
-void st_195() { [[clang::guarded_var]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::guarded_var]] *ty_196; // expected-error {{attribute cannot be applied to types}}
-[[clang::guarded_var]] void (*fv_197)(const char *, int, int, ...);
-struct fs_198 { [[clang::guarded_var]] static void (*s)(const char *, int, int, ...); };
-struct ff_199 { [[clang::guarded_var]] void (*m)(const char *, int, int, ...); };
-namespace [[clang::ibaction]] n_200 {} // expected-warning {{attribute only applies to Objective-C instance methods}}
-void st_201() { [[clang::ibaction]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::ibaction]] *ty_202; // expected-error {{attribute cannot be applied to types}}
-namespace [[clang::iboutlet]] n_203 {} // expected-warning {{attribute can only be applied to instance variables or properties}}
-void st_204() { [[clang::iboutlet]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::iboutlet]] *ty_205; // expected-error {{attribute cannot be applied to types}}
-namespace [[clang::iboutletcollection]] n_206 {} // expected-warning {{attribute can only be applied to instance variables or properties}}
-void st_207() { [[clang::iboutletcollection]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::iboutletcollection]] *ty_208; // expected-error {{attribute cannot be applied to types}}
-namespace [[clang::mig_server_routine]] n_209 {} // expected-warning {{attribute only applies to functions, Objective-C methods, and blocks}}
-void st_210() { [[clang::mig_server_routine]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::mig_server_routine]] *ty_211; // expected-error {{attribute cannot be applied to types}}
-namespace [[clang::no_thread_safety_analysis]] n_212 {} // expected-warning {{attribute only applies to functions}}
-[[clang::no_thread_safety_analysis]] void f_213(const char *, int, int, ...);
-void st_214() { [[clang::no_thread_safety_analysis]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::no_thread_safety_analysis]] *ty_215; // expected-error {{attribute cannot be applied to types}}
-struct mt_216 { template <class T> [[clang::no_thread_safety_analysis]] void f(T); };
-namespace [[clang::noderef]] n_217 {}
-[[clang::noderef]] void f_218(const char *, int, int, ...); // expected-warning {{attribute ignored}}
-void st_219() { [[clang::noderef]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-namespace [[clang::nonallocating]] n_220 {} // expected-error {{attribute cannot be applied to a declaration}}
-void st_221() { [[clang::nonallocating]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-namespace [[clang::nonblocking]] n_222 {} // expected-error {{attribute cannot be applied to a declaration}}
-void st_223() { [[clang::nonblocking]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-namespace [[clang::ns_consumed]] n_224 {} // expected-warning {{attribute only applies to parameters}}
-void st_225() { [[clang::ns_consumed]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::ns_consumed]] *ty_226; // expected-error {{attribute cannot be applied to types}}
-namespace [[clang::ns_consumes_self]] n_227 {} // expected-warning {{attribute only applies to Objective-C methods}}
-void st_228() { [[clang::ns_consumes_self]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::ns_consumes_self]] *ty_229; // expected-error {{attribute cannot be applied to types}}
-namespace [[clang::ns_returns_autoreleased]] n_230 {} // expected-warning {{attribute only applies to functions and methods}}
-void st_231() { [[clang::ns_returns_autoreleased]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::ns_returns_autoreleased]] *ty_232; // expected-error {{attribute cannot be applied to types}}
-namespace [[clang::ns_returns_not_retained]] n_233 {} // expected-warning {{attribute only applies to functions and methods}}
-void st_234() { [[clang::ns_returns_not_retained]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::ns_returns_not_retained]] *ty_235; // expected-error {{attribute cannot be applied to types}}
-namespace [[clang::ns_returns_retained]] n_236 {} // expected-warning {{attribute only applies to functions and methods}}
-void st_237() { [[clang::ns_returns_retained]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-namespace [[clang::objc_arc_weak_reference_unavailable]] n_238 {} // expected-error {{attribute only applies to Objective-C interfaces}}
-void st_239() { [[clang::objc_arc_weak_reference_unavailable]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::objc_arc_weak_reference_unavailable]] *ty_240; // expected-error {{attribute cannot be applied to types}}
-namespace [[clang::objc_boxable]] n_241 {} // expected-error {{attribute only applies to structs, unions, and classes}}
-struct [[clang::objc_boxable]] s_242 {};
-void st_243() { [[clang::objc_boxable]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::objc_boxable]] *ty_244; // expected-error {{attribute cannot be applied to types}}
-namespace [[clang::objc_bridge(id)]] n_245 {} // expected-error {{attribute only applies to structs, unions, classes, and typedefs}}
-struct [[clang::objc_bridge(id)]] s_246 {};
-void st_247() { [[clang::objc_bridge(id)]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::objc_bridge(id)]] *ty_248; // expected-error {{attribute cannot be applied to types}}
-namespace [[clang::objc_bridge_mutable(id)]] n_249 {} // expected-error {{attribute only applies to structs, unions, and classes}}
-struct [[clang::objc_bridge_mutable(id)]] s_250 {};
-void st_251() { [[clang::objc_bridge_mutable(id)]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::objc_bridge_mutable(id)]] *ty_252; // expected-error {{attribute cannot be applied to types}}
-namespace [[clang::objc_class_stub]] n_253 {} // expected-error {{attribute only applies to Objective-C interfaces}}
-void st_254() { [[clang::objc_class_stub]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::objc_class_stub]] *ty_255; // expected-error {{attribute cannot be applied to types}}
-namespace [[clang::objc_designated_initializer]] n_256 {} // expected-error {{attribute only applies to Objective-C methods}}
-void st_257() { [[clang::objc_designated_initializer]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::objc_designated_initializer]] *ty_258; // expected-error {{attribute cannot be applied to types}}
-namespace [[clang::objc_direct]] n_259 {} // expected-warning {{attribute ignored}}
-int [[clang::objc_direct]] *ty_260; // expected-error {{attribute cannot be applied to types}}
-namespace [[clang::objc_direct_members]] n_261 {} // expected-warning {{attribute ignored}}
-int [[clang::objc_direct_members]] *ty_262; // expected-error {{attribute cannot be applied to types}}
-namespace [[clang::objc_exception]] n_263 {} // expected-error {{attribute only applies to Objective-C interfaces}}
-void st_264() { [[clang::objc_exception]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::objc_exception]] *ty_265; // expected-error {{attribute cannot be applied to types}}
-namespace [[clang::objc_externally_retained]] n_266 {} // expected-warning {{attribute ignored}}
-int [[clang::objc_externally_retained]] *ty_267; // expected-error {{attribute cannot be applied to types}}
-namespace [[clang::objc_gc(weak)]] n_268 {} // expected-error {{attribute cannot be applied to a declaration}}
-void st_269() { [[clang::objc_gc(weak)]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::objc_gc(weak)]] *ty_270;
-namespace [[clang::objc_independent_class]] n_271 {} // expected-warning {{'objc_independent_class' attribute may be put on a typedef only; attribute is ignored}}
-void st_272() { [[clang::objc_independent_class]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::objc_independent_class]] *ty_273; // expected-error {{attribute cannot be applied to types}}
-namespace [[clang::objc_method_family(none)]] n_274 {} // expected-error {{attribute only applies to Objective-C methods}}
-void st_275() { [[clang::objc_method_family(none)]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::objc_method_family(none)]] *ty_276; // expected-error {{attribute cannot be applied to types}}
-namespace [[clang::objc_non_runtime_protocol]] n_277 {} // expected-warning {{attribute ignored}}
-int [[clang::objc_non_runtime_protocol]] *ty_278; // expected-error {{attribute cannot be applied to types}}
-namespace [[clang::objc_nonlazy_class]] n_279 {} // expected-warning {{attribute ignored}}
-int [[clang::objc_nonlazy_class]] *ty_280; // expected-error {{attribute cannot be applied to types}}
-namespace [[clang::objc_ownership(strong)]] n_281 {} // expected-error {{attribute only applies to variables}}
-void st_282() { [[clang::objc_ownership(strong)]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-template <class T> [[clang::objc_ownership(strong)]] void ft_283(T);
-struct mt_284 { template <class T> [[clang::objc_ownership(strong)]] void f(T); };
-struct fs_285 { [[clang::objc_ownership(strong)]] static void (*s)(const char *, int, int, ...); };
-void fl_286() { [[clang::objc_ownership(strong)]] void (*x)(const char *, int, int, ...) = 0; (void)x; }
-namespace [[clang::objc_precise_lifetime]] n_287 {} // expected-error {{attribute only applies to variables}}
-void st_288() { [[clang::objc_precise_lifetime]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-template <class T> [[clang::objc_precise_lifetime]] T vt_289 = T();
-int [[clang::objc_precise_lifetime]] *ty_290; // expected-error {{attribute cannot be applied to types}}
-namespace [[clang::objc_protocol_requires_explicit_implementation]] n_291 {} // expected-error {{attribute only applies to Objective-C protocols}}
-void st_292() { [[clang::objc_protocol_requires_explicit_implementation]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::objc_protocol_requires_explicit_implementation]] *ty_293; // expected-error {{attribute cannot be applied to types}}
-namespace [[clang::objc_requires_property_definitions]] n_294 {} // expected-error {{attribute only applies to Objective-C interfaces}}
-void st_295() { [[clang::objc_requires_property_definitions]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::objc_requires_property_definitions]] *ty_296; // expected-error {{attribute cannot be applied to types}}
-namespace [[clang::objc_requires_super]] n_297 {} // expected-error {{attribute only applies to Objective-C methods}}
-void st_298() { [[clang::objc_requires_super]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::objc_requires_super]] *ty_299; // expected-error {{attribute cannot be applied to types}}
-namespace [[clang::objc_returns_inner_pointer]] n_300 {} // expected-error {{attribute only applies to Objective-C methods and Objective-C properties}}
-void st_301() { [[clang::objc_returns_inner_pointer]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::objc_returns_inner_pointer]] *ty_302; // expected-error {{attribute cannot be applied to types}}
-namespace [[clang::objc_root_class]] n_303 {} // expected-error {{attribute only applies to Objective-C interfaces}}
-void st_304() { [[clang::objc_root_class]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::objc_root_class]] *ty_305; // expected-error {{attribute cannot be applied to types}}
-namespace [[clang::objc_runtime_name("x")]] n_306 {} // expected-error {{attribute only applies to Objective-C interfaces and Objective-C protocols}}
-void st_307() { [[clang::objc_runtime_name("x")]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::objc_runtime_name("x")]] *ty_308; // expected-error {{attribute cannot be applied to types}}
-namespace [[clang::objc_runtime_visible]] n_309 {} // expected-error {{attribute only applies to Objective-C interfaces}}
-void st_310() { [[clang::objc_runtime_visible]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::objc_runtime_visible]] *ty_311; // expected-error {{attribute cannot be applied to types}}
-namespace [[clang::objc_subclassing_restricted]] n_312 {} // expected-error {{attribute only applies to Objective-C interfaces}}
-void st_313() { [[clang::objc_subclassing_restricted]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::objc_subclassing_restricted]] *ty_314; // expected-error {{attribute cannot be applied to types}}
-namespace [[clang::os_consumed]] n_315 {} // expected-warning {{attribute only applies to parameters}}
-void st_316() { [[clang::os_consumed]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::os_consumed]] *ty_317; // expected-error {{attribute cannot be applied to types}}
-namespace [[clang::os_consumes_this]] n_318 {} // expected-warning {{attribute only applies to non-static member functions}}
-struct m_319 { [[clang::os_consumes_this]] void f(const char *, int, int, ...); };
-void st_320() { [[clang::os_consumes_this]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::os_consumes_this]] *ty_321; // expected-error {{attribute cannot be applied to types}}
-struct mt_322 { template <class T> [[clang::os_consumes_this]] void f(T); };
-namespace [[clang::os_returns_not_retained]] n_323 {} // expected-warning {{attribute only applies to functions, Objective-C methods, Objective-C properties, and parameters}}
-void st_324() { [[clang::os_returns_not_retained]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::os_returns_not_retained]] *ty_325; // expected-error {{attribute cannot be applied to types}}
-namespace [[clang::os_returns_retained]] n_326 {} // expected-warning {{attribute only applies to functions, Objective-C methods, Objective-C properties, and parameters}}
-void st_327() { [[clang::os_returns_retained]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::os_returns_retained]] *ty_328; // expected-error {{attribute cannot be applied to types}}
-namespace [[clang::os_returns_retained_on_non_zero]] n_329 {} // expected-warning {{attribute only applies to parameters}}
-void st_330() { [[clang::os_returns_retained_on_non_zero]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::os_returns_retained_on_non_zero]] *ty_331; // expected-error {{attribute cannot be applied to types}}
-namespace [[clang::os_returns_retained_on_zero]] n_332 {} // expected-warning {{attribute only applies to parameters}}
-void st_333() { [[clang::os_returns_retained_on_zero]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::os_returns_retained_on_zero]] *ty_334; // expected-error {{attribute cannot be applied to types}}
-namespace [[clang::ownership_holds(kmod, 1)]] n_335 {} // expected-warning {{attribute only applies to non-K&R-style functions}}
-[[clang::ownership_holds(kmod, 1)]] void f_336(const char *, int, int, ...);
-void st_337() { [[clang::ownership_holds(kmod, 1)]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::ownership_holds(kmod, 1)]] *ty_338; // expected-error {{attribute cannot be applied to types}}
-[[clang::ownership_holds(kmod, 1)]] void (*fv_339)(const char *, int, int, ...);
-struct fs_340 { [[clang::ownership_holds(kmod, 1)]] static void (*s)(const char *, int, int, ...); };
-void fl_341() { [[clang::ownership_holds(kmod, 1)]] void (*x)(const char *, int, int, ...) = 0; (void)x; }
-struct ff_342 { [[clang::ownership_holds(kmod, 1)]] void (*m)(const char *, int, int, ...); };
-void fp_343([[clang::ownership_holds(kmod, 1)]] void (*a)(const char *, int, int, ...));
-[[clang::ownership_holds(kmod, 1)]] typedef void ft_344(const char *, int, int, ...);
-using fa_345 [[clang::ownership_holds(kmod, 1)]] = void(const char *, int, int, ...);
-namespace [[clang::ownership_returns(kmod)]] n_346 {} // expected-warning {{attribute only applies to non-K&R-style functions}}
-void st_347() { [[clang::ownership_returns(kmod)]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::ownership_returns(kmod)]] *ty_348; // expected-error {{attribute cannot be applied to types}}
-namespace [[clang::ownership_takes(kmod, 1)]] n_349 {} // expected-warning {{attribute only applies to non-K&R-style functions}}
-[[clang::ownership_takes(kmod, 1)]] void f_350(const char *, int, int, ...);
-void st_351() { [[clang::ownership_takes(kmod, 1)]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::ownership_takes(kmod, 1)]] *ty_352; // expected-error {{attribute cannot be applied to types}}
-[[clang::ownership_takes(kmod, 1)]] void (*fv_353)(const char *, int, int, ...);
-struct fs_354 { [[clang::ownership_takes(kmod, 1)]] static void (*s)(const char *, int, int, ...); };
-void fl_355() { [[clang::ownership_takes(kmod, 1)]] void (*x)(const char *, int, int, ...) = 0; (void)x; }
-struct ff_356 { [[clang::ownership_takes(kmod, 1)]] void (*m)(const char *, int, int, ...); };
-void fp_357([[clang::ownership_takes(kmod, 1)]] void (*a)(const char *, int, int, ...));
-[[clang::ownership_takes(kmod, 1)]] typedef void ft_358(const char *, int, int, ...);
-using fa_359 [[clang::ownership_takes(kmod, 1)]] = void(const char *, int, int, ...);
-namespace [[clang::param_typestate(unconsumed)]] n_360 {} // expected-warning {{attribute only applies to parameters}}
-void p_361([[clang::param_typestate(unconsumed)]] int a);
-void st_362() { [[clang::param_typestate(unconsumed)]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::param_typestate(unconsumed)]] *ty_363; // expected-error {{attribute cannot be applied to types}}
-void fp_364([[clang::param_typestate(unconsumed)]] void (*a)(const char *, int, int, ...));
-namespace [[clang::pointer_with_type_tag(mpi, 1, 2)]] n_365 {} // expected-error {{attribute only applies to non-K&R-style functions}}
-[[clang::pointer_with_type_tag(mpi, 1, 2)]] void f_366(const char *, int, int, ...);
-void st_367() { [[clang::pointer_with_type_tag(mpi, 1, 2)]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::pointer_with_type_tag(mpi, 1, 2)]] *ty_368; // expected-error {{attribute cannot be applied to types}}
-[[clang::pointer_with_type_tag(mpi, 1, 2)]] void (*fv_369)(const char *, int, int, ...);
-struct fs_370 { [[clang::pointer_with_type_tag(mpi, 1, 2)]] static void (*s)(const char *, int, int, ...); };
-void fl_371() { [[clang::pointer_with_type_tag(mpi, 1, 2)]] void (*x)(const char *, int, int, ...) = 0; (void)x; }
-struct ff_372 { [[clang::pointer_with_type_tag(mpi, 1, 2)]] void (*m)(const char *, int, int, ...); };
-void fp_373([[clang::pointer_with_type_tag(mpi, 1, 2)]] void (*a)(const char *, int, int, ...));
-[[clang::pointer_with_type_tag(mpi, 1, 2)]] typedef void ft_374(const char *, int, int, ...);
-using fa_375 [[clang::pointer_with_type_tag(mpi, 1, 2)]] = void(const char *, int, int, ...);
-namespace [[clang::preferred_type(int)]] n_376 {} // expected-error {{attribute only applies to bit-field data members}}
-void st_377() { [[clang::preferred_type(int)]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-struct bf_378 { [[clang::preferred_type(int)]] int m : 3; };
-int [[clang::preferred_type(int)]] *ty_379; // expected-error {{attribute cannot be applied to types}}
-namespace [[clang::pt_guarded_var]] n_380 {} // expected-warning {{attribute only applies to non-static data members and global variables}}
-[[clang::pt_guarded_var]] int v_381;
-void st_382() { [[clang::pt_guarded_var]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::pt_guarded_var]] *ty_383; // expected-error {{attribute cannot be applied to types}}
-[[clang::pt_guarded_var]] void (*fv_384)(const char *, int, int, ...);
-struct fs_385 { [[clang::pt_guarded_var]] static void (*s)(const char *, int, int, ...); };
-struct ff_386 { [[clang::pt_guarded_var]] void (*m)(const char *, int, int, ...); };
-namespace [[clang::ptrauth_vtable_pointer(default_key, default_address_discrimination, default_extra_discrimination)]] n_387 {} // expected-warning {{attribute only applies to classes}}
-void st_388() { [[clang::ptrauth_vtable_pointer(default_key, default_address_discrimination, default_extra_discrimination)]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::ptrauth_vtable_pointer(default_key, default_address_discrimination, default_extra_discrimination)]] *ty_389; // expected-error {{attribute cannot be applied to types}}
-struct m_390 { [[clang::reinitializes]] void f(const char *, int, int, ...); };
-void st_391() { [[clang::reinitializes]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::reinitializes]] *ty_392; // expected-error {{attribute cannot be applied to types}}
-struct mt_393 { template <class T> [[clang::reinitializes]] void f(T); };
-[[clang::release_capability]] void f_394(const char *, int, int, ...);
-void st_395() { [[clang::release_capability]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::release_capability]] *ty_396; // expected-error {{attribute cannot be applied to types}}
-struct mt_397 { template <class T> [[clang::release_capability]] void f(T); };
-[[clang::release_generic_capability]] void f_398(const char *, int, int, ...);
-void st_399() { [[clang::release_generic_capability]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::release_generic_capability]] *ty_400; // expected-error {{attribute cannot be applied to types}}
-struct mt_401 { template <class T> [[clang::release_generic_capability]] void f(T); };
-namespace [[clang::release_handle("x")]] n_402 {} // expected-warning {{attribute only applies to parameters}}
-void p_403([[clang::release_handle("x")]] int a);
-void st_404() { [[clang::release_handle("x")]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::release_handle("x")]] *ty_405; // expected-error {{attribute cannot be applied to types}}
-void fp_406([[clang::release_handle("x")]] void (*a)(const char *, int, int, ...));
-[[clang::release_shared_capability]] void f_407(const char *, int, int, ...);
-void st_408() { [[clang::release_shared_capability]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::release_shared_capability]] *ty_409; // expected-error {{attribute cannot be applied to types}}
-struct mt_410 { template <class T> [[clang::release_shared_capability]] void f(T); };
-[[clang::requires_capability(kmu)]] void f_411(const char *, int, int, ...);
-void st_412() { [[clang::requires_capability(kmu)]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::requires_capability(kmu)]] *ty_413; // expected-error {{attribute cannot be applied to types}}
-struct mt_414 { template <class T> [[clang::requires_capability(kmu)]] void f(T); };
-[[clang::requires_shared_capability(kmu)]] void f_415(const char *, int, int, ...);
-void st_416() { [[clang::requires_shared_capability(kmu)]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::requires_shared_capability(kmu)]] *ty_417; // expected-error {{attribute cannot be applied to types}}
-struct mt_418 { template <class T> [[clang::requires_shared_capability(kmu)]] void f(T); };
-namespace [[clang::return_typestate(unconsumed)]] n_419 {} // expected-warning {{attribute only applies to functions and parameters}}
-[[clang::return_typestate(unconsumed)]] void f_420(const char *, int, int, ...);
-void st_421() { [[clang::return_typestate(unconsumed)]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::return_typestate(unconsumed)]] *ty_422; // expected-error {{attribute cannot be applied to types}}
-struct mt_423 { template <class T> [[clang::return_typestate(unconsumed)]] void f(T); };
-void fp_424([[clang::return_typestate(unconsumed)]] void (*a)(const char *, int, int, ...));
-namespace [[clang::scoped_lockable]] n_425 {} // expected-warning {{attribute only applies to structs, unions, and classes}}
-struct [[clang::scoped_lockable]] s_426 {};
-void st_427() { [[clang::scoped_lockable]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::scoped_lockable]] *ty_428; // expected-error {{attribute cannot be applied to types}}
-namespace [[clang::set_typestate(unconsumed)]] n_429 {} // expected-warning {{attribute only applies to functions}}
-struct m_430 { [[clang::set_typestate(unconsumed)]] void f(const char *, int, int, ...); };
-void st_431() { [[clang::set_typestate(unconsumed)]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::set_typestate(unconsumed)]] *ty_432; // expected-error {{attribute cannot be applied to types}}
-struct mt_433 { template <class T> [[clang::set_typestate(unconsumed)]] void f(T); };
-namespace [[clang::shared_capability("mutex")]] n_434 {} // expected-error {{attribute only applies to structs, unions, classes, and typedefs}}
-struct [[clang::shared_capability("mutex")]] s_435 {};
-void st_436() { [[clang::shared_capability("mutex")]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::shared_capability("mutex")]] *ty_437; // expected-error {{attribute cannot be applied to types}}
-[[clang::shared_capability("mutex")]] typedef void ft_438(const char *, int, int, ...);
-using fa_439 [[clang::shared_capability("mutex")]] = void(const char *, int, int, ...);
-[[clang::shared_locks_required(kmu)]] void f_440(const char *, int, int, ...);
-void st_441() { [[clang::shared_locks_required(kmu)]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::shared_locks_required(kmu)]] *ty_442; // expected-error {{attribute cannot be applied to types}}
-struct mt_443 { template <class T> [[clang::shared_locks_required(kmu)]] void f(T); };
-namespace [[clang::sized_by]] n_444 {} // expected-warning {{attribute ignored}}
-int [[clang::sized_by]] *ty_445;
-namespace [[clang::sized_by_or_null]] n_446 {} // expected-warning {{attribute ignored}}
-int [[clang::sized_by_or_null]] *ty_447;
-namespace [[clang::suppress("x")]] n_448 {}
-enum [[clang::suppress("x")]] e_449 { e_449a }; // expected-error {{attribute only applies to variables, functions, structs, interfaces, and namespaces}}
-int [[clang::suppress("x")]] *ty_450; // expected-error {{attribute cannot be applied to types}}
-struct mt_451 { template <class T> [[clang::suppress("x")]] void f(T); };
-[[clang::suppress("x")]] void (*fv_452)(const char *, int, int, ...);
-struct fs_453 { [[clang::suppress("x")]] static void (*s)(const char *, int, int, ...); };
-void fl_454() { [[clang::suppress("x")]] void (*x)(const char *, int, int, ...) = 0; (void)x; }
-struct ff_455 { [[clang::suppress("x")]] void (*m)(const char *, int, int, ...); };
-void fp_456([[clang::suppress("x")]] void (*a)(const char *, int, int, ...));
-namespace [[clang::swift_async(none)]] n_457 {} // expected-warning {{attribute only applies to functions and Objective-C methods}}
-[[clang::swift_async(none)]] void f_458(const char *, int, int, ...);
-void st_459() { [[clang::swift_async(none)]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::swift_async(none)]] *ty_460; // expected-error {{attribute cannot be applied to types}}
-struct mt_461 { template <class T> [[clang::swift_async(none)]] void f(T); };
-namespace [[clang::swift_async_error(none)]] n_462 {} // expected-warning {{attribute only applies to functions and Objective-C methods}}
-[[clang::swift_async_error(none)]] void f_463(const char *, int, int, ...);
-void st_464() { [[clang::swift_async_error(none)]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::swift_async_error(none)]] *ty_465; // expected-error {{attribute cannot be applied to types}}
-struct mt_466 { template <class T> [[clang::swift_async_error(none)]] void f(T); };
-namespace [[clang::sycl_kernel]] n_467 {} // expected-warning {{attribute ignored}}
-int [[clang::sycl_kernel]] *ty_468; // expected-error {{attribute cannot be applied to types}}
-namespace [[clang::sycl_special_class]] n_469 {} // expected-warning {{attribute ignored}}
-int [[clang::sycl_special_class]] *ty_470; // expected-error {{attribute cannot be applied to types}}
-namespace [[clang::test_typestate(consumed)]] n_471 {} // expected-warning {{attribute only applies to functions}}
-struct m_472 { [[clang::test_typestate(consumed)]] void f(const char *, int, int, ...); };
-void st_473() { [[clang::test_typestate(consumed)]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::test_typestate(consumed)]] *ty_474; // expected-error {{attribute cannot be applied to types}}
-struct mt_475 { template <class T> [[clang::test_typestate(consumed)]] void f(T); };
-[[clang::try_acquire_capability(1, kmu)]] void f_476(const char *, int, int, ...);
-void st_477() { [[clang::try_acquire_capability(1, kmu)]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::try_acquire_capability(1, kmu)]] *ty_478; // expected-error {{attribute cannot be applied to types}}
-struct mt_479 { template <class T> [[clang::try_acquire_capability(1, kmu)]] void f(T); };
-[[clang::try_acquire_shared_capability(1, kmu)]] void f_480(const char *, int, int, ...);
-void st_481() { [[clang::try_acquire_shared_capability(1, kmu)]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::try_acquire_shared_capability(1, kmu)]] *ty_482; // expected-error {{attribute cannot be applied to types}}
-struct mt_483 { template <class T> [[clang::try_acquire_shared_capability(1, kmu)]] void f(T); };
-namespace [[clang::type_tag_for_datatype(mpi, int)]] n_484 {} // expected-error {{attribute only applies to variables}}
-[[clang::type_tag_for_datatype(mpi, int)]] int v_485;
-void st_486() { [[clang::type_tag_for_datatype(mpi, int)]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::type_tag_for_datatype(mpi, int)]] *ty_487; // expected-error {{attribute cannot be applied to types}}
-[[clang::type_tag_for_datatype(mpi, int)]] void (*fv_488)(const char *, int, int, ...);
-struct fs_489 { [[clang::type_tag_for_datatype(mpi, int)]] static void (*s)(const char *, int, int, ...); };
-void fl_490() { [[clang::type_tag_for_datatype(mpi, int)]] void (*x)(const char *, int, int, ...) = 0; (void)x; }
-void fp_491([[clang::type_tag_for_datatype(mpi, int)]] void (*a)(const char *, int, int, ...));
-[[clang::unlock_function]] void f_492(const char *, int, int, ...);
-void st_493() { [[clang::unlock_function]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::unlock_function]] *ty_494; // expected-error {{attribute cannot be applied to types}}
-struct mt_495 { template <class T> [[clang::unlock_function]] void f(T); };
-[[clang::unsafe_buffer_usage]] void f_496(const char *, int, int, ...);
-void st_497() { [[clang::unsafe_buffer_usage]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::unsafe_buffer_usage]] *ty_498; // expected-error {{attribute cannot be applied to types}}
-struct mt_499 { template <class T> [[clang::unsafe_buffer_usage]] void f(T); };
-namespace [[clang::use_handle("x")]] n_500 {} // expected-warning {{attribute only applies to parameters}}
-void p_501([[clang::use_handle("x")]] int a);
-void st_502() { [[clang::use_handle("x")]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::use_handle("x")]] *ty_503; // expected-error {{attribute cannot be applied to types}}
-void fp_504([[clang::use_handle("x")]] void (*a)(const char *, int, int, ...));
-namespace [[clang::vecreturn]] n_505 {} // expected-error {{attribute only applies to classes}}
-struct [[clang::vecreturn]] s_506 {};
-void st_507() { [[clang::vecreturn]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::vecreturn]] *ty_508; // expected-error {{attribute cannot be applied to types}}
+struct pq_14 {}; void pp_14([[clang::acquire_handle("x")]] void (pq_14::*a)(const char *, int, int, ...));
+struct pt_15 {}; [[clang::acquire_handle("x")]] typedef void (pt_15::*ptt_15)(const char *, int, int, ...);
+struct pa_16 {}; using paa_16 [[clang::acquire_handle("x")]] = void (pa_16::*)(const char *, int, int, ...);
+[[clang::acquire_shared_capability]] void f_17(const char *, int, int, ...);
+void st_18() { [[clang::acquire_shared_capability]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::acquire_shared_capability]] *ty_19; // expected-error {{attribute cannot be applied to types}}
+struct mt_20 { template <class T> [[clang::acquire_shared_capability]] void f(T); };
+namespace [[clang::allocating]] n_21 {} // expected-error {{attribute cannot be applied to a declaration}}
+void st_22() { [[clang::allocating]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+namespace [[clang::amdgpu_flat_work_group_size(1, 1)]] n_23 {} // expected-error {{attribute only applies to kernel functions}}
+void st_24() { [[clang::amdgpu_flat_work_group_size(1, 1)]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::amdgpu_flat_work_group_size(1, 1)]] *ty_25; // expected-error {{attribute cannot be applied to types}}
+[[clang::amdgpu_kernel]] void f_26(const char *, int, int, ...); // expected-warning {{calling convention is not supported for this target}}
+void st_27() { [[clang::amdgpu_kernel]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+namespace [[clang::amdgpu_max_num_work_groups(1)]] n_28 {} // expected-error {{attribute only applies to kernel functions}}
+[[clang::amdgpu_max_num_work_groups(1)]] void f_29(const char *, int, int, ...);
+void st_30() { [[clang::amdgpu_max_num_work_groups(1)]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::amdgpu_max_num_work_groups(1)]] *ty_31; // expected-error {{attribute cannot be applied to types}}
+struct mt_32 { template <class T> [[clang::amdgpu_max_num_work_groups(1)]] void f(T); };
+namespace [[clang::amdgpu_num_sgpr(1)]] n_33 {} // expected-error {{attribute only applies to kernel functions}}
+void st_34() { [[clang::amdgpu_num_sgpr(1)]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::amdgpu_num_sgpr(1)]] *ty_35; // expected-error {{attribute cannot be applied to types}}
+namespace [[clang::amdgpu_num_vgpr(1)]] n_36 {} // expected-error {{attribute only applies to kernel functions}}
+void st_37() { [[clang::amdgpu_num_vgpr(1)]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::amdgpu_num_vgpr(1)]] *ty_38; // expected-error {{attribute cannot be applied to types}}
+namespace [[clang::amdgpu_waves_per_eu(1)]] n_39 {} // expected-error {{attribute only applies to kernel functions}}
+void st_40() { [[clang::amdgpu_waves_per_eu(1)]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::amdgpu_waves_per_eu(1)]] *ty_41; // expected-error {{attribute cannot be applied to types}}
+namespace [[clang::annotate_type("x")]] n_42 {} // expected-error {{attribute cannot be applied to a declaration}}
+void st_43() { [[clang::annotate_type("x")]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::annotate_type("x")]] *ty_44;
+namespace [[clang::argument_with_type_tag(mpi, 1, 2)]] n_45 {} // expected-error {{attribute only applies to non-K&R-style functions}}
+[[clang::argument_with_type_tag(mpi, 1, 2)]] void f_46(const char *, int, int, ...);
+void st_47() { [[clang::argument_with_type_tag(mpi, 1, 2)]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::argument_with_type_tag(mpi, 1, 2)]] *ty_48; // expected-error {{attribute cannot be applied to types}}
+[[clang::argument_with_type_tag(mpi, 1, 2)]] void (*fv_49)(const char *, int, int, ...);
+struct fs_50 { [[clang::argument_with_type_tag(mpi, 1, 2)]] static void (*s)(const char *, int, int, ...); };
+void fl_51() { [[clang::argument_with_type_tag(mpi, 1, 2)]] void (*x)(const char *, int, int, ...) = 0; (void)x; }
+struct ff_52 { [[clang::argument_with_type_tag(mpi, 1, 2)]] void (*m)(const char *, int, int, ...); };
+void fp_53([[clang::argument_with_type_tag(mpi, 1, 2)]] void (*a)(const char *, int, int, ...));
+[[clang::argument_with_type_tag(mpi, 1, 2)]] typedef void ft_54(const char *, int, int, ...);
+using fa_55 [[clang::argument_with_type_tag(mpi, 1, 2)]] = void(const char *, int, int, ...);
+namespace [[clang::assert_capability]] n_56 {} // expected-warning {{attribute only applies to functions}}
+[[clang::assert_capability]] void f_57(const char *, int, int, ...);
+void st_58() { [[clang::assert_capability]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::assert_capability]] *ty_59; // expected-error {{attribute cannot be applied to types}}
+struct mt_60 { template <class T> [[clang::assert_capability]] void f(T); };
+namespace [[clang::assert_shared_capability]] n_61 {} // expected-warning {{attribute only applies to functions}}
+[[clang::assert_shared_capability]] void f_62(const char *, int, int, ...);
+void st_63() { [[clang::assert_shared_capability]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::assert_shared_capability]] *ty_64; // expected-error {{attribute cannot be applied to types}}
+struct mt_65 { template <class T> [[clang::assert_shared_capability]] void f(T); };
+namespace [[clang::availability(macos, introduced=10.1)]] n_66 {}
+void st_67() { [[clang::availability(macos, introduced=10.1)]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::availability(macos, introduced=10.1)]] *ty_68; // expected-error {{attribute cannot be applied to types}}
+struct mt_69 { template <class T> [[clang::availability(macos, introduced=10.1)]] void f(T); };
+[[clang::availability(macos, introduced=10.1)]] void (*fv_70)(const char *, int, int, ...);
+struct fs_71 { [[clang::availability(macos, introduced=10.1)]] static void (*s)(const char *, int, int, ...); };
+void fl_72() { [[clang::availability(macos, introduced=10.1)]] void (*x)(const char *, int, int, ...) = 0; (void)x; }
+struct ff_73 { [[clang::availability(macos, introduced=10.1)]] void (*m)(const char *, int, int, ...); };
+void fp_74([[clang::availability(macos, introduced=10.1)]] void (*a)(const char *, int, int, ...));
+[[clang::availability(macos, introduced=10.1)]] typedef void ft_75(const char *, int, int, ...);
+using fa_76 [[clang::availability(macos, introduced=10.1)]] = void(const char *, int, int, ...);
+struct pv_77 {}; [[clang::availability(macos, introduced=10.1)]] void (pv_77::*pvm_77)(const char *, int, int, ...);
+struct ps_78 { [[clang::availability(macos, introduced=10.1)]] static void (ps_78::*s)(const char *, int, int, ...); };
+void pl_79() { struct L {}; [[clang::availability(macos, introduced=10.1)]] void (L::*x)(const char *, int, int, ...) = nullptr; (void)x; }
+struct pf_80 { [[clang::availability(macos, introduced=10.1)]] void (pf_80::*m)(const char *, int, int, ...); };
+struct pq_81 {}; void pp_81([[clang::availability(macos, introduced=10.1)]] void (pq_81::*a)(const char *, int, int, ...));
+struct pt_82 {}; [[clang::availability(macos, introduced=10.1)]] typedef void (pt_82::*ptt_82)(const char *, int, int, ...);
+struct pa_83 {}; using paa_83 [[clang::availability(macos, introduced=10.1)]] = void (pa_83::*)(const char *, int, int, ...);
+namespace [[clang::available_only_in_default_eval_method]] n_84 {} // expected-error {{attribute only applies to typedefs}}
+[[clang::available_only_in_default_eval_method]] typedef int t_85;
+void st_86() { [[clang::available_only_in_default_eval_method]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::available_only_in_default_eval_method]] *ty_87; // expected-error {{attribute cannot be applied to types}}
+[[clang::available_only_in_default_eval_method]] typedef void ft_88(const char *, int, int, ...);
+using fa_89 [[clang::available_only_in_default_eval_method]] = void(const char *, int, int, ...);
+struct pt_90 {}; [[clang::available_only_in_default_eval_method]] typedef void (pt_90::*ptt_90)(const char *, int, int, ...);
+struct pa_91 {}; using paa_91 [[clang::available_only_in_default_eval_method]] = void (pa_91::*)(const char *, int, int, ...);
+namespace [[clang::blocking]] n_92 {} // expected-error {{attribute cannot be applied to a declaration}}
+void st_93() { [[clang::blocking]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+namespace [[clang::blocks(byref)]] n_94 {}
+void st_95() { [[clang::blocks(byref)]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::blocks(byref)]] *ty_96; // expected-error {{attribute cannot be applied to types}}
+struct mt_97 { template <class T> [[clang::blocks(byref)]] void f(T); };
+void fl_98() { [[clang::blocks(byref)]] void (*x)(const char *, int, int, ...) = 0; (void)x; }
+struct ff_99 { [[clang::blocks(byref)]] void (*m)(const char *, int, int, ...); };
+[[clang::blocks(byref)]] typedef void ft_100(const char *, int, int, ...);
+using fa_101 [[clang::blocks(byref)]] = void(const char *, int, int, ...);
+void pl_102() { struct L {}; [[clang::blocks(byref)]] void (L::*x)(const char *, int, int, ...) = nullptr; (void)x; }
+struct pf_103 { [[clang::blocks(byref)]] void (pf_103::*m)(const char *, int, int, ...); };
+struct pt_104 {}; [[clang::blocks(byref)]] typedef void (pt_104::*ptt_104)(const char *, int, int, ...);
+struct pa_105 {}; using paa_105 [[clang::blocks(byref)]] = void (pa_105::*)(const char *, int, int, ...);
+namespace [[clang::callable_when("unconsumed")]] n_106 {} // expected-warning {{attribute only applies to functions}}
+struct m_107 { [[clang::callable_when("unconsumed")]] void f(const char *, int, int, ...); };
+void st_108() { [[clang::callable_when("unconsumed")]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::callable_when("unconsumed")]] *ty_109; // expected-error {{attribute cannot be applied to types}}
+struct mt_110 { template <class T> [[clang::callable_when("unconsumed")]] void f(T); };
+namespace [[clang::called_once]] n_111 {} // expected-warning {{attribute ignored}}
+int [[clang::called_once]] *ty_112; // expected-error {{attribute cannot be applied to types}}
+namespace [[clang::capability("mutex")]] n_113 {} // expected-error {{attribute only applies to structs, unions, classes, and typedefs}}
+struct [[clang::capability("mutex")]] s_114 {};
+void st_115() { [[clang::capability("mutex")]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::capability("mutex")]] *ty_116; // expected-error {{attribute cannot be applied to types}}
+[[clang::capability("mutex")]] typedef void ft_117(const char *, int, int, ...);
+using fa_118 [[clang::capability("mutex")]] = void(const char *, int, int, ...);
+struct pt_119 {}; [[clang::capability("mutex")]] typedef void (pt_119::*ptt_119)(const char *, int, int, ...);
+struct pa_120 {}; using paa_120 [[clang::capability("mutex")]] = void (pa_120::*)(const char *, int, int, ...);
+namespace [[clang::cf_audited_transfer]] n_121 {} // expected-error {{attribute only applies to functions}}
+[[clang::cf_audited_transfer]] void f_122(const char *, int, int, ...);
+void st_123() { [[clang::cf_audited_transfer]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::cf_audited_transfer]] *ty_124; // expected-error {{attribute cannot be applied to types}}
+struct mt_125 { template <class T> [[clang::cf_audited_transfer]] void f(T); };
+namespace [[clang::cf_consumed]] n_126 {} // expected-warning {{attribute only applies to parameters}}
+void st_127() { [[clang::cf_consumed]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::cf_consumed]] *ty_128; // expected-error {{attribute cannot be applied to types}}
+namespace [[clang::cf_returns_not_retained]] n_129 {} // expected-warning {{attribute only applies to functions, methods, and parameters}}
+void st_130() { [[clang::cf_returns_not_retained]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::cf_returns_not_retained]] *ty_131; // expected-error {{attribute cannot be applied to types}}
+namespace [[clang::cf_returns_retained]] n_132 {} // expected-warning {{attribute only applies to functions, methods, and parameters}}
+void st_133() { [[clang::cf_returns_retained]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::cf_returns_retained]] *ty_134; // expected-error {{attribute cannot be applied to types}}
+namespace [[clang::cf_unknown_transfer]] n_135 {} // expected-error {{attribute only applies to functions}}
+[[clang::cf_unknown_transfer]] void f_136(const char *, int, int, ...);
+void st_137() { [[clang::cf_unknown_transfer]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::cf_unknown_transfer]] *ty_138; // expected-error {{attribute cannot be applied to types}}
+struct mt_139 { template <class T> [[clang::cf_unknown_transfer]] void f(T); };
+namespace [[clang::clspv_libclc_builtin]] n_140 {} // expected-warning {{attribute only applies to functions}}
+[[clang::clspv_libclc_builtin]] void f_141(const char *, int, int, ...);
+void st_142() { [[clang::clspv_libclc_builtin]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::clspv_libclc_builtin]] *ty_143; // expected-error {{attribute cannot be applied to types}}
+struct mt_144 { template <class T> [[clang::clspv_libclc_builtin]] void f(T); };
+namespace [[clang::consumable(unconsumed)]] n_145 {} // expected-warning {{attribute only applies to classes}}
+struct [[clang::consumable(unconsumed)]] s_146 {};
+void st_147() { [[clang::consumable(unconsumed)]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::consumable(unconsumed)]] *ty_148; // expected-error {{attribute cannot be applied to types}}
+namespace [[clang::consumable_auto_cast_state]] n_149 {} // expected-warning {{attribute only applies to classes}}
+struct [[clang::consumable_auto_cast_state]] s_150 {};
+void st_151() { [[clang::consumable_auto_cast_state]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::consumable_auto_cast_state]] *ty_152; // expected-error {{attribute cannot be applied to types}}
+namespace [[clang::consumable_set_state_on_read]] n_153 {} // expected-warning {{attribute only applies to classes}}
+struct [[clang::consumable_set_state_on_read]] s_154 {};
+void st_155() { [[clang::consumable_set_state_on_read]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::consumable_set_state_on_read]] *ty_156; // expected-error {{attribute cannot be applied to types}}
+namespace [[clang::coro_disable_lifetimebound]] n_157 {} // expected-warning {{attribute only applies to functions}}
+[[clang::coro_disable_lifetimebound]] void f_158(const char *, int, int, ...);
+void st_159() { [[clang::coro_disable_lifetimebound]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::coro_disable_lifetimebound]] *ty_160; // expected-error {{attribute cannot be applied to types}}
+struct mt_161 { template <class T> [[clang::coro_disable_lifetimebound]] void f(T); };
+namespace [[clang::coro_lifetimebound]] n_162 {} // expected-warning {{attribute only applies to classes}}
+struct [[clang::coro_lifetimebound]] s_163 {};
+void st_164() { [[clang::coro_lifetimebound]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::coro_lifetimebound]] *ty_165; // expected-error {{attribute cannot be applied to types}}
+namespace [[clang::coro_return_type]] n_166 {} // expected-warning {{attribute only applies to classes}}
+struct [[clang::coro_return_type]] s_167 {};
+void st_168() { [[clang::coro_return_type]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::coro_return_type]] *ty_169; // expected-error {{attribute cannot be applied to types}}
+namespace [[clang::coro_wrapper]] n_170 {} // expected-warning {{attribute only applies to functions}}
+[[clang::coro_wrapper]] void f_171(const char *, int, int, ...);
+void st_172() { [[clang::coro_wrapper]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::coro_wrapper]] *ty_173; // expected-error {{attribute cannot be applied to types}}
+struct mt_174 { template <class T> [[clang::coro_wrapper]] void f(T); };
+namespace [[clang::counted_by]] n_175 {} // expected-warning {{attribute ignored}}
+int [[clang::counted_by]] *ty_176;
+namespace [[clang::counted_by_or_null]] n_177 {} // expected-warning {{attribute ignored}}
+int [[clang::counted_by_or_null]] *ty_178;
+namespace [[clang::diagnose_as_builtin(__builtin_memcpy, 1, 2, 3)]] n_179 {} // expected-warning {{attribute only applies to functions}}
+void st_180() { [[clang::diagnose_as_builtin(__builtin_memcpy, 1, 2, 3)]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::diagnose_as_builtin(__builtin_memcpy, 1, 2, 3)]] *ty_181; // expected-error {{attribute cannot be applied to types}}
+namespace [[clang::enforce_read_only_placement]] n_182 {} // expected-warning {{attribute only applies to structs, unions, and classes}}
+struct [[clang::enforce_read_only_placement]] s_183 {};
+void st_184() { [[clang::enforce_read_only_placement]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::enforce_read_only_placement]] *ty_185; // expected-error {{attribute cannot be applied to types}}
+namespace [[clang::enforce_tcb("x")]] n_186 {} // expected-warning {{attribute only applies to functions and Objective-C methods}}
+[[clang::enforce_tcb("x")]] void f_187(const char *, int, int, ...);
+void st_188() { [[clang::enforce_tcb("x")]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::enforce_tcb("x")]] *ty_189; // expected-error {{attribute cannot be applied to types}}
+struct mt_190 { template <class T> [[clang::enforce_tcb("x")]] void f(T); };
+namespace [[clang::enforce_tcb_leaf("x")]] n_191 {} // expected-warning {{attribute only applies to functions and Objective-C methods}}
+[[clang::enforce_tcb_leaf("x")]] void f_192(const char *, int, int, ...);
+void st_193() { [[clang::enforce_tcb_leaf("x")]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::enforce_tcb_leaf("x")]] *ty_194; // expected-error {{attribute cannot be applied to types}}
+struct mt_195 { template <class T> [[clang::enforce_tcb_leaf("x")]] void f(T); };
+[[clang::exclusive_locks_required(kmu)]] void f_196(const char *, int, int, ...);
+void st_197() { [[clang::exclusive_locks_required(kmu)]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::exclusive_locks_required(kmu)]] *ty_198; // expected-error {{attribute cannot be applied to types}}
+struct mt_199 { template <class T> [[clang::exclusive_locks_required(kmu)]] void f(T); };
+namespace [[clang::external_source_symbol(language="Swift")]] n_200 {}
+void st_201() { [[clang::external_source_symbol(language="Swift")]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::external_source_symbol(language="Swift")]] *ty_202; // expected-error {{attribute cannot be applied to types}}
+struct mt_203 { template <class T> [[clang::external_source_symbol(language="Swift")]] void f(T); };
+[[clang::external_source_symbol(language="Swift")]] void (*fv_204)(const char *, int, int, ...);
+struct fs_205 { [[clang::external_source_symbol(language="Swift")]] static void (*s)(const char *, int, int, ...); };
+void fl_206() { [[clang::external_source_symbol(language="Swift")]] void (*x)(const char *, int, int, ...) = 0; (void)x; }
+struct ff_207 { [[clang::external_source_symbol(language="Swift")]] void (*m)(const char *, int, int, ...); };
+void fp_208([[clang::external_source_symbol(language="Swift")]] void (*a)(const char *, int, int, ...));
+[[clang::external_source_symbol(language="Swift")]] typedef void ft_209(const char *, int, int, ...);
+using fa_210 [[clang::external_source_symbol(language="Swift")]] = void(const char *, int, int, ...);
+struct pv_211 {}; [[clang::external_source_symbol(language="Swift")]] void (pv_211::*pvm_211)(const char *, int, int, ...);
+struct ps_212 { [[clang::external_source_symbol(language="Swift")]] static void (ps_212::*s)(const char *, int, int, ...); };
+void pl_213() { struct L {}; [[clang::external_source_symbol(language="Swift")]] void (L::*x)(const char *, int, int, ...) = nullptr; (void)x; }
+struct pf_214 { [[clang::external_source_symbol(language="Swift")]] void (pf_214::*m)(const char *, int, int, ...); };
+struct pq_215 {}; void pp_215([[clang::external_source_symbol(language="Swift")]] void (pq_215::*a)(const char *, int, int, ...));
+struct pt_216 {}; [[clang::external_source_symbol(language="Swift")]] typedef void (pt_216::*ptt_216)(const char *, int, int, ...);
+struct pa_217 {}; using paa_217 [[clang::external_source_symbol(language="Swift")]] = void (pa_217::*)(const char *, int, int, ...);
+namespace [[clang::guarded_var]] n_218 {} // expected-warning {{attribute only applies to non-static data members and global variables}}
+[[clang::guarded_var]] int v_219;
+void st_220() { [[clang::guarded_var]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::guarded_var]] *ty_221; // expected-error {{attribute cannot be applied to types}}
+[[clang::guarded_var]] void (*fv_222)(const char *, int, int, ...);
+struct fs_223 { [[clang::guarded_var]] static void (*s)(const char *, int, int, ...); };
+struct ff_224 { [[clang::guarded_var]] void (*m)(const char *, int, int, ...); };
+struct pv_225 {}; [[clang::guarded_var]] void (pv_225::*pvm_225)(const char *, int, int, ...);
+struct ps_226 { [[clang::guarded_var]] static void (ps_226::*s)(const char *, int, int, ...); };
+struct pf_227 { [[clang::guarded_var]] void (pf_227::*m)(const char *, int, int, ...); };
+namespace [[clang::ibaction]] n_228 {} // expected-warning {{attribute only applies to Objective-C instance methods}}
+void st_229() { [[clang::ibaction]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::ibaction]] *ty_230; // expected-error {{attribute cannot be applied to types}}
+namespace [[clang::iboutlet]] n_231 {} // expected-warning {{attribute can only be applied to instance variables or properties}}
+void st_232() { [[clang::iboutlet]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::iboutlet]] *ty_233; // expected-error {{attribute cannot be applied to types}}
+namespace [[clang::iboutletcollection]] n_234 {} // expected-warning {{attribute can only be applied to instance variables or properties}}
+void st_235() { [[clang::iboutletcollection]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::iboutletcollection]] *ty_236; // expected-error {{attribute cannot be applied to types}}
+namespace [[clang::mig_server_routine]] n_237 {} // expected-warning {{attribute only applies to functions, Objective-C methods, and blocks}}
+void st_238() { [[clang::mig_server_routine]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::mig_server_routine]] *ty_239; // expected-error {{attribute cannot be applied to types}}
+namespace [[clang::no_thread_safety_analysis]] n_240 {} // expected-warning {{attribute only applies to functions}}
+[[clang::no_thread_safety_analysis]] void f_241(const char *, int, int, ...);
+void st_242() { [[clang::no_thread_safety_analysis]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::no_thread_safety_analysis]] *ty_243; // expected-error {{attribute cannot be applied to types}}
+struct mt_244 { template <class T> [[clang::no_thread_safety_analysis]] void f(T); };
+namespace [[clang::noderef]] n_245 {}
+[[clang::noderef]] void f_246(const char *, int, int, ...); // expected-warning {{attribute ignored}}
+void st_247() { [[clang::noderef]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+namespace [[clang::nonallocating]] n_248 {} // expected-error {{attribute cannot be applied to a declaration}}
+void st_249() { [[clang::nonallocating]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+namespace [[clang::nonblocking]] n_250 {} // expected-error {{attribute cannot be applied to a declaration}}
+void st_251() { [[clang::nonblocking]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+namespace [[clang::ns_consumed]] n_252 {} // expected-warning {{attribute only applies to parameters}}
+void st_253() { [[clang::ns_consumed]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::ns_consumed]] *ty_254; // expected-error {{attribute cannot be applied to types}}
+namespace [[clang::ns_consumes_self]] n_255 {} // expected-warning {{attribute only applies to Objective-C methods}}
+void st_256() { [[clang::ns_consumes_self]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::ns_consumes_self]] *ty_257; // expected-error {{attribute cannot be applied to types}}
+namespace [[clang::ns_returns_autoreleased]] n_258 {} // expected-warning {{attribute only applies to functions and methods}}
+void st_259() { [[clang::ns_returns_autoreleased]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::ns_returns_autoreleased]] *ty_260; // expected-error {{attribute cannot be applied to types}}
+namespace [[clang::ns_returns_not_retained]] n_261 {} // expected-warning {{attribute only applies to functions and methods}}
+void st_262() { [[clang::ns_returns_not_retained]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::ns_returns_not_retained]] *ty_263; // expected-error {{attribute cannot be applied to types}}
+namespace [[clang::ns_returns_retained]] n_264 {} // expected-warning {{attribute only applies to functions and methods}}
+void st_265() { [[clang::ns_returns_retained]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+namespace [[clang::objc_arc_weak_reference_unavailable]] n_266 {} // expected-error {{attribute only applies to Objective-C interfaces}}
+void st_267() { [[clang::objc_arc_weak_reference_unavailable]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::objc_arc_weak_reference_unavailable]] *ty_268; // expected-error {{attribute cannot be applied to types}}
+namespace [[clang::objc_boxable]] n_269 {} // expected-error {{attribute only applies to structs, unions, and classes}}
+struct [[clang::objc_boxable]] s_270 {};
+void st_271() { [[clang::objc_boxable]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::objc_boxable]] *ty_272; // expected-error {{attribute cannot be applied to types}}
+namespace [[clang::objc_bridge(id)]] n_273 {} // expected-error {{attribute only applies to structs, unions, classes, and typedefs}}
+struct [[clang::objc_bridge(id)]] s_274 {};
+void st_275() { [[clang::objc_bridge(id)]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::objc_bridge(id)]] *ty_276; // expected-error {{attribute cannot be applied to types}}
+namespace [[clang::objc_bridge_mutable(id)]] n_277 {} // expected-error {{attribute only applies to structs, unions, and classes}}
+struct [[clang::objc_bridge_mutable(id)]] s_278 {};
+void st_279() { [[clang::objc_bridge_mutable(id)]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::objc_bridge_mutable(id)]] *ty_280; // expected-error {{attribute cannot be applied to types}}
+namespace [[clang::objc_class_stub]] n_281 {} // expected-error {{attribute only applies to Objective-C interfaces}}
+void st_282() { [[clang::objc_class_stub]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::objc_class_stub]] *ty_283; // expected-error {{attribute cannot be applied to types}}
+namespace [[clang::objc_designated_initializer]] n_284 {} // expected-error {{attribute only applies to Objective-C methods}}
+void st_285() { [[clang::objc_designated_initializer]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::objc_designated_initializer]] *ty_286; // expected-error {{attribute cannot be applied to types}}
+namespace [[clang::objc_direct]] n_287 {} // expected-warning {{attribute ignored}}
+int [[clang::objc_direct]] *ty_288; // expected-error {{attribute cannot be applied to types}}
+namespace [[clang::objc_direct_members]] n_289 {} // expected-warning {{attribute ignored}}
+int [[clang::objc_direct_members]] *ty_290; // expected-error {{attribute cannot be applied to types}}
+namespace [[clang::objc_exception]] n_291 {} // expected-error {{attribute only applies to Objective-C interfaces}}
+void st_292() { [[clang::objc_exception]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::objc_exception]] *ty_293; // expected-error {{attribute cannot be applied to types}}
+namespace [[clang::objc_externally_retained]] n_294 {} // expected-warning {{attribute ignored}}
+int [[clang::objc_externally_retained]] *ty_295; // expected-error {{attribute cannot be applied to types}}
+namespace [[clang::objc_gc(weak)]] n_296 {} // expected-error {{attribute cannot be applied to a declaration}}
+void st_297() { [[clang::objc_gc(weak)]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::objc_gc(weak)]] *ty_298;
+namespace [[clang::objc_independent_class]] n_299 {} // expected-warning {{'objc_independent_class' attribute may be put on a typedef only; attribute is ignored}}
+void st_300() { [[clang::objc_independent_class]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::objc_independent_class]] *ty_301; // expected-error {{attribute cannot be applied to types}}
+namespace [[clang::objc_method_family(none)]] n_302 {} // expected-error {{attribute only applies to Objective-C methods}}
+void st_303() { [[clang::objc_method_family(none)]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::objc_method_family(none)]] *ty_304; // expected-error {{attribute cannot be applied to types}}
+namespace [[clang::objc_non_runtime_protocol]] n_305 {} // expected-warning {{attribute ignored}}
+int [[clang::objc_non_runtime_protocol]] *ty_306; // expected-error {{attribute cannot be applied to types}}
+namespace [[clang::objc_nonlazy_class]] n_307 {} // expected-warning {{attribute ignored}}
+int [[clang::objc_nonlazy_class]] *ty_308; // expected-error {{attribute cannot be applied to types}}
+namespace [[clang::objc_ownership(strong)]] n_309 {} // expected-error {{attribute only applies to variables}}
+void st_310() { [[clang::objc_ownership(strong)]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+template <class T> [[clang::objc_ownership(strong)]] void ft_311(T);
+struct mt_312 { template <class T> [[clang::objc_ownership(strong)]] void f(T); };
+struct fs_313 { [[clang::objc_ownership(strong)]] static void (*s)(const char *, int, int, ...); };
+void fl_314() { [[clang::objc_ownership(strong)]] void (*x)(const char *, int, int, ...) = 0; (void)x; }
+namespace [[clang::objc_precise_lifetime]] n_315 {} // expected-error {{attribute only applies to variables}}
+void st_316() { [[clang::objc_precise_lifetime]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+template <class T> [[clang::objc_precise_lifetime]] T vt_317 = T();
+int [[clang::objc_precise_lifetime]] *ty_318; // expected-error {{attribute cannot be applied to types}}
+namespace [[clang::objc_protocol_requires_explicit_implementation]] n_319 {} // expected-error {{attribute only applies to Objective-C protocols}}
+void st_320() { [[clang::objc_protocol_requires_explicit_implementation]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::objc_protocol_requires_explicit_implementation]] *ty_321; // expected-error {{attribute cannot be applied to types}}
+namespace [[clang::objc_requires_property_definitions]] n_322 {} // expected-error {{attribute only applies to Objective-C interfaces}}
+void st_323() { [[clang::objc_requires_property_definitions]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::objc_requires_property_definitions]] *ty_324; // expected-error {{attribute cannot be applied to types}}
+namespace [[clang::objc_requires_super]] n_325 {} // expected-error {{attribute only applies to Objective-C methods}}
+void st_326() { [[clang::objc_requires_super]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::objc_requires_super]] *ty_327; // expected-error {{attribute cannot be applied to types}}
+namespace [[clang::objc_returns_inner_pointer]] n_328 {} // expected-error {{attribute only applies to Objective-C methods and Objective-C properties}}
+void st_329() { [[clang::objc_returns_inner_pointer]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::objc_returns_inner_pointer]] *ty_330; // expected-error {{attribute cannot be applied to types}}
+namespace [[clang::objc_root_class]] n_331 {} // expected-error {{attribute only applies to Objective-C interfaces}}
+void st_332() { [[clang::objc_root_class]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::objc_root_class]] *ty_333; // expected-error {{attribute cannot be applied to types}}
+namespace [[clang::objc_runtime_name("x")]] n_334 {} // expected-error {{attribute only applies to Objective-C interfaces and Objective-C protocols}}
+void st_335() { [[clang::objc_runtime_name("x")]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::objc_runtime_name("x")]] *ty_336; // expected-error {{attribute cannot be applied to types}}
+namespace [[clang::objc_runtime_visible]] n_337 {} // expected-error {{attribute only applies to Objective-C interfaces}}
+void st_338() { [[clang::objc_runtime_visible]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::objc_runtime_visible]] *ty_339; // expected-error {{attribute cannot be applied to types}}
+namespace [[clang::objc_subclassing_restricted]] n_340 {} // expected-error {{attribute only applies to Objective-C interfaces}}
+void st_341() { [[clang::objc_subclassing_restricted]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::objc_subclassing_restricted]] *ty_342; // expected-error {{attribute cannot be applied to types}}
+namespace [[clang::os_consumed]] n_343 {} // expected-warning {{attribute only applies to parameters}}
+void st_344() { [[clang::os_consumed]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::os_consumed]] *ty_345; // expected-error {{attribute cannot be applied to types}}
+namespace [[clang::os_consumes_this]] n_346 {} // expected-warning {{attribute only applies to non-static member functions}}
+struct m_347 { [[clang::os_consumes_this]] void f(const char *, int, int, ...); };
+void st_348() { [[clang::os_consumes_this]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::os_consumes_this]] *ty_349; // expected-error {{attribute cannot be applied to types}}
+struct mt_350 { template <class T> [[clang::os_consumes_this]] void f(T); };
+namespace [[clang::os_returns_not_retained]] n_351 {} // expected-warning {{attribute only applies to functions, Objective-C methods, Objective-C properties, and parameters}}
+void st_352() { [[clang::os_returns_not_retained]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::os_returns_not_retained]] *ty_353; // expected-error {{attribute cannot be applied to types}}
+namespace [[clang::os_returns_retained]] n_354 {} // expected-warning {{attribute only applies to functions, Objective-C methods, Objective-C properties, and parameters}}
+void st_355() { [[clang::os_returns_retained]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::os_returns_retained]] *ty_356; // expected-error {{attribute cannot be applied to types}}
+namespace [[clang::os_returns_retained_on_non_zero]] n_357 {} // expected-warning {{attribute only applies to parameters}}
+void st_358() { [[clang::os_returns_retained_on_non_zero]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::os_returns_retained_on_non_zero]] *ty_359; // expected-error {{attribute cannot be applied to types}}
+namespace [[clang::os_returns_retained_on_zero]] n_360 {} // expected-warning {{attribute only applies to parameters}}
+void st_361() { [[clang::os_returns_retained_on_zero]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::os_returns_retained_on_zero]] *ty_362; // expected-error {{attribute cannot be applied to types}}
+namespace [[clang::ownership_holds(kmod, 1)]] n_363 {} // expected-warning {{attribute only applies to non-K&R-style functions}}
+[[clang::ownership_holds(kmod, 1)]] void f_364(const char *, int, int, ...);
+void st_365() { [[clang::ownership_holds(kmod, 1)]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::ownership_holds(kmod, 1)]] *ty_366; // expected-error {{attribute cannot be applied to types}}
+[[clang::ownership_holds(kmod, 1)]] void (*fv_367)(const char *, int, int, ...);
+struct fs_368 { [[clang::ownership_holds(kmod, 1)]] static void (*s)(const char *, int, int, ...); };
+void fl_369() { [[clang::ownership_holds(kmod, 1)]] void (*x)(const char *, int, int, ...) = 0; (void)x; }
+struct ff_370 { [[clang::ownership_holds(kmod, 1)]] void (*m)(const char *, int, int, ...); };
+void fp_371([[clang::ownership_holds(kmod, 1)]] void (*a)(const char *, int, int, ...));
+[[clang::ownership_holds(kmod, 1)]] typedef void ft_372(const char *, int, int, ...);
+using fa_373 [[clang::ownership_holds(kmod, 1)]] = void(const char *, int, int, ...);
+namespace [[clang::ownership_returns(kmod)]] n_374 {} // expected-warning {{attribute only applies to non-K&R-style functions}}
+void st_375() { [[clang::ownership_returns(kmod)]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::ownership_returns(kmod)]] *ty_376; // expected-error {{attribute cannot be applied to types}}
+namespace [[clang::ownership_takes(kmod, 1)]] n_377 {} // expected-warning {{attribute only applies to non-K&R-style functions}}
+[[clang::ownership_takes(kmod, 1)]] void f_378(const char *, int, int, ...);
+void st_379() { [[clang::ownership_takes(kmod, 1)]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::ownership_takes(kmod, 1)]] *ty_380; // expected-error {{attribute cannot be applied to types}}
+[[clang::ownership_takes(kmod, 1)]] void (*fv_381)(const char *, int, int, ...);
+struct fs_382 { [[clang::ownership_takes(kmod, 1)]] static void (*s)(const char *, int, int, ...); };
+void fl_383() { [[clang::ownership_takes(kmod, 1)]] void (*x)(const char *, int, int, ...) = 0; (void)x; }
+struct ff_384 { [[clang::ownership_takes(kmod, 1)]] void (*m)(const char *, int, int, ...); };
+void fp_385([[clang::ownership_takes(kmod, 1)]] void (*a)(const char *, int, int, ...));
+[[clang::ownership_takes(kmod, 1)]] typedef void ft_386(const char *, int, int, ...);
+using fa_387 [[clang::ownership_takes(kmod, 1)]] = void(const char *, int, int, ...);
+namespace [[clang::param_typestate(unconsumed)]] n_388 {} // expected-warning {{attribute only applies to parameters}}
+void p_389([[clang::param_typestate(unconsumed)]] int a);
+void st_390() { [[clang::param_typestate(unconsumed)]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::param_typestate(unconsumed)]] *ty_391; // expected-error {{attribute cannot be applied to types}}
+void fp_392([[clang::param_typestate(unconsumed)]] void (*a)(const char *, int, int, ...));
+struct pq_393 {}; void pp_393([[clang::param_typestate(unconsumed)]] void (pq_393::*a)(const char *, int, int, ...));
+namespace [[clang::pointer_with_type_tag(mpi, 1, 2)]] n_394 {} // expected-error {{attribute only applies to non-K&R-style functions}}
+[[clang::pointer_with_type_tag(mpi, 1, 2)]] void f_395(const char *, int, int, ...);
+void st_396() { [[clang::pointer_with_type_tag(mpi, 1, 2)]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::pointer_with_type_tag(mpi, 1, 2)]] *ty_397; // expected-error {{attribute cannot be applied to types}}
+[[clang::pointer_with_type_tag(mpi, 1, 2)]] void (*fv_398)(const char *, int, int, ...);
+struct fs_399 { [[clang::pointer_with_type_tag(mpi, 1, 2)]] static void (*s)(const char *, int, int, ...); };
+void fl_400() { [[clang::pointer_with_type_tag(mpi, 1, 2)]] void (*x)(const char *, int, int, ...) = 0; (void)x; }
+struct ff_401 { [[clang::pointer_with_type_tag(mpi, 1, 2)]] void (*m)(const char *, int, int, ...); };
+void fp_402([[clang::pointer_with_type_tag(mpi, 1, 2)]] void (*a)(const char *, int, int, ...));
+[[clang::pointer_with_type_tag(mpi, 1, 2)]] typedef void ft_403(const char *, int, int, ...);
+using fa_404 [[clang::pointer_with_type_tag(mpi, 1, 2)]] = void(const char *, int, int, ...);
+namespace [[clang::preferred_type(int)]] n_405 {} // expected-error {{attribute only applies to bit-field data members}}
+void st_406() { [[clang::preferred_type(int)]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+struct bf_407 { [[clang::preferred_type(int)]] int m : 3; };
+int [[clang::preferred_type(int)]] *ty_408; // expected-error {{attribute cannot be applied to types}}
+namespace [[clang::pt_guarded_var]] n_409 {} // expected-warning {{attribute only applies to non-static data members and global variables}}
+[[clang::pt_guarded_var]] int v_410;
+void st_411() { [[clang::pt_guarded_var]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::pt_guarded_var]] *ty_412; // expected-error {{attribute cannot be applied to types}}
+[[clang::pt_guarded_var]] void (*fv_413)(const char *, int, int, ...);
+struct fs_414 { [[clang::pt_guarded_var]] static void (*s)(const char *, int, int, ...); };
+struct ff_415 { [[clang::pt_guarded_var]] void (*m)(const char *, int, int, ...); };
+struct pv_416 {}; [[clang::pt_guarded_var]] void (pv_416::*pvm_416)(const char *, int, int, ...);
+struct ps_417 { [[clang::pt_guarded_var]] static void (ps_417::*s)(const char *, int, int, ...); };
+struct pf_418 { [[clang::pt_guarded_var]] void (pf_418::*m)(const char *, int, int, ...); };
+namespace [[clang::ptrauth_vtable_pointer(default_key, default_address_discrimination, default_extra_discrimination)]] n_419 {} // expected-warning {{attribute only applies to classes}}
+void st_420() { [[clang::ptrauth_vtable_pointer(default_key, default_address_discrimination, default_extra_discrimination)]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::ptrauth_vtable_pointer(default_key, default_address_discrimination, default_extra_discrimination)]] *ty_421; // expected-error {{attribute cannot be applied to types}}
+struct m_422 { [[clang::reinitializes]] void f(const char *, int, int, ...); };
+void st_423() { [[clang::reinitializes]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::reinitializes]] *ty_424; // expected-error {{attribute cannot be applied to types}}
+struct mt_425 { template <class T> [[clang::reinitializes]] void f(T); };
+[[clang::release_capability]] void f_426(const char *, int, int, ...);
+void st_427() { [[clang::release_capability]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::release_capability]] *ty_428; // expected-error {{attribute cannot be applied to types}}
+struct mt_429 { template <class T> [[clang::release_capability]] void f(T); };
+[[clang::release_generic_capability]] void f_430(const char *, int, int, ...);
+void st_431() { [[clang::release_generic_capability]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::release_generic_capability]] *ty_432; // expected-error {{attribute cannot be applied to types}}
+struct mt_433 { template <class T> [[clang::release_generic_capability]] void f(T); };
+namespace [[clang::release_handle("x")]] n_434 {} // expected-warning {{attribute only applies to parameters}}
+void p_435([[clang::release_handle("x")]] int a);
+void st_436() { [[clang::release_handle("x")]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::release_handle("x")]] *ty_437; // expected-error {{attribute cannot be applied to types}}
+void fp_438([[clang::release_handle("x")]] void (*a)(const char *, int, int, ...));
+struct pq_439 {}; void pp_439([[clang::release_handle("x")]] void (pq_439::*a)(const char *, int, int, ...));
+[[clang::release_shared_capability]] void f_440(const char *, int, int, ...);
+void st_441() { [[clang::release_shared_capability]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::release_shared_capability]] *ty_442; // expected-error {{attribute cannot be applied to types}}
+struct mt_443 { template <class T> [[clang::release_shared_capability]] void f(T); };
+[[clang::requires_capability(kmu)]] void f_444(const char *, int, int, ...);
+void st_445() { [[clang::requires_capability(kmu)]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::requires_capability(kmu)]] *ty_446; // expected-error {{attribute cannot be applied to types}}
+struct mt_447 { template <class T> [[clang::requires_capability(kmu)]] void f(T); };
+[[clang::requires_shared_capability(kmu)]] void f_448(const char *, int, int, ...);
+void st_449() { [[clang::requires_shared_capability(kmu)]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::requires_shared_capability(kmu)]] *ty_450; // expected-error {{attribute cannot be applied to types}}
+struct mt_451 { template <class T> [[clang::requires_shared_capability(kmu)]] void f(T); };
+namespace [[clang::return_typestate(unconsumed)]] n_452 {} // expected-warning {{attribute only applies to functions and parameters}}
+[[clang::return_typestate(unconsumed)]] void f_453(const char *, int, int, ...);
+void st_454() { [[clang::return_typestate(unconsumed)]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::return_typestate(unconsumed)]] *ty_455; // expected-error {{attribute cannot be applied to types}}
+struct mt_456 { template <class T> [[clang::return_typestate(unconsumed)]] void f(T); };
+void fp_457([[clang::return_typestate(unconsumed)]] void (*a)(const char *, int, int, ...));
+struct pq_458 {}; void pp_458([[clang::return_typestate(unconsumed)]] void (pq_458::*a)(const char *, int, int, ...));
+namespace [[clang::scoped_lockable]] n_459 {} // expected-warning {{attribute only applies to structs, unions, and classes}}
+struct [[clang::scoped_lockable]] s_460 {};
+void st_461() { [[clang::scoped_lockable]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::scoped_lockable]] *ty_462; // expected-error {{attribute cannot be applied to types}}
+namespace [[clang::set_typestate(unconsumed)]] n_463 {} // expected-warning {{attribute only applies to functions}}
+struct m_464 { [[clang::set_typestate(unconsumed)]] void f(const char *, int, int, ...); };
+void st_465() { [[clang::set_typestate(unconsumed)]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::set_typestate(unconsumed)]] *ty_466; // expected-error {{attribute cannot be applied to types}}
+struct mt_467 { template <class T> [[clang::set_typestate(unconsumed)]] void f(T); };
+namespace [[clang::shared_capability("mutex")]] n_468 {} // expected-error {{attribute only applies to structs, unions, classes, and typedefs}}
+struct [[clang::shared_capability("mutex")]] s_469 {};
+void st_470() { [[clang::shared_capability("mutex")]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::shared_capability("mutex")]] *ty_471; // expected-error {{attribute cannot be applied to types}}
+[[clang::shared_capability("mutex")]] typedef void ft_472(const char *, int, int, ...);
+using fa_473 [[clang::shared_capability("mutex")]] = void(const char *, int, int, ...);
+struct pt_474 {}; [[clang::shared_capability("mutex")]] typedef void (pt_474::*ptt_474)(const char *, int, int, ...);
+struct pa_475 {}; using paa_475 [[clang::shared_capability("mutex")]] = void (pa_475::*)(const char *, int, int, ...);
+[[clang::shared_locks_required(kmu)]] void f_476(const char *, int, int, ...);
+void st_477() { [[clang::shared_locks_required(kmu)]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::shared_locks_required(kmu)]] *ty_478; // expected-error {{attribute cannot be applied to types}}
+struct mt_479 { template <class T> [[clang::shared_locks_required(kmu)]] void f(T); };
+namespace [[clang::sized_by]] n_480 {} // expected-warning {{attribute ignored}}
+int [[clang::sized_by]] *ty_481;
+namespace [[clang::sized_by_or_null]] n_482 {} // expected-warning {{attribute ignored}}
+int [[clang::sized_by_or_null]] *ty_483;
+namespace [[clang::suppress("x")]] n_484 {}
+enum [[clang::suppress("x")]] e_485 { e_485a }; // expected-error {{attribute only applies to variables, functions, structs, interfaces, and namespaces}}
+int [[clang::suppress("x")]] *ty_486; // expected-error {{attribute cannot be applied to types}}
+struct mt_487 { template <class T> [[clang::suppress("x")]] void f(T); };
+[[clang::suppress("x")]] void (*fv_488)(const char *, int, int, ...);
+struct fs_489 { [[clang::suppress("x")]] static void (*s)(const char *, int, int, ...); };
+void fl_490() { [[clang::suppress("x")]] void (*x)(const char *, int, int, ...) = 0; (void)x; }
+struct ff_491 { [[clang::suppress("x")]] void (*m)(const char *, int, int, ...); };
+void fp_492([[clang::suppress("x")]] void (*a)(const char *, int, int, ...));
+struct pv_493 {}; [[clang::suppress("x")]] void (pv_493::*pvm_493)(const char *, int, int, ...);
+struct ps_494 { [[clang::suppress("x")]] static void (ps_494::*s)(const char *, int, int, ...); };
+void pl_495() { struct L {}; [[clang::suppress("x")]] void (L::*x)(const char *, int, int, ...) = nullptr; (void)x; }
+struct pf_496 { [[clang::suppress("x")]] void (pf_496::*m)(const char *, int, int, ...); };
+struct pq_497 {}; void pp_497([[clang::suppress("x")]] void (pq_497::*a)(const char *, int, int, ...));
+namespace [[clang::swift_async(none)]] n_498 {} // expected-warning {{attribute only applies to functions and Objective-C methods}}
+[[clang::swift_async(none)]] void f_499(const char *, int, int, ...);
+void st_500() { [[clang::swift_async(none)]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::swift_async(none)]] *ty_501; // expected-error {{attribute cannot be applied to types}}
+struct mt_502 { template <class T> [[clang::swift_async(none)]] void f(T); };
+namespace [[clang::swift_async_error(none)]] n_503 {} // expected-warning {{attribute only applies to functions and Objective-C methods}}
+[[clang::swift_async_error(none)]] void f_504(const char *, int, int, ...);
+void st_505() { [[clang::swift_async_error(none)]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::swift_async_error(none)]] *ty_506; // expected-error {{attribute cannot be applied to types}}
+struct mt_507 { template <class T> [[clang::swift_async_error(none)]] void f(T); };
+namespace [[clang::sycl_kernel]] n_508 {} // expected-warning {{attribute ignored}}
+int [[clang::sycl_kernel]] *ty_509; // expected-error {{attribute cannot be applied to types}}
+namespace [[clang::sycl_special_class]] n_510 {} // expected-warning {{attribute ignored}}
+int [[clang::sycl_special_class]] *ty_511; // expected-error {{attribute cannot be applied to types}}
+namespace [[clang::test_typestate(consumed)]] n_512 {} // expected-warning {{attribute only applies to functions}}
+struct m_513 { [[clang::test_typestate(consumed)]] void f(const char *, int, int, ...); };
+void st_514() { [[clang::test_typestate(consumed)]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::test_typestate(consumed)]] *ty_515; // expected-error {{attribute cannot be applied to types}}
+struct mt_516 { template <class T> [[clang::test_typestate(consumed)]] void f(T); };
+[[clang::try_acquire_capability(1, kmu)]] void f_517(const char *, int, int, ...);
+void st_518() { [[clang::try_acquire_capability(1, kmu)]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::try_acquire_capability(1, kmu)]] *ty_519; // expected-error {{attribute cannot be applied to types}}
+struct mt_520 { template <class T> [[clang::try_acquire_capability(1, kmu)]] void f(T); };
+[[clang::try_acquire_shared_capability(1, kmu)]] void f_521(const char *, int, int, ...);
+void st_522() { [[clang::try_acquire_shared_capability(1, kmu)]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::try_acquire_shared_capability(1, kmu)]] *ty_523; // expected-error {{attribute cannot be applied to types}}
+struct mt_524 { template <class T> [[clang::try_acquire_shared_capability(1, kmu)]] void f(T); };
+namespace [[clang::type_tag_for_datatype(mpi, int)]] n_525 {} // expected-error {{attribute only applies to variables}}
+[[clang::type_tag_for_datatype(mpi, int)]] int v_526;
+void st_527() { [[clang::type_tag_for_datatype(mpi, int)]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::type_tag_for_datatype(mpi, int)]] *ty_528; // expected-error {{attribute cannot be applied to types}}
+[[clang::type_tag_for_datatype(mpi, int)]] void (*fv_529)(const char *, int, int, ...);
+struct fs_530 { [[clang::type_tag_for_datatype(mpi, int)]] static void (*s)(const char *, int, int, ...); };
+void fl_531() { [[clang::type_tag_for_datatype(mpi, int)]] void (*x)(const char *, int, int, ...) = 0; (void)x; }
+void fp_532([[clang::type_tag_for_datatype(mpi, int)]] void (*a)(const char *, int, int, ...));
+struct pv_533 {}; [[clang::type_tag_for_datatype(mpi, int)]] void (pv_533::*pvm_533)(const char *, int, int, ...);
+struct ps_534 { [[clang::type_tag_for_datatype(mpi, int)]] static void (ps_534::*s)(const char *, int, int, ...); };
+void pl_535() { struct L {}; [[clang::type_tag_for_datatype(mpi, int)]] void (L::*x)(const char *, int, int, ...) = nullptr; (void)x; }
+struct pq_536 {}; void pp_536([[clang::type_tag_for_datatype(mpi, int)]] void (pq_536::*a)(const char *, int, int, ...));
+[[clang::unlock_function]] void f_537(const char *, int, int, ...);
+void st_538() { [[clang::unlock_function]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::unlock_function]] *ty_539; // expected-error {{attribute cannot be applied to types}}
+struct mt_540 { template <class T> [[clang::unlock_function]] void f(T); };
+[[clang::unsafe_buffer_usage]] void f_541(const char *, int, int, ...);
+void st_542() { [[clang::unsafe_buffer_usage]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::unsafe_buffer_usage]] *ty_543; // expected-error {{attribute cannot be applied to types}}
+struct mt_544 { template <class T> [[clang::unsafe_buffer_usage]] void f(T); };
+namespace [[clang::use_handle("x")]] n_545 {} // expected-warning {{attribute only applies to parameters}}
+void p_546([[clang::use_handle("x")]] int a);
+void st_547() { [[clang::use_handle("x")]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::use_handle("x")]] *ty_548; // expected-error {{attribute cannot be applied to types}}
+void fp_549([[clang::use_handle("x")]] void (*a)(const char *, int, int, ...));
+struct pq_550 {}; void pp_550([[clang::use_handle("x")]] void (pq_550::*a)(const char *, int, int, ...));
+namespace [[clang::vecreturn]] n_551 {} // expected-error {{attribute only applies to classes}}
+struct [[clang::vecreturn]] s_552 {};
+void st_553() { [[clang::vecreturn]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::vecreturn]] *ty_554; // expected-error {{attribute cannot be applied to types}}
