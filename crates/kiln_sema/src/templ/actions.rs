@@ -233,38 +233,24 @@ impl Sema<'_, '_> {
 
     /// The specifier under which `q::name` names a member of an unknown
     /// specialization when lookup found nothing in `q` ([temp.dep.type]/6):
-    /// `q`'s own when it is dependent, the injected-class-name type's when
-    /// `q` is the current instantiation with a dependent base; `None`
+    /// `q`'s own specifier as written, so a bare injected-class-name (`C::`),
+    /// an explicit template-id (`C<T>::`), a typedef (`Self::`) and a
+    /// `decltype(...)` keep their written spelling (WP-4303); `None`
     /// otherwise.
-    pub(crate) fn unknown_specialization_nns(
-        &mut self,
-        q: crate::using::Qualifier,
-    ) -> Option<NnsId> {
-        if self.is_dependent_ctx(q.ctx) {
-            Some(q.nns)
-        } else if self.kind_of(q.ctx) == DeclKind::CXXRecord && self.has_dependent_bases(q.ctx) {
-            let prefix = match self.ast.types.nns_view(q.nns) {
-                Nns::Type { prefix, .. } => prefix,
-                _ => None,
-            };
-            let ty = self.this_class_type(q.ctx);
-            Some(self.ast.types.nns(Nns::Type { prefix, ty, template_kw: false }))
-        } else if self.is_unentered_dependent_class(q.ctx) && self.ast.definition(q.ctx).is_none() {
-            // A member class of the current instantiation declared but not
-            // yet defined (`struct Block;` defined out of line after the
-            // member functions that name `Block::get`): its specifier is
-            // dependent (clang `computeDeclContext` has no context for
-            // it), so the name is looked up at instantiation (WP-726).
-            Some(q.nns)
-        } else if self.kind_of(q.ctx) == DeclKind::Enum
+    pub(crate) fn unknown_specialization_nns(&self, q: crate::using::Qualifier) -> Option<NnsId> {
+        // Dependent qualifier, current instantiation with dependent bases, or
+        // an incomplete member class / opaque member enumeration of the current
+        // instantiation (`struct Block;`, `enum class E : int;` defined out of
+        // line; [temp.dep.type]/6, clang `computeDeclContext`, WP-726).
+        let incomplete_dep_enum = self.kind_of(q.ctx) == DeclKind::Enum
             && self.ast.decls.get(q.ctx).has(DeclFlags::DEPENDENT_CTX)
             && self.inst.stack.is_empty()
-            && self.ast.definition(q.ctx).is_none()
+            && self.ast.definition(q.ctx).is_none();
+        if self.is_dependent_ctx(q.ctx)
+            || (self.kind_of(q.ctx) == DeclKind::CXXRecord && self.has_dependent_bases(q.ctx))
+            || (self.is_unentered_dependent_class(q.ctx) && self.ast.definition(q.ctx).is_none())
+            || incomplete_dep_enum
         {
-            // Likewise an opaque member enumeration of the current
-            // instantiation (`enum class E : int;` defined out of line
-            // after the member functions that name `E::a`;
-            // [temp.dep.type]/6, clang `computeDeclContext`).
             Some(q.nns)
         } else {
             None
@@ -629,6 +615,14 @@ impl Sema<'_, '_> {
                 return Some((self.ast.definition(p).unwrap_or(p), n));
             }
             self.templ.unmatched_qualifier = Some((tmpl, n));
+        }
+        if matches!(self.ast.types.view(ty.ty()), TypeView::DependentTemplateSpecialization { .. })
+        {
+            // `C::template M<T>::` where `M` is not found in `C` (current
+            // instantiation with a dependent base): the specialization is
+            // unknown, so its qualifier context is dependent rather than `C`
+            // (WP-4303).
+            return Some((self.decltype_scope_marker(), n));
         }
         Some((tmpl, n))
     }

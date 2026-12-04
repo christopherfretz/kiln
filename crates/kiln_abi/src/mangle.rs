@@ -1947,6 +1947,12 @@ struct Mangler<'a, 'b> {
     /// The class templates enclosing the function whose name is being
     /// mangled, for [`Mangler::injected_template`].
     class_scope: Vec<DeclId>,
+    /// The `CXXRecord`s enclosing the function currently being mangled (their
+    /// first declarations, together with any template pattern each enclosing
+    /// specialization or member class was instantiated from), used to tell an
+    /// unentered dependent tag qualifier (`In::Q`, `C::In::Q`, `C::E::e1`)
+    /// apart from an enclosing class (`C::sv`, `In::Q` inside `In`).
+    enclosing_records: Vec<DeclId>,
     /// A class template named as a template to deduce, whose own
     /// <abi-tags> are not written (clang mangles the `TemplateDecl`,
     /// which carries no `abi_tag`; the attribute is on its pattern).
@@ -2110,6 +2116,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
             extra_tags: None,
             ttp_scope: Vec::new(),
             class_scope: Vec::new(),
+            enclosing_records: Vec::new(),
             untagged: None,
             no_marker: false,
             marker_check: false,
@@ -2408,6 +2415,8 @@ impl<'a, 'b> Mangler<'a, 'b> {
         self.fn_depth = (saved.0 + 1, false);
         let scope = self.class_scope_of(d);
         let saved_scope = std::mem::replace(&mut self.class_scope, scope);
+        let enclosing = self.enclosing_records_of(d);
+        let saved_enclosing = std::mem::replace(&mut self.enclosing_records, enclosing);
         self.name(d, v);
         self.class_scope = saved_scope;
         self.fn_depth = saved;
@@ -2416,6 +2425,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
         let saved = std::mem::replace(&mut self.ttp_scope, scope);
         self.bare_function_type(d);
         self.ttp_scope = saved;
+        self.enclosing_records = saved_enclosing;
     }
 
     /// The template template parameters of `d`'s template and of the
@@ -2454,6 +2464,63 @@ impl<'a, 'b> Mangler<'a, 'b> {
             cur = self.parent(c);
         }
         out
+    }
+
+    /// The `CXXRecord`s enclosing `d` (their first declarations), along with
+    /// any template pattern each enclosing specialization or member class was
+    /// instantiated from.
+    fn enclosing_records_of(&self, d: DeclId) -> Vec<DeclId> {
+        let ast = self.ast;
+        let mut out = Vec::new();
+        let mut cur = self.parent(d);
+        while let Some(c) = cur {
+            if ast.decls.get(c).kind() == DeclKind::CXXRecord {
+                let mut r = ast.first(c);
+                loop {
+                    if !out.contains(&r) {
+                        out.push(r);
+                    }
+                    let next = ast.instantiated_from(r).or_else(|| {
+                        self.spec_of(r)
+                            .and_then(|(t, _)| ast.template_info(ast.first(t)))
+                            .and_then(|i| i.pattern)
+                    });
+                    let Some(p) = next.map(|x| ast.first(x)).filter(|&x| x != r) else {
+                        break;
+                    };
+                    r = p;
+                }
+            }
+            cur = self.parent(c);
+        }
+        out
+    }
+
+    /// The class template `t` enclosing the current function when `q` is
+    /// `t<P...>` for `t`'s own parameters `P` (the current instantiation).
+    fn enclosing_injected_template(&self, q: QualType) -> Option<DeclId> {
+        let ast = self.ast;
+        if !ast.types.effective_quals(q).is_empty() {
+            return None;
+        }
+        let TypeView::TemplateSpecialization { name, args, .. } = ast.types.canonical_view(q)
+        else {
+            return None;
+        };
+        let n = ast.types.canonical_template_name(name);
+        let TemplateName::Template(t) = ast.types.template_name_view(n) else { return None };
+        let t = ast.first(t);
+        let info = ast.template_info(t)?;
+        let pat = info.pattern.map(|p| ast.first(p))?;
+        if !self.enclosing_records.contains(&pat) {
+            return None;
+        }
+        let params: Vec<DeclId> =
+            ast.lists.iter::<DeclId>(ast.templates.param_list(info.params).params).collect();
+        let args = ast.types.args(args);
+        (params.len() == args.len()
+            && params.iter().zip(args).all(|(&p, a)| self.is_own_param_arg(p, a.view())))
+        .then_some(t)
     }
 
     /// The class template `X` in [`Mangler::class_scope`] whose
@@ -3631,7 +3698,22 @@ impl<'a, 'b> Mangler<'a, 'b> {
                     return;
                 }
                 let (len, subs) = (self.out.len(), self.subs.len());
-                if self.unresolved_prefix(nns, false) {
+                // clang's `DependentTemplateName` stores the canonical NNS,
+                // where the current instantiation `C<T>::` is an
+                // `InjectedClassNameType` (`sr1CE1M`, WP-4303).
+                let ok = if let kiln_ast::types::Nns::Type { prefix: None, ty, .. } =
+                    ast.types.nns_view(nns)
+                    && let Some(t) = self.enclosing_injected_template(ty)
+                    && let DeclNameView::Identifier(s) = ast.names.view(ast.decls.get(t).name())
+                {
+                    self.out.push_str("sr");
+                    self.symbol(s);
+                    self.out.push('E');
+                    true
+                } else {
+                    self.unresolved_prefix(nns, false)
+                };
+                if ok {
                     self.symbol(name);
                     self.subs.push(key);
                 } else {
