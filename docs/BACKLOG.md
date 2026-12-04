@@ -1810,7 +1810,7 @@ the rows that must be MERGED first; rows with the same needs run in parallel.
 | WP-4046 | placement_admissible query for namespace-view pastes | WP-4032 | done (#1092) |
 | WP-4045 | ns view PR B: PP2 macro state, PP3 position builtins, macro event index, new refusal reasons | WP-4032 | done (#1102) |
 | WP-4047 | Namespace-view exact-site qualifier insertion, elaborated-tag refusal and differential theorem test | WP-4032 | in progress |
-| WP-4393 | Namespace qualifier theorem covers overload-set and template cut mutations on both target architectures, with portable class-head spelling guidance | WP-4047 | in progress |
+| WP-4393 | Namespace qualifier theorem covers overload-set and template cut mutations on both target architectures, with portable class-head spelling guidance | WP-4047 | done (#1206) |
 | WP-4068 | Namespace-view exact-site replacement of an existing written qualifier, including declarative rows | WP-4032 | in progress |
 | WP-4069 | Namespace-view qualifier queries take a namespace and return written components | WP-4032 | in progress |
 | WP-4309 | Namespace-view qualifier queries refuse comments and line splices inside the written name | WP-4032 | in progress |
