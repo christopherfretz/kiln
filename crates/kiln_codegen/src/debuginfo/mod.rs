@@ -377,6 +377,7 @@ impl<'a> Cg<'a> {
 
     /// clang `getOrCreateFile`: the file of `loc`'s presumed position
     /// ([`Self::di_main_file`] for an invalid location).
+    #[expect(clippy::disallowed_methods, reason = "position: debuginfo metadata")]
     pub(crate) fn di_file(&mut self, loc: Loc) -> MetadataId {
         let Some(di) = self.di.as_deref() else { unreachable_md() };
         let sm = di.sm;
@@ -420,11 +421,13 @@ impl<'a> Cg<'a> {
     }
 
     /// clang `getLineNumber` (0 for an invalid location).
+    #[expect(clippy::disallowed_methods, reason = "position: debuginfo metadata")]
     pub(crate) fn di_line(&self, loc: Loc) -> u32 {
         self.di.as_deref().and_then(|d| d.sm.presumed_line_col(loc)).map_or(0, |p| p.line)
     }
 
     /// A `DILocation` of `loc` in `scope`; `None` when `loc` is invalid.
+    #[expect(clippy::disallowed_methods, reason = "position: debuginfo metadata")]
     pub(crate) fn di_location(&mut self, loc: Loc, scope: MetadataId) -> Option<MetadataId> {
         let di = self.di.as_deref()?;
         let p = di.sm.presumed_line_col(loc)?;
@@ -649,6 +652,7 @@ impl<'a> Cg<'a> {
     }
 
     /// (line, column) of `loc` as locations print it (0, 0 if invalid).
+    #[expect(clippy::disallowed_methods, reason = "position: debuginfo metadata")]
     pub(crate) fn di_line_col(&self, loc: Loc) -> (u32, u32) {
         match self.di.as_deref().and_then(|d| d.sm.presumed_line_col(loc)) {
             Some(p) => (p.line, if self.opts.debug.column_info { p.col } else { 0 }),
@@ -709,6 +713,7 @@ fn join(parts: &[&str]) -> String {
 /// True if `a` precedes `b` in the translation unit (clang
 /// `isBeforeInTranslationUnit`): the two locations' include chains are
 /// compared at their nearest common file.
+#[expect(clippy::disallowed_methods, reason = "position: debuginfo metadata")]
 pub(crate) fn before_in_tu(sm: &SourceManager, a: Loc, b: Loc) -> bool {
     let chain = |l: Loc| {
         let mut v = Vec::new();

@@ -610,6 +610,108 @@ fn quiescence_accepts_open_pragma_pack() {
     assert_eq!(ready_of("#pragma pack(push, 1)\nstruct A { char c; int i; };\n"), Ok(()));
 }
 
+/// WP-3994 (LOW-3): `Sema::ambient` survives a PCH snapshot round-trip (and
+/// is captured on the first resumed declaration in `Parser::ambient_log`),
+/// while the per-declaration `AmbientLog` itself is parser-level exact-path
+/// scratch and is NOT serialized into PCH snapshots (prefix declarations carry
+/// no `AmbientLog` entries after restore). That omission is safe because
+/// `kiln_driver::exact_path::run_exact_path` unconditionally refuses any PCH
+/// compilation (`-include-pch` / probed `.pch`) with
+/// `ExactPathError::PchRefused`.
+#[test]
+fn ambient_state_and_log_across_pch_snapshot_round_trip() {
+    let sm = SourceManager::new();
+    let interner = Arc::new(Interner::new());
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+    let hdr = sm
+        .add_virtual(
+            "prefix.h",
+            "#pragma pack(push, 2)\nstruct PrefixS { char c; int i; };\n".to_owned(),
+        )
+        .expect("location space");
+    let mut pp_opts = PpOptions::new(Std::Cxx26);
+    pp_opts.main_is_header = true;
+    pp_opts.parser_pragmas = true;
+    let mut pp = Preprocessor::new(&sm, &engine, &interner, pp_opts);
+    pp.enter_main_file(hdr);
+    let parse_opts = ParseOptions { decl_extents: true, ..ParseOptions::default() };
+    let pref = parse_prefix(
+        pp,
+        Arc::clone(&interner),
+        &engine,
+        target(),
+        &parse_opts,
+        ConstexprLimits::default(),
+    );
+    assert_eq!(pref.ready, Ok(()));
+    let bytes = write(&sm, &interner, &pref.sema, true);
+
+    let (sm2, interner2, mut r) = read_front(&bytes).expect("decode front");
+    let engine2 = DiagEngine::new(&sm2, &DiagOptions::default(), MemorySink::new());
+    let mut sema2 = new_sema(
+        Arc::clone(&interner2),
+        &engine2,
+        target(),
+        &parse_opts,
+        ConstexprLimits::default(),
+    );
+    sema2.snap_restore(&mut r).expect("restore Sema");
+    r.finish().expect("end of stream");
+
+    let main_file = sm2
+        .add_virtual(
+            "main.cpp",
+            "struct MainS { char c; int i; };\n#pragma pack(pop)\nstruct UnpackedS { char c; int i; };\n"
+                .to_owned(),
+        )
+        .expect("location space");
+    let mut main_pp_opts = PpOptions::new(Std::Cxx26);
+    main_pp_opts.parser_pragmas = true;
+    let mut main_pp = Preprocessor::new(&sm2, &engine2, &interner2, main_pp_opts);
+    main_pp.enter_main_file(main_file);
+
+    let (tu, _pp) = continue_preprocessed(sema2, main_pp, &target(), &parse_opts);
+
+    let find_record = |name: &str| {
+        tu.ast
+            .decls
+            .ids()
+            .find(|&d| {
+                tu.ast.decls.get(d).kind() == kiln_ast::decl::DeclKind::CXXRecord
+                    && tu
+                        .ast
+                        .names
+                        .simple_spelling(tu.ast.decls.get(d).name(), tu.ast.symbols())
+                        .as_deref()
+                        == Some(name)
+            })
+            .unwrap_or_else(|| panic!("missing record {name}"))
+    };
+    let prefix_s = find_record("PrefixS");
+    let main_s = find_record("MainS");
+    let unpacked_s = find_record("UnpackedS");
+
+    let snap_of = |d| &tu.ambient_log.snapshots[tu.ambient_log.primary_snap_idx(d) as usize];
+
+    // 1. Prefix declarations carry no serialized AmbientLog rows after PCH
+    //    restore (they fall back to default snapshot 0, unpacked), because
+    //    AmbientLog is non-snapshotted parser scratch (safe: exact-path
+    //    refuses PCH with ExactPathError::PchRefused).
+    assert_eq!(
+        tu.ambient_log.primary_snap_idx(prefix_s),
+        0,
+        "prefix declaration should not have a serialized AmbientLog entry"
+    );
+    // 2. Sema::ambient survived snapshot round-trip and is captured on the
+    //    first declaration parsed after restore (`MainS` sees pack(2)).
+    let main_snap = snap_of(main_s);
+    assert_eq!(main_snap.pack.2, 2, "MainS must observe restored #pragma pack(2)");
+    // 3. Subsequent `#pragma pack(pop)` updates Sema::ambient and the log.
+    let unpacked_snap = snap_of(unpacked_s);
+    assert_eq!(unpacked_snap.pack.2, 0, "UnpackedS must observe popped default packing");
+    assert_ne!(main_snap.pack, unpacked_snap.pack);
+}
+
 /// Options a snapshot does not carry are refused.
 #[test]
 fn quiescence_refuses_recording_options() {

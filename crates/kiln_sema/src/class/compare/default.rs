@@ -545,15 +545,18 @@ impl Sema<'_, '_> {
     }
 
     /// Whether `q` contains a placeholder type (clang
-    /// `getContainedDeducedType`, for the declarator forms kiln accepts).
+    /// `getContainedDeducedType`, walking every declarator
+    /// [`Sema::placeholder_step`] handles).
     pub(crate) fn contains_deduced(&self, q: QualType) -> bool {
         let mut cur = q;
         for _ in 0..256 {
             match self.ast.types.canonical_view(cur) {
                 TypeView::Auto { deduced: None, .. }
                 | TypeView::DeducedTemplateSpecialization { .. } => return true,
-                TypeView::Pointer(p) | TypeView::LValueRef(p) | TypeView::RValueRef(p) => cur = p,
-                _ => return false,
+                _ => {
+                    let Some(next) = self.placeholder_step(cur) else { return false };
+                    cur = next;
+                }
             }
         }
         false

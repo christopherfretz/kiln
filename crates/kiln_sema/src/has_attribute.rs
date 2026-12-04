@@ -418,12 +418,12 @@ impl Sema<'_, '_> {
         }
         let Some(p) = probe else { return true };
         let want = ExprId::from_raw(self.ast.attrs.get(p).a).and_then(|e| self.fold_int(e));
-        let size = crate::target::size_align(&self.ast, t, &self.abi).map(|x| i128::from(x.0));
+        let size = self.query_type_size_align_ref(t).map(|x| i128::from(x.0));
         want.is_some() && want == size
     }
 
     fn has_attr_type_align(&self, t: QualType) -> u64 {
-        crate::target::size_align(&self.ast, t, &self.abi).map_or(0, |x| x.1)
+        self.query_type_size_align_ref(t).map_or(0, |x| x.1)
     }
 
     /// Whether `t`'s alignment was requested by an `aligned` attribute on

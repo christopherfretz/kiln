@@ -21,7 +21,6 @@ use super::table::{self, Arity, Complete};
 use crate::Sema;
 use crate::class::{Selected, SpecialKind};
 use crate::conv::rank::builtin_signed;
-use crate::target;
 use crate::templ::stack::FrameKind;
 
 mod cxx26;
@@ -144,7 +143,9 @@ impl Sema<'_, '_> {
         let value = if sbs {
             let canon = self.trait_eval_args(args);
             let (q, at) = canon.as_deref().unwrap_or(args)[0];
-            self.structured_binding_size(q, at, loc)
+            let v = self.with_sub_engine_frame(|s| s.structured_binding_size(q, at, loc));
+            self.record_trait_answer(t as u16, v.map(u64::from), &[q]);
+            v
         } else {
             self.eval_type_trait(t, args, loc, rparen).map(u32::from)
         };
@@ -160,7 +161,26 @@ impl Sema<'_, '_> {
     /// (spec/reflection-traits.md), so the two cannot diverge. `None`
     /// after an error: diagnosed, or recorded in [`TraitState`] while a
     /// reflection trait evaluates quietly.
+    ///
+    /// Single trait-evaluator funnel (`R-layout`): runs inside a sub-engine
+    /// isolation frame and records its boolean/error result into the current
+    /// reader's `layout_digest` on every call.
     pub(crate) fn eval_type_trait(
+        &mut self,
+        t: TypeTrait,
+        args: &[(QualType, Loc)],
+        loc: Loc,
+        rparen: Loc,
+    ) -> Option<bool> {
+        let res = self.with_sub_engine_frame(|s| s.eval_type_trait_inner(t, args, loc, rparen));
+        if self.ast.decl_extents.is_on() {
+            let arg_tys: Vec<QualType> = args.iter().map(|a| a.0).collect();
+            self.record_trait_answer(t as u16, res.map(u64::from), &arg_tys);
+        }
+        res
+    }
+
+    fn eval_type_trait_inner(
         &mut self,
         t: TypeTrait,
         args: &[(QualType, Loc)],
@@ -253,6 +273,7 @@ impl Sema<'_, '_> {
             }
             _ => self.array_rank(ty),
         };
+        self.record_trait_answer(t as u16, Some(value), &[ty]);
         self.builder().array_type_trait_expr(t, ty, dim, value, size_t, loc, rparen)
     }
 
@@ -271,11 +292,13 @@ impl Sema<'_, '_> {
         } else {
             // clang: `isLValue()` / `isPRValue()`; an xvalue is neither.
             let vc = n.value_category();
-            if t == TypeTrait::IsLvalueExpr {
+            let v = if t == TypeTrait::IsLvalueExpr {
                 vc == ValueCategory::LValue
             } else {
                 vc == ValueCategory::PRValue
-            }
+            };
+            self.record_trait_answer(t as u16, Some(u64::from(v)), &[]);
+            v
         };
         let ty = self.truth_ty();
         self.builder().expression_trait_expr(t, e, value, ty, loc, rparen)
@@ -1342,7 +1365,7 @@ impl Sema<'_, '_> {
     }
 
     fn size_bits(&self, q: QualType) -> Option<u64> {
-        target::size_align(&self.ast, q, &self.abi).map(|(s, _)| s.saturating_mul(8))
+        self.query_type_size_align_ref(q).map(|(s, _)| s.saturating_mul(8))
     }
 
     fn fields_of(&self, r: DeclId) -> Vec<DeclId> {
@@ -1375,7 +1398,7 @@ impl Sema<'_, '_> {
         {
             return None;
         }
-        let layout = kiln_abi::record_layout(&self.ast, def, &self.abi);
+        let layout = self.query_record_layout_direct(def);
         let mut cur: u64 = 0;
         let mut bases: Vec<(DeclId, u64)> = layout.bases.to_vec();
         bases.sort_by_key(|b| b.1);

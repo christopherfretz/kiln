@@ -282,12 +282,20 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// version 241 (WP-4215 + WP-4218 on top of 240) `WrittenRefsSection::declared`
 /// links written declarations, and `LookupLog::list_origins` (`SearchDirOrigin`
 /// per search-list entry).
-/// version 242 (WP-4305) the diagnostic ID
+/// version 242 (WP-4245 + WP-3994 on top of 241) substitution-key completeness accounts (`SubstKey::unaccounted`,
+/// parse-time region spans, member-partial `outer_bound` records, explicit
+/// delegation records, and per-key account metadata in `WrittenRefsSection`,
+/// plus `HeadBuild::region_spans`), and `Sema::ambient` (`Ambient` struct
+/// encapsulating the ambient state fields, including `optimize_off`) with the
+/// `sema_fields!` four-way state census (`entity`, `ambient`, `order`, `diag`).
+/// version 243 (WP-4263 Stage 1 on top of 242) `TemplateTables::anon_window_tags`
+/// (`ColdMap<DeclId, ListId>`).
+/// version 245 (WP-4305 on top of 243) the diagnostic ID
 /// `sema_namespace_availability_unsupported`.
-/// version 243 (WP-4306) the `availability` attribute (`AttrKind::AVAILABILITY`
-/// and its argument list), its diagnostic IDs (WP-4305's removed), and
-/// `Sema::availability_version`.
-pub(crate) const FORMAT_VERSION: u32 = 243;
+/// version 246 (WP-4306 on top of 245) the `availability` attribute
+/// (`AttrKind::AVAILABILITY` and its argument list) and its diagnostic IDs
+/// (WP-4305's removed).
+pub(crate) const FORMAT_VERSION: u32 = 246;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
@@ -324,6 +332,7 @@ fn excluded(args: &Args) -> Args {
         dump_vtable_layouts: d.dump_vtable_layouts,
         dump_cfg: d.dump_cfg,
         dump_written_refs: d.dump_written_refs,
+        dump_written_ref_census: d.dump_written_ref_census,
         // The written-reference table is carried when the producer
         // recorded it and read when the consumer does (spec/ast.md
         // §18.10.1): either side may differ.
@@ -1440,6 +1449,7 @@ pub(crate) fn single_pass_blocker(
         (args.dump_vtable_layouts, "-fdump-vtable-layouts"),
         (args.dump_cfg, "-fkiln-dump-cfg"),
         (args.dump_written_refs, "-fkiln-dump-written-refs"),
+        (args.dump_written_ref_census, "-fkiln-dump-written-ref-census"),
         (args.dump_decl_extents, "-fkiln-dump-decl-extents"),
         (args.dump_fn_names, "-fkiln-dump-fn-names"),
         (args.dump_expr_extents, "-fkiln-dump-expr-extents"),

@@ -525,7 +525,11 @@ impl Sema<'_, '_> {
     /// The type `name<args>` naming a specialization of alias template
     /// `tmpl` ([temp.alias]/2, §4.10): the aliased type with the
     /// arguments substituted, cached per canonical argument list.
-    #[allow(clippy::result_unit_err, reason = "`Err` means already diagnosed")]
+    #[allow(
+        clippy::result_unit_err,
+        clippy::too_many_lines,
+        reason = "`Err` means already diagnosed; handles caching, delegation and substitution"
+    )]
     pub fn alias_template_type(
         &mut self,
         name: TemplateNameId,
@@ -543,6 +547,14 @@ impl Sema<'_, '_> {
         let dependent = (self.ast.types.arg_list_flags(conv.sugared)
             | self.ast.types.template_name_flags(name))
         .intersects(TypeFlags::DEPENDENT_INSTANTIATION);
+        if !dependent {
+            self.key_scope_delegate(
+                kiln_ast::written_refs::SubstKind::Alias,
+                tmpl,
+                conv.canonical,
+                0,
+            );
+        }
         if !dependent && self.ensure_template_constraints(tmpl, conv.sugared, 3, loc).is_err() {
             self.discard_resolved_nttp_exprs(written);
             return Err(());
@@ -3109,15 +3121,15 @@ impl Substituter<'_, '_, '_> {
         // instantiated (WP-782).
         let pat = self.sema.ast.decls.cold.record_pack.get(def).copied().unwrap_or(0);
         let saved = std::mem::replace(
-            &mut self.sema.pack.current,
+            &mut self.sema.ambient_mut().pack.current,
             crate::pragma_pack::PackValue::with_max_field_align(pat),
         );
         // Nor does `#pragma ms_struct` (the pattern's `ms_struct`, implied
         // or written, is copied with its attributes).
-        let saved_ms = std::mem::replace(&mut self.sema.ms_struct_pragma, false);
+        let saved_ms = std::mem::replace(&mut self.sema.ambient_mut().ms_struct_pragma, false);
         self.sema.act_on_start_record_definition(spec);
-        self.sema.pack.current = saved;
-        self.sema.ms_struct_pragma = saved_ms;
+        self.sema.ambient_mut().pack.current = saved;
+        self.sema.ambient_mut().ms_struct_pragma = saved_ms;
     }
 
     /// [`Substituter::class_body`]; `anonymous` for an anonymous struct

@@ -723,6 +723,12 @@ impl Sema<'_, '_> {
             self.mark_pattern_next();
         }
         let f = self.builder().function(h, DeclKind::CXXMethod, ty, spec, None);
+        if d.trailing_constraint.is_valid() {
+            self.inst
+                .concepts
+                .placeholder_locs
+                .insert(f, (d.trailing_constraint, d.trailing_constraint));
+        }
         let call_template = self.finish_template_pattern(f);
         if let Some(t) = call_template {
             self.ast.decls.set_access(t, Access::Public);

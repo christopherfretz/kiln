@@ -836,7 +836,28 @@ quadratic in `N` (2,000 levels took 1.4 s in release).
   `tests/conformance/temp.expl.spec/member-class-fwd-explicit-spec-forms-run.cpp`,
   `tests/conformance/temp.expl.spec/member-class-param-disambig-run.cpp`,
   `tests/conformance/temp.expl.spec/member-class-param-disambig-errors.cpp`,
+  `tests/conformance/temp.expl.spec/member-class-template-vs-value-expr-run.cpp`,
+  `tests/conformance/temp.expl.spec/member-template-spec-disambig-run.cpp`,
+  `tests/conformance/temp.expl.spec/failed-scope-param-disambig-errors.cpp`,
+  `tests/conformance/expr.new/member-spec-paren-type-id-disambig-run.cpp`,
   `crates/kiln_parse/tests/parse_scaling.rs`).
+- The same O(1) amortized conflict detection extends to class templates and
+  member class templates via `ClassifyMemo::template_spec_members`
+  (`Sema::query_template_spec_members`, `Sema::template_member_conflicts_with_specs`,
+  `Sema::template_spec_declares`; WP-4133, WP-4197), incrementally tracking
+  direct explicit/partial specializations and member-template specializations
+  through enclosing template specializations (including CWG 727 class-scope
+  specializations and explicit outer specializations overriding member class or
+  alias templates). `Parser::annotate_scope_at` and
+  `Parser::annotate_template_scope_loop` extend already-annotated scopes when
+  resolving an outer specialization reveals another unresolved specialization
+  scope (`P<1+2>::Regular::New<1+1>::T`), `Parser::paren_is_type_id`
+  pre-annotates unresolved scopes and delegates parenthesized forms to
+  `Parser::is_cxx_type_id_annotating_at` for `new (...)` disambiguation
+  (WP-4196), and tentative disambiguation advances past failed pre-annotated
+  scopes as `Ambiguous` (`Parser::failed_annotated_scope_end`, WP-4198) so
+  trailing tokens like `, 1` or `+ 1` still select initializer parsing with a
+  single diagnostic.
 - `skip_template_args(i)` memoizes its result by token index `i` in
   `Parser::targs_memo`.
 - A result is valid while `Sema::lookup_stamp()` is unchanged. The stamp

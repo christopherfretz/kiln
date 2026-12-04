@@ -2034,6 +2034,256 @@ as `run_front_end` does (WP-3699; `std_config_bad_working_directory_is_an_error`
 `Args::complex_promoted()` is `-fcomplex-arithmetic=promoted`
 as the parser options take it.
 
+#### Exact-path edited re-run (WP-3994)
+
+`kiln_driver::exact_path::run_exact_path(p_ast, p_sm, p_config, argv0, command_line, options, edit, f)`
+supports tooling clients that fall back from an incremental view query by
+applying the edit for real and running Kiln's unified namespace-qualified
+lookup on the edited program `P'`:
+
+- **Overlay application, strict edit/move validation, and optional paste floor:**
+  `ExactPathEdit` carries per-file byte-range replacements
+  (`FileEdit` / `TextReplacement`), explicitly moved declarations (`MovedDecl`:
+  `P` `DeclId` plus destination file and pasted §19 byte range in `P'`), and an
+  optional `paste_floor: Option<DeclId>` (WP-4032 condition (d)). Every
+  replacement is validated for bounds and non-overlap (duplicate file edits,
+  out-of-bounds ranges, overlapping ranges, and duplicate empty insertions at
+  one offset return structured `ExactPathError` variants without panicking),
+  applied to each file's decoded bytes (preferring `P`'s loaded `SourceManager`
+  text, then any base `options.overlay`, then disk), and mounted into a fresh
+  `kiln_source::Overlay` passed to `run_front_end`. Every `MovedDecl` is
+  strictly validated (`ExactPathError::InvalidMove` on failure, never silently
+  `NoCounterpart`): the declaration id must be in range and unique, its
+  original §19 range in `P` must be removed/covered by `file_edits`, the
+  target file must exist and be loaded in `P'`, and `[target_start,
+  target_end)` must be non-empty, within the target file's length, contained
+  within an inserted replacement span of that file's edit, and aligned on
+  valid UTF-8, non-whitespace, non-mid-identifier boundaries. **D6 (preprocessor-
+  observed directives and `_Pragma`):** when front-end hook lookup recording is
+  on (`FrontEndOptions::record_lookups`; not enabled for PCH-producer prefix
+  recording), `kiln_pp` records every `#` directive actually lexed by the
+  preprocessor (both active directives and directives inside skipped
+  `#if`/`#ifdef`/`#elif`/`#else` groups; embedded directives rejected by
+  `pp_embedded_directive` are recorded with `active = false`) AND every
+  `_Pragma(...)` operator (both direct and macro-expanded) in execution order
+  with physical `FileIdentity`, file-local byte span, kind, active/taken state,
+  and 128-bit payload digest (`Preprocessor::observed_directives`; pragmas whose
+  operands are macro-expanded by Kiln—`#pragma clang attribute`, `#pragma omp`,
+  and loop-hint pragmas—digest their macro-expanded token stream so `__LINE__`
+  or `__COUNTER__` changes are detected). `run_exact_path` refuses with
+  `ExactPathError::InvalidMove` if any directive or `_Pragma` in `P` overlaps a
+  replacement's removed span, edit split boundary, or moved declaration's
+  original extent, or if any directive or `_Pragma` in `P'` overlaps a
+  replacement's inserted span or moved target extent, or if `P`'s shifted
+  directive+`_Pragma` sequence differs from `P'`'s in any edited file (catching
+  line-spliced, block-comment-swallowed, or macro-argument-embedded directives,
+  flipped conditions, expanded-pragma token drift, or moved `_Pragma`); any
+  unedited-file divergence refuses with `ExactPathError::InputDrift`.
+  **Position-state verification (`T` / `N` / `A` / `C` / `K`, spec/ast.md §4.3.3):**
+  `ExactPathError::InvalidMove` carries a closed `reason: InvalidMoveReason`
+  enum (no free-text parsing required):
+  - `InvalidMoveReason::AmbientStateMismatch { field: AmbientField }`: active
+    ambient state sampled at any entry (including late-parsed class member
+    parts) of a `MovedDecl`—covering `#pragma pack` / `#pragma options align`,
+    `#pragma ms_struct`, file-scope FP pragmas (`STDC FENV_ROUND`/`FP_CONTRACT`/
+    `FENV_ACCESS`/`CX_LIMITED_RANGE`/`clang fp`/`float_control`),
+    `#pragma GCC visibility`, `#pragma clang attribute` (macro-expanded token
+    digest), `#pragma clang section`, pending `#pragma weak` /
+    `#pragma redefine_extname`, reverted trait keywords,
+    `glibc_float128_alias`, C++20 module phase/visible imports, or
+    `SourceManager::is_in_system_header`—differs between `P` and `P'` (Rule
+    A-equal).
+  - `InvalidMoveReason::MovedDeclChangesAmbientState { field: AmbientField }`:
+    a moved declaration or edited span itself mutates ambient state in `P` or
+    `P'` (Rule A-inert).
+  - `InvalidMoveReason::LexicalContextMismatch { component: LexicalContextComponent }`:
+    a `MovedDecl`'s enclosing lexical block chain (with plain named namespaces
+    erased) or TU `ModuleRegion` differs between source in `P` and destination
+    in `P'` (`ModuleRegion`, `Export`, `LinkageSpec`, `NamespaceAttributes`,
+    `InlineNamespace`, `UnnamedNamespace`, `EnclosingScope`; Rule A-chain).
+  - `InvalidMoveReason::DiagnosticStateMismatch`: active `#pragma clang
+    diagnostic` / `#pragma GCC diagnostic` severity mapping differs between a
+    `MovedDecl`'s source in `P` and destination in `P'` (Rule S-state;
+    identical mappings stay `Ok`).
+  - `InvalidMoveReason::OrderedPragmaConflict { pragma, targets }`: an
+    `ORDERED` pragma (`#pragma weak`, `#pragma redefine_extname`) lies between
+    a `MovedDecl`'s source and destination in TU order or names an identifier
+    declared by the moved declaration or its subtree.
+  - `InvalidMoveReason::MacroBindingMismatch(Box<MacroBindingMismatch>)`: any
+    identifier written in a `MovedDecl` (lexed with `kiln_lex`, including
+    function-like macro names without `(`) or mentioned/expanded directly or
+    transitively from its source or target span has a different active
+    `MacroBindingState` at source in `P` vs target in `P'` (Rule T).
+  - `InvalidMoveReason::BuiltinValueChanged { builtin: PositionBuiltin }`: a
+    coordinate builtin whose changed value is refused rather than noted
+    (`PositionBuiltin::IncludeLevel` for `__INCLUDE_LEVEL__`) evaluated
+    differently between `P` and `P'` (same-depth moves stay `Ok`; Rule C-pp).
+  - `InvalidMoveReason::CounterConflict { use_file, use_offset, kind }`:
+    `__COUNTER__` appears directly in or expands transitively inside a moved
+    declaration (`CounterConflictKind::InMovedSpan`), a kept `__COUNTER__`
+    expansion lies strictly between source and target in TU order, or an
+    in-place edit changes the count or order of `__COUNTER__` expansions
+    (`CounterConflictKind::CrossedKeptUse`).
+  - **Coordinate notes, kept shifts, and audit count (Rule C):** preprocessor
+    coordinate builtins (`__LINE__`, `__FILE__`, `__FILE_NAME__`,
+    `__BASE_FILE__`) and semantic coordinate reads (`__builtin_LINE()`,
+    `__builtin_COLUMN()`, `__builtin_FILE()`, `__builtin_FILE_NAME()`,
+    `std::source_location::current()`, contract sites,
+    `std::meta::source_location_of`, `[[clang::annotate]]`) do **not** refuse;
+    only reads whose evaluated value actually changed between `P` and `P'` are
+    reported—as closed, counted
+    `MovedLineFileNote { decl, kind: LineFileMacroKind::{Line, Column, File, BaseFile}, count }`
+    entries on moved declarations (`line_file_notes`) and per-file
+    `KeptLineShift { file, uses, declarations, sample_locations }` aggregates
+    (up to 5 sample locations) on kept declarations (`kept_line_shifts`).
+    `ExactPathUnit::coordinate_read_count` and
+    `ExactPathReport::coordinate_read_count` expose the plain audit count of
+    all coordinate reads observed in `P`. Plain function-name values
+    (`__func__`, `__FUNCTION__`, `__builtin_FUNCTION()`) emit no coordinate
+    note; `__PRETTY_FUNCTION__` and `source_location::function_name()` record
+    and report coordinate reads whenever they embed an unnamed tag or lambda
+    location (`(unnamed ... at F:L:C)` / `(lambda at F:L:C)`).
+  - **In-place-edit property:** an in-place rename of a namespace opening
+    containing `__COUNTER__`, `__LINE__`, `__INCLUDE_LEVEL__`, or
+    `#pragma clang diagnostic` is `Ok` with zero refusals; a respelled
+    qualifier changing only columns on its line yields at most a `Column` note
+    (or `KeptLineShift` for kept column reads).
+  - `InvalidMoveReason::DiagnosticErrorMismatch`: `P'`'s error diagnostic count
+    or `(Option<DiagId>, String)` multiset differs from `P`'s in either
+    direction.
+  When `paste_floor: Some(floor)` is supplied,
+  `run_exact_path` enforces WP-4032 condition (d) both pre-parse (via
+  `validate_paste_floor_in_p`) and post-parse on the real `P'` (via
+  `validate_paste_floor_in_p_prime`), refusing invalid, modified/touched
+  (`FloorViolation::FloorModified`, including any edit touching `floor`'s
+  extent or inserting at its first byte), or unlocated floors
+  (`FloorViolation::FloorUnlocated`, failing closed with no raw-offset fallback)
+  or any non-comment pasted token, moved declaration target, or genuinely new
+  namespace opening at or before `floor`'s first token in TU translation order
+  with `ExactPathError::FloorViolation(FloorViolation)`. Inside
+  `DeclMap::build_with_answers`, purely structural proposers feed a single
+  monotone fixed-point certifier enforcing **both** halves of `MAPPED(d)`
+  (A1: identity AND value; spec/ast.md §4.3.3)—full Invariant I (`I-anchor`,
+  `I-owner`, `I-sig`, stratified `I-entity`), result equality `R-equal` across
+  recorded `R-value` (`Sema::with_oven<R: EvalAnswer>`, sealed via private
+  `sealed::Sealed` supertrait; `()` and stub answers `PreparedStub`/`FrameObject`
+  record only that a call happened, while `Scalar::Reflection` values project
+  under `R` with only unpopulated Oven-only `DataMemberSpec` and
+  base-specifier/unattached `Annotation` failing closed as `ReferentUnmapped`),
+  `R-layout` (sealed `SealedLayoutCache` + type traits + `offsetof`, enforced
+  with zero bypasses by `xtask/src/layout_lint.rs`), and `R-sat` (sealed
+  `SealedSatCache`), stored-value equality (`Var` constant init, `EnumConstant`
+  value, complete `Enum` `int_type`), and structural class layout stability
+  `R-record` (including layout-affecting attributes carried along typedef/alias
+  sugar chains and on `Enum` definitions)—on EVERY kept, moved, interior, and
+  implicit declaration. Rebound,
+  swapped, or split/merged declarations yield `UnmappedReason::SignatureChanged`
+  / `UnmappedReason::Ambiguous`; declarations whose signatures, semantic
+  answers, stored values, or complete-class layouts differ or depend on an
+  unmapped referent yield `UnmappedReason::ReferentUnmapped { referent:
+  UnmappedReferent, read: ReferentReadKind }` (where `ReferentReadKind` is
+  `{Signature, ConstantValue, Layout, AccessOrSatisfaction}`—`OverloadOutcome`
+  is removed (Item 5) because changed runtime overload selection is reported by
+  written-reference projection comparing `P`'s `Ast::written_refs`
+  (`WrittenRef::entity`) against `DeclMap::pre_image(pp_wr.entity)` on `P'`'s
+  `Ast::written_refs`, yielding the tooling client's Stage-H `Changed`
+  projection verdict—and `UnmappedReferent::{Decl(DeclId), Unattributed}` is a
+  closed enum in which **`Unattributed` always means NOT mapped** (A2),
+  counted by `unattributed_referent_count`). A pointer or reference to an
+  unmapped class is `ReferentUnmapped(Signature)` unless a mapped redeclaration
+  of the class exists (§7). Declarations whose owner failed to map yield
+  `UnmappedReason::OwnerUnmapped`. **Named non-promise (A3 / §6 item 7):**
+  results never computed by `Sema` under `-fsyntax-only`—such as codegen-only
+  object/stack layouts in non-`constexpr` function bodies (`int f() { S s;
+  return 0; }`) and non-`constexpr` namespace-scope variable initializers
+  (`int g = fn();`)—are explicitly outside `DeclMap`'s value-equality promise
+  (pinned by `crates/kiln_driver/tests/exact_path_matrix.rs::stage2_r7_a3_never_computed_boundary_cell`).
+- **Mandatory configuration equivalence, D1–D6 input-drift detection, and PCH refusal:**
+  `P'` runs through `run_front_end` with the exact `argv0`, expanded
+  `command_line`, `options.environment`, `options.working_directory`, and
+  `options.pch_probe` of the TU, forcing `FrontEndOptions::decl_extents = true`
+  and `FrontEndOptions::record_lookups = true` on `P'` without altering C++
+  language semantics. `P` must have been parsed with both `decl_extents = true`
+  (`ExactPathError::DeclExtentsDisabled` otherwise) and `record_lookups = true`
+  (`ExactPathError::LookupLogDisabled` otherwise; never a silent pass), and the
+  caller must supply `p_config: &ExactPathConfig` captured from `P`'s
+  `FrontEnd` via `ExactPathConfig::from_front_end` (there is no unchecked
+  variant). Before building `DeclMap` or invoking `f`, `run_exact_path`
+  unconditionally checks:
+  1. **Configuration equivalence:** compares `P` and `P'` across every
+     configuration dimension (full expanded `argv`, driver mode, effective
+     working directory, realized header-search list and `--embed-dir=`,
+     sysroot / `-isysroot` / `-resource-dir` / GCC toolchain / `-stdlib=`,
+     `-fmodule-file=` / `-fprebuilt-module-path=` / module-cache
+     configuration, relevant environment variables, `<built-in>` predefines
+     buffer, `<command line>` buffer, `LangStd`, `Target`, complete semantic
+     `ParseOptions`, and preprocessor/constexpr options), refusing any
+     difference with `ExactPathError::ConfigMismatch`.
+  2. **Input drift (`ExactPathError::InputDrift`, D1–D5):** verifies that
+     `P' = P + edit` with zero silent drift across all observed inputs:
+     - **D1 (lookups):** `LookupLog(P) == LookupLog(P')` as normalized sets of
+       `(key, result)` entries (`LookupLog::first_difference`), including misses,
+       `#include`/`#include_next`/`#import`/`__has_include[_next]`/`#embed`/
+       `__has_embed`/absolute/module probes, search list, `--embed-dir`, and
+       dropped directories.
+     - **D2 (loaded files, symmetric, `FileIdentity`-keyed):** the sets of loaded
+       non-synthetic source files in `P` and `P'` are keyed strictly by load-time
+       physical/overlay `FileIdentity` from `SourceManager` (NEVER by lexically
+       collapsed `..` paths, so symlinked paths like `"h.h"` and `"inc/../h.h"`
+       to distinct files never collide); the `FileIdentity` sets must match
+       symmetrically, no raw loaded path may switch `FileIdentity` between `P`
+       and `P'`, unedited files must have identical content digest and bytes (and
+       a base `options.overlay` removing any unedited file loaded in `P` is
+       refused pre-flight), and edited files must match `P + edit` byte-for-byte
+       (and base `options.overlay` may not alter an edited file differently from
+       `P`).
+     - **D3 (consulted resources, symmetric, `FileIdentity`-keyed):** the sets of
+       consulted resources (`#embed`, `__has_embed`, non-entered `__has_include`
+       probes) are keyed strictly by physical/overlay `FileIdentity` (resolved
+       without lexically collapsing `..` across symlinks) and must match
+       symmetrically in `FileIdentity` set, raw-path identity stability, kind,
+       and full-resource `Content` (size + 128-bit FNV-1a digest, covering
+       `limit`/`offset` and empty vs non-empty resources).
+     - **D4 (module files, load-time digests, `FileIdentity`-keyed):** the sets
+       of loaded `.pcm` module files (keyed by physical `FileIdentity` with
+       raw-path identity stability) and their `(size, 128-bit FNV-1a)` digests—
+       computed directly from the bytes actually streamed by `kiln_pp::bmi` at
+       load time in `ModState::loaded_bmis` with zero second disk read—must match
+       symmetrically between `P` and `P'`.
+     - **D5 (clock):** `P'` receives `P`'s captured `(__DATE__, __TIME__)`
+       instant from `ExactPathConfig` so wall-clock ticks never cause drift;
+       `__TIMESTAMP__` expansions are keyed by physical `FileIdentity`, and if
+       either `P` or `P'` expanded `__TIMESTAMP__` in an edited file (or an
+       unedited file's `__TIMESTAMP__` expansion drifted), `run_exact_path`
+       refuses with `ExactPathError::InputDrift`.
+     Any drift returns `ExactPathError::InputDrift` with the first difference in
+     `detail`.
+  3. **PCH refusal:** any PCH flag (`-include-pch`, `-Xclang -include-pch`,
+     `-emit-pch`, or a probed `<h>.pch`/`.gch` detected via structured
+     `DiagId::drv_front_end_unsupported` + arg `"-include-pch"` when
+     `options.pch_probe` is true) is refused with `ExactPathError::PchRefused`.
+- **Total declaration map, module visibility, and lookup helper:** inside
+  `f(&ExactPathUnit)`, the caller sees `unit.front_end` (`&FrontEnd` for `P'`)
+  and `unit.decl_map` (`&DeclMap`, spec/ast.md §4.3.3), with
+  `unit.lookup_ns_qualified`, `unit.lookup_ns_qualified_name`,
+  `unit.lookup_ns_qualified_from_p`, and `unit.lookup_ns_path` calling the
+  unified `kiln_ast` lookup core (spec/ast.md §4.3.2, respecting C++20 module
+  visibility so non-exported imported module declarations are hidden) and
+  returning `MappedNsLookupResult` (`P'` `DeclId`s annotated with `P`
+  pre-images). `run_exact_path` returns
+  `ExactPathReport<R> { report: FrontEndReport<R>, decl_map: Option<DeclMap>, line_file_notes: Vec<MovedLineFileNote>, kept_line_shifts: Vec<KeptLineShift>, coordinate_read_count: u64, unattributed_referent_count: u32 }`.
+- **Parallel safety, bounded memory, and determinism:** zero global mutable
+  state; many worker threads may call `run_exact_path` concurrently sharing
+  `&p_ast`, `&p_sm`, and `&ExactPathConfig` read-only. Every `P'` AST, source
+  manager, preprocessor, and Oven is dropped when `run_exact_path` returns,
+  and `DeclMap` is reclaimed when `ExactPathReport` drops. Identical inputs
+  produce byte-identical `DeclMap` and lookup answers sequentially and across
+  threads. Tests: `crates/kiln_driver/tests/exact_path_lookup.rs`,
+  `crates/kiln_driver/tests/exact_path_attack.rs`,
+  `crates/kiln_driver/tests/exact_path_oracle.rs`,
+  `crates/kiln_driver/tests/exact_path_wrap_diff.rs`,
+  `crates/kiln_driver/tests/exact_path_matrix.rs`.
+
 ### Working directory (WP-2121)
 
 `-working-directory <dir>` and `-working-directory=<dir>` (clang's; the

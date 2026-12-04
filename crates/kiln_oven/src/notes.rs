@@ -54,6 +54,7 @@ pub(crate) const LOC_MARK: char = '\u{1}';
 /// prints a declaration's location in a type name (`F:L:C`), or with
 /// ` at <loc>` dropped without `sources` (as `AstNames::new` prints an
 /// unnamed class).
+#[expect(clippy::disallowed_methods, reason = "position: diagnostic text")]
 pub(crate) fn resolve_locs(sources: Option<&kiln_source::SourceManager>, msg: &str) -> String {
     let mut out = String::with_capacity(msg.len());
     let mut parts = msg.split(LOC_MARK);

@@ -16,11 +16,13 @@ use std::fmt::Write as _;
 use kiln_source::Loc;
 
 use super::{
-    AdlSet, PatternNode, ROUTES_COMPLETE, RefMark, RootSlot, RootTag, Route, RouteState,
-    SPEC_BUILTIN, SUBST_DEPENDENT, SUBST_EXPANDED, SubstIdentity, SubstKey, SubstKeyId, SubstKind,
-    SubstOutcome, SubstRef, Unrecorded, WrittenRef, WrittenRefId, WrittenRefs, dump_adl,
+    AdlSet, OuterBoundEntry, PatternNode, REF_DEPENDENT, ROUTES_COMPLETE, RefMark, RegionPart,
+    RegionSpan, RootSlot, RootTag, Route, RouteState, SPEC_BUILTIN, SUBST_DEPENDENT,
+    SUBST_EXPANDED, SubstAccountCommit, SubstDelegation, SubstIdentity, SubstKey, SubstKeyId,
+    SubstKind, SubstOutcome, SubstRef, Unrecorded, WrittenRef, WrittenRefId, WrittenRefs, dump_adl,
     dump_rewrite_flags, dump_udir,
 };
+use crate::decl::DeclKind;
 use crate::ids::{ArgListId, DeclId};
 use crate::mem::MemRow;
 use crate::names::DeclName;
@@ -58,6 +60,32 @@ impl WrittenRefs {
         rows: &[SubstRef],
         root: &[RootSlot],
     ) -> Option<SubstKeyId> {
+        self.commit_subst_with_account(
+            kind,
+            outcome,
+            template,
+            args,
+            extra,
+            rows,
+            root,
+            SubstAccountCommit::default(),
+        )
+    }
+
+    /// Commits a substitution key with its rows, root and completeness account
+    /// (spec/ast.md §18.14, WP-4245).
+    #[allow(clippy::too_many_arguments, reason = "a key's fields, rows, root and account")]
+    pub fn commit_subst_with_account(
+        &mut self,
+        kind: SubstKind,
+        outcome: SubstOutcome,
+        template: DeclId,
+        args: ArgListId,
+        extra: u32,
+        rows: &[SubstRef],
+        root: &[RootSlot],
+        account: SubstAccountCommit<'_>,
+    ) -> Option<SubstKeyId> {
         if !self.subst_keys_on() {
             return None;
         }
@@ -76,10 +104,344 @@ impl WrittenRefs {
         let slots = u32::try_from(root.len()).expect("root table exhausted");
         self.subst.root_slots.extend_from_slice(root);
         self.subst.root_spans.push((slot, slots));
+        let dstart =
+            u32::try_from(self.subst.delegations.len()).expect("delegation table exhausted");
+        let dlen = u32::try_from(account.delegations.len()).expect("delegation table exhausted");
+        self.subst.delegations.extend_from_slice(account.delegations);
+        self.subst.delegation_spans.push((dstart, dlen));
         let id = SubstKeyId::from_index(self.subst.keys.len());
-        self.subst.keys.push(SubstKey { kind, outcome, template, args, extra, rows: (start, len) });
+        self.subst.keys.push(SubstKey {
+            kind,
+            outcome,
+            unaccounted: account.unaccounted,
+            template,
+            args,
+            extra,
+            rows: (start, len),
+        });
+        if let Some(decl) = account.region_decl
+            && decl != template
+        {
+            self.subst.key_region_decl.insert(id, decl);
+        }
+        if account.foreign != 0 {
+            self.subst.key_foreign.insert(id, account.foreign);
+        }
+        if account.misses != 0 {
+            self.subst.key_misses.insert(id, account.misses);
+        }
+        if !account.not_reached.is_empty() {
+            let lo = u32::try_from(self.subst.key_not_reached.len())
+                .expect("not-reached table exhausted");
+            let n = u32::try_from(account.not_reached.len()).expect("not-reached table exhausted");
+            self.subst.key_not_reached.extend_from_slice(account.not_reached);
+            self.subst.key_not_reached_spans.insert(id, (lo, n));
+        }
+        if !account.reach_short.is_empty() {
+            let lo = u32::try_from(self.subst.key_reach_short.len())
+                .expect("reach-short table exhausted");
+            let n = u32::try_from(account.reach_short.len()).expect("reach-short table exhausted");
+            self.subst.key_reach_short.extend_from_slice(account.reach_short);
+            self.subst.key_reach_short_spans.insert(id, (lo, n));
+        }
         self.subst.index.insert(identity, id);
         Some(id)
+    }
+
+    /// Records the parse-time entry-id region spans of written template
+    /// pattern `decl` (nothing when keys are off). Presence of `decl` in the
+    /// region map marks its region as known even when `spans` holds zero
+    /// dependent entries.
+    pub fn set_subst_region(&mut self, decl: DeclId, spans: &[RegionSpan]) {
+        if !self.subst_keys_on() {
+            return;
+        }
+        let start = u32::try_from(self.subst.region_spans.len()).expect("region table exhausted");
+        let len = u16::try_from(spans.len()).expect("region span count exceeded u16");
+        self.subst.region_spans.extend_from_slice(spans);
+        self.subst.regions.insert(decl, (start, len));
+    }
+
+    /// Whether `[lo, hi)` contains at least one `REF_DEPENDENT` entry.
+    pub fn span_has_dependent(&self, lo: u32, hi: u32) -> bool {
+        let lo = (lo as usize).min(self.entries.len());
+        let hi = (hi as usize).min(self.entries.len());
+        self.entries[lo..hi].iter().any(|r| r.flags & REF_DEPENDENT != 0)
+    }
+
+    /// Raw slice of entries in `[lo, hi)` (clamped to table length).
+    pub fn entries_in_span(&self, lo: u32, hi: u32) -> &[WrittenRef] {
+        let lo = (lo as usize).min(self.entries.len());
+        let hi = (hi as usize).min(self.entries.len());
+        &self.entries[lo..hi]
+    }
+
+    /// Whether `decl` has a recorded region table (even if empty).
+    #[inline]
+    pub fn has_subst_region(&self, decl: DeclId) -> bool {
+        self.subst.regions.contains_key(&decl)
+    }
+
+    /// The parse-time region spans of written declaration `decl` (empty when
+    /// none were recorded).
+    pub fn subst_region_spans(&self, decl: DeclId) -> &[RegionSpan] {
+        match self.subst.regions.get(&decl) {
+            Some(&(lo, len)) => &self.subst.region_spans[lo as usize..lo as usize + len as usize],
+            None => &[],
+        }
+    }
+
+    /// Walks `instantiated_from` from `decl` to its written pattern declaration
+    /// (for member partial specializations, member aliases, etc.).
+    pub fn subst_written_decl(ast: &crate::Ast, mut decl: DeclId) -> DeclId {
+        for _ in 0..64 {
+            let Some(src) = ast.instantiated_from(decl) else { break };
+            if src == decl {
+                break;
+            }
+            decl = src;
+        }
+        decl
+    }
+
+    /// The declaration whose region spans govern key `id` (its recorded
+    /// `region_decl` when a redeclaration matched, else `key.template`, walked
+    /// to the written pattern for member partials).
+    pub fn subst_region_decl(&self, ast: &crate::Ast, id: SubstKeyId) -> DeclId {
+        let base =
+            self.subst.key_region_decl.get(&id).copied().unwrap_or(self.subst_key(id).template);
+        let written = Self::subst_written_decl(ast, base);
+        if self.has_subst_region(written) {
+            written
+        } else {
+            let first = ast.first(written);
+            if self.has_subst_region(first) { first } else { written }
+        }
+    }
+
+    /// The dependent region entries of written declaration `decl` for keys of
+    /// `kind`, lazily yielded from its spans.
+    pub fn subst_region_for(
+        &self,
+        decl: DeclId,
+        kind: SubstKind,
+    ) -> impl Iterator<Item = (WrittenRefId, RegionPart, u16)> + '_ {
+        self.subst_region_spans(decl).iter().filter(move |s| s.part.belongs_to(kind)).flat_map(
+            move |s| {
+                let lo = (s.lo as usize).min(self.entries.len());
+                let hi = (s.hi as usize).min(self.entries.len());
+                (lo..hi).filter_map(move |i| {
+                    (self.entries[i].flags & REF_DEPENDENT != 0).then_some((
+                        WrittenRefId::from_index(i),
+                        s.part,
+                        s.index,
+                    ))
+                })
+            },
+        )
+    }
+
+    /// The dependent region entries of committed key `id`, resolving member
+    /// partial specializations to their written pattern (§18.14, WP-4245).
+    pub fn subst_region(
+        &self,
+        ast: &crate::Ast,
+        id: SubstKeyId,
+    ) -> impl Iterator<Item = (WrittenRefId, RegionPart, u16)> + '_ {
+        let kind = self.subst_key(id).kind;
+        let decl = self.subst_region_decl(ast, id);
+        self.subst_region_for(decl, kind)
+    }
+
+    /// Records the `outer_bound` entries (with their enclosing class
+    /// specialization `DeclId`s) for instantiated member partial `decl`
+    /// (nothing when keys are off or `entries` is empty; WP-4245 D7).
+    pub fn set_outer_bound(&mut self, decl: DeclId, entries: &[OuterBoundEntry]) {
+        if !self.subst_keys_on() || entries.is_empty() {
+            return;
+        }
+        let start = u32::try_from(self.subst.outer_bound_entries.len())
+            .expect("outer_bound table exhausted");
+        let len = u32::try_from(entries.len()).expect("outer_bound table exhausted");
+        self.subst.outer_bound_entries.extend_from_slice(entries);
+        self.subst.outer_bound.insert(decl, (start, len));
+    }
+
+    /// The explicit `(entry, enclosing_spec)` outer-bound records of member
+    /// partial `decl`.
+    pub fn subst_outer_bound_of(&self, decl: DeclId) -> &[OuterBoundEntry] {
+        match self.subst.outer_bound.get(&decl) {
+            Some(&(lo, len)) => {
+                &self.subst.outer_bound_entries[lo as usize..lo as usize + len as usize]
+            }
+            None => &[],
+        }
+    }
+
+    /// The explicit `(entry, enclosing_spec)` outer-bound records governing
+    /// key `id` (WP-4245 D7).
+    pub fn subst_outer_bound(&self, id: SubstKeyId) -> &[OuterBoundEntry] {
+        let decl =
+            self.subst.key_region_decl.get(&id).copied().unwrap_or(self.subst_key(id).template);
+        self.subst_outer_bound_of(decl)
+    }
+
+    /// All recorded regions (`(decl, spans)`), for carriage.
+    pub fn subst_regions(&self) -> impl Iterator<Item = (DeclId, &[RegionSpan])> + '_ {
+        self.subst.regions.iter().map(|(&d, &(lo, len))| {
+            (d, &self.subst.region_spans[lo as usize..lo as usize + len as usize])
+        })
+    }
+
+    /// All recorded `outer_bound` maps (`(decl, entries)`), for carriage.
+    pub fn subst_outer_bounds(&self) -> impl Iterator<Item = (DeclId, &[OuterBoundEntry])> + '_ {
+        self.subst.outer_bound.iter().map(|(&d, &(lo, len))| {
+            (d, &self.subst.outer_bound_entries[lo as usize..lo as usize + len as usize])
+        })
+    }
+
+    /// The explicit delegation records persisted on key `id` (WP-4245 D1a).
+    pub fn subst_delegations(&self, id: SubstKeyId) -> &[SubstDelegation] {
+        let (start, len) = self.subst.delegation_spans[id.index()];
+        let lo = start as usize;
+        &self.subst.delegations[lo..lo + len as usize]
+    }
+
+    /// The recorded `region_decl` override for key `id`, if different from
+    /// `key.template`.
+    pub fn subst_region_decl_raw(&self, id: SubstKeyId) -> Option<DeclId> {
+        self.subst.key_region_decl.get(&id).copied()
+    }
+
+    /// The foreign-row count of key `id` (0 when none).
+    pub fn subst_foreign(&self, id: SubstKeyId) -> u16 {
+        self.subst.key_foreign.get(&id).copied().unwrap_or(0)
+    }
+
+    /// The key-scoped miss count of key `id` (0 when none).
+    pub fn subst_misses(&self, id: SubstKeyId) -> u16 {
+        self.subst.key_misses.get(&id).copied().unwrap_or(0)
+    }
+
+    /// The region entries positively marked not-reached on key `id`.
+    pub fn subst_not_reached(&self, id: SubstKeyId) -> &[WrittenRefId] {
+        match self.subst.key_not_reached_spans.get(&id) {
+            Some(&(lo, len)) => {
+                &self.subst.key_not_reached[lo as usize..lo as usize + len as usize]
+            }
+            None => &[],
+        }
+    }
+
+    /// The multi-reach region entries whose qualifying rows fell short of
+    /// reaches on key `id` (WP-4245 D8).
+    pub fn subst_reach_short(&self, id: SubstKeyId) -> &[WrittenRefId] {
+        match self.subst.key_reach_short_spans.get(&id) {
+            Some(&(lo, len)) => {
+                &self.subst.key_reach_short[lo as usize..lo as usize + len as usize]
+            }
+            None => &[],
+        }
+    }
+
+    /// True when delegation `d`'s target has a recorded region whose spans
+    /// cannot bind any dependent name or trigger any nested delegation
+    /// (`void_t`, `type_identity_t`, `__void_t`, `concept = true`, trivial
+    /// default arguments; spec/ast.md §18.14, WP-4245 §4, D9).
+    ///
+    /// Fail-closed: if the target has no recorded region (e.g. imported from a
+    /// keys-off prefix) or any span contains a `REF_DEPENDENT` entry or a
+    /// template/concept reference that could itself delegate, returns `false`.
+    pub fn is_delegation_trivial(&self, ast: &crate::Ast, d: SubstDelegation) -> bool {
+        let target = match d.kind {
+            SubstKind::DefaultArg => {
+                let Some(p) = d.parameter() else { return false };
+                let written = Self::subst_written_decl(ast, p);
+                if self.has_subst_region(written) {
+                    written
+                } else {
+                    // Inherited default from an earlier redeclaration's parameter.
+                    let Some(pat) = ast.template_info(d.template).and_then(|i| i.pattern) else {
+                        return false;
+                    };
+                    let Some(pos) = ast.template_parm(p).map(|i| i.index as usize) else {
+                        return false;
+                    };
+                    let mut found = None;
+                    for r in ast.redecls_of(pat) {
+                        if let Some(t) = ast.described_template(r)
+                            && let Some(ti) = ast.template_info(t)
+                        {
+                            let pl = ast.templates.param_list(ti.params);
+                            if let Some(op) = ast.lists.iter::<DeclId>(pl.params).nth(pos)
+                                && self.has_subst_region(op)
+                            {
+                                found = Some(op);
+                                break;
+                            }
+                        }
+                    }
+                    let Some(f) = found else { return false };
+                    f
+                }
+            }
+            SubstKind::Alias | SubstKind::Satisfaction => {
+                let written = Self::subst_written_decl(ast, d.template);
+                if self.has_subst_region(written) {
+                    written
+                } else {
+                    let first = ast.first(written);
+                    if self.has_subst_region(first) { first } else { return false }
+                }
+            }
+            SubstKind::PartialMatch => return false,
+        };
+        let spans = self.subst_region_spans(target);
+        // Must have at least one span belonging to `d.kind` (or for Alias,
+        // `AliasType` recorded even when empty).
+        let mut saw_part = false;
+        for s in spans {
+            let relevant = match d.kind {
+                SubstKind::Alias => {
+                    s.part.belongs_to(SubstKind::Alias) || s.part == RegionPart::Constraint
+                }
+                _ => s.part.belongs_to(d.kind),
+            };
+            if !relevant {
+                continue;
+            }
+            if s.part.belongs_to(d.kind) {
+                saw_part = true;
+            }
+            let lo = (s.lo as usize).min(self.entries.len());
+            let hi = (s.hi as usize).min(self.entries.len());
+            for r in &self.entries[lo..hi] {
+                if r.flags & REF_DEPENDENT != 0 {
+                    return false;
+                }
+                if let Some(e) = r.entity
+                    && matches!(
+                        ast.decls.get(e).kind(),
+                        DeclKind::TypeAliasTemplate
+                            | DeclKind::Concept
+                            | DeclKind::ClassTemplate
+                            | DeclKind::VarTemplate
+                            | DeclKind::FunctionTemplate
+                            | DeclKind::TemplateTemplateParm
+                    )
+                {
+                    return false;
+                }
+            }
+        }
+        saw_part
+    }
+
+    /// True when delegation `d` is satisfied: either a committed key with its
+    /// identity exists, or it is `linked-trivial`.
+    pub fn is_delegation_linked(&self, ast: &crate::Ast, d: SubstDelegation) -> bool {
+        self.subst_key_of(d.kind, d.template, d.args, d.extra).is_some()
+            || self.is_delegation_trivial(ast, d)
     }
 
     /// Every committed key, in commit order (not part of the contract:
@@ -184,7 +546,7 @@ impl WrittenRefs {
 
     /// [`Self::route_selected`] for a route of a substitution-key entry.
     pub fn subst_route_selected(&self, r: &SubstRef, route: &Route) -> bool {
-        self.selects_route(r.routes, r.entity, r.found, route)
+        self.selects_route(self.get(r.entry).role, r.routes, r.entity, r.found, route)
     }
 
     /// True when keyed row `r` has [`ROUTES_COMPLETE`] set (§18.16).
@@ -229,33 +591,158 @@ impl WrittenRefs {
     /// [`truncate`](Self::truncate)'s part (§18.14.5): a key with a row
     /// whose entry is dropped goes whole, the rows are compacted; an
     /// expanded node whose entry is dropped goes.
+    /// [`truncate`](Self::truncate)'s part (§18.14.5, WP-4245 §6.4): drops
+    /// regions and `outer_bound` runs whose entries were dropped, drops every
+    /// key with a dropped row or whose region lost an entry (including
+    /// zero-row keys), compacts parallel pools, and drops expanded nodes of
+    /// dropped entries.
+    #[allow(
+        clippy::too_many_lines,
+        clippy::many_single_char_names,
+        reason = "compacts all parallel keyed-table pools together"
+    )]
     pub(super) fn truncate_subst(&mut self, m: RefMark) {
         let n = m.entries as usize;
         let t = &mut self.subst;
-        if t.keys.is_empty() && t.expanded_nodes.is_empty() {
+        if t.keys.is_empty()
+            && t.expanded_nodes.is_empty()
+            && t.regions.is_empty()
+            && t.outer_bound.is_empty()
+        {
             return;
         }
+        // Track declarations whose region lost an entry or was dropped.
+        let mut dropped_regions: std::collections::HashSet<DeclId> =
+            std::collections::HashSet::new();
+        if !t.regions.is_empty() {
+            let mut any_dropped = false;
+            for (&d, &(lo, len)) in &t.regions {
+                let spans = &t.region_spans[lo as usize..lo as usize + len as usize];
+                if spans.iter().any(|s| s.hi as usize > n || (s.lo as usize > n)) {
+                    dropped_regions.insert(d);
+                    any_dropped = true;
+                }
+            }
+            if any_dropped {
+                let mut new_spans = Vec::with_capacity(t.region_spans.len());
+                let mut new_regions = HashMap::with_capacity(t.regions.len());
+                for (&d, &(lo, len)) in &t.regions {
+                    if dropped_regions.contains(&d) {
+                        continue;
+                    }
+                    let start = new_spans.len() as u32;
+                    new_spans.extend_from_slice(
+                        &t.region_spans[lo as usize..lo as usize + len as usize],
+                    );
+                    new_regions.insert(d, (start, len));
+                }
+                t.regions = new_regions;
+                t.region_spans = new_spans;
+            }
+        }
+        if !t.outer_bound.is_empty() {
+            let any_ob_dropped = t.outer_bound.values().any(|&(lo, len)| {
+                t.outer_bound_entries[lo as usize..lo as usize + len as usize]
+                    .iter()
+                    .any(|e| e.entry.index() >= n)
+            });
+            if any_ob_dropped {
+                let mut new_entries = Vec::with_capacity(t.outer_bound_entries.len());
+                let mut new_ob = HashMap::with_capacity(t.outer_bound.len());
+                for (&d, &(lo, len)) in &t.outer_bound {
+                    let slice = &t.outer_bound_entries[lo as usize..lo as usize + len as usize];
+                    if slice.iter().any(|e| e.entry.index() >= n) {
+                        continue;
+                    }
+                    let start = new_entries.len() as u32;
+                    new_entries.extend_from_slice(slice);
+                    new_ob.insert(d, (start, len));
+                }
+                t.outer_bound = new_ob;
+                t.outer_bound_entries = new_entries;
+            }
+        }
         // (The pending scratch is dropped with the entries, by `truncate`.)
-        let gone = |k: &SubstKey, rows: &[SubstRef]| {
+        let key_gone = |i: usize, k: &SubstKey, t: &super::SubstTable| {
+            let id = SubstKeyId::from_index(i);
             let lo = k.rows.0 as usize;
-            rows[lo..lo + k.rows.1 as usize].iter().any(|r| r.entry.index() >= n)
+            if t.rows[lo..lo + k.rows.1 as usize].iter().any(|r| r.entry.index() >= n) {
+                return true;
+            }
+            let rdecl = t.key_region_decl.get(&id).copied().unwrap_or(k.template);
+            if dropped_regions.contains(&rdecl) || dropped_regions.contains(&k.template) {
+                return true;
+            }
+            if let Some(&(nr_lo, nr_len)) = t.key_not_reached_spans.get(&id)
+                && t.key_not_reached[nr_lo as usize..(nr_lo + nr_len) as usize]
+                    .iter()
+                    .any(|e| e.index() >= n)
+            {
+                return true;
+            }
+            if let Some(&(rs_lo, rs_len)) = t.key_reach_short_spans.get(&id)
+                && t.key_reach_short[rs_lo as usize..(rs_lo + rs_len) as usize]
+                    .iter()
+                    .any(|e| e.index() >= n)
+            {
+                return true;
+            }
+            false
         };
-        if t.keys.iter().any(|k| gone(k, &t.rows)) {
+        if (0..t.keys.len()).any(|i| key_gone(i, &t.keys[i], t)) {
             let mut keys = Vec::with_capacity(t.keys.len());
             let mut rows = Vec::with_capacity(t.rows.len());
             let mut spans = Vec::with_capacity(t.root_spans.len());
             let mut slots = Vec::with_capacity(t.root_slots.len());
-            for (k, &(lo, len)) in t.keys.iter().zip(&t.root_spans) {
-                if gone(k, &t.rows) {
+            let mut dspans = Vec::with_capacity(t.delegation_spans.len());
+            let mut delegs = Vec::with_capacity(t.delegations.len());
+            let mut key_region_decl = HashMap::new();
+            let mut key_foreign = HashMap::new();
+            let mut key_misses = HashMap::new();
+            let mut key_not_reached_spans = HashMap::new();
+            let mut key_not_reached = Vec::new();
+            let mut key_reach_short_spans = HashMap::new();
+            let mut key_reach_short = Vec::new();
+            for i in 0..t.keys.len() {
+                let k = &t.keys[i];
+                if key_gone(i, k, t) {
                     continue;
                 }
+                let old_id = SubstKeyId::from_index(i);
+                let new_id = SubstKeyId::from_index(keys.len());
                 let r = k.rows.0 as usize;
                 let start = rows.len() as u32;
                 rows.extend_from_slice(&t.rows[r..r + k.rows.1 as usize]);
                 keys.push(SubstKey { rows: (start, k.rows.1), ..*k });
-                // Its root goes with it; the slots are compacted.
+                let (lo, len) = t.root_spans[i];
                 spans.push((slots.len() as u32, len));
                 slots.extend_from_slice(&t.root_slots[lo as usize..(lo + len) as usize]);
+                let (dlo, dlen) = t.delegation_spans[i];
+                dspans.push((delegs.len() as u32, dlen));
+                delegs.extend_from_slice(&t.delegations[dlo as usize..(dlo + dlen) as usize]);
+                if let Some(&rd) = t.key_region_decl.get(&old_id) {
+                    key_region_decl.insert(new_id, rd);
+                }
+                if let Some(&f) = t.key_foreign.get(&old_id) {
+                    key_foreign.insert(new_id, f);
+                }
+                if let Some(&ms) = t.key_misses.get(&old_id) {
+                    key_misses.insert(new_id, ms);
+                }
+                if let Some(&(nr_lo, nr_len)) = t.key_not_reached_spans.get(&old_id) {
+                    let s = key_not_reached.len() as u32;
+                    key_not_reached.extend_from_slice(
+                        &t.key_not_reached[nr_lo as usize..(nr_lo + nr_len) as usize],
+                    );
+                    key_not_reached_spans.insert(new_id, (s, nr_len));
+                }
+                if let Some(&(rs_lo, rs_len)) = t.key_reach_short_spans.get(&old_id) {
+                    let s = key_reach_short.len() as u32;
+                    key_reach_short.extend_from_slice(
+                        &t.key_reach_short[rs_lo as usize..(rs_lo + rs_len) as usize],
+                    );
+                    key_reach_short_spans.insert(new_id, (s, rs_len));
+                }
             }
             t.index = keys
                 .iter()
@@ -266,6 +753,15 @@ impl WrittenRefs {
             t.rows = rows;
             t.root_spans = spans;
             t.root_slots = slots;
+            t.delegation_spans = dspans;
+            t.delegations = delegs;
+            t.key_region_decl = key_region_decl;
+            t.key_foreign = key_foreign;
+            t.key_misses = key_misses;
+            t.key_not_reached_spans = key_not_reached_spans;
+            t.key_not_reached = key_not_reached;
+            t.key_reach_short_spans = key_reach_short_spans;
+            t.key_reach_short = key_reach_short;
         }
         // No key is committed inside a tentative parse that is then rolled
         // back past its template.
@@ -274,9 +770,21 @@ impl WrittenRefs {
         t.expanded_nodes.retain(|x| nodes.get(x).is_some_and(|id| id.index() < n));
     }
 
+    /// The bytes (live, reserved) of the region tables (§18.14, WP-4245).
+    pub fn regions_mem(&self) -> (u64, u64) {
+        let t = &self.subst;
+        let reg = (size_of::<(DeclId, (u32, u16))>() as u64) * 2;
+        let rspan = size_of::<RegionSpan>() as u64;
+        (
+            t.regions.len() as u64 * reg + t.region_spans.len() as u64 * rspan,
+            t.regions.capacity() as u64 * reg + t.region_spans.capacity() as u64 * rspan,
+        )
+    }
+
     /// The bytes (live, reserved) of the keyed table (§18.14.7): keys,
-    /// rows, the identity index, the expanded nodes and the pending
-    /// overload sets (a hash slot counted twice its element, as in
+    /// rows, the identity index, delegations, outer-bound records, account
+    /// metadata, the expanded nodes and the pending overload sets (a hash
+    /// slot counted twice its element, as in
     /// [`provenance_mem`](Self::provenance_mem)).
     pub fn subst_mem(&self) -> (u64, u64) {
         let t = &self.subst;
@@ -285,17 +793,67 @@ impl WrittenRefs {
         let slot = (size_of::<(SubstIdentity, SubstKeyId)>() as u64) * 2;
         let node = (size_of::<PatternNode>() as u64) * 2;
         let pend = (size_of::<(crate::ids::ExprId, (WrittenRefId, super::ScopeRef))>() as u64) * 2;
+        let dspan = size_of::<(u32, u32)>() as u64;
+        let deleg = size_of::<SubstDelegation>() as u64;
+        let ob = (size_of::<(DeclId, (u32, u32))>() as u64) * 2;
+        let obe = size_of::<OuterBoundEntry>() as u64;
+        let kdecl = (size_of::<(SubstKeyId, DeclId)>() as u64) * 2;
+        let ku16 = (size_of::<(SubstKeyId, u16)>() as u64) * 2;
+        let kspan = (size_of::<(SubstKeyId, (u32, u32))>() as u64) * 2;
+        let wid = size_of::<WrittenRefId>() as u64;
+        let (rlive, rres) = self.regions_mem();
         let live = t.keys.len() as u64 * key
             + t.rows.len() as u64 * row
             + t.index.len() as u64 * slot
             + t.expanded_nodes.len() as u64 * node
-            + t.pending.len() as u64 * pend;
+            + t.pending.len() as u64 * pend
+            + t.delegation_spans.len() as u64 * dspan
+            + t.delegations.len() as u64 * deleg
+            + t.outer_bound.len() as u64 * ob
+            + t.outer_bound_entries.len() as u64 * obe
+            + t.key_region_decl.len() as u64 * kdecl
+            + t.key_foreign.len() as u64 * ku16
+            + t.key_misses.len() as u64 * ku16
+            + t.key_not_reached_spans.len() as u64 * kspan
+            + t.key_not_reached.len() as u64 * wid
+            + t.key_reach_short_spans.len() as u64 * kspan
+            + t.key_reach_short.len() as u64 * wid
+            + rlive;
         let reserved = t.keys.capacity() as u64 * key
             + t.rows.capacity() as u64 * row
             + t.index.capacity() as u64 * slot
             + t.expanded_nodes.capacity() as u64 * node
-            + t.pending.capacity() as u64 * pend;
+            + t.pending.capacity() as u64 * pend
+            + t.delegation_spans.capacity() as u64 * dspan
+            + t.delegations.capacity() as u64 * deleg
+            + t.outer_bound.capacity() as u64 * ob
+            + t.outer_bound_entries.capacity() as u64 * obe
+            + t.key_region_decl.capacity() as u64 * kdecl
+            + t.key_foreign.capacity() as u64 * ku16
+            + t.key_misses.capacity() as u64 * ku16
+            + t.key_not_reached_spans.capacity() as u64 * kspan
+            + t.key_not_reached.capacity() as u64 * wid
+            + t.key_reach_short_spans.capacity() as u64 * kspan
+            + t.key_reach_short.capacity() as u64 * wid
+            + rres;
         (live, reserved)
+    }
+
+    /// The memory rows `written_refs.subst.regions` (count: region spans) and
+    /// `written_refs.subst.unaccounted` (count: sum of known unaccounted
+    /// counts; no bytes), only when keys are recorded (WP-4245 §5.3).
+    pub fn subst_account_mem_rows(&self) -> Option<[MemRow; 2]> {
+        if !self.subst_keys_on() {
+            return None;
+        }
+        let (live, reserved) = self.regions_mem();
+        let spans = self.subst.region_spans.len() as u64;
+        let unacc: u64 =
+            self.subst.keys.iter().filter_map(|k| k.unaccounted().map(u64::from)).sum();
+        Some([
+            MemRow::new("written_refs.subst.regions", spans, live, reserved),
+            MemRow::new("written_refs.subst.unaccounted", unacc, 0, 0),
+        ])
     }
 
     /// The memory row `written_refs.subst` (count: keyed rows), only when
@@ -444,10 +1002,11 @@ impl WrittenRefs {
         }
     }
 
-    /// The `keys` block (§18.14.6), after the entries: per key one line
-    /// `keys  key=<...> rows=<n>`, then one line per slot of its root
-    /// (`root[<i>]=<text>`, as written: [`Self::write_root_slot`]); the
-    /// blocks sorted by their first line, each once.
+    /// The `keys` block (§18.14.6, WP-4245 §5.5), after the entries: per key
+    /// one line `keys  key=<...> rows=<n> unaccounted=<k>[ foreign=<f>]`
+    /// (`unaccounted=?` when no account is available), then one line per slot
+    /// of its root (`root[<i>]=<text>`, as written: [`Self::write_root_slot`]);
+    /// the blocks sorted by their first line, each once.
     pub(super) fn dump_key_blocks(
         &self,
         ast: &crate::Ast,
@@ -462,6 +1021,16 @@ impl WrittenRefs {
                 let mut key = String::from("key=");
                 Self::write_key(k, ast, canon, pos, &mut key);
                 let mut l = format!("keys  {key} rows={}", k.rows.1);
+                match k.unaccounted() {
+                    Some(u) => {
+                        let _ = write!(l, " unaccounted={u}");
+                    }
+                    None => l.push_str(" unaccounted=?"),
+                }
+                let foreign = self.subst_foreign(id);
+                if foreign != 0 {
+                    let _ = write!(l, " foreign={foreign}");
+                }
                 if k.outcome == SubstOutcome::Unsatisfied {
                     l.push_str(" unsatisfied");
                 }
@@ -481,6 +1050,102 @@ impl WrittenRefs {
             out.push_str(&l);
             out.push_str(&body);
         }
+    }
+
+    /// Machine-readable completeness census dump (`-fkiln-dump-written-ref-census`,
+    /// WP-4245 §7.2): one line per committed key summarizing kind, completeness,
+    /// counts, and unaccounted items by role and reason.
+    pub fn dump_census(&self, ast: &crate::Ast) -> String {
+        let mut out = String::new();
+        for (id, k) in self.subst_keys() {
+            let no_account = k.unaccounted().is_none();
+            let unacc = k.unaccounted().unwrap_or(0);
+            let complete = !no_account && unacc == 0;
+            let foreign = self.subst_foreign(id);
+            let misses = self.subst_misses(id);
+            let nr = self.subst_not_reached(id);
+            let reach_short = self.subst_reach_short(id);
+            let rows = self.subst_rows(id);
+            let expanded = rows.iter().filter(|r| r.flags & SUBST_EXPANDED != 0).count();
+            let mut unlinked_alias = 0usize;
+            let mut unlinked_sat = 0usize;
+            let mut unlinked_default = 0usize;
+            for &d in self.subst_delegations(id) {
+                if !self.is_delegation_linked(ast, d) {
+                    match d.kind {
+                        SubstKind::Alias => unlinked_alias += 1,
+                        SubstKind::Satisfaction => unlinked_sat += 1,
+                        SubstKind::DefaultArg => unlinked_default += 1,
+                        SubstKind::PartialMatch => {}
+                    }
+                }
+            }
+            let mut silent_roles: HashMap<&'static str, usize> = HashMap::new();
+            let mut ttp_roles: HashMap<&'static str, usize> = HashMap::new();
+            let mut nttp_roles: HashMap<&'static str, usize> = HashMap::new();
+            let mut reach_roles: HashMap<&'static str, usize> = HashMap::new();
+            if !no_account {
+                let bound_set: std::collections::HashSet<WrittenRefId> = rows
+                    .iter()
+                    .filter(|r| {
+                        r.flags & SUBST_EXPANDED == 0
+                            && (r.entity.is_some()
+                                || r.flags & (SPEC_BUILTIN | SUBST_DEPENDENT) != 0)
+                    })
+                    .map(|r| r.entry)
+                    .collect();
+                let outer_set: std::collections::HashSet<WrittenRefId> =
+                    self.subst_outer_bound(id).iter().map(|o| o.entry).collect();
+                let nr_set: std::collections::HashSet<WrittenRefId> = nr.iter().copied().collect();
+                let rs_set: std::collections::HashSet<WrittenRefId> =
+                    reach_short.iter().copied().collect();
+                for (w, part, _) in self.subst_region(ast, id) {
+                    let role = self.get(w).role.spelling();
+                    if rs_set.contains(&w) {
+                        *reach_roles.entry(role).or_default() += 1;
+                    } else if !bound_set.contains(&w)
+                        && !outer_set.contains(&w)
+                        && !nr_set.contains(&w)
+                    {
+                        match part {
+                            RegionPart::TtpParams => *ttp_roles.entry(role).or_default() += 1,
+                            RegionPart::NttpType => *nttp_roles.entry(role).or_default() += 1,
+                            _ => *silent_roles.entry(role).or_default() += 1,
+                        }
+                    }
+                }
+            }
+            let fmt_roles = |m: &HashMap<&'static str, usize>| -> String {
+                if m.is_empty() {
+                    return "-".to_owned();
+                }
+                let mut pairs: Vec<(&'static str, usize)> =
+                    m.iter().map(|(&k, &v)| (k, v)).collect();
+                pairs.sort_unstable();
+                pairs.into_iter().map(|(k, v)| format!("{k}:{v}")).collect::<Vec<_>>().join(",")
+            };
+            let _ = writeln!(
+                out,
+                "census kind={} complete={} no_account={} unaccounted={} foreign={} expanded={} not_reached={} misses={} reach_short={} unlinked_alias={} unlinked_sat={} unlinked_default={} silent={} ttp_head={} nttp_type={} reach_short_roles={}",
+                k.kind.spelling(),
+                u8::from(complete),
+                u8::from(no_account),
+                unacc,
+                foreign,
+                expanded,
+                nr.len(),
+                misses,
+                reach_short.len(),
+                unlinked_alias,
+                unlinked_sat,
+                unlinked_default,
+                fmt_roles(&silent_roles),
+                fmt_roles(&ttp_roles),
+                fmt_roles(&nttp_roles),
+                fmt_roles(&reach_roles),
+            );
+        }
+        out
     }
 
     /// A root slot's dump text (§18.14.6): an `Args` slot's elements as
@@ -782,5 +1447,120 @@ mod tests {
             rows: 2,
         });
         assert!(off.unrecorded().is_empty());
+    }
+
+    /// WP-4245: `RegionSpan` is 12 bytes, `SubstKey` stays 24 bytes,
+    /// `unaccounted()` distinguishes `0xFFFF` (`None`) from counts, regions,
+    /// `outer_bound` and delegations round-trip, keys-off allocates nothing,
+    /// and truncation drops regions, `outer_bound` and zero-row keys whose
+    /// region lost an entry.
+    #[test]
+    fn account_regions_outer_bound_delegations_and_truncate() {
+        assert_eq!(size_of::<SubstKey>(), 24);
+        assert_eq!(size_of::<RegionSpan>(), 12);
+        // Keys off: nothing allocated even when calling region/outer_bound/commit.
+        let mut off = table(false);
+        let e0 = dep_entry(&mut off);
+        off.set_subst_region(
+            DeclId::new(3),
+            &[RegionSpan { lo: 0, hi: 1, part: RegionPart::Args, index: 0 }],
+        );
+        off.set_outer_bound(DeclId::new(4), &[OuterBoundEntry { entry: e0, spec: DeclId::new(2) }]);
+        assert!(!off.has_subst_region(DeclId::new(3)));
+        assert!(off.subst_outer_bound_of(DeclId::new(4)).is_empty());
+        assert_eq!(off.subst_mem(), (0, 0));
+        assert!(off.subst_account_mem_rows().is_none());
+
+        // Keys on: regions, outer_bound, delegations, unaccounted, truncation.
+        let mut t = table(true);
+        let first = dep_entry(&mut t);
+        let mark = t.mark(5);
+        let second = dep_entry(&mut t);
+        let pm = SubstKind::PartialMatch;
+        let done = SubstOutcome::Substituted;
+        let d_kept = DeclId::new(2);
+        let d_drop = DeclId::new(3);
+        let d_mem = DeclId::new(4);
+        t.set_subst_region(
+            d_kept,
+            &[RegionSpan { lo: 0, hi: 1, part: RegionPart::Args, index: 0 }],
+        );
+        t.set_subst_region(
+            d_drop,
+            &[RegionSpan { lo: 0, hi: 2, part: RegionPart::Args, index: 0 }],
+        );
+        t.set_outer_bound(d_mem, &[OuterBoundEntry { entry: second, spec: DeclId::new(1) }]);
+        let deleg = SubstDelegation {
+            kind: SubstKind::Alias,
+            template: DeclId::new(5),
+            args: args(1),
+            extra: 0,
+        };
+        let k_kept = t
+            .commit_subst_with_account(
+                pm,
+                done,
+                d_kept,
+                args(1),
+                0,
+                &[row(first, 7)],
+                &[],
+                SubstAccountCommit {
+                    unaccounted: 0,
+                    foreign: 1,
+                    misses: 0,
+                    region_decl: None,
+                    delegations: &[deleg],
+                    not_reached: &[],
+                    reach_short: &[],
+                },
+            )
+            .unwrap();
+        // Zero-row key whose region covers `second` (which will be truncated!).
+        let k_zero_drop = t
+            .commit_subst_with_account(
+                pm,
+                done,
+                d_drop,
+                args(2),
+                0,
+                &[],
+                &[],
+                SubstAccountCommit {
+                    unaccounted: 2,
+                    foreign: 0,
+                    misses: 1,
+                    region_decl: None,
+                    delegations: &[],
+                    not_reached: &[],
+                    reach_short: &[],
+                },
+            )
+            .unwrap();
+        // Key with no account (`0xFFFF`).
+        let k_noacc = t.commit_subst(pm, done, DeclId::new(5), args(3), 0, &[], &[]).unwrap();
+        assert_eq!(t.subst_key(k_kept).unaccounted(), Some(0));
+        assert_eq!(t.subst_foreign(k_kept), 1);
+        assert_eq!(t.subst_delegations(k_kept), &[deleg]);
+        assert_eq!(t.subst_key(k_zero_drop).unaccounted(), Some(2));
+        assert_eq!(t.subst_misses(k_zero_drop), 1);
+        assert_eq!(t.subst_key(k_noacc).unaccounted(), None);
+        assert_eq!(t.subst_key(k_noacc).unaccounted_raw(), super::super::SUBST_NO_ACCOUNT);
+        let reg: Vec<_> = t.subst_region_for(d_drop, pm).collect();
+        assert_eq!(reg, [(first, RegionPart::Args, 0), (second, RegionPart::Args, 0)]);
+
+        // Truncate past `second`: `d_drop`'s region, `d_mem`'s outer_bound, and
+        // the zero-row key `k_zero_drop` MUST all be dropped!
+        t.truncate(mark);
+        assert!(t.has_subst_region(d_kept));
+        assert!(!t.has_subst_region(d_drop));
+        assert!(t.subst_outer_bound_of(d_mem).is_empty());
+        assert_eq!(t.subst_key_len(), 2);
+        let k_kept_after = t.subst_key_of(pm, d_kept, args(1), 0).unwrap();
+        assert_eq!(t.subst_foreign(k_kept_after), 1);
+        assert_eq!(t.subst_delegations(k_kept_after), &[deleg]);
+        assert_eq!(t.subst_key_of(pm, d_drop, args(2), 0), None);
+        let k_noacc_after = t.subst_key_of(pm, DeclId::new(5), args(3), 0).unwrap();
+        assert_eq!(t.subst_key(k_noacc_after).unaccounted(), None);
     }
 }

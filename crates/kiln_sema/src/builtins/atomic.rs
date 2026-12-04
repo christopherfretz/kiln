@@ -105,7 +105,7 @@ impl Sema<'_, '_> {
             self.emit(self.incomplete_note(msg, atom));
             return None;
         }
-        if crate::target::size_align(&self.ast, atom, &self.abi).is_none_or(|(s, _)| s == 0) {
+        if self.query_type_size_align_ref(atom).is_none_or(|(s, _)| s == 0) {
             let msg = self
                 .diag(DiagId::sema_atomic_builtin_must_be_pointer, at)
                 .arg(self.ty_arg(pt))
@@ -364,7 +364,7 @@ impl Sema<'_, '_> {
             return None;
         }
         let val = self.ast.types.unqualified(pointee);
-        let size = crate::target::size_align(&self.ast, val, &self.abi).map_or(0, |(s, _)| s);
+        let size = self.query_type_size_align_ref(val).map_or(0, |(s, _)| s);
         let Some(new_id) = sync::sized(id, size) else {
             let msg = self.diag(DiagId::sema_atomic_builtin_pointer_size, at).arg(self.ty_arg(pt));
             self.emit(msg);

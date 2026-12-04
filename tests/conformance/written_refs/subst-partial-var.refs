@@ -10,6 +10,6 @@
 15:18-15:19  type  'F' -> F@12:8 in=static_assert@15:1
 15:15-15:17  expr  'vt' -> vt@11:34 found=vt@10:48 in=static_assert@15:1
 16:15-16:17  expr  'vt' -> vt@10:48 found=vt@10:48 in=static_assert@16:1
-keys  key=partial:vt@11:34<F, void> rows=2
+keys  key=partial:vt@11:34<F, void> rows=2 unaccounted=0
 keys  key=partial:vt@11:34<F, void> root[0]=F
 keys  key=partial:vt@11:34<F, void> root[1]=decltype(make<F>().f())

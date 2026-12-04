@@ -303,7 +303,7 @@ pub(crate) struct PragmaAttrEntry {
     /// The rules that select a declaration.
     pub(crate) rules: Vec<MatchRule>,
     /// Whether a declaration received the attribute.
-    pub(crate) used: bool,
+    pub(crate) used: std::cell::Cell<bool>,
 }
 
 /// A `#pragma clang attribute push` group (clang `PragmaAttributeGroup`).
@@ -335,24 +335,29 @@ impl Sema<'_, '_> {
     /// `#pragma clang attribute [NS.]push` (clang
     /// `ActOnPragmaAttributeEmptyPush`).
     pub fn act_on_pragma_attribute_push(&mut self, loc: Loc, namespace: Option<Symbol>) {
-        self.pragma_attrs.push(PragmaAttrGroup { loc, namespace, entries: Vec::new() });
+        self.ambient_mut().pragma_attrs.push(PragmaAttrGroup {
+            loc,
+            namespace,
+            entries: Vec::new(),
+        });
     }
 
     /// `#pragma clang attribute [NS.]pop` (clang `ActOnPragmaAttributePop`):
     /// closes the innermost group of namespace `namespace`, reporting its
     /// unused entries.
     pub fn act_on_pragma_attribute_pop(&mut self, loc: Loc, namespace: Option<Symbol>) {
-        let Some(i) = self.pragma_attrs.iter().rposition(|g| g.namespace == namespace) else {
+        let Some(i) = self.ambient().pragma_attrs.iter().rposition(|g| g.namespace == namespace)
+        else {
             // An empty stack is reported without the namespace, as clang.
             let ns = namespace
-                .filter(|_| !self.pragma_attrs.is_empty())
+                .filter(|_| !self.ambient().pragma_attrs.is_empty())
                 .map(|n| format!("{}.", self.ast.symbols().as_str(n)))
                 .unwrap_or_default();
             self.emit(self.diag(DiagId::sema_pragma_attribute_stack_mismatch, loc).arg(ns));
             return;
         };
-        let g = self.pragma_attrs.remove(i);
-        for e in g.entries.iter().filter(|e| !e.used) {
+        let g = self.ambient_mut().pragma_attrs.remove(i);
+        for e in g.entries.iter().filter(|e| !e.used.get()) {
             let d = self
                 .diag(DiagId::sema_pragma_attribute_unused, e.name_loc)
                 .arg(&e.name)
@@ -442,7 +447,7 @@ impl Sema<'_, '_> {
                 .arg(rule_list(&list));
             self.emit(d);
         }
-        let Some(g) = self.pragma_attrs.last_mut() else {
+        let Some(g) = self.ambient_mut().pragma_attrs.last_mut() else {
             self.emit(self.diag(DiagId::sema_pragma_attr_attr_no_push, pragma));
             return;
         };
@@ -451,15 +456,15 @@ impl Sema<'_, '_> {
             name_loc,
             attr,
             rules: chosen,
-            used: false,
+            used: std::cell::Cell::new(false),
         });
     }
 
     /// At the end of the translation unit: a group still open is an error
     /// at its push (clang `DiagnoseUnterminatedPragmaAttribute`).
     pub(crate) fn diagnose_unterminated_pragma_attr(&mut self) {
-        if let Some(g) = self.pragma_attrs.last() {
-            self.emit(self.diag(DiagId::sema_pragma_attribute_no_pop_eof, g.loc));
+        if let Some(loc) = self.ambient().pragma_attrs.last().map(|g| g.loc) {
+            self.emit(self.diag(DiagId::sema_pragma_attribute_no_pop_eof, loc));
         }
     }
 
@@ -467,7 +472,7 @@ impl Sema<'_, '_> {
     /// copy of each pushed attribute a rule of its entry selects `d` for
     /// (clang `AddPragmaAttributes`).
     pub(crate) fn add_pragma_attrs(&mut self, d: DeclId, attrs: &mut Vec<AttrId>) {
-        if self.pragma_attrs.is_empty() || !self.inst.stack.is_empty() {
+        if !self.inst.stack.is_empty() || self.ambient().pragma_attrs.is_empty() {
             return;
         }
         let kind = self.kind_of(d);
@@ -486,7 +491,9 @@ impl Sema<'_, '_> {
     /// not declared yet (its attributes go with its `ParamInfo`). A
     /// `void` parameter receives none.
     pub(crate) fn add_pragma_param_attrs(&mut self, ty: QualType, attrs: &mut Vec<AttrId>) {
-        if self.pragma_attrs.is_empty() || !self.inst.stack.is_empty() || self.ast.types.is_void(ty)
+        if !self.inst.stack.is_empty()
+            || self.ambient().pragma_attrs.is_empty()
+            || self.ast.types.is_void(ty)
         {
             return;
         }
@@ -511,11 +518,11 @@ impl Sema<'_, '_> {
         local: bool,
         tls: bool,
     ) -> bool {
-        if self.pragma_attrs.is_empty() || !self.inst.stack.is_empty() {
+        if !self.inst.stack.is_empty() || self.ambient().pragma_attrs.is_empty() {
             return false;
         }
         let subject = Subject { kind, ty, local, tls, union: false };
-        self.pragma_attrs.iter().any(|g| {
+        self.ambient().pragma_attrs.iter().any(|g| {
             g.entries.iter().any(|e| {
                 e.attr.is_some_and(|a| {
                     self.ast.attrs.get(a).kind == kiln_ast::attr::AttrKind::INTERNAL_LINKAGE
@@ -526,18 +533,16 @@ impl Sema<'_, '_> {
 
     fn add_pragma_attrs_to(&mut self, subject: &Subject, attrs: &mut Vec<AttrId>) {
         let mut add: Vec<AttrNode> = Vec::new();
-        let mut groups = std::mem::take(&mut self.pragma_attrs);
-        for g in &mut groups {
-            for e in &mut g.entries {
+        for g in &self.ambient().pragma_attrs {
+            for e in &g.entries {
                 if e.rules.iter().any(|&r| self.pragma_rule_applies(r, subject)) {
-                    e.used = true;
+                    e.used.set(true);
                     if let Some(a) = e.attr {
                         add.push(*self.ast.attrs.get(a));
                     }
                 }
             }
         }
-        self.pragma_attrs = groups;
         for mut n in add {
             // clang's `AP_PragmaClangAttribute` priority (WP-4306).
             if n.kind == kiln_ast::attr::AttrKind::AVAILABILITY {

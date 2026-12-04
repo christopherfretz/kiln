@@ -40,6 +40,6 @@ pub use json::{DiagRecord, JsonSink, RecordLocation, diag_records, escape_json};
 pub use layout::SCRATCH_BUFFER_NAME;
 pub use options::{DEFAULT_TABSTOP, DiagOptions, Format, OptionDiag};
 pub use policy::Severity;
-pub use pragma::PragmaSnapshot;
+pub use pragma::{PragmaSnapshot, pragma_state_digest_at_in};
 pub use render::{format_sink, render_diagnostics};
 pub use text::{TextSink, text_position};

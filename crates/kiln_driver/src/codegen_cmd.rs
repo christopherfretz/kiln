@@ -604,6 +604,9 @@ impl CodegenJob<'_> {
             tu.ast.written_refs.set_raw_dump(crate::env::wref_raw(&a.env));
             out.dumps.push_str(&tu.ast.written_refs.dump(&tu.ast, sm, main_id));
         }
+        if a.dump_written_ref_census {
+            out.dumps.push_str(&tu.ast.written_refs.dump_census(&tu.ast));
+        }
         if a.dump_decl_extents {
             out.dumps.push_str(&tu.ast.decl_extents.dump(&tu.ast, sm, main_id));
         }

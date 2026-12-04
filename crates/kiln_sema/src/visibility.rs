@@ -201,7 +201,7 @@ impl Sema<'_, '_> {
         // Without an attribute of its own and without a pragma in effect
         // nothing below applies; the previous declarations are not walked
         // (a run of redeclarations would be quadratic, WP-1076).
-        if own.is_none() && !matches!(self.vis_stack.last(), Some(Some(_))) {
+        if own.is_none() && !matches!(self.ambient().vis_stack.last(), Some(Some(_))) {
             return;
         }
         let prior = self.prior_visibility_attr(decl);
@@ -239,7 +239,7 @@ impl Sema<'_, '_> {
         if prior.is_some() || attached() {
             return;
         }
-        let Some(&Some((v, loc))) = self.vis_stack.last() else { return };
+        let Some(&Some((v, loc))) = self.ambient().vis_stack.last() else { return };
         if !tag && !self.pragma_visibility_applies(decl) {
             return;
         }
@@ -348,7 +348,11 @@ impl Sema<'_, '_> {
     pub fn act_on_pragma_weak(&mut self, name: kiln_source::symbol::Symbol, loc: Loc) {
         let found = self.lookup_in(self.ast.tu, name, crate::lookup::LookupKind::Ordinary);
         let Some(&d) = found.decls.first() else {
-            self.weak_pending.push(crate::pragma_names::WeakPending { name, loc, alias: None });
+            self.ambient_mut().weak_pending.push(crate::pragma_names::WeakPending {
+                name,
+                loc,
+                alias: None,
+            });
             return;
         };
         let k = self.kind_of(d);
@@ -372,11 +376,11 @@ impl Sema<'_, '_> {
                     "protected" => 2,
                     _ => 1,
                 };
-                self.vis_stack.push(Some((v, loc)));
+                self.ambient_mut().vis_stack.push(Some((v, loc)));
             }
-            None => match self.vis_stack.last() {
+            None => match self.ambient().vis_stack.last().copied() {
                 Some(Some(_)) => {
-                    self.vis_stack.pop();
+                    self.ambient_mut().vis_stack.pop();
                 }
                 Some(None) => {
                     let ns = self.vis_namespaces.last().copied();
@@ -400,7 +404,7 @@ impl Sema<'_, '_> {
     /// Namespace definition `ns` with visibility attribute: the pragma
     /// stack is suspended in its body (clang `PushNamespaceVisibilityAttr`).
     pub(crate) fn push_namespace_visibility(&mut self, ns: DeclId) {
-        self.vis_stack.push(None);
+        self.ambient_mut().vis_stack.push(None);
         self.vis_namespaces.push(ns);
     }
 
@@ -414,12 +418,12 @@ impl Sema<'_, '_> {
             return;
         }
         self.vis_namespaces.pop();
-        if let Some(Some((_, at))) = self.vis_stack.last() {
+        if let Some(Some((_, at))) = self.ambient().vis_stack.last().copied() {
             let note = self.diag(DiagId::note_surrounding_namespace_ends_here, end);
-            let d = self.diag(DiagId::sema_visibility_push_mismatch, *at).with_note(note);
+            let d = self.diag(DiagId::sema_visibility_push_mismatch, at).with_note(note);
             self.emit(d);
         }
-        while let Some(top) = self.vis_stack.pop() {
+        while let Some(top) = self.ambient_mut().vis_stack.pop() {
             if top.is_none() {
                 break;
             }
