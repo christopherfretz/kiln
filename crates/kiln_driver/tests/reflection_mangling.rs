@@ -108,6 +108,31 @@ const KINDS: &[(&str, &str, &str, &str)] = &[
     ("vl", "reflect_constant(^^int)", "u6__infovlLS0_tyiE", "DmvlLDmtyiE"),
     ("ob", "reflect_object(var)", "u6__infoobL_Z3varE", "DmobL_Z3varE"),
     ("ob", "reflect_object(arr[1])", "u6__infoobixL_Z3arrELl1E", "DmobixL_Z3arrELl1E"),
+    (
+        "vr",
+        "reflect_constant_array(carr)",
+        "u6__infovr24_ZTAXtlA2_KiLi10ELi20EEE",
+        "Dmvr24_ZTAXtlA2_KiLi10ELi20EEE",
+    ),
+    (
+        "vr",
+        "reflect_constant_array(clit)",
+        "u6__infovr35_ZTAXtlA2_K3LittlS_Li1EEtlS_Li2EEEE",
+        "Dmvr35_ZTAXtlA2_K3LittlS_Li1EEtlS_Li2EEEE",
+    ),
+    (
+        "vr",
+        "reflect_constant_string(\"alpha\")",
+        "u6__infovr47_ZTAXtlA6_KcLS_97ELS_108ELS_112ELS_104ELS_97EEE",
+        "Dmvr47_ZTAXtlA6_KcLS_97ELS_108ELS_112ELS_104ELS_97EEE",
+    ),
+    ("vr", "reflect_constant_string(\"\")", "u6__infovr14_ZTAXtlA1_KcEE", "Dmvr14_ZTAXtlA1_KcEE"),
+    (
+        "vr",
+        "reflect_constant_string(u8\"hi\")",
+        "u6__infovr29_ZTAXtlA3_KDuLS_104ELS_105EEE",
+        "Dmvr29_ZTAXtlA3_KDuLS_104ELS_105EEE",
+    ),
     ("ds", "data_member_spec(^^int, {.name = \"x\"})", "u6__infodsi_1x___", "Dmdsi_1x___"),
     ("ds", "data_member_spec(^^int, {.bit_width = 3})", "u6__infodsi___3_", "Dmdsi___3_"),
     ("an", "annotations_of(^^Ann)[0]", "u6__infoan_", "Dman_"),
@@ -136,6 +161,8 @@ int pfn(int p0, double p1);
 struct [[=1]] Ann {};
 struct Lit { int a; };
 int arr[2] = {1, 2};
+constexpr int carr[2] = {10, 20};
+constexpr Lit clit[2] = {{1}, {2}};
 auto [sb1, sb2] = arr;
 consteval info ctor_of(info c) {
   for (info m : members_of(c, access_context::unchecked())) if (is_constructor(m)) return m;
@@ -548,4 +575,103 @@ fn gcc_nondeduced_alias_link() {
     let st = Command::new(d.join("a.out")).status().unwrap();
     assert_eq!(st.code(), Some(13));
     let _ = std::fs::remove_dir_all(&d);
+}
+
+const CONST_ARRAY_GCC_COMPAT: &str = r#"#include <array>
+#include <meta>
+#include <span>
+struct S { int x; int y; };
+constexpr int a1[] = {10, 20};
+constexpr S s1[] = {{1, 2}, {3, 4}};
+constexpr int a2d[2][2] = {{1, 2}, {3, 4}};
+template <std::meta::info R> int fi() { return 1; }
+const int* get_arr();
+const char* get_str();
+const S* get_s();
+int call_fi();
+#ifdef KILN_TU
+const int* get_arr() { return std::define_static_array(a1).data(); }
+const char* get_str() { return std::define_static_string("alpha"); }
+const S* get_s() { return std::define_static_array(s1).data(); }
+int call_fi() {
+  return fi<std::meta::reflect_constant_array(a1)>()
+       + fi<std::meta::reflect_constant_array(s1)>()
+       + fi<std::meta::reflect_constant_array(a2d)>()
+       + fi<std::meta::reflect_constant_array(std::span<const int>{})>()
+       + fi<std::meta::reflect_constant_string("alpha")>()
+       + fi<std::meta::reflect_constant_string("")>()
+       + fi<std::meta::reflect_constant_string(u8"hi")>();
+}
+#else
+int main() {
+  const int* p = std::define_static_array(a1).data();
+  const char* s = std::define_static_string("alpha");
+  const S* ps = std::define_static_array(s1).data();
+  int ok = (p == get_arr()) && (s == get_str()) && (ps == get_s()) && (call_fi() == 7);
+  return ok ? 0 : 1;
+}
+#endif
+"#;
+
+/// GCC 16.1 link compatibility for P3491R3 `reflect_constant_array`,
+/// `reflect_constant_string`, `define_static_array`, and `define_static_string`
+/// (spec/reflection.md §8.3, spec/abi.md, WP-4293): both `LDmvr<len>_ZTA...E`
+/// reflection literals and `@_ZTA...` COMDAT globals match g++-16
+/// byte-for-byte, so a kiln TU and a g++-16 TU link together and observe
+/// identical runtime addresses. Skipped unless `KILN_GCC` names g++-16.
+#[test]
+fn gcc_constant_array_and_string_link() {
+    let Some(gcc) = std::env::var_os("KILN_GCC").filter(|g| !g.is_empty()) else {
+        eprintln!("skipping: KILN_GCC is not set");
+        return;
+    };
+    if !have("nm") {
+        eprintln!("skipping: nm not found");
+        return;
+    }
+    let Some(toolchain) = gcc_toolchain_of(Path::new(&gcc)) else {
+        eprintln!("skipping: cannot derive --gcc-toolchain from KILN_GCC={gcc:?}");
+        return;
+    };
+    let d = scratch("const-arr-gcc");
+    std::fs::write(d.join("t.cpp"), CONST_ARRAY_GCC_COMPAT).unwrap();
+    let tc_arg = format!("--gcc-toolchain={}", toolchain.display());
+    run(Command::new(kilnpp())
+        .args(["-std=c++26", "-freflection", &tc_arg, "-DKILN_TU", "-c", "t.cpp", "-o", "k.o"])
+        .current_dir(&d));
+    let gcc_cmd = || {
+        let mut c = Command::new(&gcc);
+        c.args(["-std=c++26", "-freflection"]).current_dir(&d);
+        c
+    };
+    run(gcc_cmd().args(["-DKILN_TU", "-c", "t.cpp", "-o", "g.o"]));
+    run(gcc_cmd().args(["-c", "t.cpp", "-o", "main.o"]));
+    let syms = |obj| -> BTreeSet<String> {
+        nm(&d, obj)
+            .into_iter()
+            .filter(|(n, _)| n.starts_with("_Z2fiILDm") || n.starts_with("_ZTA"))
+            .map(|(n, _)| n)
+            .collect()
+    };
+    let (k, g) = (syms("k.o"), syms("g.o"));
+    assert_eq!(k.len(), 10, "expected 7 fi<> + 3 _ZTA globals: {k:?}");
+    assert_eq!(k, g);
+    run(gcc_cmd().args(["main.o", "k.o", "-o", "a.out"]));
+    let st = Command::new(d.join("a.out")).status().unwrap();
+    assert!(st.success(), "cross-compiler link+run failed: {st:?}");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// Derives `--gcc-toolchain=` from `gcc -print-search-dirs` (matching
+/// `xtask::oracle::gcc_toolchain_of`, handling wrapper scripts).
+fn gcc_toolchain_of(gcc: &Path) -> Option<PathBuf> {
+    let o = Command::new(gcc).arg("-print-search-dirs").output().ok()?;
+    let out = String::from_utf8_lossy(&o.stdout);
+    let inst = out.lines().find_map(|l| l.strip_prefix("install:"))?.trim();
+    // `<prefix>/lib/gcc/<triple>/<version>/` -> `<prefix>`.
+    let mut p = PathBuf::from(inst);
+    for _ in 0..4 {
+        p = p.parent()?.to_path_buf();
+    }
+    std::fs::canonicalize(p).ok().filter(|d| d.is_dir())
 }

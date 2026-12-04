@@ -353,3 +353,227 @@ int use_rb() {
         "rb<base(ED, ExtBase)> must be linkonce_odr: {defs:?}"
     );
 }
+
+const CONST_OBJ_SRC: &str = r#"
+namespace std::meta {
+  using info = decltype(^^int);
+  template <class T> consteval T extract(info r);
+  template <class R> consteval info __kiln_reflect_constant_string(R&& r);
+  template <class R> consteval info __kiln_reflect_constant_array(R&& r);
+}
+struct S { int x; int y; };
+struct Wrap { const int* p; };
+namespace { struct Local { int v; }; }
+static int internal_var = 99;
+
+template <const int* P> int f_int() { return *P; }
+template <const int* P> int f_end() { return P[-1]; }
+template <const char* P> int f_str() { return *P; }
+template <const int (*P)[2]> int f_arr_ptr() { return (*P)[0]; }
+template <const int (&R)[2]> int f_arr_ref() { return R[0]; }
+template <const int* const* P> int f_nested() { return **P; }
+template <Wrap W> int f_wrap() { return *W.p; }
+template <const Local* P> int f_local() { return P->v; }
+template <const int* const* P> int f_internal_elem() { return **P; }
+template <std::meta::info R> int f_info() { return 1; }
+
+constexpr int a1[] = {10, 20};
+constexpr int a2[] = {10, 21};
+constexpr int a3[] = {10, 20};
+constexpr S s1[] = {{1, 2}, {3, 4}};
+constexpr Local loc[] = {{77}};
+constexpr const int* int_ptrs[] = {&internal_var};
+
+constexpr auto r_a1 = std::meta::__kiln_reflect_constant_array(a1);
+constexpr auto r_a2 = std::meta::__kiln_reflect_constant_array(a2);
+constexpr auto r_a3 = std::meta::__kiln_reflect_constant_array(a3);
+constexpr auto r_s1 = std::meta::__kiln_reflect_constant_string("alpha");
+constexpr auto r_s2 = std::meta::__kiln_reflect_constant_string("beta");
+constexpr auto r_empty = std::meta::__kiln_reflect_constant_string("");
+constexpr auto r_sa1 = std::meta::__kiln_reflect_constant_array(s1);
+constexpr auto r_loc = std::meta::__kiln_reflect_constant_array(loc);
+constexpr auto r_int = std::meta::__kiln_reflect_constant_array(int_ptrs);
+
+constexpr const int* p1 = std::meta::extract<const int*>(r_a1);
+constexpr const int* p2 = std::meta::extract<const int*>(r_a2);
+constexpr const int* p3 = std::meta::extract<const int*>(r_a3);
+constexpr const char* st1 = std::meta::extract<const char*>(r_s1);
+constexpr const char* st2 = std::meta::extract<const char*>(r_s2);
+constexpr const char* st0 = std::meta::extract<const char*>(r_empty);
+constexpr const S* sp_s1 = std::meta::extract<const S*>(r_sa1);
+constexpr const int* dag1_src[] = {p1, p1};
+constexpr const int* dag2_src[] = {p1, p2};
+constexpr const int* const* dag1 = std::meta::extract<const int* const*>(
+    std::meta::__kiln_reflect_constant_array(dag1_src));
+constexpr const int* const* dag2 = std::meta::extract<const int* const*>(
+    std::meta::__kiln_reflect_constant_array(dag2_src));
+constexpr const Local* ploc = std::meta::extract<const Local*>(r_loc);
+constexpr const int* const* pint = std::meta::extract<const int* const*>(r_int);
+
+int use() {
+  return f_int<p1>() + f_int<p2>() + f_int<p3>()
+       + f_int<p1 + 1>() + f_end<p1 + 2>()
+       + f_int<&sp_s1[1].y>()
+       + f_str<st1>() + f_str<st2>() + f_str<st0>()
+       + f_arr_ptr<&std::meta::extract<const int (&)[2]>(r_a1)>()
+       + f_arr_ref<std::meta::extract<const int (&)[2]>(r_a1)>()
+       + f_nested<dag1>() + f_nested<dag2>()
+       + f_wrap<Wrap{p1}>() + f_wrap<Wrap{p2}>()
+       + f_local<ploc>() + f_internal_elem<pint>()
+       + f_info<r_a1>() + f_info<r_a2>() + f_info<r_s1>();
+}
+"#;
+
+/// [meta.define.static] (P3491R3), [temp.arg.nontype], [basic.link]/15
+/// (WP-4293): constant-object pointers (`PtrBase::Const`, from
+/// `reflect_constant_array` / `reflect_constant_string`) mangle as Itanium
+/// `_ZTA <value>` template parameter objects (with `const` element types and
+/// `so` subobject paths) and never collide on `XLi0EE`; equal-content arrays
+/// and strings emit one `linkonce_odr` COMDAT `@_ZTA...` global (no
+/// `unnamed_addr`) and share one `linkonce_odr` specialization unless the
+/// object's type or an embedded value is TU-local (`internal`); reflection
+/// literals in `Gcc` mode match g++ 16.1's `LDmvr<len>_ZTA...E`; and every
+/// `_ZTA` / `so` symbol demangles cleanly with `llvm-cxxfilt`.
+#[test]
+fn constant_object_pointer_nttp_mangling() {
+    let (ir, f_int_syms, f_int_second, _) =
+        lower_as(CONST_OBJ_SRC, "f_int", ReflectionMangling::Gcc);
+    assert_eq!(f_int_syms, f_int_second);
+    // p1 and p3 have identical content so there are 4 distinct f_int specs:
+    // p1/p3, p2, p1+1, and &sp_s1[1].y.
+    assert_eq!(f_int_syms.len(), 4, "expected 4 distinct f_int specs: {f_int_syms:?}");
+    assert!(!ir.contains("XLi0EE"), "fallback XLi0EE must not appear in IR:\n{ir}");
+
+    let expected_fns = [
+        ("_Z5f_intIXadsoKiL_ZTAXtlA2_S0_Li10ELi20EEEEEEEiv", "linkonce_odr"),
+        ("_Z5f_intIXadsoKiL_ZTAXtlA2_S0_Li10ELi21EEEEEEEiv", "linkonce_odr"),
+        ("_Z5f_intIXadsoKiL_ZTAXtlA2_S0_Li10ELi20EEEE4EEEiv", "linkonce_odr"),
+        ("_Z5f_endIXadsoKiL_ZTAXtlA2_S0_Li10ELi20EEEE8pEEEiv", "linkonce_odr"),
+        ("_Z5f_intIXadsoKiL_ZTAXtlA2_K1StlS1_Li1ELi2EEtlS1_Li3ELi4EEEEE12EEEiv", "linkonce_odr"),
+        ("_Z5f_strIXadsoKcL_ZTAXtlA6_S0_Lc97ELc108ELc112ELc104ELc97EEEEEEEiv", "linkonce_odr"),
+        ("_Z5f_strIXadsoKcL_ZTAXtlA5_S0_Lc98ELc101ELc116ELc97EEEEEEEiv", "linkonce_odr"),
+        ("_Z5f_strIXadsoKcL_ZTAXtlA1_S0_EEEEEEiv", "linkonce_odr"),
+        ("_Z9f_arr_ptrIXadL_ZTAXtlA2_KiLi10ELi20EEEEEEiv", "linkonce_odr"),
+        ("_Z9f_arr_refIL_ZTAXtlA2_KiLi10ELi20EEEEEiv", "linkonce_odr"),
+        (
+            "_Z8f_nestedIXadsoKPKiL_ZTAXtlA2_S2_adsoS0_L_ZTAXtlA2_S0_Li10ELi20EEEEEadsoS0_L_ZTAXtlS4_Li10ELi20EEEEEEEEEEEiv",
+            "linkonce_odr",
+        ),
+        (
+            "_Z8f_nestedIXadsoKPKiL_ZTAXtlA2_S2_adsoS0_L_ZTAXtlA2_S0_Li10ELi20EEEEEadsoS0_L_ZTAXtlS4_Li10ELi21EEEEEEEEEEEiv",
+            "linkonce_odr",
+        ),
+        ("_Z6f_wrapIXtl4WrapadsoKiL_ZTAXtlA2_S1_Li10ELi20EEEEEEEEiv", "linkonce_odr"),
+        ("_Z6f_wrapIXtl4WrapadsoKiL_ZTAXtlA2_S1_Li10ELi21EEEEEEEEiv", "linkonce_odr"),
+        ("_Z7f_localIXadsoKN12_GLOBAL__N_15LocalEL_ZTAXtlA1_S2_tlS1_Li77EEEEEEEEiv", "internal"),
+        ("_Z15f_internal_elemIXadsoKPKiL_ZTAXtlA1_S2_adL_ZL12internal_varEEEEEEEiv", "internal"),
+        ("_Z6f_infoILDmvr24_ZTAXtlA2_KiLi10ELi20EEEEEiv", "linkonce_odr"),
+        ("_Z6f_infoILDmvr24_ZTAXtlA2_KiLi10ELi21EEEEEiv", "linkonce_odr"),
+        ("_Z6f_infoILDmvr47_ZTAXtlA6_KcLS_97ELS_108ELS_112ELS_104ELS_97EEEEEiv", "linkonce_odr"),
+    ];
+    for (sym, want_link) in expected_fns {
+        let found = symbols(&ir, sym);
+        assert!(
+            found.iter().any(|(s, l)| s == sym && l == want_link),
+            "expected {sym} with linkage {want_link}; got {found:?}\nIR:\n{ir}"
+        );
+    }
+
+    // Emitted _ZTA constant objects: COMDAT linkonce_odr (or internal when
+    // TU-local), never unnamed_addr, so pointer identity is preserved across TUs.
+    let expected_globals = [
+        ("_ZTAXtlA2_KiLi10ELi20EEE", "linkonce_odr", true),
+        ("_ZTAXtlA2_KiLi10ELi21EEE", "linkonce_odr", true),
+        ("_ZTAXtlA2_K1StlS_Li1ELi2EEtlS_Li3ELi4EEEE", "linkonce_odr", true),
+        ("_ZTAXtlA6_KcLS_97ELS_108ELS_112ELS_104ELS_97EEE", "linkonce_odr", true),
+        ("_ZTAXtlA5_KcLS_98ELS_101ELS_116ELS_97EEE", "linkonce_odr", true),
+        ("_ZTAXtlA1_KcEE", "linkonce_odr", true),
+        (
+            "_ZTAXtlA2_KPKiadsoS_L_ZTAXtlA2_S_Li10ELi20EEEEEadsoS_L_ZTAXtlS3_Li10ELi20EEEEEEE",
+            "linkonce_odr",
+            true,
+        ),
+        (
+            "_ZTAXtlA2_KPKiadsoS_L_ZTAXtlA2_S_Li10ELi20EEEEEadsoS_L_ZTAXtlS3_Li10ELi21EEEEEEE",
+            "linkonce_odr",
+            true,
+        ),
+        ("_ZTAXtlA1_KPKiadL_ZL12internal_varEEE", "internal", false),
+    ];
+    for (sym, want_link, want_comdat) in expected_globals {
+        let line = ir
+            .lines()
+            .find(|l| l.starts_with(&format!("@{sym} = ")))
+            .unwrap_or_else(|| panic!("expected global @{sym} in IR:\n{ir}"));
+        assert!(
+            line.contains(&format!("= {want_link} ")),
+            "expected {want_link} on @{sym}; got: {line}"
+        );
+        assert!(
+            !line.contains("unnamed_addr"),
+            "template parameter object @{sym} must not be unnamed_addr: {line}"
+        );
+        if want_comdat {
+            assert!(
+                line.contains(", comdat"),
+                "externally visible @{sym} must be in a comdat: {line}"
+            );
+            assert!(
+                ir.lines().any(|l| l == format!("${sym} = comdat any")),
+                "missing comdat definition for ${sym}"
+            );
+        }
+    }
+
+    // Demangle every _ZTA / `so` mangled symbol (excluding C++26 `LDm`
+    // reflection literals, which llvm-cxxfilt-22 does not decode yet) and
+    // verify no raw mangled output remains.
+    let to_demangle: Vec<&str> = expected_fns
+        .iter()
+        .map(|(s, _)| *s)
+        .filter(|s| !s.contains("LDm"))
+        .chain(expected_globals.iter().map(|(s, _, _)| *s))
+        .collect();
+    if let Some((tool, demangled)) = demangle_symbols(&to_demangle) {
+        assert_eq!(demangled.len(), to_demangle.len(), "{tool} output length mismatch");
+        for (raw, out) in to_demangle.iter().zip(&demangled) {
+            assert_ne!(out, raw, "{tool} failed to demangle {raw}");
+            assert!(
+                !out.contains("_ZTA") && !out.contains("_Z"),
+                "{tool} left raw mangled fragment in {raw} -> {out}"
+            );
+        }
+    }
+}
+
+/// Runs the first available Itanium demangler over `names`, returning
+/// `(tool_name, demangled_lines)`.
+fn demangle_symbols(names: &[&str]) -> Option<(&'static str, Vec<String>)> {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    for tool in ["llvm-cxxfilt-22", "llvm-cxxfilt-19", "llvm-cxxfilt", "c++filt"] {
+        let Ok(mut child) = Command::new(tool)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+        else {
+            continue;
+        };
+        let mut input = String::new();
+        for n in names {
+            input.push_str(n);
+            input.push('\n');
+        }
+        if child.stdin.take().is_none_or(|mut s| s.write_all(input.as_bytes()).is_err()) {
+            continue;
+        }
+        if let Ok(out) = child.wait_with_output()
+            && out.status.success()
+        {
+            let lines = String::from_utf8_lossy(&out.stdout).lines().map(str::to_owned).collect();
+            return Some((tool, lines));
+        }
+    }
+    None
+}

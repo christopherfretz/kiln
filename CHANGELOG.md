@@ -141,6 +141,22 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   runtime null checks (`if (&S::a) s.a();`, `bool b = &S::a != nullptr;`) at
   both `-O0` and `-O2`, matching clang 19 and 22. No PCH/BMI format change.
 
+### Fixed (WP-4293)
+
+- Constant-object pointers and references (`PtrBase::Const`, e.g. P3491R3
+  `std::define_static_array`, `std::define_static_string`,
+  `std::define_static_object`, and `std::meta::reflect_constant_array` +
+  `extract`) used as non-type template arguments (or inside class-type NTTPs)
+  now mangle distinctly as Itanium C++ ABI `_ZTA <value>` template parameter
+  objects with `const` array element types (`A<N>_K<T>`) and `so` subobject
+  paths instead of falling back to `XLi0EE`; codegen emits every mangleable
+  `PtrBase::Const` object (arrays, strings, and objects) as a `@_ZTA<value>`
+  COMDAT `linkonce_odr` global with no `unnamed_addr` (`internal` when
+  TU-local), preserving cross-TU pointer identity at both compile time and run
+  time; and `reflect_constant_array` / `reflect_constant_string` reflection
+  literals match GCC 16.1's `LDmvr<len>_ZTA...E` spelling byte-for-byte. No
+  PCH/BMI format change.
+
 ### Fixed (WP-4255, WP-4256)
 
 - Partial-specialization template template parameter checks (`WP-4255`):
