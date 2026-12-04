@@ -544,6 +544,12 @@ impl AttrKind {
     /// `"dontcall-error"` / `"dontcall-warn"`, so the back end reports a
     /// call that survives to code generation.
     pub const ERROR: AttrKind = AttrKind(301);
+    /// A class-C attribute of the triage (`kiln_sema::attr_triage`) that
+    /// kiln accepts and drops, kept only until its subject is known
+    /// (WP-4307): `a` is its row in sema's subject table plus one. Sema
+    /// checks it against clang's subject diagnostics and drops it; the
+    /// builder never attaches it.
+    pub const TRIAGED: AttrKind = AttrKind(302);
 
     /// Whether this is one of the vector type attributes, which are
     /// consumed into the declared type ([`AttrKind::VECTOR_SIZE`],

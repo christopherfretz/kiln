@@ -200,6 +200,11 @@ transparent anonymous-union and anonymous-struct members.
 Version 246 (WP-4305 + WP-4306) carries the `availability` attribute
 (`AttrKind::AVAILABILITY` and its argument list) and its diagnostic ids.
 
+Version 248 (WP-4307) adds the class-C subject diagnostic ids
+(`sema_attribute_ivar_only`, `sema_attribute_nsobject_typedef_only`,
+`sema_attribute_independent_class_typedef_only`); the transient
+`AttrKind::TRIAGED` node is never attached, so no section changes.
+
 ### SCHEMA_HASH and SHAPE_HASH
 
 `Snap::SCHEMA_HASH` is a compile-time constant per type (spec/snap.md

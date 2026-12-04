@@ -118,6 +118,8 @@ IncompatibleMsStruct = "incompatible-ms-struct" [];
 IncompatiblePointerTypesDiscardsQualifiers = "incompatible-pointer-types-discards-qualifiers" [];
 InconsistentMissingOverride = "inconsistent-missing-override" [];
 IncrementBool = "increment-bool" [];
+// WP-4307: clang's ObjC typedef-only attribute warnings.
+IndependentClassAttribute = "IndependentClass-attribute" [];
 InfiniteRecursion = "infinite-recursion" [];
 InitPriorityReserved = "init-priority-reserved" [];
 InitializerOverrides = "initializer-overrides" [];
@@ -153,6 +155,8 @@ NestedAnonTypes = "nested-anon-types" [];
 NonLiteralNullConversion = "non-literal-null-conversion" [];
 NonNull = "nonnull" [];
 NonPodVarargs = "non-pod-varargs" [];
+// WP-4307: clang's ObjC typedef-only attribute warnings.
+NsObjectAttribute = "NSObject-attribute" [];
 NullArithmetic = "null-arithmetic" [];
 NullConversion = "null-conversion" [];
 NullDereference = "null-dereference" [];

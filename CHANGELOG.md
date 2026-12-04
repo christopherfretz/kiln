@@ -251,6 +251,20 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   `Frame` / ambient-list / ordered-pragma docs in `crates/kiln_sema/src/modules/mod.rs`,
   `spec/parse.md`, `spec/ast.md`, and `spec/driver.md`. No PCH/BMI format change.
 
+### Fixed (WP-4307)
+
+- An attribute kiln accepts and drops because it only feeds clang
+  analyses (the thread-safety, Objective-C, Swift, OpenCL, ownership and
+  similar attributes) now gets clang's diagnostics when it is written on
+  something it does not apply to: "'X' attribute only applies to ..."
+  (an error where clang gives one, such as `objc_ownership` or
+  `type_tag_for_datatype` on a function), "cannot be applied to a
+  declaration / a statement / types", "attribute ignored", for every
+  spelling, as clang 19 or 22 gives them. The cases that depend on the
+  declaration's type or the arguments are listed in
+  `docs/status/attr-subjects.tsv`.
+- PCH snapshot format bumped.
+
 ### Fixed (WP-4308)
 
 - GNU `error("msg")` / `warning("msg")` (and `[[gnu::error]]` /
