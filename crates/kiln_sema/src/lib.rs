@@ -333,8 +333,9 @@ pub struct Sema<'a, 'sm> {
     /// immediate function context: checked again in each instantiation
     /// ([`Sema::note_inst_consteval_only`]).
     pub(crate) consteval_only_pattern: kiln_source::fx::FxHashSet<ExprId>,
-    /// Non-`constexpr` variables whose constant initializer holds a
-    /// consteval-only leaf: their value is checked once initialized
+    /// Variables whose constant initializer holds a consteval-only leaf
+    /// or validates an immediate invocation that cannot fold on its own.
+    /// Their value is checked once initialized
     /// ([`Sema::check_consteval_only_var`], P4101R1 [expr.const.const]/3).
     pub(crate) consteval_only_inits: kiln_source::fx::FxHashSet<DeclId>,
     /// Whether each evaluated variable is an immediate object (or refers

@@ -539,6 +539,11 @@ impl Sema<'_, '_> {
             (self.expr_is_value_dependent(i) || self.expr_is_type_dependent(i))
                 && !self.has_errors_in(i)
         });
+        // The checked initializer validated the calls in `mine`. Its
+        // final value still goes through the consteval-only check.
+        if self.reflection && constinit_ok {
+            self.consteval_only_inits.insert(v);
+        }
         if has_value || constinit_ok || dependent {
             return;
         }
@@ -1500,9 +1505,7 @@ impl Sema<'_, '_> {
         // The initializer is folded at most once for both.
         let all_ok = results.iter().all(Result::is_ok);
         let folds = (all_ok || (report_after.is_none() && escalating.is_none()))
-            && var.is_some_and(|v| {
-                self.checks_constant_init(v) && self.fold_constant_init(e, v).is_some()
-            });
+            && self.fold_immediate_init(e, var, !all_ok);
         let deferred = folds && all_ok;
         let validated = folds && !all_ok;
         for (&(c, callee), r) in outer.iter().zip(results) {
@@ -1576,6 +1579,21 @@ impl Sema<'_, '_> {
         self.imm.early_defaults.clear();
         // Those of nested invocations, not evaluated on their own.
         self.imm.pending.prefolded.clear();
+    }
+
+    /// Tests constant initialization with the completed immediate calls.
+    /// A call that could not fold on its own supplies no consteval-only
+    /// leaf. If the whole initializer validates it, check the variable's
+    /// final value once its initializer has been installed.
+    fn fold_immediate_init(&mut self, e: ExprId, var: Option<DeclId>, validates: bool) -> bool {
+        let Some(v) = var else { return false };
+        if !self.checks_constant_init(v) || self.fold_constant_init(e, v).is_none() {
+            return false;
+        }
+        if self.reflection && validates {
+            self.consteval_only_inits.insert(v);
+        }
+        true
     }
 
     /// The uses whose default argument or member initializer has a
@@ -1867,7 +1885,10 @@ impl Sema<'_, '_> {
     /// non-volatile integral or enumeration local.
     pub(crate) fn checks_constant_init(&self, v: DeclId) -> bool {
         let Some(var) = self.ast.decls.var(v) else { return false };
-        if var.spec.is_constexpr() || self.has_static_storage(v) {
+        if var.spec.is_constexpr()
+            || self.has_static_storage(v)
+            || var.spec.tls() != kiln_ast::decl::TlsKind::None
+        {
             return true;
         }
         let ty = self.ast.decls.get(v).ty().unwrap_or(QualType::ERROR);

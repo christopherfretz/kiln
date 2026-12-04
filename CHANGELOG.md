@@ -10,8 +10,9 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ### Fixed (WP-4403)
 
-- Emit constant-initialized ordinary globals whose initializers compare
-  reflections from `template_arguments_of` and `reflect_constant`.
+- Emit constant-initialized variables whose initializers consume reflection
+  sequences, including comparisons and sequence sizes. Diagnose non-`constexpr`
+  variables initialized to consteval-only values.
 
 ### Fixed (WP-4170, WP-4171)
 

@@ -493,7 +493,8 @@ impl Sema<'_, '_> {
     }
 
     /// Variable `v`, declared: a non-`constexpr` one whose constant
-    /// initializer held a consteval-only leaf is an error if its value is
+    /// initializer held a consteval-only leaf or validated an immediate
+    /// invocation that could not fold on its own is an error if its value is
     /// consteval-only, as its object is then an immediate object that is
     /// not a `constexpr` variable's ([expr.const.const]/3, P4101R1). A
     /// reference refers to such an object without being one: its value is
