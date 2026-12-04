@@ -1182,6 +1182,8 @@ mod tests {
         (AttrKind::WEAK_IMPORT, FLAG),
         // The `ParamAbi` (1 to 4) of a parameter.
         (AttrKind::SWIFT_PARAM_ABI, Op::Words(4, 0)),
+        // WP-4308: the message (`warning`: a flag).
+        (AttrKind::ERROR, Op::Lit(0)),
     ];
 
     /// Every `AttrKind` constant of `kiln_ast::attr` (its name and

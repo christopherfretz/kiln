@@ -53,6 +53,24 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   `Frame` / ambient-list / ordered-pragma docs in `crates/kiln_sema/src/modules/mod.rs`,
   `spec/parse.md`, `spec/ast.md`, and `spec/driver.md`. No PCH/BMI format change.
 
+### Fixed (WP-4308)
+
+- GNU `error("msg")` / `warning("msg")` (and `[[gnu::error]]` /
+  `[[gnu::warning]]`) are no longer accepted and dropped. They stay on the
+  function declaration as clang's `ErrorAttr` (spelling and message, shown
+  by `-fdump-ast`, carried by PCH snapshots and module images), are
+  inherited by redeclarations, and lower to `"dontcall-error"` /
+  `"dontcall-warn"` on the function as clang does, with `!srcloc` on each
+  call. A call that survives to the back end now fails the compile (or
+  warns); an uncalled declaration, `sizeof`, or a discarded `if constexpr`
+  branch does not.
+- clang's checks: only functions (`'error' attribute only applies to
+  functions`, a `-Wignored-attributes` warning in a type position), a
+  string literal first, exactly one argument, conflicting spellings,
+  a different message (`-Wignored-attributes`), and one added by a
+  redeclaration (`does not appear on the first declaration`).
+- PCH snapshot format bumped.
+
 ### Added (WP-4245)
 
 - Substitution-key completeness accounts, stage 1 (`spec/ast.md` §18.14.11):

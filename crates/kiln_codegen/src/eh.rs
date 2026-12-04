@@ -417,7 +417,29 @@ impl Cg<'_> {
         let r = self.call_or_invoke_to(fn_ty, callee, args, opts, rty, dest);
         self.f.calls.push((Fir::last_inst(r), fid, site_nounwind));
         self.f.emit_calls.push(Fir::last_inst(r));
+        // clang `EmitCall`: a call of a function with an `ErrorAttr`
+        // carries its location (`!srcloc`) for the back end's report.
+        if let (Some(f), Some(loc)) = (fid, self.f.call_expr_loc)
+            && self.dontcall_fns.contains(&f)
+        {
+            self.call_srcloc(Fir::last_inst(r), loc);
+        }
         r
+    }
+
+    /// Attaches `!srcloc !{i64 <loc>}` to call instruction `inst`: clang's
+    /// raw encoding of a main-file location (byte offset + 2), the
+    /// formula inline asm's `!srcloc` uses (`kiln_sema` `asm_srclocs`).
+    fn call_srcloc(&mut self, inst: u32, loc: kiln_source::Loc) {
+        let raw = self.sm.map_or(0, |sm| {
+            sm.offset_of(sm.expansion_loc(loc)).map_or(0, |(_, o)| o.saturating_add(2))
+        });
+        let i64t = self.m.types.int(64);
+        let c = self.m.const_int(i64t, i128::from(raw));
+        let Ok(md) = self.m.md_const(c) else { return };
+        let md = self.m.md_tuple(&[Some(md)]);
+        let kind = self.m.md_kind("srcloc");
+        self.f.fir.add_md(inst, kind, md);
     }
 
     pub(crate) fn call_or_invoke_to(

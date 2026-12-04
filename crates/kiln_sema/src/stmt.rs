@@ -1876,6 +1876,13 @@ impl Sema<'_, '_> {
         d
     }
 
+    /// The GNU attributes written after the colon of label `l`: kiln
+    /// keeps none, but checks their subject as clang's
+    /// `ProcessDeclAttributeList` does for the `LabelDecl` (WP-4308).
+    pub fn act_on_label_attrs(&mut self, l: DeclId, mut attrs: Vec<kiln_ast::AttrId>) {
+        self.check_error_attrs(l, &mut attrs);
+    }
+
     /// `name: sub`.
     pub fn act_on_label_stmt(&mut self, label: DeclId, sub: StmtId, loc: Loc) -> StmtId {
         self.builder().label_stmt(label, sub, loc)
