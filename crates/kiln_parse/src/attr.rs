@@ -150,6 +150,9 @@ fn takes_expr_args(name: &str) -> bool {
             | "swift_async_context"
             | "swift_error_result"
             | "swift_indirect_result"
+            // clang `ErrorAttr`'s message (WP-4308).
+            | "error"
+            | "warning"
     ) || kiln_ast::attr::CC_ATTR_SPELLINGS.contains(&n)
         || class_b_takes_expr_args(n)
 }
@@ -279,7 +282,9 @@ fn string_literal_arg(name: &str, i: usize) -> bool {
         | "function_return"
         | "alias"
         | "ifunc"
-        | "weakref" => i == 0,
+        | "weakref"
+        | "error"
+        | "warning" => i == 0,
         // The messages of `enable_if` and `diagnose_if` (and the
         // latter's kind).
         "enable_if" => i == 1,

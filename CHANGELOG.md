@@ -14,6 +14,69 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   constraint produces a `false` requires-expression that can match a
   partial specialization's Boolean template argument.
 
+### Fixed (WP-4255, WP-4256)
+
+- Partial-specialization template template parameter checks (`WP-4255`):
+  - `check_deduced_template_template_args` in `deduce_partial` now runs inside
+    the `PartialMatch` key scope rather than before `key_scope_open`.
+  - Dependent non-type parameter types of a partial specialization's own
+    template template parameters (`ttp_nttp_type`, `ttp22_nttp_type`) no longer
+    override `spec_key` during `PartialSpecDeduction`, substitute under
+    `WrittenScope::Before` so repeated types resolve their exact occurrences,
+    and walk through `PartialOrderingTtp` frames into the owning `PartialMatch`
+    key scope (while keeping foreign template template parameters isolated).
+    This eliminates leaked template-level `spec=` rows on matching and
+    non-matching partial specializations, drops `ttp-head` `unaccounted` to 0,
+    and preserves identical `specs()` with keys on and keys off.
+- Dependent field designators (`WP-4256`):
+  - Field designators (`RefRole::Designator`) resolved during template
+    instantiation now record keyed `SubstRef` rows in partial-specialization
+    matching (`unaccounted == 0`) and `SpecRef` rows in ordinary template
+    instantiations (including nested, C99 nested, anonymous-member, and
+    overload-selected designators), `SUBST_DEPENDENT` rows when still dependent
+    (such as inside generic lambdas), `NotReached` marks in empty pack
+    expansions, SFINAE key-scope poisoning or `(unresolved)` rows on failure,
+    and `SpecMiss` backstops when the pattern entry is absent.
+  - BMI declaration-image import repopulates the transient `designators` map
+    from imported `REF_DEPENDENT` `RefRole::Designator` entries so post-import
+    instantiations match replay bit-for-bit. No PCH/BMI format change.
+
+### Fixed (WP-4259)
+
+- Exact-path edited re-run (`kiln_driver::exact_path`): classify
+  `Event::PragmaUnused` as `PragmaExactClass::Ordered`, add
+  `OrderedPragmaKind::Unused` (`"unused"`), and record `#pragma unused(...)`
+  in `Parser::ordered_pragmas` whenever any target does not resolve to a
+  parameter or non-`extern` function-local declaration (including all
+  namespace-scope pragmas and in-function / inline-member-body /
+  lambda-initializer pragmas referencing namespace-scope, block-scope
+  `extern`, or undeclared names), while leaving in-function pragmas whose
+  targets all resolve to parameters or non-`extern` function-local
+  declarations unrecorded so they do not refuse unrelated namespace-scope
+  moves. Refuses moves that cross an `ORDERED` pragma, contain one inside the
+  moved declaration, or declare a target named by one with
+  `InvalidMoveReason::OrderedPragmaConflict`. Updated stale `optimize_off` /
+  `Frame` / ambient-list / ordered-pragma docs in `crates/kiln_sema/src/modules/mod.rs`,
+  `spec/parse.md`, `spec/ast.md`, and `spec/driver.md`. No PCH/BMI format change.
+
+### Fixed (WP-4308)
+
+- GNU `error("msg")` / `warning("msg")` (and `[[gnu::error]]` /
+  `[[gnu::warning]]`) are no longer accepted and dropped. They stay on the
+  function declaration as clang's `ErrorAttr` (spelling and message, shown
+  by `-fdump-ast`, carried by PCH snapshots and module images), are
+  inherited by redeclarations, and lower to `"dontcall-error"` /
+  `"dontcall-warn"` on the function as clang does, with `!srcloc` on each
+  call. A call that survives to the back end now fails the compile (or
+  warns); an uncalled declaration, `sizeof`, or a discarded `if constexpr`
+  branch does not.
+- clang's checks: only functions (`'error' attribute only applies to
+  functions`, a `-Wignored-attributes` warning in a type position), a
+  string literal first, exactly one argument, conflicting spellings,
+  a different message (`-Wignored-attributes`), and one added by a
+  redeclaration (`does not appear on the first declaration`).
+- PCH snapshot format bumped.
+
 ### Added (WP-4245)
 
 - Substitution-key completeness accounts, stage 1 (`spec/ast.md` §18.14.11):
