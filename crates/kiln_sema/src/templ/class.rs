@@ -1579,6 +1579,8 @@ impl Sema<'_, '_> {
         {
             return false;
         }
+        let was_undeclared =
+            self.ast.spec_info(spec).is_some_and(|(_, s)| s.kind == SpecKind::Undeclared);
         if let Some((i, _)) = self.ast.spec_info(spec) {
             let from_args = matched.map(|m| m.args);
             self.ast.templates.update_spec(i, |s| {
@@ -1632,7 +1634,11 @@ impl Sema<'_, '_> {
             self.inst.undefined_diagnosed.set(Some(spec));
             return false;
         }
-        self.ast.definition(spec).is_some()
+        let defined = self.ast.definition(spec).is_some();
+        if defined && implicit && was_undeclared {
+            self.diagnose_instantiated_availability(spec, poi);
+        }
+        defined
     }
 
     /// The member function templates of class template specialization
@@ -2883,6 +2889,16 @@ impl Substituter<'_, '_, '_> {
         // a definition parameter `__f` is no redefinition of the
         // declaration's `__p` ([basic.scope.block]/2, [temp.inst]/4).
         sub.rename_params_from_pattern(&pp);
+        if !sub.sema.ast.types.options().noexcept_in_type
+            && pdef != sub.sema.ast.first(pdef)
+            && !sub
+                .sema
+                .ast
+                .types
+                .is_dependent(sub.sema.ast.types.without_exc_sugar(sub.decl_ty(pdef)))
+        {
+            sub.retype_params_from_pattern(&pp);
+        }
         sub.sema.act_on_start_function_def(f);
         let mut inits_failed = false;
         if sub.sema.kind_of(f) == DeclKind::CXXConstructor {
@@ -2942,15 +2958,6 @@ impl Substituter<'_, '_, '_> {
                 let ast = &self.sema.ast;
                 ast.lists.iter::<AnnId>(ast.annots.of_base(def_first, bi as u32)).collect()
             };
-            if b.pack_expansion
-                && pat.is_empty()
-                && self.with_written_scope(written::WrittenScope::after(b.loc), |s| {
-                    s.skip_empty_type_pattern(b.ty, b.loc)
-                })
-            {
-                differs = true;
-                continue;
-            }
             let ast = &self.sema.ast;
             // [temp.variadic]/5.4: the pattern of `B...` is the whole
             // base-specifier, so an annotation operand naming the pack is
@@ -2980,8 +2987,11 @@ impl Substituter<'_, '_, '_> {
                 // [temp.variadic]/5: one base per element.
                 let exprs: Vec<kiln_ast::ExprId> =
                     per_elem.iter().map(|&a| self.sema.ast.annots.get(a).expr).collect();
-                let elems = self.expand_pattern(|s| {
-                    let scope = written::WrittenScope::after(b.loc);
+                let mut pats = Vec::with_capacity(1 + exprs.len());
+                let scope = written::WrittenScope::after(b.loc);
+                pats.push(crate::templ::pack_empty::PackPattern::ScopedType(b.ty, b.loc, scope));
+                pats.extend(exprs.iter().copied().map(crate::templ::pack_empty::PackPattern::Expr));
+                let elems = self.expand_patterns(&pats, None, false, |s| {
                     let ty = s.with_written_scope(scope, |s| s.element_ty(b.ty, b.loc))?;
                     let es = exprs.iter().map(|&e| s.expr(e)).collect::<SubstResult<Vec<_>>>()?;
                     Ok((ty, es))
@@ -3435,7 +3445,14 @@ impl Substituter<'_, '_, '_> {
             // are substituted together, so a pack named only by the
             // conversion's type, or by both under different names, is
             // expanded once.
-            match self.expand_pattern(one)? {
+            let mut pats = vec![
+                crate::templ::pack_empty::PackPattern::Nns(pnns, qloc),
+                crate::templ::pack_empty::PackPattern::Decl(m),
+            ];
+            if let Some(t) = conv {
+                pats.push(crate::templ::pack_empty::PackPattern::Type(t, loc));
+            }
+            match self.expand_patterns(&pats, None, false, one)? {
                 crate::templ::pack::Expansion::Elements(v) => v,
                 // Its packs belong to a level not substituted yet: the
                 // declarator stays dependent, its qualifier or name still

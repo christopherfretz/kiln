@@ -942,7 +942,8 @@ impl Substituter<'_, '_, '_> {
             // clang's `instantiateUnresolvedUsingDecl`); none declares
             // nothing.
             Some(ellipsis) => {
-                match self.expand_pattern_at(Some(ellipsis), |s| s.nns(pnns, qloc))? {
+                let pats = [crate::templ::pack_empty::PackPattern::Nns(pnns, qloc)];
+                match self.expand_patterns(&pats, Some(ellipsis), false, |s| s.nns(pnns, qloc))? {
                     crate::templ::pack::Expansion::Elements(v) => match v.as_slice() {
                         [] => return Ok(None),
                         &[one] => one,

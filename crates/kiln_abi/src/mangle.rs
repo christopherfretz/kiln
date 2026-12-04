@@ -15,7 +15,8 @@ use kiln_ast::consts::{ByteImage, ConstValue, Member, PrintEnv, PtrBase, Scalar,
 use kiln_ast::decl::{DeclFlags, DeclKind, FnStorage, TemplLinkKind, VarStorage};
 use kiln_ast::expr::{ExprDeps, ExprKind};
 use kiln_ast::ids::{
-    ArgListId, ConstValueId, DeclId, ExprId, QualType, TemplateNameId, TemplateParamListId,
+    ArgListId, ConstValueId, DeclId, ExprId, QualType, ReflectionId, TemplateNameId,
+    TemplateParamListId,
 };
 use kiln_ast::names::{DeclNameView, OverloadedOperator};
 use kiln_ast::types::{
@@ -254,13 +255,18 @@ fn local_tag_key(ast: &Ast, d: DeclId) -> Option<(DeclId, kiln_source::symbol::S
 
 /// The semantic context of `d` as the mangler sees it (clang
 /// `getEffectiveDeclContext`): a closure type created in a default
-/// argument belongs to the parameter's function, and a namespace
-/// definition that extends a namespace of the enclosing namespace's
-/// inline namespace set ([namespace.def.general]/3) mangles under the
+/// argument belongs to the parameter's function, a namespace definition
+/// that extends a namespace of the enclosing namespace's inline
+/// namespace set ([namespace.def.general]/3) mangles under the
 /// namespace it is written in, its lexical context, as clang does
 /// (`namespace A { inline namespace I { namespace R {} } namespace R {
-/// int y; } }` gives `_ZN1A1R1yE`; spec/sema.md §4.6), and a block-scope
-/// `extern` declaration belongs to its namespace ([`local_extern_ns`]).
+/// int y; } }` gives `_ZN1A1R1yE`; spec/sema.md §4.6), a non-template
+/// tag (`struct`/`union`/`enum`) with a definition mangles under its
+/// definition's semantic context (clang `TagType::getDecl()` returns
+/// the definition, so `namespace L { inline namespace v1 { struct C; } }
+/// struct L::C {};` mangles types, vtables, RTTI and thunks under `L`;
+/// WP-4292), and a block-scope `extern` declaration belongs to its
+/// namespace ([`local_extern_ns`]).
 fn effective_ctx(ast: &Ast, d: DeclId) -> Option<DeclId> {
     if let Some(ns) = local_extern_ns(ast, d) {
         return Some(ns);
@@ -278,6 +284,17 @@ fn effective_ctx(ast: &Ast, d: DeclId) -> Option<DeclId> {
     }
     if let Some(c) = constrained_friend_class(ast, d) {
         return Some(c);
+    }
+    // For a non-template tag, resolve through `ast.definition(d)` to pick up an
+    // out-of-line definition's semantic context. Note that `ast.definition(d)`
+    // returns `Some(d)` when `d` has no redeclaration group (reducing to `d`'s
+    // own context) and `None` when a redeclaration group has no definition.
+    if matches!(ast.decls.get(d).kind(), DeclKind::CXXRecord | DeclKind::Enum)
+        && ast.described_template(d).is_none()
+        && ast.spec_info(d).is_none()
+        && let Some(def) = ast.definition(d)
+    {
+        return ast.decls.get(def).ctx();
     }
     ast.decls.get(d).ctx()
 }
@@ -531,21 +548,6 @@ fn var_spec_pattern_has_internal_attr(ast: &Ast, from: DeclId) -> bool {
             .is_some_and(|p| ast.has_internal_linkage_attr(ast.first(p)))
 }
 
-/// clang `getLVForValue` is externally visible: a pointer or reference
-/// to, or a member pointer naming, an entity without external linkage is
-/// not, and an aggregate is not when any of its pointer-like subobjects
-/// is not — at any depth: members of members, array elements, base
-/// subobjects and a union's active member (the frozen image keeps them
-/// all as relocations, spec/ast.md "Constant values"). A pointer into a
-/// template parameter object takes the object's linkage (its type and
-/// value), one to a lifetime-extended temporary its extending
-/// declaration's, `&typeid(T)` the linkage of `T`; any other object
-/// without a declaration (a string literal, a frozen object) is internal,
-/// as clang's expression bases are.
-fn value_externally_visible(ast: &Ast, value: ConstValueId) -> bool {
-    Vis::new(ast).value(value)
-}
-
 /// clang `Type::getLinkage` is externally visible, for the types kiln
 /// distinguishes: a type built from a class or enumeration without linkage
 /// (an unnamed one without a typedef name for linkage, a local one outside
@@ -571,24 +573,34 @@ fn tag_externally_visible(ast: &Ast, first: DeclId) -> bool {
     Vis::new(ast).tag(first)
 }
 
-fn args_externally_visible(ast: &Ast, args: ArgListId) -> bool {
-    Vis::new(ast).args(args)
+/// Cycle-safe memoization cell for [`Vis`].
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum VisMemo {
+    InProgress,
+    Done(bool),
 }
 
-/// One linkage query over declarations, types, template argument lists or
-/// constant values. Every type, tag, and declaration is visited at most once
-/// per query, avoiding exponential walks both on shared template-argument DAGs
-/// (`A9 = F<A8, A8, …>`, WP-1076) and on deeply nested local classes
-/// (`C1::f -> C2::f -> … -> Ck::f`, WP-4244).
-struct Vis<'a> {
-    ast: &'a Ast,
-    memo: FxHashMap<QualType, bool>,
-    tag_memo: FxHashMap<DeclId, bool>,
-    decl_internal: FxHashMap<DeclId, bool>,
-    sym_internal: FxHashMap<DeclId, bool>,
+/// One linkage query over declarations, types, template argument lists,
+/// constant values, or reflections. Each type, tag, declaration, constant
+/// value, and reflection is visited at most once per query, avoiding
+/// exponential walks on shared template-argument DAGs (`A9 = F<A8, A8, …>`,
+/// WP-1076), deeply nested local classes (`C1::f -> C2::f -> … -> Ck::f`,
+/// WP-4244), and shared constant-relocation / template-parameter-object DAGs
+/// (WP-4286).
+pub(super) struct Vis<'a> {
+    pub(super) ast: &'a Ast,
+    memo: FxHashMap<QualType, VisMemo>,
+    tag_memo: FxHashMap<DeclId, VisMemo>,
+    decl_internal: FxHashMap<DeclId, VisMemo>,
+    sym_internal: FxHashMap<DeclId, VisMemo>,
+    value_memo: FxHashMap<ConstValueId, VisMemo>,
+    refl_memo: FxHashMap<ReflectionId, VisMemo>,
     /// A class template specialization's template arguments are not
     /// consulted ([`type_has_external_linkage`]).
     spec_has_linkage: bool,
+    saw_cycle: bool,
+    #[cfg(test)]
+    value_visits: usize,
 }
 
 impl<'a> Vis<'a> {
@@ -599,22 +611,96 @@ impl<'a> Vis<'a> {
             tag_memo: FxHashMap::default(),
             decl_internal: FxHashMap::default(),
             sym_internal: FxHashMap::default(),
+            value_memo: FxHashMap::default(),
+            refl_memo: FxHashMap::default(),
             spec_has_linkage: false,
+            saw_cycle: false,
+            #[cfg(test)]
+            value_visits: 0,
         }
     }
 
-    fn is_internal_symbol(&mut self, d: DeclId) -> bool {
-        let first = self.ast.first(d);
-        if let Some(&r) = self.sym_internal.get(&first) {
-            return r;
+    pub(super) fn is_internal_symbol(&mut self, d: DeclId) -> bool {
+        if self.spec_has_linkage {
+            return Vis::new(self.ast).is_internal_symbol(d);
         }
-        let r = if self.spec_has_linkage {
-            Vis::new(self.ast).is_internal_symbol(first)
+        let first = self.ast.first(d);
+        match self.sym_internal.get(&first).copied() {
+            Some(VisMemo::Done(r)) => return r,
+            Some(VisMemo::InProgress) => {
+                self.saw_cycle = true;
+                return false;
+            }
+            None => {}
+        }
+        let prev_cycle = self.saw_cycle;
+        self.saw_cycle = false;
+        self.sym_internal.insert(first, VisMemo::InProgress);
+        let r = self.has_internal_linkage(first) || self.is_unique_external(first);
+        if self.saw_cycle {
+            self.sym_internal.remove(&first);
         } else {
-            self.has_internal_linkage(first) || self.is_unique_external(first)
-        };
-        let _ = self.sym_internal.insert(first, r);
+            self.sym_internal.insert(first, VisMemo::Done(r));
+            self.saw_cycle = prev_cycle;
+        }
         r
+    }
+
+    pub(super) fn has_internal_linkage(&mut self, d: DeclId) -> bool {
+        if self.spec_has_linkage {
+            return Vis::new(self.ast).has_internal_linkage(d);
+        }
+        let first = self.ast.first(d);
+        match self.decl_internal.get(&first).copied() {
+            Some(VisMemo::Done(r)) => return r,
+            Some(VisMemo::InProgress) => {
+                self.saw_cycle = true;
+                return false;
+            }
+            None => {}
+        }
+        let prev_cycle = self.saw_cycle;
+        self.saw_cycle = false;
+        self.decl_internal.insert(first, VisMemo::InProgress);
+        let r = self.compute_has_internal_linkage(first);
+        if self.saw_cycle {
+            self.decl_internal.remove(&first);
+        } else {
+            self.decl_internal.insert(first, VisMemo::Done(r));
+            self.saw_cycle = prev_cycle;
+        }
+        r
+    }
+
+    fn compute_has_internal_linkage(&mut self, first: DeclId) -> bool {
+        let ast = self.ast;
+        if internal_by_storage(ast, first) || ast.has_internal_linkage_attr(first) {
+            return true;
+        }
+        if in_anon_ns(ast, first) && !ast.extern_c_escapes_unnamed_namespace(first) {
+            // A function or variable of an unnamed namespace (a block-scope
+            // `extern` one included) first declared in an `extern "C"` context
+            // keeps external linkage (clang `getLVForNamespaceScopeDecl`,
+            // `getLVForLocalDecl`; `Ast::linkage` gives the same answer).
+            return true;
+        }
+        if let Some(ctx) = effective_ctx(ast, first) {
+            // A local entity has no linkage unless its function is inline or a
+            // template instantiation (then it takes the function's); a member
+            // of a class takes its enclosing class's visibility (`self.tag`
+            // already walks the full enclosing class/function/namespace chain,
+            // avoiding exponential re-walks on nested local classes; WP-4244).
+            let k = ast.decls.get(ctx).kind();
+            if is_function_kind(k) {
+                !fn_shares_local_linkage(ast, ctx) || self.is_internal_symbol(ctx)
+            } else if is_record_kind(k) {
+                !self.tag(ast.first(ctx))
+            } else {
+                false
+            }
+        } else {
+            false
+        }
     }
 
     fn is_unique_external(&mut self, first: DeclId) -> bool {
@@ -632,13 +718,11 @@ impl<'a> Vis<'a> {
         }
         let n = ast.decls.get(first);
         let own = match n.kind() {
-            DeclKind::TemplateParamObject => return !self.param_object_externally_visible(first),
+            DeclKind::TemplateParamObject => return !self.param_object(first),
             DeclKind::Var | DeclKind::VarTemplateSpecialization => {
                 n.ty().is_some_and(|t| !self.ty(t))
             }
-            k if is_function_kind(k) => {
-                n.ty().is_some_and(|t| !self.fn_type_externally_visible(first, t))
-            }
+            k if is_function_kind(k) => n.ty().is_some_and(|t| !self.fn_type(first, t)),
             _ => return false,
         };
         // The template and template arguments of a function or variable template
@@ -664,7 +748,7 @@ impl<'a> Vis<'a> {
 
     /// clang's linkage of function `f`'s type as written: its parameter
     /// types and, unless deduced from a placeholder, its return type.
-    fn fn_type_externally_visible(&mut self, f: DeclId, ty: QualType) -> bool {
+    fn fn_type(&mut self, f: DeclId, ty: QualType) -> bool {
         let ast = self.ast;
         let TypeView::Function(p) = ast.types.canonical_view(ast.types.canonical(ty)) else {
             return true;
@@ -677,51 +761,13 @@ impl<'a> Vis<'a> {
 
     /// clang's linkage of a template parameter object (`getLVForDecl` of a
     /// `TemplateParamObjectDecl`): that of its type merged with its value's.
-    fn param_object_externally_visible(&mut self, d: DeclId) -> bool {
+    fn param_object(&mut self, d: DeclId) -> bool {
         let ast = self.ast;
         ast.decls.get(d).ty().is_none_or(|t| self.ty(t))
             && ast.templates.param_object_value(d).is_none_or(|x| self.value(x))
     }
 
-    fn has_internal_linkage(&mut self, d: DeclId) -> bool {
-        if self.spec_has_linkage {
-            return Vis::new(self.ast).has_internal_linkage(d);
-        }
-        let ast = self.ast;
-        let first = ast.first(d);
-        if let Some(&r) = self.decl_internal.get(&first) {
-            return r;
-        }
-        let r = if internal_by_storage(ast, first) || ast.has_internal_linkage_attr(first) {
-            true
-        } else if in_anon_ns(ast, first) && !ast.extern_c_escapes_unnamed_namespace(first) {
-            // A function or variable of an unnamed namespace (a block-scope
-            // `extern` one included) first declared in an `extern "C"` context
-            // keeps external linkage (clang `getLVForNamespaceScopeDecl`,
-            // `getLVForLocalDecl`; `Ast::linkage` gives the same answer).
-            true
-        } else if let Some(ctx) = effective_ctx(ast, first) {
-            // A local entity has no linkage unless its function is inline or a
-            // template instantiation (then it takes the function's); a member
-            // of a class takes its enclosing class's visibility (`self.tag`
-            // already walks the full enclosing class/function/namespace chain,
-            // avoiding exponential re-walks on nested local classes; WP-4244).
-            let k = ast.decls.get(ctx).kind();
-            if is_function_kind(k) {
-                !fn_shares_local_linkage(ast, ctx) || self.is_internal_symbol(ctx)
-            } else if is_record_kind(k) {
-                !self.tag(ast.first(ctx))
-            } else {
-                false
-            }
-        } else {
-            false
-        };
-        let _ = self.decl_internal.insert(first, r);
-        r
-    }
-
-    fn ty(&mut self, q: QualType) -> bool {
+    pub(super) fn ty(&mut self, q: QualType) -> bool {
         let ast = self.ast;
         let t = ast.types.canonical(q);
         let view = ast.types.canonical_view(t);
@@ -738,9 +784,17 @@ impl<'a> Vis<'a> {
             | TypeView::Enum(_) => {}
             _ => return true,
         }
-        if let Some(&r) = self.memo.get(&t) {
-            return r;
+        match self.memo.get(&t).copied() {
+            Some(VisMemo::Done(r)) => return r,
+            Some(VisMemo::InProgress) => {
+                self.saw_cycle = true;
+                return true;
+            }
+            None => {}
         }
+        let prev_cycle = self.saw_cycle;
+        self.saw_cycle = false;
+        self.memo.insert(t, VisMemo::InProgress);
         let r = match view {
             TypeView::MemberPointer { pointee, class } => {
                 self.ty(pointee) && self.ty(QualType::unqual(class))
@@ -751,11 +805,16 @@ impl<'a> Vis<'a> {
             TypeView::Record(d) | TypeView::Enum(d) => self.tag(ast.first(d)),
             _ => true,
         };
-        let _ = self.memo.insert(t, r);
+        if self.saw_cycle {
+            self.memo.remove(&t);
+        } else {
+            self.memo.insert(t, VisMemo::Done(r));
+            self.saw_cycle = prev_cycle;
+        }
         r
     }
 
-    fn args(&mut self, list: ArgListId) -> bool {
+    pub(super) fn args(&mut self, list: ArgListId) -> bool {
         let ast = self.ast;
         ast.types.args(list).iter().all(|a| match a.view() {
             ArgView::Type(q) => self.ty(q),
@@ -773,7 +832,63 @@ impl<'a> Vis<'a> {
         })
     }
 
-    fn value(&mut self, value: ConstValueId) -> bool {
+    /// clang `getLVForValue` is externally visible: a pointer or reference
+    /// to, or a member pointer naming, an entity without external linkage is
+    /// not, and an aggregate is not when any of its pointer-like subobjects
+    /// is not — at any depth: members of members, array elements, base
+    /// subobjects and a union's active member (the frozen image keeps them
+    /// all as relocations, spec/ast.md "Constant values"). A pointer into a
+    /// template parameter object takes the object's linkage (its type and
+    /// value), one to a lifetime-extended temporary its extending
+    /// declaration's, `&typeid(T)` the linkage of `T`; any other object
+    /// without a declaration (a string literal, a frozen object) is internal,
+    /// as clang's expression bases are.
+    pub(super) fn value(&mut self, value: ConstValueId) -> bool {
+        let ast = self.ast;
+        match ast.consts.get(value) {
+            ConstValue::Scalar(Scalar::Pointer {
+                base:
+                    PtrBase::StringLit { .. }
+                    | PtrBase::Const(_)
+                    | PtrBase::Label { .. }
+                    | PtrBase::LabelDiff { .. }
+                    | PtrBase::Absolute,
+                ..
+            }) => return false,
+            ConstValue::Scalar(
+                Scalar::Int { .. }
+                | Scalar::Bool { .. }
+                | Scalar::Float { .. }
+                | Scalar::Null { .. },
+            ) => return true,
+            _ => {}
+        }
+        match self.value_memo.get(&value).copied() {
+            Some(VisMemo::Done(r)) => return r,
+            Some(VisMemo::InProgress) => {
+                self.saw_cycle = true;
+                return true;
+            }
+            None => {}
+        }
+        let prev_cycle = self.saw_cycle;
+        self.saw_cycle = false;
+        self.value_memo.insert(value, VisMemo::InProgress);
+        let r = self.compute_value(value);
+        if self.saw_cycle {
+            self.value_memo.remove(&value);
+        } else {
+            self.value_memo.insert(value, VisMemo::Done(r));
+            self.saw_cycle = prev_cycle;
+        }
+        r
+    }
+
+    fn compute_value(&mut self, value: ConstValueId) -> bool {
+        #[cfg(test)]
+        {
+            self.value_visits += 1;
+        }
         let ast = self.ast;
         match ast.consts.get(value) {
             ConstValue::Scalar(Scalar::Pointer { base, .. }) => match base {
@@ -794,25 +909,64 @@ impl<'a> Vis<'a> {
             }
             // A reflection mangles as its reflectee (§8.3 of
             // spec/reflection.md) and has the reflectee's linkage.
-            ConstValue::Scalar(Scalar::Reflection { id, .. }) => {
-                reflect::reflection_externally_visible(ast, id)
-            }
+            ConstValue::Scalar(Scalar::Reflection { id, .. }) => self.reflection(id),
             ConstValue::Scalar(_) => true,
             ConstValue::Aggregate(img) => img.relocs.iter().all(|r| self.value(r.value)),
         }
     }
 
-    fn tag(&mut self, d: DeclId) -> bool {
-        let first = self.ast.first(d);
-        if let Some(&r) = self.tag_memo.get(&first) {
-            return r;
+    pub(super) fn reflection(&mut self, id: ReflectionId) -> bool {
+        if self.spec_has_linkage {
+            return Vis::new(self.ast).reflection(id);
         }
-        let r = self.tag_uncached(first);
-        let _ = self.tag_memo.insert(first, r);
+        if id == ReflectionId::NULL {
+            return true;
+        }
+        match self.refl_memo.get(&id).copied() {
+            Some(VisMemo::Done(r)) => return r,
+            Some(VisMemo::InProgress) => {
+                self.saw_cycle = true;
+                return true;
+            }
+            None => {}
+        }
+        let prev_cycle = self.saw_cycle;
+        self.saw_cycle = false;
+        self.refl_memo.insert(id, VisMemo::InProgress);
+        let r = reflect::reflection_externally_visible_in(self, id);
+        if self.saw_cycle {
+            self.refl_memo.remove(&id);
+        } else {
+            self.refl_memo.insert(id, VisMemo::Done(r));
+            self.saw_cycle = prev_cycle;
+        }
         r
     }
 
-    fn tag_uncached(&mut self, d: DeclId) -> bool {
+    pub(super) fn tag(&mut self, d: DeclId) -> bool {
+        let d = self.ast.first(d);
+        match self.tag_memo.get(&d).copied() {
+            Some(VisMemo::Done(r)) => return r,
+            Some(VisMemo::InProgress) => {
+                self.saw_cycle = true;
+                return true;
+            }
+            None => {}
+        }
+        let prev_cycle = self.saw_cycle;
+        self.saw_cycle = false;
+        self.tag_memo.insert(d, VisMemo::InProgress);
+        let r = self.compute_tag(d);
+        if self.saw_cycle {
+            self.tag_memo.remove(&d);
+        } else {
+            self.tag_memo.insert(d, VisMemo::Done(r));
+            self.saw_cycle = prev_cycle;
+        }
+        r
+    }
+
+    fn compute_tag(&mut self, d: DeclId) -> bool {
         let ast = self.ast;
         if let Some(l) = ast.closure_lambda(d) {
             if is_unnumbered_closure(ast, d) {
@@ -2300,9 +2454,20 @@ impl<'a, 'b> Mangler<'a, 'b> {
         let d = ast.decls.inherited_ctor(d).unwrap_or(d);
         let mut src = d;
         let mut with_ret = false;
+        let mut first_pat = None;
         if let Some((t, _)) = self.spec_of(d) {
             if let Some(p) = ast.template_info(t).and_then(|i| i.pattern) {
-                src = p;
+                first_pat = Some(p);
+                // When the specialization recorded the specific redeclaration
+                // of `p` visible at the point of specialization (e.g. a
+                // pre-C++17 redeclaration whose parameter/return exception
+                // specification differs, or a redeclaration with different
+                // alias sugar), mangle that declaration's signature (WP-4238).
+                src = ast
+                    .spec_info(d)
+                    .map(|(_, s)| s.from)
+                    .filter(|&f| ast.first(f) == p)
+                    .unwrap_or(p);
             }
             with_ret = !matches!(
                 kind,
@@ -2345,6 +2510,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
             .templates
             .trailing_requires
             .get(src)
+            .or_else(|| first_pat.and_then(|p| ast.templates.trailing_requires.get(p)))
             .or_else(|| ast.templates.trailing_requires.get(d));
         if let Some(&r) = trailing {
             self.requires_clause(r, true);
@@ -2353,13 +2519,13 @@ impl<'a, 'b> Mangler<'a, 'b> {
 
     /// The signature type of a parameter: top-level cv-qualifiers
     /// dropped without canonicalizing away instantiation-dependent sugar
-    /// (WP-4211).
+    /// (WP-4211, WP-4238).
     fn param_type(&self, q: QualType) -> QualType {
         let c = self.ast.types.canonical(q);
         if self.ast.types.element(c).is_some() {
             return q;
         }
-        let top = self.ast.types.desugar_top(q);
+        let top = self.desugar_for_mangle(q);
         if top.quals_bits() != 0 { top.without_quals() } else { q }
     }
 
@@ -2516,8 +2682,9 @@ impl<'a, 'b> Mangler<'a, 'b> {
     }
 
     /// `L` for an internal-linkage name at namespace scope outside an
-    /// unnamed namespace (clang `isInternalLinkageDecl`).
-    fn l_prefix(&mut self, d: DeclId) {
+    /// unnamed namespace (clang `isInternalLinkageDecl`). Returns whether
+    /// `L` was written.
+    fn l_prefix(&mut self, d: DeclId) -> bool {
         self.no_marker |= self.ast.has_internal_linkage_attr(self.ast.first(d));
         if internal_by_storage(self.ast, d)
             && !in_anon_ns(self.ast, d)
@@ -2525,6 +2692,9 @@ impl<'a, 'b> Mangler<'a, 'b> {
             && anon_union_var_field(self.ast, d).is_none()
         {
             self.out.push('L');
+            true
+        } else {
+            false
         }
     }
 
@@ -2619,8 +2789,8 @@ impl<'a, 'b> Mangler<'a, 'b> {
         // A nested template name takes no implicit tags (clang's
         // `mangleTemplatePrefix` is not passed them; an unscoped one is).
         let extra = self.extra_tags.take();
-        self.template_l_prefix(t);
-        self.unqualified(t, v);
+        let internal_l = self.template_l_prefix(t);
+        self.unqualified_with_module(t, v, !internal_l);
         self.extra_tags = extra;
         self.subs.push(key);
     }
@@ -2639,8 +2809,8 @@ impl<'a, 'b> Mangler<'a, 'b> {
         if std {
             self.out.push_str("St");
         }
-        self.template_l_prefix(t);
-        self.unqualified(t, Structor::Complete);
+        let internal_l = self.template_l_prefix(t);
+        self.unqualified_with_module(t, Structor::Complete, !internal_l);
         self.subs.push(key);
     }
 
@@ -2653,9 +2823,9 @@ impl<'a, 'b> Mangler<'a, 'b> {
     /// template's initializer (`_ZNKL2laIiEMUliE_clEi`) included. A
     /// `const` variable template keeps external linkage (CWG2387; clang
     /// `getLVForNamespaceScopeDecl` skips the `const` rule for templates):
-    /// `_Z3cvtIlE`.
-    fn template_l_prefix(&mut self, t: DeclId) {
-        let Some(p) = self.ast.template_info(t).and_then(|i| i.pattern) else { return };
+    /// `_Z3cvtIlE`. Returns whether `L` was written.
+    fn template_l_prefix(&mut self, t: DeclId) -> bool {
+        let Some(p) = self.ast.template_info(t).and_then(|i| i.pattern) else { return false };
         let ast = self.ast;
         let first = ast.first(p);
         if ast.decls.get(first).kind() == DeclKind::Var {
@@ -2664,16 +2834,23 @@ impl<'a, 'b> Mangler<'a, 'b> {
                 || ast.decls.var(first).is_some_and(|v| v.spec.storage() == VarStorage::Static);
             if internal && is_file_context(ast, first) && !in_anon_ns(ast, first) {
                 self.out.push('L');
+                return true;
             }
-            return;
+            return false;
         }
-        self.l_prefix(p);
+        self.l_prefix(p)
     }
 
     /// <unqualified-name>: operator, constructor, destructor, conversion
     /// or literal-operator names, else the <source-name>.
     fn unqualified(&mut self, d: DeclId, v: Structor) {
-        self.module_prefix(d);
+        self.unqualified_with_module(d, v, true);
+    }
+
+    fn unqualified_with_module(&mut self, d: DeclId, v: Structor, emit_module: bool) {
+        if emit_module {
+            self.module_prefix(d);
+        }
         if constrained_friend_class(self.ast, d).is_some()
             || self.member_like_friend_class(d).is_some()
         {
@@ -2736,29 +2913,22 @@ impl<'a, 'b> Mangler<'a, 'b> {
         }
         let first = ast.first(d);
         let Some(m) = ast.module_attachment(first) else { return };
-        // Entities with internal or unique-external linkage (including
-        // functions/variables whose own type mentions an anonymous-namespace
-        // or no-linkage type, WP-4144) carry no module prefix. A template
-        // specialization checks the template's own pattern rather than its
-        // template arguments, so `tf<Anon>` keeps `W1m` while `tf_anon(T, Anon)`
-        // omits it, matching clang 19 and 22.
-        let internal = if matches!(
-            ast.decls.get(first).kind(),
-            DeclKind::FunctionTemplate | DeclKind::VarTemplate
-        ) {
+        // Entities with internal, unique-external, or no linkage (including
+        // unnamed namespace-scope structs/unions/enums without a typedef name
+        // for linkage, WP-4239, and functions/variables whose own type mentions
+        // an anonymous-namespace or no-linkage type, WP-4144) carry no module
+        // prefix. A template specialization checks the template's own pattern
+        // rather than its template arguments, so `tf<Anon>` and `Box<decltype(u)>`
+        // keep `W1m` while `tf_anon(T, Anon)` omits it, matching clang 19 and 22.
+        let kind = ast.decls.get(first).kind();
+        let internal = if matches!(kind, DeclKind::FunctionTemplate | DeclKind::VarTemplate) {
             has_internal_linkage(ast, first)
                 || ast
                     .template_info(first)
                     .and_then(|i| i.pattern)
                     .is_some_and(|p| is_internal_symbol(ast, p))
-        } else if matches!(ast.decls.get(first).kind(), DeclKind::CXXRecord | DeclKind::Enum)
-            && ast.decls.get(first).name().is_empty()
-            && ast.decls.typedef_for_anon(first).is_none()
-        {
-            // An unnamed namespace-scope class or enumeration with no typedef
-            // or alias name for linkage purposes has no linkage and carries no
-            // module prefix (`_Z4t_cl3$_0`, not `_Z4t_clW1m3$_0`, WP-4237).
-            true
+        } else if matches!(kind, DeclKind::CXXRecord | DeclKind::Enum) {
+            has_internal_linkage(ast, first) || !tag_externally_visible(ast, first)
         } else {
             is_internal_symbol(ast, first)
         };
@@ -3782,15 +3952,72 @@ impl<'a, 'b> Mangler<'a, 'b> {
         self.subs.push(key);
     }
 
-    /// Desugars outer sugar of `q` and skips canonicalization when the
-    /// resulting node is instantiation-dependent but not dependent (WP-4211):
-    /// returns `(resolved, inst_only)`.
-    fn normalize_ty(&self, q: QualType) -> (QualType, bool) {
-        let top = self.ast.types.desugar_top(q);
-        let flags = self.ast.types.flags(top.ty());
-        let inst_only = flags.contains(TypeFlags::INSTANTIATION_DEPENDENT)
-            && !flags.contains(TypeFlags::DEPENDENT);
-        (if inst_only { top } else { self.ast.types.canonical(q) }, inst_only)
+    /// Desugars outer sugar of `q` for mangling, stopping at any non-alias
+    /// class template specialization (matching clang's `mangleType` desugar
+    /// loop) so its written arguments (e.g. `Box<void() noexcept(N)>` in C++14,
+    /// or `Two<char>` reached through `first<Two<char>, typename T::X>` under
+    /// `-fclang-compat=22`) are mangled rather than replaced by the canonical
+    /// `Record` (WP-4238).
+    fn desugar_for_mangle(&self, mut q: QualType) -> QualType {
+        let types = &self.ast.types;
+        loop {
+            if let TypeView::TemplateSpecialization { underlying: Some(_), alias: false, .. } =
+                types.view(q.ty())
+            {
+                return q;
+            }
+            let n = types.desugar_once(q);
+            if n == q {
+                return q;
+            }
+            q = n;
+        }
+    }
+
+    /// Normalizes `q` for mangling (clang `mangleType` canonicalization rule,
+    /// WP-4211 / WP-4238). Returns `(resolved, key, keep_sugared)`:
+    /// - When `q` (before desugaring) is NOT `INSTANTIATION_DEPENDENT &&
+    ///   !DEPENDENT`, canonicalizes `q` and keys substitutions by
+    ///   `Sub::Type(canon)`.
+    /// - When `q` IS `INSTANTIATION_DEPENDENT && !DEPENDENT`, skips
+    ///   canonicalization and peels top-level sugar (`desugar_for_mangle`):
+    ///   - If the peeled node is an unqualified non-alias
+    ///     `TemplateSpecialization` whose canonical type is a `Record(d)`, its
+    ///     written arguments are mangled while its substitution key is
+    ///     `Sub::Decl(first(d))` (matching `tag(d)`).
+    ///   - If the peeled node is no longer instantiation-dependent (e.g. an
+    ///     alias template `first<A, T::X>` whose target `A` is non-dependent),
+    ///     `top` is mangled un-canonicalized and keyed by `Sub::Type(top)`:
+    ///     it matches canonical lookups iff `top` is already canonical (under
+    ///     `-fclang-compat=19` alias args are canonicalized at substitution;
+    ///     under `-fclang-compat=22` alias args stay sugared).
+    ///   - Otherwise (`top` itself is instantiation-dependent non-dependent,
+    ///     e.g. `void_t<T::X>*` or `void(*)() noexcept(N)` in C++14), `top`
+    ///     occupies a non-matching substitution slot (`Sub::Opaque`).
+    fn normalize_ty(&self, q: QualType) -> (QualType, Sub, bool) {
+        let types = &self.ast.types;
+        let qf = types.flags(q.ty());
+        let q_inst_only =
+            qf.contains(TypeFlags::INSTANTIATION_DEPENDENT) && !qf.contains(TypeFlags::DEPENDENT);
+        if !q_inst_only {
+            let c = types.canonical(q);
+            return (c, Sub::Type(c), false);
+        }
+        let top = self.desugar_for_mangle(q);
+        if types.effective_quals(top).is_empty()
+            && let TypeView::TemplateSpecialization { underlying: Some(u), alias: false, .. } =
+                types.view(top.ty())
+            && let TypeView::Record(d) = types.canonical_view(u)
+        {
+            return (top, Sub::Decl(self.ast.first(d)), true);
+        }
+        let tf = types.flags(top.ty());
+        let top_inst_only =
+            tf.contains(TypeFlags::INSTANTIATION_DEPENDENT) && !tf.contains(TypeFlags::DEPENDENT);
+        if !top_inst_only {
+            return (top, Sub::Type(top), true);
+        }
+        (top, Sub::Opaque, true)
     }
 
     fn write_cv(&mut self, quals: kiln_ast::types::Quals) {
@@ -3809,9 +4036,8 @@ impl<'a, 'b> Mangler<'a, 'b> {
     /// space: the vendor qualifier `U <name>` before the cv-qualifiers,
     /// the qualified type one candidate (clang `mangleQualifiers`;
     /// `PU3AS1Ki`, `PU8CLglobali`). `no_sub`: `q` is variably modified or
-    /// instantiation-dependent (non-dependent).
-    fn ext_qual(&mut self, q: QualType, base: QualType, word: u32, no_sub: bool, inst_only: bool) {
-        let key = if inst_only { Sub::Opaque } else { Sub::Type(q) };
+    /// opaque.
+    fn ext_qual(&mut self, q: QualType, base: QualType, word: u32, key: Sub, no_sub: bool) {
         if !no_sub && self.try_sub(key) {
             return;
         }
@@ -3847,9 +4073,9 @@ impl<'a, 'b> Mangler<'a, 'b> {
             self.subs.push(key);
             return;
         }
-        let (q, inst_only) = self.normalize_ty(q);
+        let (q, key, keep_sugared) = self.normalize_ty(q);
         let quals = ast.types.effective_quals(q);
-        let view = if inst_only { ast.types.view(q.ty()) } else { ast.types.canonical_view(q) };
+        let view = if keep_sugared { ast.types.view(q.ty()) } else { ast.types.canonical_view(q) };
         // Arrays carry their element's qualifiers; a vector or complex
         // type is qualified itself (`PKDv4_i`, `PKCd`).
         let is_array = matches!(
@@ -3864,9 +4090,9 @@ impl<'a, 'b> Mangler<'a, 'b> {
         // `VariableArrayType`, so each one written is a type of its own
         // (`PA_iPA_i` for two `int (*)[n]` parameters).
         let vm = ast.types.flags(q.ty()).intersects(TypeFlags::VARIABLY_MODIFIED);
-        let no_sub = vm || inst_only;
+        let no_sub = vm || key == Sub::Opaque;
         if let TypeView::ExtQual { base, word } = ast.types.view(q.ty()) {
-            self.ext_qual(q, base, word, no_sub, inst_only);
+            self.ext_qual(q, base, word, key, no_sub);
             return;
         }
         if let TypeView::DependentAddrSpace { pointee, space } = ast.types.view(q.ty()) {
@@ -3874,7 +4100,6 @@ impl<'a, 'b> Mangler<'a, 'b> {
             return;
         }
         if !quals.is_empty() && !is_array {
-            let key = if inst_only { Sub::Opaque } else { Sub::Type(q) };
             if !no_sub && self.try_sub(key) {
                 return;
             }
@@ -3886,7 +4111,6 @@ impl<'a, 'b> Mangler<'a, 'b> {
         if self.ty_leaf(view) {
             return;
         }
-        let key = if inst_only { Sub::Opaque } else { Sub::Type(q) };
         if !no_sub && self.try_sub(key) {
             return;
         }
@@ -4148,13 +4372,18 @@ impl<'a, 'b> Mangler<'a, 'b> {
         let ast = self.ast;
         self.out.push('M');
         self.ty(QualType::unqual(class));
-        let (pointee, inst_only) = self.normalize_ty(pointee);
-        if let Some(p) = ast.types.proto_of(pointee.ty()).copied() {
-            let fkey = if inst_only { Sub::Opaque } else { Sub::Type(pointee) };
-            if inst_only || !self.try_sub(fkey) {
-                self.function_type(pointee, &p, true, true);
-                self.subs.push(fkey);
-            }
+        if let TypeView::Function(p) = ast.types.view(pointee.ty()) {
+            // Clang `mangleType(const MemberPointerType *)`: when the pointee
+            // is directly a `FunctionProtoType` (the canonical form), emit the
+            // function type directly without looking up substitutions and push
+            // a non-matching substitution slot (a canonical member function
+            // type does not substitute with a non-member function type or
+            // another class's member function type). When the pointee is
+            // sugared (e.g. `Paren` or `Typedef` inside a non-canonical
+            // instantiation-dependent `MemberPointerType`), fall through to
+            // `self.ty(pointee)` (WP-4238).
+            self.function_type(pointee, &p, true, true);
+            self.subs.push(Sub::Opaque);
         } else {
             self.ty(pointee);
         }
@@ -4224,7 +4453,8 @@ impl<'a, 'b> Mangler<'a, 'b> {
         if mq.is_const() {
             self.out.push('K');
         }
-        if exc && ast.types.options().noexcept_in_type {
+        if exc {
+            let noexcept_in_type = ast.types.options().noexcept_in_type;
             match ast.types.exc_spec(p) {
                 ExcSpec::DependentNoexcept(prof) => {
                     if let Some(e) = ast.types.expr_origin(q.ty(), prof) {
@@ -4240,11 +4470,11 @@ impl<'a, 'b> Mangler<'a, 'b> {
                             .intersects(ExprDeps::TYPE_VALUE_INST | ExprDeps::UNEXPANDED_PACK);
                     if dep_or_inst {
                         self.noexcept_expr(expr);
-                    } else if matches!(value, NoexceptValue::True) {
+                    } else if noexcept_in_type && matches!(value, NoexceptValue::True) {
                         self.out.push_str("Do");
                     }
                 }
-                spec if spec.is_nothrow() => self.out.push_str("Do"),
+                spec if noexcept_in_type && spec.is_nothrow() => self.out.push_str("Do"),
                 _ => {}
             }
         }
@@ -4551,4 +4781,76 @@ pub fn sve_fixed_builtin(
         _ => (B::SvFloat32, 32),
     };
     (b, count * bits)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use kiln_ast::builder::AstBuilder;
+    use kiln_ast::consts::{ByteImage, PtrBase, Reloc, Scalar, UnionPath};
+    use kiln_ast::ids::QualType;
+    use kiln_ast::types::{TargetTypes, TypeContext};
+    use kiln_source::symbol::Interner;
+
+    use super::*;
+
+    /// WP-4286: `Vis` (`is_internal_symbol`) must memoize `TemplateParamObject`
+    /// declarations and `ConstValueId`s so a 30-level shared pointer DAG takes
+    /// linear time rather than `2^30` visits.
+    #[test]
+    fn vis_memoizes_shared_tpo_dag() {
+        const DEPTH: usize = 30;
+        let interner = Arc::new(Interner::new());
+        let mut ast = Ast::new(interner, TypeContext::new(TargetTypes::default()));
+        let void_ptr = ast.types.pointer_to(QualType::new(QualType::VOID.ty(), 1));
+        let arr2_void_ptr = ast.types.constant_array(void_ptr, 2, None);
+
+        let leaf_agg = ast
+            .consts
+            .push_aggregate(ByteImage {
+                ty: arr2_void_ptr,
+                bytes: &[0u8; 16],
+                relocs: &[],
+                padding: &[],
+                unions: &[],
+            })
+            .expect("push leaf agg");
+        let mut cur_tpo = AstBuilder::new(&mut ast).template_param_object(arr2_void_ptr, leaf_agg);
+
+        for _ in 0..DEPTH {
+            let p = ast
+                .consts
+                .push_scalar(Scalar::Pointer {
+                    ty: void_ptr,
+                    base: PtrBase::Decl(cur_tpo),
+                    offset: 0,
+                    designated: None,
+                    past: false,
+                    unions: UnionPath::NONE,
+                })
+                .expect("push pointer");
+            let relocs = [Reloc { at: 0, value: p }, Reloc { at: 8, value: p }];
+            let agg = ast
+                .consts
+                .push_aggregate(ByteImage {
+                    ty: arr2_void_ptr,
+                    bytes: &[0u8; 16],
+                    relocs: &relocs,
+                    padding: &[],
+                    unions: &[],
+                })
+                .expect("push agg");
+            cur_tpo = AstBuilder::new(&mut ast).template_param_object(arr2_void_ptr, agg);
+        }
+
+        let mut vis = Vis::new(&ast);
+        assert!(!vis.is_internal_symbol(cur_tpo));
+        assert!(
+            vis.value_visits <= 2 * DEPTH + 4,
+            "expected linear value visits in Vis, got {}",
+            vis.value_visits
+        );
+        assert!(!is_internal_symbol(&ast, cur_tpo));
+    }
 }

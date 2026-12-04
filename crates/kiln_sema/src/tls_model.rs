@@ -41,7 +41,7 @@ impl Sema<'_, '_> {
             Some(arg) => {
                 let at = match arg {
                     AttrArg::Expr(e) => self.begin_loc(*e),
-                    AttrArg::Ident(_, at) => *at,
+                    AttrArg::Ident(_, at) | AttrArg::Availability(_, at, _) => *at,
                     AttrArg::Type(_) => loc,
                 };
                 let msg =

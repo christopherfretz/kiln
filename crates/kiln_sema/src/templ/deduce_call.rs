@@ -156,7 +156,7 @@ impl Sema<'_, '_> {
                     let mut sub = Substituter::new(s, levels);
                     sub.partial_pack = Some(partial);
                     if expansion {
-                        let _ = sub.expand_pattern_at(None, |sub| sub.ty(t, loc));
+                        let _ = sub.expand_type_pattern(t, loc, None, false, |sub| sub.ty(t, loc));
                     } else {
                         let _ = sub.ty(t, loc);
                     }
@@ -580,7 +580,7 @@ impl Sema<'_, '_> {
                     // expansion is retained, not a length conflict.
                     sub.partial_pack = partial;
                     let r = sub.with_written_scope(scope, |sub| {
-                        sub.expand_pattern_at(None, |sub| sub.ty(pat, loc))
+                        sub.expand_type_pattern(pat, loc, None, false, |sub| sub.ty(pat, loc))
                     });
                     sub.partial_pack = None;
                     r?;
@@ -588,7 +588,7 @@ impl Sema<'_, '_> {
                     continue;
                 }
                 match sub.with_written_scope(scope, |sub| {
-                    sub.expand_pattern_at(None, |sub| sub.ty(pat, loc))
+                    sub.expand_type_pattern(pat, loc, None, false, |sub| sub.ty(pat, loc))
                 })? {
                     crate::templ::pack::Expansion::Elements(e) => {
                         for t in e {

@@ -225,7 +225,8 @@ impl Substituter<'_, '_, '_> {
                 // as a pack when the expansion stays unexpanded.
                 let (i, style) = self.init_capture_init(v)?;
                 let name = self.sema.ast.decls.get(v).name().as_ident().map(|s| (s, c.loc));
-                let elems = match self.expand_pattern_at(Some(c.ellipsis), |s| {
+                let pats = [crate::templ::pack_empty::PackPattern::Expr(i)];
+                let elems = match self.expand_patterns(&pats, Some(c.ellipsis), false, |s| {
                     s.initializer(i, style)?.ok_or(SubstFail)
                 })? {
                     Expansion::Elements(xs) => {

@@ -6024,9 +6024,10 @@ formed it:
   - A redeclaration's types: when a member function, function
     template or static data member is instantiated, each of its
     declarations other than the first (`Substituter::other_redecls`:
-    same semantic context, outside a class or a friend of a class that
-    is not templated) has its own
-    return and parameter types (or its type) substituted once more
+    same semantic context, including other openings of the same
+    namespace, outside a class or a friend of a class that is not
+    templated) has its own return and parameter types (or its type)
+    substituted once more
     under these rules, quietly, for the per-specialization table only
     (`Substituter::redecl_written_types`, `written_types_of`; the
     instantiation itself keeps the first declaration's types,
@@ -6036,8 +6037,10 @@ formed it:
     WP-4145) and temporarily maps each redeclaration's own parameters onto
     `key`'s so a friend redeclaration's trailing return type naming a
     parameter and private member (e.g. `-> decltype(t.secret)`) succeeds
-    without a spurious miss. A variable template's specialization does the
-    same for the template's other declarations, and a member variable
+    without a spurious miss. A friend in a namespace reopening gets
+    this pass for either spelling of its declarator-id (WP-4375).
+    A variable template's specialization does the same for the template's
+    other declarations, and a member variable
     template's for its out-of-line definition (`templ/var.rs`). An
     out-of-line conversion function definition, whose declared type is
     the in-class declaration's when its exception specification is
@@ -8088,17 +8091,16 @@ the class is instantiated and only `Ts` is known, stays one partially
 substituted expansion until the member template's `Us` is supplied
 (`tests/conformance/temp.variadic/p5-partial-expr-expansion-member-template.cpp`).
 
-**A type pattern with known empty packs** ([temp.variadic]/7, WP-4253).
-When the pattern records all its pack operands and each is already bound
-to an empty pack, kiln forms no element. It checks the written pattern
-before substituting its ordinary operands, so an invalid dependent name
-does not change the result based on operand order. The check includes the
-qualifier and named type of an elaborated type and applies to type-only
-base-specifier expansions without annotations. In the written-reference
-table the location cursor passes the skipped type occurrences without
-recording a lookup or a miss. Exact entries are marked not reached on
-their owning key scope (WP-4258, spec/ast.md §18.14.11). A form whose
-lengths are unavailable in the written type uses the probe below.
+**A pattern with known empty packs** ([temp.variadic]/7, WP-4253, WP-4387).
+When the pattern walker finds at least one pack and all lengths are known
+to be zero, kiln forms no element. It checks the written type, expression,
+qualifier, or template name before substituting the pattern, so an invalid
+ordinary operand cannot make the result depend on operand order. A
+base-specifier supplies its type and the per-element annotation operands
+to the same check. The written-reference cursor advances past skipped
+occurrences without resolving them. Any entries in the active key scope
+are marked as not reached (WP-4258, spec/ast.md §18.14.11). If a pack
+cannot be enumerated at this stage the probe below handles the expansion.
 
 **An empty first pack** ([temp.variadic]/7, WP-802). The probe stops at
 the first pack it reaches, so when that pack is empty no element is ever

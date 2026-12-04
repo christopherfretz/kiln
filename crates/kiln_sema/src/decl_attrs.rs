@@ -35,6 +35,7 @@ pub(crate) fn attr_name(node: &AttrNode) -> Option<&'static str> {
         AttrKind::UNINITIALIZED => "uninitialized",
         AttrKind::DEPRECATED => "deprecated",
         AttrKind::UNAVAILABLE => "unavailable",
+        AttrKind::AVAILABILITY => "availability",
         AttrKind::REQUIRE_CONSTANT_INIT => "require_constant_initialization",
         AttrKind::ANNOTATE => "annotate",
         AttrKind::FALLTHROUGH => "fallthrough",
@@ -598,6 +599,7 @@ impl Sema<'_, '_> {
         self.check_mutual_exclusions(d, attrs);
         self.check_fmv_attrs(d, attrs);
         self.check_new_attrs_after_def(d, attrs, false);
+        self.merge_availability_attrs(d, attrs);
         self.unify_fn_section(d, attrs);
         self.check_no_builtin_attrs(d, attrs);
         self.check_pure_const(d, attrs);
@@ -1009,6 +1011,8 @@ impl Sema<'_, '_> {
             AttrKind::PREFERRED_NAME => self.check_preferred_name(d, node),
             // clang `handleDeprecatedAttr`: not (yet) on a
             // using-declaration.
+            // clang `handleAvailabilityAttr` (WP-4306).
+            AttrKind::AVAILABILITY => self.check_availability_subject(kind, node),
             AttrKind::DEPRECATED if kind == DeclKind::Using => {
                 let msg = self
                     .diag(DiagId::sema_attribute_no_effect_on_using, node.loc)

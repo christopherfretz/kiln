@@ -16,6 +16,7 @@ pub mod annot;
 pub mod assoc;
 pub mod ast;
 pub mod attr;
+pub mod availability;
 pub mod builder;
 pub mod builtin_literals;
 pub mod class;

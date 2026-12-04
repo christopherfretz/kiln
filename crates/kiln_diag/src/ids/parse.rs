@@ -30,6 +30,17 @@ parse_attribute_wrong_arg_count = Error (2) "'{0}' attribute takes {1:no argumen
 parse_attributes_misplaced = Error (0) "misplaced attributes; expected attributes here";
 parse_attributes_not_allowed = Error (0) "an attribute list cannot appear here";
 parse_attributes_on_namespace_alias = Error (0) "attributes cannot be specified on namespace alias";
+// WP-4306: clang `ParseAvailabilityAttribute` / `ParseVersionTuple`.
+parse_availability_and_unavailable = Warning [Availability] (0) "'unavailable' availability overrides all other availability information";
+parse_availability_expected_change = Error (0) "expected 'introduced', 'deprecated', or 'obsoleted'";
+parse_availability_expected_environment = Error (0) "expected an environment name, e.g., 'compute'";
+parse_availability_expected_message = Error (0) "expected string literal for optional message in 'availability' attribute";
+parse_availability_expected_platform = Error (0) "expected a platform name, e.g., 'macos'";
+parse_availability_expected_version = Error (0) "expected a version of the form 'major[.minor[.subminor]]'";
+parse_availability_redundant = Error (1) "redundant {0} availability change; only the last specified change will be used";
+parse_availability_separators = Warning [Availability] (0) "use same version number separators '_' or '.'; as in 'major[.minor[.subminor]]'";
+parse_availability_unknown_change = Error (1) "{0} is not an availability stage; use 'introduced', 'deprecated', or 'obsoleted'";
+parse_availability_zero_version = Error (0) "version number must have non-zero major, minor, or sub-minor version";
 parse_bad_pure_specifier = Error (0) "initializer on function does not look like a pure-specifier";
 parse_bit_int_extension = Extension [BitIntExtension] (0) "'_BitInt' in C++ is a Clang extension";
 parse_c11_feature = Extension [C11Extensions] (1) "'{0}' is a C11 extension";
