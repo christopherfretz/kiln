@@ -3705,6 +3705,70 @@ fn header_unit_reuse_checks_root_classification_in_same_context() {
 }
 
 #[test]
+fn header_unit_reuse_checks_observed_clang_include_spelling() {
+    let d = scratch("header-unit-clang-path-queries");
+    std::fs::create_dir(d.join("inc")).unwrap();
+    std::fs::write(d.join("hu.h"), "#include <dep.h>\n").unwrap();
+    std::fs::write(
+        d.join("m.cppm"),
+        "export module m;\nimport \"hu.h\";\nexport constexpr const char *captured = origin;\n",
+    )
+    .unwrap();
+    let helper = d.join("location.h");
+    std::fs::write(
+        &helper,
+        "inline constexpr const char *source(const char *name = __builtin_FILE()) { return name; }\n",
+    ).unwrap();
+    let abs_inc = format!("-I{}", d.join("inc").display());
+    let use_args = ["-fsyntax-only", "-fmodule-file=m=m.pcm", "-fmodule-file=hu.pcm", "u.cpp"];
+    for (observer, expected) in [
+        ("__FILE__", "inc/dep.h"),
+        ("__builtin_FILE()", "inc/dep.h"),
+        ("source()", "inc/dep.h"),
+        ("__FILE_NAME__", "dep.h"),
+        ("__builtin_FILE_NAME()", "dep.h"),
+    ] {
+        let helper_include = if observer == "source()" {
+            format!("#include \"{}\"\n", helper.display())
+        } else {
+            String::new()
+        };
+        std::fs::write(
+            d.join("inc/dep.h"),
+            format!("{helper_include}inline constexpr const char *origin = {observer};\n"),
+        )
+        .unwrap();
+        ok(&d, &["-Iinc//", "-fmodule-header", "hu.h"]);
+        ok(&d, &["-Iinc//", "-fmodule-file=hu.pcm", "--precompile", "m.cppm", "-o", "m.pcm"]);
+        for imports in ["import m;\nimport \"hu.h\";\n", "import \"hu.h\";\nimport m;\n"] {
+            std::fs::write(
+                d.join("u.cpp"),
+                format!(
+                    "{imports}static_assert(__builtin_strcmp(captured, \"{expected}\") == 0);\n"
+                ),
+            )
+            .unwrap();
+            ok(&d, &[&use_args[..], &["-Iinc/"]].concat());
+            let args = [&use_args[..], &[abs_inc.as_str()]].concat();
+            if expected == "dep.h" {
+                ok(&d, &args);
+            } else {
+                std::fs::write(d.join("u.cpp"), imports).unwrap();
+                let output = kiln(&d, &args);
+                assert_eq!(output.code, 1, "{observer}: {imports:?}: {}", output.stderr);
+                assert!(
+                    output.stderr.contains("conflicting preprocessing inputs")
+                        && output.stderr.contains("#include \"dep.h\": earlier ")
+                        && output.stderr.contains(", now "),
+                    "{}",
+                    output.stderr
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn header_unit_input_comparison_keeps_requested_include_spelling() {
     let d = scratch("header-unit-input-spelling");
     std::fs::create_dir(d.join("inc")).unwrap();

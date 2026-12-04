@@ -496,6 +496,7 @@ struct HeaderInputs {
     /// The external header-unit capsule, when its primary text matched.
     capsule: Option<HeaderArtifact>,
     macros: Rc<header_unit::MacroInputs>,
+    paths: Rc<header_unit::PathInputs>,
     lookups: Rc<Vec<HeaderLookup>>,
 }
 
@@ -504,6 +505,7 @@ struct HeaderFile {
     id: FileId,
     system: bool,
     extern_c: bool,
+    spelling: String,
     identity: String,
     /// The identity came from a disk path, including an exporter's path
     /// whose bytes now live in a recorded fallback buffer.
@@ -988,6 +990,7 @@ impl Preprocessor<'_, '_> {
                 id: r.file,
                 system: r.system,
                 extern_c: r.extern_c,
+                spelling: r.path.unwrap_or_else(|| self.sm.file_name(r.file).to_owned()),
                 identity,
                 disk_backed,
             },
@@ -2031,6 +2034,7 @@ impl Preprocessor<'_, '_> {
                     builtin: None,
                     capsule: capsule.as_ref().map(|(artifact, _)| artifact.clone()),
                     macros: Rc::default(),
+                    paths: Rc::new(header_unit::PathInputs::new(self.interner)),
                     lookups: Rc::default(),
                 },
             );

@@ -1499,6 +1499,9 @@ impl Preprocessor<'_, '_> {
                 let _ = write!(text, "{}", self.line_of(t.tok.span.lo));
             }
             Builtin::File | Builtin::BaseFile | Builtin::FileName => {
+                if b != Builtin::BaseFile {
+                    self.note_header_file_macro(t.tok.span.lo, b == Builtin::FileName);
+                }
                 kind = TokKind::StringLit(Encoding::Ordinary);
                 let name: Option<String> = if b == Builtin::BaseFile {
                     self.main_file.map(|f| self.sm.remap_macro_path(self.sm.file_name(f)))

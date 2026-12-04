@@ -1553,9 +1553,14 @@ clang's spellings (spec/driver.md, "Modules"):
   requires the same primary buffer and header classification. Each
   textual inclusion must find the same buffer and classification too.
   A different search rank is permitted when subsequent `#include_next`
-  lookups from the new rank also agree. Alternate spellings may name
-  the same file. GCC source-path mode also compares the requested path
-  spelling because it can affect its source-location builtins.
+  lookups from the new rank also agree. Alternate spellings of the same
+  file are equivalent unless a source-location builtin can observe the
+  differing name. A semantic source-location builtin can observe the
+  name of another file through a default argument, so that unit checks
+  all its file spellings. File-name builtins that return only the
+  basename compare only that part. Explicit GCC source-path mode also compares
+  the requested spelling because its source-location builtins can
+  distinguish paths such as `inc//dep.h` and `inc/dep.h`.
   `__has_include`, `__has_include_next`, and `__has_embed` compare their answers.
   `#embed` compares the bytes inserted. These checks include nested
   header units.
