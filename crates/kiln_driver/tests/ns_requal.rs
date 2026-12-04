@@ -593,6 +593,155 @@ fn qualified_declarations_may_use_an_enclosing_inline_namespace_path() {
 }
 
 #[test]
+fn wp_4392_keeps_unqualified_explicit_specializations_in_inline_parents() {
+    // [namespace.def.general] and [temp.expl.spec].
+    for (src, needle) in [
+        (
+            "namespace N { inline namespace I { template<class> struct C {}; } \
+             template<> struct C<int> {}; }",
+            "C<int>",
+        ),
+        (
+            "namespace N { inline namespace I { inline namespace J { template<class> struct C {}; } } } \
+             namespace N { template<> struct C<int> {}; }",
+            "C<int>",
+        ),
+        (
+            "namespace N { inline namespace I { template<class T> int f(T); } \
+             template<> int f(int) { return 7; } }",
+            "f(int)",
+        ),
+        (
+            "namespace N { inline namespace I { template<class> int v = 0; } \
+             template<> int v<int> = 7; }",
+            "v<int>",
+        ),
+    ] {
+        parse(src, |fe, _, _| {
+            let ast = fe.ast;
+            let r = row(fe, src.rfind(needle).unwrap(), RefRole::SpecTarget);
+            let session =
+                RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+            assert_eq!(
+                respell_admissible(&session, r, 0, NsRef::Real(ast.tu), false),
+                Ok(Vec::new()),
+                "{src}"
+            );
+        });
+    }
+}
+
+#[test]
+fn wp_4392_checks_the_written_specialization_instead_of_its_instantiation() {
+    let src = concat!(
+        "namespace N { inline namespace I { template<class T> struct C {}; }\n",
+        "template<> struct C<int>;\n",
+        "template<> struct C<int> {};\n",
+        "template struct C<int>;\n",
+        "}\n",
+    );
+    parse(src, |fe, _, _| {
+        let ast = fe.ast;
+        let session =
+            RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+        let target = NsRef::Real(ast.tu);
+        let mut names = src.match_indices("C<int>").map(|(at, _)| row(fe, at, RefRole::SpecTarget));
+        for r in names.by_ref().take(2) {
+            assert_eq!(respell_admissible(&session, r, 0, target, false), Ok(Vec::new()));
+        }
+        let inst = names.next().unwrap();
+        assert_eq!(
+            respell_admissible(&session, inst, 0, target, false),
+            Err(RequalReason::QualifierUnstable)
+        );
+    });
+}
+
+#[test]
+fn wp_4392_refuses_nonportable_qualification_through_the_inline_parent() {
+    // Clang 19/22 accept these added qualifications. GCC 16 rejects them.
+    for (src, needle) in [
+        (
+            "namespace N { inline namespace I { template<class> struct C {}; } \
+             template<> struct C<int> {}; }",
+            "C<int>",
+        ),
+        (
+            "namespace N { inline namespace I { template<class> int v = 0; } \
+             template<> int v<int> = 7; }",
+            "v<int>",
+        ),
+    ] {
+        parse(src, |fe, _, _| {
+            let ast = fe.ast;
+            let r = row(fe, src.rfind(needle).unwrap(), RefRole::SpecTarget);
+            let target = NsRef::Real(ns(ast, &["N"]));
+            let session =
+                RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+            for rooted in [false, true] {
+                assert_eq!(
+                    respell_admissible(&session, r, 0, target, rooted),
+                    Err(RequalReason::QualifierUnstable),
+                    "{src}, rooted={rooted}"
+                );
+            }
+        });
+    }
+
+    let src = "namespace N { inline namespace I { template<class> struct C {}; } } \
+               template<> struct N::I::C<int> {};";
+    parse(src, |fe, _, _| {
+        let ast = fe.ast;
+        let r = row(fe, src.rfind("C<int>").unwrap(), RefRole::SpecTarget);
+        let target = NsRef::Real(ns(ast, &["N"]));
+        let session =
+            RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+        let components = respell_admissible(&session, r, 2, target, false).unwrap();
+        assert_eq!(spell(ast, &components, false), "N::");
+        assert_eq!(
+            respell_admissible(&session, r, 2, target, true),
+            Err(RequalReason::QualifierUnstable)
+        );
+    });
+}
+
+#[test]
+fn wp_4392_does_not_treat_inline_lookup_as_unqualified_declaration_ownership() {
+    let src = "namespace N { inline namespace I { int f(); extern int v; } \
+               int I::f() { return 7; } int I::v = 7; }";
+    parse(src, |fe, _, _| {
+        let ast = fe.ast;
+        let session =
+            RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+        for needle in ["f() {", "v ="] {
+            let r = row(fe, src.rfind(needle).unwrap(), RefRole::Redecl);
+            assert_eq!(
+                respell_admissible(&session, r, 0, NsRef::Real(ast.tu), false),
+                Ok(Vec::new())
+            );
+            assert_eq!(
+                respell_admissible(&session, r, 1, NsRef::Real(ast.tu), false),
+                Err(RequalReason::QualifierUnstable)
+            );
+        }
+    });
+
+    let src = "namespace N { inline namespace I { template<class> struct C {}; } \
+               template<> struct I::C<int> {}; }";
+    parse(src, |fe, _, _| {
+        let ast = fe.ast;
+        let session =
+            RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+        let r = row(fe, src.rfind("C<int>").unwrap(), RefRole::SpecTarget);
+        assert_eq!(respell_admissible(&session, r, 0, NsRef::Real(ast.tu), false), Ok(Vec::new()));
+        assert_eq!(
+            respell_admissible(&session, r, 1, NsRef::Real(ast.tu), false),
+            Err(RequalReason::QualifierUnstable)
+        );
+    });
+}
+
+#[test]
 fn removing_a_leading_global_qualifier_must_not_merge_adjacent_tokens() {
     let src = concat!(
         "namespace N { void f(); } namespace M { using namespace N; }\n",

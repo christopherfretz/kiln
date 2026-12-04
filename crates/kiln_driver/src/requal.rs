@@ -7,8 +7,11 @@ use std::fmt;
 use kiln_ast::decl::{DeclFlags, DeclKind};
 use kiln_ast::lookup::{LookupKind, NsLookupResult};
 use kiln_ast::names::DeclName;
-use kiln_ast::ns_lookup::{NamespaceLookupAt, NsCounterfactual, NsRef, NsViewError, RequalTag};
+use kiln_ast::ns_lookup::{
+    DeclarativeSpelling, NamespaceLookupAt, NsCounterfactual, NsRef, NsViewError, RequalTag,
+};
 use kiln_ast::ns_placement::PlacementIndex;
+use kiln_ast::templates::SpecKind;
 use kiln_ast::written_refs::{
     QualLink, REF_DEPENDENT, REF_INEXACT, REF_UNRESOLVED, REF_WOULD_BE_DEPENDENT, ROUTES_AMBIGUOUS,
     RefLookup, RefRole, RouteKind, RouteState, WrittenRef, WrittenRefId,
@@ -366,21 +369,48 @@ fn check_spelling(
     }
     if needs_ownership {
         let entity = row.entity.ok_or(R::DeclaratorId)?;
+        let spelling = declarative_spelling(session.ast, id, row, unchanged, rooted, &qualifier);
         if !lookup
-            .owns_at(
-                original.start,
-                enclosing,
-                after.namespace,
-                entity,
-                kind,
-                row.role == RefRole::Elaborated,
-            )
+            .owns_at(original.start, enclosing, after.namespace, entity, kind, spelling)
             .map_err(|_| R::NoEvidence)?
         {
             return Err(R::QualifierUnstable);
         }
     }
     Ok(path)
+}
+
+fn declarative_spelling(
+    ast: &Ast,
+    id: WrittenRefId,
+    row: &WrittenRef,
+    unchanged: bool,
+    rooted: bool,
+    qualifier: &[Symbol],
+) -> DeclarativeSpelling {
+    if row.role == RefRole::Elaborated {
+        return DeclarativeSpelling::Friend;
+    }
+    let explicit = row.role == RefRole::SpecTarget
+        && ast.written_refs.declared(id).is_some_and(|d| {
+            // A later explicit instantiation can reuse a specialization's
+            // declaration ID without being that written declaration.
+            ast.decls.get(d).loc() == row.range.lo
+                && ast
+                    .spec_info(d)
+                    .or_else(|| ast.spec_info(ast.first(d)))
+                    .is_some_and(|(_, info)| info.kind == SpecKind::ExplicitSpecialization)
+        });
+    if !explicit {
+        return DeclarativeSpelling::Ordinary;
+    }
+    if rooted || !qualifier.is_empty() {
+        DeclarativeSpelling::QualifiedSpecialization { rooted }
+    } else if unchanged {
+        DeclarativeSpelling::KeepUnqualifiedSpecialization
+    } else {
+        DeclarativeSpelling::Ordinary
+    }
 }
 
 fn tag_hazard(
