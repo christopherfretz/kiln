@@ -914,7 +914,7 @@ int L::f() { return 1; }
 template <class T> int L::ft() { return 2; }
 int L::iv = 3;
 template <class T> T L::tv = T(4);
-struct L::S { int m; };
+struct L::S { struct Nested { int k; }; int m; };
 template <class T> struct L::TC { T m; };
 enum L::E : int { e0 = 5 };
 enum class L::SE : int { se0 = 6 };
@@ -964,6 +964,70 @@ int use_inline() {
             qualified(ast, r, "L", &["inline:L::v1"]);
             assert_eq!(r.found, def, "{spelling}: Route::found should be latest qualified def");
         }
+
+        // WP-4235 M2: unscoped enumerator `e0` of out-of-line `enum L::E` lives
+        // in `L` only (matching lookup and routes, where `L::v1::e0` is invalid);
+        // scoped enumerator `se0` and nested class `Nested` live in `v1`.
+        let e0 = find_decl_at(ast, sm, 19, "e0", DeclKind::EnumConstant);
+        assert_eq!(ast.enclosing_namespace(e0), outer);
+        let r_e0 = only_route(ast, row(ast, sm, 24, "e0"));
+        qualified(ast, r_e0, "L", &[]);
+        assert_eq!(r_e0.found, e0);
+
+        let se0 = find_decl_at(ast, sm, 20, "se0", DeclKind::EnumConstant);
+        assert_eq!(ast.enclosing_namespace(se0), v1);
+
+        let nested = find_decl_at(ast, sm, 17, "Nested", DeclKind::CXXRecord);
+        assert_eq!(ast.enclosing_namespace(nested), v1);
+    });
+}
+
+#[test]
+fn wp4235_m1_friend_binding_and_elaborated_use_keep_ctx_walk() {
+    // WP-4235 M1: internal callers (`friend_namespace_binding_rule` and
+    // `ns_lookup` elaborated-tag scope checks) use `enclosing_namespace_by_ctx`
+    // so `struct L::XD {}` keeps `InnermostNamespace` friend binding and
+    // `struct n::C { struct Fresh *p; };` keeps `n` as its ctx namespace.
+    let src = "\
+namespace L {
+  inline namespace v1 {
+    struct XD;
+    struct C;
+  }
+}
+struct L::XD {};
+namespace L {
+  struct Host {
+    friend struct XD;
+  };
+}
+struct L::C {
+  struct Fresh *p;
+};
+namespace L {
+  struct Fresh { int a; };
+}
+";
+    with_ast(src, |ast, sm| {
+        let outer = find_decl_at(ast, sm, 1, "L", DeclKind::Namespace);
+        let v1 = find_decl_at(ast, sm, 2, "v1", DeclKind::Namespace);
+        let xd_def = find_decl_at(ast, sm, 7, "XD", DeclKind::CXXRecord);
+        assert_eq!(ast.enclosing_namespace(xd_def), v1);
+        assert_eq!(ast.enclosing_namespace_by_ctx(xd_def), outer);
+
+        let friend_decl = ast
+            .decls
+            .ids()
+            .find(|&d| ast.decls.get(d).kind() == DeclKind::Friend)
+            .expect("friend struct XD decl");
+        assert_eq!(
+            ast.friend_binding(friend_decl).rule,
+            kiln_ast::FriendBindingRule::InnermostNamespace
+        );
+
+        let c_def = find_decl_at(ast, sm, 13, "C", DeclKind::CXXRecord);
+        assert_eq!(ast.enclosing_namespace(c_def), v1);
+        assert_eq!(ast.enclosing_namespace_by_ctx(c_def), outer);
     });
 }
 

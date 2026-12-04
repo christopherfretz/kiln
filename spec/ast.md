@@ -2082,7 +2082,12 @@ result; otherwise a file of N redeclarations of one entity is O(N²)
   `ClassTemplate`, and class-template specializations), `Decl::ctx()` keeps
   the written outer namespace `L` following clang's ABI model, while
   `Ast::enclosing_namespace(d)` and lookup routes derive `v1` from the entity
-  (`Ast::first(d)`).
+  (`Ast::first(d)`). For an out-of-line unscoped enumeration definition
+  `enum L::E : int { le };`, `Ast::enclosing_namespace(E)` is `v1`, while
+  an unscoped enumerator `le` is injected into `L` only (matching lookup and
+  routes, where `L::v1::le` is ill-formed), so `Ast::enclosing_namespace(le)`
+  is `L`; scoped enumerators (`enum class L::SE : int { se0 };`) and nested
+  classes/members of `struct L::C` report `v1`.
 - **Friend declarations** inside a class `C`:
   - For a friend function or non-dependent friend class template redeclaring
     an entity already declared in its namespace,
