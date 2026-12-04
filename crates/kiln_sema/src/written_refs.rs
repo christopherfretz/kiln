@@ -2146,13 +2146,28 @@ impl Sema<'_, '_> {
             && self.in_namespace_scope(d)
     }
 
+    /// The declaration whose context a route walk starts from: tag and
+    /// class-template redeclarations (`struct L::C {}` defining `L::v1::C`)
+    /// use `first(d)`, so routes keep the entity's owning inline namespace
+    /// even though `Decl::ctx()` keeps `L` (WP-4235).
+    fn route_start(&self, d: DeclId) -> DeclId {
+        match self.kind_of(d) {
+            DeclKind::CXXRecord
+            | DeclKind::Enum
+            | DeclKind::ClassTemplate
+            | DeclKind::ClassTemplateSpecialization
+            | DeclKind::ClassTemplatePartialSpecialization => self.ast.first(d),
+            _ => d,
+        }
+    }
+
     /// The innermost enclosing namespace (or translation unit) of `d`,
     /// skipping transparent contexts (`extern "C"`, `export`, unscoped
     /// enumerations) and enclosing anonymous unions/structs, together with
     /// those anonymous records ordered from outermost to innermost.
     fn enclosing_ns_and_anon_steps(&self, d: DeclId) -> Option<(DeclId, Vec<DeclId>)> {
         let mut anon = Vec::new();
-        let mut cur = self.ast.decls.get(d).ctx();
+        let mut cur = self.ast.decls.get(self.route_start(d)).ctx();
         for _ in 0..64 {
             let c = cur?;
             if self.ast.is_transparent(c) {
@@ -2179,15 +2194,7 @@ impl Sema<'_, '_> {
     /// `L::v1::C`), follows `first(d)` so routes preserve the entity's owning
     /// inline namespace even though `Decl::ctx()` keeps `L` (WP-4235).
     fn enclosing_ns_of(&self, d: DeclId) -> Option<DeclId> {
-        let start = match self.kind_of(d) {
-            DeclKind::CXXRecord
-            | DeclKind::Enum
-            | DeclKind::ClassTemplate
-            | DeclKind::ClassTemplateSpecialization
-            | DeclKind::ClassTemplatePartialSpecialization => self.ast.first(d),
-            _ => d,
-        };
-        let mut cur = self.ast.decls.get(start).ctx();
+        let mut cur = self.ast.decls.get(self.route_start(d)).ctx();
         for _ in 0..64 {
             let c = cur?;
             if self.ast.is_transparent(c) {
