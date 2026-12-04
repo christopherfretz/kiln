@@ -353,3 +353,125 @@ int use_rb() {
         "rb<base(ED, ExtBase)> must be linkonce_odr: {defs:?}"
     );
 }
+
+const CONST_OBJ_SRC: &str = r#"
+namespace std::meta {
+  using info = decltype(^^int);
+  template <class T> consteval T extract(info r);
+  template <class R> consteval info __kiln_reflect_constant_string(R&& r);
+  template <class R> consteval info __kiln_reflect_constant_array(R&& r);
+}
+struct S { int x; int y; };
+struct Wrap { const int* p; };
+namespace { struct Local { int v; }; }
+static int internal_var = 99;
+
+template <const int* P> int f_int() { return *P; }
+template <const int* P> int f_end() { return P[-1]; }
+template <const char* P> int f_str() { return *P; }
+template <const int (*P)[2]> int f_arr_ptr() { return (*P)[0]; }
+template <const int (&R)[2]> int f_arr_ref() { return R[0]; }
+template <const int* const* P> int f_nested() { return **P; }
+template <Wrap W> int f_wrap() { return *W.p; }
+template <const Local* P> int f_local() { return P->v; }
+template <const int* const* P> int f_internal_elem() { return **P; }
+template <std::meta::info R> int f_info() { return 1; }
+
+constexpr int a1[] = {10, 20};
+constexpr int a2[] = {10, 21};
+constexpr int a3[] = {10, 20};
+constexpr S s1[] = {{1, 2}, {3, 4}};
+constexpr Local loc[] = {{77}};
+constexpr const int* int_ptrs[] = {&internal_var};
+
+constexpr auto r_a1 = std::meta::__kiln_reflect_constant_array(a1);
+constexpr auto r_a2 = std::meta::__kiln_reflect_constant_array(a2);
+constexpr auto r_a3 = std::meta::__kiln_reflect_constant_array(a3);
+constexpr auto r_s1 = std::meta::__kiln_reflect_constant_string("alpha");
+constexpr auto r_s2 = std::meta::__kiln_reflect_constant_string("beta");
+constexpr auto r_empty = std::meta::__kiln_reflect_constant_string("");
+constexpr auto r_sa1 = std::meta::__kiln_reflect_constant_array(s1);
+constexpr auto r_loc = std::meta::__kiln_reflect_constant_array(loc);
+constexpr auto r_int = std::meta::__kiln_reflect_constant_array(int_ptrs);
+
+constexpr const int* p1 = std::meta::extract<const int*>(r_a1);
+constexpr const int* p2 = std::meta::extract<const int*>(r_a2);
+constexpr const int* p3 = std::meta::extract<const int*>(r_a3);
+constexpr const char* st1 = std::meta::extract<const char*>(r_s1);
+constexpr const char* st2 = std::meta::extract<const char*>(r_s2);
+constexpr const char* st0 = std::meta::extract<const char*>(r_empty);
+constexpr const S* sp_s1 = std::meta::extract<const S*>(r_sa1);
+constexpr const int* dag1_src[] = {p1, p1};
+constexpr const int* dag2_src[] = {p1, p2};
+constexpr const int* const* dag1 = std::meta::extract<const int* const*>(
+    std::meta::__kiln_reflect_constant_array(dag1_src));
+constexpr const int* const* dag2 = std::meta::extract<const int* const*>(
+    std::meta::__kiln_reflect_constant_array(dag2_src));
+constexpr const Local* ploc = std::meta::extract<const Local*>(r_loc);
+constexpr const int* const* pint = std::meta::extract<const int* const*>(r_int);
+
+int use() {
+  return f_int<p1>() + f_int<p2>() + f_int<p3>()
+       + f_int<p1 + 1>() + f_end<p1 + 2>()
+       + f_int<&sp_s1[1].y>()
+       + f_str<st1>() + f_str<st2>() + f_str<st0>()
+       + f_arr_ptr<&std::meta::extract<const int (&)[2]>(r_a1)>()
+       + f_arr_ref<std::meta::extract<const int (&)[2]>(r_a1)>()
+       + f_nested<dag1>() + f_nested<dag2>()
+       + f_wrap<Wrap{p1}>() + f_wrap<Wrap{p2}>()
+       + f_local<ploc>() + f_internal_elem<pint>()
+       + f_info<r_a1>() + f_info<r_a2>() + f_info<r_s1>();
+}
+"#;
+
+/// [meta.define.static] (P3491R3), [temp.arg.nontype], [basic.link]/15
+/// (WP-4293): constant-object pointers (`PtrBase::Const`, from
+/// `reflect_constant_array` / `reflect_constant_string`) mangle as Itanium
+/// `_ZTA <value>` template parameter objects (with `so` subobject paths) and
+/// never collide on `XLi0EE`; equal-content arrays share one specialization
+/// with `linkonce_odr` linkage unless the object's type or an embedded value
+/// is TU-local (`internal`).
+#[test]
+fn constant_object_pointer_nttp_mangling() {
+    let (ir, f_int_syms, f_int_second, _) =
+        lower_as(CONST_OBJ_SRC, "f_int", ReflectionMangling::Gcc);
+    assert_eq!(f_int_syms, f_int_second);
+    // p1 and p3 have identical content so there are 4 distinct f_int specs:
+    // p1/p3, p2, p1+1, and &sp_s1[1].y.
+    assert_eq!(f_int_syms.len(), 4, "expected 4 distinct f_int specs: {f_int_syms:?}");
+    assert!(!ir.contains("XLi0EE"), "fallback XLi0EE must not appear in IR:\n{ir}");
+
+    for (sym, want_link) in [
+        ("_Z5f_intIXadsoKiL_ZTAXtlA2_iLi10ELi20EEEEEEEiv", "linkonce_odr"),
+        ("_Z5f_intIXadsoKiL_ZTAXtlA2_iLi10ELi21EEEEEEEiv", "linkonce_odr"),
+        ("_Z5f_intIXadsoKiL_ZTAXtlA2_iLi10ELi20EEEE4EEEiv", "linkonce_odr"),
+        ("_Z5f_endIXadsoKiL_ZTAXtlA2_iLi10ELi20EEEE8pEEEiv", "linkonce_odr"),
+        ("_Z5f_intIXadsoKiL_ZTAXtlA2_1StlS1_Li1ELi2EEtlS1_Li3ELi4EEEEE12EEEiv", "linkonce_odr"),
+        ("_Z5f_strIXadsoKcL_ZTAXtlA6_cLc97ELc108ELc112ELc104ELc97EEEEEEEiv", "linkonce_odr"),
+        ("_Z5f_strIXadsoKcL_ZTAXtlA5_cLc98ELc101ELc116ELc97EEEEEEEiv", "linkonce_odr"),
+        ("_Z5f_strIXadsoKcL_ZTAXtlA1_cEEEEEEiv", "linkonce_odr"),
+        ("_Z9f_arr_ptrIXadL_ZTAXtlA2_iLi10ELi20EEEEEEiv", "linkonce_odr"),
+        ("_Z9f_arr_refIL_ZTAXtlA2_iLi10ELi20EEEEEiv", "linkonce_odr"),
+        (
+            "_Z8f_nestedIXadsoKPKiL_ZTAXtlA2_S1_adsoS0_L_ZTAXtlA2_iLi10ELi20EEEEEadsoS0_L_ZTAXtlS4_Li10ELi20EEEEEEEEEEEiv",
+            "linkonce_odr",
+        ),
+        (
+            "_Z8f_nestedIXadsoKPKiL_ZTAXtlA2_S1_adsoS0_L_ZTAXtlA2_iLi10ELi20EEEEEadsoS0_L_ZTAXtlS4_Li10ELi21EEEEEEEEEEEiv",
+            "linkonce_odr",
+        ),
+        ("_Z6f_wrapIXtl4WrapadsoKiL_ZTAXtlA2_iLi10ELi20EEEEEEEEiv", "linkonce_odr"),
+        ("_Z6f_wrapIXtl4WrapadsoKiL_ZTAXtlA2_iLi10ELi21EEEEEEEEiv", "linkonce_odr"),
+        ("_Z7f_localIXadsoKN12_GLOBAL__N_15LocalEL_ZTAXtlA1_S1_tlS1_Li77EEEEEEEEiv", "internal"),
+        ("_Z15f_internal_elemIXadsoKPKiL_ZTAXtlA1_S1_adL_ZL12internal_varEEEEEEEiv", "internal"),
+        ("_Z6f_infoILDmobL_ZTAXtlA2_iLi10ELi20EEEEEEiv", "linkonce_odr"),
+        ("_Z6f_infoILDmobL_ZTAXtlA2_iLi10ELi21EEEEEEiv", "linkonce_odr"),
+        ("_Z6f_infoILDmobL_ZTAXtlA6_cLc97ELc108ELc112ELc104ELc97EEEEEEiv", "linkonce_odr"),
+    ] {
+        let found = symbols(&ir, sym);
+        assert!(
+            found.iter().any(|(s, l)| s == sym && l == want_link),
+            "expected {sym} with linkage {want_link}; got {found:?}\nIR:\n{ir}"
+        );
+    }
+}

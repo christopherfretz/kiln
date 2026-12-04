@@ -1311,7 +1311,9 @@ impl<'a> LinkageWalk<'a> {
                     .lifetime_extended(t)
                     .map_or(Linkage::External, |l| self.entity_ref_linkage(l.extending)),
                 PtrBase::TypeInfo(t) => self.type_arg_linkage(t),
-                PtrBase::Const(c) => self.value_linkage(c),
+                PtrBase::Const(c) => {
+                    weaker(self.type_arg_linkage(ast.consts.ty(c)), self.value_linkage(c))
+                }
                 PtrBase::StringLit { .. }
                 | PtrBase::Label { .. }
                 | PtrBase::LabelDiff { .. }
@@ -1843,7 +1845,7 @@ impl<'a> TuLocalWalk<'a> {
                     ast.decls.lifetime_extended(t).and_then(|l| self.decl(l.extending))
                 }
                 PtrBase::TypeInfo(t) => self.ty(t, false),
-                PtrBase::Const(c) => self.value(c),
+                PtrBase::Const(c) => opt_or(self.ty(ast.consts.ty(c), false), self.value(c)),
                 PtrBase::StringLit { .. }
                 | PtrBase::Label { .. }
                 | PtrBase::LabelDiff { .. }

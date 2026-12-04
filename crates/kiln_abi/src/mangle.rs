@@ -19,8 +19,8 @@ use kiln_ast::ids::{
 };
 use kiln_ast::names::{DeclNameView, OverloadedOperator};
 use kiln_ast::types::{
-    ArgView, BuiltinType, ExcSpec, ExprOperand, NoexceptValue, RefQual, TemplateName, TypeFlags,
-    TypeOfOperand, TypeView, VectorKind,
+    ArgView, BuiltinType, ExcSpec, ExprOperand, NoexceptValue, Quals, RefQual, TemplateName,
+    TypeFlags, TypeOfOperand, TypeView, VectorKind,
 };
 use kiln_source::fx::FxHashMap;
 
@@ -718,8 +718,12 @@ impl<'a> Vis<'a> {
                     .lifetime_extended(t)
                     .is_none_or(|l| !is_internal_symbol(ast, l.extending)),
                 PtrBase::TypeInfo(t) => self.ty(t),
+                // A frozen constant object (`reflect_constant_array` /
+                // `reflect_constant_string`, P3491R3) mangles by its type and
+                // value (`_ZTA <value>`) identically across TUs, so its
+                // visibility is that of its type and embedded values (WP-4293).
+                PtrBase::Const(c) => self.ty(ast.consts.ty(c)) && self.value(c),
                 PtrBase::StringLit { .. }
-                | PtrBase::Const(_)
                 | PtrBase::Label { .. }
                 | PtrBase::LabelDiff { .. }
                 | PtrBase::Absolute => false,
@@ -3267,6 +3271,41 @@ impl<'a, 'b> Mangler<'a, 'b> {
         self.encoding(d, Structor::Complete);
     }
 
+    /// `_ZTA <value>` for a frozen constant object (`PtrBase::Const`, e.g.
+    /// a `reflect_constant_array` / `define_static_array` /
+    /// `define_static_string` object, P3491R3), matching Itanium C++ ABI
+    /// template-parameter-object mangling and sharing this symbol's
+    /// substitutions (WP-4293).
+    fn const_entity(&mut self, c: ConstValueId) {
+        self.out.push_str("_ZTA");
+        let ty = self.ast.consts.ty(c);
+        self.value_in_arg(ty, c, true);
+    }
+
+    /// Whether `obj` (a `PtrBase::Const` object's cv-unqualified stored
+    /// type) matches `pt` once the object's implicit `const` qualification
+    /// is applied (peeling matching constant-array bounds, since C++ places
+    /// cv-qualifiers on the element type).
+    fn same_const_object_type(ast: &Ast, mut obj: QualType, mut pt: QualType) -> bool {
+        let mut obj_q = 0u8;
+        let mut pt_q = 0u8;
+        loop {
+            obj = ast.types.canonical(obj);
+            pt = ast.types.canonical(pt);
+            obj_q |= obj.quals_bits();
+            pt_q |= pt.quals_bits();
+            match (ast.types.view(obj.ty()), ast.types.view(pt.ty())) {
+                (TypeView::ConstantArray(a), TypeView::ConstantArray(b)) if a.size == b.size => {
+                    obj = a.elem;
+                    pt = b.elem;
+                }
+                _ => {
+                    return obj.ty() == pt.ty() && pt_q == (obj_q | Quals::CONST.bits());
+                }
+            }
+        }
+    }
+
     /// A pointer or reference value (clang's `APValue::LValue` case):
     /// `[X] [ad] L <entity> E [E]` for a whole object, else the subobject
     /// form `[X] [ad] so <referent type> L <entity> E [<offset>]
@@ -3286,19 +3325,27 @@ impl<'a, 'b> Mangler<'a, 'b> {
         sel: &[DeclId],
         top: bool,
     ) {
+        enum PtrEntity {
+            Decl(DeclId),
+            Const(ConstValueId),
+        }
         let ast = self.ast;
         let is_ref =
             matches!(ast.types.canonical_view(ty), TypeView::LValueRef(_) | TypeView::RValueRef(_));
         let pointee = designated.or_else(|| ast.types.pointee(ty));
-        let d = match base {
-            PtrBase::Decl(d) | PtrBase::Function(d) => d,
+        let ent = match base {
+            PtrBase::Decl(d) | PtrBase::Function(d) => PtrEntity::Decl(d),
             // The object of a CWG 3135 holding variable `r` (a tuple-like
             // binding whose `get` returns a prvalue) is `r` itself, a
             // variable named as its binding: `L_Z1bE`, as GCC 16.1
             // mangles it (clang 22 rejects the argument; WP-1829).
             PtrBase::Temporary(t) if ast.holding_object(t).is_some() => {
-                ast.holding_object(t).unwrap_or(t)
+                PtrEntity::Decl(ast.holding_object(t).unwrap_or(t))
             }
+            // A frozen constant object (`reflect_constant_array` /
+            // `reflect_constant_string`, P3491R3) mangles as a template
+            // parameter object `_ZTA <value>` (WP-4293).
+            PtrBase::Const(c) => PtrEntity::Const(c),
             PtrBase::TypeInfo(t) => {
                 self.out.push_str(if top { "X" } else { "" });
                 self.out.push_str(if is_ref { "ti" } else { "adti" });
@@ -3306,7 +3353,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
                 self.out.push_str(if top { "E" } else { "" });
                 return;
             }
-            // Temporaries, string literals and frozen objects are not
+            // Temporaries, string literals and non-constant bases are not
             // template arguments.
             _ => {
                 self.out.push_str("XLi0EE");
@@ -3317,10 +3364,14 @@ impl<'a, 'b> Mangler<'a, 'b> {
         // starts at the object's type, `T_i`.
         let obj_ty = match base {
             PtrBase::Temporary(t) => ast.decls.get(t).ty(),
-            _ => ast.decls.get(d).ty(),
+            PtrBase::Const(c) => Some(ast.consts.ty(c)),
+            _ => match ent {
+                PtrEntity::Decl(d) => ast.decls.get(d).ty(),
+                PtrEntity::Const(c) => Some(ast.consts.ty(c)),
+            },
         };
         let path = match base {
-            PtrBase::Decl(_) | PtrBase::Temporary(_) => {
+            PtrBase::Decl(_) | PtrBase::Temporary(_) | PtrBase::Const(_) => {
                 self.lvalue_path(obj_ty, (offset, past), pointee, sel)
             }
             _ => LvaluePath::default(),
@@ -3335,6 +3386,9 @@ impl<'a, 'b> Mangler<'a, 'b> {
         let converted = whole
             && designated.is_none()
             && match (obj_ty, ast.types.pointee(ty)) {
+                (Some(dt), Some(pt)) if matches!(base, PtrBase::Const(_)) => {
+                    !Self::same_const_object_type(ast, dt, pt)
+                }
                 (Some(dt), Some(pt)) => !ast.types.same_type(dt, pt),
                 _ => false,
             };
@@ -3354,7 +3408,10 @@ impl<'a, 'b> Mangler<'a, 'b> {
             self.out.push_str("so");
             self.ty(pointee.unwrap_or(ty));
             self.out.push('L');
-            self.entity(d);
+            match ent {
+                PtrEntity::Decl(d) => self.entity(d),
+                PtrEntity::Const(c) => self.const_entity(c),
+            }
             self.out.push('E');
             if offset != 0 {
                 self.out.push_str(&offset.to_string());
@@ -3366,7 +3423,10 @@ impl<'a, 'b> Mangler<'a, 'b> {
             self.out.push('E');
         } else {
             self.out.push('L');
-            self.entity(d);
+            match ent {
+                PtrEntity::Decl(d) => self.entity(d),
+                PtrEntity::Const(c) => self.const_entity(c),
+            }
             self.out.push('E');
         }
         if wrap {
@@ -3703,7 +3763,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
         (if inst_only { top } else { self.ast.types.canonical(q) }, inst_only)
     }
 
-    fn write_cv(&mut self, quals: kiln_ast::types::Quals) {
+    fn write_cv(&mut self, quals: Quals) {
         if quals.is_restrict() {
             self.out.push('r');
         }

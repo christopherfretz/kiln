@@ -1180,7 +1180,17 @@ unadjusted alignment, as the classification does (WP-583).
   (`lvalue_path` compares via `consts::designate` → `AstNames::same_unqualified`
   (`TypeContext::similar`), WP-3914, `tests/mangle/nttp_array_qual.cpp`), `so` subobject paths for pointers or
   references at an offset or subobject, `di` designators for unions, and
-  `_ZTA` template parameter objects. `tests/mangle/class_nttp.cpp`. A member pointer
+  `_ZTA` template parameter objects. `tests/mangle/class_nttp.cpp`. Pointers
+  and references to frozen constant objects (`PtrBase::Const`, e.g. P3491R3
+  `reflect_constant_array` / `reflect_constant_string` / `define_static_*`
+  results) mangle as Itanium C++ ABI template parameter objects
+  `L _ZTA <value> E` with shared substitutions and `so` subobject paths
+  (e.g. `XadsoKiL_ZTAXtlA2_iLi10ELi20EEEEEE` for `define_static_array({10, 20}).data()`,
+  `XadL_ZTAXtlA2_iLi10ELi20EEEEEE` for a whole-array pointer,
+  `L_ZTAXtlA2_iLi10ELi20EEEE` for a whole-array reference, applying the
+  object's implicit `const` qualification when deciding whether a `cv`
+  conversion is needed; GCC 16.1 diverges by using its non-standard
+  `L_Z<len>_ZTA...E` / `A<N>_K<T>` / non-`so` form, WP-4293). A member pointer
   value converted along a base path is `mc <type> adL <member> E
   <offset> E`, `<offset>` being clang's `getMemberPointerPathAdjustment`
   from the record layouts; when a class on the path has no layout the
@@ -2010,10 +2020,11 @@ std_substitutions.cpp`, `std_cxx11_abi_tag.cpp`, `std_libcxx_spelling.cpp`,
   elements, base subobjects and a union's active member) must be
   externally visible. A pointer's base is visible when it is a
   declaration or function that is not internal, a lifetime-extended
-  temporary whose extending declaration is not internal, or the
-  `type_info` of an externally visible type; a string literal or a
-  constant-evaluation object is not. A pointer to a template parameter
-  object follows that object's linkage. A template parameter object
+  temporary whose extending declaration is not internal, the `type_info` of
+  an externally visible type, or a frozen constant object (`PtrBase::Const`,
+  WP-4293) whose type and embedded values are externally visible (matching
+  `Ast::linkage` and `TuLocalWalk`); a string literal is not. A pointer to a
+  template parameter object follows that object's linkage. A template parameter object
   (`_ZTAX...`) is itself internal when its type or its value is not
   externally visible (`param_object_externally_visible`); codegen then
   emits it `internal` (clang 19 keeps its comdat, clang 22 drops it).

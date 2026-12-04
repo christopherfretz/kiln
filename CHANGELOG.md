@@ -8,6 +8,20 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4293)
+
+- Constant-object pointers and references (`PtrBase::Const`, e.g. P3491R3
+  `std::define_static_array`, `std::define_static_string`,
+  `std::define_static_object`, and `std::meta::reflect_constant_array` +
+  `extract`) used as non-type template arguments (or inside class-type NTTPs
+  and `std::meta::info` reflection literals) now mangle distinctly as Itanium
+  C++ ABI `_ZTA <value>` template parameter objects with `so` subobject paths
+  instead of falling back to `XLi0EE`, and compute external visibility /
+  linkage from the constant object's type and embedded values so equal-content
+  objects share a `linkonce_odr` specialization while distinct objects execute
+  distinct specializations and TU-local element types or embedded pointers stay
+  `internal`. No PCH/BMI format change.
+
 ### Fixed (WP-4225)
 
 - Instantiating an out-of-line static data member definition applies its

@@ -2823,3 +2823,4 @@ the rows that must be MERGED first; rows with the same needs run in parallel.
 | WP-2205 | union paths: a test for `reflect_object` of union members (the path is passed through but untested) | WP-2200 | open |
 | WP-2206 | union paths: the mangler takes the first match outside unions instead of searching; check overlapping `[[no_unique_address]]` members | WP-2200 | open |
 | WP-2207 | union paths: check that the printing of anonymous-union members matches clang | WP-2200 | open |
+| WP-4293 | mangling/wrong-code: distinct constant-object pointers (`PtrBase::Const`, e.g. `define_static_array`/`define_static_string`/`define_static_object`/`reflect_constant_array` + `extract`) as NTTP arguments collided on `XLi0EE` (`crates/kiln_abi/src/mangle.rs`); mangle as Itanium `_ZTA <value>` template parameter objects with `so` subobject paths and compute external visibility/linkage from the constant object's type and embedded values | — | done |
