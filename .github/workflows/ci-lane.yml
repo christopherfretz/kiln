@@ -72,8 +72,7 @@ jobs:
   # codegen group also reruns the KILN_ORACLE-dependent targets with clang 19
   # (`--oracle-only --step unit`): its test binaries are already built.
   # The quick lane runs only the `xtask` group (the harness's own tests,
-  # about 6 minutes), on aarch64 only: `quick` is a second axis of one
-  # value, and the excludes drop the other groups when it is "true".
+  # about 6 minutes), on aarch64 only; the last list is the full run's.
   unit:
     name: unit ${{ matrix.group }}
     if: ${{ !inputs.quick || inputs.runner == 'ubuntu-24.04-arm' }}
@@ -85,11 +84,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [xtask, codegen, rest]
-        quick: ["${{ inputs.quick }}"]
-        exclude:
-          - { quick: "true", group: codegen }
-          - { quick: "true", group: rest }
+        group: ${{ fromJSON(inputs.quick && '["xtask"]' || '["xtask", "codegen", "rest"]') }}
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/kiln-ci

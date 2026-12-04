@@ -903,15 +903,23 @@ mod ci_tests {
     /// GitHub CI runs every unit group: the matrix of the `unit` job in
     /// `.github/workflows/ci-lane.yml` names exactly [`UNIT_GROUPS`] and
     /// `rest`, so no group of `cargo test --workspace` silently drops out.
+    /// The line is `group: ${{ fromJSON(inputs.quick && '<quick>' ||
+    /// '<full>') }}` (WP-4416): the full run's list is the last one, and
+    /// the quick lane's is `xtask` alone.
     #[test]
     fn workflow_lists_the_unit_groups() {
         let path = util::repo_root().join(".github/workflows/ci-lane.yml");
         let yml = std::fs::read_to_string(&path).unwrap();
         let line = yml
             .lines()
-            .find_map(|l| l.trim().strip_prefix("group: ["))
-            .expect("ci-lane.yml has a `group: [...]` matrix line");
-        let mut listed: Vec<&str> = line.trim_end_matches(']').split(',').map(str::trim).collect();
+            .find_map(|l| l.trim().strip_prefix("group: ${{ fromJSON(inputs.quick && '"))
+            .expect("ci-lane.yml has a `group: ${{ fromJSON(inputs.quick && ...) }}` matrix line");
+        // `<quick>`, ` || `, `<full>`, `) }}`
+        let parts: Vec<&str> = line.split('\'').collect();
+        assert_eq!(parts.len(), 4, "{line}");
+        assert_eq!(parts[0], r#"["xtask"]"#, "the quick lane's unit groups");
+        let full = parts[2].trim_start_matches('[').trim_end_matches(']');
+        let mut listed: Vec<&str> = full.split(',').map(|g| g.trim().trim_matches('"')).collect();
         listed.sort_unstable();
         let mut want: Vec<&str> = UNIT_GROUPS.iter().map(|&(g, _)| g).collect();
         want.push(UNIT_REST);
