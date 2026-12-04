@@ -2258,14 +2258,13 @@ impl Preprocessor<'_, '_> {
         if import {
             self.mark_import_once(r.file, ri, false);
         }
-        self.enter_included_file(&r, name.tok.span.lo, ft.tok.span.lo, system, extern_c, ri);
+        self.enter_included_file(&req, &r, system, extern_c, ri);
     }
 
     fn enter_included_file(
         &mut self,
+        req: &IncludeRequest,
         r: &ResolvedInclude,
-        from: Loc,
-        inc: Loc,
         system: bool,
         extern_c: bool,
         ri: u32,
@@ -2285,7 +2284,16 @@ impl Preprocessor<'_, '_> {
                 crate::record::Provenance::EMPTY
             };
         self.include_depth += 1;
-        self.push_file(r.file, Some(from), Some(inc), r.lookup_index, system, extern_c);
+        let spelling = self.recorded_header_spelling(req, r.file);
+        self.note_header_include_spelling(spelling.is_some());
+        self.push_file_as(
+            r.file,
+            Some(req.directive_span.lo),
+            Some(req.name_span.lo),
+            r.lookup_index,
+            (system, extern_c),
+            spelling.as_ref(),
+        );
         if let Some(Frame::File(f)) = self.frames.last_mut() {
             f.forced_include = forced_include;
             f.base_prov = child_base;

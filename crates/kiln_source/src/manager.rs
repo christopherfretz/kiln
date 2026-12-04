@@ -680,6 +680,9 @@ struct FileRange {
     /// The `#include` that entered this inclusion; invalid for a buffer's
     /// own range.
     included_from: Loc,
+    /// The captured source spellings of a module-file inclusion.
+    spelling: Option<u32>,
+    gcc_spelling: Option<u32>,
 }
 
 /// Whether a location is in a user or a system header (clang
@@ -701,6 +704,44 @@ impl FileKind {
     /// `System` or `ExternCSystem`.
     pub const fn is_system(self) -> bool {
         !matches!(self, FileKind::User)
+    }
+}
+
+/// A builtin that uses the spelling of a physical source file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SourcePathUse {
+    /// The `__FILE__` macro.
+    FileMacro,
+    /// The `__FILE_NAME__` macro.
+    FileNameMacro,
+    /// The `__builtin_FILE()` expression.
+    FileBuiltin,
+    /// The `__builtin_FILE_NAME()` expression.
+    FileNameBuiltin,
+    /// The file field of `__builtin_source_location()`.
+    SourceLocation,
+}
+
+impl SourcePathUse {
+    /// The builtin whose result can change with the spelling.
+    pub fn spelling(self) -> &'static str {
+        match self {
+            Self::FileMacro => "__FILE__",
+            Self::FileNameMacro => "__FILE_NAME__",
+            Self::FileBuiltin => "__builtin_FILE",
+            Self::FileNameBuiltin => "__builtin_FILE_NAME",
+            Self::SourceLocation => "__builtin_source_location",
+        }
+    }
+
+    /// Whether the builtin reads only the last path component.
+    pub fn basename(self) -> bool {
+        matches!(self, Self::FileNameMacro | Self::FileNameBuiltin)
+    }
+
+    /// Whether the builtin honors the GCC source path style.
+    pub fn uses_gcc_style(self) -> bool {
+        !matches!(self, Self::FileMacro | Self::FileNameMacro)
     }
 }
 
@@ -794,6 +835,8 @@ pub struct SourceManager {
     empty_macros: RwLock<Vec<Span>>,
     /// Outermost invocation starts for macros that produced parser tokens.
     macro_output: RwLock<crate::fx::FxHashSet<Loc>>,
+    /// Actual source path observations used while validating header units.
+    source_path_uses: Mutex<FxHashMap<FileId, u8>>,
     /// The first file location after the prefix of a restored snapshot.
     restored_file_end: u32,
     /// Sorted raw base [`Loc`]s (`FileRange::start` or expansion `Entry::base`)
@@ -1246,6 +1289,7 @@ impl SourceManager {
             range_boundaries: RwLock::new(RangeBoundaryIndex::default()),
             empty_macros: RwLock::new(Vec::new()),
             macro_output: RwLock::default(),
+            source_path_uses: Mutex::default(),
             restored_file_end: 0,
             partial_bases: RwLock::new(Vec::new()),
         }
@@ -1421,10 +1465,18 @@ impl SourceManager {
     ///   gives `/p/inc/x.h`). The main file and a `#line` name are kept as
     ///   written.
     pub fn presumed_file_name(&self, p: &PresumedLoc<'_>, loc: Loc) -> String {
-        let gcc = self.source_path_style() == SourcePathStyle::Gcc
-            && p.file_name == self.file_name(p.file)
-            && self.include_loc(loc).is_valid();
-        if gcc { self.gcc_file_name(p.file) } else { p.file_name.to_owned() }
+        if self.source_path_style() == SourcePathStyle::Gcc
+            && let Some((range, _)) = self.find_range(self.expansion_loc(loc))
+            && p.file_name == self.range_file_name(range)
+        {
+            if let Some(name) = range.gcc_spelling.and_then(|id| self.presumed_names.get(id)) {
+                return name.to_string();
+            }
+            if range.included_from.is_valid() {
+                return self.gcc_file_name(p.file);
+            }
+        }
+        p.file_name.to_owned()
     }
 
     // ----- buffers -------------------------------------------------------
@@ -2269,6 +2321,8 @@ impl SourceManager {
             len: (end - start - 1) as u32,
             file: FileId(idx),
             included_from: Loc::INVALID,
+            spelling: None,
+            gcc_spelling: None,
         });
         alloc.next_file = end;
         Ok(FileId(idx))
@@ -2345,6 +2399,8 @@ impl SourceManager {
             len,
             file: id,
             included_from: Loc::INVALID,
+            spelling: None,
+            gcc_spelling: None,
         });
         let name_override = (*name != *f.name).then_some(name);
         let _ = f.loaded.set(LoadedEntry { start: start as u32, len, origin, name: name_override });
@@ -2372,6 +2428,24 @@ impl SourceManager {
         file: FileId,
         included_from: Loc,
     ) -> Result<Loc, LocSpaceExhausted> {
+        self.add_inclusion_as(file, included_from, None)
+    }
+
+    /// Allocates an inclusion of the existing file buffer with optional
+    /// spellings captured by a module producer. An invalid
+    /// `included_from` creates a separate range without an include stack.
+    ///
+    /// # Errors
+    /// The file location space is exhausted.
+    ///
+    /// # Panics
+    /// The file does not belong to this manager or is identify-only.
+    pub fn add_inclusion_as(
+        &self,
+        file: FileId,
+        included_from: Loc,
+        spelling: Option<(&str, Option<&str>)>,
+    ) -> Result<Loc, LocSpaceExhausted> {
         let f = self.file(file);
         assert!(f.is_loaded(), "add_inclusion on identify-only {file:?}");
         let len = f.len();
@@ -2381,7 +2455,20 @@ impl SourceManager {
         if end > FILE_SPACE_END {
             return Err(LocSpaceExhausted);
         }
-        self.ranges.push(FileRange { start: start as u32, len, file, included_from });
+        let (spelling, gcc_spelling) = spelling.map_or((None, None), |(name, gcc_name)| {
+            (
+                Some(self.presumed_names.push(name.into())),
+                gcc_name.map(|n| self.presumed_names.push(n.into())),
+            )
+        });
+        self.ranges.push(FileRange {
+            start: start as u32,
+            len,
+            file,
+            included_from,
+            spelling,
+            gcc_spelling,
+        });
         alloc.next_file = end;
         Ok(Loc(start as u32))
     }
@@ -3243,7 +3330,10 @@ impl SourceManager {
     /// number and file name adjusted by the last `#line` directive at or
     /// before it. A line number that would exceed `u32::MAX` saturates.
     pub fn presumed_line_col(&self, loc: Loc) -> Option<PresumedLoc<'_>> {
-        let (file, f, off) = self.find_file(self.expansion_loc(loc))?;
+        let (range, off) = self.find_range(self.expansion_loc(loc))?;
+        let file = range.file;
+        let f = self.file(file);
+        let name = self.range_file_name(range);
         let wd = self.work_dir();
         if !f.available(wd) {
             return None;
@@ -3254,9 +3344,9 @@ impl SourceManager {
             dirs.partition_point(|d| d.offset <= off).checked_sub(1).map(|i| dirs[i])
         };
         let Some(d) = directive else {
-            return Some(PresumedLoc { file, file_name: f.name(), line, col });
+            return Some(PresumedLoc { file, file_name: name, line, col });
         };
-        let file_name = d.name.and_then(|n| self.presumed_names.get(n)).map_or(f.name(), |n| &**n);
+        let file_name = d.name.and_then(|n| self.presumed_names.get(n)).map_or(name, |n| &**n);
         Some(PresumedLoc {
             file,
             file_name,
@@ -3265,6 +3355,33 @@ impl SourceManager {
             line: d.new_line.saturating_add(line.saturating_sub(d.phys_line)),
             col,
         })
+    }
+
+    /// Records a builtin's observation at its actual location, including
+    /// the caller's location when a source-location default is used.
+    pub fn note_source_path_use(&self, loc: Loc, use_: SourcePathUse) {
+        let Some((r, _)) = self.find_range(self.expansion_loc(loc)) else { return };
+        if self.presumed_line_col(loc).is_some_and(|p| p.file_name == self.range_file_name(r)) {
+            *lock(&self.source_path_uses).entry(r.file).or_default() |= 1 << (use_ as u8);
+        }
+    }
+
+    /// The builtins that observed the physical spelling of `file` in this run.
+    pub fn source_path_uses(&self, file: FileId) -> impl Iterator<Item = SourcePathUse> {
+        use SourcePathUse::{
+            FileBuiltin, FileMacro, FileNameBuiltin, FileNameMacro, SourceLocation,
+        };
+        let bits = lock(&self.source_path_uses).get(&file).copied().unwrap_or(0);
+        [FileMacro, FileNameMacro, FileBuiltin, FileNameBuiltin, SourceLocation]
+            .into_iter()
+            .filter(move |&use_| bits & (1 << (use_ as u8)) != 0)
+    }
+
+    fn range_file_name(&self, range: FileRange) -> &str {
+        range
+            .spelling
+            .and_then(|id| self.presumed_names.get(id))
+            .map_or_else(|| self.file_name(range.file), |name| &**name)
     }
 }
 

@@ -471,6 +471,13 @@ impl MiOpt {
     }
 }
 
+/// Where to start an `#include_next` lookup in a header replay's log.
+#[derive(Clone, Copy)]
+pub(crate) enum ReplayLookup {
+    Live,
+    Recorded(Option<u32>),
+}
+
 /// A buffer being lexed.
 #[allow(clippy::struct_excessive_bools)]
 pub(crate) struct FileFrame<'a> {
@@ -488,6 +495,8 @@ pub(crate) struct FileFrame<'a> {
     pub(crate) conds: Vec<Cond>,
     /// Search-path index the file was found at (for `#include_next`).
     pub(crate) lookup: Option<u32>,
+    /// The producer's index for the same include in its recorded unit.
+    pub(crate) replay_lookup: ReplayLookup,
     pub(crate) system: bool,
     /// An `extern "C"` system header (implies `system`).
     pub(crate) extern_c: bool,
@@ -1400,6 +1409,18 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
         system: bool,
         extern_c: bool,
     ) {
+        self.push_file_as(file, from, inc, lookup, (system, extern_c), None);
+    }
+
+    pub(crate) fn push_file_as(
+        &mut self,
+        file: FileId,
+        from: Option<Loc>,
+        inc: Option<Loc>,
+        lookup: Option<u32>,
+        (system, extern_c): (bool, bool),
+        spelling: Option<&crate::modules::RecordedHeaderSpelling>,
+    ) {
         self.suspend_macro_history();
         crate::profile::count!(files_entered);
         if self.entered.contains(&file) {
@@ -1409,7 +1430,13 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
         // the end of its expansion. If location space is exhausted the
         // inclusion lexes in the buffer's own range (no include stack in
         // its diagnostics) rather than failing.
-        let base = inc.and_then(|at| self.sm.add_inclusion(file, self.sm.expansion_loc(at)).ok());
+        let name = spelling.map(|s| (s.name.as_str(), s.gcc_name.as_deref()));
+        let base = if inc.is_some() || name.is_some() {
+            let at = inc.map_or(Loc::INVALID, |at| self.sm.expansion_loc(at));
+            self.sm.add_inclusion_as(file, at, name).ok()
+        } else {
+            None
+        };
         let base = base.unwrap_or_else(|| {
             if inc.is_some()
                 && let Some(r) = self.record.as_deref_mut()
@@ -1447,6 +1474,8 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
             pend: TokFlags::empty(),
             conds: Vec::new(),
             lookup,
+            replay_lookup: spelling
+                .map_or(ReplayLookup::Live, |s| ReplayLookup::Recorded(s.lookup_index)),
             system,
             extern_c,
             marker_depth: 0,
@@ -1521,7 +1550,6 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
             return PpItem::Token(t);
         }
         let t = self.lex().tok;
-        self.note_header_source_loc_expr(t.kind);
         if self.record.is_some() && t.span.lo.is_macro() && t.kind != TokKind::Eof {
             self.sm.record_macro_output(t.span.lo);
         }

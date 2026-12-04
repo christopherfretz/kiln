@@ -3705,9 +3705,10 @@ fn header_unit_reuse_checks_root_classification_in_same_context() {
 }
 
 #[test]
-fn header_unit_reuse_checks_observed_clang_include_spelling() {
+fn header_unit_replay_keeps_the_artifacts_source_spelling() {
     let d = scratch("header-unit-clang-path-queries");
     std::fs::create_dir(d.join("inc")).unwrap();
+    std::fs::create_dir(d.join("different")).unwrap();
     std::fs::write(d.join("hu.h"), "#include <dep.h>\n").unwrap();
     std::fs::write(
         d.join("m.cppm"),
@@ -3732,17 +3733,22 @@ fn header_unit_reuse_checks_observed_clang_include_spelling() {
     for (observer, expected, helper_include) in [
         ("__FILE__", "inc/dep.h", ""),
         ("__builtin_FILE()", "inc/dep.h", ""),
+        (
+            "source<int>()",
+            "inc/dep.h",
+            "template<class T> constexpr const char *source() { return __builtin_FILE(); }\n",
+        ),
         ("source()", "inc/dep.h", textual.as_str()),
         ("source()", "inc/dep.h", header_import.as_str()),
         ("source()", "inc/dep.h", "import provider;\n"),
         ("__FILE_NAME__", "dep.h", ""),
         ("__builtin_FILE_NAME()", "dep.h", ""),
+        ("\"unchanged\"", "unchanged", "#include <source_location>\n"),
     ] {
-        std::fs::write(
-            d.join("inc/dep.h"),
-            format!("{helper_include}inline constexpr const char *origin = {observer};\n"),
-        )
-        .unwrap();
+        let dependency =
+            format!("{helper_include}inline constexpr const char *origin = {observer};\n");
+        std::fs::write(d.join("inc/dep.h"), &dependency).unwrap();
+        std::fs::write(d.join("different/dep.h"), &dependency).unwrap();
         ok(&d, &["-Iinc//", provider, "-fmodule-header", "hu.h"]);
         ok(
             &d,
@@ -3752,27 +3758,90 @@ fn header_unit_reuse_checks_observed_clang_include_spelling() {
             std::fs::write(
                 d.join("u.cpp"),
                 format!(
-                    "{imports}static_assert(__builtin_strcmp(captured, \"{expected}\") == 0);\n"
+                    "{imports}static_assert(__builtin_strcmp(captured, \"{expected}\") == 0);\n\
+                     static_assert(__builtin_strcmp(origin, \"{expected}\") == 0);\n"
                 ),
             )
             .unwrap();
             ok(&d, &[&use_args[..], &["-Iinc/"]].concat());
-            let args = [&use_args[..], &[abs_inc.as_str()]].concat();
-            if expected == "dep.h" {
-                ok(&d, &args);
-            } else {
-                std::fs::write(d.join("u.cpp"), imports).unwrap();
-                let output = kiln(&d, &args);
-                assert_eq!(output.code, 1, "{observer}: {imports:?}: {}", output.stderr);
+            ok(&d, &[&use_args[..], &[abs_inc.as_str()]].concat());
+            std::fs::write(d.join("u.cpp"), imports).unwrap();
+            let output = kiln(&d, &[&use_args[..], &["-Idifferent"]].concat());
+            assert_eq!(output.code, 1, "{observer}: {imports:?}: {}", output.stderr);
+            assert!(
+                output.stderr.contains("conflicting preprocessing inputs")
+                    && output.stderr.contains("#include \"dep.h\": earlier ")
+                    && output.stderr.contains(", now "),
+                "{}",
+                output.stderr
+            );
+        }
+    }
+}
+
+#[test]
+fn source_header_unit_compares_only_observed_file_spellings() {
+    let d = scratch("header-unit-observed-source-spelling");
+    std::fs::create_dir(d.join("inc")).unwrap();
+    std::fs::write(d.join("hu.h"), "#include <dep.h>\n").unwrap();
+    std::fs::write(d.join("m.cppm"), "export module m;\nimport \"hu.h\";\n").unwrap();
+    let abs_inc = format!("-I{}", d.join("inc").display());
+    for (source, observer) in [
+        ("#include <source_location>\n", None),
+        ("inline constexpr const char *path = __FILE__;\n", Some("__FILE__")),
+        (
+            "template<class T> const char *path() { return __builtin_FILE(); }\n",
+            Some("__builtin_FILE"),
+        ),
+    ] {
+        std::fs::write(d.join("inc/dep.h"), source).unwrap();
+        ok(&d, &["-Iinc", "--precompile", "m.cppm", "-o", "m.pcm"]);
+        for imports in ["import m;\nimport \"hu.h\";\n", "import \"hu.h\";\nimport m;\n"] {
+            std::fs::write(d.join("u.cpp"), imports).unwrap();
+            let output = kiln(&d, &[&abs_inc, "-fsyntax-only", "-fmodule-file=m=m.pcm", "u.cpp"]);
+            if let Some(observer) = observer {
+                assert_eq!(output.code, 1, "{source}: {imports:?}: {}", output.stderr);
                 assert!(
-                    output.stderr.contains("conflicting preprocessing inputs")
-                        && output.stderr.contains("#include \"dep.h\": earlier ")
-                        && output.stderr.contains(", now "),
+                    output.stderr.contains(&format!("source spelling observed by {observer}")),
                     "{}",
                     output.stderr
                 );
+            } else {
+                assert_eq!(output.code, 0, "{imports:?}: {}", output.stderr);
             }
         }
+    }
+}
+
+#[test]
+fn header_unit_capsule_compares_spellings_of_new_live_dependencies() {
+    let d = scratch("header-unit-live-dependency-spelling");
+    std::fs::create_dir(d.join("inc")).unwrap();
+    std::fs::write(d.join("hu.h"), "#include <dep.h>\n").unwrap();
+    std::fs::write(d.join("inc/dep.h"), "inline constexpr const char *origin = \"old\";\n")
+        .unwrap();
+    ok(&d, &["-Iinc", "-fmodule-header", "hu.h"]);
+
+    std::fs::write(d.join("inc/dep.h"), "#include <fresh.h>\n").unwrap();
+    std::fs::write(d.join("inc/fresh.h"), "inline constexpr const char *origin = __FILE__;\n")
+        .unwrap();
+    std::fs::write(d.join("m.cppm"), "export module m;\nimport \"hu.h\";\n").unwrap();
+    ok(&d, &["-Iinc", "-fmodule-file=hu.pcm", "--precompile", "m.cppm"]);
+    let abs_inc = format!("-I{}", d.join("inc").display());
+
+    for imports in ["import m;\nimport \"hu.h\";\n", "import \"hu.h\";\nimport m;\n"] {
+        std::fs::write(d.join("u.cpp"), imports).unwrap();
+        let output = kiln(
+            &d,
+            &[&abs_inc, "-fsyntax-only", "-fmodule-file=hu.pcm", "-fmodule-file=m=m.pcm", "u.cpp"],
+        );
+        assert_eq!(output.code, 1, "{imports:?}: {}", output.stderr);
+        assert!(
+            output.stderr.contains("#include \"fresh.h\"")
+                && output.stderr.contains("source spelling observed by __FILE__"),
+            "{}",
+            output.stderr
+        );
     }
 }
 
@@ -3783,7 +3852,13 @@ fn header_unit_input_comparison_keeps_requested_include_spelling() {
     std::fs::write(d.join("hu.h"), "#include <dep.h>\n").unwrap();
     std::fs::write(
         d.join("inc/dep.h"),
-        "inline constexpr const char *origin = __builtin_FILE();\ninline constexpr int value = 5;\n",
+        "#include \"leaf.h\"\ninline constexpr const char *origin = __builtin_FILE();\n\
+         inline constexpr int value = 5;\n",
+    )
+    .unwrap();
+    std::fs::write(
+        d.join("inc/leaf.h"),
+        "inline constexpr const char *leaf_origin = __builtin_FILE();\n",
     )
     .unwrap();
     let style = "-fkiln-source-path-style=gcc";
@@ -3801,7 +3876,8 @@ fn header_unit_input_comparison_keeps_requested_include_spelling() {
     for imports in ["import m;\nimport \"hu.h\";\n", "import \"hu.h\";\nimport m;\n"] {
         let source = format!(
             "{imports}static_assert(__builtin_strcmp(origin, \"inc//dep.h\") == 0);\n\
-             static_assert(__builtin_strcmp(captured, \"inc//dep.h\") == 0);\n"
+             static_assert(__builtin_strcmp(captured, \"inc//dep.h\") == 0);\n\
+             static_assert(__builtin_strcmp(leaf_origin, \"inc//leaf.h\") == 0);\n"
         );
         std::fs::write(d.join("u.cpp"), source).unwrap();
         let mut args = [
@@ -3814,12 +3890,8 @@ fn header_unit_input_comparison_keeps_requested_include_spelling() {
         ];
         ok(&d, &args);
 
-        std::fs::write(d.join("u.cpp"), imports).unwrap();
         args[0] = "-Iinc/";
-        let o = kiln(&d, &args);
-        assert_eq!(o.code, 1, "{imports:?}: {}", o.stderr);
-        let want = "fatal error: header unit \"hu.h\" has conflicting preprocessing inputs";
-        assert!(o.stderr.lines().any(|line| line.contains(want)), "{imports:?}: {}", o.stderr);
+        ok(&d, &args);
     }
 }
 

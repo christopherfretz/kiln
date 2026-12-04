@@ -1553,16 +1553,21 @@ clang's spellings (spec/driver.md, "Modules"):
   requires the same primary buffer and header classification. Each
   textual inclusion must find the same buffer and classification too.
   A different search rank is permitted when subsequent `#include_next`
-  lookups from the new rank also agree. Alternate spellings of the same
-  file are equivalent unless a source-location builtin can observe the
-  differing name. A semantic source-location builtin can observe the
-  name of another file through a default argument, so that unit checks
-  all its file spellings. This includes defaults supplied by imported
-  header units, and named imports can supply defaults without
-  preprocessing evidence. File-name builtins that return only the
-  basename compare only that part. Explicit GCC source-path mode also compares
-  the requested spelling because its source-location builtins can
-  distinguish paths such as `inc//dep.h` and `inc/dep.h`.
+  lookups from the new rank also agree. Replay uses the capsule's recorded
+  source spelling for its primary header and for each textual include
+  that finds the recorded file and bytes. Imports of the same artifact
+  therefore agree on those spellings even when the resolver spells a
+  search directory differently. They still compare the selected files,
+  their classification, and the query answers. Dependencies entered live
+  without a matching capsule entry still use their live spellings. A
+  spelling difference matters when a file-name macro or source-location
+  builtin observed that file. A default argument that obtains the caller's
+  location observes the caller's file. Merely including
+  `<source_location>` does not observe the includer's file. Basename
+  builtins compare just the basename. Under GCC source-path mode, the
+  semantic builtins use the recorded requested spelling, which can
+  distinguish `inc//dep.h` from `inc/dep.h`. A conflict note names the
+  builtin that observed the spelling.
   `__has_include`, `__has_include_next`, and `__has_embed` compare their answers.
   `#embed` compares the bytes inserted. These checks include nested
   header units.

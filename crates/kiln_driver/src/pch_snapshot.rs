@@ -293,7 +293,8 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// version 244 (WP-4308 on top of 243) the `sema_duplicate_attribute`
 /// diagnostic id (GNU `error` / `warning` attributes kept as `ErrorAttr`).
 /// version 245 (WP-4194 on top of 244) the header-unit input conflict diagnostic.
-pub(crate) const FORMAT_VERSION: u32 = 245;
+/// version 247 (WP-4194) captured source spellings for header-unit file ranges.
+pub(crate) const FORMAT_VERSION: u32 = 247;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

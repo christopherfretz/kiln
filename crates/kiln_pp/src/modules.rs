@@ -22,7 +22,7 @@ use crate::callbacks::ModuleFileRead;
 use crate::directive::Dir;
 use crate::include::{EmbedData, EmbedRequest, IncludeKind, IncludeRequest, ResolvedInclude};
 use crate::macros::{MacroDef, MacroTable, SymMap};
-use crate::preprocessor::{Frame, Marker, Preprocessor};
+use crate::preprocessor::{Frame, Marker, Preprocessor, ReplayLookup};
 
 pub(crate) mod capsule_inputs;
 mod header_unit;
@@ -496,7 +496,6 @@ struct HeaderInputs {
     /// The external header-unit capsule, when its primary text matched.
     capsule: Option<HeaderArtifact>,
     macros: Rc<header_unit::MacroInputs>,
-    paths: Rc<header_unit::PathInputs>,
     lookups: Rc<Vec<HeaderLookup>>,
 }
 
@@ -529,9 +528,27 @@ impl HeaderArtifact {
 
 type IncludeResolution = (ResolvedInclude, Option<String>);
 
+/// The spelling and search rank of a file in a header-unit capsule.
+pub(crate) struct RecordedHeaderSpelling {
+    pub(crate) name: String,
+    pub(crate) gcc_name: Option<String>,
+    pub(crate) lookup_index: Option<u32>,
+}
+
+#[derive(Debug)]
+enum HeaderIncludeSpelling {
+    NotEntered,
+    Live,
+    Recorded,
+}
+
 #[derive(Debug)]
 enum HeaderLookup {
-    Include(IncludeRequest, Option<IncludeResolution>),
+    Include {
+        request: IncludeRequest,
+        resolution: Option<IncludeResolution>,
+        spelling: HeaderIncludeSpelling,
+    },
     Embed(EmbedRequest, Option<Vec<u8>>),
     HeaderImport(String, HeaderFile),
     ModuleImport(String, Option<PathBuf>),
@@ -1116,7 +1133,6 @@ impl Preprocessor<'_, '_> {
         if self.in_header_unit() {
             let path = self.module_buffer(key).is_none().then(|| self.find_module(key)).flatten();
             self.note_header_lookup(HeaderLookup::ModuleImport(key.to_owned(), path));
-            self.note_header_imported_paths(None);
         }
         if self.already_built(key, span) {
             return;
@@ -1637,6 +1653,12 @@ impl Preprocessor<'_, '_> {
             self.emit(Diag::new(DiagId::pp_module_file_not_found, span).arg(path));
             return;
         };
+        if header.is_some() {
+            let r = &mut self.modules.as_mut().expect("header replay").replays[i];
+            r.ids[0] = Some(file);
+            r.index.insert(file, 0);
+            r.files[0].2 = None;
+        }
         self.begin_unit(key, header.is_some(), file, span, Some(i));
         if let Some(c) = carried {
             self.set_unit_carried(c);
@@ -1807,7 +1829,11 @@ impl Preprocessor<'_, '_> {
     pub(crate) fn resolve_include(&mut self, req: &IncludeRequest) -> Option<IncludeResolution> {
         let res = self.resolve_include_in(self.unit_ctx(), req);
         if self.in_header_unit() {
-            self.note_header_lookup(HeaderLookup::Include(req.clone(), res.clone()));
+            self.note_header_lookup(HeaderLookup::Include {
+                request: req.clone(),
+                resolution: res.clone(),
+                spelling: HeaderIncludeSpelling::NotEntered,
+            });
         }
         res
     }
@@ -1897,8 +1923,71 @@ impl Preprocessor<'_, '_> {
         Some((result, requested))
     }
 
+    /// For an include that resolves to the capsule's unchanged file,
+    /// keep the spelling captured by the header-unit producer. Lookup
+    /// and file contents still come from the live or enclosing resolver.
+    pub(crate) fn recorded_header_spelling(
+        &mut self,
+        req: &IncludeRequest,
+        file: FileId,
+    ) -> Option<RecordedHeaderSpelling> {
+        if !self.in_header_unit() {
+            return None;
+        }
+        let m = self.modules.as_ref()?;
+        let i = (*m.unit_replay.last()?)?;
+        let r = &m.replays[i];
+        let mut key = include_key(r.includer(req.includer), req);
+        if matches!(req.kind, IncludeKind::IncludeNext)
+            && let ReplayLookup::Recorded(rank) = self.cur_file_ref()?.replay_lookup
+        {
+            key.lookup_from = rank;
+        }
+        let hit = r.includes.get(&key)?.as_ref()?.clone();
+        if self.replay_file(i, hit.file)? != file {
+            return None;
+        }
+        let r = &self.modules.as_ref()?.replays[i];
+        let gcc_name = if self.sm.source_path_style() == kiln_source::SourcePathStyle::Gcc {
+            self.recorded_header_gcc_name(req, &hit, &r.files[hit.file as usize].1)
+        } else {
+            None
+        };
+        Some(RecordedHeaderSpelling {
+            name: r.files.get(hit.file as usize)?.0.clone(),
+            gcc_name,
+            lookup_index: hit.lookup_index,
+        })
+    }
+
+    /// Reconstruct the GCC spelling from the producer's requested path.
+    /// A quoted include relative to its includer inherits that file's
+    /// recorded directory. A system path can use a shorter canonical name.
+    fn recorded_header_gcc_name(
+        &self,
+        req: &IncludeRequest,
+        hit: &IncludeHit,
+        disk_path: &str,
+    ) -> Option<String> {
+        let (path, system) = if req.name.starts_with('/') {
+            (req.name.clone(), false)
+        } else if !req.angled && hit.lookup_index.is_none() && req.includer.is_some() {
+            let parent = self.cur_file_ref()?;
+            let loc = self.sm.presumed_line_col(parent.base)?;
+            let name = self.sm.presumed_file_name(&loc, parent.base);
+            let dir = name.rfind('/').map_or("", |i| &name[..=i]);
+            (format!("{dir}{}", req.name), parent.system)
+        } else {
+            (hit.path.clone()?, hit.system)
+        };
+        if system && !disk_path.is_empty() && disk_path.len() < path.len() {
+            return Some(disk_path.to_owned());
+        }
+        Some(path)
+    }
+
     #[inline]
-    fn in_header_unit(&self) -> bool {
+    pub(crate) fn in_header_unit(&self) -> bool {
         self.modules
             .as_ref()
             .and_then(|m| m.building.last())
@@ -1911,6 +2000,24 @@ impl Preprocessor<'_, '_> {
             m.header_inputs.get_mut(key)
         }) {
             Rc::get_mut(&mut inputs.lookups).expect("active header inputs are unique").push(lookup);
+        }
+    }
+
+    pub(crate) fn note_header_include_spelling(&mut self, recorded: bool) {
+        if !self.in_header_unit() {
+            return;
+        }
+        if let Some(inputs) = self.modules.as_mut().and_then(|m| {
+            let key = m.building.last()?;
+            m.header_inputs.get_mut(key)
+        }) && let Some(HeaderLookup::Include { spelling, .. }) =
+            Rc::get_mut(&mut inputs.lookups).expect("active header inputs are unique").last_mut()
+        {
+            *spelling = if recorded {
+                HeaderIncludeSpelling::Recorded
+            } else {
+                HeaderIncludeSpelling::Live
+            };
         }
     }
 
@@ -2013,7 +2120,6 @@ impl Preprocessor<'_, '_> {
                 return;
             }
             let state = self.modules.as_ref().and_then(|m| m.header_files_state.get(&key)).cloned();
-            self.note_header_imported_paths(Some(&key));
             self.apply_header_macros(&defs, span.lo);
             if let Some((entered, once)) = state {
                 self.import_entered.extend(entered);
@@ -2036,7 +2142,6 @@ impl Preprocessor<'_, '_> {
                     builtin: None,
                     capsule: capsule.as_ref().map(|(artifact, _)| artifact.clone()),
                     macros: Rc::default(),
-                    paths: Rc::new(header_unit::PathInputs::new(self.interner)),
                     lookups: Rc::default(),
                 },
             );
@@ -2182,6 +2287,10 @@ impl Preprocessor<'_, '_> {
             }
             (inputs.source.system, inputs.source.extern_c)
         });
+        let spelling = replay.filter(|_| header).and_then(|i| {
+            let (name, _, _) = m.replays.get(i)?.files.first()?;
+            Some(RecordedHeaderSpelling { name: name.clone(), gcc_name: None, lookup_index: None })
+        });
         m.building.push(key.clone());
         m.unit_replay.push(replay);
         let module = m.module.take();
@@ -2212,7 +2321,7 @@ impl Preprocessor<'_, '_> {
         self.define_builtins();
         self.reconcile_macro_history();
         self.queue(Marker::UnitBegin { key, header, span, carried: None, image: None });
-        self.push_file(file, Some(span.lo), None, None, system, extern_c);
+        self.push_file_as(file, Some(span.lo), None, None, (system, extern_c), spelling.as_ref());
         self.mark_macro_history_import();
         if let Some(Frame::File(f)) = self.frames.last_mut() {
             f.unit = Some(Box::new(save));
@@ -2323,9 +2432,6 @@ impl Preprocessor<'_, '_> {
                         .finish();
                 }
             }
-        }
-        if save.header {
-            self.note_header_imported_paths(Some(&save.key));
         }
         self.apply_header_macros(&exported, save.import_loc);
         self.reconcile_macro_history();

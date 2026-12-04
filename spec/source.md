@@ -252,6 +252,13 @@ WP-1262):
   source-location builtins and `source_location_of`: `p.file_name` under
   `Clang`; under `Gcc` the `gcc_file_name` of a file reached through
   `#include` whose presumed name is not a `#line` one, else `p.file_name`.
+  A header-unit capsule can supply per-range spellings through
+  `add_inclusion_as`. These give both the presumed name and the optional
+  GCC name while preserving the physical buffer and byte offsets.
+  A `#line` filename overrides both spellings.
+  `note_source_path_use` records the builtin that observed the physical
+  spelling of a file, and `source_path_uses` reports those observations
+  for header-unit input comparisons.
   `#line` keeps the kind. kiln_diag suppresses warnings located in system
   headers (spec/diag.md §5.4).
 
@@ -786,7 +793,9 @@ derive it. The field classification tables are at the impls
   names, presumed names, file kinds, include-guard suggestions, gcc
   spellings and the allocation frontiers are written as they are, so every
   `FileId` and `Loc` is unchanged and content added after the restore gets
-  the ids and locations it would have got in the original.
+  the ids and locations it would have got in the original. This includes
+  any captured spelling on an inclusion range. The file-name observations
+  used while comparing header-unit import contexts are transient.
 - **File text is not stored.** A buffer read from disk is written as its
   path and the content hash of its decoded text and restored as a lazy
   buffer of that path (`Origin::Lazy`, the `add_lazy_file` mechanism): the

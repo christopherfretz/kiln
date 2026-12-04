@@ -195,6 +195,7 @@ Version 244 (WP-4308) adds the `sema_duplicate_attribute` diagnostic id
 travels in the attribute arena like any other).
 
 Version 245 (WP-4194) adds the header-unit input conflict diagnostic.
+Version 247 (WP-4194) records captured source spellings on header-unit file ranges.
 
 ### SCHEMA_HASH and SHAPE_HASH
 

@@ -4,12 +4,13 @@ use std::collections::HashSet;
 use std::rc::Rc;
 
 use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
-use kiln_lex::{Interner, Symbol, TokKind};
+use kiln_lex::{Symbol, TokKind};
 use kiln_source::fx::{FxHashMap, FxHashSet};
-use kiln_source::{FileId, Loc, SourceManager, Span};
+use kiln_source::{FileId, SourceManager, SourcePathStyle, SourcePathUse, Span};
 
 use super::{
-    Ctx, HeaderContext, HeaderFile, HeaderLookup, IncludeResolution, embed_key, include_key,
+    Ctx, HeaderContext, HeaderFile, HeaderIncludeSpelling, HeaderLookup, IncludeResolution,
+    embed_key, include_key,
 };
 use crate::include::{EmbedRequest, IncludeKind, IncludeRequest};
 use crate::macros::{MacroDef, SymMap};
@@ -27,56 +28,6 @@ pub(super) struct MacroInputs {
 impl MacroInputs {
     pub(super) fn finish(&mut self) {
         self.changed = FxHashSet::default();
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-enum PathUse {
-    FileName,
-    FullPath,
-}
-
-/// Source spelling can affect output only where a source-location
-/// builtin observes it. A Sema source-location expression can
-/// observe another file when used as a default argument.
-#[derive(Debug)]
-pub(super) struct PathInputs {
-    file: Symbol,
-    file_name: Symbol,
-    source_location: Symbol,
-    reads: FxHashMap<FileId, PathUse>,
-    sema_read: Option<PathUse>,
-}
-
-impl PathInputs {
-    pub(super) fn new(interner: &Interner) -> Self {
-        Self {
-            file: interner.intern("__builtin_FILE"),
-            file_name: interner.intern("__builtin_FILE_NAME"),
-            source_location: interner.intern("__builtin_source_location"),
-            reads: FxHashMap::default(),
-            sema_read: None,
-        }
-    }
-
-    fn observe(&mut self, file: FileId, path_use: PathUse) {
-        let used = self.reads.entry(file).or_insert(path_use);
-        *used = path_use.max(*used);
-    }
-
-    fn agrees(&self, sm: &SourceManager, file: FileId, old: &str, new: &str) -> bool {
-        if old == new {
-            return true;
-        }
-        match self.reads.get(&file).copied().max(self.sema_read) {
-            None => true,
-            Some(PathUse::FileName) => {
-                let old = sm.remap_macro_path(old);
-                let new = sm.remap_macro_path(new);
-                old.rsplit('/').next() == new.rsplit('/').next()
-            }
-            Some(PathUse::FullPath) => sm.remap_macro_path(old) == sm.remap_macro_path(new),
-        }
     }
 }
 
@@ -119,75 +70,6 @@ impl Preprocessor<'_, '_> {
         Rc::get_mut(&mut inputs.macros)
     }
 
-    pub(crate) fn note_header_file_macro(&mut self, loc: Loc, basename: bool) {
-        if self.in_header_unit() {
-            let path_use = if basename { PathUse::FileName } else { PathUse::FullPath };
-            self.note_header_path_read(loc, path_use);
-        }
-    }
-
-    #[inline]
-    pub(crate) fn note_header_source_loc_expr(&mut self, kind: TokKind) {
-        if !self.in_header_unit() {
-            return;
-        }
-        let TokKind::Identifier(name) = kind else { return };
-        let Some(paths) = self.modules.as_mut().and_then(|m| {
-            m.header_inputs.get_mut(m.building.last()?).map(|inputs| &mut inputs.paths)
-        }) else {
-            return;
-        };
-        let path_use = if name == paths.file || name == paths.source_location {
-            PathUse::FullPath
-        } else if name == paths.file_name {
-            PathUse::FileName
-        } else {
-            return;
-        };
-        let paths = Rc::get_mut(paths).expect("active header inputs are unique");
-        paths.sema_read = paths.sema_read.max(Some(path_use));
-    }
-
-    /// An imported declaration can provide a default argument that
-    /// evaluates in the caller. Named modules may come from images
-    /// without preprocessing evidence for their declarations.
-    pub(super) fn note_header_imported_paths(&mut self, header: Option<&str>) {
-        if !self.in_header_unit() {
-            return;
-        }
-        let Some(m) = self.modules.as_mut() else { return };
-        let read = header
-            .and_then(|key| m.header_inputs.get(key))
-            .map_or(Some(PathUse::FullPath), |inputs| inputs.paths.sema_read);
-        if read.is_none() {
-            return;
-        }
-        if let Some(paths) = m
-            .building
-            .last()
-            .and_then(|key| m.header_inputs.get_mut(key))
-            .map(|inputs| &mut inputs.paths)
-        {
-            let paths = Rc::get_mut(paths).expect("active header inputs are unique");
-            paths.sema_read = paths.sema_read.max(read);
-        }
-    }
-
-    fn note_header_path_read(&mut self, loc: Loc, path_use: PathUse) {
-        let Some(presumed) = self.sm.presumed_line_col(loc) else { return };
-        if presumed.file_name != self.sm.file_name(presumed.file) {
-            // A #line filename wins over the spelling of the lookup.
-            return;
-        }
-        if let Some(paths) = self.modules.as_mut().and_then(|m| {
-            m.header_inputs.get_mut(m.building.last()?).map(|inputs| &mut inputs.paths)
-        }) {
-            Rc::get_mut(paths)
-                .expect("active header inputs are unique")
-                .observe(presumed.file, path_use);
-        }
-    }
-
     /// One unit per physical header. A second resolver context can reuse
     /// the first build when the observed preprocessing inputs agree.
     pub(super) fn check_header_inputs(
@@ -216,19 +98,15 @@ impl Preprocessor<'_, '_> {
                 header_status(new_status)
             ));
         }
-        if !inputs.paths.agrees(self.sm, source.id, &inputs.source.spelling, &source.spelling) {
-            return Err(format!(
-                "primary header path: earlier {:?}, now {:?}",
-                inputs.source.spelling, source.spelling
-            ));
-        }
-        if &inputs.context == ctx || !checked.insert((key.to_owned(), ctx.clone())) {
+        if (&inputs.context == ctx && inputs.source.spelling == source.spelling)
+            || !checked.insert((key.to_owned(), ctx.clone()))
+        {
             return Ok(());
         }
 
+        let old_spelling = inputs.source.spelling.clone();
         let lookups = Rc::clone(&inputs.lookups);
         let macros = Rc::clone(&inputs.macros);
-        let paths = Rc::clone(&inputs.paths);
         let old_builtin = inputs.builtin;
         let old_capsule = inputs.capsule.clone();
         let source_builtin = match ctx.resolver {
@@ -254,6 +132,19 @@ impl Preprocessor<'_, '_> {
             capsule_path = Some(artifact.path.clone());
         }
         if !same_artifact {
+            if let Some(observer) = observed_path_change(
+                self.sm,
+                source.id,
+                (&old_spelling, None),
+                (&source.spelling, None),
+            ) {
+                return Err(format!(
+                    "primary header path observed by {}: earlier {:?}, now {:?}",
+                    observer.spelling(),
+                    old_spelling,
+                    source.spelling
+                ));
+            }
             let new_capsule = candidate.as_ref().map(|(artifact, _)| artifact);
             if old_capsule.as_ref().is_some_and(|a| a.has_imports)
                 || new_capsule.is_some_and(|a| a.has_imports)
@@ -281,7 +172,7 @@ impl Preprocessor<'_, '_> {
         if same_artifact && let Some(replay) = old_capsule.as_ref().and_then(|a| a.replay) {
             nested.ancestors.push(replay);
         }
-        self.check_header_lookups(&lookups, &paths, &nested, span, checked)?;
+        self.check_header_lookups(&lookups, same_artifact, &nested, span, checked)?;
         if let Some(path) = capsule_path {
             self.record_header_capsule(ctx.resolver, &source.identity, &path);
         }
@@ -291,7 +182,7 @@ impl Preprocessor<'_, '_> {
     fn check_header_lookups(
         &mut self,
         lookups: &[HeaderLookup],
-        paths: &PathInputs,
+        same_artifact: bool,
         ctx: &HeaderContext,
         span: Span,
         checked: &mut HashSet<(String, HeaderContext)>,
@@ -299,7 +190,7 @@ impl Preprocessor<'_, '_> {
         let mut ranks = FxHashMap::default();
         for lookup in lookups {
             match lookup {
-                HeaderLookup::Include(req, old) => {
+                HeaderLookup::Include { request: req, resolution: old, spelling } => {
                     let mut request = req.clone();
                     if matches!(req.kind, IncludeKind::IncludeNext | IncludeKind::HasIncludeNext)
                         && let Some(file) = req.includer
@@ -309,9 +200,19 @@ impl Preprocessor<'_, '_> {
                     }
                     self.check_recorded_lookup(ctx.resolver, &request, old.as_ref())?;
                     let new = self.resolve_include_in(ctx.resolver, &request);
-                    if !self.same_header_lookup(req, paths, old.as_ref(), new.as_ref()) {
+                    let compare_spelling = match spelling {
+                        HeaderIncludeSpelling::NotEntered => false,
+                        HeaderIncludeSpelling::Live => true,
+                        HeaderIncludeSpelling::Recorded => !same_artifact,
+                    };
+                    if let Err(reason) = self.compare_header_lookup(
+                        req,
+                        compare_spelling,
+                        old.as_ref(),
+                        new.as_ref(),
+                    ) {
                         return Err(format!(
-                            "{} {:?}: earlier {}, now {}",
+                            "{} {:?}: earlier {}, now {} ({reason})",
                             include_directive(req.kind),
                             req.name,
                             self.header_lookup_text(old.as_ref()),
@@ -403,28 +304,43 @@ impl Preprocessor<'_, '_> {
         Ok(())
     }
 
-    fn same_header_lookup(
+    fn compare_header_lookup(
         &self,
         req: &IncludeRequest,
-        paths: &PathInputs,
+        compare_spelling: bool,
         old: Option<&IncludeResolution>,
         new: Option<&IncludeResolution>,
-    ) -> bool {
+    ) -> Result<(), String> {
         if matches!(req.kind, IncludeKind::HasInclude | IncludeKind::HasIncludeNext) {
-            return old.is_some() == new.is_some();
+            return (old.is_some() == new.is_some())
+                .then_some(())
+                .ok_or_else(|| "query answer changed".into());
         }
         match (old, new) {
-            (Some((old, old_requested)), Some((new, new_requested))) => {
-                let old_path = old.path.as_deref().unwrap_or_else(|| self.sm.file_name(old.file));
-                let new_path = new.path.as_deref().unwrap_or_else(|| self.sm.file_name(new.file));
-                (old.file, old.system, old.extern_c) == (new.file, new.system, new.extern_c)
-                    && paths.agrees(self.sm, old.file, old_path, new_path)
-                    && (self.sm.source_path_style() != kiln_source::SourcePathStyle::Gcc
-                        || old_requested.as_ref().or(old.path.as_ref())
-                            == new_requested.as_ref().or(new.path.as_ref()))
+            (Some((old, old_requested)), Some((new, new_requested)))
+                if (old.file, old.system, old.extern_c) == (new.file, new.system, new.extern_c) =>
+            {
+                if compare_spelling {
+                    let observed = observed_path_change(
+                        self.sm,
+                        old.file,
+                        (
+                            old.path.as_deref().unwrap_or_else(|| self.sm.file_name(old.file)),
+                            old_requested.as_deref(),
+                        ),
+                        (
+                            new.path.as_deref().unwrap_or_else(|| self.sm.file_name(new.file)),
+                            new_requested.as_deref(),
+                        ),
+                    );
+                    if let Some(observer) = observed {
+                        return Err(format!("source spelling observed by {}", observer.spelling()));
+                    }
+                }
+                Ok(())
             }
-            (None, None) => true,
-            _ => false,
+            (None, None) => Ok(()),
+            _ => Err("included file or classification changed".into()),
         }
     }
 
@@ -529,6 +445,32 @@ impl Preprocessor<'_, '_> {
         }
         Some(states)
     }
+}
+
+fn observed_path_change(
+    sm: &SourceManager,
+    file: FileId,
+    old: (&str, Option<&str>),
+    new: (&str, Option<&str>),
+) -> Option<SourcePathUse> {
+    if old == new {
+        return None;
+    }
+    let gcc = sm.source_path_style() == SourcePathStyle::Gcc;
+    sm.source_path_uses(file).find(|observer| {
+        let (old, new) = if gcc && observer.uses_gcc_style() {
+            (old.1.unwrap_or(old.0), new.1.unwrap_or(new.0))
+        } else {
+            (old.0, new.0)
+        };
+        let old = sm.remap_macro_path(old);
+        let new = sm.remap_macro_path(new);
+        if observer.basename() {
+            old.rsplit('/').next() != new.rsplit('/').next()
+        } else {
+            old != new
+        }
+    })
 }
 
 type MacroState = (Option<String>, Vec<Option<String>>);
