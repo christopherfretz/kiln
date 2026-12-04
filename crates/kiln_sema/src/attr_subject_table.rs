@@ -96,8 +96,6 @@ pub(super) static ROWS: &[Row] = &[
     r("assert_shared_capability", 0x00f, "w0 ok ok w0 w0 w0 w0 w0 w0 w0 w0 w0 w0 w0 -- ok w0 w0 w0 w0 w0 ok w0 w0 w0 w0 w0 w0 w0 w0 w0 w0 w0 w0 w0 w0"),
     r("assert_shared_capability", 0xf00, "w0 ok ok w0 w0 w0 w0 w0 w0 w0 w0 w0 w0 w0 ns ok w0 w0 w0 w0 nt ok w0 w0 w0 w0 w0 w0 w0 w0 w0 w0 w0 w0 w0 w0"),
     r("assert_shared_lock", 0x00f, "w0 ok ok w0 w0 w0 w0 w0 w0 w0 w0 w0 w0 w0 -- ok w0 w0 w0 w0 w0 ok w0 w0 w0 w0 w0 w0 w0 w0 w0 w0 w0 w0 w0 w0"),
-    r("availability", 0x00f, "ok ok ok ok ok ok ok ok ok ok ok ok ok ok -- ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok"),
-    r("availability", 0xf00, "ok ok ok ok ok ok ok ok ok ok ok ok ok ok ns ok ok ok ok ok nt ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok"),
     r("available_only_in_default_eval_method", 0x00f, "e5 e5 e5 e5 e5 e5 e5 e5 e5 e5 e5 ok ok e5 -- e5 e5 e5 e5 e5 e5 e5 e5 e5 e5 e5 e5 ok ok e5 e5 e5 e5 e5 ok ok"),
     r("available_only_in_default_eval_method", 0xf00, "e5 e5 e5 e5 e5 e5 e5 e5 e5 e5 e5 ok ok e5 ns e5 e5 e5 e5 e5 nt e5 e5 e5 e5 e5 e5 ok ok e5 e5 e5 e5 e5 ok ok"),
     r("blocking", 0x00f, "ok ok ok ?? ?? ?? ?? ok ok ok ok ?? ?? ok -- ok ok ?? ?? ?? ?? ok ok ok ok ok ok ok ok ok ok ok ok ok ok ok"),
