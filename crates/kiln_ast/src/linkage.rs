@@ -757,6 +757,13 @@ impl<'a> LinkageWalk<'a> {
                     && !ast.extern_c_escapes_unnamed_namespace(d)
                 {
                     Linkage::Internal
+                } else if ast.modules.active
+                    && ast.module_attachment(d).is_some()
+                    && !ast
+                        .redecls_of(d)
+                        .any(|r| !ast.is_block_scope_extern(r) && ast.is_exported(r))
+                {
+                    Linkage::Module
                 } else {
                     Linkage::External
                 }
@@ -816,7 +823,7 @@ impl<'a> LinkageWalk<'a> {
         // `getLVForClassMember`, `kiln_abi::mangle::is_unique_external`).
         if !ast.is_extern_c(d) {
             let member = is_record_kind(ast.decls.get(c).kind());
-            if member || ast.is_file_context(d) {
+            if member || ast.is_file_context(d) || ast.is_block_scope_extern(d) {
                 let node = ast.decls.get(d);
                 let kind = node.kind();
                 if matches!(kind, DeclKind::Var | DeclKind::VarTemplateSpecialization)
@@ -1071,7 +1078,16 @@ impl<'a> LinkageWalk<'a> {
                 if ast.is_static_local(v) {
                     self.local_owner_linkage(f)
                 } else if ast.is_block_scope_extern(v) {
-                    Linkage::External
+                    if ast.modules.active
+                        && ast.module_attachment(v).is_some()
+                        && !ast
+                            .redecls_of(v)
+                            .any(|r| !ast.is_block_scope_extern(r) && ast.is_exported(r))
+                    {
+                        Linkage::Module
+                    } else {
+                        Linkage::External
+                    }
                 } else {
                     Linkage::Internal
                 }

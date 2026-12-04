@@ -8,6 +8,43 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4396, WP-4397)
+
+- Block-scope `extern thread_local` / `extern _Thread_local` (`WP-4396`):
+  - `Ast::is_static_local` (and the AST name dumper's `is_static_local`) no
+    longer classify block-scope `extern thread_local` / `extern _Thread_local`
+    variables as static locals; only block-scope `static` and storage-class-less
+    `thread_local` / `_Thread_local` declarations (`VarStorage::None`) are
+    static locals, so block-scope `extern thread_local` now references the
+    namespace/file-scope TLS global instead of emitting a private
+    zero-initialized local TLS definition.
+  - `Cg::emit_decl_ref` now dispatches TLS address emission on
+    `is_static_local(ast, d)` rather than `is_local(ast, d)` so block-scope
+    `extern thread_local` uses `tls_var_addr` (invoking `_ZTW` wrappers for
+    dynamically initialized, external-only, or reference TLS variables, and
+    `@llvm.threadlocal.address` for constant-initialized or C `_Thread_local`
+    variables), and `Cg::is_no_destroy` / `Cg::auto_init_mode` exclude
+    block-scope `extern` variables from automatic-local handling.
+- Named-module attachment of block-scope `extern` (`WP-4397`):
+  - Itanium mangling (`Mangler::module_prefix` and `Vis::is_unique_external`)
+    and AST linkage queries (`compute_decl_linkage`,
+    `var_declared_linkage_for_closure`) now treat block-scope `extern`
+    declarations alongside file-context declarations, preserving named-module
+    attachment (`W<len><mod>`) when a block-scope `extern` variable or function
+    precedes its namespace-scope declaration (exported or module-linkage, in
+    primary interfaces, interface partitions, and internal partitions), while
+    keeping global-module-fragment, `extern "C"`, `extern "C++"`, and
+    internal-linkage entities unprefixed.
+  - Module visibility and `[basic.link]/11` redeclaration checks
+    (`Ast::entity_is_exported`, `Sema::module_check_links`) diagnose
+    module-attachment mismatches on block-scope `extern` declarations across the
+    global module fragment and module purview and ensure a block-scope `extern`
+    inside an exported function body does not export a later non-exported
+    namespace-scope declaration.
+  - BMI declaration images (`Writer::redecl_prev`) skip omitted block-scope
+    `extern` declarations from non-inlined function bodies of the same unit when
+    recording a namespace-scope redeclaration. No PCH/BMI format change.
+
 ### Fixed (WP-4255, WP-4256)
 
 - Partial-specialization template template parameter checks (`WP-4255`):

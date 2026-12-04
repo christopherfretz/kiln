@@ -4603,12 +4603,7 @@ impl Writer<'_, '_, '_> {
                 self.template_prev(d)?
             }
             None => NONE,
-            Some(p) if self.implicit_prev(d, p) => NONE,
-            Some(p) => self
-                .recs
-                .get(&p)
-                .copied()
-                .ok_or("a redeclaration of an entity outside the image")?,
+            Some(p) => self.redecl_prev(d, p)?,
         };
         let flags = n.flags().bits() & (DECL_FLAGS | DEP) | self.invented_bits(d);
         let name = if parm {
@@ -4628,6 +4623,42 @@ impl Writer<'_, '_, '_> {
             self.name_word(d)?
         };
         Ok(Head { flags, access, name, ctx, lexical, loc, prev })
+    }
+
+    /// The record index for previous declaration `p` of `d`, skipping omitted
+    /// block-scope `extern` declarations from non-inlined function bodies of
+    /// the same unit when they carry no attributes or linkage/module state
+    /// that `d` does not already express.
+    fn redecl_prev(&self, d: DeclId, mut p: DeclId) -> W<u32> {
+        let ast = &self.s.ast;
+        let d_non_extern_const_in_global = ast.decls.get(d).kind() == DeclKind::Var
+            && ast.module_attachment(d).is_none()
+            && ast.decls.var(d).is_some_and(|v| v.spec.storage() != VarStorage::Extern)
+            && ast.decls.get(d).ty().is_some_and(|t| ast.types.effective_quals(t).is_const());
+        loop {
+            if self.implicit_prev(d, p) {
+                return Ok(NONE);
+            }
+            if let Some(&rec) = self.recs.get(&p) {
+                return Ok(rec);
+            }
+            if !d_non_extern_const_in_global
+                && ast.is_block_scope_extern(p)
+                && !ast.decls.get(p).has(DeclFlags::HAS_ATTRS)
+                && ast.modules.owner(p).unit == ast.modules.owner(d).unit
+                && ast.in_extern_c_context(p) == ast.in_extern_c_context(d)
+                && ast.module_attachment(p) == ast.module_attachment(d)
+            {
+                match ast.decls.redecl(p).and_then(|r| r.prev) {
+                    Some(prev) => {
+                        p = prev;
+                        continue;
+                    }
+                    None => return Ok(NONE),
+                }
+            }
+            return Err("a redeclaration of an entity outside the image");
+        }
     }
 
     #[allow(clippy::too_many_lines)] // one arm per record or type kind, kept together with the format
