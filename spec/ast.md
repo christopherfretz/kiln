@@ -2637,6 +2637,11 @@ existing spelling. The terminal identifier and any components beyond
 `replaced` are retained. The target path is the named namespace chain
 from the translation unit, with aliases resolved.
 
+For a class-head name, request an unrooted spelling so the query checks
+that spelling in its written context. Clang 19 and 22 accept
+`struct ::N::S {}` for an earlier declaration of `N::S`. GCC 16.1
+rejects the rooted form and accepts `struct N::S {}`.
+
 For a move with a known paste, `RequalSession::with_placements` accepts
 the original-unit locations of the pastes. Each is checked by
 `placement_admissible` against the destination opening. A query refuses
