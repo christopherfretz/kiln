@@ -8,6 +8,19 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4286)
+
+- Memoized constant-value and reflection walks (`ConstValueId` and
+  `ReflectionId` with cycle-safe `Memo<T>` / `saw_cycle`) in
+  `kiln_ast::linkage` (`LinkageWalk::value_linkage`, `TuLocalWalk::value`,
+  `reflection_linkage`, and `TuLocalWalk::reflection`) and in
+  `kiln_abi::mangle::Vis` (sharing `DeclId`, `ConstValueId`, and
+  `ReflectionId` memo tables across `is_internal_symbol`,
+  `has_internal_linkage`, `Vis::value`, and `reflection_externally_visible`),
+  fixing exponential `2^depth` blowup on shared constant-relocation DAGs such
+  as chained `reflect_constant_array` or `TemplateParamObject` pointers.
+  No PCH/BMI format change.
+
 ### Fixed (WP-4225)
 
 - Instantiating an out-of-line static data member definition applies its
