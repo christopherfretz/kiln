@@ -31,6 +31,7 @@ pub mod member;
 pub mod nttp;
 pub mod order;
 pub mod pack;
+mod pack_empty;
 pub mod pending;
 pub mod report;
 pub mod spec;
@@ -49,8 +50,8 @@ use kiln_ast::templates::{SpecKind, TtpKind, is_template_kind};
 use kiln_ast::types::{ArgView, TemplateArg, TypeView};
 use kiln_ast::{DeclHead, DeclId, ExprId, QualType};
 use kiln_diag::{DiagId, FixIt};
-use kiln_source::Loc;
 use kiln_source::symbol::Symbol;
+use kiln_source::{Loc, Span};
 
 use crate::Sema;
 use crate::declspec::ParamInfo;
@@ -86,6 +87,10 @@ pub(crate) struct HeadBuild {
     /// was open (`(start, end)` at `act_on_template_params_start` ..
     /// `act_template_head`; spec/ast.md §23.4; WP-3782).
     refs: (u32, u32),
+    /// Parse-time substitution region spans collected for this head's
+    /// parameters and requires-clause (empty when `-fkiln-written-ref-keys` is
+    /// off; spec/ast.md §18.14, WP-4245).
+    region_spans: Vec<kiln_ast::written_refs::RegionSpan>,
 }
 
 /// What a class of an out-of-line declaration's qualifier expects of
@@ -96,6 +101,15 @@ enum ScopeSlot {
     Params(TemplateParamListId),
     /// `template<>`, for this implicitly instantiated specialization.
     Empty(DeclId),
+}
+
+/// The declared name where a shortage of empty heads is reported.
+#[derive(Clone, Copy)]
+enum SpecHeadTarget {
+    /// A class or variable template-id needs a head of its own.
+    TemplateId(Span),
+    /// An ordinary member needs only the heads for its qualifier.
+    Member(Loc),
 }
 
 impl Sema<'_, '_> {
@@ -252,6 +266,7 @@ impl HeadBuild {
             invented: false,
             uses: None,
             refs: (0, 0),
+            region_spans: Vec::new(),
         }
     }
 }
@@ -529,6 +544,10 @@ pub struct TemplState {
     /// Where each dependent type and nested-name-specifier component was
     /// written, sorted (§5.8; [`Sema::written_loc`]).
     pub(crate) written_locs: kiln_source::fx::FxHashMap<written::WrittenKey, Vec<Loc>>,
+    /// Closing `>` of each written class or variable partial
+    /// specialization's template-id (WP-4193). Its declaration location
+    /// supplies the opening bound for written-reference substitution.
+    pub(crate) partial_arg_ends: kiln_source::fx::FxHashMap<DeclId, Loc>,
     /// The dependent parameters of each function type written inside
     /// another declarator (`T (*)(U)`, a template argument's, a type-id's),
     /// by (adjusted type, index), sorted by location: substitution checks
@@ -869,6 +888,7 @@ impl Sema<'_, '_> {
             invented: false,
             uses: None,
             refs: (ref_start, ref_start),
+            region_spans: Vec::new(),
         });
         self.scopes.push(Scope::new(ScopeKind::TemplateParams, None));
         self.ast.templates.dependent_depth += 1;
@@ -893,6 +913,7 @@ impl Sema<'_, '_> {
             invented: false,
             uses: None,
             refs: (0, 0),
+            region_spans: Vec::new(),
         });
         let f = self.func.as_ref().map(|f| f.decl);
         self.templ.expansions_open.push((f, self.ast.templates.dependent_depth));
@@ -1020,7 +1041,7 @@ impl Sema<'_, '_> {
 
     fn note_prev_loc(&self, msg: kiln_diag::Diag, prev: DeclId) -> kiln_diag::Diag {
         let l = self.ast.decls.get(prev).loc();
-        msg.note(DiagId::note_template_param_here, kiln_source::Span::empty(l))
+        msg.note(DiagId::note_template_param_here, Span::empty(l))
     }
 
     fn next_param_index(&self) -> u16 {
@@ -1118,6 +1139,9 @@ impl Sema<'_, '_> {
             ty = self.ast.types.pack_expansion(ty, None);
         }
         let d = self.builder().non_type_template_parm(h, ty, depth, index, pack);
+        if p.range.0.is_valid() {
+            let _ = self.ast.decls.cold.begin_loc.insert(d, p.range.0);
+        }
         // [temp.variadic]/12: `template<Ts N>` (clang reports at the
         // parameter's name).
         let unexpanded = !pack && {
@@ -1183,6 +1207,7 @@ impl Sema<'_, '_> {
             invented: false,
             uses: None,
             refs: (ref_start, ref_start),
+            region_spans: Vec::new(),
         });
         self.scopes.push(Scope::new(ScopeKind::TemplateParams, None));
         self.ast.templates.dependent_depth += 1;
@@ -1453,10 +1478,9 @@ impl Sema<'_, '_> {
             let pack = self.ast.template_parm(p).is_some_and(|x| x.pack);
             match (new_loc, old_loc) {
                 (Some(n), Some(o)) => {
-                    let d = self.diag(DiagId::sema_template_param_default_redefined, n).note(
-                        DiagId::note_template_param_prev_default,
-                        kiln_source::Span::empty(o),
-                    );
+                    let d = self
+                        .diag(DiagId::sema_template_param_default_redefined, n)
+                        .note(DiagId::note_template_param_prev_default, Span::empty(o));
                     self.emit(d);
                     prev_default = Some(n);
                 }
@@ -1467,10 +1491,9 @@ impl Sema<'_, '_> {
                         && let Some(l) = prev_default
                     {
                         let loc = self.ast.decls.get(p).loc();
-                        let d = self.diag(DiagId::sema_template_param_missing_default, loc).note(
-                            DiagId::note_template_param_has_default,
-                            kiln_source::Span::empty(l),
-                        );
+                        let d = self
+                            .diag(DiagId::sema_template_param_missing_default, loc)
+                            .note(DiagId::note_template_param_has_default, Span::empty(l));
                         self.emit(d);
                     }
                 }
@@ -1545,6 +1568,39 @@ impl Sema<'_, '_> {
         qualifier: Option<DeclId>,
         friend: bool,
     ) -> Option<TemplateParamListId> {
+        self.take_template_head_matching(qualifier, friend, None)
+    }
+
+    /// Matches a declarator's template heads and diagnoses shortages for
+    /// an ordinary qualified member or for a variable template-id.
+    pub(crate) fn take_declarator_template_head(
+        &mut self,
+        d: &crate::declspec::Declarator,
+    ) -> Option<TemplateParamListId> {
+        let Some(spec) = &d.spec_id else {
+            return self.take_member_template_head(d.qualifier, d.name_loc());
+        };
+        let target = (self.kind_of(spec.template) == DeclKind::VarTemplate)
+            .then_some(SpecHeadTarget::TemplateId(spec.range));
+        self.take_template_head_matching(d.qualifier, false, target)
+    }
+
+    /// Matches the heads of a declaration whose name is not a template-id.
+    pub(crate) fn take_member_template_head(
+        &mut self,
+        qualifier: Option<DeclId>,
+        name: Loc,
+    ) -> Option<TemplateParamListId> {
+        let target = qualifier.map(|_| SpecHeadTarget::Member(name));
+        self.take_template_head_matching(qualifier, false, target)
+    }
+
+    fn take_template_head_matching(
+        &mut self,
+        qualifier: Option<DeclId>,
+        friend: bool,
+        spec_target: Option<SpecHeadTarget>,
+    ) -> Option<TemplateParamListId> {
         self.templ.cur = None;
         self.templ.head_mismatch = false;
         self.templ.local_template = false;
@@ -1568,8 +1624,13 @@ impl Sema<'_, '_> {
             open.push(i);
         }
         open.reverse();
-        let written = open.iter().filter(|&&i| !self.templ.heads[i].invented).count();
-        let extra_diagnosed = self.check_extra_spec_headers(qualifier, written);
+        let extra_diagnosed = self.check_extra_spec_headers(qualifier, &open, spec_target);
+        if self.templ.head_mismatch {
+            for i in open {
+                self.templ.heads[i].taken = true;
+            }
+            return None;
+        }
         if open.is_empty() {
             return None;
         }
@@ -1601,18 +1662,10 @@ impl Sema<'_, '_> {
                     if self.templ.heads[i].invented {
                         break;
                     }
-                    // [temp.expl.spec]/15: only `template<>` matches an
-                    // implicitly instantiated class (clang's
-                    // `err_template_param_list_matches_nontemplate`).
-                    let loc = self.templ.heads[i].template_loc;
-                    let d = self
-                        .diag(DiagId::sema_template_params_for_non_template, loc)
-                        .arg(self.ty_arg(self.tag_type(class)));
-                    self.emit(d);
-                    for &j in &open {
+                    self.diagnose_nonempty_spec_head(class, i);
+                    for j in open {
                         self.templ.heads[j].taken = true;
                     }
-                    self.templ.head_mismatch = true;
                     return None;
                 }
                 ScopeSlot::Empty(_) => {}
@@ -1805,15 +1858,16 @@ impl Sema<'_, '_> {
     /// A `template<>` left over when the qualifier names (or is nested in)
     /// an explicit specialization adds "'template<>' header not required
     /// for explicitly-specialized class ..." at that specialization.
-    /// Returns whether it diagnosed; only the case where an extra header
-    /// is a `template<>` is handled here (extra non-empty heads alone are
-    /// [`Self::take_template_head`]'s), and a `template<>` meeting a class
-    /// template, or a non-empty head an implicit specialization, is left
-    /// to the other checks.
-    pub(crate) fn check_extra_spec_headers(
+    /// Reports missing empty heads at `spec_target`, including the
+    /// declaration's own for a class or variable template-id. A non-empty
+    /// head aligned with an implicit specialization is invalid. Extra
+    /// non-empty heads alone are diagnosed by [`Self::take_template_head`].
+    /// Returns whether it diagnosed.
+    fn check_extra_spec_headers(
         &mut self,
         qualifier: Option<DeclId>,
-        written: usize,
+        open: &[usize],
+        spec_target: Option<SpecHeadTarget>,
     ) -> bool {
         if self.inst.stack.len() != self.templ.explicit_depth {
             return false;
@@ -1824,21 +1878,35 @@ impl Sema<'_, '_> {
         if n == 0 {
             return false;
         }
+        let mut written_heads = open.iter().copied().filter(|&i| !self.templ.heads[i].invented);
+        let written = written_heads.clone().count();
         let total = n + written;
         let mut consumed = 0;
-        for slot in self.scope_slots(qualifier) {
-            if consumed == total {
-                break;
-            }
+        let mut slots = self.scope_slots(qualifier).into_iter();
+        for slot in slots.by_ref().take(total) {
             let empty = consumed < n;
             match slot {
-                ScopeSlot::Empty(_) if !empty => return false,
+                ScopeSlot::Empty(class) if !empty => {
+                    let i = written_heads.nth(consumed - n).expect("matched a written head");
+                    self.diagnose_nonempty_spec_head(class, i);
+                    return true;
+                }
                 ScopeSlot::Params(_) if empty => return false,
                 _ => consumed += 1,
             }
         }
         if written == 0 {
             self.templ.spec_own_header = Some(consumed < total);
+            if consumed == total
+                && !self.templ.explicit_spec_c_linkage
+                && let Some(target) = spec_target
+            {
+                let remaining = slots.take_while(|s| matches!(s, ScopeSlot::Empty(_))).count();
+                let missing =
+                    remaining + usize::from(matches!(target, SpecHeadTarget::TemplateId(_)));
+                self.diagnose_missing_spec_heads(target, empties[0], missing);
+                return missing != 0;
+            }
         }
         // Extra headers: `consumed .. total - 1`; only those with a
         // `template<>` among them (`consumed < n`) are handled here.
@@ -1871,6 +1939,36 @@ impl Sema<'_, '_> {
         }
         self.emit(d);
         true
+    }
+
+    /// [temp.expl.spec]/17: an implicitly instantiated class in a qualifier
+    /// takes only an empty head (Clang's
+    /// `err_template_param_list_matches_nontemplate`).
+    fn diagnose_nonempty_spec_head(&mut self, class: DeclId, head: usize) {
+        let loc = self.templ.heads[head].template_loc;
+        let d = self
+            .diag(DiagId::sema_template_params_for_non_template, loc)
+            .arg(format!("'{}'", self.decl_ty_str(self.tag_type(class))));
+        self.emit(d);
+        self.templ.head_mismatch = true;
+    }
+
+    /// Clang emits one error at the declared name per missing empty head.
+    fn diagnose_missing_spec_heads(&self, target: SpecHeadTarget, start: Loc, missing: usize) {
+        let (name, range) = match target {
+            SpecHeadTarget::TemplateId(range) => (range.lo, Some(range)),
+            SpecHeadTarget::Member(name) => (name, None),
+        };
+        for _ in 0..missing {
+            let mut d = self
+                .diag(DiagId::sema_template_spec_needs_header, name)
+                .fixit(FixIt::insert(start, "template<> "))
+                .allow_duplicate();
+            if let Some(range) = range {
+                d = d.range(range);
+            }
+            self.emit(d);
+        }
     }
 
     /// The explicitly specialized class `c` is, or is nested in, if any
@@ -2098,18 +2196,16 @@ impl Sema<'_, '_> {
     /// one at namespace scope, not after `template<>` or an explicit
     /// instantiation's `template` (those forms are matched elsewhere).
     fn checks_member_spec_headers(&self) -> bool {
-        self.templ.explicit_spec.is_none()
+        !self.has_explicit_spec_head()
             && self.templ.explicit_inst.is_none()
             && self.templ.member_spec.is_none()
             && matches!(self.kind_of(self.ctx), DeclKind::Namespace | DeclKind::TranslationUnit)
     }
 
-    /// `void A<int>::f() {}` at namespace scope: a member of an implicitly
-    /// instantiated specialization is explicitly specialized only after
-    /// `template<>` ([temp.expl.spec]/1; clang's
-    /// `err_template_spec_needs_header` from
-    /// `MatchTemplateParametersToScopeSpecifier`). A head left for that
-    /// class is diagnosed by [`Self::take_template_head`] instead.
+    /// `void A<int>::f() {}` at namespace scope: without any written
+    /// `template<>`, diagnose missing heads for implicit specializations
+    /// in the qualifier ([temp.expl.spec]/17). If a non-empty head meets an
+    /// implicit specialization, [`Self::take_template_head`] diagnoses it.
     pub(crate) fn check_member_spec_header(
         &mut self,
         qualifier: Option<DeclId>,
@@ -2121,19 +2217,15 @@ impl Sema<'_, '_> {
         }
         let mut heads =
             self.templ.heads.iter().rev().take_while(|h| !h.taken).filter(|h| !h.invented).count();
+        let mut missing = 0;
         for slot in self.scope_slots(qualifier) {
             match slot {
                 ScopeSlot::Params(_) => heads = heads.saturating_sub(1),
-                ScopeSlot::Empty(_) if heads > 0 => return,
-                ScopeSlot::Empty(_) => {
-                    let d = self
-                        .diag(DiagId::sema_template_spec_needs_header, name_loc)
-                        .fixit(FixIt::insert(start, "template<> "));
-                    self.emit(d);
-                    return;
-                }
+                ScopeSlot::Empty(_) if heads > 0 => break,
+                ScopeSlot::Empty(_) => missing += 1,
             }
         }
+        self.diagnose_missing_spec_heads(SpecHeadTarget::Member(name_loc), start, missing);
     }
 
     /// "previous definition is here" on partial specialization `p`'s
@@ -2361,6 +2453,7 @@ impl Sema<'_, '_> {
             invented: false,
             uses: None,
             refs: (0, 0),
+            region_spans: Vec::new(),
         });
         let mut s = Scope::new(ScopeKind::TemplateParams, None);
         for p in params {
@@ -2436,6 +2529,7 @@ impl Sema<'_, '_> {
                 invented: true,
                 uses: None,
                 refs: (0, 0),
+                region_spans: Vec::new(),
             });
             self.ast.templates.dependent_depth += 1;
             self.templ.invented = 0;
@@ -2641,9 +2735,173 @@ impl Sema<'_, '_> {
                 args: args.to_vec(),
                 arg_locs,
                 loc,
-                range: kiln_source::Span::new(loc, r_angle.with_offset(1)),
+                range: Span::new(loc, r_angle.with_offset(1)),
+                arg_refs: (0, 0),
             }),
         }
+    }
+
+    /// Current entry count in `written_refs` when substitution keys are on
+    /// (`0` when keys are off, for parse-time region spans; WP-4245).
+    #[inline]
+    pub fn written_ref_len(&self) -> u32 {
+        if self.ast.written_refs.subst_keys_on() { self.ast.written_refs.len() as u32 } else { 0 }
+    }
+
+    /// Whether `[lo, hi)` in `written_refs` contains at least one
+    /// `REF_DEPENDENT` entry.
+    fn span_has_dependent_ref(&self, lo: u32, hi: u32) -> bool {
+        self.ast.written_refs.span_has_dependent(lo, hi)
+    }
+
+    /// Records an NTTP parameter type span on the innermost template head
+    /// (keys on only; WP-4245 §2.2). Recorded as `NttpType` when it holds a
+    /// `REF_DEPENDENT` entry, and also as `Constraint` when the parameter has
+    /// a type-constraint (placeholder constraint).
+    pub fn note_head_nttp_span(&mut self, lo: u32, hi: u32, param: DeclId) {
+        if !self.ast.written_refs.subst_keys_on() || !self.inst.stack.is_empty() {
+            return;
+        }
+        let Some(info) = self.ast.template_parm(param).copied() else { return };
+        let has_dep = self.span_has_dependent_ref(lo, hi);
+        let has_constr = info.constraint.is_some();
+        let Some(h) = self.templ.heads.last_mut() else { return };
+        if has_dep {
+            h.region_spans.push(kiln_ast::written_refs::RegionSpan {
+                lo,
+                hi,
+                part: kiln_ast::written_refs::RegionPart::NttpType,
+                index: info.index,
+            });
+        }
+        if has_constr {
+            h.region_spans.push(kiln_ast::written_refs::RegionSpan {
+                lo,
+                hi,
+                part: kiln_ast::written_refs::RegionPart::Constraint,
+                index: info.index,
+            });
+        }
+    }
+
+    /// Records a template template parameter's own template-parameter-list
+    /// span on the enclosing template head when it holds a `REF_DEPENDENT`
+    /// entry (keys on only; WP-4245 §2.2).
+    pub fn note_head_ttp_span(&mut self, lo: u32, hi: u32, param: DeclId) {
+        if !self.ast.written_refs.subst_keys_on() || !self.inst.stack.is_empty() {
+            return;
+        }
+        if !self.span_has_dependent_ref(lo, hi) {
+            return;
+        }
+        let index = self.ast.template_parm(param).map_or(0, |i| i.index);
+        if let Some(h) = self.templ.heads.last_mut() {
+            h.region_spans.push(kiln_ast::written_refs::RegionSpan {
+                lo,
+                hi,
+                part: kiln_ast::written_refs::RegionPart::TtpParams,
+                index,
+            });
+        }
+    }
+
+    /// Records a type-constraint or requires-clause span on the innermost
+    /// template head (keys on only; WP-4245 §2.5, §4).
+    pub fn note_head_constraint_span(&mut self, lo: u32) {
+        if !self.ast.written_refs.subst_keys_on() || !self.inst.stack.is_empty() {
+            return;
+        }
+        let hi = self.ast.written_refs.len() as u32;
+        if let Some(h) = self.templ.heads.last_mut() {
+            h.region_spans.push(kiln_ast::written_refs::RegionSpan {
+                lo,
+                hi,
+                part: kiln_ast::written_refs::RegionPart::Constraint,
+                index: 0,
+            });
+        }
+    }
+
+    /// Records the parse-time region span of template parameter `param`'s
+    /// default template argument (keys on only; WP-4245 §2.5, §4).
+    pub fn note_default_arg_region(&mut self, param: DeclId, lo: u32, hi: u32) {
+        if !self.ast.written_refs.subst_keys_on() || !self.inst.stack.is_empty() {
+            return;
+        }
+        self.ast.written_refs.set_subst_region(
+            param,
+            &[kiln_ast::written_refs::RegionSpan {
+                lo,
+                hi,
+                part: kiln_ast::written_refs::RegionPart::DefaultArg,
+                index: 0,
+            }],
+        );
+    }
+
+    /// Records the parse-time region spans of alias template `alias_decl`
+    /// (`AliasType` plus any head spans; keys on only; WP-4245 §2.5, §4).
+    pub fn note_alias_region(&mut self, alias_decl: DeclId, wmark: u32) {
+        if !self.ast.written_refs.subst_keys_on() || !self.inst.stack.is_empty() {
+            return;
+        }
+        let Some(tmpl) = self.ast.described_template(alias_decl) else { return };
+        let hi = self.ast.written_refs.len() as u32;
+        let mut spans = vec![kiln_ast::written_refs::RegionSpan {
+            lo: wmark,
+            hi,
+            part: kiln_ast::written_refs::RegionPart::AliasType,
+            index: 0,
+        }];
+        if let Some(h) = self.templ.heads.last() {
+            spans.extend_from_slice(&h.region_spans);
+        }
+        let target = self.ast.first(tmpl);
+        self.ast.written_refs.set_subst_region(target, &spans);
+    }
+
+    /// Records the parse-time region spans of concept `concept` (`Constraint`
+    /// plus any head spans; keys on only; WP-4245 §2.5, §4).
+    pub fn note_concept_region(&mut self, concept: DeclId, head: TemplateParamListId, wmark: u32) {
+        if !self.ast.written_refs.subst_keys_on() || !self.inst.stack.is_empty() {
+            return;
+        }
+        let hi = self.ast.written_refs.len() as u32;
+        let mut spans = vec![kiln_ast::written_refs::RegionSpan {
+            lo: wmark,
+            hi,
+            part: kiln_ast::written_refs::RegionPart::Constraint,
+            index: 0,
+        }];
+        if let Some(h) = self.templ.heads.iter().rev().find(|h| h.list == Some(head)) {
+            spans.extend_from_slice(&h.region_spans);
+        }
+        let target = self.ast.first(concept);
+        self.ast.written_refs.set_subst_region(target, &spans);
+    }
+
+    /// Records the parse-time region spans of written partial specialization
+    /// `partial` (`Args` plus any `NttpType`/`TtpParams`/`Constraint` from its
+    /// innermost template head `head`; keys on only; WP-4245 §2.2).
+    pub(crate) fn note_partial_region(
+        &mut self,
+        partial: DeclId,
+        head: TemplateParamListId,
+        arg_refs: (u32, u32),
+    ) {
+        if !self.ast.written_refs.subst_keys_on() || !self.inst.stack.is_empty() {
+            return;
+        }
+        let mut spans = vec![kiln_ast::written_refs::RegionSpan {
+            lo: arg_refs.0,
+            hi: arg_refs.1,
+            part: kiln_ast::written_refs::RegionPart::Args,
+            index: 0,
+        }];
+        if let Some(h) = self.templ.heads.iter().rev().find(|h| h.list == Some(head)) {
+            spans.extend_from_slice(&h.region_spans);
+        }
+        self.ast.written_refs.set_subst_region(partial, &spans);
     }
 
     /// The function template `operator op` that redeclaration lookup in
@@ -2661,7 +2919,12 @@ impl Sema<'_, '_> {
 
     /// True between `template<>` and the declaration it introduces.
     pub fn has_explicit_spec_head(&self) -> bool {
+        // Qualifier lookup can replay a member specialization. The
+        // written lists still belong to the declaration at this depth.
         self.templ.explicit_spec.is_some()
+            || (self.inst.stack.len() == self.templ.explicit_depth
+                && self.templ.member_spec.is_none()
+                && !self.templ.spec_headers.is_empty())
     }
 
     /// The parser is about to hand sema a function declarator followed

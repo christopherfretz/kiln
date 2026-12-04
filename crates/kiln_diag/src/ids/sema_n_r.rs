@@ -237,6 +237,8 @@ sema_pragma_pack_no_pop_eof = Warning [PragmaPack] (0) "unterminated '#pragma pa
 sema_pragma_pack_pop_identifier_and_alignment = Warning (0) "specifying both a name and alignment to 'pop' is undefined";
 sema_pragma_pack_show = Warning (1) "value of #pragma pack(show) == {0}";
 sema_pragma_pop_failed = Warning [IgnoredPragmas] (2) "#pragma {0}(pop, ...) failed: {1}";
+sema_pragma_unused_not_var = Warning [IgnoredPragmas] (0) "only variables can be arguments to '#pragma unused'";
+sema_pragma_unused_undeclared = Warning [IgnoredPragmas] (1) "undeclared variable {0} used as an argument for '#pragma unused'";
 sema_predefined_identifier_outside_function = Warning [PredefinedIdentifierOutsideFunction] (0) "predefined identifier is only valid inside function";
 sema_probability_not_constant_float = Error (0) "probability argument to __builtin_expect_with_probability must be constant floating-point expression";
 sema_probability_out_of_range = Error (0) "probability argument to __builtin_expect_with_probability is outside the range [0.0, 1.0]";

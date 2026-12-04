@@ -106,6 +106,20 @@ impl Cg<'_> {
         }
     }
 
+    /// Reserves an ordered-initializer slot for a dynamic-init/dtor variable
+    /// in a named module unit whose `__cxx_global_var_init` emission is
+    /// deferred until after top-level declarations (WP-4144).
+    pub(crate) fn reserve_module_var_init_slot(&mut self, first: DeclId, d: DeclId) {
+        if !self.var_is_tls(d)
+            && self.init_priority(d).is_none()
+            && !self.gi.delayed.contains_key(&first)
+        {
+            let pos = u32::try_from(self.gi.ordered.len()).expect("initializer count");
+            self.gi.delayed.insert(first, pos);
+            self.gi.ordered.push(None);
+        }
+    }
+
     /// clang `DeclMustBeEmitted` for a discardable variable: it has a
     /// non-trivial destructor, or an initializer that is not a constant
     /// and may have side effects, or it is a decomposition one of whose
@@ -404,8 +418,19 @@ impl Cg<'_> {
     }
 
     /// The `init_priority` of variable `d` (clang
-    /// `getAttr<InitPriorityAttr>`, inherited by redeclarations).
+    /// `getAttr<InitPriorityAttr>`):
+    /// - Non-template variables and explicit specializations inherit from the
+    ///   latest preceding redeclaration up to `d` (`self_and_prev`).
+    /// - Non-member variable template instantiations take the attribute solely
+    ///   from the pattern's first declaration (`first(pat)`), matching clang's
+    ///   `BuildVariableInstantiation` + `InstantiateAttrs`.
+    /// - Member variable template instantiations and instantiated static data
+    ///   members of class templates walk the pattern redeclaration chain
+    ///   latest-first before any copied in-class attribute on the
+    ///   instantiation, matching clang's out-of-line definition instantiation
+    ///   and `mergeDeclAttributes`.
     fn init_priority(&self, d: DeclId) -> Option<u32> {
+        use kiln_ast::templates::SpecKind;
         let ast = self.ast;
         let of = |r: DeclId| {
             ast.lists
@@ -414,7 +439,54 @@ impl Cg<'_> {
                 .find(|a| a.kind == AstAttr::INIT_PRIORITY)
                 .map(|a| a.a)
         };
-        of(d).or_else(|| ast.redecls_of(d).find_map(of))
+        let first = ast.first(d);
+
+        // Variable template specializations (including partial specializations
+        // and member variable templates).
+        if let Some((_, info)) = ast.spec_info(first) {
+            if info.kind == SpecKind::ExplicitSpecialization {
+                if let Some(pat) = ast.class_scope_specialization_pattern(first)
+                    && let Some(p) = ast.redecls_of(pat).find_map(of)
+                {
+                    return Some(p);
+                }
+                return ast.self_and_prev(d).find_map(of);
+            }
+            if let Some(pat) = ast.instantiated_from(first).filter(|&p| p != first) {
+                if ast.is_in_class_static(ast.first(pat)) {
+                    return ast.redecls_of(pat).find_map(of);
+                }
+                return of(ast.first(pat));
+            }
+            return ast.self_and_prev(d).find_map(of);
+        }
+
+        // Static data members of class templates.
+        if let Some((_, info)) = ast.member_spec_info(first) {
+            if info.kind == SpecKind::ExplicitSpecialization
+                || ast.has_written_out_of_class_member_def(first)
+            {
+                return ast.self_and_prev(d).find_map(of);
+            }
+            let mut cur = d;
+            for _ in 0..64 {
+                let Some(pat) =
+                    ast.instantiated_from(cur).or_else(|| ast.instantiated_from(ast.first(cur)))
+                else {
+                    break;
+                };
+                if pat == cur {
+                    break;
+                }
+                if let Some(p) = ast.redecls_of(pat).find_map(of) {
+                    return Some(p);
+                }
+                cur = pat;
+            }
+            return ast.self_and_prev(d).find_map(of);
+        }
+
+        ast.self_and_prev(d).find_map(of)
     }
 
     /// The priority of GNU attribute `k` (`CONSTRUCTOR` / `DESTRUCTOR`)
@@ -849,6 +921,8 @@ impl Cg<'_> {
             } else {
                 Linkage::External
             }
+        } else if self.is_explicit_inst_declaration(vfirst) {
+            if init.is_some() { Linkage::AvailableExternally } else { Linkage::External }
         } else if let Some(&sg) = self.static_locals.get(&vfirst) {
             self.m.global(sg).linkage
         } else if mangle::is_internal_symbol(ast, vfirst) {

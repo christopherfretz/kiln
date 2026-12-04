@@ -438,6 +438,11 @@ impl Sema<'_, '_> {
     /// are dependent, a delete-expression whose operand is type-dependent
     /// ([temp.dep.expr]/3).
     fn written_alloc_dependent(&self, x: ExprId) -> bool {
+        // A dependent initializer can leave the allocation function fixed
+        // at definition time, including after class template argument deduction.
+        if self.written_alloc_fn(x).is_some() {
+            return false;
+        }
         let ex = &self.ast.exprs;
         match ex.get(x).kind() {
             ExprKind::CXXNewExpr => {
@@ -587,8 +592,7 @@ impl Sema<'_, '_> {
             .map(|c| {
                 let target = self.ast.strip_shadow(c.decl);
                 let decl = self.ast.first(target);
-                let found = if c.found != c.decl && c.found != target { c.found } else { decl };
-                FoundDecl { decl, found }
+                FoundDecl { decl, found: c.found }
             })
             .collect();
         let s = self.ast.written_refs.intern_found(&elems, RefLookup::Unqualified, FOUND_ADL);
@@ -691,22 +695,7 @@ impl Sema<'_, '_> {
             self.maybe_note_oper_spec_miss(pattern, Some(rebuilt));
             return;
         };
-        let Some(keys) = self.written_row_keys(w, Some(PatternNode::Oper(pattern, 0))) else {
-            // Template-to-template transforms without a spec key (such as
-            // deduction-guide synthesis, §18.9.2): preserve the pattern-node
-            // link on still-dependent rebuilt operator nodes so
-            // specializations of the synthesized template record rows.
-            if self.written_oper_still_dependent(rebuilt, arrow) {
-                for (slot, w) in (0u8..).zip(ws) {
-                    if let Some(w) = w {
-                        self.ast
-                            .written_refs
-                            .note_pattern_node(PatternNode::Oper(rebuilt, slot), w);
-                    }
-                }
-            }
-            return;
-        };
+        let keys = self.written_row_keys(w, Some(PatternNode::Oper(pattern, 0)));
         let picks = if arrow {
             let at = self.ast.written_refs.get(w).range.lo;
             self.written_arrow_sels(w, rebuilt, at)
@@ -736,16 +725,7 @@ impl Sema<'_, '_> {
             self.maybe_note_oper_spec_miss(pattern, Some(r));
             return;
         };
-        let Some(keys) = self.written_row_keys(w0, Some(PatternNode::Oper(pattern, 0))) else {
-            if self.ast.exprs.get(r).kind() == ExprKind::CXXFoldExpr {
-                for (slot, w) in (0u8..).zip(ws) {
-                    if let Some(w) = w {
-                        self.ast.written_refs.note_pattern_node(PatternNode::Oper(r, slot), w);
-                    }
-                }
-            }
-            return;
-        };
+        let keys = self.written_row_keys(w0, Some(PatternNode::Oper(pattern, 0)));
         let picks = if self.ast.exprs.get(r).kind() == ExprKind::CXXFoldExpr {
             vec![OperSel::Dependent]
         } else {
@@ -768,9 +748,7 @@ impl Sema<'_, '_> {
             self.maybe_note_oper_spec_miss(pattern, None);
             return;
         };
-        let Some(keys) = self.written_row_keys(w0, Some(PatternNode::Oper(pattern, 0))) else {
-            return;
-        };
+        let keys = self.written_row_keys(w0, Some(PatternNode::Oper(pattern, 0)));
         for (slot, w) in (0u8..).zip(ws) {
             if let Some(w) = w {
                 self.push_written_oper_rows(
@@ -823,7 +801,11 @@ impl Sema<'_, '_> {
                 _ => false,
             };
         if should_have_oper && !self.contains_errors(pattern) {
-            self.note_written_spec_miss(n.loc());
+            let resolved = rebuilt.is_some_and(|r| {
+                let n = self.ast.exprs.get(r);
+                !self.is_err_expr(r) && !n.deps().contains(ExprDeps::INSTANTIATION)
+            });
+            self.note_written_spec_miss(n.loc(), resolved);
         }
     }
 
@@ -858,11 +840,22 @@ impl Sema<'_, '_> {
         picks: &[OperSel],
     ) {
         let node = PatternNode::Oper(pattern, slot);
-        let keys = if slot == 0 { keys } else { self.rekey(keys, w, node) };
+        let keys = if slot == 0 {
+            keys
+        } else {
+            let k = self.rekey(keys, w, node);
+            if let Some(sr) = k.key {
+                self.key_scope_note_reach(sr, w);
+            } else {
+                self.key_scope_mark_empty_sweep(w);
+            }
+            k
+        };
+        let mut credited = false;
         for sel in picks {
             match sel {
                 OperSel::Fn((d, f), flags, how, naming, adl, routes, search) => {
-                    let p = self.push_written_spec_with(
+                    let p = self.push_written_spec_with_credit(
                         w,
                         keys,
                         Some(*d),
@@ -872,11 +865,13 @@ impl Sema<'_, '_> {
                         *naming,
                         adl.as_ref().map(|a| a.0.clone()),
                         *routes,
+                        !credited,
                     );
+                    credited = true;
                     self.finish_written_oper_row(p.spec, adl.as_ref(), search.as_ref());
                 }
                 OperSel::Builtin(adl, routes, search) => {
-                    let p = self.push_written_spec_with(
+                    let p = self.push_written_spec_with_credit(
                         w,
                         keys,
                         None,
@@ -886,12 +881,14 @@ impl Sema<'_, '_> {
                         None,
                         adl.as_ref().map(|a| a.0.clone()),
                         *routes,
+                        !credited,
                     );
+                    credited = true;
                     self.finish_written_oper_row(p.spec, adl.as_ref(), search.as_ref());
                 }
                 OperSel::Unresolved if self.inst.stack.is_sfinae() => {
                     if let Some(k) = keys.key {
-                        self.key_scope_poison(k);
+                        self.key_scope_unresolved_or_poison(w, k);
                     }
                 }
                 OperSel::Unresolved => {
@@ -901,33 +898,9 @@ impl Sema<'_, '_> {
                     let new = PatternNode::Oper(rebuilt, slot);
                     self.ast.written_refs.note_pattern_node(new, w);
                     self.note_keyed_still_dependent(w, keys.key, node, new);
+                    credited = true;
                 }
             }
-        }
-    }
-
-    /// Whether rebuilt operator expression `r` is still dependent (the
-    /// `OperSel::Dependent` cases of `written_oper_sels` / `written_arrow_sels`),
-    /// used to carry pattern-node links across template-to-template transforms
-    /// that have no spec key.
-    fn written_oper_still_dependent(&self, r: ExprId, arrow: bool) -> bool {
-        let x = self.written_oper_peel(r);
-        if self.is_err_expr(x) {
-            return false;
-        }
-        let n = *self.ast.exprs.get(x);
-        if arrow {
-            return n.is_type_dependent() && n.kind() == ExprKind::CXXDependentScopeMemberExpr;
-        }
-        if n.is_type_dependent() {
-            return true;
-        }
-        match n.kind() {
-            ExprKind::CXXNewExpr | ExprKind::CXXDeleteExpr => {
-                self.written_alloc_fn(x).is_none() && self.written_alloc_dependent(x)
-            }
-            ExprKind::DependentCoawaitExpr => true,
-            _ => false,
         }
     }
 
@@ -1936,11 +1909,7 @@ impl Sema<'_, '_> {
             }
             let elems: Vec<FoundDecl> = all
                 .iter()
-                .map(|&(d, raw)| {
-                    let decl = self.ast.first(d);
-                    let found = if raw == d { decl } else { raw };
-                    FoundDecl { decl, found }
-                })
+                .map(|&(d, raw)| FoundDecl { decl: self.ast.first(d), found: raw })
                 .collect();
             search.adl[i] = Some(self.ast.written_refs.intern_found(&elems, RefLookup::Adl, 0));
         }
@@ -1985,7 +1954,7 @@ impl Sema<'_, '_> {
         let mut found: Vec<FoundDecl> = Vec::new();
         let push = |found: &mut Vec<FoundDecl>, decl: DeclId, raw: DeclId| {
             if !found.iter().any(|e| e.decl == decl) {
-                found.push(FoundDecl { decl, found: if raw == decl { decl } else { raw } });
+                found.push(FoundDecl { decl, found: raw });
             }
         };
         let mut classes: Vec<DeclId> = Vec::new();

@@ -507,6 +507,7 @@ impl Oven {
         self.globals = globals;
         self.global_map = global_map;
         self.provisional = provisional;
+        self.run.provisional_set = self.provisional.iter().copied().collect();
         self.provisional_objs = provisional_objs;
         self.addr_int_disps = addr_int_disps;
         self.synth = synth;

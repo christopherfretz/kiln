@@ -156,6 +156,101 @@ impl ModuleTable {
     pub fn is_imported_named_unit(&self, unit: u16) -> bool {
         unit != 0 && self.units.get(usize::from(unit)).is_some_and(|u| u.kind.is_named())
     }
+}
+
+/// Precomputed module-unit visibility from one unit (spec/modules.md §5)
+/// for read-only lookups on a finished [`crate::Ast`] without a live `Sema`.
+#[derive(Clone, Debug, Default)]
+pub struct ModuleVisibility {
+    active: bool,
+    cur: u16,
+    visible: Vec<bool>,
+    same: Vec<bool>,
+}
+
+impl ModuleVisibility {
+    /// True when module visibility tracking is active on the AST.
+    #[inline]
+    pub fn is_active(&self) -> bool {
+        self.active
+    }
+}
+
+impl ModuleTable {
+    /// Precomputes unit-level module visibility as seen from unit `cur`
+    /// (`0` for the main translation unit), matching `Sema::module_recompute`.
+    /// Allocates nothing when `!self.active`.
+    pub fn visibility_for_unit(&self, cur: u16) -> ModuleVisibility {
+        if !self.active {
+            return ModuleVisibility::default();
+        }
+        let units = &self.units;
+        let n = units.len();
+        let cur_idx = usize::from(cur);
+        let cur_mod =
+            units.get(cur_idx).filter(|u| u.kind.is_named()).and_then(|u| u.module.as_deref());
+        let same: Vec<bool> = units
+            .iter()
+            .map(|u| u.kind.is_named() && cur_mod.is_some() && u.module.as_deref() == cur_mod)
+            .collect();
+        let keys: FxHashMap<&str, usize> =
+            units.iter().enumerate().map(|(i, u)| (u.key.as_str(), i)).collect();
+        let mut vis = vec![false; n];
+        if let Some(v) = vis.get_mut(cur_idx) {
+            *v = true;
+        }
+        let mut stack = vec![cur_idx];
+        while let Some(u) = stack.pop() {
+            let Some(info) = units.get(u) else { continue };
+            for (key, exported) in &info.imports {
+                if u != cur_idx && !exported && !same[u] {
+                    continue;
+                }
+                let Some(&v) = keys.get(key.as_str()) else { continue };
+                if v < n && !vis[v] {
+                    vis[v] = true;
+                    stack.push(v);
+                }
+            }
+        }
+        ModuleVisibility { active: true, cur, visible: vis, same }
+    }
+
+    /// True if declaration `d` was merged into the main unit (unit 0) by
+    /// cross-unit deduplication (spec/modules.md §6), meaning the main
+    /// unit saw the declaration in its own text too.
+    pub fn is_merged_into_main(&self, d: DeclId) -> bool {
+        let Some(u) = self.units.first() else { return false };
+        let i = d.index();
+        let k = u.merged.partition_point(|&(_, hi)| hi <= i);
+        u.merged.get(k).is_some_and(|&(lo, _)| lo <= i)
+    }
+
+    /// Per unit: true if the unit is a header unit reached from the main
+    /// unit (unit 0) through header-unit imports alone, without passing
+    /// through any imported named-module unit. A header unit reached only
+    /// through an imported named-module unit has its internal-linkage
+    /// dynamic initializers run by that named module's `_ZGIW` instead of
+    /// this unit (WP-4143, WP-4165).
+    pub fn main_header_units(&self) -> Vec<bool> {
+        let n = self.units.len();
+        let mut reachable = vec![false; n];
+        if n <= 1 {
+            return reachable;
+        }
+        let mut stack = vec![0usize];
+        while let Some(cur) = stack.pop() {
+            for (k, _) in &self.units[cur].imports {
+                let Some(v) = self.unit_by_key(k) else { continue };
+                let vi = usize::from(v);
+                if vi != 0 && vi < n && !reachable[vi] && self.units[vi].kind == UnitKind::Header {
+                    reachable[vi] = true;
+                    stack.push(vi);
+                }
+            }
+        }
+        reachable
+    }
 
     /// Heap bytes.
     pub fn heap_bytes(&self) -> usize {
@@ -166,6 +261,153 @@ impl ModuleTable {
 }
 
 impl crate::Ast {
+    /// True if enumeration `en` is a scoped enumeration (`enum class` /
+    /// `enum struct`).
+    #[inline]
+    pub fn is_scoped_enum(&self, en: DeclId) -> bool {
+        let def = self.definition(en).unwrap_or(en);
+        self.decls.enumeration(def).is_some_and(crate::decl::EnumData::is_scoped)
+    }
+
+    /// Precomputes module visibility for the finished translation unit (unit 0).
+    /// Allocates nothing when `!self.modules.active`.
+    pub fn module_visibility(&self) -> ModuleVisibility {
+        self.modules.visibility_for_unit(0)
+    }
+
+    /// The namespace-scope declaration whose owner decides whether `raw` is
+    /// module-visible: `raw` itself, or the enumeration of an unscoped
+    /// enumerator; `None` for anything not at namespace scope (a scoped
+    /// enumerator included) and namespaces (spec/modules.md §5).
+    #[inline]
+    pub fn module_scope_decl(&self, raw: DeclId) -> Option<DeclId> {
+        use crate::decl::{DeclFlags, DeclKind};
+        let mut d = raw;
+        let n = self.decls.get(d);
+        let purview_shadow = n.kind() == DeclKind::UsingShadow && self.modules.owner(raw).purview;
+        let implicit = n.has(DeclFlags::IMPLICIT) && !purview_shadow;
+        if n.kind() == DeclKind::Namespace || implicit || !n.loc().is_valid() {
+            return None;
+        }
+        let mut c = n.ctx()?;
+        loop {
+            match self.decls.get(c).kind() {
+                DeclKind::LinkageSpec | DeclKind::Export => c = self.decls.get(c).ctx()?,
+                DeclKind::Namespace | DeclKind::TranslationUnit => return Some(d),
+                DeclKind::Enum if d == raw && self.is_scoped_enum(c) => return None,
+                DeclKind::Enum if d == raw => {
+                    d = c;
+                    c = self.decls.get(c).ctx()?;
+                }
+                _ => return None,
+            }
+        }
+    }
+
+    /// True if declaration `d` (with module owner `o`) is visible from unit
+    /// `cur` given precomputed `visible` and `same`-module unit flags
+    /// (spec/modules.md §5–§6).
+    #[inline]
+    pub fn module_visible_owner(
+        &self,
+        d: DeclId,
+        o: Owner,
+        cur: u16,
+        visible: &[bool],
+        same: &[bool],
+    ) -> bool {
+        let mt = &self.modules;
+        if o.unit == cur {
+            return true;
+        }
+        let i = d.index();
+        if let Some(u) = mt.units.get(usize::from(cur)) {
+            let k = u.merged.partition_point(|&(_, hi)| hi <= i);
+            if u.merged.get(k).is_some_and(|&(lo, _)| lo <= i) {
+                return true;
+            }
+        }
+        let u = usize::from(o.unit);
+        if !visible.get(u).copied().unwrap_or(false) {
+            return false;
+        }
+        let Some(info) = mt.units.get(u) else { return true };
+        if !info.kind.is_named() {
+            return true;
+        }
+        if !o.purview {
+            return false;
+        }
+        o.exported || same.get(u).copied().unwrap_or(false) || mt.owner(self.first(d)).exported
+    }
+
+    /// `raw` when `is_visible(raw)` holds, else a visible redeclaration of its
+    /// entity (matching `Sema::module_visible_redecl` and clang
+    /// `LookupResult::getAcceptableDecl`). `None` when no redeclaration is
+    /// visible.
+    #[inline]
+    pub fn module_visible_redecl_with(
+        &self,
+        raw: DeclId,
+        is_visible: impl Fn(DeclId) -> bool,
+    ) -> Option<DeclId> {
+        if is_visible(raw) {
+            return Some(raw);
+        }
+        if let Some(pattern) = self.template_info(raw).and_then(|t| t.pattern) {
+            return self
+                .redecls_of(pattern)
+                .filter_map(|p| self.described_template(p))
+                .find(|&t| t != raw && is_visible(t));
+        }
+        self.redecls_of(raw).find(|&x| x != raw && is_visible(x))
+    }
+
+    /// True if `raw` is an unscoped enumerator whose enumeration is named by
+    /// a visible `UsingShadow` in namespace `ns` (for example, `export using
+    /// ::En;` re-exporting a global-module-fragment unscoped enumeration into
+    /// the global namespace, matching clang 22 and GCC; WP-4300).
+    #[inline]
+    pub fn is_exported_unscoped_enumerator_in_edges<E: crate::lookup::LookupEdgeProvider>(
+        &self,
+        edges: &E,
+        ns: DeclId,
+        raw: DeclId,
+        visible: &mut impl FnMut(DeclId) -> Option<DeclId>,
+    ) -> bool {
+        use crate::decl::DeclKind;
+        if self.decls.get(raw).kind() != DeclKind::EnumConstant {
+            return false;
+        }
+        let Some(en) = self.decls.get(raw).ctx() else { return false };
+        let en_node = self.decls.get(en);
+        if en_node.kind() != DeclKind::Enum || self.is_scoped_enum(en) || en_node.name().is_empty()
+        {
+            return false;
+        }
+        let en_first = self.first(en);
+        let holder = self.primary_context(self.redecl_context(ns));
+        edges.local_ordinary(holder, en_node.name()).any(|cand| {
+            self.decls.get(cand).kind() == DeclKind::UsingShadow
+                && self.decls.hidden_shadow(cand).is_none()
+                && self.first(self.strip_shadow(cand)) == en_first
+                && visible(cand).is_some()
+        })
+    }
+
+    /// `raw` when it is visible under `vis`, else a visible redeclaration of
+    /// its entity. Fast-paths to `Some(raw)` when modules are inactive.
+    #[inline]
+    pub fn module_visible_redecl(&self, raw: DeclId, vis: &ModuleVisibility) -> Option<DeclId> {
+        if !vis.active {
+            return Some(raw);
+        }
+        self.module_visible_redecl_with(raw, |cand| {
+            let Some(d) = self.module_scope_decl(cand) else { return true };
+            self.module_visible_owner(d, self.modules.owner(d), vis.cur, &vis.visible, &vis.same)
+        })
+    }
+
     /// The named module `d` is attached to ([module.unit]/7): its owner's
     /// module when declared in a purview, unless inside a linkage
     /// specification (`extern "C++"` attaches to the global module). The
@@ -209,5 +451,80 @@ mod tests {
         // A change at the same index replaces the previous one.
         t.set_owner_from(DeclId::new(30), b);
         assert_eq!(t.owner(DeclId::new(31)), b);
+    }
+
+    #[test]
+    fn main_header_units_reachability() {
+        let mut empty = ModuleTable::default();
+        assert!(empty.main_header_units().is_empty());
+        empty.units.push(UnitInfo::default());
+        assert_eq!(empty.main_header_units(), vec![false]);
+
+        // Graph:
+        //   unit 0 (main) -> imports "h_dir", "m"
+        //   unit 1 ("h_dir", Header) -> imports "h_chain", "h_diamond"
+        //   unit 2 ("h_chain", Header) -> imports "h_dir" (cycle)
+        //   unit 3 ("m", Interface) -> imports "h_mod_only", "h_diamond"
+        //   unit 4 ("h_mod_only", Header) -> imports "h_mod_sub"
+        //   unit 5 ("h_mod_sub", Header)
+        //   unit 6 ("h_diamond", Header)
+        let t = ModuleTable {
+            units: vec![
+                UnitInfo {
+                    kind: UnitKind::NonModule,
+                    imports: vec![("\"h_dir".into(), false), ("m".into(), false)],
+                    ..UnitInfo::default()
+                },
+                UnitInfo {
+                    key: "\"h_dir".into(),
+                    kind: UnitKind::Header,
+                    imports: vec![("\"h_chain".into(), true), ("\"h_diamond".into(), false)],
+                    ..UnitInfo::default()
+                },
+                UnitInfo {
+                    key: "\"h_chain".into(),
+                    kind: UnitKind::Header,
+                    imports: vec![("\"h_dir".into(), false)],
+                    ..UnitInfo::default()
+                },
+                UnitInfo {
+                    key: "m".into(),
+                    kind: UnitKind::Interface,
+                    module: Some("m".into()),
+                    imports: vec![("\"h_mod_only".into(), true), ("\"h_diamond".into(), true)],
+                    ..UnitInfo::default()
+                },
+                UnitInfo {
+                    key: "\"h_mod_only".into(),
+                    kind: UnitKind::Header,
+                    imports: vec![("\"h_mod_sub".into(), true)],
+                    ..UnitInfo::default()
+                },
+                UnitInfo {
+                    key: "\"h_mod_sub".into(),
+                    kind: UnitKind::Header,
+                    ..UnitInfo::default()
+                },
+                UnitInfo {
+                    key: "\"h_diamond".into(),
+                    kind: UnitKind::Header,
+                    ..UnitInfo::default()
+                },
+            ],
+            active: true,
+            ..ModuleTable::default()
+        };
+        assert_eq!(
+            t.main_header_units(),
+            vec![
+                false, // 0: main
+                true,  // 1: h_dir (direct header import)
+                true,  // 2: h_chain (transitive through h_dir)
+                false, // 3: m (named module)
+                false, // 4: h_mod_only (only through named module m)
+                false, // 5: h_mod_sub (only through h_mod_only via m)
+                true,  // 6: h_diamond (reached through h_dir as well as m)
+            ]
+        );
     }
 }

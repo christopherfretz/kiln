@@ -38,7 +38,7 @@ impl Sema<'_, '_> {
         if self.is_dependent_type(elem) || !self.is_complete(elem) {
             return false;
         }
-        let Some((size, align)) = crate::target::size_align(&self.ast, elem, &self.abi) else {
+        let Some((size, align)) = self.query_type_size_align_ref(elem) else {
             return false;
         };
         if align <= 1 || size % align == 0 {

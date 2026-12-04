@@ -55,7 +55,9 @@ impl Sema<'_, '_> {
             if !self.static_init_eligible(d) || !done.insert(self.ast.first(d)) {
                 continue;
             }
+            self.push_explicit_reader(d);
             self.record_static_init_fact(d, fp_env);
+            self.pop_explicit_reader();
         }
     }
 

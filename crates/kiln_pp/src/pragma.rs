@@ -128,7 +128,11 @@ impl Preprocessor<'_, '_> {
             self.push_stream(v, true);
             return Some(t);
         }
+        if self.is_position_literal(s.tok.span.lo) {
+            self.macro_history_position_use(Span::new(at.lo, rp.tok.span.hi));
+        }
         let text = destringize(&self.spelling(&s.tok));
+        self.record_observed_pragma_op(at, rp.tok.span, &text);
         let old = self.rec_cur;
         let mut exp = u32::MAX;
         if let Some((def, parent)) = rec {
@@ -210,7 +214,116 @@ impl Preprocessor<'_, '_> {
     pub(crate) fn handle_pragma_directive(&mut self, hash: Loc, name: PpTok) {
         self.do_pragma(PragmaIntroducer::Directive, name.tok.span, hash);
     }
+}
 
+/// Every pragma handled directly by the preprocessor (not passed straight to
+/// the parser). Adding a new variant forces an explicit exact-path
+/// classification in [`PpBuiltinPragma::exact_class`] (zero wildcard arm).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PpBuiltinPragma {
+    Once,
+    MarkRegion,
+    PushMacro,
+    PopMacro,
+    Message,
+    Poison,
+    SystemHeader,
+    Dependency,
+    MacroAnnotation(&'static str),
+    Diagnostic,
+    GccMessage(PragmaMessageKind),
+}
+
+/// Exact-path classification of every preprocessor-handled pragma
+/// (spec/ast.md §4.3.3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PpPragmaExactClass {
+    /// Position-independent or message-only; does not mutate ambient PP state.
+    Inert,
+    /// Mutates the active macro table or poison set (`push_macro`/`pop_macro`/`poison`).
+    MacroState,
+    /// Mutates active diagnostic severity mappings (`#pragma GCC/clang diagnostic`; Rule S-state).
+    DiagState,
+    /// Marks the rest of the file as a system header (`SourceManager::file_kind`),
+    /// compared at source vs destination of every moved declaration.
+    SystemHeaderState,
+}
+
+impl PpBuiltinPragma {
+    /// Exhaustive exact-path classification (zero `_ =>` wildcard).
+    const fn exact_class(self) -> PpPragmaExactClass {
+        match self {
+            Self::Once
+            | Self::MarkRegion
+            | Self::Message
+            | Self::Dependency
+            | Self::MacroAnnotation(_)
+            | Self::GccMessage(_) => PpPragmaExactClass::Inert,
+            Self::PushMacro | Self::PopMacro | Self::Poison => PpPragmaExactClass::MacroState,
+            Self::Diagnostic => PpPragmaExactClass::DiagState,
+            Self::SystemHeader => PpPragmaExactClass::SystemHeaderState,
+        }
+    }
+
+    const ALL: &[Self] = &[
+        Self::Once,
+        Self::MarkRegion,
+        Self::PushMacro,
+        Self::PopMacro,
+        Self::Message,
+        Self::Poison,
+        Self::SystemHeader,
+        Self::Dependency,
+        Self::MacroAnnotation("deprecated"),
+        Self::Diagnostic,
+        Self::GccMessage(PragmaMessageKind::Warning),
+    ];
+
+    /// Exhaustive `(label, open, close)` perturbation pair for every
+    /// [`PpBuiltinPragma`] variant (zero `_ =>` wildcard; spec/ast.md §4.3.3
+    /// wrap differential).
+    const fn wrap_sample(self) -> (&'static str, &'static str, &'static str) {
+        match self {
+            Self::Once => ("pp:once", "#pragma once\n", ""),
+            Self::MarkRegion => ("pp:mark_region", "#pragma region wrap\n", "#pragma endregion\n"),
+            Self::PushMacro => (
+                "pp:push_macro",
+                "#pragma push_macro(\"WRAP_M\")\n#undef WRAP_M\n#define WRAP_M 99\n",
+                "#pragma pop_macro(\"WRAP_M\")\n",
+            ),
+            Self::PopMacro => (
+                "pp:pop_macro",
+                "#pragma push_macro(\"WRAP_M\")\n#undef WRAP_M\n#define WRAP_M 77\n",
+                "#pragma pop_macro(\"WRAP_M\")\n",
+            ),
+            Self::Message => ("pp:message", "#pragma message(\"wrap\")\n", ""),
+            Self::Poison => ("pp:poison", "#pragma GCC poison WRAP_POISONED_UNUSED\n", ""),
+            Self::SystemHeader => {
+                ("pp:system_header", "# 1 \"<wrap-sys>\" 1 3\n", "# 1 \"t.cpp\" 2\n")
+            }
+            Self::Dependency => ("pp:dependency", "#pragma GCC dependency \"t.cpp\"\n", ""),
+            Self::MacroAnnotation(_) => {
+                ("pp:macro_annotation", "#pragma clang deprecated(WRAP_M)\n", "")
+            }
+            Self::Diagnostic => (
+                "pp:diagnostic",
+                "#pragma clang diagnostic push\n#pragma clang diagnostic ignored \"-Weverything\"\n",
+                "#pragma clang diagnostic pop\n",
+            ),
+            Self::GccMessage(_) => ("pp:gcc_message", "#pragma GCC warning \"wrap\"\n", ""),
+        }
+    }
+}
+
+/// Test-only exhaustive list of `(label, open, close)` perturbation pairs
+/// covering every [`PpBuiltinPragma`] variant (zero wildcard arm).
+#[doc(hidden)]
+#[must_use]
+pub fn wrap_differential_pp_pragmas() -> Vec<(&'static str, &'static str, &'static str)> {
+    PpBuiltinPragma::ALL.iter().map(|p| p.wrap_sample()).collect()
+}
+
+impl Preprocessor<'_, '_> {
     /// Dispatches a pragma whose tokens are next in the stream (clang's
     /// `PragmaNamespace` tree with the builtin handlers, and the `-E`
     /// printer's catch-all handlers for the rest). `span` is the `pragma`
@@ -218,92 +331,218 @@ impl Preprocessor<'_, '_> {
     fn do_pragma(&mut self, intro: PragmaIntroducer, span: Span, start: Loc) {
         let first = self.lex_unexpanded();
         let name = first.ident().map(|s| self.interner.as_str(s));
-        match name {
-            Some("once") => {
-                self.pragma_eod("pragma once");
-                self.pragma_once(&first, start);
-            }
-            // Consumed without effect (`mark` is not even lexed by clang).
-            Some("mark" | "region" | "endregion") => {}
-            Some(n @ ("push_macro" | "pop_macro")) => {
-                self.pragma_push_pop(&first, n == "push_macro", start);
-            }
-            Some("message") => self.pragma_message(&first, None, PragmaMessageKind::Message),
+        let builtin = match name {
+            Some("once") => Some((PpBuiltinPragma::Once, None)),
+            Some("mark" | "region" | "endregion") => Some((PpBuiltinPragma::MarkRegion, None)),
+            Some("push_macro") => Some((PpBuiltinPragma::PushMacro, None)),
+            Some("pop_macro") => Some((PpBuiltinPragma::PopMacro, None)),
+            Some("message") => Some((PpBuiltinPragma::Message, None)),
             Some(ns @ ("GCC" | "clang")) => {
                 let second = self.lex_unexpanded();
                 let sub = second.ident().map(|s| self.interner.as_str(s));
-                match sub {
-                    Some("poison") => self.pragma_poison(),
-                    Some("system_header") => {
-                        self.pragma_system_header(&second);
-                        self.pragma_eod("pragma");
+                let kind = match (ns, sub) {
+                    (_, Some("poison")) => Some(PpBuiltinPragma::Poison),
+                    (_, Some("system_header")) => Some(PpBuiltinPragma::SystemHeader),
+                    (_, Some("dependency")) => Some(PpBuiltinPragma::Dependency),
+                    ("clang", Some("deprecated")) => {
+                        Some(PpBuiltinPragma::MacroAnnotation("deprecated"))
                     }
-                    // Consumed; kiln does not check the file's date.
-                    Some("dependency") => {}
-                    Some(k @ ("deprecated" | "final" | "restrict_expansion")) if ns == "clang" => {
-                        self.pragma_macro_annotation(k);
+                    ("clang", Some("final")) => Some(PpBuiltinPragma::MacroAnnotation("final")),
+                    ("clang", Some("restrict_expansion")) => {
+                        Some(PpBuiltinPragma::MacroAnnotation("restrict_expansion"))
                     }
-                    Some("diagnostic") => {
-                        if let Some(rest) = self.pragma_diagnostic(span.lo) {
-                            let mut toks = vec![first.tok, second.tok];
-                            toks.extend(rest);
-                            let eod = self.dir_eod.map_or(Loc::INVALID, |t| t.span.lo);
-                            self.pass_pragma(intro, span, start, eod, toks);
+                    (_, Some("diagnostic")) => Some(PpBuiltinPragma::Diagnostic),
+                    ("GCC", Some("warning")) => {
+                        Some(PpBuiltinPragma::GccMessage(PragmaMessageKind::Warning))
+                    }
+                    ("GCC", Some("error")) => {
+                        Some(PpBuiltinPragma::GccMessage(PragmaMessageKind::Error))
+                    }
+                    _ => None,
+                };
+                if let Some(k) = kind {
+                    Some((k, Some(second)))
+                } else {
+                    let mut toks = vec![first.tok];
+                    let eod = if second.is_eod_or_eof() {
+                        second.tok.span.lo
+                    } else {
+                        toks.push(second.tok);
+                        let expand = self.opts.parser_pragmas
+                            && matches!(
+                                (ns, sub),
+                                ("GCC", Some("unroll" | "nounroll"))
+                                    | ("clang", Some("loop" | "attribute" | "optimize"))
+                            );
+                        let eod = self.rest_of_pragma(&mut toks, expand);
+                        if expand && self.opts.record_directives {
+                            self.note_expanded_pragma_digest(intro, &toks);
                         }
-                    }
-                    Some(k @ ("warning" | "error")) if ns == "GCC" => {
-                        let kind = if k == "warning" {
-                            PragmaMessageKind::Warning
-                        } else {
-                            PragmaMessageKind::Error
-                        };
-                        self.pragma_message(&second, Some("GCC"), kind);
-                    }
-                    _ => {
-                        let mut toks = vec![first.tok];
-                        let eod = if second.is_eod_or_eof() {
-                            second.tok.span.lo
-                        } else {
-                            toks.push(second.tok);
-                            let expand = self.opts.parser_pragmas
-                                && matches!(
-                                    (ns, sub),
-                                    ("GCC", Some("unroll" | "nounroll"))
-                                        | ("clang", Some("loop" | "attribute"))
-                                );
-                            self.rest_of_pragma(&mut toks, expand)
-                        };
-                        self.pass_pragma(intro, span, start, eod, toks);
-                    }
+                        eod
+                    };
+                    self.pass_pragma(intro, span, start, eod, toks);
+                    return;
                 }
             }
-            _ => {
-                let mut toks = Vec::new();
-                let eod = if first.is_eod_or_eof() {
-                    first.tok.span.lo
-                } else {
-                    toks.push(first.tok);
-                    // clang's `-E` printer expands `#pragma omp` (its
-                    // handler is registered with token expansion).
-                    // The parser's `pack` (`PragmaPackHandler`) and
-                    // loop-hint handlers expand too.
-                    let expand = name == Some("omp")
-                        || (self.opts.parser_pragmas
-                            && matches!(
-                                name,
-                                Some(
-                                    "pack"
-                                        | "unroll"
-                                        | "nounroll"
-                                        | "unroll_and_jam"
-                                        | "nounroll_and_jam"
-                                )
-                            ));
-                    self.rest_of_pragma(&mut toks, expand)
-                };
-                self.pass_pragma(intro, span, start, eod, toks);
+            _ => None,
+        };
+        if let Some((kind, second)) = builtin {
+            self.run_builtin_pragma(kind, intro, span, start, &first, second.as_ref());
+            return;
+        }
+        let mut toks = Vec::new();
+        let eod = if first.is_eod_or_eof() {
+            first.tok.span.lo
+        } else {
+            toks.push(first.tok);
+            if self.opts.parser_pragmas && name == Some("comment") {
+                let eod = self.rest_of_comment_pragma(&mut toks);
+                if self.opts.record_directives {
+                    self.note_expanded_pragma_digest(intro, &toks);
+                }
+                eod
+            } else if self.opts.parser_pragmas && name == Some("unused") {
+                let eod = self.rest_of_unused_pragma(&mut toks);
+                if self.opts.record_directives {
+                    self.note_expanded_pragma_digest(intro, &toks);
+                }
+                eod
+            } else {
+                // clang's `-E` printer expands `#pragma omp` (its
+                // printer handler is registered with token expansion),
+                // while the parser does not expand `#pragma omp`
+                // without `-fopenmp` (WP-4111). The parser's `pack`
+                // (`PragmaPackHandler`) and loop-hint handlers expand
+                // under `parser_pragmas` only.
+                let expand = (!self.opts.parser_pragmas && name == Some("omp"))
+                    || (self.opts.parser_pragmas
+                        && matches!(
+                            name,
+                            Some(
+                                "pack"
+                                    | "unroll"
+                                    | "nounroll"
+                                    | "unroll_and_jam"
+                                    | "nounroll_and_jam"
+                            )
+                        ));
+                let eod = self.rest_of_pragma(&mut toks, expand);
+                if expand && self.opts.record_directives {
+                    self.note_expanded_pragma_digest(intro, &toks);
+                }
+                eod
+            }
+        };
+        self.pass_pragma(intro, span, start, eod, toks);
+    }
+
+    fn run_builtin_pragma(
+        &mut self,
+        kind: PpBuiltinPragma,
+        intro: PragmaIntroducer,
+        span: Span,
+        start: Loc,
+        first: &PpTok,
+        second: Option<&PpTok>,
+    ) {
+        #[cfg(debug_assertions)]
+        let class = kind.exact_class();
+        #[cfg(debug_assertions)]
+        let (macros_len_before, pushed_len_before, poisoned_len_before, diag_pushes_before) =
+            (self.macros.len(), self.pushed.len(), self.poisoned.len(), self.diag_pushes);
+        #[cfg(not(debug_assertions))]
+        let _ = kind.exact_class();
+        match kind {
+            PpBuiltinPragma::Once => {
+                self.pragma_eod("pragma once");
+                self.pragma_once(first, start);
+            }
+            // Consumed without effect (`mark` is not even lexed by clang).
+            PpBuiltinPragma::MarkRegion | PpBuiltinPragma::Dependency => {}
+            PpBuiltinPragma::PushMacro => self.pragma_push_pop(first, true, start),
+            PpBuiltinPragma::PopMacro => self.pragma_push_pop(first, false, start),
+            PpBuiltinPragma::Message => {
+                self.pragma_message(first, None, PragmaMessageKind::Message);
+            }
+            PpBuiltinPragma::Poison => self.pragma_poison(),
+            PpBuiltinPragma::SystemHeader => {
+                let sec = second.unwrap_or(first);
+                self.pragma_system_header(sec);
+                self.pragma_eod("pragma");
+            }
+            PpBuiltinPragma::MacroAnnotation(k) => self.pragma_macro_annotation(k),
+            PpBuiltinPragma::Diagnostic => {
+                if let Some(rest) = self.pragma_diagnostic(span.lo) {
+                    let sec = second.unwrap_or(first);
+                    let mut toks = vec![first.tok, sec.tok];
+                    toks.extend(rest);
+                    let eod = self.dir_eod.map_or(Loc::INVALID, |t| t.span.lo);
+                    self.pass_pragma(intro, span, start, eod, toks);
+                }
+            }
+            PpBuiltinPragma::GccMessage(mk) => {
+                let sec = second.unwrap_or(first);
+                self.pragma_message(sec, Some("GCC"), mk);
             }
         }
+        #[cfg(debug_assertions)]
+        if class == PpPragmaExactClass::Inert {
+            debug_assert_eq!(
+                (self.macros.len(), self.pushed.len(), self.poisoned.len(), self.diag_pushes),
+                (macros_len_before, pushed_len_before, poisoned_len_before, diag_pushes_before),
+                "an INERT preprocessor pragma ({kind:?}) must not mutate ambient PP state"
+            );
+        }
+    }
+
+    fn note_expanded_pragma_digest(&mut self, intro: PragmaIntroducer, toks: &[Token]) {
+        let digest = self.digest_tokens(toks);
+        match intro {
+            PragmaIntroducer::Directive => self.pending_dir_digest_override = Some(digest),
+            PragmaIntroducer::Operator => {
+                if let Some(ev) = self.observed_directives.last_mut()
+                    && ev.kind == crate::ObservedDirectiveKind::PragmaOp
+                {
+                    ev.digest = digest;
+                }
+            }
+        }
+    }
+
+    /// Reads the operands of `#pragma comment` under `parser_pragmas`
+    /// (clang's `PragmaCommentHandler` on ELF): expands `(` and the comment
+    /// kind, and expands the rest of the directive only for `lib` (on ELF,
+    /// `linker`/`compiler`/`exestr`/`user` warn and return before lexing
+    /// further arguments, so macros such as `__COUNTER__` after them are not
+    /// expanded).
+    fn rest_of_comment_pragma(&mut self, toks: &mut Vec<Token>) -> Loc {
+        let lp = self.lex();
+        if lp.is_eod_or_eof() {
+            return lp.tok.span.lo;
+        }
+        toks.push(lp.tok);
+        if !lp.is_punct(Punct::LParen) {
+            return self.rest_of_pragma(toks, false);
+        }
+        let kind = self.lex();
+        if kind.is_eod_or_eof() {
+            return kind.tok.span.lo;
+        }
+        let is_lib = kind.ident().is_some_and(|s| self.interner.as_str(s) == "lib");
+        toks.push(kind.tok);
+        self.rest_of_pragma(toks, is_lib)
+    }
+
+    /// Reads the operands of `#pragma unused` under `parser_pragmas`
+    /// (clang's `PragmaUnusedHandler`): expands `(` and, when present, the
+    /// remaining tokens of the directive.
+    fn rest_of_unused_pragma(&mut self, toks: &mut Vec<Token>) -> Loc {
+        let lp = self.lex();
+        if lp.is_eod_or_eof() {
+            return lp.tok.span.lo;
+        }
+        toks.push(lp.tok);
+        self.rest_of_pragma(toks, lp.is_punct(Punct::LParen))
     }
 
     /// Appends the pragma's remaining tokens (without the `Eod`) and returns
@@ -387,14 +626,13 @@ impl Preprocessor<'_, '_> {
         self.once_files.insert(file);
         self.shadow_once(file);
         if self.record.is_some() {
-            let at = self.sm.expansion_loc(start);
             let (base_prov, enclosing_cond, rec_inc) = self
                 .cur_file_ref()
                 .map_or((crate::record::Provenance::EMPTY, u32::MAX, u32::MAX), |f| {
                     (f.base_prov, f.conds.last().map_or(u32::MAX, |c| c.rec), f.rec_inc)
                 });
             if let Some(r) = self.record.as_deref_mut() {
-                r.once(at, file, base_prov, enclosing_cond, rec_inc);
+                r.once(start, file, base_prov, enclosing_cond, rec_inc);
             }
         }
     }
@@ -515,6 +753,7 @@ impl Preprocessor<'_, '_> {
             self.pushed.remove(&name);
         }
         self.note_macro_change(name, def.as_deref(), t.tok.span.lo);
+        self.record_macro_event(name, def.as_deref(), t.tok.span.lo);
         if self.rec_full() {
             let cur = self.macros.get_rc(name).cloned();
             let (base_prov, enclosing_cond) =
@@ -755,6 +994,83 @@ _Pragma(\"pack(P2)\")
                 vec!["pack", "(", "push", ",", "LBL", ",", "P2", ")"],
                 vec!["pack", "(", "PUSH_2", ")"],
                 vec!["pack", "(", "P2", ")"],
+            ]
+        );
+    }
+
+    #[test]
+    fn comment_unused_omp_optimize_expansion_modes() {
+        let src = "\
+#define LIBNAME \"mylib\"
+#define KIND lib
+#define LNK linker
+#define VAR x
+#define VARS a, b
+#define EXPAND_X (x)
+#define OFF off
+#define ON on
+#define N 4
+#define STR(s) #s
+#define XSTR(s) STR(s)
+#define CNT __COUNTER__
+#pragma comment(KIND, LIBNAME)
+#pragma comment(LNK, XSTR(CNT))
+#pragma comment(lib, XSTR(CNT))
+_Pragma(\"comment(lib, LIBNAME)\")
+#pragma unused(VAR)
+#pragma unused(VARS)
+#pragma unused EXPAND_X
+_Pragma(\"unused(VAR)\")
+#pragma omp parallel num_threads(N)
+#pragma omp parallel num_threads(CNT)
+_Pragma(\"omp parallel num_threads(CNT)\")
+#pragma clang optimize OFF
+_Pragma(\"clang optimize ON\")
+";
+        // Under compilation (`parser_pragmas = true`):
+        // - `comment`: expands `(` and kind; expands rest for `lib` only (not `linker`, so CNT not bumped there).
+        // - `unused`: expands operands.
+        // - `omp`: NOT expanded without `-fopenmp` (CNT not bumped).
+        // - `clang optimize`: expands operands.
+        let expanded = pragma_tokens(src, true);
+        assert_eq!(
+            expanded,
+            vec![
+                vec!["comment", "(", "lib", ",", "\"mylib\"", ")"],
+                vec!["comment", "(", "linker", ",", "XSTR", "(", "CNT", ")", ")"],
+                vec!["comment", "(", "lib", ",", "\"0\"", ")"],
+                vec!["comment", "(", "lib", ",", "\"mylib\"", ")"],
+                vec!["unused", "(", "x", ")"],
+                vec!["unused", "(", "a", ",", "b", ")"],
+                vec!["unused", "(", "x", ")"],
+                vec!["unused", "(", "x", ")"],
+                vec!["omp", "parallel", "num_threads", "(", "N", ")"],
+                vec!["omp", "parallel", "num_threads", "(", "CNT", ")"],
+                vec!["omp", "parallel", "num_threads", "(", "CNT", ")"],
+                vec!["clang", "optimize", "off"],
+                vec!["clang", "optimize", "on"],
+            ]
+        );
+        // Under standalone `-E` (`parser_pragmas = false`):
+        // - `comment`, `unused`, `clang optimize`: unexpanded.
+        // - `omp`: expanded (matching clang's `-E` printer).
+        let raw = pragma_tokens(src, false);
+        assert_eq!(
+            raw,
+            vec![
+                vec!["comment", "(", "KIND", ",", "LIBNAME", ")"],
+                vec!["comment", "(", "LNK", ",", "XSTR", "(", "CNT", ")", ")"],
+                vec!["comment", "(", "lib", ",", "XSTR", "(", "CNT", ")", ")"],
+                vec!["comment", "(", "lib", ",", "LIBNAME", ")"],
+                vec!["unused", "(", "VAR", ")"],
+                vec!["unused", "(", "VARS", ")"],
+                vec!["unused", "EXPAND_X"],
+                vec!["unused", "(", "VAR", ")"],
+                vec!["omp", "parallel", "num_threads", "(", "4", ")"],
+                vec!["omp", "parallel", "num_threads", "(", "0", ")"],
+                vec!["omp", "parallel", "num_threads", "(", "1", ")"],
+                vec!["clang", "optimize", "OFF"],
+                vec!["clang", "optimize", "ON"],
             ]
         );
     }

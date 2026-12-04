@@ -20,6 +20,7 @@ use kiln_diag::FixIt;
 use kiln_source::fx::FxHashSet;
 use kiln_source::{Loc, Span};
 
+use super::SpecHeadTarget;
 use crate::Sema;
 use crate::decl::TagUse;
 use crate::declspec::{DeclSpec, Declarator};
@@ -40,6 +41,9 @@ pub struct SpecDeclaratorId {
     pub loc: Loc,
     /// The template-id, name to `>`.
     pub range: Span,
+    /// Parse-time entry-id span `[lo, hi)` of the template arguments
+    /// (`(0, 0)` when `-fkiln-written-ref-keys` is off; WP-4245).
+    pub arg_refs: (u32, u32),
 }
 
 /// What a class template-id after a class-key declares.
@@ -149,6 +153,11 @@ impl Sema<'_, '_> {
         self.templ.explicit_inst_named.take()
     }
 
+    /// The specialization just named by a written explicit instantiation.
+    pub fn explicit_inst_named(&self) -> Option<DeclId> {
+        self.templ.explicit_inst_named
+    }
+
     /// The explicit instantiation being parsed names `d`; its first
     /// declaration, the row's key, is returned.
     pub(crate) fn note_explicit_inst_named(&mut self, d: DeclId) -> DeclId {
@@ -217,6 +226,7 @@ impl Sema<'_, '_> {
     /// The explicit instantiation ended.
     pub fn act_explicit_inst_end(&mut self) {
         self.templ.explicit_inst = None;
+        self.templ.explicit_inst_named = None;
         self.templ.typo_corrected = None;
     }
 
@@ -230,6 +240,7 @@ impl Sema<'_, '_> {
     /// diagnostic (a definition's body is then skipped).
     #[allow(clippy::result_unit_err, reason = "`Err` means already diagnosed")]
     #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+    #[allow(clippy::too_many_arguments, reason = "parsed class template-id tag parts")]
     pub fn act_on_class_template_id_tag(
         &mut self,
         keyword: TagKeyword,
@@ -240,6 +251,7 @@ impl Sema<'_, '_> {
         name_loc: Loc,
         (l_angle, r_angle): (Loc, Loc),
         kw_loc: Loc,
+        arg_refs: (u32, u32),
     ) -> Result<(Option<DeclId>, QualType), ()> {
         let qualifier = qual.map(|q| q.ctx);
         let qual_nns = qual.map(|q| q.nns);
@@ -268,7 +280,8 @@ impl Sema<'_, '_> {
                     inst_loc: ext.unwrap_or(template_loc),
                 }
             }
-        } else if self.templ.explicit_spec.take().is_some() {
+        } else if self.has_explicit_spec_head() {
+            self.templ.explicit_spec = None;
             if self.templ.explicit_spec_c_linkage {
                 self.templ.spec_headers.clear();
                 return Err(());
@@ -276,7 +289,11 @@ impl Sema<'_, '_> {
             if self.spec_of_member_of_unspecialized(name_loc) {
                 return Err(());
             }
-            let _ = self.check_extra_spec_headers(qualifier, 0);
+            let _ = self.check_extra_spec_headers(
+                qualifier,
+                &[],
+                Some(SpecHeadTarget::TemplateId(range)),
+            );
             TagForm::ExplicitSpec
         } else if self.take_template_head(qualifier).is_some() {
             if self.check_template_c_linkage(Loc::INVALID) {
@@ -308,7 +325,7 @@ impl Sema<'_, '_> {
         }
         match form {
             TagForm::Partial => {
-                let r = self.act_on_partial_spec(keyword, tmpl, args, &locs, use_, range);
+                let r = self.act_on_partial_spec(keyword, tmpl, args, &locs, use_, range, arg_refs);
                 self.templ.cur = None;
                 let p = r?;
                 if let Some(nns) = qual_nns {
@@ -685,6 +702,7 @@ impl Sema<'_, '_> {
     /// `template<params> class X<args>` ([temp.spec.partial]): checks the
     /// arguments ([temp.spec.partial.general]/8-9) and finds or creates
     /// the partial specialization. The head is in `templ.cur`.
+    #[allow(clippy::too_many_arguments, reason = "parsed partial specialization parts")]
     fn act_on_partial_spec(
         &mut self,
         keyword: TagKeyword,
@@ -693,6 +711,7 @@ impl Sema<'_, '_> {
         locs: &[Loc],
         use_: TagUse,
         range: Span,
+        arg_refs: (u32, u32),
     ) -> Result<DeclId, ()> {
         let name_loc = range.lo;
         let Some(head) = self.templ.cur else { return Err(()) };
@@ -763,6 +782,8 @@ impl Sema<'_, '_> {
         // WP-3016, WP-3740).
         let w = self.resolved_written_arg_list(args);
         self.ast.templates.set_args_as_written(p, w, false);
+        self.note_partial_arg_range(p, range);
+        self.note_partial_region(p, head, arg_refs);
         // [basic.link]/14: what its head names (WP-1855).
         self.module_check_head_exposure(p, head);
         if self.kind_of(self.ctx) == DeclKind::CXXRecord {
@@ -1443,15 +1464,30 @@ impl Sema<'_, '_> {
         name_loc: Loc,
     ) -> bool {
         let m = self.ast.first(p);
-        if !self.at_explicit_head() || self.ast.member_spec_info(m).is_none() {
+        let Some((_, info)) = self.ast.member_spec_info(m) else {
+            return false;
+        };
+        // A member class of a class-scope explicit specialization that was
+        // defined out-of-line at namespace scope (`struct O<char>::I<int>::OutN
+        // { ... };`) is a non-templated type in clang, not an instantiation
+        // ([temp.explicit]/3).
+        let written_direct = info.kind != SpecKind::ExplicitSpecialization
+            && self.ast.has_written_out_of_class_member_def(m)
+            && self
+                .ast
+                .decls
+                .get(m)
+                .ctx()
+                .is_some_and(|c| self.ast.class_scope_specialization_pattern(c).is_some());
+        if !self.at_explicit_head() || written_direct {
             return false;
         }
         let Some((ext, template_loc)) = self.templ.explicit_inst.take() else { return false };
-        let inst_loc = ext.unwrap_or(template_loc);
         let pattern = self.ast.instantiated_from(m).unwrap_or(m);
         let n = self.decl_name(m);
         self.check_explicit_inst_scope(pattern, n, true, name_loc);
-        self.explicit_member_class_inst(m, ext.is_some(), inst_loc, qual_nns, name_loc);
+        self.explicit_member_class_inst(m, ext, template_loc, qual_nns, name_loc);
+        self.note_explicit_inst_named(m);
         true
     }
 
@@ -1463,13 +1499,18 @@ impl Sema<'_, '_> {
     fn explicit_member_class_inst(
         &mut self,
         m: DeclId,
-        declaration: bool,
-        inst_loc: Loc,
+        ext: Option<Loc>,
+        template_loc: Loc,
         qual_nns: Option<kiln_ast::NnsId>,
         name_loc: Loc,
     ) {
+        let declaration = ext.is_some();
+        let inst_loc = ext.unwrap_or(template_loc);
         let Some((i, info)) = self.ast.member_spec_info(m).map(|(i, x)| (i, *x)) else { return };
         self.builder().push_explicit_inst_qualifier(m, inst_loc, qual_nns);
+        if self.ast.has_written_out_of_class_member_def(m) {
+            return;
+        }
         match (info.kind, declaration) {
             // [temp.explicit]/8 (clang: no effect); a repeated
             // declaration is harmless.
@@ -1503,20 +1544,45 @@ impl Sema<'_, '_> {
             }
             _ => {}
         }
+        let fresh = self.ast.definition(m).is_none();
         if !self.instantiate_class(m, name_loc, false) {
+            if self.ast.definition(m).is_none()
+                && !self.ast.decls.get(m).has(DeclFlags::INVALID)
+                && let Some(pattern) = self.ast.instantiated_from(m)
+                && self.ast.definition(pattern).is_none()
+                && let Some(class) = self.ast.decls.get(m).ctx()
+            {
+                let name = self.decl_name(m);
+                let note = self
+                    .diag(DiagId::note_forward_declaration, self.ast.decls.get(pattern).loc())
+                    .arg(format!("'{name}'"));
+                let d = self
+                    .diag(DiagId::sema_explicit_inst_undefined_member, template_loc)
+                    .arg(0u8)
+                    .arg(name)
+                    .arg(self.decl_ty_str(self.tag_type(class)))
+                    .with_note(note);
+                self.emit(d);
+            }
             return;
         }
-        let kind = if declaration {
-            SpecKind::ExplicitInstantiationDeclaration
-        } else {
-            SpecKind::ExplicitInstantiationDefinition
-        };
-        self.ast.templates.update_member_spec(i, |x| {
-            x.kind = kind;
-            x.point_of_instantiation = name_loc;
-        });
+        // Clang's direct member-class path sets the class's instantiation
+        // kind only when it supplies the class definition. A later
+        // explicit instantiation still applies to the members.
+        if fresh {
+            self.ast.templates.update_member_spec(i, |x| {
+                x.kind = if declaration {
+                    SpecKind::ExplicitInstantiationDeclaration
+                } else {
+                    SpecKind::ExplicitInstantiationDefinition
+                };
+                x.point_of_instantiation = name_loc;
+            });
+        }
         if !declaration {
-            self.module_note_explicit_inst_def(m);
+            if fresh {
+                self.module_note_explicit_inst_def(m);
+            }
             if let Some(after) = self.explicit_inst_anchor() {
                 self.ast.templates.add_explicit_member_inst(after, m);
             }
@@ -1708,10 +1774,23 @@ impl Sema<'_, '_> {
             // An explicitly specialized member is not instantiated from
             // the pattern ([temp.explicit]/10, clang
             // `InstantiateClassMembers` skips `TSK_ExplicitSpecialization`).
+            // Class-scope explicit specializations of member class templates
+            // (`DeclKind::CXXRecord`) ARE traversed for their own non-template
+            // members; member variable template specializations are skipped in
+            // all compat modes, and member function template specializations
+            // are skipped at clang-compat >= 22 (clang 19 still instantiated
+            // them with the enclosing class).
             if self
                 .ast
                 .member_spec_info(first)
                 .is_some_and(|(_, x)| x.kind == SpecKind::ExplicitSpecialization)
+                || self.ast.has_written_out_of_class_member_def(first)
+                || (n.kind() != DeclKind::CXXRecord
+                    && self
+                        .ast
+                        .spec_info(first)
+                        .is_some_and(|(_, x)| x.kind == SpecKind::ExplicitSpecialization)
+                    && (self.clang_compat >= 22 || n.kind() == DeclKind::Var))
             {
                 continue;
             }

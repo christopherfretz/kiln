@@ -180,8 +180,10 @@ pub(crate) enum GState {
 pub(crate) struct Global {
     pub kind: GKind,
     pub state: GState,
-    /// A reusable placeholder allocation (0 = none): the storage of a
-    /// variable whose own initializer is evaluated at top level.
+    /// A reusable static storage slot (0 = none): reused across retries when a
+    /// variable's initializer runs via `placeholder` or is re-resolved after a
+    /// provisional or thaw-wave invalidation (`global_obj_for`), then cleared
+    /// once the resolution becomes permanent.
     pub slot: u64,
 }
 
@@ -5889,6 +5891,7 @@ impl Compiler<'_> {
                 let r = self.rv(op);
                 let z = self.reg();
                 self.konst(z, 0);
+                self.emit_at(Op::MpCmp, 1, &[r, z], e);
                 self.emit(Op::ICmp, int_aux(64, false) | cmp::NE << 9, &[dst, r, z]);
                 self.next = z;
             }

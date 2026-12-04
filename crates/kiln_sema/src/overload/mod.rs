@@ -426,8 +426,8 @@ pub(crate) struct SingleWrittenSpec {
     pub set: kiln_ast::ExprId,
     /// The pattern entry.
     pub entry: kiln_ast::written_refs::WrittenRefId,
-    /// The specialization the row is for.
-    pub spec: DeclId,
+    /// The pending recording outcome once viability is known.
+    pub target: kiln_ast::written_refs::PendingSpec,
     /// The candidate and its found declaration.
     pub func: DeclId,
     pub found: DeclId,

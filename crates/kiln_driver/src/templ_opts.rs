@@ -9,10 +9,10 @@
 //!   stderr at the end of each translation unit (the top 50 rows as text,
 //!   every row, or NDJSON);
 //! - `-fkiln-stack-size=N[K|M|G]`: the compiling thread's stack (default
-//!   1 GiB, at least 4 MiB); the stack guard (§1 P4, §10.3) stops with a
+//!   up to 1 GiB, at least 4 MiB); the stack guard (§1 P4, §10.3) stops with a
 //!   fatal diagnostic before it runs out.
 
-use kiln_sema::stack_guard::{DEFAULT_STACK_SIZE, parse_stack_size};
+use kiln_sema::stack_guard::{DEFAULT_STACK_SIZE, MIN_STACK_SIZE, parse_stack_size};
 use kiln_sema::templ::report::ReportFormat;
 use kiln_sema::templ::stack::InstLimits;
 
@@ -91,15 +91,45 @@ impl TemplOpts {
 }
 
 /// The stack size the compiling thread is spawned with: the last valid
-/// `-fkiln-stack-size=` of `args`, else [`DEFAULT_STACK_SIZE`]. The
-/// executable reads it before the command line is parsed (invalid values
-/// are diagnosed by the parse, on that thread).
+/// `-fkiln-stack-size=` of `args`, else the default for the inherited
+/// address-space limit. The executable reads it before the command line
+/// is parsed (invalid values are diagnosed by the parse, on that thread).
 pub fn stack_size_of(args: &[String]) -> usize {
     args.iter()
         .rev()
         .filter_map(|a| a.strip_prefix("-fkiln-stack-size="))
         .find_map(parse_stack_size)
-        .unwrap_or(DEFAULT_STACK_SIZE)
+        .unwrap_or_else(default_stack_size)
+}
+
+pub(crate) fn default_stack_size() -> usize {
+    stack_size_for_limit(soft_address_space_limit())
+}
+
+fn soft_address_space_limit() -> Option<u64> {
+    if !cfg!(target_os = "linux") {
+        return None;
+    }
+    parse_address_space_limit(&std::fs::read_to_string("/proc/self/limits").ok()?)
+}
+
+fn parse_address_space_limit(limits: &str) -> Option<u64> {
+    limits
+        .lines()
+        .find_map(|line| line.strip_prefix("Max address space"))?
+        .split_whitespace()
+        .next()?
+        .parse()
+        .ok()
+}
+
+fn stack_size_for_limit(limit: Option<u64>) -> usize {
+    // The reservation shares RLIMIT_AS with every other mapping in the
+    // process. Reserve a quarter under a tight cap; keep the existing
+    // maximum under roomy caps and when the soft limit is unavailable.
+    limit.map_or(DEFAULT_STACK_SIZE, |bytes| {
+        usize::try_from(bytes / 4).unwrap_or(usize::MAX).clamp(MIN_STACK_SIZE, DEFAULT_STACK_SIZE)
+    })
 }
 
 /// Stores `v` in `slot` if it is `Some`; returns whether it was.
@@ -153,9 +183,26 @@ mod tests {
         assert!(matches!(o.parse_arg("-fkiln-stack-size=0"), Some(Err(_))));
         assert_eq!(o.stack_size, Some(64 << 20));
         let args = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
-        assert_eq!(stack_size_of(&args(&["a.cpp"])), DEFAULT_STACK_SIZE);
         assert_eq!(stack_size_of(&args(&["-fkiln-stack-size=8M", "-fkiln-stack-size=x"])), 8 << 20);
         assert_eq!(stack_size_of(&args(&["-fkiln-stack-size=1K"])), 4 << 20);
+    }
+
+    #[test]
+    fn default_stack_respects_finite_soft_address_space() {
+        let finite = "Max core file size        0 0 bytes\nMax address space         1342177280 unlimited bytes";
+        assert_eq!(parse_address_space_limit(finite), Some(1280 << 20));
+        assert_eq!(stack_size_for_limit(parse_address_space_limit(finite)), 320 << 20);
+        assert_eq!(stack_size_for_limit(Some(768 << 20)), 192 << 20);
+        assert_eq!(stack_size_for_limit(Some(8 << 20)), MIN_STACK_SIZE);
+        assert_eq!(stack_size_for_limit(Some(16 << 30)), DEFAULT_STACK_SIZE);
+        for limits in [
+            "Max address space         unlimited unlimited bytes",
+            "Max address space         ??? 1342177280 bytes",
+            "Max stack size           8388608 unlimited bytes",
+        ] {
+            assert_eq!(parse_address_space_limit(limits), None);
+            assert_eq!(stack_size_for_limit(parse_address_space_limit(limits)), DEFAULT_STACK_SIZE);
+        }
     }
 
     #[test]

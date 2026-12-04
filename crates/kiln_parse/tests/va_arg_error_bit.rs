@@ -20,9 +20,9 @@ const SRC: &str = "struct N { N(const N &); int m; };\n\
                    int f(__builtin_va_list l) { return __builtin_va_arg(l, N).m; }\n\
                    int g(__builtin_va_list l) { return __builtin_va_arg(l, P).m; }\n";
 
-fn parse(warnings: &[&str]) -> (Ast, u32) {
+fn parse(src: &str, warnings: &[&str]) -> (Ast, u32) {
     let sm = SourceManager::new();
-    let file = sm.add_virtual("t.cpp", SRC.to_owned()).expect("location space");
+    let file = sm.add_virtual("t.cpp", src.to_owned()).expect("location space");
     let interner = Arc::new(Interner::new());
     let diag = DiagOptions {
         warnings: warnings.iter().map(|&w| w.to_owned()).collect(),
@@ -47,7 +47,7 @@ fn error_bits(ast: &Ast) -> Vec<bool> {
 
 #[test]
 fn non_pod_va_arg_is_erroneous_while_an_error() {
-    let (ast, errors) = parse(&[]);
+    let (ast, errors) = parse(SRC, &[]);
     assert_eq!(errors, 1);
     assert_eq!(error_bits(&ast), [true, false]);
 }
@@ -55,8 +55,21 @@ fn non_pod_va_arg_is_erroneous_while_an_error() {
 #[test]
 fn non_pod_va_arg_is_ordinary_when_allowed() {
     for w in [&["no-non-pod-varargs"][..], &["no-error=non-pod-varargs"]] {
-        let (ast, errors) = parse(w);
+        let (ast, errors) = parse(SRC, w);
         assert_eq!(errors, 0, "{w:?}");
         assert_eq!(error_bits(&ast), [false, false], "{w:?}");
     }
+}
+
+#[test]
+fn pragma_maps_va_arg_diagnostic_without_changing_error_bit() {
+    let src = format!("#pragma clang diagnostic ignored \"-Wnon-pod-varargs\"\n{SRC}");
+    let (ast, errors) = parse(&src, &[]);
+    assert_eq!(errors, 0);
+    assert_eq!(error_bits(&ast), [true, false]);
+
+    let src = format!("#pragma clang diagnostic error \"-Wnon-pod-varargs\"\n{SRC}");
+    let (ast, errors) = parse(&src, &["no-non-pod-varargs"]);
+    assert_eq!(errors, 1);
+    assert_eq!(error_bits(&ast), [false, false]);
 }

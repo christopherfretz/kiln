@@ -677,13 +677,6 @@ fn lexical_abs(cwd: &str, p: &str) -> String {
     format!("/{}", parts.join("/"))
 }
 
-/// `p` (relative to `cwd`) with every symbolic link, `.` and `..`
-/// resolved (`None` when it does not exist or is not UTF-8).
-fn canonical(cwd: &str, p: &str) -> Option<String> {
-    let c = std::fs::canonicalize(std::path::Path::new(cwd).join(p)).ok()?;
-    c.to_str().map(str::to_owned)
-}
-
 /// `name` (resolved against `cwd`) lies under one of `prefixes` (each
 /// from [`lexical_abs`]) at a path-component boundary
 /// (`-fkiln-pp-shadow-volatile=`).
@@ -694,51 +687,43 @@ fn under_prefix(prefixes: &[String], cwd: &str, name: &str) -> bool {
     })
 }
 
-/// The `(device, inode)` of the file or directory at `p`, symbolic links
-/// followed (`None` where it does not exist or the platform has none).
-#[cfg(unix)]
-fn file_identity(p: &std::path::Path) -> Option<(u64, u64)> {
-    use std::os::unix::fs::MetadataExt;
-    std::fs::metadata(p).ok().map(|m| (m.dev(), m.ino()))
-}
-
-#[cfg(not(unix))]
-fn file_identity(_: &std::path::Path) -> Option<(u64, u64)> {
-    None
+/// Secondary identity for a regular file with another hard link.
+fn hard_link_at(p: &std::path::Path) -> Option<(u64, u64)> {
+    kiln_source::hard_link_identity(&std::fs::metadata(p).ok()?)
 }
 
 /// The `-fkiln-pp-shadow-volatile=` prefixes, resolved against the
 /// working directory: a name is volatile when, resolved lexically or with
 /// its symbolic links resolved, it lies under a prefix (resolved the same
-/// two ways), or when it or a directory above its canonical path is the
-/// file or directory a prefix names (by identity: a hard link to a
-/// prefix file, a prefix spelled in another case on a case-insensitive
-/// file system). The prefixes are resolved once, when the classifier is
-/// built: a prefix that does not exist then matches only lexically, and
-/// `dirs` keeps its answers for the whole run.
+/// two ways). A file prefix also matches one of its hard links. Prefixes
+/// are resolved once when the classifier is built. A missing prefix
+/// matches lexically.
 struct VolatileRoots {
     cwd: String,
     prefixes: Vec<String>,
-    ids: Vec<(u64, u64)>,
-    /// Directories already checked: whether it or a directory above it
-    /// has an identity in `ids`.
-    dirs: std::sync::Mutex<std::collections::HashMap<std::path::PathBuf, bool>>,
+    canonical_prefixes: Vec<std::path::PathBuf>,
+    hard_links: Vec<(u64, u64)>,
 }
 
 impl VolatileRoots {
     fn new(cwd: String, roots: &[String]) -> VolatileRoots {
         let mut prefixes = Vec::new();
-        let mut ids = Vec::new();
+        let mut canonical_prefixes = Vec::new();
+        let mut hard_links = Vec::new();
         for p in roots {
             prefixes.push(lexical_abs(&cwd, p));
-            if let Some(c) = canonical(&cwd, p) {
-                prefixes.push(c);
+            let path = std::path::Path::new(&cwd).join(p);
+            if let Ok(canonical) = std::fs::canonicalize(&path) {
+                if let Some(spelling) = canonical.to_str() {
+                    prefixes.push(spelling.to_owned());
+                }
+                canonical_prefixes.push(canonical);
             }
-            if let Some(id) = file_identity(&std::path::Path::new(&cwd).join(p)) {
-                ids.push(id);
+            if let Some(id) = hard_link_at(&path) {
+                hard_links.push(id);
             }
         }
-        VolatileRoots { cwd, prefixes, ids, dirs: std::sync::Mutex::default() }
+        VolatileRoots { cwd, prefixes, canonical_prefixes, hard_links }
     }
 
     /// Whether the file found as `name` is volatile.
@@ -752,30 +737,10 @@ impl VolatileRoots {
         if c.to_str().is_some_and(|c| under_prefix(&self.prefixes, &self.cwd, c)) {
             return true;
         }
-        if self.ids.is_empty() {
-            return false;
-        }
-        if file_identity(&c).is_some_and(|id| self.ids.contains(&id)) {
-            return true;
-        }
-        let mut dirs = self.dirs.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        // The directories above `c`, innermost first, up to the first one
-        // already checked.
-        let mut fresh = Vec::new();
-        let mut known = false;
-        for d in c.ancestors().skip(1) {
-            if let Some(&v) = dirs.get(d) {
-                known = v;
-                break;
-            }
-            fresh.push(d);
-        }
-        // Outermost first: each answer covers the directories above it.
-        for d in fresh.into_iter().rev() {
-            known = known || file_identity(d).is_some_and(|id| self.ids.contains(&id));
-            dirs.insert(d.to_path_buf(), known);
-        }
-        known
+        self.canonical_prefixes.iter().any(|prefix| {
+            c.ancestors().any(|ancestor| kiln_source::canonical_paths_equal(prefix, ancestor))
+        }) || (!self.hard_links.is_empty()
+            && hard_link_at(&c).is_some_and(|id| self.hard_links.contains(&id)))
     }
 }
 
@@ -816,6 +781,10 @@ pub struct Args {
     /// `-fkiln-dump-written-refs` (`-fsyntax-only` and codegen): record the
     /// written-reference table and print it (spec/ast.md §18.6).
     pub dump_written_refs: bool,
+    /// `-fkiln-dump-written-ref-census` (hidden, WP-4245 §7.2): record the
+    /// written-reference table and substitution keys and print one
+    /// machine-readable completeness-census line per committed key.
+    pub dump_written_ref_census: bool,
     /// `-fkiln-written-refs`: record the written-reference table
     /// (spec/ast.md §18) without printing it, for a PCH or module-file
     /// producer whose consumers record (§18.10); `-fkiln-dump-written-refs`
@@ -2363,6 +2332,11 @@ impl Args {
                 self.written_refs = true;
                 self.dump_written_refs = true;
             }
+            "-fkiln-dump-written-ref-census" => {
+                self.written_refs = true;
+                self.written_ref_keys = true;
+                self.dump_written_ref_census = true;
+            }
             "-fkiln-written-refs" => self.written_refs = true,
             "-fkiln-written-ref-keys" => {
                 self.written_refs = true;
@@ -3200,6 +3174,34 @@ pub(crate) fn verify_subst_failed_env() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn shadow_roots_match_canonical_directories_and_file_hard_links() {
+        let dir = std::env::temp_dir().join(format!("kiln-shadow-roots-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("inc")).unwrap();
+        std::fs::create_dir_all(dir.join("other")).unwrap();
+        std::fs::write(dir.join("inc/x.h"), "int x;\n").unwrap();
+        std::fs::write(dir.join("other/copy.h"), "int x;\n").unwrap();
+        std::os::unix::fs::symlink("inc", dir.join("alias")).unwrap();
+        std::fs::hard_link(dir.join("inc/x.h"), dir.join("other/hard.h")).unwrap();
+        let cwd = dir.to_str().unwrap().to_owned();
+
+        let directory = VolatileRoots::new(cwd.clone(), &["alias".to_owned()]);
+        assert!(directory.contains("inc/x.h"));
+        assert!(!directory.contains("other/hard.h"));
+        let case_alias = dir.join("INC").exists();
+        if !case_alias {
+            std::fs::create_dir(dir.join("INC")).unwrap();
+        }
+        let alternate = VolatileRoots::new(cwd.clone(), &["INC".to_owned()]);
+        assert_eq!(alternate.contains("inc/x.h"), case_alias);
+        let file = VolatileRoots::new(cwd, &["alias/x.h".to_owned()]);
+        assert!(file.contains("inc/x.h"));
+        assert!(file.contains("other/hard.h"));
+        assert!(!file.contains("other/copy.h"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     fn parse(s: &str) -> Args {
         Args::parse(&s.split_whitespace().map(str::to_owned).collect::<Vec<_>>())

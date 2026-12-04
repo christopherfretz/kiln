@@ -1,0 +1,39 @@
+19:35-19:37  type  'Ts' -> Ts@19:20 in=P@19:31
+19:33-19:34  template  'L' -> L@9:28 in=P@19:31
+19:59-19:61  nns  'Ts' -> Ts@19:20 in=P@19:31
+19:63-19:64  type  'X' -> (dependent) q=19:59 in=P@19:31
+19:63-19:64  type  'X' -> A::X@11:9 key=partial:P@19:31<L<A, A>, void>
+19:63-19:64  type  'X' -> A::X@11:9 key=partial:P@19:31<L<A, B>, void>
+19:63-19:64  type  'X' -> A::X@11:9 key=partial:P@19:31<L<A>, void>
+19:63-19:64  type  'X' -> B::X@14:9 key=partial:P@19:31<L<A, B>, void>
+19:43-19:49  template  'void_t' -> void_t@8:27 in=P@19:31
+19:31-19:32  spec-target  'P' -> P@16:41 in=P@19:31
+22:17-22:18  template  'L' -> L@9:28 in=static_assert@22:1
+22:15-22:16  nns  'P' -> P@16:41 in=static_assert@22:1
+22:23-22:24  expr  'v' -> P<L<>>::v@20:24 q=22:15 in=static_assert@22:1
+23:19-23:20  type  'A' -> A@10:8 in=static_assert@23:1
+23:17-23:18  template  'L' -> L@9:28 in=static_assert@23:1
+23:15-23:16  nns  'P' -> P@16:41 in=static_assert@23:1
+23:24-23:25  expr  'v' -> P<L<A>>::v@20:24 q=23:15 in=static_assert@23:1
+24:19-24:20  type  'A' -> A@10:8 in=static_assert@24:1
+24:22-24:23  type  'B' -> B@13:8 in=static_assert@24:1
+24:17-24:18  template  'L' -> L@9:28 in=static_assert@24:1
+24:15-24:16  nns  'P' -> P@16:41 in=static_assert@24:1
+24:27-24:28  expr  'v' -> P<L<A, B>>::v@20:24 q=24:15 in=static_assert@24:1
+25:19-25:20  type  'A' -> A@10:8 in=static_assert@25:1
+25:22-25:23  type  'A' -> A@10:8 in=static_assert@25:1
+25:17-25:18  template  'L' -> L@9:28 in=static_assert@25:1
+25:15-25:16  nns  'P' -> P@16:41 in=static_assert@25:1
+25:27-25:28  expr  'v' -> P<L<A, A>>::v@20:24 q=25:15 in=static_assert@25:1
+keys  key=partial:P@19:31<L<>, void> rows=0 unaccounted=0
+keys  key=partial:P@19:31<L<>, void> root[0]=L<>
+keys  key=partial:P@19:31<L<>, void> root[1]=void_t<>
+keys  key=partial:P@19:31<L<A, A>, void> rows=1 unaccounted=0
+keys  key=partial:P@19:31<L<A, A>, void> root[0]=L<A, A>
+keys  key=partial:P@19:31<L<A, A>, void> root[1]=void_t<typename A::X, typename A::X>
+keys  key=partial:P@19:31<L<A, B>, void> rows=2 unaccounted=0
+keys  key=partial:P@19:31<L<A, B>, void> root[0]=L<A, B>
+keys  key=partial:P@19:31<L<A, B>, void> root[1]=void_t<typename A::X, typename B::X>
+keys  key=partial:P@19:31<L<A>, void> rows=1 unaccounted=0
+keys  key=partial:P@19:31<L<A>, void> root[0]=L<A>
+keys  key=partial:P@19:31<L<A>, void> root[1]=void_t<typename A::X>

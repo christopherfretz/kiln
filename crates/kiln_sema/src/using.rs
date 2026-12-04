@@ -188,7 +188,7 @@ impl Sema<'_, '_> {
             return Some(d);
         }
         self.unrepeated_enum_using(q.ctx, name, name_loc)?;
-        let found = self.lookup_qualified_dn(q.ctx, name, LookupKind::All);
+        let found = self.lookup_qualified_written(q.ctx, name, LookupKind::All, name_loc);
         // [namespace.udecl]/8: at namespace or block scope a
         // using-declarator may name a class member only if it is an
         // enumerator.
@@ -1570,6 +1570,23 @@ impl Sema<'_, '_> {
         match qual {
             Some(q) => self.lookup_qualified(q, name, LookupKind::Namespace),
             None => self.lookup_name(name, LookupKind::Namespace),
+        }
+    }
+
+    /// Namespace-name lookup whose qualified result supplies a written row,
+    /// including when no namespace has that name.
+    pub fn lookup_written_namespace_candidates(
+        &mut self,
+        qual: Option<DeclId>,
+        name: Symbol,
+        loc: Loc,
+    ) -> Found {
+        if let Some(q) = qual {
+            self.lookup_qualified_written(q, DeclName::ident(name), LookupKind::Namespace, loc)
+        } else {
+            let found = self.lookup_name(name, LookupKind::Namespace);
+            self.remember_written_namespace_walk(name, LookupKind::Namespace, loc, Some(&found));
+            found
         }
     }
 

@@ -55,11 +55,35 @@ struct Scan<'x, 'a, 'sm> {
     p: &'x Parser<'a, 'sm>,
     i: usize,
     declared: Vec<Symbol>,
+    /// When set by a mutable disambiguation entry point
+    /// (`is_cxx_function_declarator`, `is_cxx_type_id`), records the first
+    /// unannotated non-dependent specialization/decltype scope `(start, cc)`
+    /// encountered so the caller can annotate it and retry (WP-4149).
+    need_scope: Option<&'x std::cell::Cell<Option<(usize, usize)>>>,
 }
 
 impl<'x, 'a, 'sm> Scan<'x, 'a, 'sm> {
     fn new(p: &'x Parser<'a, 'sm>, i: usize) -> Self {
-        Scan { p, i, declared: Vec::new() }
+        Scan { p, i, declared: Vec::new(), need_scope: None }
+    }
+
+    fn with_annotate(
+        p: &'x Parser<'a, 'sm>,
+        i: usize,
+        need_scope: &'x std::cell::Cell<Option<(usize, usize)>>,
+    ) -> Self {
+        Scan { p, i, declared: Vec::new(), need_scope: Some(need_scope) }
+    }
+
+    /// If mutable annotation is enabled and token `i` starts an unannotated
+    /// non-dependent template or `decltype` scope, records `(i, cc)` for the
+    /// caller and returns `true` so the scan aborts and retries after
+    /// annotation (WP-4149).
+    fn request_scope(&self, i: usize) -> bool {
+        let Some(slot) = self.need_scope else { return false };
+        let Some(cc) = self.p.unannotated_scope_end(i) else { return false };
+        slot.set(Some((i, cc)));
+        true
     }
 
     fn punct_at(&self, i: usize) -> Option<Punct> {
@@ -275,7 +299,12 @@ impl<'x, 'a, 'sm> Scan<'x, 'a, 'sm> {
                 // it starts a decl-specifier only when one follows it, so
                 // `(__extension__ 1 + 2)` stays a parenthesized expression.
                 Kw::Extension => {
-                    let mut s = Scan { p: self.p, i: self.i, declared: self.declared.clone() };
+                    let mut s = Scan {
+                        p: self.p,
+                        i: self.i,
+                        declared: self.declared.clone(),
+                        need_scope: self.need_scope,
+                    };
                     while s.kw() == Some(Kw::Extension) {
                         s.i += 1;
                     }
@@ -354,6 +383,9 @@ impl<'x, 'a, 'sm> Scan<'x, 'a, 'sm> {
         if self.ident_at(self.i).is_none() && !self.at(Punct::ColonColon) {
             return Tpr::False;
         }
+        if let Some(end) = self.p.failed_annotated_scope_end(self.i) {
+            return if self.punct_at(end) == Some(Punct::LBrace) { braced } else { Tpr::Ambiguous };
+        }
         // `T...[i]::name` ([dcl.type.pack.index]): a dependent scope, so
         // the name after it is a type only where one must be (no
         // `typename`: `^^Ts...[0]::sx` reflects a member).
@@ -366,7 +398,11 @@ impl<'x, 'a, 'sm> Scan<'x, 'a, 'sm> {
         if matches!(class, NameClass::Value(_)) {
             self.p.note_classified(self.i, end);
         }
-        if matches!(class, NameClass::Undeclared) && self.undeclared_type_start(end) {
+        if (matches!(class, NameClass::Undeclared)
+            || (matches!(class, NameClass::Dependent)
+                && self.p.template_scope_end(self.i).is_some()))
+            && self.undeclared_type_start(end)
+        {
             return Tpr::True;
         }
         match class {
@@ -410,7 +446,7 @@ impl<'x, 'a, 'sm> Scan<'x, 'a, 'sm> {
     /// `TNK_Undeclared_template`, `Ambiguous` in
     /// `isCXXDeclarationSpecifier` until the declarator decides).
     fn undeclared_template_id_before_ident(&self, end: usize) -> bool {
-        end == self.i + 1
+        (end == self.i + 1 || self.p.template_scope_end(self.i).is_some())
             && self.punct_at(end) == Some(Punct::Less)
             && matches!(self.p.skip_template_args(end),
                 Some((close, false)) if self.ident_at(close + 1).is_some())
@@ -423,7 +459,12 @@ impl<'x, 'a, 'sm> Scan<'x, 'a, 'sm> {
         if self.ident_at(end).is_some() {
             return Tpr::True;
         }
-        let next = Scan { p: self.p, i: end, declared: self.declared.clone() };
+        let next = Scan {
+            p: self.p,
+            i: end,
+            declared: self.declared.clone(),
+            need_scope: self.need_scope,
+        };
         match next.decl_specifier(Tpr::False) {
             Tpr::True | Tpr::Error => Tpr::True,
             _ => Tpr::False,
@@ -445,6 +486,14 @@ impl<'x, 'a, 'sm> Scan<'x, 'a, 'sm> {
     /// in `isCXXDeclarationSpecifier`, which returns `Ambiguous` when
     /// `InvalidAsDeclaration` is tracked).
     fn param_decl_specifier(&self, invalid: Option<&mut bool>) -> Tpr {
+        // Before concluding on an unresolved non-dependent specialization or
+        // `decltype` scope (`O<0+1>::Regular::name`, `O<decltype(ip)>::...`,
+        // `Def<int>::Regular::name`, `O<N>::Mid::Regular::name`), ask the
+        // caller to annotate the scope for real so lookahead sees the actual
+        // specialization's member classification (WP-4149).
+        if self.request_scope(self.i) {
+            return Tpr::Error;
+        }
         let r = self.decl_specifier(Tpr::False);
         if r != Tpr::False {
             return r;
@@ -500,6 +549,19 @@ impl<'x, 'a, 'sm> Scan<'x, 'a, 'sm> {
     /// ([`Parser::peek_decltype_scope_name`], WP-843). `kw` is the index
     /// of `decltype`, `cc` that of the `::`.
     fn unparsed_decltype_scope(&self, kw: usize, cc: usize, braced: Tpr) -> Tpr {
+        if let Some(end) = self.p.failed_annotated_scope_end(kw) {
+            return if self.punct_at(end) == Some(Punct::LBrace) { braced } else { Tpr::Ambiguous };
+        }
+        if self.p.has_annotated_scope_at(kw) {
+            return match self.p.scan_name(kw) {
+                Some((end, NameClass::Type(..), _)) => self.after_simple_type(end, braced),
+                Some((end, NameClass::TypeTemplate(d), _)) if self.p.s.names_class_type(d) => {
+                    self.after_simple_type(end, braced)
+                }
+                Some((_, NameClass::Value(_), _)) => Tpr::False,
+                _ => self.dependent_scope_rest(cc),
+            };
+        }
         match self.p.peek_decltype_scope_name(kw, cc) {
             Some((end, NameClass::Type(..))) => return self.after_simple_type(end, braced),
             Some((_, NameClass::Value(_))) => return Tpr::False,
@@ -536,6 +598,9 @@ impl<'x, 'a, 'sm> Scan<'x, 'a, 'sm> {
 
     /// clang's `isCXXDeclarationSpecifierAType`.
     fn decl_specifier_is_type(&self) -> bool {
+        if self.p.is_failed_annotated_scope_at(self.i) {
+            return false;
+        }
         match self.kw() {
             Some(
                 Kw::Const
@@ -558,6 +623,10 @@ impl<'x, 'a, 'sm> Scan<'x, 'a, 'sm> {
     /// clang's `TryConsumeDeclarationSpecifier`: skips one
     /// simple-type-specifier (or other decl-specifier).
     fn consume_decl_specifier(&mut self) -> Tpr {
+        if let Some(end) = self.p.failed_annotated_scope_end(self.i) {
+            self.i = end;
+            return Tpr::Ambiguous;
+        }
         if self.p.transform_at(self.i).is_some() {
             self.i += 1;
             if !self.skip_group_here() {
@@ -605,9 +674,14 @@ impl<'x, 'a, 'sm> Scan<'x, 'a, 'sm> {
             Some(_) => self.i += 1,
             None => match self.p.scan_name(self.i) {
                 // An undeclared template-id taken as a type
-                // ([`Scan::undeclared_template_id_before_ptr_operator`]).
-                Some((end, NameClass::Undeclared, _))
-                    if end == self.i + 1 && self.punct_at(end) == Some(Punct::Less) =>
+                // ([`Scan::undeclared_template_id_before_ptr_operator`]), or
+                // a template-id after an unresolved specialization scope
+                // (`O<1+2>::Regular::New<short>`, WP-4103).
+                Some((end, class, _))
+                    if self.punct_at(end) == Some(Punct::Less)
+                        && ((class == NameClass::Undeclared && end == self.i + 1)
+                            || (matches!(class, NameClass::Undeclared | NameClass::Dependent)
+                                && self.p.template_scope_end(self.i).is_some())) =>
                 {
                     match self.p.skip_template_args(end) {
                         Some((close, false)) => self.i = close + 1,
@@ -795,6 +869,9 @@ impl<'x, 'a, 'sm> Scan<'x, 'a, 'sm> {
             }
         } else if self.at(Punct::LParen) {
             self.i += 1;
+            if may_be_abstract && self.request_scope(self.i) {
+                return Tpr::Error;
+            }
             let function = may_be_abstract
                 && (self.at(Punct::RParen)
                     || (self.at(Punct::Ellipsis) && self.next_is(Punct::RParen))
@@ -1010,7 +1087,12 @@ impl<'x, 'a, 'sm> Scan<'x, 'a, 'sm> {
             // An explicit object parameter ([dcl.fct]/3): `this` followed
             // by a decl-specifier is never an expression.
             if self.kw() == Some(Kw::This) {
-                let t = Scan { p: self.p, i: self.i + 1, declared: self.declared.clone() };
+                let t = Scan {
+                    p: self.p,
+                    i: self.i + 1,
+                    declared: self.declared.clone(),
+                    need_scope: self.need_scope,
+                };
                 if matches!(t.decl_specifier(Tpr::False), Tpr::True | Tpr::Ambiguous) {
                     return Tpr::True;
                 }
@@ -1023,9 +1105,13 @@ impl<'x, 'a, 'sm> Scan<'x, 'a, 'sm> {
             let mut seen_type = false;
             let is_auto = self.kw() == Some(Kw::Auto);
             loop {
+                let failed_scope = self.p.is_failed_annotated_scope_at(self.i);
                 seen_type |= self.decl_specifier_is_type();
                 if self.consume_decl_specifier() == Tpr::Error {
                     return Tpr::Error;
+                }
+                if failed_scope && !self.kw().is_some_and(is_decl_specifier_kw) {
+                    break;
                 }
                 if seen_type && self.ident_at(self.i).is_some() {
                     return Tpr::True;
@@ -1070,7 +1156,12 @@ impl<'x, 'a, 'sm> Scan<'x, 'a, 'sm> {
     /// unless the parentheses are certainly an initializer; `ambiguous`
     /// is set when they could be either.
     fn function_declarator_at(&self, open: usize, ambiguous: &mut bool) -> bool {
-        let mut s = Scan { p: self.p, i: open + 1, declared: self.declared.clone() };
+        let mut s = Scan {
+            p: self.p,
+            i: open + 1,
+            declared: self.declared.clone(),
+            need_scope: self.need_scope,
+        };
         let mut invalid = false;
         let mut r = s.parameter_declaration_clause(Some(&mut invalid), false);
         if r == Tpr::Ambiguous {
@@ -1379,7 +1470,27 @@ impl Parser<'_, '_> {
     #[allow(dead_code)] // the entry point for WP-069 (template arguments)
     pub(crate) fn is_cxx_type_id(&mut self, ctx: TypeIdContext) -> (bool, bool) {
         self.annotate_decltype_scope_here();
-        self.is_cxx_type_id_at(self.pos(), ctx)
+        self.is_cxx_type_id_annotating_at(self.pos(), ctx)
+    }
+
+    /// Like [`Parser::is_cxx_type_id`], starting at lookahead token index `i`
+    /// without advancing `self.pos` (used by `new (...)` disambiguation; WP-4196).
+    pub(crate) fn is_cxx_type_id_annotating_at(
+        &mut self,
+        i: usize,
+        ctx: TypeIdContext,
+    ) -> (bool, bool) {
+        for _ in 0..64 {
+            let need_scope = std::cell::Cell::new(None);
+            let r = Scan::with_annotate(self, i, &need_scope).type_id(ctx);
+            if let Some((start, cc)) = need_scope.get()
+                && self.annotate_scope_at(start, cc)
+            {
+                continue;
+            }
+            return r;
+        }
+        self.is_cxx_type_id_at(i, ctx)
     }
 
     /// Parses a `decltype(e)::` at the current token ahead, as clang
@@ -1389,10 +1500,16 @@ impl Parser<'_, '_> {
     /// which the lookahead cannot find the name
     /// ([`Parser::annotate_template_scope`]).
     pub(crate) fn annotate_decltype_scope_here(&mut self) {
+        if self.promote_annotated_scope_here() {
+            if self.template_scope_end(self.pos()).is_some() {
+                self.annotate_template_scope_loop();
+            }
+            return;
+        }
         if self.decltype_scope_end(self.pos()).is_some() {
             self.annotate_decltype_scope();
         } else if self.template_scope_end(self.pos()).is_some() {
-            self.annotate_template_scope();
+            self.annotate_template_scope_loop();
         }
     }
 
@@ -1431,7 +1548,20 @@ impl Parser<'_, '_> {
     /// function declarator (clang's `isCXXFunctionDeclarator`). `name`
     /// is the declarator-id, tentatively declared inside the parentheses.
     /// Returns (function declarator, the parse was ambiguous).
-    pub(crate) fn is_cxx_function_declarator(&self, name: Option<Symbol>) -> (bool, bool) {
+    pub(crate) fn is_cxx_function_declarator(&mut self, name: Option<Symbol>) -> (bool, bool) {
+        for _ in 0..64 {
+            let need_scope = std::cell::Cell::new(None);
+            let mut s = Scan::with_annotate(self, self.pos(), &need_scope);
+            s.declared.extend(name);
+            let mut ambiguous = false;
+            let f = s.function_declarator_at(self.pos(), &mut ambiguous);
+            if let Some((start, cc)) = need_scope.get()
+                && self.annotate_scope_at(start, cc)
+            {
+                continue;
+            }
+            return (f, ambiguous);
+        }
         let mut s = Scan::new(self, self.pos());
         s.declared.extend(name);
         let mut ambiguous = false;

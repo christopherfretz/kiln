@@ -37,7 +37,9 @@ impl Parser<'_, '_> {
     #[inline]
     pub(crate) fn ext_lead(&mut self) {
         if self.ext_lead.is_none() {
-            self.ext_lead = Some(self.loc());
+            let loc = self.loc();
+            self.ext_lead = Some(loc);
+            self.note_ambient_entry(loc);
         }
     }
 
@@ -45,14 +47,24 @@ impl Parser<'_, '_> {
     /// lead (taken), or the current token.
     #[inline]
     pub(crate) fn ext_begin(&mut self) -> Loc {
-        self.ext_lead.take().unwrap_or_else(|| self.loc())
+        if let Some(loc) = self.ext_lead.take() {
+            loc
+        } else {
+            let loc = self.loc();
+            self.note_ambient_entry(loc);
+            loc
+        }
     }
 
     /// Drops a lead no declaration took (a construct that declares
     /// nothing, an error).
     #[inline]
     pub(crate) fn ext_drop_lead(&mut self) {
-        self.ext_lead = None;
+        if let Some(loc) = self.ext_lead.take()
+            && self.ambient_lead_stack.last().is_some_and(|e| e.0 == loc)
+        {
+            self.ambient_lead_stack.pop();
+        }
     }
 
     /// The end of the last token consumed and what it is.
@@ -256,6 +268,7 @@ impl Parser<'_, '_> {
                 }
             }
         }
+        self.finish_ambient_for_decls(decls, begin);
     }
 
     /// [`Self::ext_finish`] for a declaration that ends without a `;`

@@ -2733,15 +2733,15 @@ argument deduction not allowed in function prototype"); the ids
     the class is declared in the smallest namespace or block scope that
     contains the declaration"; [dcl.type.elab]/4, [basic.lookup.elab]/2)
     declares it in the smallest enclosing namespace or block scope,
-    skipping class, prototype, and active declarator qualifier scopes
-    (`tag_decl_context` unwinds active `declarator_records` entries back to
-    their pre-declarator `ctx`). From a local class's member declaration
-    (`void g(struct Q *);`, `struct Q *p;`) that is the block scope
-    enclosing the class: the class's semantic and lexical context is the
-    function, its name is entered in that block (`push_local_block`, past
-    the class scope), and a later `struct Q { ... };` in the block
-    redeclares it (one redeclaration chain, so `a.g(&q)` with `Q q;`
-    type-checks; WP-2506,
+    skipping class, prototype, and active qualified friend declarator
+    qualifier scopes (`tag_decl_context` unwinds `declarator_records`
+    entries with `friend = true` back to their pre-declarator `saved_ctx`).
+    From a local class's member declaration (`void g(struct Q *);`,
+    `struct Q *p;`) that is the block scope enclosing the class: the
+    class's semantic and lexical context is the function, its name is
+    entered in that block (`push_local_block`, past the class scope), and a
+    later `struct Q { ... };` in the block redeclares it (one redeclaration
+    chain, so `a.g(&q)` with `Q q;` type-checks; WP-2506,
     `basic.scope.pdecl/elaborated-type-local-class-member-{run,refs}.cpp`).
     In a qualified declarator — including both namespace- and
     class-qualified friends (`friend int ::acme::fs<>(struct MB *);`,
@@ -2759,15 +2759,21 @@ argument deduction not allowed in function prototype"); the ids
     context for parameters when the function is dropped (WP-4026).
     An elaborated-type-specifier `struct MB` first searches
     the qualifier scope (binding to `acme::MB` if visible there) and then
-    enclosing lexical scopes; when lookup finds no visible tag,
-    `tag_decl_context` resolves the injection context via the pre-declarator
-    `ctx` in `declarator_records` to the enclosing lexical namespace (or
-    block scope for a local class), redeclaring an earlier hidden
-    `friend struct MB;` there via `hidden_friend_tag` /
-    `hidden_local_friend_tag` rather than declaring it in the qualifier's
-    scope (WP-3868,
-    `temp.friend/qualified-friend-elaborated-param{,-denied,-refs}.cpp`,
-    `temp.friend/qualified-friend-ns-scope{,-denied}.cpp`).
+    enclosing lexical scopes; when lookup finds no visible tag:
+    - for a qualified friend (`DeclaratorScope.friend == true`),
+      `tag_decl_context` unwinds back to `saved_ctx` (the befriending
+      class, which then walks to its enclosing namespace or block scope),
+      redeclaring an earlier hidden `friend struct MB;` there via
+      `hidden_friend_tag` / `hidden_local_friend_tag` rather than declaring
+      it in the friend qualifier's scope (WP-3868,
+      `temp.friend/qualified-friend-elaborated-param{,-denied,-refs}.cpp`,
+      `temp.friend/qualified-friend-ns-scope{,-denied}.cpp`);
+    - for a non-friend qualified out-of-line definition or declarator
+      (`DeclaratorScope.friend == false`, e.g. `struct N::C { struct Fresh* p; };`,
+      `void N::f(int = sizeof(struct Fresh*)) {}`, `int N::C::x = sizeof(struct Fresh*);`),
+      the declaration inhabits the qualifier's scope, so `tag_decl_context`
+      keeps the qualifier's enclosing namespace `N` (matching Clang 19 & 22;
+      WP-4055, `dcl.type.elab/out-of-line-tag-scope{,-errors}.cpp`).
   - A definition checks for redefinition and kind mismatch. A
     redefinition ([basic.def.odr]/1) is diagnosed once and recovered
     from as clang's `ActOnTag` does (it makes the new tag anonymous and
@@ -2879,13 +2885,16 @@ argument deduction not allowed in function prototype"); the ids
     member initializer (WP-782). Test:
     class.union.anon/alias-of-unnamed-class-is-not-anonymous-run.cpp.
 - **Unnamed tags named by a typedef or alias declaration** ([dcl.typedef]/9,
-  WP-4096):
+  WP-4096, WP-4237):
   - *Linkage name propagation*. Both `typedef struct { ... } A;` and a direct
     unqualified alias declaration with no declarator chunks (`using A =
     struct { ... };`, `using E = enum { ... };`) pass `(tag, keyword)` into
     `act_on_typedef`, which records the typedef/alias with
     `set_typedef_for_anon` at namespace, class, class-template (propagated
-    across instantiation by `Substituter::typedef_decl_in`), and local scopes.
+    across instantiation by `Substituter::typedef_decl_in`), and local scopes
+    (including declared tags in block `DeclStmt`s so local tags inside
+    class-template member functions and member templates instantiate before the
+    alias).
     In `kiln_abi/src/mangle.rs` (`unnamed_tag_ctx`), class-scope unnamed tags
     with `typedef_for_anon` are excluded from `Ut_` unnamed-tag numbering,
     whereas function-local typedef/alias-named unnamed tags still count when
@@ -2908,6 +2917,7 @@ argument deduction not allowed in function prototype"); the ids
     declaration|lambda expression}` and `type is given name 'N' for linkage
     purposes by this {typedef|alias} declaration` notes. Tests:
     `dcl.typedef/alias-linkage-name-{ir,run}.cpp`,
+    `dcl.typedef/alias-linkage-name-wp4096-run.cpp`,
     `dcl.typedef/non-c-typedef-for-linkage*.cpp`,
     `tests/mangle/alias_linkage_name.cpp`,
     `tests/codegen/alias_linkage_name.cpp`.
@@ -3274,6 +3284,69 @@ instantiation unless stated.
   instrumentation, debug, hardening) and class C (diagnostics or
   analyses only) are accepted silently. A name clang does not know keeps
   the `unknown attribute` warning. spec/landed/sema/WP-805.md.
+  `availability` (WP-4306) is implemented, not triaged: see
+  **Availability** below.
+- **Availability** (WP-4306): clang's `availability` attribute, in each
+  spelling clang accepts (`__attribute__((availability))`,
+  `__availability__`, `[[clang::availability]]`, `[[_Clang::]]`, and
+  `#pragma clang attribute`), on every declaration kind clang accepts
+  (functions, variables, fields, types, enumerators, namespaces,
+  templates). The parser (`kiln_parse::attr_availability`) reads the
+  platform and the `introduced=`/`deprecated=`/`obsoleted=` versions,
+  `unavailable`, `strict`, `message=`, `replacement=` and
+  `environment=` clauses with clang's errors; the stored attribute is
+  `AttrKind::AVAILABILITY` with the platform in `a` and a 12-word list
+  (`kiln_ast::availability`) in `b`; a pragma-applied one carries
+  `AVAIL_PRAGMA` (clang's lower merge priority). The target platform and
+  version come from the triple (`android` and the API level of
+  `*-linux-android<N>`; `ParseOptions::availability_target`, kept in
+  `Ast::availability_target`, transient in snapshots); a target without
+  a version makes every declaration available, as in clang.
+  Each declaration stores only its own attributes after clang's
+  in-declaration merge (`mergeAvailabilityAttr`: a mismatching pair
+  warns "availability does not match previous declaration" and drops
+  both; misordered versions warn); the inherited set is recomputed at a
+  use by replaying the redeclaration chain (`Ast::chain_availability`,
+  with the merge in `kiln_ast::availability`), and the merge warnings are
+  emitted once, at the declaration. A use is
+  checked as clang's `CheckAvailability`: unavailable, introduced later
+  (an error for `strict`, else silent), obsoleted, deprecated, with
+  clang's message text ("introduced in Android 31 android") and the note
+  at the declaration that wrote the effective attribute. The verdict
+  feeds the `deprecated`/`unavailable` machinery (`deprecated.rs`):
+  context suppression, the typedef-to-tag and enumerator-to-enum
+  fallbacks. A namespace's latest opening counts. A variable or
+  function introduced later than the target's version (not `strict`) is a
+  weak import (clang `Decl::isWeakImported`, the NDK's weak-symbol mode;
+  `Ast::is_weak_imported`): a declaration the unit does not define (a
+  function without a body, a variable no declaration of which defines it)
+  is an `extern_weak` reference, its address is not a constant (`&f !=
+  nullptr` is no constant expression) and testing it is no tautology. A
+  specialization under an explicit instantiation declaration defines
+  nothing here: a variable template specialization is no definition, and
+  a function specialization that is not `constexpr`/`consteval`, has no
+  deduced return type and is not defaulted on its first declaration has
+  no body (`Ast::extern_inst_has_no_body`; clang instantiates those
+  three, and an inline one only after codegen has declared it). One
+  predicate, `Ast::is_weak_imported`, decides codegen's `extern_weak`
+  (an inline member is still `available_externally` when optimizing),
+  the Oven's refusal of a weak address in a comparison and the null
+  tests that are not folded (`if (&E<int>::f)` stays a run-time test).
+  Deliberate difference: the decision is per translation unit, so a
+  call emitted before a redeclaration adds the attribute (`void g();
+  void h() { g(); } void g() attr;`) is `extern_weak` too, where clang
+  keeps the strong declaration it had already created; the weak
+  reference still resolves where the symbol exists. A
+  class template specialization takes its pattern's `availability`
+  (the primary template's or the partial specialization's) only once it
+  is instantiated (clang `InstantiateClass`; `CheckTemplateIdType`
+  instantiates only `deprecated`/`unavailable`), so `TU<char> *p` is no
+  use of an unavailable class; under clang 22 (`-fclang-compat=22`) an
+  implicit instantiation that makes an otherwise available
+  specialization deprecated or unavailable is diagnosed at its point of
+  instantiation (`diagnose_instantiated_availability`), which clang 19
+  does not do. The attribute is carried by PCH (format 246) and the
+  declaration image (`Op::Avail`, IMAGE_VERSION 137).
 - **Truthful feature tests** (WP-805): in compile modes
   `__has_attribute` / `__has_cpp_attribute` answer as clang does,
   also for a class-A name (clang rejects it with the same error; WP-1803
@@ -3345,6 +3418,26 @@ instantiation unless stated.
     this one, is the error `'X' and 'Y' attributes are not compatible`
     (X the later) with `conflicting attribute is here` at the earlier, and
     is dropped. Test: `tests/conformance/dcl.attr/gnu-disable-tail-calls.cpp`.
+  - `error("msg")` / `warning("msg")` (`AttrKind::ERROR`, the
+    `ERROR_IS_WARNING` flag for `warning`; GNU syntax or `gnu::`),
+    WP-4308, clang `ErrorAttr`: `error_attribute` wants a string literal
+    first (`expected string literal as argument of 'X' attribute`);
+    `check_error_attrs` then checks, in clang's order, the subject
+    (`'X' attribute only applies to functions`; in a type position the
+    parser's `-Wignored-attributes` warning) and the count (`takes one
+    argument`). A second one on a declaration replaces the first
+    (`mergeErrorAttr`): the other spelling is `'X' and 'Y' attributes are
+    not compatible` and is dropped, a different message warns `attribute
+    'X' is already applied with different arguments`
+    [-Wignored-attributes]. A function redeclaration may not add one
+    (`'X' attribute does not appear on the first declaration`) and
+    inherits the previous one (flag `INHERITED`, first in its list; the
+    previous message wins). The checked node keeps the message (`a`, a
+    `StringLitId`), so the AST dump, PCH snapshots and module images
+    carry it; codegen gives the function `"dontcall-error"` /
+    `"dontcall-warn"` on its declaration and definition and `!srcloc` on
+    each call, and LLVM reports a call that survives optimization. Tests:
+    `tests/conformance/ext.gnu.error/`, `tests/codegen/error_warning_attr.cpp`.
   - `no_builtin` (`AttrKind::NO_BUILTIN`; GNU syntax or `clang::`),
     WP-808, clang `handleNoBuiltinAttr`: `no_builtin_attribute` reads
     its arguments, each a string literal (else `expected string literal
@@ -4628,7 +4721,31 @@ instantiation unless stated.
     is dropped with "'deprecated' attribute on anonymous namespace
     ignored" [-Wignored-attributes]. A deprecated namespace is a
     deprecated context.
-  - `maybe_unused` suppresses unused warnings.
+    Subject filtering (WP-4169): `act_on_namespace_attrs` runs clang's
+    subject checks (`check_namespace_attr` and the shared attribute
+    checkers) before attaching attributes to a `NamespaceDecl`, dropping
+    every attribute clang drops on namespaces (`maybe_unused`, `unused`,
+    `nodiscard`, `warn_unused_result`, `weak`, `used`, `noinline`,
+    `always_inline`, `cold`, `hot`, `packed`, `section`, `noreturn`,
+    statement attributes, class B attributes, etc.) with clang's exact
+    diagnostic wording while keeping attributes clang attaches to a
+    `NamespaceDecl` (`deprecated`, `unavailable`, `visibility`,
+    `type_visibility`, `abi_tag` on inline named namespaces, `annotate`,
+    GNU `aligned`, `const`, `pure`, `may_alias`, `selectany`,
+    `no_caller_saved_registers`).
+  - `maybe_unused` (`AttrKind::MAYBE_UNUSED`) and GNU `unused`
+    (`__attribute__((unused))`, `[[gnu::unused]]`, and `#pragma unused(...)`,
+    `AttrKind::UNUSED`) suppress unused-entity warnings. Under the
+    default-off `-Wused-but-marked-unused` (`Group::UsedButMarkedUnused`,
+    `DiagId::sema_used_but_marked_unused`, WP-4162), referencing a
+    declaration marked with GNU `unused` or `#pragma unused(...)` warns
+    `'<name>' was marked unused but was used` (matching clang's
+    `DiagnoseUseOfDecl`, and `ActOnPragmaUnused` when `#pragma unused`
+    names an already-used variable), whereas C++17 `[[maybe_unused]]`
+    remains silent. Uses inside a function whose immediate enclosing
+    function declaration (`self.func`) is itself marked `unused` or
+    `maybe_unused` are suppressed, while uses inside a nested lambda or
+    local-class member function still warn.
   - `alignas` is validated as a power of two and fed into layout
     (`check_alignment_expr`). `requested alignment is not a power of 2`
     and `requested alignment must be ... or smaller` are reported at the
@@ -7541,6 +7658,7 @@ constant and never look at the operand.
 | `__attribute__((nothrow))` on the callee | yes (WP-186: the function type is non-throwing, §3 "GNU `nothrow`") |
 | a dependent operand (value-dependent `CXXNoexceptExpr`) | yes (lazily instantiated member specs, §4.7) |
 | a pseudo-destructor call `t.~T()` ([expr.prim.id.dtor]/2: no effect) | yes (WP-275): never potentially-throwing, and, as clang's `canThrow`, its object expression is not walked either (`noexcept(f().~I())` is true) |
+| default arguments (`CXXDefaultArgExpr`) and default member initializers (`CXXDefaultInitExpr`) ([expr.call], [except.spec]/6) | yes (WP-4216): both `resolve_operand_exc_specs` and `can_throw` descend into `ast.default_arg_expr` / `ast.default_init_expr`, covering conversions, temporaries, destructors of default-argument temporaries, `__LINE__`-dependent default arguments, nested default arguments, and aggregate default member initializers (`tests/conformance/expr.unary.noexcept/default-arg-throws.cpp`) |
 
 The operands of nested `sizeof`, `alignof` and `noexcept` are not
 looked at (they are unevaluated). An erroneous operand gives an error
@@ -9813,7 +9931,7 @@ P2564 escalation ([expr.const]/16-20, [dcl.constexpr]/2).
   reference-binding / conversion error). The type must be complete
   (`sema_va_arg_incomplete`, with the forward-declaration note),
   non-abstract (`sema_va_arg_abstract`, with the pure-virtual notes) and
-  POD (`sema_va_arg_non_pod`, `-Wnon-pod-varargs`, an error by default;
+  POD (`sema_va_arg_not_pod`, `-Wnon-pod-varargs`, an error by default;
   a reference type is non-POD). A type that undergoes default argument
   promotion (`va_arg_promotion`: `float`, or a type whose integral
   promotion differs from it, an enum compared through its underlying
@@ -9822,11 +9940,10 @@ P2564 escalation ([expr.const]/16-20, [dcl.constexpr]/2).
   Dependent operands build a dependent `VAArgExpr`; substitution rebuilds
   through `act_on_va_arg`. A non-POD type keeps the `VAArgExpr` (clang's
   node: the program is valid with the warning disabled, and is compiled)
-  and gives it `ExprDeps::ERROR` when `sema_va_arg_non_pod` is an error
-  at that location (`Severity::Error`, so `-Wno-non-pod-varargs` and
-  `-Wno-error=non-pod-varargs` leave it ordinary), so a consumer walking
-  the body sees the expression is erroneous; the diagnostics are
-  unchanged (WP-2362).
+  and gives it `ExprDeps::ERROR` when the command-line mapping makes
+  `sema_va_arg_not_pod` an error. `-Wno-non-pod-varargs` and
+  `-Wno-error=non-pod-varargs` leave the node ordinary. Pragmas affect
+  reporting at the diagnostic's location (WP-2362, WP-4084).
 - **Runtime-behavior diagnostics** (`stmt.rs`, clang
   `DiagRuntimeBehavior`): inside a function body they are queued on
   `FnState::runtime_diags` and flushed in `end_function_body`; outside a
@@ -14606,20 +14723,81 @@ Everything is gated on `Sema::reflection` (driver `-freflection`).
 `sema_fields!`, in exactly one class each; `SNAPSHOT_FIELDS` exports the
 table and the module docs give each non-state field its reason.
 
-- **Classification rule.** *State* (written) is the default when in
-  doubt: anything that accumulates or lingers after its construct ends
-  (end-of-TU lists, "already warned" tables, pragma stacks, memos whose
-  hits suppress a diagnostic, counters that number things).
-  *Configuration* (32 fields: the target, `-std=`, the language switches
-  `kiln_parse`'s `configure` sets) is not written; the consumer sets it
-  and WP-1383's fingerprint covers it. `inst.limits` and
-  `inst.report.format` inside the state `inst`, and the thread's stack
-  guard `inst.guard`, are kept from the consumer's `Sema` on restore.
-  *Transient* fields (construct stacks, per-call flags) are not written
-  and must be at rest. *Scratch* buffers and *rebuilt* caches
-  (`spare_oven`, `classify_memo`) are not written. The diagnostics engine
-  is a *reference*; the AST and the Oven are *owned roots*, written by
-  their crates' roots.
+- **Classification rule and exact-path state census (WP-3994).**
+  *State* (written) is the default when in doubt: anything that accumulates or
+  lingers after its construct ends. Every `Sema` state field in `sema_fields!`
+  (and every `Preprocessor` state field in `pp_fields!`) is classified into one
+  of four closed sub-classes (`FieldClass` / `PpFieldClass`) checked by
+  exhaustive destructuring and a compile-fail census test:
+  - `entity`: state owned by or keyed by a declaration, type, or expression
+    (exact-path input `N`, covered by `DeclMap` certification and written
+    references).
+  - `ambient`: state set by a directive, pragma, or declaration side effect and
+    read by later unrelated declarations (exact-path input `A`). On `Sema`,
+    every ambient field lives privately inside `Ambient` (`crates/kiln_sema/src/ambient.rs`):
+    reads go through `Sema::ambient()` (which increments a Rule A-pattern debug
+    counter when called inside an active template-instantiation frame) or
+    `Sema::ambient_of_pattern()`, and every mutation flows through
+    `Sema::ambient_mut()`, which advances `Ambient::epoch`.
+    `Ambient::portable()` destructures `AmbientState` exhaustively with zero
+    wildcard arm.
+  - `order`: state that numbers or accumulates in translation order; audited in
+    the table below.
+  - `diag`: diagnostic-only state ("already warned" memos, re-warn tables,
+    diagnostic spellings/locations, error-recovery state).
+  *Configuration* (the target, `-std=`, the language switches `kiln_parse`'s
+  `configure` sets) is not written; the consumer sets it and WP-1383's
+  fingerprint covers it. `inst.limits` and `inst.report.format` inside the
+  state `inst`, and the thread's stack guard `inst.guard`, are kept from the
+  consumer's `Sema` on restore. *Transient* fields (construct stacks, per-call
+  flags) are not written and must be at rest. *Scratch* buffers and *rebuilt*
+  caches (`spare_oven`, `classify_memo`) are not written. The diagnostics engine
+  is a *reference*; the AST and the Oven are *owned roots*, written by their
+  crates' roots.
+
+  **Order-classified fields (`Sema` and `Preprocessor`):**
+
+  | root | field | role and position sensitivity |
+  |---|---|---|
+  | `Sema` | `sections` | Records the first-seen section kind per section name solely for `#pragma clang section` / `section(...)` conflict diagnostics; a conflict mismatch is caught by the symmetric error gate and does not alter any error-free declaration's semantics. |
+  | `Sema` | `ext_vector_typedefs` | Caches the first `ext_vector_type` typedef name per `(element, count)` purely as type-printing sugar for diagnostics and dumps; canonical vector types, layouts, mangling, and overload resolution ignore this sugar map. |
+  | `Sema` | `lambda_mangle` | Tracks per-scope Itanium ABI closure numbering counters (`$_0`, `$_1`, ...); namespace-scope moves stay disjoint or are caught when a closure's mangled identity changes (`DeclMap` / `I-sig` closure numbering + `I-entity`), and in-class member reorders unmap the edited class and catch any changed answers via `R-equal` / `R-record`. |
+  | `Sema` | `anon_namespaces` | Assigns internal identities to unnamed namespaces per enclosing scope; Rule A-chain refuses any move whose enclosing unnamed-namespace chain differs between `P` and `P'`. |
+  | `Sema` | `typo_count` | Cumulative typo-correction budget cap consulted only during error recovery; stays 0 on error-free units and any error change is caught by the symmetric error gate. |
+  | `Sema` | `failures` | Counts suppressed/recovery failures across the unit for error-cascade throttling; stays 0 on error-free units and any diagnostic error difference is caught by the symmetric error gate. |
+  | `Sema` | `access_checks` | Queues deferred end-of-TU access checks in parse order; access errors are caught by the symmetric error gate, and non-error access/satisfaction outcomes affecting semantic answers are caught per declaration by `R-equal` (`R-value`, `R-layout`, `R-sat`). |
+  | `Sema` | `splice_fast` | Unit-wide monotonic boolean set once any reflection splice is parsed to skip splice-free fast paths; purely an internal optimization gate with zero semantic effect on declaration types or values. |
+  | `Sema` | `cfg_out` | Accumulates `-fkiln-dump-cfg` text output for diagnostic dumping only; never read by semantic checking, constant evaluation, or codegen. |
+  | `Sema` | `has_contracts` | Unit-wide monotonic boolean set once any contract specifier is parsed so end-of-TU and codegen know whether contract support declarations may be needed; moving a declaration within a TU cannot change whether the TU contains contracts. |
+  | `Preprocessor` | `gcc_dirs` | Caches the first GCC relative include-directory spelling per directory for `#include_next` / dependency reporting; exact-path D1/D2 checks verify identical resolved `LookupLog` and `FileIdentity` sets. |
+  | `Preprocessor` | `unit_first_hash` | P3868R1 bookkeeping for whether the main file's first `#` directive has been seen; exact-path D6 forbids edits that alter or overlap any `#` directive. |
+  | `Preprocessor` | `unit_pre_directive` | P3868R1 pre-directive state before the main file's first directive; preserved identically whenever D6 directive sequences match. |
+  Note on `AmbientLog`, `AnswerTracker`, sealed caches, and PCH snapshots:
+  `Sema::ambient` (the live ambient state) IS serialized in PCH snapshots and
+  restored on resume (with `Parser::ambient_last_epoch` initialized to a
+  sentinel so the first resumed declaration samples the restored ambient
+  state), whereas `Parser`'s per-declaration `AmbientLog` and `Ambient`'s
+  `AnswerTracker` (`R-value` via `Sema::with_oven<R: EvalAnswer>` sealed with
+  private `sealed::Sealed` supertrait, `R-layout` via sealed
+  `SealedLayoutCache` + type traits + `offsetof` enforced by
+  `xtask/src/layout_lint.rs`, and `R-sat` via sealed `SealedSatCache` +
+  non-dependent `RequiresExpr`) are non-snapshotted exact-path scratch.
+  **Invariant for `()` and stub `EvalAnswer` types (`PreparedStub`,
+  `FrameObject`):** these record *only that a call happened* (a fixed tag byte,
+  never an opaque compilation index or frame slot); every `Sema::with_oven`
+  call returning one of these MUST either be purely diagnostic/side-effect-free
+  with respect to declaration semantics (caught by the symmetric error gate on
+  error) or have its semantic outcome returned and recorded by a subsequent
+  `with_oven` / `EvalAnswer` call. `SealedLayoutCache` (`crates/kiln_sema/src/layout.rs`)
+  and `SealedSatCache` (`crates/kiln_sema/src/templ/concepts/sat_cache.rs`)
+  implement transparent `Snap` delegation so PCH `FORMAT_VERSION == 239`
+  (`SCHEMA_HASH == 0060e9f347ca4bbe`) is unchanged. Prefix declarations
+  therefore carry no `AmbientLog`/`AnswerLog` rows after a PCH restore, which
+  is safe because `kiln_driver::exact_path::run_exact_path` refuses any
+  `-include-pch` or probed `.pch` build with `ExactPathError::PchRefused`
+  (tests: `crates/kiln_parse/tests/snap.rs`
+  `ambient_state_and_log_across_pch_snapshot_round_trip`,
+  `crates/kiln_sema/tests/eval_answer_compile_fail.rs`).
 - **Snapshot point.** The end of a prefix's main file, at top level,
   before the end-of-translation-unit work (pending instantiations,
   `act_on_end_of_translation_unit`): `kiln_parse::parse_prefix`.

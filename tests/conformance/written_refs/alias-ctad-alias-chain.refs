@@ -1,0 +1,17 @@
+6:26-6:30  base  'Base' -> Base@5:8 in=n::S@6:22
+8:35-8:36  type  'T' -> T@8:17 in=(anonymous)@8:36
+9:44-9:45  nns  'T' -> T@9:17 in=GA3@9:57
+9:47-9:48  type  'X' -> (dependent) q=9:44 in=GA3@9:57
+9:47-9:48  type  'X' -> n::S::X@6:40 spec=<deduction guide for Relay><n::S>@10:20
+9:28-9:34  template  'void_t' -> void_t@7:27 in=GA3@9:57
+9:66-9:67  type  'T' -> T@9:17 in=GA3@9:57
+9:63-9:65  template  'G3' -> G3@8:27 in=GA3@9:57
+10:38-10:39  type  'T' -> T@10:17 in=Relay@10:26
+10:34-10:37  template  'GA3' -> GA3@9:57 in=Relay@10:26
+11:1-11:6  template  'Relay' -> Relay@10:26 in=ga@11:7
+11:10-11:11  nns  'n' -> n@6:11 in=ga@11:7 routes=ord(::->n@6:11)
+11:13-11:14  type  'S' -> n::S@6:22 q=11:10 in=ga@11:7 routes=qual(n@6:11->n::S@6:22)
+12:34-12:36  expr  'ga' -> ga@11:7 in=static_assert@12:1
+12:42-12:43  nns  'n' -> n@6:11 in=static_assert@12:1 routes=ord(::->n@6:11)
+12:45-12:46  type  'S' -> n::S@6:22 q=12:42 in=static_assert@12:1 routes=qual(n@6:11->n::S@6:22)
+12:39-12:41  template  'G3' -> G3@8:27 in=static_assert@12:1

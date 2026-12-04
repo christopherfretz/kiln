@@ -1,43 +1,51 @@
-// Shared header for two-TU link-and-run test of [dcl.typedef]/9 alias-declaration
-// linkage names (WP-4096).
 #pragma once
 
-using UA = struct {
-  int v;
-  int f() { return v + 1; }
+// Namespace-scope alias-named unnamed class, enum, fixed enum, union, and
+// second alias ([dcl.typedef]/9, WP-4237).
+using L = struct {
+  int x;
+  int g();
+  static int s();
+};
+using L2 = L;
+
+using E = enum { k_A = 1, k_B = 2 };
+using EF = enum : int { k_F = 3 };
+using U = union {
+  int i;
+  float f;
 };
 
-using UE = enum { E0 = 10, E1 = 20 };
+int take_l2(L2);
+int take_e(E);
+int take_ef(EF);
+int take_u(U);
 
-namespace N {
-using NA = struct {
-  int v;
-  int f() { return v + 2; }
+// Class-scope alias-named unnamed class.
+struct Outer {
+  using M = struct {
+    int y;
+    int g();
+  };
 };
-using NE = enum { NE0 = 5 };
-} // namespace N
 
-struct O {
-  using UB = struct {
+// Class-template and nested class-template alias-named unnamed tags.
+template <bool B> struct S {
+  using Direction = enum { k_Forward = 1, k_Backward = 2 };
+  using Rec = struct {
     int v;
-    int g() { return v * 2; }
   };
-  using UBE = enum { B0 = 3, B1 = 4 };
-};
-
-template <class T> struct OT {
-  using UB = struct {
-    T v;
-    int g() { return (int)v + 5; }
+  using Un = union {
+    int i;
+    float f;
   };
-  using UBE = enum { TE0 = sizeof(T) };
+  static int f(Direction);
+  static int g(Rec *, Un *);
+  template <int N> struct In {
+    using IE = enum { i_A = 5 };
+    using IR = struct {
+      int w;
+    };
+    static int h(IE, IR *);
+  };
 };
-
-int tu2_ua(UA a);
-int tu2_ue(UE e);
-int tu2_na(N::NA a);
-int tu2_ne(N::NE e);
-int tu2_ub(O::UB b);
-int tu2_ube(O::UBE e);
-int tu2_ot(OT<int>::UB b);
-int tu2_ote(OT<int>::UBE e);

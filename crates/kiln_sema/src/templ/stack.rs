@@ -252,6 +252,10 @@ pub struct InstFrame {
     /// body is being substituted (read by `Substituter::map_enclosing_locals`
     /// before the body is attached to the declaration; WP-3953).
     pub(crate) subst_locals: Vec<DeclId>,
+    /// Active instantiation-dependent, non-dependent CWG 1558 constructs
+    /// (`alignas`, `base-specifier`) whose substitution is rejected per
+    /// CWG 1558 while clang prematurely folds and accepts them (WP-4191).
+    pub(crate) cwg1558_clang_notes: Vec<(&'static str, Loc)>,
 }
 
 impl InstFrame {
@@ -278,6 +282,7 @@ impl InstFrame {
             trace: None,
             key_scope: 0,
             subst_locals: Vec::new(),
+            cwg1558_clang_notes: Vec::new(),
         }
     }
 }
@@ -612,6 +617,7 @@ impl Sema<'_, '_> {
             child_ns: 0,
             key_scope: 0,
             subst_locals: Vec::new(),
+            cwg1558_clang_notes: Vec::new(),
             trace: match kind {
                 FrameKind::ClassInstantiation | FrameKind::MemberClass => {
                     kiln_source::trace::begin("InstantiateClass")
@@ -622,6 +628,9 @@ impl Sema<'_, '_> {
                 _ => None,
             },
         });
+        if is_explicit_read_owner_frame(kind) {
+            self.push_explicit_reader(entity);
+        }
         true
     }
 
@@ -631,6 +640,9 @@ impl Sema<'_, '_> {
         #[cfg(feature = "op-stats")]
         let _t = crate::templ::deduce_stats::timer("pop_inst_frame");
         let Some(f) = self.inst.stack.pop() else { return };
+        if is_explicit_read_owner_frame(f.kind) {
+            self.pop_explicit_reader();
+        }
         if let Some(span) = f.trace {
             self.end_inst_trace(span, &f);
         }
@@ -766,6 +778,7 @@ impl Sema<'_, '_> {
                     return Vec::new();
                 }
                 let loc = self.ast.decls.get(f.entity).loc();
+                #[expect(clippy::disallowed_methods, reason = "position: time-trace metadata")]
                 let Some(p) = self.diags.sm().presumed_line_col(loc) else { return Vec::new() };
                 vec![
                     ("file".into(), Arg::Str(p.file_name.to_owned())),
@@ -850,6 +863,10 @@ impl Sema<'_, '_> {
             }
             // clang names the function unqualified here.
             FrameKind::BindingInit => self.decl_name(f.entity),
+            FrameKind::StaticDataMember => match self.ast.spec_info(f.entity) {
+                Some((_, i)) => self.spec_decl_name(i.template, i.print_args),
+                None => self.qualified_decl_name(f.entity),
+            },
             // A local class (or a class nested in one) is named as a
             // declaration, through its function (`f()::L::N`).
             FrameKind::MemberClass => crate::names::sema_names(self)
@@ -992,6 +1009,19 @@ pub struct SfinaeState {
     pub(crate) printed: u32,
 }
 
+fn is_explicit_read_owner_frame(kind: FrameKind) -> bool {
+    matches!(
+        kind,
+        FrameKind::ClassInstantiation
+            | FrameKind::MemberClass
+            | FrameKind::MemberFunction
+            | FrameKind::FunctionSpec
+            | FrameKind::StaticDataMember
+            | FrameKind::VarTemplateInstantiation
+            | FrameKind::VarTemplateInit
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1011,6 +1041,7 @@ mod tests {
             trace: None,
             key_scope: 0,
             subst_locals: Vec::new(),
+            cwg1558_clang_notes: Vec::new(),
         }
     }
 
