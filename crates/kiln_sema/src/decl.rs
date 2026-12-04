@@ -6957,6 +6957,7 @@ impl Sema<'_, '_> {
                     && pn.misc().friend() != FriendKind::None
                     && !self.is_dependent_friend_fn(p);
                 if (!self.in_template() || friend_template)
+                    && d.late_noexcept.is_none()
                     && matches!(self.written_exc_spec(pty), ExcSpec::Deferred(_))
                     && self.uninstantiated_exc.contains_key(&self.ast.first(p))
                     && !self.exc_unparsed(p)

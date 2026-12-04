@@ -147,6 +147,44 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 - **WP-4263 (Stage 1):** In functions whose local types have no external linkage, a plain unnamed local class no longer shifts the mangling numbers of typedef-named local classes (`1A_0` -> `1A`, matching clang), alongside the AST/mangler suppression plumbing for Stage 2. Bumps PCH snapshot `FORMAT_VERSION` `242 -> 243` (no BMI capsule or BMI image format change).
 
+### Fixed (WP-4216, WP-4234)
+
+- **WP-4216** (`[expr.unary.noexcept]`, `[expr.call]`): `Sema::can_throw` and
+  `Sema::resolve_operand_exc_specs` now descend into `CXXDefaultArgExpr`
+  (`Ast::default_arg_expr`) and `CXXDefaultInitExpr` (`Ast::default_init_expr`),
+  so `noexcept(expr)` accounts for potentially-throwing default arguments
+  (including conversions, temporaries, destructors of default-argument
+  temporaries, `__LINE__`-dependent default arguments, nested default
+  arguments, and default member initializers) (`spec/sema.md`,
+  `tests/conformance/expr.unary.noexcept/default-arg-throws.cpp`).
+- **WP-4234a** (`[except.spec]/13`, `[temp.friend]/1`): `declare_friend_spec`,
+  `instantiate_friend_spec`, and `declare_member_template_spec_friend` now
+  resolve a specialization's pending exception specification before befriending
+  it even when the friend declarator's own `noexcept(...)` is late-parsed,
+  `act_on_friend_exception_spec` compares the replayed specification at the end
+  of the class, and `check_member_access` matches `delayed_access_depth`
+  against `access_start()` so an outer declaration's delay point never swallows
+  access checks inside a template instantiation (`spec/sema-templates.md`,
+  `tests/conformance/temp.friend/friend-spec-late-noexcept-access.cpp`).
+- **WP-4234b** (`[class.mem.general]/7`, `[except.spec]/5`): qualified friend
+  declarations inside a class body now delay parenthesized `noexcept(...)` /
+  `throw(...)` to the befriending class's complete-class context (re-entering a
+  namespace qualifier's scope for `[basic.lookup.unqual]/6` lookup while
+  keeping `ctx` on the class), and `check_delayed_exc_equiv` resolves a
+  previous declaration's uninstantiated exception specification once the
+  delayed specification is replayed after friendship has been granted,
+  eliminating spurious access errors on befriended member functions and their
+  friend declarators (`spec/sema-templates.md`,
+  `tests/conformance/temp.friend/qualified-friend-member-late-noexcept-access.cpp`).
+- **WP-4234c** (`[dcl.type.auto.deduct]/2`, `[expr.prim.lambda.closure]`):
+  lambdas with constrained deduced trailing return types (`-> C auto`,
+  `-> C decltype(auto)`) now record their `Declarator::trailing_constraint`
+  location in `inst.concepts.placeholder_locs` (and preserve it through
+  `Substituter::lambda_declarator`), so `"deduced type ... does not satisfy"`
+  points at the type-constraint rather than at `[` (`spec/sema-lambda.md`,
+  `tests/conformance/dcl.spec.auto/lambda-constrained-deduced-return-loc.cpp`).
+- No PCH/BMI format change.
+
 ### Fixed (WP-4225)
 
 - Instantiating an out-of-line static data member definition applies its
