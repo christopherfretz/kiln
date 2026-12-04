@@ -543,7 +543,14 @@ impl Ast {
         if !is_var && self.decls.function(d).is_none() {
             return false;
         }
-        if is_var && self.redecls_of(d).any(|r| self.is_var_definition(r)) {
+        // A specialization under an explicit instantiation declaration
+        // is not a definition (clang `isThisDeclarationADefinition` is
+        // `DeclarationOnly`), though it has no `extern`.
+        if is_var
+            && self.governing_explicit_inst_kind(d)
+                != Some(SpecKind::ExplicitInstantiationDeclaration)
+            && self.redecls_of(d).any(|r| self.is_var_definition(r))
+        {
             return false;
         }
         let mut cur = d;

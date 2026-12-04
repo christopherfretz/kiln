@@ -3,7 +3,7 @@
 //! string literals and the module trailer.
 
 use kiln_abi::call::{ArgKind, CallInfo, classify_call};
-use kiln_abi::emission::{EmissionOpts, Emit};
+use kiln_abi::emission::{Elsewhere, EmissionOpts, Emit};
 use kiln_abi::irtype::{IrType, IrTypes, record_kind_prefix};
 use kiln_abi::mangle;
 use kiln_abi::{Arch, Target};
@@ -3826,8 +3826,14 @@ impl<'a> Cg<'a> {
         // visibility (spec/codegen.md "Symbol visibility").
         let vis = self.decl_visibility(first, false);
         // clang `SetFunctionAttributes`: a declaration of a `weak`
-        // function is an `extern_weak` reference.
-        let weak = ast.is_weak(first) && ast.weakref_target(first).is_none();
+        // function is an `extern_weak` reference; so is a weak import
+        // defined in a class template under `extern template` and not
+        // emitted here (clang has not instantiated its body).
+        let weak = (ast.is_weak(first)
+            || (self.em().elsewhere_reason(first) == Some(Elsewhere::ExplicitInstDeclaration)
+                && !self.keeps_available_externally(first)
+                && ast.is_weak_imported_if_undefined(first)))
+            && ast.weakref_target(first).is_none();
         let section = self.decl_section(first);
         let cc = sig.llvm_cc();
         {

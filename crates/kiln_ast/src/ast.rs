@@ -2190,6 +2190,14 @@ impl Ast {
         if self.decls.function(d).is_some() && self.definition(d).is_some() {
             return false;
         }
+        self.is_weak_imported_if_undefined(d)
+    }
+
+    /// [`Ast::is_weak_imported`] for a function the translation unit
+    /// gives no body even though it has a definition: one under an
+    /// explicit instantiation declaration that codegen does not emit
+    /// (clang never instantiated it, so `hasBody()` is false).
+    pub fn is_weak_imported_if_undefined(&self, d: DeclId) -> bool {
         let k = crate::attr::AttrKind::WEAK_IMPORT;
         (self.attrs.has_kind(k) && self.inherited_attr(d, k).is_some())
             || self.availability_weak_imported(d)

@@ -447,15 +447,6 @@ impl Sema<'_, '_> {
                 .arg(rule_list(&list));
             self.emit(d);
         }
-        // clang parses `availability` on its own (`ParseAvailabilityAttribute`),
-        // so the attribute, and the unused warning, is at its name, not
-        // at a `clang::` scope (WP-4306).
-        let name_loc = match attr {
-            Some(a) if self.ast.attrs.get(a).kind == kiln_ast::attr::AttrKind::AVAILABILITY => {
-                self.ast.attrs.get(a).loc
-            }
-            _ => name_loc,
-        };
         let Some(g) = self.ambient_mut().pragma_attrs.last_mut() else {
             self.emit(self.diag(DiagId::sema_pragma_attr_attr_no_push, pragma));
             return;

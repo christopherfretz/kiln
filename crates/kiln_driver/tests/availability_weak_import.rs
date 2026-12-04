@@ -118,17 +118,21 @@ fn linkage(ll: &str) -> Vec<(String, bool)> {
         } else {
             continue;
         };
+        if name.starts_with("llvm.") {
+            continue;
+        }
         out.push((name.to_owned(), weak));
     }
     out.sort();
     out
 }
 
-/// Compiles [`SRC`] for `triple` to IR with `cmd`: the declarations'
-/// linkage.
-fn compile(dir: &Path, cmd: &Path, triple: &str, extra: &[&str]) -> Vec<(String, bool)> {
+/// Compiles `t.cpp` for `triple` to IR with `cmd` at `opt` (LLVM's
+/// passes off): the declarations' linkage.
+fn compile(dir: &Path, cmd: &Path, triple: &str, opt: &str, extra: &[&str]) -> Vec<(String, bool)> {
     let o = Command::new(cmd)
-        .args(["-std=c++26", "-S", "-emit-llvm", "-O0", "-o", "-", "-w"])
+        .args(["-std=c++26", "-S", "-emit-llvm", opt, "-Xclang", "-disable-llvm-passes"])
+        .args(["-o", "-", "-w"])
         .arg(format!("--target={triple}"))
         .args(extra)
         .arg("t.cpp")
@@ -141,18 +145,22 @@ fn compile(dir: &Path, cmd: &Path, triple: &str, extra: &[&str]) -> Vec<(String,
     linkage(&String::from_utf8_lossy(&o.stdout))
 }
 
+/// The installed oracles, with kiln's flags to compare with each.
+fn oracles() -> Vec<(&'static str, &'static [&'static str])> {
+    [("clang++-22", &[][..]), ("clang++-19", &["-fclang-compat=19"][..])]
+        .into_iter()
+        .filter(|(c, _)| have(c))
+        .collect()
+}
+
 #[test]
 fn not_yet_introduced_declarations_are_weak_imports() {
     let d = scratch("availability-weak");
     std::fs::write(d.join("t.cpp"), SRC).unwrap();
     let kiln = kilnpp();
-    let oracles: Vec<(&str, &[&str])> =
-        [("clang++-22", &[][..]), ("clang++-19", &["-fclang-compat=19"][..])]
-            .into_iter()
-            .filter(|(c, _)| have(c))
-            .collect();
+    let oracles = oracles();
     for triple in TRIPLES {
-        let got = compile(&d, &kiln, triple, &[]);
+        let got = compile(&d, &kiln, triple, "-O0", &[]);
         let at = level(triple);
         for (sym, introduced) in DECLS {
             let want = matches!((at, introduced), (Some(l), Some(i)) if l < i);
@@ -161,9 +169,57 @@ fn not_yet_introduced_declarations_are_weak_imports() {
         }
         assert_eq!(got.len(), DECLS.len(), "{triple}: {got:?}");
         for (oracle, compat) in &oracles {
-            let want = compile(&d, Path::new(oracle), triple, &[]);
-            let got = compile(&d, &kiln, triple, compat);
+            let want = compile(&d, Path::new(oracle), triple, "-O0", &[]);
+            let got = compile(&d, &kiln, triple, "-O0", compat);
             assert_eq!(got, want, "{triple}: kiln {compat:?} vs {oracle}");
+        }
+    }
+}
+
+/// Specializations under an explicit instantiation declaration: the
+/// translation unit defines none of them (clang
+/// `isThisDeclarationADefinition` is `DeclarationOnly` for the variable
+/// template specialization, and no body is instantiated for the
+/// functions), so each is a weak import; only the member defined in its
+/// class is an inline function, which `-O2` instantiates and emits
+/// `available_externally`.
+const EXTERN_TEMPLATE: &str = "\
+#define A __attribute__((availability(android, introduced=33)))
+template <class T> void fd() A;
+template <class T> void fd() {}
+extern template void fd<int>();
+template <class T> struct C { void m() A; static T s A; };
+template <class T> void C<T>::m() {}
+template <class T> T C<T>::s = 0;
+extern template struct C<int>;
+template <class T> struct E { void m() A {} };
+extern template struct E<int>;
+template <class T> T vd A;
+extern template int vd<int>;
+int use() { fd<int>(); C<int>().m(); E<int>().m(); return C<int>::s + vd<int>; }
+";
+
+#[test]
+fn extern_template_specializations_are_weak_imports() {
+    let d = scratch("availability-weak-extern");
+    std::fs::write(d.join("t.cpp"), EXTERN_TEMPLATE).unwrap();
+    let kiln = kilnpp();
+    let oracles = oracles();
+    for triple in ["aarch64-linux-android31", "x86_64-linux-android21", "aarch64-linux-android33"] {
+        let old = level(triple).is_some_and(|l| l < (33, 0));
+        for opt in ["-O0", "-O2"] {
+            let got = compile(&d, &kiln, triple, opt, &[]);
+            let weak = |sym: &str| got.iter().find(|(n, _)| n == sym).map(|&(_, w)| w);
+            for sym in ["_Z2fdIiEvv", "_ZN1CIiE1mEv", "_ZN1CIiE1sE", "_Z2vdIiE"] {
+                assert_eq!(weak(sym), Some(old), "{triple} {opt}: @{sym}\n{got:?}");
+            }
+            let inline_weak = old && opt == "-O0";
+            assert_eq!(weak("_ZN1EIiE1mEv"), Some(inline_weak), "{triple} {opt}: {got:?}");
+            for (oracle, compat) in &oracles {
+                let want = compile(&d, Path::new(oracle), triple, opt, &[]);
+                let got = compile(&d, &kiln, triple, opt, compat);
+                assert_eq!(got, want, "{triple} {opt}: kiln {compat:?} vs {oracle}");
+            }
         }
     }
 }

@@ -3293,6 +3293,16 @@ instantiation unless stated.
   function without a body, a variable no declaration of which defines it)
   is an `extern_weak` reference, its address is not a constant (`&f !=
   nullptr` is no constant expression) and testing it is no tautology. A
+  specialization under an explicit instantiation declaration defines
+  nothing here: a variable template specialization is no definition, and
+  a function codegen gives no body (an inline member at `-O0`; it is
+  `available_externally` when optimizing) is an `extern_weak`
+  declaration (`Module` `declare_fn`, `Ast::is_weak_imported_if_undefined`).
+  Deliberate difference: the decision is per translation unit, so a
+  call emitted before a redeclaration adds the attribute (`void g();
+  void h() { g(); } void g() attr;`) is `extern_weak` too, where clang
+  keeps the strong declaration it had already created; the weak
+  reference still resolves where the symbol exists. A
   class template specialization takes its pattern's `availability`
   (the primary template's or the partial specialization's) only once it
   is instantiated (clang `InstantiateClass`; `CheckTemplateIdType`
