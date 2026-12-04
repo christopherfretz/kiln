@@ -200,7 +200,7 @@ pub struct ClangFeatures {
     /// Whose answers.
     compat: ClangCompat,
     /// Feature-gated target builtins answered from the enabled features.
-    target_builtins: Option<TargetBuiltins>,
+    target_builtins: Option<(TargetBuiltins, Option<&'static str>)>,
     /// The `-fno-builtin-<name>` names, sorted (clang
     /// `LangOptions::NoBuiltinFuncs`): each library builtin among them
     /// answers 0, as `-fno-builtin` answers all of them (WP-808).
@@ -276,7 +276,21 @@ impl ClangFeatures {
     #[must_use]
     pub fn with_target_builtins(mut self, mut t: TargetBuiltins) -> ClangFeatures {
         t.enabled.sort_unstable();
-        self.target_builtins = Some(t);
+        self.target_builtins = Some((t, None));
+        self
+    }
+
+    /// Like `with_target_builtins`, with a stable identifier for the
+    /// hook's required-feature table. Equal identifiers must give the
+    /// same answers from `TargetBuiltins::required`.
+    #[must_use]
+    pub fn with_keyed_target_builtins(
+        mut self,
+        mut t: TargetBuiltins,
+        key: &'static str,
+    ) -> ClangFeatures {
+        t.enabled.sort_unstable();
+        self.target_builtins = Some((t, Some(key)));
         self
     }
 
@@ -564,6 +578,27 @@ const ACLE_HEADER_BUILTINS: &[&str] =
     &["__dmb", "__dsb", "__isb", "__sev", "__sevl", "__wfe", "__wfi", "__yield"];
 
 impl FeatureQueries for ClangFeatures {
+    fn header_input_digest(&self) -> Option<u64> {
+        let Self {
+            triple,
+            bit,
+            flags,
+            compat,
+            target_builtins,
+            no_builtin_fns,
+            c_bit,
+            flt_eval_method: _,
+            kiln_host_calls,
+        } = self;
+        let target = match target_builtins {
+            Some((t, key)) => Some(((*key)?, t.prefix, &t.enabled)),
+            None => None,
+        };
+        let fp = self.flt_eval_method();
+        let args = (triple, bit, flags, compat, target, no_builtin_fns, c_bit, fp, kiln_host_calls);
+        Some(kiln_source::hash::content_hash(format!("ClangFeatures {args:?}").as_bytes()))
+    }
+
     fn has_feature(&self, name: &str) -> bool {
         self.lookup(Kind::Feature, table::FEATURE, strip_dunder(name)) != 0
     }
@@ -576,7 +611,7 @@ impl FeatureQueries for ClangFeatures {
         if name == KILN_HOST_CALL {
             return u32::from(self.kiln_host_calls);
         }
-        if let Some(v) = self.target_builtins.as_ref().and_then(|t| t.answer(name)) {
+        if let Some(v) = self.target_builtins.as_ref().and_then(|(t, _)| t.answer(name)) {
             // A target builtin clang 19 has and clang 22 dropped (the MMX
             // builtins clang 20 removed, `__builtin_ia32_maskmovq`) is
             // absent under `-fclang-compat=22`, as in clang 22.

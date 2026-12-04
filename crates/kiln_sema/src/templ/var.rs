@@ -341,9 +341,21 @@ impl Sema<'_, '_> {
     /// codegen see the variable's own context rather than the use site's)
     /// before instantiating the initializer.
     pub(crate) fn instantiate_var_spec_init(&mut self, v: DeclId, poi: Loc) {
-        if self.inst.fatal || !self.inst.member_defs.remove(&v) {
+        if self.inst.fatal || !self.inst.member_defs.contains(&v) {
             return;
         }
+        // [temp.explicit]/12: an explicit instantiation declaration
+        // suppresses the definition unless the variable may be usable in
+        // constant expressions (clang `InstantiateVariableDefinition`).
+        // The specialization stays pending so a later explicit instantiation
+        // definition still instantiates it.
+        if self.ast.governing_explicit_inst_kind(v)
+            == Some(SpecKind::ExplicitInstantiationDeclaration)
+            && !self.might_be_constant_var(v)
+        {
+            return;
+        }
+        self.inst.member_defs.remove(&v);
         let Some((_, info)) = self.ast.spec_info(v) else { return };
         let (tmpl, pattern) = (info.template, info.from);
         let Some((_, args)) = self.spec_args(v) else { return };
@@ -819,6 +831,7 @@ impl Sema<'_, '_> {
             ),
             None => self.builder().var_partial_spec(h, tmpl, head, conv.sugared, ty, vspec),
         };
+        self.note_partial_arg_range(p, range);
         // [basic.link]/14: what its head names (WP-1855).
         self.module_check_head_exposure(p, head);
         if self.kind_of(self.ctx) == DeclKind::CXXRecord {
@@ -896,6 +909,9 @@ impl Sema<'_, '_> {
                     let msg = self.note_prev(msg, prev_def, true);
                     self.emit(msg);
                     return Err(());
+                }
+                if defines {
+                    self.inst.deferred_inits.remove(&spec);
                 }
                 let lexical = self.ctx;
                 let v = self.builder().var_spec_redecl(spec, lexical, loc, ty, vspec);

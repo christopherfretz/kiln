@@ -2178,6 +2178,18 @@ impl Sema<'_, '_> {
             // end-of-TU drain, in queue order; WP-186).
             self.queue_instantiation(v, loc);
         } else if constant {
+            let first = self.ast.first(v);
+            if self.ast.decls.var(first).is_some_and(|x| x.init.is_some())
+                && let Some((i, _)) = self.ast.member_spec_info(first)
+            {
+                self.ast.templates.update_member_spec(i, |m| {
+                    if m.kind == SpecKind::ImplicitInstantiation
+                        && m.point_of_instantiation == Loc::INVALID
+                    {
+                        m.point_of_instantiation = loc;
+                    }
+                });
+            }
             self.instantiate_static_member_def(v, loc);
             if !self.inst.member_defs.contains(&v) {
                 self.record_ref_var_inst(v);
@@ -2463,6 +2475,7 @@ impl Sema<'_, '_> {
             let mut sub = Substituter::new(s, &args);
             sub.entity = Some(spec);
             sub.map_contexts(&pairs);
+            sub.static_member_def_alignment(d, pdef);
             // [class.static.data]/3: the initializer is in the scope of
             // the class (the member class, for a member of one).
             sub.sema.initializing = Some(d);
@@ -2475,9 +2488,21 @@ impl Sema<'_, '_> {
 
     /// Instantiates the deferred initializer of static data member `v`.
     pub fn instantiate_static_member_init(&mut self, v: DeclId, poi: Loc) {
-        if self.inst.fatal || !self.inst.deferred_inits.remove(&v) {
+        if self.inst.fatal || !self.inst.deferred_inits.contains(&v) {
             return;
         }
+        // [temp.explicit]/12: an explicit instantiation declaration
+        // suppresses the definition unless the member may be usable in
+        // constant expressions (clang `InstantiateVariableDefinition`).
+        // The member stays deferred so a later explicit instantiation
+        // definition still instantiates it.
+        if self.ast.governing_explicit_inst_kind(v)
+            == Some(SpecKind::ExplicitInstantiationDeclaration)
+            && !self.might_be_constant_var(v)
+        {
+            return;
+        }
+        self.inst.deferred_inits.remove(&v);
         self.subst_static_member_init(v, poi, true);
     }
 
@@ -2501,8 +2526,9 @@ impl Sema<'_, '_> {
         let Some(spec) = self.inst_owner(v) else { return };
         let Some((tmpl, args)) = self.spec_args(spec) else { return };
         let Some(pclass) = self.spec_pattern_class(spec, tmpl) else { return };
-        let mut pairs = self.inst_context_pairs(spec);
-        if pairs.first().is_none_or(|&(_, x)| x != spec) {
+        let ctx = self.ast.decls.get(v).ctx().unwrap_or(self.ast.tu);
+        let mut pairs = self.inst_context_pairs(ctx);
+        if pairs.iter().all(|&(_, x)| x != spec) {
             pairs.insert(0, (pclass, spec));
         }
         if !self.push_inst_frame(FrameKind::StaticDataMember, v, pattern, poi) {
@@ -2539,7 +2565,6 @@ impl Sema<'_, '_> {
         {
             self.ast.decls.mark_var(v, kiln_ast::decl::VarSpec::new().with_init_style(style));
         }
-        let ctx = self.ast.decls.get(v).ctx().unwrap_or(self.ast.tu);
         self.in_inst_context(ctx, |s| {
             let mut sub = Substituter::new(s, &args);
             sub.entity = Some(spec);

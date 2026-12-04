@@ -1577,7 +1577,11 @@ asks exactly one of:
     `default_param_is_dependent`), including deduced non-type parameters
     and trailing empty non-type parameter packs during function template
     deduction (`deduce_call.rs`, skipping pack-expansion parameter types
-    carrying `UNEXPANDED_PACK`);
+    carrying `UNEXPANDED_PACK`) and class/variable template
+    partial-specialization matching (`order.rs`
+    `check_deduced_partial_nttp_types`, called inside `deduce_partial`'s
+    `PartialMatch` key scope for non-pack, empty/non-empty pack, and
+    pack-expansion NTTP parameter types, WP-4210);
   - `noexcept(expr)` specifiers whose operand is instantiation-dependent
     (`except.rs` `expr_needs_subst`, `noexcept_needs_subst`, `fn_type`,
     `lazy_exc_spec`, `instantiate_exception_spec`, `subst/{types,decls,
@@ -1604,7 +1608,9 @@ asks exactly one of:
     `tests/conformance/temp.dep/cwg1558-alignas-base-neg.cpp`).
   Written-reference rows for dependent names inside these constructs
   arrive through the ordinary substitution path
-  (`written_refs::cwg1558_instantiation_dependent_rows_from_substitution`).
+  (`written_refs::cwg1558_instantiation_dependent_rows_from_substitution`,
+  and `written_refs::cwg1558_partial_spec_head_rows_from_substitution`
+  for `PartialMatch` keyed rows in partial-specialization heads).
 - *value-dependent* (`Sema::expr_is_value_dependent`, [temp.dep.constexpr]):
   an expression's value is unknown; constant evaluation, narrowing and
   `static_assert` wait for it. A value-dependent template argument makes
@@ -4483,6 +4489,34 @@ WP-070b):
   rejected as an explicit specialization after instantiation
   (`temp.expl.spec/class-scope-nested-static-member-spec-{ir,errors,cxx14-errors}.cpp`,
   `temp.expl.spec/class-scope-nested-static-member-two-tu{,-O2}-run.cpp`).
+  In-class explicit specializations of static member variable templates
+  (`template<> constexpr int v<int>;`, CWG 727) are not
+  `is_member_spec_declaration` (WP-4175): they follow the ordinary
+  in-class static member rules (`inline`/`constexpr` defines, so an
+  uninitialized scalar `constexpr` specialization is rejected in C++17+
+  as requiring a constant initializer, and in pre-C++17 as requiring an
+  initializer unless explicitly `inline`;
+  `temp.expl.spec/class-scope-var-template-constexpr-uninit-{errors,cxx14-errors}.cpp`).
+  When an enclosing class template is instantiated, `member_explicit_var_spec`
+  defers `inline` (including C++17+ implicitly-inline `constexpr`) class-scope
+  specializations without placeholder or incomplete-array types via
+  `defers_inline_member_init` and `deferred_inits` (`[temp.inst]/4`), so
+  dependent-type specializations such as `template<> inline U u<int>;` are not
+  default-initialized until the specialization itself is used
+  (`temp.expl.spec/class-scope-var-template-dep-uninit-{unused,used}-cxx{14,17,20}*.cpp`).
+  Pre-C++17 `static constexpr` data members are not implicitly `inline`,
+  so `Substituter::defers_init` only defers `inline` static data members
+  (WP-4174, WP-4175): in C++14 an in-class `static constexpr` initializer
+  is instantiated eagerly with the class (just like `static const`), so
+  an out-of-line definition without an initializer of a direct member of
+  a class-scope explicit specialization (`constexpr int
+  O<char>::I<int>::dc;`) is accepted as a strong definition, while
+  supplying a duplicate initializer on an out-of-line definition or
+  explicit specialization (`template<> constexpr int A<int>::k = 7;`) is
+  rejected as already initialized (and specializing after a
+  constant-expression use is rejected as specialization after
+  instantiation; `temp.expl.spec/class-scope-direct-constexpr-member-cxx14-{ir,errors}.cpp`,
+  `temp.expl.spec/static-constexpr-member-spec-reinit-{cxx14-errors,cxx17-run}.cpp`).
   `template<> X C<int>::x();` declares a function ([dcl.ambig.res]/1):
   like any out-of-line member function declaration whose class lookup
   finds only a non-function, non-tag member (a variable, data member,
