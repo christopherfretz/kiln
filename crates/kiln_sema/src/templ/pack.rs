@@ -723,7 +723,10 @@ impl Substituter<'_, '_, '_> {
                             } else if types.is_function(ty) {
                                 ty = types.pointer_to(ty);
                             }
-                            if ty != old && types.canonical(ty) == types.canonical(old) {
+                            if ty != old
+                                && types.canonical(ty).without_quals()
+                                    == types.canonical(old).without_quals()
+                            {
                                 self.sema.ast.decls.set_ty(b, ty);
                             }
                         }
@@ -747,7 +750,10 @@ impl Substituter<'_, '_, '_> {
                                 } else if types.is_function(ty) {
                                     ty = types.pointer_to(ty);
                                 }
-                                if ty != old && types.canonical(ty) == types.canonical(old) {
+                                if ty != old
+                                    && types.canonical(ty).without_quals()
+                                        == types.canonical(old).without_quals()
+                                {
                                     self.sema.ast.decls.set_ty(b, ty);
                                 }
                             }

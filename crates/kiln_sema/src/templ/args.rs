@@ -1451,6 +1451,7 @@ impl Sema<'_, '_> {
         // A type substituted from dependent prior arguments stays
         // dependent: checked once they are substituted.
         if self.nttp_type_pending(p, prior) {
+            self.note_written_spec_init_list_expr_dependent(e);
             return Ok(());
         }
         let pty = self.nttp_arg_param_type(tmpl, depth, p, at, prior)?;
@@ -1466,6 +1467,7 @@ impl Sema<'_, '_> {
             || self.is_ctad_placeholder(pty)
             || self.placeholder_keyword(pty).is_some()
         {
+            self.note_written_spec_init_list_expr_dependent(e);
             return Ok(());
         }
         let from = self.begin_loc(e);

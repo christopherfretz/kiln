@@ -128,6 +128,29 @@ void N<U>::m2(U, void (*p)()) {
   static_assert(sizeof(T) && noexcept(p()), "");
 }
 
+// cst_a..cst_d: top-level `const` on a parameter whose `noexcept` differs
+// between definition and redeclaration still gets the definition's type inside
+// the instantiated body (WP-4238 r5).
+template <class T> void cst_a(void (*const p)() noexcept(T::v)) {
+  static_assert(noexcept(p()), "");
+}
+template <class T> void cst_a(void (*p)());
+
+template <class T> void cst_b(void (*const p)()) {
+  static_assert(!noexcept(p()), "");
+}
+template <class T> void cst_b(void (*p)() noexcept(T::v));
+
+template <class T> void cst_c(void (*p)() noexcept(T::v)) {
+  static_assert(noexcept(p()), "");
+}
+template <class T> void cst_c(void (*const p)());
+
+template <class T> void cst_d(void (*p)());
+template <class T> void cst_d(void (*const p)() noexcept(T::v)) {
+  static_assert(noexcept(p()), "");
+}
+
 void use_all() {
   b1<A>(&f_ne);
   b2<A>(&f_th);
@@ -135,6 +158,10 @@ void use_all() {
   b4<A>(&f_th);
   b5<A>(&f_ne);
   b5b<A>(&f_th);
+  cst_a<A>(&f_th);
+  cst_b<A>(&f_ne);
+  cst_c<A>(&f_th);
+  cst_d<A>(&f_ne);
   S<A> s;
   s.m1(&f_th);
   s.m2(&f_ne);

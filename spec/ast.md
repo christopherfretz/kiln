@@ -2231,8 +2231,9 @@ architecture enforcing **Invariant I**:
   - **Rules A-sample, A-equal, A-inert (`Ambient` funnel, `crates/kiln_sema/src/ambient.rs`):**
     - *Funnel & epoch:* every ambient `Sema` field (`pack`, `ms_struct_pragma`,
       `fp_pragma`, `vis_stack`, `pragma_attrs` with macro-expanded token
-      digests, `clang_sections`, `weak_pending`, `extname_pending`,
-      `reverted_traits`, `glibc_float128_alias`, `module_ambient`) lives
+      digests, `clang_sections`, `optimize_off`, `weak_pending`,
+      `extname_pending`, `reverted_traits`, `glibc_float128_alias`,
+      `module_ambient`) lives
       privately behind `Ambient`; every mutation passes through
       `Sema::ambient_mut()` and bumps `Ambient::epoch`. A debug assertion
       verifies that `INERT` pragma events never move the ambient epoch.
@@ -2251,9 +2252,17 @@ architecture enforcing **Invariant I**:
       `glibc_float128_alias`, or a late-parsed pragma leaking out of a class
       body), `run_exact_path` refuses with
       `InvalidMoveReason::MovedDeclChangesAmbientState { field: AmbientField }`.
-    - *`ORDERED` pragmas:* `#pragma weak` and `#pragma redefine_extname` are
-      recorded in TU translation order; crossing one or naming a declared
-      identifier of a moved declaration refuses with
+    - *`ORDERED` pragmas:* `#pragma weak`, `#pragma redefine_extname`, and
+      `#pragma unused(...)` whenever any target does not resolve to a parameter
+      or non-`extern` function-local declaration (including all namespace-scope
+      pragmas and in-function / inline-member-body / lambda-initializer pragmas
+      referencing namespace-scope, block-scope `extern`, or undeclared names)
+      are recorded in TU translation order; in-function `#pragma unused(...)`
+      whose targets all resolve to parameters or non-`extern` function-local
+      declarations are not recorded so they do not refuse unrelated
+      namespace-scope moves. Crossing an `ORDERED` pragma, containing one
+      inside a moved declaration, or naming a declared identifier of a moved
+      declaration refuses with
       `InvalidMoveReason::OrderedPragmaConflict { pragma, targets }`.
   - **Rule A-chain (enclosing lexical context + module region):**
     For every `MovedDecl`, Kiln walks outwards through `ast.decls.lexical_ctx`
@@ -5989,12 +5998,39 @@ Stage-3 recording sites (WP-1932; all in `kiln_parse`, entries made by
   check (`Sema::designated_field`'s caller in `kiln_sema::init`) patches
   it once it finds the member in the aggregate's class
   (`resolve_written_designator`, the second sema exception: the
-  aggregate is known only there). The last patch wins: a member of an
+  aggregate is known only there). Outside instantiation
+  (`inst.stack.is_empty()`), the last patch wins: a member of an
   anonymous union or struct is the member named
   ([class.union.anon]/1), not the anonymous member that contains it,
-  and in overload resolution the chosen candidate's check runs last. A
-  designator of a dependent aggregate in a pattern stays `DEPENDENT`;
-  one naming no member stays `UNRESOLVED`;
+  and in overload resolution the chosen candidate's check runs last; a
+  designator of a dependent aggregate or dependent initializer keeps its
+  main entry `DEPENDENT`, and one naming no member stays `UNRESOLVED`.
+  During template instantiation (`!inst.stack.is_empty()`, WP-4256), a
+  `DEPENDENT` designator records its per-instantiation outcome
+  (`resolve_written_designator`, `note_written_spec_designator`;
+  §18.9.4): when resolving through an anonymous union or struct member
+  path, `resolve_written_designator` records only once `direct` is true,
+  so only the innermost named member (`Field`) gets the row (never an
+  intermediate anonymous member), with `naming_class` set to its
+  enclosing aggregate record; resolved designators record `SpecRef`
+  (`spec=`) rows in ordinary template instantiations (including
+  `requires`-expression requirements outside a key scope), keyed
+  `SubstRef` (`key=`) rows under an active key scope (such as
+  `PartialMatch`), or in-place resolution during a current-instantiation
+  rebuild (`resolve_written_ci_name`); designators whose initializer
+  remains dependent after substitution (e.g. inside a generic lambda
+  body or a pending/dependent braced non-type template argument) record
+  `SUBST_DEPENDENT` keyed rows under an active key scope, or
+  `NotReached` marks during an `EmptySweep` of an empty pack expansion;
+  on failure (`note_written_spec_designators_failed` /
+  `note_written_spec_init_list_designators_failed`), SFINAE contexts
+  (including partial-specialization deduction and failing
+  `requires`-expression requirements) add no `SpecRef` row and
+  explicitly poison any active key scope (`key_scope_poison`), while
+  hard non-SFINAE errors record `(unresolved)` (`REF_UNRESOLVED`,
+  `entity = None`) `SpecRef` rows (and poison any active key scope); and
+  a missing pattern entry triggers a `SpecMiss` backstop
+  (`note_written_spec_miss`);
 - offsetof member-designators (`Sema::act_on_builtin_offsetof`, a
   sema site: only member lookup knows the member), role `designator`:
   each member name of `__builtin_offsetof(T, a.b[i].c)` and of the
@@ -7411,7 +7447,41 @@ in the keyed table, under its `PartialMatch` key (§18.14).
   `ttp_nttp_type`), and a function or deduction-guide template's
   deferred `explicit(expr)` (`finish_function_spec_explicit`) route
   through `Substituter::ty` / `Substituter::expr` as anywhere, keyed by
-  `written_spec_key` / `set_spec_key` per §18.9.2 (WP-3743).
+  `written_spec_key` / `set_spec_key` per §18.9.2 (WP-3743), except that
+  for an active `PartialSpecDeduction`'s own template-template parameter
+  head (`is_active_partial_deduction`), `ttp22_nttp_type` and
+  `ttp_nttp_type` do not override `spec_key` and instead route rows into
+  the owning `PartialMatch` key scope (§18.14.3, WP-4255).
+- **Dependent field designators** (WP-4256). Dependent `RefRole::Designator`
+  entries are looked up by their written identifier location via
+  `WrittenRefs::designator_at(loc)` (registered at parse time by
+  `defer_designator` and repopulated on BMI declaration-image import in
+  `bmi_image/refs.rs` for imported `REF_DEPENDENT` `Designator` entries,
+  without a `PatternNode` variant). During instantiation
+  (`!inst.stack.is_empty()` and `key_scopes.image_builds == 0`),
+  `init.rs` calls `resolve_written_designator` (`written_refs.rs`),
+  which delegates to `note_written_spec_designator` (`written_specs.rs`)
+  only when `direct` is true so an anonymous union/struct member path
+  records only the innermost named `Field` (with `naming_class` set to
+  its aggregate record): resolving in place during a
+  current-instantiation rebuild (`resolve_written_ci_name`), else pushing
+  a `SpecRef` and/or keyed `SubstRef` row via `push_written_spec`.
+  Designator lookup and aggregate failures in `init.rs` call
+  `note_written_spec_designators_failed` /
+  `note_written_spec_init_list_designators_failed`, which poison any
+  active key scope under SFINAE (recording no `SpecRef` row) and push an
+  `(unresolved)` `SpecRef` row (plus key-scope poisoning) on hard
+  non-SFINAE errors; a missing pattern entry notes a `SpecMiss` backstop
+  when pattern nodes are recorded and either a field resolved or the
+  context is non-SFINAE. Designated initializers left still dependent
+  after substitution (`dependent_init_list_in` in `templ/actions.rs`,
+  pending/dependent braced NTTP arguments in `templ/args.rs`) call
+  `note_written_spec_designator_dependent` /
+  `note_written_spec_init_list_expr_dependent` ->
+  `note_keyed_designator_still_dependent` (`written_keys.rs`), pushing a
+  `SUBST_DEPENDENT` keyed row when a key scope owns the lookup or
+  marking `NotReached` via `key_scope_mark_empty_sweep` during an
+  `EmptySweep`.
 
 - **Misses** (WP-3919). Each covered recording site (§18.9.1
   "Completeness") notes a `SpecMiss { spec, at }` (`spec_misses()`,
@@ -9690,15 +9760,27 @@ substitution in progress, each with a private row buffer
 - **Attribution** (`Sema::written_row_keys`). A name resolved now has up
   to two row targets: the specialization `written_spec_key()` gives
   (§18.9.2, unchanged) and the key scope found by one walk from the
-  innermost frame: a lambda substitution, a structured binding's
-  initializer and a requirement's instantiation are transparent; a frame
-  that owns a scope gives it; a constraint substitution continues
-  outward only to the satisfaction check of the same entity; any other
-  frame, every real instantiation included, ends the walk with none. A
-  nested real instantiation therefore records in `specs()` under its own
-  specialization and nothing in the enclosing key. Every recording site
-  of §18.9.4 and §18.13.7 builds the row once and gives it to each
-  target. With no scope open the walk is one test of an empty stack.
+  innermost frame (`written_key_owner` in `written_keys.rs`): a lambda
+  substitution (`FrameKind::LambdaSubstitution`), a structured binding's
+  initializer (`FrameKind::BindingInit`), a requirement's instantiation
+  (`FrameKind::RequirementInstantiation`), and a template-template
+  parameter ordering frame (`FrameKind::PartialOrderingTtp`, WP-4255)
+  are transparent; a frame that owns a scope gives it; a constraint
+  substitution continues outward only to the satisfaction check of the
+  same entity; any other frame, every real instantiation included, ends
+  the walk with none. When an explicit `spec_key` override
+  (`WrittenRefs::spec_key()`) is active at stack depth `d`, the reverse
+  walk stops and returns `None` as soon as frame index `i < d`; this
+  cut-off keeps foreign template-template parameter heads (which install
+  a `spec_key` override at their current stack depth) out of any
+  enclosing `PartialMatch` key scope. `partial_occurrence_miss` and
+  `missing_spec_row` (`written_specs.rs`) likewise look past
+  `FrameKind::PartialOrderingTtp` frames when checking for an active
+  `PartialSpecDeduction`. A nested real instantiation therefore records
+  in `specs()` under its own specialization and nothing in the enclosing
+  key. Every recording site of §18.9.4 and §18.13.7 builds the row once
+  and gives it to each target. With no scope open the walk is one test
+  of an empty stack.
 - **Kept once.** A row equal to one already in the buffer is not added.
   An overload set resolved later (§18.9.4's deferred resolution) patches
   its buffered row while the scope is open; if the scope closed
@@ -9729,20 +9811,52 @@ which the substitution is performed. Two parses of the same text
 therefore give the same keys, outcomes and rows.
 
 **`PartialMatch`** (stage 1). `deduce_partial` (`templ/order.rs`) opens
-the scope after the deduced arguments are set on the deduction frame,
-before the partial's arguments are substituted and compared
-(`partial_args_match`), and closes it exactly once on every path after
-the open: with `completed` false when the comparison fails or the
-substitution fails, or when the constraint check fails; true otherwise.
-The scope outlives the deduction frame: the frame is popped before the
-partial's associated constraints are checked, and the constraint check
-runs while the scope is open but reaches no frame that owns it, so the
-names of the partial's requires-clause have no `PartialMatch` row (their
-satisfaction is keyed by `Satisfaction`, a later stage). Partial
-ordering ([temp.spec.partial.order]) substitutes and deduces again
-without an instantiation frame of its own: it runs suspended and records
-nothing. A repeated match of one (partial specialization, arguments)
-opens `Skip`.
+the scope after the deduced arguments are set on the deduction frame
+(`set_frame_args(deduced)`), before `check_deduced_template_template_args`
+(WP-4255), `check_deduced_partial_nttp_types`, and `partial_args_match`
+substitute and compare the partial's template-template parameter heads,
+dependent non-type parameter types, and arguments, and closes it exactly
+once on every path after the open: with `completed` false when the
+template-template parameter check, non-type parameter type check,
+argument comparison, substitution, or constraint check fails; true
+otherwise. The scope outlives the deduction frame: the frame is popped
+before the partial's associated constraints are checked, and the
+constraint check runs while the scope is open but reaches no frame that
+owns it, so the names of the partial's requires-clause have no
+`PartialMatch` row (their satisfaction is keyed by `Satisfaction`, a
+later stage). Partial ordering ([temp.spec.partial.order]) substitutes
+and deduces again without an instantiation frame of its own: it runs
+suspended and records nothing. A repeated match of one (partial
+specialization, arguments) opens `Skip`.
+
+**Template-template parameter heads** (WP-4255). When
+`ttp_nttp_type` (`templ/ttarg.rs`) or `ttp22_nttp_type`
+(`templ/ttarg22.rs`) substitutes a dependent non-type parameter type of
+a template-template parameter, it finds `assoc` (the innermost
+`LevelMode::Substitute` level's associated declaration) and checks
+`is_active_partial_deduction(assoc)` (true when the innermost
+non-`PartialOrderingTtp` frame is `FrameKind::PartialSpecDeduction` for
+`assoc`):
+- For the active partial specialization's own template-template
+  parameter head (`in_own_partial`), it does not call `set_spec_key`
+  (avoiding leaked template-level `spec=` rows and leaving
+  `written_key_owner`'s `spec_key` depth cut-off inactive), substitutes
+  inside `in_template_context(partial, ...)` with
+  `access_ctx = Some(partial)`, `final_subst = true`, and
+  `WrittenScope { side: WrittenSide::Before, bound: at, .. }` (bounded
+  at the non-type parameter's declaration location `at` so repeated
+  identical dependent types resolve their exact written occurrences in
+  order), and walks through any `FrameKind::PartialOrderingTtp` frames
+  into the owning `PartialMatch` key scope.
+- For a foreign template's template-template parameter head
+  (`!in_own_partial`, e.g. `Foo<T, IntHolder>` inside another partial
+  specialization's argument list), it installs
+  `set_spec_key(Some((depth, prior_arg_spec_key(d, assoc))))` at the
+  current stack depth `depth` and substitutes under
+  `WrittenScope::Before` bounded at `at`; the `i < d` cut-off in
+  `written_key_owner` keeps those rows isolated from any enclosing
+  `PartialMatch` key scope so they stay attributed to the foreign
+  template (`spec=Foo`).
 
 Class and variable partial specializations substitute their written
 argument list with an occurrence scope bounded by the template-id
@@ -9760,7 +9874,7 @@ only):
 
 | kind | open | completed |
 |---|---|---|
-| `PartialMatch` | after the deduced arguments are set in `deduce_partial` (`templ/order.rs`) | the substituted arguments equal the specialization's, no substitution failure, the partial's constraints satisfied |
+| `PartialMatch` | after the deduced arguments are set in `deduce_partial` (`templ/order.rs`), before `check_deduced_template_template_args`, `check_deduced_partial_nttp_types`, and `partial_args_match` | the deduced template-template parameter checks, non-type parameter type checks, and substituted arguments match the specialization's with no substitution failure, and the partial's constraints are satisfied |
 | `Satisfaction` | after the check's arguments are set in `satisfy` (`templ/concepts/sat.rs`), not for dependent levels, a partly failed parameter mapping or a translation-unit entity | the check produced an answer, satisfied or not |
 | `DefaultArg` | after the prior arguments are set in `default_template_arg_in` (`templ/args.rs`) | substituted, and converted where the site checks |
 | `Alias` | after the alias template's frame is pushed in `alias_template_type` (`templ/class.rs`), arguments not dependent | the type-id substituted |
@@ -9922,6 +10036,33 @@ unchanged. `spec_misses()` can lose a miss only when a concrete keyed
 row covers the same resolution. A partial-specialization deduction
 with keys off can likewise become a concrete keyed row with keys on.
 
+**WP-4255 and WP-4256** (both keep `specs()` identical with keys on and
+keys off):
+
+- **Rule (WP-4255):** Dependent names in a partial specialization's own
+  template-template parameter head lose their leaked template-level
+  `spec=<partial>` rows (recording keyed `PartialMatch` rows instead,
+  while foreign templates' template-template parameter heads keep their
+  `spec=<foreign>` rows).
+- **Rule (WP-4256):** Dependent field designators (`RefRole::Designator`)
+  resolved (or failing with a hard non-SFINAE error) during template
+  instantiation gain `specs()` rows under the enclosing specialization
+  key.
+- Changed existing goldens:
+  - `tests/conformance/written_refs/decl-dependent.refs` (WP-4256):
+    - added `23:58-23:63  designator  'width' -> Shape<int>::width@21:5 spec=make<int>@23:29`
+  - `tests/conformance/written_refs/subst-account-surface.refs` (WP-4255):
+    - removed `48:42-48:43  type  'X' -> S::X@14:10 spec=PTtp@49:8`
+- New goldens:
+  - `tests/conformance/written_refs/subst-partial-designator.refs` (WP-4256):
+    - added `62:43-62:44  designator  'a' -> Agg::a@15:7 spec=PReq@62:64`
+    - added `62:50-62:51  expr  'k' -> S::k@29:24 spec=PReq@62:64`
+    - added `91:48-91:49  designator  'a' -> Agg::a@15:7 spec=dep_fn<Agg>@91:22`
+  - `tests/conformance/written_refs/subst-partial-ttp-params.refs` (WP-4255, foreign template `Foo` isolated from `PForeign`):
+    - added `62:42-62:43  nns  'X' -> S::X@10:10 spec=Foo@63:8`
+    - added `62:54-62:55  nns  'Z' -> S::X::Z@11:31 spec=Foo@63:8`
+    - added `62:62-62:66  type  'type' -> S::X::Z<int>::type@12:13 spec=Foo@63:8`
+
 #### 18.14.9 Tests
 
 `crates/kiln_ast/src/written_refs_subst.rs` (both sizes; a commit makes
@@ -10064,7 +10205,12 @@ Over-reporting is acceptable; under-reporting is a defect.
   committed tables and checks invariants 1–3. The hidden driver flag
   `-fkiln-dump-written-ref-census` and `cargo xtask written-refs census`
   aggregate completeness counts by kind, role, and reason against tracked
-  baselines in `tests/written_refs_census/`.
+  baselines in `tests/written_refs_census/` (after WP-4255 and WP-4256,
+  `tests/written_refs_census/conformance-written-refs.txt` records
+  `files=246`, `kind=partial keys=93 complete=85 no-account=0`,
+  `unaccounted by role: expr 1  nns 1  type 1` with `designator` at `0`,
+  `unaccounted by reason: silent 3  miss 2  delegation:alias 2  delegation:sat 2  delegation:default 1  ttp-head 0  nttp-type 0  reach-short 0`,
+  `not-reached by reason: empty-expansion 7`, `foreign: 0  expanded: 0`).
 
 A limit: an `Args` slot holds an expression argument as substituted,
 before the conversion to the primary template's parameter type that the

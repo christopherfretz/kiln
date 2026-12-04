@@ -13,7 +13,7 @@
 
 use kiln_diag::{Diag, DiagEngine, DiagId};
 use kiln_lex::{LexOptions, Punct, TokKind, Token};
-use kiln_source::symbol::Interner;
+use kiln_source::symbol::{Interner, Symbol};
 use kiln_source::{Loc, SourceManager, Span};
 
 use crate::parser::Parser;
@@ -129,11 +129,12 @@ pub(crate) fn classify_event_for_exact_path(e: &Event) -> Option<PragmaExactClas
         | Event::PragmaClangSection(_)
         | Event::PragmaClangOptimize { .. }
         | Event::FpPragma { .. } => Some(PragmaExactClass::State),
-        Event::PragmaWeak { .. } | Event::RedefineExtname { .. } => Some(PragmaExactClass::Ordered),
-        Event::LoopHints { .. }
-        | Event::PragmaCommentLib(_)
-        | Event::PragmaUnused { .. }
-        | Event::PragmaUnusedDiag { .. } => Some(PragmaExactClass::Inert),
+        Event::PragmaWeak { .. } | Event::RedefineExtname { .. } | Event::PragmaUnused { .. } => {
+            Some(PragmaExactClass::Ordered)
+        }
+        Event::LoopHints { .. } | Event::PragmaCommentLib(_) | Event::PragmaUnusedDiag { .. } => {
+            Some(PragmaExactClass::Inert)
+        }
         Event::ModuleDirective(_) | Event::UnitBegin { .. } | Event::UnitEnd { .. } => None,
     }
 }
@@ -1002,7 +1003,7 @@ impl Parser<'_, '_> {
             }
             Event::PragmaUnused { before, loc, idents } => {
                 if before == Loc::INVALID {
-                    self.s.act_on_pragma_unused(loc, &idents);
+                    self.apply_pragma_unused(loc, &idents);
                 } else {
                     self.unused_pragmas.push(crate::parser::UnusedPragma::Apply {
                         before,
@@ -1098,6 +1099,21 @@ impl Parser<'_, '_> {
         taken
     }
 
+    /// Applies a `#pragma unused(...)` at the current scope, recording it as an
+    /// `ORDERED` pragma whenever any target does not resolve to a parameter or
+    /// non-`extern` function-local declaration (including all namespace-scope
+    /// pragmas and in-function / inline-member-body / lambda-initializer
+    /// pragmas referencing namespace-scope, block-scope `extern`, or undeclared
+    /// names; WP-4259). In-function pragmas whose targets all resolve to
+    /// parameters or non-`extern` function-local declarations are not recorded
+    /// so they do not refuse unrelated namespace-scope moves.
+    fn apply_pragma_unused(&mut self, loc: Loc, idents: &[(Symbol, Loc)]) {
+        let non_local = self.s.act_on_pragma_unused(loc, idents);
+        if !non_local.is_empty() {
+            self.record_ordered_pragma(loc, kiln_sema::OrderedPragmaKind::Unused, &non_local);
+        }
+    }
+
     /// Applies any queued `#pragma unused(...)` pragmas preceding the current
     /// token at a valid translation-unit or compound-statement position
     /// (WP-4111, WP-4162).
@@ -1105,7 +1121,7 @@ impl Parser<'_, '_> {
         for p in self.drain_unused_pragmas_here() {
             match p {
                 crate::parser::UnusedPragma::Apply { loc, idents, .. } => {
-                    self.s.act_on_pragma_unused(loc, &idents);
+                    self.apply_pragma_unused(loc, &idents);
                 }
                 crate::parser::UnusedPragma::Diag { id, loc, what, .. } => {
                     self.emit_unused_syntax_diag(id, loc, what);

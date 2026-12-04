@@ -1410,15 +1410,25 @@ impl Sema<'_, '_> {
 
     /// The field designator whose name is at `loc` designates `field` (a
     /// member of an anonymous member is designated after the anonymous
-    /// member itself, so the last call names the member written).
+    /// member itself, so the last call names the member written). During
+    /// instantiation (`!inst.stack.is_empty()`), records a specialization
+    /// and/or keyed row once the direct field is reached (WP-4256).
     #[inline]
-    pub(crate) fn resolve_written_designator(&mut self, loc: Loc, field: DeclId) {
-        if self.inst.stack.is_empty()
-            && let Some(id) = self.ast.written_refs.designator_at(loc)
-        {
-            self.ast.written_refs.set_target(id, Some(field), None, REF_MEMBER);
-            self.mark_written_ref_now(id);
-            self.fill_written_provenance(id);
+    pub(crate) fn resolve_written_designator(
+        &mut self,
+        loc: Loc,
+        field: DeclId,
+        direct: bool,
+        naming_class: DeclId,
+    ) {
+        if self.inst.stack.is_empty() {
+            if let Some(id) = self.ast.written_refs.designator_at(loc) {
+                self.ast.written_refs.set_target(id, Some(field), None, REF_MEMBER);
+                self.mark_written_ref_now(id);
+                self.fill_written_provenance(id);
+            }
+        } else if direct {
+            self.note_written_spec_designator(loc, Some(field), Some(naming_class));
         }
     }
 

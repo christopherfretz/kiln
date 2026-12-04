@@ -179,12 +179,6 @@ impl Sema<'_, '_> {
                         self.is_instantiation_dependent_type(t) || self.value_fits_param_type(t, a)
                     })
             });
-            // [temp.arg.template]/3: a deduced template template argument
-            // must match its parameter.
-            ok = ok
-                && self.check_deduced_template_template_args(
-                    partial, list.depth, &params, &d.args, poi,
-                );
         }
         // The match's key scope (spec/ast.md §18.14.3), opened once the
         // deduced arguments are set and closed exactly once below, after
@@ -202,8 +196,16 @@ impl Sema<'_, '_> {
                 0,
                 Some(deduced),
             );
-            let nttp_ok =
-                self.check_deduced_partial_nttp_types(partial, list.depth, &params, &d.args, poi);
+            // [temp.arg.template]/3: a deduced template template argument
+            // must match its parameter; checked inside the `PartialMatch`
+            // key scope so dependent parameter types of template template
+            // parameters record keyed rows rather than template-level rows
+            // (WP-4255).
+            let ttp_ok = self
+                .check_deduced_template_template_args(partial, list.depth, &params, &d.args, poi);
+            let nttp_ok = ttp_ok
+                && self
+                    .check_deduced_partial_nttp_types(partial, list.depth, &params, &d.args, poi);
             (nttp_ok
                 && self.partial_args_match(&p, list.depth, deduced, canonical, false, poi, key))
             .then_some(deduced)

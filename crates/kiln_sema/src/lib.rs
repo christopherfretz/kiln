@@ -61,6 +61,7 @@ mod diagnose_if;
 mod empty_body;
 mod enable_if;
 mod entity;
+mod error_attr;
 pub mod except;
 mod expansion;
 pub mod expr;

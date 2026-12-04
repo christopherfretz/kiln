@@ -2088,8 +2088,8 @@ lookup on the edited program `P'`:
     `#pragma ms_struct`, file-scope FP pragmas (`STDC FENV_ROUND`/`FP_CONTRACT`/
     `FENV_ACCESS`/`CX_LIMITED_RANGE`/`clang fp`/`float_control`),
     `#pragma GCC visibility`, `#pragma clang attribute` (macro-expanded token
-    digest), `#pragma clang section`, pending `#pragma weak` /
-    `#pragma redefine_extname`, reverted trait keywords,
+    digest), `#pragma clang section`, `#pragma clang optimize`, pending
+    `#pragma weak` / `#pragma redefine_extname`, reverted trait keywords,
     `glibc_float128_alias`, C++20 module phase/visible imports, or
     `SourceManager::is_in_system_header`—differs between `P` and `P'` (Rule
     A-equal).
@@ -2106,9 +2106,17 @@ lookup on the edited program `P'`:
     `MovedDecl`'s source in `P` and destination in `P'` (Rule S-state;
     identical mappings stay `Ok`).
   - `InvalidMoveReason::OrderedPragmaConflict { pragma, targets }`: an
-    `ORDERED` pragma (`#pragma weak`, `#pragma redefine_extname`) lies between
-    a `MovedDecl`'s source and destination in TU order or names an identifier
-    declared by the moved declaration or its subtree.
+    `ORDERED` pragma (`#pragma weak`, `#pragma redefine_extname`, or `#pragma
+    unused` whenever any target does not resolve to a parameter or
+    non-`extern` function-local declaration—including all namespace-scope
+    pragmas and in-function / inline-member-body / lambda-initializer pragmas
+    referencing namespace-scope, block-scope `extern`, or undeclared names)
+    lies between a `MovedDecl`'s source and destination in TU order, lies
+    inside the moved declaration itself, or names an identifier declared by the
+    moved declaration or its subtree. In-function `#pragma unused(...)` whose
+    targets all resolve to parameters or non-`extern` function-local
+    declarations are not recorded so they do not refuse unrelated
+    namespace-scope moves.
   - `InvalidMoveReason::MacroBindingMismatch(Box<MacroBindingMismatch>)`: any
     identifier written in a `MovedDecl` (lexed with `kiln_lex`, including
     function-like macro names without `(`) or mentioned/expanded directly or

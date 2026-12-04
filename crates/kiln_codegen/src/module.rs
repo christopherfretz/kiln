@@ -151,6 +151,9 @@ pub(crate) struct Cg<'a> {
     /// Functions declared for an `optnone` declaration: neither they nor
     /// their call sites get the `-Os`/`-Oz` size attributes.
     pub optnone_fns: FxHashSet<FuncId>,
+    /// Functions with `"dontcall-error"` / `"dontcall-warn"` (GNU `error`
+    /// / `warning`; WP-4308): their direct calls carry `!srcloc`.
+    pub dontcall_fns: FxHashSet<FuncId>,
     /// Functions declared for a declaration with a `no_builtin` attribute
     /// (its first declaration): their call sites carry its
     /// `"no-builtin*"` attributes ([`Self::call_size_attrs`]; WP-808).
@@ -444,6 +447,7 @@ impl<'a> Cg<'a> {
             c_sig_decl: FxHashMap::default(),
             nounwind: FxHashMap::default(),
             optnone_fns: FxHashSet::default(),
+            dontcall_fns: FxHashSet::default(),
             nba_fns: FxHashMap::default(),
             gvars: FxHashMap::default(),
             main_header_units: if ast.modules.active {
@@ -3204,6 +3208,27 @@ impl<'a> Cg<'a> {
         names.split(',').any(|n| n == "*" || Some(n) == name)
     }
 
+    /// clang `SetFunctionAttributes` for a function with an `ErrorAttr`
+    /// (GNU `error` / `warning`, inherited from any redeclaration or the
+    /// instantiated pattern; WP-4308): `"dontcall-error"` /
+    /// `"dontcall-warn"` with the message, on its declaration and its
+    /// definition alike. Returns whether `d` has one.
+    pub(crate) fn dontcall_attr(&self, d: DeclId, out: &mut Vec<Attr>) -> bool {
+        use kiln_ast::attr::{AttrKind as K, AttrNode};
+        let Some(n) = self.ast.inherited_attr(d, K::ERROR) else { return false };
+        let Some(lit) = <kiln_ast::ids::StringLitId as kiln_ast::ids::RawId>::from_raw(n.a) else {
+            return false;
+        };
+        let msg = String::from_utf8_lossy(self.ast.strings.bytes(lit));
+        let key = if n.flags & AttrNode::ERROR_IS_WARNING != 0 {
+            "dontcall-warn"
+        } else {
+            "dontcall-error"
+        };
+        out.push(Attr::string(key, &msg));
+        true
+    }
+
     /// The function attributes of clang `addNoBuiltinAttributes`, on a
     /// declaration, a definition and a call site alike, for function `d`
     /// (`None`: a helper without a declaration, or an indirect call):
@@ -3480,6 +3505,10 @@ impl<'a> Cg<'a> {
         }
         self.ann_note_fn(&name, first);
         self.fns.insert(first, f);
+        // Its calls carry `!srcloc` (WP-4308), known before any is emitted.
+        if ast.inherited_attr(first, kiln_ast::attr::AttrKind::ERROR).is_some() {
+            self.dontcall_fns.insert(f);
+        }
         if let Some(def) = self.deferred.remove(&first) {
             if self.read_with_imported_body(def) {
                 // clang reads this part of the imported body only now
@@ -3812,6 +3841,9 @@ impl<'a> Cg<'a> {
             fa.push(Attr::Flag(AttrKind::NonLazyBind));
         }
         self.target_attrs_of(&mut fa, Some(first));
+        if self.dontcall_attr(first, &mut fa) {
+            self.dontcall_fns.insert(f);
+        }
         let optnone = self.has_fn_attr(first, kiln_ast::attr::AttrKind::OPTNONE);
         if optnone {
             strip_size_attrs(&mut fa);
@@ -3946,6 +3978,9 @@ impl<'a> Cg<'a> {
             a.push(Attr::Flag(AttrKind::OptimizeNone));
         }
         a.extend(extra);
+        if let Some(d) = decl {
+            self.dontcall_attr(d, &mut a);
+        }
         self.def_attrs(&mut a);
         self.vscale_attr(&mut a, decl);
         self.target_attrs_of(&mut a, decl);
