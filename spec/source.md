@@ -248,14 +248,14 @@ WP-1262):
   kept instead when it is strictly shorter (libcpp `maybe_shorter_path`).
   The first record of a file wins. `gcc_file_name(file)` is the record,
   else `file_name(file)`.
-- `presumed_file_name(&PresumedLoc, Loc)`: the spelling of the
-  source-location builtins and `source_location_of`: `p.file_name` under
-  `Clang`; under `Gcc` the `gcc_file_name` of a file reached through
-  `#include` whose presumed name is not a `#line` one, else `p.file_name`.
+- `presumed_file_name(&PresumedLoc, Loc)`: `p.file_name` under `Clang`;
+  under `Gcc` the `gcc_file_name` of a file reached through `#include`
+  whose presumed name is not a `#line` one, else `p.file_name`.
   A header-unit capsule can supply per-range spellings through
-  `add_inclusion_as`. These give both the presumed name and the optional
-  GCC name while preserving the physical buffer and byte offsets.
-  A `#line` filename overrides both spellings.
+  `add_inclusion_as`. File-name macros and source-location queries use
+  `builtin_presumed_line_col` and `builtin_presumed_file_name` to read
+  these spellings. Diagnostics, debug information and sanitizer locations
+  use the ordinary presumed position. A `#line` filename applies to both.
   `note_source_path_use` records the builtin that observed the physical
   spelling of a file, and `source_path_uses` reports those observations
   for header-unit input comparisons.

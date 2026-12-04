@@ -3664,12 +3664,17 @@ impl Sema<'_, '_> {
         use crate::ambient::PosChannel;
         use kiln_source::SourcePathUse;
         let location = kinds_mask & SRC_LOC_STRUCT_BIT != 0;
-        if location {
-            self.diags.sm().note_source_path_use(loc, SourcePathUse::SourceLocation);
-        } else if kinds_mask & (1u8 << SourceLocKind::File as u8) != 0 {
-            self.diags.sm().note_source_path_use(loc, SourcePathUse::FileBuiltin);
-        } else if kinds_mask & (1u8 << SourceLocKind::FileName as u8) != 0 {
-            self.diags.sm().note_source_path_use(loc, SourcePathUse::FileNameBuiltin);
+        let current = self.func.as_ref().map(|s| s.decl);
+        // The values stored on a default's pattern are provisional. A
+        // call using it observes the caller's location instead.
+        if self.inst.default_arg_uses.as_ref().is_none_or(|(owner, _)| *owner != current) {
+            if location {
+                self.diags.sm().note_source_path_use(loc, SourcePathUse::SourceLocation);
+            } else if kinds_mask & (1u8 << SourceLocKind::File as u8) != 0 {
+                self.diags.sm().note_source_path_use(loc, SourcePathUse::FileBuiltin);
+            } else if kinds_mask & (1u8 << SourceLocKind::FileName as u8) != 0 {
+                self.diags.sm().note_source_path_use(loc, SourcePathUse::FileNameBuiltin);
+            }
         }
         let mut channels = [PosChannel::Line; 4];
         let mut nch = 0usize;

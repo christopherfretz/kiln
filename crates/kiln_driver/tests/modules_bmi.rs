@@ -3780,24 +3780,77 @@ fn header_unit_replay_keeps_the_artifacts_source_spelling() {
 }
 
 #[test]
+fn header_unit_builtin_spelling_is_separate_from_reported_locations() {
+    let d = scratch("header-unit-builtin-and-reported-paths");
+    let lib = d.join("lib");
+    let app = d.join("app");
+    std::fs::create_dir_all(lib.join("inc")).unwrap();
+    std::fs::create_dir(&app).unwrap();
+    std::fs::write(
+        lib.join("inc/hu.h"),
+        "inline constexpr const char *macro_path = __FILE__;\n\
+         inline constexpr const char *builtin_path = __builtin_FILE();\n\
+         inline int divisor(int x) { return 12 / x; }\n\
+         template<class T> int broken(T x) { return x.missing; }\n",
+    )
+    .unwrap();
+    let sanitize = "-fsanitize=undefined";
+    let import = "-fmodule-file=../lib/hu.pcm";
+    ok(&lib, &["-fmodule-header", sanitize, "./inc/hu.h", "-o", "hu.pcm"]);
+    std::fs::write(
+        app.join("u.cpp"),
+        "import <hu.h>;\n\
+         static_assert(__builtin_strcmp(macro_path, \"./inc/hu.h\") == 0);\n\
+         static_assert(__builtin_strcmp(builtin_path, \"./inc/hu.h\") == 0);\n\
+         int use(int x) { return divisor(x); }\n",
+    )
+    .unwrap();
+    let include = "-I../lib/inc";
+    ok(&app, &[import, include, sanitize, "-g", "-S", "-emit-llvm", "u.cpp", "-o", "u.ll"]);
+    let ir = std::fs::read_to_string(app.join("u.ll")).unwrap();
+    assert!(ir.contains("!DIFile(filename: \"../lib/inc/hu.h\""), "{ir}");
+    assert!(ir.contains("c\"../lib/inc/hu.h\\00\""), "{ir}");
+    assert!(ir.contains("__ubsan_handle_divrem_overflow"), "{ir}");
+
+    std::fs::write(app.join("err.cpp"), "import <hu.h>;\nint use() { return broken(0); }\n")
+        .unwrap();
+    let output = kiln(&app, &[import, include, sanitize, "-fsyntax-only", "err.cpp"]);
+    assert_eq!(output.code, 1, "{}", output.stderr);
+    assert!(output.stderr.starts_with("../lib/inc/hu.h:4:"), "{}", output.stderr);
+}
+
+#[test]
 fn source_header_unit_compares_only_observed_file_spellings() {
     let d = scratch("header-unit-observed-source-spelling");
     std::fs::create_dir(d.join("inc")).unwrap();
     std::fs::write(d.join("hu.h"), "#include <dep.h>\n").unwrap();
     std::fs::write(d.join("m.cppm"), "export module m;\nimport \"hu.h\";\n").unwrap();
     let abs_inc = format!("-I{}", d.join("inc").display());
-    for (source, observer) in [
-        ("#include <source_location>\n", None),
-        ("inline constexpr const char *path = __FILE__;\n", Some("__FILE__")),
+    let calls_default = "static_assert(__builtin_strcmp(site(), \"u.cpp\") == 0);\n";
+    for (source, observer, consumer) in [
+        ("#include <source_location>\n", None, ""),
+        (
+            "inline constexpr const char *site(const char *p = __builtin_FILE()) { return p; }\n",
+            None,
+            calls_default,
+        ),
+        (
+            "#include <source_location>\n\
+             inline constexpr const char *site(std::source_location p = std::source_location::current()) { return p.file_name(); }\n",
+            None,
+            calls_default,
+        ),
+        ("inline constexpr const char *path = __FILE__;\n", Some("__FILE__"), ""),
         (
             "template<class T> const char *path() { return __builtin_FILE(); }\n",
             Some("__builtin_FILE"),
+            "",
         ),
     ] {
         std::fs::write(d.join("inc/dep.h"), source).unwrap();
         ok(&d, &["-Iinc", "--precompile", "m.cppm", "-o", "m.pcm"]);
         for imports in ["import m;\nimport \"hu.h\";\n", "import \"hu.h\";\nimport m;\n"] {
-            std::fs::write(d.join("u.cpp"), imports).unwrap();
+            std::fs::write(d.join("u.cpp"), format!("{imports}{consumer}")).unwrap();
             let output = kiln(&d, &[&abs_inc, "-fsyntax-only", "-fmodule-file=m=m.pcm", "u.cpp"]);
             if let Some(observer) = observer {
                 assert_eq!(output.code, 1, "{source}: {imports:?}: {}", output.stderr);

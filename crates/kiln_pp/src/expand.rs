@@ -1513,7 +1513,7 @@ impl Preprocessor<'_, '_> {
                     self.main_file.map(|f| self.sm.remap_macro_path(self.sm.file_name(f)))
                 } else {
                     self.sm
-                        .presumed_line_col(t.tok.span.lo)
+                        .builtin_presumed_line_col(t.tok.span.lo)
                         .map(|p| self.sm.remap_macro_path(p.file_name))
                 };
                 if let Some(mut n) = name {

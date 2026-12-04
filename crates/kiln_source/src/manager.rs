@@ -1452,12 +1452,10 @@ impl SourceManager {
         }
     }
 
-    /// The file name of `p` (at `loc`) as the source-location builtins
-    /// and `std::meta::source_location_of` spell it, before
-    /// [`Self::remap_macro_path`], under the [`Self::source_path_style`]:
+    /// The file name of `p` (at `loc`) under the current source path
+    /// style, before [`Self::remap_macro_path`]:
     ///
-    /// - [`SourcePathStyle::Clang`]: `p.file_name` as written (clang
-    ///   `SourceLocExpr::EvaluateInContext`), as `__FILE__`.
+    /// - [`SourcePathStyle::Clang`]: `p.file_name` as supplied.
     /// - [`SourcePathStyle::Gcc`]: as GCC 16.1 spells it (spec/reflection.md
     ///   §3.9): a buffer reached through `#include` by its
     ///   [`gcc_file_name`](Self::gcc_file_name) (`-I //p/inc/./` gives
@@ -1465,11 +1463,23 @@ impl SourceManager {
     ///   gives `/p/inc/x.h`). The main file and a `#line` name are kept as
     ///   written.
     pub fn presumed_file_name(&self, p: &PresumedLoc<'_>, loc: Loc) -> String {
+        self.file_name_in_style(p, loc, false)
+    }
+
+    /// The name returned by source-location builtins. Pass the position
+    /// from [`Self::builtin_presumed_line_col`].
+    pub fn builtin_presumed_file_name(&self, p: &PresumedLoc<'_>, loc: Loc) -> String {
+        self.file_name_in_style(p, loc, true)
+    }
+
+    fn file_name_in_style(&self, p: &PresumedLoc<'_>, loc: Loc, recorded: bool) -> String {
         if self.source_path_style() == SourcePathStyle::Gcc
             && let Some((range, _)) = self.find_range(self.expansion_loc(loc))
-            && p.file_name == self.range_file_name(range)
+            && p.file_name == self.range_file_name(range, recorded)
         {
-            if let Some(name) = range.gcc_spelling.and_then(|id| self.presumed_names.get(id)) {
+            if recorded
+                && let Some(name) = range.gcc_spelling.and_then(|id| self.presumed_names.get(id))
+            {
                 return name.to_string();
             }
             if range.included_from.is_valid() {
@@ -3330,10 +3340,21 @@ impl SourceManager {
     /// number and file name adjusted by the last `#line` directive at or
     /// before it. A line number that would exceed `u32::MAX` saturates.
     pub fn presumed_line_col(&self, loc: Loc) -> Option<PresumedLoc<'_>> {
+        self.presumed_line_col_in(loc, false)
+    }
+
+    /// The presumed position read by file-name macros and source-location
+    /// builtins. A header unit can preserve the producer's file spelling
+    /// even when the current inclusion was reached under a different name.
+    pub fn builtin_presumed_line_col(&self, loc: Loc) -> Option<PresumedLoc<'_>> {
+        self.presumed_line_col_in(loc, true)
+    }
+
+    fn presumed_line_col_in(&self, loc: Loc, recorded: bool) -> Option<PresumedLoc<'_>> {
         let (range, off) = self.find_range(self.expansion_loc(loc))?;
         let file = range.file;
         let f = self.file(file);
-        let name = self.range_file_name(range);
+        let name = self.range_file_name(range, recorded);
         let wd = self.work_dir();
         if !f.available(wd) {
             return None;
@@ -3361,7 +3382,10 @@ impl SourceManager {
     /// the caller's location when a source-location default is used.
     pub fn note_source_path_use(&self, loc: Loc, use_: SourcePathUse) {
         let Some((r, _)) = self.find_range(self.expansion_loc(loc)) else { return };
-        if self.presumed_line_col(loc).is_some_and(|p| p.file_name == self.range_file_name(r)) {
+        if self
+            .builtin_presumed_line_col(loc)
+            .is_some_and(|p| p.file_name == self.range_file_name(r, true))
+        {
             *lock(&self.source_path_uses).entry(r.file).or_default() |= 1 << (use_ as u8);
         }
     }
@@ -3377,11 +3401,11 @@ impl SourceManager {
             .filter(move |&use_| bits & (1 << (use_ as u8)) != 0)
     }
 
-    fn range_file_name(&self, range: FileRange) -> &str {
-        range
-            .spelling
-            .and_then(|id| self.presumed_names.get(id))
-            .map_or_else(|| self.file_name(range.file), |name| &**name)
+    fn range_file_name(&self, range: FileRange, recorded: bool) -> &str {
+        if recorded && let Some(name) = range.spelling.and_then(|id| self.presumed_names.get(id)) {
+            return name;
+        }
+        self.file_name(range.file)
     }
 }
 

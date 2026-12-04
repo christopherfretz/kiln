@@ -1558,16 +1558,18 @@ clang's spellings (spec/driver.md, "Modules"):
   requires the same primary buffer and header classification. Each
   textual inclusion must find the same buffer and classification too.
   A different search rank is permitted when subsequent `#include_next`
-  lookups from the new rank also agree. Replay uses the capsule's recorded
-  source spelling for its primary header and for each textual include
-  that finds the recorded file and bytes. Imports of the same artifact
+  lookups from the new rank also agree. File-name macros and source-location
+  builtins use the capsule's recorded spelling for its primary header and
+  for each textual include that finds the recorded file and bytes.
+  Diagnostics, debug information and sanitizer locations use the ordinary
+  source locations. Imports of the same artifact
   therefore agree on those spellings even when the resolver spells a
   search directory differently. They still compare the selected files,
   their classification, and the query answers. Dependencies entered live
   without a matching capsule entry still use their live spellings. A
   spelling difference matters when a file-name macro or source-location
   builtin observed that file. A default argument that obtains the caller's
-  location observes the caller's file. Merely including
+  location observes the caller's file when the argument is used. Merely including
   `<source_location>` does not observe the includer's file. Basename
   builtins compare just the basename. Under GCC source-path mode, the
   semantic builtins use the recorded requested spelling, which can

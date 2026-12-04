@@ -1973,8 +1973,8 @@ impl Preprocessor<'_, '_> {
             (req.name.clone(), false)
         } else if !req.angled && hit.lookup_index.is_none() && req.includer.is_some() {
             let parent = self.cur_file_ref()?;
-            let loc = self.sm.presumed_line_col(parent.base)?;
-            let name = self.sm.presumed_file_name(&loc, parent.base);
+            let loc = self.sm.builtin_presumed_line_col(parent.base)?;
+            let name = self.sm.builtin_presumed_file_name(&loc, parent.base);
             let dir = name.rfind('/').map_or("", |i| &name[..=i]);
             (format!("{dir}{}", req.name), parent.system)
         } else {

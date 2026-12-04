@@ -251,18 +251,22 @@ fn source_manager_keeps_recorded_include_spellings() {
     let restored: SourceManager = from_bytes(&to_bytes(&sm)).unwrap();
     for sm in [&sm, &restored] {
         sm.set_source_path_style(SourcePathStyle::Gcc);
-        let p = sm.presumed_line_col(included).unwrap();
+        assert_eq!(sm.presumed_line_col(included).unwrap().file_name, "live/dep.h");
+        let p = sm.builtin_presumed_line_col(included).unwrap();
         assert_eq!(p.file_name, "recorded/dep.h");
-        assert_eq!(sm.presumed_file_name(&p, included), "recorded//dep.h");
+        assert_eq!(sm.builtin_presumed_file_name(&p, included), "recorded//dep.h");
         assert_eq!(sm.offset_of(included), Some((file, 0)));
         assert_eq!(sm.include_loc(included), from);
         assert_eq!(sm.include_loc(root), Loc::INVALID);
-        assert_eq!(sm.presumed_line_col(root).unwrap().file_name, "root/dep.h");
+        assert_eq!(sm.presumed_line_col(root).unwrap().file_name, "live/dep.h");
+        assert_eq!(sm.builtin_presumed_line_col(root).unwrap().file_name, "root/dep.h");
         assert_eq!(sm.presumed_line_col(sm.loc(file, 0)).unwrap().file_name, "live/dep.h");
         let after_line = included.with_offset(6);
         let p = sm.presumed_line_col(after_line).unwrap();
         assert_eq!(p.line, 30);
         assert_eq!(sm.presumed_file_name(&p, after_line), "redirected.h");
+        let p = sm.builtin_presumed_line_col(after_line).unwrap();
+        assert_eq!(sm.builtin_presumed_file_name(&p, after_line), "redirected.h");
     }
     assert!(restored.source_path_uses(file).next().is_none());
 }
