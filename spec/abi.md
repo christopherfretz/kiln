@@ -1503,7 +1503,20 @@ class template specialization its template-id (`sr1BIiEE1f`). A
 specialization the qualifier names without a written template-id (the
 current instantiation, `C::` or `C<X>::` in a member of `C<int>`) is
 clang's `Type::Record` case, the bare `sr1CE1f` (WP-1169,
-`tests/mangle/current_instantiation_qualifier.cpp`). The
+`tests/mangle/current_instantiation_qualifier.cpp`). Inside an
+uninstantiated expression (such as a `requires`-clause), a bare
+injected-class-name qualifier `C::` (`TypeView::InjectedClassName`) is
+clang's `Type::InjectedClassName` case, the bare class name `1C`
+(`sr1CE5value`, `sr1C2InE1Q`, `sr1C1EE2e1`), whereas an explicit
+template-id `C<T>::` (`TypeView::TemplateSpecialization`) keeps its
+template arguments (`sr1CIT_EE5value`, `sr1CIT_E2InE1Q`); qualified
+references through an unentered dependent member class or enumeration
+mangle as unresolved names (`sr...`) rather than `L_Z...E`, and a
+dependent template-template argument `C::template M` / `C<T>::template M`
+naming the current instantiation mangles its canonical injected-class-name
+qualifier `sr1CE1M` (WP-4303,
+`tests/mangle/injected_class_name_qualifier.cpp`, identical in clang 19
+and clang 22). The
 expression profile keeps those spellings apart (spec/types.md §7.2).
 Details, before/after names and the sweep: `spec/landed/abi/WP-1029.md`.
 **Pack indexes, lambdas, unresolved qualifiers (WP-1060).** A
