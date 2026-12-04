@@ -427,10 +427,13 @@ int use() {
 /// [meta.define.static] (P3491R3), [temp.arg.nontype], [basic.link]/15
 /// (WP-4293): constant-object pointers (`PtrBase::Const`, from
 /// `reflect_constant_array` / `reflect_constant_string`) mangle as Itanium
-/// `_ZTA <value>` template parameter objects (with `so` subobject paths) and
-/// never collide on `XLi0EE`; equal-content arrays share one specialization
-/// with `linkonce_odr` linkage unless the object's type or an embedded value
-/// is TU-local (`internal`).
+/// `_ZTA <value>` template parameter objects (with `const` element types and
+/// `so` subobject paths) and never collide on `XLi0EE`; equal-content arrays
+/// and strings emit one `linkonce_odr` COMDAT `@_ZTA...` global (no
+/// `unnamed_addr`) and share one `linkonce_odr` specialization unless the
+/// object's type or an embedded value is TU-local (`internal`); reflection
+/// literals in `Gcc` mode match g++ 16.1's `LDmvr<len>_ZTA...E`; and every
+/// `_ZTA` / `so` symbol demangles cleanly with `llvm-cxxfilt`.
 #[test]
 fn constant_object_pointer_nttp_mangling() {
     let (ir, f_int_syms, f_int_second, _) =
@@ -441,37 +444,136 @@ fn constant_object_pointer_nttp_mangling() {
     assert_eq!(f_int_syms.len(), 4, "expected 4 distinct f_int specs: {f_int_syms:?}");
     assert!(!ir.contains("XLi0EE"), "fallback XLi0EE must not appear in IR:\n{ir}");
 
-    for (sym, want_link) in [
-        ("_Z5f_intIXadsoKiL_ZTAXtlA2_iLi10ELi20EEEEEEEiv", "linkonce_odr"),
-        ("_Z5f_intIXadsoKiL_ZTAXtlA2_iLi10ELi21EEEEEEEiv", "linkonce_odr"),
-        ("_Z5f_intIXadsoKiL_ZTAXtlA2_iLi10ELi20EEEE4EEEiv", "linkonce_odr"),
-        ("_Z5f_endIXadsoKiL_ZTAXtlA2_iLi10ELi20EEEE8pEEEiv", "linkonce_odr"),
-        ("_Z5f_intIXadsoKiL_ZTAXtlA2_1StlS1_Li1ELi2EEtlS1_Li3ELi4EEEEE12EEEiv", "linkonce_odr"),
-        ("_Z5f_strIXadsoKcL_ZTAXtlA6_cLc97ELc108ELc112ELc104ELc97EEEEEEEiv", "linkonce_odr"),
-        ("_Z5f_strIXadsoKcL_ZTAXtlA5_cLc98ELc101ELc116ELc97EEEEEEEiv", "linkonce_odr"),
-        ("_Z5f_strIXadsoKcL_ZTAXtlA1_cEEEEEEiv", "linkonce_odr"),
-        ("_Z9f_arr_ptrIXadL_ZTAXtlA2_iLi10ELi20EEEEEEiv", "linkonce_odr"),
-        ("_Z9f_arr_refIL_ZTAXtlA2_iLi10ELi20EEEEEiv", "linkonce_odr"),
+    let expected_fns = [
+        ("_Z5f_intIXadsoKiL_ZTAXtlA2_S0_Li10ELi20EEEEEEEiv", "linkonce_odr"),
+        ("_Z5f_intIXadsoKiL_ZTAXtlA2_S0_Li10ELi21EEEEEEEiv", "linkonce_odr"),
+        ("_Z5f_intIXadsoKiL_ZTAXtlA2_S0_Li10ELi20EEEE4EEEiv", "linkonce_odr"),
+        ("_Z5f_endIXadsoKiL_ZTAXtlA2_S0_Li10ELi20EEEE8pEEEiv", "linkonce_odr"),
+        ("_Z5f_intIXadsoKiL_ZTAXtlA2_K1StlS1_Li1ELi2EEtlS1_Li3ELi4EEEEE12EEEiv", "linkonce_odr"),
+        ("_Z5f_strIXadsoKcL_ZTAXtlA6_S0_Lc97ELc108ELc112ELc104ELc97EEEEEEEiv", "linkonce_odr"),
+        ("_Z5f_strIXadsoKcL_ZTAXtlA5_S0_Lc98ELc101ELc116ELc97EEEEEEEiv", "linkonce_odr"),
+        ("_Z5f_strIXadsoKcL_ZTAXtlA1_S0_EEEEEEiv", "linkonce_odr"),
+        ("_Z9f_arr_ptrIXadL_ZTAXtlA2_KiLi10ELi20EEEEEEiv", "linkonce_odr"),
+        ("_Z9f_arr_refIL_ZTAXtlA2_KiLi10ELi20EEEEEiv", "linkonce_odr"),
         (
-            "_Z8f_nestedIXadsoKPKiL_ZTAXtlA2_S1_adsoS0_L_ZTAXtlA2_iLi10ELi20EEEEEadsoS0_L_ZTAXtlS4_Li10ELi20EEEEEEEEEEEiv",
+            "_Z8f_nestedIXadsoKPKiL_ZTAXtlA2_S2_adsoS0_L_ZTAXtlA2_S0_Li10ELi20EEEEEadsoS0_L_ZTAXtlS4_Li10ELi20EEEEEEEEEEEiv",
             "linkonce_odr",
         ),
         (
-            "_Z8f_nestedIXadsoKPKiL_ZTAXtlA2_S1_adsoS0_L_ZTAXtlA2_iLi10ELi20EEEEEadsoS0_L_ZTAXtlS4_Li10ELi21EEEEEEEEEEEiv",
+            "_Z8f_nestedIXadsoKPKiL_ZTAXtlA2_S2_adsoS0_L_ZTAXtlA2_S0_Li10ELi20EEEEEadsoS0_L_ZTAXtlS4_Li10ELi21EEEEEEEEEEEiv",
             "linkonce_odr",
         ),
-        ("_Z6f_wrapIXtl4WrapadsoKiL_ZTAXtlA2_iLi10ELi20EEEEEEEEiv", "linkonce_odr"),
-        ("_Z6f_wrapIXtl4WrapadsoKiL_ZTAXtlA2_iLi10ELi21EEEEEEEEiv", "linkonce_odr"),
-        ("_Z7f_localIXadsoKN12_GLOBAL__N_15LocalEL_ZTAXtlA1_S1_tlS1_Li77EEEEEEEEiv", "internal"),
-        ("_Z15f_internal_elemIXadsoKPKiL_ZTAXtlA1_S1_adL_ZL12internal_varEEEEEEEiv", "internal"),
-        ("_Z6f_infoILDmobL_ZTAXtlA2_iLi10ELi20EEEEEEiv", "linkonce_odr"),
-        ("_Z6f_infoILDmobL_ZTAXtlA2_iLi10ELi21EEEEEEiv", "linkonce_odr"),
-        ("_Z6f_infoILDmobL_ZTAXtlA6_cLc97ELc108ELc112ELc104ELc97EEEEEEiv", "linkonce_odr"),
-    ] {
+        ("_Z6f_wrapIXtl4WrapadsoKiL_ZTAXtlA2_S1_Li10ELi20EEEEEEEEiv", "linkonce_odr"),
+        ("_Z6f_wrapIXtl4WrapadsoKiL_ZTAXtlA2_S1_Li10ELi21EEEEEEEEiv", "linkonce_odr"),
+        ("_Z7f_localIXadsoKN12_GLOBAL__N_15LocalEL_ZTAXtlA1_S2_tlS1_Li77EEEEEEEEiv", "internal"),
+        ("_Z15f_internal_elemIXadsoKPKiL_ZTAXtlA1_S2_adL_ZL12internal_varEEEEEEEiv", "internal"),
+        ("_Z6f_infoILDmvr24_ZTAXtlA2_KiLi10ELi20EEEEEiv", "linkonce_odr"),
+        ("_Z6f_infoILDmvr24_ZTAXtlA2_KiLi10ELi21EEEEEiv", "linkonce_odr"),
+        ("_Z6f_infoILDmvr47_ZTAXtlA6_KcLS_97ELS_108ELS_112ELS_104ELS_97EEEEEiv", "linkonce_odr"),
+    ];
+    for (sym, want_link) in expected_fns {
         let found = symbols(&ir, sym);
         assert!(
             found.iter().any(|(s, l)| s == sym && l == want_link),
             "expected {sym} with linkage {want_link}; got {found:?}\nIR:\n{ir}"
         );
     }
+
+    // Emitted _ZTA constant objects: COMDAT linkonce_odr (or internal when
+    // TU-local), never unnamed_addr, so pointer identity is preserved across TUs.
+    let expected_globals = [
+        ("_ZTAXtlA2_KiLi10ELi20EEE", "linkonce_odr", true),
+        ("_ZTAXtlA2_KiLi10ELi21EEE", "linkonce_odr", true),
+        ("_ZTAXtlA2_K1StlS_Li1ELi2EEtlS_Li3ELi4EEEE", "linkonce_odr", true),
+        ("_ZTAXtlA6_KcLS_97ELS_108ELS_112ELS_104ELS_97EEE", "linkonce_odr", true),
+        ("_ZTAXtlA5_KcLS_98ELS_101ELS_116ELS_97EEE", "linkonce_odr", true),
+        ("_ZTAXtlA1_KcEE", "linkonce_odr", true),
+        (
+            "_ZTAXtlA2_KPKiadsoS_L_ZTAXtlA2_S_Li10ELi20EEEEEadsoS_L_ZTAXtlS3_Li10ELi20EEEEEEE",
+            "linkonce_odr",
+            true,
+        ),
+        (
+            "_ZTAXtlA2_KPKiadsoS_L_ZTAXtlA2_S_Li10ELi20EEEEEadsoS_L_ZTAXtlS3_Li10ELi21EEEEEEE",
+            "linkonce_odr",
+            true,
+        ),
+        ("_ZTAXtlA1_KPKiadL_ZL12internal_varEEE", "internal", false),
+    ];
+    for (sym, want_link, want_comdat) in expected_globals {
+        let line = ir
+            .lines()
+            .find(|l| l.starts_with(&format!("@{sym} = ")))
+            .unwrap_or_else(|| panic!("expected global @{sym} in IR:\n{ir}"));
+        assert!(
+            line.contains(&format!("= {want_link} ")),
+            "expected {want_link} on @{sym}; got: {line}"
+        );
+        assert!(
+            !line.contains("unnamed_addr"),
+            "template parameter object @{sym} must not be unnamed_addr: {line}"
+        );
+        if want_comdat {
+            assert!(
+                line.contains(", comdat"),
+                "externally visible @{sym} must be in a comdat: {line}"
+            );
+            assert!(
+                ir.lines().any(|l| l == format!("${sym} = comdat any")),
+                "missing comdat definition for ${sym}"
+            );
+        }
+    }
+
+    // Demangle every _ZTA / `so` mangled symbol (excluding C++26 `LDm`
+    // reflection literals, which llvm-cxxfilt-22 does not decode yet) and
+    // verify no raw mangled output remains.
+    let to_demangle: Vec<&str> = expected_fns
+        .iter()
+        .map(|(s, _)| *s)
+        .filter(|s| !s.contains("LDm"))
+        .chain(expected_globals.iter().map(|(s, _, _)| *s))
+        .collect();
+    if let Some((tool, demangled)) = demangle_symbols(&to_demangle) {
+        assert_eq!(demangled.len(), to_demangle.len(), "{tool} output length mismatch");
+        for (raw, out) in to_demangle.iter().zip(&demangled) {
+            assert_ne!(out, raw, "{tool} failed to demangle {raw}");
+            assert!(
+                !out.contains("_ZTA") && !out.contains("_Z"),
+                "{tool} left raw mangled fragment in {raw} -> {out}"
+            );
+        }
+    }
+}
+
+/// Runs the first available Itanium demangler over `names`, returning
+/// `(tool_name, demangled_lines)`.
+fn demangle_symbols(names: &[&str]) -> Option<(&'static str, Vec<String>)> {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    for tool in ["llvm-cxxfilt-22", "llvm-cxxfilt-19", "llvm-cxxfilt", "c++filt"] {
+        let Ok(mut child) = Command::new(tool)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+        else {
+            continue;
+        };
+        let mut input = String::new();
+        for n in names {
+            input.push_str(n);
+            input.push('\n');
+        }
+        if child.stdin.take().is_none_or(|mut s| s.write_all(input.as_bytes()).is_err()) {
+            continue;
+        }
+        if let Ok(out) = child.wait_with_output()
+            && out.status.success()
+        {
+            let lines = String::from_utf8_lossy(&out.stdout).lines().map(str::to_owned).collect();
+            return Some((tool, lines));
+        }
+    }
+    None
 }

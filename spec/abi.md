@@ -1184,13 +1184,33 @@ unadjusted alignment, as the classification does (WP-583).
   and references to frozen constant objects (`PtrBase::Const`, e.g. P3491R3
   `reflect_constant_array` / `reflect_constant_string` / `define_static_*`
   results) mangle as Itanium C++ ABI template parameter objects
-  `L _ZTA <value> E` with shared substitutions and `so` subobject paths
-  (e.g. `XadsoKiL_ZTAXtlA2_iLi10ELi20EEEEEE` for `define_static_array({10, 20}).data()`,
-  `XadL_ZTAXtlA2_iLi10ELi20EEEEEE` for a whole-array pointer,
-  `L_ZTAXtlA2_iLi10ELi20EEEE` for a whole-array reference, applying the
+  `L _ZTA <value> E` with `const` element qualification (`const T[N]` →
+  `A<N>_K<T>`, matching `[dcl.array]` and GCC 16.1; non-array objects such as
+  empty `reflect_constant_array`'s `std::array<T, 0>` drop top-level `const`
+  as for `TemplateParamObject`), shared substitutions, and `so` subobject paths
+  (e.g. `XadsoKiL_ZTAXtlA2_S0_Li10ELi20EEEEEE` for `define_static_array({10, 20}).data()`,
+  `XadL_ZTAXtlA2_KiLi10ELi20EEEEEE` for a whole-array pointer,
+  `L_ZTAXtlA2_KiLi10ELi20EEEE` for a whole-array reference, applying the
   object's implicit `const` qualification when deciding whether a `cv`
-  conversion is needed; GCC 16.1 diverges by using its non-standard
-  `L_Z<len>_ZTA...E` / `A<N>_K<T>` / non-`so` form, WP-4293). A member pointer
+  conversion is needed; GCC 16.1 diverges on pointer NTTPs by using its
+  non-standard `L_Z<len>_ZTA...E` / non-`so` form, WP-4293). Codegen emits
+  every mangleable `PtrBase::Const` object — including `define_static_array`,
+  `define_static_string`, and `define_static_object` — as a `@_ZTA<value>`
+  template parameter object (`linkonce_odr` in its own comdat when externally
+  visible, `internal` when TU-local via `Ast::const_object_linkage` and
+  `mangle::const_object_externally_visible`, and never `unnamed_addr`,
+  matching GCC 16.1; compiler-internal objects holding non-template-argument
+  relocations such as `__builtin_source_location()`'s string-literal pointers
+  stay private `.constant` globals). `define_static_string` therefore emits
+  its own COMDAT `@_ZTA` global (with const-qualified `char`/`char8_t`
+  literals `LS_<byte>E` on NUL-terminated 1-byte strings to match GCC 16.1's
+  COMDAT symbol names byte-for-byte) rather than sharing `.str` storage with
+  string literals: by `[meta.reflection.array]` and `[temp.param]/8`, equal
+  template parameter objects across translation units denote the same object
+  and must compare equal at both compile time and run time (`[expr.eq]/3`,
+  `[expr.const]`), whereas string literals are potentially non-unique
+  (`[intro.object]/9`) and `std::is_string_literal(define_static_string(...))`
+  is `false`. A member pointer
   value converted along a base path is `mc <type> adL <member> E
   <offset> E`, `<offset>` being clang's `getMemberPointerPathAdjustment`
   from the record layouts; when a class on the path has no layout the

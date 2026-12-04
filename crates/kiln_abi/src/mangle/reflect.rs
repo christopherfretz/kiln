@@ -27,9 +27,10 @@ use kiln_ast::types::{
 };
 
 use super::{
-    Mangler, Structor, StructorSpelling, enclosing_function, has_internal_linkage, in_anon_ns,
-    is_anon_ns, is_function_kind, is_internal_symbol, mangle_param_object, tag_externally_visible,
-    template_pattern_is_internal, type_externally_visible, value_externally_visible,
+    Mangler, Structor, StructorSpelling, const_object_is_mangleable, enclosing_function,
+    has_internal_linkage, in_anon_ns, is_anon_ns, is_function_kind, is_internal_symbol,
+    mangle_const_object, mangle_param_object, tag_externally_visible, template_pattern_is_internal,
+    type_externally_visible, value_externally_visible,
 };
 
 /// How a `std::meta::info` value mangles (`-fkiln-reflection-mangling=`,
@@ -610,6 +611,16 @@ impl Mangler<'_, '_> {
                 }
             }
             Reflectee::Object(v) => {
+                // GCC 16.1 spells `reflect_constant_array` /
+                // `reflect_constant_string` (a whole `PtrBase::Const` object,
+                // P3491R3) as a variable reflection `vr <len> _ZTA...`
+                // (spelling its synthetic TPO's mangled name as a source-name;
+                // WP-4293, spec/reflection.md §8.3).
+                if let Some(c) = self.whole_const_object(v) {
+                    let s = mangle_const_object(ast, &mut *self.anon, c);
+                    let _ = write!(self.out, "vr{}{s}", s.len());
+                    return;
+                }
                 self.out.push_str("ob");
                 self.refl_pointer(v, false);
             }
@@ -867,6 +878,28 @@ impl Mangler<'_, '_> {
         if !addr && !is_ref && self.out[at..].starts_with("ad") {
             self.out.replace_range(at..at + 2, "");
         }
+    }
+
+    /// If `v` is a pointer to a whole mangleable frozen constant object
+    /// (`PtrBase::Const(c)` at offset 0, not past-the-end, with pointee
+    /// matching `c`'s type modulo cv), returns `Some(c)`.
+    fn whole_const_object(&self, v: ConstValueId) -> Option<ConstValueId> {
+        let ast = self.ast;
+        let ty = ast.consts.ty(v);
+        let ConstValue::Scalar(Scalar::Pointer {
+            base: PtrBase::Const(c),
+            offset: 0,
+            designated,
+            past: false,
+            ..
+        }) = ast.consts.get(v)
+        else {
+            return None;
+        };
+        let pointee = designated.or_else(|| ast.types.pointee(ty))?;
+        (ast.types.same_unqualified(ast.consts.ty(c), pointee)
+            && const_object_is_mangleable(ast, c))
+        .then_some(c)
     }
 
     /// The index of the element of array variable `d` at byte `offset`,

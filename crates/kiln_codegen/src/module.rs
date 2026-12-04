@@ -4624,6 +4624,10 @@ impl<'a> Cg<'a> {
         let ty = ast.decls.get(d).ty().unwrap_or(QualType::INT);
         let init = self.const_value(v, ty, None, true)?;
         let name = mangle::mangle_param_object(ast, &mut self.anon, d);
+        if let Some(g) = self.m.get_global(&name) {
+            self.gvars.insert(d, g);
+            return Ok(g);
+        }
         let ity = self.m.const_type(init);
         let g = self.m.add_global(&name, ity);
         self.gvars.insert(d, g);

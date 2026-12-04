@@ -558,6 +558,14 @@ impl Ast {
         }
     }
 
+    /// Linkage of a frozen constant object (`PtrBase::Const`, WP-4293): the
+    /// weaker of its type's linkage and its embedded values' linkage (matching
+    /// `DeclKind::TemplateParamObject`).
+    pub fn const_object_linkage(&self, c: ConstValueId) -> Linkage {
+        let mut w = LinkageWalk::new(self);
+        weaker(w.type_arg_linkage(self.consts.ty(c)), w.value_linkage(c))
+    }
+
     /// Whether declaration `d` designates a TU-local entity by
     /// [basic.link]/15-16 (spec/ast.md §4.5 / §29.4, WP-3899), built bullet
     /// by bullet independently of [`Ast::linkage`]:

@@ -613,6 +613,44 @@ fn param_object_externally_visible(ast: &Ast, d: DeclId) -> bool {
         && ast.templates.param_object_value(d).is_none_or(|x| v.value(x))
 }
 
+/// Whether frozen constant object `c` (`PtrBase::Const`, e.g. P3491R3
+/// `define_static_array` / `define_static_string` / `define_static_object`)
+/// is externally visible: its type and embedded values are externally visible
+/// (matching [`param_object_externally_visible`], WP-4293).
+pub fn const_object_externally_visible(ast: &Ast, c: ConstValueId) -> bool {
+    let mut v = Vis::new(ast);
+    v.ty(ast.consts.ty(c)) && v.value(c)
+}
+
+/// Whether frozen constant object `c` (`PtrBase::Const`) can be mangled as an
+/// Itanium `_ZTA` template parameter object: every embedded pointer has a
+/// mangleable base (`Decl`, `Function`, `TypeInfo`, holding `Temporary`, or
+/// recursively mangleable `Const`). Returns `false` for compiler-internal
+/// constant objects whose relocations contain non-template-argument pointers
+/// such as string literals (e.g. `__builtin_source_location()`'s `__impl`
+/// struct, which lowers to a private `.constant` global, WP-4293).
+pub fn const_object_is_mangleable(ast: &Ast, c: ConstValueId) -> bool {
+    fn walk(ast: &Ast, value: ConstValueId, depth: u32) -> bool {
+        if depth > 64 {
+            return false;
+        }
+        match ast.consts.get(value) {
+            ConstValue::Scalar(Scalar::Pointer { base, .. }) => match base {
+                PtrBase::Decl(_) | PtrBase::Function(_) | PtrBase::TypeInfo(_) => true,
+                PtrBase::Temporary(t) => ast.holding_object(t).is_some(),
+                PtrBase::Const(inner) => walk(ast, inner, depth + 1),
+                PtrBase::StringLit { .. }
+                | PtrBase::Label { .. }
+                | PtrBase::LabelDiff { .. }
+                | PtrBase::Absolute => false,
+            },
+            ConstValue::Aggregate(img) => img.relocs.iter().all(|r| walk(ast, r.value, depth + 1)),
+            ConstValue::Scalar(_) => true,
+        }
+    }
+    walk(ast, c, 0)
+}
+
 /// clang `Type::getLinkage` is externally visible, for the types kiln
 /// distinguishes: a type built from a class or enumeration without linkage
 /// (an unnamed one without a typedef name for linkage, a local one outside
@@ -1226,6 +1264,37 @@ pub fn mangle_param_object(ast: &Ast, anon: &mut AnonIds, d: DeclId) -> String {
     m.out
 }
 
+/// The linkage name of frozen constant object `c` (`PtrBase::Const`, e.g.
+/// P3491R3 `define_static_array` / `define_static_string` /
+/// `define_static_object`, [meta.reflection.array], [temp.param]/8, WP-4293):
+/// `_ZTA` and its value as a template argument in a fresh substitution table.
+/// Constant arrays carry `const` on their element type (`A<N>_K<T>`), and
+/// NUL-terminated 1-byte `char`/`char8_t` arrays write const-qualified
+/// character literals (`LS_<byte>E`) to match GCC 16.1's COMDAT symbols and
+/// `LDmvr...` reflection literals byte-for-byte.
+pub fn mangle_const_object(ast: &Ast, anon: &mut AnonIds, c: ConstValueId) -> String {
+    let mut m = Mangler::new(ast, anon, "_ZTA");
+    m.const_char_lits = true;
+    let ty = const_object_type(ast, ast.consts.ty(c));
+    m.value_arg(ty, c);
+    m.out
+}
+
+/// The type written in `_ZTA <value>` for a frozen constant object
+/// (`PtrBase::Const`, WP-4293): arrays keep `const` on their element type
+/// (`const T[N]`, matching C++ [dcl.array] and GCC 16.1's `A<N>_K<T>`),
+/// while non-array types (such as empty `reflect_constant_array`'s
+/// `std::array<T, 0>`) drop top-level cv-qualifiers as for class-type
+/// template parameter objects (`mangle_param_object`).
+fn const_object_type(ast: &Ast, ty: QualType) -> QualType {
+    let c = ast.types.canonical(ty);
+    if matches!(ast.types.canonical_view(c), TypeView::ConstantArray(_)) {
+        QualType::new(c.ty(), c.quals_bits() | Quals::CONST.bits())
+    } else {
+        c.without_quals()
+    }
+}
+
 /// The linkage name of a static local `d`, the `index`-th (0-based)
 /// static local of its function with the same name.
 pub fn mangle_static_local(ast: &Ast, anon: &mut AnonIds, d: DeclId, index: u32) -> String {
@@ -1529,6 +1598,11 @@ struct Mangler<'a, 'b> {
     /// True if a cyclic `<encoding>` was cut short so the enclosing
     /// expression can fail closed instead of overflowing the stack (WP-3926).
     cycle_hit: bool,
+    /// Emit const-qualified element literals (`LS_<byte>E`) for top-level
+    /// NUL-terminated 1-byte `char`/`char8_t` constant arrays (`_ZTA` COMDAT
+    /// globals and GCC reflection literals, matching GCC 16.1 byte-for-byte,
+    /// WP-4293).
+    const_char_lits: bool,
 }
 
 /// The structor-variant spelling of one [`Mangler`] run.
@@ -1650,6 +1724,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
             encoding_stack: Vec::new(),
             active_requires: Vec::new(),
             cycle_hit: false,
+            const_char_lits: false,
         }
     }
 
@@ -2913,12 +2988,40 @@ impl<'a, 'b> Mangler<'a, 'b> {
         self.out.push_str(s);
     }
 
+    /// Whether two substitution candidates denote the same entity/type,
+    /// treating `QualType(T[N], cv)` as equal to `(cv T)[N]` since C++ places
+    /// array cv-qualifiers on the element type ([dcl.array], WP-4293).
+    fn same_sub(&self, a: Sub, b: Sub) -> bool {
+        if a == b {
+            return true;
+        }
+        let (Sub::Type(mut qa), Sub::Type(mut qb)) = (a, b) else {
+            return false;
+        };
+        let ast = self.ast;
+        let mut seen_arr = false;
+        loop {
+            let ca = ast.types.canonical(qa);
+            let cb = ast.types.canonical(qb);
+            match (ast.types.canonical_view(ca), ast.types.canonical_view(cb)) {
+                (TypeView::ConstantArray(aa), TypeView::ConstantArray(ab))
+                    if aa.size == ab.size =>
+                {
+                    seen_arr = true;
+                    qa = QualType::new(aa.elem.ty(), aa.elem.quals_bits() | ca.quals_bits());
+                    qb = QualType::new(ab.elem.ty(), ab.elem.quals_bits() | cb.quals_bits());
+                }
+                _ => return seen_arr && ca == cb,
+            }
+        }
+    }
+
     /// Emits a back-reference if `s` is a recorded candidate.
     fn try_sub(&mut self, s: Sub) -> bool {
         if s == Sub::Opaque {
             return false;
         }
-        match self.subs.iter().position(|&x| x == s) {
+        match self.subs.iter().position(|&x| self.same_sub(x, s)) {
             Some(k) => {
                 self.sub_ref(k);
                 true
@@ -3139,9 +3242,16 @@ impl<'a, 'b> Mangler<'a, 'b> {
     }
 
     /// A value's type with its top-level cv-qualifiers dropped ("to match
-    /// GCC").
+    /// GCC"); constant-array types keep qualifiers carried on the `QualType`
+    /// because in C++ cv-qualifiers on an array apply to its elements
+    /// ([dcl.array], WP-4293).
     fn value_type(&self, ty: QualType) -> QualType {
-        self.ast.types.canonical(ty).without_quals()
+        let c = self.ast.types.canonical(ty);
+        if matches!(self.ast.types.canonical_view(c), TypeView::ConstantArray(_)) {
+            c
+        } else {
+            c.without_quals()
+        }
     }
 
     fn scalar_value(&mut self, ty: QualType, s: &Scalar<'_>, top: bool) {
@@ -3278,7 +3388,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
     /// substitutions (WP-4293).
     fn const_entity(&mut self, c: ConstValueId) {
         self.out.push_str("_ZTA");
-        let ty = self.ast.consts.ty(c);
+        let ty = const_object_type(self.ast, self.ast.consts.ty(c));
         self.value_in_arg(ty, c, true);
     }
 
@@ -3364,7 +3474,6 @@ impl<'a, 'b> Mangler<'a, 'b> {
         // starts at the object's type, `T_i`.
         let obj_ty = match base {
             PtrBase::Temporary(t) => ast.decls.get(t).ty(),
-            PtrBase::Const(c) => Some(ast.consts.ty(c)),
             _ => match ent {
                 PtrEntity::Decl(d) => ast.decls.get(d).ty(),
                 PtrEntity::Const(c) => Some(ast.consts.ty(c)),
@@ -3511,18 +3620,11 @@ impl<'a, 'b> Mangler<'a, 'b> {
                 self.ty(ty);
                 self.out.push('E');
             }
-            Shape::Array { elem, stride, len }
-            | Shape::Vector { elem, stride, len, bit_packed: false } => {
-                self.out.push_str(if top { "Xtl" } else { "tl" });
-                self.ty(ty);
-                let mut n = len;
-                while n > 0 && self.image_zero(img, elem, at + (n - 1) * stride) {
-                    n -= 1;
-                }
-                for i in 0..n {
-                    self.image_value(img, elem, at + i * stride, false);
-                }
-                self.out.push_str(if top { "EE" } else { "E" });
+            Shape::Array { elem, stride, len } => {
+                self.array_or_vector_value(img, ty, at, elem, stride, len, true, top);
+            }
+            Shape::Vector { elem, stride, len, bit_packed: false } => {
+                self.array_or_vector_value(img, ty, at, elem, stride, len, false, top);
             }
             Shape::Vector { len, bit_packed: true, .. } => {
                 self.bool_vector_value(img, ty, at, len, top);
@@ -3573,6 +3675,55 @@ impl<'a, 'b> Mangler<'a, 'b> {
                 self.out.push_str(if top { "EE" } else { "E" });
             }
         }
+    }
+
+    /// Mangled array or non-bit-packed vector constant: `[X]tl <type>
+    /// <elem>* E[E]`, trailing zero-initialized elements dropped, propagating
+    /// array cv-qualifiers down to elements (and using const-qualified element
+    /// literals for top-level NUL-terminated 1-byte `char`/`char8_t` arrays
+    /// when `self.const_char_lits` is set, WP-4293).
+    #[allow(clippy::too_many_arguments)]
+    fn array_or_vector_value(
+        &mut self,
+        img: &ByteImage<'_>,
+        ty: QualType,
+        at: u64,
+        elem: QualType,
+        stride: u64,
+        len: u64,
+        is_array: bool,
+        top: bool,
+    ) {
+        let elem_q = QualType::new(elem.ty(), elem.quals_bits() | ty.quals_bits());
+        let gcc_char_lits = self.const_char_lits
+            && top
+            && is_array
+            && len > 0
+            && stride == 1
+            && img.relocs.is_empty()
+            && matches!(
+                self.ast.types.builtin(self.ast.types.canonical(elem)),
+                Some(BuiltinType::Char | BuiltinType::Char8)
+            )
+            && img.bytes.get((at + len - 1) as usize) == Some(&0);
+        self.out.push_str(if top { "Xtl" } else { "tl" });
+        self.ty(ty);
+        let mut n = len;
+        while n > 0 && self.image_zero(img, elem, at + (n - 1) * stride) {
+            n -= 1;
+        }
+        for i in 0..n {
+            if gcc_char_lits {
+                let signed = matches!(self.ast.shape(elem), Shape::Int { signed: true, .. });
+                let w = read_bits(img.bytes, (at + i) * 8, 8);
+                if let Some(bits) = kiln_ast::consts::IntBits::from_words(8, &w) {
+                    self.int_literal(elem_q, signed, &bits);
+                }
+            } else {
+                self.image_value(img, elem_q, at + i * stride, false);
+            }
+        }
+        self.out.push_str(if top { "EE" } else { "E" });
     }
 
     /// Mangled bit-packed `bool` ext-vector constant: `[X]tl <vec-type>
