@@ -8,6 +8,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4389)
+
+- Written references record specialization rows for template redeclarations
+  inside C++ linkage blocks, module export blocks, and single-declaration
+  exports.
+
 ### Fixed (WP-4375)
 
 - Written references record specialization rows for an unqualified friend

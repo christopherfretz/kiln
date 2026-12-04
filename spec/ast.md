@@ -6832,8 +6832,9 @@ a separate table: the main table keeps one entry per written name.
   SFINAE-quiet pass: a failure drops what it recorded and notes a
   miss), keyed by the member, the function template specialization or
   the static data member. The pass includes declarations in other openings
-  of the same namespace (WP-4375). A variable template's specialization does the
-  same for the template's other declarations (`template <class T>
+  of the same namespace (WP-4375) and through linkage and export
+  declarations in that scope (WP-4389). A variable template's specialization
+  does the same for the template's other declarations (`template <class T>
   extern typename T::Y vt;` and its definition each get a row), and a
   member variable template's out-of-line definition for its type and
   array bound (keyed by the member's specialization; the in-class
