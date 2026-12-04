@@ -1660,28 +1660,36 @@ are not dependent, and never inside the declarator of an out-of-line
 member of the class. `is_unentered_dependent_qualifier` also accepts a
 typedef of such a class.
 
-Lookup into the class still happens at definition time: kiln finds the
-member, and it decides only *how the name is treated*. Three rules
-follow.
+Lookup into an unentered dependent class or member enumeration is deferred
+until instantiation (`[temp.dep.type]/1`, `/6`; WP-4222), matching clang's
+`computeDeclContext` so that forward-declared or explicitly specialized member
+classes and enumerations match consistently across in-class declarations and
+out-of-line member definitions:
 
-1. **Types named through it are dependent qualified names**
-   ([temp.res.general]/4). Take `L::N`, where `N` is a type member of
-   such a class `L` and the name is outside `L`:
+1. **Types and nested qualifiers named through an unentered dependent class
+   stay dependent** ([temp.res.general]/4, [temp.dep.type]/6). Take `L::N`,
+   where `L` is a dependent member or local class named outside `L`:
    - The parser's lookahead scans it as a dependent name
      (`scan_name_walk_in`, `NameClass::Dependent`).
+   - `parse_qualified_type_rest`, `act_on_nested_name_component`, and
+     `parse_nested_name` (when not entering a declarator-id qualifier via
+     `entering_context`) form dependent names (`DependentName`,
+     `DependentTemplateSpecialization`, `Nns::Identifier`) rather than eagerly
+     resolving into `L`.
    - It is a type, with no `typename`, only where [temp.res.general]/4
      implies one: a member declaration, a parameter, and so on.
    - In a template argument, or in a declaration where a type is
      required, the parser reports clang's "missing 'typename' prior to
      dependent type name" at definition time (`parse_template_type_name`,
      `check_missing_typename_in_class`).
-   - An expression (`L::N()`, `sizeof(L::N)`) builds a
-     `DependentScopeDeclRefExpr` (`dep_member_nns`). A statement such as
-     `L::N *p;` is a multiplication, and `p` is undeclared at definition
-     time.
-   - Values found in the class (static members, member functions,
-     enumerators) are still bound at definition time. Only a type
-     defers.
+   - Qualified value expressions (`L::N()`, `sizeof(L::N)`, `C::In::Q`,
+     `C::E::e1` for a dependent member class `In` or dependent member
+     enumeration `E` via `is_unentered_dependent_qualifier` /
+     `is_unentered_dependent_enum`) build a `DependentScopeDeclRefExpr`
+     (`dep_member_nns`, `parse_qualified_operator_id`,
+     `parse_operator_template_id`) so their lookup waits for instantiation.
+     A statement such as `L::N *p;` is a multiplication, and `p` is
+     undeclared at definition time.
    - The lookahead classifies a member of a specialization that is not
      instantiated yet by the template's pattern (WP-276). Once a
      qualifier component is a non-dependent class, or a class or alias
@@ -4644,19 +4652,31 @@ like clang's.
 
 With `ci_rebuild: Some(pattern)` and no argument levels the substituter
 rebuilds an expression in the current instantiation instead of
-substituting (clang's `CurrentInstantiationRebuilder`; WP-1154,
+substituting (clang's `CurrentInstantiationRebuilder`; WP-1154, WP-4222,
 spec/sema-class.md §8.3 "Out-of-line declarator scope"): `ty` hands every
-type to `Sema::rebuild_ci_type`, and a `DependentScopeDeclRefExpr`
-`C<X>::m` whose qualifier names the current instantiation is formed again
-as the class's own id-expression when lookup finds `m`. With explicit
-template arguments (`C<X>::template f<U>`) it is formed as the class's
-template-id (WP-1169). A `PackExpansionExpr` rebuilds its pattern, and a
-`PackIndexingExpr` its index; the rebuilt index replaces the written one
-only while it stays value-dependent (`ci_index_value_dependent`, a
-`sizeof`/`alignof` of a non-dependent type is not), so a rebuilt index
-that clang would leave unconverted does not become equivalent to the
-in-class one. `Substituter::ci_expr_operand_ty` rebuilds the operand of
-`typeof` and the index of an unselected pack-indexing type.
+type to `Sema::rebuild_ci_type`, and `nns` / `DependentScopeDeclRefExpr`
+rebuild qualifiers through `Sema::rebuild_ci_nns_info` (`CiNns::Lookup`
+for an entered current instantiation or a concrete non-dependent class or
+enumeration reached through it, including concrete template-ids over
+current-instantiation members `W<typename C<T>::type>::`, aliases of
+non-dependent base members `C<T>::In2::`, base enumerations `C<T>::E::`,
+base member templates `C<T>::template Tm<int>::`, and nested class
+templates `O<T>::template C<U>::`; `CiNns::Dependent` when the rebuilt
+qualifier remains dependent, such as an unentered dependent member class
+`C<T>::In::` or a dependent alias `C<T>::TrD::`). A
+`DependentScopeDeclRefExpr` whose rebuilt qualifier resolves to a lookup
+context is formed again as the class's own id-expression when lookup
+finds the member (or template-id with explicit template arguments
+`C<X>::template f<U>`, WP-1169); when the qualifier rebuilds to a
+still-dependent specifier, the `DependentScopeDeclRefExpr` is rebuilt on
+that specifier so its canonical profile matches the in-class declaration.
+A `PackExpansionExpr` rebuilds its pattern, and a `PackIndexingExpr` its
+index; the rebuilt index replaces the written one only while it stays
+value-dependent (`ci_index_value_dependent`, a `sizeof`/`alignof` of a
+non-dependent type is not), so a rebuilt index that clang would leave
+unconverted does not become equivalent to the in-class one.
+`Substituter::ci_expr_operand_ty` rebuilds the operand of `typeof` and
+the index of an unselected pack-indexing type.
 
 ### 5.3 Types
 

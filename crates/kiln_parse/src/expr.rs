@@ -3069,7 +3069,7 @@ impl Parser<'_, '_> {
         if self.at_operator_template_args(name, Some(q), template_kw) {
             return self.parse_operator_template_id(name, nl, Some((q, begin)), template_kw);
         }
-        if self.s.is_dependent_ctx(q.ctx) {
+        if self.s.is_dependent_ctx(q.ctx) || self.s.is_unentered_dependent_member_qualifier(q.ctx) {
             return Some(self.s.act_dependent_scope_ref(q.nns, name, None, begin, nl));
         }
         // `::operator+<int>(a, b)` with `operator+` no template: as for a
@@ -3125,7 +3125,8 @@ impl Parser<'_, '_> {
     ) -> PExpr {
         let (args, _, _) = self.parse_template_arg_list()?;
         if let Some((q, begin)) = q
-            && self.s.is_dependent_ctx(q.ctx)
+            && (self.s.is_dependent_ctx(q.ctx)
+                || self.s.is_unentered_dependent_member_qualifier(q.ctx))
         {
             let targs = self.s.ast.types.arg_list(&args);
             let e = self.s.act_dependent_scope_ref(q.nns, name, Some(targs), begin, nl);

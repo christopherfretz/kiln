@@ -6162,22 +6162,32 @@ a separate table: the main table keeps one entry per written name.
   An unresolved recovery row for a hard error remains available as in
   §18.9.3. A still-dependent name can carry its pattern node to the next
   substitution.
-  **Out-of-line member definitions (WP-4212).** The declarator-id
+  **Out-of-line member definitions (WP-4212, WP-4222).** The declarator-id
   establishes the current instantiation for the preceding
-  decl-specifiers. Rebuilding a leading return or variable type can
-  resolve a qualified member name, including in a `decltype` operand.
-  The existing pattern entry names the selected declaration. It also
-  records a function selected when a call becomes non-dependent during
-  that rebuild. Each entry keeps its spelling, qualifier, and enclosing
-  declaration. These lookups happen at the definition. They produce a
-  `SpecMiss` only when the rebuild cannot record the resolved occurrence,
-  with the declarator's class supplying the enclosing written template
-  while the member is being defined. When a name remains dependent after
-  its qualifier is rebuilt, the rebuilt type links to the original
-  out-of-line occurrence. A later substitution records its outcome at
-  that occurrence. Repeated occurrences of one rebuilt type in the
-  leading type report a miss at substitution when the occurrence
-  rule cannot distinguish them.
+  decl-specifiers. Rebuilding a leading return or variable type resolves
+  qualified member names reached through the current instantiation —
+  including concrete template-ids over current-instantiation members
+  (`W<typename C<T>::type>::it`, `W<typename C<T>::type>::V`), aliases of
+  non-dependent base members (`C<T>::In2::type`, `C<T>::In2::Q`), base
+  enumerations (`C<T>::E::e1`), concrete base member templates
+  (`C<T>::template Tm<int>::type`, `::Q`), and nested class templates
+  (`O<T>::template C<U>::In::type`) — including in `decltype` operands
+  and non-type template arguments. The existing pattern entry names the
+  selected declaration, and any function selected when a call becomes
+  non-dependent during that rebuild is recorded on its entry. Each entry
+  keeps its spelling, qualifier, and enclosing declaration. These lookups
+  happen at the definition. They produce a `SpecMiss` only when the
+  rebuild cannot record the resolved occurrence, with the declarator's
+  class supplying the enclosing written template while the member is
+  being defined. When a qualifier resolves to a dependent member class
+  that is not entered (`C<T>::In::` when defining a member of `C<T>`, or
+  `O<T>::template C<U>::Own::`) or to a dependent alias/template-id, the
+  qualifier component itself resolves at definition time while the final
+  member name remains dependent and links its rebuilt node to the
+  original out-of-line occurrence so later substitution records its
+  outcome at that occurrence. Repeated occurrences of one rebuilt type in
+  the leading type report a miss at substitution when the occurrence rule
+  cannot distinguish them.
   A client that relies on "no rows, never substituted" refuses or falls
   back to a conservative answer when `spec_misses()` is not empty.
   A miss identifies the affected specialization or written template and

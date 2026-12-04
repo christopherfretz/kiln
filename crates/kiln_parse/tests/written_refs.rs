@@ -6677,6 +6677,116 @@ fn definition_time_rebuild_resolves_inherited_leading_type_members() {
 }
 
 #[test]
+fn out_of_line_current_instantiation_member_forms_written_refs() {
+    use kiln_ast::written_refs::{REF_DEPENDENT, RefLookup};
+
+    type Pos = (u32, u32);
+    type DefCase = (Pos, &'static str, RefRole, Pos, Pos, bool);
+    type SpecCase = (Pos, &'static str, RefRole, Pos, Pos);
+
+    const DEF_RESOLVED: &[DefCase] = &[
+        ((17, 45), "type", RefRole::Type, (12, 9), (17, 61), false),
+        ((17, 52), "it", RefRole::Type, (7, 36), (17, 61), false),
+        ((18, 45), "type", RefRole::Type, (12, 9), (18, 72), false),
+        ((18, 52), "V", RefRole::Expr, (7, 66), (18, 72), false),
+        ((19, 45), "type", RefRole::Type, (12, 9), (19, 61), false),
+        ((19, 52), "it", RefRole::Type, (7, 36), (19, 61), false),
+        ((26, 34), "In2", RefRole::Nns, (25, 41), (26, 50), false),
+        ((26, 39), "type", RefRole::Type, (24, 59), (26, 50), false),
+        ((27, 27), "In2", RefRole::Nns, (25, 41), (27, 41), false),
+        ((27, 32), "Q", RefRole::Expr, (24, 46), (27, 41), true),
+        ((34, 34), "In", RefRole::Nns, (33, 32), (34, 49), false),
+        ((35, 27), "In", RefRole::Nns, (33, 32), (35, 40), false),
+        ((36, 34), "In", RefRole::Nns, (33, 32), (36, 49), false),
+        ((46, 27), "E", RefRole::Nns, (41, 18), (46, 40), false),
+        ((46, 30), "e1", RefRole::Expr, (41, 22), (46, 40), true),
+        ((55, 43), "Tm", RefRole::Nns, (51, 38), (55, 63), false),
+        ((55, 52), "type", RefRole::Type, (51, 49), (55, 63), false),
+        ((57, 36), "Tm", RefRole::Nns, (51, 38), (57, 54), false),
+        ((57, 45), "Q", RefRole::Expr, (51, 80), (57, 54), true),
+        ((66, 61), "C", RefRole::Nns, (64, 28), (66, 88), false),
+        ((66, 67), "In", RefRole::Nns, (62, 20), (66, 88), false),
+        ((66, 71), "type", RefRole::Type, (62, 59), (66, 88), false),
+        ((67, 61), "C", RefRole::Nns, (64, 28), (67, 89), false),
+        ((67, 67), "Own", RefRole::Nns, (64, 44), (67, 89), false),
+    ];
+    const SPEC_RESOLVED: &[SpecCase] = &[
+        ((18, 59), "value", RefRole::Expr, (8, 33), (18, 72)),
+        ((34, 38), "type", RefRole::Type, (33, 71), (34, 49)),
+        ((35, 31), "Q", RefRole::Expr, (33, 58), (35, 40)),
+        ((36, 38), "type", RefRole::Type, (33, 71), (32, 112)),
+        ((67, 72), "type", RefRole::Type, (64, 56), (67, 89)),
+    ];
+
+    let src = include_str!(
+        "../../../tests/conformance/written_refs/current-instantiation-member-forms.cpp"
+    );
+    let mut specs_by_mode = Vec::new();
+    for keys in [false, true] {
+        let opts =
+            ParseOptions { written_refs: true, written_ref_keys: keys, ..ParseOptions::default() };
+        with_ast_options(src, &opts, 0, |ast, sm| {
+            let refs = &ast.written_refs;
+            assert!(refs.spec_misses().is_empty(), "keys={keys}: {:?}", refs.spec_misses());
+            let find_unique = |position, name| {
+                let mut entries = refs.iter().filter(|(_, e)| {
+                    line_col(sm, e.range.lo) == position && sm.span_text(e.range) == Some(name)
+                });
+                let found = entries.next().unwrap_or_else(|| {
+                    panic!("missing row at {position:?} '{name}' (keys={keys})")
+                });
+                assert!(entries.next().is_none(), "duplicate row at {position:?}");
+                found
+            };
+
+            for &(position, name, role, member, owner, would_be_dep) in DEF_RESOLVED {
+                let (id, entry) = find_unique(position, name);
+                let entity = entry.entity.expect("definition-time resolved entity");
+                let enclosing = entry.enclosing.expect("enclosing out-of-line declaration");
+                assert_eq!(line_col(sm, ast.decls.get(entity).loc()), member, "{position:?}");
+                assert_eq!(line_col(sm, ast.decls.get(enclosing).loc()), owner, "{position:?}");
+                assert_eq!(entry.role, role, "{position:?}");
+                assert_eq!(entry.how, RefLookup::Qualified, "{position:?}");
+                assert_eq!(entry.flags & REF_DEPENDENT, 0, "{position:?}");
+                assert_eq!(entry.would_be_dependent(), would_be_dep, "{position:?}");
+                assert!(refs.specs_of(id).next().is_none(), "{position:?}");
+            }
+
+            for &(position, name, role, member, spec_loc) in SPEC_RESOLVED {
+                let (id, entry) = find_unique(position, name);
+                assert_eq!(entry.role, role, "{position:?}");
+                assert_ne!(entry.flags & REF_DEPENDENT, 0, "{position:?}");
+                let rows: Vec<_> = refs.specs_of(id).map(|(_, r)| r).collect();
+                let [row] = rows.as_slice() else {
+                    panic!("expected one spec row at {position:?} '{name}': {rows:?}");
+                };
+                let entity = row.entity.expect("specialization-resolved entity");
+                assert_eq!(line_col(sm, ast.decls.get(entity).loc()), member, "{position:?}");
+                assert_eq!(line_col(sm, ast.decls.get(row.spec).loc()), spec_loc, "{position:?}");
+            }
+
+            let snapshot: Vec<_> = refs
+                .specs()
+                .map(|(_, r)| {
+                    let e = refs.get(r.entry);
+                    (
+                        line_col(sm, e.range.lo),
+                        line_col(sm, e.range.hi),
+                        e.role,
+                        line_col(sm, ast.decls.get(r.spec).loc()),
+                        r.entity.map(|d| line_col(sm, ast.decls.get(d).loc())),
+                        r.found.map(|d| line_col(sm, ast.decls.get(d).loc())),
+                        r.how,
+                    )
+                })
+                .collect();
+            specs_by_mode.push(snapshot);
+        });
+    }
+    assert_eq!(specs_by_mode[0], specs_by_mode[1], "specs() must be identical with keys off vs on");
+}
+
+#[test]
 fn definition_time_rebuild_uses_the_base_type_occurrence() {
     let src = "\
 template<class T> struct C { using Type = int; static Type value; };\n\
