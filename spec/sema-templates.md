@@ -3333,7 +3333,10 @@ diagnostic says why` (`sema_inst_part_dropped`):
   window in `InstState::anon_window` until `typedef_decl_in` attaches
   `typedef_for_anon` to the instantiated class (or the opening unit exits).
   Requests from class-level contexts (`local_late_parts`) pin the requested
-  entity to the typedef name; `local_methods` seeds each local member function
+  entity to the typedef name, except a local member function seeded with that
+  window (clang defines it inside the window whoever requests it, so a method
+  of `L` called from `L`'s default member initializer still gets `Ut_`);
+  `local_methods` seeds each local member function
   with the windows open in the enclosing unit and propagates tags online along
   instantiation request edges (`note_used_for_instantiation`,
   `note_var_referenced`, `instantiate_function_definition`,

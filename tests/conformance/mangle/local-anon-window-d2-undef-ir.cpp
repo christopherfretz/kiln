@@ -4,7 +4,7 @@
 //   kiln:          `_Z6undefdIZZ3recIiEivENUt_1gEvE1NEiT_` (`Ut_`, same request edge; cannot link either way)
 //@ expect: ir
 //@ std: c++20
-//@ xfail(kiln): WP-4263 §2.4 D2 deliberate departure (kiln emits _Z6undefdIZZ3recIiEivENUt_1gEvE1NEiT_, clang emits _Z6undefdIZZ3recIiEivEN1L1gEvE1NEiT_)
+//@ xfail(kiln): WP-4263 §2.4 D2 permanent deliberate departure (kiln emits _Z6undefdIZZ3recIiEivENUt_1gEvE1NEiT_, clang emits _Z6undefdIZZ3recIiEivEN1L1gEvE1NEiT_)
 
 template <class T> int undefd(T);
 

@@ -5,7 +5,7 @@
 //   kiln:          `_ZN3DerIZZ3recIiEivEN1L1gEvE1NEC1Ev` (`1L`, implicit special member not eligible)
 //@ expect: ir
 //@ std: c++20
-//@ xfail(kiln): WP-4263 §2.4 D5 deliberate departure (kiln emits _ZN3DerIZZ3recIiEivEN1L1gEvE1NEC1Ev, clang emits _ZN3DerIZZ3recIiEivENUt_1gEvE1NEC1Ev)
+//@ xfail(kiln): WP-4263 §2.4 D5 permanent deliberate departure (kiln emits _ZN3DerIZZ3recIiEivEN1L1gEvE1NEC1Ev, clang emits _ZN3DerIZZ3recIiEivENUt_1gEvE1NEC1Ev)
 
 struct VB {
   int x = 1;

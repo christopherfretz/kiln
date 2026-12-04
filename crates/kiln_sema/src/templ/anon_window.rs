@@ -21,7 +21,9 @@
 //!   receives every open window opened inside the current unit.
 //! - **Pin**: a request made by unit `U` while a window `L` opened inside `U`
 //!   is still open (i.e. from `L`'s class-level contexts such as default
-//!   member initializers or default arguments) pins `E` to `L`'s typedef name.
+//!   member initializers or default arguments) pins `E` to `L`'s typedef name,
+//!   unless `E` is a local member function seeded with `L` (clang defines
+//!   those inside the window whoever requests them).
 //! - **Eligibility**: only user-provided instantiated functions (excluding
 //!   implicit/in-class-defaulted/deleted/inheriting special members, lambda
 //!   conversions/invokers, and non-generic lambda `operator()`) and
@@ -178,6 +180,18 @@ impl Sema<'_, '_> {
             if !entry.contains(&target) {
                 entry.push(target);
             }
+            // A seeded local method is never pinned for its own window (clang
+            // defines local-class member bodies inside the window whoever
+            // requests them; the row-28 pin is for entities instantiated after
+            // the window). Drop a pin recorded before the seed, e.g. by a call
+            // from `L`'s default member initializer, so the result does not
+            // depend on which of the two came first.
+            if let Some(pins) = self.inst.anon_window.pins.get_mut(&target) {
+                pins.retain(|&p| p != win);
+                if pins.is_empty() {
+                    self.inst.anon_window.pins.remove(&target);
+                }
+            }
             self.propagate_anon_tag(target, win);
         }
         if let Some(u) = unit {
@@ -313,6 +327,11 @@ impl Sema<'_, '_> {
     /// earlier path (D6), retracts `tag` across the graph and recomputes its
     /// exact least fixpoint from `seeds[tag]`.
     fn add_anon_pin(&mut self, target: DeclId, tag: DeclId) {
+        // Local methods seeded with `tag` are never pinned to it (see
+        // `seed_local_method_anon_window`).
+        if self.inst.anon_window.seeds.get(&tag).is_some_and(|s| s.contains(&target)) {
+            return;
+        }
         let entry = self.inst.anon_window.pins.entry(target).or_default();
         if entry.contains(&tag) {
             return;

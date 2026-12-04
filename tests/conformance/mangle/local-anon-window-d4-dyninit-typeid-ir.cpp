@@ -5,7 +5,7 @@
 //   kiln:          emits ONE `type_info` object (`_ZTIZZ3recIiEivEN1L1gEvE1N`)
 //@ expect: ir
 //@ std: c++20
-//@ xfail(kiln): WP-4263 §2.4 D4 deliberate departure (kiln emits single _ZTIZZ3recIiEivEN1L1gEvE1N, clang duplicates _ZTIZZ3recIiEivENUt_1gEvE1N)
+//@ xfail(kiln): WP-4263 §2.4 D4 permanent deliberate departure (kiln emits single _ZTIZZ3recIiEivEN1L1gEvE1N, clang duplicates _ZTIZZ3recIiEivENUt_1gEvE1N)
 
 namespace std {
 class type_info {

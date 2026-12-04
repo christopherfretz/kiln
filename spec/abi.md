@@ -1122,8 +1122,10 @@ points, thunks and method indices are clang's.
   link-and-run tests (`crates/kiln_driver/tests/local_anon_mangle.rs`), while
   deliberately remaining ODR-safe and order-independent in the six clang
   departures D1–D6 (`tests/conformance/mangle/local-anon-window-d{1..6}-*-ir.cpp`,
-  xfail) and PCH (D7). Module BMI persistence of `anon_window_tags` is WP-4263
-  Stage 3.
+  xfail) and PCH (D7). D1, D2, D4, D5 and D6 are permanent departures; D3
+  (non-generic lambdas reached from a tagged dynamic initializer) is the
+  optional Stage 4. None of them is Stage 3 work: Stage 3 is module BMI
+  persistence of `anon_window_tags`.
 
 ### 8.11 Landed (WP-140): inline-asm target rules (`asm.rs`)
 Per-target (aarch64, x86_64) data and checks behind clang's `TargetInfo`

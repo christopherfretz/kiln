@@ -5,7 +5,7 @@
 //   kiln:          `_Z4takeIZ3recIiEDavEUt_EiT_` (`Ut_` always — order-independent)
 //@ expect: ir
 //@ std: c++20
-//@ xfail(kiln): WP-4263 §2.4 D1 deliberate order-independent departure (kiln emits _Z4takeIZ3recIiEDavEUt_EiT_, clang emits _Z4takeIZ3recIiEDavE1LEiT_)
+//@ xfail(kiln): WP-4263 §2.4 D1 permanent deliberate order-independent departure (kiln emits _Z4takeIZ3recIiEDavEUt_EiT_, clang emits _Z4takeIZ3recIiEDavE1LEiT_)
 
 template <class T> int take(T);
 

@@ -177,6 +177,31 @@ template <class T> int row28_31_nsdmi_and_members() {
   return l.h() + l.pinned;
 }
 
+// Row 28, local methods: a member function of `L` (or of a member class of
+// `L`) called from `L`'s default member initializer is still defined inside
+// the window, so it and what it requests get `Ut_`; the row-28 pin is only
+// for entities instantiated after the window.
+template <class T> int row28_nsdmi_calls_method() {
+  typedef struct {
+    int a = init();
+    int init() { return take(this) + 1; }
+    int g() { return a; }
+  } L;
+  L l;
+  return l.g();
+}
+
+template <class T> int row28_nsdmi_calls_member_class() {
+  typedef struct {
+    struct M {
+      int m() { return take2(this); }
+    };
+    int b = M{}.m();
+    int g() { return b; }
+  } L;
+  return L{}.g();
+}
+
 // Row 32 & 33: nested `L2` inside `L1::g` -> `L2::k` and `one(*this)` suppress
 // both `L1` and `L2`; `two(x)` after `L2`'s typedef suppresses `L1` only.
 template <class T> int row32_33_nested_windows() {
@@ -286,6 +311,8 @@ int use_all() {
   return row_main<int>() + row2_nontemplate() + row3_es<long>() +
          row12_lazy_gl<int>() + row25_26_deduce_const_uneval<int>() +
          row27_default_arg<int>() + row28_31_nsdmi_and_members<int>() +
+         row28_nsdmi_calls_method<int>() +
+         row28_nsdmi_calls_member_class<int>() +
          row32_33_nested_windows<int>() + row34_per_instance<int>() +
          row35_rec<0>(0) + ct.mf() + CT<int>::smf<int>() + ml.g() +
          row36_in_lambda<int>() + row37_ns_gl(1) + row39_union<int>() +
