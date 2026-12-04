@@ -380,6 +380,28 @@ impl Sema<'_, '_> {
                 .is_some_and(|d| self.is_union(d))
     }
 
+    /// Whether field `f` is an anonymous struct member (the GNU/clang
+    /// extension; not an anonymous union) whose members have default
+    /// member initializers, directly or through nested anonymous members
+    /// (clang `hasInClassInitializer`). A union's default constructor
+    /// initializes such a member's members through their indirect fields
+    /// ([class.base.init]/9 applied to the injected members), so the
+    /// P3074R7 rules for a variant member it leaves uninitialized do not
+    /// apply: the union's default constructor is not trivial and the
+    /// member's own constructor and destructor count as before C++26
+    /// (spec/sema-class.md §4.2; WP-4327).
+    pub(crate) fn is_anonymous_struct_with_nsdmi(&self, f: DeclId) -> bool {
+        self.is_anonymous_member(f)
+            && !self.is_anonymous_union_member(f)
+            && self
+                .ast
+                .decls
+                .get(f)
+                .ty()
+                .and_then(|t| self.ast.types.as_record(t))
+                .is_some_and(|r| self.class_has_nsdmi(r, 0))
+    }
+
     /// The fields of class `r` the special-member rules consider (no
     /// unnamed bit-fields).
     pub(crate) fn special_fields(&self, r: DeclId) -> Vec<DeclId> {
@@ -1132,7 +1154,9 @@ impl Sema<'_, '_> {
                 // destructor here; /7.2.1 (CWG3041) is decided when the
                 // destructor is declared.
                 if !cb.contains(DefinitionBits::TRIVIAL_DTOR)
-                    && (!self.trivial_unions() || has_init)
+                    && (!self.trivial_unions()
+                        || has_init
+                        || self.is_anonymous_struct_with_nsdmi(f))
                 {
                     bits = bits.with(DefinitionBits::DEFAULTED_DTOR_DELETED);
                 }

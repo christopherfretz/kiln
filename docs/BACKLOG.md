@@ -2082,6 +2082,7 @@ the rows that must be MERGED first; rows with the same needs run in parallel.
 | WP-765 | P3598R0 const splices in contract assertions; WP-755 contract follow-ups (unused implicit capture, friend templates, site names) | WP-732 | P3598 const splices in contracts, contract-only capture error, template post-param const, explicit-spec site names (#342) |
 | WP-746 | P2841R7 concept and variable-template template parameters | WP-732 | P2841R7 partial: concept/variable TTPs, kinds, concept-dependent constraints, mangling (#336) |
 | WP-743 | C++26 DIS: trivial unions P3074R7 + union lifetime P3726R2 + P3475R2 core (Oven union lifetime) | WP-732 | P3074R7 done, P3726R2 partial (Oven union lifetime), P3475R2 core done (#337) |
+| WP-4327 | c++26: keep default member initializers of anonymous structs inside unions (P3074 trivial unions applied to the anonymous-struct extension) | WP-743 | done |
 | WP-733 | triage untested DRs P4143, P4149, P3769 (docs/STANDARD_SUPPORT.md:393-395) | WP-706 | done by WP-757 (#341) |
 | WP-757 | Croydon DRs P4143/P4149/P3769 conformance + P1494 observable checkpoint builtin | WP-733 | Croydon DRs P4143/P4149/P3769 done, P1494 __builtin_observable_checkpoint (#341) |
 | WP-734 | P2308 diag nits: nested braced scalar warning, excess-elements note at the parameter (crates/kiln_sema/src/templ/nttp.rs:619) | WP-706 | open |
