@@ -338,7 +338,20 @@ impl crate::Ast {
         if !o.purview {
             return false;
         }
-        o.exported || same.get(u).copied().unwrap_or(false) || mt.owner(self.first(d)).exported
+        o.exported || same.get(u).copied().unwrap_or(false) || self.entity_is_exported(d)
+    }
+
+    /// Whether `d`'s entity was exported by a non-block-scope declaration
+    /// ([module.interface]/2, /6). A block-scope `extern` inside an exported
+    /// function body does not itself export the entity it names.
+    #[inline]
+    pub fn entity_is_exported(&self, d: DeclId) -> bool {
+        let first = self.first(d);
+        if !self.is_block_scope_extern(first) {
+            return self.modules.owner(first).exported;
+        }
+        self.redecls_of(first)
+            .any(|r| !self.is_block_scope_extern(r) && self.modules.owner(r).exported)
     }
 
     /// `raw` when `is_visible(raw)` holds, else a visible redeclaration of its
@@ -360,7 +373,7 @@ impl crate::Ast {
                 .filter_map(|p| self.described_template(p))
                 .find(|&t| t != raw && is_visible(t));
         }
-        self.redecls_of(raw).find(|&x| x != raw && is_visible(x))
+        self.redecls_of(raw).find(|&x| x != raw && !self.is_block_scope_extern(x) && is_visible(x))
     }
 
     /// True if `raw` is an unscoped enumerator whose enumeration is named by

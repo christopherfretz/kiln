@@ -98,6 +98,14 @@ fn kiln_names_with_opts(
                 names.insert(mangle::mangle_structor(ast, anon, d, Structor::Deleting));
             }
             DeclKind::Var | DeclKind::VarTemplateSpecialization => {
+                if ast
+                    .decls
+                    .var(d)
+                    .is_some_and(|v| v.spec.tls() == kiln_ast::decl::TlsKind::Dynamic)
+                {
+                    names.insert(mangle::mangle_thread_local(ast, anon, d, "_ZTW"));
+                    names.insert(mangle::mangle_thread_local(ast, anon, d, "_ZTH"));
+                }
                 for i in 0..3 {
                     names.insert(mangle::mangle_static_local(ast, anon, d, i));
                     names.insert(mangle::mangle_guard(ast, anon, d, i));

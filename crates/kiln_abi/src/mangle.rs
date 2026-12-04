@@ -892,7 +892,7 @@ impl<'a> Vis<'a> {
         // checked like a namespace-scope entity (clang `getLVForClassMember`).
         let member =
             ast.decls.get(first).ctx().is_some_and(|c| is_record_kind(ast.decls.get(c).kind()));
-        if !member && !is_file_context(ast, first) {
+        if !member && !is_file_context(ast, first) && !ast.is_block_scope_extern(first) {
             return false;
         }
         let n = ast.decls.get(first);
@@ -3286,7 +3286,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
     fn module_prefix(&mut self, d: DeclId) {
         let ast = self.ast;
         if !ast.modules.active
-            || !is_file_context(ast, d)
+            || !(is_file_context(ast, d) || ast.is_block_scope_extern(d))
             || ast.closure_lambda(d).is_some()
             || ast.decls.get(d).kind() == DeclKind::Namespace
         {
