@@ -1547,16 +1547,27 @@ clang's spellings (spec/driver.md, "Modules"):
   named module. Those inputs can differ from the header-unit capsule's
   producer inputs, including when the named module was built after a
   nested file changed.
-  A header unit has one build per translation unit. Reusing it across
-  resolver contexts requires the same primary buffer, predefines and
-  dependency lookup results. This includes inclusion and embed queries
-  and the inputs of nested header units. A textual inclusion also
-  compares the realized path and its requested spelling, which can
-  affect GCC-style source-location builtins. The check compares the
-  complete effective predefines for a build from source, so a different
-  command-line macro may prevent reuse even when the header does not
-  use it. If inputs conflict, either import order reports a fatal
-  error at the import that encounters the conflict (WP-4194).
+  A header unit has one build per translation unit. The module-file
+  mapping for an import comes from the command line or the enclosing
+  module files' own import records. Reusing a unit across resolver contexts
+  requires the same primary buffer and header classification. Each
+  textual inclusion must find the same buffer and classification too.
+  A different search rank is permitted when subsequent `#include_next`
+  lookups from the new rank also agree. Alternate spellings may name
+  the same file. GCC source-path mode also compares the requested path
+  spelling because it can affect its source-location builtins.
+  `__has_include`, `__has_include_next`, and `__has_embed` compare their answers.
+  `#embed` compares the bytes inserted. These checks include nested
+  header units.
+
+  The same module-file artifact supplies the same predefines. Across
+  different predefines buffers, an initial macro is compared when the
+  header consulted it. The check includes absent definitions, names made
+  by token pasting, and definedness tests. A definedness test only compares
+  whether the macro is defined. Predefines with other actions such as
+  forced includes need a matching buffer. A conflict produces a fatal
+  diagnostic at the import that encounters it in either order, with
+  the earlier import and the input that differed (WP-4194).
   `-fmodule-header` with an input that is not a header follows clang's
   driver (WP-1801): a source (`.cpp`, `-x c`, `-`, `.S`) has no
   precompile phase, so it is preprocessed, to `-o` or standard output,

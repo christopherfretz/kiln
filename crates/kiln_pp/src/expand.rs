@@ -443,8 +443,11 @@ impl Preprocessor<'_, '_> {
     }
 
     /// clang `isTrivialSingleTokenExpansion`.
-    fn is_trivial(&self, def: &MacroDef) -> bool {
+    fn is_trivial(&mut self, def: &MacroDef) -> bool {
         let Some(s) = def.body[0].ident() else { return true };
+        if !def.function_like || def.param_index(s).is_none() {
+            self.note_header_macro_read(s, true);
+        }
         if let Some(nd) = self.macros.get(s)
             && nd.enabled.get()
             && s != def.name
@@ -626,8 +629,11 @@ impl Preprocessor<'_, '_> {
 
     /// Does the argument contain an identifier naming a macro (clang
     /// `ArgNeedsPreexpansion`)?
-    fn needs_preexpansion(&self, toks: &[PpTok]) -> bool {
-        toks.iter().any(|t| t.ident().is_some_and(|s| self.macros.is_defined(s)))
+    fn needs_preexpansion(&mut self, toks: &[PpTok]) -> bool {
+        toks.iter().filter_map(PpTok::ident).any(|s| {
+            self.note_header_macro_read(s, true);
+            self.macros.is_defined(s)
+        })
     }
 
     /// Fully macro-expands argument `i` ([cpp.subst]/1; clang

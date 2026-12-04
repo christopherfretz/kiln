@@ -553,9 +553,12 @@ impl<'a> Preprocessor<'a, '_> {
         // clang skips the redefinition checks in a system header when its
         // warnings are suppressed anyway (`-Wsystem-headers` keeps them).
         let in_system = self.cur_file_ref().is_some_and(|f| f.system);
-        if !(in_system && self.suppress_system_warnings())
-            && let Some(old) = self.macros.get_rc(name).cloned()
-        {
+        let check_redefinition = !(in_system && self.suppress_system_warnings());
+        if check_redefinition && self.enabled(DiagId::pp_macro_redefined) {
+            self.note_header_macro_read(name, true);
+        }
+        self.note_header_macro_write(name);
+        if check_redefinition && let Some(old) = self.macros.get_rc(name).cloned() {
             if self.is_language_builtin(&old) {
                 self.emit(Diag::new(DiagId::pp_builtin_macro_redefined, ntok.tok.span));
             } else if !old.allow_redef.get() && !self.identical(&old, &def) {
@@ -682,6 +685,7 @@ impl<'a> Preprocessor<'a, '_> {
     fn do_undef(&mut self) {
         let Some((name, ntok)) = self.read_macro_name(true) else { return };
         self.check_eod("undef", false);
+        self.note_header_macro_write(name);
         let old = self.macros.get_rc(name).cloned();
         if self.rec_full() {
             let source = self.rec_source(ntok.tok.span.lo);
@@ -1163,6 +1167,7 @@ impl IfContext for IfCx<'_, '_, '_> {
     }
 
     fn is_defined(&mut self, name: Symbol) -> bool {
+        self.pp.note_header_macro_read(name, false);
         if self.pp.rec_full() {
             let d = self.pp.macros.get_rc(name).cloned();
             let at = std::mem::replace(&mut self.last_name, Loc::INVALID);
@@ -1343,9 +1348,12 @@ impl Preprocessor<'_, '_> {
         c
     }
 
-    /// While recording: the read of an `#ifdef`-like directive, the name
-    /// and its token (`None`: no name, an error).
+    /// Records the definedness test of an `#ifdef`-like directive.
+    /// `None` marks a missing name after an error.
     fn rec_tested(&mut self, name: Option<(Symbol, Loc)>) {
+        if let Some((symbol, _)) = name {
+            self.note_header_macro_read(symbol, false);
+        }
         if !self.rec_full() {
             return;
         }
@@ -2223,7 +2231,11 @@ impl Preprocessor<'_, '_> {
         let import = d == Dir::Import;
         let was_once = self.once_files.contains(&r.file);
         let once = was_once || (import && self.import_entered.contains(&r.file));
-        let skip = once || self.guards.get(&r.file).is_some_and(|&m| self.macros.is_defined(m));
+        let guard = self.guards.get(&r.file).copied().filter(|_| !once);
+        if let Some(name) = guard {
+            self.note_header_macro_read(name, false);
+        }
+        let skip = once || guard.is_some_and(|name| self.macros.is_defined(name));
         self.shadow_include(&r, skip, import, system);
         if skip {
             if import {

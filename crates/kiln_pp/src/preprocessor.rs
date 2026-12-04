@@ -1785,6 +1785,9 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
                             if self.macro_history.is_some() && !self.in_directive {
                                 self.macro_history_name(t.tok.span.lo, s);
                             }
+                            if !t.pf.contains(crate::tok::PpFlags::NO_EXPAND) {
+                                self.note_header_macro_read(s, true);
+                            }
                             if self.macros.is_defined(s) {
                                 match self.handle_identifier(t) {
                                     Some(t) => return t,
@@ -1818,6 +1821,9 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
                             }
                         }
                         TokKind::Identifier(s) => {
+                            if !self.disable_expand {
+                                self.note_header_macro_read(s, true);
+                            }
                             if phys_sol
                                 && (s == self.syms.module
                                     || s == self.syms.import
