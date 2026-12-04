@@ -25,18 +25,21 @@ use kiln_ast::ids::{
     TemplateParamListId,
 };
 use kiln_ast::names::{DeclName, DeclNameView};
+use kiln_ast::ns_lookup::{NsCounterfactual, NsRef, lookup_in_namespace};
 use kiln_ast::templates::{Requirement, SpecKind};
 use kiln_ast::types::{
     ExcSpec, NoexceptValue, PrintOptions, TypeNames, write_arg_list_scoped_of, write_nns,
     write_type,
 };
+use kiln_ast::written_refs::RefRole;
 use kiln_driver::exact_path::{
     AmbientField, CounterConflictKind, DeclMap, ExactPathConfig, ExactPathEdit, ExactPathError,
-    FileEdit, FloorViolation, InvalidMoveReason, KeptLineShift, LexicalContextComponent,
-    LineFileMacroKind, MacroBindingState, MovedDecl, MovedLineFileNote, PositionBuiltin,
-    TextReplacement, UnmappedReason, run_exact_path,
+    ExactPathUnit, FileEdit, FloorViolation, InvalidMoveReason, KeptLineShift,
+    LexicalContextComponent, LineFileMacroKind, MacroBindingState, MovedDecl, MovedLineFileNote,
+    PositionBuiltin, TextReplacement, UnmappedReason, run_exact_path,
 };
-use kiln_driver::front_end::{FrontEndOptions, run_front_end};
+use kiln_driver::front_end::{FrontEnd, FrontEndOptions, run_front_end};
+use kiln_driver::{RequalSession, requal_admissible};
 use kiln_source::SourceManager;
 use kiln_source::symbol::Symbol;
 
@@ -2680,6 +2683,270 @@ fn generator_single_decl_moves_both_extreme_placements() {
         total_signature_changed, 32,
         "expected exact SignatureChanged rebinding count across all generator families"
     );
+}
+
+struct InsertedQualifier {
+    /// Byte offset of the old name in the rewritten, pasted declaration.
+    at: u32,
+    role: RefRole,
+    entity: DeclId,
+}
+
+fn qualify_generated_paste(
+    fe: &FrontEnd<'_, '_>,
+    cf: &NsCounterfactual<'_>,
+    edit: &mut ExactPathEdit,
+) -> Vec<InsertedQualifier> {
+    let ast = fe.ast;
+    let pasted = &mut edit.moves[0];
+    let decl = pasted.decl;
+    let old = ast.decl_extents.decl_file_range(decl, fe.sm).unwrap();
+    let paste = &mut edit.file_edits[0].replacements[1];
+    let locations = [(decl, fe.sm.loc(old.file, paste.start))];
+    let Some(pp) = fe.pp.record() else { unreachable!("record requested") };
+    let Ok(session) = RequalSession::with_placements(ast, fe.sm, pp, cf, &locations) else {
+        return Vec::new();
+    };
+    let mut prefixes = BTreeMap::new();
+    for (id, r) in ast.written_refs.iter() {
+        let Some((file, at)) = fe.sm.offset_of(r.range.lo) else { continue };
+        if file != old.file || !(old.start..old.end).contains(&at) {
+            continue;
+        }
+        let Some(entity) = r.entity else { continue };
+        let Some(scope) = ast.decls.get(entity).ctx() else { continue };
+        let scope = ast.redecl_context(scope);
+        if !matches!(ast.decls.get(scope).kind(), DeclKind::Namespace | DeclKind::TranslationUnit) {
+            continue;
+        }
+        let target = cf
+            .add
+            .iter()
+            .find_map(|&(ns, added)| (ast.first(added) == ast.first(entity)).then_some(ns))
+            .unwrap_or(NsRef::Real(scope));
+        if let Ok(path) = requal_admissible(&session, id, target, true) {
+            let mut prefix = "::".to_owned();
+            for component in path {
+                write!(prefix, "{}::", ast.symbols().as_str(component)).unwrap();
+            }
+            let (chosen, _, _) =
+                prefixes.entry(at - old.start).or_insert_with(|| (prefix.clone(), r.role, entity));
+            assert_eq!(*chosen, prefix, "one spelling at a written token");
+        }
+    }
+    let mut written = Vec::new();
+    let mut inserted_len = 0;
+    for (off, (qualifier, role, entity)) in prefixes {
+        // The shared move builder adds a leading newline.
+        paste.text.insert_str((1 + off + inserted_len) as usize, &qualifier);
+        inserted_len += u32_of(qualifier.len());
+        written.push(InsertedQualifier {
+            at: pasted.target_start + off + inserted_len,
+            role,
+            entity,
+        });
+    }
+    pasted.target_end += inserted_len;
+    written
+}
+
+fn compare_requalified_view(
+    p_ast: &Ast,
+    edited: &ExactPathUnit<'_, '_>,
+    qualifiers: &[InsertedQualifier],
+    cf: &NsCounterfactual<'_>,
+    paste: &MovedDecl,
+) -> usize {
+    let after = edited.front_end;
+    let map = edited.decl_map;
+    let file = after.main_file.unwrap();
+    map.verify_invariants(p_ast, after.ast).unwrap();
+    let pre_image = |d| {
+        map.pre_image(d).or_else(|| {
+            // A constraint spelling can change the declaration-map verdict
+            // even when the qualifier's written binding stays the same.
+            // The harness itself knows which declaration was pasted, by the
+            // exact byte extent, its kind, and its name.
+            let old = p_ast.decls.get(paste.decl);
+            let new = after.ast.decls.get(d);
+            (old.kind() == new.kind()
+                && decl_ident(p_ast, paste.decl) == decl_ident(after.ast, d)
+                && after.ast.decl_extents.decl_file_range(d, after.sm).is_ok_and(|r| {
+                    r.file == file && r.start == paste.target_start && r.end == paste.target_end
+                }))
+            .then_some(paste.decl)
+        })
+    };
+    for q in qualifiers {
+        let actual = after
+            .ast
+            .written_refs
+            .iter()
+            .find(|(_, r)| r.role == q.role && after.sm.offset_of(r.range.lo) == Some((file, q.at)))
+            .unwrap_or_else(|| panic!("no rewritten row at {}", q.at))
+            .1;
+        assert_eq!(
+            actual.entity.and_then(|e| pre_image(after.ast.first(e))).map(|d| p_ast.first(d)),
+            Some(p_ast.first(q.entity)),
+            "qualifying a name at {} changed what it denotes",
+            q.at
+        );
+    }
+    let namespaces: BTreeSet<_> = p_ast
+        .decls
+        .ids()
+        .filter(|&d| {
+            matches!(p_ast.decls.get(d).kind(), DeclKind::Namespace | DeclKind::TranslationUnit)
+        })
+        .map(|d| p_ast.first(d))
+        .collect();
+    let names: BTreeSet<_> = p_ast
+        .decls
+        .ids()
+        .filter(|&d| {
+            p_ast.decls.get(d).ctx().is_some_and(|c| {
+                matches!(
+                    p_ast.decls.get(p_ast.redecl_context(c)).kind(),
+                    DeclKind::Namespace | DeclKind::TranslationUnit
+                )
+            })
+        })
+        .filter_map(|d| p_ast.decls.get(d).name().as_ident())
+        .collect();
+    let mut answered = 0;
+    let mut found = false;
+    for old in namespaces {
+        let new = map.get(old).expect("retained namespace maps");
+        for &symbol in &names {
+            let key = DeclName::ident(symbol);
+            let Ok(before) = lookup_in_namespace(p_ast, NsRef::Real(old), key, cf) else {
+                continue;
+            };
+            let expected: BTreeSet<_> = before.decls().map(|d| p_ast.first(d)).collect();
+            let key = DeclName::ident(after.ast.symbols().intern(p_ast.symbols().as_str(symbol)));
+            let actual =
+                lookup_in_namespace(after.ast, NsRef::Real(new), key, &NsCounterfactual::NONE)
+                    .unwrap();
+            let actual: BTreeSet<_> = actual
+                .decls()
+                .map(|d| {
+                    p_ast.first(pre_image(d).unwrap_or_else(|| {
+                        panic!(
+                            "lookup of {} in {} found unmapped {} ({:?}), expected {expected:?}",
+                            p_ast.symbols().as_str(symbol),
+                            qualified_name(p_ast, old),
+                            qualified_name(after.ast, d),
+                            after.ast.decls.get(d).kind()
+                        )
+                    }))
+                })
+                .collect();
+            assert_eq!(actual, expected, "namespace lookup after requalified paste");
+            found |= !expected.is_empty();
+            answered += 1;
+        }
+    }
+    assert!(found, "each requalified paste must exercise a nonempty lookup");
+    answered
+}
+
+/// Reuse the same move families and exact paste builder. For a compiling
+/// plain paste, insert every admitted rooted qualifier in its moved extent.
+/// Check the written bindings and every answered namespace-view query in P″.
+#[test]
+fn generator_requalified_pastes_preserve_the_namespace_view() {
+    for triple in ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"] {
+        check_requalified_generator(triple);
+    }
+}
+
+fn check_requalified_generator(triple: &str) {
+    let target = format!("--target={triple}");
+    let mut opts = opts_with_extents();
+    opts.written_refs = true;
+    opts.pp_record = true;
+    let mut checked = [0; 2];
+    let mut bindings = 0;
+    let mut lookups = 0;
+    for unit in generated_units() {
+        let dir = Scratch::new(unit.name);
+        let main = dir.write("gen.cpp", unit.code);
+        let args =
+            ["-fsyntax-only", "-std=c++20", &target, main.to_str().unwrap()].map(str::to_owned);
+        let report = run_front_end("kiln++", &args, opts.clone(), |fe| {
+            let cfg = ExactPathConfig::from_front_end(fe);
+            for &source in unit.src_namespaces {
+                for &destination in unit.dst_namespaces {
+                    let openings = find_ns_openings(fe.ast, destination);
+                    for decl in direct_movable_members(fe.ast, fe.sm, source) {
+                        let target = NsRef::Real(openings[0]);
+                        let origin = NsRef::Real(fe.ast.enclosing_namespace(decl));
+                        let cf = NsCounterfactual {
+                            add: &[(target, decl)],
+                            remove: &[(origin, decl)],
+                            ..NsCounterfactual::NONE
+                        };
+                        for (edge, at_start) in [true, false].into_iter().enumerate() {
+                            let at = paste_offset_for_dst(fe.ast, fe.sm, &openings, at_start);
+                            let plain = build_move_edit(fe.ast, fe.sm, &main, decl, at);
+                            let mut qualified = plain.clone();
+                            let qualifiers = qualify_generated_paste(fe, &cf, &mut qualified);
+                            if qualifiers.is_empty() {
+                                continue;
+                            }
+                            let run = |edit| {
+                                run_exact_path(
+                                    fe.ast,
+                                    fe.sm,
+                                    &cfg,
+                                    "kiln++",
+                                    &args,
+                                    opts.clone(),
+                                    edit,
+                                    |_| (),
+                                )
+                            };
+                            match run(&plain) {
+                                Ok(r) if r.report.errors == 0 => {}
+                                Ok(_) | Err(ExactPathError::InvalidMove { .. }) => continue,
+                                Err(e) => panic!("plain paste in {}: {e}", unit.name),
+                            }
+                            let after = run_exact_path(
+                                fe.ast,
+                                fe.sm,
+                                &cfg,
+                                "kiln++",
+                                &args,
+                                opts.clone(),
+                                &qualified,
+                                |after| {
+                                    compare_requalified_view(
+                                        fe.ast,
+                                        after,
+                                        &qualifiers,
+                                        &cf,
+                                        &qualified.moves[0],
+                                    )
+                                },
+                            )
+                            .unwrap_or_else(|e| panic!("qualified paste in {}: {e}", unit.name));
+                            assert_eq!(after.report.errors, 0, "{:?}", after.report.first_error);
+                            lookups += after.report.value.unwrap();
+                            bindings += qualifiers.len();
+                            checked[edge] += 1;
+                        }
+                    }
+                }
+            }
+        })
+        .unwrap();
+        assert_eq!(report.errors, 0, "[{}] {:?}", unit.name, report.first_error);
+    }
+    eprintln!(
+        "Requalified generator for {triple} checked {checked:?} placements, {bindings} bindings and {lookups} lookups"
+    );
+    assert!(checked.into_iter().all(|count| count >= 6), "coverage at both paste edges");
+    assert!(bindings >= 12 && bindings >= checked.iter().sum::<usize>());
 }
 
 // ===========================================================================

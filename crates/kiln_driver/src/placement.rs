@@ -156,7 +156,7 @@ impl crate::front_end::FrontEnd<'_, '_> {
     }
 }
 
-fn source_instances(sm: &SourceManager, pp: &PpRecord) -> PlacementSources {
+pub(crate) fn source_instances(sm: &SourceManager, pp: &PpRecord) -> PlacementSources {
     let mut src = PlacementSources::default();
     if let Some(file) = pp.main_file() {
         src.files.entry(file).or_default().instances.push(sm.loc(file, 0));
@@ -212,7 +212,7 @@ fn condition_stack<'a>(
     std::iter::successors(paste_cond_at(sm, pp, base, at), move |&c| pp.enclosing(c))
 }
 
-fn is_live(sm: &SourceManager, pp: &PpRecord, base: Loc, at: Loc) -> bool {
+pub(crate) fn is_live(sm: &SourceManager, pp: &PpRecord, base: Loc, at: Loc) -> bool {
     condition_stack(sm, pp, base, at).all(|c| pp.cond(c).outcome() == CondOutcome::Taken)
 }
 
@@ -344,7 +344,7 @@ fn check_gap(
 /// Whether inserting a leading `\n` at `offset` would form a Phase-2 line
 /// splice with a trailing `\` (or trigraph `??/`), optionally followed by
 /// horizontal/vertical whitespace (` `, `\t`, `\v`, `\f`) and/or a lone `\r`.
-fn precedes_line_splice(text: &str, offset: usize, trigraphs: bool) -> bool {
+pub(crate) fn precedes_line_splice(text: &str, offset: usize, trigraphs: bool) -> bool {
     let mut prefix = &text.as_bytes()[..offset];
     if let Some(rest) = prefix.strip_suffix(b"\r") {
         prefix = rest;
