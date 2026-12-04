@@ -2303,22 +2303,25 @@ mod observed_directive_tests {
 
     #[test]
     fn observed_directives_expanded_pragma_digests_and_embedded_inactive() {
-        let run = |src: &str| -> Vec<ObservedDirective> {
+        let run = |src: &str, parser_pragmas: bool| -> Vec<ObservedDirective> {
             let sm = SourceManager::new();
             let fid = sm.add_virtual("main.cpp", src.to_owned()).unwrap();
             let interner = Interner::new();
             let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
             let mut opts = PpOptions::new(Std::Cxx20);
             opts.record_directives = true;
-            opts.parser_pragmas = true;
+            opts.parser_pragmas = parser_pragmas;
             let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
             pp.enter_main_file(fid);
             while !matches!(pp.next_item(), PpItem::Token(t) if t.kind == TokKind::Eof) {}
             pp.observed_directives().iter().filter(|e| e.file == fid).copied().collect()
         };
 
-        // LOW-1: shifting line number changes expanded `__LINE__` inside
-        // `#pragma clang attribute`, `#pragma omp`, and `#pragma clang loop`!
+        // LOW-1 + WP-4111: shifting line number changes expanded `__LINE__`
+        // inside pragmas that macro-expand under compilation (`clang attribute`,
+        // `clang loop`, `pack`), while `#pragma omp` is NOT macro-expanded under
+        // compilation without `-fopenmp` (so its digest stays equal there, and
+        // differs under `-E` / `parser_pragmas = false`).
         let body = concat!(
             "#define STR1(x) #x\n",
             "#define STR(x) STR1(x)\n",
@@ -2326,9 +2329,11 @@ mod observed_directive_tests {
             "#pragma clang attribute pop\n",
             "#pragma omp parallel num_threads(__LINE__)\n",
             "#pragma clang loop unroll_count(__LINE__)\n",
+            "#pragma pack(push, __LINE__)\n",
+            "#pragma pack(pop)\n",
         );
-        let a = run(body);
-        let b = run(&format!("\n\n{body}"));
+        let a = run(body, true);
+        let b = run(&format!("\n\n{body}"), true);
         let a_pragmas: Vec<u128> = a
             .iter()
             .filter(|e| e.kind == ObservedDirectiveKind::Pragma)
@@ -2339,18 +2344,27 @@ mod observed_directive_tests {
             .filter(|e| e.kind == ObservedDirectiveKind::Pragma)
             .map(|e| e.digest)
             .collect();
-        assert_eq!(a_pragmas.len(), 4);
-        assert_eq!(b_pragmas.len(), 4);
-        // `clang attribute push(...)`, `omp ...`, and `clang loop ...` all contain
-        // `__LINE__` and MUST produce different expanded-token digests; `pop` stays equal!
+        assert_eq!(a_pragmas.len(), 6);
+        assert_eq!(b_pragmas.len(), 6);
         assert_ne!(a_pragmas[0], b_pragmas[0], "clang attribute __LINE__ digest must differ");
         assert_eq!(a_pragmas[1], b_pragmas[1], "clang attribute pop digest must stay equal");
-        assert_ne!(a_pragmas[2], b_pragmas[2], "omp __LINE__ digest must differ");
+        assert_eq!(
+            a_pragmas[2], b_pragmas[2],
+            "omp without -fopenmp is not macro-expanded under parser_pragmas (WP-4111)"
+        );
         assert_ne!(a_pragmas[3], b_pragmas[3], "clang loop __LINE__ digest must differ");
+        assert_ne!(a_pragmas[4], b_pragmas[4], "pack __LINE__ digest must differ");
+        assert_eq!(a_pragmas[5], b_pragmas[5], "pack pop digest must stay equal");
+
+        // Under `-E` (`parser_pragmas = false`), `#pragma omp` IS macro-expanded
+        // (WP-4111), so shifting `__LINE__` changes its digest.
+        let e_a = run("#pragma omp parallel num_threads(__LINE__)\n", false);
+        let e_b = run("\n\n#pragma omp parallel num_threads(__LINE__)\n", false);
+        assert_ne!(e_a[0].digest, e_b[0].digest, "omp __LINE__ digest must differ under -E");
 
         // MED-2a: `#pragma pack(1)` embedded inside macro arguments (`IGN(...)`)
         // hits `pp_embedded_directive` and MUST be recorded with `active == false`.
-        let emb = run(concat!("#define IGN(x)\n", "IGN(\n", "#pragma pack(1)\n", ")\n",));
+        let emb = run(concat!("#define IGN(x)\n", "IGN(\n", "#pragma pack(1)\n", ")\n",), true);
         let p = emb
             .iter()
             .find(|e| e.kind == ObservedDirectiveKind::Pragma)
