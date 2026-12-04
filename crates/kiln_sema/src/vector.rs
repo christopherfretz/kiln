@@ -424,7 +424,7 @@ impl Sema<'_, '_> {
         for (i, arg) in args[1..].iter().enumerate() {
             let v = match arg {
                 AttrArg::Expr(e) => self.fold_int(*e),
-                AttrArg::Type(_) | AttrArg::Ident(..) => None,
+                AttrArg::Type(_) | AttrArg::Ident(..) | AttrArg::Availability(..) => None,
             };
             let Some(v) = v else {
                 let msg = self
@@ -472,7 +472,7 @@ impl Sema<'_, '_> {
         for (i, arg) in args.iter().enumerate() {
             let v = match arg {
                 AttrArg::Expr(e) => self.fold_int(*e).map(|v| (v, self.ast.exprs.get(*e).loc())),
-                AttrArg::Type(_) | AttrArg::Ident(..) => None,
+                AttrArg::Type(_) | AttrArg::Ident(..) | AttrArg::Availability(..) => None,
             };
             let Some((v, at)) = v else {
                 let msg = self
@@ -688,15 +688,20 @@ impl Sema<'_, '_> {
     }
 
     /// clang `warn_attribute_ignored_when_parsing_type` for each GNU
-    /// `mode` among `attrs`, the attributes of a type-id.
+    /// `mode`, `error` or `warning` among `attrs`, the attributes of a
+    /// type-id.
     pub(crate) fn warn_type_id_modes(&mut self, attrs: &[AttrId]) {
         for &a in attrs {
             let node = *self.ast.attrs.get(a);
-            if node.kind == AttrKind::MODE {
-                let msg =
-                    self.diag(DiagId::sema_attribute_ignored_parsing_type, node.loc).arg("'mode'");
-                self.emit(msg);
-            }
+            let shown = match node.kind {
+                AttrKind::MODE => "mode".to_owned(),
+                AttrKind::ERROR => self.error_attr_shown(&node),
+                _ => continue,
+            };
+            let msg = self
+                .diag(DiagId::sema_attribute_ignored_parsing_type, node.loc)
+                .arg(format!("'{shown}'"));
+            self.emit(msg);
         }
     }
 

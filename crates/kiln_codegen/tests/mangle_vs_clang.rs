@@ -47,21 +47,22 @@ fn corpus_dir() -> PathBuf {
 
 /// Kiln's names for every function and variable declared in `src`.
 fn kiln_names(src: &str, arch: Arch) -> Result<BTreeSet<String>, String> {
+    kiln_names_with_opts(src, arch, &ParseOptions::default(), 19)
+}
+
+fn kiln_names_with_opts(
+    src: &str,
+    arch: Arch,
+    opts: &ParseOptions,
+    mangle_compat: u32,
+) -> Result<BTreeSet<String>, String> {
     let sm = SourceManager::new();
     let file = sm.add_virtual("t.cpp", src.to_owned()).expect("location space");
     let interner = Arc::new(Interner::new());
     let sink = MemorySink::new();
     let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
     let target = Target::for_arch(arch);
-    let tu = parse_tu(
-        &sm,
-        &interner,
-        file,
-        &engine,
-        target,
-        &ParseOptions::default(),
-        ConstexprLimits::default(),
-    );
+    let tu = parse_tu(&sm, &interner, file, &engine, target, opts, ConstexprLimits::default());
     let errors: Vec<String> =
         sink.take().into_iter().filter(|d| d.level >= Level::Error).map(|d| d.message).collect();
     if !errors.is_empty() {
@@ -69,8 +70,7 @@ fn kiln_names(src: &str, arch: Arch) -> Result<BTreeSet<String>, String> {
     }
     let ast = &tu.ast;
     let mut names = BTreeSet::new();
-    // The oracle is clang 19 (member-like friend templates differ; WP-1146).
-    let anon = &mut mangle::AnonIds::new().with_clang_compat(19);
+    let anon = &mut mangle::AnonIds::new().with_clang_compat(mangle_compat);
     // A module interface unit's initializer (`_ZGI`).
     if let Some(u) = ast.modules.units.first()
         && u.kind.is_interface()
@@ -110,18 +110,7 @@ fn kiln_names(src: &str, arch: Arch) -> Result<BTreeSet<String>, String> {
     Ok(names)
 }
 
-/// The `_Z` symbols clang's IR for `file` names.
-fn clang_names(file: &Path, triple: &str) -> Option<Result<BTreeSet<String>, String>> {
-    let out = Command::new("clang++-19")
-        .args(["-S", "-emit-llvm", "-O0", "-std=c++26", "-fno-exceptions"])
-        .args([&format!("--target={triple}"), "-o", "-"])
-        .arg(file)
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return Some(Err(String::from_utf8_lossy(&out.stderr).into_owned()));
-    }
-    let ir = String::from_utf8_lossy(&out.stdout);
+fn extract_z_symbols(ir: &str) -> BTreeSet<String> {
     let mut names = BTreeSet::new();
     for (i, _) in ir.match_indices("@_Z") {
         let rest = &ir[i + 1..];
@@ -133,7 +122,47 @@ fn clang_names(file: &Path, triple: &str) -> Option<Result<BTreeSet<String>, Str
             names.insert(name.to_owned());
         }
     }
-    Some(Ok(names))
+    names
+}
+
+/// The `_Z` symbols clang's IR for `file` names.
+fn clang_names(file: &Path, triple: &str) -> Option<Result<BTreeSet<String>, String>> {
+    let out = Command::new("clang++-19")
+        .args(["-S", "-emit-llvm", "-O0", "-std=c++26", "-fno-exceptions"])
+        .args([&format!("--target={triple}"), "-o", "-"])
+        .arg(file)
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return Some(Err(String::from_utf8_lossy(&out.stderr).into_owned()));
+    }
+    Some(Ok(extract_z_symbols(&String::from_utf8_lossy(&out.stdout))))
+}
+
+/// The `_Z` symbols `compiler`'s IR for in-memory C++ `src` names; `None`
+/// when `compiler` is not installed.
+fn clang_names_src(
+    compiler: &str,
+    src: &str,
+    triple: &str,
+) -> Option<Result<BTreeSet<String>, String>> {
+    use std::io::Write;
+    let mut child = Command::new(compiler)
+        .args(["-x", "c++", "-S", "-emit-llvm", "-O0", "-std=c++26", "-fno-exceptions"])
+        .args([&format!("--target={triple}"), "-o", "-", "-"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .ok()?;
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(src.as_bytes());
+    }
+    let out = child.wait_with_output().ok()?;
+    if !out.status.success() {
+        return Some(Err(String::from_utf8_lossy(&out.stderr).into_owned()));
+    }
+    Some(Ok(extract_z_symbols(&String::from_utf8_lossy(&out.stdout))))
 }
 
 #[test]
@@ -338,6 +367,263 @@ int call_all() {
             );
             break;
         }
+    }
+}
+
+/// WP-4238:
+/// (a) Dependent and instantiation-dependent `noexcept(expr)` on function types
+///     mangles as `DO <expr> E` in every standard mode (C++11/14/17/20), while
+///     non-dependent `noexcept`/`noexcept(true)` emits `Do` only in C++17+.
+/// (b) `za(first<void(S::*)(), typename T::X>, void(S::*)())` and related
+///     instantiation-dependent alias-template substitution shapes match clang 22
+///     under `-fclang-compat=22` and clang 19 under `-fclang-compat=19`.
+#[test]
+fn wp4238_noexcept_pre_cxx17_compat() {
+    use kiln_lex::Std;
+
+    let src_noexcept = r"
+struct S {};
+struct A { static constexpr bool v = true; using X = int; };
+template <class U> struct Box {};
+template <class T, class U = int> using first = T;
+template <class T, class U> using outer = first<T, U>;
+template <class T, class U = void (*)() noexcept(T::v)> using def_exc = U;
+template <int N> void a(void (*)() noexcept(N)) {}
+template <int N> void a_ref(void (&)() noexcept(N)) {}
+template <int N> void a_mem(void (S::*)() noexcept(N)) {}
+template <int N> void a_same(void (*)() noexcept(N), void (*)() noexcept(N)) {}
+template <int N> void a_nd(void (*)() noexcept(true)) {}
+template <int N> void a_box(Box<void() noexcept(N)>, Box<void()>) {}
+template <class T> void n6(first<void (*)() noexcept(T::v), int>, void (*)()) {}
+template <class T> void n6_nested(outer<void (*)() noexcept(T::v), int>, void (*)()) {}
+template <class T> void n6_def(def_exc<T>, void (*)()) {}
+template <class T> void n6_nd(first<void (*)() noexcept, typename T::X>, void (*)()) {}
+template <class T> void n6_same(first<void (*)() noexcept(T::v), int>, void (*)() noexcept(T::v)) {}
+void use() {
+    void (*p)() noexcept = nullptr;
+    a<1>(nullptr);
+    a_ref<1>(*p);
+    a_mem<1>(nullptr);
+    a_same<1>(nullptr, nullptr);
+    a_nd<1>(nullptr);
+    a_box<1>({}, {});
+    n6<A>(nullptr, nullptr);
+    n6_nested<A>(nullptr, nullptr);
+    n6_def<A>(nullptr, nullptr);
+    n6_nd<A>(nullptr, nullptr);
+    n6_same<A>(nullptr, nullptr);
+}
+";
+    for std in [Std::Cxx11, Std::Cxx14] {
+        let opts22 = ParseOptions { std, clang_compat: 22, ..ParseOptions::default() };
+        let names = kiln_names_with_opts(src_noexcept, Arch::AArch64, &opts22, 22).expect("mangle");
+        for sym in [
+            "_Z1aILi1EEvPDOT_EFvvE",
+            "_Z5a_refILi1EEvRDOT_EFvvE",
+            "_Z5a_memILi1EEvM1SDOT_EFvvE",
+            "_Z6a_sameILi1EEvPDOT_EFvvEPDOT_EFvvE",
+            "_Z4a_ndILi1EEvPFvvE",
+            "_Z5a_boxILi1EEv3BoxIDOT_EFvvEES2_",
+            "_Z2n6I1AEvPDOsrT_1vEFvvEPFvvE",
+            "_Z9n6_nestedI1AEvPDOsrT_1vEFvvEPFvvE",
+            "_Z6n6_defI1AEvPDOsrT_1vEFvvEPFvvE",
+            "_Z5n6_ndI1AEvPFvvEPS1_",
+            "_Z7n6_sameI1AEvPDOsrT_1vEFvvEPDOsrS1_1vEFvvE",
+        ] {
+            assert!(names.contains(sym), "{std:?} c22 missing {sym}: {names:#?}");
+        }
+
+        let opts19 = ParseOptions { std, clang_compat: 19, ..ParseOptions::default() };
+        let n19 = kiln_names_with_opts(src_noexcept, Arch::AArch64, &opts19, 19).expect("mangle19");
+        for sym in [
+            "_Z1aILi1EEvPDOT_EFvvE",
+            "_Z5a_boxILi1EEv3BoxIDOT_EFvvEES2_",
+            "_Z2n6I1AEvPFvvES2_",
+            "_Z9n6_nestedI1AEvPFvvES2_",
+            "_Z6n6_defI1AEvPFvvES2_",
+            "_Z5n6_ndI1AEvPFvvES2_",
+            "_Z7n6_sameI1AEvPFvvEPDOsrT_1vEFvvE",
+        ] {
+            assert!(n19.contains(sym), "{std:?} c19 missing {sym}: {n19:#?}");
+        }
+    }
+    for std in [Std::Cxx17, Std::Cxx20] {
+        for compat in [22u32, 19] {
+            let opts = ParseOptions { std, clang_compat: compat, ..ParseOptions::default() };
+            let names =
+                kiln_names_with_opts(src_noexcept, Arch::AArch64, &opts, compat).expect("mangle");
+            for sym in [
+                "_Z1aILi1EEvPDOT_EFvvE",
+                "_Z5a_refILi1EEvRDOT_EFvvE",
+                "_Z5a_memILi1EEvM1SDOT_EFvvE",
+                "_Z6a_sameILi1EEvPDOT_EFvvES1_",
+                "_Z4a_ndILi1EEvPDoFvvE",
+                "_Z5a_boxILi1EEv3BoxIDOT_EFvvEES0_IFvvEE",
+                "_Z2n6I1AEvPDOsrT_1vEFvvEPFvvE",
+                "_Z9n6_nestedI1AEvPDOsrT_1vEFvvEPFvvE",
+                "_Z6n6_defI1AEvPDOsrT_1vEFvvEPFvvE",
+                "_Z5n6_ndI1AEvPDoFvvEPFvvE",
+                "_Z7n6_sameI1AEvPDOsrT_1vEFvvES3_",
+            ] {
+                assert!(names.contains(sym), "{std:?} c{compat} missing {sym}: {names:#?}");
+            }
+        }
+    }
+}
+
+/// WP-4238: Pre-C++17 redeclared function templates with differing parameter /
+/// return exception specs instantiate and mangle the most recent visible
+/// declaration at the point of specialization (and accept `k1<A>(&h)` /
+/// `k6<A>(&h)`).
+#[test]
+fn wp4238_redeclared_pre_cxx17_noexcept_compat() {
+    use kiln_lex::Std;
+
+    let src_redecl = r"
+struct A { static constexpr bool v = true; };
+void g() noexcept {}
+void h() {}
+
+template<class T> void k1(void(*)() noexcept(T::v));
+template<class T> void k1(void(*)()) {}
+
+template<class T> void k2(void(*)());
+template<class T> void k2(void(*)() noexcept(T::v)) {}
+
+template<class T> void k3(void(*)() noexcept(T::v));
+template<class T> void k3(void(*)());
+template<class T> void k3(void(*)() noexcept(T::v)) {}
+
+template<class T> void k4(void(*)() noexcept(T::v));
+void use_k4_mid() { k4<A>(&g); }
+template<class T> void k4(void(*)()) {}
+
+template<class T> void k6(void(*)() noexcept(T::v)) {}
+template<class T> void k6(void(*)());
+
+template<class T> void k7(void(*)()) {}
+template<class T> void k7(void(*)() noexcept(T::v));
+
+template<class T> auto r1() -> void(*)() noexcept(T::v);
+template<class T> auto r1() -> void(*)() { return nullptr; }
+
+template<class T> auto r2() -> void(*)();
+template<class T> auto r2() -> void(*)() noexcept(T::v) { return nullptr; }
+
+void use() {
+    k1<A>(&g);
+    k1<A>(&h);
+    k2<A>(&g);
+    k3<A>(&g);
+    k4<A>(&g);
+    k6<A>(&g);
+    k6<A>(&h);
+    k7<A>(&g);
+    (void)r1<A>();
+    (void)r2<A>();
+}
+";
+    for std in [Std::Cxx11, Std::Cxx14] {
+        for compat in [22u32, 19] {
+            let opts = ParseOptions { std, clang_compat: compat, ..ParseOptions::default() };
+            let names =
+                kiln_names_with_opts(src_redecl, Arch::AArch64, &opts, compat).expect("redecl");
+            for sym in [
+                "_Z2k1I1AEvPFvvE",
+                "_Z2k2I1AEvPDOsrT_1vEFvvE",
+                "_Z2k3I1AEvPDOsrT_1vEFvvE",
+                "_Z2k4I1AEvPDOsrT_1vEFvvE",
+                "_Z2k6I1AEvPFvvE",
+                "_Z2k7I1AEvPDOsrT_1vEFvvE",
+                "_Z2r1I1AEPFvvEv",
+                "_Z2r2I1AEPDOsrT_1vEFvvEv",
+            ] {
+                assert!(names.contains(sym), "{std:?} c{compat} missing {sym}: {names:#?}");
+            }
+        }
+    }
+}
+
+/// WP-4238: Instantiation-dependent non-dependent alias-template substitution
+/// shapes (`za`, `ze` written class-template defaults, redeclared alias sugar)
+/// match clang 22 under `-fclang-compat=22` and clang 19 under
+/// `-fclang-compat=19`.
+#[test]
+fn wp4238_alias_subst_compat() {
+    let src_alias = r"
+struct S {};
+struct HasX { using X = int; };
+template <typename A, typename B = int> struct Two {};
+template <typename A, typename B = int, typename C = double> struct Three {};
+namespace Ns { template <typename A, typename B = int> struct Two {}; }
+template <typename A, typename B> using first = A;
+template <typename A, typename B> using outer = first<A, B>;
+template <typename B> using always_mptr = void (S::*)();
+template <typename T> void za(first<void(S::*)(), typename T::X>, void(S::*)()) {}
+template <typename T> void za_fn(first<void(*)(), typename T::X>, void(*)()) {}
+template <typename T> void za_sp(first<S*, typename T::X>, S*) {}
+template <typename T> void za_md(first<int S::*, typename T::X>, int S::*) {}
+template <typename T> void za_fsub(first<void(S::*)(), typename T::X>, void(*)()) {}
+template <typename T> void za_body(always_mptr<typename T::X>, void(S::*)()) {}
+template <typename T> void ze(first<Two<char>, typename T::X>, Two<char>) {}
+template <typename T> void ze_multi(first<Three<char>, typename T::X>, Three<char>) {}
+template <typename T> void ze_nested(outer<Two<char>, typename T::X>, Two<char>) {}
+template <typename T> void ze_ns(first<Ns::Two<char>, typename T::X>, Ns::Two<char>, Ns::Two<int>) {}
+template <typename T> void z_redecl1(first<void(S::*)(), typename T::X>, void(S::*)());
+template <typename T> void z_redecl1(void(S::*)(), void(S::*)()) {}
+template <typename T> void z_redecl2(void(S::*)(), void(S::*)());
+template <typename T> void z_redecl2(first<void(S::*)(), typename T::X>, void(S::*)()) {}
+void use() {
+    za<HasX>(nullptr, nullptr);
+    za_fn<HasX>(nullptr, nullptr);
+    za_sp<HasX>(nullptr, nullptr);
+    za_md<HasX>(nullptr, nullptr);
+    za_fsub<HasX>(nullptr, nullptr);
+    za_body<HasX>(nullptr, nullptr);
+    ze<HasX>({}, {});
+    ze_multi<HasX>({}, {});
+    ze_nested<HasX>({}, {});
+    ze_ns<HasX>({}, {}, {});
+    z_redecl1<HasX>(nullptr, nullptr);
+    z_redecl2<HasX>(nullptr, nullptr);
+}
+";
+    let opts22 = ParseOptions { clang_compat: 22, ..ParseOptions::default() };
+    let n22 = kiln_names_with_opts(src_alias, Arch::AArch64, &opts22, 22).expect("mangle 22");
+    for sym in [
+        "_Z2zaI4HasXEvM1SFvvEMS1_FvvE",
+        "_Z5za_fnI4HasXEvPFvvEPS1_",
+        "_Z5za_spI4HasXEvP1SPS1_",
+        "_Z5za_mdI4HasXEvM1SiMS1_i",
+        "_Z7za_fsubI4HasXEvM1SFvvEPS2_",
+        "_Z7za_bodyI4HasXEvM1SFvvEMS1_FvvE",
+        "_Z2zeI4HasXEv3TwoIcES2_",
+        "_Z8ze_multiI4HasXEv5ThreeIcES2_",
+        "_Z9ze_nestedI4HasXEv3TwoIcES2_",
+        "_Z5ze_nsI4HasXEvN2Ns3TwoIcEES3_NS2_IiiEE",
+        "_Z9z_redecl1I4HasXEvM1SFvvES3_",
+        "_Z9z_redecl2I4HasXEvM1SFvvEMS1_FvvE",
+    ] {
+        assert!(n22.contains(sym), "compat 22 missing {sym}: {n22:#?}");
+    }
+
+    let opts19 = ParseOptions { clang_compat: 19, ..ParseOptions::default() };
+    let n19 = kiln_names_with_opts(src_alias, Arch::AArch64, &opts19, 19).expect("mangle 19");
+    for sym in [
+        "_Z2zaI4HasXEvM1SFvvES3_",
+        "_Z5za_fnI4HasXEvPFvvES2_",
+        "_Z5za_spI4HasXEvP1SS2_",
+        "_Z5za_mdI4HasXEvM1SiS2_",
+        "_Z7za_fsubI4HasXEvM1SFvvEPFvvE",
+        "_Z7za_bodyI4HasXEvM1SFvvEMS1_FvvE",
+        "_Z2zeI4HasXEv3TwoIciES2_",
+        "_Z8ze_multiI4HasXEv5ThreeIcidES2_",
+        "_Z9ze_nestedI4HasXEv3TwoIciES2_",
+        "_Z5ze_nsI4HasXEvN2Ns3TwoIciEES3_NS2_IiiEE",
+        "_Z9z_redecl1I4HasXEvM1SFvvES3_",
+        "_Z9z_redecl2I4HasXEvM1SFvvES3_",
+    ] {
+        assert!(n19.contains(sym), "compat 19 missing {sym}: {n19:#?}");
     }
 }
 
@@ -695,4 +981,134 @@ int entry() { return rrec<int>(); }
         hashed_suppressed, hashed_unsuppressed,
         "KilnHashed sub-mangler lost `suppressed`: both hashed to {hashed_suppressed}"
     );
+}
+
+/// WP-4292 (spec/abi.md §8.15): two-TU symbol pair for an out-of-line tag
+/// definition of an entity declared in an inline namespace.
+///
+/// A TU seeing only the forward declaration emits/references `_Z3apiPN1L2v11CE`
+/// (with `v1`), while a TU seeing the out-of-line definition `struct L::C {};`
+/// emits `_Z3apiPN1L1CE` (without `v1`), matching `clang++-19` and
+/// `clang++-22`.
+#[test]
+fn out_of_line_inline_ns_tag_two_tu_symbol_pair() {
+    let fwd_tu = r"
+namespace L {
+inline namespace v1 {
+struct C;
+}
+}
+void api(L::C*);
+void call(L::C* p) { api(p); }
+";
+    let def_tu = r"
+namespace L {
+inline namespace v1 {
+struct C;
+}
+}
+struct L::C {};
+void api(L::C*) {}
+";
+    for &(triple, arch) in TRIPLES {
+        let fwd_kiln = kiln_names(fwd_tu, arch).expect("parse and mangle fwd_tu");
+        assert!(
+            fwd_kiln.contains("_Z3apiPN1L2v11CE"),
+            "fwd_tu [{triple}]: kiln expected _Z3apiPN1L2v11CE, got {fwd_kiln:#?}"
+        );
+        assert!(
+            !fwd_kiln.contains("_Z3apiPN1L1CE"),
+            "fwd_tu [{triple}]: kiln unexpectedly emitted _Z3apiPN1L1CE in {fwd_kiln:#?}"
+        );
+        assert!(
+            fwd_kiln.contains("_Z4callPN1L2v11CE"),
+            "fwd_tu [{triple}]: kiln expected _Z4callPN1L2v11CE, got {fwd_kiln:#?}"
+        );
+
+        let def_kiln = kiln_names(def_tu, arch).expect("parse and mangle def_tu");
+        assert!(
+            def_kiln.contains("_Z3apiPN1L1CE"),
+            "def_tu [{triple}]: kiln expected _Z3apiPN1L1CE, got {def_kiln:#?}"
+        );
+        assert!(
+            !def_kiln.contains("_Z3apiPN1L2v11CE"),
+            "def_tu [{triple}]: kiln unexpectedly emitted _Z3apiPN1L2v11CE in {def_kiln:#?}"
+        );
+
+        for compiler in ["clang++-19", "clang++-22"] {
+            let Some(fwd_c) = clang_names_src(compiler, fwd_tu, triple) else {
+                if compiler == "clang++-19" {
+                    assert!(
+                        std::env::var("KILN_REQUIRE_LLVM").as_deref() != Ok("1"),
+                        "clang++-19 not found and KILN_REQUIRE_LLVM=1"
+                    );
+                }
+                eprintln!("{compiler} not found; skipping {compiler} check for [{triple}]");
+                continue;
+            };
+            let fwd_c = fwd_c.unwrap_or_else(|e| panic!("{compiler} [{triple}] fwd_tu: {e}"));
+            assert!(
+                fwd_c.contains("_Z3apiPN1L2v11CE") && !fwd_c.contains("_Z3apiPN1L1CE"),
+                "{compiler} [{triple}] fwd_tu: expected _Z3apiPN1L2v11CE only, got {fwd_c:#?}"
+            );
+
+            let def_c = clang_names_src(compiler, def_tu, triple)
+                .expect("compiler available")
+                .unwrap_or_else(|e| panic!("{compiler} [{triple}] def_tu: {e}"));
+            assert!(
+                def_c.contains("_Z3apiPN1L1CE") && !def_c.contains("_Z3apiPN1L2v11CE"),
+                "{compiler} [{triple}] def_tu: expected _Z3apiPN1L1CE only, got {def_c:#?}"
+            );
+        }
+    }
+}
+
+/// WP-4292 (spec/abi.md §8.15): intentional in-TU before-the-definition
+/// difference from clang.
+///
+/// When `void before_def(L::C*) {}` is defined before `struct L::C {};` in the
+/// same TU, clang mangles at first emission or use and emits
+/// `_Z10before_defPN1L2v11CE`, whereas kiln mangles after the whole TU is
+/// parsed and emits `_Z10before_defPN1L1CE`.
+#[test]
+fn out_of_line_inline_ns_tag_before_def_in_tu() {
+    let src = r"
+namespace L {
+inline namespace v1 {
+struct C;
+}
+}
+void before_def(L::C*) {}
+struct L::C {};
+";
+    for &(triple, arch) in TRIPLES {
+        let ours = kiln_names(src, arch).expect("parse and mangle before_def");
+        assert!(
+            ours.contains("_Z10before_defPN1L1CE"),
+            "[{triple}]: kiln expected _Z10before_defPN1L1CE, got {ours:#?}"
+        );
+        assert!(
+            !ours.contains("_Z10before_defPN1L2v11CE"),
+            "[{triple}]: kiln unexpectedly emitted _Z10before_defPN1L2v11CE in {ours:#?}"
+        );
+
+        for compiler in ["clang++-19", "clang++-22"] {
+            let Some(theirs) = clang_names_src(compiler, src, triple) else {
+                if compiler == "clang++-19" {
+                    assert!(
+                        std::env::var("KILN_REQUIRE_LLVM").as_deref() != Ok("1"),
+                        "clang++-19 not found and KILN_REQUIRE_LLVM=1"
+                    );
+                }
+                eprintln!("{compiler} not found; skipping {compiler} check for [{triple}]");
+                continue;
+            };
+            let theirs = theirs.unwrap_or_else(|e| panic!("{compiler} [{triple}] before_def: {e}"));
+            assert!(
+                theirs.contains("_Z10before_defPN1L2v11CE")
+                    && !theirs.contains("_Z10before_defPN1L1CE"),
+                "{compiler} [{triple}] before_def: expected _Z10before_defPN1L2v11CE only, got {theirs:#?}"
+            );
+        }
+    }
 }

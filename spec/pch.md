@@ -127,7 +127,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 243)
+u32 FORMAT_VERSION                      little-endian (now 246)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -189,7 +189,18 @@ per-key account metadata in `WrittenRefsSection` plus `HeadBuild::region_spans`
 the four-way state census (`entity`, `ambient`, `order`, `diag`).
 Version 243 (WP-4263 Stage 1) adds `TemplateTables::anon_window_tags`
 (`ColdMap<DeclId, ListId>`).
-Version 244 (WP-4263 Stage 2) adds `InstState::anon_window`
+
+Version 244 (WP-4308) adds the `sema_duplicate_attribute` diagnostic id
+(GNU `error` / `warning` kept as an `ErrorAttr`; the attribute itself
+travels in the attribute arena like any other).
+
+Version 245 (WP-4290) adds the `QualStep::AnonRecord` route step for
+transparent anonymous-union and anonymous-struct members.
+
+Version 246 (WP-4305 + WP-4306) carries the `availability` attribute
+(`AttrKind::AVAILABILITY` and its argument list) and its diagnostic ids.
+
+Version 249 (WP-4263 Stage 2 placeholder) adds `InstState::anon_window`
 (`AnonWindowGraph`: request edges, pins, seeds, tag sets, and deferred vtable
 requesters) so tag propagation continues identically across PCH boundaries
 (`reproducible::anon_window_tags_round_trip`).

@@ -45,6 +45,8 @@ pub use pch_snapshot::{phase_report, process_started};
 mod placement;
 pub use placement::{Placement, PlacementReason, placement_admissible};
 pub mod pp_cmd;
+mod requal;
+pub use requal::{RequalReason, RequalSession, requal_admissible, respell_admissible};
 pub mod rsp;
 pub mod sanitize;
 pub mod scan_deps;

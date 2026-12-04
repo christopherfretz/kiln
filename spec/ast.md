@@ -2231,8 +2231,9 @@ architecture enforcing **Invariant I**:
   - **Rules A-sample, A-equal, A-inert (`Ambient` funnel, `crates/kiln_sema/src/ambient.rs`):**
     - *Funnel & epoch:* every ambient `Sema` field (`pack`, `ms_struct_pragma`,
       `fp_pragma`, `vis_stack`, `pragma_attrs` with macro-expanded token
-      digests, `clang_sections`, `weak_pending`, `extname_pending`,
-      `reverted_traits`, `glibc_float128_alias`, `module_ambient`) lives
+      digests, `clang_sections`, `optimize_off`, `weak_pending`,
+      `extname_pending`, `reverted_traits`, `glibc_float128_alias`,
+      `module_ambient`) lives
       privately behind `Ambient`; every mutation passes through
       `Sema::ambient_mut()` and bumps `Ambient::epoch`. A debug assertion
       verifies that `INERT` pragma events never move the ambient epoch.
@@ -2251,9 +2252,17 @@ architecture enforcing **Invariant I**:
       `glibc_float128_alias`, or a late-parsed pragma leaking out of a class
       body), `run_exact_path` refuses with
       `InvalidMoveReason::MovedDeclChangesAmbientState { field: AmbientField }`.
-    - *`ORDERED` pragmas:* `#pragma weak` and `#pragma redefine_extname` are
-      recorded in TU translation order; crossing one or naming a declared
-      identifier of a moved declaration refuses with
+    - *`ORDERED` pragmas:* `#pragma weak`, `#pragma redefine_extname`, and
+      `#pragma unused(...)` whenever any target does not resolve to a parameter
+      or non-`extern` function-local declaration (including all namespace-scope
+      pragmas and in-function / inline-member-body / lambda-initializer pragmas
+      referencing namespace-scope, block-scope `extern`, or undeclared names)
+      are recorded in TU translation order; in-function `#pragma unused(...)`
+      whose targets all resolve to parameters or non-`extern` function-local
+      declarations are not recorded so they do not refuse unrelated
+      namespace-scope moves. Crossing an `ORDERED` pragma, containing one
+      inside a moved declaration, or naming a declared identifier of a moved
+      declaration refuses with
       `InvalidMoveReason::OrderedPragmaConflict { pragma, targets }`.
   - **Rule A-chain (enclosing lexical context + module region):**
     For every `MovedDecl`, Kiln walks outwards through `ast.decls.lexical_ctx`
@@ -2611,6 +2620,91 @@ See `crates/kiln_driver/tests/placement.rs` for boundary, comment,
 directive, macro, guard, inclusion and inactive conditional cases. The
 exact-path certification counterpart to the inactive-paste test awaits
 WP-3994.
+
+##### Namespace qualifier edits at a written site (WP-4047, WP-4068, WP-4069, WP-4309)
+
+`kiln_driver::RequalSession::new(ast, sm, pp, cf)` uses the original
+unit's written references, source, preprocessing record and a proposed
+namespace view. `requal_admissible(&session, row, target, rooted)` checks
+an insertion before an unqualified name. `respell_admissible(&session,
+row, replaced, target, rooted)` replaces the first `replaced` named
+components of a qualified name. Its domain includes declarative rows
+such as using-declarators and explicit-specialization targets. Both take
+a target namespace `NsRef` and return the named components to write,
+with a leading `::` when `rooted` is true. A zero-component replacement
+with the translation unit as target and `rooted == false` tests the
+existing spelling. The terminal identifier and any components beyond
+`replaced` are retained. The target path is the named namespace chain
+from the translation unit, with aliases resolved.
+
+For a class-head name, request an unrooted spelling so the query checks
+that spelling in its written context. Clang 19 and 22 accept
+`struct ::N::S {}` for an earlier declaration of `N::S`. GCC 16.1
+rejects the rooted form and accepts `struct N::S {}`.
+
+For a move with a known paste, `RequalSession::with_placements` accepts
+the original-unit locations of the pastes. Each is checked by
+`placement_admissible` against the destination opening. A query refuses
+if the relative order of an addition and the use can affect its answer
+and the session has no exact position for that addition. A fresh
+namespace can be placed in its nearest existing parent's opening when
+all declarations supplied for its subtree share one known paste point.
+The underlying cut and paste must have reliable preprocessing
+evidence. Cutting text from a buffer with multiple entered instances
+gives `NoEvidence`. At the same offset in kept text, the paste precedes
+the qualifier edit. If both are insertions, supply one edit containing
+the pasted text followed by the qualifier.
+
+The query checks preprocessing at the real edit offset in the unique
+live file instance. A component to be written that is an active macro
+gives `QualifierIsMacro(component)`. A written name inside an invocation
+gives `InsideMacroInvocation`. Between the first and last token of the
+written name, including its `::` tokens, a comment or a phase-two line
+splice gives `TriviaInExtent`. Ordinary whitespace is allowed. Adding or
+removing a leading `::` gives `QualifierGlues` when the preceding token
+could attach to the new spelling or merge with its first token. The
+boundary check uses preprocessing tokens, skipping comments.
+The trivia check includes the terminal identifier when lookup is for a
+prefix row.
+The query requires exact-site evidence and can give `NoEvidence`. It
+does not compare macro state across possible paste positions.
+
+Lookup of the proposed spelling uses the namespace world after the
+supplied edits and only declarations visible at the site. Relative
+paths start in the written lookup context. Using-directives, aliases and
+inline namespaces participate in the lookup. The terminal must find the
+same unambiguous set of declarations as the original spelling, including
+overload candidates, as tested before overload resolution. A change gives
+`QualifierUnstable`. For a qualified redeclaration, specialization,
+friend function or class-template friend, the named namespace must
+contain the entity in its own declarations or its inline namespace
+set. A using-directive can make a name visible without making it
+available for a redeclaration there. The lexical namespace of a
+qualified redeclaration or specialization must also enclose the named
+namespace. An unqualified redeclaration must name a member of its own
+namespace. A kept unqualified explicit specialization can name a
+primary template in that namespace's inline set (WP-4392). Qualified
+explicit specializations through an inline parent must use a non-rooted
+qualifier for a class, and must name a namespace distinct from the
+lexical namespace for a class or variable. These restrictions cover
+forms accepted by Clang and rejected by GCC.
+These checks can also give `QualifierUnstable`. Dependent
+names, class-member paths, and source forms without sufficient lookup
+evidence are refused. A recorded associated set can affect a call even
+when ordinary lookup supplied the winner. The query also refuses a
+rewrite that could enable ADL and did not originally have an associated
+set.
+
+For an unqualified elaborated type, adding a qualifier gives
+`DeclaresTag` if the written use introduced the tag. When all
+declarations of the found tag are moved elaborated uses, the refusal is
+`FindsMovedTag`. Keeping the spelling can still be checked. For a
+declaring elaborated specifier with no written reference,
+`RequalSession::tag_refusal_at` reads the separate tag evidence using
+the file location. Missing tag evidence gives `NoEvidence`. The exact
+path certifies the program produced by applying all of the proposed
+edits, including effects on preprocessing
+and declaration identity.
 
 ### 4.4 Redeclaration chains
 `RedeclGroup { first: DeclId, latest: DeclId, definition: Option<DeclId> }`
@@ -5989,12 +6083,39 @@ Stage-3 recording sites (WP-1932; all in `kiln_parse`, entries made by
   check (`Sema::designated_field`'s caller in `kiln_sema::init`) patches
   it once it finds the member in the aggregate's class
   (`resolve_written_designator`, the second sema exception: the
-  aggregate is known only there). The last patch wins: a member of an
+  aggregate is known only there). Outside instantiation
+  (`inst.stack.is_empty()`), the last patch wins: a member of an
   anonymous union or struct is the member named
   ([class.union.anon]/1), not the anonymous member that contains it,
-  and in overload resolution the chosen candidate's check runs last. A
-  designator of a dependent aggregate in a pattern stays `DEPENDENT`;
-  one naming no member stays `UNRESOLVED`;
+  and in overload resolution the chosen candidate's check runs last; a
+  designator of a dependent aggregate or dependent initializer keeps its
+  main entry `DEPENDENT`, and one naming no member stays `UNRESOLVED`.
+  During template instantiation (`!inst.stack.is_empty()`, WP-4256), a
+  `DEPENDENT` designator records its per-instantiation outcome
+  (`resolve_written_designator`, `note_written_spec_designator`;
+  §18.9.4): when resolving through an anonymous union or struct member
+  path, `resolve_written_designator` records only once `direct` is true,
+  so only the innermost named member (`Field`) gets the row (never an
+  intermediate anonymous member), with `naming_class` set to its
+  enclosing aggregate record; resolved designators record `SpecRef`
+  (`spec=`) rows in ordinary template instantiations (including
+  `requires`-expression requirements outside a key scope), keyed
+  `SubstRef` (`key=`) rows under an active key scope (such as
+  `PartialMatch`), or in-place resolution during a current-instantiation
+  rebuild (`resolve_written_ci_name`); designators whose initializer
+  remains dependent after substitution (e.g. inside a generic lambda
+  body or a pending/dependent braced non-type template argument) record
+  `SUBST_DEPENDENT` keyed rows under an active key scope, or
+  `NotReached` marks during an `EmptySweep` of an empty pack expansion;
+  on failure (`note_written_spec_designators_failed` /
+  `note_written_spec_init_list_designators_failed`), SFINAE contexts
+  (including partial-specialization deduction and failing
+  `requires`-expression requirements) add no `SpecRef` row and
+  explicitly poison any active key scope (`key_scope_poison`), while
+  hard non-SFINAE errors record `(unresolved)` (`REF_UNRESOLVED`,
+  `entity = None`) `SpecRef` rows (and poison any active key scope); and
+  a missing pattern entry triggers a `SpecMiss` backstop
+  (`note_written_spec_miss`);
 - offsetof member-designators (`Sema::act_on_builtin_offsetof`, a
   sema site: only member lookup knows the member), role `designator`:
   each member name of `__builtin_offsetof(T, a.b[i].c)` and of the
@@ -6668,7 +6789,7 @@ a separate table: the main table keeps one entry per written name.
   | field | type | meaning |
   |---|---|---|
   | `entry` | `WrittenRefId` (4) | the pattern's main-table entry: `DEPENDENT`, no entity; or a member qualifier's component the definition resolved and the instantiation looked up again in the object's class (below) |
-  | `spec` | `DeclId` (4) | the specialization whose instantiation resolved the name (§18.9.2) |
+  | `spec` | `DeclId` (4) | the specialization whose instantiation resolved the name, or the enclosing non-template function for an expansion statement inside one (§18.9.2) |
   | `entity` | `Option<DeclId>` (4) | what the name denotes there, as §18.2's `entity` (a function template's specialization, a class's first declaration, ...); `None`: unresolved (§18.9.3) |
   | `found` | `Option<DeclId>` (4) | what lookup found, when it differs from `entity` (the template of a specialization) |
   | `adl` | `Option<AdlSetId>` (4) | a dependent unqualified call's associated set in this specialization (§18.7.4), interned with the main table's sets |
@@ -6795,8 +6916,10 @@ a separate table: the main table keeps one entry per written name.
   (`Substituter::redecl_written_types` over `other_redecls`, each a
   SFINAE-quiet pass: a failure drops what it recorded and notes a
   miss), keyed by the member, the function template specialization or
-  the static data member. A variable template's specialization does the
-  same for the template's other declarations (`template <class T>
+  the static data member. The pass includes declarations in other openings
+  of the same namespace (WP-4375) and through linkage and export
+  declarations in that scope (WP-4389). A variable template's specialization
+  does the same for the template's other declarations (`template <class T>
   extern typename T::Y vt;` and its definition each get a row), and a
   member variable template's out-of-line definition for its type and
   array bound (keyed by the member's specialization; the in-class
@@ -7072,6 +7195,21 @@ instantiation stack (§8.4) from the innermost frame:
   template of a class template partial specialization
   (`PS<char, int>::g<...>`);
 
+- an expansion statement (`template for`, [stmt.expand], WP-4313): inside a
+  template instantiation (function template, member function of a class
+  template specialization, generic lambda's call operator) each element's
+  expansion already runs under that instantiation's frame, so dependent
+  operators, calls, members, and nested types in the pattern body record
+  their `SpecRef` rows (one per distinct resolution across elements) under
+  that specialization; inside a non-template function (including an
+  explicit specialization or non-generic lambda), where expansion runs
+  outside any template instantiation frame, `Substituter::expansion_element`
+  sets `spec_key` to the enclosing function at the current frame depth so
+  each element's resolutions are keyed to that function (zero `spec-miss`),
+  while nested template instantiations, concepts, partial specializations,
+  and generic lambdas inside the body keep their own keys (`expansion-stmt.cpp`);
+  the coroutine whose body holds the expansion keeps its own implicit suspends
+  in the main table (`expansion-stmt-coroutine.cpp`);
 - a name in a constraint, resolved by satisfaction
   ([temp.constr.atomic]/3: the atomic constraint's expression
   substituted with the satisfying arguments; [temp.constr.sat]): the
@@ -7411,7 +7549,41 @@ in the keyed table, under its `PartialMatch` key (§18.14).
   `ttp_nttp_type`), and a function or deduction-guide template's
   deferred `explicit(expr)` (`finish_function_spec_explicit`) route
   through `Substituter::ty` / `Substituter::expr` as anywhere, keyed by
-  `written_spec_key` / `set_spec_key` per §18.9.2 (WP-3743).
+  `written_spec_key` / `set_spec_key` per §18.9.2 (WP-3743), except that
+  for an active `PartialSpecDeduction`'s own template-template parameter
+  head (`is_active_partial_deduction`), `ttp22_nttp_type` and
+  `ttp_nttp_type` do not override `spec_key` and instead route rows into
+  the owning `PartialMatch` key scope (§18.14.3, WP-4255).
+- **Dependent field designators** (WP-4256). Dependent `RefRole::Designator`
+  entries are looked up by their written identifier location via
+  `WrittenRefs::designator_at(loc)` (registered at parse time by
+  `defer_designator` and repopulated on BMI declaration-image import in
+  `bmi_image/refs.rs` for imported `REF_DEPENDENT` `Designator` entries,
+  without a `PatternNode` variant). During instantiation
+  (`!inst.stack.is_empty()` and `key_scopes.image_builds == 0`),
+  `init.rs` calls `resolve_written_designator` (`written_refs.rs`),
+  which delegates to `note_written_spec_designator` (`written_specs.rs`)
+  only when `direct` is true so an anonymous union/struct member path
+  records only the innermost named `Field` (with `naming_class` set to
+  its aggregate record): resolving in place during a
+  current-instantiation rebuild (`resolve_written_ci_name`), else pushing
+  a `SpecRef` and/or keyed `SubstRef` row via `push_written_spec`.
+  Designator lookup and aggregate failures in `init.rs` call
+  `note_written_spec_designators_failed` /
+  `note_written_spec_init_list_designators_failed`, which poison any
+  active key scope under SFINAE (recording no `SpecRef` row) and push an
+  `(unresolved)` `SpecRef` row (plus key-scope poisoning) on hard
+  non-SFINAE errors; a missing pattern entry notes a `SpecMiss` backstop
+  when pattern nodes are recorded and either a field resolved or the
+  context is non-SFINAE. Designated initializers left still dependent
+  after substitution (`dependent_init_list_in` in `templ/actions.rs`,
+  pending/dependent braced NTTP arguments in `templ/args.rs`) call
+  `note_written_spec_designator_dependent` /
+  `note_written_spec_init_list_expr_dependent` ->
+  `note_keyed_designator_still_dependent` (`written_keys.rs`), pushing a
+  `SUBST_DEPENDENT` keyed row when a key scope owns the lookup or
+  marking `NotReached` via `key_scope_mark_empty_sweep` during an
+  `EmptySweep`.
 
 - **Misses** (WP-3919). Each covered recording site (§18.9.1
   "Completeness") notes a `SpecMiss { spec, at }` (`spec_misses()`,
@@ -9670,9 +9842,38 @@ is still dependent, `SUBST_DEPENDENT` with no entity.
 
 Under a key, an entry has a row when its name bound during the key's
 substitution; an entry the substitution did not reach, or whose name
-did not bind, has none. A name that resolves to nothing fails the
-substitution (§18.14.3), so a committed key of the kinds other than
-`Satisfaction` has no unresolved row.
+did not bind, has none. A non-expanded keyed row qualifies to bind its
+pattern entry for close accounting (§18.14.11) when `entity.is_some()` or
+its flags include `SPEC_BUILTIN`, `SUBST_DEPENDENT`, or `REF_UNRESOLVED`.
+A name that resolves to nothing fails the substitution (§18.14.3), so a
+committed key of the kinds other than `Satisfaction` carries an unresolved
+row (`entity: None`, `REF_UNRESOLVED`, printed `(unresolved)`) only for a
+failing name written in a requirement (or requires-parameter) of a
+`requires`-expression: a failing requirement evaluates the
+`requires`-expression to `false` without failing the enclosing
+substitution, and requirements after the first failing requirement are
+never reached and stay rowless (WP-4254). When a found variable
+template's template-id fails to specialize inside a requirement, it
+likewise records `(unresolved)` on that variable template entry, following
+the convention for failed calls; when a qualifier names a non-class, the
+bound qualifier prefix is recorded and the terminal name is marked
+`(unresolved)` per the same convention. Return-type-requirement
+type-constraint arguments (`{ x } -> C<args>`) substitute under a
+`RequirementInstantiation` SFINAE frame, so non-name failures (such as
+`void&` or `int&*`) settle the requirement without poisoning the key while
+name failures follow the requirement rules above. Fail-closed: sites that
+fail inside a requirement without recording rows for their bound qualifier
+prefix or failing name — such as a dependent template-template argument
+(`TemplateName::DependentIdentifier`), a pseudo-destructor, a reflection
+operand, a qualified member conversion-function-id, a member-qualifier
+root relook, an implicit dependent member qualifier, an ambiguous
+occurrence choice, or a bound qualifier prefix that still holds an
+unsubstituted component (such as a member-rooted qualifier before relook)
+— explicitly poison the enclosing key scope (when not in a pack-expansion
+probe) so no incomplete key is committed, while requirements that fail
+after all names resolve (such as wrong call arity, calling a data member,
+private access, deleted constructors, or `sizeof` of a function type)
+still commit their keys with complete rows.
 
 #### 18.14.3 Key scopes
 
@@ -9690,15 +9891,28 @@ substitution in progress, each with a private row buffer
 - **Attribution** (`Sema::written_row_keys`). A name resolved now has up
   to two row targets: the specialization `written_spec_key()` gives
   (§18.9.2, unchanged) and the key scope found by one walk from the
-  innermost frame: a lambda substitution, a structured binding's
-  initializer and a requirement's instantiation are transparent; a frame
-  that owns a scope gives it; a constraint substitution continues
-  outward only to the satisfaction check of the same entity; any other
-  frame, every real instantiation included, ends the walk with none. A
-  nested real instantiation therefore records in `specs()` under its own
-  specialization and nothing in the enclosing key. Every recording site
-  of §18.9.4 and §18.13.7 builds the row once and gives it to each
-  target. With no scope open the walk is one test of an empty stack.
+  innermost frame (`written_key_owner` in `written_keys.rs`): a lambda
+  substitution (`FrameKind::LambdaSubstitution`), a structured binding's
+  initializer (`FrameKind::BindingInit`), a requirement's instantiation
+  (`FrameKind::RequirementInstantiation`), a template-template
+  parameter ordering frame (`FrameKind::PartialOrderingTtp`, WP-4255),
+  and a constraint substitution whose entity is a `RequiresExprBody`
+  (nested requirements and requires-parameters, WP-4254) are transparent; a frame that owns a scope gives it; a constraint
+  substitution continues outward only to the satisfaction check of the
+  same entity; any other frame, every real instantiation included, ends
+  the walk with none. When an explicit `spec_key` override
+  (`WrittenRefs::spec_key()`) is active at stack depth `d`, the reverse
+  walk stops and returns `None` as soon as frame index `i < d`; this
+  cut-off keeps foreign template-template parameter heads (which install
+  a `spec_key` override at their current stack depth) out of any
+  enclosing `PartialMatch` key scope. `partial_occurrence_miss` and
+  `missing_spec_row` (`written_specs.rs`) likewise look past
+  `FrameKind::PartialOrderingTtp` frames when checking for an active
+  `PartialSpecDeduction`. A nested real instantiation therefore records
+  in `specs()` under its own specialization and nothing in the enclosing
+  key. Every recording site of §18.9.4 and §18.13.7 builds the row once
+  and gives it to each target. With no scope open the walk is one test
+  of an empty stack.
 - **Kept once.** A row equal to one already in the buffer is not added.
   An overload set resolved later (§18.9.4's deferred resolution) patches
   its buffered row while the scope is open; if the scope closed
@@ -9729,20 +9943,52 @@ which the substitution is performed. Two parses of the same text
 therefore give the same keys, outcomes and rows.
 
 **`PartialMatch`** (stage 1). `deduce_partial` (`templ/order.rs`) opens
-the scope after the deduced arguments are set on the deduction frame,
-before the partial's arguments are substituted and compared
-(`partial_args_match`), and closes it exactly once on every path after
-the open: with `completed` false when the comparison fails or the
-substitution fails, or when the constraint check fails; true otherwise.
-The scope outlives the deduction frame: the frame is popped before the
-partial's associated constraints are checked, and the constraint check
-runs while the scope is open but reaches no frame that owns it, so the
-names of the partial's requires-clause have no `PartialMatch` row (their
-satisfaction is keyed by `Satisfaction`, a later stage). Partial
-ordering ([temp.spec.partial.order]) substitutes and deduces again
-without an instantiation frame of its own: it runs suspended and records
-nothing. A repeated match of one (partial specialization, arguments)
-opens `Skip`.
+the scope after the deduced arguments are set on the deduction frame
+(`set_frame_args(deduced)`), before `check_deduced_template_template_args`
+(WP-4255), `check_deduced_partial_nttp_types`, and `partial_args_match`
+substitute and compare the partial's template-template parameter heads,
+dependent non-type parameter types, and arguments, and closes it exactly
+once on every path after the open: with `completed` false when the
+template-template parameter check, non-type parameter type check,
+argument comparison, substitution, or constraint check fails; true
+otherwise. The scope outlives the deduction frame: the frame is popped
+before the partial's associated constraints are checked, and the
+constraint check runs while the scope is open but reaches no frame that
+owns it, so the names of the partial's requires-clause have no
+`PartialMatch` row (their satisfaction is keyed by `Satisfaction`, a
+later stage). Partial ordering ([temp.spec.partial.order]) substitutes
+and deduces again without an instantiation frame of its own: it runs
+suspended and records nothing. A repeated match of one (partial
+specialization, arguments) opens `Skip`.
+
+**Template-template parameter heads** (WP-4255). When
+`ttp_nttp_type` (`templ/ttarg.rs`) or `ttp22_nttp_type`
+(`templ/ttarg22.rs`) substitutes a dependent non-type parameter type of
+a template-template parameter, it finds `assoc` (the innermost
+`LevelMode::Substitute` level's associated declaration) and checks
+`is_active_partial_deduction(assoc)` (true when the innermost
+non-`PartialOrderingTtp` frame is `FrameKind::PartialSpecDeduction` for
+`assoc`):
+- For the active partial specialization's own template-template
+  parameter head (`in_own_partial`), it does not call `set_spec_key`
+  (avoiding leaked template-level `spec=` rows and leaving
+  `written_key_owner`'s `spec_key` depth cut-off inactive), substitutes
+  inside `in_template_context(partial, ...)` with
+  `access_ctx = Some(partial)`, `final_subst = true`, and
+  `WrittenScope { side: WrittenSide::Before, bound: at, .. }` (bounded
+  at the non-type parameter's declaration location `at` so repeated
+  identical dependent types resolve their exact written occurrences in
+  order), and walks through any `FrameKind::PartialOrderingTtp` frames
+  into the owning `PartialMatch` key scope.
+- For a foreign template's template-template parameter head
+  (`!in_own_partial`, e.g. `Foo<T, IntHolder>` inside another partial
+  specialization's argument list), it installs
+  `set_spec_key(Some((depth, prior_arg_spec_key(d, assoc))))` at the
+  current stack depth `depth` and substitutes under
+  `WrittenScope::Before` bounded at `at`; the `i < d` cut-off in
+  `written_key_owner` keeps those rows isolated from any enclosing
+  `PartialMatch` key scope so they stay attributed to the foreign
+  template (`spec=Foo`).
 
 Class and variable partial specializations substitute their written
 argument list with an occurrence scope bounded by the template-id
@@ -9760,7 +10006,7 @@ only):
 
 | kind | open | completed |
 |---|---|---|
-| `PartialMatch` | after the deduced arguments are set in `deduce_partial` (`templ/order.rs`) | the substituted arguments equal the specialization's, no substitution failure, the partial's constraints satisfied |
+| `PartialMatch` | after the deduced arguments are set in `deduce_partial` (`templ/order.rs`), before `check_deduced_template_template_args`, `check_deduced_partial_nttp_types`, and `partial_args_match` | the deduced template-template parameter checks, non-type parameter type checks, and substituted arguments match the specialization's with no substitution failure, and the partial's constraints are satisfied |
 | `Satisfaction` | after the check's arguments are set in `satisfy` (`templ/concepts/sat.rs`), not for dependent levels, a partly failed parameter mapping or a translation-unit entity | the check produced an answer, satisfied or not |
 | `DefaultArg` | after the prior arguments are set in `default_template_arg_in` (`templ/args.rs`) | substituted, and converted where the site checks |
 | `Alias` | after the alias template's frame is pushed in `alias_template_type` (`templ/class.rs`), arguments not dependent | the type-id substituted |
@@ -9922,6 +10168,33 @@ unchanged. `spec_misses()` can lose a miss only when a concrete keyed
 row covers the same resolution. A partial-specialization deduction
 with keys off can likewise become a concrete keyed row with keys on.
 
+**WP-4255 and WP-4256** (both keep `specs()` identical with keys on and
+keys off):
+
+- **Rule (WP-4255):** Dependent names in a partial specialization's own
+  template-template parameter head lose their leaked template-level
+  `spec=<partial>` rows (recording keyed `PartialMatch` rows instead,
+  while foreign templates' template-template parameter heads keep their
+  `spec=<foreign>` rows).
+- **Rule (WP-4256):** Dependent field designators (`RefRole::Designator`)
+  resolved (or failing with a hard non-SFINAE error) during template
+  instantiation gain `specs()` rows under the enclosing specialization
+  key.
+- Changed existing goldens:
+  - `tests/conformance/written_refs/decl-dependent.refs` (WP-4256):
+    - added `23:58-23:63  designator  'width' -> Shape<int>::width@21:5 spec=make<int>@23:29`
+  - `tests/conformance/written_refs/subst-account-surface.refs` (WP-4255):
+    - removed `48:42-48:43  type  'X' -> S::X@14:10 spec=PTtp@49:8`
+- New goldens:
+  - `tests/conformance/written_refs/subst-partial-designator.refs` (WP-4256):
+    - added `62:43-62:44  designator  'a' -> Agg::a@15:7 spec=PReq@62:64`
+    - added `62:50-62:51  expr  'k' -> S::k@29:24 spec=PReq@62:64`
+    - added `91:48-91:49  designator  'a' -> Agg::a@15:7 spec=dep_fn<Agg>@91:22`
+  - `tests/conformance/written_refs/subst-partial-ttp-params.refs` (WP-4255, foreign template `Foo` isolated from `PForeign`):
+    - added `62:42-62:43  nns  'X' -> S::X@10:10 spec=Foo@63:8`
+    - added `62:54-62:55  nns  'Z' -> S::X::Z@11:31 spec=Foo@63:8`
+    - added `62:62-62:66  type  'type' -> S::X::Z<int>::type@12:13 spec=Foo@63:8`
+
 #### 18.14.9 Tests
 
 `crates/kiln_ast/src/written_refs_subst.rs` (both sizes; a commit makes
@@ -10026,7 +10299,9 @@ Over-reporting is acceptable; under-reporting is a defect.
   pattern (e.g. imported from a keys-off prefix or a module image whose span
   was non-contiguous).
   - **Reach counting (multi-reach).** An entry reached once uses the per-entry
-    qualifying-row rule; an entry reached more than once (multi-element pack
+    qualifying-row rule (§18.14.2: `entity.is_some()` or
+    `SPEC_BUILTIN | SUBST_DEPENDENT | REF_UNRESOLVED`); an entry reached more
+    than once (multi-element pack
     expansions such as `typename Ts::X...`, or re-substitution) must have a
     qualifying row (or positive not-reached mark) for every reach, else it is
     recorded in `subst_reach_short(K)` and counted as unaccounted.
@@ -10064,7 +10339,12 @@ Over-reporting is acceptable; under-reporting is a defect.
   committed tables and checks invariants 1–3. The hidden driver flag
   `-fkiln-dump-written-ref-census` and `cargo xtask written-refs census`
   aggregate completeness counts by kind, role, and reason against tracked
-  baselines in `tests/written_refs_census/`.
+  baselines in `tests/written_refs_census/` (after WP-4255 and WP-4256,
+  `tests/written_refs_census/conformance-written-refs.txt` records
+  `files=246`, `kind=partial keys=93 complete=85 no-account=0`,
+  `unaccounted by role: expr 1  nns 1  type 1` with `designator` at `0`,
+  `unaccounted by reason: silent 3  miss 2  delegation:alias 2  delegation:sat 2  delegation:default 1  ttp-head 0  nttp-type 0  reach-short 0`,
+  `not-reached by reason: empty-expansion 7`, `foreign: 0  expanded: 0`).
 
 A limit: an `Args` slot holds an expression argument as substituted,
 before the conversion to the primary template's parameter type that the
@@ -10397,12 +10677,15 @@ includes template-ids resolved before the written name was recorded,
 such as `&f<int>` when the parser resolves it directly, and template-ids
 retargeted to a different template without route evidence.
 
-**Presence (WP-3959, WP-4142, WP-4163).** Every namespace-qualified component
-whose lookup found a declaration has a route set, including a component
-in an overload set or an ambiguous lookup. Every unqualified namespace
-or namespace-alias lookup in scope has a route set. The other in-scope
-rows have a route set once their lookup selected a function or recorded
-a failure. Other rows have no set. `route_state(id) -> RouteState`
+**Presence (WP-3959, WP-4142, WP-4163, WP-4290).** Every namespace-qualified
+component whose lookup found a declaration has a route set, including a
+component in an overload set or an ambiguous lookup. Every unqualified
+namespace or namespace-alias lookup in scope has a route set. Every
+unqualified expression reference to a namespace-scope anonymous-union member
+(including nested anonymous structs/unions inside one) has a route set,
+whereas unqualified uses of plain namespace variables still have none. The
+other in-scope rows have a route set once their lookup selected a function or
+recorded a failure. Other rows have no set. `route_state(id) -> RouteState`
 (with `spec_route_state`, `subst_route_state`, `token_less_route_state`
 and the `Ast::token_less_route_state` forwarder) answers
 
@@ -10469,15 +10752,23 @@ and `RouteKind` is:
 - `Qualified { ns: DeclId, path: QualPath }` for namespace lookup
   under [namespace.qual]/2.
 
-**Namespace steps (WP-4142).** `WrittenRefs::qual_steps(&Route)` and
+**Namespace steps (WP-4142, WP-4290).** `WrittenRefs::qual_steps(&Route)` and
 `Ast::qual_steps(&Route)` resolve the route's interned `QualPath` as an
 ordered slice of `QualStep`. `Udir(d)` follows a using-directive.
 `Ast::using_directive_scopes(d)` returns its inhabiting scope and
 nominated namespace, with namespace reopenings represented by their
 primary contexts. `Inline(n)` enters the inline namespace `n` from
-its enclosing namespace. The steps interleave in lookup order. For
+its enclosing namespace. `AnonRecord(r)` enters the anonymous union
+or nested anonymous struct/union `r` from its enclosing scope
+([class.union.anon]/1, WP-4290). The steps interleave in lookup order. For
 example, a directive to a namespace whose inline namespace contains
-the found name yields `Udir(d), Inline(n)`.
+the found name yields `Udir(d), Inline(n)`, and a member of a nested
+anonymous struct inside a namespace-scope anonymous union appends
+`AnonRecord(union), AnonRecord(struct)` with `Route::found` set to the
+leaf `Field` declaration rather than the injected `IndirectField`. On a
+using-declaration row targeting a namespace-scope anonymous-union member,
+the row's `entity` is the injected `IndirectField` while `Route::found` is
+the leaf `Field`.
 
 A `Qualified` route starts with the actual namespace `ns` named by the
 qualifier. If the qualifier names an alias, the route starts at its
@@ -10518,21 +10809,29 @@ substitution rows are `spec_route_selected` and `subst_route_selected`.
 
 An `Ordinary` route retains its `scope` and `udir` description. Its
 `path` records the ordered namespace steps, including the directives
-in `udir` even when there are no inline steps. Unqualified namespace
-name lookup records every distinct route to each retained declaration,
-with the same scope and path rules as ordinary function lookup. A
-namespace alias retains its own identity even when another alias or
-a namespace declaration denotes the same namespace. Both ordinary and
-qualified route sets preserve those distinct candidates. Selection
-matches the declaration selected by the row, including an alias
-independently of its target. An unnamed namespace's
+in `udir` even when there are no inline or anonymous-record steps.
+Unqualified namespace name lookup records every distinct route to each
+retained declaration, with the same scope and path rules as ordinary
+function lookup. Unqualified references to namespace-scope
+anonymous-union members (including non-static anonymous unions in
+unnamed namespaces and nested anonymous structs/unions inside them)
+record their ordinary routes with `Route::found` equal to the member
+`Field` and trailing `QualStep::AnonRecord` steps (WP-4290); class-scope
+and block-scope anonymous-union member lookups remain outside namespace
+route scope (`RouteState::NotInScope`), like other class and local
+variable lookups. A namespace alias retains its own identity even when
+another alias or a namespace declaration denotes the same namespace.
+Both ordinary and qualified route sets preserve those distinct
+candidates. Selection matches the declaration selected by the row,
+including an alias independently of its target. An unnamed namespace's
 implicit using-directive is a `Udir(d)` step with `DeclFlags::IMPLICIT`
 set on `d`. The dump prints a qualified route as
-`qual(<ns>-><found>)` and includes `,steps=udir:<target>@<l:c>>inline:<ns>@<l:c>`
-before the arrow for nonempty paths. Ordinary routes with inline steps
-append the same field after any existing `udir=` field. Directive-only
-ordinary routes show their steps in `udir=`. PCH and BMI
-carry the path steps and remap their declaration IDs.
+`qual(<ns>-><found>)` and includes `,steps=udir:<target>@<l:c>>inline:<ns>@<l:c>>anon:<tag>@<l:c>`
+before the arrow for nonempty paths. Ordinary routes with inline or
+anonymous-record steps append the same field after any existing `udir=`
+field. Directive-only ordinary routes show their steps in `udir=`. PCH
+and BMI carry the path steps (including namespace-scope anonymous unions
+in declaration images) and remap their declaration IDs.
 
 **Directive paths (WP-3961).** `UdirPath` is `One(DeclId)` for a path
 of one directive or `Chain(UdirChainId)` for two or more; the table

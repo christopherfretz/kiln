@@ -290,10 +290,16 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// `sema_fields!` four-way state census (`entity`, `ambient`, `order`, `diag`).
 /// version 243 (WP-4263 Stage 1 on top of 242) `TemplateTables::anon_window_tags`
 /// (`ColdMap<DeclId, ListId>`).
-/// version 244 (WP-4263 Stage 2 on top of 243) `InstState::anon_window`
+/// version 244 (WP-4308 on top of 243) the `sema_duplicate_attribute`
+/// diagnostic id (GNU `error` / `warning` attributes kept as `ErrorAttr`).
+/// version 245 (WP-4290 on top of 244) `QualStep::AnonRecord` route steps
+/// (transparent anonymous-union and anonymous-struct members).
+/// version 246 (WP-4305 + WP-4306 on top of 245) the `availability` attribute
+/// (`AttrKind::AVAILABILITY` and its argument list) and its diagnostic IDs.
+/// version 249 (WP-4263 Stage 2 placeholder on top of 247) `InstState::anon_window`
 /// (`AnonWindowGraph`: order-independent request graph for unnamed local class
 /// linkage-name suppression).
-pub(crate) const FORMAT_VERSION: u32 = 244;
+pub(crate) const FORMAT_VERSION: u32 = 249;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

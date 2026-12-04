@@ -1082,6 +1082,14 @@ pub static ATTR_ROLES: &[AttrRoles] = {
         ),
         at(K::WEAK_IMPORT, Z, Z),
         at(K::SWIFT_PARAM_ABI, en("types::ParamAbi", 4), Z),
+        // The platform and the words of `availability::Availability`
+        // (WP-4306).
+        atf(
+            K::AVAILABILITY,
+            Role::Symbol,
+            Role::List(&Role::Value(crate::availability::WORDS_ROLE)),
+            &[bit("AVAIL_PRAGMA", 2)],
+        ),
         atf(
             K::ADDRESS_SPACE,
             Role::Cond {
@@ -1091,6 +1099,13 @@ pub static ATTR_ROLES: &[AttrRoles] = {
             },
             Z,
             &[bit("SPACE_DEPENDENT", 2)],
+        ),
+        // Checked: the message; `warning` is the flag.
+        atf(
+            K::ERROR,
+            Role::Cond { when: CHECKED, then: &Role::Opt(&Role::StringLit), otherwise: &ARG0 },
+            Role::Cond { when: CHECKED, then: &Z, otherwise: &ARGC },
+            &[bit("ERROR_IS_WARNING", 2)],
         ),
     ]
 };

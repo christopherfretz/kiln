@@ -1675,17 +1675,88 @@ trip through llvm-cxxfilt / c++filt),
 `tests/conformance/temp.over.link/expression-kinds-two-units-run.cpp`,
 `crates/kiln_driver/tests/codegen.rs::unmangleable_kinds_are_clangs_errors`.
 
-- **Dependent and instantiation-dependent `noexcept(...)` and alias-template
-  NTTP types** (WP-4211): in C++17+, `Mangler::function_type` encodes
-  both value-dependent `ExcSpec::DependentNoexcept` (via `expr_origin`)
-  and non-dependent instantiation-dependent `ExcSpec::NoexceptExpr`
-  (preserving canonical `Nothrow`/throwing type identity) as
-  `DO <expression> E`. `Mangler::ty` and `member_pointer` desugar outer
-  sugar and skip canonicalization when the resulting node is
-  `INSTANTIATION_DEPENDENT` and not `DEPENDENT`, pushing an unmatchable
-  `Sub::Opaque` slot so e.g. `template<class T, void_t<typename T::X>* P =
-  nullptr>` mangles `TnPvLPv0E` without substituting the literal's type.
-  Checked by `tests/mangle/noexcept_inst_dep.cpp`.
+- **Dependent and instantiation-dependent `noexcept(...)`, alias-template
+  substitutions, and canonical member-pointer function types** (WP-4211,
+  WP-4238):
+  - `Mangler::function_type` encodes both value-dependent
+    `ExcSpec::DependentNoexcept` (via `expr_origin`) and dependent /
+    instantiation-dependent `ExcSpec::NoexceptExpr` as `DO <expression> E` in
+    **every** C++ standard mode (including C++11 and C++14, where non-dependent
+    `noexcept` / `noexcept(true)` / `throw()` omit `Do` and
+    `TypeContext::function_with_flags` marks dependent `noexcept(expr)` on a
+    function type `INSTANTIATION_DEPENDENT` without `DEPENDENT` so canonical
+    type identity still ignores the exception specification).
+  - `Mangler::normalize_ty` checks `INSTANTIATION_DEPENDENT && !DEPENDENT`
+    *before* peeling outer sugar (`desugar_for_mangle`), matching clang's
+    `mangleType`:
+    - `desugar_for_mangle` stops at any non-alias `TemplateSpecialization`
+      (matching clang's `mangleType` desugar loop). An unqualified non-alias
+      `TemplateSpecialization` whose canonical type is `Record(d)` (e.g.
+      `Box<void() noexcept(N)>` in C++14 or `Two<char>` reached through
+      `first<Two<char>, typename T::X>` under `-fclang-compat=22`) mangles its
+      written arguments while keying its substitution by `Sub::Decl(first(d))`.
+    - When peeling stops at a still instantiation-dependent non-dependent node
+      (e.g. `void_t<typename T::X>*` in `TnPvLPv0E`, or `void(*)() noexcept(N)`
+      in C++14), it skips canonicalization and pushes an unmatchable
+      `Sub::Opaque` slot.
+    - When outer instantiation-dependent sugar (such as an alias template
+      `first<A, typename T::X>` or `always_mptr<typename T::X>`) peels to a
+      non-instantiation-dependent type `top`, `top` is mangled un-canonicalized
+      and keyed by `Sub::Type(top)`. Under `-fclang-compat=22` alias arguments
+      keep their written sugar (`ParenType` around function types in
+      `void(*)()` / `void(S::*)()`, `Elaborated` qualifier sugar on `S*` and
+      `T S::*`, `Typedef` on `Int*`, and pre-C++17 exception specifications on
+      alias template arguments), so `za(first<void(S::*)(), typename T::X>,
+      void(S::*)())` mangles `M1SFvvEMS1_FvvE`; under `-fclang-compat=19` alias
+      arguments are canonicalized at alias substitution, giving `M1SFvvES3_`.
+  - `Mangler::bare_function_type` mangles the signature of the specific
+    redeclaration recorded on `spec_info.from` when it is a redeclaration of
+    the template's pattern (the latest valid non-friend declaration visible at
+    the point of specialization), matching clang when pre-C++17 redeclarations
+    differ in parameter/return exception specifications or alias sugar.
+  - `Mangler::member_pointer` emits a directly-canonical `TypeView::Function`
+    pointee without looking up substitutions and pushes `Sub::Opaque`, while a
+    sugared pointee (such as `Paren(Function)` inside a non-canonical
+    `MemberPointer`) falls through to `Mangler::ty`.
+  Checked by `tests/mangle/noexcept_inst_dep.cpp`,
+  `tests/conformance/except.spec/ir-dependent-noexcept-mangling-cxx{11,14,17,20}.cpp`,
+  `tests/conformance/temp.alias/alias-inst-dep-mangle-ir.cpp`, and
+  `mangle_vs_clang::wp4238_{noexcept_pre_cxx17,redeclared_pre_cxx17_noexcept,alias_subst}_compat`.
+- **Out-of-line tag definitions of inline-namespace entities** (WP-4292):
+  `effective_ctx` in `crates/kiln_abi/src/mangle.rs` and `qualified_name` in
+  `crates/kiln_codegen/src/module.rs` resolve the semantic context of a
+  non-template tag (`struct`/`union`/`enum`, excluding template patterns and
+  specializations) through `ast.definition(d)` when a definition exists
+  (matching clang's `TagType::getDecl()` returning the definition). Thus
+  `namespace L { inline namespace v1 { struct C; } } struct L::C { ... };`
+  mangles type references (`_Z9takeAfterRN1L1CE`), vtables (`_ZTVN1L1CE`),
+  VTTs (`_ZTTN1L3MidE`), construction vtables (`_ZTC3Top0_N1L3MidE`), RTTI
+  (`_ZTIN1L1CE`, `_ZTSN1L1CE`), thunks, pointer-to-member types, template
+  arguments, ABI substitutions, and LLVM IR named types (`%"struct.L::C"`)
+  under `L`, while forward-declared-only tags and class templates and their
+  specializations (implicit, explicit, and partial) retain the inline
+  namespace (`1L2v1`).
+  - **Two-TU and module-unit mismatch (matching clang 19 and 22):** a TU
+    seeing only the forward declaration (`namespace L { inline namespace v1 {
+    struct C; } } void api(L::C*);`) mangles `api` with `v1`
+    (`_Z3apiPN1L2v11CE`) and will not link against a TU that sees the
+    out-of-line definition (`struct L::C {};`, which emits `_Z3apiPN1L1CE`).
+    This applies identically to the **two-TU shape** (one TU sees only the
+    forward declaration while another TU sees the out-of-line definition) and
+    the **module shape** (a module interface unit has the forward declaration
+    while an implementation unit has the out-of-line definition). Both kiln
+    and clang 19/22 behave this way, whereas GCC uses `v1` on both sides.
+  - **In-TU before-the-definition difference from clang:** clang mangles at
+    first emission or use, so `void before_def(L::C*) {}` written before the
+    out-of-line definition `struct L::C {};` in the same TU gets
+    `_Z10before_defPN1L2v11CE` in clang (19 and 22) and
+    `_Z10before_defPN1L1CE` in kiln (because kiln mangles after the whole TU
+    is parsed).
+  Checked by `tests/mangle/out_of_line_inline_ns_tag.cpp`,
+  `tests/conformance/namespace.def/out-of-line-inline-ns-tag-ir.cpp`, and
+  `crates/kiln_codegen/tests/mangle_vs_clang.rs`
+  (`out_of_line_inline_ns_tag_two_tu_symbol_pair`,
+  `out_of_line_inline_ns_tag_before_def_in_tu`).
 
 ### 8.16 Landed (WP-204): constrained templates (`mangle/constraint.rs`)
 clang 19's mangling of C++20 constraints (cxx-abi #24, #47), checked by
@@ -1942,15 +2013,25 @@ a named module has module linkage, not internal (P2788).
 (target-neutral; no `check-x86_64` golden is needed). Unique-external
 entities whose own type mentions an anonymous-namespace or no-linkage
 type (including functions and function/variable template patterns in
-private module fragments, WP-4144) also omit the module prefix, whereas
-a module-linkage template instantiated with such a type argument keeps
-it; and under `-fclang-compat=22` (the default) in named module units,
-dynamic global variable initializer functions (`__cxx_global_var_init`)
-are deferred until after top-level declarations and before
-`emit_deferred` so internal `$_N` lambda ordinals match clang 22, while
-`-fclang-compat=19` preserves declaration-order emission matching clang
-19 (`modules_bmi::wp4144_module_anon_param_and_internal_lambda_ordinals`,
-`modules_bmi::wp4144_compat19_preserves_declaration_order_lambda_ordinals`).
+private module fragments, WP-4144), unnamed namespace-scope structs,
+unions, and enums without a typedef name for linkage, anonymous-namespace
+tags, and `internal_linkage` classes / class-template specializations
+(WP-4239) also omit the module prefix, whereas typedef-named unnamed tags,
+template-template arguments, and module-linkage templates instantiated
+with unnamed or anonymous-namespace type arguments keep it; and in named
+module units, dynamic global variable initializer functions
+(`__cxx_global_var_init`) are deferred into `DeferredDeclsToEmit`
+(`to_emit`) alongside deferred `static`/inline/template functions—in all
+named module units under `-fclang-compat=22` (the default) and in module
+implementation units under `-fclang-compat=19`—so interleaved `static`
+functions with lambdas and global/static variable initializers produce
+exact `$_N` ordinals matching clang 22 and clang 19, while interface and
+partition units under `-fclang-compat=19` preserve declaration-order
+emission matching clang 19 (`tests/mangle/module_unnamed_internal.cpp`,
+`modules_bmi::wp4144_module_anon_param_and_internal_lambda_ordinals`,
+`modules_bmi::wp4144_compat19_preserves_declaration_order_lambda_ordinals`,
+`modules_bmi::wp4239_unnamed_internal_module_types`,
+`modules_bmi::wp4239_static_fn_lambdas_module_ordinals`).
 
 ### 8.20 Landed (WP-373): standard abbreviations, tagged inline namespaces
 - **Standard abbreviations** (Itanium `<substitution>`, clang

@@ -8497,6 +8497,102 @@ int call() {
     );
 }
 
+/// The specialization records the friend declaration's own occurrence
+/// in either namespace opening, independently of the key mode (WP-4375).
+#[test]
+fn friend_trailing_return_rows_across_namespace_openings() {
+    const DEP: &str = include_str!(
+        "../../../tests/conformance/written_refs/Inputs/spec-redecl-friend-namespace.h"
+    );
+    let forms = [
+        (
+            "unqualified.cpp",
+            include_str!(
+                "../../../tests/conformance/written_refs/spec-redecl-friend-namespace-unqualified.cpp"
+            ),
+        ),
+        (
+            "qualified.cpp",
+            include_str!(
+                "../../../tests/conformance/written_refs/spec-redecl-friend-namespace-qualified.cpp"
+            ),
+        ),
+    ];
+    for (name, src) in forms {
+        let src = src.replacen("#include \"Inputs/spec-redecl-friend-namespace.h\"", DEP, 1);
+        let field_line = src.lines().position(|line| line.contains("int secret = 1")).unwrap();
+        let (ast, sm, dump) = parse_written_refs_keys_parity(name, &src);
+        let t = &ast.written_refs;
+        let entries: Vec<_> = t
+            .iter()
+            .filter(|(_, r)| r.role == RefRole::Member && sm.span_text(r.range) == Some("secret"))
+            .collect();
+        assert_eq!(entries.len(), 3, "{name}: definition, body and friend occurrences\n{dump}");
+        let mut spec = None;
+        for (id, _) in entries {
+            let rows: Vec<_> = t.specs_of(id).map(|(_, row)| row).collect();
+            let [row] = rows.as_slice() else {
+                panic!("{name}: expected one row for {id:?}\n{dump}")
+            };
+            let field = ast.decls.get(row.entity.expect("resolved private member"));
+            assert_eq!(line_col(&sm, field.loc()).0 as usize, field_line + 1, "{name}\n{dump}");
+            assert!(spec.replace(row.spec).is_none_or(|prev| prev == row.spec), "{name}\n{dump}");
+        }
+    }
+}
+
+/// Transparent linkage and export scopes still contribute the specialization
+/// rows of every redeclaration in the namespace (WP-4389).
+#[test]
+fn transparent_redeclarations_record_specialization_rows() {
+    const LINKAGE: &str = include_str!(
+        "../../../tests/conformance/written_refs/Inputs/spec-redecl-transparent-linkage.h"
+    );
+    const EXPORTS: &str = include_str!(
+        "../../../tests/conformance/written_refs/Inputs/spec-redecl-transparent-export.cppm"
+    );
+    let forms = [
+        (
+            "linkage.cpp",
+            format!(
+                "{LINKAGE}\nstatic_assert(n::linked(Arg{{}}) == 7 && n::ordinary(Arg{{}}) == 7);\nint read() {{ return n::variable<Arg>; }}"
+            ),
+            2,
+        ),
+        (
+            "exports.cppm",
+            format!(
+                "{EXPORTS}\nstatic_assert(n::block(Arg{{}}) == 7 && n::singleton(Arg{{}}) == 7);"
+            ),
+            0,
+        ),
+    ];
+    for (name, src, type_count) in forms {
+        let declaration = src.lines().position(|line| line.contains("struct Arg")).unwrap() + 1;
+        let (ast, sm, dump) = parse_written_refs_keys_parity(name, &src);
+        let table = &ast.written_refs;
+        for (role, spelling, count) in
+            [(RefRole::Member, "value", 8), (RefRole::Type, "Type", type_count)]
+        {
+            let entries: Vec<_> = table
+                .iter()
+                .filter(|(_, entry)| {
+                    entry.role == role && sm.span_text(entry.range) == Some(spelling)
+                })
+                .collect();
+            assert_eq!(entries.len(), count, "{name}: occurrences of {spelling}\n{dump}");
+            for (id, _) in entries {
+                let rows: Vec<_> = table.specs_of(id).map(|(_, row)| row).collect();
+                let [row] = rows.as_slice() else {
+                    panic!("{name}: expected a single specialization row at {id:?}\n{dump}");
+                };
+                let entity = ast.decls.get(row.entity.expect("resolved field or type alias"));
+                assert_eq!(line_col(&sm, entity.loc()).0 as usize, declaration, "{name}\n{dump}");
+            }
+        }
+    }
+}
+
 /// WP-4147 (origin WP-3919): constructor mem-initializers naming dependent
 /// bases register their pattern nodes in `resolve_written_mem_init` and
 /// substitute under `WrittenScope::after(info.loc)` in `mem_initializer_one`,
@@ -8643,4 +8739,786 @@ static_assert(v_ok<n::S, &f_vp> == 2);
         }
         assert_eq!((ok_entries, nope_entries), (3, 1));
     });
+}
+
+const WP4255_TTP_SRC: &str = "\
+struct S {
+  struct X {
+    template <class U> struct Z { using type = U; };
+  };
+};
+struct SBad {};
+template <int *> struct IntHolder {};
+template <long *> struct LongHolder {};
+template <int *, int *> struct PairHolder {};
+template <template <int *> class U> struct OuterHolder {};
+
+template <class T, class Q> struct PP { static constexpr int v = 0; };
+template <class T, template <typename T::X::template Z<int>::type *> class TT>
+struct PP<T, TT<nullptr>> { static constexpr int v = 1; };
+
+template <class T, class Q> constexpr int var_pp = 0;
+template <class T, template <typename T::X::template Z<int>::type *> class TT>
+constexpr int var_pp<T, TT<nullptr>> = 1;
+
+template <class T, class Q> struct PNested { static constexpr int v = 0; };
+template <class T, template <template <typename T::X::template Z<int>::type *> class U> class TT>
+struct PNested<T, TT<IntHolder>> { static constexpr int v = 1; };
+
+template <class T, class Q> struct PPair { static constexpr int v = 0; };
+template <class T, template <typename T::X::template Z<int>::type *, typename T::X::template Z<int>::type *> class TT>
+struct PPair<T, TT<nullptr, nullptr>> { static constexpr int v = 1; };
+
+template <class U, template <typename U::X::template Z<int>::type *> class TT>
+struct Foo {};
+template <class T, class Q> struct PForeign { static constexpr int v = 0; };
+template <class T> struct PForeign<T, Foo<T, IntHolder>> { static constexpr int v = 1; };
+
+template <class O> struct Enclosing {
+  template <class T, class Q> struct MP { static constexpr int v = 0; };
+  template <class T, template <typename T::X::template Z<int>::type *> class TT>
+  struct MP<T, TT<nullptr>> { static constexpr int v = 1; };
+};
+
+static_assert(PP<S, IntHolder<nullptr>>::v == 1);
+static_assert(PP<S, LongHolder<nullptr>>::v == 0);
+static_assert(PP<SBad, IntHolder<nullptr>>::v == 0);
+static_assert(var_pp<S, IntHolder<nullptr>> == 1);
+static_assert(var_pp<S, LongHolder<nullptr>> == 0);
+static_assert(var_pp<SBad, IntHolder<nullptr>> == 0);
+static_assert(PNested<S, OuterHolder<IntHolder>>::v == 1);
+static_assert(PPair<S, PairHolder<nullptr, nullptr>>::v == 1);
+static_assert(PForeign<S, Foo<S, IntHolder>>::v == 1);
+static_assert(Enclosing<int>::MP<S, IntHolder<nullptr>>::v == 1);
+";
+
+/// WP-4255: `check_deduced_template_template_args` runs inside the
+/// `PartialMatch` key scope so dependent TTP parameter types record keyed
+/// `SubstRef` rows with `unaccounted == 0`, zero leaked `spec=` rows on both
+/// matching and non-matching partials, and identical `specs()` with keys on
+/// and keys off (under both clang-22 and clang-19 compatibility).
+#[test]
+fn partial_ttp_params_keyed_and_keys_parity() {
+    for compat in [22u32, 19u32] {
+        let run = |keys: bool| {
+            let sm = SourceManager::new();
+            let file =
+                sm.add_virtual("wp4255.cpp", WP4255_TTP_SRC.to_owned()).expect("location space");
+            let interner = Arc::new(Interner::new());
+            let sink = MemorySink::new();
+            let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+            let opts = ParseOptions {
+                std: kiln_lex::Std::Cxx20,
+                clang_compat: compat,
+                written_refs: true,
+                written_ref_keys: keys,
+                ..ParseOptions::default()
+            };
+            let target = Target::for_arch(Arch::X86_64);
+            let tu =
+                parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
+            assert_eq!(engine.error_count(), 0, "compat={compat} keys={keys}");
+            drop(engine);
+            let dump = tu.ast.written_refs.dump(&tu.ast, &sm, Some(file));
+            assert!(
+                tu.ast.written_refs.spec_misses().is_empty(),
+                "compat={compat} keys={keys}: unexpected spec_misses:\n{dump}"
+            );
+            (tu.ast, sm, dump)
+        };
+        let (ast_off, sm_off, dump_off) = run(false);
+        let (ast_on, sm_on, dump_on) = run(true);
+        let spec_sig = |ast: &kiln_ast::Ast, sm: &SourceManager| {
+            ast.written_refs
+                .specs()
+                .map(|(_, s)| {
+                    (
+                        line_col(sm, ast.written_refs.get(s.entry).range.lo),
+                        s.entity.map(|e| line_col(sm, ast.decls.get(e).loc())),
+                        line_col(sm, ast.decls.get(s.spec).loc()),
+                        s.flags,
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            spec_sig(&ast_off, &sm_off),
+            spec_sig(&ast_on, &sm_on),
+            "compat={compat}: specs() differed between keys off and keys on:\nOFF:\n{dump_off}\nON:\n{dump_on}"
+        );
+
+        let t = &ast_on.written_refs;
+        // Only `Foo` (line 29) should have `spec=` rows; no partial spec should
+        // leak any `spec=` row into `specs()`.
+        for (_, s) in t.specs() {
+            let spec_line = line_col(&sm_on, ast_on.decls.get(s.spec).loc()).0;
+            assert_eq!(
+                spec_line, 29,
+                "compat={compat}: leaked spec= row for line {spec_line}:\n{dump_on}"
+            );
+        }
+        let keys: Vec<_> = t.subst_keys().collect();
+        assert_eq!(keys.len(), 6, "compat={compat}: expected 6 PartialMatch keys\n{dump_on}");
+        for (kid, k) in keys {
+            assert_eq!(
+                k.unaccounted(),
+                Some(0),
+                "compat={compat}: key {kid:?} had unaccounted={:?}\n{dump_on}",
+                k.unaccounted()
+            );
+            let tpl_line = line_col(&sm_on, ast_on.decls.get(k.template).loc()).0;
+            let n_rows = t.subst_rows(kid).len();
+            match tpl_line {
+                14 | 18 | 22 | 36 => {
+                    assert_eq!(n_rows, 3, "compat={compat} line {tpl_line}\n{dump_on}");
+                }
+                26 => assert_eq!(n_rows, 6, "compat={compat} PPair\n{dump_on}"),
+                31 => assert_eq!(n_rows, 0, "compat={compat} PForeign\n{dump_on}"),
+                other => panic!("compat={compat}: unexpected key template line {other}\n{dump_on}"),
+            }
+        }
+    }
+}
+
+const WP4256_DESIG_SRC: &str = "\
+template <class...> using void_t = void;
+struct Inner { int b; };
+struct Agg { int a; Inner inner; union { int u; }; };
+struct Other { int b; };
+struct NonAgg { NonAgg(int); int a; };
+struct S { static constexpr int k = 1; };
+int pick(Agg, int);
+long pick(Other, double);
+
+template <class T, class = void> struct PDesig { static constexpr int v = 0; };
+template <class T>
+struct PDesig<T, void_t<
+    decltype(Agg{.a = T::k, .inner = {.b = T::k}, .u = T::k}),
+    decltype(Agg{.inner.b = T::k}),
+    decltype(pick({.b = T::k}, 1.0))>> { static constexpr int v = 1; };
+
+template <class T, class = void> struct PDepAgg { static constexpr int v = 0; };
+template <class T> struct PDepAgg<T, void_t<decltype(T{.a = 1})>> { static constexpr int v = 1; };
+
+template <class T, class = void> constexpr int var_desig = 0;
+template <class T> constexpr int var_desig<T, void_t<decltype(Agg{.a = T::k})>> = 1;
+
+template <class T, bool = requires { Agg{.a = T::k}; }> struct PReq { static constexpr int v = 0; };
+template <class T> struct PReq<T, true> { static constexpr int v = 1; };
+
+template <class T, class = void> struct PLambda { static constexpr int v = 0; };
+template <class T>
+struct PLambda<T, decltype([](auto x) { return T{.a = x}; }, void())> { static constexpr int v = 1; };
+
+template <class...> struct List {};
+template <class T, class L, class = void> struct PPack { static constexpr int v = 0; };
+template <class T, class... Ts>
+struct PPack<T, List<Ts...>, void_t<decltype(Agg{.a = Ts{}})...>> { static constexpr int v = 1; };
+
+template <class T> Agg non_dep_fn() { return Agg{.a = sizeof(T)}; }
+template <class T> T dep_fn(int x) { return T{.a = x}; }
+
+static_assert(PDesig<S>::v == 1);
+static_assert(PDepAgg<Agg>::v == 1);
+static_assert(PDepAgg<int>::v == 0);
+static_assert(PDepAgg<NonAgg>::v == 0);
+static_assert(PDepAgg<Other>::v == 0);
+static_assert(var_desig<S> == 1);
+static_assert(PReq<S>::v == 1);
+static_assert(PLambda<Agg>::v == 1);
+static_assert(PPack<S, List<>>::v == 1);
+static_assert(PPack<S, List<int>>::v == 1);
+Agg use_non_dep = non_dep_fn<S>();
+Agg use_dep = dep_fn<Agg>(2);
+";
+
+/// WP-4256: dependent field designators (`RefRole::Designator`) record keyed
+/// `SubstRef` rows in partial specialization matching (`unaccounted == 0`),
+/// `SpecRef` rows in template instantiations, `SUBST_DEPENDENT` when still
+/// dependent, `NotReached` in empty pack expansions, and identical `specs()`
+/// with keys on and keys off.
+#[test]
+fn dependent_designator_keyed_and_keys_parity() {
+    let (ast_on, sm_on, dump_on) = parse_written_refs_keys_parity("wp4256.cpp", WP4256_DESIG_SRC);
+    let t = &ast_on.written_refs;
+    let keys: Vec<_> = t.subst_keys().collect();
+    assert_eq!(keys.len(), 7, "expected 7 PartialMatch keys\n{dump_on}");
+    for (kid, k) in &keys {
+        assert_eq!(
+            k.unaccounted(),
+            Some(0),
+            "key {kid:?} had unaccounted={:?}\n{dump_on}",
+            k.unaccounted()
+        );
+    }
+    // Non-dependent designator at line 35 resolved at parse time (no SpecRef row).
+    let non_dep_id = t
+        .iter()
+        .find(|(_, r)| r.role == RefRole::Designator && line_col(&sm_on, r.range.lo).0 == 35)
+        .expect("non-dependent designator on line 35")
+        .0;
+    assert!(t.get(non_dep_id).entity.is_some(), "line 35 resolved at parse time\n{dump_on}");
+    assert_eq!(t.specs_of(non_dep_id).count(), 0, "line 35 needs no SpecRef\n{dump_on}");
+
+    // Dependent designator in `dep_fn` at line 36 has a SpecRef row to `Agg::a`.
+    let dep_fn_id = t
+        .iter()
+        .find(|(_, r)| r.role == RefRole::Designator && line_col(&sm_on, r.range.lo).0 == 36)
+        .expect("dependent designator on line 36")
+        .0;
+    let dep_fn_rows: Vec<_> = t.specs_of(dep_fn_id).map(|(_, s)| *s).collect();
+    assert_eq!(dep_fn_rows.len(), 1, "line 36 SpecRef\n{dump_on}");
+    assert_eq!(
+        line_col(&sm_on, ast_on.decls.get(dep_fn_rows[0].entity.expect("Agg::a")).loc()).0,
+        3,
+        "Agg::a\n{dump_on}"
+    );
+}
+
+/// WP-4256: hard-error failing designators in non-SFINAE template
+/// instantiations record `(unresolved)` `SpecRef` rows with identical `specs()`
+/// whether keys are on or off.
+#[test]
+fn dependent_designator_hard_error_unresolved_rows() {
+    let err_src = "\
+struct Agg { int a; };
+struct NonAgg { NonAgg(int); int a; };
+struct S { static constexpr int k = 1; };
+template <class T> Agg f_nope() { return Agg{.nope = T::k}; }
+template <class T> T f_dep() { return T{.a = 1}; }
+void use() {
+  (void)f_nope<S>();
+  (void)f_dep<int>();
+  (void)f_dep<NonAgg>();
+}
+";
+    let run_err = |keys: bool| {
+        let sm = SourceManager::new();
+        let file = sm.add_virtual("wp4256_err.cpp", err_src.to_owned()).expect("location space");
+        let interner = Arc::new(Interner::new());
+        let sink = MemorySink::new();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+        let opts = ParseOptions {
+            std: kiln_lex::Std::Cxx20,
+            written_refs: true,
+            written_ref_keys: keys,
+            ..ParseOptions::default()
+        };
+        let target = Target::for_arch(Arch::X86_64);
+        let tu = parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
+        assert_eq!(engine.error_count(), 3, "keys={keys}: expected 3 hard designator errors");
+        drop(engine);
+        let dump = tu.ast.written_refs.dump(&tu.ast, &sm, Some(file));
+        (tu.ast, sm, dump)
+    };
+    let (err_off, sm_off, _) = run_err(false);
+    let (err_on, sm_on, dump_on) = run_err(true);
+    let sig = |ast: &kiln_ast::Ast, sm: &SourceManager| {
+        ast.written_refs
+            .specs()
+            .map(|(_, s)| {
+                (
+                    line_col(sm, ast.written_refs.get(s.entry).range.lo),
+                    s.entity.map(|e| line_col(sm, ast.decls.get(e).loc())),
+                    line_col(sm, ast.decls.get(s.spec).loc()),
+                    s.flags,
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        sig(&err_off, &sm_off),
+        sig(&err_on, &sm_on),
+        "hard-error specs() parity\n{dump_on}"
+    );
+    let nope_id = err_on
+        .written_refs
+        .iter()
+        .find(|(_, r)| r.role == RefRole::Designator && line_col(&sm_on, r.range.lo).0 == 4)
+        .expect("line 4 nope")
+        .0;
+    let nope_rows: Vec<_> = err_on.written_refs.specs_of(nope_id).map(|(_, s)| *s).collect();
+    assert_eq!(nope_rows.len(), 1, "line 4 unresolved row\n{dump_on}");
+    assert!(nope_rows[0].entity.is_none(), "line 4 must be unresolved\n{dump_on}");
+    let dep_id = err_on
+        .written_refs
+        .iter()
+        .find(|(_, r)| r.role == RefRole::Designator && line_col(&sm_on, r.range.lo).0 == 5)
+        .expect("line 5 a")
+        .0;
+    let dep_rows: Vec<_> = err_on.written_refs.specs_of(dep_id).map(|(_, s)| *s).collect();
+    assert_eq!(dep_rows.len(), 2, "line 5 unresolved rows for int and NonAgg\n{dump_on}");
+    assert!(dep_rows.iter().all(|s| s.entity.is_none()), "line 5 must be unresolved\n{dump_on}");
+}
+
+/// WP-4313 (origin WP-4192): an expansion statement (`template for`) in a
+/// non-template function expands its synthetic pattern outside any template
+/// instantiation frame. Its dependent operators, calls, members, and nested
+/// types must record real `SpecRef` rows keyed to the enclosing function
+/// (never emitting a `spec-miss` on `(translation unit)`), with identical
+/// `specs()` whether `-fkiln-written-ref-keys` is on or off, while nested
+/// template instantiations, concepts, partial specializations, function
+/// templates, and generic lambdas keep their own specialization keys.
+#[test]
+#[allow(clippy::too_many_lines, reason = "covers every expansion-statement written-ref case")]
+fn expansion_stmt_in_non_template_fn_spec_refs() {
+    use kiln_ast::written_refs::{REF_DEPENDENT, SPEC_BUILTIN, SubstKind};
+
+    let run = |name: &str, src: &str, keys: bool| {
+        let sm = SourceManager::new();
+        let file = sm.add_virtual(name, src.to_owned()).expect("location space");
+        let interner = Arc::new(Interner::new());
+        let sink = MemorySink::new();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+        let opts = ParseOptions {
+            std: kiln_lex::Std::Cxx26,
+            written_refs: true,
+            written_ref_keys: keys,
+            verify_written_refs: true,
+            ..ParseOptions::default()
+        };
+        let target = Target::for_arch(Arch::X86_64);
+        let tu = parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
+        assert_eq!(
+            engine.error_count(),
+            0,
+            "{name} keys={keys} errors: {:?}",
+            sink.diagnostics()
+                .iter()
+                .map(|d| (line_col(&sm, d.span.lo), &d.message))
+                .collect::<Vec<_>>()
+        );
+        drop(engine);
+        let dump = tu.ast.written_refs.dump(&tu.ast, &sm, Some(file));
+        assert!(
+            tu.ast.written_refs.spec_misses().is_empty(),
+            "{name} keys={keys}: unexpected spec_misses: {:?}\n{dump}",
+            tu.ast.written_refs.spec_misses()
+        );
+        (tu.ast, sm, dump)
+    };
+    let check_parity = |name: &str, src: &str| {
+        let (ast_off, sm_off, dump_off) = run(name, src, false);
+        let (ast_on, sm_on, dump_on) = run(name, src, true);
+        let spec_sig = |ast: &kiln_ast::Ast, sm: &SourceManager| {
+            ast.written_refs
+                .specs()
+                .map(|(_, s)| {
+                    let entry_lc = line_col(sm, ast.written_refs.get(s.entry).range.lo);
+                    let ent_lc = s.entity.map(|e| line_col(sm, ast.decls.get(e).loc()));
+                    let spec_lc = line_col(sm, ast.decls.get(s.spec).loc());
+                    (entry_lc, ent_lc, spec_lc, s.flags, s.how)
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            spec_sig(&ast_off, &sm_off),
+            spec_sig(&ast_on, &sm_on),
+            "{name}: specs() differed between keys off and on:\nOFF:\n{dump_off}\nON:\n{dump_on}"
+        );
+        (ast_on, sm_on, dump_on)
+    };
+
+    // 1. Minimal repro from the problem statement.
+    let repro = "\
+int ex(int t) { int n = 0; template for (auto x : {1, 2}) { n += x; } return n; }
+int i = ex(0);
+";
+    let (ast, sm, dump) = check_parity("wp4313_repro.cpp", repro);
+    let plus_eq = ast
+        .written_refs
+        .iter()
+        .find(|(_, r)| r.role == RefRole::Operator && sm.span_text(r.range) == Some("+="))
+        .expect("+= operator entry")
+        .0;
+    assert_ne!(ast.written_refs.get(plus_eq).flags & REF_DEPENDENT, 0);
+    let rows: Vec<_> = ast.written_refs.specs_of(plus_eq).map(|(_, r)| *r).collect();
+    assert_eq!(rows.len(), 1, "expected 1 builtin SpecRef row for +=\n{dump}");
+    assert_ne!(rows[0].flags & SPEC_BUILTIN, 0, "expected SPEC_BUILTIN\n{dump}");
+    assert_eq!(line_col(&sm, ast.decls.get(rows[0].spec).loc()).0, 1, "keyed to ex\n{dump}");
+
+    // 2. Comprehensive non-template, template, nested, lambda, partial-spec,
+    //    concept, forward-decl, explicit-spec, and empty expansion cases.
+    let full = "\
+namespace ns {
+struct A { using T = int; int v; int m() const { return v; } };
+struct B { using T = long; long v; long m() const { return v; } };
+int& operator+=(int& lhs, A a) { lhs += a.v; return lhs; }
+int f(int x) { return x; }
+int f(A a) { return a.v; }
+int adl_g(A a) { return a.v; }
+int adl_g(B b) { return (int)b.v; }
+int combine(int a, int b) { return a + b; }
+int combine(int a, A b) { return a + b.v; }
+int combine(A a, int b) { return a.v + b; }
+int combine(A a, A b) { return a.v + b.v; }
+}
+struct Pair { int a; ns::A b; };
+int ex_hetero() {
+  int n = 0;
+  template for (auto x : {1, ns::A{2}}) {
+    n += x;
+    n += ns::f(x);
+  }
+  template for (auto x : {ns::A{3}, ns::B{4}}) {
+    typename decltype(x)::T y = x.v;
+    n += (int)y + (int)x.m() + adl_g(x);
+  }
+  return n;
+}
+int ex_destruct() {
+  int n = 0;
+  Pair p{1, ns::A{2}};
+  template for (auto x : p) {
+    n += x;
+    n += ns::f(x);
+  }
+  return n;
+}
+int ex_iter() {
+  constexpr int arr[2] = {10, 20};
+  int n = 0;
+  template for (constexpr auto x : arr) { n += x; }
+  return n;
+}
+template <class T>
+int ex_t(T t) {
+  int n = 0;
+  template for (auto x : {1, t}) {
+    n += x;
+    n += ns::f(x);
+  }
+  return n;
+}
+int ex_nested() {
+  int n = 0;
+  template for (auto a : {1, ns::A{2}}) {
+    template for (auto b : {3, ns::A{4}}) {
+      n += ns::combine(a, b);
+    }
+  }
+  return n;
+}
+template <class T>
+int ex_nested_t(T t) {
+  int n = 0;
+  template for (auto a : {1, t}) {
+    template for (auto b : {3, t}) {
+      n += ns::combine(a, b);
+    }
+  }
+  return n;
+}
+int ex_lambdas() {
+  auto g = [](auto y) {
+    int n = 0;
+    template for (auto x : {1, ns::A{2}}) {
+      n += ns::combine(x, y);
+    }
+    return n;
+  };
+  int r = g(0) + g(ns::A{5});
+  template for (auto x : {1, ns::A{2}}) {
+    auto inner_ng = [&]() { return ns::f(x); };
+    auto inner_gen = [&](auto y) { return ns::combine(x, y); };
+    r += inner_ng() + inner_gen(1) + inner_gen(ns::A{3});
+  }
+  auto outer_ng = []() {
+    int n = 0;
+    template for (auto x : {1, ns::A{2}}) { n += x; }
+    return n;
+  };
+  return r + outer_ng();
+}
+template <class T> struct Wrap { static constexpr int val = 1; };
+template <class T> struct Wrap<T*> { static constexpr int val = sizeof(typename T::T); };
+template <class T> concept HasV = requires(T t) { t.v; };
+template <class T> int helper(T t) { return ns::f(t); }
+int ex_with_templates() {
+  int n = 0;
+  ns::A a{1};
+  ns::B b{2};
+  template for (auto p : {&a, &b}) { n += Wrap<decltype(p)>::val; }
+  template for (auto x : {1, ns::A{2}}) {
+    if constexpr (HasV<decltype(x)>) { n += x.v; }
+    n += helper(x);
+  }
+  return n;
+}
+int ex_fwd(int);
+int ex_fwd(int t) {
+  int n = t;
+  template for (auto x : {1, 2}) { n += x; }
+  template for (auto x : {}) { n += x; }
+  return n;
+}
+template <class T> int ex_spec(T);
+template <> int ex_spec<int>(int t) {
+  int n = t;
+  template for (auto x : {1, ns::A{2}}) { n += x; }
+  return n;
+}
+int use = ex_hetero() + ex_destruct() + ex_iter() + ex_t(ns::A{1}) + ex_nested()
+        + ex_nested_t(ns::A{1}) + ex_lambdas() + ex_with_templates() + ex_fwd(1) + ex_spec(1);
+";
+    let (ast, sm, dump) = check_parity("wp4313_full.cpp", full);
+    let t = &ast.written_refs;
+    let entry_on = |line: u32, role: RefRole, spelling: &str| {
+        t.iter()
+            .find(|(_, r)| {
+                r.role == role
+                    && r.flags & REF_DEPENDENT != 0
+                    && line_col(&sm, r.range.lo).0 == line
+                    && sm.span_text(r.range) == Some(spelling)
+            })
+            .unwrap_or_else(|| panic!("no dependent {role:?} '{spelling}' on line {line}\n{dump}"))
+            .0
+    };
+    let entity_lines = |id| {
+        let mut v: Vec<Option<u32>> = t
+            .specs_of(id)
+            .map(|(_, s)| s.entity.map(|e| line_col(&sm, ast.decls.get(e).loc()).0))
+            .collect();
+        v.sort_unstable();
+        v
+    };
+    let spec_lines = |id| {
+        let mut v: Vec<u32> =
+            t.specs_of(id).map(|(_, s)| line_col(&sm, ast.decls.get(s.spec).loc()).0).collect();
+        v.sort_unstable();
+        v.dedup();
+        v
+    };
+
+    // ex_hetero (line 15): heterogeneous += (builtin + operator+=), f (int + A),
+    // dependent type T (A::T + B::T), member v/m, ADL adl_g.
+    let hetero_op = entry_on(18, RefRole::Operator, "+=");
+    assert_eq!(entity_lines(hetero_op), vec![None, Some(4)], "hetero +=\n{dump}");
+    assert_eq!(spec_lines(hetero_op), vec![15], "hetero += spec\n{dump}");
+    let hetero_f = entry_on(19, RefRole::Expr, "f");
+    assert_eq!(entity_lines(hetero_f), vec![Some(5), Some(6)], "hetero f\n{dump}");
+    assert_eq!(spec_lines(hetero_f), vec![15], "hetero f spec\n{dump}");
+    let hetero_ty = entry_on(22, RefRole::Type, "T");
+    assert_eq!(entity_lines(hetero_ty), vec![Some(2), Some(3)], "hetero T\n{dump}");
+    assert_eq!(spec_lines(hetero_ty), vec![15], "hetero T spec\n{dump}");
+    let hetero_v = entry_on(22, RefRole::Member, "v");
+    assert_eq!(entity_lines(hetero_v), vec![Some(2), Some(3)], "hetero v\n{dump}");
+    let hetero_m = entry_on(23, RefRole::Member, "m");
+    assert_eq!(entity_lines(hetero_m), vec![Some(2), Some(3)], "hetero m\n{dump}");
+    let hetero_adl = entry_on(23, RefRole::Expr, "adl_g");
+    assert_eq!(entity_lines(hetero_adl), vec![Some(7), Some(8)], "hetero adl_g\n{dump}");
+
+    // ex_destruct (line 27) & ex_iter (line 36).
+    let dest_op = entry_on(31, RefRole::Operator, "+=");
+    assert_eq!(entity_lines(dest_op), vec![None, Some(4)], "destruct +=\n{dump}");
+    assert_eq!(spec_lines(dest_op), vec![27], "destruct += spec\n{dump}");
+    let iter_op = entry_on(39, RefRole::Operator, "+=");
+    assert_eq!(entity_lines(iter_op), vec![None], "iter +=\n{dump}");
+    assert_eq!(spec_lines(iter_op), vec![36], "iter += spec\n{dump}");
+
+    // ex_t<ns::A> (line 43).
+    let tpl_op = entry_on(46, RefRole::Operator, "+=");
+    assert_eq!(entity_lines(tpl_op), vec![None, Some(4)], "ex_t +=\n{dump}");
+    assert_eq!(spec_lines(tpl_op), vec![43], "ex_t += spec\n{dump}");
+
+    // ex_nested (line 51) & ex_nested_t (line 61): all 4 combine overloads.
+    let nested_c = entry_on(55, RefRole::Expr, "combine");
+    assert_eq!(entity_lines(nested_c), vec![Some(9), Some(10), Some(11), Some(12)], "{dump}");
+    assert_eq!(spec_lines(nested_c), vec![51], "ex_nested spec\n{dump}");
+    let nested_t_c = entry_on(65, RefRole::Expr, "combine");
+    assert_eq!(entity_lines(nested_t_c), vec![Some(9), Some(10), Some(11), Some(12)], "{dump}");
+    assert_eq!(spec_lines(nested_t_c), vec![61], "ex_nested_t spec\n{dump}");
+
+    // ex_lambdas (line 70): generic lambda (line 71), inner non-generic (line 80 -> spec 70),
+    // inner generic (line 81 -> spec 81), outer non-generic (line 84 -> spec 84).
+    let gen_lam_c = entry_on(74, RefRole::Expr, "combine");
+    assert_eq!(entity_lines(gen_lam_c), vec![Some(9), Some(10), Some(11), Some(12)], "{dump}");
+    assert_eq!(spec_lines(gen_lam_c), vec![71], "generic lambda spec\n{dump}");
+    let inner_ng_f = entry_on(80, RefRole::Expr, "f");
+    assert_eq!(entity_lines(inner_ng_f), vec![Some(5), Some(6)], "{dump}");
+    assert_eq!(spec_lines(inner_ng_f), vec![70], "inner non-generic lambda spec\n{dump}");
+    let inner_gen_c = entry_on(81, RefRole::Expr, "combine");
+    assert_eq!(entity_lines(inner_gen_c), vec![Some(9), Some(10), Some(11), Some(12)], "{dump}");
+    assert_eq!(spec_lines(inner_gen_c), vec![81], "inner generic lambda spec\n{dump}");
+    let outer_ng_op = entry_on(86, RefRole::Operator, "+=");
+    assert_eq!(entity_lines(outer_ng_op), vec![None, Some(4)], "{dump}");
+    assert_eq!(spec_lines(outer_ng_op), vec![84], "outer non-generic lambda spec\n{dump}");
+
+    // Nested templates / concepts / partial specializations inside ex_with_templates (line 95)
+    // keep their own keys and are never hijacked by ex_with_templates.
+    let wrap_t = entry_on(92, RefRole::Type, "T");
+    assert_eq!(spec_lines(wrap_t), vec![92], "Wrap<T*>::val keeps its own spec\n{dump}");
+    let hasv_v = entry_on(93, RefRole::Member, "v");
+    assert_eq!(spec_lines(hasv_v), vec![93], "HasV keeps its own spec\n{dump}");
+    let helper_f = entry_on(94, RefRole::Expr, "f");
+    assert_eq!(spec_lines(helper_f), vec![94], "helper<T> keeps its own spec\n{dump}");
+    let partial_keys: Vec<_> =
+        t.subst_keys().filter(|(_, k)| k.kind == SubstKind::PartialMatch).collect();
+    assert_eq!(partial_keys.len(), 2, "Wrap<A*> and Wrap<B*> PartialMatch keys\n{dump}");
+
+    // Forward-declared ex_fwd (def line 107), empty expansion (line 110), explicit spec (line 114).
+    let fwd_op = entry_on(109, RefRole::Operator, "+=");
+    assert_eq!(spec_lines(fwd_op), vec![107], "forward-decl def spec\n{dump}");
+    let empty_op = entry_on(110, RefRole::Operator, "+=");
+    assert_eq!(t.specs_of(empty_op).count(), 0, "empty expansion has 0 spec rows\n{dump}");
+    let expl_op = entry_on(116, RefRole::Operator, "+=");
+    assert_eq!(entity_lines(expl_op), vec![None, Some(4)], "explicit spec +=\n{dump}");
+    assert_eq!(spec_lines(expl_op), vec![114], "explicit spec key\n{dump}");
+}
+
+/// WP-4387: empty pack expansions skipping invalid non-pack operands in both
+/// operand orders (function types, `decltype`, binary operators, NTTP packs,
+/// `I<T::k>`, `I<sizeof(Ts)>`, folds) mark all skipped dependent written refs
+/// as `NotReached` so every committed `PartialMatch` key has `unaccounted == 0`
+/// and identical `specs()` with keys on and keys off.
+#[test]
+fn empty_pack_skips_non_pack_written_refs_accounted() {
+    let src = "\
+template <class...> struct L {};
+template <class...> using void_t = void;
+template <class, class> struct F2 {};
+template <class, class, class> struct F3 {};
+template <auto> struct I {};
+template <int...> struct IL {};
+template <class T> T declval();
+
+template <class T, class Q, class = void> struct PA { static constexpr int v = 0; };
+template <class T, class... Ts>
+struct PA<T, L<Ts...>, void_t<void(typename T::X, Ts)...>> { static constexpr int v = 1; };
+
+template <class T, class Q, class = void> struct PB { static constexpr int v = 0; };
+template <class T, class... Ts>
+struct PB<T, L<Ts...>, void_t<void(Ts, typename T::X)...>> { static constexpr int v = 1; };
+
+template <class T, class Q, class = void> struct PExprA { static constexpr int v = 0; };
+template <class T, class... Ts>
+struct PExprA<T, L<Ts...>, void_t<decltype(declval<typename T::X>() + declval<Ts>())...>> {
+  static constexpr int v = 1;
+};
+
+template <class T, class Q, class = void> struct PExprB { static constexpr int v = 0; };
+template <class T, class... Ts>
+struct PExprB<T, L<Ts...>, void_t<decltype(declval<Ts>() + declval<typename T::X>())...>> {
+  static constexpr int v = 1;
+};
+
+template <class T, class Q, class = void> struct PNttp { static constexpr int v = 0; };
+template <class T, int... Ns>
+struct PNttp<T, IL<Ns...>, void_t<F2<typename T::X, I<Ns>>...>> { static constexpr int v = 1; };
+
+template <class T, class Q, class = void> struct PK { static constexpr int v = 0; };
+template <class T, class... Ts>
+struct PK<T, L<Ts...>, void_t<F3<I<T::k>, Ts, int>...>> { static constexpr int v = 1; };
+
+template <class T, class Q, bool = true> struct PFold { static constexpr int v = 0; };
+template <class T, class... Ts>
+struct PFold<T, L<Ts...>, (... && (sizeof(F2<typename T::X, Ts>) > 0))> {
+  static constexpr int v = 1;
+};
+
+static_assert(PA<int, L<>>::v == 1);
+static_assert(PB<int, L<>>::v == 1);
+static_assert(PExprA<int, L<>>::v == 1);
+static_assert(PExprB<int, L<>>::v == 1);
+static_assert(PNttp<int, IL<>>::v == 1);
+static_assert(PK<int, L<>>::v == 1);
+static_assert(PFold<int, L<>>::v == 1);
+";
+    let (ast_on, _, dump_on) = parse_written_refs_keys_parity("wp4387_empty_pack.cpp", src);
+    let keys: Vec<_> = ast_on.written_refs.subst_keys().collect();
+    assert_eq!(keys.len(), 7, "expected 7 PartialMatch keys\n{dump_on}");
+    for (kid, k) in &keys {
+        assert_eq!(
+            k.unaccounted(),
+            Some(0),
+            "key {kid:?} had unaccounted={:?}\n{dump_on}",
+            k.unaccounted()
+        );
+    }
+}
+
+/// WP-4390: a variable declared `extern` twice in the same block chains into
+/// one redeclaration group together with any later namespace/file-scope
+/// declaration, producing `RefRole::Redecl` rows for both the second block
+/// declaration and the file-scope declaration in both C++ and C modes, with
+/// identical written-refs dumps whether substitution keys are on or off.
+#[test]
+fn local_extern_var_same_block_chain_and_written_refs() {
+    use kiln_ast::decl::DeclKind;
+    use kiln_lex::{CStd, Std};
+
+    let cases: [(&str, Option<CStd>, &str); 2] = [
+        (
+            "wp4390_cxx.cpp",
+            None,
+            "void h() {\n  extern int bx;\n  extern int bx;\n  (void)bx;\n}\nint bx;\n",
+        ),
+        (
+            "wp4390_c.c",
+            Some(CStd::C17),
+            "void h(void) {\n  extern int bx;\n  extern int bx;\n  (void)bx;\n}\nint bx;\n",
+        ),
+    ];
+
+    for (name, c, src) in cases {
+        let mut dumps = Vec::new();
+        for keys in [false, true] {
+            let sm = SourceManager::new();
+            let file = sm.add_virtual(name, src.to_owned()).expect("location space");
+            let interner = Arc::new(Interner::new());
+            let sink = MemorySink::new();
+            let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+            let opts = ParseOptions {
+                std: Std::Cxx20,
+                c,
+                written_refs: true,
+                written_ref_keys: keys,
+                ..ParseOptions::default()
+            };
+            let target = Target::for_arch(Arch::X86_64);
+            let tu =
+                parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
+            assert_eq!(engine.error_count(), 0, "{name} keys={keys}: unexpected errors");
+            drop(engine);
+
+            let ast = &tu.ast;
+            let dump = ast.written_refs.dump(ast, &sm, Some(file));
+            let bx_sym = interner.intern("bx");
+            let mut vars: Vec<_> = (1..ast.decls.next_id().index())
+                .map(kiln_ast::DeclId::new)
+                .filter(|&d| {
+                    let n = ast.decls.get(d);
+                    n.kind() == DeclKind::Var && n.name().as_ident() == Some(bx_sym)
+                })
+                .collect();
+            vars.sort_by_key(|&d| line_col(&sm, ast.decls.get(d).loc()));
+            assert_eq!(vars.len(), 3, "{name} keys={keys}: expected 3 bx decls\n{dump}");
+            let (v1, v2, v3) = (vars[0], vars[1], vars[2]);
+            assert_eq!(ast.prev(v1), None, "{name} keys={keys}: v1 is first");
+            assert_eq!(ast.prev(v2), Some(v1), "{name} keys={keys}: v2 chains to v1");
+            assert_eq!(ast.prev(v3), Some(v2), "{name} keys={keys}: v3 chains to v2");
+            assert_eq!(ast.first(v1), v1);
+            assert_eq!(ast.first(v2), v1);
+            assert_eq!(ast.first(v3), v1);
+
+            let redecls: Vec<_> =
+                ast.written_refs.iter().filter(|(_, r)| r.role == RefRole::Redecl).collect();
+            assert_eq!(redecls.len(), 2, "{name} keys={keys}: expected 2 redecl rows\n{dump}");
+            assert_eq!(redecls[0].1.entity, Some(v1), "{name} keys={keys}: v2 redecl -> v1");
+            assert_eq!(ast.written_refs.declared(redecls[0].0), Some(v2));
+            assert_eq!(line_col(&sm, redecls[0].1.range.lo), (3, 14));
+            assert_eq!(redecls[1].1.entity, Some(v1), "{name} keys={keys}: v3 redecl -> v1");
+            assert_eq!(ast.written_refs.declared(redecls[1].0), Some(v3));
+            assert_eq!(line_col(&sm, redecls[1].1.range.lo), (6, 5));
+
+            let exprs: Vec<_> =
+                ast.written_refs.iter().filter(|(_, r)| r.role == RefRole::Expr).collect();
+            assert_eq!(exprs.len(), 1, "{name} keys={keys}: expected 1 expr row\n{dump}");
+            let expr_target = exprs[0].1.entity.expect("bx expr target");
+            assert_eq!(ast.first(expr_target), v1, "{name} keys={keys}: expr chains to v1");
+
+            dumps.push(dump);
+        }
+        assert_eq!(dumps[0], dumps[1], "{name}: dump differed between keys off and keys on");
+    }
 }

@@ -3255,6 +3255,69 @@ instantiation unless stated.
   instrumentation, debug, hardening) and class C (diagnostics or
   analyses only) are accepted silently. A name clang does not know keeps
   the `unknown attribute` warning. spec/landed/sema/WP-805.md.
+  `availability` (WP-4306) is implemented, not triaged: see
+  **Availability** below.
+- **Availability** (WP-4306): clang's `availability` attribute, in each
+  spelling clang accepts (`__attribute__((availability))`,
+  `__availability__`, `[[clang::availability]]`, `[[_Clang::]]`, and
+  `#pragma clang attribute`), on every declaration kind clang accepts
+  (functions, variables, fields, types, enumerators, namespaces,
+  templates). The parser (`kiln_parse::attr_availability`) reads the
+  platform and the `introduced=`/`deprecated=`/`obsoleted=` versions,
+  `unavailable`, `strict`, `message=`, `replacement=` and
+  `environment=` clauses with clang's errors; the stored attribute is
+  `AttrKind::AVAILABILITY` with the platform in `a` and a 12-word list
+  (`kiln_ast::availability`) in `b`; a pragma-applied one carries
+  `AVAIL_PRAGMA` (clang's lower merge priority). The target platform and
+  version come from the triple (`android` and the API level of
+  `*-linux-android<N>`; `ParseOptions::availability_target`, kept in
+  `Ast::availability_target`, transient in snapshots); a target without
+  a version makes every declaration available, as in clang.
+  Each declaration stores only its own attributes after clang's
+  in-declaration merge (`mergeAvailabilityAttr`: a mismatching pair
+  warns "availability does not match previous declaration" and drops
+  both; misordered versions warn); the inherited set is recomputed at a
+  use by replaying the redeclaration chain (`Ast::chain_availability`,
+  with the merge in `kiln_ast::availability`), and the merge warnings are
+  emitted once, at the declaration. A use is
+  checked as clang's `CheckAvailability`: unavailable, introduced later
+  (an error for `strict`, else silent), obsoleted, deprecated, with
+  clang's message text ("introduced in Android 31 android") and the note
+  at the declaration that wrote the effective attribute. The verdict
+  feeds the `deprecated`/`unavailable` machinery (`deprecated.rs`):
+  context suppression, the typedef-to-tag and enumerator-to-enum
+  fallbacks. A namespace's latest opening counts. A variable or
+  function introduced later than the target's version (not `strict`) is a
+  weak import (clang `Decl::isWeakImported`, the NDK's weak-symbol mode;
+  `Ast::is_weak_imported`): a declaration the unit does not define (a
+  function without a body, a variable no declaration of which defines it)
+  is an `extern_weak` reference, its address is not a constant (`&f !=
+  nullptr` is no constant expression) and testing it is no tautology. A
+  specialization under an explicit instantiation declaration defines
+  nothing here: a variable template specialization is no definition, and
+  a function specialization that is not `constexpr`/`consteval`, has no
+  deduced return type and is not defaulted on its first declaration has
+  no body (`Ast::extern_inst_has_no_body`; clang instantiates those
+  three, and an inline one only after codegen has declared it). One
+  predicate, `Ast::is_weak_imported`, decides codegen's `extern_weak`
+  (an inline member is still `available_externally` when optimizing),
+  the Oven's refusal of a weak address in a comparison and the null
+  tests that are not folded (`if (&E<int>::f)` stays a run-time test).
+  Deliberate difference: the decision is per translation unit, so a
+  call emitted before a redeclaration adds the attribute (`void g();
+  void h() { g(); } void g() attr;`) is `extern_weak` too, where clang
+  keeps the strong declaration it had already created; the weak
+  reference still resolves where the symbol exists. A
+  class template specialization takes its pattern's `availability`
+  (the primary template's or the partial specialization's) only once it
+  is instantiated (clang `InstantiateClass`; `CheckTemplateIdType`
+  instantiates only `deprecated`/`unavailable`), so `TU<char> *p` is no
+  use of an unavailable class; under clang 22 (`-fclang-compat=22`) an
+  implicit instantiation that makes an otherwise available
+  specialization deprecated or unavailable is diagnosed at its point of
+  instantiation (`diagnose_instantiated_availability`), which clang 19
+  does not do. The attribute is carried by PCH (format 246) and the
+  declaration image (`Op::Avail`, IMAGE_VERSION 137).
 - **Truthful feature tests** (WP-805): in compile modes
   `__has_attribute` / `__has_cpp_attribute` answer as clang does,
   also for a class-A name (clang rejects it with the same error; WP-1803
@@ -3326,6 +3389,26 @@ instantiation unless stated.
     this one, is the error `'X' and 'Y' attributes are not compatible`
     (X the later) with `conflicting attribute is here` at the earlier, and
     is dropped. Test: `tests/conformance/dcl.attr/gnu-disable-tail-calls.cpp`.
+  - `error("msg")` / `warning("msg")` (`AttrKind::ERROR`, the
+    `ERROR_IS_WARNING` flag for `warning`; GNU syntax or `gnu::`),
+    WP-4308, clang `ErrorAttr`: `error_attribute` wants a string literal
+    first (`expected string literal as argument of 'X' attribute`);
+    `check_error_attrs` then checks, in clang's order, the subject
+    (`'X' attribute only applies to functions`; in a type position the
+    parser's `-Wignored-attributes` warning) and the count (`takes one
+    argument`). A second one on a declaration replaces the first
+    (`mergeErrorAttr`): the other spelling is `'X' and 'Y' attributes are
+    not compatible` and is dropped, a different message warns `attribute
+    'X' is already applied with different arguments`
+    [-Wignored-attributes]. A function redeclaration may not add one
+    (`'X' attribute does not appear on the first declaration`) and
+    inherits the previous one (flag `INHERITED`, first in its list; the
+    previous message wins). The checked node keeps the message (`a`, a
+    `StringLitId`), so the AST dump, PCH snapshots and module images
+    carry it; codegen gives the function `"dontcall-error"` /
+    `"dontcall-warn"` on its declaration and definition and `!srcloc` on
+    each call, and LLVM reports a call that survives optimization. Tests:
+    `tests/conformance/ext.gnu.error/`, `tests/codegen/error_warning_attr.cpp`.
   - `no_builtin` (`AttrKind::NO_BUILTIN`; GNU syntax or `clang::`),
     WP-808, clang `handleNoBuiltinAttr`: `no_builtin_attribute` reads
     its arguments, each a string literal (else `expected string literal

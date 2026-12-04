@@ -115,6 +115,7 @@ pub(super) struct RouteImgRec {
 enum QualStepRec {
     Udir(u32),
     Inline(u32),
+    AnonRecord(u32),
 }
 
 /// One interned route set (spec/ast.md §18.16, WP-3885): `flags`
@@ -517,6 +518,7 @@ impl Writer<'_, '_, '_> {
             .map(|&step| match step {
                 QualStep::Udir(d) => self.ref_word(d).map(QualStepRec::Udir),
                 QualStep::Inline(d) => self.ref_word(d).map(QualStepRec::Inline),
+                QualStep::AnonRecord(d) => self.ref_word(d).map(QualStepRec::AnonRecord),
             })
             .collect::<Option<Vec<_>>>()?;
         let i = out.route_qual_paths.len() as u32;
@@ -1346,6 +1348,7 @@ fn encode_sets_and_routes(b: &mut Wr, t: &RefsRec) {
             let (tag, word) = match step {
                 QualStepRec::Udir(w) => (0, w),
                 QualStepRec::Inline(w) => (1, w),
+                QualStepRec::AnonRecord(w) => (2, w),
             };
             b.u8(tag);
             b.u32(word);
@@ -1647,6 +1650,7 @@ fn decode_sets_and_routes(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
             steps.push(match r.u8()? {
                 0 => QualStepRec::Udir(r.u32()?),
                 1 => QualStepRec::Inline(r.u32()?),
+                2 => QualStepRec::AnonRecord(r.u32()?),
                 _ => return bad("bad namespace lookup path step"),
             });
         }
@@ -1945,6 +1949,7 @@ fn qual_paths_ok(img: &Image, t: &RefsRec) -> bool {
                             .get(w as usize)
                             .is_some_and(|d| matches!(d.payload, super::Payload::UsingDir { .. })),
                         QualStepRec::Inline(w) => namespace(w) && img.scopes.is_inline_namespace(w),
+                        QualStepRec::AnonRecord(w) => super::anon::anon_class(img, w),
                     }
             })
         }
@@ -2464,6 +2469,12 @@ impl Sema<'_, '_> {
             // An imported entry's mark is `Imported` (spec/ast.md §18.17.5).
             let Some(id) = self.ast.written_refs.push_marked(r, MARK_IMPORTED) else { return };
             pushed.push(id);
+            if r.role == RefRole::Designator
+                && r.flags & REF_DEPENDENT != 0
+                && r.range.lo.is_valid()
+            {
+                self.ast.written_refs.defer_designator(r.range.lo, id);
+            }
             if let Some(u) = dec(udir) {
                 self.ast.written_refs.set_using_directive(id, Some(u));
             }
@@ -2609,6 +2620,9 @@ impl Sema<'_, '_> {
                         Some(match step {
                             QualStepRec::Udir(w) => QualStep::Udir(dec(w)?),
                             QualStepRec::Inline(w) => QualStep::Inline(self.ast.first(dec(w)?)),
+                            QualStepRec::AnonRecord(w) => {
+                                QualStep::AnonRecord(self.ast.primary_context(dec(w)?))
+                            }
                         })
                     })
                     .collect::<Option<Vec<_>>>()?;
@@ -3460,7 +3474,7 @@ mod tests {
         t.route_sets[0].routes[0].path = 0;
         assert_eq!(decode(&encode(&img)), Ok(img.clone()));
 
-        let corrupt: [Corrupt; 8] = [
+        let corrupt: [Corrupt; 9] = [
             ("path index out of range", |t| t.route_sets[0].routes[0].path = 1),
             ("path on ADL", |t| t.route_sets[0].routes[1].path = 0),
             ("qualified with old directive", |t| t.route_sets[0].routes[3].b = 0),
@@ -3472,6 +3486,9 @@ mod tests {
             }),
             ("non-directive step", |t| t.route_qual_paths[0][0] = QualStepRec::Udir(0)),
             ("non-inline namespace step", |t| t.route_qual_paths[0][0] = QualStepRec::Inline(0)),
+            ("non-anonymous record step", |t| {
+                t.route_qual_paths[0][0] = QualStepRec::AnonRecord(0);
+            }),
         ];
         for (what, mutate) in corrupt {
             let mut bad = img.clone();

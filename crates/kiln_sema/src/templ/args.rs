@@ -1118,9 +1118,20 @@ impl Sema<'_, '_> {
             }
             (DeclKind::TemplateTypeParm, ArgView::Type(t)) => {
                 self.check_cxx98_type_arg(t, at);
-                // Before C++17 an argument's exception specification is
-                // not part of it (spec/types.md §5.4).
-                Ok(TemplateArg::ty(self.ast.types.without_exc_sugar(t)))
+                // Before C++17 an argument's exception specification is not part
+                // of its canonical type (spec/types.md §5.4). Under clang 22+,
+                // alias templates substitute their sugared arguments directly
+                // (`conv.sugared`), preserving a written exception specification
+                // (including dependent `noexcept(expr)`) while `conv.canonical`
+                // still strips it (WP-4238).
+                let arg_ty = if self.clang_compat >= 22
+                    && self.kind_of(tmpl) == DeclKind::TypeAliasTemplate
+                {
+                    t
+                } else {
+                    self.ast.types.without_exc_sugar(t)
+                };
+                Ok(TemplateArg::ty(arg_ty))
             }
             (DeclKind::TemplateTypeParm, ArgView::Template(name))
                 if self.var_or_concept_arg_missing_args(name, at) =>
@@ -1440,6 +1451,7 @@ impl Sema<'_, '_> {
         // A type substituted from dependent prior arguments stays
         // dependent: checked once they are substituted.
         if self.nttp_type_pending(p, prior) {
+            self.note_written_spec_init_list_expr_dependent(e);
             return Ok(());
         }
         let pty = self.nttp_arg_param_type(tmpl, depth, p, at, prior)?;
@@ -1455,6 +1467,7 @@ impl Sema<'_, '_> {
             || self.is_ctad_placeholder(pty)
             || self.placeholder_keyword(pty).is_some()
         {
+            self.note_written_spec_init_list_expr_dependent(e);
             return Ok(());
         }
         let from = self.begin_loc(e);

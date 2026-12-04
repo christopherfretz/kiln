@@ -25,18 +25,21 @@ use kiln_ast::ids::{
     TemplateParamListId,
 };
 use kiln_ast::names::{DeclName, DeclNameView};
+use kiln_ast::ns_lookup::{NsCounterfactual, NsRef, lookup_in_namespace};
 use kiln_ast::templates::{Requirement, SpecKind};
 use kiln_ast::types::{
     ExcSpec, NoexceptValue, PrintOptions, TypeNames, write_arg_list_scoped_of, write_nns,
     write_type,
 };
+use kiln_ast::written_refs::{QualLink, RefRole, RouteState, WrittenRefId};
 use kiln_driver::exact_path::{
     AmbientField, CounterConflictKind, DeclMap, ExactPathConfig, ExactPathEdit, ExactPathError,
-    FileEdit, FloorViolation, InvalidMoveReason, KeptLineShift, LexicalContextComponent,
-    LineFileMacroKind, MacroBindingState, MovedDecl, MovedLineFileNote, PositionBuiltin,
-    TextReplacement, UnmappedReason, run_exact_path,
+    ExactPathUnit, FileEdit, FloorViolation, InvalidMoveReason, KeptLineShift,
+    LexicalContextComponent, LineFileMacroKind, MacroBindingState, MovedDecl, MovedLineFileNote,
+    PositionBuiltin, TextReplacement, UnmappedReason, run_exact_path,
 };
-use kiln_driver::front_end::{FrontEndOptions, run_front_end};
+use kiln_driver::front_end::{FrontEnd, FrontEndOptions, run_front_end};
+use kiln_driver::{RequalSession, requal_admissible, respell_admissible};
 use kiln_source::SourceManager;
 use kiln_source::symbol::Symbol;
 
@@ -2680,6 +2683,379 @@ fn generator_single_decl_moves_both_extreme_placements() {
         total_signature_changed, 32,
         "expected exact SignatureChanged rebinding count across all generator families"
     );
+}
+
+struct RequalifiedName {
+    /// Byte offset of the old name in the rewritten, pasted declaration.
+    at: u32,
+    original: WrittenRefId,
+}
+
+fn qualify_generated_paste(
+    fe: &FrontEnd<'_, '_>,
+    cf: &NsCounterfactual<'_>,
+    edit: &mut ExactPathEdit,
+    replace: bool,
+) -> Vec<RequalifiedName> {
+    let ast = fe.ast;
+    let pasted = &mut edit.moves[0];
+    let decl = pasted.decl;
+    let old = ast.decl_extents.decl_file_range(decl, fe.sm).unwrap();
+    let paste = &mut edit.file_edits[0].replacements[1];
+    let locations = [(decl, fe.sm.loc(old.file, paste.start))];
+    let Some(pp) = fe.pp.record() else { unreachable!("record requested") };
+    let Ok(session) = RequalSession::with_placements(ast, fe.sm, pp, cf, &locations) else {
+        return Vec::new();
+    };
+    let mut prefixes = BTreeMap::new();
+    for (id, r) in ast.written_refs.iter() {
+        let Some((file, at)) = fe.sm.offset_of(r.range.lo) else { continue };
+        if file != old.file || !(old.start..old.end).contains(&at) {
+            continue;
+        }
+        let Some(entity) = r.entity else { continue };
+        let Some(scope) = ast.decls.get(entity).ctx() else { continue };
+        let scope = ast.redecl_context(scope);
+        if !matches!(ast.decls.get(scope).kind(), DeclKind::Namespace | DeclKind::TranslationUnit) {
+            continue;
+        }
+        let target = cf
+            .add
+            .iter()
+            .find_map(|&(ns, added)| (ast.first(added) == ast.first(entity)).then_some(ns))
+            .unwrap_or(NsRef::Real(scope));
+        let (start, proposal) = if replace {
+            // Only rewrite terminal expressions here. The replacement already
+            // covers the namespace component's own written row.
+            if r.role != RefRole::Expr {
+                continue;
+            }
+            let QualLink::Entry(prefix) = r.qualifier.link() else { continue };
+            let prefix = ast.written_refs.get(prefix);
+            assert_eq!(prefix.qualifier.link(), QualLink::None);
+            let Some((_, start)) = fe.sm.offset_of(prefix.range.lo) else { continue };
+            (start, respell_admissible(&session, id, 1, target, true))
+        } else {
+            (at, requal_admissible(&session, id, target, true))
+        };
+        let Ok(path) = proposal else { continue };
+        let mut qualifier = "::".to_owned();
+        for component in path {
+            write!(qualifier, "{}::", ast.symbols().as_str(component)).unwrap();
+        }
+        let (end, chosen, _) = prefixes
+            .entry(start - old.start)
+            .or_insert_with(|| (at - old.start, qualifier.clone(), id));
+        assert_eq!(
+            (*end, &*chosen),
+            (at - old.start, &qualifier),
+            "one spelling at a written token"
+        );
+    }
+    let mut written = Vec::new();
+    let source = old.text(fe.sm).unwrap();
+    let mut rewritten = "\n".to_owned();
+    let mut copied = 0;
+    for (start, (end, qualifier, original)) in prefixes {
+        rewritten.push_str(&source[copied..start as usize]);
+        rewritten.push_str(&qualifier);
+        copied = end as usize;
+        written.push(RequalifiedName {
+            at: pasted.target_start + u32_of(rewritten.len() - 1),
+            original,
+        });
+    }
+    rewritten.push_str(&source[copied..]);
+    pasted.target_end = pasted.target_start + u32_of(rewritten.len() - 1);
+    rewritten.push('\n');
+    paste.text = rewritten;
+    written
+}
+
+/// Use the parser's recorded routes as the independent candidate-set oracle.
+/// Entity identity matters here even for candidates that overload resolution
+/// never selects.
+fn recorded_candidates(ast: &Ast, id: WrittenRefId) -> Option<BTreeSet<DeclId>> {
+    let refs = &ast.written_refs;
+    (refs.route_state(id) == RouteState::Complete)
+        .then(|| refs.routes(id).iter().map(|r| ast.first(ast.strip_shadow(r.found))).collect())
+}
+
+fn compare_requalified_view(
+    p_ast: &Ast,
+    edited: &ExactPathUnit<'_, '_>,
+    qualifiers: &[RequalifiedName],
+    cf: &NsCounterfactual<'_>,
+    paste: &MovedDecl,
+) -> usize {
+    let after = edited.front_end;
+    let map = edited.decl_map;
+    let file = after.main_file.unwrap();
+    map.verify_invariants(p_ast, after.ast).unwrap();
+    let pre_image = |d| {
+        map.pre_image(d).or_else(|| {
+            // A constraint spelling can change the declaration-map verdict
+            // even when the qualifier's written binding stays the same.
+            // The harness itself knows which declaration was pasted, by the
+            // exact byte extent, its kind, and its name.
+            let old = p_ast.decls.get(paste.decl);
+            let new = after.ast.decls.get(d);
+            (old.kind() == new.kind()
+                && decl_ident(p_ast, paste.decl) == decl_ident(after.ast, d)
+                && after.ast.decl_extents.decl_file_range(d, after.sm).is_ok_and(|r| {
+                    r.file == file && r.start == paste.target_start && r.end == paste.target_end
+                }))
+            .then_some(paste.decl)
+        })
+    };
+    for q in qualifiers {
+        let original = p_ast.written_refs.get(q.original);
+        let (new_ref, actual) = after
+            .ast
+            .written_refs
+            .iter()
+            .find(|(_, r)| {
+                r.role == original.role && after.sm.offset_of(r.range.lo) == Some((file, q.at))
+            })
+            .unwrap_or_else(|| panic!("no rewritten row at {}", q.at));
+        assert_eq!(
+            actual.entity.and_then(|e| pre_image(after.ast.first(e))).map(|d| p_ast.first(d)),
+            original.entity.map(|d| p_ast.first(d)),
+            "qualifying a name at {} changed what it denotes",
+            q.at
+        );
+        if let Some(expected) = recorded_candidates(p_ast, q.original) {
+            let actual: BTreeSet<_> = recorded_candidates(after.ast, new_ref)
+                .expect("the rewritten namespace-qualified name has complete routes")
+                .into_iter()
+                .map(|d| p_ast.first(pre_image(d).expect("candidate has a pre-image")))
+                .collect();
+            assert_eq!(
+                actual, expected,
+                "qualifying a name at {} changed the recorded candidate set",
+                q.at
+            );
+        }
+    }
+    let namespaces: BTreeSet<_> = p_ast
+        .decls
+        .ids()
+        .filter(|&d| {
+            matches!(p_ast.decls.get(d).kind(), DeclKind::Namespace | DeclKind::TranslationUnit)
+        })
+        .map(|d| p_ast.first(d))
+        .collect();
+    let names: BTreeSet<_> = p_ast
+        .decls
+        .ids()
+        .filter(|&d| {
+            p_ast.decls.get(d).ctx().is_some_and(|c| {
+                matches!(
+                    p_ast.decls.get(p_ast.redecl_context(c)).kind(),
+                    DeclKind::Namespace | DeclKind::TranslationUnit
+                )
+            })
+        })
+        .filter_map(|d| p_ast.decls.get(d).name().as_ident())
+        .collect();
+    let mut answered = 0;
+    let mut found = false;
+    for old in namespaces {
+        let new = map.get(old).expect("retained namespace maps");
+        for &symbol in &names {
+            let key = DeclName::ident(symbol);
+            let Ok(before) = lookup_in_namespace(p_ast, NsRef::Real(old), key, cf) else {
+                continue;
+            };
+            let expected: BTreeSet<_> = before.decls().map(|d| p_ast.first(d)).collect();
+            let key = DeclName::ident(after.ast.symbols().intern(p_ast.symbols().as_str(symbol)));
+            let actual =
+                lookup_in_namespace(after.ast, NsRef::Real(new), key, &NsCounterfactual::NONE)
+                    .unwrap();
+            let actual: BTreeSet<_> = actual
+                .decls()
+                .map(|d| {
+                    p_ast.first(pre_image(d).unwrap_or_else(|| {
+                        panic!(
+                            "lookup of {} in {} found unmapped {} ({:?}), expected {expected:?}",
+                            p_ast.symbols().as_str(symbol),
+                            qualified_name(p_ast, old),
+                            qualified_name(after.ast, d),
+                            after.ast.decls.get(d).kind()
+                        )
+                    }))
+                })
+                .collect();
+            assert_eq!(actual, expected, "namespace lookup after requalified paste");
+            found |= !expected.is_empty();
+            answered += 1;
+        }
+    }
+    assert!(found, "each requalified paste must exercise a nonempty lookup");
+    answered
+}
+
+fn requalification_units() -> [(GenUnit, bool); 2] {
+    [
+        // Replacing Provider with Provider::Winner keeps the selected
+        // overload but loses Provider's own pick(int) candidate.
+        (
+            GenUnit {
+                name: "overload_loser",
+                code: r"namespace Provider {
+inline namespace Winner { int pick(long); int marker(); }
+int pick(int);
+}
+namespace Src { int moved() { return Provider::pick(1L) + Provider::marker(); } }
+namespace Dst { int first; }
+namespace Dst { int last; }
+",
+                src_namespaces: &["Src"],
+                dst_namespaces: &["Dst"],
+                must_stay_mapped: &[],
+            },
+            true,
+        ),
+        // The call's enclosing declaration is the function pattern, while
+        // the physical cut moves the template. The later overload is visible
+        // at both paste sites but not at the written call.
+        (
+            GenUnit {
+                name: "template_cut",
+                code: r"namespace Lib { int pick(long); int marker(); }
+using namespace Lib;
+namespace Src { template<class T> int moved() { return pick(0) + marker(); } }
+namespace Lib { int pick(int); }
+namespace Dst { int first; }
+namespace Dst { int last; }
+",
+                src_namespaces: &["Src"],
+                dst_namespaces: &["Dst"],
+                must_stay_mapped: &[],
+            },
+            false,
+        ),
+    ]
+}
+
+/// Reuse the same move families and exact paste builder. For a compiling
+/// plain paste, apply the admitted rooted qualifiers in its moved extent.
+/// Check the written bindings and every answered namespace-view query in P″.
+#[test]
+fn generator_requalified_pastes_preserve_the_namespace_view() {
+    for triple in ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"] {
+        check_requalified_generator(triple);
+    }
+}
+
+fn check_requalified_generator(triple: &str) {
+    let target = format!("--target={triple}");
+    let mut opts = opts_with_extents();
+    opts.written_refs = true;
+    opts.pp_record = true;
+    let mut checked = [0; 2];
+    let mut bindings = 0;
+    let mut lookups = 0;
+    let cases = requalification_units()
+        .into_iter()
+        .chain(generated_units().into_iter().map(|unit| (unit, false)));
+    for (unit, replace) in cases {
+        let dir = Scratch::new(unit.name);
+        let main = dir.write("gen.cpp", unit.code);
+        let args =
+            ["-fsyntax-only", "-std=c++20", &target, main.to_str().unwrap()].map(str::to_owned);
+        let report = run_front_end("kiln++", &args, opts.clone(), |fe| {
+            let cfg = ExactPathConfig::from_front_end(fe);
+            if replace {
+                let file = fe.main_file.unwrap();
+                let offset = u32_of(unit.code.find("pick(1L)").unwrap());
+                let (pick, _) = fe
+                    .ast
+                    .written_refs
+                    .iter()
+                    .find(|(_, r)| fe.sm.offset_of(r.range.lo) == Some((file, offset)))
+                    .expect("the overloaded call has a written row");
+                assert_eq!(recorded_candidates(fe.ast, pick).as_ref().map(BTreeSet::len), Some(2));
+            }
+            for &source in unit.src_namespaces {
+                for &destination in unit.dst_namespaces {
+                    let openings = find_ns_openings(fe.ast, destination);
+                    for decl in direct_movable_members(fe.ast, fe.sm, source) {
+                        let target = NsRef::Real(openings[0]);
+                        let origin = NsRef::Real(fe.ast.enclosing_namespace(decl));
+                        let cf = NsCounterfactual {
+                            add: &[(target, decl)],
+                            remove: &[(origin, decl)],
+                            ..NsCounterfactual::NONE
+                        };
+                        for (edge, at_start) in [true, false].into_iter().enumerate() {
+                            let at = paste_offset_for_dst(fe.ast, fe.sm, &openings, at_start);
+                            let plain = build_move_edit(fe.ast, fe.sm, &main, decl, at);
+                            let mut qualified = plain.clone();
+                            let qualifiers =
+                                qualify_generated_paste(fe, &cf, &mut qualified, replace);
+                            if qualifiers.is_empty() {
+                                continue;
+                            }
+                            let run = |edit| {
+                                run_exact_path(
+                                    fe.ast,
+                                    fe.sm,
+                                    &cfg,
+                                    "kiln++",
+                                    &args,
+                                    opts.clone(),
+                                    edit,
+                                    |_| (),
+                                )
+                            };
+                            match run(&plain) {
+                                Ok(r) if r.report.errors == 0 => {}
+                                Ok(_) | Err(ExactPathError::InvalidMove { .. }) => continue,
+                                Err(e) => panic!("plain paste in {}: {e}", unit.name),
+                            }
+                            let after = run_exact_path(
+                                fe.ast,
+                                fe.sm,
+                                &cfg,
+                                "kiln++",
+                                &args,
+                                opts.clone(),
+                                &qualified,
+                                |after| {
+                                    compare_requalified_view(
+                                        fe.ast,
+                                        after,
+                                        &qualifiers,
+                                        &cf,
+                                        &qualified.moves[0],
+                                    )
+                                },
+                            )
+                            .unwrap_or_else(|e| panic!("qualified paste in {}: {e}", unit.name));
+                            assert_eq!(after.report.errors, 0, "{:?}", after.report.first_error);
+                            lookups += after.report.value.unwrap();
+                            bindings += qualifiers.len();
+                            checked[edge] += 1;
+                        }
+                    }
+                }
+            }
+        })
+        .unwrap();
+        assert_eq!(report.errors, 0, "[{}] {:?}", unit.name, report.first_error);
+    }
+    eprintln!(
+        "Requalified generator for {triple} checked {checked:?} placements, {bindings} bindings and {lookups} lookups"
+    );
+    assert!(checked.into_iter().all(|count| count >= 8), "coverage at both paste edges");
+    assert!(bindings >= 16 && bindings >= checked.iter().sum::<usize>());
+    let minimum_lookups = match triple {
+        "x86_64-unknown-linux-gnu" => 1_348,
+        "aarch64-unknown-linux-gnu" => 6_330,
+        _ => unreachable!("unmeasured target {triple}"),
+    };
+    assert!(lookups >= minimum_lookups, "lookup coverage for {triple}");
 }
 
 // ===========================================================================
@@ -6440,6 +6816,353 @@ fn stage2_r4_h4_ordered_pragmas_redefine_extname_and_weak() {
     })
     .unwrap();
     assert_eq!(r.errors, 0);
+}
+
+/// WP-4259 (origin WP-3994): `#pragma unused(...)` is an `ORDERED` pragma
+/// (`OrderedPragmaKind::Unused`) whenever any target does not resolve to a
+/// parameter or non-`extern` function-local declaration — including all
+/// namespace-scope pragmas and in-function, inline-member-body, and
+/// lambda-initializer pragmas referencing namespace-scope, block-scope
+/// `extern`, or undeclared names. Moving a named declaration (forward or
+/// reverse), crossing the pragma, or moving a declaration containing such a
+/// pragma refuses with
+/// `InvalidMoveReason::OrderedPragmaConflict { pragma: "unused", .. }`,
+/// whereas in-function `#pragma unused(...)` whose targets all resolve to
+/// parameters or non-`extern` function-local declarations is not recorded and
+/// MUST NOT refuse unrelated namespace-scope moves.
+#[test]
+#[allow(clippy::too_many_lines, reason = "WP-4259 sub-case matrix for #pragma unused")]
+fn stage2_r4_h4_ordered_pragma_unused_namespace_vs_function() {
+    // 1. Namespace-scope repro: move `static int foo = 1;` past `#pragma unused(foo)`.
+    {
+        let dir = Scratch::new("s2-r4-h4-unused-ns");
+        let code = concat!("static int foo = 1;\n", "#pragma unused(foo)\n", "int anchor = 0;\n");
+        let main = dir.write("t.cpp", code);
+        let cl: Vec<String> = ["-fsyntax-only", "-std=c++20", main.to_str().unwrap()]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect();
+        let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
+            let (p_ast, p_sm) = (fe.ast, fe.sm);
+            let cfg = ExactPathConfig::from_front_end(fe);
+            let foo = named(p_ast, DeclKind::Var, "foo")[0];
+            let edit = build_move_edit(p_ast, p_sm, &main, foo, u32_of(code.len()));
+            let err = run_exact_path(
+                p_ast,
+                p_sm,
+                &cfg,
+                "kiln++",
+                &cl,
+                opts_with_extents(),
+                &edit,
+                |_| (),
+            )
+            .expect_err(
+                "moving static int foo past namespace-scope #pragma unused(foo) MUST be refused",
+            );
+            assert!(
+                matches!(
+                    err,
+                    ExactPathError::InvalidMove {
+                        decl,
+                        reason: InvalidMoveReason::OrderedPragmaConflict {
+                            pragma: "unused",
+                            ref targets,
+                        },
+                        ..
+                    } if decl == foo && targets.as_slice() == ["foo"]
+                ),
+                "expected OrderedPragmaConflict(unused, [\"foo\"]), got {err:?}"
+            );
+        })
+        .unwrap();
+        assert_eq!(r.errors, 0);
+    }
+
+    // 2. Unrelated namespace-scope decl crossing `#pragma unused(foo)` is
+    //    refused; moving without crossing succeeds.
+    {
+        let dir = Scratch::new("s2-r4-h4-unused-ns-cross");
+        let code = concat!(
+            "namespace N { }\n",
+            "static int foo = 1;\n",
+            "#pragma unused(foo)\n",
+            "namespace N { }\n",
+            "namespace N { int other(); }\n",
+        );
+        let main = dir.write("t.cpp", code);
+        let cl: Vec<String> = ["-fsyntax-only", "-std=c++20", main.to_str().unwrap()]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect();
+        let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
+            let (p_ast, p_sm) = (fe.ast, fe.sm);
+            let cfg = ExactPathConfig::from_front_end(fe);
+            let other = named(p_ast, DeclKind::Function, "other")[0];
+
+            let edit_cross = move_into_ns_edit(p_ast, p_sm, &main, other, "N", 0);
+            let err = run_exact_path(
+                p_ast,
+                p_sm,
+                &cfg,
+                "kiln++",
+                &cl,
+                opts_with_extents(),
+                &edit_cross,
+                |_| (),
+            )
+            .expect_err("crossing namespace-scope #pragma unused MUST be refused");
+            assert!(
+                matches!(
+                    err,
+                    ExactPathError::InvalidMove {
+                        decl,
+                        reason: InvalidMoveReason::OrderedPragmaConflict { pragma: "unused", .. },
+                        ..
+                    } if decl == other
+                ),
+                "expected OrderedPragmaConflict(unused), got {err:?}"
+            );
+
+            let edit_ok = move_into_ns_edit(p_ast, p_sm, &main, other, "N", 1);
+            let rep = run_exact_path(
+                p_ast,
+                p_sm,
+                &cfg,
+                "kiln++",
+                &cl,
+                opts_with_extents(),
+                &edit_ok,
+                |u| {
+                    assert!(u.decl_map.get(other).is_some());
+                },
+            )
+            .expect("move not crossing #pragma unused should succeed");
+            assert_eq!(rep.report.errors, 0);
+        })
+        .unwrap();
+        assert_eq!(r.errors, 0);
+    }
+
+    // 3. In-function, inline-member-body, and lambda-initializer
+    //    `#pragma unused(g)` referencing a namespace-scope, block-scope
+    //    `extern`, or undeclared name is NOT local: both forward and reverse
+    //    moves of `g` MUST be refused with `OrderedPragmaConflict`.
+    {
+        let cases: &[(&str, &str, DeclKind, &str, bool)] = &[
+            (
+                "in-fn-forward-g",
+                concat!(
+                    "static int g = 0;\n",
+                    "void f() {\n",
+                    "#pragma unused(g)\n",
+                    "}\n",
+                    "int anchor;\n",
+                ),
+                DeclKind::Var,
+                "g",
+                true,
+            ),
+            (
+                "in-fn-reverse-g",
+                concat!(
+                    "void f() {\n",
+                    "#pragma unused(g)\n",
+                    "}\n",
+                    "int anchor;\n",
+                    "static int g = 0;\n",
+                ),
+                DeclKind::Var,
+                "g",
+                false,
+            ),
+            (
+                "inline-member-forward-g",
+                concat!(
+                    "static int g = 0;\n",
+                    "struct S {\n",
+                    "    void m() {\n",
+                    "#pragma unused(g)\n",
+                    "    }\n",
+                    "};\n",
+                    "int anchor;\n",
+                ),
+                DeclKind::Var,
+                "g",
+                true,
+            ),
+            (
+                "inline-member-reverse-g",
+                concat!(
+                    "struct S {\n",
+                    "    void m() {\n",
+                    "#pragma unused(g)\n",
+                    "    }\n",
+                    "};\n",
+                    "int anchor;\n",
+                    "static int g = 0;\n",
+                ),
+                DeclKind::Var,
+                "g",
+                false,
+            ),
+            (
+                "lambda-init-forward-g",
+                concat!(
+                    "static int g = 0;\n",
+                    "int k = [] {\n",
+                    "#pragma unused(g)\n",
+                    "    return 0;\n",
+                    "}();\n",
+                    "int anchor;\n",
+                ),
+                DeclKind::Var,
+                "g",
+                true,
+            ),
+            (
+                "lambda-init-reverse-g",
+                concat!(
+                    "int k = [] {\n",
+                    "#pragma unused(g)\n",
+                    "    return 0;\n",
+                    "}();\n",
+                    "int anchor;\n",
+                    "static int g = 0;\n",
+                ),
+                DeclKind::Var,
+                "g",
+                false,
+            ),
+            (
+                "mixed-param-and-global-g",
+                concat!(
+                    "static int g = 0;\n",
+                    "void f(int x) {\n",
+                    "#pragma unused(x, g)\n",
+                    "}\n",
+                    "int anchor;\n",
+                ),
+                DeclKind::Var,
+                "g",
+                true,
+            ),
+            (
+                "block-scope-extern-g",
+                concat!(
+                    "int g = 0;\n",
+                    "void f() {\n",
+                    "    extern int g;\n",
+                    "#pragma unused(g)\n",
+                    "}\n",
+                    "int anchor;\n",
+                ),
+                DeclKind::Var,
+                "g",
+                true,
+            ),
+        ];
+
+        for &(label, code, kind, decl_name, move_to_end) in cases {
+            let dir = Scratch::new(&format!("s2-r4-h4-unused-{label}"));
+            let main = dir.write("t.cpp", code);
+            let cl: Vec<String> = ["-fsyntax-only", "-std=c++20", main.to_str().unwrap()]
+                .iter()
+                .map(|s| (*s).to_owned())
+                .collect();
+            let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
+                assert_eq!(
+                    fe.ordered_pragmas.len(),
+                    1,
+                    "[{label}] expected 1 recorded ordered pragma, got {:?}",
+                    fe.ordered_pragmas
+                );
+                assert_eq!(
+                    fe.ordered_pragmas[0].targets.as_slice(),
+                    ["g"],
+                    "[{label}] expected non-local target [\"g\"], got {:?}",
+                    fe.ordered_pragmas[0].targets
+                );
+                let (p_ast, p_sm) = (fe.ast, fe.sm);
+                let cfg = ExactPathConfig::from_front_end(fe);
+                let target_decl = named(p_ast, kind, decl_name)[0];
+                let paste_at = if move_to_end { u32_of(code.len()) } else { 0 };
+                let edit = build_move_edit(p_ast, p_sm, &main, target_decl, paste_at);
+                let err = run_exact_path(
+                    p_ast,
+                    p_sm,
+                    &cfg,
+                    "kiln++",
+                    &cl,
+                    opts_with_extents(),
+                    &edit,
+                    |_| (),
+                )
+                .expect_err(&format!(
+                    "[{label}] moving {decl_name} past/with non-local #pragma unused(g) MUST be refused"
+                ));
+                assert!(
+                    matches!(
+                        err,
+                        ExactPathError::InvalidMove {
+                            decl,
+                            reason: InvalidMoveReason::OrderedPragmaConflict {
+                                pragma: "unused",
+                                ref targets,
+                            },
+                            ..
+                        } if decl == target_decl && targets.as_slice() == ["g"]
+                    ),
+                    "[{label}] expected OrderedPragmaConflict(unused, [\"g\"]), got {err:?}"
+                );
+            })
+            .unwrap();
+            assert_eq!(r.errors, 0, "[{label}] expected 0 parse/sema errors");
+        }
+    }
+
+    // 4. In-function `#pragma unused(x, y, z)` targeting only parameters and
+    //    non-`extern` function-local variables MUST NOT record an ordered
+    //    pragma or refuse an unrelated namespace-scope move crossing the
+    //    function.
+    {
+        let dir = Scratch::new("s2-r4-h4-unused-in-fn-local");
+        let code = concat!(
+            "namespace N { }\n",
+            "void f(int x) {\n",
+            "    int y = 1;\n",
+            "    static int z = 2;\n",
+            "    #pragma unused(x, y, z)\n",
+            "}\n",
+            "namespace N { int other(); }\n",
+        );
+        let main = dir.write("t.cpp", code);
+        let cl: Vec<String> = ["-fsyntax-only", "-std=c++20", main.to_str().unwrap()]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect();
+        let r = run_front_end("kiln++", &cl, opts_with_extents(), |fe| {
+            assert!(
+                fe.ordered_pragmas.is_empty(),
+                "in-function #pragma unused(x, y, z) on parameter/local vars must not record an ordered pragma, got {:?}",
+                fe.ordered_pragmas
+            );
+            let (p_ast, p_sm) = (fe.ast, fe.sm);
+            let cfg = ExactPathConfig::from_front_end(fe);
+            let other = named(p_ast, DeclKind::Function, "other")[0];
+            let edit = move_into_ns_edit(p_ast, p_sm, &main, other, "N", 0);
+            let rep =
+                run_exact_path(p_ast, p_sm, &cfg, "kiln++", &cl, opts_with_extents(), &edit, |u| {
+                    assert!(u.decl_map.get(other).is_some());
+                })
+                .expect(
+                    "in-function #pragma unused(x, y, z) MUST NOT refuse unrelated namespace move",
+                );
+            assert_eq!(rep.report.errors, 0);
+        })
+        .unwrap();
+        assert_eq!(r.errors, 0);
+    }
 }
 
 /// Stage-2 r4 macro environment (deny-by-default) with closed

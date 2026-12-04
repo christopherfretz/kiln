@@ -6043,9 +6043,10 @@ formed it:
   - A redeclaration's types: when a member function, function
     template or static data member is instantiated, each of its
     declarations other than the first (`Substituter::other_redecls`:
-    same semantic context, outside a class or a friend of a class that
-    is not templated) has its own
-    return and parameter types (or its type) substituted once more
+    same semantic context, including other openings of the same
+    namespace, outside a class or a friend of a class that is not
+    templated) has its own return and parameter types (or its type)
+    substituted once more
     under these rules, quietly, for the per-specialization table only
     (`Substituter::redecl_written_types`, `written_types_of`; the
     instantiation itself keeps the first declaration's types,
@@ -6055,8 +6056,10 @@ formed it:
     WP-4145) and temporarily maps each redeclaration's own parameters onto
     `key`'s so a friend redeclaration's trailing return type naming a
     parameter and private member (e.g. `-> decltype(t.secret)`) succeeds
-    without a spurious miss. A variable template's specialization does the
-    same for the template's other declarations, and a member variable
+    without a spurious miss. A friend in a namespace reopening gets
+    this pass for either spelling of its declarator-id (WP-4375).
+    A variable template's specialization does the same for the template's
+    other declarations, and a member variable
     template's for its out-of-line definition (`templ/var.rs`). An
     out-of-line conversion function definition, whose declared type is
     the in-class declaration's when its exception specification is

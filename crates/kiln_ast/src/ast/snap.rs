@@ -22,6 +22,7 @@
 //! | `inst` | state | the instantiation meter, as data |
 //! | `written_refs` | own section | not in this encoding: `Sema`'s root writes it right after, as one length-prefixed section ([`Ast::put_written_refs`], spec/ast.md §18.10.1); read back empty and off here |
 //! | `decl_extents` | state | as data, then checked against the decl arena (spec/ast.md §19.6); the consumer sets recording from its own options, which the PCH identity makes the producer's |
+//! | `availability_target` | transient | configuration: the consumer sets it from its own target |
 //! | `placement_lex_options`, `placement_index` | transient | the parser records its options, and the query lazily builds the source index |
 //! | `fn_names` | transient | not written; read back empty and off: the consumer sets recording from its own options and marks the prefix unrecorded (spec/ast.md §24.6; stage B carries it) |
 //! | `split_greaters` | state | as data (spec/ast.md §21.2) |
@@ -193,6 +194,7 @@ impl Snap for Ast {
             split_greaters,
             builtin_literals: _,
             static_init_facts: _,
+            availability_target: _,
             eval_rejected,
             dependent_libraries,
             instance_id: _,
@@ -299,6 +301,7 @@ impl Snap for Ast {
             split_greaters,
             builtin_literals: crate::builtin_literals::BuiltinLiterals::default(),
             static_init_facts: false,
+            availability_target: None,
             eval_rejected,
             dependent_libraries,
             instance_id: super::next_ast_id(),

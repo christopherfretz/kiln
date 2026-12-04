@@ -203,7 +203,7 @@ impl Sema<'_, '_> {
     fn arg_loc(&self, a: &AttrArg, loc: Loc) -> Loc {
         match a {
             AttrArg::Expr(e) => self.begin_loc(*e),
-            AttrArg::Ident(_, at) => *at,
+            AttrArg::Ident(_, at) | AttrArg::Availability(_, at, _) => *at,
             AttrArg::Type(_) => loc,
         }
     }

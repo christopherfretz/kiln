@@ -567,21 +567,48 @@ impl Substituter<'_, '_, '_> {
     /// their attributes those of `f`'s or, for the specialization of a
     /// function template, of its latest declaration's
     /// ([`Substituter::param_attrs_from`]).
+    /// Before C++17 a redeclaration may differ in parameter exception
+    /// specifications (`void(*)() noexcept(T::v)` vs `void(*)()`): use the
+    /// latest visible declaration's parameter type when either declaration
+    /// carries pre-C++17 exception-specification sugar (WP-4238).
+    fn param_type_source(
+        &self,
+        p: DeclId,
+        ap: DeclId,
+        pd: Option<ParamData>,
+    ) -> (DeclId, kiln_ast::decl::DeclNode, QualType) {
+        let tp = pd.and_then(|x| x.original_ty).unwrap_or_else(|| self.decl_ty(p));
+        let (decl, ty) = if ap != p && !self.sema.ast.types.options().noexcept_in_type {
+            let tap = self
+                .sema
+                .ast
+                .decls
+                .param(ap)
+                .and_then(|x| x.original_ty)
+                .unwrap_or_else(|| self.decl_ty(ap));
+            let types = &self.sema.ast.types;
+            if types.without_exc_sugar(tp) != tp || types.without_exc_sugar(tap) != tap {
+                (ap, tap)
+            } else {
+                (p, tp)
+            }
+        } else {
+            (p, tp)
+        };
+        (decl, *self.sema.ast.decls.get(decl), ty)
+    }
+
     pub(crate) fn param_infos(&mut self, f: DeclId) -> SubstResult<Vec<ParamInfo>> {
         let params = self.params_of(f);
         let from = self.param_attrs_params(f, &params);
         let mut out = Vec::with_capacity(params.len());
         for (p, ap) in params.into_iter().zip(from) {
-            let n = *self.sema.ast.decls.get(p);
-            // The new parameter's name and location are `ap`'s too (clang
-            // substitutes that declaration's `ParmVarDecl`s); its type is
-            // substituted from `p`, the same type.
             let an = *self.sema.ast.decls.get(ap);
             let at = an.loc();
             let pd = self.sema.ast.decls.param(p).copied();
             // The function-scope depth stays (`ParamData::scope_depth`).
             let depth = pd.map_or(0, |x| x.flags & ParamData::SCOPE_DEPTH_MASK);
-            let t = pd.and_then(|x| x.original_ty).unwrap_or_else(|| self.decl_ty(p));
+            let (ty_decl, ty_n, t) = self.param_type_source(p, ap, pd);
             let name = an.name().as_ident().filter(|_| !an.name().is_empty()).map(|s| (s, at));
             // The attributes of `ap` (`p`, or its counterpart in the
             // declaration the attributes come from) are instantiated onto
@@ -594,10 +621,10 @@ impl Substituter<'_, '_, '_> {
             {
                 // A function parameter pack ([temp.variadic]/2): one
                 // parameter per element (§7.1).
-                let (loc, scope) = (n.loc(), self.decl_written_scope(p, n.loc()));
-                let tys = match self
-                    .with_written_scope(scope, |s| s.expand_pattern(|s| s.element_ty(pat, loc)))?
-                {
+                let (loc, scope) = (ty_n.loc(), self.decl_written_scope(ty_decl, ty_n.loc()));
+                let tys = match self.with_written_scope(scope, |s| {
+                    s.expand_type_pattern(pat, loc, None, false, |s| s.element_ty(pat, loc))
+                })? {
                     crate::templ::pack::Expansion::Elements(v) => v,
                     crate::templ::pack::Expansion::Unexpanded(x) => {
                         // Still a pack: a parameter pack of a template
@@ -653,18 +680,18 @@ impl Substituter<'_, '_, '_> {
                 self.locals.insert(p, DeclOrPack::Pack(l));
                 continue;
             }
-            let scope = self.decl_written_scope(p, n.loc());
-            let begin = self.decl_begin(p);
+            let scope = self.decl_written_scope(ty_decl, ty_n.loc());
+            let begin = self.decl_begin(ty_decl);
             let outer = self.type_begin.replace(begin);
-            let outer_ref = self.swap_ref_loc(p);
-            let named = n.name().as_ident().map(|x| (x, n.loc()));
+            let outer_ref = self.swap_ref_loc(ty_decl);
+            let named = ty_n.name().as_ident().map(|x| (x, ty_n.loc()));
             let outer_name = std::mem::replace(&mut self.declarator_name, named);
-            let ty = self.with_written_scope(scope, |s| s.ty(t, n.loc()));
+            let ty = self.with_written_scope(scope, |s| s.ty(t, ty_n.loc()));
             self.type_begin = outer;
             (self.ref_loc, self.chunk_loc) = outer_ref;
             self.declarator_name = outer_name;
             let declared = self.sema.apply_pattern_mode(p, ty?);
-            let ty = self.param_type(declared, n.loc())?;
+            let ty = self.param_type(declared, ty_n.loc())?;
             // Created now, so that the rest of the signature (a trailing
             // return type, the exception specification) refers to it
             // ([basic.scope.param]); the function adopts it.
@@ -1418,15 +1445,18 @@ impl Substituter<'_, '_, '_> {
     }
 
     /// The declarations of `d`'s entity but those of `skip`, in the
-    /// same scope as `d`, written outside a class or as a friend of a
-    /// class that is not templated. A friend declared in a class template
-    /// (or a member class of one, or of a specialization) is substituted
+    /// same semantic scope as `d`, through linkage and export declarations
+    /// or other openings of its namespace, written outside a class or as a
+    /// friend of a class that is not templated. A friend declared in a class
+    /// template (or a member class of one, or of a specialization) is substituted
     /// with that class's arguments, which an instantiation of `d`'s
     /// entity does not have: it is not one of them (spec/ast.md §18.9.1
     /// "Not covered yet").
     pub(crate) fn other_redecls(&self, d: DeclId, skip: &[DeclId]) -> Vec<DeclId> {
         let ast = &self.sema.ast;
-        let ctx = ast.decls.get(d).ctx();
+        let semantic_context =
+            |ctx: Option<DeclId>| ctx.map(|c| ast.primary_context(ast.redecl_context(c)));
+        let ctx = semantic_context(ast.decls.get(d).ctx());
         let plain_class = |l: DeclId| {
             self.sema.kind_of(l) == DeclKind::CXXRecord
                 && ast.instantiated_from(l).is_none()
@@ -1437,7 +1467,7 @@ impl Substituter<'_, '_, '_> {
                 let rc = ast.decls.get(r).ctx();
                 let lex = ast.decls.lexical_ctx(r);
                 !skip.contains(&r)
-                    && rc == ctx
+                    && semantic_context(rc) == ctx
                     && (lex == rc
                         || lex.is_none_or(|l| {
                             !kiln_ast::assoc::is_class_kind(self.sema.kind_of(l)) || plain_class(l)
@@ -1487,7 +1517,11 @@ impl Substituter<'_, '_, '_> {
                     let pack = pd.is_some_and(|x| x.flags & ParamData::PACK != 0);
                     self.with_written_scope(scope, |s| {
                         match crate::templ::pack::type_pattern(s.sema, t).filter(|_| pack) {
-                            Some(pat) => s.expand_pattern(|s| s.element_ty(pat, at)).is_ok(),
+                            Some(pat) => s
+                                .expand_type_pattern(pat, at, None, false, |s| {
+                                    s.element_ty(pat, at)
+                                })
+                                .is_ok(),
                             None => s.ty(t, at).is_ok(),
                         }
                     })
@@ -1522,6 +1556,38 @@ impl Substituter<'_, '_, '_> {
         }
     }
 
+    /// Before C++17 a redeclaration may differ in return-type exception
+    /// specifications (`void(*)() noexcept(T::v)` vs `void(*)()`): take the
+    /// return type from the latest visible declaration when either declaration
+    /// carries pre-C++17 exception-specification sugar (WP-4238).
+    fn ret_type_source(
+        &self,
+        pat: DeclId,
+        p: &kiln_ast::types::FuncProto,
+        loc: Loc,
+    ) -> (DeclId, QualType, bool, Loc) {
+        if !self.sema.ast.types.options().noexcept_in_type
+            && let Some((from_pat, latest)) = self.param_attrs_from
+            && from_pat == pat
+            && latest != pat
+        {
+            let lt = self.decl_ty(latest);
+            let lp = self.fn_proto(lt);
+            let types = &self.sema.ast.types;
+            if types.without_exc_sugar(p.ret()) != p.ret()
+                || types.without_exc_sugar(lp.ret()) != lp.ret()
+            {
+                return (
+                    latest,
+                    lp.ret(),
+                    lp.info().trailing_return(),
+                    self.sema.ast.decls.get(latest).loc(),
+                );
+            }
+        }
+        (pat, p.ret(), p.info().trailing_return(), loc)
+    }
+
     /// The signature of function template specialization `spec` of
     /// pattern `pat` (§6.1 step 4, clang's `SubstFunctionType` under
     /// `FinishTemplateArgumentDeduction`): parameters, return type and
@@ -1542,9 +1608,11 @@ impl Substituter<'_, '_, '_> {
         // (clang `TransformFunctionProtoType`).
         // Each return type's dependent names are its own occurrences
         // (§5.8), as when the declaration is instantiated.
-        let (ret_scope, _) = self.ret_written_scope(pat, info.trailing_return(), loc);
-        let leading_ret = (!info.trailing_return())
-            .then(|| self.with_written_scope(ret_scope, |s| s.ret_ty(pat, p.ret(), loc)));
+        let (ret_pat, ret_raw, ret_trailing, ret_loc_src) = self.ret_type_source(pat, &p, loc);
+        let (ret_scope, _) = self.ret_written_scope(ret_pat, ret_trailing, ret_loc_src);
+        let leading_ret = (!ret_trailing).then(|| {
+            self.with_written_scope(ret_scope, |s| s.ret_ty(ret_pat, ret_raw, ret_loc_src))
+        });
         let (params, leading_ret) = match leading_ret {
             Some(Err(e)) => (Err(e), None),
             Some(Ok(r)) => (self.param_infos(pat), Some(r)),
@@ -1565,11 +1633,13 @@ impl Substituter<'_, '_, '_> {
         let sig = params.and_then(|params| {
             let ret = match leading_ret {
                 Some(r) => r,
-                None => self.with_written_scope(ret_scope, |s| s.ret_ty(pat, p.ret(), loc))?,
+                None => {
+                    self.with_written_scope(ret_scope, |s| s.ret_ty(ret_pat, ret_raw, ret_loc_src))?
+                }
             };
             self.check_return_type(ret, loc)?;
             let ret_loc = self.sema.type_spec_locs.get(&pat).copied().unwrap_or(loc);
-            self.check_volatile_return(p.ret(), ret, ret_loc);
+            self.check_volatile_return(ret_raw, ret, ret_loc);
             let ptys: Vec<QualType> = params.iter().map(|p| p.ty).collect();
             self.check_volatile_params(t, &ptys, ret_loc);
             self.check_param_types(&ptys, loc)?;

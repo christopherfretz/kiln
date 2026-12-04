@@ -254,6 +254,20 @@ template <class T> int row28_nsdmi_constexpr_eval_in_g() {
   return L{}.g();
 }
 
+template <class T> int row28_nsdmi_constexpr_inner_unnamed() {
+  typedef struct {
+    int a = init();
+    constexpr int init() const {
+      typedef struct {
+        constexpr int h() const { return deep_ce(this); }
+      } Inner;
+      return Inner{}.h() + mid_ce(this);
+    }
+    int g() { return a; }
+  } L;
+  return L{}.g();
+}
+
 // Row 32 & 33: nested `L2` inside `L1::g` -> `L2::k` and `one(*this)` suppress
 // both `L1` and `L2`; `two(x)` after `L2`'s typedef suppresses `L1` only.
 template <class T> int row32_33_nested_windows() {
@@ -369,6 +383,7 @@ int use_all() {
          row28_nsdmi_constexpr_before<int>() +
          row28_nsdmi_constexpr_nested<int>() +
          row28_nsdmi_constexpr_eval_in_g<int>() +
+         row28_nsdmi_constexpr_inner_unnamed<int>() +
          row32_33_nested_windows<int>() + row34_per_instance<int>() +
          row35_rec<0>(0) + ct.mf() + CT<int>::smf<int>() + ml.g() +
          row36_in_lambda<int>() + row37_ns_gl(1) + row39_union<int>() +
