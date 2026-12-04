@@ -127,7 +127,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 244)
+u32 FORMAT_VERSION                      little-endian (now 246)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -187,11 +187,13 @@ per-key account metadata in `WrittenRefsSection` plus `HeadBuild::region_spans`
 (spec/ast.md §18.14.11), encapsulates live ambient pragma/module state
 (including `optimize_off`) in `Sema::ambient`, and splits `sema_fields!` into
 the four-way state census (`entity`, `ambient`, `order`, `diag`).
-Version 243 (WP-4308) adds the `sema_duplicate_attribute` diagnostic id
-(GNU `error` / `warning` kept as an `ErrorAttr`; the attribute itself
-travels in the attribute arena like any other).
-Version 244 (WP-4307) adds the class-C subject diagnostic ids
-(`sema_attribute_ivar_only`, `sema_attribute_nsobject_typedef_only`,
+Version 243 (WP-4263 Stage 1) adds `TemplateTables::anon_window_tags`
+(`ColdMap<DeclId, ListId>`).
+Version 246 (WP-4308 and WP-4307) adds the `sema_duplicate_attribute`
+diagnostic id (GNU `error` / `warning` kept as an `ErrorAttr`; the attribute
+itself travels in the attribute arena like any other) and the class-C subject
+diagnostic ids (`sema_attribute_ivar_only`,
+`sema_attribute_nsobject_typedef_only`,
 `sema_attribute_independent_class_typedef_only`); the transient
 `AttrKind::TRIAGED` node is never attached, so no section changes.
 

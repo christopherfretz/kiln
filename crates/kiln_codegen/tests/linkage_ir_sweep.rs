@@ -2158,3 +2158,167 @@ fn extern_template_def_and_cxx14_ir_linkage() {
         assert!(gv.comdat.is_none());
     }
 }
+
+fn gen_nested_local_classes(header: &str, k: usize, typedef_anon: bool, footer: &str) -> String {
+    use std::fmt::Write as _;
+    let mut s = format!("{header}\n");
+    for i in 1..=k {
+        if typedef_anon {
+            let _ = writeln!(s, "  typedef struct {{ static int f() {{");
+        } else {
+            let _ = writeln!(s, "  struct C{i} {{ static int f() {{");
+        }
+    }
+    s.push_str("    return 42;\n");
+    for i in (1..=k).rev() {
+        if typedef_anon {
+            let _ = writeln!(s, "  }} }} L{i}; return L{i}::f();");
+        } else {
+            let _ = writeln!(s, "  }} }}; return C{i}::f();");
+        }
+    }
+    s.push_str("}\n");
+    s.push_str(footer);
+    s
+}
+
+fn gen_nested_local_pair_dag(k: usize) -> String {
+    use std::fmt::Write as _;
+    let mut s = String::from(
+        "template<class A, class B> struct Pair { static int v() { return sizeof(A) + sizeof(B); } };\n\
+         inline int top() {\n\
+           struct C1 { static int f(int) {\n",
+    );
+    for i in 2..=k {
+        let _ = writeln!(
+            s,
+            "    struct C{i} {{ static int f(Pair<C{p}, C{p}>*) {{ static int s = Pair<C{p}, C{i}>::v();",
+            p = i - 1
+        );
+    }
+    s.push_str("      return s;\n");
+    for i in (2..=k).rev() {
+        let _ = writeln!(s, "    }} }}; return C{i}::f(nullptr);");
+    }
+    s.push_str("  } }; return C1::f(0);\n}\nint call_top() { return top(); }\n");
+    s
+}
+
+fn assert_wp4244_case(name: &str, deep: &str, shallow: &str, expected: kiln_llvm::Linkage) {
+    check_ir_agreement(deep, false);
+    let m = emit_module_for_std(deep, Std::Cxx23);
+    let nested_fns: Vec<_> = m
+        .functions()
+        .map(|(_, f)| f)
+        .filter(|f| f.name().starts_with("_ZZ") && f.name().contains("1fE"))
+        .collect();
+    assert!(
+        nested_fns.len() >= 32,
+        "{name}: expected at least 32 nested local class methods, got {}",
+        nested_fns.len()
+    );
+    for f in nested_fns {
+        assert_eq!(
+            f.linkage,
+            expected,
+            "{name}: nested local method {} has linkage {:?}, expected {expected:?}",
+            f.name(),
+            f.linkage
+        );
+    }
+    check_ir_vs_clang(shallow);
+}
+
+/// WP-4244: nested local classes (`C1::f -> C2::f -> ... -> Ck::f`) used to
+/// blow up exponentially (`O(2^k)`) in `kiln_abi::mangle::has_internal_linkage`
+/// because each class walked both `!tag_externally_visible(ctx)` and the
+/// enclosing context loop, and `is_internal_symbol` / `tag` did not share a
+/// memo across recursive queries. Verify both deep nesting (`k = 32`) and
+/// exact IR linkage parity with clang at shallow depth (`k = 4`).
+#[test]
+fn wp4244_nested_local_class_linkage_scaling_and_clang_parity() {
+    use kiln_llvm::Linkage as LlvmLinkage;
+
+    let cases = [
+        (
+            "inline_named",
+            gen_nested_local_classes(
+                "inline int top() {",
+                32,
+                false,
+                "int use() { return top(); }\n",
+            ),
+            gen_nested_local_classes(
+                "inline int top() {",
+                4,
+                false,
+                "int use() { return top(); }\n",
+            ),
+            LlvmLinkage::LinkOnceOdr,
+        ),
+        (
+            "noninline_named",
+            gen_nested_local_classes("int top() {", 32, false, ""),
+            gen_nested_local_classes("int top() {", 4, false, ""),
+            LlvmLinkage::Internal,
+        ),
+        (
+            "static_inline_named",
+            gen_nested_local_classes(
+                "static inline int top() {",
+                32,
+                false,
+                "int use() { return top(); }\n",
+            ),
+            gen_nested_local_classes(
+                "static inline int top() {",
+                4,
+                false,
+                "int use() { return top(); }\n",
+            ),
+            LlvmLinkage::Internal,
+        ),
+        (
+            "inline_typedef_anon",
+            gen_nested_local_classes(
+                "inline int top() {",
+                32,
+                true,
+                "int use() { return top(); }\n",
+            ),
+            gen_nested_local_classes(
+                "inline int top() {",
+                4,
+                true,
+                "int use() { return top(); }\n",
+            ),
+            LlvmLinkage::LinkOnceOdr,
+        ),
+        (
+            "template_fn_named",
+            gen_nested_local_classes(
+                "template<class T> int top() {",
+                32,
+                false,
+                "int use() { return top<int>(); }\n",
+            ),
+            gen_nested_local_classes(
+                "template<class T> int top() {",
+                4,
+                false,
+                "int use() { return top<int>(); }\n",
+            ),
+            LlvmLinkage::LinkOnceOdr,
+        ),
+        (
+            "outer_pair_dag",
+            gen_nested_local_pair_dag(32),
+            gen_nested_local_pair_dag(4),
+            LlvmLinkage::LinkOnceOdr,
+        ),
+    ];
+
+    for (name, deep, shallow, expected) in cases {
+        assert_wp4244_case(name, &deep, &shallow, expected);
+    }
+}

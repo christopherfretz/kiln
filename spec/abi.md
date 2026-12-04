@@ -1084,18 +1084,33 @@ points, thunks and method indices are clang's.
   classes in first-mangle order instead; kiln uses declaration order
   for those too, which differs only when a later same-named class is
   mangled first. `tests/codegen/local_class_template.cpp` checks this.
-- **Typedef-named unnamed local classes** (WP-4122): function-local
-  unnamed classes with a `typedef` name for linkage participate in the
-  function's shared unnamed-tag numbering (`unnamed_tag_ctx`), so a
-  subsequent unnamed local class gets `Ut0_` and a subsequent
-  typedef-named unnamed local class gets the shared unnamed-tag
-  discriminator `_<n>` (`tests/mangle/local_anon_multi.cpp`). Template
-  instantiation suppression (`Ut_` vs `1L` inside instantiated
-  typedef-named local classes) is tracked separately in WP-4263
+- **Typedef- and alias-named unnamed tags** (WP-4122, WP-4237, WP-4263 Stage 1):
+  namespace-scope, class-scope, class-template, and function-local
+  unnamed classes, unions, and enumerations named by a `typedef` or
+  alias-declaration (`using L = struct { ... };`, `using E = enum { ... };`,
+  `[dcl.typedef]/9`) carry `typedef_for_anon` for linkage and mangling
+  (including external/module linkage in named modules; no-linkage unnamed
+  namespace-scope tags without `typedef_for_anon` omit `W<module>`).
+  Function-local ones participate in the function's shared unnamed-tag
+  numbering (`unnamed_tag_ctx`), so in externally visible functions a
+  subsequent plain unnamed local tag gets `Ut0_` and a subsequent
+  typedef/alias-named unnamed local tag gets the shared unnamed-tag
+  discriminator `_<n>` (`tests/mangle/local_anon_multi.cpp`,
+  `tests/mangle/local_anon_numbering.cpp`, `tests/mangle/alias_anon_tag.cpp`,
+  `tests/conformance/temp.deduct/alias-anon-local-class-mangle-ir.cpp`).
+  In non-externally-visible functions (non-inline, `static`, `static inline`,
+  unnamed-namespace, or template specializations with internal arguments), plain
+  unnamed tags use `$_N` without advancing the counter while typedef-named
+  unnamed local tags still share the counter (`1A`, `1B_0`). At class scope,
+  typedef-named unnamed member tags do not consume `Ut_` numbers.
+  `TemplateTables::anon_window_tags` and `Mangler::suppressed` provide the
+  suppression plumbing for `mangle_decl`, `mangle_structor`, `mangle_guard`, and
+  `mangle_ref_temporary` (suppressing a tag to `Ut_` / `Ut<n>_` or `$_N` without
+  a trailing local discriminator, while keeping `1L` for vtables, RTTI, thunks,
+  structor comdats, `_ZTW`/`_ZTH`, and static locals). Sema population of
+  `anon_window_tags` (`Ut_` vs `1L` for user-written instantiated member
+  functions of local typedef/alias-named classes) is WP-4263 Stages 2–3
   (`tests/conformance/temp.deduct/local-anon-class-template-mangle-ir.cpp`,
-  xfail), and alias-named unnamed classes `using L = struct { ... };` are
-  tracked separately in WP-4237
-  (`tests/conformance/temp.deduct/alias-anon-local-class-mangle-ir.cpp`,
   xfail).
 
 ### 8.11 Landed (WP-140): inline-asm target rules (`asm.rs`)

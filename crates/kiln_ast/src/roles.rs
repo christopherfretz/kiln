@@ -1134,6 +1134,7 @@ pub static COLD_MAPS: &[ColdMapRoles] = &[
     cold("TemplateTables", "unresolved_found", E, DL),
     cold("TemplateTables", "ttp_owner", D, D),
     cold("TemplateTables", "member_like_friend", D, D),
+    cold("TemplateTables", "anon_window_tags", D, DL),
     cold("ColdExprData", "end_loc", E, L),
     cold("ColdExprData", "member_extra", E, Role::Record("DeclRefExtra")),
     cold("ColdExprData", "member_overload", E, Role::Record("OverloadedMember")),
