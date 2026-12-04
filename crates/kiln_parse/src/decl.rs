@@ -2691,6 +2691,7 @@ impl Parser<'_, '_> {
             return true;
         }
         if self.s.is_dependent_ctx(q.ctx) || self.s.is_unentered_dependent_class(q.ctx) {
+            let previous_type_name = self.last_tname;
             let via = ds.friend.is_some().then_some(&mut ds.friend_type_via);
             let ty = self.parse_qualified_type_rest(q, keyword, via);
             self.s.note_tag_keyword_loc(name_loc, kw_loc);
@@ -2704,6 +2705,7 @@ impl Parser<'_, '_> {
                 ds.invalid = true;
                 self.spec_error(&e, kw_loc);
             }
+            self.note_friend_type_specifier(ds, previous_type_name);
             return true;
         }
         let class = self.s.classify_name(n, Some(q.ctx));

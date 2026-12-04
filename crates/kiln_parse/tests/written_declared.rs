@@ -32,6 +32,7 @@ const SOURCE: &str = include_str!("../../../tests/conformance/written_refs/decla
 #[derive(Clone, Copy)]
 enum Declared {
     AtToken(DeclKind),
+    ElaboratedTag,
     FriendDecl,
     Instantiation(DeclKind, BuiltinType),
     Specialization(DeclKind, BuiltinType),
@@ -40,7 +41,8 @@ enum Declared {
 }
 
 use Declared::{
-    AtToken, FriendDecl, Instantiation, MemberInstantiation, PartialSpecialization, Specialization,
+    AtToken, ElaboratedTag, FriendDecl, Instantiation, MemberInstantiation, PartialSpecialization,
+    Specialization,
 };
 
 type Case = (&'static str, RefRole, Option<&'static str>, Declared);
@@ -113,6 +115,11 @@ const CASES: &[Case] = &[
     ("friend-returning-class", Elaborated, Some("returns-class"), FriendDecl),
     ("extern-member-class-instantiation", SpecTarget, None, MemberInstantiation(CXXRecord)),
     ("member-class-instantiation", SpecTarget, None, MemberInstantiation(CXXRecord)),
+    ("elaborated-member-tag", Elaborated, Some("member-tag"), ElaboratedTag),
+    ("elaborated-variable-tag", Elaborated, Some("variable-tag"), ElaboratedTag),
+    ("elaborated-argument-tag", Elaborated, Some("argument-tag"), ElaboratedTag),
+    ("elaborated-local-tag", Elaborated, Some("local-tag"), ElaboratedTag),
+    ("friend-class-dependent-template", Elaborated, None, FriendDecl),
 ];
 
 fn marked_offset(marker: &str) -> usize {
@@ -183,6 +190,13 @@ fn check_declared(
                 Some(declared),
                 "{label}: redeclaration and target are distinct"
             );
+        }
+        ElaboratedTag => {
+            assert_eq!(node.kind(), CXXRecord, "{label}");
+            assert_eq!(node.loc(), row.range.lo, "{label}");
+            assert_eq!(row.entity, Some(ast.first(declared)), "{label}");
+            assert_ne!(row.entity, Some(declared), "{label}");
+            assert_ne!(row.enclosing, Some(declared), "{label}");
         }
         FriendDecl => {
             assert_eq!(node.kind(), Friend, "{label}");

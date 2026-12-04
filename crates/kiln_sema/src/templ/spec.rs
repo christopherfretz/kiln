@@ -144,11 +144,9 @@ impl Sema<'_, '_> {
         self.templ.explicit_depth = self.inst.stack.len();
     }
 
-    /// The function or variable specialization, or the member of a class
-    /// template specialization, that the declarator of an explicit
-    /// instantiation just declared named (none after an error, and for a
-    /// class), for its row in the declaration-extent table (spec/ast.md
-    /// §19.1; WP-2470).
+    /// The specialization or member named by the explicit instantiation
+    /// just parsed, for its declaration-extent row (spec/ast.md §19.1).
+    /// A rejected instantiation can still name a specialization.
     pub fn take_explicit_inst_named(&mut self) -> Option<DeclId> {
         self.templ.explicit_inst_named.take()
     }

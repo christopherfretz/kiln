@@ -905,6 +905,7 @@ impl Test<'_> {
             }
             c.args(self.args_for(program, spec));
             if kiln {
+                self.verify_written_refs(&mut c, spec);
                 if let Some(k) = self.cfg.bmi_kind {
                     c.arg(format!("-fkiln-bmi-kind={k}"));
                 }
@@ -990,6 +991,7 @@ impl Test<'_> {
                 c.current_dir(&self.cfg.root);
                 if kiln {
                     c.env("KILN_LLVM_DIR", &self.cfg.llvm_dir);
+                    self.verify_written_refs(c, spec);
                 }
                 c.arg(format!("-std={}", spec.std));
                 c.args(self.no_crash_reports(program));
@@ -1304,6 +1306,13 @@ impl Test<'_> {
         })
     }
 
+    /// Verify declarative rows in a written-reference test's source unit.
+    fn verify_written_refs(&self, cmd: &mut Command, spec: &TestSpec) {
+        if spec.written_refs.is_some() && self.cfg.pch_diff.is_none() {
+            cmd.arg("-fkiln-decl-extents").env("KILN_VERIFY_WRITTEN_REFS", "1");
+        }
+    }
+
     /// Runs the compiler under test and rejects timeouts and crashes.
     fn compile(
         &mut self,
@@ -1324,8 +1333,8 @@ impl Test<'_> {
         // compiles' results (the table through a snapshot has its own
         // tests, spec/ast.md §18.10.5).
         if spec.written_refs.is_some() && reports {
-            cmd.args(["-fkiln-dump-written-refs", "-fkiln-decl-extents"]);
-            cmd.env("KILN_VERIFY_WRITTEN_REFS", "1");
+            cmd.arg("-fkiln-dump-written-refs");
+            self.verify_written_refs(&mut cmd, spec);
         }
         // The extents are carried in PCH snapshots, but the dump is a
         // single-pass flag (spec/ast.md §19.6): the PCH differential

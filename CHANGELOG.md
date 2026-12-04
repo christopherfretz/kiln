@@ -226,6 +226,13 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   constraint produces a `false` requires-expression that can match a
   partial specialization's Boolean template argument.
 
+### Fixed (WP-4399)
+
+- Module producers in written-reference tests now run the declarative
+  verifier with declaration extents. A dependent class friend with a
+  `template` disambiguator records its written name as an elaborated row
+  owned by the friend declaration.
+
 ### Fixed (WP-4391)
 
 - Written-reference conformance tests now enable declaration extents and
