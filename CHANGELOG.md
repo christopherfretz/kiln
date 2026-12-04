@@ -16,12 +16,13 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   declarations, block-scope function / `extern` variable declarations, and
   reopened namespaces (`spec/ast.md` §4.4, §18.16.4; unit tests `wp4235_*` in
   `crates/kiln_parse/tests/written_refs/namespace_routes.rs`).
-- Fixed qualified out-of-line redeclarations/definitions of variables,
-  classes, enums, and their templates targeting entities inside an inline
-  namespace (`L::iv`, `L::tv`, `L::S`, `L::TC`, `L::E`) to take the inline
-  namespace as their semantic context (matching functions and clang), keeping
-  `Ast::enclosing_namespace` accurate and preserving inline-namespace route
-  steps on subsequent qualified lookups.
+- Fixed qualified out-of-line redeclarations/definitions targeting entities
+  inside an inline namespace: variables and variable templates (`L::iv`,
+  `L::tv`) now take the inline namespace `v1` as `Decl::ctx()` (matching
+  functions and clang), while tag kinds (`L::S`, `L::TC`, `L::E`) keep the
+  written outer namespace `L` as `Decl::ctx()` to match clang's ABI and derive
+  `Ast::enclosing_namespace` and inline-namespace lookup route steps from the
+  entity's first declaration.
 - Fixed qualified namespace route recording for redeclared variable template-ids
   (`legacy::tv<int>` / `a::atv<int>` / `L::itv<int>`):
   `Sema::written_lookup_provenance` now matches non-shadow

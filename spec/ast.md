@@ -2069,13 +2069,20 @@ result; otherwise a file of N redeclarations of one entity is O(N²)
 - **Qualified redeclarations/definitions** written at file scope or in an
   enclosing namespace's opening (functions, variables, classes, opaque
   enumerations, and templates of each — including when the entity lives in an
-  inline namespace of the qualifier, e.g. `int L::iv = 3;` for `L::v1::iv`):
+  inline namespace of the qualifier, e.g. `int L::iv = 3;` or `struct L::C {};`
+  for `L::v1::*`):
   `DeclArena::lexical_ctx(d)` is the enclosing lexical declaration context
   where `d` is written (`TranslationUnit`, the enclosing namespace opening, or
   an enclosing `extern "C"` `LinkageSpec` block); `Ast::prev(d)` is `Some(p)`
   naming the declaration `d` redeclares (never `None`); and
   `Ast::enclosing_namespace(d)` is the entity's own primary namespace (the
   inline namespace `v1` when the entity is declared in an inline namespace).
+  For functions, function templates, variables, and variable templates,
+  `Decl::ctx()` also takes `v1`. For tag kinds (`CXXRecord`, `Enum`,
+  `ClassTemplate`, and class-template specializations), `Decl::ctx()` keeps
+  the written outer namespace `L` following clang's ABI model, while
+  `Ast::enclosing_namespace(d)` and lookup routes derive `v1` from the entity
+  (`Ast::first(d)`).
 - **Friend declarations** inside a class `C`:
   - For a friend function or non-dependent friend class template redeclaring
     an entity already declared in its namespace,
@@ -2097,14 +2104,14 @@ result; otherwise a file of N redeclarations of one entity is O(N²)
     other use).
 - **Block-scope function declarations and `extern` variable declarations**
   (`[dcl.meaning.general]/3.5`, `[basic.link]/6`):
-  `DeclArena::lexical_ctx(d)` is the enclosing function (or an enclosing
-  `extern "C"` `LinkageSpec` block inside it; never a namespace opening or
-  `TranslationUnit`). `Ast::enclosing_namespace(d)` is the innermost enclosing
-  primary namespace (including when `d` is the entity's first declaration in
-  the translation unit). `Ast::prev(d)` is the most recent earlier declaration
-  of the same entity per `[basic.link]`, which may be hidden by an intervening
-  local declaration or may be a block-scope declaration in a different
-  function; when no earlier declaration exists, `Ast::prev(d) == None`.
+  `DeclArena::lexical_ctx(d)` is the enclosing function (never a namespace
+  opening or `TranslationUnit`). `Ast::enclosing_namespace(d)` is the innermost
+  enclosing primary namespace (including when `d` is the entity's first
+  declaration in the translation unit). `Ast::prev(d)` is the most recent
+  earlier declaration of the same entity per `[basic.link]`, which may be
+  hidden by an intervening local declaration or may be a block-scope
+  declaration in a different function; when no earlier declaration exists,
+  `Ast::prev(d) == None`.
 - **Reopened namespaces:** for a redeclaration `d` in a subsequent opening `O`
   of namespace `N`, `DeclArena::lexical_ctx(d)` is `Some(O)` (or an enclosing
   `extern "C"` `LinkageSpec` block inside `O`), `Ast::prev(d)` links to the

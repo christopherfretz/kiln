@@ -3656,18 +3656,22 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// When a qualified declaration (`L::x`) redeclares an entity inside an
-    /// inline namespace of `L` (`L::v1::x`), its semantic context is that
-    /// inline namespace (matching clang), while `note_written_ns` /
+    /// When a qualified function, function template, variable, or variable
+    /// template declaration (`L::x`) redeclares an entity inside an inline
+    /// namespace of `L` (`L::v1::x`), its semantic context is that inline
+    /// namespace (matching clang), while `note_written_ns` /
     /// `set_decl_qualifier` still records the written qualifier `L` (WP-4235).
+    /// Tag declarations (`struct L::C`, `enum L::E`, class templates) keep the
+    /// written outer namespace `L` as `Decl::ctx()` to match clang's ABI.
     fn redecl_inline_ns_ctx(&self, ctx: DeclId, qualified: bool, prev: Option<DeclId>) -> DeclId {
-        match prev.and_then(|p| self.ast.decls.get(p).ctx()) {
+        match prev.and_then(|p| self.ast.decls.get(p).ctx()).map(|c| self.ast.redecl_context(c)) {
             Some(pctx)
                 if qualified
                     && matches!(
                         self.kind_of(ctx),
                         DeclKind::Namespace | DeclKind::TranslationUnit
                     )
+                    && self.kind_of(pctx) == DeclKind::Namespace
                     && self.ast.primary_context(pctx) != self.ast.primary_context(ctx) =>
             {
                 pctx
@@ -12068,8 +12072,7 @@ impl Sema<'_, '_> {
                 .or_else(|| self.hidden_local_friend_tag(ctx, n, keyword));
         }
         let dname = name.map_or(DeclName::EMPTY, |n| DeclName::ident(n.0));
-        let decl_ctx = self.redecl_inline_ns_ctx(ctx, qualifier.is_some(), prev);
-        let mut h = DeclHead::new(decl_ctx, dname, name.map_or(loc, |n| n.1));
+        let mut h = DeclHead::new(ctx, dname, name.map_or(loc, |n| n.1));
         if redefined || unnamed_template {
             h = h.flags(DeclFlags::INVALID); // ledger: born invalid
         }

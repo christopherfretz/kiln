@@ -1865,13 +1865,26 @@ impl Ast {
     /// `CXXRecord`, ...) yields its own semantic enclosing namespace (the
     /// befriending class's enclosing namespace for an unqualified hidden
     /// friend; the nominated namespace for a qualified cross-namespace
-    /// friend such as `friend void M::g();`).
+    /// friend such as `friend void M::g();`). For tag and class-template
+    /// redeclarations (`struct L::C {}` defining `L::v1::C`), `Decl::ctx()`
+    /// keeps the written outer namespace `L` to match clang's ABI, while
+    /// this query follows [`Self::first`] so it returns the entity's owning
+    /// namespace (`v1`).
     pub fn enclosing_namespace(&self, mut d: DeclId) -> DeclId {
         for _ in 0..10_000 {
-            if matches!(self.decls.get(d).kind(), DeclKind::Namespace | DeclKind::TranslationUnit) {
+            let kind = self.decls.get(d).kind();
+            if matches!(kind, DeclKind::Namespace | DeclKind::TranslationUnit) {
                 return self.primary_context(d);
             }
-            match self.decls.get(d).ctx() {
+            let cur = match kind {
+                DeclKind::CXXRecord
+                | DeclKind::Enum
+                | DeclKind::ClassTemplate
+                | DeclKind::ClassTemplateSpecialization
+                | DeclKind::ClassTemplatePartialSpecialization => self.first(d),
+                _ => d,
+            };
+            match self.decls.get(cur).ctx() {
                 Some(c) => d = c,
                 None => return self.tu,
             }

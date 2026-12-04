@@ -927,24 +927,31 @@ int use_inline() {
 }
 ";
     with_ast(src, |ast, sm| {
+        let outer = find_decl_at(ast, sm, 1, "L", DeclKind::Namespace);
         let v1 = find_decl_at(ast, sm, 2, "v1", DeclKind::Namespace);
         let pairs = [
-            (3, 13, "f", DeclKind::Function, 26),
-            (4, 14, "ft", DeclKind::FunctionTemplate, 26),
-            (5, 15, "iv", DeclKind::Var, 26),
-            (6, 16, "tv", DeclKind::VarTemplate, 26),
-            (7, 17, "S", DeclKind::CXXRecord, 22),
-            (8, 18, "TC", DeclKind::ClassTemplate, 23),
-            (9, 19, "E", DeclKind::Enum, 24),
-            (10, 20, "SE", DeclKind::Enum, 25),
+            (3, 13, "f", DeclKind::Function, 26, true),
+            (4, 14, "ft", DeclKind::FunctionTemplate, 26, true),
+            (5, 15, "iv", DeclKind::Var, 26, true),
+            (6, 16, "tv", DeclKind::VarTemplate, 26, true),
+            (7, 17, "S", DeclKind::CXXRecord, 22, false),
+            (8, 18, "TC", DeclKind::ClassTemplate, 23, false),
+            (9, 19, "E", DeclKind::Enum, 24, false),
+            (10, 20, "SE", DeclKind::Enum, 25, false),
         ];
-        for (first_line, def_line, spelling, kind, use_line) in pairs {
+        for (first_line, def_line, spelling, kind, use_line, ctx_is_inline) in pairs {
             let first = find_decl_at(ast, sm, first_line, spelling, kind);
             let def = find_decl_at(ast, sm, def_line, spelling, kind);
             assert_eq!(
                 ast.decls.lexical_ctx(def),
                 Some(ast.tu),
                 "{spelling}: lexical_ctx should be TU"
+            );
+            let expected_ctx = if ctx_is_inline { v1 } else { outer };
+            assert_eq!(
+                ast.decls.get(def).ctx().map(|c| ast.primary_context(c)),
+                Some(expected_ctx),
+                "{spelling}: Decl::ctx() should follow clang's model"
             );
             assert_eq!(ast.prev(def), Some(first), "{spelling}: prev should link to first");
             assert_prev_chain_acyclic_to_first(ast, def);
@@ -989,7 +996,9 @@ namespace ns {
     cross_fn();
   }
   extern \"C\" int cf();
+  extern \"C\" int qcf();
 }
+extern \"C\" int ns::qcf() { return 1; }
 ";
     with_ast(src, |ast, sm| {
         let ns = find_decl_at(ast, sm, 1, "ns", DeclKind::Namespace);
@@ -1027,11 +1036,21 @@ namespace ns {
         assert_eq!(ast.prev(fn_second), Some(fn_first));
         assert_prev_chain_acyclic_to_first(ast, fn_second);
 
-        // `extern "C"` linkage-specification block is the lexical_ctx.
+        // `extern "C"` linkage-specification block is the lexical_ctx,
+        // both unqualified inside `ns` and qualified at file scope.
         let cf = find_decl_at(ast, sm, 20, "cf", DeclKind::Function);
         let lctx = ast.decls.lexical_ctx(cf).expect("cf has lexical_ctx");
         assert_eq!(ast.decls.get(lctx).kind(), DeclKind::LinkageSpec);
         assert_eq!(ast.enclosing_namespace(cf), ns);
+
+        let qcf_first = find_decl_at(ast, sm, 21, "qcf", DeclKind::Function);
+        let qcf_def = find_decl_at(ast, sm, 23, "qcf", DeclKind::Function);
+        let qlctx = ast.decls.lexical_ctx(qcf_def).expect("qcf_def has lexical_ctx");
+        assert_eq!(ast.decls.get(qlctx).kind(), DeclKind::LinkageSpec);
+        assert_eq!(ast.decls.get(qcf_def).ctx().map(|c| ast.primary_context(c)), Some(ns));
+        assert_eq!(ast.enclosing_namespace(qcf_def), ns);
+        assert_eq!(ast.prev(qcf_def), Some(qcf_first));
+        assert_prev_chain_acyclic_to_first(ast, qcf_def);
     });
 }
 

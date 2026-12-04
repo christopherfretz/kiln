@@ -1818,8 +1818,19 @@ impl Sema<'_, '_> {
 
     /// The innermost enclosing namespace (or translation unit) of `d`,
     /// skipping transparent contexts (`extern "C"`, `export`).
+    /// For tag and class-template redeclarations (`struct L::C {}` defining
+    /// `L::v1::C`), follows `first(d)` so routes preserve the entity's owning
+    /// inline namespace even though `Decl::ctx()` keeps `L` (WP-4235).
     fn enclosing_ns_of(&self, d: DeclId) -> Option<DeclId> {
-        let mut cur = self.ast.decls.get(d).ctx();
+        let start = match self.kind_of(d) {
+            DeclKind::CXXRecord
+            | DeclKind::Enum
+            | DeclKind::ClassTemplate
+            | DeclKind::ClassTemplateSpecialization
+            | DeclKind::ClassTemplatePartialSpecialization => self.ast.first(d),
+            _ => d,
+        };
+        let mut cur = self.ast.decls.get(start).ctx();
         for _ in 0..64 {
             let c = cur?;
             if self.ast.is_transparent(c) {
