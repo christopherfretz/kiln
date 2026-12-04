@@ -8,7 +8,7 @@
 //! `mangleExpression`).
 
 use super::{Mangler, Structor, Sub};
-use kiln_ast::decl::{DeclFlags, DeclKind};
+use kiln_ast::decl::DeclKind;
 use kiln_ast::expr::{BinaryOp, ExprDeps, ExprKind, TraitKind, UnaryOp};
 use kiln_ast::ids::{
     ArgListId, DeclId, ExprId, NnsId, QualType, TemplateNameId, TemplateParamListId,
@@ -613,7 +613,6 @@ impl Mangler<'_, '_> {
             ExprKind::DeclRefExpr => {
                 let d = ast.exprs.decl(e);
                 !self.is_own_init_capture(d)
-                    && self.unentered_dep_tag_nns(e).is_none()
                     && matches!(
                         ast.decls.get(d).kind(),
                         DeclKind::EnumConstant
@@ -629,44 +628,11 @@ impl Mangler<'_, '_> {
         }
     }
 
-    /// Whether `DeclRefExpr` `e` has a qualifier ending at a dependent class
-    /// or enumeration that does not enclose the current function (an unentered
-    /// dependent tag, clang `computeDeclContext` returning null): `In::Q`,
-    /// `C::In::Q`, `C::E::e1`, `Outer::OIn::oq` in a `requires`-clause mangle
-    /// as unresolved names (`sr...`), not `L_Z...E` or enumerator literals.
-    fn unentered_dep_tag_nns(&self, e: ExprId) -> Option<NnsId> {
-        let ast = self.ast;
-        let extra = ast.exprs.decl_ref_extra(e)?;
-        let nns = extra.qualifier?;
-        let Nns::Type { ty, .. } = ast.types.nns_view(nns) else {
-            return None;
-        };
-        let (TypeView::Record(tag) | TypeView::Enum(tag)) = ast.types.canonical_view(ty) else {
-            return None;
-        };
-        if !ast.decls.get(tag).has(DeclFlags::DEPENDENT_CTX) {
-            return None;
-        }
-        if ast.decls.get(tag).kind() == DeclKind::CXXRecord
-            && self.enclosing_records.contains(&ast.first(tag))
-        {
-            return None;
-        }
-        Some(nns)
-    }
-
     /// A `DeclRefExpr` operand: a template or function parameter, an
     /// enumerator's value or a builtin function's name.
-    fn decl_ref_expression(&mut self, e: ExprId, arity: usize) -> bool {
+    fn decl_ref_expression(&mut self, e: ExprId) -> bool {
         let ast = self.ast;
         let d = ast.exprs.decl(e);
-        if let Some(nns) = self.unentered_dep_tag_nns(e) {
-            if !self.unresolved_prefix(nns, false) {
-                return false;
-            }
-            let args = ast.exprs.decl_ref_extra(e).and_then(|r| r.template_args);
-            return self.base_unresolved_name(ast.decls.get(d).name(), args, arity);
-        }
         match ast.decls.get(d).kind() {
             DeclKind::NonTypeTemplateParm => {
                 let (depth, idx) = ast
@@ -938,7 +904,7 @@ impl Mangler<'_, '_> {
                 self.ty(n.ty());
                 self.out.push_str("0E");
             }
-            ExprKind::DeclRefExpr => return self.decl_ref_expression(e, arity),
+            ExprKind::DeclRefExpr => return self.decl_ref_expression(e),
             ExprKind::ConceptSpecializationExpr => return self.concept_id_expr(e),
             ExprKind::CXXFoldExpr => return self.fold_expr(e),
             ExprKind::RequiresExpr => return self.requires_expr(e),
@@ -1918,18 +1884,6 @@ impl Mangler<'_, '_> {
         match ast.types.view(written.ty()) {
             TypeView::Typedef { decl, .. } => {
                 let DeclNameView::Identifier(s) = ast.names.view(ast.decls.get(decl).name()) else {
-                    return None;
-                };
-                self.symbol(s);
-                return Some(false);
-            }
-            // A bare injected-class-name qualifier (`C::` inside `C<T>`,
-            // as opposed to the written template-id `C<T>::`) is clang's
-            // `case Type::InjectedClassName`: the bare class name without
-            // template arguments (`sr1CE5value`, `sr1C2InE1Q`, WP-4303).
-            TypeView::InjectedClassName { pattern, .. } => {
-                let DeclNameView::Identifier(s) = ast.names.view(ast.decls.get(pattern).name())
-                else {
                     return None;
                 };
                 self.symbol(s);

@@ -182,23 +182,6 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 - Deferred dynamic global variable initializers in named module units now share the `DeferredDeclsToEmit` (`to_emit`) worklist with deferred `static`, inline, and template functions (for all named module units under `-fclang-compat=22` and for module implementation units under `-fclang-compat=19`), fixing `$_N` lambda ordinal divergence when `static` functions with lambdas are interleaved with global/static variable initializers.
 - `Cg::init_priority` now matches clang 19 and 22 across non-template redeclarations, non-member variable templates (taking `init_priority` from the pattern's first declaration, while explicit specializations follow their own redeclaration chain), member variable templates, and static data members of class templates (taking the pattern chain latest-first before the instantiation's copied in-class attribute, while explicit specializations follow their own redeclaration chain), placing prioritized variable-template initializers inside `_ZGIW<module>` ahead of ordered initializers while comdat inline-variable and variable-template entries continue to precede `_ZGIW<module>` in `@llvm.global_ctors`. No PCH/BMI format change.
 
-### Fixed (WP-4303)
-
-- Mangle bare injected-class-name qualifiers (`TypeView::InjectedClassName`,
-  e.g. `C::value`, `C::In::Q`, `C::E::e1`, `C::template M<T>::v`) as the bare
-  class name `1C` matching clang 19 and clang 22 (`unresolved_type_or_simple_id`),
-  while preserving explicit template-id qualifiers (`C<T>::`, `1CIT_E`),
-  typedef qualifiers (`Self::`), and `decltype(...)` qualifiers through
-  `Sema::unknown_specialization_nns`.
-- Mangle `DeclRefExpr`s qualified by an unentered dependent member class or
-  enumeration (`In::Q`, `C::In::Q`, `C::E::e1`, `Outer::OIn::oq`) as
-  unresolved names (`sr...`), mangle canonical current-instantiation
-  `DependentIdentifier` template arguments as `sr<name>E`, and mark
-  `DependentTemplateSpecialization` nested-name components as dependent
-  contexts in `act_on_nested_name_template_id` so `C::template M<T>::v`
-  resolves through the dependent base instead of the enclosing class. No
-  PCH/BMI format change.
-
 ### Fixed (WP-4313)
 
 - Key per-expansion written-reference `SpecRef` rows of an expansion statement
