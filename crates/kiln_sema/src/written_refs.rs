@@ -1443,8 +1443,8 @@ impl Sema<'_, '_> {
     /// contract is an error `drv_verify_written_refs` naming its role,
     /// its raw range and the fault. Run under `KILN_VERIFY_WRITTEN_REFS=1`
     /// and with `-fkiln-dump-written-refs`. When declaration extents
-    /// are also recorded, cross-check qualified declarations and
-    /// explicit instantiations against their written-reference rows.
+    /// are also recorded, cross-check qualified declarations, unqualified
+    /// redeclarations and explicit instantiations against their rows.
     pub fn report_written_ref_faults(&self) {
         let sm = self.diags.sm();
         for (id, r) in self.ast.written_refs.iter() {

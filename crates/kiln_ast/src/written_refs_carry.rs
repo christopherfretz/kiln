@@ -545,6 +545,7 @@ impl WrittenRefs {
             no_nodes: false,
             raw_dump: false,
             entries: s.entries,
+            declared_max_owner: s.declared.iter().map(|&(_, d)| d.index()).max().unwrap_or(0),
             declared: s.declared.into_iter().collect(),
             pending: s.pending.into_iter().collect(),
             extra: s.extra.into_iter().collect(),
@@ -1115,6 +1116,11 @@ mod tests {
         assert_eq!(refs.declared(keep), Some(ast.tu));
         assert_eq!(refs.declared(remove_decl), None);
         assert_eq!(refs.declared(remove_entry), None);
+        // A trial can attach a link to a surviving row without adding rows.
+        refs.set_declared(remove_decl, DeclId::new(ast.tu.index() + 1));
+        refs.truncate(mark);
+        assert_eq!(refs.declared(keep), Some(ast.tu));
+        assert_eq!(refs.declared(remove_decl), None);
         let mut bad = refs.section();
         bad.declared.push((keep, ast.tu));
         assert!(WrittenRefs::from_section(bad, true).is_err());

@@ -5683,11 +5683,11 @@ for written label uses.
 | `UsingDecl` | `using-decl` | `using a::[f];` `using typename T::[X];` `using B::[B];` `using Ts::[f]...;` `using enum lib::[Color];` | 3 |
 | `UsingDirective` | `using-directive` | `using namespace [n];` | 3 |
 | `NamespaceAlias` | `ns-alias` | `namespace x = a::[b];` | 3 |
-| `Elaborated` | `elaborated` | `friend class [Y];` `friend void [f](int);` `class [X];` `enum class [E] : int;` naming an existing entity, `friend struct N::[G];` (a declaration; `class [X]* p;` is `type`, stage 2) | 3 |
+| `Elaborated` | `elaborated` | `friend class [Y];` `friend void [f](int);` `friend [KT]<S>;` `friend [Al];` `friend typename KT<T>::[type];` `friend [T];` `class [X];` `enum class [E] : int;` naming an existing entity, `friend struct N::[G];` (a declaration; `class [X]* p;` is `type`, stage 2) | 3 |
 | `SpecTarget` | `spec-target` | `template <> struct [hash]<T> {};` `template class [vector]<int>;` `template void [f](int);` `template void S<int>::[g]();` | 3 |
 | `Concept` | `concept` | `template <[C] T>` `[C] auto x` `{ e } -> [C]`; a concept-id as an expression (`static_assert([C]<int>)`, `requires [C]<T>`) from stage 1 | 1, 3 |
 | `Designator` | `designator` | `{ .[field] = 1 }` `{ .[a].[b] = 1 }` `{ [field]: 1 }` `__builtin_offsetof(S, [a].[b])` | 3 |
-| `Redecl` | `redecl` | `void A::[f]() {}` `void [f]() {}` after `void f();` `int C::[x] = 0;` `struct C::[In] {};` `A::[A]() {}` `A::~[A]() {}` | 3 |
+| `Redecl` | `redecl` | `void A::[f]() {}` `void [f]() {}` after `void f();` `int C::[x] = 0;` `struct C::[In] {};` `A::[A]() {}` `A::~[A]() {}` repeated `typedef int [U];` or `using [U] = int;` | 3 |
 | `Operator` | `operator` | `s [+] s` `a [!=] b` (rewritten) `m[[]1]` `f[(]x)` `p[->]m` `m[,] 4` `[++]m`; `[new] T` `[delete] p` `[delete[]] p` `::[new] T` `[co_await] e` (stage 6c) | 6 |
 | `UdSuffix` | `ud-suffix` | `12[_k]` `1.5[_f]` `'x'[_c]` `"ab"[_s]` `R"(r)"[_s]` | 6 |
 | `Label` | `label` | `goto [l];` `&&[l]` `asm goto ("" : : : : [out]);` | WP-3688 |
@@ -5713,12 +5713,8 @@ specifier keep their qualifier conventions in §18.11. This covers every
 written declaration with a
 `decl_qualifier(d)` except a using-declaration, and every occurrence in
 `explicit_inst_qualifiers(d)`. It includes unqualified redeclarations
-such as definitions after forwards, repeated function prototypes and
-repeated `extern` variables.
-
-With written-reference verification and declaration extents enabled,
-kiln checks the row count, qualifier and declared link against the
-declaration and explicit-instantiation qualifier records.
+such as definitions after forwards, repeated function prototypes,
+repeated `extern` variables and repeated declarations of a typedef-name.
 
 `WrittenRefs::declared(id)` gives the declaration whose name the
 entry records. It names the written redeclaration or specialization,
@@ -5729,6 +5725,14 @@ is identical with keys enabled and disabled and is carried by PCH
 snapshots and BMI declaration images. A dependent qualified member
 friend such as `friend int legacy::KT<T>::m();` can have `entity = None`
 and `REF_DEPENDENT` while `declared(id)` names its written `Friend`.
+
+**Verification (WP-4262).** With `KILN_VERIFY_WRITTEN_REFS=1` and
+declaration extents enabled, kiln checks the row count, qualifier and
+declared link against the declaration and explicit-instantiation qualifier
+records. It also checks written unqualified redeclarations using
+redeclaration chains and extent name locations, including multiple
+declarations kept under one declaration ID. Each name must have exactly
+one declarative row whose `declared(id)` is the declaration being checked.
 
 Label uses (`RefRole::Label`, WP-3688): `goto l`, `&&l`, and each label
 operand of `asm goto` record a `Label` entry at the label identifier's

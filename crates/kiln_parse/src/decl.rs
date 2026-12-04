@@ -884,10 +884,15 @@ impl Parser<'_, '_> {
                 );
                 // The alias claims the names and closures of its type-id
                 // (spec/ast.md §5.9, §18.3).
-                self.s.claim_written_refs(wmark, Some(d));
                 if let Some(m) = wmark {
                     self.s.note_alias_region(d, m.entries);
                 }
+                if self.s.records_written_refs() {
+                    let mut declarator = Declarator::new(DeclaratorContext::File, nl);
+                    declarator.name = Some((name, nl));
+                    self.note_declarator_ref(Some(d), &declarator);
+                }
+                self.s.claim_written_refs(wmark, Some(d));
                 self.s.note_alias_decl_loc(d, loc);
                 self.ext_name_span(d, Loc::INVALID, Span::new(nl, n_hi));
             }

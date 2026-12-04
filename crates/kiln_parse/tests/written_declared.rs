@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use kiln_ast::Ast;
 use kiln_ast::decl::DeclKind::{
-    self, CXXMethod, CXXRecord, Enum, Friend, Function, UsingDirective, Var,
+    self, CXXMethod, CXXRecord, Enum, Friend, Function, TypeAlias, Typedef, UsingDirective, Var,
 };
 use kiln_ast::ids::DeclId;
 use kiln_ast::templates::SpecKind;
@@ -20,8 +20,9 @@ use kiln_ast::written_refs::{
     RefRole::{self, Elaborated, Redecl, SpecTarget},
     WrittenRef, WrittenRefId,
 };
-use kiln_diag::{DiagEngine, DiagOptions, Level, MemorySink};
+use kiln_diag::{DiagEngine, DiagId, DiagOptions, Level, MemorySink};
 use kiln_parse::{ConstexprLimits, ParseOptions, parse_tu};
+use kiln_sema::Sema;
 use kiln_sema::target::{Arch, Target};
 use kiln_source::symbol::Interner;
 use kiln_source::{FileId, Loc, SourceManager};
@@ -97,6 +98,12 @@ const CASES: &[Case] = &[
     ("unqualified-class-template-definition", Redecl, Some("plain-template-class"), AtToken(CXXRecord)),
     ("unqualified-class-forward", Elaborated, Some("opaque-class"), AtToken(CXXRecord)),
     ("unqualified-opaque-enum", Elaborated, Some("opaque-enum"), AtToken(Enum)),
+    ("unqualified-type-alias", Redecl, Some("type-alias"), AtToken(TypeAlias)),
+    ("unqualified-typedef", Redecl, Some("typedef"), AtToken(Typedef)),
+    ("alias-after-typedef", Redecl, Some("typedef"), AtToken(TypeAlias)),
+    ("typedef-after-alias", Redecl, Some("type-alias"), AtToken(Typedef)),
+    ("unqualified-alias-template", Redecl, Some("alias-template"), AtToken(TypeAlias)),
+    ("friend-class-unqualified-template", Elaborated, Some("plain-class-friend"), FriendDecl),
     ("friend-class-template", Elaborated, Some("KT"), FriendDecl),
     ("friend-class-specialization", Elaborated, Some("KT"), FriendDecl),
     ("friend-class-dependent-member", Elaborated, None, FriendDecl),
@@ -184,7 +191,11 @@ fn check_declared(
                 sm.line_col(row.range.lo).unwrap().line,
                 "{label}"
             );
-            if label.starts_with("friend-class") {
+            if label == "friend-class-unqualified-template" {
+                let pattern = ast.decls.get(row.enclosing.unwrap());
+                assert_eq!(pattern.kind(), CXXRecord, "{label}");
+                assert_eq!(pattern.loc(), row.range.lo, "{label}");
+            } else if label.starts_with("friend-class") {
                 assert_eq!(row.enclosing, ast.decls.lexical_ctx(declared), "{label}");
                 assert_ne!(row.enclosing, Some(declared), "{label}");
             } else {
@@ -324,5 +335,53 @@ fn targeting_names_link_to_the_written_declarations() {
             assert_eq!(&dump, previous);
         }
         baseline = Some(dump);
+    }
+}
+
+#[test]
+fn verifier_reports_missing_duplicate_and_misowned_unqualified_redeclarations() {
+    let sm = SourceManager::new();
+    let file = sm.add_virtual("declared-targets.cpp", SOURCE.to_owned()).expect("location space");
+    let interner = Arc::new(Interner::new());
+    let options = DiagOptions::default();
+    let sink = MemorySink::new();
+    let engine = DiagEngine::new(&sm, &options, sink.clone());
+    let opts = ParseOptions {
+        std: kiln_lex::Std::Cxx20,
+        written_refs: true,
+        decl_extents: true,
+        ..ParseOptions::default()
+    };
+    let target = Target::for_arch(Arch::X86_64);
+    let mut ast =
+        parse_tu(&sm, &interner, file, &engine, target.clone(), &opts, ConstexprLimits::default())
+            .ast;
+    sink.take();
+    let refs = &mut ast.written_refs;
+    let find = |label| {
+        let loc = at(&sm, file, marked_offset(label));
+        refs.iter().find(|(_, row)| row.range.lo == loc).map(|(id, row)| (id, *row)).unwrap()
+    };
+    let (missing, _) = find("/*ref:unqualified-function-prototype*/");
+    let (misowned, _) = find("/*ref:unqualified-enum-definition*/");
+    let (_, duplicate) = find("/*ref:unqualified-type-alias*/");
+    refs.set_role(missing, RefRole::Type);
+    refs.set_declared(misowned, ast.tu);
+    refs.push(duplicate).unwrap();
+
+    Sema::for_target(ast, &engine, target).report_written_ref_faults();
+    let diagnostics = sink.take();
+    assert_eq!(diagnostics.len(), 3, "{diagnostics:?}");
+    assert!(diagnostics.iter().all(|d| d.id == Some(DiagId::drv_verify_written_refs)));
+    for (marker, fault) in [
+        ("/*ref:unqualified-function-prototype*/", "found 0"),
+        ("/*ref:unqualified-enum-definition*/", "wrong written declaration"),
+        ("/*ref:unqualified-type-alias*/", "found 2"),
+    ] {
+        let name = at(&sm, file, marked_offset(marker));
+        assert!(
+            diagnostics.iter().any(|d| d.span.lo == name && d.message.contains(fault)),
+            "{marker}: {diagnostics:?}"
+        );
     }
 }

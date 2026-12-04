@@ -1340,6 +1340,9 @@ pub struct WrittenRefs {
     /// Declarative names' written declarations, or the specialization an
     /// explicit instantiation targets. Independent of lexical claims.
     declared: HashMap<WrittenRefId, DeclId>,
+    /// Upper bound for the linked declaration indices. A rollback can drop
+    /// an owner without dropping the entry whose link was patched.
+    declared_max_owner: u32,
     /// Entries of overloaded names awaiting overload resolution, by the
     /// overload set's expression.
     pending: HashMap<ExprId, WrittenRefId>,
@@ -2396,6 +2399,7 @@ impl WrittenRefs {
     pub fn set_declared(&mut self, id: WrittenRefId, declared: DeclId) {
         if self.on && self.entries.get(id.index()).is_some_and(|r| r.role.supports_declared()) {
             self.declared.insert(id, declared);
+            self.declared_max_owner = self.declared_max_owner.max(declared.index());
         }
     }
 
@@ -4174,7 +4178,22 @@ impl WrittenRefs {
         }
         let n = m.entries as usize;
         self.truncate_subst(m);
-        self.declared.retain(|id, d| id.index() < n && d.index() <= m.decls);
+        if self.declared_max_owner > m.decls {
+            let mut max_owner = 0;
+            self.declared.retain(|id, d| {
+                let owner = d.index();
+                if id.index() >= n || owner > m.decls {
+                    return false;
+                }
+                max_owner = max_owner.max(owner);
+                true
+            });
+            self.declared_max_owner = max_owner;
+        } else if !self.declared.is_empty() {
+            for i in n..self.entries.len() {
+                self.declared.remove(&WrittenRefId::from_index(i));
+            }
+        }
         if n >= self.entries.len() {
             return;
         }
