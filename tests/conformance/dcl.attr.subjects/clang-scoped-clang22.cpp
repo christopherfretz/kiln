@@ -4,26 +4,78 @@
 // clang scoped spelling, on each kind of entity, where kiln
 // models the diagnostic (spec/sema.md section 4.5, WP-4307).
 // One accepted subject and one line per distinct diagnostic of each
-// attribute; `scripts/gen-attr-subjects.py --full` writes every case.
+// attribute, and every accepted function-typed or member-template
+// subject; `scripts/gen-attr-subjects.py --full` writes every case.
 //@ verify
 //@ args: --target=aarch64-unknown-linux-gnu -ferror-limit=0
 //@ requires: clang>=22
 struct __attribute__((capability("mutex"))) KMu { void lock(); };
 extern KMu kmu;
-int [[clang::amdgpu_kernel]] *ty_0; // expected-error {{attribute cannot be applied to types}}
-void st_1() { [[clang::device_kernel]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::device_kernel]] *ty_2; // expected-error {{attribute cannot be applied to types}}
-void st_3() { [[clang::lifetime_capture_by(this)]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::lifetime_capture_by(this)]] *ty_4;
-void st_5() { [[clang::no_specializations]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::no_specializations]] *ty_6; // expected-error {{attribute cannot be applied to types}}
-void st_7() { [[clang::nvptx_kernel]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::nvptx_kernel]] *ty_8; // expected-error {{attribute cannot be applied to types}}
-void st_9() { [[clang::reentrant_capability]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::reentrant_capability]] *ty_10; // expected-error {{attribute cannot be applied to types}}
-void st_11() { [[clang::require_explicit_initialization]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[clang::require_explicit_initialization]] *ty_12; // expected-error {{attribute cannot be applied to types}}
-namespace [[clang::sycl_external]] n_13 {} // expected-warning {{attribute ignored}}
-int [[clang::sycl_external]] *ty_14; // expected-error {{attribute cannot be applied to types}}
-namespace [[clang::sycl_kernel_entry_point]] n_15 {} // expected-warning {{attribute ignored}}
-int [[clang::sycl_kernel_entry_point]] *ty_16; // expected-error {{attribute cannot be applied to types}}
+namespace [[clang::acquire_capability]] n_0 {} // expected-warning {{attribute only applies to functions and parameters}}
+void p_1([[clang::acquire_capability]] int a);
+void fp_2([[clang::acquire_capability]] void (*a)(const char *, int, int, ...));
+namespace [[clang::acquire_shared_capability]] n_3 {} // expected-warning {{attribute only applies to functions and parameters}}
+void p_4([[clang::acquire_shared_capability]] int a);
+void fp_5([[clang::acquire_shared_capability]] void (*a)(const char *, int, int, ...));
+namespace [[clang::amdgpu_kernel]] n_6 {} // expected-error {{attribute only applies to functions}}
+int [[clang::amdgpu_kernel]] *ty_7; // expected-error {{attribute cannot be applied to types}}
+namespace [[clang::device_kernel]] n_8 {} // expected-error {{attribute only applies to functions}}
+[[clang::device_kernel]] void f_9(const char *, int, int, ...); // expected-warning {{calling convention is not supported for this target}}
+void st_10() { [[clang::device_kernel]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::device_kernel]] *ty_11; // expected-error {{attribute cannot be applied to types}}
+namespace [[clang::exclusive_locks_required(kmu)]] n_12 {} // expected-warning {{attribute only applies to functions and parameters}}
+void p_13([[clang::exclusive_locks_required(kmu)]] int a);
+void fp_14([[clang::exclusive_locks_required(kmu)]] void (*a)(const char *, int, int, ...));
+namespace [[clang::lifetime_capture_by(this)]] n_15 {} // expected-error {{attribute only applies to parameters and implicit object parameters}}
+void st_16() { [[clang::lifetime_capture_by(this)]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::lifetime_capture_by(this)]] *ty_17;
+namespace [[clang::no_specializations]] n_18 {} // expected-warning {{attribute only applies to class templates, function templates, and variable templates}}
+void st_19() { [[clang::no_specializations]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+template <class T> [[clang::no_specializations]] void ft_20(T);
+int [[clang::no_specializations]] *ty_21; // expected-error {{attribute cannot be applied to types}}
+struct mt_22 { template <class T> [[clang::no_specializations]] void f(T); };
+namespace [[clang::nvptx_kernel]] n_23 {} // expected-error {{attribute only applies to functions}}
+[[clang::nvptx_kernel]] void f_24(const char *, int, int, ...); // expected-warning {{calling convention is not supported for this target}}
+void st_25() { [[clang::nvptx_kernel]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::nvptx_kernel]] *ty_26; // expected-error {{attribute cannot be applied to types}}
+namespace [[clang::reentrant_capability]] n_27 {} // expected-warning {{attribute only applies to structs, unions, classes, and typedefs}}
+struct [[clang::reentrant_capability]] s_28 {};
+void st_29() { [[clang::reentrant_capability]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::reentrant_capability]] *ty_30; // expected-error {{attribute cannot be applied to types}}
+[[clang::reentrant_capability]] typedef void ft_31(const char *, int, int, ...);
+using fa_32 [[clang::reentrant_capability]] = void(const char *, int, int, ...);
+namespace [[clang::release_capability]] n_33 {} // expected-warning {{attribute only applies to functions and parameters}}
+void p_34([[clang::release_capability]] int a);
+void fp_35([[clang::release_capability]] void (*a)(const char *, int, int, ...));
+namespace [[clang::release_generic_capability]] n_36 {} // expected-warning {{attribute only applies to functions and parameters}}
+void p_37([[clang::release_generic_capability]] int a);
+void fp_38([[clang::release_generic_capability]] void (*a)(const char *, int, int, ...));
+namespace [[clang::release_shared_capability]] n_39 {} // expected-warning {{attribute only applies to functions and parameters}}
+void p_40([[clang::release_shared_capability]] int a);
+void fp_41([[clang::release_shared_capability]] void (*a)(const char *, int, int, ...));
+namespace [[clang::require_explicit_initialization]] n_42 {} // expected-error {{attribute only applies to non-static data members}}
+struct fl_43 { [[clang::require_explicit_initialization]] int m; };
+void st_44() { [[clang::require_explicit_initialization]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[clang::require_explicit_initialization]] *ty_45; // expected-error {{attribute cannot be applied to types}}
+struct ff_46 { [[clang::require_explicit_initialization]] void (*m)(const char *, int, int, ...); };
+namespace [[clang::requires_capability(kmu)]] n_47 {} // expected-warning {{attribute only applies to functions and parameters}}
+void p_48([[clang::requires_capability(kmu)]] int a);
+void fp_49([[clang::requires_capability(kmu)]] void (*a)(const char *, int, int, ...));
+namespace [[clang::requires_shared_capability(kmu)]] n_50 {} // expected-warning {{attribute only applies to functions and parameters}}
+void p_51([[clang::requires_shared_capability(kmu)]] int a);
+void fp_52([[clang::requires_shared_capability(kmu)]] void (*a)(const char *, int, int, ...));
+namespace [[clang::shared_locks_required(kmu)]] n_53 {} // expected-warning {{attribute only applies to functions and parameters}}
+void p_54([[clang::shared_locks_required(kmu)]] int a);
+void fp_55([[clang::shared_locks_required(kmu)]] void (*a)(const char *, int, int, ...));
+namespace [[clang::sycl_external]] n_56 {} // expected-warning {{attribute ignored}}
+int [[clang::sycl_external]] *ty_57; // expected-error {{attribute cannot be applied to types}}
+namespace [[clang::sycl_kernel_entry_point]] n_58 {} // expected-warning {{attribute ignored}}
+int [[clang::sycl_kernel_entry_point]] *ty_59; // expected-error {{attribute cannot be applied to types}}
+namespace [[clang::try_acquire_capability(1, kmu)]] n_60 {} // expected-warning {{attribute only applies to functions}}
+namespace [[clang::try_acquire_shared_capability(1, kmu)]] n_61 {} // expected-warning {{attribute only applies to functions}}
+namespace [[clang::unlock_function]] n_62 {} // expected-warning {{attribute only applies to functions and parameters}}
+void p_63([[clang::unlock_function]] int a);
+void fp_64([[clang::unlock_function]] void (*a)(const char *, int, int, ...));
+namespace [[clang::unsafe_buffer_usage]] n_65 {} // expected-warning {{attribute only applies to functions and non-static data members}}
+struct fl_66 { [[clang::unsafe_buffer_usage]] int m; };
+struct ff_67 { [[clang::unsafe_buffer_usage]] void (*m)(const char *, int, int, ...); };

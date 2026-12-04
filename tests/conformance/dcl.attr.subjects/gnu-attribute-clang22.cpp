@@ -4,7 +4,8 @@
 // gnu attribute spelling, on each kind of entity, where kiln
 // models the diagnostic (spec/sema.md section 4.5, WP-4307).
 // One accepted subject and one line per distinct diagnostic of each
-// attribute; `scripts/gen-attr-subjects.py --full` writes every case.
+// attribute, and every accepted function-typed or member-template
+// subject; `scripts/gen-attr-subjects.py --full` writes every case.
 //@ verify
 //@ args: --target=aarch64-unknown-linux-gnu -ferror-limit=0
 //@ requires: clang>=22
@@ -12,49 +13,74 @@ struct __attribute__((capability("mutex"))) KMu { void lock(); };
 extern KMu kmu;
 namespace n_0 __attribute__((acquire_capability)) {} // expected-warning {{attribute only applies to functions and parameters}}
 void p_1(int a __attribute__((acquire_capability)));
-namespace n_2 __attribute__((acquire_shared_capability)) {} // expected-warning {{attribute only applies to functions and parameters}}
-void p_3(int a __attribute__((acquire_shared_capability)));
-namespace n_4 __attribute__((amdgpu_kernel)) {} // expected-error {{attribute only applies to functions}}
-namespace n_5 __attribute__((cluster_dims(1))) {} // expected-warning {{attribute ignored}}
-namespace n_6 __attribute__((device_kernel)) {} // expected-error {{attribute only applies to functions}}
-__attribute__((device_kernel)) void f_7(const char *, int, int, ...); // expected-warning {{calling convention is not supported for this target}}
-namespace n_8 __attribute__((exclusive_lock_function)) {} // expected-warning {{attribute only applies to functions and parameters}}
-void p_9(int a __attribute__((exclusive_lock_function)));
-namespace n_10 __attribute__((exclusive_locks_required(kmu))) {} // expected-warning {{attribute only applies to functions and parameters}}
-void p_11(int a __attribute__((exclusive_locks_required(kmu))));
-namespace n_12 __attribute__((format_matches(printf, 1, "%d"))) {} // expected-warning {{attribute only applies to Objective-C methods, blocks, and non-K&R-style functions}}
-__attribute__((format_matches(printf, 1, "%d"))) void f_13(const char *, int, int, ...);
-namespace n_14 __attribute__((grid_constant)) {} // expected-warning {{attribute ignored}}
-namespace n_15 __attribute__((lifetime_capture_by(this))) {} // expected-error {{attribute only applies to parameters and implicit object parameters}}
-namespace n_16 __attribute__((locks_excluded(kmu))) {} // expected-warning {{attribute only applies to functions and parameters}}
-void p_17(int a __attribute__((locks_excluded(kmu))));
-namespace n_18 __attribute__((no_cluster)) {} // expected-warning {{attribute ignored}}
-namespace n_19 __attribute__((no_specializations)) {} // expected-warning {{attribute only applies to class templates, function templates, and variable templates}}
-template <class T> __attribute__((no_specializations)) void ft_20(T);
-namespace n_21 __attribute__((nonstring)) {} // expected-warning {{attribute only applies to variables and non-static data members}}
-namespace n_22 __attribute__((nvptx_kernel)) {} // expected-error {{attribute only applies to functions}}
-__attribute__((nvptx_kernel)) void f_23(const char *, int, int, ...); // expected-warning {{calling convention is not supported for this target}}
-namespace n_24 __attribute__((reentrant_capability)) {} // expected-warning {{attribute only applies to structs, unions, classes, and typedefs}}
-struct __attribute__((reentrant_capability)) s_25 {};
-namespace n_26 __attribute__((release_capability)) {} // expected-warning {{attribute only applies to functions and parameters}}
-void p_27(int a __attribute__((release_capability)));
-namespace n_28 __attribute__((release_generic_capability)) {} // expected-warning {{attribute only applies to functions and parameters}}
-void p_29(int a __attribute__((release_generic_capability)));
-namespace n_30 __attribute__((release_shared_capability)) {} // expected-warning {{attribute only applies to functions and parameters}}
-void p_31(int a __attribute__((release_shared_capability)));
-namespace n_32 __attribute__((require_explicit_initialization)) {} // expected-error {{attribute only applies to non-static data members}}
-struct fl_33 { __attribute__((require_explicit_initialization)) int m; };
-namespace n_34 __attribute__((requires_capability(kmu))) {} // expected-warning {{attribute only applies to functions and parameters}}
-void p_35(int a __attribute__((requires_capability(kmu))));
-namespace n_36 __attribute__((requires_shared_capability(kmu))) {} // expected-warning {{attribute only applies to functions and parameters}}
-void p_37(int a __attribute__((requires_shared_capability(kmu))));
-namespace n_38 __attribute__((shared_lock_function)) {} // expected-warning {{attribute only applies to functions and parameters}}
-void p_39(int a __attribute__((shared_lock_function)));
-namespace n_40 __attribute__((shared_locks_required(kmu))) {} // expected-warning {{attribute only applies to functions and parameters}}
-void p_41(int a __attribute__((shared_locks_required(kmu))));
-namespace n_42 __attribute__((try_acquire_capability(1, kmu))) {} // expected-warning {{attribute only applies to functions}}
-namespace n_43 __attribute__((try_acquire_shared_capability(1, kmu))) {} // expected-warning {{attribute only applies to functions}}
-namespace n_44 __attribute__((unlock_function)) {} // expected-warning {{attribute only applies to functions and parameters}}
-void p_45(int a __attribute__((unlock_function)));
-namespace n_46 __attribute__((unsafe_buffer_usage)) {} // expected-warning {{attribute only applies to functions and non-static data members}}
-struct fl_47 { __attribute__((unsafe_buffer_usage)) int m; };
+void fp_2(void (*a)(const char *, int, int, ...) __attribute__((acquire_capability)));
+namespace n_3 __attribute__((acquire_shared_capability)) {} // expected-warning {{attribute only applies to functions and parameters}}
+void p_4(int a __attribute__((acquire_shared_capability)));
+void fp_5(void (*a)(const char *, int, int, ...) __attribute__((acquire_shared_capability)));
+namespace n_6 __attribute__((amdgpu_kernel)) {} // expected-error {{attribute only applies to functions}}
+namespace n_7 __attribute__((cluster_dims(1))) {} // expected-warning {{attribute ignored}}
+namespace n_8 __attribute__((device_kernel)) {} // expected-error {{attribute only applies to functions}}
+__attribute__((device_kernel)) void f_9(const char *, int, int, ...); // expected-warning {{calling convention is not supported for this target}}
+namespace n_10 __attribute__((exclusive_lock_function)) {} // expected-warning {{attribute only applies to functions and parameters}}
+void p_11(int a __attribute__((exclusive_lock_function)));
+void fp_12(void (*a)(const char *, int, int, ...) __attribute__((exclusive_lock_function)));
+namespace n_13 __attribute__((exclusive_locks_required(kmu))) {} // expected-warning {{attribute only applies to functions and parameters}}
+void p_14(int a __attribute__((exclusive_locks_required(kmu))));
+void fp_15(void (*a)(const char *, int, int, ...) __attribute__((exclusive_locks_required(kmu))));
+namespace n_16 __attribute__((format_matches(printf, 1, "%d"))) {} // expected-warning {{attribute only applies to Objective-C methods, blocks, and non-K&R-style functions}}
+__attribute__((format_matches(printf, 1, "%d"))) void f_17(const char *, int, int, ...);
+void (*fv_18)(const char *, int, int, ...) __attribute__((format_matches(printf, 1, "%d")));
+struct fs_19 { __attribute__((format_matches(printf, 1, "%d"))) static void (*s)(const char *, int, int, ...); };
+void fl_20() { void (*x)(const char *, int, int, ...) __attribute__((format_matches(printf, 1, "%d"))) = 0; (void)x; }
+struct ff_21 { void (*m)(const char *, int, int, ...) __attribute__((format_matches(printf, 1, "%d"))); };
+void fp_22(void (*a)(const char *, int, int, ...) __attribute__((format_matches(printf, 1, "%d"))));
+typedef void ft_23(const char *, int, int, ...) __attribute__((format_matches(printf, 1, "%d")));
+using fa_24 __attribute__((format_matches(printf, 1, "%d"))) = void(const char *, int, int, ...);
+namespace n_25 __attribute__((grid_constant)) {} // expected-warning {{attribute ignored}}
+namespace n_26 __attribute__((lifetime_capture_by(this))) {} // expected-error {{attribute only applies to parameters and implicit object parameters}}
+namespace n_27 __attribute__((locks_excluded(kmu))) {} // expected-warning {{attribute only applies to functions and parameters}}
+void p_28(int a __attribute__((locks_excluded(kmu))));
+void fp_29(void (*a)(const char *, int, int, ...) __attribute__((locks_excluded(kmu))));
+namespace n_30 __attribute__((no_cluster)) {} // expected-warning {{attribute ignored}}
+namespace n_31 __attribute__((no_specializations)) {} // expected-warning {{attribute only applies to class templates, function templates, and variable templates}}
+template <class T> __attribute__((no_specializations)) void ft_32(T);
+struct mt_33 { template <class T> __attribute__((no_specializations)) void f(T); };
+namespace n_34 __attribute__((nonstring)) {} // expected-warning {{attribute only applies to variables and non-static data members}}
+namespace n_35 __attribute__((nvptx_kernel)) {} // expected-error {{attribute only applies to functions}}
+__attribute__((nvptx_kernel)) void f_36(const char *, int, int, ...); // expected-warning {{calling convention is not supported for this target}}
+namespace n_37 __attribute__((reentrant_capability)) {} // expected-warning {{attribute only applies to structs, unions, classes, and typedefs}}
+struct __attribute__((reentrant_capability)) s_38 {};
+typedef void ft_39(const char *, int, int, ...) __attribute__((reentrant_capability));
+using fa_40 __attribute__((reentrant_capability)) = void(const char *, int, int, ...);
+namespace n_41 __attribute__((release_capability)) {} // expected-warning {{attribute only applies to functions and parameters}}
+void p_42(int a __attribute__((release_capability)));
+void fp_43(void (*a)(const char *, int, int, ...) __attribute__((release_capability)));
+namespace n_44 __attribute__((release_generic_capability)) {} // expected-warning {{attribute only applies to functions and parameters}}
+void p_45(int a __attribute__((release_generic_capability)));
+void fp_46(void (*a)(const char *, int, int, ...) __attribute__((release_generic_capability)));
+namespace n_47 __attribute__((release_shared_capability)) {} // expected-warning {{attribute only applies to functions and parameters}}
+void p_48(int a __attribute__((release_shared_capability)));
+void fp_49(void (*a)(const char *, int, int, ...) __attribute__((release_shared_capability)));
+namespace n_50 __attribute__((require_explicit_initialization)) {} // expected-error {{attribute only applies to non-static data members}}
+struct fl_51 { __attribute__((require_explicit_initialization)) int m; };
+struct ff_52 { void (*m)(const char *, int, int, ...) __attribute__((require_explicit_initialization)); };
+namespace n_53 __attribute__((requires_capability(kmu))) {} // expected-warning {{attribute only applies to functions and parameters}}
+void p_54(int a __attribute__((requires_capability(kmu))));
+void fp_55(void (*a)(const char *, int, int, ...) __attribute__((requires_capability(kmu))));
+namespace n_56 __attribute__((requires_shared_capability(kmu))) {} // expected-warning {{attribute only applies to functions and parameters}}
+void p_57(int a __attribute__((requires_shared_capability(kmu))));
+void fp_58(void (*a)(const char *, int, int, ...) __attribute__((requires_shared_capability(kmu))));
+namespace n_59 __attribute__((shared_lock_function)) {} // expected-warning {{attribute only applies to functions and parameters}}
+void p_60(int a __attribute__((shared_lock_function)));
+void fp_61(void (*a)(const char *, int, int, ...) __attribute__((shared_lock_function)));
+namespace n_62 __attribute__((shared_locks_required(kmu))) {} // expected-warning {{attribute only applies to functions and parameters}}
+void p_63(int a __attribute__((shared_locks_required(kmu))));
+void fp_64(void (*a)(const char *, int, int, ...) __attribute__((shared_locks_required(kmu))));
+namespace n_65 __attribute__((try_acquire_capability(1, kmu))) {} // expected-warning {{attribute only applies to functions}}
+namespace n_66 __attribute__((try_acquire_shared_capability(1, kmu))) {} // expected-warning {{attribute only applies to functions}}
+namespace n_67 __attribute__((unlock_function)) {} // expected-warning {{attribute only applies to functions and parameters}}
+void p_68(int a __attribute__((unlock_function)));
+void fp_69(void (*a)(const char *, int, int, ...) __attribute__((unlock_function)));
+namespace n_70 __attribute__((unsafe_buffer_usage)) {} // expected-warning {{attribute only applies to functions and non-static data members}}
+struct fl_71 { __attribute__((unsafe_buffer_usage)) int m; };
+struct ff_72 { void (*m)(const char *, int, int, ...) __attribute__((unsafe_buffer_usage)); };

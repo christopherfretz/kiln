@@ -89,6 +89,24 @@ pub(crate) enum Pos {
     Local,
     /// After the type-specifiers (`int [[x]] *p;`, `[[...]]` only).
     Type,
+    /// A member function template.
+    MethodTemplate,
+    /// A [`Pos::Var`] whose type is a function pointer or reference (the
+    /// positions below are clang's `getFunctionType` look-through: a
+    /// subject such as "non-K&R-style functions" depends on the type).
+    FnVar,
+    /// A static data member of function pointer type.
+    FnStaticMember,
+    /// A [`Pos::Local`] of function pointer type.
+    FnLocal,
+    /// A non-static data member of function pointer or reference type.
+    FnField,
+    /// A parameter of function pointer or reference type.
+    FnParam,
+    /// A typedef of a function or function pointer type.
+    FnTypedef,
+    /// An alias-declaration of a function or function pointer type.
+    FnAlias,
 }
 
 /// What clang does with an attribute on a [`Pos`].
@@ -195,10 +213,40 @@ impl Sema<'_, '_> {
     fn subject_pos(&self, d: DeclId) -> Option<Pos> {
         let kind = self.kind_of(d);
         let templ = self.ast.described_template(d).is_some();
+        let pos = self.subject_pos_of_kind(d, kind, templ)?;
+        // clang's `getFunctionType` looks through the declaration's type:
+        // a variable, field, parameter or typedef of function (pointer or
+        // reference) type has its own positions.
+        if templ || self.decl_function_type(d, kind).is_none() {
+            return Some(pos);
+        }
+        Some(match pos {
+            Pos::Var => Pos::FnVar,
+            Pos::StaticMember => Pos::FnStaticMember,
+            Pos::Local => Pos::FnLocal,
+            Pos::Field => Pos::FnField,
+            Pos::Param => Pos::FnParam,
+            Pos::Typedef => Pos::FnTypedef,
+            Pos::Alias => Pos::FnAlias,
+            other => other,
+        })
+    }
+
+    /// [`Sema::subject_pos`] by declaration kind alone (`templ`: `d`
+    /// describes a template).
+    fn subject_pos_of_kind(&self, d: DeclId, kind: DeclKind, templ: bool) -> Option<Pos> {
         Some(match kind {
             DeclKind::Namespace => Pos::Namespace,
             DeclKind::Function if templ => Pos::FunctionTemplate,
             DeclKind::Function => Pos::Function,
+            DeclKind::CXXMethod
+            | DeclKind::CXXConstructor
+            | DeclKind::CXXDestructor
+            | DeclKind::CXXConversion
+                if templ =>
+            {
+                Pos::MethodTemplate
+            }
             DeclKind::CXXMethod
             | DeclKind::CXXConstructor
             | DeclKind::CXXDestructor
@@ -279,12 +327,14 @@ impl Sema<'_, '_> {
             Cell::NotTypes => self.diag(DiagId::sema_attribute_not_type_attr, node.loc).arg(quoted),
             Cell::Cconv => self.diag(DiagId::sema_cconv_unsupported, node.loc).arg(shown),
             Cell::Ivar => self.diag(DiagId::sema_attribute_ivar_only, node.loc).arg(quoted),
-            Cell::NsObjectTypedef => {
-                self.diag(DiagId::sema_attribute_nsobject_typedef_only, node.loc).arg(quoted)
-            }
+            // clang's two ObjC typedef-only warnings name the attribute
+            // in the message text, unscoped, however it is written.
+            Cell::NsObjectTypedef => self
+                .diag(DiagId::sema_attribute_nsobject_typedef_only, node.loc)
+                .arg("'NSObject'".to_owned()),
             Cell::IndependentClassTypedef => self
                 .diag(DiagId::sema_attribute_independent_class_typedef_only, node.loc)
-                .arg(quoted),
+                .arg("'objc_independent_class'".to_owned()),
             Cell::Warn(i) | Cell::Error(i) => {
                 let id = if matches!(cell(row, pos), Cell::Error(_)) {
                     DiagId::sema_attribute_wrong_decl_type_error
@@ -309,7 +359,7 @@ mod tests {
         assert!(rows.windows(2).all(|w| (w[0].name, w[0].mask) < (w[1].name, w[1].mask)));
         for r in rows {
             let cells: Vec<&str> = r.cells.split(' ').collect();
-            assert_eq!(cells.len(), Pos::Type as usize + 1, "{}", r.name);
+            assert_eq!(cells.len(), Pos::FnAlias as usize + 1, "{}", r.name);
             for c in cells {
                 match Cell::decode(c) {
                     Some(Cell::Warn(i) | Cell::Error(i)) => {

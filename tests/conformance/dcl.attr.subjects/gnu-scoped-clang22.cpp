@@ -4,13 +4,24 @@
 // gnu scoped spelling, on each kind of entity, where kiln
 // models the diagnostic (spec/sema.md section 4.5, WP-4307).
 // One accepted subject and one line per distinct diagnostic of each
-// attribute; `scripts/gen-attr-subjects.py --full` writes every case.
+// attribute, and every accepted function-typed or member-template
+// subject; `scripts/gen-attr-subjects.py --full` writes every case.
 //@ verify
 //@ args: --target=aarch64-unknown-linux-gnu -ferror-limit=0
 //@ requires: clang>=22
 struct __attribute__((capability("mutex"))) KMu { void lock(); };
 extern KMu kmu;
-void st_0() { [[gnu::format_matches(printf, 1, "%d")]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[gnu::format_matches(printf, 1, "%d")]] *ty_1; // expected-error {{attribute cannot be applied to types}}
-void st_2() { [[gnu::nonstring]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[gnu::nonstring]] *ty_3; // expected-error {{attribute cannot be applied to types}}
+namespace [[gnu::format_matches(printf, 1, "%d")]] n_0 {} // expected-warning {{attribute only applies to Objective-C methods, blocks, and non-K&R-style functions}}
+[[gnu::format_matches(printf, 1, "%d")]] void f_1(const char *, int, int, ...);
+void st_2() { [[gnu::format_matches(printf, 1, "%d")]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[gnu::format_matches(printf, 1, "%d")]] *ty_3; // expected-error {{attribute cannot be applied to types}}
+[[gnu::format_matches(printf, 1, "%d")]] void (*fv_4)(const char *, int, int, ...);
+struct fs_5 { [[gnu::format_matches(printf, 1, "%d")]] static void (*s)(const char *, int, int, ...); };
+void fl_6() { [[gnu::format_matches(printf, 1, "%d")]] void (*x)(const char *, int, int, ...) = 0; (void)x; }
+struct ff_7 { [[gnu::format_matches(printf, 1, "%d")]] void (*m)(const char *, int, int, ...); };
+void fp_8([[gnu::format_matches(printf, 1, "%d")]] void (*a)(const char *, int, int, ...));
+[[gnu::format_matches(printf, 1, "%d")]] typedef void ft_9(const char *, int, int, ...);
+using fa_10 [[gnu::format_matches(printf, 1, "%d")]] = void(const char *, int, int, ...);
+namespace [[gnu::nonstring]] n_11 {} // expected-warning {{attribute only applies to variables and non-static data members}}
+void st_12() { [[gnu::nonstring]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[gnu::nonstring]] *ty_13; // expected-error {{attribute cannot be applied to types}}

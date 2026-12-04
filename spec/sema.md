@@ -3264,8 +3264,15 @@ instantiation unless stated.
   kind of entity (`attr_subjects::Pos`: namespace, function, member
   function, variable, static data member, field, parameter, class, union,
   enum, enumerator, typedef, alias, label, statement, function / class /
-  variable template, bit-field, local variable, type) and records
-  clang++-19's and clang++-22's diagnostics on aarch64 and x86-64. Such an
+  variable template, bit-field, local variable, type, member function
+  template, and the variables, static data members, locals, fields,
+  parameters, typedefs and aliases of function pointer or reference type)
+  and records clang++-19's and clang++-22's diagnostics on aarch64 and
+  x86-64. The function-typed positions exist because clang's subject
+  check looks through such a type (`getFunctionType`: "non-K&R-style
+  functions" accepts a function pointer variable or typedef, `sentinel` a
+  function pointer variable); a position written in several shapes (a
+  pointer and a reference) is modelled only where the shapes agree. Such an
   attribute becomes a transient `AttrKind::TRIAGED` node (its table row)
   that the declaration's attribute check (`check_triaged_attrs`), a type
   position or a statement checks against its cell and drops; the builder
@@ -3278,7 +3285,10 @@ instantiation unless stated.
   type, a pointer parameter, an argument index) is not modelled; the
   generator lists each in `docs/status/attr-subjects.tsv`. The tests are
   generated too (`tests/conformance/dcl.attr.subjects`, `verify`, a file
-  per spelling and, where clang 19 and 22 differ, per release). kiln
+  per spelling and, where clang 19 and 22 differ, per release; per
+  attribute and spelling one accepted subject, every accepted
+  function-typed or member-template subject, and one line per distinct
+  diagnostic), and the generator is deterministic. kiln
   checks the attribute's arguments only as `attr_args` does (count and
   string literals, at parse time, before the subject).
 - **Truthful feature tests** (WP-805): in compile modes

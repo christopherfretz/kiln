@@ -4,245 +4,488 @@
 // gnu attribute spelling, on each kind of entity, where kiln
 // models the diagnostic (spec/sema.md section 4.5, WP-4307).
 // One accepted subject and one line per distinct diagnostic of each
-// attribute; `scripts/gen-attr-subjects.py --full` writes every case.
+// attribute, and every accepted function-typed or member-template
+// subject; `scripts/gen-attr-subjects.py --full` writes every case.
 //@ verify
 //@ args: --target=aarch64-unknown-linux-gnu -ferror-limit=0
 struct __attribute__((capability("mutex"))) KMu { void lock(); };
 extern KMu kmu;
-namespace n_0 __attribute__((NSObject)) {} // expected-warning {{attribute may be put on a typedef only; attribute is ignored}}
+namespace n_0 __attribute__((NSObject)) {} // expected-warning {{'NSObject' attribute may be put on a typedef only; attribute is ignored}}
 __attribute__((acquire_capability)) void f_1(const char *, int, int, ...);
-namespace n_2 __attribute__((acquire_handle("x"))) {} // expected-warning {{attribute only applies to functions, typedefs, and parameters}}
-__attribute__((acquire_handle("x"))) void f_3(const char *, int, int, ...);
-__attribute__((acquire_shared_capability)) void f_4(const char *, int, int, ...);
-namespace n_5 __attribute__((acquired_after(kmu))) {} // expected-warning {{attribute only applies to non-static data members and global variables}}
-__attribute__((acquired_after(kmu))) int v_6;
-namespace n_7 __attribute__((acquired_before(kmu))) {} // expected-warning {{attribute only applies to non-static data members and global variables}}
-__attribute__((acquired_before(kmu))) int v_8;
-namespace n_9 __attribute__((allocating)) {}
-namespace n_10 __attribute__((amdgpu_flat_work_group_size(1, 1))) {} // expected-error {{attribute only applies to kernel functions}}
-__attribute__((amdgpu_kernel)) void f_11(const char *, int, int, ...); // expected-warning {{calling convention is not supported for this target}}
-namespace n_12 __attribute__((amdgpu_max_num_work_groups(1))) {} // expected-error {{attribute only applies to kernel functions}}
-__attribute__((amdgpu_max_num_work_groups(1))) void f_13(const char *, int, int, ...);
-namespace n_14 __attribute__((amdgpu_num_sgpr(1))) {} // expected-error {{attribute only applies to kernel functions}}
-namespace n_15 __attribute__((amdgpu_num_vgpr(1))) {} // expected-error {{attribute only applies to kernel functions}}
-namespace n_16 __attribute__((amdgpu_waves_per_eu(1))) {} // expected-error {{attribute only applies to kernel functions}}
-namespace n_17 __attribute__((argument_with_type_tag(mpi, 1, 2))) {} // expected-error {{attribute only applies to non-K&R-style functions}}
-__attribute__((argument_with_type_tag(mpi, 1, 2))) void f_18(const char *, int, int, ...);
-namespace n_19 __attribute__((assert_capability)) {} // expected-warning {{attribute only applies to functions}}
-__attribute__((assert_capability)) void f_20(const char *, int, int, ...);
-namespace n_21 __attribute__((assert_exclusive_lock)) {} // expected-warning {{attribute only applies to functions}}
-__attribute__((assert_exclusive_lock)) void f_22(const char *, int, int, ...);
-namespace n_23 __attribute__((assert_shared_capability)) {} // expected-warning {{attribute only applies to functions}}
-__attribute__((assert_shared_capability)) void f_24(const char *, int, int, ...);
-namespace n_25 __attribute__((assert_shared_lock)) {} // expected-warning {{attribute only applies to functions}}
-__attribute__((assert_shared_lock)) void f_26(const char *, int, int, ...);
-namespace n_27 __attribute__((availability(macos, introduced=10.1))) {}
-namespace n_28 __attribute__((available_only_in_default_eval_method)) {} // expected-error {{attribute only applies to typedefs}}
-typedef int t_29 __attribute__((available_only_in_default_eval_method));
-namespace n_30 __attribute__((blocking)) {}
-namespace n_31 __attribute__((blocks(byref))) {}
-namespace n_32 __attribute__((bounded)) {}
-namespace n_33 __attribute__((callable_when("unconsumed"))) {} // expected-warning {{attribute only applies to functions}}
-struct m_34 { __attribute__((callable_when("unconsumed"))) void f(const char *, int, int, ...); };
-namespace n_35 __attribute__((called_once)) {} // expected-warning {{attribute ignored}}
-namespace n_36 __attribute__((capability("mutex"))) {} // expected-error {{attribute only applies to structs, unions, classes, and typedefs}}
-struct __attribute__((capability("mutex"))) s_37 {};
-namespace n_38 __attribute__((carries_dependency)) {} // expected-error {{attribute only applies to parameters, Objective-C methods, and functions}}
-__attribute__((carries_dependency)) void f_39(const char *, int, int, ...);
-namespace n_40 __attribute__((cf_audited_transfer)) {} // expected-error {{attribute only applies to functions}}
-__attribute__((cf_audited_transfer)) void f_41(const char *, int, int, ...);
-namespace n_42 __attribute__((cf_consumed)) {} // expected-warning {{attribute only applies to parameters}}
-namespace n_43 __attribute__((cf_returns_not_retained)) {} // expected-warning {{attribute only applies to functions, methods, and parameters}}
-namespace n_44 __attribute__((cf_returns_retained)) {} // expected-warning {{attribute only applies to functions, methods, and parameters}}
-namespace n_45 __attribute__((cf_unknown_transfer)) {} // expected-error {{attribute only applies to functions}}
-__attribute__((cf_unknown_transfer)) void f_46(const char *, int, int, ...);
-namespace n_47 __attribute__((clspv_libclc_builtin)) {} // expected-warning {{attribute only applies to functions}}
-__attribute__((clspv_libclc_builtin)) void f_48(const char *, int, int, ...);
-namespace n_49 __attribute__((constant)) {} // expected-warning {{attribute ignored}}
-namespace n_50 __attribute__((consumable(unconsumed))) {} // expected-warning {{attribute only applies to classes}}
-struct __attribute__((consumable(unconsumed))) s_51 {};
-namespace n_52 __attribute__((consumable_auto_cast_state)) {} // expected-warning {{attribute only applies to classes}}
-struct __attribute__((consumable_auto_cast_state)) s_53 {};
-namespace n_54 __attribute__((consumable_set_state_on_read)) {} // expected-warning {{attribute only applies to classes}}
-struct __attribute__((consumable_set_state_on_read)) s_55 {};
-namespace n_56 __attribute__((coro_disable_lifetimebound)) {} // expected-warning {{attribute only applies to functions}}
-__attribute__((coro_disable_lifetimebound)) void f_57(const char *, int, int, ...);
-namespace n_58 __attribute__((coro_lifetimebound)) {} // expected-warning {{attribute only applies to classes}}
-struct __attribute__((coro_lifetimebound)) s_59 {};
-namespace n_60 __attribute__((coro_return_type)) {} // expected-warning {{attribute only applies to classes}}
-struct __attribute__((coro_return_type)) s_61 {};
-namespace n_62 __attribute__((coro_wrapper)) {} // expected-warning {{attribute only applies to functions}}
-__attribute__((coro_wrapper)) void f_63(const char *, int, int, ...);
-namespace n_64 __attribute__((counted_by)) {} // expected-warning {{attribute ignored}}
-namespace n_65 __attribute__((counted_by_or_null)) {} // expected-warning {{attribute ignored}}
-namespace n_66 __attribute__((cudart_builtin)) {}
-namespace n_67 __attribute__((device)) {} // expected-warning {{attribute ignored}}
-namespace n_68 __attribute__((device_builtin)) {}
-namespace n_69 __attribute__((device_builtin_surface_type)) {} // expected-warning {{attribute ignored}}
-namespace n_70 __attribute__((device_builtin_texture_type)) {} // expected-warning {{attribute ignored}}
-namespace n_71 __attribute__((diagnose_as_builtin(__builtin_memcpy, 1, 2, 3))) {} // expected-warning {{attribute only applies to functions}}
-namespace n_72 __attribute__((enforce_read_only_placement)) {} // expected-warning {{attribute only applies to structs, unions, and classes}}
-struct __attribute__((enforce_read_only_placement)) s_73 {};
-namespace n_74 __attribute__((enforce_tcb("x"))) {} // expected-warning {{attribute only applies to functions and Objective-C methods}}
-__attribute__((enforce_tcb("x"))) void f_75(const char *, int, int, ...);
-namespace n_76 __attribute__((enforce_tcb_leaf("x"))) {} // expected-warning {{attribute only applies to functions and Objective-C methods}}
-__attribute__((enforce_tcb_leaf("x"))) void f_77(const char *, int, int, ...);
-__attribute__((exclusive_lock_function)) void f_78(const char *, int, int, ...);
-__attribute__((exclusive_locks_required(kmu))) void f_79(const char *, int, int, ...);
-namespace n_80 __attribute__((exclusive_trylock_function(1, kmu))) {} // expected-warning {{attribute only applies to functions}}
-__attribute__((exclusive_trylock_function(1, kmu))) void f_81(const char *, int, int, ...);
-namespace n_82 __attribute__((external_source_symbol(language="Swift"))) {}
-namespace n_83 __attribute__((format_arg(1))) {} // expected-warning {{attribute only applies to Objective-C methods and non-K&R-style functions}}
-namespace n_84 __attribute__((global)) {} // expected-warning {{attribute ignored}}
-namespace n_85 __attribute__((guarded_by(kmu))) {} // expected-warning {{attribute only applies to non-static data members and global variables}}
-__attribute__((guarded_by(kmu))) int v_86;
-namespace n_87 __attribute__((guarded_var)) {} // expected-warning {{attribute only applies to non-static data members and global variables}}
-__attribute__((guarded_var)) int v_88;
-namespace n_89 __attribute__((host)) {} // expected-warning {{attribute ignored}}
-namespace n_90 __attribute__((ibaction)) {} // expected-warning {{attribute only applies to Objective-C instance methods}}
-namespace n_91 __attribute__((iboutlet)) {} // expected-warning {{attribute can only be applied to instance variables or properties}}
-namespace n_92 __attribute__((iboutletcollection)) {} // expected-warning {{attribute can only be applied to instance variables or properties}}
-namespace n_93 __attribute__((intel_reqd_sub_group_size(1))) {} // expected-error {{attribute only applies to functions}}
-namespace n_94 __attribute__((launch_bounds)) {} // expected-warning {{attribute ignored}}
-namespace n_95 __attribute__((lock_returned(kmu))) {} // expected-warning {{attribute only applies to functions}}
-__attribute__((lock_returned(kmu))) void f_96(const char *, int, int, ...);
-namespace n_97 __attribute__((lockable)) {} // expected-warning {{attribute only applies to structs, unions, and classes}}
-struct __attribute__((lockable)) s_98 {};
-__attribute__((locks_excluded(kmu))) void f_99(const char *, int, int, ...);
-namespace n_100 __attribute__((managed)) {} // expected-warning {{attribute ignored}}
-namespace n_101 __attribute__((mig_server_routine)) {} // expected-warning {{attribute only applies to functions, Objective-C methods, and blocks}}
-namespace n_102 __attribute__((no_thread_safety_analysis)) {} // expected-warning {{attribute only applies to functions}}
-__attribute__((no_thread_safety_analysis)) void f_103(const char *, int, int, ...);
-namespace n_104 __attribute__((nocommon)) {} // expected-warning {{attribute only applies to variables}}
-__attribute__((nocommon)) int v_105;
-namespace n_106 __attribute__((noderef)) {}
-namespace n_107 __attribute__((nonallocating)) {}
-namespace n_108 __attribute__((nonblocking)) {}
-namespace n_109 __attribute__((nosvm)) {} // expected-warning {{attribute ignored}}
-namespace n_110 __attribute__((ns_consumed)) {} // expected-warning {{attribute only applies to parameters}}
-namespace n_111 __attribute__((ns_consumes_self)) {} // expected-warning {{attribute only applies to Objective-C methods}}
-namespace n_112 __attribute__((ns_error_domain(kdom))) {} // expected-error {{attribute only applies to enums}}
-namespace n_113 __attribute__((ns_returns_autoreleased)) {} // expected-warning {{attribute only applies to functions and methods}}
-namespace n_114 __attribute__((ns_returns_not_retained)) {} // expected-warning {{attribute only applies to functions and methods}}
-namespace n_115 __attribute__((ns_returns_retained)) {} // expected-warning {{attribute only applies to functions and methods}}
-namespace n_116 __attribute__((nv_weak)) {}
-namespace n_117 __attribute__((objc_arc_weak_reference_unavailable)) {} // expected-error {{attribute only applies to Objective-C interfaces}}
-namespace n_118 __attribute__((objc_boxable)) {} // expected-error {{attribute only applies to structs, unions, and classes}}
-struct __attribute__((objc_boxable)) s_119 {};
-namespace n_120 __attribute__((objc_bridge(id))) {} // expected-error {{attribute only applies to structs, unions, classes, and typedefs}}
-struct __attribute__((objc_bridge(id))) s_121 {};
-namespace n_122 __attribute__((objc_bridge_mutable(id))) {} // expected-error {{attribute only applies to structs, unions, and classes}}
-struct __attribute__((objc_bridge_mutable(id))) s_123 {};
-namespace n_124 __attribute__((objc_class_stub)) {} // expected-error {{attribute only applies to Objective-C interfaces}}
-namespace n_125 __attribute__((objc_designated_initializer)) {} // expected-error {{attribute only applies to Objective-C methods}}
-namespace n_126 __attribute__((objc_direct)) {} // expected-warning {{attribute ignored}}
-namespace n_127 __attribute__((objc_direct_members)) {} // expected-warning {{attribute ignored}}
-namespace n_128 __attribute__((objc_exception)) {} // expected-error {{attribute only applies to Objective-C interfaces}}
-namespace n_129 __attribute__((objc_externally_retained)) {} // expected-warning {{attribute ignored}}
-namespace n_130 __attribute__((objc_gc(weak))) {}
-namespace n_131 __attribute__((objc_independent_class)) {} // expected-warning {{attribute may be put on a typedef only; attribute is ignored}}
-namespace n_132 __attribute__((objc_method_family(none))) {} // expected-error {{attribute only applies to Objective-C methods}}
-namespace n_133 __attribute__((objc_non_runtime_protocol)) {} // expected-warning {{attribute ignored}}
-namespace n_134 __attribute__((objc_nonlazy_class)) {} // expected-warning {{attribute ignored}}
-namespace n_135 __attribute__((objc_ownership(strong))) {} // expected-error {{attribute only applies to variables}}
-template <class T> __attribute__((objc_ownership(strong))) T vt_136 = T();
-namespace n_137 __attribute__((objc_precise_lifetime)) {} // expected-error {{attribute only applies to variables}}
-template <class T> __attribute__((objc_precise_lifetime)) T vt_138 = T();
-namespace n_139 __attribute__((objc_protocol_requires_explicit_implementation)) {} // expected-error {{attribute only applies to Objective-C protocols}}
-namespace n_140 __attribute__((objc_requires_property_definitions)) {} // expected-error {{attribute only applies to Objective-C interfaces}}
-namespace n_141 __attribute__((objc_requires_super)) {} // expected-error {{attribute only applies to Objective-C methods}}
-namespace n_142 __attribute__((objc_returns_inner_pointer)) {} // expected-error {{attribute only applies to Objective-C methods and Objective-C properties}}
-namespace n_143 __attribute__((objc_root_class)) {} // expected-error {{attribute only applies to Objective-C interfaces}}
-namespace n_144 __attribute__((objc_runtime_name("x"))) {} // expected-error {{attribute only applies to Objective-C interfaces and Objective-C protocols}}
-namespace n_145 __attribute__((objc_runtime_visible)) {} // expected-error {{attribute only applies to Objective-C interfaces}}
-namespace n_146 __attribute__((objc_subclassing_restricted)) {} // expected-error {{attribute only applies to Objective-C interfaces}}
-namespace n_147 __attribute__((opencl_unroll_hint)) {} // expected-error {{attribute cannot be applied to a declaration}}
-namespace n_148 __attribute__((os_consumed)) {} // expected-warning {{attribute only applies to parameters}}
-namespace n_149 __attribute__((os_consumes_this)) {} // expected-warning {{attribute only applies to non-static member functions}}
-struct m_150 { __attribute__((os_consumes_this)) void f(const char *, int, int, ...); };
-namespace n_151 __attribute__((os_returns_not_retained)) {} // expected-warning {{attribute only applies to functions, Objective-C methods, Objective-C properties, and parameters}}
-namespace n_152 __attribute__((os_returns_retained)) {} // expected-warning {{attribute only applies to functions, Objective-C methods, Objective-C properties, and parameters}}
-namespace n_153 __attribute__((os_returns_retained_on_non_zero)) {} // expected-warning {{attribute only applies to parameters}}
-namespace n_154 __attribute__((os_returns_retained_on_zero)) {} // expected-warning {{attribute only applies to parameters}}
-namespace n_155 __attribute__((ownership_holds(kmod, 1))) {} // expected-warning {{attribute only applies to non-K&R-style functions}}
-__attribute__((ownership_holds(kmod, 1))) void f_156(const char *, int, int, ...);
-namespace n_157 __attribute__((ownership_returns(kmod))) {} // expected-warning {{attribute only applies to non-K&R-style functions}}
-namespace n_158 __attribute__((ownership_takes(kmod, 1))) {} // expected-warning {{attribute only applies to non-K&R-style functions}}
-__attribute__((ownership_takes(kmod, 1))) void f_159(const char *, int, int, ...);
-namespace n_160 __attribute__((param_typestate(unconsumed))) {} // expected-warning {{attribute only applies to parameters}}
-void p_161(int a __attribute__((param_typestate(unconsumed))));
-namespace n_162 __attribute__((pointer_with_type_tag(mpi, 1, 2))) {} // expected-error {{attribute only applies to non-K&R-style functions}}
-__attribute__((pointer_with_type_tag(mpi, 1, 2))) void f_163(const char *, int, int, ...);
-namespace n_164 __attribute__((preferred_type(int))) {} // expected-error {{attribute only applies to bit-field data members}}
-struct bf_165 { int m : 3 __attribute__((preferred_type(int))); };
-namespace n_166 __attribute__((pt_guarded_by(kmu))) {} // expected-warning {{attribute only applies to non-static data members and global variables}}
-__attribute__((pt_guarded_by(kmu))) int v_167;
-namespace n_168 __attribute__((pt_guarded_var)) {} // expected-warning {{attribute only applies to non-static data members and global variables}}
-__attribute__((pt_guarded_var)) int v_169;
-namespace n_170 __attribute__((ptrauth_vtable_pointer(default_key, default_address_discrimination, default_extra_discrimination))) {} // expected-warning {{attribute only applies to classes}}
-struct m_171 { __attribute__((reinitializes)) void f(const char *, int, int, ...); };
-__attribute__((release_capability)) void f_172(const char *, int, int, ...);
-__attribute__((release_generic_capability)) void f_173(const char *, int, int, ...);
-namespace n_174 __attribute__((release_handle("x"))) {} // expected-warning {{attribute only applies to parameters}}
-void p_175(int a __attribute__((release_handle("x"))));
-__attribute__((release_shared_capability)) void f_176(const char *, int, int, ...);
-namespace n_177 __attribute__((reqd_work_group_size(1, 1, 1))) {} // expected-error {{attribute only applies to functions}}
-__attribute__((requires_capability(kmu))) void f_178(const char *, int, int, ...);
-__attribute__((requires_shared_capability(kmu))) void f_179(const char *, int, int, ...);
-namespace n_180 __attribute__((return_typestate(unconsumed))) {} // expected-warning {{attribute only applies to functions and parameters}}
-__attribute__((return_typestate(unconsumed))) void f_181(const char *, int, int, ...);
-namespace n_182 __attribute__((scoped_lockable)) {} // expected-warning {{attribute only applies to structs, unions, and classes}}
-struct __attribute__((scoped_lockable)) s_183 {};
-namespace n_184 __attribute__((sentinel)) {} // expected-warning {{attribute only applies to functions, methods and blocks}}
-__attribute__((sentinel)) void f_185(const char *, int, int, ...);
-namespace n_186 __attribute__((set_typestate(unconsumed))) {} // expected-warning {{attribute only applies to functions}}
-struct m_187 { __attribute__((set_typestate(unconsumed))) void f(const char *, int, int, ...); };
-namespace n_188 __attribute__((shared)) {} // expected-warning {{attribute ignored}}
-namespace n_189 __attribute__((shared_capability("mutex"))) {} // expected-error {{attribute only applies to structs, unions, classes, and typedefs}}
-struct __attribute__((shared_capability("mutex"))) s_190 {};
-__attribute__((shared_lock_function)) void f_191(const char *, int, int, ...);
-__attribute__((shared_locks_required(kmu))) void f_192(const char *, int, int, ...);
-namespace n_193 __attribute__((shared_trylock_function(1, kmu))) {} // expected-warning {{attribute only applies to functions}}
-__attribute__((shared_trylock_function(1, kmu))) void f_194(const char *, int, int, ...);
-namespace n_195 __attribute__((sized_by)) {} // expected-warning {{attribute ignored}}
-namespace n_196 __attribute__((sized_by_or_null)) {} // expected-warning {{attribute ignored}}
-namespace n_197 __attribute__((suppress)) {}
-enum __attribute__((suppress)) e_198 { e_198a }; // expected-error {{attribute only applies to variables, functions, structs, interfaces, and namespaces}}
-namespace n_199 __attribute__((swift_async(none))) {} // expected-warning {{attribute only applies to functions and Objective-C methods}}
-__attribute__((swift_async(none))) void f_200(const char *, int, int, ...);
-namespace n_201 __attribute__((swift_async_error(none))) {} // expected-warning {{attribute only applies to functions and Objective-C methods}}
-__attribute__((swift_async_error(none))) void f_202(const char *, int, int, ...);
-namespace n_203 __attribute__((swift_async_name("x()"))) {} // expected-error {{attribute only applies to Objective-C methods and functions}}
-template <class T> __attribute__((swift_async_name("x()"))) void ft_204(T);
-namespace n_205 __attribute__((swift_attr("x"))) {}
-namespace n_206 __attribute__((swift_bridge("x"))) {} // expected-error {{attribute only applies to tag types, typedefs, Objective-C interfaces, and Objective-C protocols}}
-struct __attribute__((swift_bridge("x"))) s_207 {};
-namespace n_208 __attribute__((swift_bridged_typedef)) {} // expected-error {{attribute only applies to typedefs}}
-typedef int t_209 __attribute__((swift_bridged_typedef));
-namespace n_210 __attribute__((swift_error(none))) {} // expected-error {{attribute only applies to functions and Objective-C methods}}
-__attribute__((swift_error(none))) void f_211(const char *, int, int, ...);
-__attribute__((swift_name("x"))) int v_212;
-namespace n_213 __attribute__((swift_newtype(struct))) {} // expected-error {{attribute only applies to typedefs}}
-typedef int t_214 __attribute__((swift_newtype(struct)));
-namespace n_215 __attribute__((swift_objc_members)) {} // expected-error {{attribute only applies to Objective-C interfaces}}
-namespace n_216 __attribute__((swift_private)) {}
-namespace n_217 __attribute__((swift_wrapper(struct))) {} // expected-error {{attribute only applies to typedefs}}
-typedef int t_218 __attribute__((swift_wrapper(struct)));
-namespace n_219 __attribute__((sycl_kernel)) {} // expected-warning {{attribute ignored}}
-namespace n_220 __attribute__((sycl_special_class)) {} // expected-warning {{attribute ignored}}
-namespace n_221 __attribute__((test_typestate(consumed))) {} // expected-warning {{attribute only applies to functions}}
-struct m_222 { __attribute__((test_typestate(consumed))) void f(const char *, int, int, ...); };
-__attribute__((try_acquire_capability(1, kmu))) void f_223(const char *, int, int, ...);
-__attribute__((try_acquire_shared_capability(1, kmu))) void f_224(const char *, int, int, ...);
-namespace n_225 __attribute__((type_tag_for_datatype(mpi, int))) {} // expected-error {{attribute only applies to variables}}
-__attribute__((type_tag_for_datatype(mpi, int))) int v_226;
-__attribute__((unlock_function)) void f_227(const char *, int, int, ...);
-__attribute__((unsafe_buffer_usage)) void f_228(const char *, int, int, ...);
-namespace n_229 __attribute__((use_handle("x"))) {} // expected-warning {{attribute only applies to parameters}}
-void p_230(int a __attribute__((use_handle("x"))));
-namespace n_231 __attribute__((vec_type_hint(int))) {} // expected-error {{attribute only applies to functions}}
-namespace n_232 __attribute__((vecreturn)) {} // expected-error {{attribute only applies to classes}}
-struct __attribute__((vecreturn)) s_233 {};
-namespace n_234 __attribute__((warn_unused)) {} // expected-warning {{attribute only applies to structs, unions, and classes}}
-struct __attribute__((warn_unused)) s_235 {};
-namespace n_236 __attribute__((work_group_size_hint(1, 1, 1))) {} // expected-error {{attribute only applies to functions}}
+struct mt_2 { template <class T> __attribute__((acquire_capability)) void f(T); };
+namespace n_3 __attribute__((acquire_handle("x"))) {} // expected-warning {{attribute only applies to functions, typedefs, and parameters}}
+__attribute__((acquire_handle("x"))) void f_4(const char *, int, int, ...);
+struct mt_5 { template <class T> __attribute__((acquire_handle("x"))) void f(T); };
+void fp_6(void (*a)(const char *, int, int, ...) __attribute__((acquire_handle("x"))));
+typedef void ft_7(const char *, int, int, ...) __attribute__((acquire_handle("x")));
+using fa_8 __attribute__((acquire_handle("x"))) = void(const char *, int, int, ...);
+__attribute__((acquire_shared_capability)) void f_9(const char *, int, int, ...);
+struct mt_10 { template <class T> __attribute__((acquire_shared_capability)) void f(T); };
+namespace n_11 __attribute__((acquired_after(kmu))) {} // expected-warning {{attribute only applies to non-static data members and global variables}}
+__attribute__((acquired_after(kmu))) int v_12;
+void (*fv_13)(const char *, int, int, ...) __attribute__((acquired_after(kmu)));
+struct fs_14 { __attribute__((acquired_after(kmu))) static void (*s)(const char *, int, int, ...); };
+struct ff_15 { void (*m)(const char *, int, int, ...) __attribute__((acquired_after(kmu))); };
+namespace n_16 __attribute__((acquired_before(kmu))) {} // expected-warning {{attribute only applies to non-static data members and global variables}}
+__attribute__((acquired_before(kmu))) int v_17;
+void (*fv_18)(const char *, int, int, ...) __attribute__((acquired_before(kmu)));
+struct fs_19 { __attribute__((acquired_before(kmu))) static void (*s)(const char *, int, int, ...); };
+struct ff_20 { void (*m)(const char *, int, int, ...) __attribute__((acquired_before(kmu))); };
+namespace n_21 __attribute__((allocating)) {}
+struct mt_22 { template <class T> __attribute__((allocating)) void f(T); };
+void (*fv_23)(const char *, int, int, ...) __attribute__((allocating));
+struct fs_24 { __attribute__((allocating)) static void (*s)(const char *, int, int, ...); };
+void fl_25() { void (*x)(const char *, int, int, ...) __attribute__((allocating)) = 0; (void)x; }
+struct ff_26 { void (*m)(const char *, int, int, ...) __attribute__((allocating)); };
+void fp_27(void (*a)(const char *, int, int, ...) __attribute__((allocating)));
+typedef void ft_28(const char *, int, int, ...) __attribute__((allocating));
+using fa_29 __attribute__((allocating)) = void(const char *, int, int, ...);
+namespace n_30 __attribute__((amdgpu_flat_work_group_size(1, 1))) {} // expected-error {{attribute only applies to kernel functions}}
+__attribute__((amdgpu_kernel)) void f_31(const char *, int, int, ...); // expected-warning {{calling convention is not supported for this target}}
+namespace n_32 __attribute__((amdgpu_max_num_work_groups(1))) {} // expected-error {{attribute only applies to kernel functions}}
+__attribute__((amdgpu_max_num_work_groups(1))) void f_33(const char *, int, int, ...);
+struct mt_34 { template <class T> __attribute__((amdgpu_max_num_work_groups(1))) void f(T); };
+namespace n_35 __attribute__((amdgpu_num_sgpr(1))) {} // expected-error {{attribute only applies to kernel functions}}
+namespace n_36 __attribute__((amdgpu_num_vgpr(1))) {} // expected-error {{attribute only applies to kernel functions}}
+namespace n_37 __attribute__((amdgpu_waves_per_eu(1))) {} // expected-error {{attribute only applies to kernel functions}}
+namespace n_38 __attribute__((argument_with_type_tag(mpi, 1, 2))) {} // expected-error {{attribute only applies to non-K&R-style functions}}
+__attribute__((argument_with_type_tag(mpi, 1, 2))) void f_39(const char *, int, int, ...);
+void (*fv_40)(const char *, int, int, ...) __attribute__((argument_with_type_tag(mpi, 1, 2)));
+struct fs_41 { __attribute__((argument_with_type_tag(mpi, 1, 2))) static void (*s)(const char *, int, int, ...); };
+void fl_42() { void (*x)(const char *, int, int, ...) __attribute__((argument_with_type_tag(mpi, 1, 2))) = 0; (void)x; }
+struct ff_43 { void (*m)(const char *, int, int, ...) __attribute__((argument_with_type_tag(mpi, 1, 2))); };
+void fp_44(void (*a)(const char *, int, int, ...) __attribute__((argument_with_type_tag(mpi, 1, 2))));
+typedef void ft_45(const char *, int, int, ...) __attribute__((argument_with_type_tag(mpi, 1, 2)));
+using fa_46 __attribute__((argument_with_type_tag(mpi, 1, 2))) = void(const char *, int, int, ...);
+namespace n_47 __attribute__((assert_capability)) {} // expected-warning {{attribute only applies to functions}}
+__attribute__((assert_capability)) void f_48(const char *, int, int, ...);
+struct mt_49 { template <class T> __attribute__((assert_capability)) void f(T); };
+namespace n_50 __attribute__((assert_exclusive_lock)) {} // expected-warning {{attribute only applies to functions}}
+__attribute__((assert_exclusive_lock)) void f_51(const char *, int, int, ...);
+struct mt_52 { template <class T> __attribute__((assert_exclusive_lock)) void f(T); };
+namespace n_53 __attribute__((assert_shared_capability)) {} // expected-warning {{attribute only applies to functions}}
+__attribute__((assert_shared_capability)) void f_54(const char *, int, int, ...);
+struct mt_55 { template <class T> __attribute__((assert_shared_capability)) void f(T); };
+namespace n_56 __attribute__((assert_shared_lock)) {} // expected-warning {{attribute only applies to functions}}
+__attribute__((assert_shared_lock)) void f_57(const char *, int, int, ...);
+struct mt_58 { template <class T> __attribute__((assert_shared_lock)) void f(T); };
+namespace n_59 __attribute__((availability(macos, introduced=10.1))) {}
+struct mt_60 { template <class T> __attribute__((availability(macos, introduced=10.1))) void f(T); };
+void (*fv_61)(const char *, int, int, ...) __attribute__((availability(macos, introduced=10.1)));
+struct fs_62 { __attribute__((availability(macos, introduced=10.1))) static void (*s)(const char *, int, int, ...); };
+void fl_63() { void (*x)(const char *, int, int, ...) __attribute__((availability(macos, introduced=10.1))) = 0; (void)x; }
+struct ff_64 { void (*m)(const char *, int, int, ...) __attribute__((availability(macos, introduced=10.1))); };
+void fp_65(void (*a)(const char *, int, int, ...) __attribute__((availability(macos, introduced=10.1))));
+typedef void ft_66(const char *, int, int, ...) __attribute__((availability(macos, introduced=10.1)));
+using fa_67 __attribute__((availability(macos, introduced=10.1))) = void(const char *, int, int, ...);
+namespace n_68 __attribute__((available_only_in_default_eval_method)) {} // expected-error {{attribute only applies to typedefs}}
+typedef int t_69 __attribute__((available_only_in_default_eval_method));
+typedef void ft_70(const char *, int, int, ...) __attribute__((available_only_in_default_eval_method));
+using fa_71 __attribute__((available_only_in_default_eval_method)) = void(const char *, int, int, ...);
+namespace n_72 __attribute__((blocking)) {}
+struct mt_73 { template <class T> __attribute__((blocking)) void f(T); };
+void (*fv_74)(const char *, int, int, ...) __attribute__((blocking));
+struct fs_75 { __attribute__((blocking)) static void (*s)(const char *, int, int, ...); };
+void fl_76() { void (*x)(const char *, int, int, ...) __attribute__((blocking)) = 0; (void)x; }
+struct ff_77 { void (*m)(const char *, int, int, ...) __attribute__((blocking)); };
+void fp_78(void (*a)(const char *, int, int, ...) __attribute__((blocking)));
+typedef void ft_79(const char *, int, int, ...) __attribute__((blocking));
+using fa_80 __attribute__((blocking)) = void(const char *, int, int, ...);
+namespace n_81 __attribute__((blocks(byref))) {}
+struct mt_82 { template <class T> __attribute__((blocks(byref))) void f(T); };
+void fl_83() { void (*x)(const char *, int, int, ...) __attribute__((blocks(byref))) = 0; (void)x; }
+struct ff_84 { void (*m)(const char *, int, int, ...) __attribute__((blocks(byref))); };
+typedef void ft_85(const char *, int, int, ...) __attribute__((blocks(byref)));
+using fa_86 __attribute__((blocks(byref))) = void(const char *, int, int, ...);
+namespace n_87 __attribute__((bounded)) {}
+struct mt_88 { template <class T> __attribute__((bounded)) void f(T); };
+void (*fv_89)(const char *, int, int, ...) __attribute__((bounded));
+struct fs_90 { __attribute__((bounded)) static void (*s)(const char *, int, int, ...); };
+void fl_91() { void (*x)(const char *, int, int, ...) __attribute__((bounded)) = 0; (void)x; }
+struct ff_92 { void (*m)(const char *, int, int, ...) __attribute__((bounded)); };
+void fp_93(void (*a)(const char *, int, int, ...) __attribute__((bounded)));
+typedef void ft_94(const char *, int, int, ...) __attribute__((bounded));
+using fa_95 __attribute__((bounded)) = void(const char *, int, int, ...);
+namespace n_96 __attribute__((callable_when("unconsumed"))) {} // expected-warning {{attribute only applies to functions}}
+struct m_97 { __attribute__((callable_when("unconsumed"))) void f(const char *, int, int, ...); };
+struct mt_98 { template <class T> __attribute__((callable_when("unconsumed"))) void f(T); };
+namespace n_99 __attribute__((called_once)) {} // expected-warning {{attribute ignored}}
+namespace n_100 __attribute__((capability("mutex"))) {} // expected-error {{attribute only applies to structs, unions, classes, and typedefs}}
+struct __attribute__((capability("mutex"))) s_101 {};
+typedef void ft_102(const char *, int, int, ...) __attribute__((capability("mutex")));
+using fa_103 __attribute__((capability("mutex"))) = void(const char *, int, int, ...);
+namespace n_104 __attribute__((carries_dependency)) {} // expected-error {{attribute only applies to parameters, Objective-C methods, and functions}}
+__attribute__((carries_dependency)) void f_105(const char *, int, int, ...);
+struct mt_106 { template <class T> __attribute__((carries_dependency)) void f(T); };
+void fp_107(void (*a)(const char *, int, int, ...) __attribute__((carries_dependency)));
+namespace n_108 __attribute__((cf_audited_transfer)) {} // expected-error {{attribute only applies to functions}}
+__attribute__((cf_audited_transfer)) void f_109(const char *, int, int, ...);
+struct mt_110 { template <class T> __attribute__((cf_audited_transfer)) void f(T); };
+namespace n_111 __attribute__((cf_consumed)) {} // expected-warning {{attribute only applies to parameters}}
+namespace n_112 __attribute__((cf_returns_not_retained)) {} // expected-warning {{attribute only applies to functions, methods, and parameters}}
+namespace n_113 __attribute__((cf_returns_retained)) {} // expected-warning {{attribute only applies to functions, methods, and parameters}}
+namespace n_114 __attribute__((cf_unknown_transfer)) {} // expected-error {{attribute only applies to functions}}
+__attribute__((cf_unknown_transfer)) void f_115(const char *, int, int, ...);
+struct mt_116 { template <class T> __attribute__((cf_unknown_transfer)) void f(T); };
+namespace n_117 __attribute__((clspv_libclc_builtin)) {} // expected-warning {{attribute only applies to functions}}
+__attribute__((clspv_libclc_builtin)) void f_118(const char *, int, int, ...);
+struct mt_119 { template <class T> __attribute__((clspv_libclc_builtin)) void f(T); };
+namespace n_120 __attribute__((constant)) {} // expected-warning {{attribute ignored}}
+namespace n_121 __attribute__((consumable(unconsumed))) {} // expected-warning {{attribute only applies to classes}}
+struct __attribute__((consumable(unconsumed))) s_122 {};
+namespace n_123 __attribute__((consumable_auto_cast_state)) {} // expected-warning {{attribute only applies to classes}}
+struct __attribute__((consumable_auto_cast_state)) s_124 {};
+namespace n_125 __attribute__((consumable_set_state_on_read)) {} // expected-warning {{attribute only applies to classes}}
+struct __attribute__((consumable_set_state_on_read)) s_126 {};
+namespace n_127 __attribute__((coro_disable_lifetimebound)) {} // expected-warning {{attribute only applies to functions}}
+__attribute__((coro_disable_lifetimebound)) void f_128(const char *, int, int, ...);
+struct mt_129 { template <class T> __attribute__((coro_disable_lifetimebound)) void f(T); };
+namespace n_130 __attribute__((coro_lifetimebound)) {} // expected-warning {{attribute only applies to classes}}
+struct __attribute__((coro_lifetimebound)) s_131 {};
+namespace n_132 __attribute__((coro_return_type)) {} // expected-warning {{attribute only applies to classes}}
+struct __attribute__((coro_return_type)) s_133 {};
+namespace n_134 __attribute__((coro_wrapper)) {} // expected-warning {{attribute only applies to functions}}
+__attribute__((coro_wrapper)) void f_135(const char *, int, int, ...);
+struct mt_136 { template <class T> __attribute__((coro_wrapper)) void f(T); };
+namespace n_137 __attribute__((counted_by)) {} // expected-warning {{attribute ignored}}
+namespace n_138 __attribute__((counted_by_or_null)) {} // expected-warning {{attribute ignored}}
+namespace n_139 __attribute__((cudart_builtin)) {}
+struct mt_140 { template <class T> __attribute__((cudart_builtin)) void f(T); };
+void (*fv_141)(const char *, int, int, ...) __attribute__((cudart_builtin));
+struct fs_142 { __attribute__((cudart_builtin)) static void (*s)(const char *, int, int, ...); };
+void fl_143() { void (*x)(const char *, int, int, ...) __attribute__((cudart_builtin)) = 0; (void)x; }
+struct ff_144 { void (*m)(const char *, int, int, ...) __attribute__((cudart_builtin)); };
+void fp_145(void (*a)(const char *, int, int, ...) __attribute__((cudart_builtin)));
+typedef void ft_146(const char *, int, int, ...) __attribute__((cudart_builtin));
+using fa_147 __attribute__((cudart_builtin)) = void(const char *, int, int, ...);
+namespace n_148 __attribute__((device)) {} // expected-warning {{attribute ignored}}
+namespace n_149 __attribute__((device_builtin)) {}
+struct mt_150 { template <class T> __attribute__((device_builtin)) void f(T); };
+void (*fv_151)(const char *, int, int, ...) __attribute__((device_builtin));
+struct fs_152 { __attribute__((device_builtin)) static void (*s)(const char *, int, int, ...); };
+void fl_153() { void (*x)(const char *, int, int, ...) __attribute__((device_builtin)) = 0; (void)x; }
+struct ff_154 { void (*m)(const char *, int, int, ...) __attribute__((device_builtin)); };
+void fp_155(void (*a)(const char *, int, int, ...) __attribute__((device_builtin)));
+typedef void ft_156(const char *, int, int, ...) __attribute__((device_builtin));
+using fa_157 __attribute__((device_builtin)) = void(const char *, int, int, ...);
+namespace n_158 __attribute__((device_builtin_surface_type)) {} // expected-warning {{attribute ignored}}
+namespace n_159 __attribute__((device_builtin_texture_type)) {} // expected-warning {{attribute ignored}}
+namespace n_160 __attribute__((diagnose_as_builtin(__builtin_memcpy, 1, 2, 3))) {} // expected-warning {{attribute only applies to functions}}
+namespace n_161 __attribute__((enforce_read_only_placement)) {} // expected-warning {{attribute only applies to structs, unions, and classes}}
+struct __attribute__((enforce_read_only_placement)) s_162 {};
+namespace n_163 __attribute__((enforce_tcb("x"))) {} // expected-warning {{attribute only applies to functions and Objective-C methods}}
+__attribute__((enforce_tcb("x"))) void f_164(const char *, int, int, ...);
+struct mt_165 { template <class T> __attribute__((enforce_tcb("x"))) void f(T); };
+namespace n_166 __attribute__((enforce_tcb_leaf("x"))) {} // expected-warning {{attribute only applies to functions and Objective-C methods}}
+__attribute__((enforce_tcb_leaf("x"))) void f_167(const char *, int, int, ...);
+struct mt_168 { template <class T> __attribute__((enforce_tcb_leaf("x"))) void f(T); };
+__attribute__((exclusive_lock_function)) void f_169(const char *, int, int, ...);
+struct mt_170 { template <class T> __attribute__((exclusive_lock_function)) void f(T); };
+__attribute__((exclusive_locks_required(kmu))) void f_171(const char *, int, int, ...);
+struct mt_172 { template <class T> __attribute__((exclusive_locks_required(kmu))) void f(T); };
+namespace n_173 __attribute__((exclusive_trylock_function(1, kmu))) {} // expected-warning {{attribute only applies to functions}}
+__attribute__((exclusive_trylock_function(1, kmu))) void f_174(const char *, int, int, ...);
+struct mt_175 { template <class T> __attribute__((exclusive_trylock_function(1, kmu))) void f(T); };
+namespace n_176 __attribute__((external_source_symbol(language="Swift"))) {}
+struct mt_177 { template <class T> __attribute__((external_source_symbol(language="Swift"))) void f(T); };
+void (*fv_178)(const char *, int, int, ...) __attribute__((external_source_symbol(language="Swift")));
+struct fs_179 { __attribute__((external_source_symbol(language="Swift"))) static void (*s)(const char *, int, int, ...); };
+void fl_180() { void (*x)(const char *, int, int, ...) __attribute__((external_source_symbol(language="Swift"))) = 0; (void)x; }
+struct ff_181 { void (*m)(const char *, int, int, ...) __attribute__((external_source_symbol(language="Swift"))); };
+void fp_182(void (*a)(const char *, int, int, ...) __attribute__((external_source_symbol(language="Swift"))));
+typedef void ft_183(const char *, int, int, ...) __attribute__((external_source_symbol(language="Swift")));
+using fa_184 __attribute__((external_source_symbol(language="Swift"))) = void(const char *, int, int, ...);
+namespace n_185 __attribute__((format_arg(1))) {} // expected-warning {{attribute only applies to Objective-C methods and non-K&R-style functions}}
+namespace n_186 __attribute__((global)) {} // expected-warning {{attribute ignored}}
+namespace n_187 __attribute__((guarded_by(kmu))) {} // expected-warning {{attribute only applies to non-static data members and global variables}}
+__attribute__((guarded_by(kmu))) int v_188;
+void (*fv_189)(const char *, int, int, ...) __attribute__((guarded_by(kmu)));
+struct fs_190 { __attribute__((guarded_by(kmu))) static void (*s)(const char *, int, int, ...); };
+struct ff_191 { void (*m)(const char *, int, int, ...) __attribute__((guarded_by(kmu))); };
+namespace n_192 __attribute__((guarded_var)) {} // expected-warning {{attribute only applies to non-static data members and global variables}}
+__attribute__((guarded_var)) int v_193;
+void (*fv_194)(const char *, int, int, ...) __attribute__((guarded_var));
+struct fs_195 { __attribute__((guarded_var)) static void (*s)(const char *, int, int, ...); };
+struct ff_196 { void (*m)(const char *, int, int, ...) __attribute__((guarded_var)); };
+namespace n_197 __attribute__((host)) {} // expected-warning {{attribute ignored}}
+namespace n_198 __attribute__((ibaction)) {} // expected-warning {{attribute only applies to Objective-C instance methods}}
+namespace n_199 __attribute__((iboutlet)) {} // expected-warning {{attribute can only be applied to instance variables or properties}}
+namespace n_200 __attribute__((iboutletcollection)) {} // expected-warning {{attribute can only be applied to instance variables or properties}}
+namespace n_201 __attribute__((intel_reqd_sub_group_size(1))) {} // expected-error {{attribute only applies to functions}}
+namespace n_202 __attribute__((launch_bounds)) {} // expected-warning {{attribute ignored}}
+namespace n_203 __attribute__((lock_returned(kmu))) {} // expected-warning {{attribute only applies to functions}}
+__attribute__((lock_returned(kmu))) void f_204(const char *, int, int, ...);
+struct mt_205 { template <class T> __attribute__((lock_returned(kmu))) void f(T); };
+namespace n_206 __attribute__((lockable)) {} // expected-warning {{attribute only applies to structs, unions, and classes}}
+struct __attribute__((lockable)) s_207 {};
+__attribute__((locks_excluded(kmu))) void f_208(const char *, int, int, ...);
+struct mt_209 { template <class T> __attribute__((locks_excluded(kmu))) void f(T); };
+namespace n_210 __attribute__((managed)) {} // expected-warning {{attribute ignored}}
+namespace n_211 __attribute__((mig_server_routine)) {} // expected-warning {{attribute only applies to functions, Objective-C methods, and blocks}}
+namespace n_212 __attribute__((no_thread_safety_analysis)) {} // expected-warning {{attribute only applies to functions}}
+__attribute__((no_thread_safety_analysis)) void f_213(const char *, int, int, ...);
+struct mt_214 { template <class T> __attribute__((no_thread_safety_analysis)) void f(T); };
+namespace n_215 __attribute__((nocommon)) {} // expected-warning {{attribute only applies to variables}}
+__attribute__((nocommon)) int v_216;
+void (*fv_217)(const char *, int, int, ...) __attribute__((nocommon));
+struct fs_218 { __attribute__((nocommon)) static void (*s)(const char *, int, int, ...); };
+void fl_219() { void (*x)(const char *, int, int, ...) __attribute__((nocommon)) = 0; (void)x; }
+void fp_220(void (*a)(const char *, int, int, ...) __attribute__((nocommon)));
+namespace n_221 __attribute__((noderef)) {}
+void (*fv_222)(const char *, int, int, ...) __attribute__((noderef));
+void fl_223() { void (*x)(const char *, int, int, ...) __attribute__((noderef)) = 0; (void)x; }
+struct ff_224 { void (*m)(const char *, int, int, ...) __attribute__((noderef)); };
+void fp_225(void (*a)(const char *, int, int, ...) __attribute__((noderef)));
+typedef void ft_226(const char *, int, int, ...) __attribute__((noderef));
+namespace n_227 __attribute__((nonallocating)) {}
+struct mt_228 { template <class T> __attribute__((nonallocating)) void f(T); };
+void (*fv_229)(const char *, int, int, ...) __attribute__((nonallocating));
+struct fs_230 { __attribute__((nonallocating)) static void (*s)(const char *, int, int, ...); };
+void fl_231() { void (*x)(const char *, int, int, ...) __attribute__((nonallocating)) = 0; (void)x; }
+struct ff_232 { void (*m)(const char *, int, int, ...) __attribute__((nonallocating)); };
+void fp_233(void (*a)(const char *, int, int, ...) __attribute__((nonallocating)));
+typedef void ft_234(const char *, int, int, ...) __attribute__((nonallocating));
+using fa_235 __attribute__((nonallocating)) = void(const char *, int, int, ...);
+namespace n_236 __attribute__((nonblocking)) {}
+struct mt_237 { template <class T> __attribute__((nonblocking)) void f(T); };
+void (*fv_238)(const char *, int, int, ...) __attribute__((nonblocking));
+struct fs_239 { __attribute__((nonblocking)) static void (*s)(const char *, int, int, ...); };
+void fl_240() { void (*x)(const char *, int, int, ...) __attribute__((nonblocking)) = 0; (void)x; }
+struct ff_241 { void (*m)(const char *, int, int, ...) __attribute__((nonblocking)); };
+void fp_242(void (*a)(const char *, int, int, ...) __attribute__((nonblocking)));
+typedef void ft_243(const char *, int, int, ...) __attribute__((nonblocking));
+using fa_244 __attribute__((nonblocking)) = void(const char *, int, int, ...);
+namespace n_245 __attribute__((nosvm)) {} // expected-warning {{attribute ignored}}
+namespace n_246 __attribute__((ns_consumed)) {} // expected-warning {{attribute only applies to parameters}}
+namespace n_247 __attribute__((ns_consumes_self)) {} // expected-warning {{attribute only applies to Objective-C methods}}
+namespace n_248 __attribute__((ns_error_domain(kdom))) {} // expected-error {{attribute only applies to enums}}
+namespace n_249 __attribute__((ns_returns_autoreleased)) {} // expected-warning {{attribute only applies to functions and methods}}
+namespace n_250 __attribute__((ns_returns_not_retained)) {} // expected-warning {{attribute only applies to functions and methods}}
+namespace n_251 __attribute__((ns_returns_retained)) {} // expected-warning {{attribute only applies to functions and methods}}
+namespace n_252 __attribute__((nv_weak)) {}
+struct mt_253 { template <class T> __attribute__((nv_weak)) void f(T); };
+void (*fv_254)(const char *, int, int, ...) __attribute__((nv_weak));
+struct fs_255 { __attribute__((nv_weak)) static void (*s)(const char *, int, int, ...); };
+void fl_256() { void (*x)(const char *, int, int, ...) __attribute__((nv_weak)) = 0; (void)x; }
+struct ff_257 { void (*m)(const char *, int, int, ...) __attribute__((nv_weak)); };
+void fp_258(void (*a)(const char *, int, int, ...) __attribute__((nv_weak)));
+typedef void ft_259(const char *, int, int, ...) __attribute__((nv_weak));
+using fa_260 __attribute__((nv_weak)) = void(const char *, int, int, ...);
+namespace n_261 __attribute__((objc_arc_weak_reference_unavailable)) {} // expected-error {{attribute only applies to Objective-C interfaces}}
+namespace n_262 __attribute__((objc_boxable)) {} // expected-error {{attribute only applies to structs, unions, and classes}}
+struct __attribute__((objc_boxable)) s_263 {};
+namespace n_264 __attribute__((objc_bridge(id))) {} // expected-error {{attribute only applies to structs, unions, classes, and typedefs}}
+struct __attribute__((objc_bridge(id))) s_265 {};
+namespace n_266 __attribute__((objc_bridge_mutable(id))) {} // expected-error {{attribute only applies to structs, unions, and classes}}
+struct __attribute__((objc_bridge_mutable(id))) s_267 {};
+namespace n_268 __attribute__((objc_class_stub)) {} // expected-error {{attribute only applies to Objective-C interfaces}}
+namespace n_269 __attribute__((objc_designated_initializer)) {} // expected-error {{attribute only applies to Objective-C methods}}
+namespace n_270 __attribute__((objc_direct)) {} // expected-warning {{attribute ignored}}
+namespace n_271 __attribute__((objc_direct_members)) {} // expected-warning {{attribute ignored}}
+namespace n_272 __attribute__((objc_exception)) {} // expected-error {{attribute only applies to Objective-C interfaces}}
+namespace n_273 __attribute__((objc_externally_retained)) {} // expected-warning {{attribute ignored}}
+namespace n_274 __attribute__((objc_gc(weak))) {}
+namespace n_275 __attribute__((objc_independent_class)) {} // expected-warning {{'objc_independent_class' attribute may be put on a typedef only; attribute is ignored}}
+namespace n_276 __attribute__((objc_method_family(none))) {} // expected-error {{attribute only applies to Objective-C methods}}
+namespace n_277 __attribute__((objc_non_runtime_protocol)) {} // expected-warning {{attribute ignored}}
+namespace n_278 __attribute__((objc_nonlazy_class)) {} // expected-warning {{attribute ignored}}
+namespace n_279 __attribute__((objc_ownership(strong))) {} // expected-error {{attribute only applies to variables}}
+template <class T> __attribute__((objc_ownership(strong))) T vt_280 = T();
+void fl_281() { void (*x)(const char *, int, int, ...) __attribute__((objc_ownership(strong))) = 0; (void)x; }
+namespace n_282 __attribute__((objc_precise_lifetime)) {} // expected-error {{attribute only applies to variables}}
+template <class T> __attribute__((objc_precise_lifetime)) T vt_283 = T();
+namespace n_284 __attribute__((objc_protocol_requires_explicit_implementation)) {} // expected-error {{attribute only applies to Objective-C protocols}}
+namespace n_285 __attribute__((objc_requires_property_definitions)) {} // expected-error {{attribute only applies to Objective-C interfaces}}
+namespace n_286 __attribute__((objc_requires_super)) {} // expected-error {{attribute only applies to Objective-C methods}}
+namespace n_287 __attribute__((objc_returns_inner_pointer)) {} // expected-error {{attribute only applies to Objective-C methods and Objective-C properties}}
+namespace n_288 __attribute__((objc_root_class)) {} // expected-error {{attribute only applies to Objective-C interfaces}}
+namespace n_289 __attribute__((objc_runtime_name("x"))) {} // expected-error {{attribute only applies to Objective-C interfaces and Objective-C protocols}}
+namespace n_290 __attribute__((objc_runtime_visible)) {} // expected-error {{attribute only applies to Objective-C interfaces}}
+namespace n_291 __attribute__((objc_subclassing_restricted)) {} // expected-error {{attribute only applies to Objective-C interfaces}}
+namespace n_292 __attribute__((opencl_unroll_hint)) {} // expected-error {{attribute cannot be applied to a declaration}}
+namespace n_293 __attribute__((os_consumed)) {} // expected-warning {{attribute only applies to parameters}}
+namespace n_294 __attribute__((os_consumes_this)) {} // expected-warning {{attribute only applies to non-static member functions}}
+struct m_295 { __attribute__((os_consumes_this)) void f(const char *, int, int, ...); };
+struct mt_296 { template <class T> __attribute__((os_consumes_this)) void f(T); };
+namespace n_297 __attribute__((os_returns_not_retained)) {} // expected-warning {{attribute only applies to functions, Objective-C methods, Objective-C properties, and parameters}}
+namespace n_298 __attribute__((os_returns_retained)) {} // expected-warning {{attribute only applies to functions, Objective-C methods, Objective-C properties, and parameters}}
+namespace n_299 __attribute__((os_returns_retained_on_non_zero)) {} // expected-warning {{attribute only applies to parameters}}
+namespace n_300 __attribute__((os_returns_retained_on_zero)) {} // expected-warning {{attribute only applies to parameters}}
+namespace n_301 __attribute__((ownership_holds(kmod, 1))) {} // expected-warning {{attribute only applies to non-K&R-style functions}}
+__attribute__((ownership_holds(kmod, 1))) void f_302(const char *, int, int, ...);
+void (*fv_303)(const char *, int, int, ...) __attribute__((ownership_holds(kmod, 1)));
+struct fs_304 { __attribute__((ownership_holds(kmod, 1))) static void (*s)(const char *, int, int, ...); };
+void fl_305() { void (*x)(const char *, int, int, ...) __attribute__((ownership_holds(kmod, 1))) = 0; (void)x; }
+struct ff_306 { void (*m)(const char *, int, int, ...) __attribute__((ownership_holds(kmod, 1))); };
+void fp_307(void (*a)(const char *, int, int, ...) __attribute__((ownership_holds(kmod, 1))));
+typedef void ft_308(const char *, int, int, ...) __attribute__((ownership_holds(kmod, 1)));
+using fa_309 __attribute__((ownership_holds(kmod, 1))) = void(const char *, int, int, ...);
+namespace n_310 __attribute__((ownership_returns(kmod))) {} // expected-warning {{attribute only applies to non-K&R-style functions}}
+namespace n_311 __attribute__((ownership_takes(kmod, 1))) {} // expected-warning {{attribute only applies to non-K&R-style functions}}
+__attribute__((ownership_takes(kmod, 1))) void f_312(const char *, int, int, ...);
+void (*fv_313)(const char *, int, int, ...) __attribute__((ownership_takes(kmod, 1)));
+struct fs_314 { __attribute__((ownership_takes(kmod, 1))) static void (*s)(const char *, int, int, ...); };
+void fl_315() { void (*x)(const char *, int, int, ...) __attribute__((ownership_takes(kmod, 1))) = 0; (void)x; }
+struct ff_316 { void (*m)(const char *, int, int, ...) __attribute__((ownership_takes(kmod, 1))); };
+void fp_317(void (*a)(const char *, int, int, ...) __attribute__((ownership_takes(kmod, 1))));
+typedef void ft_318(const char *, int, int, ...) __attribute__((ownership_takes(kmod, 1)));
+using fa_319 __attribute__((ownership_takes(kmod, 1))) = void(const char *, int, int, ...);
+namespace n_320 __attribute__((param_typestate(unconsumed))) {} // expected-warning {{attribute only applies to parameters}}
+void p_321(int a __attribute__((param_typestate(unconsumed))));
+void fp_322(void (*a)(const char *, int, int, ...) __attribute__((param_typestate(unconsumed))));
+namespace n_323 __attribute__((pointer_with_type_tag(mpi, 1, 2))) {} // expected-error {{attribute only applies to non-K&R-style functions}}
+__attribute__((pointer_with_type_tag(mpi, 1, 2))) void f_324(const char *, int, int, ...);
+void (*fv_325)(const char *, int, int, ...) __attribute__((pointer_with_type_tag(mpi, 1, 2)));
+struct fs_326 { __attribute__((pointer_with_type_tag(mpi, 1, 2))) static void (*s)(const char *, int, int, ...); };
+void fl_327() { void (*x)(const char *, int, int, ...) __attribute__((pointer_with_type_tag(mpi, 1, 2))) = 0; (void)x; }
+struct ff_328 { void (*m)(const char *, int, int, ...) __attribute__((pointer_with_type_tag(mpi, 1, 2))); };
+void fp_329(void (*a)(const char *, int, int, ...) __attribute__((pointer_with_type_tag(mpi, 1, 2))));
+typedef void ft_330(const char *, int, int, ...) __attribute__((pointer_with_type_tag(mpi, 1, 2)));
+using fa_331 __attribute__((pointer_with_type_tag(mpi, 1, 2))) = void(const char *, int, int, ...);
+namespace n_332 __attribute__((preferred_type(int))) {} // expected-error {{attribute only applies to bit-field data members}}
+struct bf_333 { int m : 3 __attribute__((preferred_type(int))); };
+namespace n_334 __attribute__((pt_guarded_by(kmu))) {} // expected-warning {{attribute only applies to non-static data members and global variables}}
+__attribute__((pt_guarded_by(kmu))) int v_335;
+void (*fv_336)(const char *, int, int, ...) __attribute__((pt_guarded_by(kmu)));
+struct fs_337 { __attribute__((pt_guarded_by(kmu))) static void (*s)(const char *, int, int, ...); };
+struct ff_338 { void (*m)(const char *, int, int, ...) __attribute__((pt_guarded_by(kmu))); };
+namespace n_339 __attribute__((pt_guarded_var)) {} // expected-warning {{attribute only applies to non-static data members and global variables}}
+__attribute__((pt_guarded_var)) int v_340;
+void (*fv_341)(const char *, int, int, ...) __attribute__((pt_guarded_var));
+struct fs_342 { __attribute__((pt_guarded_var)) static void (*s)(const char *, int, int, ...); };
+struct ff_343 { void (*m)(const char *, int, int, ...) __attribute__((pt_guarded_var)); };
+namespace n_344 __attribute__((ptrauth_vtable_pointer(default_key, default_address_discrimination, default_extra_discrimination))) {} // expected-warning {{attribute only applies to classes}}
+struct m_345 { __attribute__((reinitializes)) void f(const char *, int, int, ...); };
+struct mt_346 { template <class T> __attribute__((reinitializes)) void f(T); };
+__attribute__((release_capability)) void f_347(const char *, int, int, ...);
+struct mt_348 { template <class T> __attribute__((release_capability)) void f(T); };
+__attribute__((release_generic_capability)) void f_349(const char *, int, int, ...);
+struct mt_350 { template <class T> __attribute__((release_generic_capability)) void f(T); };
+namespace n_351 __attribute__((release_handle("x"))) {} // expected-warning {{attribute only applies to parameters}}
+void p_352(int a __attribute__((release_handle("x"))));
+void fp_353(void (*a)(const char *, int, int, ...) __attribute__((release_handle("x"))));
+__attribute__((release_shared_capability)) void f_354(const char *, int, int, ...);
+struct mt_355 { template <class T> __attribute__((release_shared_capability)) void f(T); };
+namespace n_356 __attribute__((reqd_work_group_size(1, 1, 1))) {} // expected-error {{attribute only applies to functions}}
+__attribute__((requires_capability(kmu))) void f_357(const char *, int, int, ...);
+struct mt_358 { template <class T> __attribute__((requires_capability(kmu))) void f(T); };
+__attribute__((requires_shared_capability(kmu))) void f_359(const char *, int, int, ...);
+struct mt_360 { template <class T> __attribute__((requires_shared_capability(kmu))) void f(T); };
+namespace n_361 __attribute__((return_typestate(unconsumed))) {} // expected-warning {{attribute only applies to functions and parameters}}
+__attribute__((return_typestate(unconsumed))) void f_362(const char *, int, int, ...);
+struct mt_363 { template <class T> __attribute__((return_typestate(unconsumed))) void f(T); };
+void fp_364(void (*a)(const char *, int, int, ...) __attribute__((return_typestate(unconsumed))));
+namespace n_365 __attribute__((scoped_lockable)) {} // expected-warning {{attribute only applies to structs, unions, and classes}}
+struct __attribute__((scoped_lockable)) s_366 {};
+namespace n_367 __attribute__((sentinel)) {} // expected-warning {{attribute only applies to functions, methods and blocks}}
+__attribute__((sentinel)) void f_368(const char *, int, int, ...);
+struct fs_369 { __attribute__((sentinel)) static void (*s)(const char *, int, int, ...); };
+void fl_370() { void (*x)(const char *, int, int, ...) __attribute__((sentinel)) = 0; (void)x; }
+namespace n_371 __attribute__((set_typestate(unconsumed))) {} // expected-warning {{attribute only applies to functions}}
+struct m_372 { __attribute__((set_typestate(unconsumed))) void f(const char *, int, int, ...); };
+struct mt_373 { template <class T> __attribute__((set_typestate(unconsumed))) void f(T); };
+namespace n_374 __attribute__((shared)) {} // expected-warning {{attribute ignored}}
+namespace n_375 __attribute__((shared_capability("mutex"))) {} // expected-error {{attribute only applies to structs, unions, classes, and typedefs}}
+struct __attribute__((shared_capability("mutex"))) s_376 {};
+typedef void ft_377(const char *, int, int, ...) __attribute__((shared_capability("mutex")));
+using fa_378 __attribute__((shared_capability("mutex"))) = void(const char *, int, int, ...);
+__attribute__((shared_lock_function)) void f_379(const char *, int, int, ...);
+struct mt_380 { template <class T> __attribute__((shared_lock_function)) void f(T); };
+__attribute__((shared_locks_required(kmu))) void f_381(const char *, int, int, ...);
+struct mt_382 { template <class T> __attribute__((shared_locks_required(kmu))) void f(T); };
+namespace n_383 __attribute__((shared_trylock_function(1, kmu))) {} // expected-warning {{attribute only applies to functions}}
+__attribute__((shared_trylock_function(1, kmu))) void f_384(const char *, int, int, ...);
+struct mt_385 { template <class T> __attribute__((shared_trylock_function(1, kmu))) void f(T); };
+namespace n_386 __attribute__((sized_by)) {} // expected-warning {{attribute ignored}}
+namespace n_387 __attribute__((sized_by_or_null)) {} // expected-warning {{attribute ignored}}
+namespace n_388 __attribute__((suppress("x"))) {}
+enum __attribute__((suppress("x"))) e_389 { e_389a }; // expected-error {{attribute only applies to variables, functions, structs, interfaces, and namespaces}}
+struct mt_390 { template <class T> __attribute__((suppress("x"))) void f(T); };
+void (*fv_391)(const char *, int, int, ...) __attribute__((suppress("x")));
+struct fs_392 { __attribute__((suppress("x"))) static void (*s)(const char *, int, int, ...); };
+void fl_393() { void (*x)(const char *, int, int, ...) __attribute__((suppress("x"))) = 0; (void)x; }
+struct ff_394 { void (*m)(const char *, int, int, ...) __attribute__((suppress("x"))); };
+void fp_395(void (*a)(const char *, int, int, ...) __attribute__((suppress("x"))));
+namespace n_396 __attribute__((swift_async(none))) {} // expected-warning {{attribute only applies to functions and Objective-C methods}}
+__attribute__((swift_async(none))) void f_397(const char *, int, int, ...);
+struct mt_398 { template <class T> __attribute__((swift_async(none))) void f(T); };
+namespace n_399 __attribute__((swift_async_error(none))) {} // expected-warning {{attribute only applies to functions and Objective-C methods}}
+__attribute__((swift_async_error(none))) void f_400(const char *, int, int, ...);
+struct mt_401 { template <class T> __attribute__((swift_async_error(none))) void f(T); };
+namespace n_402 __attribute__((swift_async_name("x()"))) {} // expected-error {{attribute only applies to Objective-C methods and functions}}
+template <class T> __attribute__((swift_async_name("x()"))) void ft_403(T);
+struct mt_404 { template <class T> __attribute__((swift_async_name("x()"))) void f(T); };
+namespace n_405 __attribute__((swift_attr("x"))) {}
+struct mt_406 { template <class T> __attribute__((swift_attr("x"))) void f(T); };
+void (*fv_407)(const char *, int, int, ...) __attribute__((swift_attr("x")));
+struct fs_408 { __attribute__((swift_attr("x"))) static void (*s)(const char *, int, int, ...); };
+void fl_409() { void (*x)(const char *, int, int, ...) __attribute__((swift_attr("x"))) = 0; (void)x; }
+struct ff_410 { void (*m)(const char *, int, int, ...) __attribute__((swift_attr("x"))); };
+void fp_411(void (*a)(const char *, int, int, ...) __attribute__((swift_attr("x"))));
+typedef void ft_412(const char *, int, int, ...) __attribute__((swift_attr("x")));
+using fa_413 __attribute__((swift_attr("x"))) = void(const char *, int, int, ...);
+namespace n_414 __attribute__((swift_bridge("x"))) {} // expected-error {{attribute only applies to tag types, typedefs, Objective-C interfaces, and Objective-C protocols}}
+struct __attribute__((swift_bridge("x"))) s_415 {};
+typedef void ft_416(const char *, int, int, ...) __attribute__((swift_bridge("x")));
+using fa_417 __attribute__((swift_bridge("x"))) = void(const char *, int, int, ...);
+namespace n_418 __attribute__((swift_bridged_typedef)) {} // expected-error {{attribute only applies to typedefs}}
+typedef int t_419 __attribute__((swift_bridged_typedef));
+typedef void ft_420(const char *, int, int, ...) __attribute__((swift_bridged_typedef));
+using fa_421 __attribute__((swift_bridged_typedef)) = void(const char *, int, int, ...);
+namespace n_422 __attribute__((swift_error(none))) {} // expected-error {{attribute only applies to functions and Objective-C methods}}
+__attribute__((swift_error(none))) void f_423(const char *, int, int, ...);
+struct mt_424 { template <class T> __attribute__((swift_error(none))) void f(T); };
+__attribute__((swift_name("x"))) int v_425;
+void (*fv_426)(const char *, int, int, ...) __attribute__((swift_name("x")));
+struct fs_427 { __attribute__((swift_name("x"))) static void (*s)(const char *, int, int, ...); };
+void fl_428() { void (*x)(const char *, int, int, ...) __attribute__((swift_name("x"))) = 0; (void)x; }
+struct ff_429 { void (*m)(const char *, int, int, ...) __attribute__((swift_name("x"))); };
+void fp_430(void (*a)(const char *, int, int, ...) __attribute__((swift_name("x"))));
+typedef void ft_431(const char *, int, int, ...) __attribute__((swift_name("x")));
+using fa_432 __attribute__((swift_name("x"))) = void(const char *, int, int, ...);
+namespace n_433 __attribute__((swift_newtype(struct))) {} // expected-error {{attribute only applies to typedefs}}
+typedef int t_434 __attribute__((swift_newtype(struct)));
+typedef void ft_435(const char *, int, int, ...) __attribute__((swift_newtype(struct)));
+using fa_436 __attribute__((swift_newtype(struct))) = void(const char *, int, int, ...);
+namespace n_437 __attribute__((swift_objc_members)) {} // expected-error {{attribute only applies to Objective-C interfaces}}
+namespace n_438 __attribute__((swift_private)) {}
+struct mt_439 { template <class T> __attribute__((swift_private)) void f(T); };
+void (*fv_440)(const char *, int, int, ...) __attribute__((swift_private));
+struct fs_441 { __attribute__((swift_private)) static void (*s)(const char *, int, int, ...); };
+void fl_442() { void (*x)(const char *, int, int, ...) __attribute__((swift_private)) = 0; (void)x; }
+struct ff_443 { void (*m)(const char *, int, int, ...) __attribute__((swift_private)); };
+void fp_444(void (*a)(const char *, int, int, ...) __attribute__((swift_private)));
+typedef void ft_445(const char *, int, int, ...) __attribute__((swift_private));
+using fa_446 __attribute__((swift_private)) = void(const char *, int, int, ...);
+namespace n_447 __attribute__((swift_wrapper(struct))) {} // expected-error {{attribute only applies to typedefs}}
+typedef int t_448 __attribute__((swift_wrapper(struct)));
+typedef void ft_449(const char *, int, int, ...) __attribute__((swift_wrapper(struct)));
+using fa_450 __attribute__((swift_wrapper(struct))) = void(const char *, int, int, ...);
+namespace n_451 __attribute__((sycl_kernel)) {} // expected-warning {{attribute ignored}}
+namespace n_452 __attribute__((sycl_special_class)) {} // expected-warning {{attribute ignored}}
+namespace n_453 __attribute__((test_typestate(consumed))) {} // expected-warning {{attribute only applies to functions}}
+struct m_454 { __attribute__((test_typestate(consumed))) void f(const char *, int, int, ...); };
+struct mt_455 { template <class T> __attribute__((test_typestate(consumed))) void f(T); };
+__attribute__((try_acquire_capability(1, kmu))) void f_456(const char *, int, int, ...);
+struct mt_457 { template <class T> __attribute__((try_acquire_capability(1, kmu))) void f(T); };
+__attribute__((try_acquire_shared_capability(1, kmu))) void f_458(const char *, int, int, ...);
+struct mt_459 { template <class T> __attribute__((try_acquire_shared_capability(1, kmu))) void f(T); };
+namespace n_460 __attribute__((type_tag_for_datatype(mpi, int))) {} // expected-error {{attribute only applies to variables}}
+__attribute__((type_tag_for_datatype(mpi, int))) int v_461;
+void (*fv_462)(const char *, int, int, ...) __attribute__((type_tag_for_datatype(mpi, int)));
+struct fs_463 { __attribute__((type_tag_for_datatype(mpi, int))) static void (*s)(const char *, int, int, ...); };
+void fl_464() { void (*x)(const char *, int, int, ...) __attribute__((type_tag_for_datatype(mpi, int))) = 0; (void)x; }
+void fp_465(void (*a)(const char *, int, int, ...) __attribute__((type_tag_for_datatype(mpi, int))));
+__attribute__((unlock_function)) void f_466(const char *, int, int, ...);
+struct mt_467 { template <class T> __attribute__((unlock_function)) void f(T); };
+__attribute__((unsafe_buffer_usage)) void f_468(const char *, int, int, ...);
+struct mt_469 { template <class T> __attribute__((unsafe_buffer_usage)) void f(T); };
+namespace n_470 __attribute__((use_handle("x"))) {} // expected-warning {{attribute only applies to parameters}}
+void p_471(int a __attribute__((use_handle("x"))));
+void fp_472(void (*a)(const char *, int, int, ...) __attribute__((use_handle("x"))));
+namespace n_473 __attribute__((vec_type_hint(int))) {} // expected-error {{attribute only applies to functions}}
+namespace n_474 __attribute__((vecreturn)) {} // expected-error {{attribute only applies to classes}}
+struct __attribute__((vecreturn)) s_475 {};
+namespace n_476 __attribute__((warn_unused)) {} // expected-warning {{attribute only applies to structs, unions, and classes}}
+struct __attribute__((warn_unused)) s_477 {};
+namespace n_478 __attribute__((work_group_size_hint(1, 1, 1))) {} // expected-error {{attribute only applies to functions}}

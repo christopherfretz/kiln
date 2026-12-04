@@ -6,9 +6,10 @@ Each class-C attribute is written, in each spelling it has, with a
 well-formed argument list on each kind of entity an attribute can be
 written on (a namespace, a function, a member function, a variable, a
 static data member, a field, a parameter, a class, a union, an enum, an
-enumerator, a typedef, an alias, a label, a statement, a type), one per
-line, and clang's diagnostics are mapped back to (attribute, spelling,
-position). Run under clang 19 and 22, for aarch64 and x86-64.
+enumerator, a typedef, an alias, a label, a statement, a type, a member
+function template, and the variables, fields, parameters and typedefs of
+function pointer or reference type), one per line, and clang's
+diagnostics are mapped back to (attribute, spelling, position). Run under clang 19 and 22, for aarch64 and x86-64.
 
 Writes two files in the repository (the one this script lives in, or
 KILN_WS; KILN_OUT_WS redirects the output):
@@ -20,7 +21,8 @@ KILN_WS; KILN_OUT_WS redirects the output):
       name replaced by `{A}`.
 
   tests/conformance/dcl.attr.subjects/      `verify` tests: per attribute,
-      one accepted subject and one line per distinct diagnostic (with
+      one accepted subject per spelling, every accepted function-typed or
+      member-template subject, and one line per distinct diagnostic (with
       --full, every modelled (attribute, spelling, position))
 
 Usage: scripts/gen-attr-subjects.py [--full]   (clang++-19 and clang++-22 on PATH)
@@ -50,8 +52,9 @@ FULL = "--full" in sys.argv[1:]
 G, GS, CL, STD, GSL, MS = 1, 2, 4, 8, 16, 32
 SP_NAME = {G: "__attribute__", GS: "gnu::", CL: "clang::", GSL: "gsl::"}
 
-# Positions: (id, GNU form, C++11 form). `A` is the attribute, `@` the
-# line's unique suffix.
+# Positions: (id, GNU form, C++11 form), or (id, [(GNU form, C++11
+# form), ...]). `A` is the attribute, `@` the line's unique suffix.
+FN = "(const char *, int, int, ...)"
 POSITIONS = [
     ("ns", "namespace n@ A {}", "namespace [[A]] n@ {}"),
     ("fn", "A void f@(const char *, int, int, ...);",
@@ -77,7 +80,30 @@ POSITIONS = [
     ("bitfield", "struct bf@ { int m : 3 A; };", "struct bf@ { [[A]] int m : 3; };"),
     ("local", "void lv@() { A int x; (void)x; }", "void lv@() { [[A]] int x; (void)x; }"),
     ("type", "int A *ty@;", "int [[A]] *ty@;"),
+    ("methodtmpl", "struct mt@ { template <class T> A void f(T); };",
+     "struct mt@ { template <class T> [[A]] void f(T); };"),
+    # clang's `getFunctionType` looks through a declaration's function
+    # pointer or reference type (or a typedef's), so a subject such as
+    # "non-K&R-style functions" depends on the type: these positions are
+    # the function-typed declarations. A position with several shapes
+    # (a list) is modelled only where every shape gives the same cell.
+    ("fnvar", [(f"void (*fv@){FN} A;", f"[[A]] void (*fv@){FN};"),
+               (f"extern void (&fr@){FN} A;", f"[[A]] extern void (&fr@){FN};")]),
+    ("fnstatic", f"struct fs@ {{ A static void (*s){FN}; }};",
+     f"struct fs@ {{ [[A]] static void (*s){FN}; }};"),
+    ("fnlocal", f"void fl@() {{ void (*x){FN} A = 0; (void)x; }}",
+     f"void fl@() {{ [[A]] void (*x){FN} = 0; (void)x; }}"),
+    ("fnfield", [(f"struct ff@ {{ void (*m){FN} A; }};", f"struct ff@ {{ [[A]] void (*m){FN}; }};"),
+                 (f"struct fg@ {{ void (&m){FN} A; }};", f"struct fg@ {{ [[A]] void (&m){FN}; }};")]),
+    ("fnparam", [(f"void fp@(void (*a){FN} A);", f"void fp@([[A]] void (*a){FN});"),
+                 (f"void fq@(void (&a){FN} A);", f"void fq@([[A]] void (&a){FN});")]),
+    ("fntypedef", [(f"typedef void ft@{FN} A;", f"[[A]] typedef void ft@{FN};"),
+                   (f"typedef void (*fu@){FN} A;", f"[[A]] typedef void (*fu@){FN};")]),
+    ("fnalias", [(f"using fa@ A = void{FN};", f"using fa@ [[A]] = void{FN};"),
+                 (f"using fb@ A = void (*){FN};", f"using fb@ [[A]] = void (*){FN};")]),
 ]
+# Each position as a list of (GNU form, C++11 form) shapes.
+SHAPES = [(p[0], p[1] if isinstance(p[1], list) else [(p[1], p[2])]) for p in POSITIONS]
 
 # Preamble: a capability for the thread-safety attributes' arguments.
 PRE = ('struct __attribute__((capability("mutex"))) KMu { void lock(); };\n'
@@ -129,6 +155,7 @@ OVERRIDE = {
     "format_arg": "(1)",
     "lifetime_capture_by": "(this)",
     "cluster_dims": "(1)",
+    "suppress": '("x")',
     "capability": '("mutex")',
     "shared_capability": '("mutex")',
     "blocks": "(byref)",
@@ -260,14 +287,15 @@ def probe(cfg, rows, shapes):
             if not per[ci] & bit:
                 continue
             attr = spell(bit, name, args_of(name, shapes))
-            for pi, (pid, gform, cform) in enumerate(POSITIONS):
-                tmpl = gform if bit == G else cform
-                if tmpl is None:
-                    continue
-                src = re.sub(r"(?<![A-Za-z0-9_])A(?![A-Za-z0-9_])", lambda _: attr, tmpl)
-                LINES[(name, bit, pid)] = src
-                by_bit.setdefault(bit, []).append(
-                    ((name, bit, pid), src.replace("@", f"_{ni}_{pi}")))
+            for pi, (pid, forms) in enumerate(SHAPES):
+                for si, (gform, cform) in enumerate(forms):
+                    tmpl = gform if bit == G else cform
+                    if tmpl is None:
+                        continue
+                    src = re.sub(r"(?<![A-Za-z0-9_])A(?![A-Za-z0-9_])", lambda _: attr, tmpl)
+                    LINES.setdefault((name, bit, pid), src)
+                    by_bit.setdefault(bit, []).append(
+                        ((name, bit, pid, si), src.replace("@", f"_{ni}_{pi}_{si}")))
     out = {}
     for lines in by_bit.values():
         out.update(run_lines(cxx, target, lines))
@@ -307,7 +335,7 @@ ONLY = re.compile(r"^(warning\|-Wignored-attributes|error\|)\|'\{A\}' attribute 
 
 def cell(d, descs):
     """The cell of diagnostics `d`: (code, unmodelled text or None)."""
-    d = re.sub(r"_\d+_\d+", "", d)
+    d = re.sub(r"_\d+_\d+_\d+", "", d)
     if d in SIMPLE:
         return SIMPLE[d], None
     m = ONLY.match(d)
@@ -323,7 +351,7 @@ def cell(d, descs):
     return "??", d
 
 
-POS_IDS = [p for p, _, _ in POSITIONS]
+POS_IDS = [p for p, _ in SHAPES]
 CFG_NAMES = ["a64-19", "a64-22", "x86-19", "x86-22"]
 SP_INDEX = {G: 0, GS: 1, CL: 2, GSL: 3}
 SP_BY_NAME = {v: k for k, v in SP_NAME.items()}
@@ -339,8 +367,16 @@ def emit(results, shapes):
     """Writes the Rust table and the TSV from {(cfg, name, bit, pos): diags}."""
     descs, other = [], {}
     cells = {}
-    for (ci, name, bit, pid), diags in results.items():
-        code, odd = cell(norm(name, bit, diags), descs)
+    by_pos = {}
+    for (ci, name, bit, pid, si), diags in results.items():
+        d = norm(name, bit, diags)
+        by_pos.setdefault((ci, name, bit, pid), []).append((cell(d, descs), d))
+    for (ci, name, bit, pid), got in by_pos.items():
+        code, odd = got[0][0]
+        # Shapes of one position that disagree: not modelled.
+        if any(g[0][0] != code for g in got):
+            code = "??"
+            odd = "shapes differ: " + " // ".join(re.sub(r"_\d+_\d+_\d+", "", g[1]) for g in got)
         cells.setdefault((name, bit, ci), ["--"] * len(POS_IDS))[POS_IDS.index(pid)] = code
         if odd:
             other.setdefault((name, SP_NAME[bit], pid, odd), set()).add(CFG_NAMES[ci])
@@ -391,9 +427,16 @@ EXPECT = {
     "nt": ("error", "attribute cannot be applied to types"),
     "cc": ("warning", "calling convention is not supported for this target"),
     "iv": ("warning", "attribute can only be applied to instance variables or properties"),
-    "no": ("warning", "attribute may be put on a typedef only; attribute is ignored"),
-    "ic": ("warning", "attribute may be put on a typedef only; attribute is ignored"),
+    # These two name the attribute in clang's message text, unscoped.
+    "no": ("warning", "'NSObject' attribute may be put on a typedef only; attribute is ignored"),
+    "ic": ("warning", "'objc_independent_class' attribute may be put on a typedef only; "
+           "attribute is ignored"),
 }
+# Positions whose accepted subjects the compact tests keep one by one: the
+# subject depends on the declaration's type (or its template-ness), so
+# one accepted subject per attribute would not catch a rejects-valid.
+TYPE_DEP = {"methodtmpl", "fnvar", "fnstatic", "fnlocal", "fnfield", "fnparam", "fntypedef",
+            "fnalias"}
 SP_ORDER = [G, GS, CL, GSL]
 SP_FILE = {G: "gnu-attribute", GS: "gnu-scoped", CL: "clang-scoped", GSL: "gsl-scoped"}
 TARGET_TRIPLES = {"a64": "aarch64-unknown-linux-gnu", "x86": "x86_64-unknown-linux-gnu"}
@@ -429,12 +472,15 @@ def emit_tests(cells, descs, versions):
                 else:
                     keys = [("-clang19", got[0]), ("-clang22", got[1])]
                 for ver, code in keys:
-                    # Compact (the default): per attribute, one accepted
-                    # subject and one line per distinct diagnostic.
+                    # Compact (the default): per attribute and spelling,
+                    # one accepted subject and one line per distinct
+                    # diagnostic, and every accepted TYPE_DEP subject.
                     if not FULL:
-                        if (name, tname, ver, code) in seen:
+                        key = (name, bit, tname, ver, code,
+                               pid if code == "ok" and pid in TYPE_DEP else None)
+                        if key in seen:
                             continue
-                        seen.add((name, tname, ver, code))
+                        seen.add(key)
                     if modelled(code):
                         line = LINES[(name, bit, pid)]
                         files.setdefault((SP_FILE[bit], tname, ver), []).append((line, code))
@@ -454,7 +500,8 @@ def emit_tests(cells, descs, versions):
             out.append("//@ requires: clang>=22")
         if not FULL:
             out.insert(5, "// One accepted subject and one line per distinct diagnostic of each")
-            out.insert(6, "// attribute; `scripts/gen-attr-subjects.py --full` writes every case.")
+            out.insert(6, "// attribute, and every accepted function-typed or member-template")
+            out.insert(7, "// subject; `scripts/gen-attr-subjects.py --full` writes every case.")
         out += PRE.rstrip("\n").split("\n")
         for i, (line, code) in enumerate(lines):
             out.append(line.replace("@", f"_{i}") + expect(code, descs))
@@ -472,8 +519,8 @@ def main():
         outs = list(ex.map(lambda c: (c[2], probe(c, rows, shapes)), cfgs))
     results = {}
     for ci, res in outs:
-        for (name, bit, pid), diags in res.items():
-            results[(ci, name, bit, pid)] = diags
+        for (name, bit, pid, si), diags in res.items():
+            results[(ci, name, bit, pid, si)] = diags
     emit(results, shapes)
 
 

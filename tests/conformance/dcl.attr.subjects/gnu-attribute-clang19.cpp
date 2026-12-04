@@ -4,7 +4,8 @@
 // gnu attribute spelling, on each kind of entity, where kiln
 // models the diagnostic (spec/sema.md section 4.5, WP-4307).
 // One accepted subject and one line per distinct diagnostic of each
-// attribute; `scripts/gen-attr-subjects.py --full` writes every case.
+// attribute, and every accepted function-typed or member-template
+// subject; `scripts/gen-attr-subjects.py --full` writes every case.
 //@ verify
 //@ args: --target=aarch64-unknown-linux-gnu -ferror-limit=0
 //@ requires: clang<22
@@ -18,14 +19,22 @@ namespace n_4 __attribute__((exclusive_locks_required(kmu))) {} // expected-warn
 namespace n_5 __attribute__((kernel)) {} // expected-warning {{attribute ignored}}
 namespace n_6 __attribute__((locks_excluded(kmu))) {} // expected-warning {{attribute only applies to functions}}
 __attribute__((ownership_returns(kmod))) void f_7(const char *, int, int, ...);
-namespace n_8 __attribute__((release_capability)) {} // expected-warning {{attribute only applies to functions}}
-namespace n_9 __attribute__((release_generic_capability)) {} // expected-warning {{attribute only applies to functions}}
-namespace n_10 __attribute__((release_shared_capability)) {} // expected-warning {{attribute only applies to functions}}
-namespace n_11 __attribute__((requires_capability(kmu))) {} // expected-warning {{attribute only applies to functions}}
-namespace n_12 __attribute__((requires_shared_capability(kmu))) {} // expected-warning {{attribute only applies to functions}}
-namespace n_13 __attribute__((shared_lock_function)) {} // expected-warning {{attribute only applies to functions}}
-namespace n_14 __attribute__((shared_locks_required(kmu))) {} // expected-warning {{attribute only applies to functions}}
-namespace n_15 __attribute__((try_acquire_capability(1, kmu))) {} // expected-error {{attribute only applies to functions}}
-namespace n_16 __attribute__((try_acquire_shared_capability(1, kmu))) {} // expected-error {{attribute only applies to functions}}
-namespace n_17 __attribute__((unlock_function)) {} // expected-warning {{attribute only applies to functions}}
-namespace n_18 __attribute__((unsafe_buffer_usage)) {} // expected-warning {{attribute only applies to functions}}
+struct mt_8 { template <class T> __attribute__((ownership_returns(kmod))) void f(T); };
+void (*fv_9)(const char *, int, int, ...) __attribute__((ownership_returns(kmod)));
+struct fs_10 { __attribute__((ownership_returns(kmod))) static void (*s)(const char *, int, int, ...); };
+void fl_11() { void (*x)(const char *, int, int, ...) __attribute__((ownership_returns(kmod))) = 0; (void)x; }
+struct ff_12 { void (*m)(const char *, int, int, ...) __attribute__((ownership_returns(kmod))); };
+void fp_13(void (*a)(const char *, int, int, ...) __attribute__((ownership_returns(kmod))));
+typedef void ft_14(const char *, int, int, ...) __attribute__((ownership_returns(kmod)));
+using fa_15 __attribute__((ownership_returns(kmod))) = void(const char *, int, int, ...);
+namespace n_16 __attribute__((release_capability)) {} // expected-warning {{attribute only applies to functions}}
+namespace n_17 __attribute__((release_generic_capability)) {} // expected-warning {{attribute only applies to functions}}
+namespace n_18 __attribute__((release_shared_capability)) {} // expected-warning {{attribute only applies to functions}}
+namespace n_19 __attribute__((requires_capability(kmu))) {} // expected-warning {{attribute only applies to functions}}
+namespace n_20 __attribute__((requires_shared_capability(kmu))) {} // expected-warning {{attribute only applies to functions}}
+namespace n_21 __attribute__((shared_lock_function)) {} // expected-warning {{attribute only applies to functions}}
+namespace n_22 __attribute__((shared_locks_required(kmu))) {} // expected-warning {{attribute only applies to functions}}
+namespace n_23 __attribute__((try_acquire_capability(1, kmu))) {} // expected-error {{attribute only applies to functions}}
+namespace n_24 __attribute__((try_acquire_shared_capability(1, kmu))) {} // expected-error {{attribute only applies to functions}}
+namespace n_25 __attribute__((unlock_function)) {} // expected-warning {{attribute only applies to functions}}
+namespace n_26 __attribute__((unsafe_buffer_usage)) {} // expected-warning {{attribute only applies to functions}}

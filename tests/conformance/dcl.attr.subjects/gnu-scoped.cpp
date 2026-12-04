@@ -4,16 +4,30 @@
 // gnu scoped spelling, on each kind of entity, where kiln
 // models the diagnostic (spec/sema.md section 4.5, WP-4307).
 // One accepted subject and one line per distinct diagnostic of each
-// attribute; `scripts/gen-attr-subjects.py --full` writes every case.
+// attribute, and every accepted function-typed or member-template
+// subject; `scripts/gen-attr-subjects.py --full` writes every case.
 //@ verify
 //@ args: --target=aarch64-unknown-linux-gnu -ferror-limit=0
 struct __attribute__((capability("mutex"))) KMu { void lock(); };
 extern KMu kmu;
-void st_0() { [[gnu::format_arg(1)]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[gnu::format_arg(1)]] *ty_1; // expected-error {{attribute cannot be applied to types}}
-void st_2() { [[gnu::nocommon]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[gnu::nocommon]] *ty_3; // expected-error {{attribute cannot be applied to types}}
-void st_4() { [[gnu::sentinel]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[gnu::sentinel]] *ty_5; // expected-error {{attribute cannot be applied to types}}
-void st_6() { [[gnu::warn_unused]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
-int [[gnu::warn_unused]] *ty_7; // expected-error {{attribute cannot be applied to types}}
+namespace [[gnu::format_arg(1)]] n_0 {} // expected-warning {{attribute only applies to Objective-C methods and non-K&R-style functions}}
+void st_1() { [[gnu::format_arg(1)]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[gnu::format_arg(1)]] *ty_2; // expected-error {{attribute cannot be applied to types}}
+namespace [[gnu::nocommon]] n_3 {} // expected-warning {{attribute only applies to variables}}
+[[gnu::nocommon]] int v_4;
+void st_5() { [[gnu::nocommon]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[gnu::nocommon]] *ty_6; // expected-error {{attribute cannot be applied to types}}
+[[gnu::nocommon]] void (*fv_7)(const char *, int, int, ...);
+struct fs_8 { [[gnu::nocommon]] static void (*s)(const char *, int, int, ...); };
+void fl_9() { [[gnu::nocommon]] void (*x)(const char *, int, int, ...) = 0; (void)x; }
+void fp_10([[gnu::nocommon]] void (*a)(const char *, int, int, ...));
+namespace [[gnu::sentinel]] n_11 {} // expected-warning {{attribute only applies to functions, methods and blocks}}
+[[gnu::sentinel]] void f_12(const char *, int, int, ...);
+void st_13() { [[gnu::sentinel]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[gnu::sentinel]] *ty_14; // expected-error {{attribute cannot be applied to types}}
+struct fs_15 { [[gnu::sentinel]] static void (*s)(const char *, int, int, ...); };
+void fl_16() { [[gnu::sentinel]] void (*x)(const char *, int, int, ...) = 0; (void)x; }
+namespace [[gnu::warn_unused]] n_17 {} // expected-warning {{attribute only applies to structs, unions, and classes}}
+struct [[gnu::warn_unused]] s_18 {};
+void st_19() { [[gnu::warn_unused]] for (;;) {} } // expected-error {{attribute cannot be applied to a statement}}
+int [[gnu::warn_unused]] *ty_20; // expected-error {{attribute cannot be applied to types}}

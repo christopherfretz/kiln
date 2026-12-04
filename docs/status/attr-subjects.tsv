@@ -2,8 +2,12 @@
 # Diagnostics clang gives a class-C attribute that kiln does not model:
 # name	spelling	position	configs	diagnostics (severity|group|text, {A} = the attribute)
 NSObject	__attribute__	alias	*	error||'{A}' attribute is for pointer types only
+NSObject	__attribute__	fnalias	*	error||'{A}' attribute is for pointer types only
+NSObject	__attribute__	fntypedef	*	error||'{A}' attribute is for pointer types only
 NSObject	__attribute__	typedef	*	error||'{A}' attribute is for pointer types only
 NSObject	clang::	alias	*	error||'{A}' attribute is for pointer types only
+NSObject	clang::	fnalias	*	error||'{A}' attribute is for pointer types only
+NSObject	clang::	fntypedef	*	error||'{A}' attribute is for pointer types only
 NSObject	clang::	typedef	*	error||'{A}' attribute is for pointer types only
 acquire_handle	__attribute__	param	*	error||attribute only applies to output parameters
 acquire_handle	clang::	param	*	error||attribute only applies to output parameters
@@ -20,6 +24,7 @@ allocating	__attribute__	vartmpl	*	warning|-Wignored-attributes|'{A}' only appli
 allocating	clang::	alias	*	warning|-Wignored-attributes|'{A}' only applies to function types; type here is 'int'
 allocating	clang::	bitfield	*	warning|-Wignored-attributes|'{A}' only applies to function types; type here is 'int'
 allocating	clang::	field	*	warning|-Wignored-attributes|'{A}' only applies to function types; type here is 'int'
+allocating	clang::	fnalias	*	warning|-Wignored-attributes|'{A}' only applies to function types; type here is 'void'
 allocating	clang::	local	*	warning|-Wignored-attributes|'{A}' only applies to function types; type here is 'int'
 allocating	clang::	param	*	warning|-Wignored-attributes|'{A}' only applies to function types; type here is 'int'
 allocating	clang::	static	*	warning|-Wignored-attributes|'{A}' only applies to function types; type here is 'int'
@@ -51,6 +56,7 @@ amdgpu_kernel	clang::	classtmpl	a64-19,x86-19	warning|-Wignored-attributes|'{A}'
 amdgpu_kernel	clang::	enum	a64-19,x86-19	warning|-Wignored-attributes|'{A}' calling convention is not supported for this target ;; warning|-Wignored-attributes|'{A}' attribute only applies to functions and methods
 amdgpu_kernel	clang::	enumerator	a64-19,x86-19	warning|-Wignored-attributes|'{A}' calling convention is not supported for this target ;; warning|-Wignored-attributes|'{A}' attribute only applies to functions and methods
 amdgpu_kernel	clang::	field	a64-19,x86-19	warning|-Wignored-attributes|'{A}' only applies to function types; type here is 'int'
+amdgpu_kernel	clang::	fnalias	a64-19,x86-19	warning|-Wignored-attributes|'{A}' only applies to function types; type here is 'void'
 amdgpu_kernel	clang::	label	a64-19,x86-19	warning|-Wignored-attributes|'{A}' calling convention is not supported for this target ;; warning|-Wignored-attributes|'{A}' attribute only applies to functions and methods
 amdgpu_kernel	clang::	local	a64-19,x86-19	warning|-Wignored-attributes|'{A}' only applies to function types; type here is 'int'
 amdgpu_kernel	clang::	ns	a64-19,x86-19	warning|-Wignored-attributes|'{A}' calling convention is not supported for this target ;; warning|-Wignored-attributes|'{A}' attribute only applies to functions and methods
@@ -63,8 +69,10 @@ amdgpu_kernel	clang::	var	a64-19,x86-19	warning|-Wignored-attributes|'{A}' only 
 amdgpu_kernel	clang::	vartmpl	a64-19,x86-19	warning|-Wignored-attributes|'{A}' only applies to function types; type here is 'T'
 argument_with_type_tag	__attribute__	fntmpl	*	error||'{A}' attribute parameter 3 is out of bounds
 argument_with_type_tag	__attribute__	method	*	error||'{A}' attribute is invalid for the implicit this argument
+argument_with_type_tag	__attribute__	methodtmpl	*	error||'{A}' attribute is invalid for the implicit this argument
 argument_with_type_tag	clang::	fntmpl	*	error||'{A}' attribute parameter 3 is out of bounds
 argument_with_type_tag	clang::	method	*	error||'{A}' attribute is invalid for the implicit this argument
+argument_with_type_tag	clang::	methodtmpl	*	error||'{A}' attribute is invalid for the implicit this argument
 blocking	__attribute__	alias	*	warning|-Wignored-attributes|'{A}' only applies to function types; type here is 'int'
 blocking	__attribute__	bitfield	*	warning|-Wignored-attributes|'{A}' only applies to function types; type here is 'int'
 blocking	__attribute__	field	*	warning|-Wignored-attributes|'{A}' only applies to function types; type here is 'int'
@@ -78,6 +86,7 @@ blocking	__attribute__	vartmpl	*	warning|-Wignored-attributes|'{A}' only applies
 blocking	clang::	alias	*	warning|-Wignored-attributes|'{A}' only applies to function types; type here is 'int'
 blocking	clang::	bitfield	*	warning|-Wignored-attributes|'{A}' only applies to function types; type here is 'int'
 blocking	clang::	field	*	warning|-Wignored-attributes|'{A}' only applies to function types; type here is 'int'
+blocking	clang::	fnalias	*	warning|-Wignored-attributes|'{A}' only applies to function types; type here is 'void'
 blocking	clang::	local	*	warning|-Wignored-attributes|'{A}' only applies to function types; type here is 'int'
 blocking	clang::	param	*	warning|-Wignored-attributes|'{A}' only applies to function types; type here is 'int'
 blocking	clang::	static	*	warning|-Wignored-attributes|'{A}' only applies to function types; type here is 'int'
@@ -85,70 +94,115 @@ blocking	clang::	type	*	warning|-Wignored-attributes|'{A}' only applies to funct
 blocking	clang::	typedef	*	warning|-Wignored-attributes|'{A}' only applies to function types; type here is 'int'
 blocking	clang::	var	*	warning|-Wignored-attributes|'{A}' only applies to function types; type here is 'int'
 blocking	clang::	vartmpl	*	warning|-Wignored-attributes|'{A}' only applies to function types; type here is 'T'
+blocks	__attribute__	fnparam	*	error||__block attribute not allowed, only allowed on local variables
+blocks	__attribute__	fnstatic	*	error||__block attribute not allowed, only allowed on local variables
+blocks	__attribute__	fnvar	*	error||__block attribute not allowed, only allowed on local variables
 blocks	__attribute__	param	*	error||__block attribute not allowed, only allowed on local variables
 blocks	__attribute__	static	*	error||__block attribute not allowed, only allowed on local variables
 blocks	__attribute__	type	*	error||__block attribute not allowed, only allowed on local variables
 blocks	__attribute__	var	*	error||__block attribute not allowed, only allowed on local variables
 blocks	__attribute__	vartmpl	*	error||__block attribute not allowed, only allowed on local variables
+blocks	clang::	fnparam	*	error||__block attribute not allowed, only allowed on local variables
+blocks	clang::	fnstatic	*	error||__block attribute not allowed, only allowed on local variables
+blocks	clang::	fnvar	*	error||__block attribute not allowed, only allowed on local variables
 blocks	clang::	param	*	error||__block attribute not allowed, only allowed on local variables
 blocks	clang::	static	*	error||__block attribute not allowed, only allowed on local variables
 blocks	clang::	var	*	error||__block attribute not allowed, only allowed on local variables
 blocks	clang::	vartmpl	*	error||__block attribute not allowed, only allowed on local variables
+cf_consumed	__attribute__	fnparam	*	shapes differ: ok // warning|-Wignored-attributes|cf_consumed attribute only applies to pointer parameters
 cf_consumed	__attribute__	param	*	warning|-Wignored-attributes|cf_consumed attribute only applies to pointer parameters
+cf_consumed	clang::	fnparam	*	shapes differ: ok // warning|-Wignored-attributes|cf_consumed attribute only applies to pointer parameters
 cf_consumed	clang::	param	*	warning|-Wignored-attributes|cf_consumed attribute only applies to pointer parameters
 cf_returns_not_retained	__attribute__	fn	*	warning|-Wignored-attributes|'{A}' attribute only applies to functions that return a pointer
+cf_returns_not_retained	__attribute__	fnparam	*	warning|-Wignored-attributes|'{A}' attribute only applies to pointer-to-CF-pointer parameters
 cf_returns_not_retained	__attribute__	fntmpl	*	warning|-Wignored-attributes|'{A}' attribute only applies to functions that return a pointer
 cf_returns_not_retained	__attribute__	method	*	warning|-Wignored-attributes|'{A}' attribute only applies to functions that return a pointer
+cf_returns_not_retained	__attribute__	methodtmpl	*	warning|-Wignored-attributes|'{A}' attribute only applies to functions that return a pointer
 cf_returns_not_retained	__attribute__	param	*	warning|-Wignored-attributes|'{A}' attribute only applies to pointer-to-CF-pointer parameters
 cf_returns_not_retained	clang::	fn	*	warning|-Wignored-attributes|'{A}' attribute only applies to functions that return a pointer
+cf_returns_not_retained	clang::	fnparam	*	warning|-Wignored-attributes|'{A}' attribute only applies to pointer-to-CF-pointer parameters
 cf_returns_not_retained	clang::	fntmpl	*	warning|-Wignored-attributes|'{A}' attribute only applies to functions that return a pointer
 cf_returns_not_retained	clang::	method	*	warning|-Wignored-attributes|'{A}' attribute only applies to functions that return a pointer
+cf_returns_not_retained	clang::	methodtmpl	*	warning|-Wignored-attributes|'{A}' attribute only applies to functions that return a pointer
 cf_returns_not_retained	clang::	param	*	warning|-Wignored-attributes|'{A}' attribute only applies to pointer-to-CF-pointer parameters
 cf_returns_retained	__attribute__	fn	*	warning|-Wignored-attributes|'{A}' attribute only applies to functions that return a pointer
+cf_returns_retained	__attribute__	fnparam	*	warning|-Wignored-attributes|'{A}' attribute only applies to pointer-to-CF-pointer parameters
 cf_returns_retained	__attribute__	fntmpl	*	warning|-Wignored-attributes|'{A}' attribute only applies to functions that return a pointer
 cf_returns_retained	__attribute__	method	*	warning|-Wignored-attributes|'{A}' attribute only applies to functions that return a pointer
+cf_returns_retained	__attribute__	methodtmpl	*	warning|-Wignored-attributes|'{A}' attribute only applies to functions that return a pointer
 cf_returns_retained	__attribute__	param	*	warning|-Wignored-attributes|'{A}' attribute only applies to pointer-to-CF-pointer parameters
 cf_returns_retained	clang::	fn	*	warning|-Wignored-attributes|'{A}' attribute only applies to functions that return a pointer
+cf_returns_retained	clang::	fnparam	*	warning|-Wignored-attributes|'{A}' attribute only applies to pointer-to-CF-pointer parameters
 cf_returns_retained	clang::	fntmpl	*	warning|-Wignored-attributes|'{A}' attribute only applies to functions that return a pointer
 cf_returns_retained	clang::	method	*	warning|-Wignored-attributes|'{A}' attribute only applies to functions that return a pointer
+cf_returns_retained	clang::	methodtmpl	*	warning|-Wignored-attributes|'{A}' attribute only applies to functions that return a pointer
 cf_returns_retained	clang::	param	*	warning|-Wignored-attributes|'{A}' attribute only applies to pointer-to-CF-pointer parameters
 diagnose_as_builtin	__attribute__	fn	*	error||'{A}' attribute parameter types do not match: parameter 1 of function 'f' has type 'const char *', but parameter 1 of function '__builtin_memcpy' has type 'void *'
 diagnose_as_builtin	__attribute__	fntmpl	*	error||'{A}' attribute parameter types do not match: parameter 1 of function 'ft' has type 'T', but parameter 1 of function '__builtin_memcpy' has type 'void *'
 diagnose_as_builtin	__attribute__	method	*	error||'{A}' attribute cannot be applied to non-static member functions
+diagnose_as_builtin	__attribute__	methodtmpl	*	error||'{A}' attribute cannot be applied to non-static member functions
 diagnose_as_builtin	clang::	fn	*	error||'{A}' attribute parameter types do not match: parameter 1 of function 'f' has type 'const char *', but parameter 1 of function '__builtin_memcpy' has type 'void *'
 diagnose_as_builtin	clang::	fntmpl	*	error||'{A}' attribute parameter types do not match: parameter 1 of function 'ft' has type 'T', but parameter 1 of function '__builtin_memcpy' has type 'void *'
 diagnose_as_builtin	clang::	method	*	error||'{A}' attribute cannot be applied to non-static member functions
+diagnose_as_builtin	clang::	methodtmpl	*	error||'{A}' attribute cannot be applied to non-static member functions
 format_arg	__attribute__	fn	*	error||function does not return string type
+format_arg	__attribute__	fnalias	*	error||function does not return string type
+format_arg	__attribute__	fnfield	*	error||function does not return string type
+format_arg	__attribute__	fnlocal	*	error||function does not return string type
+format_arg	__attribute__	fnparam	*	error||function does not return string type
+format_arg	__attribute__	fnstatic	*	error||function does not return string type
 format_arg	__attribute__	fntmpl	*	error||format argument not a string type
+format_arg	__attribute__	fntypedef	*	error||function does not return string type
+format_arg	__attribute__	fnvar	*	error||function does not return string type
 format_arg	__attribute__	method	*	error||'{A}' attribute is invalid for the implicit this argument
+format_arg	__attribute__	methodtmpl	*	error||'{A}' attribute is invalid for the implicit this argument
 format_arg	gnu::	fn	*	error||function does not return string type
+format_arg	gnu::	fnalias	*	error||function does not return string type
+format_arg	gnu::	fnfield	*	error||function does not return string type
+format_arg	gnu::	fnlocal	*	error||function does not return string type
+format_arg	gnu::	fnparam	*	error||function does not return string type
+format_arg	gnu::	fnstatic	*	error||function does not return string type
 format_arg	gnu::	fntmpl	*	error||format argument not a string type
+format_arg	gnu::	fntypedef	*	error||function does not return string type
+format_arg	gnu::	fnvar	*	error||function does not return string type
 format_arg	gnu::	method	*	error||'{A}' attribute is invalid for the implicit this argument
+format_arg	gnu::	methodtmpl	*	error||'{A}' attribute is invalid for the implicit this argument
 format_matches	__attribute__	fntmpl	a64-22,x86-22	error||format argument not a string type
 format_matches	__attribute__	method	a64-22,x86-22	error||format attribute cannot specify the implicit this argument as the format string
+format_matches	__attribute__	methodtmpl	a64-22,x86-22	error||format attribute cannot specify the implicit this argument as the format string
 format_matches	gnu::	fntmpl	a64-22,x86-22	error||format argument not a string type
 format_matches	gnu::	method	a64-22,x86-22	error||format attribute cannot specify the implicit this argument as the format string
+format_matches	gnu::	methodtmpl	a64-22,x86-22	error||format attribute cannot specify the implicit this argument as the format string
 intel_reqd_sub_group_size	__attribute__	fn	*	error||attribute '{A}' can only be applied to an OpenCL kernel function
 intel_reqd_sub_group_size	__attribute__	fntmpl	*	error||attribute '{A}' can only be applied to an OpenCL kernel function
 intel_reqd_sub_group_size	__attribute__	method	*	error||attribute '{A}' can only be applied to an OpenCL kernel function
+intel_reqd_sub_group_size	__attribute__	methodtmpl	*	error||attribute '{A}' can only be applied to an OpenCL kernel function
+lifetime_capture_by	__attribute__	fnparam	a64-22,x86-22	error||'{A}' argument references unavailable implicit 'this'
 lifetime_capture_by	__attribute__	param	a64-22,x86-22	error||'{A}' argument references unavailable implicit 'this'
+lifetime_capture_by	clang::	fnparam	a64-22,x86-22	error||'{A}' argument references unavailable implicit 'this'
 lifetime_capture_by	clang::	param	a64-22,x86-22	error||'{A}' argument references unavailable implicit 'this'
 mig_server_routine	__attribute__	fn	*	warning|-Wignored-attributes|'{A}' attribute only applies to routines that return a kern_return_t
 mig_server_routine	__attribute__	fntmpl	*	warning|-Wignored-attributes|'{A}' attribute only applies to routines that return a kern_return_t
 mig_server_routine	__attribute__	method	*	warning|-Wignored-attributes|'{A}' attribute only applies to routines that return a kern_return_t
+mig_server_routine	__attribute__	methodtmpl	*	warning|-Wignored-attributes|'{A}' attribute only applies to routines that return a kern_return_t
 mig_server_routine	clang::	fn	*	warning|-Wignored-attributes|'{A}' attribute only applies to routines that return a kern_return_t
 mig_server_routine	clang::	fntmpl	*	warning|-Wignored-attributes|'{A}' attribute only applies to routines that return a kern_return_t
 mig_server_routine	clang::	method	*	warning|-Wignored-attributes|'{A}' attribute only applies to routines that return a kern_return_t
+mig_server_routine	clang::	methodtmpl	*	warning|-Wignored-attributes|'{A}' attribute only applies to routines that return a kern_return_t
 noderef	__attribute__	alias	*	warning|-Wignored-attributes|'{A}' can only be used on an array or pointer type
 noderef	__attribute__	field	*	warning|-Wignored-attributes|'{A}' can only be used on an array or pointer type
 noderef	__attribute__	fn	*	warning|-Wignored-attributes|'{A}' can only be used on an array or pointer type
+noderef	__attribute__	fnalias	*	warning|-Wignored-attributes|'{A}' can only be used on an array or pointer type
+noderef	__attribute__	fnstatic	*	warning|-Wignored-attributes|'{A}' can only be used on an array or pointer type
 noderef	__attribute__	fntmpl	*	warning|-Wignored-attributes|'{A}' can only be used on an array or pointer type
 noderef	__attribute__	local	*	warning|-Wignored-attributes|'{A}' can only be used on an array or pointer type
 noderef	__attribute__	method	*	warning|-Wignored-attributes|'{A}' can only be used on an array or pointer type
+noderef	__attribute__	methodtmpl	*	warning|-Wignored-attributes|'{A}' can only be used on an array or pointer type
 noderef	__attribute__	static	*	warning|-Wignored-attributes|'{A}' can only be used on an array or pointer type
 noderef	__attribute__	var	*	warning|-Wignored-attributes|'{A}' can only be used on an array or pointer type
 noderef	__attribute__	vartmpl	*	warning|-Wignored-attributes|'{A}' can only be used on an array or pointer type
 noderef	clang::	alias	*	warning|-Wignored-attributes|'{A}' attribute ignored ;; warning|-Wignored-attributes|'{A}' can only be used on an array or pointer type
+noderef	clang::	fnalias	*	warning|-Wignored-attributes|'{A}' attribute ignored ;; warning|-Wignored-attributes|'{A}' can only be used on an array or pointer type
 nonallocating	__attribute__	alias	*	warning|-Wignored-attributes|'{A}' only applies to function types; type here is 'int'
 nonallocating	__attribute__	bitfield	*	warning|-Wignored-attributes|'{A}' only applies to function types; type here is 'int'
 nonallocating	__attribute__	field	*	warning|-Wignored-attributes|'{A}' only applies to function types; type here is 'int'
@@ -162,6 +216,7 @@ nonallocating	__attribute__	vartmpl	*	warning|-Wignored-attributes|'{A}' only ap
 nonallocating	clang::	alias	*	warning|-Wignored-attributes|'{A}' only applies to function types; type here is 'int'
 nonallocating	clang::	bitfield	*	warning|-Wignored-attributes|'{A}' only applies to function types; type here is 'int'
 nonallocating	clang::	field	*	warning|-Wignored-attributes|'{A}' only applies to function types; type here is 'int'
+nonallocating	clang::	fnalias	*	warning|-Wignored-attributes|'{A}' only applies to function types; type here is 'void'
 nonallocating	clang::	local	*	warning|-Wignored-attributes|'{A}' only applies to function types; type here is 'int'
 nonallocating	clang::	param	*	warning|-Wignored-attributes|'{A}' only applies to function types; type here is 'int'
 nonallocating	clang::	static	*	warning|-Wignored-attributes|'{A}' only applies to function types; type here is 'int'
@@ -182,6 +237,7 @@ nonblocking	__attribute__	vartmpl	*	warning|-Wignored-attributes|'{A}' only appl
 nonblocking	clang::	alias	*	warning|-Wignored-attributes|'{A}' only applies to function types; type here is 'int'
 nonblocking	clang::	bitfield	*	warning|-Wignored-attributes|'{A}' only applies to function types; type here is 'int'
 nonblocking	clang::	field	*	warning|-Wignored-attributes|'{A}' only applies to function types; type here is 'int'
+nonblocking	clang::	fnalias	*	warning|-Wignored-attributes|'{A}' only applies to function types; type here is 'void'
 nonblocking	clang::	local	*	warning|-Wignored-attributes|'{A}' only applies to function types; type here is 'int'
 nonblocking	clang::	param	*	warning|-Wignored-attributes|'{A}' only applies to function types; type here is 'int'
 nonblocking	clang::	static	*	warning|-Wignored-attributes|'{A}' only applies to function types; type here is 'int'
@@ -191,6 +247,11 @@ nonblocking	clang::	var	*	warning|-Wignored-attributes|'{A}' only applies to fun
 nonblocking	clang::	vartmpl	*	warning|-Wignored-attributes|'{A}' only applies to function types; type here is 'T'
 nonstring	__attribute__	bitfield	a64-22,x86-22	warning|-Wignored-attributes|'{A}' attribute only applies to fields or variables of character array type; type is 'int'
 nonstring	__attribute__	field	a64-22,x86-22	warning|-Wignored-attributes|'{A}' attribute only applies to fields or variables of character array type; type is 'int'
+nonstring	__attribute__	fnfield	a64-22,x86-22	warning|-Wignored-attributes|'{A}' attribute only applies to fields or variables of character array type; type is 'void (*)(const char *, int, int, ...)'
+nonstring	__attribute__	fnlocal	a64-22,x86-22	warning|-Wignored-attributes|'{A}' attribute only applies to fields or variables of character array type; type is 'void (*)(const char *, int, int, ...)'
+nonstring	__attribute__	fnparam	a64-22,x86-22	warning|-Wignored-attributes|'{A}' attribute only applies to fields or variables of character array type; type is 'void (*)(const char *, int, int, ...)'
+nonstring	__attribute__	fnstatic	a64-22,x86-22	warning|-Wignored-attributes|'{A}' attribute only applies to fields or variables of character array type; type is 'void (*)(const char *, int, int, ...)'
+nonstring	__attribute__	fnvar	a64-22,x86-22	warning|-Wignored-attributes|'{A}' attribute only applies to fields or variables of character array type; type is 'void (*)(const char *, int, int, ...)'
 nonstring	__attribute__	local	a64-22,x86-22	warning|-Wignored-attributes|'{A}' attribute only applies to fields or variables of character array type; type is 'int'
 nonstring	__attribute__	param	a64-22,x86-22	warning|-Wignored-attributes|'{A}' attribute only applies to fields or variables of character array type; type is 'int'
 nonstring	__attribute__	static	a64-22,x86-22	warning|-Wignored-attributes|'{A}' attribute only applies to fields or variables of character array type; type is 'int'
@@ -199,37 +260,60 @@ nonstring	__attribute__	var	a64-22,x86-22	warning|-Wignored-attributes|'{A}' att
 nonstring	__attribute__	vartmpl	a64-22,x86-22	warning|-Wignored-attributes|'{A}' attribute only applies to fields or variables of character array type; type is 'T'
 nonstring	gnu::	bitfield	a64-22,x86-22	warning|-Wignored-attributes|'{A}' attribute only applies to fields or variables of character array type; type is 'int'
 nonstring	gnu::	field	a64-22,x86-22	warning|-Wignored-attributes|'{A}' attribute only applies to fields or variables of character array type; type is 'int'
+nonstring	gnu::	fnfield	a64-22,x86-22	warning|-Wignored-attributes|'{A}' attribute only applies to fields or variables of character array type; type is 'void (*)(const char *, int, int, ...)'
+nonstring	gnu::	fnlocal	a64-22,x86-22	warning|-Wignored-attributes|'{A}' attribute only applies to fields or variables of character array type; type is 'void (*)(const char *, int, int, ...)'
+nonstring	gnu::	fnparam	a64-22,x86-22	warning|-Wignored-attributes|'{A}' attribute only applies to fields or variables of character array type; type is 'void (*)(const char *, int, int, ...)'
+nonstring	gnu::	fnstatic	a64-22,x86-22	warning|-Wignored-attributes|'{A}' attribute only applies to fields or variables of character array type; type is 'void (*)(const char *, int, int, ...)'
+nonstring	gnu::	fnvar	a64-22,x86-22	warning|-Wignored-attributes|'{A}' attribute only applies to fields or variables of character array type; type is 'void (*)(const char *, int, int, ...)'
 nonstring	gnu::	local	a64-22,x86-22	warning|-Wignored-attributes|'{A}' attribute only applies to fields or variables of character array type; type is 'int'
 nonstring	gnu::	param	a64-22,x86-22	warning|-Wignored-attributes|'{A}' attribute only applies to fields or variables of character array type; type is 'int'
 nonstring	gnu::	static	a64-22,x86-22	warning|-Wignored-attributes|'{A}' attribute only applies to fields or variables of character array type; type is 'int'
 nonstring	gnu::	var	a64-22,x86-22	warning|-Wignored-attributes|'{A}' attribute only applies to fields or variables of character array type; type is 'int'
 nonstring	gnu::	vartmpl	a64-22,x86-22	warning|-Wignored-attributes|'{A}' attribute only applies to fields or variables of character array type; type is 'T'
+ns_consumed	__attribute__	fnparam	*	warning|-Wignored-attributes|ns_consumed attribute only applies to Objective-C object parameters
 ns_consumed	__attribute__	param	*	warning|-Wignored-attributes|ns_consumed attribute only applies to Objective-C object parameters
+ns_consumed	clang::	fnparam	*	warning|-Wignored-attributes|ns_consumed attribute only applies to Objective-C object parameters
 ns_consumed	clang::	param	*	warning|-Wignored-attributes|ns_consumed attribute only applies to Objective-C object parameters
 ns_error_domain	__attribute__	enum	*	error||domain argument 'kdom' does not refer to global constant
 ns_returns_autoreleased	__attribute__	fn	*	warning|-Wignored-attributes|'{A}' attribute only applies to functions that return an Objective-C object
+ns_returns_autoreleased	__attribute__	fnparam	*	warning|-Wignored-attributes|'{A}' attribute only applies to pointer-to-CF-pointer parameters
 ns_returns_autoreleased	__attribute__	fntmpl	*	warning|-Wignored-attributes|'{A}' attribute only applies to functions that return an Objective-C object
 ns_returns_autoreleased	__attribute__	method	*	warning|-Wignored-attributes|'{A}' attribute only applies to functions that return an Objective-C object
+ns_returns_autoreleased	__attribute__	methodtmpl	*	warning|-Wignored-attributes|'{A}' attribute only applies to functions that return an Objective-C object
 ns_returns_autoreleased	__attribute__	param	*	warning|-Wignored-attributes|'{A}' attribute only applies to pointer/reference-to-OSObject-pointer parameters
 ns_returns_autoreleased	clang::	fn	*	warning|-Wignored-attributes|'{A}' attribute only applies to functions that return an Objective-C object
+ns_returns_autoreleased	clang::	fnparam	*	warning|-Wignored-attributes|'{A}' attribute only applies to pointer-to-CF-pointer parameters
 ns_returns_autoreleased	clang::	fntmpl	*	warning|-Wignored-attributes|'{A}' attribute only applies to functions that return an Objective-C object
 ns_returns_autoreleased	clang::	method	*	warning|-Wignored-attributes|'{A}' attribute only applies to functions that return an Objective-C object
+ns_returns_autoreleased	clang::	methodtmpl	*	warning|-Wignored-attributes|'{A}' attribute only applies to functions that return an Objective-C object
 ns_returns_autoreleased	clang::	param	*	warning|-Wignored-attributes|'{A}' attribute only applies to pointer/reference-to-OSObject-pointer parameters
 ns_returns_not_retained	__attribute__	fn	*	warning|-Wignored-attributes|'{A}' attribute only applies to functions that return an Objective-C object
+ns_returns_not_retained	__attribute__	fnparam	*	warning|-Wignored-attributes|'{A}' attribute only applies to pointer-to-CF-pointer parameters
 ns_returns_not_retained	__attribute__	fntmpl	*	warning|-Wignored-attributes|'{A}' attribute only applies to functions that return an Objective-C object
 ns_returns_not_retained	__attribute__	method	*	warning|-Wignored-attributes|'{A}' attribute only applies to functions that return an Objective-C object
+ns_returns_not_retained	__attribute__	methodtmpl	*	warning|-Wignored-attributes|'{A}' attribute only applies to functions that return an Objective-C object
 ns_returns_not_retained	__attribute__	param	*	warning|-Wignored-attributes|'{A}' attribute only applies to pointer/reference-to-OSObject-pointer parameters
 ns_returns_not_retained	clang::	fn	*	warning|-Wignored-attributes|'{A}' attribute only applies to functions that return an Objective-C object
+ns_returns_not_retained	clang::	fnparam	*	warning|-Wignored-attributes|'{A}' attribute only applies to pointer-to-CF-pointer parameters
 ns_returns_not_retained	clang::	fntmpl	*	warning|-Wignored-attributes|'{A}' attribute only applies to functions that return an Objective-C object
 ns_returns_not_retained	clang::	method	*	warning|-Wignored-attributes|'{A}' attribute only applies to functions that return an Objective-C object
+ns_returns_not_retained	clang::	methodtmpl	*	warning|-Wignored-attributes|'{A}' attribute only applies to functions that return an Objective-C object
 ns_returns_not_retained	clang::	param	*	warning|-Wignored-attributes|'{A}' attribute only applies to pointer/reference-to-OSObject-pointer parameters
 ns_returns_retained	__attribute__	alias	*	warning|-Wignored-attributes|'{A}' only applies to function types; type here is 'int'
 ns_returns_retained	__attribute__	bitfield	*	warning|-Wignored-attributes|'{A}' only applies to function types; type here is 'int'
 ns_returns_retained	__attribute__	field	*	warning|-Wignored-attributes|'{A}' only applies to function types; type here is 'int'
 ns_returns_retained	__attribute__	fn	*	warning|-Wignored-attributes|'{A}' attribute only applies to functions that return an Objective-C object
+ns_returns_retained	__attribute__	fnalias	*	warning|-Wignored-attributes|'{A}' attribute only applies to functions that return an Objective-C object
+ns_returns_retained	__attribute__	fnfield	*	warning|-Wignored-attributes|'{A}' attribute only applies to functions that return an Objective-C object
+ns_returns_retained	__attribute__	fnlocal	*	warning|-Wignored-attributes|'{A}' attribute only applies to functions that return an Objective-C object
+ns_returns_retained	__attribute__	fnparam	*	warning|-Wignored-attributes|'{A}' attribute only applies to functions that return an Objective-C object
+ns_returns_retained	__attribute__	fnstatic	*	warning|-Wignored-attributes|'{A}' attribute only applies to functions that return an Objective-C object
 ns_returns_retained	__attribute__	fntmpl	*	warning|-Wignored-attributes|'{A}' attribute only applies to functions that return an Objective-C object
+ns_returns_retained	__attribute__	fntypedef	*	warning|-Wignored-attributes|'{A}' attribute only applies to functions that return an Objective-C object
+ns_returns_retained	__attribute__	fnvar	*	warning|-Wignored-attributes|'{A}' attribute only applies to functions that return an Objective-C object
 ns_returns_retained	__attribute__	local	*	warning|-Wignored-attributes|'{A}' only applies to function types; type here is 'int'
 ns_returns_retained	__attribute__	method	*	warning|-Wignored-attributes|'{A}' attribute only applies to functions that return an Objective-C object
+ns_returns_retained	__attribute__	methodtmpl	*	warning|-Wignored-attributes|'{A}' attribute only applies to functions that return an Objective-C object
 ns_returns_retained	__attribute__	param	*	warning|-Wignored-attributes|'{A}' only applies to function types; type here is 'int'
 ns_returns_retained	__attribute__	static	*	warning|-Wignored-attributes|'{A}' only applies to function types; type here is 'int'
 ns_returns_retained	__attribute__	type	*	warning|-Wignored-attributes|'{A}' only applies to function types; type here is 'int *'
@@ -240,9 +324,17 @@ ns_returns_retained	clang::	alias	*	warning|-Wignored-attributes|'{A}' only appl
 ns_returns_retained	clang::	bitfield	*	warning|-Wignored-attributes|'{A}' only applies to function types; type here is 'int'
 ns_returns_retained	clang::	field	*	warning|-Wignored-attributes|'{A}' only applies to function types; type here is 'int'
 ns_returns_retained	clang::	fn	*	warning|-Wignored-attributes|'{A}' attribute only applies to functions that return an Objective-C object
+ns_returns_retained	clang::	fnalias	*	warning|-Wignored-attributes|'{A}' only applies to function types; type here is 'void'
+ns_returns_retained	clang::	fnfield	*	warning|-Wignored-attributes|'{A}' attribute only applies to functions that return an Objective-C object
+ns_returns_retained	clang::	fnlocal	*	warning|-Wignored-attributes|'{A}' attribute only applies to functions that return an Objective-C object
+ns_returns_retained	clang::	fnparam	*	warning|-Wignored-attributes|'{A}' attribute only applies to functions that return an Objective-C object
+ns_returns_retained	clang::	fnstatic	*	warning|-Wignored-attributes|'{A}' attribute only applies to functions that return an Objective-C object
 ns_returns_retained	clang::	fntmpl	*	warning|-Wignored-attributes|'{A}' attribute only applies to functions that return an Objective-C object
+ns_returns_retained	clang::	fntypedef	*	warning|-Wignored-attributes|'{A}' attribute only applies to functions that return an Objective-C object
+ns_returns_retained	clang::	fnvar	*	warning|-Wignored-attributes|'{A}' attribute only applies to functions that return an Objective-C object
 ns_returns_retained	clang::	local	*	warning|-Wignored-attributes|'{A}' only applies to function types; type here is 'int'
 ns_returns_retained	clang::	method	*	warning|-Wignored-attributes|'{A}' attribute only applies to functions that return an Objective-C object
+ns_returns_retained	clang::	methodtmpl	*	warning|-Wignored-attributes|'{A}' attribute only applies to functions that return an Objective-C object
 ns_returns_retained	clang::	param	*	warning|-Wignored-attributes|'{A}' only applies to function types; type here is 'int'
 ns_returns_retained	clang::	static	*	warning|-Wignored-attributes|'{A}' only applies to function types; type here is 'int'
 ns_returns_retained	clang::	type	*	warning|-Wignored-attributes|'{A}' only applies to function types; type here is 'int'
@@ -250,8 +342,12 @@ ns_returns_retained	clang::	typedef	*	warning|-Wignored-attributes|'{A}' only ap
 ns_returns_retained	clang::	var	*	warning|-Wignored-attributes|'{A}' only applies to function types; type here is 'int'
 ns_returns_retained	clang::	vartmpl	*	warning|-Wignored-attributes|'{A}' only applies to function types; type here is 'T'
 objc_bridge	__attribute__	alias	*	error||'objc_bridge(id)' is only allowed on structs and typedefs of void pointers
+objc_bridge	__attribute__	fnalias	*	error||'objc_bridge(id)' is only allowed on structs and typedefs of void pointers
+objc_bridge	__attribute__	fntypedef	*	error||'objc_bridge(id)' is only allowed on structs and typedefs of void pointers
 objc_bridge	__attribute__	typedef	*	error||'objc_bridge(id)' is only allowed on structs and typedefs of void pointers
 objc_bridge	clang::	alias	*	error||'objc_bridge(id)' is only allowed on structs and typedefs of void pointers
+objc_bridge	clang::	fnalias	*	error||'objc_bridge(id)' is only allowed on structs and typedefs of void pointers
+objc_bridge	clang::	fntypedef	*	error||'objc_bridge(id)' is only allowed on structs and typedefs of void pointers
 objc_bridge	clang::	typedef	*	error||'objc_bridge(id)' is only allowed on structs and typedefs of void pointers
 objc_bridge_related	__attribute__	alias	*	error||expected a class method selector with single argument, e.g., 'colorWithCGColor:'
 objc_bridge_related	__attribute__	bitfield	*	error||expected a class method selector with single argument, e.g., 'colorWithCGColor:'
@@ -261,10 +357,18 @@ objc_bridge_related	__attribute__	enum	*	error||expected a class method selector
 objc_bridge_related	__attribute__	enumerator	*	error||expected a class method selector with single argument, e.g., 'colorWithCGColor:'
 objc_bridge_related	__attribute__	field	*	error||expected a class method selector with single argument, e.g., 'colorWithCGColor:'
 objc_bridge_related	__attribute__	fn	*	error||expected a class method selector with single argument, e.g., 'colorWithCGColor:'
+objc_bridge_related	__attribute__	fnalias	*	error||expected a class method selector with single argument, e.g., 'colorWithCGColor:'
+objc_bridge_related	__attribute__	fnfield	*	error||expected a class method selector with single argument, e.g., 'colorWithCGColor:'
+objc_bridge_related	__attribute__	fnlocal	*	error||expected a class method selector with single argument, e.g., 'colorWithCGColor:'
+objc_bridge_related	__attribute__	fnparam	*	error||expected a class method selector with single argument, e.g., 'colorWithCGColor:'
+objc_bridge_related	__attribute__	fnstatic	*	error||expected a class method selector with single argument, e.g., 'colorWithCGColor:'
 objc_bridge_related	__attribute__	fntmpl	*	error||expected a class method selector with single argument, e.g., 'colorWithCGColor:'
+objc_bridge_related	__attribute__	fntypedef	*	error||expected a class method selector with single argument, e.g., 'colorWithCGColor:'
+objc_bridge_related	__attribute__	fnvar	*	error||expected a class method selector with single argument, e.g., 'colorWithCGColor:'
 objc_bridge_related	__attribute__	label	*	error||expected a class method selector with single argument, e.g., 'colorWithCGColor:'
 objc_bridge_related	__attribute__	local	*	error||expected a class method selector with single argument, e.g., 'colorWithCGColor:'
 objc_bridge_related	__attribute__	method	*	error||expected a class method selector with single argument, e.g., 'colorWithCGColor:'
+objc_bridge_related	__attribute__	methodtmpl	*	error||expected a class method selector with single argument, e.g., 'colorWithCGColor:'
 objc_bridge_related	__attribute__	ns	*	error||expected a class method selector with single argument, e.g., 'colorWithCGColor:'
 objc_bridge_related	__attribute__	param	*	error||expected a class method selector with single argument, e.g., 'colorWithCGColor:'
 objc_bridge_related	__attribute__	static	*	error||expected a class method selector with single argument, e.g., 'colorWithCGColor:'
@@ -281,10 +385,18 @@ objc_bridge_related	clang::	enum	*	error||expected a class method selector with 
 objc_bridge_related	clang::	enumerator	*	error||expected a class method selector with single argument, e.g., 'colorWithCGColor:'
 objc_bridge_related	clang::	field	*	error||expected a class method selector with single argument, e.g., 'colorWithCGColor:'
 objc_bridge_related	clang::	fn	*	error||expected a class method selector with single argument, e.g., 'colorWithCGColor:'
+objc_bridge_related	clang::	fnalias	*	error||expected a class method selector with single argument, e.g., 'colorWithCGColor:'
+objc_bridge_related	clang::	fnfield	*	error||expected a class method selector with single argument, e.g., 'colorWithCGColor:'
+objc_bridge_related	clang::	fnlocal	*	error||expected a class method selector with single argument, e.g., 'colorWithCGColor:'
+objc_bridge_related	clang::	fnparam	*	error||expected a class method selector with single argument, e.g., 'colorWithCGColor:'
+objc_bridge_related	clang::	fnstatic	*	error||expected a class method selector with single argument, e.g., 'colorWithCGColor:'
 objc_bridge_related	clang::	fntmpl	*	error||expected a class method selector with single argument, e.g., 'colorWithCGColor:'
+objc_bridge_related	clang::	fntypedef	*	error||expected a class method selector with single argument, e.g., 'colorWithCGColor:'
+objc_bridge_related	clang::	fnvar	*	error||expected a class method selector with single argument, e.g., 'colorWithCGColor:'
 objc_bridge_related	clang::	label	*	error||expected a class method selector with single argument, e.g., 'colorWithCGColor:'
 objc_bridge_related	clang::	local	*	error||expected a class method selector with single argument, e.g., 'colorWithCGColor:'
 objc_bridge_related	clang::	method	*	error||expected a class method selector with single argument, e.g., 'colorWithCGColor:'
+objc_bridge_related	clang::	methodtmpl	*	error||expected a class method selector with single argument, e.g., 'colorWithCGColor:'
 objc_bridge_related	clang::	ns	*	error||expected a class method selector with single argument, e.g., 'colorWithCGColor:'
 objc_bridge_related	clang::	param	*	error||expected a class method selector with single argument, e.g., 'colorWithCGColor:'
 objc_bridge_related	clang::	static	*	error||expected a class method selector with single argument, e.g., 'colorWithCGColor:'
@@ -298,9 +410,17 @@ objc_gc	__attribute__	alias	*	warning|-Wignored-attributes|'{A}' only applies to
 objc_gc	__attribute__	bitfield	*	warning|-Wignored-attributes|'{A}' only applies to pointer types; type here is 'int'
 objc_gc	__attribute__	field	*	warning|-Wignored-attributes|'{A}' only applies to pointer types; type here is 'int'
 objc_gc	__attribute__	fn	*	warning|-Wignored-attributes|'{A}' only applies to pointer types; type here is 'void'
+objc_gc	__attribute__	fnalias	*	warning|-Wignored-attributes|'{A}' only applies to pointer types; type here is 'void'
+objc_gc	__attribute__	fnfield	*	warning|-Wignored-attributes|__weak attribute cannot be specified on a field declaration
+objc_gc	__attribute__	fnlocal	*	warning|-Wignored-attributes|__weak attribute cannot be specified on an automatic variable when ARC is not enabled
+objc_gc	__attribute__	fnparam	*	shapes differ: ok // warning|-Wignored-attributes|'{A}' only applies to pointer types; type here is 'void (&)(const char *, int, int, ...)'
+objc_gc	__attribute__	fnstatic	*	warning|-Wignored-attributes|'{A}' only applies to pointer types; type here is 'void'
 objc_gc	__attribute__	fntmpl	*	warning|-Wignored-attributes|'{A}' only applies to pointer types; type here is 'void'
+objc_gc	__attribute__	fntypedef	*	shapes differ: warning|-Wignored-attributes|'{A}' only applies to pointer types; type here is 'void (const char *, int, int, ...)' // ok
+objc_gc	__attribute__	fnvar	*	shapes differ: ok // warning|-Wignored-attributes|'{A}' only applies to pointer types; type here is 'void (&)(const char *, int, int, ...)'
 objc_gc	__attribute__	local	*	warning|-Wignored-attributes|'{A}' only applies to pointer types; type here is 'int'
 objc_gc	__attribute__	method	*	warning|-Wignored-attributes|'{A}' only applies to pointer types; type here is 'void'
+objc_gc	__attribute__	methodtmpl	*	warning|-Wignored-attributes|'{A}' only applies to pointer types; type here is 'void'
 objc_gc	__attribute__	param	*	warning|-Wignored-attributes|'{A}' only applies to pointer types; type here is 'int'
 objc_gc	__attribute__	static	*	warning|-Wignored-attributes|'{A}' only applies to pointer types; type here is 'int'
 objc_gc	__attribute__	typedef	*	warning|-Wignored-attributes|'{A}' only applies to pointer types; type here is 'int'
@@ -310,25 +430,44 @@ objc_gc	clang::	alias	*	warning|-Wignored-attributes|'{A}' only applies to point
 objc_gc	clang::	bitfield	*	warning|-Wdeprecated-attributes|applying attribute '{A}' to a declaration is deprecated; apply it to the type instead ;; warning|-Wignored-attributes|'{A}' only applies to pointer types; type here is 'int'
 objc_gc	clang::	field	*	warning|-Wdeprecated-attributes|applying attribute '{A}' to a declaration is deprecated; apply it to the type instead ;; warning|-Wignored-attributes|'{A}' only applies to pointer types; type here is 'int'
 objc_gc	clang::	fn	*	warning|-Wdeprecated-attributes|applying attribute '{A}' to a declaration is deprecated; apply it to the type instead ;; warning|-Wignored-attributes|'{A}' only applies to pointer types; type here is 'void'
+objc_gc	clang::	fnalias	*	warning|-Wignored-attributes|'{A}' only applies to pointer types; type here is 'void' ;; warning|-Wdeprecated-attributes|applying attribute '{A}' to a declaration is deprecated; apply it to the type instead
+objc_gc	clang::	fnfield	*	warning|-Wdeprecated-attributes|applying attribute '{A}' to a declaration is deprecated; apply it to the type instead ;; warning|-Wignored-attributes|'{A}' only applies to pointer types; type here is 'void'
+objc_gc	clang::	fnlocal	*	warning|-Wdeprecated-attributes|applying attribute '{A}' to a declaration is deprecated; apply it to the type instead ;; warning|-Wignored-attributes|'{A}' only applies to pointer types; type here is 'void'
+objc_gc	clang::	fnparam	*	warning|-Wdeprecated-attributes|applying attribute '{A}' to a declaration is deprecated; apply it to the type instead ;; warning|-Wignored-attributes|'{A}' only applies to pointer types; type here is 'void'
+objc_gc	clang::	fnstatic	*	warning|-Wdeprecated-attributes|applying attribute '{A}' to a declaration is deprecated; apply it to the type instead ;; warning|-Wignored-attributes|'{A}' only applies to pointer types; type here is 'void'
 objc_gc	clang::	fntmpl	*	warning|-Wdeprecated-attributes|applying attribute '{A}' to a declaration is deprecated; apply it to the type instead ;; warning|-Wignored-attributes|'{A}' only applies to pointer types; type here is 'void'
+objc_gc	clang::	fntypedef	*	warning|-Wdeprecated-attributes|applying attribute '{A}' to a declaration is deprecated; apply it to the type instead ;; warning|-Wignored-attributes|'{A}' only applies to pointer types; type here is 'void'
+objc_gc	clang::	fnvar	*	warning|-Wdeprecated-attributes|applying attribute '{A}' to a declaration is deprecated; apply it to the type instead ;; warning|-Wignored-attributes|'{A}' only applies to pointer types; type here is 'void'
 objc_gc	clang::	local	*	warning|-Wdeprecated-attributes|applying attribute '{A}' to a declaration is deprecated; apply it to the type instead ;; warning|-Wignored-attributes|'{A}' only applies to pointer types; type here is 'int'
 objc_gc	clang::	method	*	warning|-Wdeprecated-attributes|applying attribute '{A}' to a declaration is deprecated; apply it to the type instead ;; warning|-Wignored-attributes|'{A}' only applies to pointer types; type here is 'void'
+objc_gc	clang::	methodtmpl	*	warning|-Wdeprecated-attributes|applying attribute '{A}' to a declaration is deprecated; apply it to the type instead ;; warning|-Wignored-attributes|'{A}' only applies to pointer types; type here is 'void'
 objc_gc	clang::	param	*	warning|-Wdeprecated-attributes|applying attribute '{A}' to a declaration is deprecated; apply it to the type instead ;; warning|-Wignored-attributes|'{A}' only applies to pointer types; type here is 'int'
 objc_gc	clang::	static	*	warning|-Wdeprecated-attributes|applying attribute '{A}' to a declaration is deprecated; apply it to the type instead ;; warning|-Wignored-attributes|'{A}' only applies to pointer types; type here is 'int'
 objc_gc	clang::	typedef	*	warning|-Wdeprecated-attributes|applying attribute '{A}' to a declaration is deprecated; apply it to the type instead ;; warning|-Wignored-attributes|'{A}' only applies to pointer types; type here is 'int'
 objc_gc	clang::	var	*	warning|-Wdeprecated-attributes|applying attribute '{A}' to a declaration is deprecated; apply it to the type instead ;; warning|-Wignored-attributes|'{A}' only applies to pointer types; type here is 'int'
 objc_gc	clang::	vartmpl	*	warning|-Wdeprecated-attributes|applying attribute '{A}' to a declaration is deprecated; apply it to the type instead ;; warning|-Wignored-attributes|'{A}' only applies to pointer types; type here is 'T'
 objc_independent_class	__attribute__	alias	*	warning|-WIndependentClass-attribute|'{A}' attribute may be put on Objective-C object pointer type only; attribute is ignored
+objc_independent_class	__attribute__	fnalias	*	warning|-WIndependentClass-attribute|'{A}' attribute may be put on Objective-C object pointer type only; attribute is ignored
+objc_independent_class	__attribute__	fntypedef	*	warning|-WIndependentClass-attribute|'{A}' attribute may be put on Objective-C object pointer type only; attribute is ignored
 objc_independent_class	__attribute__	typedef	*	warning|-WIndependentClass-attribute|'{A}' attribute may be put on Objective-C object pointer type only; attribute is ignored
 objc_independent_class	clang::	alias	*	warning|-WIndependentClass-attribute|'{A}' attribute may be put on Objective-C object pointer type only; attribute is ignored
+objc_independent_class	clang::	fnalias	*	warning|-WIndependentClass-attribute|'{A}' attribute may be put on Objective-C object pointer type only; attribute is ignored
+objc_independent_class	clang::	fntypedef	*	warning|-WIndependentClass-attribute|'{A}' attribute may be put on Objective-C object pointer type only; attribute is ignored
 objc_independent_class	clang::	typedef	*	warning|-WIndependentClass-attribute|'{A}' attribute may be put on Objective-C object pointer type only; attribute is ignored
 objc_ownership	__attribute__	alias	*	warning|-Wignored-attributes|'{A}' only applies to Objective-C object or block pointer types; type here is 'int'
 objc_ownership	__attribute__	bitfield	*	warning|-Wignored-attributes|'{A}' only applies to Objective-C object or block pointer types; type here is 'int'
 objc_ownership	__attribute__	field	*	warning|-Wignored-attributes|'{A}' only applies to Objective-C object or block pointer types; type here is 'int'
 objc_ownership	__attribute__	fn	*	warning|-Wignored-attributes|'{A}' only applies to Objective-C object or block pointer types; type here is 'void'
+objc_ownership	__attribute__	fnalias	*	warning|-Wignored-attributes|'{A}' only applies to Objective-C object or block pointer types; type here is 'void'
+objc_ownership	__attribute__	fnfield	*	shapes differ: ok // warning|-Wignored-attributes|'{A}' only applies to Objective-C object or block pointer types; type here is 'void (&)(const char *, int, int, ...)'
+objc_ownership	__attribute__	fnparam	*	shapes differ: ok // warning|-Wignored-attributes|'{A}' only applies to Objective-C object or block pointer types; type here is 'void (&)(const char *, int, int, ...)'
+objc_ownership	__attribute__	fnstatic	*	warning|-Wignored-attributes|'{A}' only applies to Objective-C object or block pointer types; type here is 'void'
 objc_ownership	__attribute__	fntmpl	*	warning|-Wignored-attributes|'{A}' only applies to Objective-C object or block pointer types; type here is 'void'
+objc_ownership	__attribute__	fntypedef	*	shapes differ: warning|-Wignored-attributes|'{A}' only applies to Objective-C object or block pointer types; type here is 'void (const char *, int, int, ...)' // ok
+objc_ownership	__attribute__	fnvar	*	shapes differ: ok // warning|-Wignored-attributes|'{A}' only applies to Objective-C object or block pointer types; type here is 'void (&)(const char *, int, int, ...)'
 objc_ownership	__attribute__	local	*	warning|-Wignored-attributes|'{A}' only applies to Objective-C object or block pointer types; type here is 'int'
 objc_ownership	__attribute__	method	*	warning|-Wignored-attributes|'{A}' only applies to Objective-C object or block pointer types; type here is 'void'
+objc_ownership	__attribute__	methodtmpl	*	warning|-Wignored-attributes|'{A}' only applies to Objective-C object or block pointer types; type here is 'void'
 objc_ownership	__attribute__	param	*	warning|-Wignored-attributes|'{A}' only applies to Objective-C object or block pointer types; type here is 'int'
 objc_ownership	__attribute__	static	*	warning|-Wignored-attributes|'{A}' only applies to Objective-C object or block pointer types; type here is 'int'
 objc_ownership	__attribute__	typedef	*	warning|-Wignored-attributes|'{A}' only applies to Objective-C object or block pointer types; type here is 'int'
@@ -337,61 +476,110 @@ objc_ownership	clang::	alias	*	warning|-Wignored-attributes|'{A}' only applies t
 objc_ownership	clang::	bitfield	*	warning|-Wignored-attributes|'{A}' only applies to Objective-C object or block pointer types; type here is 'int'
 objc_ownership	clang::	field	*	warning|-Wignored-attributes|'{A}' only applies to Objective-C object or block pointer types; type here is 'int'
 objc_ownership	clang::	fn	*	warning|-Wignored-attributes|'{A}' only applies to Objective-C object or block pointer types; type here is 'void (const char *, int, int, ...)'
+objc_ownership	clang::	fnalias	*	warning|-Wignored-attributes|'{A}' only applies to Objective-C object or block pointer types; type here is 'void'
+objc_ownership	clang::	fnfield	*	shapes differ: ok // warning|-Wignored-attributes|'{A}' only applies to Objective-C object or block pointer types; type here is 'void (&)(const char *, int, int, ...)'
+objc_ownership	clang::	fnparam	*	shapes differ: ok // warning|-Wignored-attributes|'{A}' only applies to Objective-C object or block pointer types; type here is 'void (&)(const char *, int, int, ...)'
+objc_ownership	clang::	fntypedef	*	shapes differ: warning|-Wignored-attributes|'{A}' only applies to Objective-C object or block pointer types; type here is 'void (const char *, int, int, ...)' // ok
+objc_ownership	clang::	fnvar	*	shapes differ: ok // warning|-Wignored-attributes|'{A}' only applies to Objective-C object or block pointer types; type here is 'void (&)(const char *, int, int, ...)'
 objc_ownership	clang::	local	*	warning|-Wignored-attributes|'{A}' only applies to Objective-C object or block pointer types; type here is 'int'
 objc_ownership	clang::	method	*	warning|-Wignored-attributes|'{A}' only applies to Objective-C object or block pointer types; type here is 'void (const char *, int, int, ...)'
 objc_ownership	clang::	param	*	warning|-Wignored-attributes|'{A}' only applies to Objective-C object or block pointer types; type here is 'int'
 objc_ownership	clang::	static	*	warning|-Wignored-attributes|'{A}' only applies to Objective-C object or block pointer types; type here is 'int'
 objc_ownership	clang::	typedef	*	warning|-Wignored-attributes|'{A}' only applies to Objective-C object or block pointer types; type here is 'int'
 objc_ownership	clang::	var	*	warning|-Wignored-attributes|'{A}' only applies to Objective-C object or block pointer types; type here is 'int'
+objc_precise_lifetime	__attribute__	fnlocal	*	error||objc_precise_lifetime only applies to retainable types; type here is 'void (*)(const char *, int, int, ...)'
+objc_precise_lifetime	__attribute__	fnparam	*	error||objc_precise_lifetime only applies to retainable types; type here is 'void (*)(const char *, int, int, ...)'
+objc_precise_lifetime	__attribute__	fnstatic	*	error||objc_precise_lifetime only applies to retainable types; type here is 'void (*)(const char *, int, int, ...)'
+objc_precise_lifetime	__attribute__	fnvar	*	error||objc_precise_lifetime only applies to retainable types; type here is 'void (*)(const char *, int, int, ...)'
 objc_precise_lifetime	__attribute__	local	*	error||objc_precise_lifetime only applies to retainable types; type here is 'int'
 objc_precise_lifetime	__attribute__	param	*	error||objc_precise_lifetime only applies to retainable types; type here is 'int'
 objc_precise_lifetime	__attribute__	static	*	error||objc_precise_lifetime only applies to retainable types; type here is 'int'
 objc_precise_lifetime	__attribute__	type	*	error||objc_precise_lifetime only applies to retainable types; type here is 'int *'
 objc_precise_lifetime	__attribute__	var	*	error||objc_precise_lifetime only applies to retainable types; type here is 'int'
+objc_precise_lifetime	clang::	fnlocal	*	error||objc_precise_lifetime only applies to retainable types; type here is 'void (*)(const char *, int, int, ...)'
+objc_precise_lifetime	clang::	fnparam	*	error||objc_precise_lifetime only applies to retainable types; type here is 'void (*)(const char *, int, int, ...)'
+objc_precise_lifetime	clang::	fnstatic	*	error||objc_precise_lifetime only applies to retainable types; type here is 'void (*)(const char *, int, int, ...)'
+objc_precise_lifetime	clang::	fnvar	*	error||objc_precise_lifetime only applies to retainable types; type here is 'void (*)(const char *, int, int, ...)'
 objc_precise_lifetime	clang::	local	*	error||objc_precise_lifetime only applies to retainable types; type here is 'int'
 objc_precise_lifetime	clang::	param	*	error||objc_precise_lifetime only applies to retainable types; type here is 'int'
 objc_precise_lifetime	clang::	static	*	error||objc_precise_lifetime only applies to retainable types; type here is 'int'
 objc_precise_lifetime	clang::	var	*	error||objc_precise_lifetime only applies to retainable types; type here is 'int'
+os_consumed	__attribute__	fnparam	*	warning|-Wignored-attributes|os_consumed attribute only applies to pointer parameters
 os_consumed	__attribute__	param	*	warning|-Wignored-attributes|os_consumed attribute only applies to pointer parameters
+os_consumed	clang::	fnparam	*	warning|-Wignored-attributes|os_consumed attribute only applies to pointer parameters
 os_consumed	clang::	param	*	warning|-Wignored-attributes|os_consumed attribute only applies to pointer parameters
 os_returns_not_retained	__attribute__	fn	*	warning|-Wignored-attributes|'{A}' attribute only applies to functions that return a pointer
+os_returns_not_retained	__attribute__	fnparam	*	warning|-Wignored-attributes|'{A}' attribute only applies to pointer/reference-to-OSObject-pointer parameters
 os_returns_not_retained	__attribute__	fntmpl	*	warning|-Wignored-attributes|'{A}' attribute only applies to functions that return a pointer
 os_returns_not_retained	__attribute__	method	*	warning|-Wignored-attributes|'{A}' attribute only applies to functions that return a pointer
+os_returns_not_retained	__attribute__	methodtmpl	*	warning|-Wignored-attributes|'{A}' attribute only applies to functions that return a pointer
 os_returns_not_retained	__attribute__	param	*	warning|-Wignored-attributes|'{A}' attribute only applies to pointer/reference-to-OSObject-pointer parameters
 os_returns_not_retained	clang::	fn	*	warning|-Wignored-attributes|'{A}' attribute only applies to functions that return a pointer
+os_returns_not_retained	clang::	fnparam	*	warning|-Wignored-attributes|'{A}' attribute only applies to pointer/reference-to-OSObject-pointer parameters
 os_returns_not_retained	clang::	fntmpl	*	warning|-Wignored-attributes|'{A}' attribute only applies to functions that return a pointer
 os_returns_not_retained	clang::	method	*	warning|-Wignored-attributes|'{A}' attribute only applies to functions that return a pointer
+os_returns_not_retained	clang::	methodtmpl	*	warning|-Wignored-attributes|'{A}' attribute only applies to functions that return a pointer
 os_returns_not_retained	clang::	param	*	warning|-Wignored-attributes|'{A}' attribute only applies to pointer/reference-to-OSObject-pointer parameters
 os_returns_retained	__attribute__	fn	*	warning|-Wignored-attributes|'{A}' attribute only applies to functions that return a pointer
+os_returns_retained	__attribute__	fnparam	*	warning|-Wignored-attributes|'{A}' attribute only applies to pointer/reference-to-OSObject-pointer parameters
 os_returns_retained	__attribute__	fntmpl	*	warning|-Wignored-attributes|'{A}' attribute only applies to functions that return a pointer
 os_returns_retained	__attribute__	method	*	warning|-Wignored-attributes|'{A}' attribute only applies to functions that return a pointer
+os_returns_retained	__attribute__	methodtmpl	*	warning|-Wignored-attributes|'{A}' attribute only applies to functions that return a pointer
 os_returns_retained	__attribute__	param	*	warning|-Wignored-attributes|'{A}' attribute only applies to pointer/reference-to-OSObject-pointer parameters
 os_returns_retained	clang::	fn	*	warning|-Wignored-attributes|'{A}' attribute only applies to functions that return a pointer
+os_returns_retained	clang::	fnparam	*	warning|-Wignored-attributes|'{A}' attribute only applies to pointer/reference-to-OSObject-pointer parameters
 os_returns_retained	clang::	fntmpl	*	warning|-Wignored-attributes|'{A}' attribute only applies to functions that return a pointer
 os_returns_retained	clang::	method	*	warning|-Wignored-attributes|'{A}' attribute only applies to functions that return a pointer
+os_returns_retained	clang::	methodtmpl	*	warning|-Wignored-attributes|'{A}' attribute only applies to functions that return a pointer
 os_returns_retained	clang::	param	*	warning|-Wignored-attributes|'{A}' attribute only applies to pointer/reference-to-OSObject-pointer parameters
+os_returns_retained_on_non_zero	__attribute__	fnparam	*	warning|-Wignored-attributes|'{A}' attribute only applies to pointer/reference-to-OSObject-pointer parameters
 os_returns_retained_on_non_zero	__attribute__	param	*	warning|-Wignored-attributes|'{A}' attribute only applies to pointer/reference-to-OSObject-pointer parameters
+os_returns_retained_on_non_zero	clang::	fnparam	*	warning|-Wignored-attributes|'{A}' attribute only applies to pointer/reference-to-OSObject-pointer parameters
 os_returns_retained_on_non_zero	clang::	param	*	warning|-Wignored-attributes|'{A}' attribute only applies to pointer/reference-to-OSObject-pointer parameters
+os_returns_retained_on_zero	__attribute__	fnparam	*	warning|-Wignored-attributes|'{A}' attribute only applies to pointer/reference-to-OSObject-pointer parameters
 os_returns_retained_on_zero	__attribute__	param	*	warning|-Wignored-attributes|'{A}' attribute only applies to pointer/reference-to-OSObject-pointer parameters
+os_returns_retained_on_zero	clang::	fnparam	*	warning|-Wignored-attributes|'{A}' attribute only applies to pointer/reference-to-OSObject-pointer parameters
 os_returns_retained_on_zero	clang::	param	*	warning|-Wignored-attributes|'{A}' attribute only applies to pointer/reference-to-OSObject-pointer parameters
 ownership_holds	__attribute__	fntmpl	*	error||'{A}' attribute only applies to pointer arguments
 ownership_holds	__attribute__	method	*	error||'{A}' attribute is invalid for the implicit this argument
+ownership_holds	__attribute__	methodtmpl	*	error||'{A}' attribute is invalid for the implicit this argument
 ownership_holds	clang::	fntmpl	*	error||'{A}' attribute only applies to pointer arguments
 ownership_holds	clang::	method	*	error||'{A}' attribute is invalid for the implicit this argument
+ownership_holds	clang::	methodtmpl	*	error||'{A}' attribute is invalid for the implicit this argument
 ownership_returns	__attribute__	fn	a64-22,x86-22	error||'{A}' attribute only applies to functions that return a pointer
+ownership_returns	__attribute__	fnalias	a64-22,x86-22	error||'{A}' attribute only applies to functions that return a pointer
+ownership_returns	__attribute__	fnfield	a64-22,x86-22	error||'{A}' attribute only applies to functions that return a pointer
+ownership_returns	__attribute__	fnlocal	a64-22,x86-22	error||'{A}' attribute only applies to functions that return a pointer
+ownership_returns	__attribute__	fnparam	a64-22,x86-22	error||'{A}' attribute only applies to functions that return a pointer
+ownership_returns	__attribute__	fnstatic	a64-22,x86-22	error||'{A}' attribute only applies to functions that return a pointer
 ownership_returns	__attribute__	fntmpl	a64-22,x86-22	error||'{A}' attribute only applies to functions that return a pointer
+ownership_returns	__attribute__	fntypedef	a64-22,x86-22	error||'{A}' attribute only applies to functions that return a pointer
+ownership_returns	__attribute__	fnvar	a64-22,x86-22	error||'{A}' attribute only applies to functions that return a pointer
 ownership_returns	__attribute__	method	a64-22,x86-22	error||'{A}' attribute only applies to functions that return a pointer
+ownership_returns	__attribute__	methodtmpl	a64-22,x86-22	error||'{A}' attribute only applies to functions that return a pointer
 ownership_returns	clang::	fn	a64-22,x86-22	error||'{A}' attribute only applies to functions that return a pointer
+ownership_returns	clang::	fnalias	a64-22,x86-22	error||'{A}' attribute only applies to functions that return a pointer
+ownership_returns	clang::	fnfield	a64-22,x86-22	error||'{A}' attribute only applies to functions that return a pointer
+ownership_returns	clang::	fnlocal	a64-22,x86-22	error||'{A}' attribute only applies to functions that return a pointer
+ownership_returns	clang::	fnparam	a64-22,x86-22	error||'{A}' attribute only applies to functions that return a pointer
+ownership_returns	clang::	fnstatic	a64-22,x86-22	error||'{A}' attribute only applies to functions that return a pointer
 ownership_returns	clang::	fntmpl	a64-22,x86-22	error||'{A}' attribute only applies to functions that return a pointer
+ownership_returns	clang::	fntypedef	a64-22,x86-22	error||'{A}' attribute only applies to functions that return a pointer
+ownership_returns	clang::	fnvar	a64-22,x86-22	error||'{A}' attribute only applies to functions that return a pointer
 ownership_returns	clang::	method	a64-22,x86-22	error||'{A}' attribute only applies to functions that return a pointer
+ownership_returns	clang::	methodtmpl	a64-22,x86-22	error||'{A}' attribute only applies to functions that return a pointer
 ownership_takes	__attribute__	fntmpl	*	error||'{A}' attribute only applies to pointer arguments
 ownership_takes	__attribute__	method	*	error||'{A}' attribute is invalid for the implicit this argument
+ownership_takes	__attribute__	methodtmpl	*	error||'{A}' attribute is invalid for the implicit this argument
 ownership_takes	clang::	fntmpl	*	error||'{A}' attribute only applies to pointer arguments
 ownership_takes	clang::	method	*	error||'{A}' attribute is invalid for the implicit this argument
+ownership_takes	clang::	methodtmpl	*	error||'{A}' attribute is invalid for the implicit this argument
 pointer_with_type_tag	__attribute__	fntmpl	*	error||'{A}' attribute parameter 3 is out of bounds
 pointer_with_type_tag	__attribute__	method	*	error||'{A}' attribute is invalid for the implicit this argument
+pointer_with_type_tag	__attribute__	methodtmpl	*	error||'{A}' attribute is invalid for the implicit this argument
 pointer_with_type_tag	clang::	fntmpl	*	error||'{A}' attribute parameter 3 is out of bounds
 pointer_with_type_tag	clang::	method	*	error||'{A}' attribute is invalid for the implicit this argument
+pointer_with_type_tag	clang::	methodtmpl	*	error||'{A}' attribute is invalid for the implicit this argument
 ptrauth_vtable_pointer	__attribute__	class	*	error||cannot specify a default vtable pointer authentication key with no default set ;; error||cannot specify a default vtable pointer authentication address discrimination mode with no default set ;; error||cannot specify a default vtable pointer authentication discriminator with no default set ;; error||cannot set vtable pointer authentication on monomorphic type 's'
 ptrauth_vtable_pointer	__attribute__	classtmpl	*	error||cannot specify a default vtable pointer authentication key with no default set ;; error||cannot specify a default vtable pointer authentication address discrimination mode with no default set ;; error||cannot specify a default vtable pointer authentication discriminator with no default set ;; error||cannot set vtable pointer authentication on monomorphic type 'ct'
 ptrauth_vtable_pointer	__attribute__	union	*	error||cannot specify a default vtable pointer authentication key with no default set ;; error||cannot specify a default vtable pointer authentication address discrimination mode with no default set ;; error||cannot specify a default vtable pointer authentication discriminator with no default set ;; error||cannot set vtable pointer authentication on monomorphic type 'u'
@@ -406,7 +594,14 @@ reinitializes	__attribute__	enum	*	error||'{A}' attribute only applies to non-st
 reinitializes	__attribute__	enumerator	*	error||'{A}' attribute only applies to non-static non-const member functions
 reinitializes	__attribute__	field	*	error||'{A}' attribute only applies to non-static non-const member functions
 reinitializes	__attribute__	fn	*	error||'{A}' attribute only applies to non-static non-const member functions
+reinitializes	__attribute__	fnalias	*	error||'{A}' attribute only applies to non-static non-const member functions
+reinitializes	__attribute__	fnfield	*	error||'{A}' attribute only applies to non-static non-const member functions
+reinitializes	__attribute__	fnlocal	*	error||'{A}' attribute only applies to non-static non-const member functions
+reinitializes	__attribute__	fnparam	*	error||'{A}' attribute only applies to non-static non-const member functions
+reinitializes	__attribute__	fnstatic	*	error||'{A}' attribute only applies to non-static non-const member functions
 reinitializes	__attribute__	fntmpl	*	error||'{A}' attribute only applies to non-static non-const member functions
+reinitializes	__attribute__	fntypedef	*	error||'{A}' attribute only applies to non-static non-const member functions
+reinitializes	__attribute__	fnvar	*	error||'{A}' attribute only applies to non-static non-const member functions
 reinitializes	__attribute__	label	*	error||'{A}' attribute only applies to non-static non-const member functions
 reinitializes	__attribute__	local	*	error||'{A}' attribute only applies to non-static non-const member functions
 reinitializes	__attribute__	ns	*	error||'{A}' attribute only applies to non-static non-const member functions
@@ -425,7 +620,14 @@ reinitializes	clang::	enum	*	error||'{A}' attribute only applies to non-static n
 reinitializes	clang::	enumerator	*	error||'{A}' attribute only applies to non-static non-const member functions
 reinitializes	clang::	field	*	error||'{A}' attribute only applies to non-static non-const member functions
 reinitializes	clang::	fn	*	error||'{A}' attribute only applies to non-static non-const member functions
+reinitializes	clang::	fnalias	*	error||'{A}' attribute only applies to non-static non-const member functions
+reinitializes	clang::	fnfield	*	error||'{A}' attribute only applies to non-static non-const member functions
+reinitializes	clang::	fnlocal	*	error||'{A}' attribute only applies to non-static non-const member functions
+reinitializes	clang::	fnparam	*	error||'{A}' attribute only applies to non-static non-const member functions
+reinitializes	clang::	fnstatic	*	error||'{A}' attribute only applies to non-static non-const member functions
 reinitializes	clang::	fntmpl	*	error||'{A}' attribute only applies to non-static non-const member functions
+reinitializes	clang::	fntypedef	*	error||'{A}' attribute only applies to non-static non-const member functions
+reinitializes	clang::	fnvar	*	error||'{A}' attribute only applies to non-static non-const member functions
 reinitializes	clang::	label	*	error||'{A}' attribute only applies to non-static non-const member functions
 reinitializes	clang::	local	*	error||'{A}' attribute only applies to non-static non-const member functions
 reinitializes	clang::	ns	*	error||'{A}' attribute only applies to non-static non-const member functions
@@ -438,33 +640,28 @@ reinitializes	clang::	vartmpl	*	error||'{A}' attribute only applies to non-stati
 reqd_work_group_size	__attribute__	fn	*	error||attribute '{A}' can only be applied to an OpenCL kernel function
 reqd_work_group_size	__attribute__	fntmpl	*	error||attribute '{A}' can only be applied to an OpenCL kernel function
 reqd_work_group_size	__attribute__	method	*	error||attribute '{A}' can only be applied to an OpenCL kernel function
+reqd_work_group_size	__attribute__	methodtmpl	*	error||attribute '{A}' can only be applied to an OpenCL kernel function
+sentinel	__attribute__	fnparam	*	shapes differ: ok // warning|-Wignored-attributes|'{A}' attribute only applies to functions, methods and blocks
 sentinel	__attribute__	fntmpl	*	warning|-Wignored-attributes|'{A}' attribute only supported for variadic functions
+sentinel	__attribute__	fnvar	*	shapes differ: ok // warning|-Wignored-attributes|'{A}' attribute only applies to functions, methods and blocks
+sentinel	__attribute__	methodtmpl	*	warning|-Wignored-attributes|'{A}' attribute only supported for variadic functions
+sentinel	gnu::	fnparam	*	shapes differ: ok // warning|-Wignored-attributes|'{A}' attribute only applies to functions, methods and blocks
 sentinel	gnu::	fntmpl	*	warning|-Wignored-attributes|'{A}' attribute only supported for variadic functions
-suppress	gsl::	bitfield	*	error||'{A}' attribute takes at least 1 argument
-suppress	gsl::	class	*	error||'{A}' attribute takes at least 1 argument
-suppress	gsl::	classtmpl	*	error||'{A}' attribute takes at least 1 argument
-suppress	gsl::	field	*	error||'{A}' attribute takes at least 1 argument
-suppress	gsl::	fn	*	error||'{A}' attribute takes at least 1 argument
-suppress	gsl::	fntmpl	*	error||'{A}' attribute takes at least 1 argument
-suppress	gsl::	local	*	error||'{A}' attribute takes at least 1 argument
-suppress	gsl::	method	*	error||'{A}' attribute takes at least 1 argument
-suppress	gsl::	ns	*	error||'{A}' attribute takes at least 1 argument
-suppress	gsl::	param	*	error||'{A}' attribute takes at least 1 argument
-suppress	gsl::	static	*	error||'{A}' attribute takes at least 1 argument
-suppress	gsl::	stmt	*	error||'{A}' attribute takes at least 1 argument
-suppress	gsl::	union	*	error||'{A}' attribute takes at least 1 argument
-suppress	gsl::	var	*	error||'{A}' attribute takes at least 1 argument
-suppress	gsl::	vartmpl	*	error||'{A}' attribute takes at least 1 argument
+sentinel	gnu::	fnvar	*	shapes differ: ok // warning|-Wignored-attributes|'{A}' attribute only applies to functions, methods and blocks
+sentinel	gnu::	methodtmpl	*	warning|-Wignored-attributes|'{A}' attribute only supported for variadic functions
 swift_async_name	__attribute__	fn	*	warning|-Wswift-name-attribute|too few parameters in the signature specified by the '{A}' attribute (expected 2; got 0)
 swift_async_name	__attribute__	method	*	warning|-Wswift-name-attribute|too few parameters in the signature specified by the '{A}' attribute (expected 2; got 0)
 swift_name	__attribute__	fn	*	warning|-Wswift-name-attribute|'{A}' attribute argument must be a string literal specifying a Swift function name
 swift_name	__attribute__	fntmpl	*	warning|-Wswift-name-attribute|'{A}' attribute argument must be a string literal specifying a Swift function name
 swift_name	__attribute__	label	*	warning|-Wswift-name-attribute|'{A}' attribute cannot be applied to this declaration
 swift_name	__attribute__	method	*	warning|-Wswift-name-attribute|'{A}' attribute argument must be a string literal specifying a Swift function name
+swift_name	__attribute__	methodtmpl	*	warning|-Wswift-name-attribute|'{A}' attribute argument must be a string literal specifying a Swift function name
 swift_name	__attribute__	ns	*	warning|-Wswift-name-attribute|'{A}' attribute cannot be applied to this declaration
 vec_type_hint	__attribute__	fn	*	error||attribute '{A}' can only be applied to an OpenCL kernel function
 vec_type_hint	__attribute__	fntmpl	*	error||attribute '{A}' can only be applied to an OpenCL kernel function
 vec_type_hint	__attribute__	method	*	error||attribute '{A}' can only be applied to an OpenCL kernel function
+vec_type_hint	__attribute__	methodtmpl	*	error||attribute '{A}' can only be applied to an OpenCL kernel function
 work_group_size_hint	__attribute__	fn	*	error||attribute '{A}' can only be applied to an OpenCL kernel function
 work_group_size_hint	__attribute__	fntmpl	*	error||attribute '{A}' can only be applied to an OpenCL kernel function
 work_group_size_hint	__attribute__	method	*	error||attribute '{A}' can only be applied to an OpenCL kernel function
+work_group_size_hint	__attribute__	methodtmpl	*	error||attribute '{A}' can only be applied to an OpenCL kernel function

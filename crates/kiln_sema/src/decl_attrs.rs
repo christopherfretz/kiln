@@ -1701,7 +1701,7 @@ impl Sema<'_, '_> {
     /// The function type `d` has for clang's `Decl::getFunctionType`: its
     /// own (or, for a typedef, its underlying) type when that is a
     /// function type or a pointer or reference to one.
-    fn decl_function_type(&self, d: DeclId, kind: DeclKind) -> Option<QualType> {
+    pub(crate) fn decl_function_type(&self, d: DeclId, kind: DeclKind) -> Option<QualType> {
         let ty = self.decl_value_type(d, kind)?;
         let t = &self.ast.types;
         if t.is_function(ty) {
