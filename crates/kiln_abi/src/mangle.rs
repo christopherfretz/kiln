@@ -2436,8 +2436,9 @@ impl<'a, 'b> Mangler<'a, 'b> {
     }
 
     /// `L` for an internal-linkage name at namespace scope outside an
-    /// unnamed namespace (clang `isInternalLinkageDecl`).
-    fn l_prefix(&mut self, d: DeclId) {
+    /// unnamed namespace (clang `isInternalLinkageDecl`). Returns whether
+    /// `L` was written.
+    fn l_prefix(&mut self, d: DeclId) -> bool {
         self.no_marker |= self.ast.has_internal_linkage_attr(self.ast.first(d));
         if internal_by_storage(self.ast, d)
             && !in_anon_ns(self.ast, d)
@@ -2445,6 +2446,9 @@ impl<'a, 'b> Mangler<'a, 'b> {
             && anon_union_var_field(self.ast, d).is_none()
         {
             self.out.push('L');
+            true
+        } else {
+            false
         }
     }
 
@@ -2539,8 +2543,8 @@ impl<'a, 'b> Mangler<'a, 'b> {
         // A nested template name takes no implicit tags (clang's
         // `mangleTemplatePrefix` is not passed them; an unscoped one is).
         let extra = self.extra_tags.take();
-        self.template_l_prefix(t);
-        self.unqualified(t, v);
+        let internal_l = self.template_l_prefix(t);
+        self.unqualified_with_module(t, v, !internal_l);
         self.extra_tags = extra;
         self.subs.push(key);
     }
@@ -2559,8 +2563,8 @@ impl<'a, 'b> Mangler<'a, 'b> {
         if std {
             self.out.push_str("St");
         }
-        self.template_l_prefix(t);
-        self.unqualified(t, Structor::Complete);
+        let internal_l = self.template_l_prefix(t);
+        self.unqualified_with_module(t, Structor::Complete, !internal_l);
         self.subs.push(key);
     }
 
@@ -2573,9 +2577,9 @@ impl<'a, 'b> Mangler<'a, 'b> {
     /// template's initializer (`_ZNKL2laIiEMUliE_clEi`) included. A
     /// `const` variable template keeps external linkage (CWG2387; clang
     /// `getLVForNamespaceScopeDecl` skips the `const` rule for templates):
-    /// `_Z3cvtIlE`.
-    fn template_l_prefix(&mut self, t: DeclId) {
-        let Some(p) = self.ast.template_info(t).and_then(|i| i.pattern) else { return };
+    /// `_Z3cvtIlE`. Returns whether `L` was written.
+    fn template_l_prefix(&mut self, t: DeclId) -> bool {
+        let Some(p) = self.ast.template_info(t).and_then(|i| i.pattern) else { return false };
         let ast = self.ast;
         let first = ast.first(p);
         if ast.decls.get(first).kind() == DeclKind::Var {
@@ -2584,16 +2588,23 @@ impl<'a, 'b> Mangler<'a, 'b> {
                 || ast.decls.var(first).is_some_and(|v| v.spec.storage() == VarStorage::Static);
             if internal && is_file_context(ast, first) && !in_anon_ns(ast, first) {
                 self.out.push('L');
+                return true;
             }
-            return;
+            return false;
         }
-        self.l_prefix(p);
+        self.l_prefix(p)
     }
 
     /// <unqualified-name>: operator, constructor, destructor, conversion
     /// or literal-operator names, else the <source-name>.
     fn unqualified(&mut self, d: DeclId, v: Structor) {
-        self.module_prefix(d);
+        self.unqualified_with_module(d, v, true);
+    }
+
+    fn unqualified_with_module(&mut self, d: DeclId, v: Structor, emit_module: bool) {
+        if emit_module {
+            self.module_prefix(d);
+        }
         if constrained_friend_class(self.ast, d).is_some()
             || self.member_like_friend_class(d).is_some()
         {
@@ -2656,21 +2667,22 @@ impl<'a, 'b> Mangler<'a, 'b> {
         }
         let first = ast.first(d);
         let Some(m) = ast.module_attachment(first) else { return };
-        // Entities with internal or unique-external linkage (including
-        // functions/variables whose own type mentions an anonymous-namespace
-        // or no-linkage type, WP-4144) carry no module prefix. A template
-        // specialization checks the template's own pattern rather than its
-        // template arguments, so `tf<Anon>` keeps `W1m` while `tf_anon(T, Anon)`
-        // omits it, matching clang 19 and 22.
-        let internal = if matches!(
-            ast.decls.get(first).kind(),
-            DeclKind::FunctionTemplate | DeclKind::VarTemplate
-        ) {
+        // Entities with internal, unique-external, or no linkage (including
+        // unnamed namespace-scope structs/unions/enums without a typedef name
+        // for linkage, WP-4239, and functions/variables whose own type mentions
+        // an anonymous-namespace or no-linkage type, WP-4144) carry no module
+        // prefix. A template specialization checks the template's own pattern
+        // rather than its template arguments, so `tf<Anon>` and `Box<decltype(u)>`
+        // keep `W1m` while `tf_anon(T, Anon)` omits it, matching clang 19 and 22.
+        let kind = ast.decls.get(first).kind();
+        let internal = if matches!(kind, DeclKind::FunctionTemplate | DeclKind::VarTemplate) {
             has_internal_linkage(ast, first)
                 || ast
                     .template_info(first)
                     .and_then(|i| i.pattern)
                     .is_some_and(|p| is_internal_symbol(ast, p))
+        } else if matches!(kind, DeclKind::CXXRecord | DeclKind::Enum) {
+            has_internal_linkage(ast, first) || !tag_externally_visible(ast, first)
         } else {
             is_internal_symbol(ast, first)
         };

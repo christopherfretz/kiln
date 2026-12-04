@@ -4952,9 +4952,10 @@ Mirrors clang's CGDeclCXX ([basic.start.static], [basic.start.dynamic],
   value (`fold.rs` `refers_to_const_var`, clang `CEK_AsValueOrReference`).
   `tests/codegen/ref_constant_read.cpp`,
   `tests/conformance/basic.def.odr/reference-constant-init-not-odr-used.cpp`.
-- **`init_priority(N)` (WP-189).** A namespace-scope variable carrying
-  the GNU attribute (sema.md, `AttrKind::INIT_PRIORITY`, value in the
-  node's `a`; on any redeclaration) is not partially-ordered or ordered:
+- **`init_priority(N)` (WP-189, WP-4239).** A namespace-scope variable
+  carrying the GNU attribute (sema.md, `AttrKind::INIT_PRIORITY`, value in
+  the node's `a`; on any redeclaration or inherited from a variable
+  template pattern) is not partially-ordered or ordered:
   as clang's `EmitCXXGlobalVarDeclInitFunc`, after the thread-local
   branch (a `thread_local` ignores the priority) its init function joins
   `prioritized`. At the end of the TU the list is stable-sorted by
@@ -4963,13 +4964,19 @@ Mirrors clang's CGDeclCXX ([basic.start.static], [basic.start.dynamic],
   its init functions in definition order; the first chunk starts with
   the imported module initializers. `_GLOBAL__sub_I_<file>` is emitted
   whenever prioritized inits exist, even when empty. `@llvm.global_ctors`
-  lists the partially-ordered entries (priority 65535) first, then the
+  lists the partially-ordered and unordered entries (priority 65535, e.g.
+  comdat-keyed inline variables and variable templates) first, then the
   chunks with their priority, then `_GLOBAL__sub_I_`. In a module
-  interface or implementation unit the prioritized inits instead run in
-  the module initializer, after the imported module initializers and
-  before the ordered ones (clang `EmitCXXModuleInitFunc`).
+  interface or partition unit the prioritized inits instead run in the
+  module initializer `_ZGIW<module>`, after the imported module
+  initializers and before the ordered ones, while comdat inline-variable
+  and variable-template entries still precede `_ZGIW<module>` in
+  `@llvm.global_ctors` (clang `EmitCXXModuleInitFunc`, verified against
+  both clang 19 and clang 22).
   `tests/codegen/init_priority.cpp`,
-  `tests/conformance/basic.start.dynamic/init-priority-run.cpp`.
+  `tests/conformance/basic.start.dynamic/init-priority-run.cpp`,
+  `tests/conformance/module.interface/mod-init-order-abi-run.cpp`,
+  `modules_bmi::wp4239_module_inline_and_var_template_init_order`.
 - **Local references (WP-189).** A local reference whose initializer
   folds stores the folded constant address (clang `EmitAutoVarInit`:
   `mightBeUsableInConstantExpressions`, `ConstantLValueEmitter`'s

@@ -418,7 +418,8 @@ impl Cg<'_> {
     }
 
     /// The `init_priority` of variable `d` (clang
-    /// `getAttr<InitPriorityAttr>`, inherited by redeclarations).
+    /// `getAttr<InitPriorityAttr>`, inherited by redeclarations and template
+    /// instantiations).
     fn init_priority(&self, d: DeclId) -> Option<u32> {
         let ast = self.ast;
         let of = |r: DeclId| {
@@ -428,7 +429,7 @@ impl Cg<'_> {
                 .find(|a| a.kind == AstAttr::INIT_PRIORITY)
                 .map(|a| a.a)
         };
-        of(d).or_else(|| ast.redecls_of(d).find_map(of))
+        of(d).or_else(|| ast.inherited_attr(d, AstAttr::INIT_PRIORITY).map(|a| a.a))
     }
 
     /// The priority of GNU attribute `k` (`CONSTRUCTOR` / `DESTRUCTOR`)
