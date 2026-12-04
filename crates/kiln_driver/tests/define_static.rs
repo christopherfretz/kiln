@@ -314,3 +314,145 @@ fn two_tu_define_static_pointer_identity() {
     assert_eq!(String::from_utf8_lossy(&out.stdout), "1\n");
     let _ = std::fs::remove_dir_all(&d);
 }
+
+/// Generates a shared binary `reflect_constant_array` DAG of depth `depth`
+/// (`a_k = {p_{k-1}, p_{k-1}}`) rooted at `leaf_val` with identifier prefix
+/// `pfx`. Depth 14 expands to > 4096 nodes (over `MAX_CONST_OBJECT_MANGLE_NODES`),
+/// while depth 2 expands to 13 nodes (under cap).
+fn dag_decls(pfx: &str, leaf_val: i32, depth: usize) -> String {
+    use std::fmt::Write as _;
+    let mut s = String::new();
+    let _ = writeln!(
+        s,
+        "constexpr int {pfx}_a0[] = {{{leaf_val}, 0}};\n\
+         constexpr const int* {pfx}_p0 = std::meta::extract<const int*>(\
+         std::meta::__kiln_reflect_constant_array({pfx}_a0));"
+    );
+    for i in 1..=depth {
+        let prev = i - 1;
+        let _ = writeln!(
+            s,
+            "constexpr const void* {pfx}_a{i}[] = {{{pfx}_p{prev}, {pfx}_p{prev}}};\n\
+             constexpr const void* const* {pfx}_p{i} = std::meta::extract<const void* const*>(\
+             std::meta::__kiln_reflect_constant_array({pfx}_a{i}));"
+        );
+    }
+    s
+}
+
+const DAG_PRELUDE: &str = r"
+namespace std::meta {
+using info = decltype(^^int);
+template <class T> consteval T extract(info r);
+template <class R> consteval info __kiln_reflect_constant_array(R&& r);
+}
+template <const void* const* P>
+__attribute__((noinline)) int dag_leaf(int depth) {
+  const void* cur = P;
+  for (int i = 0; i < depth; ++i) {
+    cur = *static_cast<const void* const*>(cur);
+  }
+  return *static_cast<const int*>(cur);
+}
+";
+
+/// Two distinct over-cap `reflect_constant_array` DAGs passed as template
+/// arguments to one function template in a single TU must receive distinct
+/// internal LLVM symbols and return distinct run-time results (WP-4293).
+#[test]
+fn over_cap_const_dag_single_tu_distinct() {
+    let d = scratch::scratch("over-cap-dag-1tu");
+    let mut src = String::from("#include <cstdio>\n");
+    src.push_str(DAG_PRELUDE);
+    src.push_str(&dag_decls("d1", 11, 14));
+    src.push_str(&dag_decls("d2", 22, 14));
+    src.push_str(
+        r#"
+int main() {
+  int a = dag_leaf<d1_p14>(14);
+  int b = dag_leaf<d2_p14>(14);
+  bool distinct_fn = (&dag_leaf<d1_p14> != &dag_leaf<d2_p14>);
+  std::printf("%d,%d,%d\n", a, b, distinct_fn ? 1 : 0);
+  return (a == 11 && b == 22 && distinct_fn) ? 0 : 1;
+}
+"#,
+    );
+    std::fs::write(d.join("main.cpp"), src).unwrap();
+    run(Command::new(kilnpp())
+        .args(["-std=c++26", "-freflection", "main.cpp", "-o", "prog"])
+        .current_dir(&d));
+    let out = run(&mut Command::new(d.join("prog")));
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "11,22,1\n");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// Two distinct over-cap `reflect_constant_array` DAGs in separate TUs must
+/// stay internal (no COMDAT merge across TUs) so each TU observes its own
+/// specialization and result at run time (WP-4293).
+#[test]
+fn over_cap_const_dag_two_tu_no_comdat_merge() {
+    let d = scratch::scratch("over-cap-dag-2tu");
+    let mut tu1 = String::from("#include <cstdio>\n");
+    tu1.push_str(DAG_PRELUDE);
+    tu1.push_str(&dag_decls("t1", 11, 14));
+    tu1.push_str(
+        r#"
+int from_tu2();
+int main() {
+  int a = dag_leaf<t1_p14>(14);
+  int b = from_tu2();
+  std::printf("%d,%d\n", a, b);
+  return (a == 11 && b == 22) ? 0 : 1;
+}
+"#,
+    );
+    let mut tu2 = String::from(DAG_PRELUDE);
+    tu2.push_str(&dag_decls("t2", 22, 14));
+    tu2.push_str("int from_tu2() { return dag_leaf<t2_p14>(14); }\n");
+    std::fs::write(d.join("tu1.cpp"), tu1).unwrap();
+    std::fs::write(d.join("tu2.cpp"), tu2).unwrap();
+    for tu in ["tu1.cpp", "tu2.cpp"] {
+        run(Command::new(kilnpp()).args(["-std=c++26", "-freflection", "-c", tu]).current_dir(&d));
+    }
+    run(Command::new(kilnpp()).args(["tu1.o", "tu2.o", "-o", "prog"]).current_dir(&d));
+    let out = run(&mut Command::new(d.join("prog")));
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "11,22\n");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// Linkage check: an over-cap `reflect_constant_array` DAG specialization is
+/// `internal` with no COMDAT, while an under-cap one stays `linkonce_odr` with
+/// COMDAT and structural `_ZTA` mangling (WP-4293).
+#[test]
+fn over_cap_const_dag_linkage_internal_vs_under_cap_comdat() {
+    let d = scratch::scratch("over-cap-dag-ir");
+    let mut src = String::from(DAG_PRELUDE);
+    src.push_str(&dag_decls("small", 7, 2));
+    src.push_str(&dag_decls("big", 9, 14));
+    src.push_str("int call_both() { return dag_leaf<small_p2>(2) + dag_leaf<big_p14>(14); }\n");
+    std::fs::write(d.join("t.cpp"), src).unwrap();
+    run(Command::new(kilnpp())
+        .args(["-std=c++26", "-freflection", "-S", "-emit-llvm", "-o", "t.ll", "t.cpp"])
+        .current_dir(&d));
+    let ll = std::fs::read_to_string(d.join("t.ll")).unwrap();
+    let defs: Vec<&str> =
+        ll.lines().filter(|l| l.starts_with("define ") && l.contains("@_Z8dag_leafI")).collect();
+    assert_eq!(defs.len(), 2, "expected 2 dag_leaf specializations:\n{ll}");
+    let under = defs
+        .iter()
+        .find(|l| l.contains("_ZTA"))
+        .unwrap_or_else(|| panic!("expected under-cap _ZTA specialization:\n{defs:?}"));
+    assert!(
+        under.starts_with("define linkonce_odr ") && under.contains(" comdat"),
+        "under-cap specialization should be linkonce_odr + comdat: {under}"
+    );
+    let over = defs
+        .iter()
+        .find(|l| l.contains("__kiln_const_"))
+        .unwrap_or_else(|| panic!("expected over-cap __kiln_const_ specialization:\n{defs:?}"));
+    assert!(
+        over.starts_with("define internal ") && !over.contains("comdat"),
+        "over-cap specialization should be internal without comdat: {over}"
+    );
+    let _ = std::fs::remove_dir_all(&d);
+}

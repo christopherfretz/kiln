@@ -74,6 +74,10 @@ pub struct AnonIds {
     /// Names carry no `abi_tag`, explicit or implicit
     /// ([`AnonIds::without_abi_tags`]).
     untagged: bool,
+    /// TU-local synthetic ids for unmangleable or over-cap frozen constant
+    /// objects (`PtrBase::Const`, WP-4293), keeping distinct internal
+    /// specializations apart within a TU without colliding.
+    const_objects: FxHashMap<ConstValueId, u32>,
 }
 
 impl AnonIds {
@@ -138,6 +142,19 @@ impl AnonIds {
     /// being unknown (spec/abi.md §8.15, WP-3903).
     pub fn take_unlaid_member_pointers(&mut self) -> Vec<DeclId> {
         std::mem::take(&mut self.unlaid_mptrs)
+    }
+
+    /// The TU-local synthetic id of an unmangleable or over-cap frozen
+    /// constant object `c`, assigning the next dense index on first use so
+    /// distinct objects never collide within a TU while repeated references
+    /// to the same object get the same name (WP-4293).
+    fn const_object_id(&mut self, c: ConstValueId) -> u32 {
+        if let Some(&n) = self.const_objects.get(&c) {
+            return n;
+        }
+        let n = u32::try_from(self.const_objects.len()).unwrap_or(u32::MAX);
+        self.const_objects.insert(c, n);
+        n
     }
 
     /// The id of class `d` (first declaration), assigning the next one
@@ -534,11 +551,12 @@ fn var_spec_pattern_has_internal_attr(ast: &Ast, from: DeclId) -> bool {
 
 /// Whether frozen constant object `c` (`PtrBase::Const`, e.g. P3491R3
 /// `define_static_array` / `define_static_string` / `define_static_object`)
-/// is externally visible: its type and embedded values are externally visible
-/// (matching `Vis::param_object`, WP-4293).
+/// is externally visible: it is structurally mangleable and its type and
+/// embedded values are externally visible (matching `Vis::param_object`,
+/// WP-4293).
 pub fn const_object_externally_visible(ast: &Ast, c: ConstValueId) -> bool {
     let mut v = Vis::new(ast);
-    v.ty(ast.consts.ty(c)) && v.value(c)
+    v.const_object_is_mangleable(c) && v.ty(ast.consts.ty(c)) && v.value(c)
 }
 
 /// Cap on the expanded `PtrBase::Const` / relocation tree size when
@@ -552,6 +570,68 @@ pub fn const_object_externally_visible(ast: &Ast, c: ConstValueId) -> bool {
 /// => 1 node).
 const MAX_CONST_OBJECT_MANGLE_NODES: usize = 4096;
 
+#[derive(Clone, Copy)]
+enum ConstMangleMemo {
+    InProgress,
+    Done(Option<usize>),
+}
+
+/// Memoized expanded relocation-tree node count for frozen constant object
+/// `value`: `Some(n)` when structurally mangleable with `n <=
+/// MAX_CONST_OBJECT_MANGLE_NODES`, `None` when unmangleable, cyclic, too deep,
+/// or over the cap. Shared between [`const_object_is_mangleable`] and
+/// [`Vis::const_object_is_mangleable`] so linkage checks stay linear on shared
+/// constant DAGs.
+fn const_object_mangle_nodes(
+    ast: &Ast,
+    value: ConstValueId,
+    depth: u32,
+    memo: &mut FxHashMap<ConstValueId, ConstMangleMemo>,
+) -> Option<usize> {
+    if depth > 64 {
+        return None;
+    }
+    if let Some(st) = memo.get(&value) {
+        return match *st {
+            ConstMangleMemo::InProgress => None,
+            ConstMangleMemo::Done(r) => r,
+        };
+    }
+    memo.insert(value, ConstMangleMemo::InProgress);
+    let res = match ast.consts.get(value) {
+        ConstValue::Scalar(Scalar::Pointer { base, .. }) => match base {
+            PtrBase::Decl(_) | PtrBase::Function(_) | PtrBase::TypeInfo(_) => Some(1),
+            PtrBase::Temporary(t) => ast.holding_object(t).is_some().then_some(1),
+            PtrBase::Const(inner) => const_object_mangle_nodes(ast, inner, depth + 1, memo)
+                .map(|n| n.saturating_add(1))
+                .filter(|&n| n <= MAX_CONST_OBJECT_MANGLE_NODES),
+            PtrBase::StringLit { .. }
+            | PtrBase::Label { .. }
+            | PtrBase::LabelDiff { .. }
+            | PtrBase::Absolute => None,
+        },
+        ConstValue::Aggregate(img) => {
+            let mut total = 1usize;
+            let mut ok = true;
+            for r in img.relocs {
+                let Some(n) = const_object_mangle_nodes(ast, r.value, depth + 1, memo) else {
+                    ok = false;
+                    break;
+                };
+                total = total.saturating_add(n);
+                if total > MAX_CONST_OBJECT_MANGLE_NODES {
+                    ok = false;
+                    break;
+                }
+            }
+            ok.then_some(total)
+        }
+        ConstValue::Scalar(_) => Some(1),
+    };
+    memo.insert(value, ConstMangleMemo::Done(res));
+    res
+}
+
 /// Whether frozen constant object `c` (`PtrBase::Const`) can be mangled as an
 /// Itanium `_ZTA` template parameter object: every embedded pointer has a
 /// mangleable base (`Decl`, `Function`, `TypeInfo`, holding `Temporary`, or
@@ -562,61 +642,8 @@ const MAX_CONST_OBJECT_MANGLE_NODES: usize = 4096;
 /// `__builtin_source_location()`'s `__impl` struct, which lowers to a private
 /// `.constant` global, WP-4293) or exponentially-expanding constant DAGs.
 pub fn const_object_is_mangleable(ast: &Ast, c: ConstValueId) -> bool {
-    enum State {
-        InProgress,
-        Done(Option<usize>),
-    }
-    fn walk(
-        ast: &Ast,
-        value: ConstValueId,
-        depth: u32,
-        memo: &mut FxHashMap<ConstValueId, State>,
-    ) -> Option<usize> {
-        if depth > 64 {
-            return None;
-        }
-        if let Some(st) = memo.get(&value) {
-            return match *st {
-                State::InProgress => None,
-                State::Done(r) => r,
-            };
-        }
-        memo.insert(value, State::InProgress);
-        let res = match ast.consts.get(value) {
-            ConstValue::Scalar(Scalar::Pointer { base, .. }) => match base {
-                PtrBase::Decl(_) | PtrBase::Function(_) | PtrBase::TypeInfo(_) => Some(1),
-                PtrBase::Temporary(t) => ast.holding_object(t).is_some().then_some(1),
-                PtrBase::Const(inner) => walk(ast, inner, depth + 1, memo)
-                    .map(|n| n.saturating_add(1))
-                    .filter(|&n| n <= MAX_CONST_OBJECT_MANGLE_NODES),
-                PtrBase::StringLit { .. }
-                | PtrBase::Label { .. }
-                | PtrBase::LabelDiff { .. }
-                | PtrBase::Absolute => None,
-            },
-            ConstValue::Aggregate(img) => {
-                let mut total = 1usize;
-                let mut ok = true;
-                for r in img.relocs {
-                    let Some(n) = walk(ast, r.value, depth + 1, memo) else {
-                        ok = false;
-                        break;
-                    };
-                    total = total.saturating_add(n);
-                    if total > MAX_CONST_OBJECT_MANGLE_NODES {
-                        ok = false;
-                        break;
-                    }
-                }
-                ok.then_some(total)
-            }
-            ConstValue::Scalar(_) => Some(1),
-        };
-        memo.insert(value, State::Done(res));
-        res
-    }
     let mut memo = FxHashMap::default();
-    walk(ast, c, 0, &mut memo).is_some()
+    const_object_mangle_nodes(ast, c, 0, &mut memo).is_some()
 }
 /// clang `Type::getLinkage` is externally visible, for the types kiln
 /// distinguishes: a type built from a class or enumeration without linkage
@@ -665,6 +692,7 @@ pub(super) struct Vis<'a> {
     sym_internal: FxHashMap<DeclId, VisMemo>,
     value_memo: FxHashMap<ConstValueId, VisMemo>,
     refl_memo: FxHashMap<ReflectionId, VisMemo>,
+    mangle_memo: FxHashMap<ConstValueId, ConstMangleMemo>,
     /// A class template specialization's template arguments are not
     /// consulted ([`type_has_external_linkage`]).
     spec_has_linkage: bool,
@@ -683,6 +711,7 @@ impl<'a> Vis<'a> {
             sym_internal: FxHashMap::default(),
             value_memo: FxHashMap::default(),
             refl_memo: FxHashMap::default(),
+            mangle_memo: FxHashMap::default(),
             spec_has_linkage: false,
             saw_cycle: false,
             #[cfg(test)]
@@ -913,6 +942,10 @@ impl<'a> Vis<'a> {
     /// declaration's, `&typeid(T)` the linkage of `T`; any other object
     /// without a declaration (a string literal, a frozen object) is internal,
     /// as clang's expression bases are.
+    fn const_object_is_mangleable(&mut self, c: ConstValueId) -> bool {
+        const_object_mangle_nodes(self.ast, c, 0, &mut self.mangle_memo).is_some()
+    }
+
     pub(super) fn value(&mut self, value: ConstValueId) -> bool {
         let ast = self.ast;
         match ast.consts.get(value) {
@@ -969,9 +1002,13 @@ impl<'a> Vis<'a> {
                 PtrBase::TypeInfo(t) => self.ty(t),
                 // A frozen constant object (`reflect_constant_array` /
                 // `reflect_constant_string`, P3491R3) mangles by its type and
-                // value (`_ZTA <value>`) identically across TUs, so its
-                // visibility is that of its type and embedded values (WP-4293).
-                PtrBase::Const(c) => self.ty(ast.consts.ty(c)) && self.value(c),
+                // value (`_ZTA <value>`) identically across TUs only when it is
+                // structurally mangleable within `MAX_CONST_OBJECT_MANGLE_NODES`;
+                // otherwise any specialization naming it stays internal (fails
+                // closed, WP-4293).
+                PtrBase::Const(c) => {
+                    self.const_object_is_mangleable(c) && self.ty(ast.consts.ty(c)) && self.value(c)
+                }
                 PtrBase::StringLit { .. }
                 | PtrBase::Label { .. }
                 | PtrBase::LabelDiff { .. }
@@ -1524,6 +1561,7 @@ pub fn mangle_param_object(ast: &Ast, anon: &mut AnonIds, d: DeclId) -> String {
 pub fn mangle_const_object(ast: &Ast, anon: &mut AnonIds, c: ConstValueId) -> String {
     let mut m = Mangler::new(ast, anon, "_ZTA");
     m.const_char_lits = true;
+    m.in_mangleable_const = true;
     let ty = const_object_type(ast, ast.consts.ty(c));
     m.value_arg(ty, c);
     m.out
@@ -1853,6 +1891,10 @@ struct Mangler<'a, 'b> {
     /// globals and GCC reflection literals, matching GCC 16.1 byte-for-byte,
     /// WP-4293).
     const_char_lits: bool,
+    /// Already inside a `const_entity` whose root passed
+    /// `const_object_is_mangleable`, so nested `PtrBase::Const` children do not
+    /// need to re-walk the relocation graph.
+    in_mangleable_const: bool,
     /// Unnamed local classes (canonical first `DeclId::raw` values) whose
     /// typedef/alias linkage name is suppressed while mangling this symbol
     /// (WP-4263): populated once from `ast.templates.anon_window_tags` for
@@ -1980,6 +2022,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
             active_requires: Vec::new(),
             cycle_hit: false,
             const_char_lits: false,
+            in_mangleable_const: false,
             suppressed: &[],
         }
     }
@@ -3656,15 +3699,27 @@ impl<'a, 'b> Mangler<'a, 'b> {
         self.encoding(d, Structor::Complete);
     }
 
-    /// `_ZTA <value>` for a frozen constant object (`PtrBase::Const`, e.g.
-    /// a `reflect_constant_array` / `define_static_array` /
+    /// `_ZTA <value>` for a mangleable frozen constant object (`PtrBase::Const`,
+    /// e.g. a `reflect_constant_array` / `define_static_array` /
     /// `define_static_string` object, P3491R3), matching Itanium C++ ABI
     /// template-parameter-object mangling and sharing this symbol's
-    /// substitutions (WP-4293).
+    /// substitutions (WP-4293). Unmangleable or over-cap objects receive a
+    /// distinct TU-local synthetic entity name (`_Z<len>__kiln_const_<n>`) so
+    /// distinct internal specializations never collide within a TU.
     fn const_entity(&mut self, c: ConstValueId) {
-        self.out.push_str("_ZTA");
-        let ty = const_object_type(self.ast, self.ast.consts.ty(c));
-        self.value_in_arg(ty, c, true);
+        if self.in_mangleable_const || const_object_is_mangleable(self.ast, c) {
+            let prev = self.in_mangleable_const;
+            self.in_mangleable_const = true;
+            self.out.push_str("_ZTA");
+            let ty = const_object_type(self.ast, self.ast.consts.ty(c));
+            self.value_in_arg(ty, c, true);
+            self.in_mangleable_const = prev;
+        } else {
+            use std::fmt::Write as _;
+            let n = self.anon.const_object_id(c);
+            let tag = format!("__kiln_const_{n}");
+            let _ = write!(self.out, "_Z{}{tag}", tag.len());
+        }
     }
 
     /// Whether `obj` (a `PtrBase::Const` object's cv-unqualified stored
@@ -3729,9 +3784,10 @@ impl<'a, 'b> Mangler<'a, 'b> {
             }
             // A frozen constant object (`reflect_constant_array` /
             // `reflect_constant_string`, P3491R3) mangles as a template
-            // parameter object `_ZTA <value>` (WP-4293) when its relocation
-            // tree is mangleable and bounded.
-            PtrBase::Const(c) if const_object_is_mangleable(ast, c) => PtrEntity::Const(c),
+            // parameter object `_ZTA <value>` (WP-4293), or as a distinct
+            // TU-local synthetic entity (`const_entity`) when unmangleable or
+            // over-cap (matching `Vis::compute_value`'s internal linkage).
+            PtrBase::Const(c) => PtrEntity::Const(c),
             PtrBase::TypeInfo(t) => {
                 self.out.push_str(if top { "X" } else { "" });
                 self.out.push_str(if is_ref { "ti" } else { "adti" });
