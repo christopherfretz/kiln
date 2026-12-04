@@ -1261,16 +1261,48 @@ impl Sema<'_, '_> {
     /// the specialization `tmpl` is a member of when it is an
     /// instantiated member template ([temp.mem]), else retained.
     pub(crate) fn base_levels(&self, tmpl: DeclId) -> MultiLevelArgs {
-        if self.inst_template(tmpl) != tmpl {
-            let mut c = Some(self.inst_lexical_class(tmpl));
-            while let Some(x) = c.filter(|&x| self.kind_of(x) == DeclKind::CXXRecord) {
-                if let Some((_, a)) = self.spec_args(x) {
-                    return a;
-                }
-                c = self.ast.decls.get(x).ctx();
-            }
+        if self.inst_template(tmpl) != tmpl
+            && let Some(args) = self.enclosing_specialization_levels(tmpl)
+        {
+            return args;
         }
         Self::outer_levels(tmpl, self.template_param_depth(self.head_template(tmpl)))
+    }
+
+    /// The argument levels of the nearest enclosing class specialization.
+    fn enclosing_specialization_levels(&self, tmpl: DeclId) -> Option<MultiLevelArgs> {
+        let mut c = Some(self.inst_lexical_class(tmpl));
+        while let Some(x) = c.filter(|&x| self.kind_of(x) == DeclKind::CXXRecord) {
+            if let Some((_, args)) = self.spec_args(x) {
+                return Some(args);
+            }
+            c = self.ast.decls.get(x).ctx();
+        }
+        None
+    }
+
+    /// A deferred exception specification or inherited default uses the
+    /// in-class declaration's original expression. Its template parameters
+    /// are still at the corresponding depths, even when the specialized
+    /// member template's own definition uses just its own arguments.
+    pub(crate) fn deferred_signature_levels(
+        &self,
+        tmpl: DeclId,
+        pattern: DeclId,
+        args: &mut MultiLevelArgs,
+    ) {
+        let Some(generated) = self.templated_function(self.ast.first(tmpl)) else { return };
+        if generated == pattern || self.signature_source(generated) != pattern {
+            return;
+        }
+        let Some(written) = self.ast.described_template(pattern) else { return };
+        let depth = usize::from(self.template_param_depth(written));
+        if let Some(mut enclosing) = self.enclosing_specialization_levels(tmpl)
+            && args.depth() + enclosing.depth() == depth + 1
+        {
+            enclosing.levels.append(&mut args.levels);
+            *args = enclosing;
+        }
     }
 
     /// The context of instantiated member template `tmpl` whose

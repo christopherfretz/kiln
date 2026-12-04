@@ -113,7 +113,8 @@ use locs::{FileRec, LocTable, SlocRec};
 /// Version 136 (WP-4290) records whether a namespace-scope anonymous union
 /// object was declared `static`.
 /// Version 137 (WP-4306) carries `availability` attributes (`Op::Avail`).
-pub(crate) const IMAGE_VERSION: u32 = 137;
+/// Version 138 (WP-4231) carries ordered leading return type locations.
+pub(crate) const IMAGE_VERSION: u32 = 138;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
@@ -2354,9 +2355,9 @@ fn same_kind(a: &Payload, b: &Payload) -> bool {
     }
 }
 
-/// Decodes the file table and the location records (S7), and checks
-/// them ([`locs::validate`]).
-fn decode_locs(r: &mut Rd<'_>, img: &mut Image) -> Res<()> {
+/// Decodes and validates the file and location tables (S7), returning
+/// their location record bases ([`locs::validate`]).
+fn decode_locs(r: &mut Rd<'_>, img: &mut Image) -> Res<Vec<u32>> {
     let n = r.count(21)?;
     img.files = Vec::with_capacity(n);
     for _ in 0..n {
@@ -2408,7 +2409,7 @@ fn decode_locs(r: &mut Rd<'_>, img: &mut Image) -> Res<()> {
         img.slocs.push(s);
     }
     match locs::validate(&img.files, &img.slocs) {
-        Ok(_) => Ok(()),
+        Ok(bases) => Ok(bases),
         Err(why) => bad(why),
     }
 }
@@ -2432,6 +2433,7 @@ fn decode_with(bytes: &[u8], want_refs: bool) -> Res<Image> {
     img.kw = r.u32()?;
     img.name_loc = r.u32()?;
     img.preamble = r.u32()?;
+    let mut loc_bases = Vec::new();
     for which in 0..2 {
         let n = r.count(4)?;
         let mut v = Vec::with_capacity(n);
@@ -2448,7 +2450,7 @@ fn decode_with(bytes: &[u8], want_refs: bool) -> Res<Image> {
                     _ => return bad("a gated name out of range"),
                 }
             }
-            decode_locs(&mut r, &mut img)?;
+            loc_bases = decode_locs(&mut r, &mut img)?;
         } else {
             img.pnames = v;
         }
@@ -2607,6 +2609,7 @@ fn decode_with(bytes: &[u8], want_refs: bool) -> Res<Image> {
     img.cons = constraints::decode_constraints(&mut r)?;
     img.reqs = requires::decode_requires(&mut r)?;
     img.written = written::decode_written(&mut r)?;
+    written::validate_leading_type_offsets(&img, &loc_bases)?;
     img.nested = written::decode_nested(&mut r)?;
     img.lexterns = localexterns::decode_local_externs(&mut r)?;
     img.explinsts = explinst::decode_explicit_insts(&mut r)?;
@@ -5451,7 +5454,7 @@ impl Writer<'_, '_, '_> {
         self.explicit_inst_qualifiers()?;
         self.spec_written_args()?;
         self.explicit_inst_types()?;
-        self.written_section();
+        self.written_section()?;
         self.fp_inits();
         self.extents_section()?;
         self.clauses_section();

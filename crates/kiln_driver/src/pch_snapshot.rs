@@ -302,9 +302,11 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// reflection values and the `TypeContext::reflection_arg_keys` map of
 /// witness-free template arguments (WP-4171).
 /// version 249 (batch50 on top of 248): new pragma diagnostic IDs
-/// (WP-4072: `parse_numeric_udl`, `parse_pragma_max_tokens_*`).
-/// WP-4096: the `-Wnon-c-typedef-for-linkage` diagnostic IDs.
-/// (WP-4386: transient `Sema::pending_friend_cmp`.)
+/// (WP-4072: `parse_numeric_udl`, `parse_pragma_max_tokens_*`); the
+/// `-Wnon-c-typedef-for-linkage` diagnostic IDs (WP-4096); the transient
+/// `Sema::pending_friend_cmp` (WP-4386); ordered leading return type
+/// locations and the written signature source of a specialized member
+/// function template (WP-4231).
 pub(crate) const FORMAT_VERSION: u32 = 249;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;

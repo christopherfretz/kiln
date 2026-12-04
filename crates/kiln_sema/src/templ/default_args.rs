@@ -63,7 +63,8 @@ impl Sema<'_, '_> {
         // with: `f` itself (a function template specialization), or the
         // class template specialization `f` is a member of.
         let (entity, args, pairs, frame_args) = if self.is_function_spec(f) {
-            let Some((tmpl, args)) = self.spec_args(f) else { return false };
+            let Some((tmpl, mut args)) = self.spec_args(f) else { return false };
+            self.deferred_signature_levels(tmpl, pat, &mut args);
             let pairs = self.inst_context_pairs(self.spec_pairs_ctx(f, tmpl));
             let fa = self.ast.spec_info(f).map(|(_, i)| i.args);
             (f, args, pairs, fa)

@@ -128,7 +128,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 246)
+u32 FORMAT_VERSION                      little-endian (now 248)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -208,6 +208,15 @@ Version 248 (WP-4307) adds the class-C subject diagnostic ids
 carries (WP-4171) the reflected typedef alignment in the constant value's
 second payload word and the map of canonical template argument values in
 `TypeContext`.
+
+Version 249 (batch50) carries the new pragma diagnostic ids (WP-4072:
+`parse_numeric_udl`, `parse_pragma_max_tokens_*`), the
+`-Wnon-c-typedef-for-linkage` diagnostic ids (WP-4096), the transient
+`Sema::pending_friend_cmp` (WP-4386), and (WP-4231) the ordered dependent
+name locations in a function's leading return type, including
+macro-expansion locations, and the link from an explicitly specialized
+member function template's generated first declaration to its written
+in-class signature (spec/ast.md §18.9.4).
 
 ### SCHEMA_HASH and SHAPE_HASH
 

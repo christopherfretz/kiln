@@ -1754,6 +1754,7 @@ the rows that must be MERGED first; rows with the same needs run in parallel.
 | WP-4399 | written-refs verifier coverage round 2 (module producers, T::template friend fault, elaborated-row pins, spec) | WP-4391 | done (#1215) |
 | WP-4193 | record exact written-reference rows for repeated types in partial-specialization arguments | WP-4192 | done (#1149) |
 | WP-4212 | record current-instantiation member names in out-of-line leading return types, variable types, and decltype operands | WP-4192 | done (#1154) |
+| WP-4231 | written references: account for every repeated dependent type in a leading return type | WP-4212 | done (#1161) |
 | WP-4377 | written refs: a member *variable* template specialization (`template<> template<class U> P<U::Y,U::Z,U::Y> C<Input>::vt`) drops one repeated in-class name silently (no row, no miss); the source link is recorded only for functions (spec.rs) | WP-4231 | open |
 | WP-4378 | written refs: module declaration images drop repeated names inside a function parameter type (`template<class U> void fp(P<U::Z,U::Z,U::Z>)` → 1 of 3 rows, no miss; replay 3/3); likely parameter `begin_loc` not carried (only template type params) | WP-4231 | open |
 | WP-4245 | checkable completeness account for substitution keys (stage 1: parse-time region spans, close accounting with multi-reach checking, `EmptySweep` not-reached marks, probe truncation, key-scoped misses, explicit delegation & member-partial `outer_bound` records, PCH 241 / BMI 134 carriage, differential verifier checks 1–3, and census tool) | WP-4193 | in progress |

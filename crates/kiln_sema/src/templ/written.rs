@@ -9,9 +9,31 @@
 //! `TypeLoc` per occurrence and reports at the name).
 
 use kiln_ast::ids::{DeclId, NnsId, QualType, TemplateNameId};
-use kiln_source::{Loc, Span};
+use kiln_ast::written_refs::{REF_DEPENDENT, RefRole};
+use kiln_source::{Loc, SourceManager, Span, fx::FxHashSet};
+use std::cmp::Ordering;
 
 use crate::Sema;
+
+/// Order within one written construct, including nested macro arguments.
+pub(crate) fn token_cmp(sm: &SourceManager, left: Loc, right: Loc) -> Ordering {
+    if left == right || sm.entry_bounds(left).is_some_and(|(lo, hi)| lo <= right && right <= hi) {
+        return left.cmp(&right);
+    }
+    let file_order = kiln_ast::decl_order::tu_cmp(sm, left, right);
+    if !file_order.is_eq() {
+        return file_order;
+    }
+    let expansion_path = |mut at| {
+        let mut path = vec![at];
+        while let Some(info) = sm.expansion_info(at) {
+            at = info.expansion.lo;
+            path.push(at);
+        }
+        path
+    };
+    expansion_path(left).iter().rev().cmp(expansion_path(right).iter().rev())
+}
 
 /// Which occurrence of a dependent name a declaration-level substitution
 /// means, relative to a bound in the declaration (§5.8): the declared
@@ -23,6 +45,8 @@ use crate::Sema;
 pub(crate) enum WrittenSide {
     /// The nearest occurrence at or before the bound.
     Before,
+    /// The next occurrence in the function's leading return type.
+    Leading(DeclId),
     /// The nearest occurrence at or after the bound.
     After,
     /// The next occurrence inside an alignment specifier, in expansion order.
@@ -87,6 +111,72 @@ pub(crate) enum WrittenKey {
 }
 
 impl Sema<'_, '_> {
+    pub(crate) fn note_leading_type_locs(
+        &mut self,
+        function: DeclId,
+        range: std::ops::Range<usize>,
+        returned: &[std::ops::Range<usize>],
+    ) {
+        let refs = &self.ast.written_refs;
+        if range.is_empty() && returned.is_empty() {
+            return;
+        }
+        // Parsing a member pointer finishes the inner declarator before
+        // adding the qualifier's range to this list.
+        let mut returned = returned.to_vec();
+        returned.sort_unstable_by_key(|r| r.start);
+        let names = || {
+            std::iter::once(range.clone())
+                .chain(returned.iter().cloned())
+                .flat_map(|range| refs.iter_range(range))
+        };
+        // An alias can have dependent arguments even when the function's
+        // canonical return type is already concrete.
+        if !names().any(|(_, row)| row.role == RefRole::Type && row.flags & REF_DEPENDENT != 0) {
+            return;
+        }
+        let mut seen = FxHashSet::default();
+        let locs = names()
+            .filter(|(_, r)| matches!(r.role, RefRole::Type | RefRole::Template | RefRole::Nns))
+            .map(|(id, _)| refs.name_lo(id))
+            .filter(|&loc| loc.is_valid() && seen.insert(loc))
+            .collect::<Vec<_>>();
+        if !locs.is_empty() {
+            self.templ.leading_type_locs.insert(function, locs);
+        }
+    }
+
+    /// The written function that supplied this pattern's leading type.
+    pub(crate) fn leading_type_source(&self, mut function: DeclId) -> Option<DeclId> {
+        if self.templ.leading_type_locs.is_empty() {
+            return None;
+        }
+        for _ in 0..64 {
+            if self.templ.leading_type_locs.contains_key(&function) {
+                return Some(function);
+            }
+            function = self
+                .templ
+                .specialized_signature_sources
+                .get(&function)
+                .copied()
+                .or_else(|| self.ast.instantiated_from(function))?;
+        }
+        None
+    }
+
+    /// The declaration that supplies the written signature of `function`.
+    /// A written redeclaration contributes its own signature.
+    pub(crate) fn signature_source(&self, mut function: DeclId) -> DeclId {
+        for _ in 0..64 {
+            let Some(&source) = self.templ.specialized_signature_sources.get(&function) else {
+                break;
+            };
+            function = source;
+        }
+        function
+    }
+
     /// Extends translation-unit order with positions inside an expansion.
     /// Two uses of one macro argument have different positions in the
     /// replacement list, even with the same spelling.
@@ -265,7 +355,7 @@ impl Sema<'_, '_> {
             && let Some(v) = self.templ.written_locs.get(&key)
         {
             let found = match sc.side {
-                WrittenSide::Before => {
+                WrittenSide::Before | WrittenSide::Leading(_) => {
                     v.partition_point(|&l| l <= sc.bound).checked_sub(1).and_then(|i| v.get(i))
                 }
                 WrittenSide::After => v

@@ -7003,9 +7003,27 @@ a separate table: the main table keeps one entry per written name.
   qualifier component itself resolves at definition time while the final
   member name remains dependent and links its rebuilt node to the
   original out-of-line occurrence so later substitution records its
-  outcome at that occurrence. Repeated occurrences of one rebuilt type in
-  the leading type report a miss at substitution when the occurrence rule
-  cannot distinguish them.
+  outcome at that occurrence. When a leading return type has dependent type names,
+  its base type specifier and declarator parts of the returned type
+  keep their written names' raw locations in order (WP-4231).
+  Substitution advances through the matching occurrences
+  for each type, including when a macro supplies their spelling or the
+  enclosing alias has a concrete canonical type. Exiting a
+  requires-expression skips any of its requirements that substitution
+  did not reach. A concrete resolution whose occurrence has no pattern
+  link records a miss at that occurrence.
+  When `template<> template<class U>` specializes a member function
+  template, its generated first declaration retains a link to the
+  in-class signature.
+  Substitution uses that signature's written return or conversion type
+  and parameter locations. An exception specification or inherited
+  default uses its original expression and the argument levels of that
+  declaration. Constraints are recorded where substitution or
+  satisfaction evaluates them. A parameter the substituted signature
+  cannot associate with a written parameter produces a miss at its
+  location when a dependent name resolves there.
+  **Not covered yet.** Member variable template specializations can
+  silently drop repeated names from the in-class declaration (WP-4377).
   A client that relies on "no rows, never substituted" refuses or falls
   back to a conservative answer when `spec_misses()` is not empty.
   A miss identifies the affected specialization or written template and

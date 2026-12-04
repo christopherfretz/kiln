@@ -282,7 +282,7 @@ pub struct DeclSpec {
     /// The type of a [`TypeSpecKind::Named`] specifier.
     pub named: Option<QualType>,
     /// Written references from the base type specifier of a file-scope
-    /// declaration, for a later rebuild in the current instantiation.
+    /// or member declaration.
     pub type_specifier_refs: std::ops::Range<usize>,
     /// The name of a dependent elaborated-type-specifier (`Member` in
     /// `class A<T>::Member`): where a [temp.friend]/5 friend is reported.
@@ -833,6 +833,9 @@ pub struct Declarator {
     /// The operators, innermost (closest to the name) first; the type is
     /// built from the last.
     pub chunks: Vec<Chunk>,
+    /// The written-reference ranges of declarator chunks in a leading
+    /// return type, apart from its base type specifier.
+    pub returned_type_refs: Vec<std::ops::Range<usize>>,
     /// The width of a bit-field member.
     pub bit_width: Option<ExprId>,
     /// Attributes appertaining to the declarator.
@@ -1145,6 +1148,7 @@ impl Declarator {
             qualifier: None,
             qualifier_nns: None,
             chunks: Vec::new(),
+            returned_type_refs: Vec::new(),
             bit_width: None,
             attrs: Vec::new(),
             loc,

@@ -90,6 +90,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 - A skipped type pattern contributes no written-reference rows. Later uses
   of the same type retain their own written locations.
 
+### Fixed (WP-4231)
+
+- Substitution records repeated dependent names in a leading return type
+  at each written occurrence, including macro expansions.
+  A missing pattern link reports a miss at the corresponding token.
+
 ### Fixed (WP-4392)
 
 - `respell_admissible` can keep unqualified explicit specializations in

@@ -1219,7 +1219,8 @@ impl Parser<'_, '_> {
         // decl-specifier: (its position, the token index after it, its
         // attributes).
         let mut trailing: Option<(Loc, usize, Vec<AttrId>)> = None;
-        let record_type_refs = ctx == DeclaratorContext::File && self.s.records_written_refs();
+        let record_type_refs = matches!(ctx, DeclaratorContext::File | DeclaratorContext::Member)
+            && self.s.records_written_refs();
         let mut before_specifier = (None, self.s.ast.written_refs.len());
         loop {
             if record_type_refs {
@@ -3956,9 +3957,11 @@ impl Parser<'_, '_> {
         rest: fn(&mut Self, &mut Declarator),
     ) {
         let loc = self.loc();
+        let written_start = self.s.ast.written_refs.len();
         let saved = self.s.set_entering_context(false);
         let qual = self.parse_nested_name_nns();
         self.s.set_entering_context(saved);
+        let written_end = self.s.ast.written_refs.len();
         let qual = match qual {
             Ok(Some(q)) if self.pos() == star => Some(q),
             _ => {
@@ -3983,6 +3986,11 @@ impl Parser<'_, '_> {
         d.attrs.append(&mut self.chunk_decl_attrs);
         rest(self, d);
         d.push_chunk(Chunk::MemberPointer { qual, quals, loc, star: star_loc }, nulls);
+        if written_start < written_end
+            && matches!(d.chunks.first(), Some(Chunk::Function { trailing: None, .. }))
+        {
+            d.returned_type_refs.push(written_start..written_end);
+        }
     }
 
     /// Attributes appertaining to a type, after a ptr-operator or an
@@ -4500,6 +4508,8 @@ impl Parser<'_, '_> {
     /// or parenthesized declarator ([dcl.array], [dcl.fct]).
     fn parse_declarator_suffixes(&mut self, d: &mut Declarator, abstract_ok: bool) {
         loop {
+            let start = matches!(d.chunks.first(), Some(Chunk::Function { trailing: None, .. }))
+                .then(|| self.s.ast.written_refs.len());
             if self.at(Punct::LSquare) && !self.at_cxx11_attr() {
                 let open = self.bump().span.lo;
                 self.parse_bracket_quals(d, open);
@@ -4512,6 +4522,12 @@ impl Parser<'_, '_> {
                     if size.is_none() {
                         d.invalid = true;
                         self.skip_until(&[Punct::RSquare], false, false);
+                    }
+                }
+                if let Some(start) = start {
+                    let end = self.s.ast.written_refs.len();
+                    if start < end {
+                        d.returned_type_refs.push(start..end);
                     }
                 }
                 self.expect_closing(Punct::RSquare, Punct::LSquare, open);
@@ -4554,6 +4570,12 @@ impl Parser<'_, '_> {
                     ambiguous = amb;
                 }
                 self.parse_function_suffix(d, ambiguous);
+                if let Some(start) = start {
+                    let end = self.s.ast.written_refs.len();
+                    if start < end {
+                        d.returned_type_refs.push(start..end);
+                    }
+                }
                 // [dcl.fct]/1: an attribute-specifier-seq after the
                 // parameter clause appertains to the function type.
                 // GNU attributes after it are the declarator's (parsed
