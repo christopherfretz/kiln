@@ -1,4 +1,4 @@
-//! Requires-expressions (spec/sema-templates.md §8.6, [expr.prim.req]):
+//! Requires-expressions (spec/sema-templates.md §8.5, [expr.prim.req]):
 //! the requirements are substituted in order, each in a SFINAE context,
 //! and checking stops at the first that fails
 //! ([expr.prim.req.general]/5). The result is a non-dependent
@@ -479,7 +479,6 @@ impl Substituter<'_, '_, '_> {
                     };
                     return Some(Requirement::Compound { expr: x, noexcept, constraint: c });
                 }
-                let done = Some(Requirement::Compound { expr: x, noexcept, constraint });
                 if let Some(at) = noexcept
                     && self.sema.can_throw(x)
                 {
@@ -498,7 +497,7 @@ impl Substituter<'_, '_, '_> {
                         .then_some(done)
                         .flatten();
                 }
-                done
+                Some(Requirement::Compound { expr: x, noexcept, constraint })
             }
             Requirement::Nested(e) => {
                 let loc = self.sema.begin_loc(e);
@@ -624,33 +623,23 @@ impl Substituter<'_, '_, '_> {
             return true;
         };
         let loc = n.loc();
-        let written: Vec<TemplateArg> = self.sema.ast.types.args(l).to_vec();
-        let xn = *self.sema.ast.exprs.get(x);
-        let ty = match xn.value_category() {
-            ValueCategory::LValue => self.sema.ast.types.lvalue_ref_to(xn.ty()),
-            ValueCategory::XValue => self.sema.ast.types.rvalue_ref_to(xn.ty()),
-            ValueCategory::PRValue => xn.ty(),
-        };
-        let sub = |s: &mut Self| -> Option<ExprId> {
-            let mut args = Vec::with_capacity(written.len());
-            args.push(TemplateArg::ty(ty));
-            // A pack expansion among them (`-> C<P...>`) expands to its
-            // elements (§7.2).
-            for &a in written.iter().skip(1) {
-                match s.expand_arg(a, loc) {
-                    Ok(Some(xs)) => args.extend(xs),
-                    Ok(None) => args.push(s.template_arg(a, loc).ok()?),
-                    Err(SubstFail) => return None,
-                }
+        // Failure to substitute the type-constraint is a failure of this
+        // requirement ([expr.prim.req.general]/5). An enclosing deduction
+        // trap must still be able to use the resulting Boolean value.
+        let resolved = self.sfinae_as(FrameKind::RequirementInstantiation, body, loc, |s| {
+            s.subst_return_type_constraint(concept, l, x, loc).ok()
+        });
+        let (e, args) = match resolved {
+            Some((Some(formed), Ok(()))) => formed,
+            Some((_, captured)) => {
+                let first = captured.err().flatten();
+                let text = self.sema.expr_text(c);
+                recs.push(invalid_record(self.sema, first.as_ref(), loc, text));
+                return false;
             }
-            let list = s.sema.ast.types.arg_list(&args);
-            s.sema.build_concept_id(concept, list, &[], loc).ok()
+            None => return false,
         };
-        let Some((Some(e), Ok(()))) =
-            self.sfinae_as(FrameKind::RequirementInstantiation, body, loc, sub)
-        else {
-            return false;
-        };
+        let e = self.sema.finish_concept_id(concept, e, args, loc);
         if self.sema.ast.exprs.satisfied(e) != Some(false) {
             return true;
         }
@@ -663,6 +652,36 @@ impl Substituter<'_, '_, '_> {
             nested,
         });
         false
+    }
+
+    /// Forms the concept-id with the operand's `decltype((E))` as its
+    /// invented first argument, then substitutes the written arguments.
+    fn subst_return_type_constraint(
+        &mut self,
+        concept: DeclId,
+        l: ArgListId,
+        x: ExprId,
+        loc: Loc,
+    ) -> SubstResult<(ExprId, Option<ArgListId>)> {
+        let written: Vec<TemplateArg> = self.sema.ast.types.args(l).to_vec();
+        let xn = *self.sema.ast.exprs.get(x);
+        let ty = match xn.value_category() {
+            ValueCategory::LValue => self.sema.ast.types.lvalue_ref_to(xn.ty()),
+            ValueCategory::XValue => self.sema.ast.types.rvalue_ref_to(xn.ty()),
+            ValueCategory::PRValue => xn.ty(),
+        };
+        let mut args = Vec::with_capacity(written.len());
+        args.push(TemplateArg::ty(ty));
+        // A pack expansion among them (`-> C<P...>`) expands to its
+        // elements (§7.2).
+        for &a in written.iter().skip(1) {
+            match self.expand_arg(a, loc)? {
+                Some(xs) => args.extend(xs),
+                None => args.push(self.template_arg(a, loc)?),
+            }
+        }
+        let list = self.sema.ast.types.arg_list(&args);
+        self.sema.form_concept_id(concept, list, &[], loc).map_err(|()| SubstFail)
     }
 }
 

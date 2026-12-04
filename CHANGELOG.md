@@ -220,6 +220,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   union's, [class.dtor]/7.2.2), in code generation and constant evaluation,
   as clang and GCC do. An anonymous struct without them still follows P3074.
 
+### Fixed (WP-4274)
+
+- A substitution failure in a compound requirement's return-type
+  constraint produces a `false` requires-expression that can match a
+  partial specialization's Boolean template argument.
+
 ### Fixed (WP-4255, WP-4256)
 
 - Partial-specialization template template parameter checks (`WP-4255`):
