@@ -361,6 +361,11 @@ pub(crate) struct Cg<'a> {
     pub anon: mangle::AnonIds,
     /// Dynamic initialization of static-storage variables.
     pub gi: crate::global_init::GlobalInits,
+    /// Dynamic global variable initializers deferred in a named module unit
+    /// until after top-level declarations and before `emit_deferred`, matching
+    /// clang's `$_N` lambda ordinal assignment in module units (WP-4144).
+    /// `None` in non-module units or once flushed.
+    module_deferred_var_inits: Option<Vec<(DeclId, GlobalId, bool)>>,
     /// TBAA node caches (`!tbaa`, `!tbaa.struct`).
     pub tbaa: crate::tbaa::TbaaCache,
     /// `annotate` attribute state (WP-1113).
@@ -524,6 +529,10 @@ impl<'a> Cg<'a> {
             diags: Vec::new(),
             f: Fx::empty(),
             gi: crate::global_init::GlobalInits::default(),
+            module_deferred_var_inits: (opts.clang_compat >= 22
+                && ast.modules.active
+                && ast.modules.units.first().is_some_and(|u| u.kind.is_named()))
+            .then(Vec::new),
             cov: crate::coverage::records::CovModule::default(),
             anon: mangle::AnonIds::with_reflection_mangling(opts.reflection_mangling)
                 .with_clang_compat(opts.clang_compat),
@@ -651,6 +660,11 @@ impl<'a> Cg<'a> {
         self.emit_key_function_vtables()?;
         self.emit_end_of_tu_instantiations()?;
         self.emit_remaining_local_inline_defs()?;
+        if let Some(inits) = self.module_deferred_var_inits.take() {
+            for (d, g, perform) in inits {
+                self.emit_var_init_fn(d, g, perform)?;
+            }
+        }
         self.emit_deferred()?;
         if !self.imported_explicit_vtables.is_empty() {
             self.emit_imported_explicit_vtables()?;
@@ -1992,16 +2006,18 @@ impl<'a> Cg<'a> {
         }
         ast.redecls_of(first).find(|&r| {
             let n = ast.decls.get(r);
+            let defines = ast.is_var_definition(r)
+                || ast.spec_info(r).is_some_and(|(_, i)| {
+                    i.kind == SpecKind::ImplicitInstantiation && !ast.is_in_class_static(i.from)
+                });
             !n.has(DeclFlags::INVALID)
                 && !n.has(DeclFlags::DEPENDENT_CTX)
                 && (self.discardable_var(r) || !self.owned_by_imported_unit(r))
-                && ast.decls.var(r).is_some_and(|v| {
-                    let is_var_tmpl_spec =
-                        matches!(v.templ.get(), Some((TemplLinkKind::Specialization, _)));
-                    (ast.is_var_definition(r) || is_var_tmpl_spec)
-                        && (v.init.is_some() || (ast.is_in_class_static(r) && v.spec.is_inline()))
-                        && !matches!(v.templ.get(), Some((TemplLinkKind::Pattern, _)))
-                })
+                && defines
+                && ast
+                    .decls
+                    .var(r)
+                    .is_some_and(|v| !matches!(v.templ.get(), Some((TemplLinkKind::Pattern, _))))
         })
     }
 
@@ -4459,7 +4475,12 @@ impl<'a> Cg<'a> {
         self.add_global_annotations(d, gval(g))?;
         self.note_used_attrs(d, gval(g));
         if needs_init || needs_dtor {
-            self.emit_var_init_fn(d, g, needs_init)?;
+            if let Some(q) = &mut self.module_deferred_var_inits {
+                q.push((d, g, needs_init));
+                self.reserve_module_var_init_slot(first, d);
+            } else {
+                self.emit_var_init_fn(d, g, needs_init)?;
+            }
         }
         self.di_global_var(d, g);
         Ok(())

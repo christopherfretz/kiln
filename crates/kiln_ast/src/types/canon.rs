@@ -726,7 +726,14 @@ impl TypeContext {
                     && cinfo == info
                     && cexc == exc
                     && extra_flags == TypeFlags::NONE;
-                (!same).then(|| Self::uq(ctx.function(cret, &cparams, cinfo, cexc)))
+                (!same).then(|| {
+                    let c = Self::uq(ctx.function(cret, &cparams, cinfo, cexc));
+                    if let ExcSpec::NoexceptExpr { expr, value: NoexceptValue::Dependent(_) } = exc
+                    {
+                        ctx.note_expr_origin(c.ty(), expr);
+                    }
+                    c
+                })
             })
         };
         if !self.opts.noexcept_in_type

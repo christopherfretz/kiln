@@ -181,37 +181,74 @@ impl Substituter<'_, '_, '_> {
         r
     }
 
-    /// `C<X>::m` (a `DependentScopeDeclRefExpr` with the rebuilt
-    /// qualifier `nns`) while rebuilding in the current instantiation
-    /// ([`Substituter::ci_rebuild`]): when `C<X>` names the current
-    /// instantiation and lookup there finds `m`, the id-expression the
-    /// class itself would form (clang's `CurrentInstantiationRebuilder`
-    /// over `TransformDependentScopeDeclRefExpr`, [temp.dep.type]/1).
-    /// A template-id `C<X>::template f<A>` naming a member function or
-    /// variable template of the current instantiation is formed as the
-    /// class forms `C::template f<A>` ([`Substituter::ci_member_template_id`]).
-    /// `None` otherwise (a member of a dependent base): the name stays
-    /// dependent.
+    /// `C<X>::m` (a `DependentScopeDeclRefExpr` with qualifier `nns`) while
+    /// rebuilding in the current instantiation ([`Substituter::ci_rebuild`]):
+    /// rebuilds `nns` via [`Sema::rebuild_ci_nns_info`]. When `nns` resolves
+    /// to an entered current instantiation or a concrete (non-dependent)
+    /// class/enumeration and lookup there finds `m`, builds the id-expression
+    /// (or member template-id via [`Substituter::ci_member_template_id`]) the
+    /// class itself would form ([temp.dep.type]/1, /6). When `nns` rebuilds to
+    /// a still-dependent qualifier (for example an unentered dependent member
+    /// class `C<T>::In::` or a member alias `C<T>::TrD::`), keeps a
+    /// `DependentScopeDeclRefExpr` on the rebuilt qualifier so it matches the
+    /// in-class declaration and preserves its written-reference link. `None`
+    /// when `nns` neither resolves nor changes.
     fn ci_member_ref(
         &mut self,
         e: ExprId,
+        qual: DeclId,
         nns: NnsId,
         name: DeclName,
         (begin, loc): (Loc, Loc),
         callee: bool,
-    ) -> Option<ExprId> {
-        let qual = self.ci_rebuild?;
-        let ctx = self.sema.rebuild_ci_nns_record(nns, qual, begin, 0)?;
-        let found = self.sema.lookup_qualified_dn(ctx, name, crate::lookup::LookupKind::Ordinary);
-        if found.decls.is_empty() {
-            return None;
+    ) -> SubstResult<Option<ExprId>> {
+        let Some(ci) = self.sema.rebuild_ci_nns_info(nns, qual, begin, true, 0) else {
+            return Ok(None);
+        };
+        match ci {
+            crate::decl::CiNns::Lookup(ctx, rebuilt_nns) => {
+                let found =
+                    self.sema.lookup_qualified_dn(ctx, name, crate::lookup::LookupKind::Ordinary);
+                if !found.decls.is_empty() {
+                    if let Some(l) = self.sema.ast.templates.expr_targs.get(e).copied() {
+                        if let Some(t) = found.decls.iter().find_map(|&x| self.sema.template_of(x))
+                            && let Some(r) = self.ci_member_template_id(
+                                e,
+                                (ctx, rebuilt_nns),
+                                (t, name),
+                                l,
+                                (begin, loc),
+                                callee,
+                            )
+                        {
+                            return Ok(Some(r));
+                        }
+                    } else {
+                        let q = crate::using::Qualifier { ctx, nns: rebuilt_nns, loc: begin };
+                        return Ok(Some(self.sema.act_on_id_expression_dn(name, loc, Some(q))));
+                    }
+                }
+                if rebuilt_nns == nns {
+                    return Ok(None);
+                }
+                let targs = match self.sema.ast.templates.expr_targs.get(e).copied() {
+                    Some(l) => Some(self.args(l, loc)?),
+                    None => None,
+                };
+                let r = self.sema.act_dependent_scope_ref(rebuilt_nns, name, targs, begin, loc);
+                self.keep_template_kw(e, r);
+                Ok(Some(r))
+            }
+            crate::decl::CiNns::Dependent(rebuilt_nns) => {
+                let targs = match self.sema.ast.templates.expr_targs.get(e).copied() {
+                    Some(l) => Some(self.args(l, loc)?),
+                    None => None,
+                };
+                let r = self.sema.act_dependent_scope_ref(rebuilt_nns, name, targs, begin, loc);
+                self.keep_template_kw(e, r);
+                Ok(Some(r))
+            }
         }
-        if let Some(l) = self.sema.ast.templates.expr_targs.get(e).copied() {
-            let t = found.decls.iter().find_map(|&x| self.sema.template_of(x))?;
-            return self.ci_member_template_id(e, (ctx, nns), (t, name), l, (begin, loc), callee);
-        }
-        let q = crate::using::Qualifier { ctx, nns, loc: begin };
-        Some(self.sema.act_on_id_expression_dn(name, loc, Some(q)))
     }
 
     /// `pack...[index]` while rebuilding in the current instantiation
@@ -1044,13 +1081,25 @@ impl Substituter<'_, '_, '_> {
                 let name = self.sema.ast.dependent_scope_ref_name(e);
                 let name = self.member_name(name, loc)?;
                 let begin = self.sema.ast.templates.expr_begin.get(e).copied().unwrap_or(loc);
+                if let Some(qual) = self.ci_rebuild {
+                    if let Some(r) = self.ci_member_ref(e, qual, nns, name, (begin, loc), callee)? {
+                        return Ok(r);
+                    }
+                    if let Some(l) = self.sema.ast.templates.expr_targs.get(e).copied() {
+                        let nl = self.args(l, loc)?;
+                        if nl != l {
+                            let r =
+                                self.sema.act_dependent_scope_ref(nns, name, Some(nl), begin, loc);
+                            self.keep_template_kw(e, r);
+                            return Ok(r);
+                        }
+                    }
+                    return Ok(e);
+                }
                 // The qualifier is written inside this expression: its
                 // written occurrences are the ones from `begin` to its end
                 // (spec/sema.md §18.9.4).
                 let nns = self.written_expr_scope(e, begin, |s| s.nns(nns, begin))?;
-                if let Some(r) = self.ci_member_ref(e, nns, name, (begin, loc), callee) {
-                    return Ok(r);
-                }
                 if self.nns_still_dependent(nns) {
                     // Substituted with dependent arguments (an alias
                     // template named in a template): still dependent.
@@ -3759,7 +3808,10 @@ impl Substituter<'_, '_, '_> {
             PatternMemInitId::Type { ident: Some(s), .. } | PatternMemInitId::Ident(s) => {
                 MemInitId::Ident(s)
             }
-            PatternMemInitId::Type { ty, ident: None } => MemInitId::Type(self.ty(ty, info.loc)?),
+            PatternMemInitId::Type { ty, ident: None } => {
+                let scope = crate::templ::written::WrittenScope::after(info.loc);
+                MemInitId::Type(self.with_written_scope(scope, |s| s.ty(ty, info.loc))?)
+            }
         };
         let init = match &info.init {
             PatternMemInitArgs::Paren { args, lparen, rparen } => {

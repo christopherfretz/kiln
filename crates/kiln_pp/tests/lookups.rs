@@ -10,7 +10,7 @@ use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
 use kiln_lex::{Interner, Std};
 use kiln_pp::{
     DirGroup, Found, HeaderFs, HeaderSearch, LookupLog, MemoryFs, PpOptions, Preprocessor,
-    PrintOptions, SearchDirSpec, SearchList, Trust, print_preprocessed,
+    PrintOptions, SearchDirOrigin, SearchDirSpec, SearchList, Trust, print_preprocessed,
 };
 use kiln_source::SourceManager;
 
@@ -585,6 +585,7 @@ fn hostile_logs_are_validated_and_repeat_without_panic() {
         let log = LookupLog {
             dirs,
             lookups,
+            list_origins: vec![SearchDirOrigin::User; list.len()],
             list,
             angled_start,
             embed_dirs: Vec::new(),
@@ -648,4 +649,85 @@ fn trust_nothing_asks_every_directory_again() {
     );
     let (o, s, n) = fs.queries();
     assert!(o + s - before.0 - before.1 <= 4 + 8 + 2, "({o}, {s}, {n})");
+}
+
+/// WP-4218: `SearchDirOrigin` flows from `SearchDirSpec` into realized
+/// `SearchDir` entries and into `LookupLog::list_origins` (one per `list`
+/// entry), keeping the system entry's origin when a user `-I` duplicates it.
+#[test]
+fn search_dir_origins_carried_into_list_and_lookup_log() {
+    let mut fs = MemoryFs::new()
+        .with_dir("/q")
+        .with_dir("/u")
+        .with_dir("/cxx")
+        .with_dir("/res/include-clang22")
+        .with_dir("/res/include")
+        .with_dir("/sys")
+        .with_dir("/ext");
+    fs.add_file("/main.cpp", b"int x;\n");
+    let specs = [
+        // User `-I /ext` duplicates the later toolchain ExternCSystem `/ext`:
+        // clang drops the user entry and keeps the system one (with its origin).
+        SearchDirSpec::new("/ext", DirGroup::Angled),
+        SearchDirSpec::new("/u", DirGroup::Angled),
+        SearchDirSpec::new("/q", DirGroup::Quoted),
+        SearchDirSpec::of_toolchain("/cxx", DirGroup::System, SearchDirOrigin::CxxStdlib),
+        SearchDirSpec::of_toolchain(
+            "/res/include-clang22",
+            DirGroup::System,
+            SearchDirOrigin::ResourceDir,
+        ),
+        SearchDirSpec::of_toolchain("/res/include", DirGroup::System, SearchDirOrigin::ResourceDir),
+        SearchDirSpec::of_toolchain("/sys", DirGroup::System, SearchDirOrigin::System),
+        SearchDirSpec::of_toolchain(
+            "/ext",
+            DirGroup::ExternCSystem,
+            SearchDirOrigin::ExternCSystem,
+        ),
+    ];
+    let sl = SearchList::build(&specs, true, &mut fs);
+    let expected = [
+        ("/q", SearchDirOrigin::User),
+        ("/u", SearchDirOrigin::User),
+        ("/cxx", SearchDirOrigin::CxxStdlib),
+        ("/res/include-clang22", SearchDirOrigin::ResourceDir),
+        ("/res/include", SearchDirOrigin::ResourceDir),
+        ("/sys", SearchDirOrigin::System),
+        ("/ext", SearchDirOrigin::ExternCSystem),
+    ];
+    let got_list: Vec<(&str, SearchDirOrigin)> =
+        sl.dirs().iter().map(|d| (d.path.as_str(), d.origin)).collect();
+    assert_eq!(got_list, expected);
+
+    let sm = SourceManager::new();
+    let main = fs.open(&sm, "/main.cpp").unwrap();
+    let mut hs = HeaderSearch::new(fs, sl);
+    hs.record_lookups();
+    let int = Interner::new();
+    let sink = MemorySink::new();
+    let diag_opts = DiagOptions::default();
+    let diag = DiagEngine::new(&sm, &diag_opts, sink);
+    let mut pp = Preprocessor::new(&sm, &diag, &int, PpOptions::new(Std::Cxx20));
+    pp.set_include_resolver(Box::new(hs));
+    pp.enter_main_file(main);
+    let mut out = String::new();
+    print_preprocessed(
+        &mut pp,
+        PrintOptions { line_markers: false, line_directives: false, ucn_as_utf8: false },
+        &mut out,
+    );
+    let log = pp.take_lookup_log().expect("lookup log");
+    assert_eq!(log.validate(), Ok(()));
+    assert_eq!(log.list.len(), log.list_origins.len());
+    let got_log: Vec<(&str, SearchDirOrigin)> = log
+        .list
+        .iter()
+        .zip(&log.list_origins)
+        .map(|(&idx, &origin)| (log.dirs[idx as usize].as_str(), origin))
+        .collect();
+    assert_eq!(got_log, expected);
+    // Validation rejects a length mismatch between `list` and `list_origins`.
+    let mut bad = log;
+    bad.list_origins.pop();
+    assert!(bad.validate().expect_err("length mismatch").contains("search-list origins"));
 }

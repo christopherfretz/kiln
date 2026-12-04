@@ -66,35 +66,35 @@
 26:23-26:24  template  'L' -> L@8:28 in=static_assert@26:1
 26:15-26:19  nns  'Tail' -> Tail@23:50 in=static_assert@26:1
 26:34-26:35  expr  'v' -> Tail<S, L<short>>::v@24:130 q=26:15 in=static_assert@26:1
-keys  key=partial:PA@11:40<S, L<>, void> rows=0
+keys  key=partial:PA@11:40<S, L<>, void> rows=0 unaccounted=0
 keys  key=partial:PA@11:40<S, L<>, void> root[0]=S
 keys  key=partial:PA@11:40<S, L<>, void> root[1]=L<>
 keys  key=partial:PA@11:40<S, L<>, void> root[2]=void_t<>
-keys  key=partial:PA@11:40<S, L<char, long>, void> rows=1
+keys  key=partial:PA@11:40<S, L<char, long>, void> rows=1 unaccounted=0
 keys  key=partial:PA@11:40<S, L<char, long>, void> root[0]=S
 keys  key=partial:PA@11:40<S, L<char, long>, void> root[1]=L<char, long>
 keys  key=partial:PA@11:40<S, L<char, long>, void> root[2]=void_t<F2<typename S::X, char>, F2<typename S::X, long>>
-keys  key=partial:PA@11:40<S, L<short>, void> rows=1
+keys  key=partial:PA@11:40<S, L<short>, void> rows=1 unaccounted=0
 keys  key=partial:PA@11:40<S, L<short>, void> root[0]=S
 keys  key=partial:PA@11:40<S, L<short>, void> root[1]=L<short>
 keys  key=partial:PA@11:40<S, L<short>, void> root[2]=void_t<F2<typename S::X, short>>
-keys  key=partial:PB@13:40<S, L<>, void> rows=0
+keys  key=partial:PB@13:40<S, L<>, void> rows=0 unaccounted=0
 keys  key=partial:PB@13:40<S, L<>, void> root[0]=S
 keys  key=partial:PB@13:40<S, L<>, void> root[1]=L<>
 keys  key=partial:PB@13:40<S, L<>, void> root[2]=void_t<>
-keys  key=partial:PB@13:40<S, L<char, long>, void> rows=1
+keys  key=partial:PB@13:40<S, L<char, long>, void> rows=1 unaccounted=0
 keys  key=partial:PB@13:40<S, L<char, long>, void> root[0]=S
 keys  key=partial:PB@13:40<S, L<char, long>, void> root[1]=L<char, long>
 keys  key=partial:PB@13:40<S, L<char, long>, void> root[2]=void_t<F2<char, typename S::X>, F2<long, typename S::X>>
-keys  key=partial:PB@13:40<S, L<short>, void> rows=1
+keys  key=partial:PB@13:40<S, L<short>, void> rows=1 unaccounted=0
 keys  key=partial:PB@13:40<S, L<short>, void> root[0]=S
 keys  key=partial:PB@13:40<S, L<short>, void> root[1]=L<short>
 keys  key=partial:PB@13:40<S, L<short>, void> root[2]=void_t<F2<short, typename S::X>>
-keys  key=partial:Tail@24:40<S, L<>, void> rows=1
+keys  key=partial:Tail@24:40<S, L<>, void> rows=1 unaccounted=0
 keys  key=partial:Tail@24:40<S, L<>, void> root[0]=S
 keys  key=partial:Tail@24:40<S, L<>, void> root[1]=L<>
 keys  key=partial:Tail@24:40<S, L<>, void> root[2]=void_t<typename S::X>
-keys  key=partial:Tail@24:40<S, L<short>, void> rows=2
+keys  key=partial:Tail@24:40<S, L<short>, void> rows=2 unaccounted=0
 keys  key=partial:Tail@24:40<S, L<short>, void> root[0]=S
 keys  key=partial:Tail@24:40<S, L<short>, void> root[1]=L<short>
 keys  key=partial:Tail@24:40<S, L<short>, void> root[2]=void_t<F2<typename S::X, short>, typename S::X>

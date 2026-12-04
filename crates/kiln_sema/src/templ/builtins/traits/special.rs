@@ -390,7 +390,7 @@ impl Sema<'_, '_> {
         for q in [a.0, b.0] {
             self.ensure_record_layout(q);
         }
-        kiln_abi::layout::compat::layout_compatible(&self.ast, &self.abi, a.0, b.0)
+        self.query_layout_compatible(a.0, b.0)
     }
 
     /// Lays out (and caches) the complete class of `q`, if any, with the
@@ -402,7 +402,7 @@ impl Sema<'_, '_> {
             q = e;
         }
         if let Some(r) = self.ast.types.as_record(q) {
-            let _ = kiln_abi::ensure_layout(&mut self.ast, r, &self.abi);
+            let _ = self.query_ensure_layout(r);
         }
     }
 

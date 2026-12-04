@@ -565,6 +565,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
                     && match sc.side {
                         WrittenSide::Before => r > sc.bound,
                         WrittenSide::After => r < sc.bound,
+                        WrittenSide::Alignment => false,
                     }
             }
             None => self.sema.templ.written_locs.get(&key).is_some_and(|v| v.len() > 1),
@@ -647,7 +648,9 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
     fn occurrence(&self, key: WrittenKey, loc: Loc, remember: bool) -> Loc {
         use crate::templ::written::WrittenSide;
         let Some(sc) = self.written_scope.filter(|sc| {
-            sc.side == WrittenSide::After && sc.anchor == loc && matches!(key, WrittenKey::Type(_))
+            matches!(sc.side, WrittenSide::After | WrittenSide::Alignment)
+                && sc.anchor == loc
+                && matches!(key, WrittenKey::Type(_))
         }) else {
             let r = self.sema.written_loc_in(key, loc, self.written_scope);
             if matches!(key, WrittenKey::Type(_) | WrittenKey::Template(_))
@@ -670,7 +673,8 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
                 return loc;
             }
             // None after the previous one: it stays.
-            let l = if l > p { l } else { p };
+            let advances = if sc.side == WrittenSide::Alignment { l != loc } else { l > p };
+            let l = if advances { l } else { p };
             self.unguess(l);
             l
         } else {
@@ -688,17 +692,24 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
 
     /// Passes the type spellings of a pattern with no expansion elements.
     /// A later occurrence of the same interned type has its own token.
-    pub(crate) fn skip_written_types(&self, types: &[QualType], loc: Loc) {
-        if !self.sema.ast.written_refs.has_pattern_nodes() {
+    pub(crate) fn skip_written_types(&mut self, types: &[QualType], loc: Loc) {
+        if types.is_empty() || !self.sema.ast.written_refs.has_pattern_nodes() {
             return;
         }
+        self.sema.key_scope_suspend_empty_sweep();
         for &ty in types {
             let key = WrittenKey::Type(ty);
             if self.sema.templ.written_locs.contains_key(&key) {
-                let skipped = self.occurrence(key, loc, true);
-                self.unguess(skipped);
+                let at = self.occurrence(key, loc, true);
+                if !self.guessed(at)
+                    && let Some(entry) =
+                        self.sema.ast.written_refs.pattern_entry(PatternNode::Type(ty, at))
+                {
+                    self.sema.key_scope_mark_empty_sweep(entry);
+                }
             }
         }
+        self.sema.key_scope_resume();
     }
 
     /// Records that the pattern context `pattern` is instantiated as
@@ -1229,6 +1240,12 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
     /// Substitutes into a nested-name-specifier (§5.3): the result
     /// names the instantiated context.
     pub fn nns(&mut self, n: NnsId, loc: Loc) -> SubstResult<NnsId> {
+        if let Some(qual) = self.ci_rebuild {
+            return Ok(self
+                .sema
+                .rebuild_ci_nns_info(n, qual, loc, true, 0)
+                .map_or(n, crate::decl::CiNns::nns));
+        }
         let flags = self.sema.ast.types.nns_flags(n);
         if !flags.intersects(TypeFlags::DEPENDENT_INSTANTIATION | TypeFlags::UNEXPANDED_PACK) {
             // `A::y` in the pattern of `A` names the specialization being

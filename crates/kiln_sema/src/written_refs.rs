@@ -4,6 +4,8 @@
 //! resolution and records lambda captures. Every entry point is one
 //! branch on the table's flag when recording is off.
 
+mod declarative_verify;
+
 use kiln_ast::decl::{DeclFlags, DeclKind};
 use kiln_ast::expr::{ExprFlags, ExprKind};
 use kiln_ast::names::{DeclName, OverloadedOperator as OO};
@@ -976,23 +978,29 @@ impl Sema<'_, '_> {
         if flags == REF_DEPENDENT
             && let Some(t) = ty
         {
-            let mut t = t.without_quals();
-            // A name a dependent `using typename T::x;` declared (an
-            // `UnresolvedUsing` type, elaborated with or without a keyword
-            // or qualifier, e.g. `Ty` or `typename DT::Ty`) has no §5.8
-            // location of its own (no diagnostic needs it): the substituter
-            // finds its occurrence by this one (WP-3731).
-            let mut inner = t;
-            while let TypeView::Elaborated { named, .. } = self.ast.types.view(inner.ty()) {
-                inner = named.without_quals();
-            }
-            if matches!(self.ast.types.view(inner.ty()), TypeView::UnresolvedUsing(_)) {
-                t = inner;
-                self.note_written_loc(crate::templ::written::WrittenKey::Type(t), range.lo);
-            }
-            self.ast.written_refs.note_pattern_node(PatternNode::Type(t, range.lo), id);
+            self.note_written_type_pattern_node(id, t, range.lo);
         }
         Some(id)
+    }
+
+    /// Registers `ty` as the pattern node of dependent type entry `id`
+    /// written at `at` (stage 4, spec/ast.md §18.9.4).
+    fn note_written_type_pattern_node(&mut self, id: WrittenRefId, ty: QualType, at: Loc) {
+        let mut t = ty.without_quals();
+        // A name a dependent `using typename T::x;` declared (an
+        // `UnresolvedUsing` type, elaborated with or without a keyword
+        // or qualifier, e.g. `Ty` or `typename DT::Ty`) has no §5.8
+        // location of its own (no diagnostic needs it): the substituter
+        // finds its occurrence by this one (WP-3731).
+        let mut inner = t;
+        while let TypeView::Elaborated { named, .. } = self.ast.types.view(inner.ty()) {
+            inner = named.without_quals();
+        }
+        if matches!(self.ast.types.view(inner.ty()), TypeView::UnresolvedUsing(_)) {
+            t = inner;
+            self.note_written_loc(crate::templ::written::WrittenKey::Type(t), at);
+        }
+        self.ast.written_refs.note_pattern_node(PatternNode::Type(t, at), id);
     }
 
     /// A type-name whose lookup itself found nothing has an empty route
@@ -1052,6 +1060,12 @@ impl Sema<'_, '_> {
             }
         };
         self.ast.written_refs.set_target(w, entity, found, flags);
+        if flags == REF_DEPENDENT
+            && let crate::class::MemInitId::Type(ty) = *id
+        {
+            let at = self.ast.written_refs.get(w).range.lo;
+            self.note_written_type_pattern_node(w, ty, at);
+        }
         if flags & REF_DEPENDENT == 0
             && self.in_template()
             && let Some(d) = entity
@@ -1418,7 +1432,9 @@ impl Sema<'_, '_> {
     /// at the end of the unit, every entry whose range breaks the range
     /// contract is an error `drv_verify_written_refs` naming its role,
     /// its raw range and the fault. Run under `KILN_VERIFY_WRITTEN_REFS=1`
-    /// and with `-fkiln-dump-written-refs`.
+    /// and with `-fkiln-dump-written-refs`. When declaration extents
+    /// are also recorded, cross-check qualified declarations and
+    /// explicit instantiations against their written-reference rows.
     pub fn report_written_ref_faults(&self) {
         let sm = self.diags.sm();
         for (id, r) in self.ast.written_refs.iter() {
@@ -1434,6 +1450,281 @@ impl Sema<'_, '_> {
             );
             self.diag(DiagId::drv_verify_written_refs, at).arg(msg).emit(self.diags);
         }
+        self.report_declarative_ref_faults();
+        if self.ast.written_refs.subst_keys_on() {
+            self.verify_written_subst_accounts();
+        }
+    }
+
+    /// Differential verifier checks 1–3 for substitution-key completeness
+    /// accounts (WP-4245 §7.1): independently recomputes every committed key's
+    /// account from committed tables only and checks all invariants.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "independent differential verifier for substitution-key accounts"
+    )]
+    fn verify_written_subst_accounts(&self) {
+        use kiln_ast::written_refs::{
+            SPEC_BUILTIN, SPEC_DEAD, SUBST_DEPENDENT, SUBST_EXPANDED, SUBST_UNACCOUNTED_MAX,
+            SubstKeyId, SubstKind, WrittenRefId,
+        };
+        use std::collections::{HashMap, HashSet};
+
+        let wr = &self.ast.written_refs;
+        let sm = self.diags.sm();
+        let emit_err = |at: Loc, msg: String| {
+            self.diag(DiagId::drv_verify_written_refs, at).arg(msg).emit(self.diags);
+        };
+
+        // Pre-index live qualifying `specs()` rows by `(entry, spec)` once for
+        // independent `outer_bound` verification (check 1 & check 3).
+        let mut live_specs: HashSet<(WrittenRefId, DeclId)> = HashSet::new();
+        for (_, sr) in wr.specs() {
+            if sr.flags & SPEC_DEAD == 0 && (sr.entity.is_some() || sr.flags & SPEC_BUILTIN != 0) {
+                live_specs.insert((sr.entry, sr.spec));
+            }
+        }
+
+        // Track per written declaration whether any key had unaccounted != 0
+        // (for the SpecMiss cross-check in check 3).
+        let mut decl_all_complete: HashMap<DeclId, (bool, Loc)> = HashMap::new();
+
+        for (id, k) in wr.subst_keys() {
+            let at = sm.spelling_loc(self.ast.decls.get(k.template).loc());
+            let region_decl = wr.subst_region_decl(&self.ast, id);
+            let has_region = wr.has_subst_region(region_decl);
+
+            let Some(stored) = k.unaccounted() else {
+                // `0xFFFF` ("no account"): only valid when no region spans exist
+                // for `region_decl` (e.g. imported from a keys-off prefix/BMI).
+                if has_region && k.kind == SubstKind::PartialMatch {
+                    emit_err(
+                        at,
+                        format!(
+                            "key {} has unaccounted=? despite recorded region for decl {}",
+                            id.index(),
+                            region_decl.index()
+                        ),
+                    );
+                }
+                decl_all_complete
+                    .entry(region_decl)
+                    .and_modify(|e| e.0 = false)
+                    .or_insert((false, at));
+                continue;
+            };
+
+            if !has_region {
+                emit_err(
+                    at,
+                    format!(
+                        "key {} has unaccounted={} without a recorded region for decl {}",
+                        id.index(),
+                        stored,
+                        region_decl.index()
+                    ),
+                );
+                continue;
+            }
+
+            decl_all_complete
+                .entry(region_decl)
+                .and_modify(|e| e.0 &= stored == 0)
+                .or_insert((stored == 0, at));
+
+            // Check 1: independently rebuild region entries R from spans.
+            let mut region_entries: Vec<WrittenRefId> =
+                wr.subst_region(&self.ast, id).map(|(w, _, _)| w).collect();
+            region_entries.sort_unstable();
+            region_entries.dedup();
+
+            let spans = wr.subst_region_spans(region_decl);
+            let in_spans = |w: WrittenRefId| {
+                let idx = w.index() as u32;
+                spans.iter().any(|sp| sp.part.belongs_to(k.kind) && idx >= sp.lo && idx < sp.hi)
+            };
+
+            // Check 3: every row is qualifying, and either in region spans,
+            // `expanded`, or counted in `foreign`.
+            let rows = wr.subst_rows(id);
+            let mut bound: HashSet<WrittenRefId> = HashSet::new();
+            let mut recomputed_foreign = 0u16;
+            for r in rows {
+                let qualifying =
+                    r.entity.is_some() || r.flags & (SPEC_BUILTIN | SUBST_DEPENDENT) != 0;
+                if !qualifying {
+                    emit_err(
+                        at,
+                        format!(
+                            "key {} has non-qualifying row for entry {}",
+                            id.index(),
+                            r.entry.index()
+                        ),
+                    );
+                }
+                if r.flags & SUBST_EXPANDED != 0 {
+                    continue;
+                }
+                if region_entries.binary_search(&r.entry).is_ok() {
+                    if qualifying {
+                        bound.insert(r.entry);
+                    }
+                } else if !in_spans(r.entry) {
+                    recomputed_foreign = recomputed_foreign.saturating_add(1);
+                }
+            }
+            let stored_foreign = wr.subst_foreign(id);
+            if stored_foreign != recomputed_foreign {
+                emit_err(
+                    at,
+                    format!(
+                        "key {} foreign count mismatch: stored {} != recomputed {}",
+                        id.index(),
+                        stored_foreign,
+                        recomputed_foreign
+                    ),
+                );
+            }
+
+            // Collect enclosing class specializations of `key.template` for D7.
+            let mut enclosing_specs: HashSet<DeclId> = HashSet::new();
+            let mut cur_ctx = self.ast.decls.get(k.template).ctx();
+            for _ in 0..64 {
+                let Some(c) = cur_ctx else { break };
+                enclosing_specs.insert(c);
+                enclosing_specs.insert(self.ast.first(c));
+                cur_ctx = self.ast.decls.get(c).ctx();
+            }
+
+            // Check 1 & 3: every stored `outer_bound` entry has a live `specs()`
+            // row whose `spec` is an enclosing specialization of `key.template`.
+            let mut outer: HashSet<WrittenRefId> = HashSet::new();
+            for o in wr.subst_outer_bound(id) {
+                if !live_specs.contains(&(o.entry, o.spec)) {
+                    emit_err(
+                        at,
+                        format!(
+                            "key {} outer_bound entry {} has no live specs() row for spec {}",
+                            id.index(),
+                            o.entry.index(),
+                            o.spec.index()
+                        ),
+                    );
+                }
+                if !enclosing_specs.contains(&o.spec)
+                    && !enclosing_specs.contains(&self.ast.first(o.spec))
+                {
+                    emit_err(
+                        at,
+                        format!(
+                            "key {} outer_bound spec {} is not an enclosing context of template {}",
+                            id.index(),
+                            o.spec.index(),
+                            k.template.index()
+                        ),
+                    );
+                }
+                outer.insert(o.entry);
+            }
+
+            // Check 3: no not-reached entry has a row under this key.
+            let nr_slice = wr.subst_not_reached(id);
+            let mut nr_set: HashSet<WrittenRefId> = HashSet::new();
+            for &w in nr_slice {
+                if bound.contains(&w) {
+                    emit_err(
+                        at,
+                        format!(
+                            "key {} entry {} is both bound and marked not-reached",
+                            id.index(),
+                            w.index()
+                        ),
+                    );
+                }
+                nr_set.insert(w);
+            }
+
+            let rs_set: HashSet<WrittenRefId> = wr.subst_reach_short(id).iter().copied().collect();
+
+            // Check 2: recompute `unaccounted` independently and assert equality.
+            let mut unacc_region = 0usize;
+            for &w in &region_entries {
+                if rs_set.contains(&w) {
+                    unacc_region += 1;
+                } else if bound.contains(&w) || outer.contains(&w) || nr_set.contains(&w) {
+                    // Accounted.
+                } else {
+                    unacc_region += 1;
+                }
+            }
+            let unlinked = wr
+                .subst_delegations(id)
+                .iter()
+                .filter(|&&d| !wr.is_delegation_linked(&self.ast, d))
+                .count();
+            let misses = usize::from(wr.subst_misses(id));
+            let recomputed =
+                u16::try_from(unacc_region.saturating_add(misses).saturating_add(unlinked))
+                    .unwrap_or(SUBST_UNACCOUNTED_MAX)
+                    .min(SUBST_UNACCOUNTED_MAX);
+            if stored != recomputed {
+                emit_err(
+                    at,
+                    format!(
+                        "key {} unaccounted mismatch: stored {} != recomputed {} (region={}, misses={}, unlinked={})",
+                        id.index(),
+                        stored,
+                        recomputed,
+                        unacc_region,
+                        misses,
+                        unlinked
+                    ),
+                );
+            }
+        }
+
+        // Check 3: SpecMiss cross-check against complete keys.
+        // If EVERY committed key of a written partial has `unaccounted == 0`,
+        // there must be no `SpecMiss` anchored inside its region's source extent
+        // (or on that partial's template-id when no non-key instantiation owns it).
+        if !wr.spec_misses().is_empty() && !decl_all_complete.is_empty() {
+            for (decl, (all_complete, at)) in decl_all_complete {
+                if !all_complete {
+                    continue;
+                }
+                let spans = wr.subst_region_spans(decl);
+                let mut file_extents: Vec<(kiln_source::FileId, u32, u32)> = Vec::new();
+                for sp in spans {
+                    if !sp.part.belongs_to(SubstKind::PartialMatch) || sp.lo >= sp.hi {
+                        continue;
+                    }
+                    for r in wr.entries_in_span(sp.lo, sp.hi) {
+                        if let (Some((f1, o1)), Some((f2, o2))) =
+                            (sm.offset_of(r.range.lo), sm.offset_of(r.range.hi))
+                            && f1 == f2
+                        {
+                            file_extents.push((f1, o1, o2));
+                        }
+                    }
+                }
+                for miss in wr.spec_misses() {
+                    let in_extent = sm.offset_of(miss.at).is_some_and(|(mf, mo)| {
+                        file_extents.iter().any(|&(f, lo, hi)| f == mf && mo >= lo && mo < hi)
+                    });
+                    if miss.spec == decl || in_extent {
+                        emit_err(
+                            at,
+                            format!(
+                                "decl {} has all keys unaccounted=0 but SpecMiss at raw {}",
+                                decl.index(),
+                                miss.at.to_raw()
+                            ),
+                        );
+                    }
+                }
+            }
+        }
+        let _ = SubstKeyId::index;
     }
 
     /// Records a written label use (`goto l`, `&&l`, an `asm goto` label
@@ -1806,8 +2097,19 @@ impl Sema<'_, '_> {
 
     /// The innermost enclosing namespace (or translation unit) of `d`,
     /// skipping transparent contexts (`extern "C"`, `export`).
+    /// For tag and class-template redeclarations (`struct L::C {}` defining
+    /// `L::v1::C`), follows `first(d)` so routes preserve the entity's owning
+    /// inline namespace even though `Decl::ctx()` keeps `L` (WP-4235).
     fn enclosing_ns_of(&self, d: DeclId) -> Option<DeclId> {
-        let mut cur = self.ast.decls.get(d).ctx();
+        let start = match self.kind_of(d) {
+            DeclKind::CXXRecord
+            | DeclKind::Enum
+            | DeclKind::ClassTemplate
+            | DeclKind::ClassTemplateSpecialization
+            | DeclKind::ClassTemplatePartialSpecialization => self.ast.first(d),
+            _ => d,
+        };
+        let mut cur = self.ast.decls.get(start).ctx();
         for _ in 0..64 {
             let c = cur?;
             if self.ast.is_transparent(c) {
@@ -2393,7 +2695,14 @@ impl Sema<'_, '_> {
         if let Some(ns) = qual_ns
             && r.role != RefRole::Redecl
             && !self.ast.written_refs.routes_complete(id)
-            && r.found.is_none_or(|raw| found.found.contains(&raw))
+            && r.found.is_none_or(|raw| {
+                found.found.contains(&raw)
+                    || (self.kind_of(raw) != DeclKind::UsingShadow
+                        && found.found.iter().any(|&f| {
+                            self.kind_of(f) != DeclKind::UsingShadow
+                                && self.ast.first(f) == self.ast.first(raw)
+                        }))
+            })
         {
             self.record_qualified_routes(id, ns, &p);
         }

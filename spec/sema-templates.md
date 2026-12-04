@@ -1660,28 +1660,36 @@ are not dependent, and never inside the declarator of an out-of-line
 member of the class. `is_unentered_dependent_qualifier` also accepts a
 typedef of such a class.
 
-Lookup into the class still happens at definition time: kiln finds the
-member, and it decides only *how the name is treated*. Three rules
-follow.
+Lookup into an unentered dependent class or member enumeration is deferred
+until instantiation (`[temp.dep.type]/1`, `/6`; WP-4222), matching clang's
+`computeDeclContext` so that forward-declared or explicitly specialized member
+classes and enumerations match consistently across in-class declarations and
+out-of-line member definitions:
 
-1. **Types named through it are dependent qualified names**
-   ([temp.res.general]/4). Take `L::N`, where `N` is a type member of
-   such a class `L` and the name is outside `L`:
+1. **Types and nested qualifiers named through an unentered dependent class
+   stay dependent** ([temp.res.general]/4, [temp.dep.type]/6). Take `L::N`,
+   where `L` is a dependent member or local class named outside `L`:
    - The parser's lookahead scans it as a dependent name
      (`scan_name_walk_in`, `NameClass::Dependent`).
+   - `parse_qualified_type_rest`, `act_on_nested_name_component`, and
+     `parse_nested_name` (when not entering a declarator-id qualifier via
+     `entering_context`) form dependent names (`DependentName`,
+     `DependentTemplateSpecialization`, `Nns::Identifier`) rather than eagerly
+     resolving into `L`.
    - It is a type, with no `typename`, only where [temp.res.general]/4
      implies one: a member declaration, a parameter, and so on.
    - In a template argument, or in a declaration where a type is
      required, the parser reports clang's "missing 'typename' prior to
      dependent type name" at definition time (`parse_template_type_name`,
      `check_missing_typename_in_class`).
-   - An expression (`L::N()`, `sizeof(L::N)`) builds a
-     `DependentScopeDeclRefExpr` (`dep_member_nns`). A statement such as
-     `L::N *p;` is a multiplication, and `p` is undeclared at definition
-     time.
-   - Values found in the class (static members, member functions,
-     enumerators) are still bound at definition time. Only a type
-     defers.
+   - Qualified value expressions (`L::N()`, `sizeof(L::N)`, `C::In::Q`,
+     `C::E::e1` for a dependent member class `In` or dependent member
+     enumeration `E` via `is_unentered_dependent_qualifier` /
+     `is_unentered_dependent_enum`) build a `DependentScopeDeclRefExpr`
+     (`dep_member_nns`, `parse_qualified_operator_id`,
+     `parse_operator_template_id`) so their lookup waits for instantiation.
+     A statement such as `L::N *p;` is a multiplication, and `p` is
+     undeclared at definition time.
    - The lookahead classifies a member of a specialization that is not
      instantiated yet by the template's pattern (WP-276). Once a
      qualifier component is a non-dependent class, or a class or alias
@@ -2361,8 +2369,17 @@ silently (`diag = None`) at those sites. S3O lists them.
      enumeration value that fits it, any other fixed type only a value of
      that type, a dependent type anything (its deduction checked it), and
      a placeholder type a value whose type it deduces from (`auto *P`
-     takes `&x` but not `0` or `nullptr`; `auto Q::*M` takes `&Q::m`;
-     `nttp_placeholder_matches`), a deduced class template placeholder
+     takes `&x` but not `0` or `nullptr`; `auto (*P)(int)` takes `&f`
+     for `int f(int)` or `double g(int)` but not `int h(double)`; `auto
+     (C::*P)(int)` and `auto Q::*M` match matching member pointers;
+     `auto (&P)(int)` matches function references; `nttp_type_has_placeholder`
+     walks every declarator of `placeholder_step` via `contains_deduced`,
+     `nttp_placeholder_matches` delegates to `deduce_match_exact_exc` with
+     `[conv.qual]`, CWG 1584, and exact exception-specification equality and
+     checks non-bare constrained placeholders silently,
+     and `fixed_nttp_type_mismatch` / `nttp_arg_type` retain declared
+     reference types of synthesized NTTPs; WP-4224), a deduced class template
+     placeholder
      (`template <fs F>`, [dcl.type.class.deduct]/2) a value whose type is a
      specialization of that template (its copy deduction candidate,
      [over.match.class.deduct]/1.3; `ctad_placeholder_matches`; WP-1217,
@@ -4489,6 +4506,34 @@ WP-070b):
   rejected as an explicit specialization after instantiation
   (`temp.expl.spec/class-scope-nested-static-member-spec-{ir,errors,cxx14-errors}.cpp`,
   `temp.expl.spec/class-scope-nested-static-member-two-tu{,-O2}-run.cpp`).
+  In-class explicit specializations of static member variable templates
+  (`template<> constexpr int v<int>;`, CWG 727) are not
+  `is_member_spec_declaration` (WP-4175): they follow the ordinary
+  in-class static member rules (`inline`/`constexpr` defines, so an
+  uninitialized scalar `constexpr` specialization is rejected in C++17+
+  as requiring a constant initializer, and in pre-C++17 as requiring an
+  initializer unless explicitly `inline`;
+  `temp.expl.spec/class-scope-var-template-constexpr-uninit-{errors,cxx14-errors}.cpp`).
+  When an enclosing class template is instantiated, `member_explicit_var_spec`
+  defers `inline` (including C++17+ implicitly-inline `constexpr`) class-scope
+  specializations without placeholder or incomplete-array types via
+  `defers_inline_member_init` and `deferred_inits` (`[temp.inst]/4`), so
+  dependent-type specializations such as `template<> inline U u<int>;` are not
+  default-initialized until the specialization itself is used
+  (`temp.expl.spec/class-scope-var-template-dep-uninit-{unused,used}-cxx{14,17,20}*.cpp`).
+  Pre-C++17 `static constexpr` data members are not implicitly `inline`,
+  so `Substituter::defers_init` only defers `inline` static data members
+  (WP-4174, WP-4175): in C++14 an in-class `static constexpr` initializer
+  is instantiated eagerly with the class (just like `static const`), so
+  an out-of-line definition without an initializer of a direct member of
+  a class-scope explicit specialization (`constexpr int
+  O<char>::I<int>::dc;`) is accepted as a strong definition, while
+  supplying a duplicate initializer on an out-of-line definition or
+  explicit specialization (`template<> constexpr int A<int>::k = 7;`) is
+  rejected as already initialized (and specializing after a
+  constant-expression use is rejected as specialization after
+  instantiation; `temp.expl.spec/class-scope-direct-constexpr-member-cxx14-{ir,errors}.cpp`,
+  `temp.expl.spec/static-constexpr-member-spec-reinit-{cxx14-errors,cxx17-run}.cpp`).
   `template<> X C<int>::x();` declares a function ([dcl.ambig.res]/1):
   like any out-of-line member function declaration whose class lookup
   finds only a non-function, non-tag member (a variable, data member,
@@ -4616,19 +4661,31 @@ like clang's.
 
 With `ci_rebuild: Some(pattern)` and no argument levels the substituter
 rebuilds an expression in the current instantiation instead of
-substituting (clang's `CurrentInstantiationRebuilder`; WP-1154,
+substituting (clang's `CurrentInstantiationRebuilder`; WP-1154, WP-4222,
 spec/sema-class.md §8.3 "Out-of-line declarator scope"): `ty` hands every
-type to `Sema::rebuild_ci_type`, and a `DependentScopeDeclRefExpr`
-`C<X>::m` whose qualifier names the current instantiation is formed again
-as the class's own id-expression when lookup finds `m`. With explicit
-template arguments (`C<X>::template f<U>`) it is formed as the class's
-template-id (WP-1169). A `PackExpansionExpr` rebuilds its pattern, and a
-`PackIndexingExpr` its index; the rebuilt index replaces the written one
-only while it stays value-dependent (`ci_index_value_dependent`, a
-`sizeof`/`alignof` of a non-dependent type is not), so a rebuilt index
-that clang would leave unconverted does not become equivalent to the
-in-class one. `Substituter::ci_expr_operand_ty` rebuilds the operand of
-`typeof` and the index of an unselected pack-indexing type.
+type to `Sema::rebuild_ci_type`, and `nns` / `DependentScopeDeclRefExpr`
+rebuild qualifiers through `Sema::rebuild_ci_nns_info` (`CiNns::Lookup`
+for an entered current instantiation or a concrete non-dependent class or
+enumeration reached through it, including concrete template-ids over
+current-instantiation members `W<typename C<T>::type>::`, aliases of
+non-dependent base members `C<T>::In2::`, base enumerations `C<T>::E::`,
+base member templates `C<T>::template Tm<int>::`, and nested class
+templates `O<T>::template C<U>::`; `CiNns::Dependent` when the rebuilt
+qualifier remains dependent, such as an unentered dependent member class
+`C<T>::In::` or a dependent alias `C<T>::TrD::`). A
+`DependentScopeDeclRefExpr` whose rebuilt qualifier resolves to a lookup
+context is formed again as the class's own id-expression when lookup
+finds the member (or template-id with explicit template arguments
+`C<X>::template f<U>`, WP-1169); when the qualifier rebuilds to a
+still-dependent specifier, the `DependentScopeDeclRefExpr` is rebuilt on
+that specifier so its canonical profile matches the in-class declaration.
+A `PackExpansionExpr` rebuilds its pattern, and a `PackIndexingExpr` its
+index; the rebuilt index replaces the written one only while it stays
+value-dependent (`ci_index_value_dependent`, a `sizeof`/`alignof` of a
+non-dependent type is not), so a rebuilt index that clang would leave
+unconverted does not become equivalent to the in-class one.
+`Substituter::ci_expr_operand_ty` rebuilds the operand of `typeof` and
+the index of an unselected pack-indexing type.
 
 ### 5.3 Types
 
@@ -5973,7 +6030,13 @@ formed it:
     under these rules, quietly, for the per-specialization table only
     (`Substituter::redecl_written_types`, `written_types_of`; the
     instantiation itself keeps the first declaration's types,
-    spec/ast.md §18.9.1). A variable template's specialization does the
+    spec/ast.md §18.9.1). For function specializations, `written_types_of`
+    checks access in `friend_template_access_ctx(key)` (matching
+    `get_function_spec_signature` and `instantiate_exception_spec`,
+    WP-4145) and temporarily maps each redeclaration's own parameters onto
+    `key`'s so a friend redeclaration's trailing return type naming a
+    parameter and private member (e.g. `-> decltype(t.secret)`) succeeds
+    without a spurious miss. A variable template's specialization does the
     same for the template's other declarations, and a member variable
     template's for its out-of-line definition (`templ/var.rs`). An
     out-of-line conversion function definition, whose declared type is
@@ -7383,11 +7446,25 @@ For `template<> R f<args>(params)` or `template<> R f(params)`, and for
      specification matches `noexcept(false)`. The check comes after the
      after-instantiation check (§4.5).
    Tests: `tests/conformance/temp.explicit/exception-spec-match.cpp`,
-   `tests/conformance/temp.expl.spec/exception-spec-redeclaration.cpp`.
-   Left: a friend whose noexcept-specifier waits for the end of its
-   class is not compared, where clang checks it later. Instantiating an
-   explicit instantiation definition does not instantiate a pending
-   specification, which clang does in `InstantiateFunctionDefinition`.
+   `tests/conformance/temp.expl.spec/exception-spec-redeclaration.cpp`,
+   `tests/conformance/temp.friend/friend-spec-late-noexcept-access.cpp`,
+   `tests/conformance/temp.friend/qualified-friend-member-late-noexcept-access.cpp`.
+   (WP-4234a/b) When a friend naming a specialization has a late-parsed
+   `noexcept(...)`, `declare_friend_spec` / `instantiate_friend_spec` resolves
+   the specialization's exception specification before befriending it (with
+   delayed-access checks matching `access_start()` so an outer declaration's
+   delay point never swallows the instantiation's access checks), and
+   `act_on_friend_exception_spec` compares the replayed specification against
+   it at the end of the class. A qualified friend declaration naming a member
+   function also delays its parenthesized `noexcept(...)` to the befriending
+   class's complete-class context (re-entering a namespace qualifier's scope
+   for `[basic.lookup.unqual]/6` lookup while keeping `ctx` on the class), and
+   `check_delayed_exc_equiv` resolves a pending uninstantiated specification on
+   the befriended member only once the delayed specification is replayed after
+   friendship has been granted.
+   Left: instantiating an explicit instantiation definition does not
+   instantiate a pending specification, which clang does in
+   `InstantiateFunctionDefinition`.
 3. Take the most specialized of those that succeed (§6.7).
 4. If none or several remain, the errors are clang's: "no function
    template matches function template specialization 'f'" and
@@ -8017,8 +8094,9 @@ to an empty pack, kiln forms no element. It checks the written pattern
 before substituting its ordinary operands, so an invalid dependent name
 does not change the result based on operand order. In the written-reference
 table the location cursor passes the skipped type occurrences without
-recording a lookup or a miss (WP-4258). A form whose lengths are unavailable
-in the written type uses the probe below.
+recording a lookup or a miss. Exact entries are marked not reached on
+their owning key scope (WP-4258, spec/ast.md §18.14.11). A form whose
+lengths are unavailable in the written type uses the probe below.
 
 **An empty first pack** ([temp.variadic]/7, WP-802). The probe stops at
 the first pack it reaches, so when that pack is empty no element is ever

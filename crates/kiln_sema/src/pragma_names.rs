@@ -82,7 +82,7 @@ impl Sema<'_, '_> {
                 }
             }
             Err(_) => {
-                self.weak_pending.push(WeakPending {
+                self.ambient_mut().weak_pending.push(WeakPending {
                     name: target.0,
                     loc: alias.1,
                     alias: Some(alias.0),
@@ -135,7 +135,7 @@ impl Sema<'_, '_> {
     /// name`) and gets the weak aliases (`#pragma weak alias = name`)
     /// (spec/sema.md §4.5).
     pub(crate) fn apply_pragma_weak(&mut self, decl: DeclId, attrs: &mut Vec<AttrId>) {
-        if self.weak_pending.is_empty() {
+        if self.ambient().weak_pending.is_empty() {
             return;
         }
         let n = self.ast.decls.get(decl);
@@ -143,13 +143,13 @@ impl Sema<'_, '_> {
             return;
         }
         let Some(name) = n.name().as_ident() else { return };
-        if !self.weak_pending.iter().any(|w| w.name == name)
+        if !self.ambient().weak_pending.iter().any(|w| w.name == name)
             || !kiln_abi::mangle::is_extern_c(&self.ast, decl)
         {
             return;
         }
         let mut taken = Vec::new();
-        self.weak_pending.retain(|w| {
+        self.ambient_mut().weak_pending.retain(|w| {
             let t = w.name == name;
             if t {
                 taken.push(*w);
@@ -178,7 +178,7 @@ impl Sema<'_, '_> {
     /// The pending list is kept: a precompiled header's snapshot carries
     /// it (`Sema::weak_pending`).
     pub(crate) fn diagnose_pending_weak(&mut self) {
-        let pending = self.weak_pending.clone();
+        let pending = self.ambient().weak_pending.clone();
         let mut names: Vec<Symbol> = Vec::new();
         for w in &pending {
             if !names.contains(&w.name) {
@@ -225,8 +225,8 @@ impl Sema<'_, '_> {
                 }
             }
             Err(_) => {
-                if !self.extname_pending.iter().any(|e| e.old == old.0) {
-                    self.extname_pending.push(ExtnamePending {
+                if !self.ambient().extname_pending.iter().any(|e| e.old == old.0) {
+                    self.ambient_mut().extname_pending.push(ExtnamePending {
                         old: old.0,
                         new: new.0,
                         loc: new.1,
@@ -287,16 +287,18 @@ impl Sema<'_, '_> {
     /// pragma's label if it has C language linkage; otherwise it is
     /// warned about and the pragma keeps waiting.
     pub(crate) fn apply_pragma_extname(&mut self, decl: DeclId, attrs: &mut Vec<AttrId>) {
-        if self.extname_pending.is_empty() {
+        if self.ambient().extname_pending.is_empty() {
             return;
         }
         let Some(name) = self.ast.decls.get(decl).name().as_ident() else { return };
-        let Some(i) = self.extname_pending.iter().position(|e| e.old == name) else { return };
+        let Some(i) = self.ambient().extname_pending.iter().position(|e| e.old == name) else {
+            return;
+        };
         if !kiln_abi::mangle::is_extern_c(&self.ast, decl) {
             self.warn_extname_not_applied(decl);
             return;
         }
-        let e = self.extname_pending.remove(i);
+        let e = self.ambient_mut().extname_pending.remove(i);
         let first = self.ast.first(decl);
         attrs.insert(0, self.pragma_asm_label(first, e.new, e.loc));
     }

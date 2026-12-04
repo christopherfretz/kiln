@@ -497,8 +497,14 @@ impl Substituter<'_, '_, '_> {
         // Every element (and the probe) substitutes the same written
         // occurrences (spec/sema-templates.md §5.8).
         let used = self.written_snapshot();
+        // Snapshot the active recording key scope so probe rows/reaches are
+        // discarded when the probe finds a pack (WP-4245 §3.1).
+        let key_mark = self.sema.key_scope_mark();
         let probe = f(self);
         let found = self.pack.found.take();
+        if found.is_some() {
+            self.sema.key_scope_truncate(key_mark);
+        }
         // A probe that found a pack is thrown away, with what it made
         // invalid (spec/sema-templates.md §5.7.3).
         self.sema.close_discard(scope, found.is_some());
@@ -528,7 +534,13 @@ impl Substituter<'_, '_, '_> {
                 self.pack.expanding = Some((n, name));
                 let mut out = Vec::with_capacity(n as usize);
                 let mut res = Ok(());
+                let track_elems = n >= 2 && key_mark.is_some();
+                let mut elem_starts =
+                    if track_elems { Vec::with_capacity(n as usize + 1) } else { Vec::new() };
                 for k in 0..n {
+                    if track_elems {
+                        elem_starts.push(self.sema.key_scope_events_len(key_mark));
+                    }
                     self.pack_index = Some(k);
                     self.pack.element_expansion = false;
                     self.written_restore(used.as_ref());
@@ -545,6 +557,10 @@ impl Substituter<'_, '_, '_> {
                             break;
                         }
                     }
+                }
+                if track_elems && res.is_ok() {
+                    elem_starts.push(self.sema.key_scope_events_len(key_mark));
+                    self.sema.key_scope_pack_check(key_mark, &elem_starts);
                 }
                 self.sema.templ.pack_elements += u64::from(n);
                 if (res.is_err() && self.pack.partial) || (res.is_ok() && retain) {
@@ -594,7 +610,7 @@ impl Substituter<'_, '_, '_> {
         // substitution key's scope (spec/ast.md §18.14.3): an empty
         // expansion substitutes no name.
         let held = self.sema.open_capture(true);
-        self.sema.key_scope_suspend();
+        self.sema.key_scope_suspend_empty_sweep();
         let swept = f(self);
         self.sema.key_scope_resume();
         drop(self.sema.close_capture(held));

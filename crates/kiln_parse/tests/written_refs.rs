@@ -1399,6 +1399,53 @@ fn run_keys(src: &str, keys: bool) -> (String, (u64, u64), Option<kiln_ast::mem:
     (t.dump(&tu.ast, &sm, Some(file)), t.subst_mem(), row)
 }
 
+/// [dcl.align], [temp.inst]/4: alignment operands on the out-of-line
+/// definition are separate from the type and belong to the member instance.
+#[test]
+fn out_of_line_static_member_alignas() {
+    let src = "template<class T> struct C {
+  using Type = int;
+  static constexpr int Boundary = 32;
+  static Type size;
+  static int type, expr, macro_attr, double_attr;
+};
+template<class T>
+alignas(sizeof(typename C<T>::Type)) typename C<T>::Type C<T>::size;
+template<class T>
+alignas(typename C<T>::Type) alignas(typename C<T>::Type) int C<T>::type;
+template<class T>
+alignas(C<T>::Boundary) int C<T>::expr;
+int read() { return C<int>::size + C<int>::type + C<int>::expr; }
+#define TYPE_OPERAND(T) typename C<T>::Type
+template<class T>
+alignas(TYPE_OPERAND(T)) alignas(typename C<T>::Type) int C<T>::macro_attr;
+int read_macro() { return C<int>::macro_attr; }
+#define TYPE_PAIR(Operand) alignas(Operand) alignas(Operand)
+template<class T>
+TYPE_PAIR(typename C<T>::Type) int C<T>::double_attr;
+int read_double() { return C<int>::double_attr; }
+";
+    let (off, _, _) = run_keys(src, false);
+    let (on, _, _) = run_keys(src, true);
+    assert_eq!(off, on);
+    assert!(!off.contains("spec-miss"), "{off}");
+    let rows: Vec<_> = off.lines().filter(|row| row.contains(" spec=")).collect();
+    assert_eq!(
+        rows,
+        [
+            "8:31-8:35  type  'Type' -> C<int>::Type@2:9 spec=C<int>::size@4:15",
+            "10:24-10:28  type  'Type' -> C<int>::Type@2:9 spec=C<int>::type@5:14",
+            "10:53-10:57  type  'Type' -> C<int>::Type@2:9 spec=C<int>::type@5:14",
+            "12:15-12:23  expr  'Boundary' -> C<int>::Boundary@3:24 spec=C<int>::expr@5:20",
+            "14:40-14:44  type  'Type' -> C<int>::Type@2:9 spec=C<int>::macro_attr@5:26",
+            "16:49-16:53  type  'Type' -> C<int>::Type@2:9 spec=C<int>::macro_attr@5:26",
+            "20:26-20:30  type  'Type' -> C<int>::Type@2:9 spec=C<int>::double_attr@5:38",
+            "20:26-20:30  type  'Type' -> C<int>::Type@2:9 spec=C<int>::double_attr@5:38",
+        ],
+        "{off}"
+    );
+}
+
 /// Substitution keys, stage 0 (spec/ast.md §18.14.7): with the table on
 /// and keys off, a parse that instantiates templates, satisfies
 /// constraints and expands an alias template allocates nothing for keys
@@ -1420,6 +1467,68 @@ fn keys_off_allocate_nothing_and_keys_on_change_no_dump() {
     assert_eq!(on, off);
     let row = row.expect("a row with keys on");
     assert_eq!(row.count, 0);
+}
+
+/// WP-4245 D1a, D7: end-to-end API check for `subst_region`,
+/// `subst_delegations` (explicit alias delegation record + `linked-trivial`
+/// `void_t`), `subst_outer_bound` (explicit `(entry, enclosing_spec)` record
+/// for member partials), and `SubstKey::unaccounted()`.
+#[test]
+fn subst_account_regions_delegations_and_outer_bound_api() {
+    use kiln_ast::written_refs::{RegionPart, SubstKind};
+    let src = "\
+template <class...> using void_t = void;\n\
+template <class T> using A1 = typename T::X;\n\
+struct S1 { using X = int; using Y = long; };\n\
+struct S2 { using X = short; using Y = char; };\n\
+template <class U> struct Outer {\n\
+  template <class T, class = void> struct PP { static constexpr int v = 0; };\n\
+  template <class T> struct PP<T, void_t<typename U::X, typename T::Y>> {\n\
+    static constexpr int v = 1;\n\
+  };\n\
+};\n\
+template <class T, class = int> struct PA { static constexpr int v = 0; };\n\
+template <class T> struct PA<T, A1<T>> { static constexpr int v = 1; };\n\
+static_assert(Outer<S1>::PP<S2>::v == 1);\n\
+static_assert(PA<S1>::v == 1);\n";
+    with_keys(src, |ast, _sm| {
+        let wr = &ast.written_refs;
+        assert_eq!(wr.subst_key_len(), 2);
+        let mut saw_member = false;
+        let mut saw_alias = false;
+        for (id, k) in wr.subst_keys() {
+            assert_eq!(k.kind, SubstKind::PartialMatch);
+            let ob = wr.subst_outer_bound(id);
+            let delegs = wr.subst_delegations(id);
+            let region: Vec<_> = wr.subst_region(ast, id).collect();
+            if ob.is_empty() {
+                saw_alias = true;
+                assert_eq!(k.unaccounted(), Some(1));
+                assert!(region.is_empty());
+                // D1a: explicit delegation record naming `A1<S1>`.
+                assert_eq!(delegs.len(), 1);
+                assert_eq!(delegs[0].kind, SubstKind::Alias);
+                assert!(!wr.is_delegation_trivial(ast, delegs[0]));
+            } else {
+                saw_member = true;
+                assert_eq!(k.unaccounted(), Some(0));
+                assert_eq!(region.len(), 2);
+                assert!(region.iter().all(|&(_, p, _)| p == RegionPart::Args));
+                assert_eq!(ob.len(), 1);
+                // D7: `ob[0].spec` names the enclosing `Outer<S1>` specialization
+                // and has a live `specs()` row for `ob[0].entry`.
+                assert!(
+                    wr.specs().any(|(_, r)| r.entry == ob[0].entry && r.spec == ob[0].spec),
+                    "outer_bound spec must join to specs() by DeclId"
+                );
+                // `void_t` delegation is persisted and linked-trivial.
+                assert_eq!(delegs.len(), 1);
+                assert_eq!(delegs[0].kind, SubstKind::Alias);
+                assert!(wr.is_delegation_trivial(ast, delegs[0]));
+            }
+        }
+        assert!(saw_member && saw_alias);
+    });
 }
 
 /// Parses `src` with the table and the substitution keys on (the source
@@ -6630,6 +6739,116 @@ fn definition_time_rebuild_resolves_inherited_leading_type_members() {
 }
 
 #[test]
+fn out_of_line_current_instantiation_member_forms_written_refs() {
+    use kiln_ast::written_refs::{REF_DEPENDENT, RefLookup};
+
+    type Pos = (u32, u32);
+    type DefCase = (Pos, &'static str, RefRole, Pos, Pos, bool);
+    type SpecCase = (Pos, &'static str, RefRole, Pos, Pos);
+
+    const DEF_RESOLVED: &[DefCase] = &[
+        ((17, 45), "type", RefRole::Type, (12, 9), (17, 61), false),
+        ((17, 52), "it", RefRole::Type, (7, 36), (17, 61), false),
+        ((18, 45), "type", RefRole::Type, (12, 9), (18, 72), false),
+        ((18, 52), "V", RefRole::Expr, (7, 66), (18, 72), false),
+        ((19, 45), "type", RefRole::Type, (12, 9), (19, 61), false),
+        ((19, 52), "it", RefRole::Type, (7, 36), (19, 61), false),
+        ((26, 34), "In2", RefRole::Nns, (25, 41), (26, 50), false),
+        ((26, 39), "type", RefRole::Type, (24, 59), (26, 50), false),
+        ((27, 27), "In2", RefRole::Nns, (25, 41), (27, 41), false),
+        ((27, 32), "Q", RefRole::Expr, (24, 46), (27, 41), true),
+        ((34, 34), "In", RefRole::Nns, (33, 32), (34, 49), false),
+        ((35, 27), "In", RefRole::Nns, (33, 32), (35, 40), false),
+        ((36, 34), "In", RefRole::Nns, (33, 32), (36, 49), false),
+        ((46, 27), "E", RefRole::Nns, (41, 18), (46, 40), false),
+        ((46, 30), "e1", RefRole::Expr, (41, 22), (46, 40), true),
+        ((55, 43), "Tm", RefRole::Nns, (51, 38), (55, 63), false),
+        ((55, 52), "type", RefRole::Type, (51, 49), (55, 63), false),
+        ((57, 36), "Tm", RefRole::Nns, (51, 38), (57, 54), false),
+        ((57, 45), "Q", RefRole::Expr, (51, 80), (57, 54), true),
+        ((66, 61), "C", RefRole::Nns, (64, 28), (66, 88), false),
+        ((66, 67), "In", RefRole::Nns, (62, 20), (66, 88), false),
+        ((66, 71), "type", RefRole::Type, (62, 59), (66, 88), false),
+        ((67, 61), "C", RefRole::Nns, (64, 28), (67, 89), false),
+        ((67, 67), "Own", RefRole::Nns, (64, 44), (67, 89), false),
+    ];
+    const SPEC_RESOLVED: &[SpecCase] = &[
+        ((18, 59), "value", RefRole::Expr, (8, 33), (18, 72)),
+        ((34, 38), "type", RefRole::Type, (33, 71), (34, 49)),
+        ((35, 31), "Q", RefRole::Expr, (33, 58), (35, 40)),
+        ((36, 38), "type", RefRole::Type, (33, 71), (32, 112)),
+        ((67, 72), "type", RefRole::Type, (64, 56), (67, 89)),
+    ];
+
+    let src = include_str!(
+        "../../../tests/conformance/written_refs/current-instantiation-member-forms.cpp"
+    );
+    let mut specs_by_mode = Vec::new();
+    for keys in [false, true] {
+        let opts =
+            ParseOptions { written_refs: true, written_ref_keys: keys, ..ParseOptions::default() };
+        with_ast_options(src, &opts, 0, |ast, sm| {
+            let refs = &ast.written_refs;
+            assert!(refs.spec_misses().is_empty(), "keys={keys}: {:?}", refs.spec_misses());
+            let find_unique = |position, name| {
+                let mut entries = refs.iter().filter(|(_, e)| {
+                    line_col(sm, e.range.lo) == position && sm.span_text(e.range) == Some(name)
+                });
+                let found = entries.next().unwrap_or_else(|| {
+                    panic!("missing row at {position:?} '{name}' (keys={keys})")
+                });
+                assert!(entries.next().is_none(), "duplicate row at {position:?}");
+                found
+            };
+
+            for &(position, name, role, member, owner, would_be_dep) in DEF_RESOLVED {
+                let (id, entry) = find_unique(position, name);
+                let entity = entry.entity.expect("definition-time resolved entity");
+                let enclosing = entry.enclosing.expect("enclosing out-of-line declaration");
+                assert_eq!(line_col(sm, ast.decls.get(entity).loc()), member, "{position:?}");
+                assert_eq!(line_col(sm, ast.decls.get(enclosing).loc()), owner, "{position:?}");
+                assert_eq!(entry.role, role, "{position:?}");
+                assert_eq!(entry.how, RefLookup::Qualified, "{position:?}");
+                assert_eq!(entry.flags & REF_DEPENDENT, 0, "{position:?}");
+                assert_eq!(entry.would_be_dependent(), would_be_dep, "{position:?}");
+                assert!(refs.specs_of(id).next().is_none(), "{position:?}");
+            }
+
+            for &(position, name, role, member, spec_loc) in SPEC_RESOLVED {
+                let (id, entry) = find_unique(position, name);
+                assert_eq!(entry.role, role, "{position:?}");
+                assert_ne!(entry.flags & REF_DEPENDENT, 0, "{position:?}");
+                let rows: Vec<_> = refs.specs_of(id).map(|(_, r)| r).collect();
+                let [row] = rows.as_slice() else {
+                    panic!("expected one spec row at {position:?} '{name}': {rows:?}");
+                };
+                let entity = row.entity.expect("specialization-resolved entity");
+                assert_eq!(line_col(sm, ast.decls.get(entity).loc()), member, "{position:?}");
+                assert_eq!(line_col(sm, ast.decls.get(row.spec).loc()), spec_loc, "{position:?}");
+            }
+
+            let snapshot: Vec<_> = refs
+                .specs()
+                .map(|(_, r)| {
+                    let e = refs.get(r.entry);
+                    (
+                        line_col(sm, e.range.lo),
+                        line_col(sm, e.range.hi),
+                        e.role,
+                        line_col(sm, ast.decls.get(r.spec).loc()),
+                        r.entity.map(|d| line_col(sm, ast.decls.get(d).loc())),
+                        r.found.map(|d| line_col(sm, ast.decls.get(d).loc())),
+                        r.how,
+                    )
+                })
+                .collect();
+            specs_by_mode.push(snapshot);
+        });
+    }
+    assert_eq!(specs_by_mode[0], specs_by_mode[1], "specs() must be identical with keys off vs on");
+}
+
+#[test]
 fn definition_time_rebuild_uses_the_base_type_occurrence() {
     let src = "\
 template<class T> struct C { using Type = int; static Type value; };\n\
@@ -8057,5 +8276,371 @@ fn cwg1558_partial_spec_head_rows_from_substitution() {
             }
         }
         assert_eq!((ok_entries, nope_entries), (10, 6));
+    });
+}
+
+/// Parses `src` as C++20 with written refs both with keys off and keys on,
+/// asserts zero diagnostics, zero `spec_misses`, and identical `specs()` rows,
+/// and returns `(ast_on, sm_on, dump_on)` for further entry-level assertions.
+fn parse_written_refs_keys_parity(name: &str, src: &str) -> (kiln_ast::Ast, SourceManager, String) {
+    let run = |keys: bool| {
+        let sm = SourceManager::new();
+        let file = sm.add_virtual(name, src.to_owned()).expect("location space");
+        let interner = Arc::new(Interner::new());
+        let sink = MemorySink::new();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+        let opts = ParseOptions {
+            std: kiln_lex::Std::Cxx20,
+            written_refs: true,
+            written_ref_keys: keys,
+            ..ParseOptions::default()
+        };
+        let target = Target::for_arch(Arch::X86_64);
+        let tu = parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
+        assert_eq!(
+            engine.error_count(),
+            0,
+            "{name} keys={keys} errors: {:?}",
+            sink.diagnostics()
+                .iter()
+                .map(|d| (line_col(&sm, d.span.lo), &d.message))
+                .collect::<Vec<_>>()
+        );
+        drop(engine);
+        let dump = tu.ast.written_refs.dump(&tu.ast, &sm, Some(file));
+        assert!(
+            tu.ast.written_refs.spec_misses().is_empty(),
+            "{name} keys={keys}: unexpected spec_misses: {:?}\n{dump}",
+            tu.ast.written_refs.spec_misses()
+        );
+        (tu.ast, sm, dump)
+    };
+    let (ast_off, sm_off, dump_off) = run(false);
+    let (ast_on, sm_on, dump_on) = run(true);
+    let spec_sig = |ast: &kiln_ast::Ast, sm: &SourceManager| {
+        ast.written_refs
+            .specs()
+            .map(|(_, s)| {
+                let entry_lc = line_col(sm, ast.written_refs.get(s.entry).range.lo);
+                let ent_lc = s.entity.map(|e| line_col(sm, ast.decls.get(e).loc()));
+                let spec_lc = line_col(sm, ast.decls.get(s.spec).loc());
+                (entry_lc, ent_lc, spec_lc, s.flags)
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        spec_sig(&ast_off, &sm_off),
+        spec_sig(&ast_on, &sm_on),
+        "{name}: specs() differed between keys off and keys on:\nOFF:\n{dump_off}\nON:\n{dump_on}"
+    );
+    (ast_on, sm_on, dump_on)
+}
+
+/// WP-4146 (origin WP-3920, also fixes WP-3964): a lambda's constrained
+/// deduced trailing return type (`-> C<typename T::X> auto` / `decltype(auto)`,
+/// generic or non-generic, called or uncalled) preserves written placeholder
+/// constraint arguments through `begin_lambda_body` -> `dependent_auto`,
+/// recording exact `SpecRef` rows with zero `spec_misses` and identical
+/// `specs()` with keys on and off.
+#[test]
+fn lambda_constrained_deduced_return_type_spec_refs() {
+    let src = "\
+struct Base { struct X { int m; }; };
+namespace n {
+  struct S : Base { struct X { int m; }; };
+  struct A { struct Y { int m; }; int m = 0; };
+}
+template <class T, class U> concept C = sizeof(U) > 0;
+template <class T, class U, class V> concept C2 = sizeof(U) + sizeof(V) > 0;
+template <class T> int fl_gen() { auto l = [](auto x) -> C<typename T::X> auto { return x; }; return l(1) + l(2L); }
+template <class T> int fl_nongeneric() { auto l = []() -> C<typename T::X> auto { return 0; }; return l(); }
+template <class T> int fl_decltype() { auto l = [](auto x) -> C<typename T::X> decltype(auto) { return x; }; return l(1); }
+template <class T> int fl_uncalled() { auto l = [](auto x) -> C<typename T::X> auto { return x; }; (void)l; return 0; }
+template <class T> int fl_both() { auto l = [](C<typename T::X> auto x) -> C<typename T::X> auto { return x; }; return l(1); }
+template <class T> int fl_two_level() { auto l = []<class U>(U x) -> C2<typename T::X, typename U::Y> auto { return x.m; }; return l(n::A{}); }
+template <class T> int fl_unused() { auto l = [](auto x) -> C<typename T::X> auto { return x; }; return l(1); }
+template <class T> using ViaAlias = decltype([](auto x) -> C<typename T::X> auto { return x; });
+template <class T, class Enable = void> struct PM {};
+template <class T> struct PM<T, decltype((void)[](auto x) -> C<typename T::X> auto { return x; })> { static constexpr int v = 1; };
+int r = fl_gen<n::S>() + fl_nongeneric<n::S>() + fl_decltype<n::S>() + fl_uncalled<n::S>() + fl_both<n::S>() + fl_two_level<n::S>() + PM<n::S>::v;
+ViaAlias<n::S> va;
+";
+    let (ast_on, sm_on, dump_on) = parse_written_refs_keys_parity("wp4146.cpp", src);
+    let t = &ast_on.written_refs;
+    let (mut x_used, mut y_used, mut x_unused) = (0usize, 0usize, 0usize);
+    for (id, r) in t.iter() {
+        if r.flags & kiln_ast::written_refs::REF_DEPENDENT == 0 {
+            continue;
+        }
+        let lc = line_col(&sm_on, r.range.lo);
+        let text = sm_on.span_text(r.range).unwrap_or("");
+        let rows: Vec<_> = t.specs_of(id).map(|(_, s)| *s).collect();
+        match (lc.0, text) {
+            (8..=13 | 15, "X") => {
+                x_used += 1;
+                assert!(!rows.is_empty(), "line {} col {}: missing SpecRef\n{dump_on}", lc.0, lc.1);
+                for s in rows {
+                    let e = s.entity.expect("resolved X");
+                    assert_eq!(line_col(&sm_on, ast_on.decls.get(e).loc()).0, 3, "{dump_on}");
+                }
+            }
+            (13, "Y") => {
+                y_used += 1;
+                assert!(!rows.is_empty(), "line 13: missing SpecRef for Y\n{dump_on}");
+                for s in rows {
+                    let e = s.entity.expect("resolved Y");
+                    assert_eq!(line_col(&sm_on, ast_on.decls.get(e).loc()).0, 4, "{dump_on}");
+                }
+            }
+            (14, "X") => {
+                x_unused += 1;
+                assert!(rows.is_empty(), "line 14: unused template must have 0 rows\n{dump_on}");
+            }
+            _ => {}
+        }
+    }
+    assert_eq!((x_used, y_used, x_unused), (8, 1, 1), "{dump_on}");
+
+    // With keys on, partial specialization matching (`PM<n::S>`, line 17) must
+    // also record a keyed `SubstRef` row for `X` -> `n::S::X`.
+    let pm_x = t
+        .iter()
+        .find(|(_, r)| {
+            line_col(&sm_on, r.range.lo).0 == 17 && sm_on.span_text(r.range) == Some("X")
+        })
+        .expect("partial-spec lambda X")
+        .0;
+    let keyed_pm_x = t.subst_keys().flat_map(|(k, _)| t.subst_rows(k)).any(|sr| {
+        sr.entry == pm_x
+            && sr.entity.is_some_and(|e| line_col(&sm_on, ast_on.decls.get(e).loc()).0 == 3)
+    });
+    assert!(
+        keyed_pm_x,
+        "expected keyed SubstRef for PM<n::S>'s lambda return constraint\n{dump_on}"
+    );
+}
+
+/// WP-4145 (origin WP-3919): `Substituter::written_types_of` checks access in
+/// the specialization's own context (matching `get_function_spec_signature`)
+/// and maps each redeclaration's own parameters onto `key`'s, so a qualified
+/// friend function template with a private member in its trailing return type
+/// records `SpecRef` rows with zero `spec_misses` and identical `specs()` with
+/// keys on and off.
+#[test]
+fn qualified_friend_trailing_return_private_member_no_spec_miss() {
+    let src = "\
+namespace legacy {
+  template <class T> auto peek(const T &t) -> decltype(t.secret) { return t.secret; }
+  template <class T> auto peek_param(const typename T::Self &t) -> decltype(t.secret) { return t.secret; }
+  template <class T> int peek_noexcept(const T &t) noexcept(noexcept(t.secret)) { return t.secret; }
+  template <class T> int peek_req(const T &t) requires requires { t.secret; } { return t.secret; }
+}
+struct Helper {
+  template <class T> static auto peek(const T &t) -> decltype(t.secret) { return t.secret; }
+};
+namespace acme {
+  class Mine {
+    using Self = Mine;
+    int secret = 1;
+    template <class T> friend auto legacy::peek(const T &t) -> decltype(t.secret);
+    template <class T> friend auto legacy::peek_param(const typename T::Self &t) -> decltype(t.secret);
+    template <class T> friend int legacy::peek_noexcept(const T &t) noexcept(noexcept(t.secret));
+    template <class T> friend int legacy::peek_req(const T &t) requires requires { t.secret; };
+    template <class T> friend auto Helper::peek(const T &t) -> decltype(t.secret);
+  };
+}
+int call() {
+  acme::Mine m;
+  return legacy::peek(m)
+    + legacy::peek_param<acme::Mine>(m)
+    + legacy::peek_noexcept(m)
+    + legacy::peek_req(m)
+    + Helper::peek(m);
+}
+";
+    let (ast_on, sm_on, dump_on) = parse_written_refs_keys_parity("wp4145.cpp", src);
+    let t = &ast_on.written_refs;
+    for line in [2u32, 3, 8, 14, 15, 18] {
+        let entries: Vec<_> = t
+            .iter()
+            .filter(|(_, r)| {
+                line_col(&sm_on, r.range.lo).0 == line && sm_on.span_text(r.range) == Some("secret")
+            })
+            .collect();
+        assert!(!entries.is_empty(), "line {line}: expected secret entry\n{dump_on}");
+        for (id, _) in entries {
+            let rows: Vec<_> = t.specs_of(id).map(|(_, s)| *s).collect();
+            assert!(!rows.is_empty(), "line {line}: missing SpecRef for secret\n{dump_on}");
+            for s in rows {
+                let e = s.entity.expect("resolved secret");
+                assert_eq!(
+                    line_col(&sm_on, ast_on.decls.get(e).loc()).0,
+                    13,
+                    "line {line}: expected acme::Mine::secret\n{dump_on}"
+                );
+            }
+        }
+    }
+    let friend_self = t
+        .iter()
+        .find(|(_, r)| {
+            line_col(&sm_on, r.range.lo).0 == 15 && sm_on.span_text(r.range) == Some("Self")
+        })
+        .expect("friend Self entry")
+        .0;
+    let self_rows: Vec<_> = t.specs_of(friend_self).map(|(_, s)| *s).collect();
+    assert!(!self_rows.is_empty(), "line 15: missing SpecRef for friend Self\n{dump_on}");
+    assert_eq!(
+        line_col(&sm_on, ast_on.decls.get(self_rows[0].entity.expect("Self")).loc()).0,
+        12,
+        "acme::Mine::Self\n{dump_on}"
+    );
+}
+
+/// WP-4147 (origin WP-3919): constructor mem-initializers naming dependent
+/// bases register their pattern nodes in `resolve_written_mem_init` and
+/// substitute under `WrittenScope::after(info.loc)` in `mem_initializer_one`,
+/// recording exact `SpecRef` rows (direct, out-of-line, template-id, virtual,
+/// pack expansion, qualified `UnresolvedUsing`) with zero `spec_misses` and
+/// identical `specs()` with keys on and off.
+#[test]
+fn dependent_base_mem_initializer_spec_refs() {
+    let src = "\
+struct Bx {};
+struct T1 {
+  struct Bx { Bx(int) {} };
+  template <class U> struct TBx { TBx(int) {} };
+};
+struct T2 {
+  struct Bx { Bx(int) {} };
+};
+template <class T> struct S : T::Bx { S() : T::Bx(1) {} };
+template <class T> struct S2 : T::Bx { S2(); };
+template <class T> S2<T>::S2() : T::Bx(1) {}
+template <class T> struct S3 : T::template TBx<int> { S3() : T::template TBx<int>(1) {} };
+template <class T> struct S4 : virtual T::Bx { S4() : T::Bx(1) {} };
+template <class... Ts> struct S5 : Ts::Bx... { S5() : Ts::Bx(1)... {} };
+template <class T> struct S6 : T, T::Bx { using typename T::Bx; S6() : S6::Bx(1) {} };
+template <class T> struct S_unused : T::Bx { S_unused() : T::Bx(1) {} };
+S<T1> s1;
+S2<T1> s2;
+S3<T1> s3;
+S4<T1> s4;
+S5<T1, T2> s5;
+S6<T1> s6;
+";
+    let (ast_on, sm_on, dump_on) = parse_written_refs_keys_parity("wp4147.cpp", src);
+    let t = &ast_on.written_refs;
+    let mem_init_on = |line: u32, spelling: &str| {
+        t.iter()
+            .find(|(_, r)| {
+                r.role == RefRole::MemInit
+                    && line_col(&sm_on, r.range.lo).0 == line
+                    && sm_on.span_text(r.range) == Some(spelling)
+            })
+            .unwrap_or_else(|| panic!("no MemInit '{spelling}' on line {line}\n{dump_on}"))
+            .0
+    };
+
+    for line in [9u32, 11, 13, 15] {
+        let id = mem_init_on(line, "Bx");
+        let rows: Vec<_> = t.specs_of(id).map(|(_, s)| *s).collect();
+        assert_eq!(rows.len(), 1, "line {line}: expected 1 SpecRef for MemInit Bx\n{dump_on}");
+        let e = rows[0].entity.expect("resolved Bx");
+        assert_eq!(line_col(&sm_on, ast_on.decls.get(e).loc()).0, 3, "line {line}\n{dump_on}");
+    }
+    let id_tbx = mem_init_on(12, "TBx");
+    let tbx_rows: Vec<_> = t.specs_of(id_tbx).map(|(_, s)| *s).collect();
+    assert_eq!(tbx_rows.len(), 1, "line 12: expected 1 SpecRef for MemInit TBx\n{dump_on}");
+    assert_eq!(
+        line_col(&sm_on, ast_on.decls.get(tbx_rows[0].entity.expect("TBx")).loc()).0,
+        4,
+        "T1::TBx\n{dump_on}"
+    );
+    let id_pack = mem_init_on(14, "Bx");
+    let mut pack_lines: Vec<u32> = t
+        .specs_of(id_pack)
+        .map(|(_, s)| line_col(&sm_on, ast_on.decls.get(s.entity.expect("pack Bx")).loc()).0)
+        .collect();
+    pack_lines.sort_unstable();
+    assert_eq!(pack_lines, vec![3, 7], "line 14: expected T1::Bx and T2::Bx\n{dump_on}");
+    let id_unused = mem_init_on(16, "Bx");
+    assert_eq!(t.specs_of(id_unused).count(), 0, "line 16: unused template\n{dump_on}");
+}
+
+/// WP-4224 (`[temp.spec.partial.match]`, `[dcl.type.auto.deduct]`):
+/// instantiation-dependent placeholder function-pointer NTTP types in partial
+/// specialization heads (`auto (*P)(void_t<typename T::X> *)`,
+/// `auto (*P)(typename T::X)`) record keyed `PartialMatch` rows for `n::S::X`
+/// with zero `spec_misses`, while `T::Nope` twins SFINAE-reject cleanly with
+/// no keyed rows.
+#[test]
+fn placeholder_fn_ptr_partial_spec_head_rows() {
+    use kiln_ast::written_refs::{REF_DEPENDENT, SubstKind};
+
+    let src = "\
+struct Base { struct X { int m; }; };
+namespace n { struct S : Base { struct X { int m; }; }; }
+template <class...> using void_t = void;
+int f_vp(void *) { return 0; }
+int f_sx(n::S::X) { return 0; }
+template <class T, auto P> struct WNope { static constexpr int v = 1; };
+template <class T, auto (*P)(void_t<typename T::Nope> *)> struct WNope<T, P> { static constexpr int v = 2; };
+template <class T, auto P> struct WOk { static constexpr int v = 1; };
+template <class T, auto (*P)(void_t<typename T::X> *)> struct WOk<T, P> { static constexpr int v = 2; };
+template <class T, auto P> struct WDep { static constexpr int v = 1; };
+template <class T, auto (*P)(typename T::X)> struct WDep<T, P> { static constexpr int v = 2; };
+template <class T, auto P> constexpr int v_ok = 1;
+template <class T, auto (*P)(void_t<typename T::X> *)> constexpr int v_ok<T, P> = 2;
+static_assert(WNope<n::S, &f_vp>::v == 1);
+static_assert(WOk<n::S, &f_vp>::v == 2);
+static_assert(WDep<n::S, &f_sx>::v == 2);
+static_assert(v_ok<n::S, &f_vp> == 2);
+";
+    with_ast(src, |ast, _sm| {
+        assert!(
+            ast.written_refs.spec_misses().is_empty(),
+            "zero misses expected without keys: {:?}",
+            ast.written_refs.spec_misses()
+        );
+    });
+    with_keys(src, |ast, sm| {
+        let t = &ast.written_refs;
+        assert!(t.spec_misses().is_empty(), "zero misses expected: {:?}", t.spec_misses());
+        let (mut ok_entries, mut nope_entries) = (0usize, 0usize);
+        for (id, r) in t.iter() {
+            if r.flags & REF_DEPENDENT == 0 {
+                continue;
+            }
+            let (line, _) = line_col(sm, r.range.lo);
+            let keyed: Vec<_> = t.subst_rows_of(id).collect();
+            match line {
+                9 | 11 | 13 => {
+                    ok_entries += 1;
+                    assert_eq!(keyed.len(), 1, "line {line}: expected 1 row, got {keyed:?}");
+                    let &(kid, row) = &keyed[0];
+                    assert_eq!(
+                        t.subst_key(kid).kind,
+                        SubstKind::PartialMatch,
+                        "line {line}: expected PartialMatch key"
+                    );
+                    let e = row.entity.expect("resolved entity for T::X");
+                    assert_eq!(
+                        line_col(sm, ast.decls.get(e).loc()).0,
+                        2,
+                        "line {line}: expected n::S::X (line 2)"
+                    );
+                }
+                7 => {
+                    nope_entries += 1;
+                    assert!(
+                        keyed.is_empty(),
+                        "line {line}: SFINAE-rejected Nope partial spec must record no keyed rows"
+                    );
+                }
+                _ => {}
+            }
+        }
+        assert_eq!((ok_entries, nope_entries), (3, 1));
     });
 }
