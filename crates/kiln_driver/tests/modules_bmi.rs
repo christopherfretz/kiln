@@ -3143,7 +3143,7 @@ fn live_header_unit_recomputes_only_for_overlapping_known_header_units() {
 
 #[test]
 fn live_header_unit_recomputes_for_overlapping_recorded_source() {
-    let d = scratch("header-unit-recorded-overlap");
+    let d = scratch("header-unit-overlap-recorded-fallback");
     std::fs::write(d.join("dep.h"), "#define DEP 1\n").unwrap();
     std::fs::write(
         d.join("m.cppm"),
@@ -3151,27 +3151,36 @@ fn live_header_unit_recomputes_for_overlapping_recorded_source() {
     )
     .unwrap();
     ok(&d, &["--precompile", "-fkiln-bmi-kind=1", "m.cppm", "-o", "m.pcm"]);
+    let named = kiln_pp::bmi::read_file(&d.join("m.pcm")).unwrap();
+    assert!(named.imports.is_empty(), "the named unit captured dep.h from source");
+
+    // The size change makes the named replay allocate a recorded fallback.
     std::fs::write(d.join("dep.h"), "#define DEP 17\n").unwrap();
     std::fs::write(d.join("hu.h"), "#include \"dep.h\"\ninline constexpr int value = 0 + DEP;\n")
         .unwrap();
     precompile_carried_header_unit(&d, &[]);
-    std::fs::write(
-        d.join("u.cpp"),
-        "import m;\nimport \"hu.h\";\nstatic_assert(captured == 1 && value == 17);\n",
-    )
-    .unwrap();
-    ok(
-        &d,
-        &[
-            "-fsyntax-only",
-            "-fmodule-file=m=m.pcm",
-            "-fmodule-file=hu.pcm",
-            "-fconstexpr-report=header.json",
-            "u.cpp",
-        ],
-    );
-    let evaluations = report(&d.join("header.json"));
-    assert!(evaluations.iter().any(|(loc, _)| loc.contains("hu.h:")), "{evaluations:?}");
+    for (imports, recompute) in
+        [("import m;\nimport \"hu.h\";\n", true), ("import \"hu.h\";\nimport m;\n", false)]
+    {
+        let source = format!("{imports}static_assert(captured == 1 && value == 17);\n");
+        std::fs::write(d.join("u.cpp"), source).unwrap();
+        ok(
+            &d,
+            &[
+                "-fsyntax-only",
+                "-fmodule-file=m=m.pcm",
+                "-fmodule-file=hu.pcm",
+                "-fconstexpr-report=header.json",
+                "u.cpp",
+            ],
+        );
+        let evaluations = report(&d.join("header.json"));
+        assert_eq!(
+            evaluations.iter().any(|(loc, _)| loc.contains("hu.h:")),
+            recompute,
+            "{imports:?}: {evaluations:?}"
+        );
+    }
 }
 
 #[test]
@@ -3379,6 +3388,616 @@ fn live_header_unit_refreshes_text_loaded_by_named_replay() {
             "u.cpp",
         ],
     );
+}
+
+#[test]
+fn conflicting_header_unit_inputs_are_rejected_in_both_orders() {
+    for nested in [false, true] {
+        let d = scratch("header-unit-conflicting-inputs");
+        let changed = d.join(if nested { "dep.h" } else { "hu.h" });
+        let record = "struct Layout { char bytes[HU]; };\n";
+        if nested {
+            std::fs::write(d.join("hu.h"), format!("#include \"dep.h\"\n{record}")).unwrap();
+        }
+        let source = |value| format!("#define HU {value}\n{}", if nested { "" } else { record });
+        std::fs::write(&changed, source(7)).unwrap();
+        precompile_carried_header_unit(&d, &[]);
+        for (module, value) in [("m", "captured"), ("n", "other")] {
+            let cppm = format!("{module}.cppm");
+            let pcm = format!("{module}.pcm");
+            std::fs::write(
+                d.join(&cppm),
+                format!(
+                    "export module {module};\nimport \"hu.h\";\nexport constexpr int {value} = sizeof(Layout);\n",
+                ),
+            )
+            .unwrap();
+            ok(&d, &["--precompile", "-fmodule-file=hu.pcm", &cppm, "-o", &pcm]);
+        }
+        let args = ["-fsyntax-only", "-fmodule-file=m=m.pcm", "-fmodule-file=hu.pcm", "u.cpp"];
+        let check = "static_assert(captured == 7 && HU == 7 && sizeof(Layout) == 7);\n";
+        #[cfg(unix)]
+        let spellings = {
+            std::os::unix::fs::symlink("hu.h", d.join("symlink.h")).unwrap();
+            std::fs::hard_link(d.join("hu.h"), d.join("hardlink.h")).unwrap();
+            ["hu.h", "symlink.h", "hardlink.h"]
+        };
+        #[cfg(not(unix))]
+        let spellings = ["hu.h"];
+        let imports = |name| {
+            [
+                (format!("import m;\nimport \"{name}\";\n"), name),
+                (format!("import \"{name}\";\nimport m;\n"), "hu.h"),
+            ]
+        };
+        for name in spellings {
+            for (directives, _) in imports(name) {
+                std::fs::write(d.join("u.cpp"), format!("{directives}{check}")).unwrap();
+                ok(&d, &args);
+            }
+        }
+        std::fs::write(&changed, source(8)).unwrap();
+        for (import, check) in [
+            ("import m;", "static_assert(captured == 7);"),
+            ("import \"hu.h\";", "static_assert(HU == 8 && sizeof(Layout) == 8);"),
+        ] {
+            std::fs::write(d.join("u.cpp"), format!("{import}\n{check}\n")).unwrap();
+            ok(&d, &args);
+        }
+        for name in spellings {
+            for (directives, conflict) in imports(name) {
+                std::fs::write(d.join("u.cpp"), &directives).unwrap();
+                let o = kiln(&d, &args);
+                assert_eq!(o.code, 1, "nested={nested}, {directives:?}: {}", o.stderr);
+                let (_, message) = o.stderr.split_once("fatal error: ").unwrap();
+                let want =
+                    format!("header unit \"{conflict}\" has conflicting preprocessing inputs");
+                assert_eq!(message.lines().next(), Some(want.as_str()), "{}", o.stderr);
+            }
+        }
+        // A size change forces recorded fallback buffers. Identical captures
+        // of the old primary and nested file still agree with each other.
+        std::fs::write(&changed, source(11)).unwrap();
+        std::fs::write(
+            d.join("u.cpp"),
+            "import m;\nimport n;\nstatic_assert(captured == 7 && other == 7);\n",
+        )
+        .unwrap();
+        ok(
+            &d,
+            &[
+                "-fsyntax-only",
+                "-fmodule-file=m=m.pcm",
+                "-fmodule-file=n=n.pcm",
+                "-fmodule-file=hu.pcm",
+                "u.cpp",
+            ],
+        );
+    }
+}
+
+#[test]
+fn header_unit_reuse_ignores_unconsulted_predefines_and_artifact_order() {
+    let d = scratch("header-unit-consulted-predefines");
+    std::fs::write(
+        d.join("hu.h"),
+        "#undef UNUSED_LOCAL\n#define UNUSED_LOCAL 7\n\
+         #define JOIN(a,b) a##b\n\
+         #if defined(FEATURE)\ninline constexpr int feature = 1;\n#else\ninline constexpr int feature = 0;\n#endif\n\
+         #if JOIN(PAS, TED)\ninline constexpr int pasted = 1;\n#else\ninline constexpr int pasted = 0;\n#endif\n\
+         #ifdef PRESENCE\ninline constexpr int presence = 1;\n#else\ninline constexpr int presence = 0;\n#endif\n\
+         inline constexpr int local = UNUSED_LOCAL;\n",
+    ).unwrap();
+    std::fs::write(
+        d.join("m.cppm"),
+        "export module m;\nimport \"hu.h\";\nexport constexpr int captured = feature + pasted + presence + local;\n",
+    ).unwrap();
+    precompile_carried_header_unit(&d, &["-DPRESENCE=1"]);
+    for producer in [vec!["-DPRESENCE=1"], vec!["-DPRESENCE=1", "-fmodule-file=hu.pcm"]] {
+        ok(&d, &[producer.as_slice(), &["--precompile", "m.cppm", "-o", "m.pcm"]].concat());
+        for imports in ["import m;\nimport \"hu.h\";\n", "import \"hu.h\";\nimport m;\n"] {
+            std::fs::write(
+                d.join("u.cpp"),
+                format!("{imports}static_assert(captured == 8 && feature == 0 && pasted == 0 && presence == 1 && local == 7);\n"),
+            ).unwrap();
+            let base = [
+                "-fsyntax-only",
+                "-fmodule-file=m=m.pcm",
+                "-DX=1",
+                "-DUNUSED_LOCAL=0",
+                "-DNDEBUG",
+                "-O2",
+                "-DPRESENCE=2",
+                "u.cpp",
+            ];
+            ok(&d, &base);
+
+            std::fs::write(d.join("u.cpp"), imports).unwrap();
+            for (flag, name, value) in
+                [("-DFEATURE=1", "FEATURE", "defined"), ("-DPASTED=1", "PASTED", "\"1\"")]
+            {
+                let output = kiln(&d, &[&base[..], &[flag]].concat());
+                assert_eq!(output.code, 1, "{imports:?}: {}", output.stderr);
+                assert!(
+                    output.stderr.contains("header unit first imported here")
+                        && output.stderr.contains("note: this import load"),
+                    "{}",
+                    output.stderr
+                );
+                let (before, after) = if imports.starts_with("import m") {
+                    ("undefined", value)
+                } else {
+                    (value, "undefined")
+                };
+                let expected = format!("macro {name}: earlier {before}, now {after}");
+                assert!(output.stderr.contains(&expected), "{}", output.stderr);
+            }
+        }
+    }
+}
+
+#[test]
+fn header_unit_resume_matches_include_next_after_search_rank_changes() {
+    let d = scratch("header-unit-include-next");
+    for dir in ["first", "second", "extra", "third", "queries"] {
+        std::fs::create_dir(d.join(dir)).unwrap();
+    }
+    std::fs::write(
+        d.join("hu.h"),
+        "#include <dep.h>\n#if __has_include(<present.h>)\ninline constexpr int present = 1;\n#else\ninline constexpr int present = 0;\n#endif\n",
+    ).unwrap();
+    std::fs::write(
+        d.join("first/dep.h"),
+        "#if __has_include_next(<dep.h>)\n#include_next <dep.h>\n#endif\n",
+    )
+    .unwrap();
+    std::fs::write(d.join("second/dep.h"), "inline constexpr int dependent = 7;\n").unwrap();
+    std::fs::write(d.join("third/dep.h"), "inline constexpr int dependent = 8;\n").unwrap();
+    std::fs::write(d.join("second/present.h"), "").unwrap();
+    std::fs::write(d.join("queries/present.h"), "// different file, same query answer\n").unwrap();
+    std::fs::write(
+        d.join("m.cppm"),
+        "export module m;\nimport \"hu.h\";\nexport constexpr int captured = dependent;\n",
+    )
+    .unwrap();
+    precompile_carried_header_unit(&d, &["-Ifirst//", "-Isecond"]);
+    ok(
+        &d,
+        &["-Ifirst//", "-Isecond", "-fmodule-file=hu.pcm", "--precompile", "m.cppm", "-o", "m.pcm"],
+    );
+
+    let first = format!("-I{}", d.join("first").display());
+    for imports in ["import m;\nimport \"hu.h\";\n", "import \"hu.h\";\nimport m;\n"] {
+        std::fs::write(
+            d.join("u.cpp"),
+            format!("{imports}static_assert(captured == 7 && dependent == 7 && present == 1);\n"),
+        )
+        .unwrap();
+        let base = ["-fsyntax-only", "-fmodule-file=m=m.pcm", "-fmodule-file=hu.pcm", "u.cpp"];
+        for search in [
+            vec!["-Iextra", "-Ifirst/", "-Isecond"],
+            vec!["-Iextra", &first, "-Isecond", "-isystem", "extra"],
+            vec!["-Iqueries", &first, "-Isecond"],
+        ] {
+            ok(&d, &[&base[..], &search].concat());
+        }
+        std::fs::write(d.join("u.cpp"), imports).unwrap();
+        for (search, reason) in [
+            (vec!["-Iextra", "-Ifirst", "-Ithird"], "#include_next \"dep.h\""),
+            (vec!["-isystem", "first", "-isystem", "second"], "system"),
+        ] {
+            let output = kiln(&d, &[&base[..], &search].concat());
+            assert_eq!(output.code, 1, "{imports:?}: {}", output.stderr);
+            assert!(
+                output.stderr.contains("conflicting preprocessing inputs"),
+                "{}",
+                output.stderr
+            );
+            assert!(output.stderr.contains(reason), "{}", output.stderr);
+            assert!(
+                output.stderr.contains("earlier ") && output.stderr.contains(", now "),
+                "{}",
+                output.stderr
+            );
+        }
+
+        std::fs::remove_file(d.join("second/present.h")).unwrap();
+        let output = kiln(&d, &[&base[..], &["-Ifirst", "-Isecond"]].concat());
+        assert_eq!(output.code, 1, "{imports:?}: {}", output.stderr);
+        assert!(output.stderr.contains("__has_include \"present.h\""), "{}", output.stderr);
+        std::fs::write(d.join("second/present.h"), "").unwrap();
+    }
+}
+
+#[test]
+fn header_unit_reuse_compares_embed_bytes_and_query_answers() {
+    let d = scratch("header-unit-embed-inputs");
+    std::fs::write(d.join("query.bin"), [1]).unwrap();
+    std::fs::write(d.join("contents.bin"), [7]).unwrap();
+    std::fs::write(
+        d.join("hu.h"),
+        "#if __has_embed(\"query.bin\") == __STDC_EMBED_FOUND__\n         inline constexpr bool found = true;\n#else\ninline constexpr bool found = false;\n#endif\n         inline constexpr unsigned char result[] = {\n#embed \"contents.bin\"\n};\n",
+    ).unwrap();
+    std::fs::write(
+        d.join("m.cppm"),
+        "export module m;\nimport \"hu.h\";\nexport constexpr int captured = result[0];\n",
+    )
+    .unwrap();
+    ok(&d, &["-fmodule-header", "hu.h"]);
+    ok(&d, &["-fmodule-file=hu.pcm", "--precompile", "m.cppm", "-o", "m.pcm"]);
+    let args = ["-fsyntax-only", "-fmodule-file=m=m.pcm", "-fmodule-file=hu.pcm", "u.cpp"];
+
+    for imports in ["import m;\nimport \"hu.h\";\n", "import \"hu.h\";\nimport m;\n"] {
+        std::fs::write(d.join("query.bin"), [2, 3]).unwrap();
+        std::fs::write(d.join("contents.bin"), [7]).unwrap();
+        std::fs::write(
+            d.join("u.cpp"),
+            format!("{imports}static_assert(found && result[0] == 7 && captured == 7);\n"),
+        )
+        .unwrap();
+        ok(&d, &args);
+
+        std::fs::write(d.join("u.cpp"), imports).unwrap();
+        for (resource, data, reason) in [
+            ("query.bin", &[][..], "__has_embed \"query.bin\""),
+            ("contents.bin", &[8][..], "#embed \"contents.bin\""),
+        ] {
+            std::fs::write(d.join(resource), data).unwrap();
+            let output = kiln(&d, &args);
+            assert_eq!(output.code, 1, "{imports:?}: {}", output.stderr);
+            assert!(
+                output.stderr.contains("conflicting preprocessing inputs")
+                    && output.stderr.contains(reason),
+                "{}",
+                output.stderr
+            );
+            std::fs::write(d.join("query.bin"), [2, 3]).unwrap();
+        }
+    }
+}
+
+#[test]
+fn reused_header_unit_keeps_its_own_transitive_artifact_mapping() {
+    let d = scratch("header-unit-transitive-artifact");
+    std::fs::write(
+        d.join("leaf.h"),
+        "#ifndef LEAF_VALUE\n#define LEAF_VALUE 99\n#endif\ninline constexpr int leaf = LEAF_VALUE;\n",
+    ).unwrap();
+    std::fs::write(d.join("hu.h"), "import \"leaf.h\";\ninline constexpr int outer = leaf;\n")
+        .unwrap();
+    std::fs::write(
+        d.join("m.cppm"),
+        "export module m;\nimport \"hu.h\";\nexport constexpr int captured = outer;\n",
+    )
+    .unwrap();
+    ok(&d, &["-DLEAF_VALUE=7", "-fmodule-header", "leaf.h"]);
+    ok(&d, &["-fmodule-file=leaf.pcm", "-fmodule-header", "hu.h"]);
+    ok(&d, &["-fmodule-file=hu.pcm", "--precompile", "m.cppm", "-o", "m.pcm"]);
+    for imports in ["import m;\nimport \"hu.h\";\n", "import \"hu.h\";\nimport m;\n"] {
+        std::fs::write(
+            d.join("u.cpp"),
+            format!("{imports}static_assert(captured == 7 && outer == 7);\n"),
+        )
+        .unwrap();
+        ok(&d, &["-fsyntax-only", "-fmodule-file=m=m.pcm", "-fmodule-file=hu.pcm", "u.cpp"]);
+    }
+}
+
+#[test]
+fn header_unit_reuse_checks_root_classification_in_same_context() {
+    let d = scratch("header-unit-root-classification");
+    std::fs::create_dir(d.join("inc")).unwrap();
+    std::fs::write(d.join("inc/hu.h"), "inline constexpr int value = 7;\n").unwrap();
+    for (imports, status) in [
+        ("import <hu.h>;\nimport \"inc/hu.h\";\n", "earlier system, now user"),
+        ("import \"inc/hu.h\";\nimport <hu.h>;\n", "earlier user, now system"),
+    ] {
+        std::fs::write(d.join("u.cpp"), imports).unwrap();
+        let output = kiln(&d, &["-isystem", "inc", "-fsyntax-only", "u.cpp"]);
+        assert_eq!(output.code, 1, "{imports:?}: {}", output.stderr);
+        assert!(
+            output.stderr.contains("conflicting preprocessing inputs")
+                && output.stderr.contains(&format!("primary header classification: {status}")),
+            "{}",
+            output.stderr
+        );
+    }
+}
+
+#[test]
+fn header_unit_replay_keeps_the_artifacts_source_spelling() {
+    let d = scratch("header-unit-clang-path-queries");
+    std::fs::create_dir(d.join("inc")).unwrap();
+    std::fs::create_dir(d.join("different")).unwrap();
+    std::fs::write(d.join("hu.h"), "#include <dep.h>\n").unwrap();
+    std::fs::write(
+        d.join("m.cppm"),
+        "export module m;\nimport \"hu.h\";\nexport constexpr const char *captured = origin;\n",
+    )
+    .unwrap();
+    let helper = d.join("location.h");
+    let definition = "inline constexpr const char *source(const char *name = __builtin_FILE()) { return name; }\n";
+    std::fs::write(&helper, definition).unwrap();
+    std::fs::write(
+        d.join("provider.cppm"),
+        format!("export module provider;\nexport {definition}"),
+    )
+    .unwrap();
+    ok(&d, &["--precompile", "provider.cppm", "-o", "provider.pcm"]);
+    let textual = format!("#include \"{}\"\n", helper.display());
+    let header_import = format!("import \"{}\";\n", helper.display());
+    let provider = "-fmodule-file=provider=provider.pcm";
+    let abs_inc = format!("-I{}", d.join("inc").display());
+    let use_args =
+        ["-fsyntax-only", "-fmodule-file=m=m.pcm", "-fmodule-file=hu.pcm", provider, "u.cpp"];
+    for (observer, expected, helper_include) in [
+        ("__FILE__", "inc/dep.h", ""),
+        ("__builtin_FILE()", "inc/dep.h", ""),
+        (
+            "source<int>()",
+            "inc/dep.h",
+            "template<class T> constexpr const char *source() { return __builtin_FILE(); }\n",
+        ),
+        ("source()", "inc/dep.h", textual.as_str()),
+        ("source()", "inc/dep.h", header_import.as_str()),
+        ("source()", "inc/dep.h", "import provider;\n"),
+        ("__FILE_NAME__", "dep.h", ""),
+        ("__builtin_FILE_NAME()", "dep.h", ""),
+        ("\"unchanged\"", "unchanged", "#include <source_location>\n"),
+    ] {
+        let dependency =
+            format!("{helper_include}inline constexpr const char *origin = {observer};\n");
+        std::fs::write(d.join("inc/dep.h"), &dependency).unwrap();
+        std::fs::write(d.join("different/dep.h"), &dependency).unwrap();
+        ok(&d, &["-Iinc//", provider, "-fmodule-header", "hu.h"]);
+        ok(
+            &d,
+            &["-Iinc//", provider, "-fmodule-file=hu.pcm", "--precompile", "m.cppm", "-o", "m.pcm"],
+        );
+        for imports in ["import m;\nimport \"hu.h\";\n", "import \"hu.h\";\nimport m;\n"] {
+            std::fs::write(
+                d.join("u.cpp"),
+                format!(
+                    "{imports}static_assert(__builtin_strcmp(captured, \"{expected}\") == 0);\n\
+                     static_assert(__builtin_strcmp(origin, \"{expected}\") == 0);\n"
+                ),
+            )
+            .unwrap();
+            ok(&d, &[&use_args[..], &["-Iinc/"]].concat());
+            ok(&d, &[&use_args[..], &[abs_inc.as_str()]].concat());
+            std::fs::write(d.join("u.cpp"), imports).unwrap();
+            let output = kiln(&d, &[&use_args[..], &["-Idifferent"]].concat());
+            assert_eq!(output.code, 1, "{observer}: {imports:?}: {}", output.stderr);
+            assert!(
+                output.stderr.contains("conflicting preprocessing inputs")
+                    && output.stderr.contains("#include \"dep.h\": earlier ")
+                    && output.stderr.contains(", now "),
+                "{}",
+                output.stderr
+            );
+        }
+    }
+}
+
+#[test]
+fn header_unit_builtin_spelling_is_separate_from_reported_locations() {
+    let d = scratch("header-unit-builtin-and-reported-paths");
+    let lib = d.join("lib");
+    let app = d.join("app");
+    std::fs::create_dir_all(lib.join("inc")).unwrap();
+    std::fs::create_dir(&app).unwrap();
+    std::fs::write(
+        lib.join("inc/hu.h"),
+        "inline constexpr const char *macro_path = __FILE__;\n\
+         inline constexpr const char *builtin_path = __builtin_FILE();\n\
+         inline int divisor(int x) { return 12 / x; }\n\
+         template<class T> int broken(T x) { return x.missing; }\n",
+    )
+    .unwrap();
+    let sanitize = "-fsanitize=undefined";
+    let import = "-fmodule-file=../lib/hu.pcm";
+    ok(&lib, &["-fmodule-header", sanitize, "./inc/hu.h", "-o", "hu.pcm"]);
+    std::fs::write(
+        app.join("u.cpp"),
+        "import <hu.h>;\n\
+         static_assert(__builtin_strcmp(macro_path, \"./inc/hu.h\") == 0);\n\
+         static_assert(__builtin_strcmp(builtin_path, \"./inc/hu.h\") == 0);\n\
+         int use(int x) { return divisor(x); }\n",
+    )
+    .unwrap();
+    let include = "-I../lib/inc";
+    ok(&app, &[import, include, sanitize, "-g", "-S", "-emit-llvm", "u.cpp", "-o", "u.ll"]);
+    let ir = std::fs::read_to_string(app.join("u.ll")).unwrap();
+    assert!(ir.contains("!DIFile(filename: \"../lib/inc/hu.h\""), "{ir}");
+    assert!(ir.contains("c\"../lib/inc/hu.h\\00\""), "{ir}");
+    assert!(ir.contains("__ubsan_handle_divrem_overflow"), "{ir}");
+
+    std::fs::write(app.join("err.cpp"), "import <hu.h>;\nint use() { return broken(0); }\n")
+        .unwrap();
+    let output = kiln(&app, &[import, include, sanitize, "-fsyntax-only", "err.cpp"]);
+    assert_eq!(output.code, 1, "{}", output.stderr);
+    assert!(output.stderr.starts_with("../lib/inc/hu.h:4:"), "{}", output.stderr);
+}
+
+#[test]
+fn source_header_unit_compares_only_observed_file_spellings() {
+    let d = scratch("header-unit-observed-source-spelling");
+    std::fs::create_dir(d.join("inc")).unwrap();
+    std::fs::write(d.join("hu.h"), "#include <dep.h>\n").unwrap();
+    std::fs::write(d.join("m.cppm"), "export module m;\nimport \"hu.h\";\n").unwrap();
+    let abs_inc = format!("-I{}", d.join("inc").display());
+    let calls_default = "static_assert(__builtin_strcmp(site(), \"u.cpp\") == 0);\n";
+    for (source, observer, consumer) in [
+        ("#include <source_location>\n", None, ""),
+        (
+            "inline constexpr const char *site(const char *p = __builtin_FILE()) { return p; }\n",
+            None,
+            calls_default,
+        ),
+        (
+            "#include <source_location>\n\
+             inline constexpr const char *site(std::source_location p = std::source_location::current()) { return p.file_name(); }\n",
+            None,
+            calls_default,
+        ),
+        ("inline constexpr const char *path = __FILE__;\n", Some("__FILE__"), ""),
+        (
+            "template<class T> const char *path() { return __builtin_FILE(); }\n",
+            Some("__builtin_FILE"),
+            "",
+        ),
+    ] {
+        std::fs::write(d.join("inc/dep.h"), source).unwrap();
+        ok(&d, &["-Iinc", "--precompile", "m.cppm", "-o", "m.pcm"]);
+        for imports in ["import m;\nimport \"hu.h\";\n", "import \"hu.h\";\nimport m;\n"] {
+            std::fs::write(d.join("u.cpp"), format!("{imports}{consumer}")).unwrap();
+            let output = kiln(&d, &[&abs_inc, "-fsyntax-only", "-fmodule-file=m=m.pcm", "u.cpp"]);
+            if let Some(observer) = observer {
+                assert_eq!(output.code, 1, "{source}: {imports:?}: {}", output.stderr);
+                assert!(
+                    output.stderr.contains(&format!("source spelling observed by {observer}")),
+                    "{}",
+                    output.stderr
+                );
+            } else {
+                assert_eq!(output.code, 0, "{imports:?}: {}", output.stderr);
+            }
+        }
+    }
+}
+
+#[test]
+fn header_unit_capsule_compares_spellings_of_new_live_dependencies() {
+    let d = scratch("header-unit-live-dependency-spelling");
+    std::fs::create_dir(d.join("inc")).unwrap();
+    std::fs::write(d.join("hu.h"), "#include <dep.h>\n").unwrap();
+    std::fs::write(d.join("inc/dep.h"), "inline constexpr const char *origin = \"old\";\n")
+        .unwrap();
+    ok(&d, &["-Iinc", "-fmodule-header", "hu.h"]);
+
+    std::fs::write(d.join("inc/dep.h"), "#include <fresh.h>\n").unwrap();
+    std::fs::write(d.join("inc/fresh.h"), "inline constexpr const char *origin = __FILE__;\n")
+        .unwrap();
+    std::fs::write(d.join("m.cppm"), "export module m;\nimport \"hu.h\";\n").unwrap();
+    ok(&d, &["-Iinc", "-fmodule-file=hu.pcm", "--precompile", "m.cppm"]);
+    let abs_inc = format!("-I{}", d.join("inc").display());
+
+    for imports in ["import m;\nimport \"hu.h\";\n", "import \"hu.h\";\nimport m;\n"] {
+        std::fs::write(d.join("u.cpp"), imports).unwrap();
+        let output = kiln(
+            &d,
+            &[&abs_inc, "-fsyntax-only", "-fmodule-file=hu.pcm", "-fmodule-file=m=m.pcm", "u.cpp"],
+        );
+        assert_eq!(output.code, 1, "{imports:?}: {}", output.stderr);
+        assert!(
+            output.stderr.contains("#include \"fresh.h\"")
+                && output.stderr.contains("source spelling observed by __FILE__"),
+            "{}",
+            output.stderr
+        );
+    }
+}
+
+#[test]
+fn header_unit_input_comparison_keeps_requested_include_spelling() {
+    let d = scratch("header-unit-input-spelling");
+    std::fs::create_dir(d.join("inc")).unwrap();
+    std::fs::write(d.join("hu.h"), "#include <dep.h>\n").unwrap();
+    std::fs::write(
+        d.join("inc/dep.h"),
+        "#include \"leaf.h\"\ninline constexpr const char *origin = __builtin_FILE();\n\
+         inline constexpr int value = 5;\n",
+    )
+    .unwrap();
+    std::fs::write(
+        d.join("inc/leaf.h"),
+        "inline constexpr const char *leaf_origin = __builtin_FILE();\n",
+    )
+    .unwrap();
+    let style = "-fkiln-source-path-style=gcc";
+    precompile_carried_header_unit(&d, &["-Iinc//", style]);
+    std::fs::write(
+        d.join("m.cppm"),
+        "export module m;\nimport \"hu.h\";\nexport constexpr const char *captured = origin;\n",
+    )
+    .unwrap();
+    ok(
+        &d,
+        &["-Iinc//", style, "--precompile", "-fkiln-bmi-kind=1", "-fmodule-file=hu.pcm", "m.cppm"],
+    );
+
+    for imports in ["import m;\nimport \"hu.h\";\n", "import \"hu.h\";\nimport m;\n"] {
+        let source = format!(
+            "{imports}static_assert(__builtin_strcmp(origin, \"inc//dep.h\") == 0);\n\
+             static_assert(__builtin_strcmp(captured, \"inc//dep.h\") == 0);\n\
+             static_assert(__builtin_strcmp(leaf_origin, \"inc//leaf.h\") == 0);\n"
+        );
+        std::fs::write(d.join("u.cpp"), source).unwrap();
+        let mut args = [
+            "-Iinc//",
+            style,
+            "-fsyntax-only",
+            "-fmodule-file=hu.pcm",
+            "-fmodule-file=m=m.pcm",
+            "u.cpp",
+        ];
+        ok(&d, &args);
+
+        args[0] = "-Iinc/";
+        ok(&d, &args);
+    }
+}
+
+#[test]
+fn textual_include_after_named_replay_uses_live_text() {
+    let d = scratch("textual-include-live-after-replay");
+    let producer = d.join("producer");
+    let consumer = d.join("consumer");
+    std::fs::create_dir(&producer).unwrap();
+    std::fs::create_dir(&consumer).unwrap();
+    std::fs::write(producer.join("wrapper.h"), "#include \"h.h\"\n").unwrap();
+    std::fs::write(consumer.join("h.h"), "#define HV 9\n").unwrap();
+    std::fs::write(
+        producer.join("m.cppm"),
+        "module;\n#include \"wrapper.h\"\nexport module m;\nexport constexpr int captured = HV;\n",
+    )
+    .unwrap();
+    for mode in ["-fkiln-bmi-kind=1", "-fkiln-bmi-image"] {
+        std::fs::write(producer.join("h.h"), "#pragma once\n#define HV 7\n").unwrap();
+        ok(&producer, &["--precompile", mode, "m.cppm", "-o", "m.pcm"]);
+        for live in [7, 8] {
+            std::fs::write(producer.join("h.h"), format!("#pragma once\n#define HV {live}\n"))
+                .unwrap();
+            for file in ["h.h", "wrapper.h"] {
+                let include = format!("#include \"../producer/{file}\"\n");
+                for prefix in [format!("import m;\n{include}"), format!("{include}import m;\n")] {
+                    std::fs::write(
+                        consumer.join("u.cpp"),
+                        format!("{prefix}static_assert(captured == 7 && HV == {live});\n"),
+                    )
+                    .unwrap();
+                    let o = kiln(
+                        &consumer,
+                        &[
+                            "-v",
+                            "-fsyntax-only",
+                            mode,
+                            "-fmodule-file=m=../producer/m.pcm",
+                            "u.cpp",
+                        ],
+                    );
+                    assert_eq!(o.code, 0, "{mode}, {prefix:?}: {}", o.stderr);
+                    if mode == "-fkiln-bmi-image" && prefix.starts_with("import") {
+                        assert!(
+                            o.stderr.contains("note: imported 'm' from its declaration image"),
+                            "{}",
+                            o.stderr
+                        );
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// WP-1800, [module.import]/6 (spec/modules.md §3 "Header units"): a

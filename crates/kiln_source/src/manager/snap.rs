@@ -106,7 +106,7 @@ impl Snap for FileEntry {
                         content_hash(text().as_bytes()).put(w);
                         w.str(text());
                     }
-                    Origin::Lazy { path, hash, copy: _, path_verified: _ } => {
+                    Origin::Lazy { path, hash, .. } => {
                         let copied = body.get().filter(|b| b.outcome == LazyOutcome::Copy);
                         w.u8(if copied.is_some() { RECORDED } else { ON_DISK });
                         path.put(w);
@@ -155,7 +155,16 @@ impl Snap for FileEntry {
                     let hash = u64::get(r)?;
                     let body =
                         if tag == RECORDED { Some(text(r, LazyOutcome::Copy)?) } else { None };
-                    (Origin::Lazy { path, hash, copy: None, path_verified: OnceLock::new() }, body)
+                    (
+                        Origin::Lazy {
+                            path,
+                            hash,
+                            copy: None,
+                            path_verified: OnceLock::new(),
+                            live_name: OnceLock::new(),
+                        },
+                        body,
+                    )
                 }
                 t => return Err(r.bad_tag::<Self>(u64::from(t), 3)),
             };
@@ -255,6 +264,7 @@ impl Snap for SourceManager {
             range_boundaries: _,
             empty_macros: _,
             macro_output: _,
+            source_path_uses: _,
             restored_file_end: _,
             partial_bases,
         } = self;
@@ -307,6 +317,7 @@ impl Snap for SourceManager {
             range_boundaries: RwLock::new(super::RangeBoundaryIndex::default()),
             empty_macros: RwLock::new(Vec::new()),
             macro_output: RwLock::default(),
+            source_path_uses: Mutex::default(),
             restored_file_end: u32::try_from(restored_file_end).unwrap_or(u32::MAX),
             partial_bases,
         };
@@ -378,6 +389,10 @@ impl SourceManager {
             let Some(f) = self.files.get(r.file.0) else { return Err("range of an unknown file") };
             if !f.is_loaded() || r.len != f.len() || u64::from(r.start) != next_file {
                 return Err("buffer ranges do not tile the file location space");
+            }
+            if r.spelling.is_some_and(|n| n >= names) || r.gcc_spelling.is_some_and(|n| n >= names)
+            {
+                return Err("source spelling of an unknown name");
             }
             let idx = r.file.0 as usize;
             if r.start == f.start() {

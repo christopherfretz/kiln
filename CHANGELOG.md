@@ -96,6 +96,16 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   at each written occurrence, including macro expansions.
   A missing pattern link reports a miss at the corresponding token.
 
+### Fixed (WP-4194, WP-4195)
+
+- A direct import and a named-module replay share a header unit when
+  the files, lookup answers, and consulted macro inputs agree. Conflicts
+  name the differing input and point to both imports in either order.
+  Two imports of the same header-unit capsule use its recorded source
+  spellings, including for `__FILE__` and source-location builtins.
+- A textual include after named-module replay reads the live header.
+  The replay retains the recorded bytes for its own declarations.
+
 ### Fixed (WP-4392)
 
 - `respell_admissible` can keep unqualified explicit specializations in

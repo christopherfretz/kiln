@@ -733,12 +733,15 @@ fn collect_sema_pos_reads(fe: &FrontEnd<'_, '_>) -> Vec<PortablePosRead> {
         };
         let display_path = raw_loaded_abs_path(fe.sm, &fe.args.work_dir, fid)
             .unwrap_or_else(|| PathBuf::from(fe.sm.file_name(fid)));
-        let (presumed_file, presumed_line, presumed_col) = match fe.sm.presumed_line_col(r.loc) {
-            Some(p) => {
-                (fe.sm.remap_macro_path(&fe.sm.presumed_file_name(&p, r.loc)), p.line, p.col)
-            }
-            None => (String::new(), 0, 0),
-        };
+        let (presumed_file, presumed_line, presumed_col) =
+            match fe.sm.builtin_presumed_line_col(r.loc) {
+                Some(p) => (
+                    fe.sm.remap_macro_path(&fe.sm.builtin_presumed_file_name(&p, r.loc)),
+                    p.line,
+                    p.col,
+                ),
+                None => (String::new(), 0, 0),
+            };
         out.push(PortablePosRead {
             exp_loc,
             file: ident.clone(),
@@ -3327,10 +3330,10 @@ fn check_moved_macro_env_and_coords(
                                 .sm
                                 .loc_in_range_of(base, mapped_off)
                                 .and_then(|loc| {
-                                    fe_prime.sm.presumed_line_col(loc).map(|p| {
+                                    fe_prime.sm.builtin_presumed_line_col(loc).map(|p| {
                                         (
                                             fe_prime.sm.remap_macro_path(
-                                                &fe_prime.sm.presumed_file_name(&p, loc),
+                                                &fe_prime.sm.builtin_presumed_file_name(&p, loc),
                                             ),
                                             p.line,
                                             p.col,
@@ -3520,9 +3523,11 @@ fn check_moved_macro_env_and_coords(
                     found.or_else(|| {
                         let base = pp_bases.get(&pr.file).and_then(|v| v.get(k).copied())?;
                         let loc = fe_prime.sm.loc_in_range_of(base, pp_off)?;
-                        let p = fe_prime.sm.presumed_line_col(loc)?;
+                        let p = fe_prime.sm.builtin_presumed_line_col(loc)?;
                         Some((
-                            fe_prime.sm.remap_macro_path(&fe_prime.sm.presumed_file_name(&p, loc)),
+                            fe_prime
+                                .sm
+                                .remap_macro_path(&fe_prime.sm.builtin_presumed_file_name(&p, loc)),
                             p.line,
                             p.col,
                         ))

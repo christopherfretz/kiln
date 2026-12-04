@@ -1158,6 +1158,7 @@ impl<'a> Preprocessor<'a, '_> {
         let exp = self.rec_pragma;
         self.shadow_stack_event(name, push);
         if push {
+            self.note_header_macro_read(name, true);
             let cur = self.macros.get_rc(name).cloned();
             if let Some(d) = &cur {
                 // Allow the pushed definition to be redefined later.
@@ -1177,6 +1178,7 @@ impl<'a> Preprocessor<'a, '_> {
             self.pushed.entry(name).or_default().push(cur);
             return;
         }
+        self.note_header_macro_stack_read(name);
         let Some(stack) = self.pushed.get_mut(&name) else {
             self.emit(Diag::new(DiagId::pp_pragma_pop_without_push, t.tok.span).arg(text));
             if let Some(r) = self.record.as_deref_mut()
@@ -1190,6 +1192,7 @@ impl<'a> Preprocessor<'a, '_> {
         if stack.is_empty() {
             self.pushed.remove(&name);
         }
+        self.note_header_macro_write(name);
         self.note_macro_change(name, def.as_deref(), t.tok.span.lo);
         self.record_macro_event(name, def.as_deref(), t.tok.span.lo);
         if self.rec_full() {

@@ -216,7 +216,9 @@ Version 249 (batch50) carries the new pragma diagnostic ids (WP-4072:
 name locations in a function's leading return type, including
 macro-expansion locations, and the link from an explicitly specialized
 member function template's generated first declaration to its written
-in-class signature (spec/ast.md §18.9.4).
+in-class signature (spec/ast.md §18.9.4). It also adds (WP-4194) the
+header-unit input conflict diagnostic and records captured source
+spellings on header-unit file ranges.
 
 ### SCHEMA_HASH and SHAPE_HASH
 

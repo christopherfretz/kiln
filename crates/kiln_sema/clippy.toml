@@ -6,6 +6,7 @@
 # pinned in `xtask/position-disallowed-expects.txt`.
 disallowed-methods = [
     { path = "kiln_source::SourceManager::presumed_line_col", reason = "use Sema::pos_read_presumed for semantic coordinate reads, or #[expect(clippy::disallowed_methods, reason = \"position: ...\")] for diagnostic/non-semantic uses" },
+    { path = "kiln_source::SourceManager::builtin_presumed_line_col", reason = "use Sema::pos_read_presumed for semantic coordinate reads" },
     { path = "kiln_source::SourceManager::line_col", reason = "use Sema::pos_read_presumed for semantic coordinate reads, or #[expect(clippy::disallowed_methods, reason = \"position: ...\")] for diagnostic/non-semantic uses" },
     { path = "kiln_source::SourceManager::presumed_file_name", reason = "use Sema::pos_read_presumed for semantic coordinate reads, or #[expect(clippy::disallowed_methods, reason = \"position: ...\")] for diagnostic/non-semantic uses" },
     { path = "kiln_source::SourceManager::file_name", reason = "use Sema::pos_read_presumed for semantic coordinate reads, or #[expect(clippy::disallowed_methods, reason = \"position: ...\")] for diagnostic/non-semantic uses" },

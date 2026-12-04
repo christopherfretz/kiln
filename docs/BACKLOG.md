@@ -1682,6 +1682,8 @@ the rows that must be MERGED first; rows with the same needs run in parallel.
 | WP-3890 | namespace view (placed, retarget, overlay) with `relookup`/`lookup_as` for names, design then packages; amends WP-3854's packages 3-4 and extends WP-3848; package A1 landed as WP-3918 | WP-3854 | open |
 | WP-4183 | pp record: classify file, argument, replacement-list, and macro-made spellings with `spelled_in` | WP-3890 | done |
 | WP-4187 | rebuild a header unit when its primary source differs from the supplied capsule | WP-4183 | done (#1144) |
+| WP-4194 | diagnose conflicting live and captured inputs when both import paths reach one header unit | WP-4187 | done (#1202) |
+| WP-4195 | verify recorded buffers against live bytes before reusing them for a textual include | WP-4187 | done (#1202) |
 | WP-4395 | modules staleness: after a same-size edit of a header captured by a named module, `import M; #include "s.h"` silently merges `S` onto the module's OLD definition (`sizeof(S)==4`, old `f()` body) while macros and new declarations come from the new text (clang 19/22 do the same; main was stale but consistent). Diagnose the mismatch (staleness diagnostic naming the module and header) instead of merging two different definitions. | WP-4195 | open |
 | WP-4406 | modules staleness (pre-existing): when the module was built from source/its own PCM and the consumer maps a DIFFERENT header-unit PCM on the command line, consulted-macro differences go unchecked (the CLI mapping overrides the module's import record so both look like the same artifact): a run prints `mv=1 V=2` silently; clang rejects ("defined in both") | WP-4194 | open |
 | WP-4188 | recompute carried constants during header-unit replay when dependency lookups can differ | WP-4187 | done (#1147) |

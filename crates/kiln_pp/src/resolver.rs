@@ -166,7 +166,7 @@ impl<F: HeaderFs> HeaderSearch<F> {
             return;
         }
         let includer = (!req.angled && from.is_none())
-            .then(|| rec.dir(req.includer.map_or(".", |f| parent_dir(sm.file_name(f)))));
+            .then(|| rec.dir(req.includer.map_or(".", |f| parent_dir(sm.include_search_name(f)))));
         let found = match r {
             None => Found::Missing,
             Some(r) => match r.lookup_index.and_then(|i| self.list.dirs().get(i as usize)) {
@@ -198,7 +198,7 @@ impl<F: HeaderFs> HeaderSearch<F> {
         let includer = if req.angled || req.name.starts_with('/') {
             None
         } else {
-            req.includer.map(|f| rec.dir(parent_dir(sm.file_name(f))))
+            req.includer.map(|f| rec.dir(parent_dir(sm.include_search_name(f))))
         };
         let found = match path {
             None => Found::Missing,
@@ -368,7 +368,7 @@ impl<F: HeaderFs> HeaderSearch<F> {
         if !req.angled && from.is_none() {
             // The includer's directory (the working directory for the
             // predefines buffer).
-            let dir = req.includer.map_or(".", |f| parent_dir(sm.file_name(f)));
+            let dir = req.includer.map_or(".", |f| parent_dir(sm.include_search_name(f)));
             if let Some(file) = self.open_in(sm, dir, name) {
                 let ch = req.includer.map_or(Characteristic::User, |f| self.characteristic(f));
                 self.dir_info.insert(file, ch);
@@ -433,7 +433,7 @@ impl<F: HeaderFs> HeaderSearch<F> {
         let mut tries: Vec<(String, Option<u32>)> = Vec::new();
         if !req.angled {
             if let Some(f) = req.includer {
-                tries.push((join_path(parent_dir(sm.file_name(f)), name), None));
+                tries.push((join_path(parent_dir(sm.include_search_name(f)), name), None));
             }
             tries.push((name.to_owned(), None));
         }
@@ -570,7 +570,7 @@ impl<F: HeaderFs> IncludeResolver for HeaderSearch<F> {
             }
             if !angled {
                 if let Some(f) = includer {
-                    let dir = parent_dir(sm.file_name(f)).to_owned();
+                    let dir = parent_dir(sm.include_search_name(f)).to_owned();
                     if let Some(id) = self.identify_in(sm, &dir, name) {
                         return SkippedIncResolution::Found(id);
                     }
@@ -597,7 +597,8 @@ impl<F: HeaderFs> IncludeResolver for HeaderSearch<F> {
                 .map_or(SkippedIncResolution::NotFound, SkippedIncResolution::Found);
         }
         if !angled && from.is_none() {
-            let dir = includer.map_or(".".to_owned(), |f| parent_dir(sm.file_name(f)).to_owned());
+            let dir = includer
+                .map_or(".".to_owned(), |f| parent_dir(sm.include_search_name(f)).to_owned());
             if let Some(file) = self.identify_in(sm, &dir, name) {
                 return SkippedIncResolution::Found(file);
             }

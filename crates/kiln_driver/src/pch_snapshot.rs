@@ -306,7 +306,8 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// `-Wnon-c-typedef-for-linkage` diagnostic IDs (WP-4096); the transient
 /// `Sema::pending_friend_cmp` (WP-4386); ordered leading return type
 /// locations and the written signature source of a specialized member
-/// function template (WP-4231).
+/// function template (WP-4231); the header-unit input conflict diagnostic
+/// and captured source spellings for header-unit file ranges (WP-4194).
 pub(crate) const FORMAT_VERSION: u32 = 249;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
