@@ -293,6 +293,14 @@ impl Sema<'_, '_> {
                 && s.opt_exprs_equivalent(old_req, new.requires)
         };
         if !constraints_match(self) {
+            if self.pending_friend_cmp.is_some() {
+                self.ensure_friend_cmp_constraints();
+                if constraints_match(self) {
+                    return self.same_enable_if(old, new.enable_if)
+                        && self.ast.pass_object_size_params(old).is_empty()
+                            != new.pass_object_size;
+                }
+            }
             // A member template of a class template specialization keeps
             // its pattern's constraints, whose own parameters are deeper
             // than an out-of-line redeclaration's (`template<> template<
@@ -442,6 +450,81 @@ impl Sema<'_, '_> {
             });
         });
         m
+    }
+
+    /// Lazily populates `self.friend_cmp_constraints` from
+    /// `self.pending_friend_cmp` the first time redeclaration matching of an
+    /// instantiated friend function template (whose constraints do not depend
+    /// on an enclosing template) encounters a prior candidate with
+    /// non-identical constraints ([temp.over.link]/6, [temp.friend],
+    /// [temp.constr.decl]; WP-4386).
+    pub(crate) fn ensure_friend_cmp_constraints(&mut self) {
+        let Some(pending) = self.pending_friend_cmp.take() else {
+            return;
+        };
+        let mut cs: Vec<ExprId> = pending
+            .old_params
+            .iter()
+            .filter_map(|&p| self.ast.template_parm(p).and_then(|i| i.constraint))
+            .collect();
+        cs.extend(pending.req);
+        let trailing = self.ast.templates.trailing_requires.get(pending.pattern).copied();
+        cs.extend(trailing);
+        if cs.is_empty() {
+            return;
+        }
+        let loc = self.ast.decls.get(pending.pattern).loc();
+        let fparams: Vec<DeclId> = if trailing.is_some() {
+            self.ast
+                .decls
+                .function(pending.pattern)
+                .map(|f| self.ast.lists.iter::<DeclId>(f.params).collect())
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        let refs_on = self.ast.written_refs.is_on();
+        self.ast.written_refs.set_on(false);
+        let pattern_nodes = self.ast.written_refs.set_pattern_nodes(false);
+        let mut m = kiln_source::fx::FxHashMap::default();
+        self.in_inst_context(pending.inst_ctx, |s| {
+            let mut scope = crate::scope::Scope::new(crate::scope::ScopeKind::TemplateParams, None);
+            for &p in &pending.new_params {
+                if let Some(n) = s.ast.decls.get(p).name().as_ident() {
+                    scope.locals.push((n, p, crate::scope::Ns::Ordinary));
+                }
+            }
+            s.scopes.push(scope);
+            s.ast.templates.dependent_depth += 1;
+            {
+                let mut sub = crate::templ::subst::Substituter::new(s, &pending.args);
+                sub.map_contexts(&pending.pairs);
+                for (&old_p, &new_p) in pending.old_params.iter().zip(&pending.new_params) {
+                    sub.locals.insert(old_p, crate::templ::subst::DeclOrPack::Decl(new_p));
+                }
+                for &p in &fparams {
+                    let _ = sub.nested_prototype_param(p, loc);
+                }
+                for c in cs {
+                    if let Ok(e) = sub.expr(c)
+                        && sub
+                            .sema
+                            .ast
+                            .exprs
+                            .get(e)
+                            .deps()
+                            .intersects(kiln_ast::expr::ExprDeps::TYPE_VALUE_INST)
+                    {
+                        m.insert(c, e);
+                    }
+                }
+            }
+            s.ast.templates.dependent_depth -= 1;
+            let _ = s.scopes.pop();
+        });
+        self.ast.written_refs.set_pattern_nodes(pattern_nodes);
+        self.ast.written_refs.set_on(refs_on);
+        self.friend_cmp_constraints = m;
     }
 
     /// [temp.over.link]/6: equivalent template heads (same kinds, packs,

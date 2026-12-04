@@ -8,6 +8,27 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4386)
+
+- Hidden friend template requires-clauses naming enclosing classes (`WP-4386`):
+  - `Substituter::friend_function_template` no longer eagerly substitutes a
+    friend function template's associated constraints while the enclosing class
+    is still being instantiated (`[temp.friend]`, `[temp.constr.decl]`).
+    Instead, `Sema::constraints_name_enclosing` determines whether constraints
+    depend on an enclosing template parameter or enclosing templated class
+    (such as `sizeof(In)`, `sizeof(typename OutF::In)`, `sizeof(S)`,
+    `offsetof(In, y)`, type-constraints, and trailing requires-clauses) via a
+    pure read-only AST walk without evaluating or instantiating them, and
+    `Sema::ensure_friend_cmp_constraints` lazily substitutes non-enclosing
+    constraints only when redeclaration matching actually encounters a prior
+    candidate with non-identical constraints.
+  - Matching clang 19 and clang 22, non-defining friend function templates
+    whose constraints reference an enclosing templated class or written
+    enclosing qualifier are diagnosed at class definition time, while defining
+    hidden friends defer constraint checking to use and preserve exact clang 19
+    and clang 22 Itanium mangling (`F` prefix and class prefix).
+  - No PCH/BMI format change.
+
 ### Fixed (WP-4255, WP-4256)
 
 - Partial-specialization template template parameter checks (`WP-4255`):

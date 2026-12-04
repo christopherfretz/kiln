@@ -1,0 +1,148 @@
+// [temp.friend], [temp.constr.decl]: constraints on a hidden friend declared
+// inside a class template or a nested class of a class template are checked
+// at use, not when the enclosing class is instantiated (WP-4386). Covers:
+// - nested class of a class template: prefix requires (`sizeof(In)`,
+//   `sizeof(typename OutF::In)`), trailing requires, type-constraint
+//   (`C<sizeof(In)>`), parameter `sizeof(x)`, `offsetof(In, y)`, member
+//   declared after the friend, and non-template hidden friends;
+// - direct class template, partial specialization, three-level nesting,
+//   out-of-line member class definition, and namespace-scoped class templates;
+// - SFINAE-false overload selection (`sizeof(In) == 0` vs `sizeof(In) > 0`);
+// - unused constraints that would hard-error if substituted during class
+//   instantiation (`Boom<T>`, `Boom<In>`, `Boom<Other>`, incomplete `Other`);
+// - distinct specializations (`OutF<int>::In`, `OutF<double>::In`) declaring
+//   distinct constrained friend templates without redefinition conflict.
+//@ expect: run
+//@ stdout: 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18
+#include <cstddef>
+#include <cstdio>
+
+template <class X> struct Boom {
+  static_assert(sizeof(X) == 0, "constraint must not be instantiated with class");
+};
+
+template <class U, std::size_t N> concept AtLeastSize = (N > 0);
+
+template <class T> struct OutF {
+  struct Sib;
+  struct In {
+    int x = 0;
+    long long y = 0;
+
+    template <class U> requires (sizeof(In) > 0)
+    friend int s6(In, U) { return 1; }
+
+    template <class U> requires (sizeof(typename OutF::In) > 0)
+    friend int s7(In, U) { return 2; }
+
+    template <class U>
+    friend int s8(In, U) requires (sizeof(In) > 0) { return 3; }
+
+    template <class U>
+    friend int s9(In, U) requires (sizeof(typename OutF::In) > 0) { return 4; }
+
+    friend int g1(In) requires (sizeof(In) > 0) { return 5; }
+    friend int g2(In) requires (sizeof(typename OutF::In) > 0) { return 6; }
+
+    template <AtLeastSize<sizeof(In)> U>
+    friend int tc(In, U) { return 7; }
+
+    template <class U>
+    friend int param_sz(In p, U) requires (sizeof(p) >= sizeof(long long)) { return 8; }
+
+    template <class U> requires (alignof(In) >= alignof(long long))
+    friend int align_fn(In, U) { return 9; }
+
+    // `offsetof(In, y)` cannot be mangled by Itanium ABI, so verify it via a
+    // `consteval` hidden friend evaluated in a `static_assert`.
+    template <class U> requires (offsetof(In, y) > 0)
+    friend consteval int off_ce(In, U) { return 99; }
+
+    // SFINAE-false overloads must be rejected at use, selecting the true ones.
+    template <class U> requires (sizeof(In) == 0)
+    friend int pick_t(In, U) { return -1; }
+    template <class U> requires (sizeof(In) > 0)
+    friend int pick_t(In, U) { return 10; }
+
+    friend int pick_nt(In) requires (sizeof(In) == 0) { return -1; }
+    friend int pick_nt(In) requires (sizeof(In) > 0) { return 11; }
+
+    // Unused friends whose constraints must not be instantiated with `In`.
+    template <class U> requires (sizeof(Boom<T>) > 0)
+    friend void unused_boom_t(In, U) {}
+    template <class U> requires (sizeof(Boom<In>) > 0)
+    friend void unused_boom_in(In, U) {}
+    template <class U> requires (sizeof(Sib) > 0)
+    friend int sib_ok(In, U) { return 12; }
+
+    // Two specializations `OutF<int>::In` and `OutF<double>::In` must declare
+    // distinct friend templates (`[temp.friend]/9`).
+    template <class U> requires (sizeof(In) > 0)
+    friend void distinct_per_spec(U) {}
+  };
+  struct Sib { int z; };
+};
+
+template <class T> struct Direct {
+  template <class U> requires (sizeof(Direct) >= sizeof(long long))
+  friend int df(Direct, U) { return 13; }
+
+  template <class U>
+  friend int df_trail(Direct, U) requires (sizeof(Direct) >= sizeof(long long)) { return 14; }
+
+  friend int dg(Direct) requires (sizeof(Direct) >= sizeof(long long)) { return 15; }
+
+  struct Other;
+  template <class U> requires (sizeof(Other) > 0)
+  friend void unused_other(Direct, U) {}
+  struct Other {};
+  template <class U> requires (sizeof(Boom<Other>) > 0)
+  friend void unused_boom_other(Direct, U) {}
+
+  long long payload = 0;
+};
+
+template <class T> struct Part;
+template <class T> struct Part<T *> {
+  int v = 0;
+  template <class U> requires (sizeof(Part) > 0)
+  friend int pf(Part, U) { return 16; }
+};
+
+template <class T> struct OutLine {
+  struct In;
+};
+template <class T> struct OutLine<T>::In {
+  int v = 0;
+  template <class U> requires (sizeof(In) > 0)
+  friend int ol(In, U) { return 17; }
+};
+
+namespace ns {
+template <class T> struct A {
+  template <class V> struct B {
+    struct C {
+      int v = 0;
+      template <class U> requires (sizeof(C) > 0)
+      friend int deep(C, U) { return 18; }
+    };
+  };
+};
+} // namespace ns
+
+int main() {
+  constexpr OutF<int>::In ca{};
+  static_assert(off_ce(ca, 1) == 99);
+  OutF<int>::In a;
+  OutF<double>::In b;
+  (void)b;
+  Direct<int> d;
+  Part<int *> p;
+  OutLine<int>::In o;
+  ns::A<int>::B<char>::C c;
+
+  std::printf("%d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d\n",
+              s6(a, 1), s7(a, 1), s8(a, 1), s9(a, 1), g1(a), g2(a), tc(a, 1),
+              param_sz(a, 1), align_fn(a, 1), pick_t(a, 1), pick_nt(a), sib_ok(a, 1),
+              df(d, 1), df_trail(d, 1), dg(d), pf(p, 1), ol(o, 1), deep(c, 1));
+}
