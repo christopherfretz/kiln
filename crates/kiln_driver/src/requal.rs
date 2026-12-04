@@ -13,7 +13,7 @@ use kiln_ast::written_refs::{
     RefLookup, RefRole, RouteKind, RouteState, WrittenRef, WrittenRefId,
 };
 use kiln_ast::{Ast, DeclId};
-use kiln_lex::{Lexer, Punct, TokKind};
+use kiln_lex::{Lexer, Punct, TokKind, Token};
 use kiln_pp::{PpRecord, RecordFlags};
 use kiln_source::macro_history::MacroState;
 use kiln_source::symbol::Symbol;
@@ -520,55 +520,20 @@ fn written_name(
             QualLink::Entry(_) => return Err(R::NoEvidence),
         }
     };
-    if !start.is_file() {
-        return Err(R::InsideMacroInvocation);
-    }
     let end = if terminal.role == RefRole::Nns {
         session.written_terminal(id).range.hi
     } else {
         terminal.range.hi
     };
-    if !end.is_file() {
-        return Err(R::InsideMacroInvocation);
-    }
-    let extent = Span::new(start, end);
-    let (file, lo, hi) = session.sm.editable_file_range(extent).ok_or(R::NoNameToken)?;
-    let text = session.sm.text(file);
-    let bytes = text.get(lo as usize..hi as usize).ok_or(R::NoNameToken)?;
-    let base = Loc::from_raw(start.to_raw() - lo);
-    check_source_site(session, extent, base)?;
-    let opts = session.ast.placement_lex_options.ok_or(R::NoEvidence)?;
-    if bytes
-        .match_indices(['\r', '\n'])
-        .any(|(o, _)| precedes_line_splice(bytes, o, opts.trigraphs))
-    {
-        return Err(R::TriviaInExtent);
-    }
-    let mut lexer =
-        Lexer::new_in_range(session.sm, session.ast.symbols(), file, lo..hi, base, opts);
-    lexer.set_record_comments(true);
-    lexer.set_keep_comments(false);
-    let mut spelled = Vec::new();
-    let mut punct = rooted;
-    let mut raw = Vec::new();
-    loop {
-        let token = lexer.next();
-        if token.kind == TokKind::Eof {
-            break;
-        }
-        if token.span.lo < terminal.range.hi {
-            raw.push(token);
-        }
-    }
-    if !lexer.take_comments().is_empty() {
-        return Err(R::TriviaInExtent);
-    }
+    let raw = lex_written_name(session, Span::new(start, end), terminal.range.hi)?;
     if dependent {
         return Err(R::DependentName);
     }
     if inexact {
         return Err(R::NoEvidence);
     }
+    let mut spelled = Vec::new();
+    let mut punct = rooted;
     for token in raw {
         if punct {
             if token.kind != TokKind::Punct(Punct::ColonColon) {
@@ -588,6 +553,46 @@ fn written_name(
     }
     let terminal = spelled.pop().ok_or(R::NoNameToken)?;
     Ok(WrittenName { start, rooted, qualifier: spelled, terminal })
+}
+
+fn lex_written_name(
+    session: &RequalSession<'_, '_>,
+    extent: Span,
+    lookup_end: Loc,
+) -> Result<Vec<Token>, RequalReason> {
+    use RequalReason as R;
+    if !extent.lo.is_file() || !extent.hi.is_file() {
+        return Err(R::InsideMacroInvocation);
+    }
+    let (file, lo, hi) = session.sm.editable_file_range(extent).ok_or(R::NoNameToken)?;
+    let bytes = session.sm.text(file).get(lo as usize..hi as usize).ok_or(R::NoNameToken)?;
+    let base = Loc::from_raw(extent.lo.to_raw() - lo);
+    check_source_site(session, extent, base)?;
+    let opts = session.ast.placement_lex_options.ok_or(R::NoEvidence)?;
+    if bytes
+        .match_indices(['\r', '\n'])
+        .any(|(o, _)| precedes_line_splice(bytes, o, opts.trigraphs))
+    {
+        return Err(R::TriviaInExtent);
+    }
+    let mut lexer =
+        Lexer::new_in_range(session.sm, session.ast.symbols(), file, lo..hi, base, opts);
+    lexer.set_record_comments(true);
+    lexer.set_keep_comments(false);
+    let mut raw = Vec::new();
+    loop {
+        let token = lexer.next();
+        if token.kind == TokKind::Eof {
+            break;
+        }
+        if token.span.lo < lookup_end {
+            raw.push(token);
+        }
+    }
+    if !lexer.take_comments().is_empty() {
+        return Err(R::TriviaInExtent);
+    }
+    Ok(raw)
 }
 
 fn written_macro(session: &RequalSession<'_, '_>, at: Loc) -> Option<Symbol> {
