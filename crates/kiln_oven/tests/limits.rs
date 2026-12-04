@@ -514,3 +514,34 @@ static_assert(fib(25) == 75025);
     let hits = oven.stats().totals().memo_hits;
     assert!(hits >= 20, "expected memoized fib(25) (>=20 memo hits), got {hits}");
 }
+
+/// WP-4374: a `constexpr` pointer initialized with `&n` of a still-undefined
+/// `extern const` variable stays provisional (re-thawed on each evaluation so
+/// a later definition of `n` takes effect), reusing its backed static slot so
+/// 10k evaluations keep footprint and `static_bytes` flat.
+#[test]
+fn provisional_pointer_thaw_does_not_grow() {
+    let src = "\
+extern const int n;
+constexpr const int *p = &n;
+static_assert(p == &n);
+";
+    let mut tu = Tu::new(src);
+    let Some(&Item::Assert { cond, loc }) =
+        tu.items.iter().find(|i| matches!(i, Item::Assert { .. }))
+    else {
+        panic!("assert")
+    };
+    let mut oven = Oven::new(Budget::default());
+    tu.run(&mut oven).expect("ok");
+    for _ in 0..16 {
+        tu.eval(&mut oven, cond, loc).expect("ok");
+    }
+    let warm = oven.footprint();
+    let stat = oven.stats().totals().static_bytes;
+    for _ in 0..10_000 {
+        tu.eval(&mut oven, cond, loc).expect("ok");
+    }
+    assert_eq!(oven.footprint(), warm, "no growth after warm-up");
+    assert_eq!(oven.stats().totals().static_bytes, stat, "static space flat");
+}

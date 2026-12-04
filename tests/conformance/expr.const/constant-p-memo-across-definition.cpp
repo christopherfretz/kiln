@@ -287,3 +287,63 @@ constexpr D d{};
 constexpr const B &rb = d;
 static_assert(k(0) == 10);
 } // namespace q19
+
+// 19. Forward-declared and mid-initialization union reads (p27).
+namespace p27 {
+union U {
+  int a;
+  float b;
+};
+extern const U u1;
+constexpr bool f1() { return __builtin_constant_p(u1.a); }
+static_assert(!f1());
+constexpr U u1{.a = 7};
+static_assert(f1());
+static_assert(u1.a == 7);
+
+extern const U u2;
+constexpr bool f2() { return __builtin_constant_p(u2.a); }
+constexpr U u2 = f2() ? U{.a = 1} : U{.a = 2};
+static_assert(u2.a == 2);
+static_assert(f2());
+} // namespace p27
+
+// 20. Ordinary failing trials inside variable initializers and after touching
+// non-const globals (r4 M1; exact memo-hit assertions at N=32/30 live in
+// `crates/kiln_driver/tests/oven_eval_mode.rs`).
+namespace m1_memo {
+int rt();
+int g;
+extern int eg;
+
+constexpr int fib_trial(int n) {
+  if (__builtin_constant_p(rt()))
+    return -1;
+  return n < 2 ? n : fib_trial(n - 1) + fib_trial(n - 2);
+}
+constexpr int fib_var = fib_trial(12);
+static_assert(fib_var == 144);
+
+constexpr bool ptr_in_range(const int *p, const int *lo, const int *hi) {
+  if (__builtin_constant_p(lo <= p && p < hi))
+    return lo <= p && p < hi;
+  return false;
+}
+constexpr int fib_range(int n) {
+  int a = 0, b = 1;
+  if (ptr_in_range(&a, &b, &b + 1))
+    return -1;
+  return n < 2 ? n : fib_range(n - 1) + fib_range(n - 2);
+}
+constexpr int range_var = fib_range(12);
+static_assert(range_var == 144);
+
+constexpr int fib_nonconst(int n) {
+  const int *p = &g;
+  const int *q = &eg;
+  if (p == q || __builtin_constant_p(rt()))
+    return -1;
+  return n < 2 ? n : fib_nonconst(n - 1) + fib_nonconst(n - 2);
+}
+static_assert(fib_nonconst(12) == 144);
+} // namespace m1_memo

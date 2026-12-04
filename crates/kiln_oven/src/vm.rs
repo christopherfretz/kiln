@@ -118,11 +118,19 @@ pub(crate) struct RunState {
     /// diagnostics). A call that executed one is not memoized.
     pub impure: u64,
     /// Memo-only suppression counter (WP-4374): bumped when a speculative
-    /// trial (`__builtin_constant_p`) catches a `NotConstant` fault while any
-    /// provisional global, active object initialization, or undefined callee
-    /// is observed. Kept separate from `impure` so `Oven::impure_count` (read
-    /// by sema for immediate-invocation escalation) is unaffected.
+    /// trial (`__builtin_constant_p`, `__builtin_object_size`, or contract
+    /// trials) catches a `NotConstant` fault that depends on a provisional
+    /// potentially-constant global, a `flags::RESOLVING` placeholder, a
+    /// mid-initialization union, or an undefined `constexpr` callee. Kept
+    /// separate from `impure` so `Oven::impure_count` (read by sema for
+    /// immediate-invocation escalation) is unaffected.
     pub no_memo: u64,
+    /// True when at least one global marked provisional in this evaluation
+    /// could later become usable in a constant expression (`const` object,
+    /// reference, or `constexpr` declaration); plain non-const globals
+    /// (`int g;`, `extern int g;`) do not set this. Cleared alongside
+    /// [`Oven::provisional`] in [`Oven::clear_provisional_globals`].
+    pub has_provisional_const: bool,
     /// Nested global initializations in progress.
     pub nesting: u32,
     /// Number of times a nested variable initialization was declined at
@@ -1185,17 +1193,26 @@ impl Oven {
             Err((f, _)) if f.kind() != FailKind::NotConstant => Err(f),
             Err((f, _)) => {
                 // Any NotConstant fault caught in a speculative trial
-                // (`__builtin_constant_p`) while provisional globals, active
-                // initializations, or an undefined callee are observed may
-                // change once those entities are defined later in the TU:
-                // suppress memoisation of enclosing calls via `no_memo`
-                // without perturbing `impure` / `Oven::impure_count` (WP-4374).
-                if !self.provisional.is_empty()
-                    || !self.run.nesting_provisional.is_empty()
-                    || self.run.object.is_some()
-                    || self.run.nesting > 0
-                    || matches!(f, Fault::Callee(c) if self.func_state(c) == FState::Undefined)
-                {
+                // (`__builtin_constant_p`, `__builtin_object_size`, or contract
+                // trials) that depends on a provisional potentially-constant
+                // global, a `flags::RESOLVING` placeholder, a
+                // mid-initialization union, or an undefined `constexpr` callee
+                // may change once those entities are defined later in the TU:
+                // suppress memoisation of enclosing calls via `no_memo` without
+                // perturbing `impure` / `Oven::impure_count` (WP-4374).
+                let suppress_memo = self.run.has_provisional_const
+                    || match f {
+                        Fault::Mem { p, .. } | Fault::Uninit { src: p, .. } => self
+                            .mem
+                            .alloc_any(Ptr::decode(p))
+                            .is_some_and(|a| a.flags & flags::RESOLVING != 0),
+                        Fault::Callee(c) => self.func_state(c) == FState::Undefined,
+                        Fault::Union { active: None, .. } => {
+                            self.run.object.is_some() || self.run.nesting > 0
+                        }
+                        _ => false,
+                    };
+                if suppress_memo {
                     self.run.no_memo += 1;
                 }
                 while self.run.pending.len() > pend {
