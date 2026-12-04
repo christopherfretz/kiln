@@ -1236,7 +1236,8 @@ impl Sema<'_, '_> {
         let spec = self.get_class_spec(tmpl, args, locs, name_loc)?;
         let written_list = self.resolved_written_arg_list(args);
         if let Some((inst_loc, qual_nns)) = qual_record {
-            self.builder().push_explicit_inst_qualifier(spec, inst_loc, qual_nns);
+            let first = self.note_explicit_inst_named(spec);
+            self.builder().push_explicit_inst_qualifier(first, inst_loc, qual_nns);
         }
         let (i, info) = self.ast.spec_info(spec).map(|(i, s)| (i, *s)).ok_or(())?;
         let first_explicit =
