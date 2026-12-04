@@ -226,6 +226,15 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   constraint produces a `false` requires-expression that can match a
   partial specialization's Boolean template argument.
 
+### Fixed (WP-4262)
+
+- Repeated type-alias declarations now record their redeclaration names
+  and owners, as repeated typedefs do. With declaration extents enabled,
+  written-reference verification checks unqualified redeclaration rows
+  and their owners against the redeclaration chains and written name
+  locations. Written-reference rollback skips scanning declarative owner
+  links when the surviving entries and declarations keep them all.
+
 ### Fixed (WP-4255, WP-4256)
 
 - Partial-specialization template template parameter checks (`WP-4255`):
