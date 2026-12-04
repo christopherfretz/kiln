@@ -456,3 +456,72 @@ fn over_cap_const_dag_linkage_internal_vs_under_cap_comdat() {
     );
     let _ = std::fs::remove_dir_all(&d);
 }
+
+/// Generates a linear chain of `depth` nested `reflect_constant_array`
+/// pointers (`c_k = {p_{k-1}}`, 1 element per level) rooted at `leaf_val`.
+fn chain_decls(pfx: &str, leaf_val: i32, depth: usize) -> String {
+    use std::fmt::Write as _;
+    let mut s = String::new();
+    let _ = writeln!(
+        s,
+        "constexpr int {pfx}_a0[] = {{{leaf_val}, 0}};\n\
+         constexpr const int* {pfx}_p0 = std::meta::extract<const int*>(\
+         std::meta::__kiln_reflect_constant_array({pfx}_a0));"
+    );
+    for i in 1..=depth {
+        let prev = i - 1;
+        let _ = writeln!(
+            s,
+            "constexpr const void* {pfx}_a{i}[] = {{{pfx}_p{prev}}};\n\
+             constexpr const void* const* {pfx}_p{i} = std::meta::extract<const void* const*>(\
+             std::meta::__kiln_reflect_constant_array({pfx}_a{i}));"
+        );
+    }
+    s
+}
+
+/// A chain longer than 64 nested `reflect_constant_array` pointers (depth 70,
+/// total 141 expanded nodes <= 4096) has no depth-dependent divergence between
+/// `Vis`'s shared memo and the mangler's walk: both shallow and deep
+/// specializations agree on `linkonce_odr` + COMDAT + `_ZTA` mangling and run
+/// cleanly (WP-4293).
+#[test]
+fn deep_const_pointer_chain_over_64_linkage_and_mangling_agree() {
+    let d = scratch::scratch("deep-chain-70");
+    let mut src = String::from("#include <cstdio>\n");
+    src.push_str(DAG_PRELUDE);
+    src.push_str(&chain_decls("ch", 42, 70));
+    src.push_str(
+        r#"
+int main() {
+  int shallow = dag_leaf<ch_p5>(5);
+  int deep = dag_leaf<ch_p70>(70);
+  std::printf("%d,%d\n", shallow, deep);
+  return (shallow == 42 && deep == 42) ? 0 : 1;
+}
+"#,
+    );
+    std::fs::write(d.join("t.cpp"), src).unwrap();
+    run(Command::new(kilnpp())
+        .args(["-std=c++26", "-freflection", "-S", "-emit-llvm", "-o", "t.ll", "t.cpp"])
+        .current_dir(&d));
+    let ll = std::fs::read_to_string(d.join("t.ll")).unwrap();
+    let defs: Vec<&str> =
+        ll.lines().filter(|l| l.starts_with("define ") && l.contains("@_Z8dag_leafI")).collect();
+    assert_eq!(defs.len(), 2, "expected 2 dag_leaf specializations:\n{ll}");
+    for def in &defs {
+        assert!(
+            def.starts_with("define linkonce_odr ")
+                && def.contains(" comdat")
+                && def.contains("_ZTA")
+                && !def.contains("__kiln_const_"),
+            "depth-70 chain specialization should be linkonce_odr + comdat + _ZTA: {def}"
+        );
+    }
+    run(Command::new(kilnpp())
+        .args(["-std=c++26", "-freflection", "t.cpp", "-o", "prog"])
+        .current_dir(&d));
+    let out = run(&mut Command::new(d.join("prog")));
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "42,42\n");
+    let _ = std::fs::remove_dir_all(&d);
+}

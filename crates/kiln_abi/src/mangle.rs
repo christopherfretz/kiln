@@ -576,60 +576,116 @@ enum ConstMangleMemo {
     Done(Option<usize>),
 }
 
-/// Memoized expanded relocation-tree node count for frozen constant object
-/// `value`: `Some(n)` when structurally mangleable with `n <=
-/// MAX_CONST_OBJECT_MANGLE_NODES`, `None` when unmangleable, cyclic, too deep,
-/// or over the cap. Shared between [`const_object_is_mangleable`] and
-/// [`Vis::const_object_is_mangleable`] so linkage checks stay linear on shared
-/// constant DAGs.
+/// Iterative, depth-independent expanded relocation-tree node count for frozen
+/// constant object `root`: `Some(n)` when acyclic, all leaf bases are
+/// mangleable, and `n <= MAX_CONST_OBJECT_MANGLE_NODES`; `None` otherwise.
+/// Because the result depends only on the subgraph reachable from each node
+/// (never on traversal depth), sharing `memo` across roots in [`Vis`] always
+/// agrees with a fresh walk in [`const_object_is_mangleable`].
 fn const_object_mangle_nodes(
     ast: &Ast,
-    value: ConstValueId,
-    depth: u32,
+    root: ConstValueId,
     memo: &mut FxHashMap<ConstValueId, ConstMangleMemo>,
 ) -> Option<usize> {
-    if depth > 64 {
-        return None;
+    struct Frame {
+        val: ConstValueId,
+        children: Vec<ConstValueId>,
+        next: usize,
+        total: usize,
     }
-    if let Some(st) = memo.get(&value) {
-        return match *st {
-            ConstMangleMemo::InProgress => None,
-            ConstMangleMemo::Done(r) => r,
-        };
+    let push_or_resolve = |v: ConstValueId,
+                           memo: &mut FxHashMap<ConstValueId, ConstMangleMemo>,
+                           stack: &mut Vec<Frame>|
+     -> Option<Option<usize>> {
+        if let Some(st) = memo.get(&v) {
+            return Some(match *st {
+                ConstMangleMemo::InProgress => None,
+                ConstMangleMemo::Done(r) => r,
+            });
+        }
+        match ast.consts.get(v) {
+            ConstValue::Scalar(Scalar::Pointer { base, .. }) => match base {
+                PtrBase::Decl(_) | PtrBase::Function(_) | PtrBase::TypeInfo(_) => {
+                    memo.insert(v, ConstMangleMemo::Done(Some(1)));
+                    Some(Some(1))
+                }
+                PtrBase::Temporary(t) => {
+                    let r = ast.holding_object(t).is_some().then_some(1);
+                    memo.insert(v, ConstMangleMemo::Done(r));
+                    Some(r)
+                }
+                PtrBase::Const(inner) => {
+                    memo.insert(v, ConstMangleMemo::InProgress);
+                    stack.push(Frame { val: v, children: vec![inner], next: 0, total: 1 });
+                    None
+                }
+                PtrBase::StringLit { .. }
+                | PtrBase::Label { .. }
+                | PtrBase::LabelDiff { .. }
+                | PtrBase::Absolute => {
+                    memo.insert(v, ConstMangleMemo::Done(None));
+                    Some(None)
+                }
+            },
+            ConstValue::Aggregate(img) if img.relocs.is_empty() => {
+                memo.insert(v, ConstMangleMemo::Done(Some(1)));
+                Some(Some(1))
+            }
+            ConstValue::Aggregate(img) => {
+                memo.insert(v, ConstMangleMemo::InProgress);
+                let children = img.relocs.iter().map(|r| r.value).collect();
+                stack.push(Frame { val: v, children, next: 0, total: 1 });
+                None
+            }
+            ConstValue::Scalar(_) => {
+                memo.insert(v, ConstMangleMemo::Done(Some(1)));
+                Some(Some(1))
+            }
+        }
+    };
+    let mut stack = Vec::new();
+    if let Some(done) = push_or_resolve(root, memo, &mut stack) {
+        return done;
     }
-    memo.insert(value, ConstMangleMemo::InProgress);
-    let res = match ast.consts.get(value) {
-        ConstValue::Scalar(Scalar::Pointer { base, .. }) => match base {
-            PtrBase::Decl(_) | PtrBase::Function(_) | PtrBase::TypeInfo(_) => Some(1),
-            PtrBase::Temporary(t) => ast.holding_object(t).is_some().then_some(1),
-            PtrBase::Const(inner) => const_object_mangle_nodes(ast, inner, depth + 1, memo)
-                .map(|n| n.saturating_add(1))
-                .filter(|&n| n <= MAX_CONST_OBJECT_MANGLE_NODES),
-            PtrBase::StringLit { .. }
-            | PtrBase::Label { .. }
-            | PtrBase::LabelDiff { .. }
-            | PtrBase::Absolute => None,
-        },
-        ConstValue::Aggregate(img) => {
-            let mut total = 1usize;
-            let mut ok = true;
-            for r in img.relocs {
-                let Some(n) = const_object_mangle_nodes(ast, r.value, depth + 1, memo) else {
-                    ok = false;
-                    break;
-                };
-                total = total.saturating_add(n);
-                if total > MAX_CONST_OBJECT_MANGLE_NODES {
-                    ok = false;
+    let mut last_result = None;
+    while let Some(top) = stack.last_mut() {
+        if top.next < top.children.len() {
+            let child = top.children[top.next];
+            top.next += 1;
+            if let Some(child_res) = push_or_resolve(child, memo, &mut stack) {
+                let Some(frame) = stack.last_mut() else { break };
+                match child_res {
+                    Some(n) if frame.total.saturating_add(n) <= MAX_CONST_OBJECT_MANGLE_NODES => {
+                        frame.total += n;
+                    }
+                    _ => {
+                        while let Some(f) = stack.pop() {
+                            memo.insert(f.val, ConstMangleMemo::Done(None));
+                        }
+                        last_result = None;
+                        break;
+                    }
+                }
+            }
+        } else {
+            let Some(frame) = stack.pop() else { break };
+            let res = Some(frame.total);
+            memo.insert(frame.val, ConstMangleMemo::Done(res));
+            last_result = res;
+            if let Some(parent) = stack.last_mut() {
+                if parent.total.saturating_add(frame.total) <= MAX_CONST_OBJECT_MANGLE_NODES {
+                    parent.total += frame.total;
+                } else {
+                    while let Some(p) = stack.pop() {
+                        memo.insert(p.val, ConstMangleMemo::Done(None));
+                    }
+                    last_result = None;
                     break;
                 }
             }
-            ok.then_some(total)
         }
-        ConstValue::Scalar(_) => Some(1),
-    };
-    memo.insert(value, ConstMangleMemo::Done(res));
-    res
+    }
+    last_result
 }
 
 /// Whether frozen constant object `c` (`PtrBase::Const`) can be mangled as an
@@ -643,7 +699,7 @@ fn const_object_mangle_nodes(
 /// `.constant` global, WP-4293) or exponentially-expanding constant DAGs.
 pub fn const_object_is_mangleable(ast: &Ast, c: ConstValueId) -> bool {
     let mut memo = FxHashMap::default();
-    const_object_mangle_nodes(ast, c, 0, &mut memo).is_some()
+    const_object_mangle_nodes(ast, c, &mut memo).is_some()
 }
 /// clang `Type::getLinkage` is externally visible, for the types kiln
 /// distinguishes: a type built from a class or enumeration without linkage
@@ -943,7 +999,7 @@ impl<'a> Vis<'a> {
     /// without a declaration (a string literal, a frozen object) is internal,
     /// as clang's expression bases are.
     fn const_object_is_mangleable(&mut self, c: ConstValueId) -> bool {
-        const_object_mangle_nodes(self.ast, c, 0, &mut self.mangle_memo).is_some()
+        const_object_mangle_nodes(self.ast, c, &mut self.mangle_memo).is_some()
     }
 
     pub(super) fn value(&mut self, value: ConstValueId) -> bool {
@@ -1505,6 +1561,7 @@ fn mangle_structor_impl(
         return decl_name(ast, d);
     }
     let mut m = Mangler::new(ast, anon, "_Z");
+    m.root_decl = Some(d);
     m.suppressed = suppressed;
     m.encoding(d, v);
     m.out
@@ -1534,6 +1591,7 @@ pub fn lambda_sig(ast: &Ast, call_op: DeclId) -> String {
 /// `mangleCXXDtorComdat`): the base-object mangling with `5` for `2`.
 pub fn mangle_structor_comdat(ast: &Ast, anon: &mut AnonIds, d: DeclId) -> String {
     let mut m = Mangler::new(ast, anon, "_Z");
+    m.root_decl = Some(d);
     m.structors = StructorSpelling::Comdat;
     m.encoding(d, Structor::Base);
     m.out
@@ -1543,6 +1601,7 @@ pub fn mangle_structor_comdat(ast: &Ast, anon: &mut AnonIds, d: DeclId) -> Strin
 /// `_ZTA` and its value as a template argument.
 pub fn mangle_param_object(ast: &Ast, anon: &mut AnonIds, d: DeclId) -> String {
     let mut m = Mangler::new(ast, anon, "_ZTA");
+    m.root_decl = Some(d);
     if let Some(v) = ast.templates.param_object_value(d) {
         let ty = ast.decls.get(d).ty().unwrap_or(QualType::INT);
         m.value_arg(ast.types.canonical(ty).without_quals(), v);
@@ -1753,6 +1812,7 @@ pub fn mangle_member_pointer_rtti(
 /// WP-080).
 pub fn mangle_class_special(ast: &Ast, anon: &mut AnonIds, prefix: &str, class: DeclId) -> String {
     let mut m = Mangler::new(ast, anon, prefix);
+    m.root_decl = Some(class);
     m.tag(class);
     m.out
 }
@@ -1895,6 +1955,10 @@ struct Mangler<'a, 'b> {
     /// `const_object_is_mangleable`, so nested `PtrBase::Const` children do not
     /// need to re-walk the relocation graph.
     in_mangleable_const: bool,
+    /// Root declaration being mangled (for `debug_assert!` verifying that
+    /// synthetic TU-local const-object fallback names are only emitted for
+    /// internal-linkage entities, WP-4293).
+    root_decl: Option<DeclId>,
     /// Unnamed local classes (canonical first `DeclId::raw` values) whose
     /// typedef/alias linkage name is suppressed while mangling this symbol
     /// (WP-4263): populated once from `ast.templates.anon_window_tags` for
@@ -2023,6 +2087,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
             cycle_hit: false,
             const_char_lits: false,
             in_mangleable_const: false,
+            root_decl: None,
             suppressed: &[],
         }
     }
@@ -3716,6 +3781,11 @@ impl<'a, 'b> Mangler<'a, 'b> {
             self.in_mangleable_const = prev;
         } else {
             use std::fmt::Write as _;
+            debug_assert!(
+                !const_object_externally_visible(self.ast, c)
+                    && self.root_decl.is_none_or(|d| is_internal_symbol(self.ast, d)),
+                "synthetic TU-local const object name reached while mangling an externally visible entity"
+            );
             let n = self.anon.const_object_id(c);
             let tag = format!("__kiln_const_{n}");
             let _ = write!(self.out, "_Z{}{tag}", tag.len());
