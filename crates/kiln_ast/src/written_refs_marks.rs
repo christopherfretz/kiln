@@ -448,7 +448,9 @@ fn written_decl(ast: &crate::Ast, sm: &SourceManager, d: DeclId) -> bool {
         return false;
     }
     let loc = n.loc();
-    loc.is_valid() && sm.line_col(sm.spelling_loc(loc)).is_some() && !sm.is_in_system_header(loc)
+    #[expect(clippy::disallowed_methods, reason = "position: written-refs mark filter")]
+    let has_lc = sm.line_col(sm.spelling_loc(loc)).is_some();
+    loc.is_valid() && has_lc && !sm.is_in_system_header(loc)
 }
 
 impl WrittenRefs {

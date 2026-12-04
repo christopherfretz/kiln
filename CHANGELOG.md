@@ -8,6 +8,70 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Added (WP-4245)
+
+- Substitution-key completeness accounts, stage 1 (`spec/ast.md` §18.14.11):
+  - Parse-time entry-id `RegionSpan` tables (`Args`, `NttpType`, `TtpParams`,
+    `AliasType`, `DefaultArg`, `Constraint`) recorded only when
+    `-fkiln-written-ref-keys` is enabled (zero cost and `subst_mem() == (0, 0)`
+    when off), with `WrittenRefs::subst_region`, `subst_region_spans`, and
+    rollback truncation of regions, `outer_bound`, and zero-row keys whose
+    region lost an entry.
+  - Per-key saturating `u16` `unaccounted` count in `SubstKey` (keeping
+    `size_of::<SubstKey>() == 24`, with `0xFFFF` = no account via
+    `SubstKey::unaccounted()`), multi-reach counting so a silent second
+    element in a pack expansion (`typename Ts::X...`) cannot read as bound,
+    `EmptySweep` not-reached marking, pack-probe truncation in
+    `expand_pattern_impl`, key-scoped misses, persisted explicit delegation
+    records (`SubstDelegation`) with `linked-trivial` classification, and
+    explicit member-partial `OuterBoundEntry { entry, spec }` records naming
+    the enclosing class specialization `DeclId`.
+  - Updated `keys` dump format (`unaccounted=<k>` / `unaccounted=?`, optional
+    `foreign=<f>`), PCH snapshot `FORMAT_VERSION` 242 and BMI `IMAGE_VERSION`
+    135 carriage with contiguity and structural validation, differential
+    verifier checks 1–3 under `KILN_VERIFY_WRITTEN_REFS=1`, hidden driver flag
+    `-fkiln-dump-written-ref-census`, and `cargo xtask written-refs census`
+    with tracked baselines under `tests/written_refs_census/`.
+### Fixed (WP-4133, WP-4196, WP-4197, WP-4198)
+
+- Index explicit and partial specializations of class templates and member class
+  templates incrementally in `ClassifyMemo::template_spec_members` (O(1)
+  amortized, zero PCH/BMI schema change), deferring to real specialization
+  scope annotation when a primary template and specialization disagree on
+  whether a member is a template, type, or value (`P<1+2>::Regular::New < 3 > c`,
+  `W<0+1>::template X<1+1>::name`, `X<1+1>::name`, CWG 727 class-scope
+  specializations, member alias templates, and nested member classes), and allow
+  extending already-annotated scopes for multi-level nested specializations
+  (WP-4133, WP-4197).
+- Pre-annotate unresolved non-dependent specialization and `decltype(e)::`
+  scopes in `new (...)` parenthesized type-id vs placement-new disambiguation
+  (`Parser::paren_is_type_id`), handling both directions (`new
+  (O<1+1>::Regular::name)(6)` and `new (O<1+1>::Regular::name) int(6)`),
+  pointer/const/template-id new-types, `decltype(e)::name`, and nested
+  functional-cast placement arguments via tentative type-id disambiguation
+  (WP-4196).
+- Treat failed pre-annotated scopes as ambiguous rather than fatal errors in
+  tentative parameter-clause disambiguation so trailing tokens (`, 1`, `+ 1`,
+  `* 2`) still resolve direct-initialization (`S a(Inc<0+1>::x, 1);`), and
+  suppress spurious follow-on `"excess elements in scalar initializer"` and
+  ambiguous `operator new` errors on error-typed operands, matching Clang's
+  single diagnostic (WP-4198).
+### Fixed (WP-4236)
+
+- Written-reference `using-decl` rows (`spec/ast.md` §18.4, §18.16.4, for
+  downstream refactoring tooling):
+  - `WrittenRefs::route_selected` (and `spec_route_selected` /
+    `subst_route_selected`) now marks every found declaration in a complete,
+    unambiguous `using-decl` route set selected (`[namespace.udecl]/1`), so
+    overload sets split across multiple namespace openings have every
+    introduced declaration selected.
+  - `using enum [qual::]E;` now records `E`'s name with role `using-decl` and
+    claims its qualifier and terminal rows under the `UsingEnum` declaration
+    returned by `Ast::shadow_using` for its enumerator shadows.
+  - `using a::f, b::g;` produces one `Using` declaration per declarator holding
+    its qualifier and `using-decl` rows, with `specs()` identical across key
+    modes and full PCH snapshot round-trip. No PCH/BMI format change.
+
 ### Fixed (WP-4225)
 
 - Instantiating an out-of-line static data member definition applies its
@@ -39,6 +103,72 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 - Specified `-E -dM -fclang-compat=N` predefined-macro parity against
   `clang++-N -E -dM` in `spec/driver.md` and pinned it across C++17–C++26
   against `clang++-19` and `clang++-22` (WP-4221).
+### Fixed (WP-4224)
+
+- Partial specializations (class and variable templates) and function templates
+  with placeholder function-pointer, function-reference, pointer-to-member-function,
+  pointer-to-array, and constrained placeholder non-type template parameters
+  (such as `auto (*P)(int)`, `auto (C::*P)(int)`, `auto (&P)(int)`,
+  `auto (*...Ps)(int)`, `auto (*P)(T)`, `C auto (*P)(int)`, and `noexcept`
+  function pointers) now match and partially order properly:
+  - `contains_deduced`, `nttp_type_has_placeholder`, and
+    `names_dependent_placeholder` now walk every declarator supported by
+    `placeholder_step` (including function return types, member pointers, and
+    arrays).
+  - `deduce_match` enforces `[conv.qual]` and CWG 1584 so cv-qualifiers cannot
+    be added inside function return types or below non-`const` multi-level
+    pointers and `const auto *`/`const auto C::*` never match function types;
+    `deduce_match_exact_exc` (used by `nttp_placeholder_matches`) disables
+    the `noexcept`-to-throwing conversion in template-parameter matching so
+    placeholder patterns stay consistent with fixed and dependent ones.
+  - `deduce_ty` treats undeduced placeholders inside dependent NTTP types
+    (such as `auto (*P)(T)` and `auto (C::*P)(A)`) as wildcards validated by
+    `nttp_placeholder_matches`; `fixed_nttp_type_mismatch` and `nttp_arg_type`
+    preserve declared reference types of synthesized NTTPs and validate
+    placeholder NTTPs during function template deduction and partial ordering.
+  - Non-bare constrained placeholders (`C auto (*P)(int)`, `C auto *P`,
+    `C decltype(auto) P`) check their type-constraint silently against the
+    deduced placeholder during matching.
+  - `act_on_non_type_template_param` records `begin_loc` so written-reference
+    scopes for post-name declarator chunks (`auto (*P)(void_t<typename T::X> *)`)
+    attribute `PartialMatch` rows to the parameter's own written tokens.
+### Added (WP-3994)
+
+- Tooling clients: unified namespace-qualified lookup core and ambiguity
+  classification in `kiln_ast::lookup` (`LookupEdgeProvider`,
+  `Ast::walk_ns_qualified` delegating to `ns_lookup::walk_closure`,
+  `Ast::filter_lookup`, `Ast::designated_type`,
+  `Ast::is_ambiguous_ordinary_lookup`,
+  `Ast::is_ambiguous_namespace_scope_lookup`, `Ast::classify_ns_lookup`,
+  `Ast::lookup_ns_qualified*`, and C++20 module visibility via
+  `Ast::module_visibility` / `Ast::module_visible_redecl`, shared directly
+  with `Sema::lookup_qualified_walk`), exact-path edited re-run
+  (`kiln_driver::exact_path::run_exact_path` with mandatory
+  `ExactPathConfig`), total 1-to-1 old-to-new declaration map
+  (`kiln_ast::exact_map::DeclMap` with closed `UnmappedReason` including
+  structured `ReferentUnmapped { referent: UnmappedReferent, read: ReferentReadKind }`
+  enforcing both identity and value via result-equality `R-equal` across
+  `Sema::with_oven<R: EvalAnswer>` (`R-value`), sealed `SealedLayoutCache` +
+  traits (`R-layout`), sealed `SealedSatCache` (`R-sat`), stored-value
+  comparison, and structural class-layout `R-record`, per-unit
+  `unattributed_referent_count`, strict cross-pass injectivity, moved-declaration
+  verbatim/signature compatibility checks, inclusion-order disambiguation for
+  twice-included unedited headers, and owner-mapped implicit special members,
+  deduction guides, lambda closures with Itanium numbering checks, and unique
+  TU-scope builtins), and annotated plain
+  namespace-qualified lookup on `P'`. Re-parses `P'` under the TU's exact
+  configuration through `kiln_source::Overlay`, unconditionally verifies full
+  configuration equivalence (expanded `argv`, working directory, resolved
+  header-search list, sysroot, `-fmodule-file` map, environment variables,
+  predefines, language/target, and semantic parser options;
+  `ExactPathError::ConfigMismatch`), enforces position-state equivalence
+  (`Ambient` funnel, Rules A-sample/A-equal/A-inert/A-chain, C-pp/C-sema/C-lint,
+  S-state, and Rule T with closed `InvalidMoveReason`, `MovedLineFileNote`,
+  `KeptLineShift`, and `coordinate_read_count`), refuses PCH flags via
+  structured `DiagId` checks (`ExactPathError::PchRefused`), is parallel-safe,
+  bounded, and deterministic; bumps PCH snapshot `FORMAT_VERSION` (`241 -> 242`, shared with WP-4245)
+  for `Sema::ambient` with zero BMI schema changes (spec/ast.md §4.3.2–§4.3.3,
+  spec/driver.md "Exact-path edited re-run", spec/sema.md §8b).
 
 ### Fixed (WP-4178)
 
@@ -357,6 +487,7 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   ends in repeated slashes. Header search removes one trailing slash
   when it realizes each directory. GCC source-location builtins use the
   directory's requested spelling.
+
 ### Fixed (WP-4182)
 
 - A `new` expression whose value-dependent initializer deduces a fixed
@@ -388,6 +519,7 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 - Added regression, header-unit import (`import "t.h";`), `clang++-19` AST
   differential, and 250-seed randomized macro-redefinition soak coverage
   across all four namespace/friend views (`PCH: NO, BMI capsule: NO, BMI image: NO`).
+
 ### Added (WP-4168)
 
 - Added `kiln_ast::visibility::VisKind` (`Value`, `Type`) and

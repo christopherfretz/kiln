@@ -1469,6 +1469,68 @@ fn keys_off_allocate_nothing_and_keys_on_change_no_dump() {
     assert_eq!(row.count, 0);
 }
 
+/// WP-4245 D1a, D7: end-to-end API check for `subst_region`,
+/// `subst_delegations` (explicit alias delegation record + `linked-trivial`
+/// `void_t`), `subst_outer_bound` (explicit `(entry, enclosing_spec)` record
+/// for member partials), and `SubstKey::unaccounted()`.
+#[test]
+fn subst_account_regions_delegations_and_outer_bound_api() {
+    use kiln_ast::written_refs::{RegionPart, SubstKind};
+    let src = "\
+template <class...> using void_t = void;\n\
+template <class T> using A1 = typename T::X;\n\
+struct S1 { using X = int; using Y = long; };\n\
+struct S2 { using X = short; using Y = char; };\n\
+template <class U> struct Outer {\n\
+  template <class T, class = void> struct PP { static constexpr int v = 0; };\n\
+  template <class T> struct PP<T, void_t<typename U::X, typename T::Y>> {\n\
+    static constexpr int v = 1;\n\
+  };\n\
+};\n\
+template <class T, class = int> struct PA { static constexpr int v = 0; };\n\
+template <class T> struct PA<T, A1<T>> { static constexpr int v = 1; };\n\
+static_assert(Outer<S1>::PP<S2>::v == 1);\n\
+static_assert(PA<S1>::v == 1);\n";
+    with_keys(src, |ast, _sm| {
+        let wr = &ast.written_refs;
+        assert_eq!(wr.subst_key_len(), 2);
+        let mut saw_member = false;
+        let mut saw_alias = false;
+        for (id, k) in wr.subst_keys() {
+            assert_eq!(k.kind, SubstKind::PartialMatch);
+            let ob = wr.subst_outer_bound(id);
+            let delegs = wr.subst_delegations(id);
+            let region: Vec<_> = wr.subst_region(ast, id).collect();
+            if ob.is_empty() {
+                saw_alias = true;
+                assert_eq!(k.unaccounted(), Some(1));
+                assert!(region.is_empty());
+                // D1a: explicit delegation record naming `A1<S1>`.
+                assert_eq!(delegs.len(), 1);
+                assert_eq!(delegs[0].kind, SubstKind::Alias);
+                assert!(!wr.is_delegation_trivial(ast, delegs[0]));
+            } else {
+                saw_member = true;
+                assert_eq!(k.unaccounted(), Some(0));
+                assert_eq!(region.len(), 2);
+                assert!(region.iter().all(|&(_, p, _)| p == RegionPart::Args));
+                assert_eq!(ob.len(), 1);
+                // D7: `ob[0].spec` names the enclosing `Outer<S1>` specialization
+                // and has a live `specs()` row for `ob[0].entry`.
+                assert!(
+                    wr.specs().any(|(_, r)| r.entry == ob[0].entry && r.spec == ob[0].spec),
+                    "outer_bound spec must join to specs() by DeclId"
+                );
+                // `void_t` delegation is persisted and linked-trivial.
+                assert_eq!(delegs.len(), 1);
+                assert_eq!(delegs[0].kind, SubstKind::Alias);
+                assert!(wr.is_delegation_trivial(ast, delegs[0]));
+            }
+        }
+        assert!(saw_member && saw_alias);
+    });
+}
+
 /// Parses `src` with the table and the substitution keys on (the source
 /// compiles) and hands the AST and the source manager to `check`.
 fn with_keys(src: &str, check: impl FnOnce(&kiln_ast::Ast, &SourceManager)) {
@@ -8394,4 +8456,81 @@ S6<T1> s6;
     assert_eq!(pack_lines, vec![3, 7], "line 14: expected T1::Bx and T2::Bx\n{dump_on}");
     let id_unused = mem_init_on(16, "Bx");
     assert_eq!(t.specs_of(id_unused).count(), 0, "line 16: unused template\n{dump_on}");
+}
+
+/// WP-4224 (`[temp.spec.partial.match]`, `[dcl.type.auto.deduct]`):
+/// instantiation-dependent placeholder function-pointer NTTP types in partial
+/// specialization heads (`auto (*P)(void_t<typename T::X> *)`,
+/// `auto (*P)(typename T::X)`) record keyed `PartialMatch` rows for `n::S::X`
+/// with zero `spec_misses`, while `T::Nope` twins SFINAE-reject cleanly with
+/// no keyed rows.
+#[test]
+fn placeholder_fn_ptr_partial_spec_head_rows() {
+    use kiln_ast::written_refs::{REF_DEPENDENT, SubstKind};
+
+    let src = "\
+struct Base { struct X { int m; }; };
+namespace n { struct S : Base { struct X { int m; }; }; }
+template <class...> using void_t = void;
+int f_vp(void *) { return 0; }
+int f_sx(n::S::X) { return 0; }
+template <class T, auto P> struct WNope { static constexpr int v = 1; };
+template <class T, auto (*P)(void_t<typename T::Nope> *)> struct WNope<T, P> { static constexpr int v = 2; };
+template <class T, auto P> struct WOk { static constexpr int v = 1; };
+template <class T, auto (*P)(void_t<typename T::X> *)> struct WOk<T, P> { static constexpr int v = 2; };
+template <class T, auto P> struct WDep { static constexpr int v = 1; };
+template <class T, auto (*P)(typename T::X)> struct WDep<T, P> { static constexpr int v = 2; };
+template <class T, auto P> constexpr int v_ok = 1;
+template <class T, auto (*P)(void_t<typename T::X> *)> constexpr int v_ok<T, P> = 2;
+static_assert(WNope<n::S, &f_vp>::v == 1);
+static_assert(WOk<n::S, &f_vp>::v == 2);
+static_assert(WDep<n::S, &f_sx>::v == 2);
+static_assert(v_ok<n::S, &f_vp> == 2);
+";
+    with_ast(src, |ast, _sm| {
+        assert!(
+            ast.written_refs.spec_misses().is_empty(),
+            "zero misses expected without keys: {:?}",
+            ast.written_refs.spec_misses()
+        );
+    });
+    with_keys(src, |ast, sm| {
+        let t = &ast.written_refs;
+        assert!(t.spec_misses().is_empty(), "zero misses expected: {:?}", t.spec_misses());
+        let (mut ok_entries, mut nope_entries) = (0usize, 0usize);
+        for (id, r) in t.iter() {
+            if r.flags & REF_DEPENDENT == 0 {
+                continue;
+            }
+            let (line, _) = line_col(sm, r.range.lo);
+            let keyed: Vec<_> = t.subst_rows_of(id).collect();
+            match line {
+                9 | 11 | 13 => {
+                    ok_entries += 1;
+                    assert_eq!(keyed.len(), 1, "line {line}: expected 1 row, got {keyed:?}");
+                    let &(kid, row) = &keyed[0];
+                    assert_eq!(
+                        t.subst_key(kid).kind,
+                        SubstKind::PartialMatch,
+                        "line {line}: expected PartialMatch key"
+                    );
+                    let e = row.entity.expect("resolved entity for T::X");
+                    assert_eq!(
+                        line_col(sm, ast.decls.get(e).loc()).0,
+                        2,
+                        "line {line}: expected n::S::X (line 2)"
+                    );
+                }
+                7 => {
+                    nope_entries += 1;
+                    assert!(
+                        keyed.is_empty(),
+                        "line {line}: SFINAE-rejected Nope partial spec must record no keyed rows"
+                    );
+                }
+                _ => {}
+            }
+        }
+        assert_eq!((ok_entries, nope_entries), (3, 1));
+    });
 }

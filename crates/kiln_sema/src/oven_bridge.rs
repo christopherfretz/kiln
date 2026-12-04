@@ -22,6 +22,226 @@ use kiln_source::{Loc, Span};
 
 use crate::Sema;
 
+mod sealed {
+    pub trait Sealed {}
+}
+
+/// Trait sealing every return type of `Sema::with_oven` so no new constant
+/// evaluator entry point can bypass exact-path answer recording
+/// (`R-value`, spec/ast.md §4.3.3, WP-3994 r7).
+///
+/// Sealed via the private supertrait `sealed::Sealed`: external crates and
+/// unauthorized types cannot implement `EvalAnswer`, and any type that does
+/// not implement `EvalAnswer` fails to compile if returned through
+/// `Sema::with_oven`:
+///
+/// ```compile_fail,E0277
+/// struct Unrecorded(u32);
+/// fn bypass(s: &mut kiln_sema::Sema<'_, '_>) -> Unrecorded {
+///     kiln_sema::__eval_answer_with_oven_gate(s, || Unrecorded(1))
+/// }
+/// ```
+///
+/// ```compile_fail,E0277
+/// struct Unrecorded(u32);
+/// impl kiln_sema::EvalAnswer for Unrecorded {
+///     fn record_eval_answer(&self, _out: &mut kiln_ast::exact_map::DeclAnswers) {}
+/// }
+/// ```
+///
+/// **Invariant for `()` and stub answers (`PreparedStub`, `FrameObject`):**
+/// these record *only that a call happened* (a fixed tag byte, never an opaque
+/// compilation index or frame slot). Every `with_oven` call returning one of
+/// these MUST either be purely diagnostic/side-effect-free with respect to
+/// declaration semantics (caught by the symmetric error gate on error) or have
+/// its semantic outcome returned and recorded by a subsequent `with_oven` /
+/// `EvalAnswer` call.
+pub trait EvalAnswer: sealed::Sealed {
+    /// Folds this constant-evaluation answer into the active reader's answer
+    /// buffer (`val_digest` and/or `val_ids`).
+    fn record_eval_answer(&self, out: &mut kiln_ast::exact_map::DeclAnswers);
+}
+
+impl sealed::Sealed for () {}
+impl EvalAnswer for () {
+    #[inline]
+    fn record_eval_answer(&self, out: &mut kiln_ast::exact_map::DeclAnswers) {
+        out.mix_val_tag(0x01);
+    }
+}
+
+impl sealed::Sealed for bool {}
+impl EvalAnswer for bool {
+    #[inline]
+    fn record_eval_answer(&self, out: &mut kiln_ast::exact_map::DeclAnswers) {
+        out.mix_val_tag(if *self { 0x03 } else { 0x02 });
+    }
+}
+
+impl sealed::Sealed for u64 {}
+impl EvalAnswer for u64 {
+    #[inline]
+    fn record_eval_answer(&self, out: &mut kiln_ast::exact_map::DeclAnswers) {
+        out.mix_val_u64(0x04, *self);
+    }
+}
+
+impl sealed::Sealed for i128 {}
+impl EvalAnswer for i128 {
+    #[inline]
+    fn record_eval_answer(&self, out: &mut kiln_ast::exact_map::DeclAnswers) {
+        out.mix_val_u128(0x05, *self as u128);
+    }
+}
+
+impl sealed::Sealed for ConstValueId {}
+impl EvalAnswer for ConstValueId {
+    #[inline]
+    fn record_eval_answer(&self, out: &mut kiln_ast::exact_map::DeclAnswers) {
+        out.mix_val_tag(0x06);
+        out.val_ids.push(*self);
+    }
+}
+
+impl sealed::Sealed for EvalFailure {}
+impl EvalAnswer for EvalFailure {
+    #[inline]
+    fn record_eval_answer(&self, out: &mut kiln_ast::exact_map::DeclAnswers) {
+        out.mix_val_u64(0x07, self.kind as u64);
+    }
+}
+
+impl sealed::Sealed for FoldValue {}
+impl EvalAnswer for FoldValue {
+    #[inline]
+    fn record_eval_answer(&self, out: &mut kiln_ast::exact_map::DeclAnswers) {
+        out.mix_val_u64(0x08, u64::from(self.flags.bits()));
+        self.value.record_eval_answer(out);
+    }
+}
+
+impl sealed::Sealed for kiln_oven::StaticInitEval {}
+impl EvalAnswer for kiln_oven::StaticInitEval {
+    #[inline]
+    fn record_eval_answer(&self, out: &mut kiln_ast::exact_map::DeclAnswers) {
+        match *self {
+            Self::Constant(v) => {
+                out.mix_val_tag(0x10);
+                v.record_eval_answer(out);
+            }
+            Self::Folded(v) => {
+                out.mix_val_tag(0x11);
+                v.record_eval_answer(out);
+            }
+            Self::NotConstant(k) => {
+                out.mix_val_u64(0x12, k as u64);
+            }
+        }
+    }
+}
+
+impl sealed::Sealed for kiln_oven::Overflow {}
+impl EvalAnswer for kiln_oven::Overflow {
+    #[inline]
+    fn record_eval_answer(&self, out: &mut kiln_ast::exact_map::DeclAnswers) {
+        // Record only the wrapped value, never `loc` or `ExprId` (which shift
+        // across edits).
+        out.mix_val_u128(0x13, self.value as u128);
+    }
+}
+
+impl sealed::Sealed for kiln_oven::FrameObject {}
+impl EvalAnswer for kiln_oven::FrameObject {
+    #[inline]
+    fn record_eval_answer(&self, out: &mut kiln_ast::exact_map::DeclAnswers) {
+        // Record presence only, never the opaque frame slot index.
+        out.mix_val_tag(0x14);
+    }
+}
+
+impl sealed::Sealed for Vec<u8> {}
+impl EvalAnswer for Vec<u8> {
+    #[inline]
+    fn record_eval_answer(&self, out: &mut kiln_ast::exact_map::DeclAnswers) {
+        out.mix_val_bytes(0x15, self);
+    }
+}
+
+impl sealed::Sealed for Vec<kiln_oven::Overflow> {}
+impl EvalAnswer for Vec<kiln_oven::Overflow> {
+    #[inline]
+    fn record_eval_answer(&self, out: &mut kiln_ast::exact_map::DeclAnswers) {
+        out.mix_val_u64(0x16, self.len() as u64);
+        for item in self {
+            item.record_eval_answer(out);
+        }
+    }
+}
+
+impl<T: sealed::Sealed> sealed::Sealed for Option<T> {}
+impl<T: EvalAnswer> EvalAnswer for Option<T> {
+    #[inline]
+    fn record_eval_answer(&self, out: &mut kiln_ast::exact_map::DeclAnswers) {
+        match self {
+            None => out.mix_val_tag(0x20),
+            Some(v) => {
+                out.mix_val_tag(0x21);
+                v.record_eval_answer(out);
+            }
+        }
+    }
+}
+
+impl<T: sealed::Sealed, E: sealed::Sealed> sealed::Sealed for Result<T, E> {}
+impl<T: EvalAnswer, E: EvalAnswer> EvalAnswer for Result<T, E> {
+    #[inline]
+    fn record_eval_answer(&self, out: &mut kiln_ast::exact_map::DeclAnswers) {
+        match self {
+            Ok(v) => {
+                out.mix_val_tag(0x22);
+                v.record_eval_answer(out);
+            }
+            Err(e) => {
+                out.mix_val_tag(0x23);
+                e.record_eval_answer(out);
+            }
+        }
+    }
+}
+
+impl<A: sealed::Sealed, B: sealed::Sealed> sealed::Sealed for (A, B) {}
+impl<A: EvalAnswer, B: EvalAnswer> EvalAnswer for (A, B) {
+    #[inline]
+    fn record_eval_answer(&self, out: &mut kiln_ast::exact_map::DeclAnswers) {
+        self.0.record_eval_answer(out);
+        self.1.record_eval_answer(out);
+    }
+}
+
+/// Wrapper for `Oven::prepare_int_eval`'s compiled stub handle so its raw
+/// compilation index (which depends on how many functions compiled earlier in
+/// the TU) is never hashed into `val_digest`.
+struct PreparedStub(u32);
+
+impl sealed::Sealed for PreparedStub {}
+impl EvalAnswer for PreparedStub {
+    #[inline]
+    fn record_eval_answer(&self, out: &mut kiln_ast::exact_map::DeclAnswers) {
+        out.mix_val_tag(0x24);
+    }
+}
+
+/// Hidden test-only gate forwarding directly to the real `Sema::with_oven`
+/// so `crates/kiln_sema/tests/eval_answer_compile_fail.rs` and doctests
+/// exercise the real `Sema::with_oven<R: EvalAnswer>` bound (LOW-1).
+#[doc(hidden)]
+pub fn __eval_answer_with_oven_gate<R: EvalAnswer>(
+    sema: &mut Sema<'_, '_>,
+    f: impl FnOnce() -> R,
+) -> R {
+    sema.with_oven(None, |_, _| f())
+}
+
 /// The bridge over a `Sema` (its `Oven` taken out) for the duration of
 /// one evaluation, with an evaluation session's run state during a run
 /// (spec/eval-session.md).
@@ -156,8 +376,7 @@ impl SemaBridge for Bridge<'_, '_, '_> {
     }
 
     fn ensure_layout(&mut self, record: DeclId) -> Option<&RecordLayout> {
-        let s = &mut *self.sema;
-        kiln_abi::ensure_layout(&mut s.ast, record, &s.abi)
+        self.sema.query_ensure_layout(record)
     }
 
     fn member_layout(
@@ -167,33 +386,23 @@ impl SemaBridge for Bridge<'_, '_, '_> {
         m1: DeclId,
         m2: Option<DeclId>,
     ) -> bool {
-        let s = &*self.sema;
-        match m2 {
-            Some(m2) => {
-                kiln_abi::layout::compat::corresponding_member(&s.ast, &s.abi, s1, s2, m1, m2)
-            }
-            None => {
-                kiln_abi::layout::compat::pointer_interconvertible_member(&s.ast, &s.abi, s1, m1)
-            }
-        }
+        self.sema.query_member_layout_compat(s1, s2, m1, m2)
     }
 
     fn opaque_size_align(&mut self, ty: QualType) -> (u64, u32) {
-        let s = &*self.sema;
-        crate::target::size_align(&s.ast, ty, &s.abi)
+        self.sema
+            .query_type_size_align(ty)
             .map_or((0, 1), |(size, align)| (size, u32::try_from(align).unwrap_or(1)))
     }
 
     // clang `getDeclAlign(D, /*ForAlignof=*/false)` (spec/abi.md §3.2).
     fn decl_align(&mut self, d: DeclId) -> u64 {
-        let s = &*self.sema;
-        kiln_abi::layout::decl_align(&s.ast, d, &s.abi, false)
+        self.sema.query_decl_align(d, false)
     }
 
     // clang `getDeclAlign(D, /*ForAlignof=*/true)`.
     fn alignof_decl(&mut self, d: DeclId) -> u64 {
-        let s = &*self.sema;
-        kiln_abi::layout::decl_align(&s.ast, d, &s.abi, true)
+        self.sema.query_decl_align(d, true)
     }
 
     // Final overriders and subobject graphs are computed on demand and
@@ -395,12 +604,21 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         r
     }
 
+    /// Records an [`EvalAnswer`] onto the active exact-path reader frame.
+    #[inline]
+    fn record_eval_answer<R: EvalAnswer>(&self, r: &R) {
+        self.record_answer("value(with_oven)", |out| r.record_eval_answer(out));
+    }
+
     /// Runs `f` with the Oven taken out of `self` and a bridge over the
     /// rest (spec/sema-templates.md §4.11, R-OVEN-1). `eval_loc` is the
     /// evaluation's location if it is manifestly constant-evaluated (the
     /// point of instantiation of what `ensure_body` instantiates), `None`
     /// for a speculative fold, which never instantiates.
-    fn with_oven<R>(
+    ///
+    /// Sealed by `R: EvalAnswer`: every return value is recorded on the active
+    /// reader frame (`R-value`, WP-3994 r7).
+    fn with_oven<R: EvalAnswer>(
         &mut self,
         eval_loc: Option<Loc>,
         f: impl FnOnce(&mut Oven, &mut Bridge<'_, 'a, 'sm>) -> R,
@@ -415,9 +633,10 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         let year = Bridge { sema: self, run: None }.cxx_year();
         oven.set_cxx_year(year);
         let saved = std::mem::replace(&mut self.inst.eval_loc, eval_loc);
-        let r = f(&mut oven, &mut Bridge { sema: self, run: None });
+        let r = self.with_sub_engine_frame(|s| f(&mut oven, &mut Bridge { sema: s, run: None }));
         self.inst.eval_loc = saved;
         self.oven = Some(oven);
+        self.record_eval_answer(&r);
         r
     }
 
@@ -546,10 +765,14 @@ impl<'a, 'sm> Sema<'a, 'sm> {
                     o.set_last_rejected_bits(bits);
                 }
             }
-            return Ok(v);
+            let r: Result<ConstValueId, EvalFailure> = Ok(v);
+            self.record_eval_answer(&r);
+            return r;
         }
         if let Some(f) = ctx.object.and_then(|v| self.host_failed_init(v)) {
-            return Err(f);
+            let r: Result<ConstValueId, EvalFailure> = Err(f);
+            self.record_eval_answer(&r);
+            return r;
         }
         let probe = self.carried_probe(e, &ctx);
         // No local lives across the evaluation for this: `eval_const`
@@ -649,7 +872,9 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         let _caller =
             kiln_oven::trial_stats::CallerGuard::new("try_fold", std::panic::Location::caller());
         if let Some(v) = self.early_immediate_value(e) {
-            return Some(v);
+            let r = Some(v);
+            self.record_eval_answer(&r);
+            return r;
         }
         if !self.eval_stack_ok(e) {
             return None;
@@ -669,7 +894,9 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         if self.ast.expr_eval_rejected(e) == 0
             && let Some(value) = self.early_immediate_value(e)
         {
-            return Some(FoldValue { value, flags: FoldFlags::NONE });
+            let r = Some(FoldValue { value, flags: FoldFlags::NONE });
+            self.record_eval_answer(&r);
+            return r;
         }
         if !self.eval_stack_ok(e) {
             return None;
@@ -683,7 +910,9 @@ impl<'a, 'sm> Sema<'a, 'sm> {
     /// expression evaluated so (WP-1943). Silent, not recorded.
     pub(crate) fn fold_manifest(&mut self, e: ExprId) -> Option<ConstValueId> {
         if let Some(v) = self.early_immediate_value(e) {
-            return Some(v);
+            let r = Some(v);
+            self.record_eval_answer(&r);
+            return r;
         }
         if !self.eval_stack_ok(e) {
             return None;
@@ -697,7 +926,9 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         if self.ast.expr_eval_rejected(e) == 0
             && let Some(value) = self.early_immediate_value(e)
         {
-            return Some(FoldValue { value, flags: FoldFlags::NONE });
+            let r = Some(FoldValue { value, flags: FoldFlags::NONE });
+            self.record_eval_answer(&r);
+            return r;
         }
         if !self.eval_stack_ok(e) {
             return None;
@@ -858,7 +1089,9 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         if self.ast.expr_eval_rejected(e) == 0
             && let Some(value) = self.early_immediate_value(e)
         {
-            return Some(FoldValue { value, flags: FoldFlags::NONE });
+            let r = Some(FoldValue { value, flags: FoldFlags::NONE });
+            self.record_eval_answer(&r);
+            return r;
         }
         if !self.eval_stack_ok(e) {
             return None;
@@ -887,6 +1120,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
     /// ([`Oven::set_fold_addr_int`]; only whether it folds is read).
     pub(crate) fn folds_as_static_init(&mut self, e: ExprId) -> bool {
         if self.early_immediate_value(e).is_some() {
+            self.record_eval_answer(&true);
             return true;
         }
         if !self.eval_stack_ok(e) {
@@ -916,7 +1150,9 @@ impl<'a, 'sm> Sema<'a, 'sm> {
     /// walk, `EvaluateAsInt`).
     pub(crate) fn fold_rvalue_untraced(&mut self, e: ExprId) -> Option<ConstValueId> {
         if let Some(v) = self.early_immediate_value(e) {
-            return Some(v);
+            let r = Some(v);
+            self.record_eval_answer(&r);
+            return r;
         }
         if !self.eval_stack_ok(e) {
             return None;
@@ -938,7 +1174,9 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             std::panic::Location::caller(),
         );
         if let Some(v) = self.early_immediate_value(e) {
-            return (Some(v), Vec::new());
+            let r = (Some(v), Vec::new());
+            self.record_eval_answer(&r);
+            return r;
         }
         if !self.eval_stack_ok(e) {
             return (None, Vec::new());
@@ -1080,7 +1318,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         }
         self.flush_member_refs();
         self.flush_pending_deleted_in(&[cond]);
-        Some(self.with_oven(None, |oven, b| oven.prepare_int_eval(b, cond, var)))
+        Some(self.with_oven(None, |oven, b| PreparedStub(oven.prepare_int_eval(b, cond, var))).0)
     }
 
     /// Evaluates a stub from [`Sema::prepare_int_eval`] with its integer

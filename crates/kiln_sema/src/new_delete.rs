@@ -582,7 +582,7 @@ impl Sema<'_, '_> {
                 }
             }
         }
-        let (size, align) = crate::target::size_align(&self.ast, elem, &self.abi).unwrap_or((1, 1));
+        let (size, align) = self.query_type_size_align_ref(elem).unwrap_or((1, 1));
         let _ = size;
         // Class element types: constructors (WP-067b) and array cookies
         // (WP-076) are not supported yet.
@@ -592,6 +592,12 @@ impl Sema<'_, '_> {
         // argument is type-dependent or contains an unexpanded pack (WP-3902).
         let place_dep =
             placement.as_ref().is_some_and(|p| p.args.iter().any(|&a| self.new_operand_dep(a)));
+        if placement
+            .as_ref()
+            .is_some_and(|p| p.args.iter().any(|&a| self.is_error_type(self.ety(a))))
+        {
+            return self.recover_err(&kids, loc);
+        }
         let (op_new, op_delete, pass_align, placement_list) = if bound_dep || place_dep {
             let placement_list = placement.map(|p| {
                 let args = self.dependent_args(&p.args);
@@ -1340,7 +1346,7 @@ impl Sema<'_, '_> {
     /// targets' maximum object size).
     pub(crate) fn array_too_large(&self, n: u64, elem: QualType) -> bool {
         const MAX_BITS: u32 = 61;
-        let Some((size, _)) = crate::target::size_align(&self.ast, elem, &self.abi) else {
+        let Some((size, _)) = self.query_type_size_align_ref(elem) else {
             return false;
         };
         if n == 0 || size == 0 {
@@ -2213,7 +2219,8 @@ impl Sema<'_, '_> {
     /// The type is over-aligned for `operator new` ([basic.align]/3).
     fn over_aligned(&self, ty: QualType) -> bool {
         self.aligned_allocation
-            && crate::target::size_align(&self.ast, ty, &self.abi)
+            && self
+                .query_type_size_align_ref(ty)
                 .is_some_and(|(_, a)| a > self.abi.default_new_align)
     }
 
@@ -2621,11 +2628,8 @@ impl Sema<'_, '_> {
         while self.ast.types.is_array(elem) {
             elem = self.ast.types.element(elem).unwrap_or(QualType::ERROR);
         }
-        let align = if complete {
-            crate::target::size_align(&self.ast, elem, &self.abi).map_or(1, |(_, a)| a)
-        } else {
-            1
-        };
+        let align =
+            if complete { self.query_type_size_align_ref(elem).map_or(1, |(_, a)| a) } else { 1 };
         let aligned = self.aligned_allocation && align > self.abi.default_new_align;
         // [expr.delete]/6: the destructor is invoked. A `delete[]` needs
         // to know first (it decides the size below); a single-object
@@ -2976,10 +2980,6 @@ impl Sema<'_, '_> {
     /// laid out over the cached layouts of its bases and members but not
     /// cached itself (`Layouter::into_complete_cache`; WP-450, WP-428).
     fn complete_class_align(&mut self, ty: QualType) -> u64 {
-        let cache = std::mem::take(&mut self.layout_cache);
-        let mut lay = kiln_abi::Layouter::with_cache(&self.ast, &self.abi, cache);
-        let align = lay.type_layout(ty).align;
-        self.layout_cache = lay.into_complete_cache();
-        align
+        self.query_complete_class_align(ty)
     }
 }

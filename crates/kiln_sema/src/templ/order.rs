@@ -194,9 +194,10 @@ impl Sema<'_, '_> {
         let r = if ok {
             let deduced = self.ast.types.arg_list(&d.args);
             self.set_frame_args(deduced);
-            key = self.key_scope_open(
+            key = self.key_scope_open_with_region(
                 kiln_ast::written_refs::SubstKind::PartialMatch,
                 self.ast.first(partial),
+                partial,
                 canonical,
                 0,
                 Some(deduced),
@@ -213,7 +214,7 @@ impl Sema<'_, '_> {
         self.pop_inst_frame();
         let r = r.filter(|_| !failed);
         let r = match r {
-            Some(deduced) => self.partial_constraints_ok(partial, &p, list, deduced, who, poi),
+            Some(deduced) => self.partial_constraints_ok(partial, &p, list, deduced, who, poi, key),
             None => None,
         };
         if let Some(k) = key {
@@ -227,6 +228,7 @@ impl Sema<'_, '_> {
     /// associated constraints of partial specialization `partial` (row
     /// `p`, parameter list `list`) are satisfied with its deduced
     /// arguments ([temp.spec.partial.match]/2).
+    #[allow(clippy::too_many_arguments, reason = "tail of deduce_partial")]
     fn partial_constraints_ok(
         &mut self,
         partial: DeclId,
@@ -235,6 +237,7 @@ impl Sema<'_, '_> {
         deduced: ArgListId,
         who: DeclId,
         poi: Loc,
+        key: Option<crate::written_keys::KeyScopeId>,
     ) -> Option<ArgListId> {
         let tmpl = p.template;
         // [temp.spec.partial.match]/2: the partial specialization's
@@ -254,6 +257,16 @@ impl Sema<'_, '_> {
         let mut constraints = Vec::new();
         self.head_constraints(head.params, head.requires, &mut constraints);
         if !constraints.is_empty() {
+            if let Some(k) = key {
+                let canon_deduced = self.ast.types.canonical_args(deduced);
+                self.key_scope_delegate_to(
+                    k,
+                    kiln_ast::written_refs::SubstKind::Satisfaction,
+                    self.ast.first(partial),
+                    canon_deduced,
+                    0,
+                );
+            }
             let mut levels = match member {
                 Some((_, outer)) => outer,
                 None => Self::outer_levels(tmpl, list.depth),
@@ -265,7 +278,12 @@ impl Sema<'_, '_> {
             )
             .then_some((p.partial, who));
             let saved = std::mem::replace(&mut self.inst.concepts.partial_access, spec);
+            // Suspend any enclosing key scope (e.g. an outer `PartialSpecDeduction`
+            // frame still on the stack) so `check_constraints` does not attach
+            // this partial's constraints as a delegation of the outer match.
+            self.key_scope_suspend();
             let sat = self.check_constraints(partial, &constraints, &levels, deduced, poi);
+            self.key_scope_resume();
             self.inst.concepts.partial_access = saved;
             if !self.sat_ok(sat) {
                 return None;
@@ -305,7 +323,10 @@ impl Sema<'_, '_> {
             // A bare `auto` or constrained `C<...> auto` placeholder has no
             // non-constraint dependent part to substitute here (its
             // type-constraint is checked in `partial_constraints_ok`).
-            if matches!(self.ast.types.view(pty.ty()), TypeView::Auto { .. }) {
+            if matches!(
+                self.ast.types.view(self.ast.types.desugar_top(pty).ty()),
+                TypeView::Auto { .. }
+            ) {
                 if !self.value_fits_param_type(pty, a) {
                     return false;
                 }
@@ -313,10 +334,18 @@ impl Sema<'_, '_> {
             }
             let prior = &deduced[..j];
             let decl_loc = self.ast.decls.get(pd).loc();
-            let scope = WrittenScope {
-                side: WrittenSide::Before,
-                bound: decl_loc,
-                ..WrittenScope::after(poi)
+            let scope = match self.ast.decls.cold.begin_loc.get(pd) {
+                Some(&begin) if begin <= decl_loc => WrittenScope {
+                    anchor: poi,
+                    side: WrittenSide::After,
+                    bound: begin,
+                    limit: Loc::INVALID,
+                },
+                _ => WrittenScope {
+                    side: WrittenSide::Before,
+                    bound: decl_loc,
+                    ..WrittenScope::after(poi)
+                },
             };
             if self.is_pack_decl(pd)
                 && let Some(pattern) = type_pattern(self, pty)
@@ -423,28 +452,39 @@ impl Sema<'_, '_> {
     }
 
     /// Whether non-type template parameter type `q` contains a placeholder
-    /// (`contains_deduced`, also looking through a pointer to member's
-    /// pointee: `auto Q::*M`).
+    /// ([`Sema::contains_deduced`], walking pointers, references, member
+    /// pointers, arrays, and function return types).
     pub(crate) fn nttp_type_has_placeholder(&self, q: QualType) -> bool {
-        let mut cur = q;
-        for _ in 0..256 {
-            match self.ast.types.canonical_view(cur) {
-                TypeView::MemberPointer { pointee, .. } => cur = pointee,
-                _ => return self.contains_deduced(cur),
-            }
-        }
-        false
+        self.contains_deduced(q)
     }
 
     /// Whether the type `pt` of a non-type template parameter, which
     /// contains a placeholder, deduces from argument type `at`
     /// ([temp.deduct.type]/20 with the placeholder as an invented type
     /// parameter, [dcl.type.auto.deduct]/4): `auto` matches any type, `auto
-    /// *` a pointer, `auto Q::*` a pointer to member of `Q` (`deduce_match`
-    /// below the member pointer). A synthesized `auto` ([temp.func.order]/3)
-    /// is a unique type, so only a bare placeholder matches it.
-    fn nttp_placeholder_matches(&mut self, pt: QualType, at: QualType) -> bool {
+    /// *` a pointer, `auto (*)(int)` a matching function pointer, `auto Q::*`
+    /// a pointer to member of `Q` (`deduce_match`). A synthesized `auto`
+    /// ([temp.func.order]/3) is a unique type, so only a bare placeholder
+    /// matches it.
+    pub(crate) fn nttp_placeholder_matches(&mut self, pt: QualType, at: QualType) -> bool {
         let pt = crate::conv::strip_cv(self, pt);
+        if self.contains_undeduced_auto(pt) {
+            let Some(deduced) = self.deduce_match_exact_exc(pt, at) else { return false };
+            // A bare `C auto` parameter has its immediately-declared constraint
+            // attached by `attach_nttp_type_constraint` and checked by
+            // `partial_constraints_ok`; any other constrained placeholder
+            // (`C auto (*)(int)`, `C auto *`, `C auto &`, `C decltype(auto)`)
+            // checks its type-constraint against the deduced placeholder here
+            // ([dcl.type.auto.deduct]/4).
+            let bare_auto = matches!(
+                self.ast.types.view(self.ast.types.desugar_top(pt).ty()),
+                TypeView::Auto { keyword: kiln_ast::types::AutoKeyword::Auto, .. }
+            );
+            if !bare_auto && !self.placeholder_constraint_satisfied(pt, deduced) {
+                return false;
+            }
+            return true;
+        }
         let t = &self.ast.types;
         if let TypeView::MemberPointer { pointee, class } = t.canonical_view(pt) {
             let TypeView::MemberPointer { pointee: ap, class: ac } = t.canonical_view(at) else {
@@ -457,11 +497,8 @@ impl Sema<'_, '_> {
         if let Some((_, tmpl)) = self.undeduced_ctad(t.canonical(pt)) {
             return self.ctad_placeholder_matches(tmpl, at);
         }
-        if !self.contains_undeduced_auto(pt) {
-            let t = &self.ast.types;
-            return t.same_unqualified(t.canonical(pt), t.canonical(at));
-        }
-        self.deduce_match(pt, at).is_some()
+        let t = &self.ast.types;
+        t.same_unqualified(t.canonical(pt), t.canonical(at))
     }
 
     /// Whether a non-type parameter typed by the deduced class template
@@ -1139,11 +1176,26 @@ impl Sema<'_, '_> {
     }
 
     /// The type of non-type template argument `a` (`None` for another
-    /// kind, or an erroneous one).
+    /// kind, or an erroneous one). An expression naming a non-type template
+    /// parameter (e.g. a synthesized argument in partial ordering) keeps the
+    /// parameter's declared type (so reference NTTPs like `auto &P` and
+    /// `auto (&P)(int)` retain their reference type, which `DeclRefExpr`
+    /// stripped).
     fn nttp_arg_type(&self, a: TemplateArg) -> Option<QualType> {
+        let expr_ty = |expr: ExprId| {
+            if let Some(d) = self.nttp_decl_of_expr(expr)
+                && let Some(t) = self.ast.decls.get(d).ty()
+            {
+                return match self.ast.types.canonical_view(t) {
+                    TypeView::PackExpansion { pattern, .. } => pattern,
+                    _ => t,
+                };
+            }
+            self.ast.exprs.get(expr).ty()
+        };
         let at = match a.view() {
-            ArgView::Expr { expr, .. } => self.ast.exprs.get(expr).ty(),
-            ArgView::Profile(pr) => self.ast.exprs.get(self.ast.types.profile_expr(pr)?).ty(),
+            ArgView::Expr { expr, .. } => expr_ty(expr),
+            ArgView::Profile(pr) => expr_ty(self.ast.types.profile_expr(pr)?),
             ArgView::Value { ty, .. } => ty,
             _ => return None,
         };

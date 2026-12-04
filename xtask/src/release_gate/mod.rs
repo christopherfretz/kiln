@@ -589,6 +589,15 @@ fn execute(g: &Gate, s: &Step, log: &Path) -> Result<Measured, String> {
             )?;
             Ok(manifest::read_pch(&read(log)?, ok))
         }
+        Kind::ExactPath => {
+            let mut c = Command::new("cargo");
+            c.args(manifest::exact_path_cargo_args()).current_dir(&g.root);
+            if !g.ctx.smoke {
+                c.env("KILN_REQUIRE_LLVM19_TREE", "1");
+            }
+            let ok = sh(&mut c, log)?;
+            Ok(manifest::read_exact_path(&read(log)?, ok))
+        }
         Kind::Torture { std } => {
             let tsv = out_path(g, &format!("{}.tsv", s.id));
             let md = out_path(g, &format!("{}.md", s.id));

@@ -208,6 +208,8 @@ impl Parser<'_, '_> {
     }
 
     fn parse_external_declaration_at(&mut self, top_level: bool) {
+        let ambient_mark = self.ambient_lead_stack.len();
+        let read_mark = self.s.decl_read_scope_mark();
         if self.mods.is_some() {
             // Modules: directive events first, then the cross-unit
             // deduplication (spec/modules.md §4, §6).
@@ -217,6 +219,8 @@ impl Parser<'_, '_> {
             self.ext_lead();
             self.parse_external_declaration_inner(top_level);
             self.ext_drop_lead();
+            self.ambient_lead_stack.truncate(ambient_mark);
+            self.s.truncate_decl_read_scopes(read_mark);
             self.s.act_on_end_abbreviated();
             self.s.end_ref_mark_notes();
             self.module_after_decl(start);
@@ -230,6 +234,8 @@ impl Parser<'_, '_> {
         self.ext_lead();
         self.parse_external_declaration_inner(top_level);
         self.ext_drop_lead();
+        self.ambient_lead_stack.truncate(ambient_mark);
+        self.s.truncate_decl_read_scopes(read_mark);
         // An abbreviated function template's invented head ends with its
         // declaration ([dcl.fct]/22).
         self.s.act_on_end_abbreviated();
@@ -265,6 +271,7 @@ impl Parser<'_, '_> {
         }
     }
 
+    #[allow(clippy::too_many_lines, reason = "top-level declaration dispatch")]
     fn parse_external_declaration_inner(&mut self, top_level: bool) {
         if !self.stack_ok() {
             return;
@@ -282,8 +289,11 @@ impl Parser<'_, '_> {
             self.leave_extension(true);
             return;
         }
-        if self.take_fp_pragmas(FpAt::File) && (self.at(Punct::RBrace) || self.at_eof()) {
-            return;
+        if self.take_fp_pragmas(FpAt::File) {
+            if self.at(Punct::RBrace) || self.at_eof() {
+                return;
+            }
+            self.refresh_ext_lead_ambient();
         }
         if self.at_attrs_before_asm() {
             self.parse_asm_decl_attrs(false);
@@ -866,6 +876,9 @@ impl Parser<'_, '_> {
                 // The alias claims the names and closures of its type-id
                 // (spec/ast.md §5.9, §18.3).
                 self.s.claim_written_refs(wmark, Some(d));
+                if let Some(m) = wmark {
+                    self.s.note_alias_region(d, m.entries);
+                }
                 self.s.note_alias_decl_loc(d, loc);
                 self.ext_name_span(d, Loc::INVALID, Span::new(nl, n_hi));
             }
@@ -899,6 +912,7 @@ impl Parser<'_, '_> {
 
     /// `using enum [qual] name;` after `enum` ([enum.udecl]).
     fn parse_using_enum(&mut self) -> Vec<DeclId> {
+        let wmark = self.s.written_ref_mark();
         // A splice-type-specifier ([enum.udecl]/1, P2996).
         if let Some(end) = self.splice_spec_end(self.pos())
             && Self::punct_of(self.tok_at(end)) != Some(Punct::ColonColon)
@@ -909,6 +923,9 @@ impl Parser<'_, '_> {
                 return Vec::new();
             };
             let d = self.s.act_on_using_enum_type(ty, loc);
+            if self.s.records_written_refs() {
+                self.s.claim_written_refs(wmark, d);
+            }
             self.expect_semi_after("using-enum declaration");
             return d.into_iter().collect();
         }
@@ -929,16 +946,21 @@ impl Parser<'_, '_> {
         let n_hi = self.prev_end();
         let class = self.s.classify_name(name, qual.map(|q| q.ctx));
         if self.s.records_written_refs() {
-            // The operand is a type name (spec/ast.md §18.4).
+            // The operand names the enumeration introduced by this
+            // using-enum-declaration (role `using-decl`, held by the
+            // `UsingEnum` decl; spec/ast.md §18.4, WP-4236).
             let ty = match class {
                 NameClass::Type(t, _) => Some(t),
                 NameClass::Dependent => Some(QualType::DEPENDENT),
                 _ => None,
             };
             let lookup = Some((name, qual.map(|q| q.ctx)));
-            self.s.note_written_type_found(name_span, ty, None, RefRole::Type, link, lookup);
+            self.s.note_written_type_found(name_span, ty, None, RefRole::UsingDecl, link, lookup);
         }
         let d = self.s.act_on_using_enum(qual, class, name, nl);
+        if self.s.records_written_refs() {
+            self.s.claim_written_refs(wmark, d);
+        }
         if let Some(d) = d {
             self.ext_name_span(d, q_lo, Span::new(nl, n_hi));
         }
@@ -1277,7 +1299,7 @@ impl Parser<'_, '_> {
                     // cannot look into: parse the scope first. Not
                     // `X<T*>::X(`, a constructor of a partial specialization:
                     // the declarator parses its scope, entering it.
-                    self.annotate_template_scope();
+                    self.annotate_template_scope_loop();
                 }
             }
             if self.decltype_scope_end(self.pos()).is_some() || self.at_decltype_scope() {
@@ -1419,7 +1441,11 @@ impl Parser<'_, '_> {
                         && self.s.diags.sm().is_in_system_header(loc) =>
                 {
                     if k == Kw::StdFloat128 && ds.base == TypeSpecKind::Float128 {
-                        self.s.glibc_float128_alias = true;
+                        self.s.set_glibc_float128_alias(true);
+                        self.record_decl_ambient_mutation(
+                            loc,
+                            kiln_sema::AmbientField::GlibcFloat128Alias,
+                        );
                     }
                     self.bump();
                     break;
@@ -3497,7 +3523,10 @@ impl Parser<'_, '_> {
         let link = std::mem::replace(&mut self.tag_link, RefQualifier::NONE);
         let qmark = self.tag_mark.take();
         let mut name_end = Loc::INVALID;
+        let arg_lo = self.s.written_ref_len();
+        let mut arg_hi = arg_lo;
         let parsed = self.parse_template_arg_list().map(|a| {
+            arg_hi = self.s.written_ref_len();
             name_end = self.prev_end();
             self.parse_class_head_attrs(ds.storage.is_some(), &mut attrs);
             let final_loc = self.parse_class_virt_specifiers();
@@ -3530,6 +3559,7 @@ impl Parser<'_, '_> {
             name_loc,
             (l_angle, r_angle),
             kw_loc,
+            (arg_lo, arg_hi),
         );
         if self.s.records_written_refs() {
             // The template name: an explicit or partial specialization's
@@ -4637,10 +4667,12 @@ impl Parser<'_, '_> {
             }
             _ => return,
         };
+        let arg_lo = self.s.written_ref_len();
         let Some((args, l, r)) = self.parse_template_arg_list() else {
             d.invalid = true;
             return;
         };
+        let arg_hi = self.s.written_ref_len();
         if self.s.records_written_refs() {
             // The template an explicit specialization or instantiation
             // names, after its arguments' names; a friend's befriends one
@@ -4666,7 +4698,9 @@ impl Parser<'_, '_> {
         d.direct_init = false;
         d.spec_langle = l;
         d.spec_id = self.s.act_on_specialization_declarator_id(t, &args, loc, r);
-        if d.spec_id.is_none() {
+        if let Some(sid) = d.spec_id.as_mut() {
+            sid.arg_refs = (arg_lo, arg_hi);
+        } else {
             d.dropped = true;
         }
     }

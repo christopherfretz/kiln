@@ -246,6 +246,7 @@ impl Sema<'_, '_> {
 
     /// clang `isMainFileLoc`: `loc` (its expansion) is in the main file,
     /// not in an included one.
+    #[expect(clippy::disallowed_methods, reason = "position: diagnostic text")]
     pub(crate) fn in_main_file(&self, loc: kiln_source::Loc) -> bool {
         let sm = self.diags.sm();
         let e = sm.expansion_loc(loc);
