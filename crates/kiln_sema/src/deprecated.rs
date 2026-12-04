@@ -301,6 +301,45 @@ impl Sema<'_, '_> {
         self.emit(msg);
     }
 
+    /// Starts watching the attributes of a namespace definition's head
+    /// (or of a `#pragma clang attribute`) for an `availability`
+    /// attribute that names the target's platform (WP-4305).
+    pub fn begin_namespace_availability(&mut self) {
+        self.ns_availability_on = true;
+        self.ns_availability = None;
+    }
+
+    /// Ends [`Sema::begin_namespace_availability`]: the location of the
+    /// first `availability` attribute for the target's platform seen
+    /// since, if any.
+    pub fn end_namespace_availability(&mut self) -> Option<Loc> {
+        self.ns_availability_on = false;
+        self.ns_availability.take()
+    }
+
+    /// Notes an `availability` attribute (clang `handleAvailabilityAttr`)
+    /// at `loc` whose platform is `args`' leading identifier, while a
+    /// namespace head is watched (WP-4305).
+    pub(crate) fn note_availability_attr(&mut self, args: &[crate::decl::AttrArg], loc: Loc) {
+        if !self.ns_availability_on || self.ns_availability.is_some() {
+            return;
+        }
+        let Some(&crate::decl::AttrArg::Ident(platform, _)) = args.first() else { return };
+        let Some(active) = self.availability_platform else { return };
+        if self.ast.symbols().as_str(platform) == active {
+            self.ns_availability = Some(loc);
+        }
+    }
+
+    /// An `availability` attribute for the target's platform at `loc` on a
+    /// namespace: until its semantics are implemented (WP-4306), an error,
+    /// so a unit clang may reject is never accepted (WP-4305). An
+    /// `availability` attribute for another platform is ignored, as clang
+    /// ignores it.
+    pub fn reject_namespace_availability(&mut self, loc: Loc) {
+        self.error(DiagId::sema_namespace_availability_unsupported, loc);
+    }
+
     /// The attribute-specifier-seq of namespace definition `ns`
     /// ([namespace.def]/1, [dcl.attr.grammar]/5). It belongs to this
     /// definition only: a reopening neither inherits nor adds to it, and a

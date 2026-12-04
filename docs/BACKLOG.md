@@ -1638,6 +1638,7 @@ the rows that must be MERGED first; rows with the same needs run in parallel.
 | WP-2002 | host calls: an integer-only fast builtin, only if a tooling client needs more than ~7M calls/s | WP-1990 | open |
 | WP-1930 | written-reference table stage 1 (tooling clients): opt-in AST side table of written names, dump, expression/member names and qualifier components | - | done: `kiln_ast::written_refs` (28-byte entries, transient in snapshots), `-fkiln-dump-written-refs`, harness `written-refs:`, spec/ast.md §18 |
 | WP-4225 | substitute alignment operands on out-of-line static data member definitions and record their written lookups | WP-1930 | done (#1162) |
+| WP-4305 | sema: namespace availability attribute for the active platform fails closed (interim; full semantics WP-4306) | WP-4245 | in progress |
 | WP-4139 | Preserve substitution failures and default-on diagnostics under GNU `__extension__` | WP-4112 | done (#1132) |
 | WP-4114 | source: keep one physical file identity for a canonical header path across unstable inode results | WP-4076 | done (#1117) |
 | WP-4124 | source: identify overlay replacements, removals and created-file anchors by canonical paths | WP-4114 | done (#1125) |

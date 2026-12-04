@@ -141,12 +141,21 @@ impl Parser<'_, '_> {
             }
             _ => {
                 self.begin_replay(p.tokens, p.end);
+                self.s.begin_namespace_availability();
                 let parsed = self.attr_pragma_body(p.loc);
+                let availability = self.s.end_namespace_availability();
                 while !self.at_eof() {
                     self.bump();
                 }
                 self.end_replay();
                 let Some((entries, rules)) = parsed else { return };
+                // WP-4305: `availability` for the target's platform applied
+                // to namespaces fails closed, as on a namespace's head.
+                if let Some(at) = availability
+                    && rules.iter().any(|&(r, _)| r == MatchRule::Namespace)
+                {
+                    self.s.reject_namespace_availability(at);
+                }
                 if p.action == AttrPragmaAction::Push {
                     self.s.act_on_pragma_attribute_push(p.loc, p.namespace);
                 }

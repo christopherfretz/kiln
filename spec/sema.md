@@ -3249,6 +3249,13 @@ instantiation unless stated.
   instrumentation, debug, hardening) and class C (diagnostics or
   analyses only) are accepted silently. A name clang does not know keeps
   the `unknown attribute` warning. spec/landed/sema/WP-805.md.
+  `availability` is class C only while it names a platform other than
+  the target's (clang ignores it then): one that names the target's
+  platform (`android` for a `*-linux-android*` triple,
+  `Sema::availability_platform`) on a namespace definition's head, or
+  applied to namespaces by `#pragma clang attribute`, is the interim
+  error `sema_namespace_availability_unsupported` (WP-4305) until
+  WP-4306 implements its semantics; elsewhere it is still ignored.
 - **Truthful feature tests** (WP-805): in compile modes
   `__has_attribute` / `__has_cpp_attribute` answer as clang does,
   also for a class-A name (clang rejects it with the same error; WP-1803

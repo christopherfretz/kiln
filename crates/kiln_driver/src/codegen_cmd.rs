@@ -462,6 +462,7 @@ impl CodegenJob<'_> {
             complex_promoted: a.complex_promoted(),
             sve: feats.sve,
             sve_vector_bits: feats.sve_vector_bits,
+            availability_platform: crate::toolchain::availability_platform(a.target.as_deref()),
             aarch64_cpu_valid: crate::features::aarch64_attr_cpu_valid,
             target_features: if x86 { Vec::new() } else { feats.extra.clone() },
             x86_features: if x86 { feats.extra.clone() } else { Vec::new() },

@@ -52,6 +52,7 @@
 //! | `clang_compat` | configuration | `-fclang-compat=` |
 //! | `cf_protection_branch` | configuration | `-fcf-protection=` |
 //! | `sve`, `sve_vector_bits` | configuration | `-march=...+sve`, `-msve-vector-bits=` |
+//! | `availability_platform` | configuration | `--target=` (the `availability` platform) |
 //! | `aarch64_cpu_valid` | configuration | the driver's CPU table (a `fn`) |
 //! | `target_features`, `x86_features`, `target_attr_features` | configuration | `-march`/`-mcpu`/`-target-feature`, the x86 `-march=`/`-m<feature>`/`-mgeneral-regs-only` map, the driver's `target("...")` parser (a `fn`) |
 //! | `gnu_lib_builtins` | configuration | `-stdlib=libstdc++` |
@@ -100,7 +101,7 @@
 //! | `delayed_access`, `delayed_access_depth`, `delayed_deprecations`, `depr_points`, `depr_init`, `exempt_next_delay` | transient | open access and deprecation delay points |
 //! | `explicit_conv`, `cast_ignores_base_access`, `speculative_friend`, `replaying_access`, `requires_access_replay`, `access_ctx`, `oper_override`, `arith_warning` | transient | set around one conversion or access check |
 //! | `trailing_notes`, `omitted_inits`, `diag_capture`, `subst_ledger`, `delayed_typos`, `typo_delay`, `open_specs`, `spec_failures`, `spec_exempt` | transient | diagnostics held for the construct being built |
-//! | `nc_strict_only`, `pending_alias_vla`, `reverse_using_shadows`, `declarator_int_recovery`, `declarator_declares_fn`, `declarator_field`, `declarator_distant_exc`, `after_def_prev`, `after_def_held`, `unknown_attr_held`, `unknown_attrs_reported`, `pending_param_abis`, `pattern_member_access`, `base_annotation_packs`, `friend_tag`, `friend_class_template`, `extraneous_tag_head`, `nested_tag`, `inst_enable_if`, `declspec_nulls` | transient | handed from one action to the next within a declaration |
+//! | `nc_strict_only`, `pending_alias_vla`, `reverse_using_shadows`, `declarator_int_recovery`, `declarator_declares_fn`, `declarator_field`, `declarator_distant_exc`, `after_def_prev`, `after_def_held`, `unknown_attr_held`, `ns_availability_on`, `ns_availability`, `unknown_attrs_reported`, `pending_param_abis`, `pattern_member_access`, `base_annotation_packs`, `friend_tag`, `friend_class_template`, `extraneous_tag_head`, `nested_tag`, `inst_enable_if`, `declspec_nulls` | transient | handed from one action to the next within a declaration |
 //! | `image_texprs`, `bmi` | transient | declaration-image and carried-constant recording (module files): a snapshot is not taken with them on |
 //!
 //! Every other field is **state**; [`sema_fields!`] lists them.
@@ -171,7 +172,7 @@ macro_rules! sema_fields {
                 size_t_sugar, signed_size_t_sugar, ptrdiff_t_sugar, modules, written_memos],
             configuration: [target, abi, exceptions, rtti, access_control, reflection, coro_aligned_allocation,
                 lax_vector_conversions, range_lifetime_extension, gnu, lex_opts, gnu89_inline, c,
-                clang_compat, cf_protection_branch, sve, sve_vector_bits, aarch64_cpu_valid,
+                clang_compat, cf_protection_branch, sve, sve_vector_bits, availability_platform, aarch64_cpu_valid,
                 target_features, x86_features, target_attr_features,
                 gnu_lib_builtins, no_builtin, no_builtin_fns, freestanding, contracts, sized_deallocation,
                 aligned_allocation, contract_checks, short_enums, char8, lib_builtin_name, clang_constexpr_builtin, fp, fp_eval_on_command_line, complex_promoted, cfg_dump,
@@ -198,7 +199,7 @@ macro_rules! sema_fields {
                 trailing_notes, omitted_inits, diag_capture, subst_ledger, delayed_typos, typo_delay, open_specs,
                 spec_failures, spec_exempt, nc_strict_only, pending_alias_vla,
                 reverse_using_shadows, declarator_int_recovery, declarator_declares_fn, declarator_field,
-                declarator_distant_exc, after_def_prev, after_def_held, unknown_attr_held, unknown_attrs_reported, pending_param_abis, this_watch, pattern_member_access, base_annotation_packs, friend_tag, pending_friend_tag_binding,
+                declarator_distant_exc, after_def_prev, after_def_held, unknown_attr_held, ns_availability_on, ns_availability, unknown_attrs_reported, pending_param_abis, this_watch, pattern_member_access, base_annotation_packs, friend_tag, pending_friend_tag_binding,
                 pending_qualified_friend, pending_unsupported_friend,
                 pending_friend_class_head, pending_friend_class_qual,
                 friend_class_template, extraneous_tag_head, nested_tag, inst_enable_if,

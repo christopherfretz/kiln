@@ -404,6 +404,10 @@ pub struct Sema<'a, 'sm> {
     /// `-msve-vector-bits=N` (clang's `VScaleMin` = `VScaleMax` = N/128):
     /// the one size `arm_sve_vector_bits` accepts (spec/sema.md "SVE").
     pub sve_vector_bits: Option<u32>,
+    /// The platform name of clang's `availability` attribute that the
+    /// target selects (`android` for a `*-linux-android*` triple), `None`
+    /// when the target has none (WP-4305).
+    pub availability_platform: Option<&'static str>,
     /// Whether `name` is an `AArch64` CPU of clang 22 (`true`) or clang 19
     /// (`isValidCPUName`, case-sensitive): the `cpu=` and `tune=` check of
     /// a `target("...")` attribute (WP-1187; set by the driver from its
@@ -985,6 +989,14 @@ pub struct Sema<'a, 'sm> {
     /// declaration's attributes are processed, after the syntax errors
     /// later in the list (`Sema::hold_unknown_attrs`, WP-1854).
     pub(crate) unknown_attr_held: Option<Vec<HeldAttrDiag>>,
+    /// Whether a namespace definition's head (or a `#pragma clang
+    /// attribute`) is being parsed, its `availability` attributes watched
+    /// (WP-4305).
+    pub(crate) ns_availability_on: bool,
+    /// While [`Sema::ns_availability_on`]: the location of the first
+    /// `availability` attribute seen that names
+    /// [`Sema::availability_platform`].
+    pub(crate) ns_availability: Option<Loc>,
     /// Set when [`Sema::act_on_decl_spec_only`] reported the held unknown
     /// attributes of its decl-specifier-seq (WP-1882).
     pub(crate) unknown_attrs_reported: bool,
@@ -1713,6 +1725,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             cf_protection_branch: false,
             sve: false,
             sve_vector_bits: None,
+            availability_platform: None,
             aarch64_cpu_valid: |_, _| true,
             target_features: Vec::new(),
             x86_features: Vec::new(),
@@ -1846,6 +1859,8 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             after_def_prev: None,
             after_def_held: Vec::new(),
             unknown_attr_held: None,
+            ns_availability_on: false,
+            ns_availability: None,
             unknown_attrs_reported: false,
             pending_param_abis: Vec::new(),
             this_watch: class::ThisWatch::Off,

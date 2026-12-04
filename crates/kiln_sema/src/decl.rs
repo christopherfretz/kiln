@@ -16921,6 +16921,10 @@ impl Sema<'_, '_> {
         let kind = match support {
             crate::attr_triage::Support::Implemented(k) => k,
             crate::attr_triage::Support::Ignored(_) => {
+                if n == "availability" {
+                    self.note_availability_attr(args, loc);
+                    return None;
+                }
                 // Kept only for `__builtin_has_attribute`, which answers
                 // what GCC answers for an attribute kiln accepts silently
                 // (WP-1675); its subject is checked in `check_decl_attr`.

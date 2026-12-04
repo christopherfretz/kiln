@@ -8,6 +8,19 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4305)
+
+- An `availability` attribute that names the target's platform (Android
+  for a `*-linux-android*` target) on a namespace definition, or applied
+  to namespaces by `#pragma clang attribute`, is an error ("'availability'
+  attribute on a namespace is not supported yet") instead of being
+  silently ignored, so a unit clang may reject for a use of an
+  unavailable, obsoleted or deprecated namespace is never accepted. This
+  is interim until the attribute is implemented (WP-4306). An
+  `availability` attribute for another platform, or on a GNU/Linux
+  target, stays ignored, as clang ignores it; availability on functions,
+  variables and types is unchanged.
+
 ### Fixed (WP-4225)
 
 - Instantiating an out-of-line static data member definition applies its
