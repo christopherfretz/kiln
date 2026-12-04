@@ -247,7 +247,9 @@ impl Preprocessor<'_, '_> {
                 used: Cell::new(false),
                 allow_redef: Cell::new(false),
             };
-            self.macros.map.insert(name, Rc::new(def));
+            let def = Rc::new(def);
+            self.record_macro_event(name, Some(&def), Loc::INVALID);
+            self.macros.map.insert(name, def);
         }
     }
 
@@ -276,6 +278,7 @@ impl Preprocessor<'_, '_> {
         let s = t.ident()?;
         crate::profile::count!(macro_lookup);
         let def: Def = Rc::clone(self.macros.get_rc(s)?);
+        self.record_macro_use(s, t.tok.span.lo);
         self.shadow_mention(s, t.tok.span.lo);
         if t.pf.contains(PpFlags::NO_EXPAND) {
             return Some(t);
@@ -1480,6 +1483,10 @@ impl Preprocessor<'_, '_> {
         {
             r.query_begin();
         }
+        // Rule C-pp: classify every builtin exhaustively before entering the
+        // per-builtin arm; every non-`Constant` builtin is recorded centrally
+        // with its expanded-value digest once `text` is produced.
+        let pos_kind = crate::ObservedBuiltinMacroKind::from_position_class(b.position_class());
         match b {
             Builtin::Pragma => return self.handle_pragma_op(t, pending),
             Builtin::Line => {
@@ -1517,7 +1524,13 @@ impl Preprocessor<'_, '_> {
                 self.emit(Diag::new(DiagId::pp_date_time, t.tok.span));
                 kind = TokKind::StringLit(Encoding::Ordinary);
                 let ts = self.opts.timestamp.clone().or_else(|| self.file_timestamp());
-                let _ = write!(text, "\"{}\"", ts.as_deref().unwrap_or("??? ??? ?? ??:??:?? ????"));
+                let spelled = ts.as_deref().unwrap_or("??? ??? ?? ??:??:?? ????");
+                if let Some(file) = self.cur_file_ref().map(|fr| fr.file)
+                    && !self.timestamp_expansions.iter().any(|(f, s)| *f == file && s == spelled)
+                {
+                    self.timestamp_expansions.push((file, spelled.to_owned()));
+                }
+                let _ = write!(text, "\"{spelled}\"");
             }
             Builtin::IncludeLevel => {
                 let _ = write!(text, "{}", self.include_depth);
@@ -1576,6 +1589,10 @@ impl Preprocessor<'_, '_> {
                     Err(r) => return Some(r),
                 }
             }
+        }
+        if let Some(pk) = pos_kind {
+            let digest = crate::preprocessor::fnv1a_64(text.as_bytes());
+            self.record_builtin_use(t.tok.span.lo, pk, digest);
         }
         let old = self.rec_cur;
         if let Some((def, parent)) = pending {

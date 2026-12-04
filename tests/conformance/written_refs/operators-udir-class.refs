@@ -126,6 +126,6 @@
 76:9-76:13  expr  'ctrl' -> ctrl@60:80 in=drive@60:6
 76:14-76:17  member  'dep' -> Control::dep<n::S>@57:27 found=Control::dep@57:27 in=drive@60:6
 76:18-76:19  expr  's' -> s@60:91 in=drive@60:6
-keys  key=partial:C::has_eq@44:10<n::S, void> rows=2
+keys  key=partial:C::has_eq@44:10<n::S, void> rows=2 unaccounted=0
 keys  key=partial:C::has_eq@44:10<n::S, void> root[0]=n::S
 keys  key=partial:C::has_eq@44:10<n::S, void> root[1]=void_t<decltype(val<n::S>() == 1)>

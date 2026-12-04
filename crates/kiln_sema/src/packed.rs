@@ -33,7 +33,7 @@ impl Sema<'_, '_> {
     }
 
     fn align_of(&self, ty: QualType) -> Option<u64> {
-        crate::target::size_align(&self.ast, ty, &self.abi).map(|(_, a)| a)
+        self.query_type_size_align_ref(ty).map(|(_, a)| a)
     }
 
     /// The operand of `&` (clang `CheckAddressOfPackedMember`): records
@@ -89,8 +89,7 @@ impl Sema<'_, '_> {
         }
         let outer = self.ast.decls.get(*chain.last()?).ctx()?;
         let outer = self.ast.definition(outer).unwrap_or(outer);
-        let mut complete =
-            u64::from(kiln_abi::ensure_layout(&mut self.ast, outer, &self.abi)?.align);
+        let mut complete = u64::from(self.query_ensure_layout(outer)?.align);
         // The object named may be more aligned than its class.
         if top_kind == ExprKind::DeclRefExpr && !top_arrow {
             let v = self.ast.exprs.decl(top);
@@ -98,7 +97,7 @@ impl Sema<'_, '_> {
             if !self.ast.types.is_reference(vt)
                 && let Some(a) = self.align_of(vt)
             {
-                let attr = kiln_abi::layout::decl_max_align(&self.ast, v, &self.abi) / 8;
+                let attr = self.query_decl_max_align(v) / 8;
                 complete = complete.max(a).max(attr);
             }
         }
@@ -114,7 +113,7 @@ impl Sema<'_, '_> {
                 let def = self.ast.definition(parent).unwrap_or(parent);
                 let ft = self.ast.decls.get(f).ty()?;
                 let fa = self.align_of(ft)?;
-                let pa = u64::from(kiln_abi::ensure_layout(&mut self.ast, def, &self.abi)?.align);
+                let pa = u64::from(self.query_ensure_layout(def)?.align);
                 return Some(Misaligned { member: e, class: def, field: f, align: fa.min(pa) });
             }
         }

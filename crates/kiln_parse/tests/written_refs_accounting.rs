@@ -2176,7 +2176,15 @@ fn verify_routes_and_bringers_in(
     let mut route_checked = 0usize;
 
     let enclosing_ns = |d: kiln_ast::DeclId| -> Option<kiln_ast::DeclId> {
-        let mut cur = ast.decls.get(d).ctx();
+        let start = match ast.decls.get(d).kind() {
+            DeclKind::CXXRecord
+            | DeclKind::Enum
+            | DeclKind::ClassTemplate
+            | DeclKind::ClassTemplateSpecialization
+            | DeclKind::ClassTemplatePartialSpecialization => ast.first(d),
+            _ => d,
+        };
+        let mut cur = ast.decls.get(start).ctx();
         for _ in 0..64 {
             let c = cur?;
             let k = ast.decls.get(c).kind();

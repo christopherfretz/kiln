@@ -1865,8 +1865,51 @@ impl Ast {
     /// `CXXRecord`, ...) yields its own semantic enclosing namespace (the
     /// befriending class's enclosing namespace for an unqualified hidden
     /// friend; the nominated namespace for a qualified cross-namespace
-    /// friend such as `friend void M::g();`).
+    /// friend such as `friend void M::g();`). For tag and class-template
+    /// redeclarations (`struct L::C {}` defining `L::v1::C`), `Decl::ctx()`
+    /// keeps the written outer namespace `L` to match clang's ABI, while
+    /// this query follows [`Self::first`] so it returns the entity's owning
+    /// namespace (`v1`). An unscoped enumerator inside an out-of-line
+    /// `enum L::E : int { le };` is injected into `L` only (matching lookup
+    /// and routes), so walking up through an unscoped `Enum` keeps `L`;
+    /// `E` itself, scoped enumerators, and class members/nested classes
+    /// still yield `v1`.
     pub fn enclosing_namespace(&self, mut d: DeclId) -> DeclId {
+        let mut from_child = false;
+        for _ in 0..10_000 {
+            let kind = self.decls.get(d).kind();
+            if matches!(kind, DeclKind::Namespace | DeclKind::TranslationUnit) {
+                return self.primary_context(d);
+            }
+            let follow_first = match kind {
+                DeclKind::CXXRecord
+                | DeclKind::ClassTemplate
+                | DeclKind::ClassTemplateSpecialization
+                | DeclKind::ClassTemplatePartialSpecialization => true,
+                DeclKind::Enum => {
+                    !from_child || self.decls.enumeration(d).is_some_and(EnumData::is_scoped)
+                }
+                _ => false,
+            };
+            let cur = if follow_first { self.first(d) } else { d };
+            match self.decls.get(cur).ctx() {
+                Some(c) => {
+                    d = c;
+                    from_child = true;
+                }
+                None => return self.tu,
+            }
+        }
+        self.tu
+    }
+
+    /// Plain semantic-context walk to the innermost enclosing primary
+    /// namespace (or translation unit) of `d`, without redirecting tag
+    /// redeclarations through [`Self::first`]. Internal sema/view queries
+    /// (friend binding rules, elaborated-tag scope checks, `extern "C"`
+    /// checks) use this so out-of-line tag definitions (`struct L::C {}`)
+    /// stay in their written `Decl::ctx()` (`L`), matching clang.
+    pub fn enclosing_namespace_by_ctx(&self, mut d: DeclId) -> DeclId {
         for _ in 0..10_000 {
             if matches!(self.decls.get(d).kind(), DeclKind::Namespace | DeclKind::TranslationUnit) {
                 return self.primary_context(d);
@@ -2608,6 +2651,9 @@ impl Ast {
             r.push(row);
         }
         for row in self.written_refs.roots_mem_rows().into_iter().flatten() {
+            r.push(row);
+        }
+        for row in self.written_refs.subst_account_mem_rows().into_iter().flatten() {
             r.push(row);
         }
         if let Some(row) = self.decl_extents.mem_row() {

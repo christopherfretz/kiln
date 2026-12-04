@@ -597,3 +597,291 @@ void use() {
         assert!(n19.contains(sym), "compat 19 missing {sym}: {n19:#?}");
     }
 }
+
+struct AnonWindowDecls {
+    tag_l: kiln_ast::ids::DeclId,
+    tag_k: kiln_ast::ids::DeclId,
+    tag_p: kiln_ast::ids::DeclId,
+    l_g: kiln_ast::ids::DeclId,
+    take_n: kiln_ast::ids::DeclId,
+    take2_lk: kiln_ast::ids::DeclId,
+    vb_class: kiln_ast::ids::DeclId,
+    vb_constructor: kiln_ast::ids::DeclId,
+    vb_destructor: kiln_ast::ids::DeclId,
+    vt_n: kiln_ast::ids::DeclId,
+    tl_n: kiln_ast::ids::DeclId,
+    sl_var: kiln_ast::ids::DeclId,
+    p_g: kiln_ast::ids::DeclId,
+}
+
+fn find_anon_window_decls(ast: &kiln_ast::Ast) -> AnonWindowDecls {
+    let (mut tag_l, mut tag_k, mut tag_p) = (None, None, None);
+    for d in ast.decls.ids() {
+        if ast.first(d) != d || ast.decls.get(d).kind() != DeclKind::CXXRecord {
+            continue;
+        }
+        if ast.decls.typedef_for_anon(d).is_some()
+            && !ast.decls.get(d).flags().contains(kiln_ast::decl::DeclFlags::DEPENDENT_CTX)
+        {
+            match mangle::decl_name(ast, d).as_str() {
+                "L" => tag_l = Some(d),
+                "K" => tag_k = Some(d),
+                "P" => tag_p = Some(d),
+                _ => {}
+            }
+        }
+    }
+    let (tag_l, tag_k, tag_p) = (
+        tag_l.expect("instantiated L"),
+        tag_k.expect("instantiated K"),
+        tag_p.expect("instantiated P"),
+    );
+
+    let (mut l_g, mut p_g, mut take_n, mut take2_lk) = (None, None, None, None);
+    let (mut vb_class, mut vb_constructor, mut vb_destructor) = (None, None, None);
+    let (mut vt_n, mut tl_n, mut sl_var) = (None, None, None);
+
+    for d in ast.decls.ids() {
+        if ast.first(d) != d {
+            continue;
+        }
+        let kind = ast.decls.get(d).kind();
+        let name = mangle::decl_name(ast, d);
+        let ctx = ast.decls.get(d).ctx().map(|c| ast.first(c));
+        match kind {
+            DeclKind::CXXMethod if name == "g" && ctx == Some(tag_l) => l_g = Some(d),
+            DeclKind::CXXMethod if name == "g" && ctx == Some(tag_p) => p_g = Some(d),
+            DeclKind::Function if name == "take" && ast.spec_info(d).is_some() => take_n = Some(d),
+            DeclKind::Function if name == "take2" && ast.spec_info(d).is_some() => {
+                take2_lk = Some(d);
+            }
+            DeclKind::CXXRecord if name == "VB" && ast.spec_info(d).is_some() => vb_class = Some(d),
+            DeclKind::CXXConstructor
+                if ctx == vb_class
+                    && vb_class.is_some()
+                    && ast.decls.function(d).is_some_and(|f| ast.lists.is_empty(f.params)) =>
+            {
+                vb_constructor = Some(d);
+            }
+            DeclKind::CXXDestructor if ctx == vb_class && vb_class.is_some() => {
+                vb_destructor = Some(d);
+            }
+            DeclKind::Var | DeclKind::VarTemplateSpecialization
+                if name == "vt" && ast.spec_info(d).is_some() =>
+            {
+                vt_n = Some(d);
+            }
+            DeclKind::Var | DeclKind::VarTemplateSpecialization
+                if name == "tl" && ast.spec_info(d).is_some() =>
+            {
+                tl_n = Some(d);
+            }
+            DeclKind::Var if name == "sl" && ctx == take_n && take_n.is_some() => sl_var = Some(d),
+            _ => {}
+        }
+    }
+
+    AnonWindowDecls {
+        tag_l,
+        tag_k,
+        tag_p,
+        l_g: l_g.expect("L::g"),
+        take_n: take_n.expect("take<N>"),
+        take2_lk: take2_lk.expect("take2<L, K>"),
+        vb_class: vb_class.expect("VB<N>"),
+        vb_constructor: vb_constructor.expect("VB<N>::VB"),
+        vb_destructor: vb_destructor.expect("VB<N>::~VB"),
+        vt_n: vt_n.expect("vt<N>"),
+        tl_n: tl_n.expect("tl<N>"),
+        sl_var: sl_var.expect("take<N>::sl"),
+        p_g: p_g.expect("P::g"),
+    }
+}
+
+const ANON_WINDOW_SRC: &str = r"
+template <class T> int take(T) {
+    static int sl = 1;
+    return sl;
+}
+template <class T, class U> int take2(T, U) { return 1; }
+template <class T> struct VB {
+    VB() {}
+    virtual ~VB() {}
+};
+template <class T> const int& vt = 42;
+template <class T> thread_local int tl = 7;
+
+template <class T> int rec() {
+    typedef struct {
+        int g() {
+            struct N {};
+            VB<N> vb;
+            return take(N{}) + vt<N> + tl<N>;
+        }
+    } L;
+    typedef struct {
+        int k() { return take2(L{}, *this); }
+    } K;
+    return L{}.g() + K{}.k();
+}
+
+namespace {
+struct Priv {};
+}
+template <class T> int priv_rec() {
+    typedef struct {
+        int g() { return 1; }
+    } P;
+    return P{}.g();
+}
+
+int entry() { return rec<int>() + priv_rec<Priv>(); }
+";
+
+/// WP-4263 Stage 1: hand-populating `ast.templates.anon_window_tags` suppresses
+/// the typedef linkage name to `Ut_` / `Ut<n>_` (or `$_N` when internal) for
+/// `mangle_decl`, `mangle_structor`, `mangle_guard`, and `mangle_ref_temporary`,
+/// while keeping `1L` for vtables, RTTI, thunks, structor comdats, `_ZTW`/`_ZTH`,
+/// and static locals (and their guards).
+#[test]
+fn anon_window_tags_suppression_plumbing() {
+    let sm = SourceManager::new();
+    let file =
+        sm.add_virtual("wp4263_stage1.cpp", ANON_WINDOW_SRC.to_owned()).expect("location space");
+    let interner = Arc::new(Interner::new());
+    let sink = MemorySink::new();
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+    let mut tu = parse_tu(
+        &sm,
+        &interner,
+        file,
+        &engine,
+        Target::for_arch(Arch::AArch64),
+        &ParseOptions::default(),
+        ConstexprLimits::default(),
+    );
+    let errors: Vec<String> =
+        sink.take().into_iter().filter(|d| d.level >= Level::Error).map(|d| d.message).collect();
+    assert!(errors.is_empty(), "parse errors: {errors:?}");
+
+    // Stage 1 does not populate `anon_window_tags` from Sema yet.
+    assert!(tu.ast.templates.anon_window_tags_empty());
+    let d = find_anon_window_decls(&tu.ast);
+
+    // Baseline before populating `anon_window_tags`: everything uses `1L`.
+    {
+        let mut anon = mangle::AnonIds::new();
+        assert_eq!(mangle::mangle_decl(&tu.ast, &mut anon, d.l_g), "_ZZ3recIiEivEN1L1gEv");
+        assert_eq!(
+            mangle::mangle_decl(&tu.ast, &mut anon, d.take_n),
+            "_Z4takeIZZ3recIiEivEN1L1gEvE1NEiT_"
+        );
+    }
+
+    // Hand-populate `anon_window_tags` for the eligible entities.
+    let list_l = tu.ast.lists.push(&[d.tag_l]);
+    let list_k = tu.ast.lists.push(&[d.tag_k]);
+    let list_p = tu.ast.lists.push(&[d.tag_p]);
+    for e in [d.l_g, d.take_n, d.vb_constructor, d.vb_destructor, d.vt_n, d.tl_n] {
+        tu.ast.templates.set_anon_window_tags(e, list_l);
+    }
+    tu.ast.templates.set_anon_window_tags(d.take2_lk, list_k);
+    tu.ast.templates.set_anon_window_tags(d.p_g, list_p);
+    assert!(!tu.ast.templates.anon_window_tags_empty());
+
+    let ast = &tu.ast;
+    let mut anon = mangle::AnonIds::new();
+
+    // Eligible entities suppressed to `Ut_` (and `Ut0_` for 2nd tag K, `$_0` for internal P).
+    assert_eq!(mangle::mangle_decl(ast, &mut anon, d.l_g), "_ZZ3recIiEivENUt_1gEv");
+    assert_eq!(
+        mangle::mangle_decl(ast, &mut anon, d.take_n),
+        "_Z4takeIZZ3recIiEivENUt_1gEvE1NEiT_"
+    );
+    assert_eq!(
+        mangle::mangle_structor(ast, &mut anon, d.vb_constructor, Structor::Complete),
+        "_ZN2VBIZZ3recIiEivENUt_1gEvE1NEC1Ev"
+    );
+    assert_eq!(
+        mangle::mangle_structor(ast, &mut anon, d.vb_constructor, Structor::Base),
+        "_ZN2VBIZZ3recIiEivENUt_1gEvE1NEC2Ev"
+    );
+    assert_eq!(
+        mangle::mangle_structor(ast, &mut anon, d.vb_destructor, Structor::Deleting),
+        "_ZN2VBIZZ3recIiEivENUt_1gEvE1NED0Ev"
+    );
+    assert_eq!(
+        mangle::mangle_structor(ast, &mut anon, d.vb_destructor, Structor::Complete),
+        "_ZN2VBIZZ3recIiEivENUt_1gEvE1NED1Ev"
+    );
+    assert_eq!(
+        mangle::mangle_structor(ast, &mut anon, d.vb_destructor, Structor::Base),
+        "_ZN2VBIZZ3recIiEivENUt_1gEvE1NED2Ev"
+    );
+    assert_eq!(mangle::mangle_decl(ast, &mut anon, d.vt_n), "_Z2vtIZZ3recIiEivENUt_1gEvE1NE");
+    assert_eq!(mangle::mangle_guard(ast, &mut anon, d.vt_n, 0), "_ZGV2vtIZZ3recIiEivENUt_1gEvE1NE");
+    assert_eq!(
+        mangle::mangle_ref_temporary(ast, &mut anon, d.vt_n, 0, 0),
+        "_ZGR2vtIZZ3recIiEivENUt_1gEvE1NE_"
+    );
+    assert_eq!(mangle::mangle_decl(ast, &mut anon, d.tl_n), "_Z2tlIZZ3recIiEivENUt_1gEvE1NE");
+    assert_eq!(mangle::mangle_guard(ast, &mut anon, d.tl_n, 0), "_ZGV2tlIZZ3recIiEivENUt_1gEvE1NE");
+    // Per-instance suppression: `L` closed (`1L`), `K` open (`Ut0_`, with no trailing `_0`).
+    assert_eq!(
+        mangle::mangle_decl(ast, &mut anon, d.take2_lk),
+        "_Z5take2IZ3recIiEivE1LZS0_IiEivEUt0_EiT_T0_"
+    );
+    // Internal-linkage suppressed local class uses `$_0` (no trailing `_0`).
+    assert_eq!(
+        mangle::mangle_decl(ast, &mut anon, d.p_g),
+        "_ZZ8priv_recIN12_GLOBAL__N_14PrivEEivEN3$_01gEv"
+    );
+
+    // Non-tagged / late-named symbols MUST still use `1L`.
+    assert_non_suppressed_symbols(ast, &mut anon, &d);
+}
+
+fn assert_non_suppressed_symbols(
+    ast: &kiln_ast::Ast,
+    anon: &mut mangle::AnonIds,
+    d: &AnonWindowDecls,
+) {
+    assert_eq!(
+        mangle::mangle_class_special(ast, anon, "_ZTV", d.vb_class),
+        "_ZTV2VBIZZ3recIiEivEN1L1gEvE1NE"
+    );
+    assert_eq!(
+        mangle::mangle_class_special(ast, anon, "_ZTI", d.vb_class),
+        "_ZTI2VBIZZ3recIiEivEN1L1gEvE1NE"
+    );
+    assert_eq!(
+        mangle::mangle_class_special(ast, anon, "_ZTS", d.vb_class),
+        "_ZTS2VBIZZ3recIiEivEN1L1gEvE1NE"
+    );
+    let vb_ty = ast.decls.get(d.vb_class).ty().expect("VB<N> type");
+    assert_eq!(mangle::mangle_rtti(ast, anon, vb_ty, "_ZTI"), "_ZTI2VBIZZ3recIiEivEN1L1gEvE1NE");
+    assert_eq!(
+        mangle::mangle_structor_comdat(ast, anon, d.vb_constructor),
+        "_ZN2VBIZZ3recIiEivEN1L1gEvE1NEC5Ev"
+    );
+    assert_eq!(
+        mangle::mangle_thunk(ast, anon, d.vb_destructor, Structor::Complete, (-8, 0), (0, 0)),
+        "_ZThn8_N2VBIZZ3recIiEivEN1L1gEvE1NED1Ev"
+    );
+    assert_eq!(
+        mangle::mangle_thread_local(ast, anon, d.tl_n, "_ZTW"),
+        "_ZTW2tlIZZ3recIiEivEN1L1gEvE1NE"
+    );
+    assert_eq!(
+        mangle::mangle_thread_local(ast, anon, d.tl_n, "_ZTH"),
+        "_ZTH2tlIZZ3recIiEivEN1L1gEvE1NE"
+    );
+    assert_eq!(
+        mangle::mangle_static_local(ast, anon, d.sl_var, 0),
+        "_ZZ4takeIZZ3recIiEivEN1L1gEvE1NEiT_E2sl"
+    );
+    assert_eq!(
+        mangle::mangle_guard(ast, anon, d.sl_var, 0),
+        "_ZGVZ4takeIZZ3recIiEivEN1L1gEvE1NEiT_E2sl"
+    );
+}

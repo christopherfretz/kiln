@@ -404,6 +404,16 @@ impl Sema<'_, '_> {
                         fns.push(exprs.decl(c));
                     }
                 }
+                ExprKind::CXXDefaultArgExpr => {
+                    if let Some(def) = self.ast.default_arg_expr(x) {
+                        stack.push(def);
+                    }
+                }
+                ExprKind::CXXDefaultInitExpr => {
+                    if let Some(init) = self.ast.default_init_expr(x) {
+                        stack.push(init);
+                    }
+                }
                 _ => {}
             }
             exprs.children_into(x, &self.ast.lists, &mut stack);
@@ -493,6 +503,16 @@ impl Sema<'_, '_> {
                         && exprs.cast_kind(x) == CastKind::Dynamic =>
                 {
                     return true;
+                }
+                ExprKind::CXXDefaultArgExpr => {
+                    if let Some(def) = self.ast.default_arg_expr(x) {
+                        stack.push(def);
+                    }
+                }
+                ExprKind::CXXDefaultInitExpr => {
+                    if let Some(init) = self.ast.default_init_expr(x) {
+                        stack.push(init);
+                    }
                 }
                 _ => {}
             }
@@ -659,11 +679,39 @@ impl Sema<'_, '_> {
             }
         });
         for (n, p) in pending {
-            let (Some(nty), Some(pty)) = (self.declared_fn_type(n), self.declared_fn_type(p))
+            let (Some(mut nty), Some(mut pty)) =
+                (self.declared_fn_type(n), self.declared_fn_type(p))
             else {
                 continue;
             };
-            let (ne, pe) = (self.written_exc_spec(nty), self.written_exc_spec(pty));
+            let (mut ne, mut pe) = (self.written_exc_spec(nty), self.written_exc_spec(pty));
+            // Once the delayed friend redeclaration's own specification has
+            // been replayed at the end of the class (after friendship was
+            // granted), instantiate a previous declaration's pending
+            // uninstantiated exception specification so the pair is compared
+            // here ([except.spec]/5, clang `CheckDelayedMemberExceptionSpecs`).
+            if !self.in_template() {
+                if !matches!(ne, ExcSpec::Deferred(_))
+                    && matches!(pe, ExcSpec::Deferred(_))
+                    && self.uninstantiated_exc.contains_key(&self.ast.first(p))
+                    && !self.exc_unparsed(p)
+                {
+                    let loc = self.ast.decls.get(n).loc();
+                    self.resolve_exception_spec(p, loc);
+                    pty = self.declared_fn_type(p).unwrap_or(pty);
+                    pe = self.written_exc_spec(pty);
+                }
+                if !matches!(pe, ExcSpec::Deferred(_))
+                    && matches!(ne, ExcSpec::Deferred(_))
+                    && self.uninstantiated_exc.contains_key(&self.ast.first(n))
+                    && !self.exc_unparsed(n)
+                {
+                    let loc = self.ast.decls.get(n).loc();
+                    self.resolve_exception_spec(n, loc);
+                    nty = self.declared_fn_type(n).unwrap_or(nty);
+                    ne = self.written_exc_spec(nty);
+                }
+            }
             let unknown = |e: ExcSpec| {
                 matches!(
                     e,

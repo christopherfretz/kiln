@@ -302,7 +302,7 @@ impl Sema<'_, '_> {
         if !pi(to) || !pi(from) {
             return false;
         }
-        let size = |t| crate::target::size_align(&self.ast, t, self.abi()).map(|x| x.0);
+        let size = |t| self.query_type_size_align_ref(t).map(|x| x.0);
         matches!((size(to), size(from)), (Some(a), Some(b)) if a == b)
     }
 

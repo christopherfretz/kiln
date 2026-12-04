@@ -2884,8 +2884,14 @@ argument deduction not allowed in function prototype"); the ids
     ordinary unnamed class, so a member of type `I` keeps its default
     member initializer (WP-782). Test:
     class.union.anon/alias-of-unnamed-class-is-not-anonymous-run.cpp.
-- **Unnamed tags named by a typedef** record their typedef with
-  `set_typedef_for_anon` ([dcl.typedef]/9).
+- **Unnamed tags named by a typedef or alias-declaration** record their
+  typedef-name with `set_typedef_for_anon` ([dcl.typedef]/9; WP-4237 extends
+  this to `using L = struct { ... };` / `using E = enum { ... };` for
+  unqualified, unchunked tag definitions, includes any tag declared in an
+  alias-declaration's type-id in the enclosing `DeclStmt` so local tags inside
+  class-template member functions and member templates instantiate before the
+  alias, and propagates `typedef_for_anon` through template instantiation for
+  `DeclKind::TypeAlias` as well as `DeclKind::Typedef`).
 - **Elaborated-type-specifier checks** (WP-1017, [dcl.type.elab]):
   - *Wrong class-key or `enum`*. `use of 'X' with tag type that does not
     match previous declaration` is reported at the class-key, with
@@ -7540,6 +7546,7 @@ constant and never look at the operand.
 | `__attribute__((nothrow))` on the callee | yes (WP-186: the function type is non-throwing, §3 "GNU `nothrow`") |
 | a dependent operand (value-dependent `CXXNoexceptExpr`) | yes (lazily instantiated member specs, §4.7) |
 | a pseudo-destructor call `t.~T()` ([expr.prim.id.dtor]/2: no effect) | yes (WP-275): never potentially-throwing, and, as clang's `canThrow`, its object expression is not walked either (`noexcept(f().~I())` is true) |
+| default arguments (`CXXDefaultArgExpr`) and default member initializers (`CXXDefaultInitExpr`) ([expr.call], [except.spec]/6) | yes (WP-4216): both `resolve_operand_exc_specs` and `can_throw` descend into `ast.default_arg_expr` / `ast.default_init_expr`, covering conversions, temporaries, destructors of default-argument temporaries, `__LINE__`-dependent default arguments, nested default arguments, and aggregate default member initializers (`tests/conformance/expr.unary.noexcept/default-arg-throws.cpp`) |
 
 The operands of nested `sizeof`, `alignof` and `noexcept` are not
 looked at (they are unevaluated). An erroneous operand gives an error
@@ -14604,20 +14611,81 @@ Everything is gated on `Sema::reflection` (driver `-freflection`).
 `sema_fields!`, in exactly one class each; `SNAPSHOT_FIELDS` exports the
 table and the module docs give each non-state field its reason.
 
-- **Classification rule.** *State* (written) is the default when in
-  doubt: anything that accumulates or lingers after its construct ends
-  (end-of-TU lists, "already warned" tables, pragma stacks, memos whose
-  hits suppress a diagnostic, counters that number things).
-  *Configuration* (32 fields: the target, `-std=`, the language switches
-  `kiln_parse`'s `configure` sets) is not written; the consumer sets it
-  and WP-1383's fingerprint covers it. `inst.limits` and
-  `inst.report.format` inside the state `inst`, and the thread's stack
-  guard `inst.guard`, are kept from the consumer's `Sema` on restore.
-  *Transient* fields (construct stacks, per-call flags) are not written
-  and must be at rest. *Scratch* buffers and *rebuilt* caches
-  (`spare_oven`, `classify_memo`) are not written. The diagnostics engine
-  is a *reference*; the AST and the Oven are *owned roots*, written by
-  their crates' roots.
+- **Classification rule and exact-path state census (WP-3994).**
+  *State* (written) is the default when in doubt: anything that accumulates or
+  lingers after its construct ends. Every `Sema` state field in `sema_fields!`
+  (and every `Preprocessor` state field in `pp_fields!`) is classified into one
+  of four closed sub-classes (`FieldClass` / `PpFieldClass`) checked by
+  exhaustive destructuring and a compile-fail census test:
+  - `entity`: state owned by or keyed by a declaration, type, or expression
+    (exact-path input `N`, covered by `DeclMap` certification and written
+    references).
+  - `ambient`: state set by a directive, pragma, or declaration side effect and
+    read by later unrelated declarations (exact-path input `A`). On `Sema`,
+    every ambient field lives privately inside `Ambient` (`crates/kiln_sema/src/ambient.rs`):
+    reads go through `Sema::ambient()` (which increments a Rule A-pattern debug
+    counter when called inside an active template-instantiation frame) or
+    `Sema::ambient_of_pattern()`, and every mutation flows through
+    `Sema::ambient_mut()`, which advances `Ambient::epoch`.
+    `Ambient::portable()` destructures `AmbientState` exhaustively with zero
+    wildcard arm.
+  - `order`: state that numbers or accumulates in translation order; audited in
+    the table below.
+  - `diag`: diagnostic-only state ("already warned" memos, re-warn tables,
+    diagnostic spellings/locations, error-recovery state).
+  *Configuration* (the target, `-std=`, the language switches `kiln_parse`'s
+  `configure` sets) is not written; the consumer sets it and WP-1383's
+  fingerprint covers it. `inst.limits` and `inst.report.format` inside the
+  state `inst`, and the thread's stack guard `inst.guard`, are kept from the
+  consumer's `Sema` on restore. *Transient* fields (construct stacks, per-call
+  flags) are not written and must be at rest. *Scratch* buffers and *rebuilt*
+  caches (`spare_oven`, `classify_memo`) are not written. The diagnostics engine
+  is a *reference*; the AST and the Oven are *owned roots*, written by their
+  crates' roots.
+
+  **Order-classified fields (`Sema` and `Preprocessor`):**
+
+  | root | field | role and position sensitivity |
+  |---|---|---|
+  | `Sema` | `sections` | Records the first-seen section kind per section name solely for `#pragma clang section` / `section(...)` conflict diagnostics; a conflict mismatch is caught by the symmetric error gate and does not alter any error-free declaration's semantics. |
+  | `Sema` | `ext_vector_typedefs` | Caches the first `ext_vector_type` typedef name per `(element, count)` purely as type-printing sugar for diagnostics and dumps; canonical vector types, layouts, mangling, and overload resolution ignore this sugar map. |
+  | `Sema` | `lambda_mangle` | Tracks per-scope Itanium ABI closure numbering counters (`$_0`, `$_1`, ...); namespace-scope moves stay disjoint or are caught when a closure's mangled identity changes (`DeclMap` / `I-sig` closure numbering + `I-entity`), and in-class member reorders unmap the edited class and catch any changed answers via `R-equal` / `R-record`. |
+  | `Sema` | `anon_namespaces` | Assigns internal identities to unnamed namespaces per enclosing scope; Rule A-chain refuses any move whose enclosing unnamed-namespace chain differs between `P` and `P'`. |
+  | `Sema` | `typo_count` | Cumulative typo-correction budget cap consulted only during error recovery; stays 0 on error-free units and any error change is caught by the symmetric error gate. |
+  | `Sema` | `failures` | Counts suppressed/recovery failures across the unit for error-cascade throttling; stays 0 on error-free units and any diagnostic error difference is caught by the symmetric error gate. |
+  | `Sema` | `access_checks` | Queues deferred end-of-TU access checks in parse order; access errors are caught by the symmetric error gate, and non-error access/satisfaction outcomes affecting semantic answers are caught per declaration by `R-equal` (`R-value`, `R-layout`, `R-sat`). |
+  | `Sema` | `splice_fast` | Unit-wide monotonic boolean set once any reflection splice is parsed to skip splice-free fast paths; purely an internal optimization gate with zero semantic effect on declaration types or values. |
+  | `Sema` | `cfg_out` | Accumulates `-fkiln-dump-cfg` text output for diagnostic dumping only; never read by semantic checking, constant evaluation, or codegen. |
+  | `Sema` | `has_contracts` | Unit-wide monotonic boolean set once any contract specifier is parsed so end-of-TU and codegen know whether contract support declarations may be needed; moving a declaration within a TU cannot change whether the TU contains contracts. |
+  | `Preprocessor` | `gcc_dirs` | Caches the first GCC relative include-directory spelling per directory for `#include_next` / dependency reporting; exact-path D1/D2 checks verify identical resolved `LookupLog` and `FileIdentity` sets. |
+  | `Preprocessor` | `unit_first_hash` | P3868R1 bookkeeping for whether the main file's first `#` directive has been seen; exact-path D6 forbids edits that alter or overlap any `#` directive. |
+  | `Preprocessor` | `unit_pre_directive` | P3868R1 pre-directive state before the main file's first directive; preserved identically whenever D6 directive sequences match. |
+  Note on `AmbientLog`, `AnswerTracker`, sealed caches, and PCH snapshots:
+  `Sema::ambient` (the live ambient state) IS serialized in PCH snapshots and
+  restored on resume (with `Parser::ambient_last_epoch` initialized to a
+  sentinel so the first resumed declaration samples the restored ambient
+  state), whereas `Parser`'s per-declaration `AmbientLog` and `Ambient`'s
+  `AnswerTracker` (`R-value` via `Sema::with_oven<R: EvalAnswer>` sealed with
+  private `sealed::Sealed` supertrait, `R-layout` via sealed
+  `SealedLayoutCache` + type traits + `offsetof` enforced by
+  `xtask/src/layout_lint.rs`, and `R-sat` via sealed `SealedSatCache` +
+  non-dependent `RequiresExpr`) are non-snapshotted exact-path scratch.
+  **Invariant for `()` and stub `EvalAnswer` types (`PreparedStub`,
+  `FrameObject`):** these record *only that a call happened* (a fixed tag byte,
+  never an opaque compilation index or frame slot); every `Sema::with_oven`
+  call returning one of these MUST either be purely diagnostic/side-effect-free
+  with respect to declaration semantics (caught by the symmetric error gate on
+  error) or have its semantic outcome returned and recorded by a subsequent
+  `with_oven` / `EvalAnswer` call. `SealedLayoutCache` (`crates/kiln_sema/src/layout.rs`)
+  and `SealedSatCache` (`crates/kiln_sema/src/templ/concepts/sat_cache.rs`)
+  implement transparent `Snap` delegation so PCH `FORMAT_VERSION == 239`
+  (`SCHEMA_HASH == 0060e9f347ca4bbe`) is unchanged. Prefix declarations
+  therefore carry no `AmbientLog`/`AnswerLog` rows after a PCH restore, which
+  is safe because `kiln_driver::exact_path::run_exact_path` refuses any
+  `-include-pch` or probed `.pch` build with `ExactPathError::PchRefused`
+  (tests: `crates/kiln_parse/tests/snap.rs`
+  `ambient_state_and_log_across_pch_snapshot_round_trip`,
+  `crates/kiln_sema/tests/eval_answer_compile_fail.rs`).
 - **Snapshot point.** The end of a prefix's main file, at top level,
   before the end-of-translation-unit work (pending instantiations,
   `act_on_end_of_translation_unit`): `kiln_parse::parse_prefix`.

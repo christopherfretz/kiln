@@ -37,9 +37,9 @@
 31:70-31:71  type  'Y' -> a::Y@16:8 q=31:67 in=run@31:5 routes=qual(a@13:11->a::Y@16:8)
 31:57-31:66  nns  'swappable' -> swappable@21:41 in=run@31:5
 31:74-31:75  expr  'v' -> swappable<a::Y>::v@25:20 q=31:57 in=run@31:5
-keys  key=partial:swappable@24:27<a::X, void> rows=3
+keys  key=partial:swappable@24:27<a::X, void> rows=3 unaccounted=0
 keys  key=partial:swappable@24:27<a::X, void> root[0]=a::X
 keys  key=partial:swappable@24:27<a::X, void> root[1]=void_t<decltype(swap(ref<a::X>(), ref<a::X>()))>
-keys  key=partial:swappable@24:27<a::Y, void> rows=3
+keys  key=partial:swappable@24:27<a::Y, void> rows=3 unaccounted=0
 keys  key=partial:swappable@24:27<a::Y, void> root[0]=a::Y
 keys  key=partial:swappable@24:27<a::Y, void> root[1]=void_t<decltype(swap(ref<a::Y>(), ref<a::Y>()))>
