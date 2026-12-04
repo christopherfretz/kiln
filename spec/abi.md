@@ -1646,17 +1646,44 @@ trip through llvm-cxxfilt / c++filt),
 `tests/conformance/temp.over.link/expression-kinds-two-units-run.cpp`,
 `crates/kiln_driver/tests/codegen.rs::unmangleable_kinds_are_clangs_errors`.
 
-- **Dependent and instantiation-dependent `noexcept(...)` and alias-template
-  NTTP types** (WP-4211): in C++17+, `Mangler::function_type` encodes
-  both value-dependent `ExcSpec::DependentNoexcept` (via `expr_origin`)
-  and non-dependent instantiation-dependent `ExcSpec::NoexceptExpr`
-  (preserving canonical `Nothrow`/throwing type identity) as
-  `DO <expression> E`. `Mangler::ty` and `member_pointer` desugar outer
-  sugar and skip canonicalization when the resulting node is
-  `INSTANTIATION_DEPENDENT` and not `DEPENDENT`, pushing an unmatchable
-  `Sub::Opaque` slot so e.g. `template<class T, void_t<typename T::X>* P =
-  nullptr>` mangles `TnPvLPv0E` without substituting the literal's type.
-  Checked by `tests/mangle/noexcept_inst_dep.cpp`.
+- **Dependent and instantiation-dependent `noexcept(...)`, alias-template
+  substitutions, and canonical member-pointer function types** (WP-4211,
+  WP-4238):
+  - `Mangler::function_type` encodes both value-dependent
+    `ExcSpec::DependentNoexcept` (via `expr_origin`) and dependent /
+    instantiation-dependent `ExcSpec::NoexceptExpr` as `DO <expression> E` in
+    **every** C++ standard mode (including C++11 and C++14, where non-dependent
+    `noexcept` / `noexcept(true)` / `throw()` omit `Do` and
+    `TypeContext::function_with_flags` marks dependent `noexcept(expr)` on a
+    function type `INSTANTIATION_DEPENDENT` without `DEPENDENT` so canonical
+    type identity still ignores the exception specification).
+  - `Mangler::normalize_ty` checks `INSTANTIATION_DEPENDENT && !DEPENDENT`
+    *before* peeling outer sugar (`desugar_for_mangle`), matching clang's
+    `mangleType`:
+    - When peeling stops at a still instantiation-dependent non-dependent node
+      (e.g. `void_t<typename T::X>*` in `TnPvLPv0E`, or `void(*)() noexcept(N)`
+      in C++14), it skips canonicalization and pushes an unmatchable
+      `Sub::Opaque` slot; an unqualified non-alias `TemplateSpecialization`
+      with instantiation-dependent written arguments (e.g.
+      `Box<void() noexcept(N)>` in C++14) mangles its written arguments while
+      keying its substitution by `Sub::Decl(first(d))`.
+    - When outer instantiation-dependent sugar (such as an alias template
+      `first<A, typename T::X>` or `always_mptr<typename T::X>`) peels to a
+      non-instantiation-dependent type `top`, `top` is mangled un-canonicalized
+      and keyed by `Sub::Type(top)`. Under `-fclang-compat=22` alias arguments
+      keep their written sugar (`ParenType` around function types in
+      `void(*)()` / `void(S::*)()`, `Elaborated` qualifier sugar on `S*` and
+      `T S::*`, `Typedef` on `Int*`), so `za(first<void(S::*)(), typename T::X>,
+      void(S::*)())` mangles `M1SFvvEMS1_FvvE`; under `-fclang-compat=19` alias
+      arguments are canonicalized at alias substitution, giving `M1SFvvES3_`.
+  - `Mangler::member_pointer` emits a directly-canonical `TypeView::Function`
+    pointee without looking up substitutions and pushes `Sub::Opaque`, while a
+    sugared pointee (such as `Paren(Function)` inside a non-canonical
+    `MemberPointer`) falls through to `Mangler::ty`.
+  Checked by `tests/mangle/noexcept_inst_dep.cpp`,
+  `tests/conformance/except.spec/ir-dependent-noexcept-mangling-cxx{11,14,17,20}.cpp`,
+  `tests/conformance/temp.alias/alias-inst-dep-mangle-ir.cpp`, and
+  `mangle_vs_clang::wp4238_noexcept_pre_cxx17_and_alias_subst_compat`.
 
 ### 8.16 Landed (WP-204): constrained templates (`mangle/constraint.rs`)
 clang 19's mangling of C++20 constraints (cxx-abi #24, #47), checked by

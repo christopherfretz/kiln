@@ -352,7 +352,10 @@ impl Sema<'_, '_> {
         let types = &self.ast.types;
         for _ in 0..64 {
             q = match types.view(q.ty()) {
-                TypeView::Pointer(p) | TypeView::LValueRef(p) | TypeView::RValueRef(p) => p,
+                TypeView::Pointer(p)
+                | TypeView::LValueRef(p)
+                | TypeView::RValueRef(p)
+                | TypeView::Paren(p) => p,
                 TypeView::MemberPointer { pointee, .. } => pointee,
                 _ => {
                     return match types.kind(q.ty()) {

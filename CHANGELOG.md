@@ -8,6 +8,24 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4238)
+
+- Itanium mangling now encodes dependent and instantiation-dependent
+  `noexcept(expr)` on function types as `DO <expr> E` in every C++ standard
+  mode (including C++11 and C++14, while keeping non-dependent `Do` gated to
+  C++17+ and preserving pre-C++17 canonical type identity), including inside
+  function pointers, references, member function pointers, direct function
+  parameters, return types, and class template arguments (`Box<void()
+  noexcept(N)>`).
+- Itanium mangling now matches clang's `mangleType` canonicalization and
+  substitution rules for instantiation-dependent non-dependent alias templates
+  (such as `za(first<void(S::*)(), typename T::X>, void(S::*)())`): peeling
+  outer sugar without re-canonicalizing and preserving `ParenType` around
+  function declarators and written-qualifier sugar on `T S::*` under
+  `-fclang-compat=22` emits clang 22's `M1SFvvEMS1_FvvE` under
+  `-fclang-compat=22` and clang 19's `M1SFvvES3_` under `-fclang-compat=19`.
+  No PCH/BMI format change.
+
 ### Fixed (WP-4225)
 
 - Instantiating an out-of-line static data member definition applies its

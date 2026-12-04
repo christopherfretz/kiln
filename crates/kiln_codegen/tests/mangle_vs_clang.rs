@@ -47,21 +47,22 @@ fn corpus_dir() -> PathBuf {
 
 /// Kiln's names for every function and variable declared in `src`.
 fn kiln_names(src: &str, arch: Arch) -> Result<BTreeSet<String>, String> {
+    kiln_names_with_opts(src, arch, &ParseOptions::default(), 19)
+}
+
+fn kiln_names_with_opts(
+    src: &str,
+    arch: Arch,
+    opts: &ParseOptions,
+    mangle_compat: u32,
+) -> Result<BTreeSet<String>, String> {
     let sm = SourceManager::new();
     let file = sm.add_virtual("t.cpp", src.to_owned()).expect("location space");
     let interner = Arc::new(Interner::new());
     let sink = MemorySink::new();
     let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
     let target = Target::for_arch(arch);
-    let tu = parse_tu(
-        &sm,
-        &interner,
-        file,
-        &engine,
-        target,
-        &ParseOptions::default(),
-        ConstexprLimits::default(),
-    );
+    let tu = parse_tu(&sm, &interner, file, &engine, target, opts, ConstexprLimits::default());
     let errors: Vec<String> =
         sink.take().into_iter().filter(|d| d.level >= Level::Error).map(|d| d.message).collect();
     if !errors.is_empty() {
@@ -69,8 +70,7 @@ fn kiln_names(src: &str, arch: Arch) -> Result<BTreeSet<String>, String> {
     }
     let ast = &tu.ast;
     let mut names = BTreeSet::new();
-    // The oracle is clang 19 (member-like friend templates differ; WP-1146).
-    let anon = &mut mangle::AnonIds::new().with_clang_compat(19);
+    let anon = &mut mangle::AnonIds::new().with_clang_compat(mangle_compat);
     // A module interface unit's initializer (`_ZGI`).
     if let Some(u) = ast.modules.units.first()
         && u.kind.is_interface()
@@ -339,4 +339,94 @@ int call_all() {
             break;
         }
     }
+}
+
+/// WP-4238:
+/// (a) Dependent and instantiation-dependent `noexcept(expr)` on function types
+///     mangles as `DO <expr> E` in every standard mode (C++11/14/17/20), while
+///     non-dependent `noexcept`/`noexcept(true)` emits `Do` only in C++17+.
+/// (b) `za(first<void(S::*)(), typename T::X>, void(S::*)())` and related
+///     instantiation-dependent alias-template substitution shapes match clang 22
+///     under `-fclang-compat=22` and clang 19 under `-fclang-compat=19`.
+#[test]
+fn wp4238_noexcept_pre_cxx17_and_alias_subst_compat() {
+    use kiln_lex::Std;
+
+    let src_noexcept = r"
+struct S {};
+template <class U> struct Box {};
+template <int N> void a(void (*)() noexcept(N)) {}
+template <int N> void a_ref(void (&)() noexcept(N)) {}
+template <int N> void a_mem(void (S::*)() noexcept(N)) {}
+template <int N> void a_same(void (*)() noexcept(N), void (*)() noexcept(N)) {}
+template <int N> void a_nd(void (*)() noexcept(true)) {}
+template <int N> void a_box(Box<void() noexcept(N)>, Box<void()>) {}
+void use() {
+    void (*p)() noexcept = nullptr;
+    a<1>(nullptr);
+    a_ref<1>(*p);
+    a_mem<1>(nullptr);
+    a_same<1>(nullptr, nullptr);
+    a_nd<1>(nullptr);
+    a_box<1>({}, {});
+}
+";
+    for std in [Std::Cxx11, Std::Cxx14] {
+        let opts = ParseOptions { std, ..ParseOptions::default() };
+        let names = kiln_names_with_opts(src_noexcept, Arch::AArch64, &opts, 22).expect("mangle");
+        assert!(names.contains("_Z1aILi1EEvPDOT_EFvvE"), "{std:?}: {names:#?}");
+        assert!(names.contains("_Z5a_refILi1EEvRDOT_EFvvE"), "{std:?}: {names:#?}");
+        assert!(names.contains("_Z5a_memILi1EEvM1SDOT_EFvvE"), "{std:?}: {names:#?}");
+        assert!(names.contains("_Z6a_sameILi1EEvPDOT_EFvvEPDOT_EFvvE"), "{std:?}: {names:#?}");
+        assert!(names.contains("_Z4a_ndILi1EEvPFvvE"), "{std:?}: {names:#?}");
+        assert!(names.contains("_Z5a_boxILi1EEv3BoxIDOT_EFvvEES2_"), "{std:?}: {names:#?}");
+    }
+    for std in [Std::Cxx17, Std::Cxx20] {
+        let opts = ParseOptions { std, ..ParseOptions::default() };
+        let names = kiln_names_with_opts(src_noexcept, Arch::AArch64, &opts, 22).expect("mangle");
+        assert!(names.contains("_Z1aILi1EEvPDOT_EFvvE"), "{std:?}: {names:#?}");
+        assert!(names.contains("_Z5a_refILi1EEvRDOT_EFvvE"), "{std:?}: {names:#?}");
+        assert!(names.contains("_Z5a_memILi1EEvM1SDOT_EFvvE"), "{std:?}: {names:#?}");
+        assert!(names.contains("_Z6a_sameILi1EEvPDOT_EFvvES1_"), "{std:?}: {names:#?}");
+        assert!(names.contains("_Z4a_ndILi1EEvPDoFvvE"), "{std:?}: {names:#?}");
+        assert!(names.contains("_Z5a_boxILi1EEv3BoxIDOT_EFvvEES0_IFvvEE"), "{std:?}: {names:#?}");
+    }
+
+    let src_alias = r"
+struct S {};
+struct HasX { using X = int; };
+template <typename A, typename B> using first = A;
+template <typename B> using always_mptr = void (S::*)();
+template <typename T> void za(first<void(S::*)(), typename T::X>, void(S::*)()) {}
+template <typename T> void za_fn(first<void(*)(), typename T::X>, void(*)()) {}
+template <typename T> void za_sp(first<S*, typename T::X>, S*) {}
+template <typename T> void za_md(first<int S::*, typename T::X>, int S::*) {}
+template <typename T> void za_fsub(first<void(S::*)(), typename T::X>, void(*)()) {}
+template <typename T> void za_body(always_mptr<typename T::X>, void(S::*)()) {}
+void use() {
+    za<HasX>(nullptr, nullptr);
+    za_fn<HasX>(nullptr, nullptr);
+    za_sp<HasX>(nullptr, nullptr);
+    za_md<HasX>(nullptr, nullptr);
+    za_fsub<HasX>(nullptr, nullptr);
+    za_body<HasX>(nullptr, nullptr);
+}
+";
+    let opts22 = ParseOptions { clang_compat: 22, ..ParseOptions::default() };
+    let n22 = kiln_names_with_opts(src_alias, Arch::AArch64, &opts22, 22).expect("mangle 22");
+    assert!(n22.contains("_Z2zaI4HasXEvM1SFvvEMS1_FvvE"), "compat 22: {n22:#?}");
+    assert!(n22.contains("_Z5za_fnI4HasXEvPFvvEPS1_"), "compat 22: {n22:#?}");
+    assert!(n22.contains("_Z5za_spI4HasXEvP1SPS1_"), "compat 22: {n22:#?}");
+    assert!(n22.contains("_Z5za_mdI4HasXEvM1SiMS1_i"), "compat 22: {n22:#?}");
+    assert!(n22.contains("_Z7za_fsubI4HasXEvM1SFvvEPS2_"), "compat 22: {n22:#?}");
+    assert!(n22.contains("_Z7za_bodyI4HasXEvM1SFvvEMS1_FvvE"), "compat 22: {n22:#?}");
+
+    let opts19 = ParseOptions { clang_compat: 19, ..ParseOptions::default() };
+    let n19 = kiln_names_with_opts(src_alias, Arch::AArch64, &opts19, 19).expect("mangle 19");
+    assert!(n19.contains("_Z2zaI4HasXEvM1SFvvES3_"), "compat 19: {n19:#?}");
+    assert!(n19.contains("_Z5za_fnI4HasXEvPFvvES2_"), "compat 19: {n19:#?}");
+    assert!(n19.contains("_Z5za_spI4HasXEvP1SS2_"), "compat 19: {n19:#?}");
+    assert!(n19.contains("_Z5za_mdI4HasXEvM1SiS2_"), "compat 19: {n19:#?}");
+    assert!(n19.contains("_Z7za_fsubI4HasXEvM1SFvvEPFvvE"), "compat 19: {n19:#?}");
+    assert!(n19.contains("_Z7za_bodyI4HasXEvM1SFvvEMS1_FvvE"), "compat 19: {n19:#?}");
 }

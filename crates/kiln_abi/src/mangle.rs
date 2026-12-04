@@ -2276,13 +2276,13 @@ impl<'a, 'b> Mangler<'a, 'b> {
 
     /// The signature type of a parameter: top-level cv-qualifiers
     /// dropped without canonicalizing away instantiation-dependent sugar
-    /// (WP-4211).
+    /// (WP-4211, WP-4238).
     fn param_type(&self, q: QualType) -> QualType {
         let c = self.ast.types.canonical(q);
         if self.ast.types.element(c).is_some() {
             return q;
         }
-        let top = self.ast.types.desugar_top(q);
+        let top = self.desugar_for_mangle(q);
         if top.quals_bits() != 0 { top.without_quals() } else { q }
     }
 
@@ -3692,15 +3692,75 @@ impl<'a, 'b> Mangler<'a, 'b> {
         self.subs.push(key);
     }
 
-    /// Desugars outer sugar of `q` and skips canonicalization when the
-    /// resulting node is instantiation-dependent but not dependent (WP-4211):
-    /// returns `(resolved, inst_only)`.
-    fn normalize_ty(&self, q: QualType) -> (QualType, bool) {
-        let top = self.ast.types.desugar_top(q);
-        let flags = self.ast.types.flags(top.ty());
-        let inst_only = flags.contains(TypeFlags::INSTANTIATION_DEPENDENT)
-            && !flags.contains(TypeFlags::DEPENDENT);
-        (if inst_only { top } else { self.ast.types.canonical(q) }, inst_only)
+    /// Desugars outer sugar of `q` for mangling, stopping at an instantiation-
+    /// dependent non-dependent class template specialization so its written
+    /// arguments (e.g. `Box<void() noexcept(N)>` in C++14) are mangled rather
+    /// than replaced by the canonical `Record` (WP-4238).
+    fn desugar_for_mangle(&self, mut q: QualType) -> QualType {
+        let types = &self.ast.types;
+        loop {
+            if let TypeView::TemplateSpecialization { underlying: Some(_), alias: false, .. } =
+                types.view(q.ty())
+            {
+                let f = types.flags(q.ty());
+                if f.contains(TypeFlags::INSTANTIATION_DEPENDENT)
+                    && !f.contains(TypeFlags::DEPENDENT)
+                {
+                    return q;
+                }
+            }
+            let n = types.desugar_once(q);
+            if n == q {
+                return q;
+            }
+            q = n;
+        }
+    }
+
+    /// Normalizes `q` for mangling (clang `mangleType` canonicalization rule,
+    /// WP-4211 / WP-4238). Returns `(resolved, key, keep_sugared)`:
+    /// - When `q` (before desugaring) is NOT `INSTANTIATION_DEPENDENT &&
+    ///   !DEPENDENT`, canonicalizes `q` and keys substitutions by
+    ///   `Sub::Type(canon)`.
+    /// - When `q` IS `INSTANTIATION_DEPENDENT && !DEPENDENT`, skips
+    ///   canonicalization and peels top-level sugar (`desugar_for_mangle`):
+    ///   - If the peeled node is no longer instantiation-dependent (e.g. an
+    ///     alias template `first<A, T::X>` whose target `A` is non-dependent),
+    ///     `top` is mangled un-canonicalized and keyed by `Sub::Type(top)`:
+    ///     it matches canonical lookups iff `top` is already canonical (under
+    ///     `-fclang-compat=19` alias args are canonicalized at substitution;
+    ///     under `-fclang-compat=22` alias args stay sugared).
+    ///   - If the peeled node is an unqualified non-alias
+    ///     `TemplateSpecialization` whose canonical type is a `Record(d)`, its
+    ///     written arguments are mangled while its substitution key is
+    ///     `Sub::Decl(first(d))` (matching `tag(d)`).
+    ///   - Otherwise (`top` itself is instantiation-dependent non-dependent,
+    ///     e.g. `void_t<T::X>*` or `void(*)() noexcept(N)` in C++14), `top`
+    ///     occupies a non-matching substitution slot (`Sub::Opaque`).
+    fn normalize_ty(&self, q: QualType) -> (QualType, Sub, bool) {
+        let types = &self.ast.types;
+        let qf = types.flags(q.ty());
+        let q_inst_only =
+            qf.contains(TypeFlags::INSTANTIATION_DEPENDENT) && !qf.contains(TypeFlags::DEPENDENT);
+        if !q_inst_only {
+            let c = types.canonical(q);
+            return (c, Sub::Type(c), false);
+        }
+        let top = self.desugar_for_mangle(q);
+        let tf = types.flags(top.ty());
+        let top_inst_only =
+            tf.contains(TypeFlags::INSTANTIATION_DEPENDENT) && !tf.contains(TypeFlags::DEPENDENT);
+        if !top_inst_only {
+            return (top, Sub::Type(top), true);
+        }
+        if types.effective_quals(top).is_empty()
+            && let TypeView::TemplateSpecialization { underlying: Some(u), alias: false, .. } =
+                types.view(top.ty())
+            && let TypeView::Record(d) = types.canonical_view(u)
+        {
+            return (top, Sub::Decl(self.ast.first(d)), true);
+        }
+        (top, Sub::Opaque, true)
     }
 
     fn write_cv(&mut self, quals: kiln_ast::types::Quals) {
@@ -3719,9 +3779,8 @@ impl<'a, 'b> Mangler<'a, 'b> {
     /// space: the vendor qualifier `U <name>` before the cv-qualifiers,
     /// the qualified type one candidate (clang `mangleQualifiers`;
     /// `PU3AS1Ki`, `PU8CLglobali`). `no_sub`: `q` is variably modified or
-    /// instantiation-dependent (non-dependent).
-    fn ext_qual(&mut self, q: QualType, base: QualType, word: u32, no_sub: bool, inst_only: bool) {
-        let key = if inst_only { Sub::Opaque } else { Sub::Type(q) };
+    /// opaque.
+    fn ext_qual(&mut self, q: QualType, base: QualType, word: u32, key: Sub, no_sub: bool) {
         if !no_sub && self.try_sub(key) {
             return;
         }
@@ -3757,9 +3816,9 @@ impl<'a, 'b> Mangler<'a, 'b> {
             self.subs.push(key);
             return;
         }
-        let (q, inst_only) = self.normalize_ty(q);
+        let (q, key, keep_sugared) = self.normalize_ty(q);
         let quals = ast.types.effective_quals(q);
-        let view = if inst_only { ast.types.view(q.ty()) } else { ast.types.canonical_view(q) };
+        let view = if keep_sugared { ast.types.view(q.ty()) } else { ast.types.canonical_view(q) };
         // Arrays carry their element's qualifiers; a vector or complex
         // type is qualified itself (`PKDv4_i`, `PKCd`).
         let is_array = matches!(
@@ -3774,9 +3833,9 @@ impl<'a, 'b> Mangler<'a, 'b> {
         // `VariableArrayType`, so each one written is a type of its own
         // (`PA_iPA_i` for two `int (*)[n]` parameters).
         let vm = ast.types.flags(q.ty()).intersects(TypeFlags::VARIABLY_MODIFIED);
-        let no_sub = vm || inst_only;
+        let no_sub = vm || key == Sub::Opaque;
         if let TypeView::ExtQual { base, word } = ast.types.view(q.ty()) {
-            self.ext_qual(q, base, word, no_sub, inst_only);
+            self.ext_qual(q, base, word, key, no_sub);
             return;
         }
         if let TypeView::DependentAddrSpace { pointee, space } = ast.types.view(q.ty()) {
@@ -3784,7 +3843,6 @@ impl<'a, 'b> Mangler<'a, 'b> {
             return;
         }
         if !quals.is_empty() && !is_array {
-            let key = if inst_only { Sub::Opaque } else { Sub::Type(q) };
             if !no_sub && self.try_sub(key) {
                 return;
             }
@@ -3796,7 +3854,6 @@ impl<'a, 'b> Mangler<'a, 'b> {
         if self.ty_leaf(view) {
             return;
         }
-        let key = if inst_only { Sub::Opaque } else { Sub::Type(q) };
         if !no_sub && self.try_sub(key) {
             return;
         }
@@ -4058,13 +4115,18 @@ impl<'a, 'b> Mangler<'a, 'b> {
         let ast = self.ast;
         self.out.push('M');
         self.ty(QualType::unqual(class));
-        let (pointee, inst_only) = self.normalize_ty(pointee);
-        if let Some(p) = ast.types.proto_of(pointee.ty()).copied() {
-            let fkey = if inst_only { Sub::Opaque } else { Sub::Type(pointee) };
-            if inst_only || !self.try_sub(fkey) {
-                self.function_type(pointee, &p, true, true);
-                self.subs.push(fkey);
-            }
+        if let TypeView::Function(p) = ast.types.view(pointee.ty()) {
+            // Clang `mangleType(const MemberPointerType *)`: when the pointee
+            // is directly a `FunctionProtoType` (the canonical form), emit the
+            // function type directly without looking up substitutions and push
+            // a non-matching substitution slot (a canonical member function
+            // type does not substitute with a non-member function type or
+            // another class's member function type). When the pointee is
+            // sugared (e.g. `Paren` or `Typedef` inside a non-canonical
+            // instantiation-dependent `MemberPointerType`), fall through to
+            // `self.ty(pointee)` (WP-4238).
+            self.function_type(pointee, &p, true, true);
+            self.subs.push(Sub::Opaque);
         } else {
             self.ty(pointee);
         }
@@ -4134,7 +4196,8 @@ impl<'a, 'b> Mangler<'a, 'b> {
         if mq.is_const() {
             self.out.push('K');
         }
-        if exc && ast.types.options().noexcept_in_type {
+        if exc {
+            let noexcept_in_type = ast.types.options().noexcept_in_type;
             match ast.types.exc_spec(p) {
                 ExcSpec::DependentNoexcept(prof) => {
                     if let Some(e) = ast.types.expr_origin(q.ty(), prof) {
@@ -4150,11 +4213,11 @@ impl<'a, 'b> Mangler<'a, 'b> {
                             .intersects(ExprDeps::TYPE_VALUE_INST | ExprDeps::UNEXPANDED_PACK);
                     if dep_or_inst {
                         self.noexcept_expr(expr);
-                    } else if matches!(value, NoexceptValue::True) {
+                    } else if noexcept_in_type && matches!(value, NoexceptValue::True) {
                         self.out.push_str("Do");
                     }
                 }
-                spec if spec.is_nothrow() => self.out.push_str("Do"),
+                spec if noexcept_in_type && spec.is_nothrow() => self.out.push_str("Do"),
                 _ => {}
             }
         }

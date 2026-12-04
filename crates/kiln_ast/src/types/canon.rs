@@ -707,7 +707,17 @@ impl TypeContext {
             flags |= match exc {
                 ExcSpec::NoexceptExpr { value: NoexceptValue::Dependent(p), .. }
                 | ExcSpec::DependentNoexcept(p) => {
-                    sem(self.profile_flags(p)) | TypeFlags::DEPENDENT_INSTANTIATION
+                    if self.opts.noexcept_in_type {
+                        sem(self.profile_flags(p)) | TypeFlags::DEPENDENT_INSTANTIATION
+                    } else {
+                        // Before C++17 the exception specification is not part of the
+                        // canonical function type, so a dependent `noexcept(expr)` makes
+                        // the function type instantiation-dependent (not dependent), as
+                        // in clang: substitution still instantiates it and mangling emits
+                        // `DO <expr> E`, while canonical type identity ignores it (WP-4238).
+                        self.profile_flags(p).without(TypeFlags::SUGAR | TypeFlags::DEPENDENT)
+                            | TypeFlags::INSTANTIATION_DEPENDENT
+                    }
                 }
                 _ => TypeFlags::NONE,
             };
