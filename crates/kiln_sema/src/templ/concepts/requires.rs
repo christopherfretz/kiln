@@ -491,11 +491,10 @@ impl Substituter<'_, '_, '_> {
                     });
                     return None;
                 }
-                if let Some(c) = constraint {
-                    return self
-                        .return_type_requirement(body, c, x, recs)
-                        .then_some(done)
-                        .flatten();
+                if let Some(c) = constraint
+                    && !self.return_type_requirement(body, c, x, recs)
+                {
+                    return None;
                 }
                 Some(Requirement::Compound { expr: x, noexcept, constraint })
             }
