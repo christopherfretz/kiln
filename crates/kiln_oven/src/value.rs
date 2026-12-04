@@ -137,15 +137,22 @@ pub(crate) fn var_info(ast: &Ast, d: DeclId) -> VarInfo {
 }
 
 /// Whether a variable with no initializer yet (or mid-initialization) could
-/// later become usable in a constant expression: `constexpr`, a reference, or
-/// a non-`volatile` `const`-qualified object (including `const`-element arrays
-/// and `const` structs/unions). Plain non-`const` globals (`int g;`,
-/// `extern int g;`) never become constant and must not disable memoisation
-/// across speculative trials (WP-4374).
+/// later become usable in a constant expression (or gain a constant array
+/// bound for pointer arithmetic): `constexpr`, a reference, a non-`volatile`
+/// `const`-qualified object (including `const`-element arrays and `const`
+/// structs/unions), or an array of unknown bound (`extern int arr[];`, whose
+/// bound becomes known at definition). Plain non-`const` known-bound globals
+/// (`int g;`, `extern int g;`) never become constant and must not disable
+/// memoisation across speculative trials (WP-4374).
 #[inline]
 fn may_become_constant(ast: &Ast, info: &VarInfo) -> bool {
     let q = ast.types.effective_quals(info.ty);
-    info.usable || (!q.is_volatile() && (info.is_const || q.is_const()))
+    info.usable
+        || (!q.is_volatile() && (info.is_const || q.is_const()))
+        || matches!(
+            ast.types.canonical_view(info.ty),
+            kiln_ast::types::TypeView::IncompleteArray(_)
+        )
 }
 
 /// CWG 3135 ([dcl.struct.bind]/7, C++26): the holding variable `r` of a

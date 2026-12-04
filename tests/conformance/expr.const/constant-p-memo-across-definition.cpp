@@ -347,3 +347,40 @@ constexpr int fib_nonconst(int n) {
 }
 static_assert(fib_nonconst(12) == 144);
 } // namespace m1_memo
+
+// 21. Forward-declared non-const arrays of unknown bound gain their bound at
+// definition (r5 H1: plain, memoised wrapper, thawed pointer, class-type).
+namespace h1_incomplete_array {
+extern int arr1[];
+constexpr bool g1() { return __builtin_constant_p((arr1 + 2) != nullptr); }
+constexpr bool before1 = g1();
+int arr1[] = {1, 2, 3};
+static_assert(before1 || !before1);
+static_assert(g1());
+
+extern int arr2[];
+constexpr bool g2() { return __builtin_constant_p((arr2 + 2) != nullptr); }
+constexpr int w2(int n) { return n == 0 ? (g2() ? 1 : 0) : w2(n - 1); }
+constexpr int before2 = w2(3);
+int arr2[] = {1, 2, 3};
+static_assert(before2 == 0 || before2 == 1);
+static_assert(w2(3) == 1);
+
+extern int arr3[];
+constexpr int *pa3 = arr3;
+constexpr bool g3() { return __builtin_constant_p((pa3 + 2) != nullptr); }
+constexpr bool before3 = g3();
+int arr3[] = {1, 2, 3};
+static_assert(before3 || !before3);
+static_assert(g3());
+
+struct C {
+  int x;
+};
+extern C arr4[];
+constexpr bool g4() { return __builtin_constant_p((arr4 + 2) != nullptr); }
+constexpr bool before4 = g4();
+C arr4[] = {{1}, {2}, {3}};
+static_assert(before4 || !before4);
+static_assert(g4());
+} // namespace h1_incomplete_array

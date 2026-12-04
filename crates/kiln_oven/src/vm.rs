@@ -1194,22 +1194,21 @@ impl Oven {
             Err((f, _)) => {
                 // Any NotConstant fault caught in a speculative trial
                 // (`__builtin_constant_p`, `__builtin_object_size`, or contract
-                // trials) that depends on a provisional potentially-constant
-                // global, a `flags::RESOLVING` placeholder, a
-                // mid-initialization union, or an undefined `constexpr` callee
-                // may change once those entities are defined later in the TU:
-                // suppress memoisation of enclosing calls via `no_memo` without
-                // perturbing `impure` / `Oven::impure_count` (WP-4374).
+                // trials) that depends on a provisional potentially-constant or
+                // incomplete-array global, a scalar `flags::RESOLVING`
+                // placeholder (aggregates use `Op::BindObject` / `GState::Bound`
+                // which already bumps `impure`, WP-1100), or an undefined
+                // `constexpr` callee may change once those entities are defined
+                // later in the TU: suppress memoisation of enclosing calls via
+                // `no_memo` without perturbing `impure` / `Oven::impure_count`
+                // (WP-4374).
                 let suppress_memo = self.run.has_provisional_const
                     || match f {
-                        Fault::Mem { p, .. } | Fault::Uninit { src: p, .. } => self
+                        Fault::Mem { p, .. } => self
                             .mem
                             .alloc_any(Ptr::decode(p))
                             .is_some_and(|a| a.flags & flags::RESOLVING != 0),
                         Fault::Callee(c) => self.func_state(c) == FState::Undefined,
-                        Fault::Union { active: None, .. } => {
-                            self.run.object.is_some() || self.run.nesting > 0
-                        }
                         _ => false,
                     };
                 if suppress_memo {
