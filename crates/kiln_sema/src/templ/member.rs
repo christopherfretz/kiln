@@ -111,11 +111,16 @@ impl Substituter<'_, '_, '_> {
         let ty = self.named_decl_ty(m, t, loc)?;
         let args = self.args(info.args, loc)?;
         let args = self.sema.ast.types.args(args).to_vec();
+        let defer = self.defers_inline_member_init(m);
         let mut ds = self.pattern_declspec(m, ty);
         // Static as a member, not as written.
         ds.storage = None;
+        if defer {
+            ds.inline = None;
+        }
         let mut dr = self.pattern_declarator(m, DeclaratorContext::Member)?;
-        if let Some(x) = self.sema.ast.decls.var(m)
+        if !defer
+            && let Some(x) = self.sema.ast.decls.var(m)
             && x.init.is_some()
         {
             dr.init_style = Some(x.spec.init_style());
@@ -128,7 +133,20 @@ impl Substituter<'_, '_, '_> {
             loc,
             range: kiln_source::Span::new(loc, loc),
         });
-        let Some(v) = self.sema.act_on_declarator(&ds, ty, &dr) else { return Err(SubstFail) };
+        let saved_defer = if defer {
+            std::mem::replace(&mut self.sema.inst.deferring_init, true)
+        } else {
+            self.sema.inst.deferring_init
+        };
+        let saved_var = self.sema.lambda_mangle.var;
+        let v = self.sema.act_on_declarator(&ds, ty, &dr);
+        self.sema.inst.deferring_init = saved_defer;
+        if defer {
+            // No initializer follows yet, so the variable is not a lambda
+            // numbering context for the members declared after it.
+            self.sema.lambda_mangle.var = saved_var;
+        }
+        let Some(v) = v else { return Err(SubstFail) };
         self.copy_begin_loc(m, v, ty);
         self.locals.insert(m, DeclOrPack::Decl(v));
         let pattern = self.sema.ast.first(m);
@@ -136,7 +154,13 @@ impl Substituter<'_, '_, '_> {
             self.sema.ast.templates.update_spec(i, |s| s.from = pattern);
         }
         self.class_attrs(v, m);
-        self.var_init(m, v)?;
+        if defer {
+            if self.sema.kind_of(v) == DeclKind::Var {
+                self.sema.inst.deferred_inits.insert(v);
+            }
+        } else {
+            self.var_init(m, v)?;
+        }
         Ok(v)
     }
 

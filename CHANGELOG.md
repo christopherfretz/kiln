@@ -25,6 +25,11 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
     qualifier and `using-decl` rows, with `specs()` identical across key modes
     and full PCH snapshot round-trip (`PCH: NO, BMI capsule: NO, BMI image: NO`).
 
+### Fixed (WP-4225)
+
+- Instantiating an out-of-line static data member definition applies its
+  alignment specifiers and records dependent lookups at the written operands.
+
 ### Fixed (WP-4178)
 
 - Counterfactual namespace and friend views (`FriendView::new`,
@@ -121,6 +126,51 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   and fixing silent omission of dynamic TLS initialization/destruction across
   translation units).
 - Zero PCH/BMI schema change.
+### Fixed (WP-4145, WP-4146, WP-4147)
+
+- Lambdas inside templates with constrained deduced trailing return types
+  (`-> C<typename T::X> auto` / `decltype(auto)`, generic or non-generic) now
+  keep their written placeholder constraint arguments through
+  `begin_lambda_body` (`sugared_proto`), recording exact `SpecRef` and keyed
+  `SubstRef` rows with zero `spec_misses` (WP-4146, also resolves WP-3964).
+- `Substituter::written_types_of` (and `instantiate_exception_spec`) now check
+  access in the function specialization's own context
+  (`friend_template_access_ctx`) and map each redeclaration's parameters onto
+  the specialization's, eliminating spurious `spec_misses` and access errors on
+  qualified friend function templates naming private members in trailing return
+  types or `noexcept` clauses (WP-4145).
+- Constructor mem-initializers naming dependent bases (`S() : T::Bx(1) {}`,
+  out-of-line definitions, template-ids, virtual bases, pack expansions, and
+  qualified `UnresolvedUsing` bases) now register their `PatternNode::Type` in
+  `resolve_written_mem_init` and substitute under `WrittenScope::after`,
+  recording exact `SpecRef` rows with zero `spec_misses` (WP-4147).
+### Fixed (WP-4175)
+
+- `Ast::is_member_spec_declaration` now excludes in-class static data members
+  (`!is_in_class_static`), so uninitialized in-class CWG 727 explicit
+  specializations of `constexpr` (and `inline`) static member variable
+  templates (`template<> constexpr int v<int>;`, `template<> static constexpr
+  int v<int>;`, `template<> inline const int cv<int>;`) are treated as in-class
+  definitions and diagnosed when lacking a required constant/const initializer
+  in C++17+ (and in C++14 for explicit `inline constexpr`), matching Clang 19
+  and 22. Inside class templates, `Substituter::member_explicit_var_spec`
+  defers `inline` (including C++17+ `constexpr`) specializations via
+  `defers_inline_member_init` / `deferred_inits` (`[temp.inst]/4`), so
+  dependent-type uninitialized specializations are accepted when unused and
+  diagnosed on first use.
+- Constant-expression uses of eagerly initialized static data members record
+  their point of instantiation on `MemberSpecInfo` so later explicit
+  specializations are diagnosed as specialization after instantiation, and
+  duplicate initializers on C++14 explicit specializations of in-class-initialized
+  `static constexpr` data members are diagnosed cleanly (`decl.rs` skips the
+  pre-C++17 missing-initializer check on out-of-line definitions).
+- `Cg::instantiated_var_def` now checks `Ast::is_var_definition` (or an
+  implicit specialization of an out-of-line member variable template
+  definition) rather than `v.init.is_some()`, so eagerly initialized pre-C++17
+  non-`inline` `static constexpr` members without an out-of-line definition
+  remain `available_externally` while uninitialized in-class `inline` CWG 727
+  variable template explicit specializations emit their `linkonce_odr`
+  definition. Zero PCH/BMI schema change.
 
 ### Fixed (WP-4156)
 ### Fixed (WP-4212)
