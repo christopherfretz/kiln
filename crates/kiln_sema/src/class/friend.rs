@@ -83,8 +83,8 @@ impl Sema<'_, '_> {
         scope: DeclId,
         found: DeclId,
     ) -> Option<FriendBindingRule> {
-        let namespace = self.ast.enclosing_namespace(scope);
-        let found = self.ast.enclosing_namespace(found);
+        let namespace = self.ast.enclosing_namespace_by_ctx(scope);
+        let found = self.ast.enclosing_namespace_by_ctx(found);
         if found == namespace {
             Some(FriendBindingRule::InnermostNamespace)
         } else {
