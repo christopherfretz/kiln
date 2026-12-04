@@ -1122,3 +1122,29 @@ fn dependent_base_lookup_matches_clang_19_and_22() {
         failures.join("\n")
     );
 }
+
+#[test]
+fn wp4350_wp4351_match_clang22_on_both_arches() {
+    let dir = corpus_dir();
+    let files = [
+        dir.join("lambda_in_member_requires_clause.cpp"),
+        dir.join("constrained_friend_member_qualifier.cpp"),
+    ];
+    for file in &files {
+        let src = std::fs::read_to_string(file).expect("read mangle test");
+        for &(triple, arch) in TRIPLES {
+            let Some(clang_syms) = clang_names_with("clang++-22", file, triple) else {
+                continue;
+            };
+            let clang_syms = clang_syms.expect("clang++-22 compile");
+            let kiln_syms = kiln_names_compat(&src, arch, 22).expect("kiln parse");
+            for sym in &clang_syms {
+                assert!(
+                    kiln_syms.contains(sym),
+                    "{} [{triple}] (clang-22): kiln missing {sym}",
+                    file.display()
+                );
+            }
+        }
+    }
+}

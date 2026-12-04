@@ -382,6 +382,48 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   `check-x86_64`, runs on pushes to `main` and to `land/**` branches; a pull
   request is gated by pushing its head commit to a `land/...` branch.
 
+### Fixed (WP-4386)
+
+- Hidden friend template requires-clauses naming enclosing classes (`WP-4386`):
+  - `Substituter::friend_function_template` no longer eagerly substitutes a
+    friend function template's associated constraints while the enclosing class
+    is still being instantiated (`[temp.friend]`, `[temp.constr.decl]`).
+    Instead, `Sema::constraints_name_enclosing` determines whether constraints
+    depend on an enclosing template parameter or enclosing templated class
+    (such as `sizeof(In)`, `sizeof(typename OutF::In)`, `sizeof(S)`,
+    `offsetof(In, y)`, type-constraints, lambda captures/template heads/default
+    arguments/bodies, `UnresolvedLookupExpr` qualifiers, and trailing
+    requires-clauses, preserving `-fclang-compat>=22` typedef-qualifier rules
+    from WP-4351) via a pure linear read-only AST walk without evaluating or instantiating them, and `Sema::ensure_friend_cmp_constraints`
+    lazily substitutes non-enclosing constraints only when redeclaration
+    matching actually encounters a prior candidate with non-identical
+    constraints.
+  - Matching clang 19 and clang 22, non-defining friend function templates
+    whose constraints reference an enclosing templated class or written
+    enclosing qualifier are diagnosed at class definition time, while defining
+    hidden friends defer constraint checking to use and preserve exact clang 19
+    and clang 22 Itanium mangling (`F` prefix and class prefix).
+  - Bumps PCH snapshot format version to 249 (transient `Sema::pending_friend_cmp`
+    changes `SCHEMA_HASH`); no BMI capsule or BMI image format change.
+
+### Fixed (WP-4350, WP-4351)
+
+- Lambda mangling in member requires-clauses (`WP-4350`):
+  - `Sema::lambda_numbering_context` now includes
+    `self.is_dependent_decl_context(ctx)` alongside
+    `in_non_alias_instantiation()` for namespace/class contexts (matching clang
+    `getCurrentMangleNumberContext`'s `Normal` rule), so lambdas written in a
+    member function's requires-clause (or `static_assert`) inside a class
+    template receive class mangling numbers (`UlvE_`) rather than `$_N`,
+    matching clang 19 and 22.
+- Constrained friend templates naming enclosing-class members (`WP-4351`):
+  - Constrained friend templates whose constraints only refer to non-dependent
+    enclosing-class members (syntactic qualifiers on resolved `DeclRefExpr` /
+    `TypeView::Elaborated` typedef/using aliases) mangle at namespace scope
+    under `-fclang-compat>=22` (matching clang 22), while dependent member
+    typedefs (`using TyT = T;`) remain enclosing-dependent and compat 19
+    preserves clang 19 mangling. No PCH/BMI format change.
+
 ### Fixed (WP-4255, WP-4256)
 
 - Partial-specialization template template parameter checks (`WP-4255`):

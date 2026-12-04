@@ -164,10 +164,21 @@ template <class T> struct Xt {
   template <class U> friend void mf5(U, Xt) requires C<T> {}
   template <class U> requires C<T> friend void mf6(U, Xt) {}
   template <class U> friend void mf7(U, Xt) requires C<U> && C<T> {}
+  template <class U> requires (sizeof(Xt) > 0) friend void mf8(Xt, U) {}
+};
+template <class T> struct OutF {
+  struct In {
+    int x;
+    template <class U> requires (sizeof(In) > 0) friend void mfi1(In, U) {}
+    template <class U> requires (sizeof(typename OutF::In) > 0) friend void mfi2(In, U) {}
+    template <class U> friend void mfi3(In, U) requires (sizeof(In) > 0) {}
+    friend void mfi4(In) requires (sizeof(In) > 0) {}
+  };
 };
 
 void use() {
-  mf1(1, Fs{}); mf2(1, Fs{}); mf3(1); Xt<int> xt; mf4(1, xt); mf5(1, xt); mf6(1, xt); mf7(1, xt);
+  mf1(1, Fs{}); mf2(1, Fs{}); mf3(1); Xt<int> xt; mf4(1, xt); mf5(1, xt); mf6(1, xt); mf7(1, xt); mf8(xt, 1);
+  OutF<int>::In ofi; mfi1(ofi, 1); mfi2(ofi, 1); mfi3(ofi, 1); mfi4(ofi);
   f1(1); f2(1); f3(1); f4(1); f5(1); f6<1>(); f7(1, 2.0); f7(); f8<S>(); f9<CS>(); f9<S>();
   f10(1); f11(1); f12(1); f13(1); f14(1, 2); f15(1); f16(CS<int>{}); f17(1); f18(1);
   f19(1, 2); f20(1, 2); f21(Q{}); f22(1); f23(2); f24(3); f25(4L); f26<3>(); f27(1, 'c');

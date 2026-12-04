@@ -304,6 +304,7 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// version 249 (batch50 on top of 248): new pragma diagnostic IDs
 /// (WP-4072: `parse_numeric_udl`, `parse_pragma_max_tokens_*`).
 /// WP-4096: the `-Wnon-c-typedef-for-linkage` diagnostic IDs.
+/// (WP-4386: transient `Sema::pending_friend_cmp`.)
 pub(crate) const FORMAT_VERSION: u32 = 249;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;

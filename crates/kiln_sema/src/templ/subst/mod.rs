@@ -202,11 +202,6 @@ pub struct Substituter<'s, 'a, 'sm> {
     /// ([stmt.expand], P1306R5), innermost last: what their
     /// `CXXExpansionSelectExpr`s become.
     pub(crate) expansions: Vec<crate::expansion::ExpansionElem>,
-    /// Set when a substituted level's argument (or the instantiated
-    /// class of an injected-class-name) was used: the substituted
-    /// construct names an enclosing template's parameter
-    /// ([temp.friend]/9; clang's `ConstraintRefersToContainingTemplateChecker`).
-    pub(crate) outer_used: std::cell::Cell<bool>,
     /// While the members of an outermost local class (and of its member
     /// classes) are declared: their complete-class contexts, default
     /// arguments, *noexcept-specifiers* and default member initializers,
@@ -323,7 +318,6 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             written_used: std::cell::RefCell::default(),
             written_guessed: std::cell::RefCell::default(),
             expansions: Vec::new(),
-            outer_used: std::cell::Cell::new(false),
             local_late: None,
             ci_rebuild: None,
             param_attrs_from: None,
@@ -819,11 +813,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             return ArgLookup::Retain(0x7fffu16.saturating_sub(hi - depth));
         }
         let types = &self.sema.ast.types;
-        let r = self.args.lookup(depth, index, |l, i| types.args(l).get(i).copied());
-        if !matches!(r, ArgLookup::Retain(_)) {
-            self.outer_used.set(true);
-        }
-        r
+        self.args.lookup(depth, index, |l, i| types.args(l).get(i).copied())
     }
 
     /// The associated declaration of level `depth` (the
