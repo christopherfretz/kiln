@@ -100,8 +100,15 @@ constexpr auto p_emp = &std::meta::extract<const std::array<int, 0>&>(r_emp);
 int main() {
   std::printf("%d %d %d\n", f_sum2<sp56.data()>(), f_sum2<sp66.data()>(),
               f_int_cnt<sp1.data()>() + f_int_cnt<sp3.data()>() - 1);
-  std::printf("%d %d %d %d %d\n", f_str_cnt<st1>(), f_str_cnt<st2>(), f_str_cnt<st3>(),
-              f_str_cnt<sv1>(), f_str_cnt<sv2>() + 1);
+  // st1 and st3 share one specialization (one counter): sequence the calls,
+  // since the evaluation order of function arguments is unspecified (GCC
+  // evaluates them right to left on x86_64).
+  int c1 = f_str_cnt<st1>();
+  int c2 = f_str_cnt<st2>();
+  int c3 = f_str_cnt<st3>();
+  int c4 = f_str_cnt<sv1>();
+  int c5 = f_str_cnt<sv2>() + 1;
+  std::printf("%d %d %d %d %d\n", c1, c2, c3, c4, c5);
   std::printf("%d %d %d %d %d %d\n", f_s<so_cls1>(), f_s<so_cls2>(), f_int_cnt<so_int1>(),
               f_int_cnt<so_int2>(), f_arr_ptr<so_arr1>(), f_arr_ptr<so_arr2>());
   std::printf("%d %d %d %d\n", f_s<ss1.data()>(), f_s<ss2.data()>(), f_int_cnt<&ss1.data()[1].y>(),
