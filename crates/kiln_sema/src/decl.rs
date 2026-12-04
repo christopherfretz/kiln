@@ -1908,9 +1908,10 @@ impl Sema<'_, '_> {
     /// `ty` wrapped in `ParenType` sugar for each pair of grouping
     /// parentheses of `d` around exactly `inside` chunks (clang's
     /// `DeclaratorChunk::Paren`, WP-191). Parentheses around no chunk (the
-    /// outermost type, `int (x)`) and around a function or array type
-    /// (`void (*f)(int)`, `int (*p)[3]`) get no node: clang's printer
-    /// shows neither, so the sugar would only cost a node.
+    /// outermost type, `int (x)`) and around an array type (`int (*p)[3]`)
+    /// get no node; parentheses around a function type (`void (*f)(int)`,
+    /// `void (S::*f)()`) keep `ParenType` sugar as in clang (WP-4238: affects
+    /// non-canonical instantiation-dependent alias/member-pointer mangling).
     fn declarator_parens(&mut self, mut ty: QualType, d: &Declarator, inside: usize) -> QualType {
         if inside == 0 {
             return ty;
@@ -1920,8 +1921,7 @@ impl Sema<'_, '_> {
                 continue;
             }
             let k = self.ast.types.kind(ty.ty());
-            if k == kiln_ast::types::TypeKind::Function
-                || k.is_array()
+            if k.is_array()
                 || k == kiln_ast::types::TypeKind::QualifiedArray
                 || self.is_error_type(ty)
             {
@@ -2586,8 +2586,20 @@ impl Sema<'_, '_> {
     /// for a namespace, `::` or a non-class type.
     fn member_pointer_class(&mut self, qual: &crate::using::Qualifier) -> Option<QualType> {
         match self.ast.types.nns_view(qual.nns) {
-            kiln_ast::types::Nns::Type { ty, .. } => {
-                (self.is_dependent_type(ty) || self.ast.types.as_record(ty).is_some()).then_some(ty)
+            kiln_ast::types::Nns::Type { prefix, ty, .. } => {
+                (self.is_dependent_type(ty) || self.ast.types.as_record(ty).is_some()).then(|| {
+                    if self.clang_compat >= 22
+                        && self.ast.types.kind(ty.ty()) == kiln_ast::types::TypeKind::Record
+                    {
+                        // Clang 22 keeps the written qualifier sugar on a
+                        // member-pointer's class type, making `T S::*`
+                        // non-canonical for instantiation-dependent alias
+                        // mangling (WP-4238).
+                        self.ast.types.elaborated(TagKeyword::None, prefix, ty)
+                    } else {
+                        ty
+                    }
+                })
             }
             kiln_ast::types::Nns::Identifier { prefix: Some(prefix), name } => {
                 Some(self.act_dependent_name(prefix, name, None, TagKeyword::None))
@@ -3897,8 +3909,13 @@ impl Sema<'_, '_> {
             return false;
         }
         // The type is named only when written through sugar (a typedef or
-        // a substituted parameter), as clang's `isa<FunctionType>`.
-        let direct = matches!(self.ast.types.view(ty.ty()), TypeView::Function(_));
+        // a substituted parameter), not declarator grouping parens
+        // (clang's `isa<FunctionType>` on the paren-stripped type).
+        let mut inner = ty;
+        while let TypeView::Paren(p) = self.ast.types.view(inner.ty()) {
+            inner = p;
+        }
+        let direct = matches!(self.ast.types.view(inner.ty()), TypeView::Function(_));
         let msg = self
             .diag(DiagId::sema_compound_qualified_function_type, loc)
             .arg(u8::from(reference))

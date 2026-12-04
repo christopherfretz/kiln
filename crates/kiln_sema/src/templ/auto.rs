@@ -437,6 +437,7 @@ impl Sema<'_, '_> {
                 | TypeView::LValueRef(p)
                 | TypeView::RValueRef(p)
                 | TypeView::IncompleteArray(p)
+                | TypeView::Paren(p)
                 | TypeView::MemberPointer { pointee: p, .. } => cur = p,
                 TypeView::ConstantArray(a) => cur = a.elem,
                 _ => return false,

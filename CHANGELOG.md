@@ -40,6 +40,32 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   template's trailing return type when the friend redeclares a template
   from an earlier opening of its namespace.
 
+### Fixed (WP-4238)
+
+- Itanium mangling now encodes dependent and instantiation-dependent
+  `noexcept(expr)` on function types as `DO <expr> E` in every C++ standard
+  mode (including C++11 and C++14, while keeping non-dependent `Do` gated to
+  C++17+ and preserving pre-C++17 canonical type identity), including inside
+  function pointers, references, member function pointers, direct function
+  parameters, return types, class template arguments (`Box<void()
+  noexcept(N)>`), and alias template arguments under `-fclang-compat=22`.
+- Redeclared function templates in C++11/14 whose parameter or return types
+  differ in exception specification (or redeclarations with different alias
+  sugar) now declare their specialization signature, call checks, return checks,
+  and mangling from the most recent valid non-friend declaration visible at the
+  point of specialization while instantiating the function body with the
+  definition's substituted parameter types, matching clang 19 and 22.
+- Itanium mangling now matches clang's `mangleType` canonicalization and
+  substitution rules for instantiation-dependent non-dependent alias templates
+  (such as `za(first<void(S::*)(), typename T::X>, void(S::*)())` and
+  `ze(first<Two<char>, typename T::X>, Two<char>)`): outer sugar is peeled
+  without re-canonicalizing, stopping at non-alias class-template
+  specializations so written arguments are mangled, while `ParenType` around
+  function declarators and written-qualifier sugar on `T S::*` are preserved
+  under `-fclang-compat=22`. This emits clang 22's `M1SFvvEMS1_FvvE` /
+  `3TwoIcES2_` under `-fclang-compat=22` and clang 19's `M1SFvvES3_` /
+  `3TwoIciES2_` under `-fclang-compat=19`. No PCH/BMI format change.
+
 ### Fixed (WP-4255, WP-4256)
 
 - Partial-specialization template template parameter checks (`WP-4255`):
