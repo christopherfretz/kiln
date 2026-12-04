@@ -1797,10 +1797,7 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
     /// diagnostics run before subsequent directives are lexed.
     fn lex_inner(&mut self, yield_markers: bool) -> Option<PpTok> {
         loop {
-            if yield_markers
-                && self.opts.parser_pragmas
-                && self.markers.iter().any(|m| matches!(m, Marker::Pragma { .. }))
-            {
+            if yield_markers && self.pragma_marker_queued() {
                 return None;
             }
             if self.in_directive
@@ -1872,12 +1869,7 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
                                 self.note_header_macro_read(s, true);
                             }
                             if phys_sol
-                                && (s == self.syms.module
-                                    || s == self.syms.import
-                                    || s == self.syms.export)
-                                && !self.disable_expand
-                                && self.opts.c.is_none()
-                                && self.opts.cxx20()
+                                && self.may_start_module_directive(s)
                                 && self.maybe_module_directive(t, s)
                             {
                                 continue;
@@ -1903,6 +1895,21 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
                 }
             }
         }
+    }
+
+    /// Whether a `#pragma` marker is queued for the parser (with
+    /// `PpOptions::parser_pragmas`), so [`Self::lex_inner`] yields it first.
+    fn pragma_marker_queued(&self) -> bool {
+        self.opts.parser_pragmas && self.markers.iter().any(|m| matches!(m, Marker::Pragma { .. }))
+    }
+
+    /// Whether identifier `s` at the start of a line can begin a C++20
+    /// `module`, `import` or `export` directive here.
+    fn may_start_module_directive(&self, s: Symbol) -> bool {
+        (s == self.syms.module || s == self.syms.import || s == self.syms.export)
+            && !self.disable_expand
+            && self.opts.c.is_none()
+            && self.opts.cxx20()
     }
 
     /// Lexes with macro expansion disabled (clang `LexUnexpandedToken`).
