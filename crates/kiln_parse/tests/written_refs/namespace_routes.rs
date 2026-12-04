@@ -875,3 +875,240 @@ namespace reopen {
         assert_eq!(rf_r.found, rf_second);
     });
 }
+
+fn assert_prev_chain_acyclic_to_first(ast: &Ast, d: DeclId) {
+    let mut seen = Vec::new();
+    let mut cur = d;
+    loop {
+        assert!(!seen.contains(&cur), "cycle in prev chain for {d:?}: {seen:?}");
+        seen.push(cur);
+        if let Some(p) = ast.prev(cur) {
+            cur = p;
+        } else {
+            assert_eq!(cur, ast.first(d), "prev chain of {d:?} did not end at first");
+            break;
+        }
+    }
+}
+
+#[test]
+fn wp4235_inline_namespace_qualified_redecls_and_routes() {
+    // WP-4235 H1: qualified out-of-line redeclarations/definitions via an outer
+    // namespace `L::` for every kind declared inside `L::inline namespace v1`
+    // take `v1` as their enclosing_namespace and preserve the `inline:L::v1`
+    // route step on subsequent qualified lookups.
+    let src = "\
+namespace L {
+  inline namespace v1 {
+    int f();
+    template <class T> int ft();
+    extern int iv;
+    template <class T> extern T tv;
+    struct S;
+    template <class T> struct TC;
+    enum E : int;
+    enum class SE : int;
+  }
+}
+int L::f() { return 1; }
+template <class T> int L::ft() { return 2; }
+int L::iv = 3;
+template <class T> T L::tv = T(4);
+struct L::S { int m; };
+template <class T> struct L::TC { T m; };
+enum L::E : int { e0 = 5 };
+enum class L::SE : int { se0 = 6 };
+int use_inline() {
+  L::S s{1};
+  L::TC<int> tc{2};
+  L::E e = L::e0;
+  L::SE se = L::SE::se0;
+  return L::f() + L::ft<int>() + L::iv + L::tv<int> + s.m + tc.m + int(e) + int(se);
+}
+";
+    with_ast(src, |ast, sm| {
+        let v1 = find_decl_at(ast, sm, 2, "v1", DeclKind::Namespace);
+        let pairs = [
+            (3, 13, "f", DeclKind::Function, 26),
+            (4, 14, "ft", DeclKind::FunctionTemplate, 26),
+            (5, 15, "iv", DeclKind::Var, 26),
+            (6, 16, "tv", DeclKind::VarTemplate, 26),
+            (7, 17, "S", DeclKind::CXXRecord, 22),
+            (8, 18, "TC", DeclKind::ClassTemplate, 23),
+            (9, 19, "E", DeclKind::Enum, 24),
+            (10, 20, "SE", DeclKind::Enum, 25),
+        ];
+        for (first_line, def_line, spelling, kind, use_line) in pairs {
+            let first = find_decl_at(ast, sm, first_line, spelling, kind);
+            let def = find_decl_at(ast, sm, def_line, spelling, kind);
+            assert_eq!(
+                ast.decls.lexical_ctx(def),
+                Some(ast.tu),
+                "{spelling}: lexical_ctx should be TU"
+            );
+            assert_eq!(ast.prev(def), Some(first), "{spelling}: prev should link to first");
+            assert_prev_chain_acyclic_to_first(ast, def);
+            assert_eq!(
+                ast.enclosing_namespace(def),
+                v1,
+                "{spelling}: enclosing_namespace should be inline namespace v1"
+            );
+            let r = only_route(ast, row(ast, sm, use_line, spelling));
+            qualified(ast, r, "L", &["inline:L::v1"]);
+            assert_eq!(r.found, def, "{spelling}: Route::found should be latest qualified def");
+        }
+    });
+}
+
+#[test]
+fn wp4235_block_extern_hidden_cross_fn_and_acyclic_prev() {
+    // WP-4235 H2 + category 3 invariants:
+    // - block-scope `extern` links to a hidden namespace-scope declaration;
+    // - block-scope decls across two different functions chain via `prev`;
+    // - first-ever block-scope `extern` var/fn has prev == None and
+    //   enclosing_namespace == innermost enclosing namespace;
+    // - `extern "C"` blocks act as lexical_ctx when present.
+    let src = "\
+namespace ns {
+  int hidden_v = 1;
+  void f1() {
+    int hidden_v = 2;
+    {
+      extern int hidden_v;
+      (void)hidden_v;
+    }
+    extern int cross_v;
+    void cross_fn();
+    (void)cross_v;
+    cross_fn();
+  }
+  void f2() {
+    extern int cross_v;
+    void cross_fn();
+    (void)cross_v;
+    cross_fn();
+  }
+  extern \"C\" int cf();
+}
+";
+    with_ast(src, |ast, sm| {
+        let ns = find_decl_at(ast, sm, 1, "ns", DeclKind::Namespace);
+        let f1 = find_decl_at(ast, sm, 3, "f1", DeclKind::Function);
+        let f2 = find_decl_at(ast, sm, 14, "f2", DeclKind::Function);
+
+        // Hidden outer namespace-scope `hidden_v`: block `extern int hidden_v;`
+        // links past the shadowing local `int hidden_v = 2;`.
+        let hidden_ns = find_decl_at(ast, sm, 2, "hidden_v", DeclKind::Var);
+        let hidden_blk = find_decl_at(ast, sm, 6, "hidden_v", DeclKind::Var);
+        assert_eq!(ast.decls.lexical_ctx(hidden_blk), Some(f1));
+        assert_eq!(ast.enclosing_namespace(hidden_blk), ns);
+        assert_eq!(ast.prev(hidden_blk), Some(hidden_ns));
+        assert_prev_chain_acyclic_to_first(ast, hidden_blk);
+
+        // Cross-function block-scope `extern` variable and function:
+        // first has prev == None, second has prev == first (in another function).
+        let cross_v1 = find_decl_at(ast, sm, 9, "cross_v", DeclKind::Var);
+        let cross_v2 = find_decl_at(ast, sm, 15, "cross_v", DeclKind::Var);
+        assert_eq!(ast.decls.lexical_ctx(cross_v1), Some(f1));
+        assert_eq!(ast.enclosing_namespace(cross_v1), ns);
+        assert_eq!(ast.prev(cross_v1), None);
+        assert_eq!(ast.decls.lexical_ctx(cross_v2), Some(f2));
+        assert_eq!(ast.enclosing_namespace(cross_v2), ns);
+        assert_eq!(ast.prev(cross_v2), Some(cross_v1));
+        assert_prev_chain_acyclic_to_first(ast, cross_v2);
+
+        let fn_first = find_decl_at(ast, sm, 10, "cross_fn", DeclKind::Function);
+        let fn_second = find_decl_at(ast, sm, 16, "cross_fn", DeclKind::Function);
+        assert_eq!(ast.decls.lexical_ctx(fn_first), Some(f1));
+        assert_eq!(ast.enclosing_namespace(fn_first), ns);
+        assert_eq!(ast.prev(fn_first), None);
+        assert_eq!(ast.decls.lexical_ctx(fn_second), Some(f2));
+        assert_eq!(ast.enclosing_namespace(fn_second), ns);
+        assert_eq!(ast.prev(fn_second), Some(fn_first));
+        assert_prev_chain_acyclic_to_first(ast, fn_second);
+
+        // `extern "C"` linkage-specification block is the lexical_ctx.
+        let cf = find_decl_at(ast, sm, 20, "cf", DeclKind::Function);
+        let lctx = ast.decls.lexical_ctx(cf).expect("cf has lexical_ctx");
+        assert_eq!(ast.decls.get(lctx).kind(), DeclKind::LinkageSpec);
+        assert_eq!(ast.enclosing_namespace(cf), ns);
+    });
+}
+
+#[test]
+fn wp4235_friend_class_existing_written_ref_and_hidden_first_decl() {
+    // WP-4235 category 2:
+    // - `friend struct FC;` / `friend struct ns::FC;` / `friend struct L::FC;`
+    //   for an already-declared class makes no new CXXRecord redeclaration,
+    //   and records a written_refs row resolving to the existing class.
+    // - `friend struct HiddenFirst;` when not yet declared introduces a class
+    //   in the enclosing namespace that is invisible to ordinary lookup until
+    //   declared there.
+    let ok_src = "\
+namespace ns {
+  struct FC;
+  inline namespace v1 {
+    struct InlineFC;
+  }
+  struct Host {
+    friend struct FC;
+    friend struct ns::FC;
+    friend struct ns::InlineFC;
+    friend struct HiddenFirst;
+  };
+  struct HiddenFirst {};
+  HiddenFirst after_decl;
+}
+";
+    with_ast(ok_src, |ast, sm| {
+        let ns = find_decl_at(ast, sm, 1, "ns", DeclKind::Namespace);
+        let fc = find_decl_at(ast, sm, 2, "FC", DeclKind::CXXRecord);
+        let inline_fc = find_decl_at(ast, sm, 4, "InlineFC", DeclKind::CXXRecord);
+        let host = find_decl_at(ast, sm, 6, "Host", DeclKind::CXXRecord);
+        let hidden_first = find_decl_at(ast, sm, 10, "HiddenFirst", DeclKind::CXXRecord);
+        let hidden_def = find_decl_at(ast, sm, 12, "HiddenFirst", DeclKind::CXXRecord);
+
+        // No new CXXRecord redeclaration for existing FC / InlineFC.
+        assert_eq!(ast.latest(fc), fc);
+        assert_eq!(ast.latest(inline_fc), inline_fc);
+
+        // Written refs on lines 7, 8, 9 resolve to the existing classes.
+        let r7 = row(ast, sm, 7, "FC");
+        assert_eq!(ast.written_refs.get(r7).entity, Some(fc));
+        let r8 = row(ast, sm, 8, "FC");
+        assert_eq!(ast.written_refs.get(r8).entity, Some(fc));
+        let route8 = only_route(ast, r8);
+        qualified(ast, route8, "ns", &[]);
+        assert_eq!(route8.found, fc);
+        let r9 = row(ast, sm, 9, "InlineFC");
+        assert_eq!(ast.written_refs.get(r9).entity, Some(inline_fc));
+        let route9 = only_route(ast, r9);
+        qualified(ast, route9, "ns", &["inline:ns::v1"]);
+        assert_eq!(route9.found, inline_fc);
+
+        // First-declared friend class lives in ns, lexical_ctx == Host, prev == None.
+        assert_eq!(ast.decls.lexical_ctx(hidden_first), Some(host));
+        assert_eq!(ast.prev(hidden_first), None);
+        assert_eq!(ast.enclosing_namespace(hidden_first), ns);
+        assert_eq!(ast.prev(hidden_def), Some(hidden_first));
+        assert_prev_chain_acyclic_to_first(ast, hidden_def);
+    });
+
+    // Ordinary lookup must NOT find `HiddenFirst` before its namespace-scope declaration.
+    let err_src = "\
+namespace ns {
+  struct Host {
+    friend struct HiddenFirst;
+  };
+  HiddenFirst before_decl;
+}
+";
+    with_ast_errors(err_src, 1, |ast, sm| {
+        let ns = find_decl_at(ast, sm, 1, "ns", DeclKind::Namespace);
+        let host = find_decl_at(ast, sm, 2, "Host", DeclKind::CXXRecord);
+        let hidden_first = find_decl_at(ast, sm, 3, "HiddenFirst", DeclKind::CXXRecord);
+        assert_eq!(ast.decls.lexical_ctx(hidden_first), Some(host));
+        assert_eq!(ast.enclosing_namespace(hidden_first), ns);
+        assert_eq!(ast.prev(hidden_first), None);
+    });
+}

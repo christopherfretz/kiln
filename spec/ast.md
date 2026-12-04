@@ -2063,32 +2063,52 @@ result; otherwise a file of N redeclarations of one entity is O(N²)
 
 **Context, predecessor, and namespace invariants on redeclarations (WP-4235):**
 
+- **Acyclic `prev` chains:** for every declaration `d`, following `Ast::prev`
+  always terminates, acyclic, at the entity's first declaration in the
+  translation unit (`Ast::first(d)`).
 - **Qualified redeclarations/definitions** written at file scope or in an
   enclosing namespace's opening (functions, variables, classes, opaque
-  enumerations, and templates of each): `DeclArena::lexical_ctx(d)` is the
-  opening where `d` is written (`TranslationUnit` or the enclosing namespace
-  opening); `Ast::prev(d)` is `Some(p)` naming the declaration `d` redeclares
-  (never `None`); and `Ast::enclosing_namespace(d)` is the entity's primary
-  namespace.
-- **Friend declarations** inside a class `C`: for a friend function or
-  non-dependent friend class template redeclaring an entity already declared in
-  its namespace, `DeclArena::lexical_ctx(d) == Some(C)`, `Ast::prev(d)` is the
-  earlier declaration, and `Ast::enclosing_namespace(d)` is the entity's
-  primary namespace. For a friend's first declaration (`friend int f();`,
-  `friend struct X;`, `template <class T> friend struct Y;`),
-  `DeclArena::lexical_ctx(d) == Some(C)` and `Ast::prev(d) == None` (a later
-  namespace-scope redeclaration links its `prev` back to it). For a
-  non-template friend class naming an already-declared class (`friend struct
-  FC;`), sema reuses the existing `CXXRecord` and emits only a
-  `DeclKind::Friend` in `C` (`ctx == Some(C)`) targeting that record type.
-- **Block-scope function declarations and `extern` variable declarations:**
-  `DeclArena::lexical_ctx(d)` is the enclosing function (never a namespace
-  opening or `TranslationUnit`), `Ast::enclosing_namespace(d)` is the enclosing
-  primary namespace, and `Ast::prev(d)` is the visible namespace-scope
-  declaration if any, else `None`.
+  enumerations, and templates of each — including when the entity lives in an
+  inline namespace of the qualifier, e.g. `int L::iv = 3;` for `L::v1::iv`):
+  `DeclArena::lexical_ctx(d)` is the enclosing lexical declaration context
+  where `d` is written (`TranslationUnit`, the enclosing namespace opening, or
+  an enclosing `extern "C"` `LinkageSpec` block); `Ast::prev(d)` is `Some(p)`
+  naming the declaration `d` redeclares (never `None`); and
+  `Ast::enclosing_namespace(d)` is the entity's own primary namespace (the
+  inline namespace `v1` when the entity is declared in an inline namespace).
+- **Friend declarations** inside a class `C`:
+  - For a friend function or non-dependent friend class template redeclaring
+    an entity already declared in its namespace,
+    `DeclArena::lexical_ctx(d) == Some(C)`, `Ast::prev(d)` is the earlier
+    declaration, and `Ast::enclosing_namespace(d)` is the entity's primary
+    namespace.
+  - For a friend's first declaration (`friend int f();`, `friend struct X;`,
+    `template <class T> friend struct Y;`), `DeclArena::lexical_ctx(d) == Some(C)`
+    and `Ast::prev(d) == None`; it declares a new entity in the innermost
+    enclosing non-class scope (`Ast::enclosing_namespace(d)`), invisible to
+    ordinary lookup until declared at namespace scope (a later namespace-scope
+    redeclaration links its `prev` back to it).
+  - For a non-template friend class naming an already-declared class
+    (`friend struct FC;`, `friend struct ns::FC;`), sema makes no new class
+    redeclaration: it reuses the existing `CXXRecord`, emits only a
+    `DeclKind::Friend` in `C` (`ctx == Some(C)`) targeting that record type,
+    and records a `written_refs` row on the written `FC` resolving to the
+    existing class (with its qualified route when qualified, just like any
+    other use).
+- **Block-scope function declarations and `extern` variable declarations**
+  (`[dcl.meaning.general]/3.5`, `[basic.link]/6`):
+  `DeclArena::lexical_ctx(d)` is the enclosing function (or an enclosing
+  `extern "C"` `LinkageSpec` block inside it; never a namespace opening or
+  `TranslationUnit`). `Ast::enclosing_namespace(d)` is the innermost enclosing
+  primary namespace (including when `d` is the entity's first declaration in
+  the translation unit). `Ast::prev(d)` is the most recent earlier declaration
+  of the same entity per `[basic.link]`, which may be hidden by an intervening
+  local declaration or may be a block-scope declaration in a different
+  function; when no earlier declaration exists, `Ast::prev(d) == None`.
 - **Reopened namespaces:** for a redeclaration `d` in a subsequent opening `O`
-  of namespace `N`, `DeclArena::lexical_ctx(d) == Some(O)`, `Ast::prev(d)`
-  links to the prior declaration, and
+  of namespace `N`, `DeclArena::lexical_ctx(d)` is `Some(O)` (or an enclosing
+  `extern "C"` `LinkageSpec` block inside `O`), `Ast::prev(d)` links to the
+  prior declaration, and
   `Ast::enclosing_namespace(O) == Ast::enclosing_namespace(d) == Ast::first(N)`.
   Tested in `crates/kiln_parse/tests/written_refs/namespace_routes.rs`
   (`wp4235_*`).
@@ -9941,11 +9961,13 @@ function declaration). Specifically, after the redeclaration forms of
 
 - After a **qualified redeclaration or definition** at file scope or in an
   enclosing namespace's opening (functions, variables, classes, opaque
-  enumerations, and templates of each — including qualified variable
-  template-ids whose `DeclRefExtra::found_decl` names the canonical template),
-  both qualified lookup into the namespace and unqualified lookup inside it
-  report the **latest visible redeclaration** in the namespace's lookup table
-  (the qualified redeclaration/definition itself).
+  enumerations, and templates of each — including entities inside an inline
+  namespace of the qualifier and qualified variable template-ids whose
+  `DeclRefExtra::found_decl` names the canonical template), qualified lookup
+  into the namespace (and, for function names, unqualified lookup inside it)
+  reports the **latest visible redeclaration** in the entity's namespace lookup
+  table at the lookup point (whether the qualified definition itself or a later
+  redeclaration), preserving any inline-namespace route step (`L -> v1 -> x`).
 - After a **friend redeclaration** of an already-declared namespace-scope
   entity (`friend int f();`), both ordinary and qualified lookup report the
   **earlier namespace-scope declaration** (the friend redeclaration does not

@@ -3656,6 +3656,26 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// When a qualified declaration (`L::x`) redeclares an entity inside an
+    /// inline namespace of `L` (`L::v1::x`), its semantic context is that
+    /// inline namespace (matching clang), while `note_written_ns` /
+    /// `set_decl_qualifier` still records the written qualifier `L` (WP-4235).
+    fn redecl_inline_ns_ctx(&self, ctx: DeclId, qualified: bool, prev: Option<DeclId>) -> DeclId {
+        match prev.and_then(|p| self.ast.decls.get(p).ctx()) {
+            Some(pctx)
+                if qualified
+                    && matches!(
+                        self.kind_of(ctx),
+                        DeclKind::Namespace | DeclKind::TranslationUnit
+                    )
+                    && self.ast.primary_context(pctx) != self.ast.primary_context(ctx) =>
+            {
+                pctx
+            }
+            _ => ctx,
+        }
+    }
+
     /// The context an unqualified declaration in the current scope
     /// belongs to: [`Sema::ctx`], except in a block scope whose context
     /// is still a class, the compound statement of a GNU statement
@@ -7001,23 +7021,7 @@ impl Sema<'_, '_> {
             prev_ok = None;
             invalid_redecl = true;
         }
-        // When a qualified declaration (`N::peek`) redeclares an entity inside
-        // an inline namespace of `N` (`N::I::peek`), its semantic context is
-        // that inline namespace (matching clang `CheckFunctionDeclaration`),
-        // while `note_written_ns` still records the written qualifier `N`.
-        let decl_ctx = match prev_ok.and_then(|p| self.ast.decls.get(p).ctx()) {
-            Some(pctx)
-                if d.qualifier.is_some()
-                    && matches!(
-                        self.kind_of(ctx),
-                        DeclKind::Namespace | DeclKind::TranslationUnit
-                    )
-                    && self.ast.primary_context(pctx) != self.ast.primary_context(ctx) =>
-            {
-                pctx
-            }
-            _ => ctx,
-        };
+        let decl_ctx = self.redecl_inline_ns_ctx(ctx, d.qualifier.is_some(), prev_ok);
         let mut h = DeclHead::new(decl_ctx, dname, d.name_loc());
         h.lexical = Some(lexical);
         if friend {
@@ -8914,7 +8918,8 @@ impl Sema<'_, '_> {
         {
             spec = spec.with_constinit(false);
         }
-        let mut h = DeclHead::new(ctx, DeclName::ident(name), d.name_loc())
+        let decl_ctx = self.redecl_inline_ns_ctx(ctx, d.qualifier.is_some(), prev_ok);
+        let mut h = DeclHead::new(decl_ctx, DeclName::ident(name), d.name_loc())
             .misc(DeclMisc::new().with_name_independent(independent));
         h.lexical = Some(lexical);
         self.mark_pattern_next();
@@ -12063,7 +12068,8 @@ impl Sema<'_, '_> {
                 .or_else(|| self.hidden_local_friend_tag(ctx, n, keyword));
         }
         let dname = name.map_or(DeclName::EMPTY, |n| DeclName::ident(n.0));
-        let mut h = DeclHead::new(ctx, dname, name.map_or(loc, |n| n.1));
+        let decl_ctx = self.redecl_inline_ns_ctx(ctx, qualifier.is_some(), prev);
+        let mut h = DeclHead::new(decl_ctx, dname, name.map_or(loc, |n| n.1));
         if redefined || unnamed_template {
             h = h.flags(DeclFlags::INVALID); // ledger: born invalid
         }
