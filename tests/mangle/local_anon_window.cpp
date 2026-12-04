@@ -202,6 +202,58 @@ template <class T> int row28_nsdmi_calls_member_class() {
   return L{}.g();
 }
 
+// Row 28, MED-2: `constexpr` local methods instantiated on use from `L`'s
+// NSDMI (declared after or before the NSDMI, on a nested class, or used in
+// constant evaluation inside `g()`) are still seeded in `local_methods` so
+// earlier pins are dropped (`Ut_` for the method and its callees).
+template <class T> constexpr int deep_ce(T) { return 7; }
+template <class T> constexpr int mid_ce(T x) { return deep_ce(x) + 1; }
+
+template <class T> int row28_nsdmi_constexpr_after() {
+  typedef struct {
+    int a = init();
+    constexpr int init() { return mid_ce(this); }
+    int g() { return a; }
+  } L;
+  return L{}.g();
+}
+
+template <class T> int row28_nsdmi_constexpr_before() {
+  typedef struct {
+    constexpr int init() { return mid_ce(this); }
+    int a = init();
+    int g() { return a; }
+  } L;
+  return L{}.g();
+}
+
+template <class T> int row28_nsdmi_constexpr_nested() {
+  typedef struct {
+    struct M {
+      constexpr int m() const { return mid_ce(this); }
+    };
+    int a = M{}.m();
+    int g() { return a; }
+  } L;
+  return L{}.g();
+}
+
+template <class T> int row28_nsdmi_constexpr_eval_in_g() {
+  typedef struct {
+    struct M {
+      constexpr int m() const { return mid_ce(this); }
+    };
+    int a = init();
+    constexpr int init() const { return mid_ce(this); }
+    int g() {
+      constexpr M m{};
+      constexpr int k = m.m();
+      return a + k;
+    }
+  } L;
+  return L{}.g();
+}
+
 // Row 32 & 33: nested `L2` inside `L1::g` -> `L2::k` and `one(*this)` suppress
 // both `L1` and `L2`; `two(x)` after `L2`'s typedef suppresses `L1` only.
 template <class T> int row32_33_nested_windows() {
@@ -313,6 +365,10 @@ int use_all() {
          row27_default_arg<int>() + row28_31_nsdmi_and_members<int>() +
          row28_nsdmi_calls_method<int>() +
          row28_nsdmi_calls_member_class<int>() +
+         row28_nsdmi_constexpr_after<int>() +
+         row28_nsdmi_constexpr_before<int>() +
+         row28_nsdmi_constexpr_nested<int>() +
+         row28_nsdmi_constexpr_eval_in_g<int>() +
          row32_33_nested_windows<int>() + row34_per_instance<int>() +
          row35_rec<0>(0) + ct.mf() + CT<int>::smf<int>() + ml.g() +
          row36_in_lambda<int>() + row37_ns_gl(1) + row39_union<int>() +
