@@ -7,8 +7,12 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use kiln_ast::decl::DeclKind;
+use kiln_ast::lookup::LookupKind;
 use kiln_ast::names::DeclName;
-use kiln_ast::ns_lookup::{NewNs, NsCounterfactual, NsRef, lookup_in_namespace};
+use kiln_ast::ns_lookup::{
+    DeclarativeOwnership, DeclarativeSpelling, NamespaceLookupAt, NewNs, NsCounterfactual, NsRef,
+    lookup_in_namespace,
+};
 use kiln_ast::written_refs::{RefRole, WrittenRefId};
 use kiln_ast::{Ast, DeclId};
 use kiln_driver::exact_path::{
@@ -632,7 +636,7 @@ fn wp_4392_keeps_unqualified_explicit_specializations_in_inline_parents() {
 }
 
 #[test]
-fn wp_4392_checks_the_written_specialization_instead_of_its_instantiation() {
+fn unqualified_inline_parent_instantiation_can_reuse_a_specialization() {
     let src = concat!(
         "namespace N { inline namespace I { template<class T> struct C {}; }\n",
         "template<> struct C<int>;\n",
@@ -645,62 +649,306 @@ fn wp_4392_checks_the_written_specialization_instead_of_its_instantiation() {
         let session =
             RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
         let target = NsRef::Real(ast.tu);
-        let mut names = src.match_indices("C<int>").map(|(at, _)| row(fe, at, RefRole::SpecTarget));
-        for r in names.by_ref().take(2) {
+        for (at, _) in src.match_indices("C<int>") {
+            let r = row(fe, at, RefRole::SpecTarget);
             assert_eq!(respell_admissible(&session, r, 0, target, false), Ok(Vec::new()));
         }
-        let inst = names.next().unwrap();
-        assert_eq!(
-            respell_admissible(&session, inst, 0, target, false),
-            Err(RequalReason::QualifierUnstable)
-        );
     });
 }
 
 #[test]
-fn wp_4392_refuses_nonportable_qualification_through_the_inline_parent() {
-    // Clang 19/22 accept these added qualifications. GCC 16 rejects them.
-    for (src, needle) in [
+fn keeps_partial_specializations_and_instantiations_in_inline_parents() {
+    let src = concat!(
+        "namespace N { inline namespace I { inline namespace J {\n",
+        "template<class T> struct C {}; template<class T> int v = 0;\n",
+        "template<class T> int f(T) { return 0; }\n",
+        "} } }\n",
+        "namespace N {\n",
+        "template<class T> struct C<T*> {}; template<class T> int v<T*> = 1;\n",
+        "extern template struct C<short>; template struct C<long>;\n",
+        "extern template int v<short>; template int v<long>;\n",
+        "extern template int f(short); template int f(long);\n",
+        "}\n",
+    );
+    parse(src, |fe, _, _| {
+        let ast = fe.ast;
+        let session =
+            RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+        for token in
+            ["C<T*>", "v<T*>", "C<short>", "C<long>", "v<short>", "v<long>", "f(short)", "f(long)"]
+        {
+            let r = row(fe, src.find(token).unwrap(), RefRole::SpecTarget);
+            assert_eq!(
+                respell_admissible(&session, r, 0, NsRef::Real(ast.tu), false),
+                Ok(Vec::new()),
+                "{token}"
+            );
+        }
+    });
+}
+
+#[test]
+fn ownership_requires_an_inline_path_at_every_step() {
+    let src = concat!(
+        "namespace N {\n",
+        "inline namespace I { inline namespace J { template<class> struct Inline {}; void own_site(); } }\n",
+        "namespace O { template<class> struct Ordinary {};\n",
+        "inline namespace V { template<class> struct BehindOrdinary {}; } }\n",
+        "namespace M { void inner_site(); }\n",
+        "using namespace O;\n",
+        "void site();\n",
+        "}\n",
+    );
+    parse(src, |fe, _, _| {
+        let ast = fe.ast;
+        let parent = ns(ast, &["N"]);
+        let at = ast.decls.get(lookup(ast, parent, "site")).loc();
+        let view = NamespaceLookupAt::new(ast, fe.sm, &NsCounterfactual::NONE).unwrap();
+        for (scope, name, owns) in [
+            (&["N", "I", "J"][..], "Inline", true),
+            (&["N", "O"][..], "Ordinary", false),
+            (&["N", "O", "V"][..], "BehindOrdinary", false),
+        ] {
+            let entity = lookup(ast, ns(ast, scope), name);
+            assert_eq!(
+                view.owns_at(
+                    at,
+                    parent,
+                    None,
+                    entity,
+                    LookupKind::Ordinary,
+                    DeclarativeSpelling::KeepUnqualifiedSpecialization,
+                ),
+                Ok(owns),
+                "{name}"
+            );
+        }
+        let sibling = ns(ast, &["N", "M"]);
+        let at = ast.decls.get(lookup(ast, sibling, "inner_site")).loc();
+        let entity = lookup(ast, ns(ast, &["N", "I", "J"]), "Inline");
+        assert_eq!(
+            view.owns_at(
+                at,
+                sibling,
+                None,
+                entity,
+                LookupKind::Ordinary,
+                DeclarativeSpelling::KeepUnqualifiedSpecialization,
+            ),
+            Ok(false),
+            "the inline set of the enclosing namespace cannot own the template in its sibling"
+        );
+        let lexical_owner = ns(ast, &["N", "I", "J"]);
+        let inside = ast.decls.get(lookup(ast, lexical_owner, "own_site")).loc();
+        let qualified = DeclarativeSpelling::QualifiedSpecialization { rooted: false };
+        for (loc, here, want) in [
+            (at, sibling, DeclarativeOwnership::Unowned),
+            (inside, lexical_owner, DeclarativeOwnership::SemanticNamespaceOnly),
+        ] {
+            assert_eq!(
+                view.declarative_ownership_at(
+                    loc,
+                    here,
+                    Some(NsRef::Real(parent)),
+                    entity,
+                    LookupKind::Ordinary,
+                    qualified,
+                ),
+                Ok(want)
+            );
+        }
+    });
+}
+
+#[test]
+fn gcc_portability_refuses_rooted_class_and_enum_definition_heads() {
+    for (declaration, definition) in [
+        ("struct S;", "struct N::S {};"),
+        ("template<class T> struct C;", "template<class T> struct N::C {};"),
+        ("enum class E : int;", "enum class N::E : int {};"),
+        ("struct A { struct B; };", "struct N::A::B {};"),
         (
-            "namespace N { inline namespace I { template<class> struct C {}; } \
-             template<> struct C<int> {}; }",
-            "C<int>",
+            "template<class T> struct C { template<class U> struct D; };",
+            "template<class T> template<class U> struct N::C<T>::D {};",
         ),
         (
-            "namespace N { inline namespace I { template<class> int v = 0; } \
-             template<> int v<int> = 7; }",
-            "v<int>",
+            "template<class T> struct C { template<class U> struct D; };",
+            "template<> template<> struct N::C<int>::D<int> {};",
         ),
+        ("template<class T> struct C { struct D; };", "template<> struct N::C<int>::D {};"),
     ] {
-        parse(src, |fe, _, _| {
+        let src = format!("namespace N {{ {declaration} }}\n{definition}");
+        parse(&src, |fe, _, _| {
             let ast = fe.ast;
-            let r = row(fe, src.rfind(needle).unwrap(), RefRole::SpecTarget);
-            let target = NsRef::Real(ns(ast, &["N"]));
+            let r = row(fe, src.find("N::").unwrap(), RefRole::Nns);
             let session =
                 RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
-            for rooted in [false, true] {
+            assert_eq!(respell_admissible(&session, r, 0, NsRef::Real(ast.tu), false), Ok(vec![]));
+            assert_eq!(
+                respell_admissible(&session, r, 0, NsRef::Real(ast.tu), true),
+                Err(RequalReason::GccPortability),
+                "{definition}"
+            );
+            assert_eq!(
+                requal_admissible(&session, r, NsRef::Real(ast.tu), true),
+                Err(RequalReason::GccPortability),
+                "{definition}"
+            );
+        });
+    }
+}
+
+#[test]
+fn qualified_templates_in_an_inline_child_report_gcc_portability() {
+    let src = concat!(
+        "namespace N { inline namespace I {\n",
+        "template<class> struct C {}; template<class> int v = 0;\n",
+        "template<class T> int f(T) { return 0; }\n",
+        "template<> struct N::C<int> {}; template<class T> struct N::C<T*> {};\n",
+        "template<> int N::v<int> = 1; template<class T> int N::v<T*> = 2;\n",
+        "template<> int N::f<int>(int) { return 3; }\n",
+        "template int N::f<short>(short); extern template int N::f<long>(long);\n",
+        "template struct N::C<short>; extern template struct N::C<long>;\n",
+        "template int N::v<short>; extern template int N::v<long>;\n",
+        "} }\n",
+    );
+    parse(src, |fe, _, _| {
+        let ast = fe.ast;
+        let session =
+            RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+        for (at, _) in src.match_indices("N::") {
+            let r = row(fe, at + "N::".len(), RefRole::SpecTarget);
+            let reason =
+                if src[at..].starts_with("N::C<short>") || src[at..].starts_with("N::C<long>") {
+                    RequalReason::QualifierUnstable
+                } else {
+                    RequalReason::GccPortability
+                };
+            assert_eq!(
+                respell_admissible(&session, r, 0, NsRef::Real(ast.tu), false),
+                Err(reason),
+                "{}",
+                &src[at..]
+            );
+        }
+    });
+}
+
+#[test]
+fn gcc_portability_allows_a_rooted_instantiation_of_an_existing_specialization() {
+    let src = "namespace N { template<class> struct C {}; template<> struct C<int> {}; }\n\
+               template struct ::N::C<int>;";
+    parse(src, |fe, _, _| {
+        let ast = fe.ast;
+        let session =
+            RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+        for r in [
+            row(fe, src.rfind("N::").unwrap(), RefRole::Nns),
+            row(fe, src.rfind("C<int>").unwrap(), RefRole::SpecTarget),
+        ] {
+            assert_eq!(respell_admissible(&session, r, 0, NsRef::Real(ast.tu), false), Ok(vec![]));
+        }
+    });
+}
+
+#[test]
+fn gcc_portability_allows_qualified_class_specialization_declarations() {
+    for (declaration, token) in [
+        ("template<> struct ::N::C<int>;", "C<int>"),
+        ("template<class T> struct ::N::C<T*>;", "C<T*>"),
+        ("namespace N { template<> struct N::C<int>; }", "C<int>"),
+    ] {
+        let src = format!("namespace N {{ template<class> struct C {{}}; }}\n{declaration}");
+        parse(&src, |fe, _, _| {
+            let ast = fe.ast;
+            let target = NsRef::Real(ns(ast, &["N"]));
+            let r = row(fe, src.find(token).unwrap(), RefRole::SpecTarget);
+            let session =
+                RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+            assert_eq!(
+                respell_admissible(&session, r, 0, NsRef::Real(ast.tu), false),
+                Ok(Vec::new()),
+                "{declaration}"
+            );
+            let rooted = declaration.contains("::N");
+            let path = respell_admissible(&session, r, 1, target, rooted).unwrap();
+            assert_eq!(spell(ast, &path, rooted), if rooted { "::N::" } else { "N::" });
+        });
+    }
+}
+
+#[test]
+fn gcc_portability_refusals_apply_to_direct_and_inline_owners() {
+    // Clang 19/22 accept these added qualifications. GCC 16 rejects them.
+    for inline in [false, true] {
+        let primary = "template<class> struct C {}; template<class> int v = 0;";
+        let decls =
+            if inline { format!("inline namespace I {{ {primary} }}") } else { primary.into() };
+        let src = format!(
+            "namespace N {{ {decls} \
+             template<> struct C<int> {{}}; template<class T> struct C<T*> {{}}; \
+             template<> int v<int> = 7; template<class T> int v<T*> = 7; \
+             template int v<short>; extern template int v<long>; }}"
+        );
+        parse(&src, |fe, _, _| {
+            let target = NsRef::Real(ns(fe.ast, &["N"]));
+            let session =
+                RequalSession::new(fe.ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+            for token in ["C<int>", "C<T*>", "v<int>", "v<T*>", "v<short>", "v<long>"] {
+                let r = row(fe, src.find(token).unwrap(), RefRole::SpecTarget);
+                for rooted in [false, true] {
+                    assert_eq!(
+                        respell_admissible(&session, r, 0, target, rooted),
+                        Err(RequalReason::GccPortability),
+                        "{token}, inline={inline}, rooted={rooted}"
+                    );
+                }
+            }
+        });
+        let src = format!(
+            "namespace N {{ {decls} }} \
+             template<> struct N::C<int> {{}}; template<class T> struct N::C<T*> {{}}; \
+             template struct N::C<short>; template<> int N::v<int> = 7;"
+        );
+        parse(&src, |fe, _, _| {
+            let target = NsRef::Real(ns(fe.ast, &["N"]));
+            let session =
+                RequalSession::new(fe.ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+            for (token, portable_root) in
+                [("C<int>", false), ("C<T*>", false), ("C<short>", true), ("v<int>", true)]
+            {
+                let r = row(fe, src.find(token).unwrap(), RefRole::SpecTarget);
+                assert!(respell_admissible(&session, r, 1, target, false).is_ok());
                 assert_eq!(
-                    respell_admissible(&session, r, 0, target, rooted),
-                    Err(RequalReason::QualifierUnstable),
-                    "{src}, rooted={rooted}"
+                    respell_admissible(&session, r, 1, target, true).map(|_| ()),
+                    if portable_root { Ok(()) } else { Err(RequalReason::GccPortability) },
+                    "{token}, inline={inline}"
                 );
             }
         });
     }
 
-    let src = "namespace N { inline namespace I { template<class> struct C {}; } } \
-               template<> struct N::I::C<int> {};";
+    let src = concat!(
+        "namespace N { inline namespace I { template<class> struct C {}; } }\n",
+        "template<> struct N::I::C<int> {};\n",
+        "template<> struct ::N::C<char> {};\n",
+    );
     parse(src, |fe, _, _| {
         let ast = fe.ast;
-        let r = row(fe, src.rfind("C<int>").unwrap(), RefRole::SpecTarget);
         let target = NsRef::Real(ns(ast, &["N"]));
         let session =
             RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
-        let components = respell_admissible(&session, r, 2, target, false).unwrap();
-        assert_eq!(spell(ast, &components, false), "N::");
+        let full = row(fe, src.find("C<int>").unwrap(), RefRole::SpecTarget);
+        let path = respell_admissible(&session, full, 2, target, false).unwrap();
+        assert_eq!(spell(ast, &path, false), "N::");
         assert_eq!(
-            respell_admissible(&session, r, 2, target, true),
-            Err(RequalReason::QualifierUnstable)
+            respell_admissible(&session, full, 2, target, true),
+            Err(RequalReason::GccPortability)
+        );
+        let rooted = row(fe, src.find("C<char>").unwrap(), RefRole::SpecTarget);
+        assert_eq!(
+            respell_admissible(&session, rooted, 0, NsRef::Real(ast.tu), false),
+            Err(RequalReason::GccPortability)
         );
     });
 }

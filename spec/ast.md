@@ -2682,14 +2682,28 @@ set. A using-directive can make a name visible without making it
 available for a redeclaration there. The lexical namespace of a
 qualified redeclaration or specialization must also enclose the named
 namespace. An unqualified redeclaration must name a member of its own
-namespace. A kept unqualified explicit specialization can name a
-primary template in that namespace's inline set (WP-4392). Qualified
-explicit specializations through an inline parent must use a non-rooted
-qualifier for a class, and must name a namespace distinct from the
-lexical namespace for a class or variable. These restrictions cover
-forms accepted by Clang and rejected by GCC.
-These checks can also give `QualifierUnstable`. Dependent
-names, class-member paths, and source forms without sufficient lookup
+namespace. A kept unqualified full or partial specialization or explicit
+instantiation can name a primary template in that namespace's inline set.
+Each intervening namespace must be inline. A using-directive cannot
+establish this ownership. These checks can give `QualifierUnstable`.
+
+The query returns `GccPortability` for a rooted class-head or enum-head
+name in a definition, including a template definition or specialization
+and a query on a prefix of a nested head. A class specialization
+definition also refuses a qualifier that names the lexical namespace.
+A declaration without a body can retain either qualification when its
+lookup and ownership checks pass. A qualified
+variable-template specialization or instantiation that names the lexical
+namespace gives the same reason. When a qualified specialization or
+function or variable instantiation names an enclosing inline parent, the query reports
+`GccPortability` if the parent directly or through inline namespaces holds
+the template and the site encloses the template's semantic namespace.
+GCC 16.1 checks enclosure against the namespace written in the qualifier.
+An explicit class instantiation through that parent still gives `QualifierUnstable`.
+These checks apply to both direct ownership and ownership through inline
+namespaces (WP-4404).
+
+Dependent names, class-member paths, and source forms without sufficient lookup
 evidence are refused. A recorded associated set can affect a call even
 when ordinary lookup supplied the winner. The query also refuses a
 rewrite that could enable ADL and did not originally have an associated

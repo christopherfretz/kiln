@@ -8,7 +8,8 @@ use kiln_ast::decl::{DeclFlags, DeclKind};
 use kiln_ast::lookup::{LookupKind, NsLookupResult};
 use kiln_ast::names::DeclName;
 use kiln_ast::ns_lookup::{
-    DeclarativeSpelling, NamespaceLookupAt, NsCounterfactual, NsRef, NsViewError, RequalTag,
+    DeclarativeOwnership, DeclarativeSpelling, NamespaceLookupAt, NsCounterfactual, NsRef,
+    NsViewError, RequalTag,
 };
 use kiln_ast::ns_placement::PlacementIndex;
 use kiln_ast::templates::SpecKind;
@@ -173,7 +174,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
 
     /// The raw edit must preserve trivia through the terminal of the same
     /// written name even when the requested lookup is for a prefix row.
-    fn written_terminal(&self, mut id: WrittenRefId) -> &WrittenRef {
+    fn written_terminal(&self, mut id: WrittenRefId) -> WrittenRefId {
         let refs = &self.ast.written_refs;
         let successors = self.qualifier_successors.get_or_init(|| {
             let mut successors = vec![None; refs.len()];
@@ -192,7 +193,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         while let Some(next) = successors[id.index()] {
             id = next;
         }
-        refs.get(id)
+        id
     }
 }
 
@@ -226,6 +227,8 @@ pub enum RequalReason {
     DeclarativeRow,
     /// The spelling resolves a different name or yields a different found set.
     QualifierUnstable,
+    /// GCC rejects this qualifier on a definition, specialization or instantiation.
+    GccPortability,
     /// Adding or removing a leading global qualifier changes the token boundary.
     QualifierGlues,
     /// A qualifier component is an active macro at the edit point.
@@ -312,6 +315,10 @@ fn check_spelling(
     let path = lookup.path(target).map_err(|_| R::NoEvidence)?.ok_or(R::UnsupportedForm)?;
     let unchanged = replaced == 0 && path.is_empty() && !rooted;
     let rooted = rooted || (unchanged && original.rooted);
+    let tag_definition = (rooted || needs_ownership) && is_tag_definition_head(session, id, row);
+    if rooted && tag_definition {
+        return Err(R::GccPortability);
+    }
     if !unchanged && let Some(reason) = tag_hazard(lookup, row.range.lo)? {
         return Err(reason);
     }
@@ -370,14 +377,44 @@ fn check_spelling(
     if needs_ownership {
         let entity = row.entity.ok_or(R::DeclaratorId)?;
         let spelling = declarative_spelling(session.ast, id, row, unchanged, rooted, &qualifier);
-        if !lookup
-            .owns_at(original.start, enclosing, after.namespace, entity, kind, spelling)
-            .map_err(|_| R::NoEvidence)?
-        {
-            return Err(R::QualifierUnstable);
-        }
+        check_declarative_ownership(
+            session.ast,
+            lookup,
+            (original.start, enclosing),
+            after.namespace,
+            entity,
+            kind,
+            (spelling, tag_definition),
+        )?;
     }
     Ok(path)
+}
+
+fn is_tag_definition_head(
+    session: &RequalSession<'_, '_>,
+    id: WrittenRefId,
+    row: &WrittenRef,
+) -> bool {
+    let ast = session.ast;
+    let refs = &ast.written_refs;
+    let terminal = if row.role == RefRole::Nns { session.written_terminal(id) } else { id };
+    let row = refs.get(terminal);
+    if !matches!(row.role, RefRole::Redecl | RefRole::SpecTarget) {
+        return false;
+    }
+    let Some(declared) = refs.declared(terminal) else { return false };
+    let d = ast.decls.get(declared);
+    matches!(
+        d.kind(),
+        DeclKind::Enum
+            | DeclKind::CXXRecord
+            | DeclKind::ClassTemplate
+            | DeclKind::ClassTemplateSpecialization
+            | DeclKind::ClassTemplatePartialSpecialization
+    ) && ast
+        .decl_extents
+        .rows_of(declared)
+        .any(|extent| extent.name.lo == row.range.lo && extent.body.is_valid())
 }
 
 fn declarative_spelling(
@@ -391,25 +428,91 @@ fn declarative_spelling(
     if row.role == RefRole::Elaborated {
         return DeclarativeSpelling::Friend;
     }
-    let explicit = row.role == RefRole::SpecTarget
-        && ast.written_refs.declared(id).is_some_and(|d| {
-            // A later explicit instantiation can reuse a specialization's
-            // declaration ID without being that written declaration.
-            ast.decls.get(d).loc() == row.range.lo
-                && ast
-                    .spec_info(d)
-                    .or_else(|| ast.spec_info(ast.first(d)))
-                    .is_some_and(|(_, info)| info.kind == SpecKind::ExplicitSpecialization)
-        });
-    if !explicit {
+    if row.role != RefRole::SpecTarget {
         return DeclarativeSpelling::Ordinary;
     }
-    if rooted || !qualifier.is_empty() {
+    if !rooted && qualifier.is_empty() {
+        return if unchanged {
+            DeclarativeSpelling::KeepUnqualifiedSpecialization
+        } else {
+            DeclarativeSpelling::Ordinary
+        };
+    }
+    let specialization = ast.written_refs.declared(id).is_some_and(|d| {
+        // A later explicit instantiation can reuse the specialization's
+        // declaration ID. Its written name has a different location.
+        ast.decls.get(d).loc() == row.range.lo
+            && (ast.partial_spec_info(d).is_some()
+                || ast
+                    .spec_info(d)
+                    .or_else(|| ast.spec_info(ast.first(d)))
+                    .is_some_and(|(_, info)| info.kind == SpecKind::ExplicitSpecialization))
+    });
+    if specialization {
         DeclarativeSpelling::QualifiedSpecialization { rooted }
-    } else if unchanged {
-        DeclarativeSpelling::KeepUnqualifiedSpecialization
     } else {
-        DeclarativeSpelling::Ordinary
+        DeclarativeSpelling::QualifiedInstantiation
+    }
+}
+
+fn check_declarative_ownership(
+    ast: &Ast,
+    lookup: &NamespaceLookupAt<'_, '_>,
+    (at, enclosing): (Loc, DeclId),
+    namespace: Option<NsRef>,
+    entity: DeclId,
+    kind: LookupKind,
+    (spelling, tag_definition): (DeclarativeSpelling, bool),
+) -> Result<(), RequalReason> {
+    use DeclarativeSpelling::{QualifiedInstantiation, QualifiedSpecialization};
+    use RequalReason as R;
+    let entity_kind = ast.decls.get(ast.first(ast.strip_shadow(entity))).kind();
+    match lookup
+        .declarative_ownership_at(at, enclosing, namespace, entity, kind, spelling)
+        .map_err(|_| R::NoEvidence)?
+    {
+        DeclarativeOwnership::Owned => {}
+        DeclarativeOwnership::SemanticNamespaceOnly
+            if spelling == QualifiedInstantiation
+                && matches!(entity_kind, DeclKind::ClassTemplate | DeclKind::CXXRecord) =>
+        {
+            // GCC accepts a class instantiation through the inline
+            // parent. The exact spelling still requires enclosure.
+            return Err(R::QualifierUnstable);
+        }
+        DeclarativeOwnership::SemanticNamespaceOnly => return Err(R::GccPortability),
+        DeclarativeOwnership::Unowned => return Err(R::QualifierUnstable),
+    }
+    if matches!(spelling, QualifiedSpecialization { .. } | QualifiedInstantiation)
+        && let Some(namespace) = namespace
+    {
+        let scope = lookup.edit_namespace(at, enclosing).map_err(|_| R::NoEvidence)?;
+        if gcc_rejects_template_qualification(
+            entity_kind,
+            spelling,
+            tag_definition,
+            scope == namespace,
+        ) {
+            return Err(R::GccPortability);
+        }
+    }
+    Ok(())
+}
+
+fn gcc_rejects_template_qualification(
+    kind: DeclKind,
+    spelling: DeclarativeSpelling,
+    tag_definition: bool,
+    local: bool,
+) -> bool {
+    match kind {
+        DeclKind::ClassTemplate => {
+            local
+                && tag_definition
+                && matches!(spelling, DeclarativeSpelling::QualifiedSpecialization { .. })
+        }
+        DeclKind::VarTemplate => local,
+        _ => false,
     }
 }
 
@@ -580,7 +683,7 @@ fn written_name(
         }
     };
     let end = if terminal.role == RefRole::Nns {
-        session.written_terminal(id).range.hi
+        refs.get(session.written_terminal(id)).range.hi
     } else {
         terminal.range.hi
     };
