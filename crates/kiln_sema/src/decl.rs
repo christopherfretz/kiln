@@ -4916,6 +4916,10 @@ impl Sema<'_, '_> {
         self.add_pragma_attrs(decl, &mut attrs);
         if !attrs.is_empty() {
             self.check_decl_attrs(decl, &mut attrs);
+        } else if self.kind_of(decl).is_function() {
+            // A redeclaration with no attributes still inherits an
+            // `error` / `warning` attribute (WP-4308).
+            self.check_error_attrs(decl, &mut attrs);
         }
         // The redeclaration errors held for the attributes (WP-1848).
         self.release_after_def_held();
@@ -5018,7 +5022,10 @@ impl Sema<'_, '_> {
         attrs.extend(d.attrs.iter().copied());
         attrs.retain(|&a| !self.ast.attrs.get(a).kind.is_fn_type_attr());
         self.add_pragma_attrs(decl, &mut attrs);
-        if !attrs.is_empty() {
+        if attrs.is_empty() {
+            // An `error` / `warning` attribute is inherited (WP-4308).
+            self.check_error_attrs(decl, &mut attrs);
+        } else {
             self.check_decl_attrs(decl, &mut attrs);
         }
         // The redeclaration errors held for the attributes (WP-1848).
@@ -7510,6 +7517,7 @@ impl Sema<'_, '_> {
         self.check_internal_linkage_attrs(pd, &mut attrs);
         self.check_tls_model_attrs(pd, &mut attrs);
         self.check_code_model_attrs(pd, &mut attrs);
+        self.check_error_attrs(pd, &mut attrs);
         attrs.retain(|&a| self.keep_param_attr(pd, a));
         self.check_param_pass_object_size(p.ty, p.range.0, &mut attrs);
         self.ast.attrs.mark_checked(&attrs);
@@ -18120,6 +18128,9 @@ impl Sema<'_, '_> {
         if kind == AttrKind::TLS_MODEL {
             return self.tls_model_attribute(syntax, &n, args, loc);
         }
+        if kind == AttrKind::ERROR {
+            return self.error_attribute(&n, syntax, &n, args, loc);
+        }
         if kind == AttrKind::CODE_MODEL {
             return self.code_model_attribute(syntax, args, loc);
         }
@@ -19319,6 +19330,8 @@ pub(crate) fn attr_kind_of(
         ("overloadable", _, _) if gnu_syntax || clang_scope => AttrKind::OVERLOADABLE,
         // clang `GCC<"section">`.
         ("section", _, true) => AttrKind::SECTION,
+        // clang `GCC<"error">`, `GCC<"warning">` (`ErrorAttr`; WP-4308).
+        ("error" | "warning", _, true) => AttrKind::ERROR,
         // clang `GNU<"analyzer_noreturn">`: no `[[...]]` spelling.
         ("analyzer_noreturn", _, _) if gnu_syntax => AttrKind::ANALYZER_NORETURN,
         // clang `GCC<"const">, GCC<"__const">`.

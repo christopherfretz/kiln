@@ -525,6 +525,15 @@ impl AttrKind {
     /// value-dependent `N` ([`AttrNode::SPACE_DEPENDENT`], a
     /// `DependentAddrSpace` type). Never attached to a declaration.
     pub const ADDRESS_SPACE: AttrKind = AttrKind(300);
+    /// GNU `error("msg")` / `warning("msg")` on a function (clang
+    /// `ErrorAttr`; WP-4308), [`AttrNode::ERROR_IS_WARNING`] for
+    /// `warning`. Checked, `a` is the message (a `StringLitId`) and `b` 0;
+    /// before the check `a` is the first argument's raw `ExprId` (0: none)
+    /// and `b` the argument count. Every redeclaration inherits the first
+    /// declaration's ([`AttrNode::INHERITED`]). Codegen gives the function
+    /// `"dontcall-error"` / `"dontcall-warn"`, so the back end reports a
+    /// call that survives to code generation.
+    pub const ERROR: AttrKind = AttrKind(301);
 
     /// Whether this is one of the vector type attributes, which are
     /// consumed into the declared type ([`AttrKind::VECTOR_SIZE`],
@@ -867,6 +876,9 @@ impl AttrNode {
     /// value-dependent `N`, so `a` is the expression (an `ExprId`), not
     /// the space word (clang `DependentAddressSpaceType`, WP-1811).
     pub const SPACE_DEPENDENT: u8 = 4;
+    /// [`AttrKind::ERROR`] flag (bit 2): spelled `warning`, not `error`
+    /// (clang `ErrorAttr::isWarning`).
+    pub const ERROR_IS_WARNING: u8 = 4;
     /// [`AttrKind::NODISCARD`] flag (bit 2): spelled
     /// `[[clang::warn_unused_result]]`, neither the standard nor the GNU
     /// spelling (clang `CXX11<"clang", "warn_unused_result">`; WP-1837).
