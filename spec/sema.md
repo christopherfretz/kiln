@@ -3317,7 +3317,7 @@ instantiation unless stated.
   specialization deprecated or unavailable is diagnosed at its point of
   instantiation (`diagnose_instantiated_availability`), which clang 19
   does not do. The attribute is carried by PCH (format 246) and the
-  declaration image (`Op::Avail`, IMAGE_VERSION 136).
+  declaration image (`Op::Avail`, IMAGE_VERSION 137).
 - **Truthful feature tests** (WP-805): in compile modes
   `__has_attribute` / `__has_cpp_attribute` answer as clang does,
   also for a class-A name (clang rejects it with the same error; WP-1803
