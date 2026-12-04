@@ -5798,10 +5798,14 @@ impl Sema<'_, '_> {
             ds.tag_declares
                 && d.chunks.is_empty()
                 && ds.cv.is_empty()
+                && ds.atomic_qual.is_none()
                 && !(alias && self.templ.cur.is_some())
                 && self.ast.decls.get(t).name().is_empty()
                 && self.ast.decls.typedef_for_anon(t).is_none()
         });
+        if let Some(t) = anon_tag {
+            self.check_non_c_typedef_for_linkage(t, name, d.name_loc(), alias);
+        }
         let underlying = match anon_tag {
             Some(t) => {
                 let tag_ty = self.ast.decls.get(self.ast.first(t)).ty().unwrap_or(QualType::ERROR);
@@ -5898,6 +5902,8 @@ impl Sema<'_, '_> {
         {
             let _ = self.ast.decls.cold.begin_loc.insert(td, ds.loc);
             self.note_type_spec_loc(td, ds, d.name_loc());
+        } else if ds.loc.is_valid() && ds.loc != d.name_loc() && self.in_unnamed_class() {
+            let _ = self.ast.decls.cold.begin_loc.insert(td, ds.loc);
         }
         self.note_ref_loc(td, d, underlying);
         if invalid {
@@ -5911,6 +5917,159 @@ impl Sema<'_, '_> {
         }
         self.register_local(name, td);
         td
+    }
+
+    /// Whether `self.ctx` or any enclosing class currently being defined is
+    /// unnamed (`typedef struct { ... } S;` / `using S = struct { ... };`).
+    pub(crate) fn in_unnamed_class(&self) -> bool {
+        let mut c = Some(self.ctx);
+        while let Some(d) = c {
+            let n = self.ast.decls.get(d);
+            if n.kind() != DeclKind::CXXRecord {
+                return false;
+            }
+            if n.name().is_empty() {
+                return true;
+            }
+            c = n.ctx();
+        }
+        false
+    }
+
+    /// Walks `rec` (and recursively any nested class definitions) looking for
+    /// the first non-C-compatible feature for `[dcl.typedef]/9`
+    /// (`-Wnon-c-typedef-for-linkage`, P1766R1; clang
+    /// `findNonCCompatibleMember`).
+    ///
+    /// Returns `(reason, loc)` where `reason` selects:
+    /// - `0`: base class
+    /// - `1`: default member initializer
+    /// - `2`: member declaration
+    /// - `3`: friend declaration
+    /// - `4`: lambda expression
+    fn find_non_c_compatible_member(&self, rec: DeclId) -> Option<(u8, Loc)> {
+        let r = self.ast.decls.record(rec)?;
+        if let Some(&first_base) = self.ast.lists.get(r.bases).first() {
+            return Some((0, self.ast.decls.base_spec(first_base).loc));
+        }
+        for m in self.ast.decls.members(rec) {
+            let n = *self.ast.decls.get(m);
+            if n.has(DeclFlags::INVALID) {
+                continue;
+            }
+            if n.kind() == DeclKind::CXXRecord && self.ast.closure_lambda(m).is_some() {
+                return Some((4, n.loc()));
+            }
+            if n.has(DeclFlags::IMPLICIT) {
+                continue;
+            }
+            let begin = self
+                .ast
+                .decls
+                .cold
+                .begin_loc
+                .get(m)
+                .copied()
+                .or_else(|| {
+                    self.ast
+                        .template_info(m)
+                        .map(|i| self.ast.templates.param_list(i.params).template_loc)
+                        .filter(|l| l.is_valid())
+                })
+                .unwrap_or(n.loc());
+            match n.kind() {
+                DeclKind::Friend | DeclKind::FriendTemplate => {
+                    return Some((3, begin));
+                }
+                _ if n.ctx() != Some(rec) => {}
+                DeclKind::Field => {
+                    if let Some(f) = self.ast.decls.field(m)
+                        && (f.flags & FieldData::HAS_DEFAULT_INIT != 0 || f.init.is_some())
+                    {
+                        let loc = f
+                            .init
+                            .map(|e| self.begin_loc(e))
+                            .filter(|l| l.is_valid())
+                            .unwrap_or(begin);
+                        return Some((1, loc));
+                    }
+                }
+                DeclKind::CXXRecord => {
+                    if self.ast.definition(m) == Some(m)
+                        && let Some(hit) = self.find_non_c_compatible_member(m)
+                    {
+                        return Some(hit);
+                    }
+                }
+                DeclKind::Enum => {
+                    // Clang 19 puts a lambda in a member enum's enumerator
+                    // initializer in the enclosing class's DeclContext, so
+                    // `findNonCCompatibleMember` sees it; clang 22 puts it in
+                    // the `EnumDecl` and does not descend into enums.
+                    if self.clang_compat < 22 && self.ast.definition(m) == Some(m) {
+                        for em in self.ast.decls.members(m) {
+                            let en = *self.ast.decls.get(em);
+                            if !en.has(DeclFlags::INVALID)
+                                && en.kind() == DeclKind::CXXRecord
+                                && self.ast.closure_lambda(em).is_some()
+                            {
+                                return Some((4, en.loc()));
+                            }
+                        }
+                    }
+                }
+                DeclKind::StaticAssert | DeclKind::Empty | DeclKind::IndirectField => {}
+                _ => return Some((2, begin)),
+            }
+        }
+        None
+    }
+
+    /// Diagnoses `[dcl.typedef]/9` (`-Wnon-c-typedef-for-linkage`, P1766R1):
+    /// an unnamed class given a name for linkage purposes by a typedef or
+    /// alias declaration that is not C-compatible (clang
+    /// `checkForNonCTypedefForLinkage`).
+    fn check_non_c_typedef_for_linkage(
+        &mut self,
+        tag: DeclId,
+        name: Symbol,
+        td_loc: Loc,
+        alias: bool,
+    ) {
+        if self.is_c()
+            || self.in_typedef_instantiation
+            || self.kind_of(tag) != DeclKind::CXXRecord
+            || self.ast.definition(tag) != Some(tag)
+        {
+            return;
+        }
+        let Some((reason, reason_loc)) = self.find_non_c_compatible_member(tag) else {
+            return;
+        };
+        let rec_loc = self.ast.decls.get(tag).loc();
+        let kw_len = match self.ast.decls.record(tag).map(|r| r.tag) {
+            Some(TagKind::Struct) => 6,
+            Some(TagKind::Class | TagKind::Union) => 5,
+            None => 0,
+        };
+        let warn_loc = if rec_loc.is_file() { rec_loc.with_offset(kw_len) } else { rec_loc };
+        let kind_arg = if alias { "1" } else { "0" };
+        let name_str = sym_str(self, name);
+        let mut msg = self.diag(DiagId::sema_non_c_typedef_for_linkage, warn_loc).arg(kind_arg);
+        if rec_loc.is_file() {
+            msg = msg.fixit(FixIt::insert(warn_loc, format!(" {name_str}")));
+        }
+        let msg = msg
+            .with_note(
+                self.diag(DiagId::note_non_c_typedef_for_linkage_reason, reason_loc)
+                    .arg(reason.to_string()),
+            )
+            .with_note(
+                self.diag(DiagId::note_non_c_typedef_for_linkage_name, td_loc)
+                    .arg(name_str)
+                    .arg(kind_arg),
+            );
+        self.emit(msg);
     }
 
     /// Where the type-constraint of the constrained placeholder in the
@@ -6014,9 +6173,9 @@ impl Sema<'_, '_> {
     /// `using name = type-id;` ([dcl.typedef]/2); `type_loc` is where
     /// the type-id starts and `using_loc` the `using` keyword (each
     /// invalid when not written). The first `own` of `attrs` follow the
-    /// name; the rest are the type-id's. `anon_tag` carries an unqualified
-    /// tag declared directly by the type-id so an unnamed class or
-    /// enumeration takes `name` for linkage purposes ([dcl.typedef]/9).
+    /// name; the rest are the type-id's. When the type-id directly defines
+    /// an unqualified anonymous class or enumeration with no declarator
+    /// chunks, `anon_tag` carries `(tag, keyword)` for `[dcl.typedef]/9`.
     #[allow(clippy::too_many_arguments, reason = "the parsed alias-declaration's parts")]
     pub fn act_on_alias_decl(
         &mut self,
@@ -6039,11 +6198,6 @@ impl Sema<'_, '_> {
         // The spec's location is the `using` keyword: an alias template's
         // conflicts are reported there ([`Sema::act_on_typedef`]).
         let mut ds = DeclSpec::new(if using_loc.is_valid() { using_loc } else { name_loc });
-        if let Some((tag, keyword)) = anon_tag {
-            ds.tag = Some(tag);
-            ds.tag_declares = true;
-            ds.keyword = keyword;
-        }
         let _ = self.take_template_head(None);
         let _ = self.check_template_in_local_class(false, Loc::INVALID);
         // The type-id's attributes modify its type; then those after the
@@ -6061,6 +6215,11 @@ impl Sema<'_, '_> {
         // [class.mem.general]/22: a member alias (template) named as its
         // class.
         let shadow = self.diagnose_class_name_shadow(self.ctx, name, name_loc);
+        if !shadow && let Some((tag, kw)) = anon_tag {
+            ds.tag = Some(tag);
+            ds.tag_declares = true;
+            ds.keyword = kw;
+        }
         let td = self.act_on_typedef(&ds, ty, &d, name, true);
         if shadow {
             self.invalidate(td);
@@ -7439,7 +7598,8 @@ impl Sema<'_, '_> {
             .decls
             .function(f)
             .is_some_and(|x| x.spec.is_pure() || (self.is_c() && x.spec.is_inline()))
-            || self.ast.decls.get(f).name().as_operator() == Some(OverloadedOperator::Arrow))
+            || self.ast.decls.get(f).name().as_operator() == Some(OverloadedOperator::Arrow)
+            || (in_class && self.in_unnamed_class()))
             && ds.loc.is_valid()
             && ds.loc != self.ast.decls.get(f).loc()
         {

@@ -758,6 +758,16 @@ impl Sema<'_, '_> {
             self.check_friend_access_noted(target, d.name_loc(), note_at);
         }
         let fd = self.builder().friend(record, d.name_loc(), FriendTarget::Decl(target));
+        if self.in_unnamed_class() {
+            let begin = head
+                .map(|h| self.ast.templates.param_list(h).template_loc)
+                .filter(|l| l.is_valid())
+                .or_else(|| self.ast.decls.cold.begin_loc.get(target).copied())
+                .unwrap_or(ds.loc);
+            if begin.is_valid() {
+                let _ = self.ast.decls.cold.begin_loc.insert(fd, begin);
+            }
+        }
         let first = self.ast.first(target);
         self.push_friend(first);
         // Its written form (spec/ast.md §23): a qualified friend's row, or an
@@ -1458,6 +1468,9 @@ impl Sema<'_, '_> {
         }
         let target = FriendTarget::Type { ty: base, owned_tag: owned };
         let fd = self.builder().friend(record, loc, target);
+        if self.in_unnamed_class() && ds.loc.is_valid() {
+            let _ = self.ast.decls.cold.begin_loc.insert(fd, ds.loc);
+        }
         let b = tag_binding.unwrap_or_else(|| FriendBinding {
             rule: if ds.tag_qual_nns.is_some() || self.type_written_qualifier(base).is_some() {
                 FriendBindingRule::Qualified
@@ -1494,6 +1507,20 @@ impl Sema<'_, '_> {
         pending_qual: Option<(NnsId, Loc)>,
     ) -> DeclId {
         let fd = self.builder().friend(record, loc, FriendTarget::Decl(t));
+        if self.in_unnamed_class() {
+            let begin = pending_head
+                .and_then(|(h, _)| h.map(|h| self.ast.templates.param_list(h).template_loc))
+                .filter(|l| l.is_valid())
+                .or_else(|| {
+                    self.ast
+                        .template_info(t)
+                        .map(|i| self.ast.templates.param_list(i.params).template_loc)
+                        .filter(|l| l.is_valid())
+                });
+            if let Some(tloc) = begin {
+                let _ = self.ast.decls.cold.begin_loc.insert(fd, tloc);
+            }
+        }
         let first = self.ast.first(t);
         let ok = match pending_head {
             Some((Some(head), _)) => self.check_friend_class_template_head(t, head),
@@ -1727,6 +1754,9 @@ impl Sema<'_, '_> {
         };
         let target = FriendTarget::Type { ty, owned_tag: None };
         let fd = self.builder().friend(record, loc, target);
+        if self.in_unnamed_class() && ds.loc.is_valid() {
+            let _ = self.ast.decls.cold.begin_loc.insert(fd, ds.loc);
+        }
         // Its row (spec/ast.md §23): the written arguments and the
         // templates found, matched per specialization.
         let (mut row, spec_locs) = self.friend_form_of(FriendFormKind::Specialization, ds, d, name);
