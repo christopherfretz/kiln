@@ -1858,25 +1858,6 @@ impl Ast {
     /// member declared inside it) returns that inline namespace's primary
     /// declaration.
     ///
-    /// Plain semantic-context walk to the innermost enclosing primary
-    /// namespace (or translation unit) of `d`, without redirecting tag
-    /// redeclarations through [`Self::first`]. Internal sema/view queries
-    /// (friend binding rules, elaborated-tag scope checks, `extern "C"`
-    /// checks) use this so out-of-line tag definitions (`struct L::C {}`)
-    /// stay in their written `Decl::ctx()` (`L`), matching clang.
-    pub fn enclosing_namespace_by_ctx(&self, mut d: DeclId) -> DeclId {
-        for _ in 0..10_000 {
-            if matches!(self.decls.get(d).kind(), DeclKind::Namespace | DeclKind::TranslationUnit) {
-                return self.primary_context(d);
-            }
-            match self.decls.get(d).ctx() {
-                Some(c) => d = c,
-                None => return self.tu,
-            }
-        }
-        self.tu
-    }
-
     /// Because the walk follows semantic contexts (`DeclNode::ctx`), a
     /// `DeclKind::Friend` node (whose semantic context is the befriending
     /// class) yields the befriending class's enclosing namespace, whereas
@@ -1916,6 +1897,25 @@ impl Ast {
                     d = c;
                     from_child = true;
                 }
+                None => return self.tu,
+            }
+        }
+        self.tu
+    }
+
+    /// Plain semantic-context walk to the innermost enclosing primary
+    /// namespace (or translation unit) of `d`, without redirecting tag
+    /// redeclarations through [`Self::first`]. Internal sema/view queries
+    /// (friend binding rules, elaborated-tag scope checks, `extern "C"`
+    /// checks) use this so out-of-line tag definitions (`struct L::C {}`)
+    /// stay in their written `Decl::ctx()` (`L`), matching clang.
+    pub fn enclosing_namespace_by_ctx(&self, mut d: DeclId) -> DeclId {
+        for _ in 0..10_000 {
+            if matches!(self.decls.get(d).kind(), DeclKind::Namespace | DeclKind::TranslationUnit) {
+                return self.primary_context(d);
+            }
+            match self.decls.get(d).ctx() {
+                Some(c) => d = c,
                 None => return self.tu,
             }
         }
