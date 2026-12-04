@@ -9596,34 +9596,38 @@ is still dependent, `SUBST_DEPENDENT` with no entity.
 
 Under a key, an entry has a row when its name bound during the key's
 substitution; an entry the substitution did not reach, or whose name
-did not bind, has none. A name that resolves to nothing fails the
-substitution (§18.14.3), so a committed key of the kinds other than
-`Satisfaction` has an unresolved row (`entity: None`, `REF_UNRESOLVED` —
-qualifying for §18.14.11 close accounting — printed `(unresolved)`) only for a
-failing name written in a requirement (or
-requires-parameter) of a `requires`-expression: a failing requirement
-evaluates the `requires`-expression to `false` without failing the
-enclosing substitution, and requirements after the first failing
-requirement are never reached and stay rowless (WP-4254). When a
-found variable template's template-id fails to specialize inside a
-requirement, it likewise records `(unresolved)` on that variable
-template entry, following the convention for failed calls; when a
-qualifier names a non-class, the bound qualifier prefix is recorded and
-the terminal name is marked `(unresolved)` per the same convention.
-Fail-closed: sites that fail inside a requirement without recording
-rows for their bound qualifier prefix or failing name — such as a
-dependent template-template argument (`TemplateName::DependentIdentifier`),
-a pseudo-destructor, a reflection operand, a qualified member
-conversion-function-id, a member-qualifier root relook, an implicit
-dependent member qualifier, a failing return-type-requirement argument
-or concept-id check, an ambiguous occurrence choice, or a bound
-qualifier prefix that still holds an unsubstituted component (such as a
-member-rooted qualifier before relook) — explicitly poison the enclosing
-key scope (when not in a pack-expansion probe) so no incomplete key is
-committed, while requirements that fail after all names resolve (such as
-wrong call arity, calling a data member, private access, deleted
-constructors, or `sizeof` of a function type) still commit their keys
-with complete rows.
+did not bind, has none. A non-expanded keyed row qualifies to bind its
+pattern entry for close accounting (§18.14.11) when `entity.is_some()` or
+its flags include `SPEC_BUILTIN`, `SUBST_DEPENDENT`, or `REF_UNRESOLVED`.
+A name that resolves to nothing fails the substitution (§18.14.3), so a
+committed key of the kinds other than `Satisfaction` carries an unresolved
+row (`entity: None`, `REF_UNRESOLVED`, printed `(unresolved)`) only for a
+failing name written in a requirement (or requires-parameter) of a
+`requires`-expression: a failing requirement evaluates the
+`requires`-expression to `false` without failing the enclosing
+substitution, and requirements after the first failing requirement are
+never reached and stay rowless (WP-4254). When a found variable
+template's template-id fails to specialize inside a requirement, it
+likewise records `(unresolved)` on that variable template entry, following
+the convention for failed calls; when a qualifier names a non-class, the
+bound qualifier prefix is recorded and the terminal name is marked
+`(unresolved)` per the same convention. Return-type-requirement
+type-constraint arguments (`{ x } -> C<args>`) substitute under a
+`RequirementInstantiation` SFINAE frame, so non-name failures (such as
+`void&` or `int&*`) settle the requirement without poisoning the key while
+name failures follow the requirement rules above. Fail-closed: sites that
+fail inside a requirement without recording rows for their bound qualifier
+prefix or failing name — such as a dependent template-template argument
+(`TemplateName::DependentIdentifier`), a pseudo-destructor, a reflection
+operand, a qualified member conversion-function-id, a member-qualifier
+root relook, an implicit dependent member qualifier, an ambiguous
+occurrence choice, or a bound qualifier prefix that still holds an
+unsubstituted component (such as a member-rooted qualifier before relook)
+— explicitly poison the enclosing key scope (when not in a pack-expansion
+probe) so no incomplete key is committed, while requirements that fail
+after all names resolve (such as wrong call arity, calling a data member,
+private access, deleted constructors, or `sizeof` of a function type)
+still commit their keys with complete rows.
 
 #### 18.14.3 Key scopes
 
@@ -9979,7 +9983,9 @@ Over-reporting is acceptable; under-reporting is a defect.
   pattern (e.g. imported from a keys-off prefix or a module image whose span
   was non-contiguous).
   - **Reach counting (multi-reach).** An entry reached once uses the per-entry
-    qualifying-row rule; an entry reached more than once (multi-element pack
+    qualifying-row rule (§18.14.2: `entity.is_some()` or
+    `SPEC_BUILTIN | SUBST_DEPENDENT | REF_UNRESOLVED`); an entry reached more
+    than once (multi-element pack
     expansions such as `typename Ts::X...`, or re-substitution) must have a
     qualifying row (or positive not-reached mark) for every reach, else it is
     recorded in `subst_reach_short(K)` and counted as unaccounted.

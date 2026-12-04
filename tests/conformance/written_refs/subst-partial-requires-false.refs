@@ -578,6 +578,116 @@
 578:29-578:30  template  'L' -> L@72:28 in=static_assert@578:1
 578:15-578:28  nns  'PPackReqFalse' -> PPackReqFalse@560:35 in=static_assert@578:1
 578:51-578:52  expr  'v' -> PPackReqFalse<L<HasAll, S>, false>::v@565:24 q=578:15 in=static_assert@578:1
+590:5-590:6  type  'T' -> T@588:17 in=IE@589:8
+590:10-590:12  type  'Ts' -> Ts@588:29 in=IE@589:8
+590:8-590:9  template  'L' -> L@72:28 in=IE@589:8
+591:47-591:49  nns  'Ts' -> Ts@588:29 in=IE@589:8
+591:51-591:52  type  'X' -> (dependent) q=591:47 in=IE@589:8
+591:51-591:52  type  'X' -> (unresolved) key=partial:IE@589:8<S, L<int, S>, false>
+591:51-591:52  type  'X' -> HasAll::X@20:10 key=partial:IE@589:8<S, L<S, HasAll>, true>
+591:51-591:52  type  'X' -> S::X@12:10 key=partial:IE@589:8<S, L<S, HasAll>, true>
+591:51-591:52  type  'X' -> S::X@12:10 key=partial:IE@589:8<S, L<int, S>, false>
+591:54-591:55  nns  'T' -> T@588:17 in=IE@589:8
+591:57-591:58  expr  'k' -> (dependent) q=591:54 in=IE@589:8
+591:57-591:58  expr  'k' -> S::k@15:24 key=partial:IE@589:8<S, L<S, HasAll>, true>
+591:57-591:58  expr  'k' -> S::k@15:24 key=partial:IE@589:8<S, L<int, S>, false>
+589:8-589:10  spec-target  'IE' -> IE@585:44 in=IE@589:8
+606:5-606:6  type  'T' -> T@604:17 in=R8@605:8
+606:8-606:9  type  'U' -> U@604:26 in=R8@605:8
+607:14-607:15  type  'T' -> T@604:17 in=R8@605:8
+608:7-608:8  expr  't' -> t@607:16 in=R8@605:8
+608:9-608:10  member  'g' -> (dependent) in=R8@605:8
+608:9-608:10  member  'g' -> NXX::g@597:7 key=partial:R8@605:8<NXX, void, false>
+609:16-609:17  nns  'T' -> T@604:17 in=R8@605:8
+609:19-609:20  type  'X' -> (dependent) q=609:16 in=R8@605:8
+609:19-609:20  type  'X' -> NXX::X@598:9 key=partial:R8@605:8<NXX, void, false>
+610:29-610:30  expr  't' -> t@607:16 in=R8@605:8
+610:31-610:32  member  'g' -> (dependent) in=R8@605:8
+610:31-610:32  member  'g' -> NXX::g@597:7 key=partial:R8@605:8<NXX, void, false>
+610:45-610:46  type  'U' -> U@604:26 in=R8@605:8
+610:40-610:44  concept  'Any2' -> Any2@595:37 in=R8@605:8
+605:8-605:10  spec-target  'R8' -> R8@601:44 in=R8@605:8
+619:11-619:12  type  'T' -> T@618:17 in=R2@619:8
+619:59-619:60  type  'T' -> T@618:17 in=R2@619:8
+619:54-619:58  concept  'Any2' -> Any2@595:37 in=R2@619:8
+619:8-619:10  spec-target  'R2' -> R2@615:35 in=R2@619:8
+628:5-628:6  type  'T' -> T@626:17 in=R9@627:8
+628:8-628:9  type  'U' -> U@626:26 in=R9@627:8
+629:14-629:15  type  'T' -> T@626:17 in=R9@627:8
+629:43-629:44  expr  't' -> t@629:16 in=R9@627:8
+629:45-629:46  member  'g' -> (dependent) in=R9@627:8
+629:45-629:46  member  'g' -> NXX::g@597:7 key=partial:R9@627:8<NXX, int &, false>
+629:59-629:60  type  'U' -> U@626:26 in=R9@627:8
+629:54-629:58  concept  'Any2' -> Any2@595:37 in=R9@627:8
+627:8-627:10  spec-target  'R9' -> R9@623:44 in=R9@627:8
+638:5-638:6  type  'T' -> T@636:17 in=R8Top@637:8
+638:8-638:9  type  'U' -> U@636:26 in=R8Top@637:8
+639:14-639:15  type  'T' -> T@636:17 in=R8Top@637:8
+640:7-640:8  expr  't' -> t@639:16 in=R8Top@637:8
+640:9-640:10  member  'g' -> (dependent) in=R8Top@637:8
+640:9-640:10  member  'g' -> NXX::g@597:7 key=partial:R8Top@637:8<NXX, void, false>
+641:16-641:17  nns  'T' -> T@636:17 in=R8Top@637:8
+641:19-641:20  type  'X' -> (dependent) q=641:16 in=R8Top@637:8
+641:19-641:20  type  'X' -> NXX::X@598:9 key=partial:R8Top@637:8<NXX, void, false>
+642:9-642:10  expr  't' -> t@639:16 in=R8Top@637:8
+642:11-642:12  member  'g' -> (dependent) in=R8Top@637:8
+642:11-642:12  member  'g' -> NXX::g@597:7 key=partial:R8Top@637:8<NXX, void, false>
+642:25-642:26  type  'U' -> U@636:26 in=R8Top@637:8
+642:20-642:24  concept  'Any2' -> Any2@595:37 in=R8Top@637:8
+637:8-637:13  spec-target  'R8Top' -> R8Top@633:44 in=R8Top@637:8
+652:5-652:6  type  'T' -> T@650:17 in=PRetTypeNameFail@651:8
+652:8-652:9  type  'U' -> U@650:26 in=PRetTypeNameFail@651:8
+653:14-653:15  type  'T' -> T@650:17 in=PRetTypeNameFail@651:8
+653:23-653:24  expr  't' -> t@653:16 in=PRetTypeNameFail@651:8
+653:25-653:26  member  'g' -> (dependent) in=PRetTypeNameFail@651:8
+653:25-653:26  member  'g' -> NXX::g@597:7 key=partial:PRetTypeNameFail@651:8<NXX, H4, false>
+653:48-653:49  nns  'U' -> U@650:26 in=PRetTypeNameFail@651:8
+653:51-653:55  type  'Nope' -> (dependent) q=653:48 in=PRetTypeNameFail@651:8
+653:51-653:55  type  'Nope' -> (unresolved) key=partial:PRetTypeNameFail@651:8<NXX, H4, false>
+653:34-653:38  concept  'Any2' -> Any2@595:37 in=PRetTypeNameFail@651:8
+651:8-651:24  spec-target  'PRetTypeNameFail' -> PRetTypeNameFail@647:44 in=PRetTypeNameFail@651:8
+657:18-657:19  type  'S' -> S@11:8 in=static_assert@657:1
+657:21-657:22  template  'L' -> L@72:28 in=static_assert@657:1
+657:15-657:17  nns  'IE' -> IE@585:44 in=static_assert@657:1
+657:33-657:34  expr  'v' -> IE<S, L<>, true>::v@592:24 q=657:15 in=static_assert@657:1
+658:18-658:19  type  'S' -> S@11:8 in=static_assert@658:1
+658:23-658:24  type  'S' -> S@11:8 in=static_assert@658:1
+658:26-658:32  type  'HasAll' -> HasAll@18:8 in=static_assert@658:1
+658:21-658:22  template  'L' -> L@72:28 in=static_assert@658:1
+658:15-658:17  nns  'IE' -> IE@585:44 in=static_assert@658:1
+658:42-658:43  expr  'v' -> IE<S, L<S, HasAll>, true>::v@592:24 q=658:15 in=static_assert@658:1
+659:18-659:19  type  'S' -> S@11:8 in=static_assert@659:1
+659:28-659:29  type  'S' -> S@11:8 in=static_assert@659:1
+659:21-659:22  template  'L' -> L@72:28 in=static_assert@659:1
+659:15-659:17  nns  'IE' -> IE@585:44 in=static_assert@659:1
+659:40-659:41  expr  'v' -> IE<S, L<int, S>, false>::v@592:24 q=659:15 in=static_assert@659:1
+660:18-660:21  type  'NXX' -> NXX@596:8 in=static_assert@660:1
+660:15-660:17  nns  'R8' -> R8@601:44 in=static_assert@660:1
+660:37-660:38  expr  'v' -> R8<NXX, void, false>::v@612:24 q=660:15 in=static_assert@660:1
+661:15-661:17  nns  'R2' -> R2@615:35 in=static_assert@661:1
+661:32-661:33  expr  'v' -> R2<void, false>::v@620:24 q=661:15 in=static_assert@661:1
+662:18-662:21  type  'NXX' -> NXX@596:8 in=static_assert@662:1
+662:15-662:17  nns  'R9' -> R9@623:44 in=static_assert@662:1
+662:37-662:38  expr  'v' -> R9<NXX, int &, false>::v@630:24 q=662:15 in=static_assert@662:1
+663:21-663:24  type  'NXX' -> NXX@596:8 in=static_assert@663:1
+663:15-663:20  nns  'R8Top' -> R8Top@633:44 in=static_assert@663:1
+663:40-663:41  expr  'v' -> R8Top<NXX, void, false>::v@644:24 q=663:15 in=static_assert@663:1
+664:32-664:35  type  'NXX' -> NXX@596:8 in=static_assert@664:1
+664:37-664:39  type  'H4' -> H4@234:8 in=static_assert@664:1
+664:15-664:31  nns  'PRetTypeNameFail' -> PRetTypeNameFail@647:44 in=static_assert@664:1
+664:49-664:50  expr  'v' -> PRetTypeNameFail<NXX, H4, false>::v@654:24 q=664:15 in=static_assert@664:1
+keys  key=partial:IE@589:8<S, L<>, true> rows=0 unaccounted=0
+keys  key=partial:IE@589:8<S, L<>, true> root[0]=S
+keys  key=partial:IE@589:8<S, L<>, true> root[1]=L<>
+keys  key=partial:IE@589:8<S, L<>, true> root[2]=requires { }
+keys  key=partial:IE@589:8<S, L<S, HasAll>, true> rows=3 unaccounted=0
+keys  key=partial:IE@589:8<S, L<S, HasAll>, true> root[0]=S
+keys  key=partial:IE@589:8<S, L<S, HasAll>, true> root[1]=L<S, HasAll>
+keys  key=partial:IE@589:8<S, L<S, HasAll>, true> root[2]=requires { }
+keys  key=partial:IE@589:8<S, L<int, S>, false> rows=3 unaccounted=1
+keys  key=partial:IE@589:8<S, L<int, S>, false> root[0]=S
+keys  key=partial:IE@589:8<S, L<int, S>, false> root[1]=L<int, S>
+keys  key=partial:IE@589:8<S, L<int, S>, false> root[2]=requires { }
 keys  key=partial:PCall@89:8<L<S, HasAll>, true> rows=3 unaccounted=0
 keys  key=partial:PCall@89:8<L<S, HasAll>, true> root[0]=L<S, HasAll>
 keys  key=partial:PCall@89:8<L<S, HasAll>, true> root[1]=requires { }
@@ -704,6 +814,10 @@ keys  key=partial:PQualTypeAsExpr@211:8<D4, false> root[1]=requires { }
 keys  key=partial:PRetTypeFalse@534:8<H6Obj, false> rows=1 unaccounted=0
 keys  key=partial:PRetTypeFalse@534:8<H6Obj, false> root[0]=H6Obj
 keys  key=partial:PRetTypeFalse@534:8<H6Obj, false> root[1]=requires (H6Obj t) { }
+keys  key=partial:PRetTypeNameFail@651:8<NXX, H4, false> rows=2 unaccounted=0
+keys  key=partial:PRetTypeNameFail@651:8<NXX, H4, false> root[0]=NXX
+keys  key=partial:PRetTypeNameFail@651:8<NXX, H4, false> root[1]=H4
+keys  key=partial:PRetTypeNameFail@651:8<NXX, H4, false> root[2]=requires (NXX t) { }
 keys  key=partial:PSizeofFn@517:8<H6Obj, false> rows=1 unaccounted=0
 keys  key=partial:PSizeofFn@517:8<H6Obj, false> root[0]=H6Obj
 keys  key=partial:PSizeofFn@517:8<H6Obj, false> root[1]=requires { }
@@ -724,3 +838,18 @@ keys  key=partial:PWrongArityExtra@477:8<H6Obj, false> root[1]=requires (H6Obj t
 keys  key=partial:PWrongArityFew@485:8<H6Obj, false> rows=1 unaccounted=0
 keys  key=partial:PWrongArityFew@485:8<H6Obj, false> root[0]=H6Obj
 keys  key=partial:PWrongArityFew@485:8<H6Obj, false> root[1]=requires (H6Obj t) { }
+keys  key=partial:R2@619:8<void, false> rows=0 unaccounted=0
+keys  key=partial:R2@619:8<void, false> root[0]=void
+keys  key=partial:R2@619:8<void, false> root[1]=requires { }
+keys  key=partial:R8@605:8<NXX, void, false> rows=3 unaccounted=0
+keys  key=partial:R8@605:8<NXX, void, false> root[0]=NXX
+keys  key=partial:R8@605:8<NXX, void, false> root[1]=void
+keys  key=partial:R8@605:8<NXX, void, false> root[2]=requires (NXX t) { }
+keys  key=partial:R8Top@637:8<NXX, void, false> rows=3 unaccounted=0
+keys  key=partial:R8Top@637:8<NXX, void, false> root[0]=NXX
+keys  key=partial:R8Top@637:8<NXX, void, false> root[1]=void
+keys  key=partial:R8Top@637:8<NXX, void, false> root[2]=requires (NXX t) { }
+keys  key=partial:R9@627:8<NXX, int &, false> rows=1 unaccounted=0
+keys  key=partial:R9@627:8<NXX, int &, false> root[0]=NXX
+keys  key=partial:R9@627:8<NXX, int &, false> root[1]=int &
+keys  key=partial:R9@627:8<NXX, int &, false> root[2]=requires (NXX t) { }

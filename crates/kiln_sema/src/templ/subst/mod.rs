@@ -402,16 +402,6 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         }
     }
 
-    /// Poisons the active recording key scope directly (WP-4254: for
-    /// requirement sites like `return_type_requirement` that do not push a
-    /// `RequirementInstantiation` frame), skipped during pack-probing sweeps.
-    #[inline]
-    pub(crate) fn poison_active_key(&mut self) {
-        if self.pack.found.is_none() {
-            self.sema.poison_active_key_scope();
-        }
-    }
-
     /// Remembers the unconverted substituted operands of the pattern
     /// operator expression `pattern` just rebuilt, for
     /// [`Sema::note_written_spec_oper`] (one branch when recording is off).

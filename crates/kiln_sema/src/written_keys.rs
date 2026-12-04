@@ -929,19 +929,6 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// Poisons the active recording key scope directly (WP-4254: used by
-    /// `return_type_requirement`, which does not push a
-    /// `RequirementInstantiation` frame of its own).
-    pub(crate) fn poison_active_key_scope(&mut self) {
-        if !self.ast.written_refs.subst_keys_on() {
-            return;
-        }
-        let Some(id) = self.written_key_scope() else { return };
-        let serial = self.key_scopes.scopes[id.0 as usize].serial;
-        let k = ScopeRef { index: id.0, serial, flags: 0 };
-        self.key_scope_poison(k);
-    }
-
     /// Stops the scopes open now from recording until
     /// [`Self::key_scope_resume`] (§18.14.3: a suspension is a depth). A
     /// scope opened meanwhile records as usual.
@@ -971,13 +958,34 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// A pack sweep or an ordering trial discards its own substitutions.
-    /// An independent nested instantiation still does real work.
+    /// A pack sweep or an ordering trial discards its own substitutions,
+    /// including transparent requirement/lambda/binding frames pushed while
+    /// sweeping its pattern (WP-4254 H8). An independent nested instantiation,
+    /// satisfaction check, or nested partial-specialization deduction still
+    /// does real work.
     pub(crate) fn in_written_resolution_trial(&self) -> bool {
-        self.key_scopes
-            .suspend
-            .last()
-            .is_some_and(|&(_, depth, _)| self.inst.stack.only_checks_above(depth))
+        self.key_scopes.suspend.last().is_some_and(|&(below, depth, _)| {
+            self.inst.stack.frames.get(depth..).is_some_and(|fs| {
+                fs.iter().all(|f| {
+                    if f.key_scope > below {
+                        return false;
+                    }
+                    match f.kind {
+                        FrameKind::LambdaSubstitution
+                        | FrameKind::BindingInit
+                        | FrameKind::RequirementInstantiation
+                        | FrameKind::DefaultArgChecking
+                        | FrameKind::PriorArgSubstitution
+                        | FrameKind::BuildingDeductionGuides
+                        | FrameKind::PartialOrderingTtp => true,
+                        FrameKind::ConstraintSubstitution => {
+                            self.kind_of(f.entity) == kiln_ast::decl::DeclKind::RequiresExprBody
+                        }
+                        _ => false,
+                    }
+                })
+            })
+        })
     }
 
     /// The scope of `id` as the recording sites hold it, with the flags
@@ -1594,6 +1602,63 @@ mod tests {
                 Some(2),
                 "1 unlinked delegation + 1 miss"
             );
+        });
+    }
+
+    /// WP-4254 H8: an `EmptySweep` suspension stays inside
+    /// `in_written_resolution_trial()` across transparent requirement / lambda
+    /// frames (even when those frames set `sfinae = Some(...)`), so concrete
+    /// lookups reached during the sweep are marked `NotReached` without
+    /// emitting a `SpecMiss`; independent `ConstraintsCheck` / instantiation
+    /// frames still exit the trial.
+    #[test]
+    fn empty_sweep_stays_in_trial_across_requirement_frames() {
+        use kiln_ast::written_refs::{RegionPart, RegionSpan};
+        with_sema(|s| {
+            let t = s.ast.tu;
+            let [e0, e1] = [entry(s), entry(s)];
+            let args = s.ast.types.arg_list(&[]);
+            s.ast.written_refs.set_subst_region(
+                t,
+                &[RegionSpan { lo: 0, hi: 2, part: RegionPart::Args, index: 0 }],
+            );
+            assert!(s.push_inst_frame(FrameKind::PartialSpecDeduction, t, t, Loc::INVALID));
+            let id = s.key_scope_open(SubstKind::PartialMatch, t, args, 0, Some(args)).unwrap();
+            s.key_scope_suspend_empty_sweep();
+            assert!(s.in_written_resolution_trial());
+            assert!(s.push_inst_frame(FrameKind::RequirementInstantiation, t, t, Loc::INVALID));
+            if let Some(f) = s.inst.stack.frames.last_mut() {
+                f.sfinae = Some(true);
+            }
+            assert!(s.in_written_resolution_trial(), "requirement frame stays in trial");
+            let keys0 = s.written_row_keys(e0, None);
+            assert!(keys0.spec.is_none() && keys0.key.is_none());
+            // Concrete resolution during EmptySweep inside RequirementInstantiation
+            // must NOT emit a SpecMiss.
+            s.push_written_spec_with(e0, keys0, Some(t), None, 0, None, None, None, None);
+            assert!(s.ast.written_refs.spec_misses().is_empty());
+            // Same for LambdaSubstitution (sets sfinae = Some(false)).
+            assert!(s.push_inst_frame(FrameKind::LambdaSubstitution, t, t, Loc::INVALID));
+            assert!(s.in_written_resolution_trial(), "lambda frame stays in trial");
+            let keys1 = s.written_row_keys(e1, None);
+            s.push_written_spec_with(e1, keys1, Some(t), None, 0, None, None, None, None);
+            assert!(s.ast.written_refs.spec_misses().is_empty());
+            s.pop_inst_frame();
+            // An independent ConstraintsCheck or ClassInstantiation exits the trial.
+            assert!(s.push_inst_frame(FrameKind::ConstraintsCheck, t, t, Loc::INVALID));
+            assert!(!s.in_written_resolution_trial(), "satisfaction check exits trial");
+            s.pop_inst_frame();
+            assert!(s.push_inst_frame(FrameKind::ClassInstantiation, t, t, Loc::INVALID));
+            assert!(!s.in_written_resolution_trial(), "real instantiation exits trial");
+            s.pop_inst_frame();
+            s.pop_inst_frame();
+            s.key_scope_resume();
+            let k = s.key_scope_close(id, true).unwrap();
+            s.pop_inst_frame();
+            assert!(s.ast.written_refs.subst_rows(k).is_empty());
+            assert_eq!(s.ast.written_refs.subst_not_reached(k), &[e0, e1]);
+            assert_eq!(s.ast.written_refs.subst_key(k).unaccounted(), Some(0));
+            assert!(s.ast.written_refs.spec_misses().is_empty());
         });
     }
 }

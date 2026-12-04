@@ -576,3 +576,89 @@ static_assert(PRetTypeFalse<H6Obj, false>::v == 1);
 static_assert(PRetTypeArgFail<H6RetFailObj, false>::v == 1);
 static_assert(PPackReqTrue<L<S, HasAll>, true>::v == 1);
 static_assert(PPackReqFalse<L<HasAll, S>, false>::v == 1);
+
+// 11. Round 7 H8 (empty-pack fold containing a nested requires-expression must
+//     mark entries not-reached without emitting a `spec-miss` or breaking
+//     verifier check 3) and M1 (return-type-requirement non-name failures such
+//     as `void&` / `int&*` commit keys cleanly while fail-closed name failures
+//     like `PRetTypeArgFail` stay absent).
+template <class T, class P, bool B> struct IE {
+  static constexpr int v = 0;
+};
+template <class T, class... Ts>
+struct IE<
+    T, L<Ts...>,
+    requires { requires ((requires { typename Ts::X; T::k; }) && ...); }> {
+  static constexpr int v = 1;
+};
+
+template <class T, class U> concept Any2 = true;
+struct NXX {
+  int g();
+  using X = int;
+};
+
+template <class T, class U, bool B> struct R8 {
+  static constexpr int v = 0;
+};
+template <class T, class U>
+struct R8<
+    T, U,
+    requires(T t) {
+      t.g();
+      typename T::X;
+      requires requires { { t.g() } -> Any2<U&>; };
+    }> {
+  static constexpr int v = 1;
+};
+
+template <class T, bool B> struct R2 {
+  static constexpr int v = 0;
+};
+template <class T>
+struct R2<T, requires { requires requires { { 0 } -> Any2<T&>; }; }> {
+  static constexpr int v = 1;
+};
+
+template <class T, class U, bool B> struct R9 {
+  static constexpr int v = 0;
+};
+template <class T, class U>
+struct R9<
+    T, U,
+    requires(T t) { requires requires { { t.g() } -> Any2<U*>; }; }> {
+  static constexpr int v = 1;
+};
+
+template <class T, class U, bool B> struct R8Top {
+  static constexpr int v = 0;
+};
+template <class T, class U>
+struct R8Top<
+    T, U,
+    requires(T t) {
+      t.g();
+      typename T::X;
+      { t.g() } -> Any2<U&>;
+    }> {
+  static constexpr int v = 1;
+};
+
+template <class T, class U, bool B> struct PRetTypeNameFail {
+  static constexpr int v = 0;
+};
+template <class T, class U>
+struct PRetTypeNameFail<
+    T, U,
+    requires(T t) { { t.g() } -> Any2<typename U::Nope>; }> {
+  static constexpr int v = 1;
+};
+
+static_assert(IE<S, L<>, true>::v == 1);
+static_assert(IE<S, L<S, HasAll>, true>::v == 1);
+static_assert(IE<S, L<int, S>, false>::v == 1);
+static_assert(R8<NXX, void, false>::v == 1);
+static_assert(R2<void, false>::v == 1);
+static_assert(R9<NXX, int&, false>::v == 1);
+static_assert(R8Top<NXX, void, false>::v == 1);
+static_assert(PRetTypeNameFail<NXX, H4, false>::v == 1);

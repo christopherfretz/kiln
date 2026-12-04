@@ -492,7 +492,10 @@ impl Substituter<'_, '_, '_> {
                     return None;
                 }
                 if let Some(c) = constraint {
-                    return self.return_type_requirement(c, x, recs).then_some(done).flatten();
+                    return self
+                        .return_type_requirement(body, c, x, recs)
+                        .then_some(done)
+                        .flatten();
                 }
                 done
             }
@@ -608,7 +611,13 @@ impl Substituter<'_, '_, '_> {
     /// `{ x } -> C<args>` ([expr.prim.req.compound]/1.3): `C<decltype((x)),
     /// args>` must be satisfied. `c` is the pattern's
     /// immediately-declared constraint.
-    fn return_type_requirement(&mut self, c: ExprId, x: ExprId, recs: &mut Vec<SatRecord>) -> bool {
+    fn return_type_requirement(
+        &mut self,
+        body: DeclId,
+        c: ExprId,
+        x: ExprId,
+        recs: &mut Vec<SatRecord>,
+    ) -> bool {
         let n = *self.sema.ast.exprs.get(c);
         let (Some(concept), Some(l)) = (DeclId::from_raw(n.a()), ArgListId::from_raw(n.b())) else {
             return true;
@@ -621,29 +630,24 @@ impl Substituter<'_, '_, '_> {
             ValueCategory::XValue => self.sema.ast.types.rvalue_ref_to(xn.ty()),
             ValueCategory::PRValue => xn.ty(),
         };
-        let mut args = Vec::with_capacity(written.len());
-        args.push(TemplateArg::ty(ty));
-        // A pack expansion among them (`-> C<P...>`) expands to its
-        // elements (§7.2).
-        for &a in written.iter().skip(1) {
-            match self.expand_arg(a, loc) {
-                Ok(Some(xs)) => args.extend(xs),
-                Ok(None) => {
-                    let Ok(a) = self.template_arg(a, loc) else {
-                        self.poison_active_key();
-                        return false;
-                    };
-                    args.push(a);
-                }
-                Err(SubstFail) => {
-                    self.poison_active_key();
-                    return false;
+        let sub = |s: &mut Self| -> Option<ExprId> {
+            let mut args = Vec::with_capacity(written.len());
+            args.push(TemplateArg::ty(ty));
+            // A pack expansion among them (`-> C<P...>`) expands to its
+            // elements (§7.2).
+            for &a in written.iter().skip(1) {
+                match s.expand_arg(a, loc) {
+                    Ok(Some(xs)) => args.extend(xs),
+                    Ok(None) => args.push(s.template_arg(a, loc).ok()?),
+                    Err(SubstFail) => return None,
                 }
             }
-        }
-        let list = self.sema.ast.types.arg_list(&args);
-        let Ok(e) = self.sema.build_concept_id(concept, list, &[], loc) else {
-            self.poison_active_key();
+            let list = s.sema.ast.types.arg_list(&args);
+            s.sema.build_concept_id(concept, list, &[], loc).ok()
+        };
+        let Some((Some(e), Ok(()))) =
+            self.sfinae_as(FrameKind::RequirementInstantiation, body, loc, sub)
+        else {
             return false;
         };
         if self.sema.ast.exprs.satisfied(e) != Some(false) {
