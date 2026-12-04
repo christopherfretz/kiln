@@ -617,6 +617,7 @@ impl Sema<'_, '_> {
             self.templ.unmatched_qualifier = Some((tmpl, n));
         }
         if matches!(self.ast.types.view(ty.ty()), TypeView::DependentTemplateSpecialization { .. })
+            && !self.is_dependent_ctx(tmpl)
         {
             // `C::template M<T>::` where `M` is not found in `C` (current
             // instantiation with a dependent base): the specialization is

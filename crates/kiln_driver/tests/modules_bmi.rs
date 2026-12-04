@@ -6517,3 +6517,107 @@ int main() { return fimg(NEn::na, NSc::sa, NE::ta) == 37 ? 0 : 1; }
     );
     assert_ne!(neg.code, 0, "expected plain `na` from N::NEn re-exported to :: to fail");
 }
+
+#[test]
+fn dependent_scope_marker_qualifiers_declaration_image() {
+    const M_TTP: &str = r"export module m_ttp;
+export {
+struct S1 { struct X { template <class U> struct Z { using type = U; }; }; };
+template <class T, class Q> struct PTtp { static constexpr int v = 0; };
+template <class T, template <typename T::X::template Z<int>::type> class TT>
+struct PTtp<T, TT<0>> { static constexpr int v = 1; };
+template <int N> struct Box {};
+}
+";
+    const M_CUR: &str = r"export module m_cur;
+export {
+struct Base { template <class U> struct M { static constexpr int v = 17; }; };
+template <class T> struct C : T {
+  static constexpr int get() { return C::template M<T>::v; }
+};
+}
+";
+    const M_DECLTYPE: &str = r"export module m_decltype;
+export {
+struct Wrap { using type = int; static constexpr int val = 42; };
+template <class T> struct UseDecltype {
+  using type = typename decltype(T{})::type;
+  static constexpr type get() { return decltype(T{})::val; }
+};
+}
+";
+    const USE_ALL: &str = r"import m_ttp;
+import m_cur;
+import m_decltype;
+static_assert(PTtp<S1, Box<0>>::v == 1);
+static_assert(PTtp<S1, int>::v == 0);
+static_assert(C<Base>::get() == 17);
+static_assert(UseDecltype<Wrap>::get() == 42);
+int main() {
+  UseDecltype<Wrap>::type x = UseDecltype<Wrap>::get();
+  return (PTtp<S1, Box<0>>::v == 1 && C<Base>::get() == 17 && x == 42) ? 0 : 1;
+}
+";
+
+    let d = scratch("dependent-scope-marker-image");
+    // 1. Dependent template-id qualifier in partial-spec TTP (`T::X::template Z<int>::type`).
+    // 2. Dependent template-id on current instantiation with dependent base (`C::template M<T>::v`).
+    // 3. Dependent `decltype(e)::name` qualifier.
+    // All three must emit a declaration image (never falling back on Sema's transient
+    // unlinked `decltype_scope_marker` alias) and import/instantiate cleanly from the image.
+    let mods = [
+        ("m_ttp", "m_ttp.cppm", "m_ttp.pcm", M_TTP),
+        ("m_cur", "m_cur.cppm", "m_cur.pcm", M_CUR),
+        ("m_decltype", "m_decltype.cppm", "m_decltype.pcm", M_DECLTYPE),
+    ];
+    for &(name, src, pcm, body) in &mods {
+        std::fs::write(d.join(src), body).unwrap();
+        let pre = kiln(
+            &d,
+            &[
+                "-std=c++20",
+                "-v",
+                "-fkiln-bmi-image",
+                "--precompile",
+                "-x",
+                "c++-module",
+                src,
+                "-o",
+                pcm,
+            ],
+        );
+        assert_eq!(pre.code, 0, "{name} precompile failed:\n{}", pre.stderr);
+        assert!(
+            pre.stderr.contains("with a declaration image"),
+            "{name} did not emit a declaration image:\n{}",
+            pre.stderr
+        );
+    }
+    std::fs::write(d.join("use_all.cpp"), USE_ALL).unwrap();
+    let imp = kiln(
+        &d,
+        &[
+            "-std=c++20",
+            "-v",
+            "-fkiln-bmi-image",
+            "-fmodule-file=m_ttp=m_ttp.pcm",
+            "-fmodule-file=m_cur=m_cur.pcm",
+            "-fmodule-file=m_decltype=m_decltype.pcm",
+            "-c",
+            "use_all.cpp",
+            "-o",
+            "use_all.o",
+        ],
+    );
+    assert_eq!(imp.code, 0, "importer compile failed:\n{}", imp.stderr);
+    for &(name, ..) in &mods {
+        assert!(
+            imp.stderr.contains(&format!("imported '{name}' from its declaration image")),
+            "expected '{name}' to import from its declaration image:\n{}",
+            imp.stderr
+        );
+    }
+    ok(&d, &["use_all.o", "-o", "use_all"]);
+    let run = Command::new(d.join("use_all")).output().unwrap();
+    assert!(run.status.success(), "use_all failed: {:?}", run.status.code());
+}
