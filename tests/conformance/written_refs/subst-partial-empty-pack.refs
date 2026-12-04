@@ -20,52 +20,134 @@
 13:63-13:65  template  'F2' -> F2@9:32 in=PB@13:40
 13:56-13:62  template  'void_t' -> void_t@7:27 in=PB@13:40
 13:40-13:42  spec-target  'PB' -> PB@12:50 in=PB@13:40
-15:18-15:19  type  'S' -> S@14:8 in=static_assert@15:1
-15:21-15:22  template  'L' -> L@8:28 in=static_assert@15:1
+15:23-15:24  template  'L' -> L@8:28 in=static_assert@15:1
 15:15-15:17  nns  'PA' -> PA@10:50 in=static_assert@15:1
-15:27-15:28  expr  'v' -> PA<S, L<>>::v@11:113 q=15:15 in=static_assert@15:1
-16:18-16:19  type  'S' -> S@14:8 in=static_assert@16:1
-16:21-16:22  template  'L' -> L@8:28 in=static_assert@16:1
+15:29-15:30  expr  'v' -> PA<int, L<>>::v@11:113 q=15:15 in=static_assert@15:1
+16:23-16:24  template  'L' -> L@8:28 in=static_assert@16:1
 16:15-16:17  nns  'PB' -> PB@12:50 in=static_assert@16:1
-16:27-16:28  expr  'v' -> PB<S, L<>>::v@13:113 q=16:15 in=static_assert@16:1
+16:29-16:30  expr  'v' -> PB<int, L<>>::v@13:113 q=16:15 in=static_assert@16:1
 17:18-17:19  type  'S' -> S@14:8 in=static_assert@17:1
 17:21-17:22  template  'L' -> L@8:28 in=static_assert@17:1
 17:15-17:17  nns  'PA' -> PA@10:50 in=static_assert@17:1
-17:32-17:33  expr  'v' -> PA<S, L<short>>::v@11:113 q=17:15 in=static_assert@17:1
+17:27-17:28  expr  'v' -> PA<S, L<>>::v@11:113 q=17:15 in=static_assert@17:1
 18:18-18:19  type  'S' -> S@14:8 in=static_assert@18:1
 18:21-18:22  template  'L' -> L@8:28 in=static_assert@18:1
 18:15-18:17  nns  'PB' -> PB@12:50 in=static_assert@18:1
-18:32-18:33  expr  'v' -> PB<S, L<short>>::v@13:113 q=18:15 in=static_assert@18:1
+18:27-18:28  expr  'v' -> PB<S, L<>>::v@13:113 q=18:15 in=static_assert@18:1
 19:18-19:19  type  'S' -> S@14:8 in=static_assert@19:1
 19:21-19:22  template  'L' -> L@8:28 in=static_assert@19:1
 19:15-19:17  nns  'PA' -> PA@10:50 in=static_assert@19:1
-19:37-19:38  expr  'v' -> PA<S, L<char, long>>::v@11:113 q=19:15 in=static_assert@19:1
+19:32-19:33  expr  'v' -> PA<S, L<short>>::v@11:113 q=19:15 in=static_assert@19:1
 20:18-20:19  type  'S' -> S@14:8 in=static_assert@20:1
 20:21-20:22  template  'L' -> L@8:28 in=static_assert@20:1
 20:15-20:17  nns  'PB' -> PB@12:50 in=static_assert@20:1
-20:37-20:38  expr  'v' -> PB<S, L<char, long>>::v@13:113 q=20:15 in=static_assert@20:1
-24:45-24:46  type  'T' -> T@24:17 in=Tail@24:40
-24:50-24:52  type  'Ts' -> Ts@24:29 in=Tail@24:40
-24:48-24:49  template  'L' -> L@8:28 in=Tail@24:40
-24:77-24:78  nns  'T' -> T@24:17 in=Tail@24:40
-24:80-24:81  type  'X' -> (dependent) q=24:77 in=Tail@24:40
-24:80-24:81  type  'X' -> S::X@14:18 key=partial:Tail@24:40<S, L<short>, void>
-24:83-24:85  type  'Ts' -> Ts@24:29 in=Tail@24:40
-24:65-24:67  template  'F2' -> F2@9:32 in=Tail@24:40
-24:100-24:101  nns  'T' -> T@24:17 in=Tail@24:40
-24:103-24:104  type  'X' -> (dependent) q=24:100 in=Tail@24:40
-24:103-24:104  type  'X' -> S::X@14:18 key=partial:Tail@24:40<S, L<>, void>
-24:103-24:104  type  'X' -> S::X@14:18 key=partial:Tail@24:40<S, L<short>, void>
-24:58-24:64  template  'void_t' -> void_t@7:27 in=Tail@24:40
-24:40-24:44  spec-target  'Tail' -> Tail@23:50 in=Tail@24:40
-25:20-25:21  type  'S' -> S@14:8 in=static_assert@25:1
-25:23-25:24  template  'L' -> L@8:28 in=static_assert@25:1
-25:15-25:19  nns  'Tail' -> Tail@23:50 in=static_assert@25:1
-25:29-25:30  expr  'v' -> Tail<S, L<>>::v@24:130 q=25:15 in=static_assert@25:1
-26:20-26:21  type  'S' -> S@14:8 in=static_assert@26:1
-26:23-26:24  template  'L' -> L@8:28 in=static_assert@26:1
-26:15-26:19  nns  'Tail' -> Tail@23:50 in=static_assert@26:1
-26:34-26:35  expr  'v' -> Tail<S, L<short>>::v@24:130 q=26:15 in=static_assert@26:1
+20:32-20:33  expr  'v' -> PB<S, L<short>>::v@13:113 q=20:15 in=static_assert@20:1
+21:18-21:19  type  'S' -> S@14:8 in=static_assert@21:1
+21:21-21:22  template  'L' -> L@8:28 in=static_assert@21:1
+21:15-21:17  nns  'PA' -> PA@10:50 in=static_assert@21:1
+21:37-21:38  expr  'v' -> PA<S, L<char, long>>::v@11:113 q=21:15 in=static_assert@21:1
+22:18-22:19  type  'S' -> S@14:8 in=static_assert@22:1
+22:21-22:22  template  'L' -> L@8:28 in=static_assert@22:1
+22:15-22:17  nns  'PB' -> PB@12:50 in=static_assert@22:1
+22:37-22:38  expr  'v' -> PB<S, L<char, long>>::v@13:113 q=22:15 in=static_assert@22:1
+26:45-26:46  type  'T' -> T@26:17 in=Tail@26:40
+26:50-26:52  type  'Ts' -> Ts@26:29 in=Tail@26:40
+26:48-26:49  template  'L' -> L@8:28 in=Tail@26:40
+26:77-26:78  nns  'T' -> T@26:17 in=Tail@26:40
+26:80-26:81  type  'X' -> (dependent) q=26:77 in=Tail@26:40
+26:80-26:81  type  'X' -> S::X@14:18 key=partial:Tail@26:40<S, L<short>, void>
+26:83-26:85  type  'Ts' -> Ts@26:29 in=Tail@26:40
+26:65-26:67  template  'F2' -> F2@9:32 in=Tail@26:40
+26:100-26:101  nns  'T' -> T@26:17 in=Tail@26:40
+26:103-26:104  type  'X' -> (dependent) q=26:100 in=Tail@26:40
+26:103-26:104  type  'X' -> S::X@14:18 key=partial:Tail@26:40<S, L<>, void>
+26:103-26:104  type  'X' -> S::X@14:18 key=partial:Tail@26:40<S, L<short>, void>
+26:58-26:64  template  'void_t' -> void_t@7:27 in=Tail@26:40
+26:40-26:44  spec-target  'Tail' -> Tail@25:50 in=Tail@26:40
+27:20-27:21  type  'S' -> S@14:8 in=static_assert@27:1
+27:23-27:24  template  'L' -> L@8:28 in=static_assert@27:1
+27:15-27:19  nns  'Tail' -> Tail@25:50 in=static_assert@27:1
+27:29-27:30  expr  'v' -> Tail<S, L<>>::v@26:130 q=27:15 in=static_assert@27:1
+28:20-28:21  type  'S' -> S@14:8 in=static_assert@28:1
+28:23-28:24  template  'L' -> L@8:28 in=static_assert@28:1
+28:15-28:19  nns  'Tail' -> Tail@25:50 in=static_assert@28:1
+28:34-28:35  expr  'v' -> Tail<S, L<short>>::v@26:130 q=28:15 in=static_assert@28:1
+34:46-34:47  type  'T' -> T@34:17 in=DeepA@34:40
+34:51-34:53  type  'Ts' -> Ts@34:29 in=DeepA@34:40
+34:49-34:50  template  'L' -> L@8:28 in=DeepA@34:40
+34:78-34:79  nns  'T' -> T@34:17 in=DeepA@34:40
+34:81-34:82  nns  'X' -> (dependent) q=34:78 in=DeepA@34:40
+34:81-34:82  nns  'X' -> Nested::X@32:24 key=partial:DeepA@34:40<Nested, L<short>, void>
+34:84-34:85  type  'Y' -> (dependent) q=34:81 in=DeepA@34:40
+34:84-34:85  type  'Y' -> Nested::X::Y@32:34 key=partial:DeepA@34:40<Nested, L<short>, void>
+34:96-34:97  nns  'T' -> T@34:17 in=DeepA@34:40
+34:99-34:100  type  'X' -> (dependent) q=34:96 in=DeepA@34:40
+34:99-34:100  type  'X' -> Nested::X@32:24 key=partial:DeepA@34:40<Nested, L<short>, void>
+34:102-34:104  type  'Ts' -> Ts@34:29 in=DeepA@34:40
+34:66-34:68  template  'F3' -> F3@31:39 in=DeepA@34:40
+34:59-34:65  template  'void_t' -> void_t@7:27 in=DeepA@34:40
+34:40-34:45  spec-target  'DeepA' -> DeepA@33:50 in=DeepA@34:40
+36:46-36:47  type  'T' -> T@36:17 in=DeepB@36:40
+36:51-36:53  type  'Ts' -> Ts@36:29 in=DeepB@36:40
+36:49-36:50  template  'L' -> L@8:28 in=DeepB@36:40
+36:69-36:71  type  'Ts' -> Ts@36:29 in=DeepB@36:40
+36:82-36:83  nns  'T' -> T@36:17 in=DeepB@36:40
+36:85-36:86  type  'X' -> (dependent) q=36:82 in=DeepB@36:40
+36:85-36:86  type  'X' -> Nested::X@32:24 key=partial:DeepB@36:40<Nested, L<short>, void>
+36:97-36:98  nns  'T' -> T@36:17 in=DeepB@36:40
+36:100-36:101  nns  'X' -> (dependent) q=36:97 in=DeepB@36:40
+36:100-36:101  nns  'X' -> Nested::X@32:24 key=partial:DeepB@36:40<Nested, L<short>, void>
+36:103-36:104  type  'Y' -> (dependent) q=36:100 in=DeepB@36:40
+36:103-36:104  type  'Y' -> Nested::X::Y@32:34 key=partial:DeepB@36:40<Nested, L<short>, void>
+36:66-36:68  template  'F3' -> F3@31:39 in=DeepB@36:40
+36:59-36:65  template  'void_t' -> void_t@7:27 in=DeepB@36:40
+36:40-36:45  spec-target  'DeepB' -> DeepB@35:50 in=DeepB@36:40
+37:26-37:27  template  'L' -> L@8:28 in=static_assert@37:1
+37:15-37:20  nns  'DeepA' -> DeepA@33:50 in=static_assert@37:1
+37:32-37:33  expr  'v' -> DeepA<int, L<>>::v@34:134 q=37:15 in=static_assert@37:1
+38:26-38:27  template  'L' -> L@8:28 in=static_assert@38:1
+38:15-38:20  nns  'DeepB' -> DeepB@35:50 in=static_assert@38:1
+38:32-38:33  expr  'v' -> DeepB<int, L<>>::v@36:134 q=38:15 in=static_assert@38:1
+39:21-39:22  type  'S' -> S@14:8 in=static_assert@39:1
+39:24-39:25  template  'L' -> L@8:28 in=static_assert@39:1
+39:15-39:20  nns  'DeepA' -> DeepA@33:50 in=static_assert@39:1
+39:30-39:31  expr  'v' -> DeepA<S, L<>>::v@34:134 q=39:15 in=static_assert@39:1
+40:21-40:22  type  'S' -> S@14:8 in=static_assert@40:1
+40:24-40:25  template  'L' -> L@8:28 in=static_assert@40:1
+40:15-40:20  nns  'DeepB' -> DeepB@35:50 in=static_assert@40:1
+40:30-40:31  expr  'v' -> DeepB<S, L<>>::v@36:134 q=40:15 in=static_assert@40:1
+41:21-41:27  type  'Nested' -> Nested@32:8 in=static_assert@41:1
+41:29-41:30  template  'L' -> L@8:28 in=static_assert@41:1
+41:15-41:20  nns  'DeepA' -> DeepA@33:50 in=static_assert@41:1
+41:40-41:41  expr  'v' -> DeepA<Nested, L<short>>::v@34:134 q=41:15 in=static_assert@41:1
+42:21-42:27  type  'Nested' -> Nested@32:8 in=static_assert@42:1
+42:29-42:30  template  'L' -> L@8:28 in=static_assert@42:1
+42:15-42:20  nns  'DeepB' -> DeepB@35:50 in=static_assert@42:1
+42:40-42:41  expr  'v' -> DeepB<Nested, L<short>>::v@36:134 q=42:15 in=static_assert@42:1
+keys  key=partial:DeepA@34:40<Nested, L<short>, void> rows=3 unaccounted=0
+keys  key=partial:DeepA@34:40<Nested, L<short>, void> root[0]=Nested
+keys  key=partial:DeepA@34:40<Nested, L<short>, void> root[1]=L<short>
+keys  key=partial:DeepA@34:40<Nested, L<short>, void> root[2]=void_t<F3<typename Nested::X::Y, typename Nested::X, short>>
+keys  key=partial:DeepA@34:40<S, L<>, void> rows=0 unaccounted=0
+keys  key=partial:DeepA@34:40<S, L<>, void> root[0]=S
+keys  key=partial:DeepA@34:40<S, L<>, void> root[1]=L<>
+keys  key=partial:DeepA@34:40<S, L<>, void> root[2]=void_t<>
+keys  key=partial:DeepA@34:40<int, L<>, void> rows=0 unaccounted=0
+keys  key=partial:DeepA@34:40<int, L<>, void> root[0]=int
+keys  key=partial:DeepA@34:40<int, L<>, void> root[1]=L<>
+keys  key=partial:DeepA@34:40<int, L<>, void> root[2]=void_t<>
+keys  key=partial:DeepB@36:40<Nested, L<short>, void> rows=3 unaccounted=0
+keys  key=partial:DeepB@36:40<Nested, L<short>, void> root[0]=Nested
+keys  key=partial:DeepB@36:40<Nested, L<short>, void> root[1]=L<short>
+keys  key=partial:DeepB@36:40<Nested, L<short>, void> root[2]=void_t<F3<short, typename Nested::X, typename Nested::X::Y>>
+keys  key=partial:DeepB@36:40<S, L<>, void> rows=0 unaccounted=0
+keys  key=partial:DeepB@36:40<S, L<>, void> root[0]=S
+keys  key=partial:DeepB@36:40<S, L<>, void> root[1]=L<>
+keys  key=partial:DeepB@36:40<S, L<>, void> root[2]=void_t<>
+keys  key=partial:DeepB@36:40<int, L<>, void> rows=0 unaccounted=0
+keys  key=partial:DeepB@36:40<int, L<>, void> root[0]=int
+keys  key=partial:DeepB@36:40<int, L<>, void> root[1]=L<>
+keys  key=partial:DeepB@36:40<int, L<>, void> root[2]=void_t<>
 keys  key=partial:PA@11:40<S, L<>, void> rows=0 unaccounted=0
 keys  key=partial:PA@11:40<S, L<>, void> root[0]=S
 keys  key=partial:PA@11:40<S, L<>, void> root[1]=L<>
@@ -78,6 +160,10 @@ keys  key=partial:PA@11:40<S, L<short>, void> rows=1 unaccounted=0
 keys  key=partial:PA@11:40<S, L<short>, void> root[0]=S
 keys  key=partial:PA@11:40<S, L<short>, void> root[1]=L<short>
 keys  key=partial:PA@11:40<S, L<short>, void> root[2]=void_t<F2<typename S::X, short>>
+keys  key=partial:PA@11:40<int, L<>, void> rows=0 unaccounted=0
+keys  key=partial:PA@11:40<int, L<>, void> root[0]=int
+keys  key=partial:PA@11:40<int, L<>, void> root[1]=L<>
+keys  key=partial:PA@11:40<int, L<>, void> root[2]=void_t<>
 keys  key=partial:PB@13:40<S, L<>, void> rows=0 unaccounted=0
 keys  key=partial:PB@13:40<S, L<>, void> root[0]=S
 keys  key=partial:PB@13:40<S, L<>, void> root[1]=L<>
@@ -90,11 +176,15 @@ keys  key=partial:PB@13:40<S, L<short>, void> rows=1 unaccounted=0
 keys  key=partial:PB@13:40<S, L<short>, void> root[0]=S
 keys  key=partial:PB@13:40<S, L<short>, void> root[1]=L<short>
 keys  key=partial:PB@13:40<S, L<short>, void> root[2]=void_t<F2<short, typename S::X>>
-keys  key=partial:Tail@24:40<S, L<>, void> rows=1 unaccounted=0
-keys  key=partial:Tail@24:40<S, L<>, void> root[0]=S
-keys  key=partial:Tail@24:40<S, L<>, void> root[1]=L<>
-keys  key=partial:Tail@24:40<S, L<>, void> root[2]=void_t<typename S::X>
-keys  key=partial:Tail@24:40<S, L<short>, void> rows=2 unaccounted=0
-keys  key=partial:Tail@24:40<S, L<short>, void> root[0]=S
-keys  key=partial:Tail@24:40<S, L<short>, void> root[1]=L<short>
-keys  key=partial:Tail@24:40<S, L<short>, void> root[2]=void_t<F2<typename S::X, short>, typename S::X>
+keys  key=partial:PB@13:40<int, L<>, void> rows=0 unaccounted=0
+keys  key=partial:PB@13:40<int, L<>, void> root[0]=int
+keys  key=partial:PB@13:40<int, L<>, void> root[1]=L<>
+keys  key=partial:PB@13:40<int, L<>, void> root[2]=void_t<>
+keys  key=partial:Tail@26:40<S, L<>, void> rows=1 unaccounted=0
+keys  key=partial:Tail@26:40<S, L<>, void> root[0]=S
+keys  key=partial:Tail@26:40<S, L<>, void> root[1]=L<>
+keys  key=partial:Tail@26:40<S, L<>, void> root[2]=void_t<typename S::X>
+keys  key=partial:Tail@26:40<S, L<short>, void> rows=2 unaccounted=0
+keys  key=partial:Tail@26:40<S, L<short>, void> root[0]=S
+keys  key=partial:Tail@26:40<S, L<short>, void> root[1]=L<short>
+keys  key=partial:Tail@26:40<S, L<short>, void> root[2]=void_t<F2<typename S::X, short>, typename S::X>

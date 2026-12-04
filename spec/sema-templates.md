@@ -8092,7 +8092,9 @@ substituted expansion until the member template's `Us` is supplied
 When the pattern records all its pack operands and each is already bound
 to an empty pack, kiln forms no element. It checks the written pattern
 before substituting its ordinary operands, so an invalid dependent name
-does not change the result based on operand order. In the written-reference
+does not change the result based on operand order. The check includes the
+qualifier and named type of an elaborated type and applies to type-only
+base-specifier expansions without annotations. In the written-reference
 table the location cursor passes the skipped type occurrences without
 recording a lookup or a miss. Exact entries are marked not reached on
 their owning key scope (WP-4258, spec/ast.md §18.14.11). A form whose

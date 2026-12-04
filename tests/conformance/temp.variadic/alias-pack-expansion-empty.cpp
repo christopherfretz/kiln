@@ -102,3 +102,51 @@ static_assert(LeftAliasOk<S, short> && RightAliasOk<S, short>);
 static_assert(LeftAliasOk<S, short, bool> && RightAliasOk<S, short, bool>);
 static_assert(!LeftAliasOk<int, short> && !RightAliasOk<int, short>);
 static_assert(!LeftAliasOk<int, short, bool> && !RightAliasOk<int, short, bool>);
+
+// Namespace-qualified library templates and aliases carry the same pack
+// operands as an unqualified specialization, including after a leading ::.
+namespace lib {
+template <class, class> struct Pair {};
+template <class A, class B> using PairAlias = Pair<A, B>;
+}
+namespace lib_alias = lib;
+
+template <int, class T, class Q, class = void> struct Qualified { static constexpr int v = 0; };
+template <class T, class... Ts>
+struct Qualified<0, T, L<Ts...>, void_t<lib::Pair<typename T::X, Ts>...>> {
+  static constexpr int v = 1;
+};
+template <class T, class... Ts>
+struct Qualified<1, T, L<Ts...>, void_t<lib::Pair<Ts, typename T::X>...>> {
+  static constexpr int v = 1;
+};
+template <class T, class... Ts>
+struct Qualified<2, T, L<Ts...>, void_t<::lib::Pair<typename T::X, Ts>...>> {
+  static constexpr int v = 1;
+};
+template <class T, class... Ts>
+struct Qualified<3, T, L<Ts...>, void_t<::lib::Pair<Ts, typename T::X>...>> {
+  static constexpr int v = 1;
+};
+template <class T, class... Ts>
+struct Qualified<4, T, L<Ts...>, void_t<lib_alias::PairAlias<typename T::X, Ts>...>> {
+  static constexpr int v = 1;
+};
+template <class T, class... Ts>
+struct Qualified<5, T, L<Ts...>, void_t<lib_alias::PairAlias<Ts, typename T::X>...>> {
+  static constexpr int v = 1;
+};
+
+template <int K> constexpr bool qualified_cases =
+    Qualified<K, int, L<>>::v == 1 && Qualified<K, S, L<>>::v == 1 &&
+    Qualified<K, S, L<short, bool>>::v == 1 && Qualified<K, int, L<short, bool>>::v == 0;
+static_assert(qualified_cases<0> && qualified_cases<1>);
+static_assert(qualified_cases<2> && qualified_cases<3>);
+static_assert(qualified_cases<4> && qualified_cases<5>);
+
+// The same rule applies to a pack of unannotated base-specifiers.
+template <class T, class... Ts> struct LeftBases : lib::Pair<typename T::X, Ts>... {};
+template <class T, class... Ts> struct RightBases : lib_alias::Pair<Ts, typename T::X>... {};
+static_assert(sizeof(LeftBases<int>) == 1 && sizeof(RightBases<int>) == 1);
+static_assert(__is_base_of(lib::Pair<int, short>, LeftBases<S, short, bool>));
+static_assert(__is_base_of(lib::Pair<bool, int>, RightBases<S, short, bool>));

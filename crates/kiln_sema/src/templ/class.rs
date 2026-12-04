@@ -2938,9 +2938,20 @@ impl Substituter<'_, '_, '_> {
         let mut differs = false;
         let def_first = self.sema.ast.first(def);
         for (bi, b) in bases.into_iter().enumerate() {
+            let pat: Vec<AnnId> = {
+                let ast = &self.sema.ast;
+                ast.lists.iter::<AnnId>(ast.annots.of_base(def_first, bi as u32)).collect()
+            };
+            if b.pack_expansion
+                && pat.is_empty()
+                && self.with_written_scope(written::WrittenScope::after(b.loc), |s| {
+                    s.skip_empty_type_pattern(b.ty, b.loc)
+                })
+            {
+                differs = true;
+                continue;
+            }
             let ast = &self.sema.ast;
-            let pat: Vec<AnnId> =
-                ast.lists.iter::<AnnId>(ast.annots.of_base(def_first, bi as u32)).collect();
             // [temp.variadic]/5.4: the pattern of `B...` is the whole
             // base-specifier, so an annotation operand naming the pack is
             // substituted per element (WP-867); the others once, copied.

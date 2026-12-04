@@ -346,6 +346,15 @@ impl Substituter<'_, '_, '_> {
         loc: Loc,
         rewrap: bool,
     ) -> SubstResult<Expansion<QualType>> {
+        if self.skip_empty_type_pattern(pattern, loc) {
+            return Ok(Expansion::Elements(Vec::new()));
+        }
+        self.expand_pattern_impl(None, rewrap, |s| s.element_ty(pattern, loc))
+    }
+
+    /// Skips a type pattern outright when every pack has known length zero.
+    /// Also used by base-specifiers without annotation operands.
+    pub(crate) fn skip_empty_type_pattern(&mut self, pattern: QualType, loc: Loc) -> bool {
         let outer_used = self.outer_used.get();
         let mut skipped = Vec::new();
         if self.sema.has_unexpanded_pack(pattern)
@@ -353,10 +362,10 @@ impl Substituter<'_, '_, '_> {
         {
             self.skip_written_types(&skipped, loc);
             self.pack.rewrap.clear();
-            return Ok(Expansion::Elements(Vec::new()));
+            return true;
         }
         self.outer_used.set(outer_used);
-        self.expand_pattern_impl(None, rewrap, |s| s.element_ty(pattern, loc))
+        false
     }
 
     /// Some(true) when this subtree names one or more packs, all known
@@ -413,6 +422,13 @@ impl Substituter<'_, '_, '_> {
                 let has_pack = self.empty_type_qualifier(nns, skipped, depth)?;
                 skipped.push(q.without_quals());
                 Some(has_pack)
+            }
+            TypeView::Elaborated { nns, named, .. } => {
+                let qualifier = match nns {
+                    Some(nns) => self.empty_type_qualifier(nns, skipped, depth)?,
+                    None => false,
+                };
+                Some(qualifier | self.empty_type_pattern(named, skipped, depth)?)
             }
             TypeView::Pointer(x)
             | TypeView::LValueRef(x)
