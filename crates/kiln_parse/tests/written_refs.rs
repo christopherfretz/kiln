@@ -8954,3 +8954,89 @@ void use() {
     assert_eq!(dep_rows.len(), 2, "line 5 unresolved rows for int and NonAgg\n{dump_on}");
     assert!(dep_rows.iter().all(|s| s.entity.is_none()), "line 5 must be unresolved\n{dump_on}");
 }
+
+/// WP-4390: a variable declared `extern` twice in the same block chains into
+/// one redeclaration group together with any later namespace/file-scope
+/// declaration, producing `RefRole::Redecl` rows for both the second block
+/// declaration and the file-scope declaration in both C++ and C modes, with
+/// identical written-refs dumps whether substitution keys are on or off.
+#[test]
+fn local_extern_var_same_block_chain_and_written_refs() {
+    use kiln_ast::decl::DeclKind;
+    use kiln_lex::{CStd, Std};
+
+    let cases: [(&str, Option<CStd>, &str); 2] = [
+        (
+            "wp4390_cxx.cpp",
+            None,
+            "void h() {\n  extern int bx;\n  extern int bx;\n  (void)bx;\n}\nint bx;\n",
+        ),
+        (
+            "wp4390_c.c",
+            Some(CStd::C17),
+            "void h(void) {\n  extern int bx;\n  extern int bx;\n  (void)bx;\n}\nint bx;\n",
+        ),
+    ];
+
+    for (name, c, src) in cases {
+        let mut dumps = Vec::new();
+        for keys in [false, true] {
+            let sm = SourceManager::new();
+            let file = sm.add_virtual(name, src.to_owned()).expect("location space");
+            let interner = Arc::new(Interner::new());
+            let sink = MemorySink::new();
+            let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+            let opts = ParseOptions {
+                std: Std::Cxx20,
+                c,
+                written_refs: true,
+                written_ref_keys: keys,
+                ..ParseOptions::default()
+            };
+            let target = Target::for_arch(Arch::X86_64);
+            let tu =
+                parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
+            assert_eq!(engine.error_count(), 0, "{name} keys={keys}: unexpected errors");
+            drop(engine);
+
+            let ast = &tu.ast;
+            let dump = ast.written_refs.dump(ast, &sm, Some(file));
+            let bx_sym = interner.intern("bx");
+            let mut vars: Vec<_> = (1..ast.decls.next_id().index())
+                .map(kiln_ast::DeclId::new)
+                .filter(|&d| {
+                    let n = ast.decls.get(d);
+                    n.kind() == DeclKind::Var && n.name().as_ident() == Some(bx_sym)
+                })
+                .collect();
+            vars.sort_by_key(|&d| line_col(&sm, ast.decls.get(d).loc()));
+            assert_eq!(vars.len(), 3, "{name} keys={keys}: expected 3 bx decls\n{dump}");
+            let (v1, v2, v3) = (vars[0], vars[1], vars[2]);
+            assert_eq!(ast.prev(v1), None, "{name} keys={keys}: v1 is first");
+            assert_eq!(ast.prev(v2), Some(v1), "{name} keys={keys}: v2 chains to v1");
+            assert_eq!(ast.prev(v3), Some(v2), "{name} keys={keys}: v3 chains to v2");
+            assert_eq!(ast.first(v1), v1);
+            assert_eq!(ast.first(v2), v1);
+            assert_eq!(ast.first(v3), v1);
+
+            let redecls: Vec<_> =
+                ast.written_refs.iter().filter(|(_, r)| r.role == RefRole::Redecl).collect();
+            assert_eq!(redecls.len(), 2, "{name} keys={keys}: expected 2 redecl rows\n{dump}");
+            assert_eq!(redecls[0].1.entity, Some(v1), "{name} keys={keys}: v2 redecl -> v1");
+            assert_eq!(ast.written_refs.declared(redecls[0].0), Some(v2));
+            assert_eq!(line_col(&sm, redecls[0].1.range.lo), (3, 14));
+            assert_eq!(redecls[1].1.entity, Some(v1), "{name} keys={keys}: v3 redecl -> v1");
+            assert_eq!(ast.written_refs.declared(redecls[1].0), Some(v3));
+            assert_eq!(line_col(&sm, redecls[1].1.range.lo), (6, 5));
+
+            let exprs: Vec<_> =
+                ast.written_refs.iter().filter(|(_, r)| r.role == RefRole::Expr).collect();
+            assert_eq!(exprs.len(), 1, "{name} keys={keys}: expected 1 expr row\n{dump}");
+            let expr_target = exprs[0].1.entity.expect("bx expr target");
+            assert_eq!(ast.first(expr_target), v1, "{name} keys={keys}: expr chains to v1");
+
+            dumps.push(dump);
+        }
+        assert_eq!(dumps[0], dumps[1], "{name}: dump differed between keys off and keys on");
+    }
+}

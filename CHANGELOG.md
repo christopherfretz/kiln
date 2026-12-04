@@ -8,6 +8,22 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4390)
+
+- Same-block `extern` variable redeclarations (`WP-4390`):
+  - `Sema::act_on_var` now routes repeated `extern` variable declarations in
+    the same block through the linkage-redeclaration path rather than the
+    local-variable error-only path, chaining them into one redeclaration group
+    together with enclosing-namespace and file-scope declarations in both C++
+    and C modes.
+  - Because every redeclaration now links to the entity's first declaration,
+    the second block-scope `extern` emits a `redecl` written-reference row and
+    the first declaration stays connected to the entity for downstream
+    refactoring tooling; array bounds, thread-local compatibility, and
+    type/storage diagnostics now match clang 19 and clang 22, and invalid
+    block-scope `extern` declarations no longer shadow earlier valid ones in
+    `find_prev_linkage`. No PCH/BMI format change.
+
 ### Fixed (WP-4255, WP-4256)
 
 - Partial-specialization template template parameter checks (`WP-4255`):
