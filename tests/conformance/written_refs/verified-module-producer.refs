@@ -1,0 +1,2 @@
+verifier_producer.cppm:2:51-2:52  nns  'T' -> T@verifier_producer.cppm:2:23 in=C@verifier_producer.cppm:2:33
+verifier_producer.cppm:2:63-2:64  elaborated  'B' -> (dependent) q=verifier_producer.cppm:2:51 in=C@verifier_producer.cppm:2:33

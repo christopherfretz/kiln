@@ -507,6 +507,8 @@ pub enum Scalar<'a> {
         ty: QualType,
         /// The reflection.
         id: ReflectionId,
+        /// Alignment retained from a typedef, or zero.
+        alignment: u32,
     },
 }
 

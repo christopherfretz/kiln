@@ -16,7 +16,7 @@
 //! | `intern` | rebuilt | from `store` in id order; the absent ids are written |
 //! | `names`, `nns` | state + rebuilt | [`KeyedTable`]: entries as data, its intern table rebuilt |
 //! | `name_decls` | state | as data |
-//! | `dependent_templates`, `first_dtst_names`, `exc_protos`, `arg_origins`, `expr_origins`, `alias_converted`, `pack_bounds`, `inst_bounds` | state | maps, as entries |
+//! | `dependent_templates`, `first_dtst_names`, `exc_protos`, `arg_origins`, `expr_origins`, `alias_converted`, `reflection_arg_keys`, `pack_bounds`, `inst_bounds` | state | maps, as entries |
 //! | `dtst_first_spelling` | state | as data (set from `-fclang-compat`; the consumer's configuration check covers it) |
 //! | `args` | state + rebuilt | [`ArgTable`]: arguments and lists as data, its intern table rebuilt |
 //! | `profiles` | state + rebuilt | [`ProfileTable`]: words and entries as data, its intern table rebuilt |
@@ -49,7 +49,7 @@ use super::kinds::TypeKind;
 use super::layout::TargetTypes;
 use super::node::{Shape, Store, shape};
 use super::profile::{ProfileEntry, ProfileTable};
-use crate::ids::{ArgListId, DeclId, ExprId, QualType, TemplateNameId, TypeId};
+use crate::ids::{ArgListId, ConstValueId, DeclId, ExprId, QualType, TemplateNameId, TypeId};
 
 /// Adds `field` to a decoding error's path.
 fn at<T>(field: &'static str, r: Result<T, SnapError>) -> Result<T, SnapError> {
@@ -274,6 +274,7 @@ impl Snap for TypeContext {
             dtst_first_spelling,
             exc_protos,
             arg_origins,
+            reflection_arg_keys,
             expr_origins,
             alias_converted,
             pack_bounds,
@@ -297,6 +298,7 @@ impl Snap for TypeContext {
         dtst_first_spelling.put(w);
         exc_protos.put(w);
         arg_origins.put(w);
+        reflection_arg_keys.put(w);
         expr_origins.put(w);
         alias_converted.put(w);
         pack_bounds.put(w);
@@ -336,6 +338,7 @@ impl Snap for TypeContext {
         let dtst_first_spelling = crate::ast::timed(r, "TypeContext.dtst_first_spelling")?;
         let exc_protos = crate::ast::timed(r, "TypeContext.exc_protos")?;
         let arg_origins = crate::ast::timed(r, "TypeContext.arg_origins")?;
+        let reflection_arg_keys = crate::ast::timed(r, "TypeContext.reflection_arg_keys")?;
         let expr_origins = crate::ast::timed(r, "TypeContext.expr_origins")?;
         let alias_converted = crate::ast::timed(r, "TypeContext.alias_converted")?;
         let pack_bounds = crate::ast::timed(r, "TypeContext.pack_bounds")?;
@@ -367,6 +370,7 @@ impl Snap for TypeContext {
             dtst_first_spelling,
             exc_protos,
             arg_origins,
+            reflection_arg_keys,
             expr_origins,
             alias_converted,
             pack_bounds,
@@ -394,6 +398,7 @@ impl Snap for TypeContext {
         .field::<bool>("dtst_first_spelling")
         .field::<FxHashMap<TypeId, FuncProto>>("exc_protos")
         .field::<FxHashMap<TypeId, ArgListId>>("arg_origins")
+        .field::<FxHashMap<ConstValueId, ConstValueId>>("reflection_arg_keys")
         .field::<FxHashMap<TypeId, ExprId>>("expr_origins")
         .field::<FxHashMap<TypeId, ArgListId>>("alias_converted")
         .field::<FxHashSet<ExprId>>("pack_bounds")
@@ -421,6 +426,7 @@ impl Snap for TypeContext {
             .field::<bool>("dtst_first_spelling")
             .field::<FxHashMap<TypeId, FuncProto>>("exc_protos")
             .field::<FxHashMap<TypeId, ArgListId>>("arg_origins")
+            .field::<FxHashMap<ConstValueId, ConstValueId>>("reflection_arg_keys")
             .field::<FxHashMap<TypeId, ExprId>>("expr_origins")
             .field::<FxHashMap<TypeId, ArgListId>>("alias_converted")
             .field::<FxHashSet<ExprId>>("pack_bounds")
@@ -444,6 +450,7 @@ impl Snap for TypeContext {
             bool::schema(s);
             FxHashMap::<TypeId, FuncProto>::schema(s);
             FxHashMap::<TypeId, ArgListId>::schema(s);
+            FxHashMap::<ConstValueId, ConstValueId>::schema(s);
             FxHashMap::<TypeId, ExprId>::schema(s);
             ArgTable::schema(s);
             ProfileTable::schema(s);

@@ -22,9 +22,17 @@ Tests: `tests/conformance/expr.reflect/`,
 
 `ReflectionTable` (spec/ast.md §10) interns `ReflectionId -> Reflectee`.
 Every variant is at most 12 bytes (a compile-time assertion), and an id is
-a dense 1-based index; the Oven's 8-byte value of a reflection is
-`index - 1`, so a value-initialized `info` is the null reflection (id 1,
-always present).
+a dense 1-based index. The low word of the Oven's 8-byte `info` value
+holds `index - 1`. The high word is zero, or the alignment in bytes of a
+GNU aligned typedef read by the reflected type (WP-4171). Zero
+initialization gives the null reflection (id 1, always present). The
+alignment word survives evaluation, copying, freezing and `dealias`.
+Equality, template argument keys and mangling use the reflected entity.
+The converted template argument retains its alignment for substitution.
+A scalar `reflect_constant` of type `info` keeps the same alignment word
+on the constant reflection and restores it on extraction. For a class
+value, equivalent values share the first template parameter object and
+its member data.
 
 | Variant | Designates | Key (what makes two equal) | Dump tag |
 |---|---|---|---|

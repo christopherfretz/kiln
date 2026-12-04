@@ -129,9 +129,12 @@ fn tier0() -> String {
 fn tier0_workflow_is_contained() {
     let yml = tier0();
     assert_eq!(problems(&yml), Vec::<String>::new(), "{TIER0}");
-    // The full CI still runs on every pull request (tier-0 is no substitute).
-    let ci = std::fs::read_to_string(util::repo_root().join(".github/workflows/ci.yml")).unwrap();
-    assert!(ci.contains("\n  pull_request:\n"), "ci.yml no longer runs on pull_request");
+    // Every pull request still runs the quick lane (tier-0 is no
+    // substitute); the full CI (ci.yml) runs on `land/**` pushes
+    // (`ci_tests::pull_requests_never_run_the_required_checks`).
+    let quick = util::repo_root().join(".github/workflows/quick.yml");
+    let quick = std::fs::read_to_string(quick).unwrap();
+    assert!(quick.contains("\non:\n  pull_request:\n"), "quick.yml no longer runs on pull_request");
 }
 
 /// Each mutation breaks one rule, and `problems` names that rule.

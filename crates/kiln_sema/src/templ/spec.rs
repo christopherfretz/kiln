@@ -144,11 +144,9 @@ impl Sema<'_, '_> {
         self.templ.explicit_depth = self.inst.stack.len();
     }
 
-    /// The function or variable specialization, or the member of a class
-    /// template specialization, that the declarator of an explicit
-    /// instantiation just declared named (none after an error, and for a
-    /// class), for its row in the declaration-extent table (spec/ast.md
-    /// §19.1; WP-2470).
+    /// The specialization or member named by the explicit instantiation
+    /// just parsed, for its declaration-extent row (spec/ast.md §19.1).
+    /// A rejected instantiation can still name a specialization.
     pub fn take_explicit_inst_named(&mut self) -> Option<DeclId> {
         self.templ.explicit_inst_named.take()
     }
@@ -1236,7 +1234,8 @@ impl Sema<'_, '_> {
         let spec = self.get_class_spec(tmpl, args, locs, name_loc)?;
         let written_list = self.resolved_written_arg_list(args);
         if let Some((inst_loc, qual_nns)) = qual_record {
-            self.builder().push_explicit_inst_qualifier(spec, inst_loc, qual_nns);
+            let first = self.note_explicit_inst_named(spec);
+            self.builder().push_explicit_inst_qualifier(first, inst_loc, qual_nns);
         }
         let (i, info) = self.ast.spec_info(spec).map(|(i, s)| (i, *s)).ok_or(())?;
         let first_explicit =

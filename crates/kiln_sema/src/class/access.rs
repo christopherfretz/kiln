@@ -393,12 +393,16 @@ impl Sema<'_, '_> {
 
     /// Whether class `c` or a (non-dependent) base of it, transitively,
     /// has a dependent base ([temp.dep.type]; clang's
-    /// `IsDerivedFromInclusive` answering `AR_dependent`).
+    /// `IsDerivedFromInclusive` answering `AR_dependent` and
+    /// `CXXRecordDecl::hasAnyDependentBases`).
     pub(crate) fn has_dependent_bases_in(&self, c: DeclId, depth: u32) -> bool {
         if depth > 64 {
             return false;
         }
         let Some(def) = self.ast.definition(c) else { return false };
+        if !self.ast.decls.get(def).has(kiln_ast::decl::DeclFlags::DEPENDENT_CTX) {
+            return false;
+        }
         self.ast.decls.bases(def, &self.ast.lists).any(|b| {
             self.is_dependent_type(b.ty)
                 || self

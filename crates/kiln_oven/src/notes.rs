@@ -1281,7 +1281,7 @@ impl Oven {
             TyKind::Int { signed, .. } => s.push_str(&arith::int_to_string(v, signed)),
             TyKind::Float(k) => s.push_str(&arith::float_arg_string(k, v)),
             TyKind::NullPtr => s.push_str("nullptr"),
-            TyKind::Reflection => match kiln_ast::ReflectionId::from_bits(v) {
+            TyKind::Reflection => match kiln_ast::ReflectionId::decode_value(v).map(|(id, _)| id) {
                 Some(r) => kiln_ast::consts::PrintEnv::reflection(ast, r, s),
                 None => {
                     let _ = write!(s, "^^#{v}");

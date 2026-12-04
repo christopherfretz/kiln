@@ -397,7 +397,15 @@ impl MetaError {
 /// [`MetaError::invalid`] if there is no such argument or it holds no
 /// reflection.
 pub fn info_arg(args: &[u128], i: usize) -> Result<ReflectionId, MetaError> {
-    args.get(i).and_then(|&v| ReflectionId::from_bits(v)).ok_or_else(MetaError::invalid)
+    info_value_arg(args, i).map(|(id, _)| id)
+}
+
+/// Argument `i` with any alignment retained from a typedef.
+///
+/// # Errors
+/// The argument is absent or is not a valid reflection value.
+pub fn info_value_arg(args: &[u128], i: usize) -> Result<(ReflectionId, u32), MetaError> {
+    args.get(i).and_then(|&v| ReflectionId::decode_value(v)).ok_or_else(MetaError::invalid)
 }
 
 impl From<Vec<Note>> for MetaError {

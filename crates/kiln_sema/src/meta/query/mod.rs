@@ -96,13 +96,21 @@ impl Sema<'_, '_> {
             }
             QueryOp::ConstantOf => {
                 self.use_reflected_var(r, loc, oven);
-                MetaOut::Info(self.reflect_constant_of(r, ctx, oven)?)
+                let mut value = self.reflect_constant_of(r, ctx, oven)?;
+                if value.id == r && matches!(self.ast.reflections.get(r), Reflectee::Value(_)) {
+                    value.alignment = kiln_oven::info_value_arg(args, 0)?.1;
+                }
+                value.out()
             }
             QueryOp::ParentOf => match self.parent_of(self.ast.reflections.get(r)) {
                 Some(p) => MetaOut::Info(self.intern_reflection(p, loc)?),
                 None => return fail(loc, "reflection does not represent an entity with parent"),
             },
-            QueryOp::Dealias => MetaOut::Info(self.dealias(r, loc)?),
+            QueryOp::Dealias => {
+                let (_, alignment) = kiln_oven::info_value_arg(args, 0)?;
+                let id = self.dealias(r, loc)?;
+                MetaOut::Scalar(u128::from(id.bits_with_alignment(alignment)))
+            }
             QueryOp::OperatorOf => MetaOut::Scalar(u128::from(self.reflect_operator_of(r, loc)?)),
             QueryOp::VariableOf => {
                 MetaOut::Info(self.reflect_variable_of(r, ctx.nested_point, loc)?)

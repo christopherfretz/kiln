@@ -296,6 +296,11 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// (transparent anonymous-union and anonymous-struct members).
 /// version 246 (WP-4305 + WP-4306 on top of 245) the `availability` attribute
 /// (`AttrKind::AVAILABILITY` and its argument list) and its diagnostic IDs.
+/// version 248 (batch49 on top of 247): the class-C subject diagnostic ids
+/// (WP-4307: `sema_attribute_ivar_only`, `sema_attribute_nsobject_typedef_only`,
+/// `sema_attribute_independent_class_typedef_only`); typedef alignment for
+/// reflection values and the `TypeContext::reflection_arg_keys` map of
+/// witness-free template arguments (WP-4171).
 /// version 249 (WP-4112) diagnostics for pre-C++20 pointer-to-member calls
 /// and casts that drop qualifiers through unrelated levels.
 pub(crate) const FORMAT_VERSION: u32 = 249;

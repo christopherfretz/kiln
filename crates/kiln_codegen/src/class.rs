@@ -172,7 +172,10 @@ impl Cg<'_> {
         use kiln_ast::attr::AttrKind;
         let ast = self.ast;
         let Some(v) = ast.decls.var(d) else { return false };
-        if crate::fold::is_local(ast, d) && !crate::fold::is_static_local(ast, d) {
+        if crate::fold::is_local(ast, d)
+            && !crate::fold::is_static_local(ast, d)
+            && v.spec.storage() != kiln_ast::decl::VarStorage::Extern
+        {
             return false;
         }
         if self.has_fn_attr(d, AttrKind::NO_DESTROY) {

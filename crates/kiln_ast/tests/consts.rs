@@ -7,6 +7,8 @@
     reason = "table-style test data"
 )]
 
+mod common;
+
 use std::mem::size_of;
 
 use kiln_ast::consts::{
@@ -480,10 +482,32 @@ fn every_scalar_kind_roundtrips() {
             Scalar::MemberPtr { ty: ty(MEMPTR), member: DeclId::new(5), kind, derived, path: &[] },
         );
     }
-    let r = roundtrip(&mut st, Scalar::Reflection { ty: ty(INFO), id: ReflectionId::new(1) });
+    let r = roundtrip(
+        &mut st,
+        Scalar::Reflection { ty: ty(INFO), id: ReflectionId::new(1), alignment: 0 },
+    );
     assert_eq!(st.kind(r), ValueKind::Reflection);
     assert_eq!(st.reloc_width(r), Some(8));
     assert_eq!(st.ids().count(), st.len());
+}
+
+#[test]
+fn reflected_alignment_roundtrips_and_has_a_separate_template_key() {
+    let mut store = ConstStore::default();
+    let ty = ty(INFO);
+    let id = ReflectionId::new(2);
+    let aligned = roundtrip(&mut store, Scalar::Reflection { ty, id, alignment: 16 });
+    let natural = roundtrip(&mut store, Scalar::Reflection { ty, id, alignment: 0 });
+    assert_ne!(aligned, natural);
+    assert_eq!(store.reflection_arg_key(aligned), Ok(natural));
+    assert_eq!(ReflectionId::decode_value(id.bits_with_alignment(16).into()), Some((id, 16)));
+    assert_eq!(ReflectionId::decode_value(id.bits_with_alignment(3).into()), None);
+    assert!(store.push_scalar(Scalar::Reflection { ty, id, alignment: 3 }).is_err());
+    assert!(
+        store
+            .push_scalar(Scalar::Reflection { ty, id: ReflectionId::NULL, alignment: 16 })
+            .is_err()
+    );
 }
 
 #[test]
@@ -1144,7 +1168,11 @@ fn print_scalars() {
             "&S::m",
             "&S::m",
         ),
-        (push(Scalar::Reflection { ty: ty(INFO), id: ReflectionId::new(1) }), "^^int", "^^int"),
+        (
+            push(Scalar::Reflection { ty: ty(INFO), id: ReflectionId::new(1), alignment: 0 }),
+            "^^int",
+            "^^int",
+        ),
     ];
     for (id, dump, targ) in cases {
         assert_eq!(show(&st, &strings, id), dump);
@@ -1800,4 +1828,41 @@ fn truncate_to_a_mark() {
     st.truncate(mark);
     st.truncate(end);
     assert_eq!(st.len(), len);
+}
+
+#[test]
+fn snapshot_checks_reflection_scalars() {
+    use kiln_ast::Ast;
+    use kiln_ast::reflect::Reflectee;
+    use kiln_ast::types::BuiltinType;
+
+    let mut ast = common::new_ast();
+    let info = BuiltinType::MetaInfo.qual_type();
+    let int = BuiltinType::Int.qual_type();
+    let t = ast.reflections.intern(Reflectee::Type(int)).unwrap();
+    let c = ast.consts.push_scalar(Scalar::Reflection { ty: info, id: t, alignment: 0 }).unwrap();
+    let v = ast.reflections.intern(Reflectee::Value(c)).unwrap();
+    ast.consts.push_scalar(Scalar::Reflection { ty: info, id: v, alignment: 16 }).unwrap();
+
+    let restore = |ast: &Ast| {
+        let mut w = kiln_snap::Writer::canonical();
+        w.put(ast);
+        let bytes = w.into_bytes();
+        kiln_snap::Reader::new(&bytes).get::<Ast>()
+    };
+    assert!(restore(&ast).is_ok());
+    let c = ast
+        .consts
+        .push_scalar(Scalar::Bool { ty: BuiltinType::Bool.qual_type(), value: true })
+        .unwrap();
+    let r = ast.reflections.intern(Reflectee::Value(c)).unwrap();
+    ast.consts.push_scalar(Scalar::Reflection { ty: info, id: r, alignment: 16 }).unwrap();
+    let Err(err) = restore(&ast) else { panic!("an alignment on a non-info scalar survived") };
+    assert!(err.to_string().contains("invalid alignment on constant reflection"));
+
+    let id = ReflectionId::new(ast.reflections.len() as u32 + 1);
+    let mut missing = common::new_ast();
+    missing.consts.push_scalar(Scalar::Reflection { ty: info, id, alignment: 0 }).unwrap();
+    let Err(err) = restore(&missing) else { panic!("an invalid reflection id survived") };
+    assert!(err.to_string().contains("constant reflection id out of range"));
 }

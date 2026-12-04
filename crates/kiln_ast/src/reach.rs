@@ -1103,7 +1103,7 @@ impl<'a> Reach<'a> {
                         self.mark_qual(d);
                     }
                 }
-                Scalar::Reflection { ty, id } => {
+                Scalar::Reflection { ty, id, .. } => {
                     self.mark_qual(ty);
                     self.mark_reflection(id);
                 }

@@ -903,15 +903,23 @@ mod ci_tests {
     /// GitHub CI runs every unit group: the matrix of the `unit` job in
     /// `.github/workflows/ci-lane.yml` names exactly [`UNIT_GROUPS`] and
     /// `rest`, so no group of `cargo test --workspace` silently drops out.
+    /// The line is `group: ${{ fromJSON(inputs.quick && '<quick>' ||
+    /// '<full>') }}` (WP-4416): the full run's list is the last one, and
+    /// the quick lane's is `xtask` alone.
     #[test]
     fn workflow_lists_the_unit_groups() {
         let path = util::repo_root().join(".github/workflows/ci-lane.yml");
         let yml = std::fs::read_to_string(&path).unwrap();
         let line = yml
             .lines()
-            .find_map(|l| l.trim().strip_prefix("group: ["))
-            .expect("ci-lane.yml has a `group: [...]` matrix line");
-        let mut listed: Vec<&str> = line.trim_end_matches(']').split(',').map(str::trim).collect();
+            .find_map(|l| l.trim().strip_prefix("group: ${{ fromJSON(inputs.quick && '"))
+            .expect("ci-lane.yml has a `group: ${{ fromJSON(inputs.quick && ...) }}` matrix line");
+        // `<quick>`, ` || `, `<full>`, `) }}`
+        let parts: Vec<&str> = line.split('\'').collect();
+        assert_eq!(parts.len(), 4, "{line}");
+        assert_eq!(parts[0], r#"["xtask"]"#, "the quick lane's unit groups");
+        let full = parts[2].trim_start_matches('[').trim_end_matches(']');
+        let mut listed: Vec<&str> = full.split(',').map(|g| g.trim().trim_matches('"')).collect();
         listed.sort_unstable();
         let mut want: Vec<&str> = UNIT_GROUPS.iter().map(|&(g, _)| g).collect();
         want.push(UNIT_REST);
@@ -1242,6 +1250,93 @@ mod ci_tests {
                 }
             }
         }
+    }
+
+    /// The triggers of a workflow: the keys of its top-level `on:` (or
+    /// the names of an inline `on: [a, b]` / `on: a`).
+    fn workflow_triggers(yml: &str) -> Vec<String> {
+        let mut lines = yml.lines();
+        let on = lines.find(|l| l.starts_with("on:")).expect("an `on:` key");
+        let inline = on["on:".len()..].trim();
+        if !inline.is_empty() {
+            let list = inline.trim_start_matches('[').trim_end_matches(']');
+            return list.split(',').map(|t| t.trim().to_owned()).collect();
+        }
+        lines
+            .take_while(|l| l.is_empty() || l.starts_with([' ', '#']))
+            .filter(|l| l.starts_with("  ") && !l[2..].starts_with([' ', '#']))
+            .map(|l| l.trim().split(':').next().unwrap().to_owned())
+            .collect()
+    }
+
+    /// WP-4416 (docs/VALIDATION.md "GitHub Actions"): the required checks
+    /// `check` and `check-x86_64` come only from full runs. ci.yml defines
+    /// them and runs on pushes to main and `land/**` (and merge groups),
+    /// never on a pull request, so an ungated pull request shows them as
+    /// expected, never as skipped (which would count as passing). The
+    /// pull-request lane, quick.yml, calls ci-lane.yml with `quick: true`,
+    /// and no job of a pull-request workflow, or of a workflow it calls, is
+    /// named `check...`.
+    #[test]
+    fn pull_requests_never_run_the_required_checks() {
+        let dir = util::repo_root().join(".github/workflows");
+        let read = |f: &str| std::fs::read_to_string(dir.join(f)).unwrap();
+        let ci = read("ci.yml");
+        assert_eq!(workflow_triggers(&ci), ["push", "merge_group"], "ci.yml triggers");
+        assert!(
+            ci.contains("\n  push: { branches: [main, \"land/**\"] }\n"),
+            "ci.yml push branches"
+        );
+        let (_, ci_jobs) = workflow_jobs(&dir.join("ci.yml"));
+        for want in ["check", "check-x86_64"] {
+            let (_, b) = ci_jobs.iter().find(|(n, _)| n == want).expect("ci.yml fan-in job");
+            assert!(b.contains("    if: always()\n"), "ci.yml `{want}` must fail, not skip");
+        }
+        let quick = read("quick.yml");
+        assert_eq!(workflow_triggers(&quick), ["pull_request"], "quick.yml triggers");
+        let (_, quick_jobs) = workflow_jobs(&dir.join("quick.yml"));
+        assert!(!quick_jobs.is_empty());
+        for (name, b) in &quick_jobs {
+            assert!(
+                b.contains("    uses: ./.github/workflows/ci-lane.yml\n")
+                    && b.contains("quick: true"),
+                "quick.yml job `{name}` is not a quick ci-lane.yml call"
+            );
+        }
+        let mut paths: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| p.extension().is_some_and(|e| e == "yml" || e == "yaml"))
+            .collect();
+        paths.sort();
+        let mut on_pr = 0;
+        for path in &paths {
+            let file = path.file_name().unwrap().to_str().unwrap();
+            let triggers = workflow_triggers(&std::fs::read_to_string(path).unwrap());
+            if !triggers.iter().any(|t| t.starts_with("pull_request")) {
+                continue;
+            }
+            on_pr += 1;
+            let mut jobs = workflow_jobs(path).1;
+            let called: Vec<String> = jobs
+                .iter()
+                .filter_map(|(_, b)| {
+                    b.lines().find_map(|l| l.strip_prefix("    uses: ./.github/workflows/"))
+                })
+                .map(|c| c.trim().to_owned())
+                .collect();
+            for c in called {
+                jobs.extend(workflow_jobs(&dir.join(c)).1);
+            }
+            for (id, b) in &jobs {
+                let name = b.lines().find_map(|l| l.strip_prefix("    name: ")).unwrap_or(id);
+                assert!(
+                    !id.starts_with("check") && !name.starts_with("check"),
+                    "{file} runs on pull requests and has a job `{id}` named `{name}`"
+                );
+            }
+        }
+        assert!(on_pr >= 2, "quick.yml and tier0.yml run on pull requests");
     }
 
     /// WP-1901: the aarch64 lane runs the misbehaviour checks: `guard

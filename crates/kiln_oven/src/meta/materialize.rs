@@ -344,7 +344,7 @@ impl Oven {
         };
         let p = self.ptr_add(r as u64, i128::from(i), ty).map_err(fault)?;
         let v = self.load(p, ty, ak::READ).map_err(fault)?;
-        ReflectionId::from_bits(v).ok_or_else(MetaError::invalid)
+        ReflectionId::decode_value(v).map(|(id, _)| id).ok_or_else(MetaError::invalid)
     }
 
     /// The operand value of the class argument object at `addr`: a
