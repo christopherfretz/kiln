@@ -31,7 +31,7 @@ use kiln_ast::types::{
     ExcSpec, NoexceptValue, PrintOptions, TypeNames, write_arg_list_scoped_of, write_nns,
     write_type,
 };
-use kiln_ast::written_refs::RefRole;
+use kiln_ast::written_refs::{QualLink, RefRole, RouteState, WrittenRefId};
 use kiln_driver::exact_path::{
     AmbientField, CounterConflictKind, DeclMap, ExactPathConfig, ExactPathEdit, ExactPathError,
     ExactPathUnit, FileEdit, FloorViolation, InvalidMoveReason, KeptLineShift,
@@ -39,7 +39,7 @@ use kiln_driver::exact_path::{
     PositionBuiltin, TextReplacement, UnmappedReason, run_exact_path,
 };
 use kiln_driver::front_end::{FrontEnd, FrontEndOptions, run_front_end};
-use kiln_driver::{RequalSession, requal_admissible};
+use kiln_driver::{RequalSession, requal_admissible, respell_admissible};
 use kiln_source::SourceManager;
 use kiln_source::symbol::Symbol;
 
@@ -2685,18 +2685,18 @@ fn generator_single_decl_moves_both_extreme_placements() {
     );
 }
 
-struct InsertedQualifier {
+struct RequalifiedName {
     /// Byte offset of the old name in the rewritten, pasted declaration.
     at: u32,
-    role: RefRole,
-    entity: DeclId,
+    original: WrittenRefId,
 }
 
 fn qualify_generated_paste(
     fe: &FrontEnd<'_, '_>,
     cf: &NsCounterfactual<'_>,
     edit: &mut ExactPathEdit,
-) -> Vec<InsertedQualifier> {
+    replace: bool,
+) -> Vec<RequalifiedName> {
     let ast = fe.ast;
     let pasted = &mut edit.moves[0];
     let decl = pasted.decl;
@@ -2724,36 +2724,67 @@ fn qualify_generated_paste(
             .iter()
             .find_map(|&(ns, added)| (ast.first(added) == ast.first(entity)).then_some(ns))
             .unwrap_or(NsRef::Real(scope));
-        if let Ok(path) = requal_admissible(&session, id, target, true) {
-            let mut prefix = "::".to_owned();
-            for component in path {
-                write!(prefix, "{}::", ast.symbols().as_str(component)).unwrap();
+        let (start, proposal) = if replace {
+            // Only rewrite terminal expressions here. The replacement already
+            // covers the namespace component's own written row.
+            if r.role != RefRole::Expr {
+                continue;
             }
-            let (chosen, _, _) =
-                prefixes.entry(at - old.start).or_insert_with(|| (prefix.clone(), r.role, entity));
-            assert_eq!(*chosen, prefix, "one spelling at a written token");
+            let QualLink::Entry(prefix) = r.qualifier.link() else { continue };
+            let prefix = ast.written_refs.get(prefix);
+            assert_eq!(prefix.qualifier.link(), QualLink::None);
+            let Some((_, start)) = fe.sm.offset_of(prefix.range.lo) else { continue };
+            (start, respell_admissible(&session, id, 1, target, true))
+        } else {
+            (at, requal_admissible(&session, id, target, true))
+        };
+        let Ok(path) = proposal else { continue };
+        let mut qualifier = "::".to_owned();
+        for component in path {
+            write!(qualifier, "{}::", ast.symbols().as_str(component)).unwrap();
         }
+        let (end, chosen, _) = prefixes
+            .entry(start - old.start)
+            .or_insert_with(|| (at - old.start, qualifier.clone(), id));
+        assert_eq!(
+            (*end, &*chosen),
+            (at - old.start, &qualifier),
+            "one spelling at a written token"
+        );
     }
     let mut written = Vec::new();
-    let mut inserted_len = 0;
-    for (off, (qualifier, role, entity)) in prefixes {
-        // The shared move builder adds a leading newline.
-        paste.text.insert_str((1 + off + inserted_len) as usize, &qualifier);
-        inserted_len += u32_of(qualifier.len());
-        written.push(InsertedQualifier {
-            at: pasted.target_start + off + inserted_len,
-            role,
-            entity,
+    let source = old.text(fe.sm).unwrap();
+    let mut rewritten = "\n".to_owned();
+    let mut copied = 0;
+    for (start, (end, qualifier, original)) in prefixes {
+        rewritten.push_str(&source[copied..start as usize]);
+        rewritten.push_str(&qualifier);
+        copied = end as usize;
+        written.push(RequalifiedName {
+            at: pasted.target_start + u32_of(rewritten.len() - 1),
+            original,
         });
     }
-    pasted.target_end += inserted_len;
+    rewritten.push_str(&source[copied..]);
+    pasted.target_end = pasted.target_start + u32_of(rewritten.len() - 1);
+    rewritten.push('\n');
+    paste.text = rewritten;
     written
+}
+
+/// Use the parser's recorded routes as the independent candidate-set oracle.
+/// Entity identity matters here even for candidates that overload resolution
+/// never selects.
+fn recorded_candidates(ast: &Ast, id: WrittenRefId) -> Option<BTreeSet<DeclId>> {
+    let refs = &ast.written_refs;
+    (refs.route_state(id) == RouteState::Complete)
+        .then(|| refs.routes(id).iter().map(|r| ast.first(ast.strip_shadow(r.found))).collect())
 }
 
 fn compare_requalified_view(
     p_ast: &Ast,
     edited: &ExactPathUnit<'_, '_>,
-    qualifiers: &[InsertedQualifier],
+    qualifiers: &[RequalifiedName],
     cf: &NsCounterfactual<'_>,
     paste: &MovedDecl,
 ) -> usize {
@@ -2778,19 +2809,33 @@ fn compare_requalified_view(
         })
     };
     for q in qualifiers {
-        let actual = after
+        let original = p_ast.written_refs.get(q.original);
+        let (new_ref, actual) = after
             .ast
             .written_refs
             .iter()
-            .find(|(_, r)| r.role == q.role && after.sm.offset_of(r.range.lo) == Some((file, q.at)))
-            .unwrap_or_else(|| panic!("no rewritten row at {}", q.at))
-            .1;
+            .find(|(_, r)| {
+                r.role == original.role && after.sm.offset_of(r.range.lo) == Some((file, q.at))
+            })
+            .unwrap_or_else(|| panic!("no rewritten row at {}", q.at));
         assert_eq!(
             actual.entity.and_then(|e| pre_image(after.ast.first(e))).map(|d| p_ast.first(d)),
-            Some(p_ast.first(q.entity)),
+            original.entity.map(|d| p_ast.first(d)),
             "qualifying a name at {} changed what it denotes",
             q.at
         );
+        if let Some(expected) = recorded_candidates(p_ast, q.original) {
+            let actual: BTreeSet<_> = recorded_candidates(after.ast, new_ref)
+                .expect("the rewritten namespace-qualified name has complete routes")
+                .into_iter()
+                .map(|d| p_ast.first(pre_image(d).expect("candidate has a pre-image")))
+                .collect();
+            assert_eq!(
+                actual, expected,
+                "qualifying a name at {} changed the recorded candidate set",
+                q.at
+            );
+        }
     }
     let namespaces: BTreeSet<_> = p_ast
         .decls
@@ -2850,8 +2895,51 @@ fn compare_requalified_view(
     answered
 }
 
+fn requalification_units() -> [(GenUnit, bool); 2] {
+    [
+        // Replacing Provider with Provider::Winner keeps the selected
+        // overload but loses Provider's own pick(int) candidate.
+        (
+            GenUnit {
+                name: "overload_loser",
+                code: r"namespace Provider {
+inline namespace Winner { int pick(long); int marker(); }
+int pick(int);
+}
+namespace Src { int moved() { return Provider::pick(1L) + Provider::marker(); } }
+namespace Dst { int first; }
+namespace Dst { int last; }
+",
+                src_namespaces: &["Src"],
+                dst_namespaces: &["Dst"],
+                must_stay_mapped: &[],
+            },
+            true,
+        ),
+        // The call's enclosing declaration is the function pattern, while
+        // the physical cut moves the template. The later overload is visible
+        // at both paste sites but not at the written call.
+        (
+            GenUnit {
+                name: "template_cut",
+                code: r"namespace Lib { int pick(long); int marker(); }
+using namespace Lib;
+namespace Src { template<class T> int moved() { return pick(0) + marker(); } }
+namespace Lib { int pick(int); }
+namespace Dst { int first; }
+namespace Dst { int last; }
+",
+                src_namespaces: &["Src"],
+                dst_namespaces: &["Dst"],
+                must_stay_mapped: &[],
+            },
+            false,
+        ),
+    ]
+}
+
 /// Reuse the same move families and exact paste builder. For a compiling
-/// plain paste, insert every admitted rooted qualifier in its moved extent.
+/// plain paste, apply the admitted rooted qualifiers in its moved extent.
 /// Check the written bindings and every answered namespace-view query in P″.
 #[test]
 fn generator_requalified_pastes_preserve_the_namespace_view() {
@@ -2868,13 +2956,27 @@ fn check_requalified_generator(triple: &str) {
     let mut checked = [0; 2];
     let mut bindings = 0;
     let mut lookups = 0;
-    for unit in generated_units() {
+    let cases = requalification_units()
+        .into_iter()
+        .chain(generated_units().into_iter().map(|unit| (unit, false)));
+    for (unit, replace) in cases {
         let dir = Scratch::new(unit.name);
         let main = dir.write("gen.cpp", unit.code);
         let args =
             ["-fsyntax-only", "-std=c++20", &target, main.to_str().unwrap()].map(str::to_owned);
         let report = run_front_end("kiln++", &args, opts.clone(), |fe| {
             let cfg = ExactPathConfig::from_front_end(fe);
+            if replace {
+                let file = fe.main_file.unwrap();
+                let offset = u32_of(unit.code.find("pick(1L)").unwrap());
+                let (pick, _) = fe
+                    .ast
+                    .written_refs
+                    .iter()
+                    .find(|(_, r)| fe.sm.offset_of(r.range.lo) == Some((file, offset)))
+                    .expect("the overloaded call has a written row");
+                assert_eq!(recorded_candidates(fe.ast, pick).as_ref().map(BTreeSet::len), Some(2));
+            }
             for &source in unit.src_namespaces {
                 for &destination in unit.dst_namespaces {
                     let openings = find_ns_openings(fe.ast, destination);
@@ -2890,7 +2992,8 @@ fn check_requalified_generator(triple: &str) {
                             let at = paste_offset_for_dst(fe.ast, fe.sm, &openings, at_start);
                             let plain = build_move_edit(fe.ast, fe.sm, &main, decl, at);
                             let mut qualified = plain.clone();
-                            let qualifiers = qualify_generated_paste(fe, &cf, &mut qualified);
+                            let qualifiers =
+                                qualify_generated_paste(fe, &cf, &mut qualified, replace);
                             if qualifiers.is_empty() {
                                 continue;
                             }
@@ -2945,8 +3048,14 @@ fn check_requalified_generator(triple: &str) {
     eprintln!(
         "Requalified generator for {triple} checked {checked:?} placements, {bindings} bindings and {lookups} lookups"
     );
-    assert!(checked.into_iter().all(|count| count >= 6), "coverage at both paste edges");
-    assert!(bindings >= 12 && bindings >= checked.iter().sum::<usize>());
+    assert!(checked.into_iter().all(|count| count >= 8), "coverage at both paste edges");
+    assert!(bindings >= 16 && bindings >= checked.iter().sum::<usize>());
+    let minimum_lookups = match triple {
+        "x86_64-unknown-linux-gnu" => 1_348,
+        "aarch64-unknown-linux-gnu" => 6_330,
+        _ => unreachable!("unmeasured target {triple}"),
+    };
+    assert!(lookups >= minimum_lookups, "lookup coverage for {triple}");
 }
 
 // ===========================================================================
