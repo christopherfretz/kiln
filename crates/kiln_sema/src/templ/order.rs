@@ -358,7 +358,9 @@ impl Sema<'_, '_> {
                     let mut sub = Substituter::new(s, &args);
                     sub.final_subst = true;
                     sub.with_written_scope(scope, |sub| {
-                        sub.expand_pattern(|sub| sub.ty(pattern, poi))
+                        sub.expand_type_pattern(pattern, poi, None, false, |sub| {
+                            sub.ty(pattern, poi)
+                        })
                     })
                 });
                 match expanded {

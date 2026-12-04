@@ -479,7 +479,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
     /// §5.8 location, or the anchor where those are off: an alias
     /// template's aliased type) stands for: the key of its pattern node
     /// in the written-reference table (spec/ast.md §18.9.4).
-    fn pattern_loc(&self, q: QualType, loc: Loc) -> Loc {
+    pub(crate) fn pattern_loc(&self, q: QualType, loc: Loc) -> Loc {
         if self.written_locs { loc } else { self.occurrence(WrittenKey::Type(q), loc, true) }
     }
 
@@ -515,7 +515,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
     /// The written occurrence of the dependent template name `n` that
     /// anchor `loc` stands for ([`Self::pattern_loc`]'s for a template
     /// name).
-    fn template_name_loc(&self, n: TemplateNameId, loc: Loc) -> Loc {
+    pub(crate) fn template_name_loc(&self, n: TemplateNameId, loc: Loc) -> Loc {
         let key = WrittenKey::Template(n);
         if self.written_locs { self.written(key, loc) } else { self.occurrence(key, loc, false) }
     }
@@ -675,7 +675,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
 
     /// Whether occurrence `at` was chosen by distance among several
     /// (`written_guessed`); the record is consumed.
-    fn guessed(&self, at: Loc) -> bool {
+    pub(crate) fn guessed(&self, at: Loc) -> bool {
         let g = &self.written_guessed;
         !g.borrow().is_empty() && g.borrow_mut().remove(&at)
     }
@@ -1001,7 +1001,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         let r = match a.view() {
             ArgView::Type(q) => {
                 let Some(p) = type_pattern(self.sema, q) else { return Ok(None) };
-                match self.expand_pattern_rewrap(None, |s| s.element_ty(p, loc))? {
+                match self.expand_type_pattern(p, loc, None, true, |s| s.element_ty(p, loc))? {
                     Expansion::Elements(v) => {
                         let rw = self.take_rewrap();
                         v.into_iter()
@@ -1030,7 +1030,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
                 // `template_arg`.
                 let saved = self.sema.enter_template_argument();
                 let unevaluated = self.sema.enter_constant_expression();
-                let r = self.expand_pattern_rewrap(None, |s| s.element_expr(p));
+                let r = self.expand_expr_pattern(p, None, true, |s| s.element_expr(p));
                 self.sema.exit_constant_expression(None, unevaluated);
                 self.sema.exit_template_argument(saved);
                 match r? {
@@ -1055,7 +1055,8 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
                 }
             }
             ArgView::TemplateExpansion { name, .. } => {
-                match self.expand_pattern_rewrap(None, |s| s.template_name(name, loc))? {
+                let pats = [crate::templ::pack_empty::PackPattern::TemplateName(name, loc)];
+                match self.expand_patterns(&pats, None, true, |s| s.template_name(name, loc))? {
                     Expansion::Elements(v) => {
                         let rw = self.take_rewrap();
                         v.into_iter()
@@ -1533,7 +1534,9 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         let flags = pd.flags & !kiln_ast::decl::ParamData::DEFAULT_ARG_PENDING;
         let pack = pd.flags & kiln_ast::decl::ParamData::PACK != 0;
         if pack && let Some(pat) = crate::templ::pack::type_pattern(self.sema, t) {
-            let tys = match self.expand_pattern(|s| s.element_ty(pat, loc))? {
+            let tys = match self
+                .expand_type_pattern(pat, loc, None, false, |s| s.element_ty(pat, loc))?
+            {
                 crate::templ::pack::Expansion::Elements(v) => v,
                 crate::templ::pack::Expansion::Unexpanded(x) => {
                     let ty = self.sema.ast.types.pack_expansion(x, None);

@@ -595,9 +595,9 @@ impl Substituter<'_, '_, '_> {
                 // A function parameter pack ([temp.variadic]/2): one
                 // parameter per element (§7.1).
                 let (loc, scope) = (n.loc(), self.decl_written_scope(p, n.loc()));
-                let tys = match self
-                    .with_written_scope(scope, |s| s.expand_pattern(|s| s.element_ty(pat, loc)))?
-                {
+                let tys = match self.with_written_scope(scope, |s| {
+                    s.expand_type_pattern(pat, loc, None, false, |s| s.element_ty(pat, loc))
+                })? {
                     crate::templ::pack::Expansion::Elements(v) => v,
                     crate::templ::pack::Expansion::Unexpanded(x) => {
                         // Still a pack: a parameter pack of a template
@@ -1487,7 +1487,11 @@ impl Substituter<'_, '_, '_> {
                     let pack = pd.is_some_and(|x| x.flags & ParamData::PACK != 0);
                     self.with_written_scope(scope, |s| {
                         match crate::templ::pack::type_pattern(s.sema, t).filter(|_| pack) {
-                            Some(pat) => s.expand_pattern(|s| s.element_ty(pat, at)).is_ok(),
+                            Some(pat) => s
+                                .expand_type_pattern(pat, at, None, false, |s| {
+                                    s.element_ty(pat, at)
+                                })
+                                .is_ok(),
                             None => s.ty(t, at).is_ok(),
                         }
                     })

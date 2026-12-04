@@ -1209,7 +1209,7 @@ impl Substituter<'_, '_, '_> {
             match pat {
                 Some(p) => {
                     let ellipsis = self.sema.ast.exprs.get(x).loc();
-                    match self.expand_pattern_at(Some(ellipsis), |s| s.init_list(p))? {
+                    match self.expand_expr_pattern(p, Some(ellipsis), false, |s| s.init_list(p))? {
                         Expansion::Elements(ls) => {
                             out.extend(ls.iter().map(|l| self.sema.dependent_init_list(l)));
                         }
