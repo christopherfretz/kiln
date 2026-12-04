@@ -1202,7 +1202,7 @@ in `<string>` (WP-141), so `-ferror-limit=0` is part of the point (WP-145).
 `-fmax-errors=0` and the mapped args), taking `std:` and `args:` from the
 file's directive header when it parses as one and `c++26` (`c17`) with no
 args otherwise, with the file's directory as the working directory, on
-`--jobs` threads, under `--mem-limit` (plus kiln's stack reservation), 120 s
+`--jobs` threads, under `--mem-limit` (plus Kiln's stack allowance), 120 s
 each. The semantics are **never-crash**: a case passes when it compiles
 (exit 0) or is rejected cleanly (exit 1); a signal, a panic, an `internal
 compiler error`, a stack overflow, any other exit status, a timeout or a
@@ -1313,7 +1313,7 @@ on a wrong answer); `timeout` (compile, link or run outran
 (a negative test compiled clean); `not-run` (the compiler could not be
 started); the g++.dg runner adds `wrong-line` and `expect-unknown` ("The
 g++.dg runner"). Each step runs under `--mem-limit` (default 2048 MiB address
-space, plus kiln's stack reservation for kiln) and holds a jobserver token;
+space, plus Kiln's stack allowance for kiln) and holds a jobserver token;
 a step that cannot be spawned is retried twice, 2 s apart, before it is
 `not-run`.
 
@@ -1582,7 +1582,7 @@ between `<!-- gxx-dg:begin ... -->` and `<!-- gxx-dg:end -->`
 (`docs/status/gxx-dg.md`). `--sample <n>` runs n tests evenly spaced over
 the sorted selection, `--filter` selects by id globs (comma-separated), `--list` plans only.
 Each step holds a jobserver token and runs under `--mem-limit` (default
-2048 MiB plus kiln's stack reservation) and `--timeout` (default 60 s per
+2048 MiB plus Kiln's stack allowance) and `--timeout` (default 60 s per
 compile or link step; `--run-timeout` 10 s per run).
 
 **Shards** (WP-1473). `--shard K/N` (1-based, as `cargo xtask libcxx`'s)
@@ -1631,21 +1631,25 @@ has an **address-space cap** (`RLIMIT_AS`), on by default:
 - It applies to every compiler and oracle invocation and to the `run`
   test's binaries (the compiler's and the oracle's). The timeouts are
   unchanged and independent.
-- **kiln's stack reservation.** kiln reserves its compiling thread's stack
-  as address space up front (1 GiB by default, `-fkiln-stack-size=N[K|M|G]`,
-  at least 4 MiB; `spec/sema-templates.md` §10.3). For a program of kind
-  kiln (the compiler under test, or the oracle) the cap of its invocations
-  is the budget **plus** that reservation, taken from the command's last
-  valid `-fkiln-stack-size=`, else 1024 MiB. A budget therefore measures
-  what the compile allocates, and `mem<=512` is usable. Test binaries get
-  the bare cap.
-- **glibc arenas** (WP-4074). On Linux with glibc, the harness defaults
-  `MALLOC_ARENA_MAX` to 1 for capped invocations of Kiln as the compiler
-  under test. glibc's extra arenas can reserve 64 MiB of virtual address
-  space apiece and exhaust `RLIMIT_AS` while using little resident memory.
-  A command or inherited `MALLOC_ARENA_MAX` setting takes precedence
-  over the harness default. glibc's own `arena_max` tunable keeps its
-  precedence. The cap and stack allowance retain the limits above.
+- **Kiln's stack allowance.** The cap for Kiln as the compiler under
+  test or the oracle is the budget plus the stack allowance. The allowance
+  is the command's last valid `-fkiln-stack-size=`, rounded up to MiB
+  with a minimum of 4 MiB. Otherwise on Linux the allowance is one
+  third of the capped compile's budget, rounded up to MiB and clamped
+  to 4–1024 MiB. This matches the driver's default reservation of one
+  quarter of the combined cap, within MiB rounding
+  (`spec/sema-templates.md` §10.3). Other platforms retain the 1024 MiB
+  default allowance. A budget therefore measures what the compile
+  allocates. Test binaries get the bare cap.
+- **glibc arenas** (WP-4074, WP-4077). On Linux with glibc, the harness
+  defaults `MALLOC_ARENA_MAX` to 1 for capped Kiln compiler and oracle
+  invocations in conformance, external, GCC, libc++, libstdc++, Kiln Hod,
+  Clang negative tests, and benchmarks. Extra arenas can reserve 64 MiB
+  of virtual address space apiece and exhaust `RLIMIT_AS` while using
+  little resident memory. An explicit command setting or inherited value
+  takes precedence. glibc's own `arena_max` tunable keeps its precedence.
+  The default applies to the Kiln compiler in a libc++ script. Other
+  compiler programs and test binaries retain their environment.
 - **Mechanism.** `std::process::Command` has no rlimit API and the harness
   is `#![forbid(unsafe_code)]` (no `pre_exec`), so the command is run as
   `sh -c 'ulimit -c 0 2>/dev/null; ulimit -v "$1" || exit 125; shift; exec
@@ -1780,6 +1784,7 @@ GB, and its dependencies:
 | `merge-gate` | local | `cargo xtask ci`: exit 0, every `corpus (...)` line `ok.` with 0 failed | 6000 (`corpus (kiln)` passed) |
 | `oracle19` | local | `KILN_ORACLE=19 cargo xtask ci --oracle-only --step kiln`: the same | 6000 |
 | `pch-sweep` | local | `scripts/pch-release-gate.sh <kiln++> <dir> all` prints `pch-release-gate: pass` | 4000 (libc++ pair tests) |
+| `exact-path` | local | `cargo test -p kiln_driver --test exact_path_matrix -- --ignored --exact --test-threads=1 --nocapture` runs all 3 ignored exact-path pre-tag tests (`stage2_r7_randomized_soak_full`, `stage2_r7_bits_stdcpp_noop_zero_evictions`, `stage2_r7_llvm19_support_cost_benchmark`) with `KILN_REQUIRE_LLVM19_TREE=1`; exit 0 and all 3 pass | 3 tests |
 | `libcxx-aarch64`, `libcxx-x86_64` | local, hosted | PASS count not below the stored baseline | 9000 tests |
 | `torture-gnu23`, `torture-gnu17` | local | `cargo xtask gcc-torture`: kiln's pass count not below the stored baseline | 7000 cases |
 | `gxx-dg-aarch64`, `gxx-dg-x86_64` | local, hosted | by case against `docs/status/gxx-dg-baseline.txt` (below) | 50000 cases |
@@ -1897,7 +1902,7 @@ completed record for this commit. Otherwise it writes one generated
 region per section between `<!-- release-gate:begin <section>
 commit=<short> version=<v> mode=<m> fnv64=<hash> -->` and `<!--
 release-gate:end <section> -->` (sections `summary`, `archive`,
-`merge-gate`, `pch`, `torture`, `libcxx`, `gxx-dg` (with the explained
+`merge-gate`, `pch`, `exact-path`, `torture`, `libcxx`, `gxx-dg` (with the explained
 list), `oss`, `external`), each a table with one row per step (step,
 host, commit, units, counts, verdict, detail); text outside the markers
 is kept. Only load, architecture and times reach it, no host path.

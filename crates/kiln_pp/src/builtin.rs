@@ -51,7 +51,101 @@ pub enum Builtin {
     BuildingModule,
 }
 
+/// Closed coordinate kind for position-dependent builtin macros (spec/ast.md
+/// §4.3.3, Rule C-pp).
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum CoordinateBuiltinKind {
+    /// `__LINE__`.
+    Line,
+    /// `__FILE__`.
+    File,
+    /// `__FILE_NAME__`.
+    FileName,
+    /// `__BASE_FILE__`.
+    BaseFile,
+    /// `__INCLUDE_LEVEL__`.
+    IncludeLevel,
+}
+
+/// Closed stateful/time-dependent builtin macro kind (spec/ast.md §4.3.3,
+/// Rule C-pp).
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum StatefulBuiltinKind {
+    /// `__COUNTER__`.
+    Counter,
+    /// `__TIMESTAMP__`.
+    Timestamp,
+    /// `__DATE__`.
+    Date,
+    /// `__TIME__`.
+    Time,
+}
+
+/// Exhaustive position classification of every [`Builtin`] macro (spec/ast.md
+/// §4.3.3, Rule C-pp).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum BuiltinPositionClass {
+    /// Position-independent (feature/target/attribute queries, `_Pragma`,
+    /// `__FLT_EVAL_METHOD__`).
+    Constant,
+    /// Decoded from source coordinates (`__LINE__`, `__FILE__`,
+    /// `__FILE_NAME__`, `__BASE_FILE__`, `__INCLUDE_LEVEL__`).
+    Coordinate(CoordinateBuiltinKind),
+    /// Stateful or clock/file-time dependent (`__COUNTER__`, `__TIMESTAMP__`,
+    /// `__DATE__`, `__TIME__`).
+    Stateful(StatefulBuiltinKind),
+}
+
 impl Builtin {
+    /// Exhaustive position classification (zero `_ =>` wildcard): adding a new
+    /// [`Builtin`] variant fails to compile until its exact-path position
+    /// class is decided here (spec/ast.md §4.3.3, Rule C-pp).
+    #[must_use]
+    pub const fn position_class(self) -> BuiltinPositionClass {
+        match self {
+            Self::Line => BuiltinPositionClass::Coordinate(CoordinateBuiltinKind::Line),
+            Self::File => BuiltinPositionClass::Coordinate(CoordinateBuiltinKind::File),
+            Self::FileName => BuiltinPositionClass::Coordinate(CoordinateBuiltinKind::FileName),
+            Self::BaseFile => BuiltinPositionClass::Coordinate(CoordinateBuiltinKind::BaseFile),
+            Self::IncludeLevel => {
+                BuiltinPositionClass::Coordinate(CoordinateBuiltinKind::IncludeLevel)
+            }
+            Self::Counter => BuiltinPositionClass::Stateful(StatefulBuiltinKind::Counter),
+            Self::Timestamp => BuiltinPositionClass::Stateful(StatefulBuiltinKind::Timestamp),
+            Self::Date => BuiltinPositionClass::Stateful(StatefulBuiltinKind::Date),
+            Self::Time => BuiltinPositionClass::Stateful(StatefulBuiltinKind::Time),
+            Self::FltEvalMethod
+            | Self::Pragma
+            | Self::HasInclude
+            | Self::HasIncludeNext
+            | Self::HasEmbed
+            | Self::HasFeature
+            | Self::HasExtension
+            | Self::HasBuiltin
+            | Self::HasConstexprBuiltin
+            | Self::HasAttribute
+            | Self::HasCppAttribute
+            | Self::HasCAttribute
+            | Self::HasDeclspecAttribute
+            | Self::HasWarning
+            | Self::IsIdentifier
+            | Self::IsTargetArch
+            | Self::IsTargetVendor
+            | Self::IsTargetOs
+            | Self::IsTargetEnvironment
+            | Self::IsTargetVariantOs
+            | Self::IsTargetVariantEnvironment
+            | Self::BuildingModule => BuiltinPositionClass::Constant,
+        }
+    }
+
+    pub(crate) fn is_position_sensitive(self) -> bool {
+        matches!(
+            self,
+            Self::Line | Self::File | Self::FileName | Self::IncludeLevel | Self::Timestamp
+        )
+    }
+
     /// Every builtin with its name, in clang's registration order.
     pub const ALL: &'static [(&'static str, Builtin)] = &[
         ("__LINE__", Builtin::Line),
@@ -118,6 +212,13 @@ pub enum TargetQuery {
 /// builtins; the standard attributes of [cpp.cond] Table 23 (with
 /// clang 19's values); the C++26 keywords.
 pub trait FeatureQueries {
+    /// Stable digest of the inputs to these answers, for header-unit
+    /// constant reuse. An implementation without comparable evidence
+    /// returns `None`.
+    fn header_input_digest(&self) -> Option<u64> {
+        None
+    }
+
     /// `__has_feature(name)`.
     fn has_feature(&self, name: &str) -> bool {
         let _ = name;
@@ -212,7 +313,11 @@ pub trait FeatureQueries {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct NoFeatures;
 
-impl FeatureQueries for NoFeatures {}
+impl FeatureQueries for NoFeatures {
+    fn header_input_digest(&self) -> Option<u64> {
+        Some(kiln_source::hash::content_hash(b"NoFeatures"))
+    }
+}
 
 /// C++26 keywords ([lex.key] Table 5) and alternative tokens
 /// ([lex.digraph] Table 6), sorted.

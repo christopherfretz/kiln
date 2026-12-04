@@ -10,12 +10,14 @@ use super::cluster;
 use super::directives::{Directives, Kind, LocalCfg};
 use super::features;
 use super::script::{self, LineKind};
+use crate::util::CompilerKind;
 use crate::util::process::{self, Measured, MemLimit, RssProbe};
 
 /// Everything a test run needs that does not vary per test.
 pub struct Config {
     /// The compiler: kiln++, or clang in clang mode ([`Config::clang`]).
     pub kiln: PathBuf,
+    pub compiler_kind: CompilerKind,
     /// Clang mode (spec/libcxx.md "Clang mode"): `--compiler` is a clang,
     /// run as the harness self-check. Its base flags have no
     /// `-resource-dir` and no `-fclang-compat`, and the libc++ headers are
@@ -258,6 +260,7 @@ pub fn supported_warning_flags(
     llvm_dir: &Path,
     dir: &Path,
     mem: Option<MemLimit>,
+    kind: CompilerKind,
     timeout: Duration,
 ) -> Vec<String> {
     let _ = std::fs::create_dir_all(dir);
@@ -271,7 +274,8 @@ pub fn supported_warning_flags(
             .arg(&src)
             .env("TMPDIR", dir)
             .env("KILN_LLVM_DIR", llvm_dir);
-        process::run(&mut process::limited(&cmd, mem), timeout).is_ok_and(|o| o.success())
+        process::run(&mut process::limited_compiler(&cmd, mem, kind), timeout)
+            .is_ok_and(|o| o.success())
     };
     let v = WARNING_FLAGS.iter().filter(|f| ok(f)).map(|&f| f.to_owned()).collect();
     let _ = std::fs::remove_file(&src);
@@ -991,13 +995,14 @@ fn pch_prefix(
     c.env("KILN_LLVM_DIR", &cfg.llvm_dir);
     c.current_dir(scratch).env("TMPDIR", test_tmpdir(cfg, scratch));
     let args: Vec<_> = c.get_args().map(std::ffi::OsStr::to_os_string).collect();
-    let limit = cfg.mem.map(|m| m.plus(process::kiln_stack_reservation_mib(&args)));
+    let limit = cfg.mem.map(|m| m.with_kiln_stack(&args));
     let m = match process::run_measured(
         &c,
         &cfg.probe,
         &scratch.join("rss.txt"),
         cfg.compile_timeout,
         limit,
+        cfg.compiler_kind,
     ) {
         Ok(m) => m,
         Err(e) => {
@@ -1150,26 +1155,28 @@ fn execute(
     };
     for (stage, mut cmd, expect_success) in steps {
         cmd.current_dir(scratch).env("TMPDIR", test_tmpdir(cfg, scratch));
-        let is_kiln = stage != Stage::Run;
-        let limit = if is_kiln {
+        let compiling = stage != Stage::Run;
+        let limit = if compiling {
             let args: Vec<_> = cmd.get_args().map(std::ffi::OsStr::to_os_string).collect();
-            cfg.mem.map(|m| m.plus(process::kiln_stack_reservation_mib(&args)))
+            cfg.mem.map(|m| m.with_kiln_stack(&args))
         } else {
             cfg.mem
         };
-        let timeout = if is_kiln { cfg.compile_timeout } else { run.timeout };
-        let attempts = if is_kiln { 1 } else { run.retries + 1 };
-        let verdict =
-            match attempt_step(cfg, &cmd, scratch, stage, kind, timeout, limit, attempts, r) {
-                Ok(v) => v,
-                Err(e) => {
-                    r.outcome = Outcome::Error(format!(
-                        "cannot run {stage:?} step: {e}",
-                        stage = stage.label()
-                    ));
-                    return;
-                }
-            };
+        let timeout = if compiling { cfg.compile_timeout } else { run.timeout };
+        let attempts = if compiling { 1 } else { run.retries + 1 };
+        let compiler = if compiling { cfg.compiler_kind } else { CompilerKind::Other };
+        let verdict = match attempt_step(
+            cfg, &cmd, scratch, stage, kind, timeout, limit, compiler, attempts, r,
+        ) {
+            Ok(v) => v,
+            Err(e) => {
+                r.outcome = Outcome::Error(format!(
+                    "cannot run {stage:?} step: {e}",
+                    stage = stage.label()
+                ));
+                return;
+            }
+        };
         if !record(stage, verdict, expect_success, timeout, r) {
             return;
         }
@@ -1283,7 +1290,7 @@ fn execute_script(
     };
     let link_flags = cfg.link_flags();
     let substitutions = |compile_flags: &[String]| {
-        script::Substitutions::new(
+        let subs = script::Substitutions::new(
             &cfg.kiln,
             compile_flags,
             &link_flags,
@@ -1291,7 +1298,12 @@ fn execute_script(
             script.cfg_subst,
             src,
             scratch,
-        )
+        );
+        if process::kiln_arena_default(cfg.mem, cfg.compiler_kind) {
+            subs.with_kiln_arena_default()
+        } else {
+            subs
+        }
     };
     let mut commands = Vec::with_capacity(module_lines.len() + script.lines.len());
     {
@@ -1326,23 +1338,33 @@ fn execute_script(
             .env("TMPDIR", test_tmpdir(cfg, scratch))
             .env("KILN_LLVM_DIR", &cfg.llvm_dir)
             .env_remove("TZ");
-        let is_kiln = stage != Stage::Run;
-        let limit = if is_kiln {
+        let compiling = stage != Stage::Run;
+        let limit = if compiling {
             let words: Vec<&str> = expanded.split_whitespace().collect();
-            cfg.mem.map(|m| m.plus(process::kiln_stack_reservation_mib(&words)))
+            cfg.mem.map(|m| m.with_kiln_stack(&words))
         } else {
             cfg.mem
         };
-        let timeout = if is_kiln { cfg.compile_timeout } else { run.timeout };
-        let attempts = if is_kiln { 1 } else { run.retries + 1 };
-        let verdict =
-            match attempt_step(cfg, &cmd, scratch, stage, kind, timeout, limit, attempts, r) {
-                Ok(v) => v,
-                Err(e) => {
-                    r.outcome = Outcome::Error(format!("cannot run `{line}`: {e}"));
-                    return;
-                }
-            };
+        let timeout = if compiling { cfg.compile_timeout } else { run.timeout };
+        let attempts = if compiling { 1 } else { run.retries + 1 };
+        let verdict = match attempt_step(
+            cfg,
+            &cmd,
+            scratch,
+            stage,
+            kind,
+            timeout,
+            limit,
+            CompilerKind::Other,
+            attempts,
+            r,
+        ) {
+            Ok(v) => v,
+            Err(e) => {
+                r.outcome = Outcome::Error(format!("cannot run `{line}`: {e}"));
+                return;
+            }
+        };
         if !record(stage, verdict, true, timeout, r) {
             if r.detail.is_empty() {
                 r.detail = format!("RUN: {line}");
@@ -1365,12 +1387,20 @@ fn attempt_step(
     kind: Kind,
     timeout: Duration,
     limit: Option<MemLimit>,
+    compiler: CompilerKind,
     attempts: u32,
     r: &mut TestResult,
 ) -> std::io::Result<Step> {
     let mut verdict = Step::Ok;
     for attempt in 1..=attempts {
-        let m = process::run_measured(cmd, &cfg.probe, &scratch.join("rss.txt"), timeout, limit)?;
+        let m = process::run_measured(
+            cmd,
+            &cfg.probe,
+            &scratch.join("rss.txt"),
+            timeout,
+            limit,
+            compiler,
+        )?;
         r.wall += m.wall;
         r.max_rss_kb = r.max_rss_kb.max(m.max_rss_kb);
         if stage == Stage::Compile {
@@ -1536,6 +1566,7 @@ mod tests {
     fn clang_mode_flags() {
         let mut cfg = Config {
             kiln: "kiln++".into(),
+            compiler_kind: CompilerKind::Kiln,
             clang: false,
             libcxx_include: "/llvm/include/c++/v1".into(),
             checkout: "/co".into(),
@@ -1627,6 +1658,7 @@ mod tests {
     fn target_and_executor_commands() {
         let mut cfg = Config {
             kiln: "kiln++".into(),
+            compiler_kind: CompilerKind::Kiln,
             clang: false,
             libcxx_include: "/llvm/include/c++/v1".into(),
             checkout: "/co".into(),
@@ -1981,6 +2013,7 @@ mod tests {
         std::fs::write(&src, script).unwrap();
         let cfg = Config {
             kiln,
+            compiler_kind: CompilerKind::Kiln,
             clang: false,
             libcxx_include: base.clone(),
             checkout: base.clone(),
@@ -2042,6 +2075,7 @@ mod tests {
         std::fs::create_dir_all(&base).unwrap();
         let cfg = Config {
             kiln: base.join("kiln++"),
+            compiler_kind: CompilerKind::Kiln,
             clang: false,
             libcxx_include: base.join("inc"),
             checkout: base.clone(),

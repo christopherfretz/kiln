@@ -80,7 +80,7 @@ impl Sema<'_, '_> {
                 self.ast.attrs.set_args(f.placeholder, e.raw(), 0);
             }
         }
-        self.layout_cache = kiln_abi::LayoutCache::default();
+        self.layout_cache.reset();
     }
 }
 

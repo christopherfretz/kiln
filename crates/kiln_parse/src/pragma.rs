@@ -13,19 +13,245 @@
 
 use kiln_diag::{Diag, DiagEngine, DiagId};
 use kiln_lex::{LexOptions, Punct, TokKind, Token};
-use kiln_source::symbol::Interner;
+use kiln_source::symbol::{Interner, Symbol};
 use kiln_source::{Loc, SourceManager, Span};
 
 use crate::parser::Parser;
 use crate::tokens::{Event, LoopHintInfo};
 
-/// Pragmas clang knows and kiln accepts without effect on the
-/// translation unit (codegen hints and `#pragma comment`).
-const IGNORED: &[&str] = &["comment", "unused", "omp"];
+/// Exact-path classification of every parser-level pragma (spec/ast.md §4.3.3).
+///
+/// Every pragma variant in [`Event`] and [`ParsedIgnoredPragma`] is classified
+/// exhaustively with no wildcard arm so adding a new pragma fails to compile
+/// until its exact-path semantics are handled.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PragmaExactClass {
+    /// Diagnostics-only, ignored by Kiln, or statement-local; does not affect
+    /// moved declaration semantics across TU positions.
+    Inert,
+    /// Mutates declaration-affecting TU state captured in
+    /// [`kiln_sema::ambient::AmbientSnapshot`] and compared at source vs destination
+    /// of every moved declaration.
+    State,
+    /// Pending or name-keyed pragma whose relative order against declarations
+    /// or target identifier names matters.
+    Ordered,
+}
 
-/// `#pragma clang ...` pragmas accepted without effect.
-const CLANG_IGNORED: &[&str] =
-    &["diagnostic", "optimize", "max_tokens_here", "max_tokens_total", "__debug"];
+/// Every recognized parser-level pragma that Kiln accepts with no semantic
+/// [`Event`]. Adding a new variant forces an explicit exact-path
+/// classification in [`ParsedIgnoredPragma::exact_class`] (zero wildcard arm).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ParsedIgnoredPragma {
+    Omp,
+    GccDiagnostic,
+    ClangDiagnostic,
+    ClangMaxTokensHere,
+    ClangMaxTokensTotal,
+    ClangDebug,
+}
+
+impl ParsedIgnoredPragma {
+    /// Exhaustive exact-path classification (zero `_ =>` wildcard).
+    const fn exact_class(self) -> PragmaExactClass {
+        match self {
+            Self::Omp
+            | Self::GccDiagnostic
+            | Self::ClangDiagnostic
+            | Self::ClangMaxTokensHere
+            | Self::ClangMaxTokensTotal
+            | Self::ClangDebug => PragmaExactClass::Inert,
+        }
+    }
+
+    const ALL: &[Self] = &[
+        Self::Omp,
+        Self::GccDiagnostic,
+        Self::ClangDiagnostic,
+        Self::ClangMaxTokensHere,
+        Self::ClangMaxTokensTotal,
+        Self::ClangDebug,
+    ];
+
+    /// Exhaustive `(label, open, close)` wrap-differential perturbation pair
+    /// for every [`ParsedIgnoredPragma`] variant (zero `_ =>` wildcard).
+    const fn wrap_sample(self) -> (&'static str, &'static str, &'static str) {
+        match self {
+            Self::Omp => ("parse:omp", "#pragma omp barrier\n", ""),
+            Self::GccDiagnostic => (
+                "parse:gcc_diagnostic",
+                "#pragma GCC diagnostic push\n#pragma GCC diagnostic ignored \"-Wunused-variable\"\n",
+                "#pragma GCC diagnostic pop\n",
+            ),
+            Self::ClangDiagnostic => (
+                "parse:clang_diagnostic",
+                "#pragma clang diagnostic push\n#pragma clang diagnostic ignored \"-Wunused-variable\"\n",
+                "#pragma clang diagnostic pop\n",
+            ),
+            Self::ClangMaxTokensHere => {
+                ("parse:clang_max_tokens_here", "#pragma clang max_tokens_here 100000\n", "")
+            }
+            Self::ClangMaxTokensTotal => {
+                ("parse:clang_max_tokens_total", "#pragma clang max_tokens_total 100000\n", "")
+            }
+            Self::ClangDebug => ("parse:clang_debug", "#pragma clang __debug captured\n", ""),
+        }
+    }
+
+    fn from_top_level(name: &str) -> Option<Self> {
+        match name {
+            "omp" => Some(Self::Omp),
+            _ => None,
+        }
+    }
+
+    fn from_scoped(ns: &str, sub: &str) -> Option<Self> {
+        match (ns, sub) {
+            ("GCC", "diagnostic") => Some(Self::GccDiagnostic),
+            ("clang", "diagnostic") => Some(Self::ClangDiagnostic),
+            ("clang", "max_tokens_here") => Some(Self::ClangMaxTokensHere),
+            ("clang", "max_tokens_total") => Some(Self::ClangMaxTokensTotal),
+            ("clang", "__debug") => Some(Self::ClangDebug),
+            _ => None,
+        }
+    }
+}
+
+/// Exhaustive exact-path classification of every [`Event`] variant (zero `_ =>`
+/// wildcard). Returns `None` for non-pragma module/import stream events.
+pub(crate) fn classify_event_for_exact_path(e: &Event) -> Option<PragmaExactClass> {
+    match e {
+        Event::PragmaPack { .. }
+        | Event::PragmaOptionsAlign { .. }
+        | Event::PragmaMsStruct { .. }
+        | Event::Visibility { .. }
+        | Event::PragmaAttribute(_)
+        | Event::PragmaClangSection(_)
+        | Event::PragmaClangOptimize { .. }
+        | Event::FpPragma { .. } => Some(PragmaExactClass::State),
+        Event::PragmaWeak { .. } | Event::RedefineExtname { .. } | Event::PragmaUnused { .. } => {
+            Some(PragmaExactClass::Ordered)
+        }
+        Event::LoopHints { .. } | Event::PragmaCommentLib(_) | Event::PragmaUnusedDiag { .. } => {
+            Some(PragmaExactClass::Inert)
+        }
+        Event::ModuleDirective(_)
+        | Event::UnitBegin { .. }
+        | Event::UnitEnd { .. }
+        | Event::EndPchPrefix => None,
+    }
+}
+
+/// Test-only exhaustive list of `(label, open, close)` wrap-differential
+/// perturbation pairs covering every [`ParsedIgnoredPragma`] AND every pragma
+/// [`Event`] variant (zero wildcard arms).
+#[doc(hidden)]
+#[must_use]
+pub fn wrap_differential_parse_pragmas() -> Vec<(&'static str, &'static str, &'static str)> {
+    // Exhaustive compile-time check over every `Event` variant so adding a new
+    // `Event` fails to compile until it is accounted for here.
+    fn event_sample(e: &Event) -> Option<(&'static str, &'static str, &'static str)> {
+        match e {
+            Event::PragmaPack { .. } => {
+                Some(("event:pack", "#pragma pack(push, 1)\n", "#pragma pack(pop)\n"))
+            }
+            Event::PragmaOptionsAlign { .. } => Some((
+                "event:options_align",
+                "#pragma options align=packed\n",
+                "#pragma options align=reset\n",
+            )),
+            Event::PragmaMsStruct { .. } => {
+                Some(("event:ms_struct", "#pragma ms_struct on\n", "#pragma ms_struct off\n"))
+            }
+            Event::Visibility { .. } => Some((
+                "event:visibility",
+                "#pragma GCC visibility push(hidden)\n",
+                "#pragma GCC visibility pop\n",
+            )),
+            Event::PragmaAttribute(_) => Some((
+                "event:clang_attribute",
+                "#pragma clang attribute push(__attribute__((annotate(\"wrap\"))), apply_to = any(variable, function, record))\n",
+                "#pragma clang attribute pop\n",
+            )),
+            Event::PragmaClangSection(_) => Some((
+                "event:clang_section",
+                "#pragma clang section data=\".wrap_data\"\n",
+                "#pragma clang section data=\"\"\n",
+            )),
+            Event::PragmaClangOptimize { .. } => Some((
+                "event:clang_optimize",
+                "#pragma clang optimize off\n",
+                "#pragma clang optimize on\n",
+            )),
+            Event::PragmaCommentLib(_) => {
+                Some(("event:comment_lib", "#pragma comment(lib, \"m\")\n", ""))
+            }
+            Event::PragmaUnused { .. } => {
+                Some(("event:unused", "#pragma unused(WRAP_UNUSED)\n", ""))
+            }
+            Event::PragmaUnusedDiag { .. } => Some(("event:unused_diag", "", "")),
+            Event::FpPragma { .. } => Some((
+                "event:fp_pragma",
+                "#pragma STDC FENV_ROUND FE_UPWARD\n",
+                "#pragma STDC FENV_ROUND FE_TONEAREST\n",
+            )),
+            Event::PragmaWeak { .. } => Some(("event:weak", "#pragma weak wrap_target\n", "")),
+            Event::RedefineExtname { .. } => Some((
+                "event:redefine_extname",
+                "#pragma redefine_extname wrap_target wrap_renamed\n",
+                "",
+            )),
+            Event::LoopHints { .. } => Some(("event:loop_hints", "", "")),
+            Event::ModuleDirective(_)
+            | Event::UnitBegin { .. }
+            | Event::UnitEnd { .. }
+            | Event::EndPchPrefix => None,
+        }
+    }
+    let _ = event_sample as fn(&Event) -> Option<(&'static str, &'static str, &'static str)>;
+
+    let mut out: Vec<(&'static str, &'static str, &'static str)> =
+        ParsedIgnoredPragma::ALL.iter().map(|p| p.wrap_sample()).collect();
+    out.extend([
+        ("event:pack", "#pragma pack(push, 1)\n", "#pragma pack(pop)\n"),
+        (
+            "event:options_align",
+            "#pragma options align=packed\n",
+            "#pragma options align=reset\n",
+        ),
+        ("event:ms_struct", "#pragma ms_struct on\n", "#pragma ms_struct off\n"),
+        (
+            "event:visibility",
+            "#pragma GCC visibility push(hidden)\n",
+            "#pragma GCC visibility pop\n",
+        ),
+        (
+            "event:clang_attribute",
+            "#pragma clang attribute push(__attribute__((annotate(\"wrap\"))), apply_to = any(variable, function, record))\n",
+            "#pragma clang attribute pop\n",
+        ),
+        (
+            "event:clang_section",
+            "#pragma clang section data=\".wrap_data\"\n",
+            "#pragma clang section data=\"\"\n",
+        ),
+        (
+            "event:clang_optimize",
+            "#pragma clang optimize off\n",
+            "#pragma clang optimize on\n",
+        ),
+        ("event:comment_lib", "#pragma comment(lib, \"m\")\n", ""),
+        ("event:unused", "#pragma unused(WRAP_UNUSED)\n", ""),
+        (
+            "event:fp_pragma",
+            "#pragma STDC FENV_ROUND FE_UPWARD\n",
+            "#pragma STDC FENV_ROUND FE_TONEAREST\n",
+        ),
+        ("event:weak", "#pragma weak wrap_target\n", ""),
+        ("event:redefine_extname", "#pragma redefine_extname wrap_target wrap_renamed\n", ""),
+    ]);
+    out
+}
 
 /// The `#pragma STDC` pragmas ([cpp.pragma]/2; C23 7.12.2, 7.6.1,
 /// 7.3.4, 7.6.2).
@@ -101,10 +327,18 @@ pub(crate) fn classify(
                 ("clang", "loop") => clang_loop(cx, start, loc, &rest[1..], end),
                 ("clang", "fp") => crate::fp_pragma::clang_fp(cx, loc, &rest[1..], end),
                 ("clang", "attribute") => crate::attr_pragma::classify(cx, loc, &rest[1..], end),
-                // Validated and applied by the preprocessor, which records
-                // the warning state per location in the diagnostic engine.
-                ("GCC", "diagnostic") => None,
-                ("clang", s) if CLANG_IGNORED.contains(&s) => None,
+                ("clang", "optimize") => clang_optimize(cx, loc, &rest[1..], end),
+                // Validated and applied by the preprocessor (`diagnostic`), or
+                // accepted without semantic effect by Kiln.
+                (ns, s) if ParsedIgnoredPragma::from_scoped(ns, s).is_some() => {
+                    let kind = ParsedIgnoredPragma::from_scoped(ns, s).expect("matched above");
+                    debug_assert_eq!(
+                        kind.exact_class(),
+                        PragmaExactClass::Inert,
+                        "ParsedIgnoredPragma ({kind:?}) must be Inert"
+                    );
+                    None
+                }
                 ("clang", "section") => clang_section(cx, &rest[1..], end),
                 _ => {
                     cx.report(DiagId::pp_unknown_pragma, loc);
@@ -125,12 +359,22 @@ pub(crate) fn classify(
         "float_control" => crate::fp_pragma::float_control(cx, loc, rest, end),
         "weak" => weak(cx, loc, rest, end),
         "redefine_extname" => redefine_extname(cx, rest, end),
-        "ms_struct" => ms_struct(cx, rest, end),
+        "ms_struct" => ms_struct(cx, loc, rest, end),
         "unroll" => unroll_hint(cx, "unroll", start, loc, rest, end),
         "nounroll" => unroll_hint(cx, "nounroll", start, loc, rest, end),
         "unroll_and_jam" => unroll_hint(cx, "unroll_and_jam", start, loc, rest, end),
         "nounroll_and_jam" => unroll_hint(cx, "nounroll_and_jam", start, loc, rest, end),
-        s if IGNORED.contains(&s) => None,
+        "comment" => comment(cx, loc, rest, end),
+        "unused" => unused(cx, loc, rest, end),
+        s if ParsedIgnoredPragma::from_top_level(s).is_some() => {
+            let kind = ParsedIgnoredPragma::from_top_level(s).expect("matched above");
+            debug_assert_eq!(
+                kind.exact_class(),
+                PragmaExactClass::Inert,
+                "ParsedIgnoredPragma ({kind:?}) must be Inert"
+            );
+            None
+        }
         "options" => options_align(cx, loc, rest, end, true),
         "align" => options_align(cx, loc, rest, end, false),
         _ => {
@@ -336,6 +580,143 @@ fn clang_section(cx: &PragmaCx<'_, '_>, rest: &[Token], end: Loc) -> Option<Even
     (!entries.is_empty()).then_some(Event::PragmaClangSection(entries))
 }
 
+/// `#pragma clang optimize off` / `on` (clang's `PragmaOptimizeHandler`,
+/// WP-4111); `loc` is the `optimize` token.
+fn clang_optimize(cx: &PragmaCx<'_, '_>, loc: Loc, rest: &[Token], end: Loc) -> Option<Event> {
+    let Some(first) = rest.first() else {
+        cx.report(DiagId::parse_pragma_optimize_missing_arg, end);
+        return None;
+    };
+    let off = match cx.word(Some(first)) {
+        Some("off") => true,
+        Some("on") => false,
+        _ => {
+            let sp = kiln_lex::spelling(cx.sm, first, cx.lex_opts);
+            cx.report_what(DiagId::parse_pragma_optimize_invalid_arg, &sp, first.span.lo);
+            return None;
+        }
+    };
+    if let Some(extra) = rest.get(1) {
+        let sp = kiln_lex::spelling(cx.sm, extra, cx.lex_opts);
+        cx.report_what(DiagId::parse_pragma_optimize_extra_arg, &sp, extra.span.lo);
+        return None;
+    }
+    Some(Event::PragmaClangOptimize { loc, off })
+}
+
+/// `#pragma comment(kind [, "arg"])` on ELF (clang's `PragmaCommentHandler`,
+/// WP-4111); `loc` is the `comment` token.
+fn comment(cx: &PragmaCx<'_, '_>, loc: Loc, rest: &[Token], end: Loc) -> Option<Event> {
+    let at = |i: usize| rest.get(i).map_or(end, |t| t.span.lo);
+    if rest.first().is_none_or(|t| t.kind != TokKind::Punct(Punct::LParen)) {
+        cx.report(DiagId::parse_pragma_comment_malformed, loc);
+        return None;
+    }
+    let Some(kind) = cx.word(rest.get(1)) else {
+        cx.report(DiagId::parse_pragma_comment_malformed, loc);
+        return None;
+    };
+    let kind_loc = rest[1].span.lo;
+    match kind {
+        "lib" => {}
+        "linker" | "compiler" | "user" | "exestr" => {
+            cx.report_what(DiagId::parse_pragma_comment_ignored, kind, kind_loc);
+            return None;
+        }
+        _ => {
+            cx.report(DiagId::parse_pragma_comment_unknown_kind, kind_loc);
+            return None;
+        }
+    }
+    let mut i = 2;
+    let mut arg = Vec::new();
+    if rest.get(i).is_some_and(|t| t.kind == TokKind::Punct(Punct::Comma)) {
+        i += 1;
+        let ordinary = |t: Option<&Token>| {
+            matches!(
+                t.map(|t| t.kind),
+                Some(
+                    TokKind::StringLit(kiln_lex::Encoding::Ordinary)
+                        | TokKind::RawStringLit(kiln_lex::Encoding::Ordinary)
+                )
+            )
+        };
+        if !ordinary(rest.get(i)) {
+            cx.report_what(DiagId::parse_expected_string_literal_in, "pragma comment", at(i));
+            return None;
+        }
+        let opts = kiln_lex::literal::LiteralOptions::new(
+            cx.lex_opts.std,
+            kiln_lex::literal::EncodingParams::default(),
+        );
+        let mut bad = false;
+        while ordinary(rest.get(i)) {
+            let t = &rest[i];
+            let sp = kiln_lex::spelling(cx.sm, t, cx.lex_opts);
+            let lit = kiln_lex::literal::decode_string(&sp, opts);
+            for d in kiln_pp::literal_diags(cx.sm, t, &sp, &lit.diags, None, cx.lex_opts) {
+                d.emit(cx.diags);
+            }
+            if lit.ud_suffix.is_some() {
+                cx.report(DiagId::pp_string_udl, t.span.lo);
+            }
+            bad |= lit.had_error;
+            if let kiln_lex::literal::CodeUnits::U8(u) = &lit.units {
+                arg.extend_from_slice(u);
+            }
+            i += 1;
+        }
+        if bad {
+            return None;
+        }
+    }
+    if rest.get(i).is_none_or(|t| t.kind != TokKind::Punct(Punct::RParen)) {
+        cx.report(DiagId::parse_pragma_comment_malformed, at(i));
+        return None;
+    }
+    i += 1;
+    if rest.len() > i {
+        cx.report(DiagId::parse_pragma_comment_malformed, at(i));
+        return None;
+    }
+    Some(Event::PragmaCommentLib(arg.into_boxed_slice()))
+}
+
+/// `#pragma unused(id1, id2, ...)` (clang's `PragmaUnusedHandler`, WP-4111,
+/// WP-4162); `loc` is the `unused` token.
+fn unused(_cx: &PragmaCx<'_, '_>, loc: Loc, rest: &[Token], end: Loc) -> Option<Event> {
+    let at = |i: usize| rest.get(i).map_or(end, |t| t.span.lo);
+    let diag = |id: DiagId, dloc: Loc, what: Option<&'static str>| {
+        Some(Event::PragmaUnusedDiag { before: Loc::INVALID, id, loc: dloc, what })
+    };
+    if rest.first().is_none_or(|t| t.kind != TokKind::Punct(Punct::LParen)) {
+        return diag(DiagId::parse_pragma_expected_lparen, at(0), Some("unused"));
+    }
+    let mut idents = Vec::new();
+    let mut i = 1;
+    loop {
+        let Some(TokKind::Identifier(sym)) = rest.get(i).map(|t| t.kind) else {
+            return diag(DiagId::parse_pragma_unused_expected_var, at(i), None);
+        };
+        idents.push((sym, rest[i].span.lo));
+        i += 1;
+        match rest.get(i).map(|t| t.kind) {
+            Some(TokKind::Punct(Punct::Comma)) => i += 1,
+            Some(TokKind::Punct(Punct::RParen)) => {
+                i += 1;
+                break;
+            }
+            _ => {
+                return diag(DiagId::parse_pragma_unused_expected_punc, at(i), None);
+            }
+        }
+    }
+    if rest.len() > i {
+        return diag(DiagId::parse_pragma_extra_tokens, at(i), Some("unused"));
+    }
+    Some(Event::PragmaUnused { before: Loc::INVALID, loc, idents })
+}
+
 /// `#pragma weak name` and `#pragma weak name = target` (clang's
 /// `PragmaWeakHandler`); `loc` is the `weak` token. A missing
 /// identifier, or tokens after the pragma, are ignored with a warning.
@@ -391,7 +772,7 @@ fn redefine_extname(cx: &PragmaCx<'_, '_>, rest: &[Token], end: Loc) -> Option<E
 
 /// `#pragma ms_struct on|off|reset` (clang's `PragmaMSStructHandler`):
 /// anything else, or tokens after it, are ignored with a warning.
-fn ms_struct(cx: &PragmaCx<'_, '_>, rest: &[Token], end: Loc) -> Option<Event> {
+fn ms_struct(cx: &PragmaCx<'_, '_>, loc: Loc, rest: &[Token], end: Loc) -> Option<Event> {
     let at = |i: usize| rest.get(i).map_or(end, |t| t.span.lo);
     let on = match cx.word(rest.first()) {
         Some("on") => true,
@@ -405,7 +786,7 @@ fn ms_struct(cx: &PragmaCx<'_, '_>, rest: &[Token], end: Loc) -> Option<Event> {
         cx.report_what(DiagId::parse_pragma_extra_tokens, "ms_struct", at(1));
         return None;
     }
-    Some(Event::PragmaMsStruct { on })
+    Some(Event::PragmaMsStruct { loc, on })
 }
 
 /// `#pragma GCC visibility push(v)` / `pop` (clang's
@@ -580,6 +961,7 @@ fn clang_loop(
 
 impl Parser<'_, '_> {
     /// Acts on a preprocessor event (clang's annotation-token handlers).
+    #[allow(clippy::too_many_lines, reason = "exhaustive Event variant dispatch")]
     pub(crate) fn on_event(&mut self, e: Event) {
         // Module events (and anything queued behind them) wait for the next
         // namespace-scope declaration (spec/modules.md §4).
@@ -591,6 +973,8 @@ impl Parser<'_, '_> {
             self.module_event(e);
             return;
         }
+        let exact_class = classify_event_for_exact_path(&e);
+        let epoch_before = self.s.ambient_epoch();
         match e {
             Event::ModuleDirective(_) | Event::UnitBegin { .. } | Event::UnitEnd { .. } => {}
             Event::PragmaPack { loc, action, label, align } => {
@@ -599,19 +983,53 @@ impl Parser<'_, '_> {
             Event::PragmaOptionsAlign { loc, kind } => {
                 self.s.act_on_pragma_options_align(kind, loc);
             }
-            Event::PragmaMsStruct { on } => self.s.act_on_pragma_ms_struct(on),
+            Event::PragmaMsStruct { loc: _, on } => {
+                self.s.act_on_pragma_ms_struct(on);
+            }
             Event::LoopHints { before, hints } => {
-                // Applied when the statement at `before` is parsed.
+                // Applied when the statement at `before` is parsed (`INERT`).
                 if let Some((_, v)) = self.loop_hints.iter_mut().find(|(l, _)| *l == before) {
                     v.extend(hints);
                 } else {
                     self.loop_hints.push((before, hints));
                 }
             }
+            // `STATE`: applied through `Sema::ambient_mut` at `FpAt::File`.
             Event::FpPragma { before, pragma } => self.queue_fp_pragma(before, pragma),
             Event::PragmaClangSection(entries) => {
                 for (kind, loc, name) in entries {
                     self.s.act_on_pragma_clang_section(kind, loc, &name);
+                }
+            }
+            Event::PragmaClangOptimize { loc, off } => {
+                self.s.act_on_pragma_optimize(loc, off);
+            }
+            Event::PragmaCommentLib(lib) => {
+                self.s.act_on_pragma_comment_lib(&lib);
+            }
+            Event::PragmaUnused { before, loc, idents } => {
+                if before == Loc::INVALID {
+                    self.apply_pragma_unused(loc, &idents);
+                } else {
+                    self.unused_pragmas.push(crate::parser::UnusedPragma::Apply {
+                        before,
+                        loc,
+                        idents,
+                    });
+                }
+            }
+            Event::PragmaUnusedDiag { before, id, loc, what } => {
+                if before != Loc::INVALID
+                    && self.unused_pragmas.iter().any(|p| p.before() == before)
+                {
+                    self.unused_pragmas.push(crate::parser::UnusedPragma::Diag {
+                        before,
+                        id,
+                        loc,
+                        what,
+                    });
+                } else {
+                    self.emit_unused_syntax_diag(id, loc, what);
                 }
             }
             // clang's `ActOnPragmaVisibility`; sema applies the pushed
@@ -624,14 +1042,194 @@ impl Parser<'_, '_> {
                     self.emit(d);
                 }
             }
-            Event::Visibility { loc, push: None } => self.s.act_on_pragma_visibility(None, loc),
+            Event::Visibility { loc, push: None } => {
+                self.s.act_on_pragma_visibility(None, loc);
+            }
             Event::EndPchPrefix => self.s.clear_pragma_visibility(),
-            Event::PragmaWeak { name, loc, target: None } => self.s.act_on_pragma_weak(name, loc),
+            Event::PragmaWeak { name, loc, target: None } => {
+                self.s.act_on_pragma_weak(name, loc);
+                self.record_ordered_pragma(loc, kiln_sema::OrderedPragmaKind::Weak, &[name]);
+            }
             Event::PragmaWeak { name, loc, target: Some(t) } => {
                 self.s.act_on_pragma_weak_alias((name, loc), t);
+                self.record_ordered_pragma(loc, kiln_sema::OrderedPragmaKind::Weak, &[name, t.0]);
             }
-            Event::RedefineExtname { old, new } => self.s.act_on_pragma_redefine_extname(old, new),
-            Event::PragmaAttribute(p) => self.act_on_attr_pragma(p),
+            Event::RedefineExtname { old, new } => {
+                self.s.act_on_pragma_redefine_extname(old, new);
+                self.record_ordered_pragma(
+                    old.1,
+                    kiln_sema::OrderedPragmaKind::RedefineExtname,
+                    &[old.0, new.0],
+                );
+            }
+            Event::PragmaAttribute(p) => {
+                self.act_on_attr_pragma(p);
+            }
+        }
+        if exact_class == Some(PragmaExactClass::Inert) {
+            debug_assert_eq!(
+                self.s.ambient_epoch(),
+                epoch_before,
+                "an INERT event must not move the ambient epoch"
+            );
+        }
+    }
+
+    fn emit_unused_syntax_diag(&mut self, id: DiagId, loc: Loc, what: Option<&'static str>) {
+        let mut d = self.s.diag(id, loc);
+        if let Some(w) = what {
+            d = d.arg(w);
+        }
+        self.emit(d);
+    }
+
+    /// Drains all queued `#pragma unused(...)` entries preceding the current
+    /// token, preserving their source order.
+    fn drain_unused_pragmas_here(&mut self) -> Vec<crate::parser::UnusedPragma> {
+        if self.unused_pragmas.is_empty() {
+            return Vec::new();
+        }
+        let here = self.loc();
+        if !self.unused_pragmas.iter().any(|p| p.before() == here) {
+            return Vec::new();
+        }
+        let mut taken = Vec::new();
+        let mut rest = Vec::new();
+        for p in std::mem::take(&mut self.unused_pragmas) {
+            if p.before() == here {
+                taken.push(p);
+            } else {
+                rest.push(p);
+            }
+        }
+        self.unused_pragmas = rest;
+        taken
+    }
+
+    /// Applies a `#pragma unused(...)` at the current scope, recording it as an
+    /// `ORDERED` pragma whenever any target does not resolve to a parameter or
+    /// non-`extern` function-local declaration (including all namespace-scope
+    /// pragmas and in-function / inline-member-body / lambda-initializer
+    /// pragmas referencing namespace-scope, block-scope `extern`, or undeclared
+    /// names; WP-4259). In-function pragmas whose targets all resolve to
+    /// parameters or non-`extern` function-local declarations are not recorded
+    /// so they do not refuse unrelated namespace-scope moves.
+    fn apply_pragma_unused(&mut self, loc: Loc, idents: &[(Symbol, Loc)]) {
+        let non_local = self.s.act_on_pragma_unused(loc, idents);
+        if !non_local.is_empty() {
+            self.record_ordered_pragma(loc, kiln_sema::OrderedPragmaKind::Unused, &non_local);
+        }
+    }
+
+    /// Applies any queued `#pragma unused(...)` pragmas preceding the current
+    /// token at a valid translation-unit or compound-statement position
+    /// (WP-4111, WP-4162).
+    pub(crate) fn take_unused_pragmas(&mut self) {
+        for p in self.drain_unused_pragmas_here() {
+            match p {
+                crate::parser::UnusedPragma::Apply { loc, idents, .. } => {
+                    self.apply_pragma_unused(loc, &idents);
+                }
+                crate::parser::UnusedPragma::Diag { id, loc, what, .. } => {
+                    self.emit_unused_syntax_diag(id, loc, what);
+                }
+            }
+        }
+    }
+
+    /// Rejects any queued `#pragma unused(...)` pragmas preceding the current
+    /// token inside a `struct` / `class` / `union` body (matching Clang's
+    /// `this pragma cannot appear in <tag> declaration`, WP-4162). Returns
+    /// `true` if at least one pragma was rejected.
+    pub(crate) fn reject_unused_pragmas_in_class(&mut self) -> bool {
+        let taken = self.drain_unused_pragmas_here();
+        if taken.is_empty() {
+            return false;
+        }
+        let tag = self.class_key_name();
+        let mut rejected = false;
+        for p in taken {
+            match p {
+                crate::parser::UnusedPragma::Apply { loc, .. } => {
+                    let d = self.s.diag(DiagId::parse_pragma_misplaced_in_decl, loc).arg(tag);
+                    self.emit(d);
+                    rejected = true;
+                }
+                crate::parser::UnusedPragma::Diag { id, loc, what, .. } => {
+                    self.emit_unused_syntax_diag(id, loc, what);
+                }
+            }
+        }
+        rejected
+    }
+
+    /// Rejects any queued `#pragma unused(...)` pragmas preceding the current
+    /// token in a non-TU declaration context (namespace, linkage specification,
+    /// export declaration, or after `__extension__`) with `expected
+    /// unqualified-id` (WP-4162). Returns `true` if at least one pragma was
+    /// rejected.
+    pub(crate) fn reject_unused_pragmas_unqualified_id(&mut self) -> bool {
+        let taken = self.drain_unused_pragmas_here();
+        if taken.is_empty() {
+            return false;
+        }
+        let mut rejected = false;
+        for p in taken {
+            match p {
+                crate::parser::UnusedPragma::Apply { loc, .. } => {
+                    let d = self.s.diag(DiagId::parse_expected_unqualified_id, loc);
+                    self.emit(d);
+                    rejected = true;
+                }
+                crate::parser::UnusedPragma::Diag { id, loc, what, .. } => {
+                    self.emit_unused_syntax_diag(id, loc, what);
+                }
+            }
+        }
+        rejected
+    }
+
+    /// Rejects any queued `#pragma unused(...)` pragmas preceding the current
+    /// token where `what` was expected (e.g. `"expression"` in a non-compound
+    /// sub-statement or `"identifier"` in an enum body; WP-4162). Returns
+    /// `true` if at least one pragma was rejected.
+    pub(crate) fn reject_unused_pragmas_expected(&mut self, what: &'static str) -> bool {
+        let taken = self.drain_unused_pragmas_here();
+        if taken.is_empty() {
+            return false;
+        }
+        let mut rejected = false;
+        for p in taken {
+            match p {
+                crate::parser::UnusedPragma::Apply { loc, .. } => {
+                    let d = self.s.diag(DiagId::parse_expected, loc).arg(what);
+                    self.emit(d);
+                    rejected = true;
+                }
+                crate::parser::UnusedPragma::Diag { id, loc, what, .. } => {
+                    self.emit_unused_syntax_diag(id, loc, what);
+                }
+            }
+        }
+        rejected
+    }
+
+    /// Rejects any remaining queued `#pragma unused(...)` pragmas that were
+    /// never consumed at a valid TU-scope or compound-statement position (e.g.
+    /// inside an expression, initializer list, or parameter list; WP-4162).
+    /// Callers at EOF must run [`Self::take_unused_pragmas`] first so valid
+    /// top-level EOF pragmas are applied rather than rejected.
+    pub(crate) fn flush_unused_pragmas(&mut self) {
+        for p in std::mem::take(&mut self.unused_pragmas) {
+            match p {
+                crate::parser::UnusedPragma::Apply { loc, .. } => {
+                    let d = self.s.diag(DiagId::parse_expected, loc).arg("expression");
+                    self.emit(d);
+                }
+                crate::parser::UnusedPragma::Diag { id, loc, what, .. } => {
+                    self.emit_unused_syntax_diag(id, loc, what);
+                }
+            }
         }
     }
 }

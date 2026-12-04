@@ -182,6 +182,32 @@ fn miss_builds_then_hit_reuses() {
     assert!(d.join("u.o").is_file());
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn cache_miss_builds_under_address_space_cap() {
+    let Some(d) = setup("capped") else { return };
+    let result = Command::new("sh")
+        .args(["-c", r#"ulimit -v 786432 || exit 125; exec "$@""#, "kiln-cap"])
+        .arg(kilnpp())
+        .args([
+            "-std=c++20",
+            "--sysroot=sys",
+            "-stdlib=libc++",
+            "-v",
+            "-fmodules-cache-path=cache",
+            "-fsyntax-only",
+            "u.cpp",
+        ])
+        .current_dir(&d)
+        .env("XDG_CACHE_HOME", d.join("xdg"))
+        .env("HOME", d.join("home"))
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    assert!(result.status.success(), "{stderr}");
+    assert_eq!(entries(&d.join("cache")).len(), 1, "{stderr}");
+}
+
 /// `-fconstexpr-stats` / `-fconstexpr-profile` / `-fconstexpr-report`
 /// describe the importer only: the in-process build of a cache miss prints
 /// and writes none of them, though it evaluates (spec/driver.md "Constexpr

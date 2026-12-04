@@ -20,7 +20,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use crate::libcxx::cluster::crash_key;
 use crate::libstdcxx::glob_match;
 use crate::util::process::{self, MemLimit, RssProbe};
-use crate::util::{Profile, build_kiln_with, repo_root, target_dir};
+use crate::util::{CompilerId, CompilerKind, Profile, build_kiln_with, repo_root, target_dir};
 use outcome::Classified;
 use runline::{CaseCfg, RunPlan};
 
@@ -317,6 +317,7 @@ impl CaseResult {
 
 struct Config {
     kiln: PathBuf,
+    compiler_id: Option<CompilerId>,
     base: PathBuf,
     scratch: PathBuf,
     timeout: Duration,
@@ -369,18 +370,24 @@ fn run_case(cfg: &Config, job: &Job<'_>, idx: usize) -> CaseResult {
         return r;
     }
     let args = kiln_args(&job.cfg, &orig_dir, &copy);
-    let limit = cfg.mem.map(|m| m.plus(process::kiln_stack_reservation_mib(&args)));
+    let limit = cfg.mem.map(|m| m.with_kiln_stack(&args));
     let mut cmd = Command::new(&cfg.kiln);
     cmd.args(&args).arg(&copy).current_dir(&dir);
-    r.status =
-        match process::run_measured(&cmd, &cfg.probe, &dir.join("rss.txt"), cfg.timeout, limit) {
-            Ok(m) => {
-                r.wall = m.wall;
-                r.max_rss_kb = m.max_rss_kb;
-                judge(m.status, &String::from_utf8_lossy(&m.stderr))
-            }
-            Err(e) => Status::ToolError(format!("cannot run {}: {e}", cfg.kiln.display())),
-        };
+    r.status = match process::run_measured(
+        &cmd,
+        &cfg.probe,
+        &dir.join("rss.txt"),
+        cfg.timeout,
+        limit,
+        cfg.compiler_id.as_ref().map_or(CompilerKind::Other, |id| id.kind),
+    ) {
+        Ok(m) => {
+            r.wall = m.wall;
+            r.max_rss_kb = m.max_rss_kb;
+            judge(m.status, &String::from_utf8_lossy(&m.stderr))
+        }
+        Err(e) => Status::ToolError(format!("cannot run {}: {e}", cfg.kiln.display())),
+    };
     if r.wall.is_zero() {
         r.wall = start.elapsed();
     }
@@ -484,6 +491,7 @@ fn execute(opts: &Options) -> Result<(), String> {
     std::fs::create_dir_all(&scratch)
         .map_err(|e| format!("cannot create {}: {e}", scratch.display()))?;
     let cfg = Config {
+        compiler_id: crate::util::identify(&kiln).ok(),
         kiln: kiln.clone(),
         base: base.clone(),
         scratch: scratch.clone(),
@@ -603,8 +611,10 @@ fn run_info(
         let _ = write!(command, " {}", paths.join(" "));
     }
     report::RunInfo {
-        kiln_version: crate::util::identify(&cfg.kiln)
-            .map_or_else(|_| "unknown".to_owned(), |id| id.version),
+        kiln_version: cfg
+            .compiler_id
+            .as_ref()
+            .map_or_else(|| "unknown".to_owned(), |id| id.version.clone()),
         kiln_commit: git(root, &["rev-parse", "--short", "HEAD"]),
         clang_tag: CLANG_TAG.to_owned(),
         clang_commit: git(tests, &["rev-parse", "HEAD"]),

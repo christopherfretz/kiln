@@ -19,6 +19,7 @@ use kiln_ast::{AttrId, DeclId, ExprId, QualType};
 use super::{SubstFail, SubstResult, Substituter};
 use crate::decl::TagUse;
 use crate::declspec::{DeclSpec, StorageSpec};
+use crate::templ::written::{WrittenScope, WrittenSide};
 
 impl Substituter<'_, '_, '_> {
     /// True if `m` is an unnamed member class of the pattern.
@@ -230,6 +231,41 @@ impl Substituter<'_, '_, '_> {
         self.copy_attrs(spec, def, true);
     }
 
+    /// Instantiates the alignment specifiers owned by a static data member's
+    /// out-of-line definition. The earlier declaration has its own attributes.
+    pub(crate) fn static_member_def_alignment(&mut self, spec: DeclId, def: DeclId) {
+        let mut aligned = self.sema.own_aligned(def).into_iter().peekable();
+        if aligned.peek().is_none() {
+            return;
+        }
+        let mut attrs = Vec::with_capacity(aligned.len());
+        let decl_loc = self.sema.ast.decls.get(def).loc();
+        while let Some(id) = aligned.next() {
+            let node = *self.sema.ast.attrs.get(id);
+            // An interned type operand can also occur in the declaration
+            // or another attribute. Keep the search inside this specifier.
+            let following = aligned.peek().map_or(decl_loc, |&id| self.sema.ast.attrs.get(id).loc);
+            let limit = if self.sema.alignment_loc_order(node.loc)
+                < self.sema.alignment_loc_order(following)
+            {
+                following
+            } else {
+                kiln_source::Loc::INVALID
+            };
+            let scope = WrittenScope {
+                anchor: node.loc,
+                side: WrittenSide::Alignment,
+                bound: node.loc,
+                limit,
+            };
+            attrs.extend(
+                self.with_written_scope(scope, |s| s.subst_attr_nodes(spec, def, &[(id, node)])),
+            );
+        }
+        self.sema.finish_decl_alignment(spec, &mut attrs);
+        self.sema.builder().append_attrs(spec, &attrs);
+    }
+
     /// Copies `def`'s attributes onto `spec`: only `aligned`/`cleanup`/
     /// `annotate` when `only_aligned`.
     fn copy_attrs(&mut self, spec: DeclId, def: DeclId, only_aligned: bool) {
@@ -267,7 +303,7 @@ impl Substituter<'_, '_, '_> {
         if nodes.is_empty() || ast.attrs.of_decl(spec) != kiln_ast::ids::ListId::EMPTY {
             return;
         }
-        let mut out = self.subst_attr_nodes(spec, def, nodes);
+        let mut out = self.subst_attr_nodes(spec, def, &nodes);
         self.instantiated_pure_const(spec, &mut out);
         let _ = self.sema.builder().attach_attrs(spec, &out);
     }
@@ -306,7 +342,29 @@ impl Substituter<'_, '_, '_> {
                     )
             })
             .collect();
-        self.subst_attr_nodes(np, p, nodes)
+        self.subst_attr_nodes(np, p, &nodes)
+    }
+
+    /// Runs `f` with an active CWG 1558 clang-divergence note on the
+    /// innermost instantiation frame when `active` holds (WP-4191).
+    pub(crate) fn with_cwg1558_clang_note<R>(
+        &mut self,
+        shape: &'static str,
+        loc: kiln_source::Loc,
+        active: bool,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        let idx = active.then(|| self.sema.inst.stack.frames.len().checked_sub(1)).flatten();
+        if let Some(i) = idx {
+            self.sema.inst.stack.frames[i].cwg1558_clang_notes.push((shape, loc));
+        }
+        let r = f(self);
+        if let Some(i) = idx
+            && let Some(frame) = self.sema.inst.stack.frames.get_mut(i)
+        {
+            frame.cwg1558_clang_notes.pop();
+        }
+        r
     }
 
     /// Fresh copies of the attribute `nodes` of pattern declaration `def`
@@ -317,10 +375,10 @@ impl Substituter<'_, '_, '_> {
         &mut self,
         spec: DeclId,
         def: DeclId,
-        nodes: Vec<(AttrId, AttrNode)>,
+        nodes: &[(AttrId, AttrNode)],
     ) -> Vec<AttrId> {
         let mut out = Vec::new();
-        for (id, node) in nodes {
+        for &(id, node) in nodes {
             if node.kind == AttrKind::ALIGNED {
                 // An operand an image has not filled in yet (WP-1369,
                 // bmi_image/alignfix.rs).
@@ -335,7 +393,13 @@ impl Substituter<'_, '_, '_> {
                 // ([dcl.align]/1, [temp.variadic]/5; clang
                 // `instantiateDependentAlignedAttr`); the strictest wins.
                 if let Some(t) = QualType::from_raw(node.b) {
-                    let Ok(ts) = self.expand_types(&[t], node.loc) else { continue };
+                    let cwg1558 = self.sema.is_instantiation_dependent_type(t)
+                        && !self.sema.ast.types.is_dependent(t);
+                    let Ok(ts) = self.with_cwg1558_clang_note("alignas", node.loc, cwg1558, |s| {
+                        s.expand_types(&[t], node.loc)
+                    }) else {
+                        continue;
+                    };
                     for t in ts {
                         // [dcl.align]/3: each substituted type-id is an
                         // `alignof` operand, so it is complete; reported
@@ -355,7 +419,15 @@ impl Substituter<'_, '_, '_> {
                     }
                     continue;
                 } else if let Some(e) = ExprId::from_raw(node.a) {
-                    let Ok(es) = self.expand_exprs(&[e]) else { continue };
+                    let deps = self.sema.ast.exprs.get(e).deps();
+                    let cwg1558 = deps.contains(kiln_ast::expr::ExprDeps::INSTANTIATION)
+                        && !deps.contains(kiln_ast::expr::ExprDeps::TYPE)
+                        && !deps.contains(kiln_ast::expr::ExprDeps::VALUE);
+                    let Ok(es) = self.with_cwg1558_clang_note("alignas", node.loc, cwg1558, |s| {
+                        s.expand_exprs(&[e])
+                    }) else {
+                        continue;
+                    };
                     for e in es {
                         let Some(e) = self.sema.check_alignment_expr(e, node.loc, node.syntax)
                         else {

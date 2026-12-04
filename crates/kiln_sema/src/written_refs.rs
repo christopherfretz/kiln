@@ -4,15 +4,17 @@
 //! resolution and records lambda captures. Every entry point is one
 //! branch on the table's flag when recording is off.
 
+mod declarative_verify;
+
 use kiln_ast::decl::{DeclFlags, DeclKind};
 use kiln_ast::expr::{ExprFlags, ExprKind};
 use kiln_ast::names::{DeclName, OverloadedOperator as OO};
 use kiln_ast::types::{ArgView, Nns, TemplateName, TypeFlags, TypeView};
 use kiln_ast::written_refs::{
     AdlSet, FOUND_ADL, FOUND_DEPENDENT_BASE, FOUND_UNRESOLVED_USING, FoundDecl, PatternNode,
-    QualLink, REF_DEPENDENT, REF_INEXACT, REF_MEMBER, REF_UNRESOLVED, ROUTES_COMPLETE, RangeFault,
-    RefLookup, RefMark, RefQualifier, RefRole, RefUdirPath, Route, RouteKind, RouteSetId,
-    WrittenRef, WrittenRefId,
+    QualLink, QualPath, QualStep, REF_DEPENDENT, REF_INEXACT, REF_MEMBER, REF_UNRESOLVED,
+    ROUTES_AMBIGUOUS, ROUTES_COMPLETE, RangeFault, RefLookup, RefMark, RefQualifier, RefRole,
+    RefUdirPath, Route, RouteKind, RouteSetId, WrittenRef, WrittenRefId,
 };
 use kiln_ast::{DeclId, ExprId, NnsId, QualType};
 use kiln_diag::DiagId;
@@ -21,7 +23,8 @@ use kiln_source::{Loc, SourceManager, Span};
 
 use crate::Sema;
 use crate::lookup::{
-    UdirArrival, UdirFrom, UdirHit, UdirVia, WalkProvenance, WrittenNameCandidate, WrittenUdir,
+    UdirArrival, UdirFrom, UdirHit, UdirVia, WalkProvenance, WrittenNameCandidate,
+    WrittenNamespaceWalk, WrittenUdir,
 };
 
 /// The work bound of one route collection's directive paths (spec/ast.md
@@ -40,6 +43,14 @@ pub(crate) struct WrittenUdirIndex<'a> {
     arrivals: &'a [UdirArrival],
     parents: Option<FxHashMap<DeclId, UdirFrom>>,
     paths: FxHashMap<DeclId, RefUdirPath>,
+}
+
+/// A path's ordinary effective scope and its lexical entry to the
+/// namespace graph. They can differ under [namespace.udir]/2.
+struct OrdinaryUdirPath {
+    scope: DeclId,
+    start: Option<DeclId>,
+    dirs: Vec<DeclId>,
 }
 
 /// How many consumed tokens [`RecentTokens`] keeps: more than the
@@ -242,6 +253,7 @@ impl Sema<'_, '_> {
             flags
         };
         let id = self.push_written_ref_row(range, entity, found, role, q, flags)?;
+        self.note_qualified_expr_routes(id, e, entity.is_some() || pending.is_some());
         if entity.is_some() {
             let r = *self.ast.written_refs.get(id);
             let udir = e.and_then(|x| self.take_qualified_written_udir(&r, x));
@@ -281,6 +293,36 @@ impl Sema<'_, '_> {
         if self.written_expr_would_be_dependent(e, entity, r.found, r.qualifier, r.role) {
             self.ast.written_refs.set_would_be_dependent(id);
         }
+    }
+
+    /// Records a lookup resolved while rebuilding an out-of-line member's
+    /// leading type. The written spelling and declaration claim stay on
+    /// the same entry.
+    pub(crate) fn resolve_written_ci_name(
+        &mut self,
+        id: WrittenRefId,
+        node: Option<PatternNode>,
+        entity: DeclId,
+        found: Option<DeclId>,
+        expr: Option<ExprId>,
+    ) {
+        let refs = &mut self.ast.written_refs;
+        let r = *refs.get(id);
+        if r.flags & REF_DEPENDENT == 0 {
+            return;
+        }
+        let found = found.filter(|&d| d != entity);
+        refs.set_target(id, Some(entity), found, r.flags & !(REF_DEPENDENT | REF_UNRESOLVED));
+        if let Some(node) = node {
+            refs.forget_pattern_node(node, id);
+        }
+        if let Some(e) = expr {
+            self.maybe_mark_would_be_dependent(id, e);
+            self.finish_written_name_lookup(id, e);
+        } else {
+            self.fill_written_provenance(id);
+        }
+        self.mark_written_ref_now(id);
     }
 
     fn written_expr_would_be_dependent(
@@ -608,7 +650,6 @@ impl Sema<'_, '_> {
             }
             let decl = self.ast.first(target);
             let f = found.get(i).copied().unwrap_or(d);
-            let f = if f != d && f != target { f } else { decl };
             elems.push(FoundDecl { decl, found: f });
         }
         let s = self.ast.written_refs.intern_found(&elems, how, flags);
@@ -695,6 +736,31 @@ impl Sema<'_, '_> {
             && p.scope.is_some()
         {
             self.written_walk_prov.exprs.insert(e, p);
+        }
+    }
+
+    /// Attach original namespace routes before overload resolution or
+    /// error recovery can replace the expression. Preserve the walk
+    /// when the existing first-directive provenance still needs it.
+    fn note_qualified_expr_routes(
+        &mut self,
+        id: WrittenRefId,
+        expr: Option<ExprId>,
+        keep_udir: bool,
+    ) {
+        let r = self.ast.written_refs.get(id);
+        let Some(ns) = self.written_namespace_qualifier(id, r) else { return };
+        let unresolved = r.entity.is_none();
+        if let Some(x) = expr
+            && let Some(p) = self.written_walk_prov.exprs.remove(&x)
+        {
+            self.record_qualified_routes(id, ns, &p);
+            if keep_udir {
+                self.written_walk_prov.exprs.insert(x, p);
+            }
+        }
+        if unresolved && self.ast.written_refs.route_set_id(id).is_none() {
+            self.fill_written_provenance(id);
         }
     }
 
@@ -901,29 +967,59 @@ impl Sema<'_, '_> {
             None => (None, None, REF_UNRESOLVED),
         };
         let id = self.push_written_ref(range, entity, found, role, q, flags)?;
+        if flags == REF_UNRESOLVED
+            && let Some((name, Some(_))) = lookup
+        {
+            self.note_empty_qualified_type_routes(id, DeclName::ident(name));
+        }
         // A dependent typename-specifier or template-id is rebuilt from
         // its interned type, found again by where its name is written
         // (stage 4, spec/ast.md §18.9.4).
         if flags == REF_DEPENDENT
             && let Some(t) = ty
         {
-            let mut t = t.without_quals();
-            // A name a dependent `using typename T::x;` declared (an
-            // `UnresolvedUsing` type, elaborated with or without a keyword
-            // or qualifier, e.g. `Ty` or `typename DT::Ty`) has no §5.8
-            // location of its own (no diagnostic needs it): the substituter
-            // finds its occurrence by this one (WP-3731).
-            let mut inner = t;
-            while let TypeView::Elaborated { named, .. } = self.ast.types.view(inner.ty()) {
-                inner = named.without_quals();
-            }
-            if matches!(self.ast.types.view(inner.ty()), TypeView::UnresolvedUsing(_)) {
-                t = inner;
-                self.note_written_loc(crate::templ::written::WrittenKey::Type(t), range.lo);
-            }
-            self.ast.written_refs.note_pattern_node(PatternNode::Type(t, range.lo), id);
+            self.note_written_type_pattern_node(id, t, range.lo);
         }
         Some(id)
+    }
+
+    /// Registers `ty` as the pattern node of dependent type entry `id`
+    /// written at `at` (stage 4, spec/ast.md §18.9.4).
+    fn note_written_type_pattern_node(&mut self, id: WrittenRefId, ty: QualType, at: Loc) {
+        let mut t = ty.without_quals();
+        // A name a dependent `using typename T::x;` declared (an
+        // `UnresolvedUsing` type, elaborated with or without a keyword
+        // or qualifier, e.g. `Ty` or `typename DT::Ty`) has no §5.8
+        // location of its own (no diagnostic needs it): the substituter
+        // finds its occurrence by this one (WP-3731).
+        let mut inner = t;
+        while let TypeView::Elaborated { named, .. } = self.ast.types.view(inner.ty()) {
+            inner = named.without_quals();
+        }
+        if matches!(self.ast.types.view(inner.ty()), TypeView::UnresolvedUsing(_)) {
+            t = inner;
+            self.note_written_loc(crate::templ::written::WrittenKey::Type(t), at);
+        }
+        self.ast.written_refs.note_pattern_node(PatternNode::Type(t, at), id);
+    }
+
+    /// A type-name whose lookup itself found nothing has an empty route
+    /// set. An error after finding a candidate needs the original lookup
+    /// result to say any more.
+    fn note_empty_qualified_type_routes(&mut self, id: WrittenRefId, name: DeclName) {
+        let Some(ns) = self.written_namespace_qualifier(id, self.ast.written_refs.get(id)) else {
+            return;
+        };
+        if self.ast.written_refs.routes_complete(id) {
+            return;
+        }
+        self.lmarks.suspend(true);
+        let (found, p) =
+            self.lookup_qualified_walk(ns, name, crate::lookup::LookupKind::Ordinary, true);
+        self.lmarks.suspend(false);
+        if found.is_empty() {
+            self.record_qualified_routes(id, ns, &p);
+        }
     }
 
     /// The mem-initializer-id recorded as `w` resolved as `id`
@@ -964,6 +1060,12 @@ impl Sema<'_, '_> {
             }
         };
         self.ast.written_refs.set_target(w, entity, found, flags);
+        if flags == REF_DEPENDENT
+            && let crate::class::MemInitId::Type(ty) = *id
+        {
+            let at = self.ast.written_refs.get(w).range.lo;
+            self.note_written_type_pattern_node(w, ty, at);
+        }
         if flags & REF_DEPENDENT == 0
             && self.in_template()
             && let Some(d) = entity
@@ -1008,6 +1110,21 @@ impl Sema<'_, '_> {
     ) -> RefQualifier {
         if !self.records_written_refs() || !self.inst.stack.is_empty() {
             return q;
+        }
+        if q.link() == QualLink::None
+            && let Some(d) = d
+            && matches!(self.kind_of(d), DeclKind::Namespace | DeclKind::NamespaceAlias)
+            && let Some(name) = self.ast.decls.get(d).name().as_ident()
+        {
+            // The scanned qualifier first classifies with ordinary lookup.
+            // A value or function template makes it retry with the nested-name filter.
+            let kind = match self.classify_name(name, None) {
+                crate::NameClass::Value(_) | crate::NameClass::FunctionTemplate(_) => {
+                    crate::lookup::LookupKind::Nested
+                }
+                _ => crate::lookup::LookupKind::Ordinary,
+            };
+            self.remember_written_namespace_walk(name, kind, range.lo, None);
         }
         let flags = if d.is_some() { 0 } else { REF_UNRESOLVED };
         match self.push_written_ref(range, d, None, RefRole::Nns, q, flags) {
@@ -1171,6 +1288,7 @@ impl Sema<'_, '_> {
         id: WrittenRefId,
         fd: DeclId,
         templates: &[DeclId],
+        found: &crate::lookup::Found,
         qualifier: Option<DeclId>,
     ) {
         if !self.records_written_refs() || !self.inst.stack.is_empty() {
@@ -1187,7 +1305,13 @@ impl Sema<'_, '_> {
             .iter()
             .map(|&t| {
                 let decl = self.ast.first(t);
-                FoundDecl { decl, found: decl }
+                let visible = found
+                    .decls
+                    .iter()
+                    .zip(&found.found)
+                    .find_map(|(&d, &raw)| (self.ast.first(d) == decl).then_some(raw))
+                    .unwrap_or(t);
+                FoundDecl { decl, found: visible }
             })
             .collect();
         let refs = &mut self.ast.written_refs;
@@ -1286,15 +1410,25 @@ impl Sema<'_, '_> {
 
     /// The field designator whose name is at `loc` designates `field` (a
     /// member of an anonymous member is designated after the anonymous
-    /// member itself, so the last call names the member written).
+    /// member itself, so the last call names the member written). During
+    /// instantiation (`!inst.stack.is_empty()`), records a specialization
+    /// and/or keyed row once the direct field is reached (WP-4256).
     #[inline]
-    pub(crate) fn resolve_written_designator(&mut self, loc: Loc, field: DeclId) {
-        if self.inst.stack.is_empty()
-            && let Some(id) = self.ast.written_refs.designator_at(loc)
-        {
-            self.ast.written_refs.set_target(id, Some(field), None, REF_MEMBER);
-            self.mark_written_ref_now(id);
-            self.fill_written_provenance(id);
+    pub(crate) fn resolve_written_designator(
+        &mut self,
+        loc: Loc,
+        field: DeclId,
+        direct: bool,
+        naming_class: DeclId,
+    ) {
+        if self.inst.stack.is_empty() {
+            if let Some(id) = self.ast.written_refs.designator_at(loc) {
+                self.ast.written_refs.set_target(id, Some(field), None, REF_MEMBER);
+                self.mark_written_ref_now(id);
+                self.fill_written_provenance(id);
+            }
+        } else if direct {
+            self.note_written_spec_designator(loc, Some(field), Some(naming_class));
         }
     }
 
@@ -1308,7 +1442,9 @@ impl Sema<'_, '_> {
     /// at the end of the unit, every entry whose range breaks the range
     /// contract is an error `drv_verify_written_refs` naming its role,
     /// its raw range and the fault. Run under `KILN_VERIFY_WRITTEN_REFS=1`
-    /// and with `-fkiln-dump-written-refs`.
+    /// and with `-fkiln-dump-written-refs`. When declaration extents
+    /// are also recorded, cross-check qualified declarations and
+    /// explicit instantiations against their written-reference rows.
     pub fn report_written_ref_faults(&self) {
         let sm = self.diags.sm();
         for (id, r) in self.ast.written_refs.iter() {
@@ -1324,6 +1460,281 @@ impl Sema<'_, '_> {
             );
             self.diag(DiagId::drv_verify_written_refs, at).arg(msg).emit(self.diags);
         }
+        self.report_declarative_ref_faults();
+        if self.ast.written_refs.subst_keys_on() {
+            self.verify_written_subst_accounts();
+        }
+    }
+
+    /// Differential verifier checks 1–3 for substitution-key completeness
+    /// accounts (WP-4245 §7.1): independently recomputes every committed key's
+    /// account from committed tables only and checks all invariants.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "independent differential verifier for substitution-key accounts"
+    )]
+    fn verify_written_subst_accounts(&self) {
+        use kiln_ast::written_refs::{
+            SPEC_BUILTIN, SPEC_DEAD, SUBST_DEPENDENT, SUBST_EXPANDED, SUBST_UNACCOUNTED_MAX,
+            SubstKeyId, SubstKind, WrittenRefId,
+        };
+        use std::collections::{HashMap, HashSet};
+
+        let wr = &self.ast.written_refs;
+        let sm = self.diags.sm();
+        let emit_err = |at: Loc, msg: String| {
+            self.diag(DiagId::drv_verify_written_refs, at).arg(msg).emit(self.diags);
+        };
+
+        // Pre-index live qualifying `specs()` rows by `(entry, spec)` once for
+        // independent `outer_bound` verification (check 1 & check 3).
+        let mut live_specs: HashSet<(WrittenRefId, DeclId)> = HashSet::new();
+        for (_, sr) in wr.specs() {
+            if sr.flags & SPEC_DEAD == 0 && (sr.entity.is_some() || sr.flags & SPEC_BUILTIN != 0) {
+                live_specs.insert((sr.entry, sr.spec));
+            }
+        }
+
+        // Track per written declaration whether any key had unaccounted != 0
+        // (for the SpecMiss cross-check in check 3).
+        let mut decl_all_complete: HashMap<DeclId, (bool, Loc)> = HashMap::new();
+
+        for (id, k) in wr.subst_keys() {
+            let at = sm.spelling_loc(self.ast.decls.get(k.template).loc());
+            let region_decl = wr.subst_region_decl(&self.ast, id);
+            let has_region = wr.has_subst_region(region_decl);
+
+            let Some(stored) = k.unaccounted() else {
+                // `0xFFFF` ("no account"): only valid when no region spans exist
+                // for `region_decl` (e.g. imported from a keys-off prefix/BMI).
+                if has_region && k.kind == SubstKind::PartialMatch {
+                    emit_err(
+                        at,
+                        format!(
+                            "key {} has unaccounted=? despite recorded region for decl {}",
+                            id.index(),
+                            region_decl.index()
+                        ),
+                    );
+                }
+                decl_all_complete
+                    .entry(region_decl)
+                    .and_modify(|e| e.0 = false)
+                    .or_insert((false, at));
+                continue;
+            };
+
+            if !has_region {
+                emit_err(
+                    at,
+                    format!(
+                        "key {} has unaccounted={} without a recorded region for decl {}",
+                        id.index(),
+                        stored,
+                        region_decl.index()
+                    ),
+                );
+                continue;
+            }
+
+            decl_all_complete
+                .entry(region_decl)
+                .and_modify(|e| e.0 &= stored == 0)
+                .or_insert((stored == 0, at));
+
+            // Check 1: independently rebuild region entries R from spans.
+            let mut region_entries: Vec<WrittenRefId> =
+                wr.subst_region(&self.ast, id).map(|(w, _, _)| w).collect();
+            region_entries.sort_unstable();
+            region_entries.dedup();
+
+            let spans = wr.subst_region_spans(region_decl);
+            let in_spans = |w: WrittenRefId| {
+                let idx = w.index() as u32;
+                spans.iter().any(|sp| sp.part.belongs_to(k.kind) && idx >= sp.lo && idx < sp.hi)
+            };
+
+            // Check 3: every row is qualifying, and either in region spans,
+            // `expanded`, or counted in `foreign`.
+            let rows = wr.subst_rows(id);
+            let mut bound: HashSet<WrittenRefId> = HashSet::new();
+            let mut recomputed_foreign = 0u16;
+            for r in rows {
+                let qualifying = r.entity.is_some()
+                    || r.flags & (SPEC_BUILTIN | SUBST_DEPENDENT | REF_UNRESOLVED) != 0;
+                if !qualifying {
+                    emit_err(
+                        at,
+                        format!(
+                            "key {} has non-qualifying row for entry {}",
+                            id.index(),
+                            r.entry.index()
+                        ),
+                    );
+                }
+                if r.flags & SUBST_EXPANDED != 0 {
+                    continue;
+                }
+                if region_entries.binary_search(&r.entry).is_ok() {
+                    if qualifying {
+                        bound.insert(r.entry);
+                    }
+                } else if !in_spans(r.entry) {
+                    recomputed_foreign = recomputed_foreign.saturating_add(1);
+                }
+            }
+            let stored_foreign = wr.subst_foreign(id);
+            if stored_foreign != recomputed_foreign {
+                emit_err(
+                    at,
+                    format!(
+                        "key {} foreign count mismatch: stored {} != recomputed {}",
+                        id.index(),
+                        stored_foreign,
+                        recomputed_foreign
+                    ),
+                );
+            }
+
+            // Collect enclosing class specializations of `key.template` for D7.
+            let mut enclosing_specs: HashSet<DeclId> = HashSet::new();
+            let mut cur_ctx = self.ast.decls.get(k.template).ctx();
+            for _ in 0..64 {
+                let Some(c) = cur_ctx else { break };
+                enclosing_specs.insert(c);
+                enclosing_specs.insert(self.ast.first(c));
+                cur_ctx = self.ast.decls.get(c).ctx();
+            }
+
+            // Check 1 & 3: every stored `outer_bound` entry has a live `specs()`
+            // row whose `spec` is an enclosing specialization of `key.template`.
+            let mut outer: HashSet<WrittenRefId> = HashSet::new();
+            for o in wr.subst_outer_bound(id) {
+                if !live_specs.contains(&(o.entry, o.spec)) {
+                    emit_err(
+                        at,
+                        format!(
+                            "key {} outer_bound entry {} has no live specs() row for spec {}",
+                            id.index(),
+                            o.entry.index(),
+                            o.spec.index()
+                        ),
+                    );
+                }
+                if !enclosing_specs.contains(&o.spec)
+                    && !enclosing_specs.contains(&self.ast.first(o.spec))
+                {
+                    emit_err(
+                        at,
+                        format!(
+                            "key {} outer_bound spec {} is not an enclosing context of template {}",
+                            id.index(),
+                            o.spec.index(),
+                            k.template.index()
+                        ),
+                    );
+                }
+                outer.insert(o.entry);
+            }
+
+            // Check 3: no not-reached entry has a row under this key.
+            let nr_slice = wr.subst_not_reached(id);
+            let mut nr_set: HashSet<WrittenRefId> = HashSet::new();
+            for &w in nr_slice {
+                if bound.contains(&w) {
+                    emit_err(
+                        at,
+                        format!(
+                            "key {} entry {} is both bound and marked not-reached",
+                            id.index(),
+                            w.index()
+                        ),
+                    );
+                }
+                nr_set.insert(w);
+            }
+
+            let rs_set: HashSet<WrittenRefId> = wr.subst_reach_short(id).iter().copied().collect();
+
+            // Check 2: recompute `unaccounted` independently and assert equality.
+            let mut unacc_region = 0usize;
+            for &w in &region_entries {
+                if rs_set.contains(&w) {
+                    unacc_region += 1;
+                } else if bound.contains(&w) || outer.contains(&w) || nr_set.contains(&w) {
+                    // Accounted.
+                } else {
+                    unacc_region += 1;
+                }
+            }
+            let unlinked = wr
+                .subst_delegations(id)
+                .iter()
+                .filter(|&&d| !wr.is_delegation_linked(&self.ast, d))
+                .count();
+            let misses = usize::from(wr.subst_misses(id));
+            let recomputed =
+                u16::try_from(unacc_region.saturating_add(misses).saturating_add(unlinked))
+                    .unwrap_or(SUBST_UNACCOUNTED_MAX)
+                    .min(SUBST_UNACCOUNTED_MAX);
+            if stored != recomputed {
+                emit_err(
+                    at,
+                    format!(
+                        "key {} unaccounted mismatch: stored {} != recomputed {} (region={}, misses={}, unlinked={})",
+                        id.index(),
+                        stored,
+                        recomputed,
+                        unacc_region,
+                        misses,
+                        unlinked
+                    ),
+                );
+            }
+        }
+
+        // Check 3: SpecMiss cross-check against complete keys.
+        // If EVERY committed key of a written partial has `unaccounted == 0`,
+        // there must be no `SpecMiss` anchored inside its region's source extent
+        // (or on that partial's template-id when no non-key instantiation owns it).
+        if !wr.spec_misses().is_empty() && !decl_all_complete.is_empty() {
+            for (decl, (all_complete, at)) in decl_all_complete {
+                if !all_complete {
+                    continue;
+                }
+                let spans = wr.subst_region_spans(decl);
+                let mut file_extents: Vec<(kiln_source::FileId, u32, u32)> = Vec::new();
+                for sp in spans {
+                    if !sp.part.belongs_to(SubstKind::PartialMatch) || sp.lo >= sp.hi {
+                        continue;
+                    }
+                    for r in wr.entries_in_span(sp.lo, sp.hi) {
+                        if let (Some((f1, o1)), Some((f2, o2))) =
+                            (sm.offset_of(r.range.lo), sm.offset_of(r.range.hi))
+                            && f1 == f2
+                        {
+                            file_extents.push((f1, o1, o2));
+                        }
+                    }
+                }
+                for miss in wr.spec_misses() {
+                    let in_extent = sm.offset_of(miss.at).is_some_and(|(mf, mo)| {
+                        file_extents.iter().any(|&(f, lo, hi)| f == mf && mo >= lo && mo < hi)
+                    });
+                    if miss.spec == decl || in_extent {
+                        emit_err(
+                            at,
+                            format!(
+                                "decl {} has all keys unaccounted=0 but SpecMiss at raw {}",
+                                decl.index(),
+                                miss.at.to_raw()
+                            ),
+                        );
+                    }
+                }
+            }
+        }
+        let _ = SubstKeyId::index;
     }
 
     /// Records a written label use (`goto l`, `&&l`, an `asm goto` label
@@ -1513,6 +1924,20 @@ impl Sema<'_, '_> {
         (name != DeclName::EMPTY).then_some(name)
     }
 
+    /// The name of an in-scope written reference to a namespace-scope
+    /// anonymous-union member (WP-4290).
+    fn unqualified_ns_anon_member_name(&self, r: &WrittenRef, d: DeclId) -> Option<DeclName> {
+        if r.qualifier.link() != QualLink::None
+            || r.flags & REF_MEMBER != 0
+            || r.role != RefRole::Expr
+            || !self.is_ns_anon_member(d)
+        {
+            return None;
+        }
+        let name = self.ast.decls.get(d).name();
+        (name != DeclName::EMPTY).then_some(name)
+    }
+
     /// Attaches ordinary routes to a direct name or to the selected
     /// function of an overload set. An unproven route is incomplete, even
     /// when the entity itself was resolved.
@@ -1524,7 +1949,12 @@ impl Sema<'_, '_> {
     ) {
         let r = *self.ast.written_refs.get(id);
         let Some(entity) = r.entity else { return };
-        let Some(name) = self.unqualified_function_name(&r, entity) else { return };
+        let Some(name) = self
+            .unqualified_function_name(&r, entity)
+            .or_else(|| self.unqualified_ns_anon_member_name(&r, entity))
+        else {
+            return;
+        };
         let key = self.winner_lookup_key(entity);
         let set = if self.ast.exprs.get(x).kind() == ExprKind::UnresolvedLookupExpr {
             candidate
@@ -1667,6 +2097,9 @@ impl Sema<'_, '_> {
         if self.ast.decls.builtin_id(e).is_some() {
             return true;
         }
+        if self.is_ns_anon_member(e) {
+            return false;
+        }
         matches!(
             self.kind_of(e),
             DeclKind::CXXMethod
@@ -1694,10 +2127,74 @@ impl Sema<'_, '_> {
         names
     }
 
+    /// Unwraps an `IndirectField` to its leaf `Field`, leaving other declarations unchanged.
+    fn unwrap_indirect_field(&self, d: DeclId) -> DeclId {
+        self.ast.indirect_field_leaf(d).unwrap_or(d)
+    }
+
+    /// True when `d` is an `IndirectField` injected for a namespace-scope
+    /// anonymous union (or nested anonymous record inside one).
+    pub(crate) fn is_ns_anon_indirect(&self, d: DeclId) -> bool {
+        self.ast.indirect_field_leaf(d).is_some_and(|leaf| self.is_ns_anon_member(leaf))
+    }
+
+    /// True when `d` is a non-static data member declared inside a
+    /// namespace-scope anonymous union (or nested anonymous record inside one).
+    pub(crate) fn is_ns_anon_member(&self, d: DeclId) -> bool {
+        self.kind_of(d) == DeclKind::Field
+            && self.ast.decls.get(d).ctx().is_some_and(|c| self.ast.is_anonymous_record(c))
+            && self.in_namespace_scope(d)
+    }
+
+    /// The declaration whose context a route walk starts from: tag and
+    /// class-template redeclarations (`struct L::C {}` defining `L::v1::C`)
+    /// use `first(d)`, so routes keep the entity's owning inline namespace
+    /// even though `Decl::ctx()` keeps `L` (WP-4235).
+    fn route_start(&self, d: DeclId) -> DeclId {
+        match self.kind_of(d) {
+            DeclKind::CXXRecord
+            | DeclKind::Enum
+            | DeclKind::ClassTemplate
+            | DeclKind::ClassTemplateSpecialization
+            | DeclKind::ClassTemplatePartialSpecialization => self.ast.first(d),
+            _ => d,
+        }
+    }
+
+    /// The innermost enclosing namespace (or translation unit) of `d`,
+    /// skipping transparent contexts (`extern "C"`, `export`, unscoped
+    /// enumerations) and enclosing anonymous unions/structs, together with
+    /// those anonymous records ordered from outermost to innermost.
+    fn enclosing_ns_and_anon_steps(&self, d: DeclId) -> Option<(DeclId, Vec<DeclId>)> {
+        let mut anon = Vec::new();
+        let mut cur = self.ast.decls.get(self.route_start(d)).ctx();
+        for _ in 0..64 {
+            let c = cur?;
+            if self.ast.is_transparent(c) {
+                cur = self.ast.decls.get(c).ctx();
+                continue;
+            }
+            if self.ast.is_anonymous_record(c) {
+                anon.push(self.ast.primary_context(c));
+                cur = self.ast.decls.get(c).ctx();
+                continue;
+            }
+            if matches!(self.kind_of(c), DeclKind::Namespace | DeclKind::TranslationUnit) {
+                anon.reverse();
+                return Some((self.ast.first(c), anon));
+            }
+            return None;
+        }
+        None
+    }
+
     /// The innermost enclosing namespace (or translation unit) of `d`,
     /// skipping transparent contexts (`extern "C"`, `export`).
+    /// For tag and class-template redeclarations (`struct L::C {}` defining
+    /// `L::v1::C`), follows `first(d)` so routes preserve the entity's owning
+    /// inline namespace even though `Decl::ctx()` keeps `L` (WP-4235).
     fn enclosing_ns_of(&self, d: DeclId) -> Option<DeclId> {
-        let mut cur = self.ast.decls.get(d).ctx();
+        let mut cur = self.ast.decls.get(self.route_start(d)).ctx();
         for _ in 0..64 {
             let c = cur?;
             if self.ast.is_transparent(c) {
@@ -1734,6 +2231,17 @@ impl Sema<'_, '_> {
         p: &WalkProvenance,
         own_raws: &[DeclId],
     ) -> (Vec<Route>, bool) {
+        self.collect_ordinary_routes_for_keys(p, own_raws, |key| key == winner_key)
+    }
+
+    /// Shares the direct and directive route construction between a
+    /// selected function and a namespace lookup's whole candidate set.
+    fn collect_ordinary_routes_for_keys(
+        &mut self,
+        p: &WalkProvenance,
+        own_raws: &[DeclId],
+        matches: impl Fn(DeclId) -> bool,
+    ) -> (Vec<Route>, bool) {
         if p.in_class {
             return (Vec::new(), false);
         }
@@ -1744,14 +2252,19 @@ impl Sema<'_, '_> {
         let mut routes = Vec::new();
         let mut ok = true;
         for &raw in own_raws {
-            if self.ast.first(self.ast.strip_shadow(raw)) == winner_key {
-                let rt = Route { found: raw, kind: RouteKind::Ordinary { scope, udir: None } };
+            if matches(self.ast.first(self.unwrap_indirect_field(self.ast.strip_shadow(raw)))) {
+                let found = self.unwrap_indirect_field(raw);
+                let rt = Route {
+                    found,
+                    kind: RouteKind::Ordinary { scope, udir: None, path: QualPath::EMPTY },
+                };
                 if !routes.contains(&rt) {
                     routes.push(rt);
                 }
             }
         }
-        self.collect_ordinary_udir_routes(winner_key, scope, p, &mut routes, &mut ok);
+        ok &= self.record_ordinary_inline_paths(scope, p.in_block, &mut routes);
+        self.collect_ordinary_udir_routes(scope, p, &mut routes, &mut ok, matches);
         (routes, ok)
     }
 
@@ -1777,8 +2290,14 @@ impl Sema<'_, '_> {
         let mut ok = true;
         if p.in_block {
             for &raw in &p.block_raws {
-                if self.ast.first(self.ast.strip_shadow(raw)) == winner_key {
-                    let rt = Route { found: raw, kind: RouteKind::Ordinary { scope, udir: None } };
+                if self.ast.first(self.unwrap_indirect_field(self.ast.strip_shadow(raw)))
+                    == winner_key
+                {
+                    let found = self.unwrap_indirect_field(raw);
+                    let rt = Route {
+                        found,
+                        kind: RouteKind::Ordinary { scope, udir: None, path: QualPath::EMPTY },
+                    };
                     if !routes.contains(&rt) {
                         routes.push(rt);
                     }
@@ -1789,33 +2308,69 @@ impl Sema<'_, '_> {
                 if self.ast.decls.hidden_shadow(raw).is_some() {
                     continue;
                 }
-                if self.ast.first(self.ast.strip_shadow(raw)) != winner_key {
+                if self.ast.first(self.unwrap_indirect_field(self.ast.strip_shadow(raw)))
+                    != winner_key
+                {
                     continue;
                 }
                 let Some(raw) = self.module_visible_redecl(raw) else { continue };
-                let rt = Route { found: raw, kind: RouteKind::Ordinary { scope, udir: None } };
+                let found = self.unwrap_indirect_field(raw);
+                let rt = Route {
+                    found,
+                    kind: RouteKind::Ordinary { scope, udir: None, path: QualPath::EMPTY },
+                };
                 if !routes.contains(&rt) {
                     routes.push(rt);
                 }
             }
         }
-        self.collect_ordinary_udir_routes(winner_key, scope, p, &mut routes, &mut ok);
+        ok &= self.record_ordinary_inline_paths(scope, p.in_block, &mut routes);
+        self.collect_ordinary_udir_routes(scope, p, &mut routes, &mut ok, |key| key == winner_key);
         (routes, ok)
     }
 
+    /// The direct namespace table also contains entries projected through
+    /// inline namespaces and anonymous unions. Keep their proven paths.
+    fn record_ordinary_inline_paths(
+        &mut self,
+        scope: DeclId,
+        in_block: bool,
+        routes: &mut [Route],
+    ) -> bool {
+        if in_block {
+            return true;
+        }
+        let has_inline = !self.ast.lookup.inline_children(scope).is_empty();
+        for route in routes {
+            if !has_inline && !self.is_ns_anon_member(route.found) {
+                continue;
+            }
+            let Some((owner, anon_steps)) = self.enclosing_ns_and_anon_steps(route.found) else {
+                return false;
+            };
+            let Some(mut steps) = self.namespace_route_steps(Some(scope), &[], owner) else {
+                return false;
+            };
+            steps.extend(anon_steps.into_iter().map(QualStep::AnonRecord));
+            let path = self.ast.written_refs.intern_qual_steps(&steps);
+            route.kind = RouteKind::Ordinary { scope, udir: None, path };
+        }
+        true
+    }
+
     /// The `Ordinary` routes through using-directives (spec/ast.md
-    /// §18.16.4, WP-3961): for each hit of walk `p` whose entity is
-    /// `winner_key`, one route per directive path that makes the hit's
+    /// §18.16.4, WP-3961): for each hit of walk `p` whose entity matches,
+    /// one route per directive path that makes the hit's
     /// namespace visible where the walk stopped, ordered by the path's
     /// directives in declaration order. Clears `ok` when a path cannot be
     /// mapped to directives or the paths exceed [`MAX_UDIR_PATH_STEPS`].
     fn collect_ordinary_udir_routes(
         &mut self,
-        winner_key: DeclId,
         stop: DeclId,
         p: &WalkProvenance,
         routes: &mut Vec<Route>,
         ok: &mut bool,
+        matches: impl Fn(DeclId) -> bool,
     ) {
         // The matching hits: (found as lookup returned it, namespace).
         let mut hits: Vec<(DeclId, DeclId)> = Vec::new();
@@ -1823,13 +2378,15 @@ impl Sema<'_, '_> {
             if self.ast.decls.hidden_shadow(hit.decl).is_some() {
                 continue;
             }
-            if self.ast.first(self.ast.strip_shadow(hit.decl)) != winner_key {
+            if !matches(self.ast.first(self.unwrap_indirect_field(self.ast.strip_shadow(hit.decl))))
+            {
                 continue;
             }
             let Some(raw) = self.module_visible_redecl(hit.decl) else { continue };
+            let found_decl = self.unwrap_indirect_field(raw);
             let n = self.ast.first(hit.nominated);
-            if !hits.contains(&(raw, n)) {
-                hits.push((raw, n));
+            if !hits.contains(&(found_decl, n)) {
+                hits.push((found_decl, n));
             }
         }
         if hits.is_empty() {
@@ -1854,13 +2411,24 @@ impl Sema<'_, '_> {
                 *ok = false;
                 return;
             }
-            for (scope, dirs) in paths {
+            for OrdinaryUdirPath { scope, start, dirs } in paths {
                 let udir = self.ast.written_refs.intern_udir_path(&dirs);
                 for &(raw, hn) in &hits {
                     if hn != n {
                         continue;
                     }
-                    let rt = Route { found: raw, kind: RouteKind::Ordinary { scope, udir } };
+                    let steps =
+                        self.enclosing_ns_and_anon_steps(raw).and_then(|(owner, anon_steps)| {
+                            let mut steps = self.namespace_route_steps(start, &dirs, owner)?;
+                            steps.extend(anon_steps.into_iter().map(QualStep::AnonRecord));
+                            Some(steps)
+                        });
+                    let Some(steps) = steps else {
+                        *ok = false;
+                        return;
+                    };
+                    let path = self.ast.written_refs.intern_qual_steps(&steps);
+                    let rt = Route { found: raw, kind: RouteKind::Ordinary { scope, udir, path } };
                     if !routes.contains(&rt) && !found.iter().any(|(_, r)| *r == rt) {
                         found.push((dirs.clone(), rt));
                     }
@@ -1887,7 +2455,7 @@ impl Sema<'_, '_> {
         stop: DeclId,
         graph: &[UdirArrival],
         by_to: &FxHashMap<DeclId, Vec<usize>>,
-    ) -> Option<Vec<(DeclId, Vec<DeclId>)>> {
+    ) -> Option<Vec<OrdinaryUdirPath>> {
         use crate::lookup::{UdirFrom, UdirVia};
         // One step of a path: a block-scope directive, or the directives
         // of namespace `.0` nominating `.1`.
@@ -1946,8 +2514,12 @@ impl Sema<'_, '_> {
         }
         // Each step names one directive or every directive of its
         // namespace nominating the next one: one route per combination.
-        let mut out: Vec<(DeclId, Vec<DeclId>)> = Vec::new();
+        let mut out: Vec<OrdinaryUdirPath> = Vec::new();
         for (scope, steps) in paths {
+            let start = match steps.first() {
+                Some(Step::Ns(ns, _)) => Some(*ns),
+                _ => None,
+            };
             let mut combos: Vec<Vec<DeclId>> = vec![Vec::with_capacity(steps.len())];
             for st in steps {
                 let dirs = match st {
@@ -1975,8 +2547,8 @@ impl Sema<'_, '_> {
                 }
             }
             for c in combos {
-                if !out.iter().any(|(s, d)| *s == scope && *d == c) {
-                    out.push((scope, c));
+                if !out.iter().any(|p| p.scope == scope && p.dirs == c) {
+                    out.push(OrdinaryUdirPath { scope, start, dirs: c });
                 }
             }
         }
@@ -2134,7 +2706,7 @@ impl Sema<'_, '_> {
                 how = RefLookup::Builtin;
             } else if let Some(u) = known {
                 udir = u;
-            } else if let Some((injected, u)) = self.written_lookup_provenance(&r) {
+            } else if let Some((injected, u)) = self.written_lookup_provenance(id, &r) {
                 if injected {
                     how = RefLookup::Injected;
                 }
@@ -2145,6 +2717,18 @@ impl Sema<'_, '_> {
             self.ast.written_refs.set_how(id, how);
         }
         self.set_written_udir(id, udir);
+        if self.written_namespace_qualifier(id, &r).is_some()
+            && self.ast.written_refs.route_set_id(id).is_none()
+        {
+            let name = r
+                .found
+                .or(r.entity)
+                .map(|d| self.ast.decls.get(d).name())
+                .filter(|&name| name != DeclName::EMPTY);
+            let names: Vec<DeclName> = name.into_iter().collect();
+            let set = self.ast.written_refs.intern_routes(&names, &[], 0);
+            self.ast.written_refs.set_routes(id, set);
+        }
     }
 
     pub(crate) fn set_written_udir(&mut self, id: WrittenRefId, udir: WrittenUdir) {
@@ -2159,7 +2743,11 @@ impl Sema<'_, '_> {
     /// its provenance form over the current scopes, believed only when it
     /// finds `r`'s entity (spec/ast.md §18.7.1). `None` when neither can
     /// apply or the lookup disagrees.
-    fn written_lookup_provenance(&mut self, r: &WrittenRef) -> Option<(bool, WrittenUdir)> {
+    fn written_lookup_provenance(
+        &mut self,
+        id: WrittenRefId,
+        r: &WrittenRef,
+    ) -> Option<(bool, WrittenUdir)> {
         let entity = r.entity?;
         let target = r.found.unwrap_or(entity);
         let key = self.ast.first(self.ast.strip_shadow(target));
@@ -2170,7 +2758,8 @@ impl Sema<'_, '_> {
                 RefRole::Type | RefRole::Template | RefRole::Nns | RefRole::Base | RefRole::MemInit
             );
         let may_udir = self.any_using_directive() && self.in_namespace_scope(target);
-        if !may_inject && !may_udir {
+        let qual_ns = self.written_namespace_qualifier(id, r);
+        if !may_inject && !may_udir && qual_ns.is_none() {
             return None;
         }
         let name = self.ast.decls.get(target).name();
@@ -2189,14 +2778,41 @@ impl Sema<'_, '_> {
             }
             _ => crate::lookup::LookupKind::Ordinary,
         };
-        let (found, p) = self.written_walk(r, name, kind)?;
+        let specifier = r.qualifier.link() == QualLink::Specifier;
+        let (found, p) = if specifier {
+            if r.role == RefRole::Redecl || self.ast.written_refs.routes_complete(id) {
+                return None;
+            }
+            self.lookup_qualified_walk(qual_ns?, name, kind, true)
+        } else {
+            self.written_walk(r, name, kind)?
+        };
         // A class template's injected-class-name is found as its pattern
         // ([temp.local]/1).
         let class_key = class.map(|c| self.ast.first(c));
         if !found.decls.iter().any(|&d| {
-            let f = self.ast.first(d);
+            let f = self.ast.first(self.unwrap_indirect_field(d));
             f == key || (p.in_class && Some(f) == class_key)
         }) {
+            return None;
+        }
+        if let Some(ns) = qual_ns
+            && r.role != RefRole::Redecl
+            && !self.ast.written_refs.routes_complete(id)
+            && r.found.is_none_or(|raw| {
+                found.found.contains(&raw)
+                    || (self.kind_of(raw) != DeclKind::UsingShadow
+                        && found.found.iter().any(|&f| {
+                            self.kind_of(f) != DeclKind::UsingShadow
+                                && self.ast.first(f) == self.ast.first(raw)
+                        }))
+            })
+        {
+            self.record_qualified_routes(id, ns, &p);
+        }
+        if specifier {
+            // Before namespace splices carried lookup scopes, this re-walk
+            // could never supply their legacy using-directive provenance.
             return None;
         }
         let injected = may_inject
@@ -2253,6 +2869,201 @@ impl Sema<'_, '_> {
         })
     }
 
+    /// A namespace-qualified row's actual lookup context. The written
+    /// reference still names its alias; paths start at the aliased namespace.
+    fn written_namespace_qualifier(&self, id: WrittenRefId, r: &WrittenRef) -> Option<DeclId> {
+        if r.flags & REF_MEMBER != 0 {
+            return None;
+        }
+        let ns = match r.qualifier.link() {
+            QualLink::Global => self.ast.tu,
+            QualLink::Entry(q) => {
+                self.written_qualifier_scope(self.ast.written_refs.get(q).entity?)?
+            }
+            QualLink::Specifier => self.ast.written_refs.specifier_namespace(id)?,
+            QualLink::None => return None,
+        };
+        matches!(self.kind_of(ns), DeclKind::Namespace | DeclKind::TranslationUnit)
+            .then(|| self.ast.first(ns))
+    }
+
+    /// A namespace-name route names the declaration that lookup found as
+    /// written, including an alias rather than its target namespace.
+    fn record_unqualified_namespace_routes(
+        &mut self,
+        id: WrittenRefId,
+        captured: WrittenNamespaceWalk,
+    ) {
+        let WrittenNamespaceWalk { name, raws, ambiguous, walk } = captured;
+        let mut routes = Vec::new();
+        let mut flags = 0;
+        if let Some(walk) = walk {
+            let key = |raw| self.ast.first(self.ast.strip_shadow(raw));
+            let keys: FxHashSet<_> = raws.iter().map(|&raw| key(raw)).collect();
+            let original = self.ast.written_refs.get(id).entity;
+            if original.is_none_or(|d| keys.contains(&key(d))) {
+                let own = (!walk.in_block).then(|| {
+                    walk.scope.map_or_else(Vec::new, |scope| self.namespace_scope_raws(scope, name))
+                });
+                let raws_from_scope = own.as_deref().unwrap_or(&walk.block_raws);
+                let (found, complete) =
+                    self.collect_ordinary_routes_for_keys(&walk, raws_from_scope, |key| {
+                        keys.contains(&key)
+                    });
+                let reached: FxHashSet<_> = found.iter().map(|route| route.found).collect();
+                if complete && raws.iter().all(|raw| reached.contains(raw)) {
+                    routes = found;
+                    flags = ROUTES_COMPLETE | if ambiguous { ROUTES_AMBIGUOUS } else { 0 };
+                }
+            }
+        }
+        let set = self.ast.written_refs.intern_routes(&[name], &routes, flags);
+        self.ast.written_refs.set_routes(id, set);
+    }
+
+    /// The qualified walk keeps every final raw candidate, even when
+    /// overload resolution chooses one or the name is ambiguous.
+    fn record_qualified_routes(&mut self, id: WrittenRefId, ns: DeclId, p: &WalkProvenance) {
+        let Some((name, raws)) = &p.qualified else { return };
+        if p.scope.is_none_or(|s| self.ast.first(s) != ns) {
+            return;
+        }
+        let mut index = self.index_written_udirs(*name, p);
+        let mut paths = FxHashMap::default();
+        let mut routes = Vec::with_capacity(raws.len());
+        for &raw in raws {
+            let n = if p.udirs.is_empty() {
+                ns
+            } else if let Some(hit) = index.by_decl.get(&raw) {
+                self.ast.first(hit.nominated)
+            } else {
+                break;
+            };
+            let found = self.unwrap_indirect_field(raw);
+            let Some((owner, anon_steps)) = self.enclosing_ns_and_anon_steps(found) else { break };
+            let target_scope = anon_steps.last().copied().unwrap_or(owner);
+            let path = if let Some(&path) = paths.get(&(n, target_scope)) {
+                path
+            } else {
+                let udir = if p.udirs.is_empty() {
+                    None
+                } else {
+                    let key =
+                        self.ast.first(self.unwrap_indirect_field(self.ast.strip_shadow(raw)));
+                    let udir = self.written_indexed_udir(key, raw, &mut index);
+                    let RefUdirPath::Complete(path) = udir.path else { break };
+                    Some(path)
+                };
+                let dirs = udir.as_ref().map_or(&[][..], |p| self.ast.written_refs.udir_path(p));
+                let Some(mut steps) = self.namespace_route_steps(Some(ns), dirs, owner) else {
+                    break;
+                };
+                steps.extend(anon_steps.into_iter().map(QualStep::AnonRecord));
+                let path = self.ast.written_refs.intern_qual_steps(&steps);
+                paths.insert((n, target_scope), path);
+                path
+            };
+            routes.push(Route { found, kind: RouteKind::Qualified { ns, path } });
+        }
+        let complete = routes.len() == raws.len()
+            && self.ast.written_refs.get(id).entity.is_none_or(|e| {
+                let key = self.qualified_route_key(e);
+                routes.iter().any(|rt| self.qualified_route_key(rt.found) == key)
+            });
+        if !complete {
+            routes.clear();
+        }
+        let flags = if complete {
+            ROUTES_COMPLETE | if p.qualified_ambiguous { ROUTES_AMBIGUOUS } else { 0 }
+        } else {
+            0
+        };
+        let set = self.ast.written_refs.intern_routes(&[*name], &routes, flags);
+        self.ast.written_refs.set_routes(id, set);
+    }
+
+    /// Type, function, and variable specializations use their template
+    /// as the lookup key. A declaration can also record the pattern of a
+    /// template that the namespace table held.
+    fn qualified_route_key(&self, d: DeclId) -> DeclId {
+        let d = self.unwrap_indirect_field(self.ast.strip_shadow(d));
+        self.ast
+            .described_template(d)
+            .map_or_else(|| self.winner_lookup_key(d), |t| self.ast.first(t))
+    }
+
+    /// A qualified specialization's candidate set is the definition's
+    /// set, never a re-lookup in the instantiation context.
+    pub(crate) fn qualified_pattern_routes(
+        &mut self,
+        w: WrittenRefId,
+        entity: Option<DeclId>,
+    ) -> Option<RouteSetId> {
+        self.written_namespace_qualifier(w, self.ast.written_refs.get(w))?;
+        let set = self.ast.written_refs.route_set_id(w);
+        if let Some(set) = set
+            && entity.is_none_or(|e| {
+                let key = self.qualified_route_key(e);
+                self.ast
+                    .written_refs
+                    .routes_of(set)
+                    .iter()
+                    .any(|route| self.qualified_route_key(route.found) == key)
+            })
+        {
+            return Some(set);
+        }
+        let names =
+            set.map_or_else(Vec::new, |s| self.ast.written_refs.lookup_names_of(s).to_vec());
+        Some(self.ast.written_refs.intern_routes(&names, &[], 0))
+    }
+
+    /// Expand the captured directive path with the inline namespace steps
+    /// that lookup's projected tables collapse. Verify that every holder
+    /// is reached through inline children of the previous scope.
+    fn namespace_route_steps(
+        &self,
+        mut scope: Option<DeclId>,
+        dirs: &[DeclId],
+        owner: DeclId,
+    ) -> Option<Vec<QualStep>> {
+        let mut steps = Vec::new();
+        for &dir in dirs {
+            let (holder, target) = self.ast.using_directive_scopes(dir)?;
+            if let Some(from) = scope {
+                let holder = self.ast.first(self.ast.redecl_context(holder));
+                self.append_inline_route(from, holder, &mut steps)?;
+            }
+            steps.push(QualStep::Udir(dir));
+            scope = Some(self.ast.first(target));
+        }
+        self.append_inline_route(scope?, owner, &mut steps)?;
+        Some(steps)
+    }
+
+    fn append_inline_route(
+        &self,
+        from: DeclId,
+        mut to: DeclId,
+        steps: &mut Vec<QualStep>,
+    ) -> Option<()> {
+        let start = steps.len();
+        while to != from {
+            if steps.len() - start >= 4096 {
+                return None;
+            }
+            let decl = self.ast.decls.get(to);
+            let parent = self.ast.first(self.ast.redecl_context(decl.ctx()?));
+            if !self.ast.lookup.inline_children(parent).contains(&to) {
+                return None;
+            }
+            steps.push(QualStep::Inline(to));
+            to = parent;
+        }
+        steps[start..].reverse();
+        Some(())
+    }
+
     /// The terminal directive for a token-less lookup selection.
     pub(crate) fn written_udir_of(
         &mut self,
@@ -2297,13 +3108,24 @@ impl Sema<'_, '_> {
         };
         for d in own_raws {
             index.own_decls.insert(d);
-            index.own_entities.insert(self.ast.first(self.ast.strip_shadow(d)));
+            if let Some(leaf) = self.ast.indirect_field_leaf(d) {
+                index.own_decls.insert(leaf);
+            }
+            index
+                .own_entities
+                .insert(self.ast.first(self.unwrap_indirect_field(self.ast.strip_shadow(d))));
         }
         for &hit in &p.udirs {
             kiln_ast::expr::note_search_steps(1);
             if let Some(raw) = visible(hit.decl) {
                 index.by_decl.entry(raw).or_insert(hit);
-                index.by_entity.entry(self.ast.first(self.ast.strip_shadow(raw))).or_insert(hit);
+                if let Some(leaf) = self.ast.indirect_field_leaf(raw) {
+                    index.by_decl.entry(leaf).or_insert(hit);
+                }
+                index
+                    .by_entity
+                    .entry(self.ast.first(self.unwrap_indirect_field(self.ast.strip_shadow(raw))))
+                    .or_insert(hit);
             }
         }
         index
@@ -2445,7 +3267,7 @@ impl Sema<'_, '_> {
         let mut cur = self.ast.decls.get(d).ctx();
         for _ in 0..64 {
             let Some(c) = cur else { return false };
-            if self.ast.is_transparent(c) {
+            if self.ast.is_transparent(c) || self.ast.is_anonymous_record(c) {
                 cur = self.ast.decls.get(c).ctx();
                 continue;
             }
@@ -2456,25 +3278,20 @@ impl Sema<'_, '_> {
 
     /// The scope a qualifier component naming `q` designates: a namespace
     /// (an alias's target), or a class's definition.
-    fn written_qualifier_scope(&self, mut q: DeclId) -> Option<DeclId> {
-        for _ in 0..16 {
-            match self.kind_of(q) {
-                DeclKind::Namespace => return Some(q),
-                DeclKind::NamespaceAlias => q = self.ast.using_target(q)?,
-                DeclKind::CXXRecord
-                | DeclKind::ClassTemplateSpecialization
-                | DeclKind::ClassTemplatePartialSpecialization => {
-                    return Some(self.ast.primary_context(q));
-                }
-                DeclKind::Typedef | DeclKind::TypeAlias => {
-                    let t = self.ast.decls.get(q).ty()?;
-                    let c = self.ast.types.as_record(t)?;
-                    return Some(self.ast.primary_context(c));
-                }
-                _ => return None,
+    fn written_qualifier_scope(&self, q: DeclId) -> Option<DeclId> {
+        let q = self.ast.resolve_alias(q);
+        match self.kind_of(q) {
+            DeclKind::Namespace => Some(q),
+            DeclKind::CXXRecord
+            | DeclKind::ClassTemplateSpecialization
+            | DeclKind::ClassTemplatePartialSpecialization => Some(self.ast.primary_context(q)),
+            DeclKind::Typedef | DeclKind::TypeAlias => {
+                let t = self.ast.decls.get(q).ty()?;
+                let c = self.ast.types.as_record(t)?;
+                Some(self.ast.primary_context(c))
             }
+            _ => None,
         }
-        None
     }
 
     /// The using-directive in namespace `holder` (its reopenings, linkage
@@ -2638,6 +3455,24 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Declaration `d` claims the written-reference entries in `entries` and
+    /// token-less rows in `token_less` recorded during a pre-annotated
+    /// lookahead scope (WP-4149).
+    #[inline]
+    pub fn claim_written_ref_range(
+        &mut self,
+        entries: std::ops::Range<usize>,
+        token_less: std::ops::Range<usize>,
+        decls: u32,
+        d: Option<DeclId>,
+    ) {
+        if let Some(d) = d
+            && self.records_written_refs()
+        {
+            self.ast.written_refs.claim_range(entries, token_less, decls, d);
+        }
+    }
+
     /// Declaration `d` claims the names recorded since `m`, not the
     /// closures: an enumerator and a `static_assert`, whose closures keep
     /// the lexical context (spec/ast.md §5.9, §18.3).
@@ -2709,7 +3544,24 @@ impl Sema<'_, '_> {
         flags: u8,
     ) -> Option<WrittenRefId> {
         let id = self.push_written_ref_row(range, entity, found, role, qualifier, flags)?;
-        if entity.is_some() {
+        let ns = self.written_namespace_qualifier(id, self.ast.written_refs.get(id));
+        let captured = self.written_walk_prov.declarators.remove(&range.lo);
+        if let Some(walk) = self.written_walk_prov.namespace_names.remove(&range.lo)
+            && qualifier.link() == QualLink::None
+            && matches!(role, RefRole::Nns | RefRole::UsingDirective | RefRole::NamespaceAlias)
+        {
+            self.record_unqualified_namespace_routes(id, walk);
+        }
+        if let (Some(ns), Some(p)) = (ns, captured) {
+            self.record_qualified_routes(id, ns, &p);
+            let udir = entity.filter(|_| qualifier.link() != QualLink::Specifier).and_then(|d| {
+                let (name, _) = p.qualified.as_ref()?;
+                let raw = found.unwrap_or(d);
+                let key = self.ast.first(self.ast.strip_shadow(raw));
+                Some(self.written_udir_from_walk(key, raw, *name, &p))
+            });
+            self.fill_written_provenance_with_udir(id, Some(udir.unwrap_or_default()));
+        } else if entity.is_some() || ns.is_some() {
             self.fill_written_provenance(id);
         }
         Some(id)

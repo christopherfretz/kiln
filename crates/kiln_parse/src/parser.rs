@@ -1,6 +1,7 @@
 //! The parser state, token access and error recovery (spec/parse.md §3).
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 
 use kiln_ast::decl::DeclKind;
 use kiln_ast::types::UnaryTransformKind;
@@ -61,6 +62,9 @@ enum Bracket {
 /// consumed.
 struct Replay {
     toks: Vec<Token>,
+    /// Deferred events saved with `toks`, keyed by local token index in `toks`
+    /// (`toks.len()` precedes the `eof` sentinel).
+    events: std::collections::VecDeque<(usize, crate::tokens::Event)>,
     eof: Token,
     pos: usize,
     cur: Token,
@@ -124,6 +128,23 @@ pub struct Parser<'a, 'sm> {
     /// The deprecation delay level of the member-declaration being
     /// parsed, closed by its first declarator ([`Sema::begin_delayed_deprecation`]).
     pub(crate) member_depr: Option<usize>,
+    /// Declaration-entry/exit ambient-state log recorded when §19 declaration
+    /// extents are enabled (WP-3994, Rule A-sample; transient, never snapshotted).
+    pub(crate) ambient_log: kiln_sema::AmbientLog,
+    /// Last sampled `Sema::ambient_epoch()` for O(1) Rule A-sample fast path.
+    pub(crate) ambient_last_epoch: u64,
+    /// Snapshot index in `ambient_log.snapshots` for `ambient_last_epoch`.
+    pub(crate) ambient_last_snap: u32,
+    /// Open declaration-entry samples `(begin_loc, entry_epoch, entry_snap)`
+    /// pushed at declaration entry and consumed by `ext_finish`.
+    pub(crate) ambient_lead_stack: Vec<(Loc, u64, u32)>,
+    /// `ORDERED` pragmas (`#pragma weak`, `#pragma redefine_extname`) recorded
+    /// in TU order when §19 declaration extents are enabled (WP-3994; transient,
+    /// never snapshotted).
+    pub(crate) ordered_pragmas: Vec<kiln_sema::OrderedPragmaEvent>,
+    /// Macro-expanded token digest per `#pragma clang attribute` entry keyed by
+    /// `entry.name_loc` (WP-3994; transient, never snapshotted).
+    pub(crate) attr_pragma_entry_digests: HashMap<Loc, u128>,
     /// The `act_on_*` calls the class parser made, in order (for the
     /// sequence tests of spec/sema-class.md §2.1).
     #[cfg(test)]
@@ -294,6 +315,14 @@ pub struct Parser<'a, 'sm> {
     /// token: the first component of a nested-name-specifier (WP-119,
     /// clang's `annot_decltype`). Cleared by every [`Parser::bump`].
     decltype_scope: Option<DecltypeScope>,
+    /// Pre-annotated template/decltype qualifiers at lookahead token positions
+    /// ahead of `self.pos` ([`Parser::annotate_scope_at`], WP-4149), promoted
+    /// to [`Parser::decltype_scope`] when `self.pos` reaches their start token.
+    annotated_scopes: Vec<AnnotatedScope>,
+    /// Written-reference and token-less ranges of pre-annotated scopes promoted
+    /// during a declaration, claimed by the enclosing parameter in
+    /// `parse_param_clause` (WP-4149).
+    pub(crate) promoted_wrefs: Vec<PromotedWrefs>,
     /// The access delay level a template head opened for the
     /// declaration after it ([class.access]/7), taken by
     /// `parse_simple_declaration`.
@@ -324,9 +353,32 @@ pub struct Parser<'a, 'sm> {
     /// The FP pragmas not yet taken, keyed by the token they precede
     /// (spec/parse.md §2.3).
     pub(crate) fp_pragmas: Vec<(Loc, crate::tokens::FpPragma)>,
+    /// Queued `#pragma unused(...)` pragmas, keyed by the token they precede
+    /// (so delayed member function bodies apply them in the method's scope
+    /// rather than during class-body capture; WP-4111).
+    pub(crate) unused_pragmas: Vec<UnusedPragma>,
     /// A scope of the function body being parsed is FP-constrained: the
     /// function is `strictfp` (`Parser::fn_body_fp`, WP-1744).
     pub(crate) fp_intrin: bool,
+}
+
+/// A queued `#pragma unused(...)` pragma or syntax diagnostic waiting for its
+/// token `before` (WP-4111, WP-4162).
+pub(crate) enum UnusedPragma {
+    /// Valid `#pragma unused(id1, ...)` to apply at a TU or compound-statement
+    /// position (and reject in invalid contexts).
+    Apply { before: Loc, loc: Loc, idents: Vec<(Symbol, Loc)> },
+    /// Syntax warning queued behind an earlier `Apply` at the same `before`
+    /// token so warnings emit in Clang's source order.
+    Diag { before: Loc, id: DiagId, loc: Loc, what: Option<&'static str> },
+}
+
+impl UnusedPragma {
+    pub(crate) fn before(&self) -> Loc {
+        match self {
+            Self::Apply { before, .. } | Self::Diag { before, .. } => *before,
+        }
+    }
 }
 
 /// A `decltype(e)` parsed ahead as a nested-name-specifier
@@ -347,6 +399,41 @@ struct DecltypeScope {
     /// token after `decltype(e)::` or a splice
     /// ([`kiln_ast::written_refs::WrittenRefs::specifier_link`], WP-2828).
     link: RefQualifier,
+}
+
+/// Written-reference and token-less ranges of a pre-annotated lookahead scope
+/// promoted during a parameter declaration (WP-4149).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct PromotedWrefs {
+    wref: (u32, u32),
+    tl: (u32, u32),
+    decls: u32,
+}
+
+/// A template or `decltype(e)` qualifier parsed ahead at a lookahead position
+/// `start..=cc` ([`Parser::annotate_scope_at`], WP-4149).
+#[derive(Clone, Copy, Debug)]
+struct AnnotatedScope {
+    /// The replay depth where this scope was annotated.
+    level: usize,
+    /// First token index of the qualifier.
+    start: usize,
+    /// Token index of the trailing `::` (just before the final name).
+    cc: usize,
+    /// The resolved scope and specifier; `None` after an error (diagnosed).
+    qual: Option<(DeclId, NnsId)>,
+    /// Location of token `start`.
+    loc: Loc,
+    /// Written-reference qualifier link for the name after `::`.
+    link: RefQualifier,
+    /// Location of the last component name before `::`.
+    nns_last_loc: Loc,
+    /// Written-reference entries `[lo, hi)` recorded while parsing this scope.
+    wref_range: (u32, u32),
+    /// Token-less selection rows `[lo, hi)` recorded while parsing this scope.
+    tl_range: (u32, u32),
+    /// Number of declarations before this scope was parsed (for `claim_range`).
+    decls_before: u32,
 }
 
 /// The lookahead scan memo: the template-argument scan by its `<` index
@@ -446,7 +533,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
         }
         // A restored snapshot's reverted trait keywords stay identifiers
         // (WP-1721).
-        for &t in &s.reverted_traits {
+        for &t in s.reverted_traits() {
             kw.revert_trait(t);
         }
         s.set_std(std);
@@ -515,6 +602,8 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             classified: RefCell::new(Vec::new()),
             halt: Cell::new(None),
             decltype_scope: None,
+            annotated_scopes: Vec::new(),
+            promoted_wrefs: Vec::new(),
             template_delay_level: None,
             template_decl_kind: None,
             attr_ends: Vec::new(),
@@ -523,13 +612,253 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             stmt_attrs_loc: None,
             loop_hints: Vec::new(),
             fp_pragmas: Vec::new(),
+            unused_pragmas: Vec::new(),
             fp_intrin: false,
+            ambient_log: kiln_sema::AmbientLog::default(),
+            // Sentinel so the first `sample_ambient()` always captures Sema's
+            // live ambient state (including non-default state restored from a
+            // PCH snapshot where `Sema::ambient_epoch()` starts at 0).
+            ambient_last_epoch: u64::MAX,
+            ambient_last_snap: 0,
+            ambient_lead_stack: Vec::new(),
+            ordered_pragmas: Vec::new(),
+            attr_pragma_entry_digests: HashMap::new(),
         };
         if p.src.get_mut().module_lines() {
             p.module_activate();
         }
         p.handle_events(0);
         p
+    }
+
+    /// Samples the current ambient state in O(1) when `Sema::ambient_epoch()`
+    /// has not moved (Rule A-sample). Only computes `Ambient::portable()` when
+    /// the epoch changed.
+    #[inline]
+    pub(crate) fn sample_ambient(&mut self) -> (u64, u32) {
+        let ep = self.s.ambient_epoch();
+        if ep != self.ambient_last_epoch {
+            let snap = self.s.ambient_snapshot(&self.attr_pragma_entry_digests);
+            let idx = if let Some(pos) = self.ambient_log.snapshots.iter().position(|s| s == &snap)
+            {
+                u32::try_from(pos).unwrap_or(u32::MAX)
+            } else {
+                let idx = u32::try_from(self.ambient_log.snapshots.len()).unwrap_or(u32::MAX);
+                self.ambient_log.snapshots.push(snap);
+                idx
+            };
+            self.ambient_last_epoch = ep;
+            self.ambient_last_snap = idx;
+        }
+        (self.ambient_last_epoch, self.ambient_last_snap)
+    }
+
+    /// Records the ambient state at declaration entry token `begin` when §19
+    /// declaration extents are enabled.
+    #[inline]
+    pub(crate) fn note_ambient_entry(&mut self, begin: Loc) {
+        if !self.ext_on() || !begin.is_valid() {
+            return;
+        }
+        let (ep, snap) = self.sample_ambient();
+        self.ambient_lead_stack.push((begin, ep, snap));
+        self.s.push_decl_read_scope(begin);
+    }
+
+    /// Refreshes the innermost pending `ext_lead` ambient sample after
+    /// declaration-leading file-scope FP pragmas are applied.
+    #[inline]
+    pub(crate) fn refresh_ext_lead_ambient(&mut self) {
+        if !self.ext_on() {
+            return;
+        }
+        if let Some(lead) = self.ext_lead {
+            let (ep, snap) = self.sample_ambient();
+            if let Some(entry) = self.ambient_lead_stack.iter_mut().rev().find(|e| e.0 == lead) {
+                entry.1 = ep;
+                entry.2 = snap;
+            }
+        }
+    }
+
+    /// Completes Rule A-sample / Rule A-inert recording for `decls` whose
+    /// declaration began at `begin`. Always closes the matching reader scope
+    /// (even when `decls` is empty) so no `DeclScope` frame leaks.
+    pub(crate) fn finish_ambient_for_decls(&mut self, decls: &[DeclId], begin: Loc) {
+        if !self.ext_on() {
+            return;
+        }
+        if decls.is_empty() {
+            if let Some(pos) = self.ambient_lead_stack.iter().rposition(|e| e.0 == begin) {
+                self.ambient_lead_stack.truncate(pos);
+            }
+            self.s.finish_decl_read_scope(decls, begin);
+            return;
+        }
+        let (end_ep, end_snap) = self.sample_ambient();
+        let (entry_ep, entry_snap) =
+            if let Some(pos) = self.ambient_lead_stack.iter().rposition(|e| e.0 == begin) {
+                let (_, ep, snap) = self.ambient_lead_stack[pos];
+                self.ambient_lead_stack.truncate(pos + 1);
+                (ep, snap)
+            } else {
+                (end_ep, end_snap)
+            };
+        let mutated = end_ep != entry_ep && end_snap != entry_snap;
+        self.s.finish_decl_read_scope(decls, begin);
+        for &d in decls {
+            self.ambient_log.set_primary(d, entry_snap);
+            if mutated {
+                self.ambient_log.extra_samples.push(kiln_sema::AmbientSample {
+                    decl: d,
+                    part: kiln_sema::AmbientPart::Primary,
+                    snapshot: end_snap,
+                    before_snapshot: entry_snap,
+                    by_declaration: true,
+                });
+            }
+            if let Some(t) = self.s.ast.described_template(d) {
+                self.ambient_log.set_primary(t, entry_snap);
+                if mutated {
+                    self.ambient_log.extra_samples.push(kiln_sema::AmbientSample {
+                        decl: t,
+                        part: kiln_sema::AmbientPart::Primary,
+                        snapshot: end_snap,
+                        before_snapshot: entry_snap,
+                        by_declaration: true,
+                    });
+                }
+            }
+        }
+    }
+
+    /// Runs `f` for late-parsed `part` of `decl`, recording an entry sample if
+    /// the ambient snapshot differs from `decl`'s primary entry and a
+    /// `by_declaration` exit sample if `f` mutated ambient state.
+    pub(crate) fn with_late_ambient(
+        &mut self,
+        decl: DeclId,
+        part: kiln_sema::AmbientPart,
+        f: impl FnOnce(&mut Self),
+    ) {
+        if !self.ext_on() {
+            f(self);
+            return;
+        }
+        let (start_ep, start_snap) = self.sample_ambient();
+        let primary_snap = self.ambient_log.primary_snap_idx(decl);
+        if start_snap != primary_snap {
+            self.ambient_log.extra_samples.push(kiln_sema::AmbientSample {
+                decl,
+                part,
+                snapshot: start_snap,
+                before_snapshot: primary_snap,
+                by_declaration: false,
+            });
+        }
+        self.s.push_explicit_reader(decl);
+        f(self);
+        self.s.pop_explicit_reader();
+        let (end_ep, end_snap) = self.sample_ambient();
+        if end_ep != start_ep && end_snap != start_snap {
+            self.ambient_log.extra_samples.push(kiln_sema::AmbientSample {
+                decl,
+                part,
+                snapshot: end_snap,
+                before_snapshot: start_snap,
+                by_declaration: true,
+            });
+        }
+    }
+
+    /// Records a non-pragma ambient mutation performed directly at `loc` (e.g.
+    /// dropped glibc `typedef __float128 _Float128;` or reverted trait keyword)
+    /// so Rule A-inert catches moves even when the declaration has no `DeclId`.
+    pub(crate) fn record_decl_ambient_mutation(
+        &mut self,
+        loc: Loc,
+        field: kiln_sema::AmbientField,
+    ) {
+        if !self.ext_on() {
+            return;
+        }
+        let exp = self.sm.expansion_loc(loc);
+        let at = if exp.is_file() { exp } else { loc };
+        if at.is_file() {
+            self.ambient_log.decl_mutations.push((at, field));
+        }
+    }
+
+    /// Records an `ORDERED` pragma (`#pragma weak`, `#pragma redefine_extname`,
+    /// or `#pragma unused` with any non-local target) at `loc` when §19
+    /// declaration extents are enabled.
+    pub(crate) fn record_ordered_pragma(
+        &mut self,
+        loc: Loc,
+        kind: kiln_sema::OrderedPragmaKind,
+        targets: &[Symbol],
+    ) {
+        if !self.s.ast.decl_extents.is_on() {
+            return;
+        }
+        let exp = self.sm.expansion_loc(loc);
+        let at = if exp.is_file() { exp } else { loc };
+        if !at.is_file() {
+            return;
+        }
+        let names = targets.iter().map(|&s| self.s.ast.symbols().as_str(s).to_owned()).collect();
+        self.ordered_pragmas.push(kiln_sema::OrderedPragmaEvent { loc: at, kind, targets: names });
+    }
+
+    /// Computes a location-independent 128-bit digest of macro-expanded tokens
+    /// (used for `#pragma clang attribute` snapshots so `#define SEC ".a"` vs
+    /// `#define SEC ".b"` on identical raw lines produce distinct digests).
+    pub(crate) fn digest_expanded_tokens(&self, toks: &[Token]) -> u128 {
+        const OFFSET: u128 = 0x6c62_272e_07bb_0142_62b8_2175_6295_c58d;
+        const PRIME: u128 = 0x0000_0000_0100_0000_0000_0000_0000_013b;
+        let mut h = OFFSET;
+        let mut feed = |bytes: &[u8]| {
+            for &b in bytes {
+                h ^= u128::from(b);
+                h = h.wrapping_mul(PRIME);
+            }
+        };
+        feed(b"clang-attr-exp\0");
+        for t in toks {
+            let tag: u8 = match t.kind {
+                TokKind::Identifier(_) => 1,
+                TokKind::PpNumber => 2,
+                TokKind::StringLit(_) => 3,
+                TokKind::RawStringLit(_) => 4,
+                TokKind::CharLit(_) => 5,
+                TokKind::Punct(_) => 6,
+                TokKind::HeaderName => 7,
+                TokKind::Other(_) => 8,
+                TokKind::Unknown => 9,
+                TokKind::Comment => 10,
+                TokKind::Eod => 11,
+                TokKind::Eof => 12,
+            };
+            feed(&[tag]);
+            match t.kind {
+                TokKind::Identifier(s) => {
+                    let sp = self.s.ast.symbols().as_str(s).as_bytes();
+                    feed(&(sp.len() as u64).to_le_bytes());
+                    feed(sp);
+                }
+                TokKind::Punct(p) => {
+                    let sp = p.as_str().as_bytes();
+                    feed(&(sp.len() as u64).to_le_bytes());
+                    feed(sp);
+                }
+                _ => {
+                    let sp = kiln_lex::spelling(self.sm, t, &self.lex_opts);
+                    feed(&(sp.len() as u64).to_le_bytes());
+                    feed(sp.as_bytes());
+                }
+            }
+        }
+        h
     }
 
     /// The builtin-macro literal table (spec/ast.md §22, WP-2821): enters
@@ -556,6 +885,21 @@ impl<'a, 'sm> Parser<'a, 'sm> {
         (self.s, self.src.into_inner())
     }
 
+    /// Like [`Self::finish`], also returning the exact-path ambient-state and
+    /// ordered-pragma logs after draining EOF-trailing events.
+    pub(crate) fn finish_with_exact_logs(
+        mut self,
+    ) -> (
+        Sema<'a, 'sm>,
+        TokenSource<'a, 'sm>,
+        kiln_sema::AmbientLog,
+        Vec<kiln_sema::OrderedPragmaEvent>,
+    ) {
+        self.handle_events(usize::MAX);
+        self.take_fp_pragmas(crate::fp_pragma::FpAt::File);
+        (self.s, self.src.into_inner(), self.ambient_log, self.ordered_pragmas)
+    }
+
     /// The end of a snapshot prefix ([`crate::parse_prefix`]): handles the
     /// events after the prefix's last token and applies the file-scope FP
     /// pragmas queued there, as the end of a translation unit does, but
@@ -567,6 +911,8 @@ impl<'a, 'sm> Parser<'a, 'sm> {
         // PCH boundary; clear it for both snapshot and in-memory prefix
         // continuation.
         self.s.clear_pragma_visibility();
+        self.take_unused_pragmas();
+        self.flush_unused_pragmas();
     }
 
     /// Whether the parser is at rest for a snapshot of the semantic state
@@ -586,6 +932,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
     /// | `replay`, `late`, `late_fn`, `mods`, `depth`, `fp_pragmas`, `loop_hints`, `stmt_attrs`, `lead_decl_attrs`, `chunk_decl_attrs`, `decltype_scope`, `template_delay_level`, `template_decl_kind`, `member_depr`, `halt`, `in_stmt_expr` | transient, checked | token replay, late-parsed class members and default arguments, a module unit (refused), open brackets, pragmas and attributes waiting for their construct |
     /// | `cur`, `prev_hi`, `prev_lo`, `pos` | transient | the token position: the consumer starts at its main file's first token |
     /// | `gnu_attr_end`, `cxx11_attr_run`, `expr_invalid`, `cast_paren_list`, `paren_callee`, `comma_loc`, `greater_is_op`, `greater_off_depth`, `pack_hint`, `addr_operand_at`, `offsetof_at`, `catch_declarator`, `member_ds_range`, `in_exception_decl`, `type_id_constraint`, `named_cast_type_id`, `type_id_attrs`, `param_typename`, `param_recovery`, `next_tag_site`, `param_abort`, `typename_failed`, `typename_pack_index`, `type_id_spec_loc`, `stmt_attrs_loc`, `fp_intrin`, `wname`, `wname_role`, `nns_link`, `nns_last_loc`, `member_ref_mark`, `templated_decl`, `last_tname` | transient | handed from one grammar rule to the next within a declaration; a new parser starts from the defaults, as it does at the start of a translation unit |
+    /// | `pragma_state_log`, `ordered_pragmas`, `attr_pragma_entry_digests` | transient (exact-path only) | intentionally omitted from PCH snapshots (zero schema impact); unreachable on the exact path today because `-include-pch` is refused at `run_exact_path` entry (`ExactPathError::PchRefused`) |
     /// | `trace` | transient | test-only parse trace |
     ///
     /// No field is state: the late-parse lists end with their class, and
@@ -617,6 +964,15 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             late,
             late_fn,
             member_depr,
+            // Exact-path ambient/pragma logs (WP-3994): omitted from PCH
+            // snapshots; unreachable on the exact path today because
+            // `-include-pch` is refused at `run_exact_path` entry.
+            ambient_log: _,
+            ambient_last_epoch: _,
+            ambient_last_snap: _,
+            ambient_lead_stack: _,
+            ordered_pragmas: _,
+            attr_pragma_entry_digests: _,
             #[cfg(test)]
                 trace: _,
             in_stmt_expr,
@@ -659,6 +1015,8 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             classified: _,
             halt,
             decltype_scope,
+            annotated_scopes,
+            promoted_wrefs,
             template_delay_level,
             template_decl_kind,
             stmt_attrs,
@@ -666,6 +1024,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             stmt_attrs_loc: _,
             loop_hints,
             fp_pragmas,
+            unused_pragmas,
             fp_intrin: _,
             attr_ends,
         } = self;
@@ -678,10 +1037,13 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             ("depth", *depth != [0; 3]),
             ("fp_pragmas", !fp_pragmas.is_empty()),
             ("loop_hints", !loop_hints.is_empty()),
+            ("unused_pragmas", !unused_pragmas.is_empty()),
             ("stmt_attrs", !stmt_attrs.is_empty()),
             ("lead_decl_attrs", !lead_decl_attrs.is_empty()),
             ("chunk_decl_attrs", !chunk_decl_attrs.is_empty()),
             ("decltype_scope", decltype_scope.is_some()),
+            ("annotated_scopes", !annotated_scopes.is_empty()),
+            ("promoted_wrefs", !promoted_wrefs.is_empty()),
             ("template_delay_level", template_delay_level.is_some()),
             ("template_decl_kind", template_decl_kind.is_some()),
             ("halt", halt.get().is_some()),
@@ -716,9 +1078,66 @@ impl<'a, 'sm> Parser<'a, 'sm> {
         self.src.borrow_mut().preprocessor().set_fp_eval_pragma(at);
     }
 
-    /// Handles the preprocessor events before token `pos`.
+    /// Handles the preprocessor events before token `pos` on the base token
+    /// source (used at stream start and end when no replay is active).
     fn handle_events(&mut self, pos: usize) {
         while let Some(e) = self.src.get_mut().take_event(pos) {
+            self.on_event(e);
+        }
+    }
+
+    /// Takes the next `(token_index, event)` at or before `self.pos` from the
+    /// active stream.
+    pub(crate) fn take_pending_event_at(&mut self) -> Option<(usize, crate::tokens::Event)> {
+        if let Some(r) = self.replay.last_mut() {
+            match r.events.front() {
+                Some((at, _)) if *at <= self.pos => r.events.pop_front(),
+                _ => None,
+            }
+        } else {
+            self.src.get_mut().take_event_at(self.pos)
+        }
+    }
+
+    /// Puts deferred `(token_index, event)` items back at the front of the
+    /// active stream in their original order.
+    fn requeue_pending_events(&mut self, events: Vec<(usize, crate::tokens::Event)>) {
+        if let Some(r) = self.replay.last_mut() {
+            for item in events.into_iter().rev() {
+                r.events.push_front(item);
+            }
+        } else {
+            let src = self.src.get_mut();
+            for (at, e) in events.into_iter().rev() {
+                src.push_front_event(at, e);
+            }
+        }
+    }
+
+    /// Handles all pending events at or before `self.pos` on the active stream.
+    pub(crate) fn handle_pending_events(&mut self) {
+        while let Some((_, e)) = self.take_pending_event_at() {
+            self.on_event(e);
+        }
+    }
+
+    /// Handles any non-deferred (eager) events at or before `self.pos` on the
+    /// active stream, leaving deferred events queued in order for capture or
+    /// later handling.
+    fn handle_eager_pending_events(&mut self) {
+        let mut deferred = Vec::new();
+        let mut eager = Vec::new();
+        while let Some((at, e)) = self.take_pending_event_at() {
+            if e.is_deferred() {
+                deferred.push((at, e));
+            } else {
+                eager.push(e);
+            }
+        }
+        if !deferred.is_empty() {
+            self.requeue_pending_events(deferred);
+        }
+        for e in eager {
             self.on_event(e);
         }
     }
@@ -822,7 +1241,19 @@ impl<'a, 'sm> Parser<'a, 'sm> {
 
     /// Consumes the current token (never `Eof`) and returns it.
     pub(crate) fn bump(&mut self) -> Token {
-        let t = self.bump_token();
+        self.bump_with(true)
+    }
+
+    /// Consumes the current token without firing deferred events queued before
+    /// the new current token (eager events like `#pragma clang section` still
+    /// run immediately). Used when capturing tokens for late parsing and when
+    /// closing an outermost class before complete-class replay.
+    pub(crate) fn bump_deferring_events(&mut self) -> Token {
+        self.bump_with(false)
+    }
+
+    fn bump_with(&mut self, fire_deferred: bool) -> Token {
+        let t = self.bump_token(fire_deferred);
         // The lookup-time marks key a lookup by the tokens around it
         // (spec/ast.md §18.17.1).
         if self.s.records_ref_marks() {
@@ -832,7 +1263,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
         t
     }
 
-    fn bump_token(&mut self) -> Token {
+    fn bump_token(&mut self, fire_deferred: bool) -> Token {
         let t = self.tok();
         if t.kind == TokKind::Eof {
             return t;
@@ -850,6 +1281,11 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             }
         }
         self.pos += 1;
+        if !self.annotated_scopes.is_empty() {
+            let lvl = self.replay.len();
+            let p = self.pos;
+            self.annotated_scopes.retain(|a| a.level != lvl || a.start >= p);
+        }
         self.prev_hi = t.span.hi;
         self.prev_lo = t.span.lo;
         if self.s.records_written_refs() {
@@ -866,13 +1302,24 @@ impl<'a, 'sm> Parser<'a, 'sm> {
                 return t;
             }
             self.cur = r.toks.get(self.pos).copied().unwrap_or(r.eof);
+            if r.events.front().is_some_and(|(at, _)| *at <= self.pos) {
+                if fire_deferred {
+                    self.handle_pending_events();
+                } else {
+                    self.handle_eager_pending_events();
+                }
+            }
             return t;
         }
         let src = self.src.get_mut();
         src.release(self.pos);
         self.cur = src.get(self.pos);
         if src.has_event(self.pos) {
-            self.handle_events(self.pos);
+            if fire_deferred {
+                self.handle_pending_events();
+            } else {
+                self.handle_eager_pending_events();
+            }
         }
         t
     }
@@ -882,10 +1329,27 @@ impl<'a, 'sm> Parser<'a, 'sm> {
     /// `end` (the token that ended the saved range) stops every rule.
     /// Paired with [`Parser::end_replay`].
     pub(crate) fn begin_replay(&mut self, toks: Vec<Token>, end: Loc) {
+        self.begin_replay_events(toks, Vec::new(), end);
+    }
+
+    /// Starts re-parsing a captured [`crate::class::LateToks`], replaying both
+    /// its tokens and any deferred pragma events saved with them.
+    pub(crate) fn begin_replay_late(&mut self, late: crate::class::LateToks) {
+        self.begin_replay_events(late.toks, late.events, late.end);
+    }
+
+    fn begin_replay_events(
+        &mut self,
+        toks: Vec<Token>,
+        events: Vec<(usize, crate::tokens::Event)>,
+        end: Loc,
+    ) {
         let eof = Token { kind: TokKind::Eof, span: Span::new(end, end), flags: TokFlags::empty() };
         let cur = toks.first().copied().unwrap_or(eof);
+        let has_at_0 = events.first().is_some_and(|(at, _)| *at == 0);
         let saved = Replay {
             toks,
+            events: events.into(),
             eof,
             pos: self.pos,
             cur: self.cur,
@@ -904,6 +1368,9 @@ impl<'a, 'sm> Parser<'a, 'sm> {
         self.depth = [0; 3];
         self.greater_is_op = true;
         self.greater_off_depth = 0;
+        if has_at_0 {
+            self.handle_pending_events();
+        }
     }
 
     /// Inserts a `;` before the current token (at its location), as clang
@@ -920,6 +1387,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
         let semi = Token { kind, span: Span::new(at, at), flags: TokFlags::empty() };
         let saved = Replay {
             toks: vec![semi],
+            events: std::collections::VecDeque::new(),
             eof: semi,
             pos: self.pos,
             cur: self.cur,
@@ -950,6 +1418,10 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             self.prev_lo = r.prev_lo;
             self.depth = r.depth;
             (self.greater_is_op, self.greater_off_depth) = r.greater;
+        }
+        if !self.annotated_scopes.is_empty() {
+            let lvl = self.replay.len();
+            self.annotated_scopes.retain(|a| a.level <= lvl);
         }
         done
     }
@@ -1053,13 +1525,12 @@ impl<'a, 'sm> Parser<'a, 'sm> {
     /// identifier for the rest of the translation unit (clang
     /// `TryKeywordIdentFallback(true)`, with its warning).
     pub(crate) fn revert_trait_keyword(&mut self, s: Symbol) {
-        let d = self
-            .s
-            .diag(DiagId::parse_keyword_as_ident, self.loc())
-            .arg(self.spelling_of(&self.tok()));
+        let loc = self.loc();
+        let d = self.s.diag(DiagId::parse_keyword_as_ident, loc).arg(self.spelling_of(&self.tok()));
         self.emit(d);
         self.kw.revert_trait(s);
-        self.s.reverted_traits.push(s);
+        self.s.revert_trait_keyword(s);
+        self.record_decl_ambient_mutation(loc, kiln_sema::AmbientField::RevertedTraits);
     }
 
     /// The identifier (not a keyword) `t` is.
@@ -1324,7 +1795,11 @@ impl<'a, 'sm> Parser<'a, 'sm> {
     /// while a decltype qualifier is pending (the walk reads it) or after
     /// the stack guard halted the parse.
     fn scan_name_walk(&self, i: usize) -> Result<ScannedName, ScanStop> {
-        let memoizable = || self.decltype_scope.is_none() && self.halt.get().is_none();
+        let memoizable = || {
+            self.decltype_scope.is_none()
+                && self.annotated_scopes.is_empty()
+                && self.halt.get().is_none()
+        };
         if !memoizable() {
             return self.scan_name_walk_in(i, None);
         }
@@ -1360,33 +1835,27 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             && !self.template_args_dependent(open, close)
     }
 
-    /// The explicit specialization of class template `d` named by the
-    /// template-id whose arguments lie between `open` and `close`, when each
-    /// argument is a decimal literal without a suffix or `sizeof(name)`
-    /// (any other literal form, octal included, gives `None`). The lookahead does
-    /// not form the specialization, and its members may differ from the
-    /// primary template's and the other specializations' (Boost.ScopeExit's
-    /// `resolve<sizeof(args)>::cmp1<0>::cmp2`: `cmp1` is a member template
-    /// of one explicit specialization and a variable of another).
-    fn lookahead_explicit_spec(&self, d: DeclId, open: usize, close: usize) -> Option<DeclId> {
-        if self.s.ast.decls.get(d).kind() != DeclKind::ClassTemplate {
+    /// An already-defined specialization of class template `d` whose
+    /// canonical arguments match the tokens between `open` and `close`,
+    /// found read-only without instantiating anything (WP-4103). Handles
+    /// simple type arguments (builtins, cv/pointer/reference modifiers,
+    /// named types) and integer/bool/`sizeof(name)` non-type arguments;
+    /// complex arguments return `None` and fall back to
+    /// [`Parser::annotate_template_scope`].
+    ///
+    /// Matches both explicit specializations (`template<> struct O<int>`)
+    /// and already-instantiated specializations (e.g. `O<int>` whose member
+    /// class `O<int>::Regular` is explicitly specialized, or Boost.ScopeExit's
+    /// `resolve<sizeof(args)>::cmp1<0>::cmp2`).
+    fn lookahead_existing_spec(&self, d: DeclId, open: usize, close: usize) -> Option<DeclId> {
+        if self.s.ast.decls.get(d).kind() != DeclKind::ClassTemplate || !self.s.has_class_specs(d) {
             return None;
         }
-        let mut vals = Vec::new();
+        let mut args = Vec::new();
         let mut i = open + 1;
         while i < close {
-            let t = self.tok_at(i);
-            let (v, next) = if t.kind == TokKind::PpNumber {
-                (decimal_literal(&self.spelling_of(&t))?, i + 1)
-            } else if self.kw_of(t) == Some(Kw::Sizeof)
-                && self.tok_at(i + 1).kind == TokKind::Punct(Punct::LParen)
-                && self.tok_at(i + 3).kind == TokKind::Punct(Punct::RParen)
-            {
-                (self.s.lookahead_sizeof_name(self.ident_of(self.tok_at(i + 2))?)?, i + 4)
-            } else {
-                return None;
-            };
-            vals.push(v);
+            let (arg, next) = self.lookahead_template_arg(i, close)?;
+            args.push(arg);
             i = if next == close {
                 next
             } else if self.tok_at(next).kind == TokKind::Punct(Punct::Comma) {
@@ -1395,15 +1864,234 @@ impl<'a, 'sm> Parser<'a, 'sm> {
                 return None;
             };
         }
-        self.s.explicit_spec_for_int_args(d, &vals)
+        self.s.existing_spec_for_lookahead_args(d, &args)
+    }
+
+    /// Parses one simple template argument starting at `i` (before `close`)
+    /// for [`Parser::lookahead_existing_spec`], returning the argument and
+    /// the token index right after it (`close` or `,`).
+    fn lookahead_template_arg(
+        &self,
+        i: usize,
+        close: usize,
+    ) -> Option<(kiln_sema::decl::LookaheadArg, usize)> {
+        use kiln_sema::decl::LookaheadArg;
+        let t = self.tok_at(i);
+        let at_end = |next: usize| {
+            next == close
+                || (next < close && self.tok_at(next).kind == TokKind::Punct(Punct::Comma))
+        };
+        if self.kw_of(t) == Some(Kw::True) && at_end(i + 1) {
+            return Some((LookaheadArg::Int(1), i + 1));
+        }
+        if self.kw_of(t) == Some(Kw::False) && at_end(i + 1) {
+            return Some((LookaheadArg::Int(0), i + 1));
+        }
+        if t.kind == TokKind::PpNumber && at_end(i + 1) {
+            return Some((LookaheadArg::Int(decimal_literal(&self.spelling_of(&t))?), i + 1));
+        }
+        if matches!(t.kind, TokKind::Punct(Punct::Minus | Punct::Plus))
+            && i + 1 < close
+            && self.tok_at(i + 1).kind == TokKind::PpNumber
+            && at_end(i + 2)
+        {
+            let v = decimal_literal(&self.spelling_of(&self.tok_at(i + 1)))?;
+            let v = if t.kind == TokKind::Punct(Punct::Minus) { v.checked_neg()? } else { v };
+            return Some((LookaheadArg::Int(v), i + 2));
+        }
+        if self.kw_of(t) == Some(Kw::Sizeof)
+            && i + 3 < close
+            && self.tok_at(i + 1).kind == TokKind::Punct(Punct::LParen)
+            && self.tok_at(i + 3).kind == TokKind::Punct(Punct::RParen)
+            && at_end(i + 4)
+        {
+            let v = self.s.lookahead_sizeof_name(self.ident_of(self.tok_at(i + 2))?)?;
+            return Some((LookaheadArg::Int(v), i + 4));
+        }
+        if (self.ident_of(t).is_some() || t.kind == TokKind::Punct(Punct::ColonColon))
+            && let Ok((end, false, NameClass::Value(d), _, _)) = self.scan_name_walk_in(i, None)
+            && at_end(end)
+            && let Some(v) = self.s.lookahead_const_int(d)
+        {
+            return Some((LookaheadArg::Int(v), end));
+        }
+        let (ty, next) = self.lookahead_type_arg(i, close)?;
+        at_end(next).then_some((LookaheadArg::Type(ty), next))
+    }
+
+    /// Parses a simple type-id (builtin or named type with cv-qualifiers
+    /// and `*`/`&`/`&&` suffixes) starting at `i` (before `close`) for
+    /// [`Parser::lookahead_template_arg`].
+    fn lookahead_type_arg(
+        &self,
+        mut j: usize,
+        close: usize,
+    ) -> Option<(kiln_sema::decl::LookaheadType, usize)> {
+        use kiln_ast::types::Quals;
+        use kiln_sema::decl::LookaheadType;
+        let mut quals = Quals::NONE;
+        let mut signed = false;
+        let mut unsigned = false;
+        let mut short = false;
+        let mut longs = 0u8;
+        let mut builtin: Option<Kw> = None;
+        let mut named: Option<QualType> = None;
+        let mut any_spec = false;
+        while j < close {
+            let tok = self.tok_at(j);
+            match self.kw_of(tok) {
+                Some(Kw::Const) => {
+                    quals |= Quals::CONST;
+                    j += 1;
+                }
+                Some(Kw::Volatile) => {
+                    quals |= Quals::VOLATILE;
+                    j += 1;
+                }
+                Some(Kw::Signed) if named.is_none() && !signed && !unsigned => {
+                    signed = true;
+                    any_spec = true;
+                    j += 1;
+                }
+                Some(Kw::Unsigned) if named.is_none() && !signed && !unsigned => {
+                    unsigned = true;
+                    any_spec = true;
+                    j += 1;
+                }
+                Some(Kw::Short) if named.is_none() && !short && longs == 0 => {
+                    short = true;
+                    any_spec = true;
+                    j += 1;
+                }
+                Some(Kw::Long) if named.is_none() && !short && longs < 2 => {
+                    longs += 1;
+                    any_spec = true;
+                    j += 1;
+                }
+                Some(
+                    k @ (Kw::Void
+                    | Kw::Bool
+                    | Kw::Char
+                    | Kw::WChar
+                    | Kw::Char8
+                    | Kw::Char16
+                    | Kw::Char32
+                    | Kw::Int
+                    | Kw::Float
+                    | Kw::Double
+                    | Kw::Int128),
+                ) if named.is_none() && builtin.is_none() => {
+                    builtin = Some(k);
+                    any_spec = true;
+                    j += 1;
+                }
+                Some(Kw::Struct | Kw::Class | Kw::Union | Kw::Enum) if !any_spec => {
+                    j += 1;
+                    let (end, split, class, _, _) = self.scan_name_walk_in(j, None).ok()?;
+                    if split || end > close {
+                        return None;
+                    }
+                    named = Some(self.lookahead_named_type(class)?);
+                    any_spec = true;
+                    j = end;
+                }
+                None if !any_spec
+                    && (self.ident_of(tok).is_some()
+                        || tok.kind == TokKind::Punct(Punct::ColonColon)) =>
+                {
+                    let (end, split, class, _, _) = self.scan_name_walk_in(j, None).ok()?;
+                    if split || end > close {
+                        return None;
+                    }
+                    named = Some(self.lookahead_named_type(class)?);
+                    any_spec = true;
+                    j = end;
+                }
+                _ => break,
+            }
+        }
+        let base = if let Some(ty) = named {
+            ty
+        } else if any_spec {
+            lookahead_builtin_type(builtin, signed, unsigned, short, longs)?
+        } else {
+            return None;
+        };
+        let mut ty = LookaheadType::Exact(base);
+        if !quals.is_empty() {
+            ty = LookaheadType::Qualified { inner: Box::new(ty), quals };
+        }
+        Some(self.lookahead_ptr_ref_suffixes(ty, j, close))
+    }
+
+    /// Consumes trailing `* [const] [volatile]`, `&`, and `&&` suffixes on
+    /// a lookahead type argument before `close`.
+    fn lookahead_ptr_ref_suffixes(
+        &self,
+        mut ty: kiln_sema::decl::LookaheadType,
+        mut j: usize,
+        close: usize,
+    ) -> (kiln_sema::decl::LookaheadType, usize) {
+        use kiln_ast::types::Quals;
+        use kiln_sema::decl::LookaheadType;
+        while j < close {
+            match self.tok_at(j).kind {
+                TokKind::Punct(Punct::Star) => {
+                    j += 1;
+                    let mut pquals = Quals::NONE;
+                    while j < close {
+                        match self.kw_of(self.tok_at(j)) {
+                            Some(Kw::Const) => {
+                                pquals |= Quals::CONST;
+                                j += 1;
+                            }
+                            Some(Kw::Volatile) => {
+                                pquals |= Quals::VOLATILE;
+                                j += 1;
+                            }
+                            _ => break,
+                        }
+                    }
+                    ty = LookaheadType::Pointer { pointee: Box::new(ty), quals: pquals };
+                }
+                TokKind::Punct(Punct::Amp) => {
+                    j += 1;
+                    ty = LookaheadType::LValueRef(Box::new(ty));
+                }
+                TokKind::Punct(Punct::AmpAmp) => {
+                    j += 1;
+                    ty = LookaheadType::RValueRef(Box::new(ty));
+                }
+                _ => break,
+            }
+        }
+        (ty, j)
+    }
+
+    /// Extracts a concrete `QualType` from a `NameClass::Type` scanned by
+    /// lookahead (returning `None` for dependent/error/unresolved template
+    /// placeholders).
+    fn lookahead_named_type(&self, class: NameClass) -> Option<QualType> {
+        let NameClass::Type(ty, d) = class else { return None };
+        let ty = if ty == QualType::DEPENDENT
+            && matches!(self.s.ast.decls.get(d).kind(), DeclKind::CXXRecord | DeclKind::Enum)
+        {
+            self.s.tag_type(d)
+        } else {
+            ty
+        };
+        if ty == QualType::DEPENDENT || ty == QualType::ERROR || self.s.is_dependent_type(ty) {
+            return None;
+        }
+        Some(ty)
     }
 
     /// What `class` names once followed by the template argument list
     /// between `open` and `close`, and whether it is a class template with
     /// non-dependent arguments ([`Parser::nondependent_template_qualifier`];
     /// never when the list was `split`). Such a template-id names the
-    /// explicit specialization its arguments select, when the lookahead can
-    /// tell ([`Parser::lookahead_explicit_spec`]).
+    /// already-defined specialization its arguments select, when the
+    /// lookahead can tell ([`Parser::lookahead_existing_spec`]).
     fn class_with_args(
         &self,
         class: NameClass,
@@ -1413,11 +2101,11 @@ impl<'a, 'sm> Parser<'a, 'sm> {
     ) -> (bool, NameClass) {
         let nondep = !split && self.nondependent_template_qualifier(class, open, close);
         let spec = match class {
-            NameClass::TypeTemplate(d) if nondep => self.lookahead_explicit_spec(d, open, close),
+            NameClass::TypeTemplate(d) if nondep => self.lookahead_existing_spec(d, open, close),
             _ => None,
         };
         let with_args = match spec {
-            Some(s) => NameClass::Type(QualType::DEPENDENT, s),
+            Some(s) => NameClass::Type(self.s.tag_type(s), s),
             None => type_if_args(class),
         };
         (nondep, with_args)
@@ -1440,6 +2128,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
 
     /// [`Parser::scan_name_walk`] from token `i`, the first component
     /// after a `::` whose scope `scope` is already known.
+    #[allow(clippy::too_many_lines, reason = "single qualified-name scanning loop")]
     fn scan_name_walk_in(
         &self,
         mut i: usize,
@@ -1457,6 +2146,12 @@ impl<'a, 'sm> Parser<'a, 'sm> {
         // The qualifier component was `X<args>::` naming the current
         // instantiation ([temp.dep.type]/1): its members stay dependent.
         let mut qual_cur_inst = false;
+        // A non-dependent unresolved specialization scope stepped over an
+        // inner qualifier component (`O<0+1>::Regular::Inner::`) whose real
+        // class depends on the specialization: keep subsequent components
+        // `Dependent` so `template_scope_end` annotates up to the final `::`
+        // (WP-4149).
+        let mut unresolved_subscope = false;
         if scope.is_some() {
         } else if let Some(d) = self.decltype_scope_at(i) {
             let q = d.qual.ok_or(NoName)?.0;
@@ -1465,6 +2160,11 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             dep_tid = self.s.ast.decls.get(q).kind() == DeclKind::ClassTemplate;
             qual = Some(q);
             i += 1;
+        } else if let Some(a) = self.annotated_scope_at(i) {
+            let q = a.qual.ok_or(NoName)?.0;
+            dep_tid = self.s.ast.decls.get(q).kind() == DeclKind::ClassTemplate;
+            qual = Some(q);
+            i = a.cc + 1;
         } else if self.tok_at(i).kind == TokKind::Punct(Punct::ColonColon) {
             qual = Some(self.s.ast.tu);
             i += 1;
@@ -1480,7 +2180,11 @@ impl<'a, 'sm> Parser<'a, 'sm> {
                 i += 1;
             }
             let name = self.ident_of(self.tok_at(i)).ok_or(NoName)?;
-            let mut class = self.scan_classify(i, name, qual);
+            let mut class = if unresolved_subscope {
+                NameClass::Dependent
+            } else {
+                self.scan_classify(i, name, qual)
+            };
             if dep_tid && matches!(class, NameClass::Type(..)) {
                 class = NameClass::Dependent;
             }
@@ -1540,11 +2244,18 @@ impl<'a, 'sm> Parser<'a, 'sm> {
                     }
                     self.s.member_typedef_class_template(d)
                 };
+                let prev_qual = qual;
                 qual = Some(match class {
                     NameClass::Type(_, d) if let Some(t) = tid_member(d) => t,
                     NameClass::Namespace(d) | NameClass::Type(_, d) => d,
                     // `T::x::`: still dependent.
-                    NameClass::Dependent => qual.ok_or(NoName)?,
+                    NameClass::Dependent => {
+                        let q = qual.ok_or(NoName)?;
+                        if !dep_tid && !qual_cur_inst && self.unresolved_specialization_scope(q) {
+                            unresolved_subscope = true;
+                        }
+                        q
+                    }
                     // The injected-class-name `X::` in (a member
                     // declarator of) `X<A...>` ([temp.local]/1).
                     // A class template without arguments names no scope
@@ -1554,6 +2265,12 @@ impl<'a, 'sm> Parser<'a, 'sm> {
                     }
                     _ => return Err(ScanStop::NotAScope),
                 });
+                if !dep_tid
+                    && !qual_cur_inst
+                    && prev_qual.is_some_and(|pq| self.s.template_spec_declares(pq, name))
+                {
+                    unresolved_subscope = true;
+                }
                 qual_cur_inst = cur_inst;
                 nondep_class |= qual.is_some_and(|q| self.s.is_nondependent_class_qualifier(q));
                 i = end + 1;
@@ -2024,7 +2741,15 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             }
             let require_complete = !self.peek_is(1, Punct::Star);
             let qual = e.and_then(|e| self.s.act_on_nested_name_splice(e, loc, require_complete));
-            let link = self.s.ast.written_refs.specifier_link(loc);
+            let link = if let Some((ns, _)) = qual
+                && matches!(
+                    self.s.ast.decls.get(ns).kind(),
+                    DeclKind::Namespace | DeclKind::TranslationUnit
+                ) {
+                self.s.ast.written_refs.specifier_link_in_namespace(loc, ns)
+            } else {
+                self.s.ast.written_refs.specifier_link(loc)
+            };
             self.decltype_scope =
                 Some(DecltypeScope { level: self.replay.len(), pos: self.pos, qual, loc, link });
             return true;
@@ -2119,14 +2844,22 @@ impl<'a, 'sm> Parser<'a, 'sm> {
     /// parsed ahead ([`Parser::annotate_template_scope`]), as clang
     /// annotates a scope before disambiguating.
     pub(crate) fn template_scope_end(&self, i: usize) -> Option<usize> {
-        if self.decltype_scope_at(i).is_some() || self.decltype_scope_end(i).is_some() {
+        let min_cc = if let Some(d) = self.decltype_scope_at(i) {
+            d.qual?;
+            i + 1
+        } else if let Some(a) = self.annotated_scope_at(i) {
+            a.qual?;
+            a.cc + 1
+        } else if self.decltype_scope_end(i).is_some() {
             return None;
-        }
+        } else {
+            i + 1
+        };
         let (end, split, class, _, qual) = self.scan_name_qual_at(i)?;
         let q = qual?;
         if split
             || !matches!(class, NameClass::Dependent | NameClass::Undeclared)
-            || end < i + 3
+            || end < min_cc + 2
             || !self.unresolved_specialization_scope(q)
             || self.tok_at(end - 2).kind != TokKind::Punct(Punct::ColonColon)
         {
@@ -2137,35 +2870,62 @@ impl<'a, 'sm> Parser<'a, 'sm> {
 
     /// True if the lookahead's scope `q` stands for a class template
     /// specialization it cannot look into: a class template (`X<A>::`,
-    /// looked up in the primary pattern), or a typedef naming a
-    /// specialization that is not instantiated yet (`hours::period` with
-    /// `typedef duration<long, ratio<3600>> hours`), or an alias template
-    /// whose pattern names no class template it can follow (`A<R>::` with
-    /// `template<class T> using A = decltype(f(T()))`), or a member
-    /// typedef of a class template's pattern naming a dependent type
-    /// (`rr<V>::type::`; WP-724), or a member typedef of a class
+    /// looked up in the primary pattern), a member class of a class
+    /// template's pattern (`X<A>::Regular::`, `X<A>::Mid::Regular::`;
+    /// WP-4103) or an uninstantiated specialization / member class of one,
+    /// a typedef naming a specialization that is not instantiated yet
+    /// (`hours::period` with `typedef duration<long, ratio<3600>> hours`),
+    /// an alias template whose pattern names no class template it can
+    /// follow (`A<R>::` with `template<class T> using A = decltype(f(T()))`),
+    /// a member typedef of a class template's pattern naming a dependent
+    /// type (`rr<V>::type::`; WP-724), or a member typedef of a class
     /// template's primary pattern reached through `X<A>::m::` (an explicit
     /// or partial specialization may declare `m` otherwise: folly's
     /// `clock_traits<steady_clock>::spec::`; WP-726).
-    fn unresolved_specialization_scope(&self, q: DeclId) -> bool {
+    pub(crate) fn unresolved_specialization_scope(&self, q: DeclId) -> bool {
         use kiln_ast::decl::DeclKind;
         let ast = &self.s.ast;
         match ast.decls.get(q).kind() {
             DeclKind::ClassTemplate | DeclKind::TypeAliasTemplate => true,
+            DeclKind::CXXRecord => {
+                (ast.definition(q).is_none()
+                    && (ast.spec_info(ast.first(q)).is_some()
+                        || ast.member_spec_info(ast.first(q)).is_some()))
+                    || self.in_noncurrent_class_template_pattern(q)
+            }
             DeclKind::Typedef | DeclKind::TypeAlias => {
                 let ty = ast.decls.get(q).ty().unwrap_or(QualType::ERROR);
                 ast.types.as_record(ty).is_some_and(|r| {
-                    ast.definition(r).is_none() && ast.spec_info(ast.first(r)).is_some()
+                    ast.definition(r).is_none()
+                        && (ast.spec_info(ast.first(r)).is_some()
+                            || ast.member_spec_info(ast.first(r)).is_some())
                 }) || self.s.is_dependent_type(ty) && self.in_class_template_pattern(q)
-                    || ast
-                        .decls
-                        .get(q)
-                        .ctx()
-                        .and_then(|c| ast.described_template(ast.first(c)))
-                        .is_some_and(|t| !self.s.may_name_current_instantiation(t))
+                    || self.in_noncurrent_class_template_pattern(q)
             }
             _ => false,
         }
+    }
+
+    /// Whether `d` is declared inside a class template's pattern (at any
+    /// member class nesting depth, e.g. `O<T>::Regular` or
+    /// `O<T>::Mid::Regular`) that cannot name the current instantiation here.
+    fn in_noncurrent_class_template_pattern(&self, d: DeclId) -> bool {
+        use kiln_ast::decl::DeclKind;
+        let ast = &self.s.ast;
+        let mut cur = ast.decls.get(d).ctx();
+        for _ in 0..64 {
+            let Some(c) = cur else { return false };
+            if ast.decls.get(c).kind() != DeclKind::CXXRecord {
+                return false;
+            }
+            if let Some(t) = ast.described_template(ast.first(c))
+                && ast.decls.get(t).kind() == DeclKind::ClassTemplate
+            {
+                return !self.s.may_name_current_instantiation(t);
+            }
+            cur = ast.decls.get(c).ctx();
+        }
+        false
     }
 
     /// Whether `d` is a member of a class template's pattern: a member
@@ -2189,7 +2949,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
     /// True if the current token is then that `::`.
     pub(crate) fn annotate_template_scope(&mut self) -> bool {
         let Some(cc) = self.template_scope_end(self.pos) else { return false };
-        let loc = self.loc();
+        let loc = self.decltype_scope_at(self.pos).map_or_else(|| self.loc(), |d| d.loc);
         let r = self.parse_nested_name_upto(Some(cc));
         if self.pos != cc || !self.at(Punct::ColonColon) {
             return false;
@@ -2199,6 +2959,285 @@ impl<'a, 'sm> Parser<'a, 'sm> {
         self.decltype_scope =
             Some(DecltypeScope { level: self.replay.len(), pos: self.pos, qual, loc, link });
         true
+    }
+
+    /// Repeatedly annotates nested specialization scopes starting at `self.pos`
+    /// (e.g. `P<1+2>::Regular::New<1+1>::T` where resolving `P<3>::Regular`
+    /// reveals another specialization scope `New<1+1>::`; WP-4133, WP-4197).
+    pub(crate) fn annotate_template_scope_loop(&mut self) {
+        for _ in 0..16 {
+            if !self.annotate_template_scope() {
+                break;
+            }
+        }
+    }
+
+    /// Pre-annotated lookahead scope starting at token `i`, if any (WP-4149).
+    fn annotated_scope_at(&self, i: usize) -> Option<AnnotatedScope> {
+        let lvl = self.replay.len();
+        self.annotated_scopes.iter().copied().find(|a| {
+            a.level == lvl
+                && a.start == i
+                && self.tok_at(a.start).span.lo == a.loc
+                && self.tok_at(a.cc).kind == TokKind::Punct(Punct::ColonColon)
+        })
+    }
+
+    /// True when token `i` starts a pre-annotated lookahead scope (WP-4149).
+    pub(crate) fn has_annotated_scope_at(&self, i: usize) -> bool {
+        self.annotated_scope_at(i).is_some()
+    }
+
+    /// True when token `i` starts a pre-annotated lookahead scope whose parse
+    /// failed (already diagnosed; WP-4149).
+    pub(crate) fn is_failed_annotated_scope_at(&self, i: usize) -> bool {
+        self.annotated_scope_at(i).is_some_and(|a| a.qual.is_none())
+    }
+
+    /// If token `i` starts a failed pre-annotated lookahead scope, returns the
+    /// token index past the qualified name following its trailing `::` so
+    /// tentative disambiguation can continue past it (WP-4198).
+    pub(crate) fn failed_annotated_scope_end(&self, i: usize) -> Option<usize> {
+        let a = self.annotated_scope_at(i).filter(|a| a.qual.is_none())?;
+        self.skip_qualified_rest(a.cc).or(Some(a.cc + 1))
+    }
+
+    /// Whether any template-argument list strictly inside `start..cc` appears
+    /// dependent (so tentative lookahead should leave it dependent instead of
+    /// annotating it early; WP-4149).
+    fn has_dependent_template_args_in(&self, start: usize, cc: usize) -> bool {
+        let mut j = start;
+        while j < cc {
+            if self.tok_at(j).kind == TokKind::Punct(Punct::Less)
+                && let Some((close, false)) = self.skip_template_args(j)
+                && close < cc
+            {
+                if self.template_args_dependent(j, close) {
+                    return true;
+                }
+                j = close + 1;
+                continue;
+            }
+            j += 1;
+        }
+        false
+    }
+
+    /// If token `i` starts an unannotated non-dependent specialization or
+    /// `decltype` scope whose final name could not be definitively classified
+    /// read-only, returns the token index of the `::` before that final name
+    /// so [`Parser::annotate_scope_at`] can resolve it (WP-4149, WP-4197).
+    pub(crate) fn unannotated_scope_end(&self, i: usize) -> Option<usize> {
+        if self.decltype_scope_at(i).is_some() {
+            return None;
+        }
+        if let Some(a) = self.annotated_scope_at(i) {
+            a.qual?;
+            let cc = self.template_scope_end(i)?;
+            return (!self.has_dependent_template_args_in(a.cc + 1, cc)).then_some(cc);
+        }
+        if let Some(cc) = self.template_scope_end(i) {
+            return (!self.has_dependent_template_args_in(i, cc)).then_some(cc);
+        }
+        if let Some(cc) = self.decltype_scope_end(i)
+            && self.kw_of(self.tok_at(i)) == Some(Kw::Decltype)
+            && self.peek_decltype_scope_name(i, cc).is_none()
+            && !self.template_args_dependent(i + 1, cc - 1)
+        {
+            let end = self.skip_qualified_rest(cc)?;
+            let last_cc = if end >= cc + 2
+                && self.tok_at(end - 2).kind == TokKind::Punct(Punct::ColonColon)
+            {
+                end - 2
+            } else {
+                cc
+            };
+            return (!self.has_dependent_template_args_in(i, last_cc)).then_some(last_cc);
+        }
+        None
+    }
+
+    /// Repeatedly annotates any unannotated non-dependent specialization or
+    /// `decltype` scopes starting at lookahead position `i` (WP-4196, WP-4197).
+    pub(crate) fn annotate_scope_loop_at(&mut self, i: usize) {
+        for _ in 0..16 {
+            let Some(cc) = self.unannotated_scope_end(i) else { break };
+            if !self.annotate_scope_at(i, cc) {
+                break;
+            }
+        }
+    }
+
+    /// Parses the qualifier spanning tokens `start..cc` ahead at a lookahead
+    /// position without advancing `self.pos`, caching the resolved scope in
+    /// [`Parser::annotated_scopes`] so subsequent tentative scans classify the
+    /// name after `cc` in the real specialization and the real parser promotes
+    /// it via [`Parser::promote_annotated_scope_here`] without re-parsing or
+    /// creating orphan expressions (WP-4149, WP-4197). When an earlier prefix
+    /// `start..=prev.cc` is already cached, extends it from `prev.cc` without
+    /// re-parsing the prefix.
+    pub(crate) fn annotate_scope_at(&mut self, start: usize, cc: usize) -> bool {
+        if cc <= start || self.tok_at(cc).kind != TokKind::Punct(Punct::ColonColon) {
+            return false;
+        }
+        let outer_level = self.replay.len();
+        let prev_idx = self.annotated_scopes.iter().position(|a| {
+            a.level == outer_level
+                && a.start == start
+                && self.tok_at(a.start).span.lo == a.loc
+                && self.tok_at(a.cc).kind == TokKind::Punct(Punct::ColonColon)
+        });
+        let prev = prev_idx.map(|idx| self.annotated_scopes[idx]);
+        if let Some(p) = prev
+            && (p.qual.is_none() || cc <= p.cc)
+        {
+            return false;
+        }
+        let replay_start = prev.map_or(start, |p| p.cc);
+        // Pull tokens through `cc + 1` first so any preprocessor events at or
+        // before `cc` are queued; bail if a pragma event lies in the span.
+        let toks: Vec<Token> = (replay_start..=cc + 1).map(|j| self.tok_at(j)).collect();
+        let has_event = match self.replay.last() {
+            Some(r) => r.events.front().is_some_and(|(at, _)| *at <= cc),
+            None => self.src.borrow().has_event(cc),
+        };
+        if has_event {
+            return false;
+        }
+        let loc = prev.map_or_else(|| toks[0].span.lo, |p| p.loc);
+        let end_loc = toks.last().map_or(Loc::INVALID, |t| t.span.hi);
+        let rel_cc = cc - replay_start;
+        let is_direct_decltype = prev.is_none() && self.decltype_scope_end(start) == Some(cc);
+        let wmark = self.s.ast.written_ref_mark();
+        let saved_nns_link = self.nns_link;
+        let saved_nns_last_loc = self.nns_last_loc;
+        let saved_decltype_scope = self.decltype_scope.take();
+
+        self.begin_replay(toks, end_loc);
+        if let Some(p) = prev {
+            self.nns_link = p.link;
+            self.nns_last_loc = p.nns_last_loc;
+            self.decltype_scope = Some(DecltypeScope {
+                level: self.replay.len(),
+                pos: 0,
+                qual: p.qual,
+                loc: p.loc,
+                link: p.link,
+            });
+        }
+        let (ok, qual, link, nns_last_loc) = if is_direct_decltype {
+            let parsed = self.annotate_decltype_scope();
+            let ds = self.decltype_scope.take();
+            match ds {
+                Some(d) => (true, d.qual, d.link, Loc::INVALID),
+                None => (parsed, None, RefQualifier::NONE, Loc::INVALID),
+            }
+        } else {
+            let r = self.parse_nested_name_upto(Some(rel_cc));
+            match r {
+                Ok(Some(q)) if self.pos == rel_cc && self.at(Punct::ColonColon) => {
+                    (true, Some((q.ctx, q.nns)), self.nns_link, self.nns_last_loc)
+                }
+                Err(()) => (true, None, self.nns_link, self.nns_last_loc),
+                _ => (false, None, RefQualifier::NONE, Loc::INVALID),
+            }
+        };
+        self.end_replay();
+
+        self.nns_link = saved_nns_link;
+        self.nns_last_loc = saved_nns_last_loc;
+        self.decltype_scope = saved_decltype_scope;
+        if self.s.records_ref_marks() {
+            self.s.note_token_end(self.prev_hi, self.cur.span.hi);
+        }
+        if !ok {
+            return false;
+        }
+        let wref_end = self.s.ast.written_refs.len() as u32;
+        let tl_end = self.s.ast.written_refs.token_less_len() as u32;
+        let entry = AnnotatedScope {
+            level: outer_level,
+            start,
+            cc,
+            qual,
+            loc,
+            link,
+            nns_last_loc,
+            wref_range: (
+                prev.map_or(wmark.entries, |p| p.wref_range.0.min(wmark.entries)),
+                wref_end,
+            ),
+            tl_range: (
+                prev.map_or(wmark.token_less, |p| p.tl_range.0.min(wmark.token_less)),
+                tl_end,
+            ),
+            decls_before: prev.map_or(wmark.decls, |p| p.decls_before.min(wmark.decls)),
+        };
+        if let Some(idx) = prev_idx {
+            self.annotated_scopes[idx] = entry;
+        } else {
+            self.annotated_scopes.push(entry);
+        }
+        self.forget_scans();
+        true
+    }
+
+    /// If a pre-annotated lookahead scope starts at `self.pos`, consumes its
+    /// tokens up to its trailing `::` and installs it as `self.decltype_scope`
+    /// so the parser reuses the already-resolved qualifier (WP-4149).
+    pub(crate) fn promote_annotated_scope_here(&mut self) -> bool {
+        if self.annotated_scopes.is_empty() {
+            return false;
+        }
+        let lvl = self.replay.len();
+        let pos = self.pos;
+        let Some(idx) = self.annotated_scopes.iter().position(|a| {
+            a.level == lvl
+                && a.start == pos
+                && self.tok_at(a.start).span.lo == a.loc
+                && self.tok_at(a.cc).kind == TokKind::Punct(Punct::ColonColon)
+        }) else {
+            return false;
+        };
+        let a = self.annotated_scopes.remove(idx);
+        while self.pos < a.cc && !self.at_eof() {
+            self.bump();
+        }
+        self.nns_link = a.link;
+        self.nns_last_loc = a.nns_last_loc;
+        self.decltype_scope = Some(DecltypeScope {
+            level: lvl,
+            pos: self.pos,
+            qual: a.qual,
+            loc: a.loc,
+            link: a.link,
+        });
+        if self.param_recovery.is_some()
+            && (a.wref_range.0 < a.wref_range.1 || a.tl_range.0 < a.tl_range.1)
+        {
+            self.promoted_wrefs.push(PromotedWrefs {
+                wref: a.wref_range,
+                tl: a.tl_range,
+                decls: a.decls_before,
+            });
+        }
+        true
+    }
+
+    /// Claims any written-reference ranges from pre-annotated scopes promoted
+    /// since `mark` on behalf of `decl`, then pops them (WP-4149).
+    pub(crate) fn claim_promoted_wrefs_since(&mut self, mark: usize, decl: Option<DeclId>) {
+        if self.promoted_wrefs.len() <= mark {
+            return;
+        }
+        for p in self.promoted_wrefs.drain(mark..) {
+            self.s.claim_written_ref_range(
+                p.wref.0 as usize..p.wref.1 as usize,
+                p.tl.0 as usize..p.tl.1 as usize,
+                p.decls,
+                decl,
+            );
+        }
     }
 
     /// The pending decltype qualifier whose `::` is token `i`.
@@ -2335,6 +3374,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
         // The written-reference qualifier link (spec/ast.md §18.4).
         let mut link = RefQualifier::NONE;
         self.nns_last_loc = Loc::INVALID;
+        self.promote_annotated_scope_here();
         if self.decltype_scope_end(self.pos).is_some() {
             self.annotate_decltype_scope();
         }
@@ -2403,7 +3443,9 @@ impl<'a, 'sm> Parser<'a, 'sm> {
                     if self.tok_at(close + 1).kind == TokKind::Punct(Punct::ColonColon) => {}
                 _ => break,
             }
-            let dep_prefix = qual.is_some_and(|(c, _)| self.s.is_dependent_ctx(c));
+            let dep_prefix = qual.is_some_and(|(c, _)| {
+                self.s.is_dependent_ctx(c) || self.s.is_unentered_dependent_member_qualifier(c)
+            });
             let member = if qual.is_none() && !template_kw {
                 // `x.X<int>::f()`: a member template of the object's class
                 // first ([basic.lookup.qual.general]/2).
@@ -2680,4 +3722,53 @@ fn builtin_macro(b: kiln_pp::Builtin) -> Option<kiln_ast::builtin_literals::Buil
         B::FltEvalMethod => M::FltEvalMethod,
         _ => return None,
     })
+}
+
+/// Maps a combination of builtin type-specifier keywords scanned during
+/// read-only template-argument lookahead to its canonical `QualType`.
+fn lookahead_builtin_type(
+    base: Option<Kw>,
+    signed: bool,
+    unsigned: bool,
+    short: bool,
+    longs: u8,
+) -> Option<QualType> {
+    if signed && unsigned {
+        return None;
+    }
+    match base {
+        Some(Kw::Void) if !signed && !unsigned && !short && longs == 0 => Some(QualType::VOID),
+        Some(Kw::Bool) if !signed && !unsigned && !short && longs == 0 => Some(QualType::BOOL),
+        Some(Kw::Char) if !short && longs == 0 => Some(if signed {
+            QualType::SCHAR
+        } else if unsigned {
+            QualType::UCHAR
+        } else {
+            QualType::CHAR
+        }),
+        Some(Kw::WChar) if !signed && !unsigned && !short && longs == 0 => Some(QualType::WCHAR),
+        Some(Kw::Char8) if !signed && !unsigned && !short && longs == 0 => Some(QualType::CHAR8),
+        Some(Kw::Char16) if !signed && !unsigned && !short && longs == 0 => Some(QualType::CHAR16),
+        Some(Kw::Char32) if !signed && !unsigned && !short && longs == 0 => Some(QualType::CHAR32),
+        Some(Kw::Float) if !signed && !unsigned && !short && longs == 0 => Some(QualType::FLOAT),
+        Some(Kw::Double) if !signed && !unsigned && !short && longs == 0 => Some(QualType::DOUBLE),
+        Some(Kw::Double) if !signed && !unsigned && !short && longs == 1 => {
+            Some(QualType::LONGDOUBLE)
+        }
+        Some(Kw::Int128) if !short && longs == 0 => {
+            Some(if unsigned { QualType::UINT128 } else { QualType::INT128 })
+        }
+        Some(Kw::Int) | None => Some(match (short, longs, unsigned) {
+            (true, 0, false) => QualType::SHORT,
+            (true, 0, true) => QualType::USHORT,
+            (false, 0, false) => QualType::INT,
+            (false, 0, true) => QualType::UINT,
+            (false, 1, false) => QualType::LONG,
+            (false, 1, true) => QualType::ULONG,
+            (false, 2, false) => QualType::LONGLONG,
+            (false, 2, true) => QualType::ULONGLONG,
+            _ => return None,
+        }),
+        _ => None,
+    }
 }

@@ -315,6 +315,7 @@ impl Parser<'_, '_> {
             while !self.at(Punct::RBrace) && !self.at_eof() {
                 self.parse_external_declaration();
             }
+            self.reject_unused_pragmas_unqualified_id();
             self.expect_closing(Punct::RBrace, Punct::LBrace, open);
             self.ext_body(Some(e), open);
             true

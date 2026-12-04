@@ -494,13 +494,7 @@ fn source_hash(root: &Path, case: &Case, v: Variant) -> Result<String, String> {
 }
 
 fn cap_for(cx: &Ctx<'_>, s: &Subject, args: &[String]) -> Option<process::MemLimit> {
-    cx.mem_limit.map(|l| {
-        if s.id.kind == CompilerKind::Kiln {
-            l.plus(process::kiln_stack_reservation_mib(args))
-        } else {
-            l
-        }
-    })
+    cx.mem_limit.map(|l| if s.id.kind == CompilerKind::Kiln { l.with_kiln_stack(args) } else { l })
 }
 
 /// One unmeasured compile: `Ok(stderr)` on success, `Err(why)` otherwise.
@@ -508,7 +502,7 @@ fn run_once(cx: &Ctx<'_>, s: &Subject, cmd: &Command, args: &[String]) -> Result
     if cx.verbose {
         eprintln!("  $ {}", Shown(cmd));
     }
-    let mut c = process::limited(cmd, cap_for(cx, s, args));
+    let mut c = process::limited_compiler(cmd, cap_for(cx, s, args), s.id.kind);
     let out = process::run(&mut c, RUN_TIMEOUT)
         .map_err(|e| format!("cannot run {}: {e}", s.path.display()))?;
     let stderr = out.stderr_str();
@@ -623,8 +617,17 @@ fn run_in(
                     let flags = a[..a.len() - 1].join(" ");
                     let none = Reports { constexpr: None, inst: false };
                     let cap = cap_for(cx, s, &a);
-                    let outcome =
-                        super::sample(&one, &e, &spec, s, &cmd, cap, none, (flags, &hash));
+                    let outcome = super::sample(
+                        &one,
+                        &e,
+                        &spec,
+                        s,
+                        &cmd,
+                        cap,
+                        s.id.kind,
+                        none,
+                        (flags, &hash),
+                    );
                     if v.builds() && matches!(outcome, Outcome::Measured(_)) {
                         built[i] = true;
                         info.pch_bytes[i] = std::fs::metadata(&files[i].pch).ok().map(|m| m.len());

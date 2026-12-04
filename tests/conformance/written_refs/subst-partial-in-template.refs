@@ -14,10 +14,10 @@
 18:63-18:66  expr  'ref' -> ref<n::S>@14:23 found=ref@14:23 key=partial:can_swap@18:27<n::S, void> adl-ns= routes=ord(::->ref@14:23)
 18:27-18:35  spec-target  'can_swap' -> can_swap@15:41 in=can_swap@18:27
 21:30-21:31  type  'T' -> T@21:17 in=(anonymous)@21:31
-21:51-21:52  nns  'n' -> n@10:11 in=body@21:25
-21:54-21:55  type  'S' -> n::S@11:8 q=21:51 in=body@21:25
+21:51-21:52  nns  'n' -> n@10:11 in=body@21:25 routes=ord(::->n@10:11)
+21:54-21:55  type  'S' -> n::S@11:8 q=21:51 in=body@21:25 routes=qual(n@10:11->n::S@11:8)
 21:42-21:50  nns  'can_swap' -> can_swap@15:41 in=body@21:25
 21:58-21:63  expr  'value' -> can_swap<n::S>::value@19:21 q=21:42 in=body@21:25
-keys  key=partial:can_swap@18:27<n::S, void> rows=3
+keys  key=partial:can_swap@18:27<n::S, void> rows=3 unaccounted=0
 keys  key=partial:can_swap@18:27<n::S, void> root[0]=n::S
 keys  key=partial:can_swap@18:27<n::S, void> root[1]=decltype(swap(ref<n::S>(), ref<n::S>()))

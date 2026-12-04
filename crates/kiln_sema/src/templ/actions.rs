@@ -73,6 +73,7 @@ impl Sema<'_, '_> {
         self.kind_of(c) == DeclKind::CXXRecord
             && self.ast.decls.get(c).has(DeclFlags::DEPENDENT_CTX)
             && self.inst.stack.is_empty()
+            && !self.templ.entering_context
             && !self.encloses(c, self.ctx)
             && !self.in_declarator_scope_of(c)
     }
@@ -82,6 +83,53 @@ impl Sema<'_, '_> {
     /// LL::N`).
     pub fn is_unentered_dependent_qualifier(&self, q: DeclId) -> bool {
         self.is_unentered_dependent_class(self.type_name_qualifier(q))
+    }
+
+    /// True if `d` (a dependent class or enumeration) is a member of an
+    /// enclosing class template (not a local class or enumeration inside a
+    /// function template or generic lambda): only class-template members
+    /// can be explicitly specialized out-of-line ([temp.expl.spec]/1,
+    /// [temp.dep.type]/1).
+    fn is_class_template_member_ctx(&self, d: DeclId) -> bool {
+        let mut cur = self.ast.decls.get(d).ctx();
+        let mut saw_record = false;
+        for _ in 0..64 {
+            let Some(c) = cur else { break };
+            let k = self.kind_of(c);
+            if k == DeclKind::CXXRecord {
+                saw_record = true;
+                cur = self.ast.decls.get(c).ctx();
+                continue;
+            }
+            if k.is_function() {
+                return false;
+            }
+            break;
+        }
+        saw_record
+    }
+
+    /// Whether class `q` (or the class a typedef `q` names) is an unentered
+    /// dependent **member** class of a class template (excluding local
+    /// classes of function templates / generic lambdas, which cannot be
+    /// explicitly specialized; WP-4222).
+    pub fn is_unentered_dependent_member_qualifier(&self, q: DeclId) -> bool {
+        let c = self.type_name_qualifier(q);
+        self.is_unentered_dependent_class(c) && self.is_class_template_member_ctx(c)
+    }
+
+    /// Whether enumeration `e`, named by a nested-name-specifier, is a
+    /// dependent member enumeration of a class template not currently being
+    /// defined ([temp.dep.type]/1: a member enumeration of a class template
+    /// can be explicitly specialized, so `C::E::e1` waits for instantiation).
+    pub fn is_unentered_dependent_enum(&self, e: DeclId) -> bool {
+        let e = self.type_name_qualifier(e);
+        self.kind_of(e) == DeclKind::Enum
+            && self.ast.decls.get(e).has(DeclFlags::DEPENDENT_CTX)
+            && self.inst.stack.is_empty()
+            && !self.templ.entering_context
+            && !self.encloses(e, self.ctx)
+            && self.is_class_template_member_ctx(e)
     }
 
     /// Whether nested-name-specifier context `q` (or the class a typedef
@@ -126,18 +174,21 @@ impl Sema<'_, '_> {
         name: Symbol,
         template_id: bool,
     ) -> Option<NnsId> {
-        if self.is_dependent_ctx(q.ctx) {
+        if self.is_dependent_ctx(q.ctx)
+            || self.is_unentered_dependent_member_qualifier(q.ctx)
+            || self.is_unentered_dependent_enum(q.ctx)
+        {
             Some(q.nns)
         } else if !template_id
             && self.is_unentered_dependent_qualifier(q.ctx)
             && matches!(self.classify_name(name, Some(q.ctx)), crate::decl::NameClass::Type(..))
         {
-            // `L::N` naming a type of a dependent class that is not the
-            // current instantiation, in an expression: a member of an
-            // unknown specialization, looked up again (and diagnosed as
-            // a type without `typename`) at instantiation
-            // ([temp.res.general]/3, [temp.dep.type]/6; WP-1084). A value
-            // found there is bound now: it cannot change.
+            // `L::N` naming a type of a dependent local class that is not the
+            // current instantiation, in an expression: a member of an unknown
+            // specialization, looked up again (and diagnosed as a type without
+            // `typename`) at instantiation ([temp.res.general]/3,
+            // [temp.dep.type]/6; WP-1084). A value in a local class is bound
+            // now: a local class cannot be explicitly specialized.
             Some(q.nns)
         } else if template_id
             && (matches!(
@@ -257,11 +308,12 @@ impl Sema<'_, '_> {
         require_complete: bool,
     ) -> Option<(DeclId, NnsId)> {
         if let Some((p, pn)) = prefix
-            && self.is_dependent_ctx(p)
+            && (self.is_dependent_ctx(p) || self.is_unentered_dependent_member_qualifier(p))
         {
             let n = self.ast.types.nns(Nns::Identifier { prefix: Some(pn), name });
             self.note_written_loc(WrittenKey::Nns(n), loc);
-            return Some((p, n));
+            let ctx = if self.is_dependent_ctx(p) { p } else { self.decltype_scope_marker() };
+            return Some((ctx, n));
         }
         let scope = self.templ.member_scope.take();
         let chain = self.templ.member_dependent_chain.take();
@@ -994,15 +1046,19 @@ impl Sema<'_, '_> {
             self.note_expr_walk_prov(e, walk_prov);
             return e;
         }
-        let r = if decls.len() < 2 {
+        let cur_decls = self.ast.unresolved_decls(e);
+        let r = if decls.is_empty() || cur_decls == decls {
             e
         } else {
             let n = *self.ast.exprs.get(e);
             let nns = self.ast.templates.expr_nns.get(e).copied();
             let targs = self.ast.templates.expr_targs.get(e).copied();
+            let adl = n.aux() != 0;
             let dep = self.overload_set_is_dependent(&decls);
-            self.module_note_overload_set(&decls, n.loc());
-            self.builder().unresolved_lookup_in(name, &decls, false, nns, targs, dep, n.loc())
+            if decls.len() > 1 {
+                self.module_note_overload_set(&decls, n.loc());
+            }
+            self.builder().unresolved_lookup_in(name, &decls, adl, nns, targs, dep, n.loc())
         };
         // The using-shadows the widening lookup found (spec/ast.md §8.8):
         // `legacy::forward<T>` names `std::forward` through `legacy`'s
@@ -2463,15 +2519,39 @@ impl Sema<'_, '_> {
     /// A braced-init-list kept unanalyzed in a dependent context: an
     /// `InitListExpr` of type `void` ([temp.dep.expr]/3).
     pub(crate) fn dependent_init_list(&mut self, l: &crate::init::InitList) -> ExprId {
-        self.dependent_init_list_in(l, false)
+        self.dependent_init_list_in(l, false, true)
+    }
+
+    /// [`Self::dependent_init_list`] without marking field designators as
+    /// still-dependent (used when the list is a temporary carrier that will
+    /// still be checked against a concrete target, such as a braced NTTP
+    /// argument or a BMI/syntactic replay).
+    pub(crate) fn dependent_init_list_raw(&mut self, l: &crate::init::InitList) -> ExprId {
+        self.dependent_init_list_in(l, false, false)
     }
 
     /// [`Sema::dependent_init_list`]; with `reuse`, a nested list whose
     /// written form [`Sema::note_syntactic_list`] already recorded
     /// (`written_lists`) is that form, not a new copy.
-    fn dependent_init_list_in(&mut self, l: &crate::init::InitList, reuse: bool) -> ExprId {
+    fn dependent_init_list_in(
+        &mut self,
+        l: &crate::init::InitList,
+        reuse: bool,
+        record_dependent: bool,
+    ) -> ExprId {
+        let note_dep = record_dependent
+            && !reuse
+            && self.records_written_refs()
+            && !self.inst.stack.is_empty();
         let mut inits = Vec::with_capacity(l.items.len());
         for it in &l.items {
+            if note_dep {
+                for d in &it.designator {
+                    if let crate::init::Designator::Field(_, dloc, _) = *d {
+                        self.note_written_spec_designator_dependent(dloc);
+                    }
+                }
+            }
             let e = match &it.value {
                 crate::init::InitValue::Expr(e) => *e,
                 crate::init::InitValue::List(n) => {
@@ -2480,7 +2560,7 @@ impl Sema<'_, '_> {
                         .flatten();
                     match known {
                         Some(w) => w,
-                        None => self.dependent_init_list_in(n, reuse),
+                        None => self.dependent_init_list_in(n, reuse, record_dependent),
                     }
                 }
             };
@@ -2569,7 +2649,7 @@ impl Sema<'_, '_> {
         {
             return;
         }
-        let w = self.dependent_init_list_in(l, true);
+        let w = self.dependent_init_list_in(l, true, false);
         self.ast.exprs.set_syntactic_list(sem, w);
         if l.lbrace.is_valid() {
             let _ = self.written_lists.insert((l.lbrace, l.rbrace), w);

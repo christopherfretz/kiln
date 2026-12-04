@@ -480,7 +480,14 @@ frames.
 | `-fconstexpr-backtrace-limit=N` | frames in the note backtrace; 0 shows all | 10 |
 | `-ftemplate-depth=N` | template instantiation depth | 1024 |
 | `-ftemplate-depth-N` | GCC's spelling of `-ftemplate-depth=N` (clang accepts it too) | — |
-| `-fkiln-stack-size=N[k\|m\|g]` | the compiling thread's stack (kiln only; at least 4 MiB) | 1 GiB |
+| `-fkiln-stack-size=N[k\|m\|g]` | the compiling thread's stack (kiln only; at least 4 MiB) | up to 1 GiB |
+
+On Linux with a finite soft address-space limit, Kiln defaults to one
+quarter of that limit for the compiling thread's stack, clamped to
+4 MiB–1 GiB. Builds that raise `-ftemplate-depth` can reach the stack guard
+sooner under a memory cap, with a clean fatal diagnostic.
+`-fkiln-stack-size=1g` restores the 1 GiB reservation given sufficient
+address space for both the stack and the compile.
 
 For example, hitting the memory budget looks like this:
 

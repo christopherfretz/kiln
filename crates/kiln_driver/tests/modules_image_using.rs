@@ -232,7 +232,7 @@ fn namespace_view_refuses_edits_after_a_declaration_image_import() {
             };
             let answer = lookup_in_namespace(ast, to, name("f"), &cf);
             if image {
-                assert_eq!(answer, Err(NsViewError::NotPlainText(f)));
+                assert_eq!(answer, Err(NsViewError::MacroStateUnknown));
             } else {
                 assert_eq!(answer.unwrap().found.len(), 1);
             }

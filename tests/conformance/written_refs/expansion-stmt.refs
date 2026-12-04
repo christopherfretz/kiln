@@ -1,0 +1,204 @@
+14:26-14:27  expr  'v' -> ns::A::v@13:7 in=ns::A::m@14:7
+19:27-19:28  expr  'v' -> ns::B::v@18:8 in=ns::B::m@19:8
+21:27-21:28  type  'A' -> ns::A@11:8 in=a@21:29
+21:34-21:37  expr  'lhs' -> lhs@21:22 in=ns::operator+=@21:6
+21:41-21:42  expr  'a' -> a@21:29 in=ns::operator+=@21:6
+21:43-21:44  member  'v' -> ns::A::v@13:7 in=ns::operator+=@21:6
+21:53-21:56  expr  'lhs' -> lhs@21:22 in=ns::operator+=@21:6
+22:23-22:24  expr  'x' -> x@22:11 in=ns::f@22:5
+23:7-23:8  type  'A' -> ns::A@11:8 in=a@23:9
+23:21-23:22  expr  'a' -> a@23:9 in=ns::f@23:5
+23:23-23:24  member  'v' -> ns::A::v@13:7 in=ns::f@23:5
+24:11-24:12  type  'A' -> ns::A@11:8 in=a@24:13
+24:25-24:26  expr  'a' -> a@24:13 in=ns::adl_g@24:5
+24:27-24:28  member  'v' -> ns::A::v@13:7 in=ns::adl_g@24:5
+25:11-25:12  type  'B' -> ns::B@16:8 in=b@25:13
+25:30-25:31  expr  'b' -> b@25:13 in=ns::adl_g@25:5
+25:32-25:33  member  'v' -> ns::B::v@18:8 in=ns::adl_g@25:5
+26:36-26:37  expr  'a' -> a@26:17 in=ns::combine@26:5
+26:40-26:41  expr  'b' -> b@26:24 in=ns::combine@26:5
+27:20-27:21  type  'A' -> ns::A@11:8 in=b@27:22
+27:34-27:35  expr  'a' -> a@27:17 in=ns::combine@27:5
+27:38-27:39  expr  'b' -> b@27:22 in=ns::combine@27:5
+27:40-27:41  member  'v' -> ns::A::v@13:7 in=ns::combine@27:5
+28:13-28:14  type  'A' -> ns::A@11:8 in=a@28:15
+28:34-28:35  expr  'a' -> a@28:15 in=ns::combine@28:5
+28:36-28:37  member  'v' -> ns::A::v@13:7 in=ns::combine@28:5
+28:40-28:41  expr  'b' -> b@28:22 in=ns::combine@28:5
+29:13-29:14  type  'A' -> ns::A@11:8 in=a@29:15
+29:18-29:19  type  'A' -> ns::A@11:8 in=b@29:20
+29:32-29:33  expr  'a' -> a@29:15 in=ns::combine@29:5
+29:34-29:35  member  'v' -> ns::A::v@13:7 in=ns::combine@29:5
+29:38-29:39  expr  'b' -> b@29:20 in=ns::combine@29:5
+29:40-29:41  member  'v' -> ns::A::v@13:7 in=ns::combine@29:5
+34:3-34:5  nns  'ns' -> ns@10:11 in=Pair::b@34:9 routes=ord(::->ns@10:11)
+34:7-34:8  type  'A' -> ns::A@11:8 q=34:3 in=Pair::b@34:9 routes=qual(ns@10:11->ns::A@11:8)
+38:11-38:12  expr  't' -> t@37:12 in=n@38:7
+39:36-39:37  expr  'n' -> n@38:7 in=ex@37:5
+39:41-39:42  expr  'x' -> x@39:22 in=ex@37:5
+39:38-39:40  operator  '+=' -> (dependent) in=ex@37:5 search=operator+=:unqualified+per-instantiation(member,adl) def=0+adl
+39:38-39:40  operator  '+=' -> (builtin) spec=ex@37:5 how=builtin routes=none
+40:10-40:11  expr  'n' -> n@38:7 in=ex@37:5
+45:30-45:32  nns  'ns' -> ns@10:11 in=ex_hetero@43:5 routes=ord(::->ns@10:11)
+45:34-45:35  type  'A' -> ns::A@11:8 q=45:30 in=ex_hetero@43:5 routes=qual(ns@10:11->ns::A@11:8)
+46:5-46:6  expr  'n' -> n@44:7 in=ex_hetero@43:5
+46:10-46:11  expr  'x' -> x@45:22 in=ex_hetero@43:5
+46:7-46:9  operator  '+=' -> (dependent) in=ex_hetero@43:5 search=operator+=:unqualified+per-instantiation(member,adl) def=0+adl
+46:7-46:9  operator  '+=' -> (builtin) spec=ex_hetero@43:5 how=builtin routes=none
+46:7-46:9  operator  '+=' -> ns::operator+=@21:6 spec=ex_hetero@43:5 how=adl adl-ns=ns@10:11 adl-cls=ns::A@11:8 adl-bring=ns@10:11<-ns::A@11:8 routes=adl-ns(ns@10:11->ns::operator+=@21:6) search=operator+=:unqualified+adl(ns::operator+=@21:6)
+47:5-47:6  expr  'n' -> n@44:7 in=ex_hetero@43:5
+47:10-47:12  nns  'ns' -> ns@10:11 in=ex_hetero@43:5 routes=ord(::->ns@10:11)
+47:14-47:15  expr  'f' -> (dependent) q=47:10 in=ex_hetero@43:5 routes=qual(ns@10:11->ns::f@22:5),qual(ns@10:11->ns::f@23:5) def=2
+47:14-47:15  expr  'f' def=ns::f@22:5
+47:14-47:15  expr  'f' def=ns::f@23:5
+47:14-47:15  expr  'f' -> ns::f@22:5 spec=ex_hetero@43:5 routes=qual(ns@10:11->ns::f@22:5),qual(ns@10:11->ns::f@23:5)
+47:14-47:15  expr  'f' -> ns::f@23:5 spec=ex_hetero@43:5 routes=qual(ns@10:11->ns::f@22:5),qual(ns@10:11->ns::f@23:5)
+47:16-47:17  expr  'x' -> x@45:22 in=ex_hetero@43:5
+47:7-47:9  operator  '+=' -> (dependent) in=ex_hetero@43:5 search=operator+=:unqualified+per-instantiation(member,adl) def=0+adl
+47:7-47:9  operator  '+=' -> (builtin) spec=ex_hetero@43:5 how=builtin routes=none
+49:27-49:29  nns  'ns' -> ns@10:11 in=ex_hetero@43:5 routes=ord(::->ns@10:11)
+49:31-49:32  type  'A' -> ns::A@11:8 q=49:27 in=ex_hetero@43:5 routes=qual(ns@10:11->ns::A@11:8)
+49:37-49:39  nns  'ns' -> ns@10:11 in=ex_hetero@43:5 routes=ord(::->ns@10:11)
+49:41-49:42  type  'B' -> ns::B@16:8 q=49:37 in=ex_hetero@43:5 routes=qual(ns@10:11->ns::B@16:8)
+50:23-50:24  expr  'x' -> x@49:22 in=y@50:29
+50:27-50:28  type  'T' -> (dependent) q=specifier:50:14 in=y@50:29
+50:27-50:28  type  'T' -> ns::A::T@12:9 spec=ex_hetero@43:5
+50:27-50:28  type  'T' -> ns::B::T@17:9 spec=ex_hetero@43:5
+50:33-50:34  expr  'x' -> x@49:22 in=y@50:29
+50:35-50:36  member  'v' -> (dependent) in=y@50:29
+50:35-50:36  member  'v' -> ns::A::v@13:7 spec=ex_hetero@43:5
+50:35-50:36  member  'v' -> ns::B::v@18:8 spec=ex_hetero@43:5
+51:5-51:6  expr  'n' -> n@44:7 in=ex_hetero@43:5
+51:15-51:16  expr  'y' -> y@50:29 in=ex_hetero@43:5
+51:24-51:25  expr  'x' -> x@49:22 in=ex_hetero@43:5
+51:26-51:27  member  'm' -> (dependent) in=ex_hetero@43:5
+51:26-51:27  member  'm' -> ns::A::m@14:7 spec=ex_hetero@43:5
+51:26-51:27  member  'm' -> ns::B::m@19:8 spec=ex_hetero@43:5
+51:32-51:37  expr  'adl_g' -> (dependent) in=ex_hetero@43:5 def=0+adl
+51:32-51:37  expr  'adl_g' -> ns::adl_g@24:5 spec=ex_hetero@43:5 how=adl adl-ns=ns@10:11 adl-cls=ns::A@11:8 adl-bring=ns@10:11<-ns::A@11:8 routes=adl-ns(ns@10:11->ns::adl_g@24:5)
+51:32-51:37  expr  'adl_g' -> ns::adl_g@25:5 spec=ex_hetero@43:5 how=adl adl-ns=ns@10:11 adl-cls=ns::B@16:8 adl-bring=ns@10:11<-ns::B@16:8 routes=adl-ns(ns@10:11->ns::adl_g@25:5)
+51:38-51:39  expr  'x' -> x@49:22 in=ex_hetero@43:5
+51:30-51:31  operator  '+' -> (dependent) in=ex_hetero@43:5 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
+51:30-51:31  operator  '+' -> (builtin) spec=ex_hetero@43:5 how=builtin routes=none
+51:7-51:9  operator  '+=' -> (dependent) in=ex_hetero@43:5 search=operator+=:unqualified+per-instantiation(member,adl) def=0+adl
+51:7-51:9  operator  '+=' -> (builtin) spec=ex_hetero@43:5 how=builtin routes=none
+53:10-53:11  expr  'n' -> n@44:7 in=ex_hetero@43:5
+58:3-58:7  type  'Pair' -> Pair@32:8 in=p@58:8
+58:13-58:15  nns  'ns' -> ns@10:11 in=p@58:8 routes=ord(::->ns@10:11)
+58:17-58:18  type  'A' -> ns::A@11:8 q=58:13 in=p@58:8 routes=qual(ns@10:11->ns::A@11:8)
+59:26-59:27  expr  'p' -> p@58:8 in=ex_destruct@56:5
+60:5-60:6  expr  'n' -> n@57:7 in=ex_destruct@56:5
+60:10-60:11  expr  'x' -> x@59:22 in=ex_destruct@56:5
+60:7-60:9  operator  '+=' -> (dependent) in=ex_destruct@56:5 search=operator+=:unqualified+per-instantiation(member,adl) def=0+adl
+60:7-60:9  operator  '+=' -> (builtin) spec=ex_destruct@56:5 how=builtin routes=none
+60:7-60:9  operator  '+=' -> ns::operator+=@21:6 spec=ex_destruct@56:5 how=adl adl-ns=ns@10:11 adl-cls=ns::A@11:8 adl-bring=ns@10:11<-ns::A@11:8 routes=adl-ns(ns@10:11->ns::operator+=@21:6) search=operator+=:unqualified+adl(ns::operator+=@21:6)
+61:5-61:6  expr  'n' -> n@57:7 in=ex_destruct@56:5
+61:10-61:12  nns  'ns' -> ns@10:11 in=ex_destruct@56:5 routes=ord(::->ns@10:11)
+61:14-61:15  expr  'f' -> (dependent) q=61:10 in=ex_destruct@56:5 routes=qual(ns@10:11->ns::f@22:5),qual(ns@10:11->ns::f@23:5) def=2
+61:14-61:15  expr  'f' def=ns::f@22:5
+61:14-61:15  expr  'f' def=ns::f@23:5
+61:14-61:15  expr  'f' -> ns::f@22:5 spec=ex_destruct@56:5 routes=qual(ns@10:11->ns::f@22:5),qual(ns@10:11->ns::f@23:5)
+61:14-61:15  expr  'f' -> ns::f@23:5 spec=ex_destruct@56:5 routes=qual(ns@10:11->ns::f@22:5),qual(ns@10:11->ns::f@23:5)
+61:16-61:17  expr  'x' -> x@59:22 in=ex_destruct@56:5
+61:7-61:9  operator  '+=' -> (dependent) in=ex_destruct@56:5 search=operator+=:unqualified+per-instantiation(member,adl) def=0+adl
+61:7-61:9  operator  '+=' -> (builtin) spec=ex_destruct@56:5 how=builtin routes=none
+63:10-63:11  expr  'n' -> n@57:7 in=ex_destruct@56:5
+67:10-67:11  type  'T' -> T@66:17 in=t@67:12
+69:30-69:31  expr  't' -> t@67:12 in=ex_t@67:5
+70:5-70:6  expr  'n' -> n@68:7 in=ex_t@67:5
+70:10-70:11  expr  'x' -> x@69:22 in=ex_t@67:5
+70:7-70:9  operator  '+=' -> (dependent) in=ex_t@67:5 search=operator+=:unqualified+per-instantiation(member,adl) def=0+adl
+70:7-70:9  operator  '+=' -> (builtin) spec=ex_t<ns::A>@67:5 how=builtin routes=none
+70:7-70:9  operator  '+=' -> ns::operator+=@21:6 spec=ex_t<ns::A>@67:5 how=adl adl-ns=ns@10:11 adl-cls=ns::A@11:8 adl-bring=ns@10:11<-ns::A@11:8 routes=adl-ns(ns@10:11->ns::operator+=@21:6) search=operator+=:unqualified+adl(ns::operator+=@21:6)
+71:5-71:6  expr  'n' -> n@68:7 in=ex_t@67:5
+71:10-71:12  nns  'ns' -> ns@10:11 in=ex_t@67:5 routes=ord(::->ns@10:11)
+71:14-71:15  expr  'f' -> (dependent) q=71:10 in=ex_t@67:5 routes=qual(ns@10:11->ns::f@22:5),qual(ns@10:11->ns::f@23:5) def=2
+71:14-71:15  expr  'f' def=ns::f@22:5
+71:14-71:15  expr  'f' def=ns::f@23:5
+71:14-71:15  expr  'f' -> ns::f@22:5 spec=ex_t<ns::A>@67:5 routes=qual(ns@10:11->ns::f@22:5),qual(ns@10:11->ns::f@23:5)
+71:14-71:15  expr  'f' -> ns::f@23:5 spec=ex_t<ns::A>@67:5 routes=qual(ns@10:11->ns::f@22:5),qual(ns@10:11->ns::f@23:5)
+71:16-71:17  expr  'x' -> x@69:22 in=ex_t@67:5
+71:7-71:9  operator  '+=' -> (dependent) in=ex_t@67:5 search=operator+=:unqualified+per-instantiation(member,adl) def=0+adl
+71:7-71:9  operator  '+=' -> (builtin) spec=ex_t<ns::A>@67:5 how=builtin routes=none
+73:10-73:11  expr  'n' -> n@68:7 in=ex_t@67:5
+78:30-78:32  nns  'ns' -> ns@10:11 in=ex_nested@76:5 routes=ord(::->ns@10:11)
+78:34-78:35  type  'A' -> ns::A@11:8 q=78:30 in=ex_nested@76:5 routes=qual(ns@10:11->ns::A@11:8)
+79:32-79:34  nns  'ns' -> ns@10:11 in=ex_nested@76:5 routes=ord(::->ns@10:11)
+79:36-79:37  type  'A' -> ns::A@11:8 q=79:32 in=ex_nested@76:5 routes=qual(ns@10:11->ns::A@11:8)
+80:7-80:8  expr  'n' -> n@77:7 in=ex_nested@76:5
+80:12-80:14  nns  'ns' -> ns@10:11 in=ex_nested@76:5 routes=ord(::->ns@10:11)
+80:16-80:23  expr  'combine' -> (dependent) q=80:12 in=ex_nested@76:5 routes=qual(ns@10:11->ns::combine@26:5),qual(ns@10:11->ns::combine@27:5),qual(ns@10:11->ns::combine@28:5),qual(ns@10:11->ns::combine@29:5) def=4
+80:16-80:23  expr  'combine' def=ns::combine@26:5
+80:16-80:23  expr  'combine' def=ns::combine@27:5
+80:16-80:23  expr  'combine' def=ns::combine@28:5
+80:16-80:23  expr  'combine' def=ns::combine@29:5
+80:16-80:23  expr  'combine' -> ns::combine@26:5 spec=ex_nested@76:5 routes=qual(ns@10:11->ns::combine@26:5),qual(ns@10:11->ns::combine@27:5),qual(ns@10:11->ns::combine@28:5),qual(ns@10:11->ns::combine@29:5)
+80:16-80:23  expr  'combine' -> ns::combine@27:5 spec=ex_nested@76:5 routes=qual(ns@10:11->ns::combine@26:5),qual(ns@10:11->ns::combine@27:5),qual(ns@10:11->ns::combine@28:5),qual(ns@10:11->ns::combine@29:5)
+80:16-80:23  expr  'combine' -> ns::combine@28:5 spec=ex_nested@76:5 routes=qual(ns@10:11->ns::combine@26:5),qual(ns@10:11->ns::combine@27:5),qual(ns@10:11->ns::combine@28:5),qual(ns@10:11->ns::combine@29:5)
+80:16-80:23  expr  'combine' -> ns::combine@29:5 spec=ex_nested@76:5 routes=qual(ns@10:11->ns::combine@26:5),qual(ns@10:11->ns::combine@27:5),qual(ns@10:11->ns::combine@28:5),qual(ns@10:11->ns::combine@29:5)
+80:24-80:25  expr  'a' -> a@78:22 in=ex_nested@76:5
+80:27-80:28  expr  'b' -> b@79:24 in=ex_nested@76:5
+80:9-80:11  operator  '+=' -> (dependent) in=ex_nested@76:5 search=operator+=:unqualified+per-instantiation(member,adl) def=0+adl
+80:9-80:11  operator  '+=' -> (builtin) spec=ex_nested@76:5 how=builtin routes=none
+83:10-83:11  expr  'n' -> n@77:7 in=ex_nested@76:5
+87:17-87:18  type  'T' -> T@86:17 in=t@87:19
+89:30-89:31  expr  't' -> t@87:19 in=ex_nested_t@87:5
+90:32-90:33  expr  't' -> t@87:19 in=ex_nested_t@87:5
+91:7-91:8  expr  'n' -> n@88:7 in=ex_nested_t@87:5
+91:12-91:14  nns  'ns' -> ns@10:11 in=ex_nested_t@87:5 routes=ord(::->ns@10:11)
+91:16-91:23  expr  'combine' -> (dependent) q=91:12 in=ex_nested_t@87:5 routes=qual(ns@10:11->ns::combine@26:5),qual(ns@10:11->ns::combine@27:5),qual(ns@10:11->ns::combine@28:5),qual(ns@10:11->ns::combine@29:5) def=4
+91:16-91:23  expr  'combine' def=ns::combine@26:5
+91:16-91:23  expr  'combine' def=ns::combine@27:5
+91:16-91:23  expr  'combine' def=ns::combine@28:5
+91:16-91:23  expr  'combine' def=ns::combine@29:5
+91:16-91:23  expr  'combine' -> ns::combine@26:5 spec=ex_nested_t<ns::A>@87:5 routes=qual(ns@10:11->ns::combine@26:5),qual(ns@10:11->ns::combine@27:5),qual(ns@10:11->ns::combine@28:5),qual(ns@10:11->ns::combine@29:5)
+91:16-91:23  expr  'combine' -> ns::combine@27:5 spec=ex_nested_t<ns::A>@87:5 routes=qual(ns@10:11->ns::combine@26:5),qual(ns@10:11->ns::combine@27:5),qual(ns@10:11->ns::combine@28:5),qual(ns@10:11->ns::combine@29:5)
+91:16-91:23  expr  'combine' -> ns::combine@28:5 spec=ex_nested_t<ns::A>@87:5 routes=qual(ns@10:11->ns::combine@26:5),qual(ns@10:11->ns::combine@27:5),qual(ns@10:11->ns::combine@28:5),qual(ns@10:11->ns::combine@29:5)
+91:16-91:23  expr  'combine' -> ns::combine@29:5 spec=ex_nested_t<ns::A>@87:5 routes=qual(ns@10:11->ns::combine@26:5),qual(ns@10:11->ns::combine@27:5),qual(ns@10:11->ns::combine@28:5),qual(ns@10:11->ns::combine@29:5)
+91:24-91:25  expr  'a' -> a@89:22 in=ex_nested_t@87:5
+91:27-91:28  expr  'b' -> b@90:24 in=ex_nested_t@87:5
+91:9-91:11  operator  '+=' -> (dependent) in=ex_nested_t@87:5 search=operator+=:unqualified+per-instantiation(member,adl) def=0+adl
+91:9-91:11  operator  '+=' -> (builtin) spec=ex_nested_t<ns::A>@87:5 how=builtin routes=none
+94:10-94:11  expr  'n' -> n@88:7 in=ex_nested_t@87:5
+100:32-100:34  nns  'ns' -> ns@10:11 in=ex_generic_lambda()::(lambda)::operator()@98:12 routes=ord(::->ns@10:11)
+100:36-100:37  type  'A' -> ns::A@11:8 q=100:32 in=ex_generic_lambda()::(lambda)::operator()@98:12 routes=qual(ns@10:11->ns::A@11:8)
+101:7-101:8  expr  'n' -> (lambda at expansion-stmt.cpp:98:12)::n@99:9 in=ex_generic_lambda()::(lambda)::operator()@98:12
+101:12-101:14  nns  'ns' -> ns@10:11 in=ex_generic_lambda()::(lambda)::operator()@98:12 routes=ord(::->ns@10:11)
+101:16-101:23  expr  'combine' -> (dependent) q=101:12 in=ex_generic_lambda()::(lambda)::operator()@98:12 routes=qual(ns@10:11->ns::combine@26:5),qual(ns@10:11->ns::combine@27:5),qual(ns@10:11->ns::combine@28:5),qual(ns@10:11->ns::combine@29:5) def=4
+101:16-101:23  expr  'combine' def=ns::combine@26:5
+101:16-101:23  expr  'combine' def=ns::combine@27:5
+101:16-101:23  expr  'combine' def=ns::combine@28:5
+101:16-101:23  expr  'combine' def=ns::combine@29:5
+101:16-101:23  expr  'combine' -> ns::combine@26:5 spec=ex_generic_lambda()::(lambda)::operator()<int>@98:12 routes=qual(ns@10:11->ns::combine@26:5),qual(ns@10:11->ns::combine@27:5),qual(ns@10:11->ns::combine@28:5),qual(ns@10:11->ns::combine@29:5)
+101:16-101:23  expr  'combine' -> ns::combine@27:5 spec=ex_generic_lambda()::(lambda)::operator()<ns::A>@98:12 routes=qual(ns@10:11->ns::combine@26:5),qual(ns@10:11->ns::combine@27:5),qual(ns@10:11->ns::combine@28:5),qual(ns@10:11->ns::combine@29:5)
+101:16-101:23  expr  'combine' -> ns::combine@28:5 spec=ex_generic_lambda()::(lambda)::operator()<int>@98:12 routes=qual(ns@10:11->ns::combine@26:5),qual(ns@10:11->ns::combine@27:5),qual(ns@10:11->ns::combine@28:5),qual(ns@10:11->ns::combine@29:5)
+101:16-101:23  expr  'combine' -> ns::combine@29:5 spec=ex_generic_lambda()::(lambda)::operator()<ns::A>@98:12 routes=qual(ns@10:11->ns::combine@26:5),qual(ns@10:11->ns::combine@27:5),qual(ns@10:11->ns::combine@28:5),qual(ns@10:11->ns::combine@29:5)
+101:24-101:25  expr  'x' -> (lambda at expansion-stmt.cpp:98:12)::x@100:24 in=ex_generic_lambda()::(lambda)::operator()@98:12
+101:27-101:28  expr  'y' -> y@98:20 in=ex_generic_lambda()::(lambda)::operator()@98:12
+101:9-101:11  operator  '+=' -> (dependent) in=ex_generic_lambda()::(lambda)::operator()@98:12 search=operator+=:unqualified+per-instantiation(member,adl) def=0+adl
+101:9-101:11  operator  '+=' -> (builtin) spec=ex_generic_lambda()::(lambda)::operator()<int>@98:12 how=builtin routes=none
+101:9-101:11  operator  '+=' -> (builtin) spec=ex_generic_lambda()::(lambda)::operator()<ns::A>@98:12 how=builtin routes=none
+103:12-103:13  expr  'n' -> (lambda at expansion-stmt.cpp:98:12)::n@99:9 in=ex_generic_lambda()::(lambda)::operator()@98:12
+105:10-105:11  expr  'g' -> g@98:8 in=ex_generic_lambda@97:5
+105:11-105:12  operator  '(' -> ex_generic_lambda()::(lambda)::operator()<int>@98:12 found=ex_generic_lambda()::(lambda)::operator()@98:12 close=105:13 in=ex_generic_lambda@97:5 how=member routes=none search=operator():member+conversions
+105:17-105:18  expr  'g' -> g@98:8 in=ex_generic_lambda@97:5
+105:19-105:21  nns  'ns' -> ns@10:11 in=ex_generic_lambda@97:5 routes=ord(::->ns@10:11)
+105:23-105:24  type  'A' -> ns::A@11:8 q=105:19 in=ex_generic_lambda@97:5 routes=qual(ns@10:11->ns::A@11:8)
+105:18-105:19  operator  '(' -> ex_generic_lambda()::(lambda)::operator()<ns::A>@98:12 found=ex_generic_lambda()::(lambda)::operator()@98:12 close=105:27 in=ex_generic_lambda@97:5 how=member routes=none search=operator():member+conversions
+108:11-108:13  expr  'ex' -> ex@37:5 in=use@108:5 adl-ns= routes=ord(::->ex@37:5)
+108:19-108:28  expr  'ex_hetero' -> ex_hetero@43:5 in=use@108:5 adl-ns= routes=ord(::->ex_hetero@43:5)
+108:33-108:44  expr  'ex_destruct' -> ex_destruct@56:5 in=use@108:5 adl-ns= routes=ord(::->ex_destruct@56:5)
+108:49-108:53  expr  'ex_t' -> ex_t<ns::A>@67:5 found=ex_t@67:5 in=use@108:5 adl-ns=ns@10:11 adl-cls=ns::A@11:8 adl-bring=ns@10:11<-ns::A@11:8 routes=ord(::->ex_t@67:5)
+108:54-108:56  nns  'ns' -> ns@10:11 in=use@108:5 routes=ord(::->ns@10:11)
+108:58-108:59  type  'A' -> ns::A@11:8 q=108:54 in=use@108:5 routes=qual(ns@10:11->ns::A@11:8)
+108:66-108:75  expr  'ex_nested' -> ex_nested@76:5 in=use@108:5 adl-ns= routes=ord(::->ex_nested@76:5)
+109:11-109:22  expr  'ex_nested_t' -> ex_nested_t<ns::A>@87:5 found=ex_nested_t@87:5 in=use@108:5 adl-ns=ns@10:11 adl-cls=ns::A@11:8 adl-bring=ns@10:11<-ns::A@11:8 routes=ord(::->ex_nested_t@87:5)
+109:23-109:25  nns  'ns' -> ns@10:11 in=use@108:5 routes=ord(::->ns@10:11)
+109:27-109:28  type  'A' -> ns::A@11:8 q=109:23 in=use@108:5 routes=qual(ns@10:11->ns::A@11:8)
+109:35-109:52  expr  'ex_generic_lambda' -> ex_generic_lambda@97:5 in=use@108:5 adl-ns= routes=ord(::->ex_generic_lambda@97:5)
+token-less  25:32  builtin-conversion -> (builtin) in=ns::adl_g@25:5 how=builtin
+token-less  49:43  builtin-conversion -> (builtin) in=ex_hetero@43:5 how=builtin
+token-less  51:15  builtin-conversion -> (builtin) in=ex_hetero@43:5 spec=ex_hetero@43:5 how=builtin
+token-less  51:24  builtin-conversion -> (builtin) in=ex_hetero@43:5 spec=ex_hetero@43:5 how=builtin
+token-less  59:24  get[0] -> (builtin) in=(anonymous)@59:24 how=builtin routes=none
+token-less  59:24  get[1] -> (builtin) in=(anonymous)@59:24 how=builtin routes=none

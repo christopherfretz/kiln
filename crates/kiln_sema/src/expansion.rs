@@ -17,7 +17,7 @@ use kiln_ast::names::DeclName;
 use kiln_ast::stmt::{ExpansionData, ExpansionForm, StmtKind};
 use kiln_ast::types::{AutoKeyword, Quals};
 use kiln_ast::{DeclHead, DeclId, ExprId, ListId, QualType, StmtId};
-use kiln_diag::DiagId;
+use kiln_diag::{DiagClass, DiagId};
 use kiln_oven::{EvalContext, EvalKind};
 use kiln_source::Loc;
 
@@ -349,10 +349,7 @@ impl Sema<'_, '_> {
         let diags = diags
             .into_iter()
             .filter(|d| {
-                Self::is_capture_error(d)
-                    || d.id().is_some_and(|id| {
-                        self.diags.severity_at(id, d.loc()) < kiln_diag::Severity::Error
-                    })
+                Self::is_capture_error(d) || d.id().is_some_and(|id| id.class() != DiagClass::Error)
             })
             .collect();
         crate::subst_failed::Stash { diags, serial }
@@ -386,7 +383,7 @@ impl Sema<'_, '_> {
         let attempt = |s: &mut Self, bind: RangeBind| {
             let tl = s.token_less_rollback_mark();
             let (r, stash) = s.capturing(|s| f(s, bind));
-            let r = r.filter(|_| !s.stash_has_error(&stash));
+            let r = r.filter(|_| !stash.has_error());
             if r.is_none() {
                 s.rollback_token_less(tl);
             }
@@ -467,7 +464,7 @@ impl Sema<'_, '_> {
             s.note_expansion_uses(e);
             s.init_expansion_var(range, e, range_loc, DiagId::sema_for_range_deduction_failure)
         });
-        let ok = ok && !self.stash_has_error(&stash);
+        let ok = ok && !stash.has_error();
         if !ok {
             // A local of an enclosing function the lambda did not
             // capture: one error for one mistake. `__range` is invalid,
@@ -499,7 +496,7 @@ impl Sema<'_, '_> {
         let er = self.build_decl_ref(range, colon);
         let (ok, stash) =
             self.capturing(|s| s.expansion_begin_end(br, er, range_ty, (begin, end), colon));
-        let ok = ok && !self.stash_has_error(&stash);
+        let ok = ok && !stash.has_error();
         self.release(stash, Vec::new());
         if !ok || [begin, end].iter().any(|&v| self.ast.decls.get(v).has(DeclFlags::INVALID)) {
             return None;
@@ -707,7 +704,7 @@ impl Sema<'_, '_> {
             }
             Some(OnePass::Capped)
         });
-        if r.is_none() || self.stash_has_error(&stash) {
+        if r.is_none() || stash.has_error() {
             self.rollback_token_less(tl);
             return None;
         }
@@ -987,7 +984,7 @@ impl Sema<'_, '_> {
                 let n = s.eval_int(d, EvalContext::new(EvalKind::Other, colon)).ok()?;
                 u64::try_from(n).ok()
             });
-            if r.is_some() && !self.stash_has_error(&stash) {
+            if r.is_some() && !stash.has_error() {
                 self.release(stash, Vec::new());
                 return r;
             }
@@ -1212,7 +1209,7 @@ impl Substituter<'_, '_, '_> {
             match pat {
                 Some(p) => {
                     let ellipsis = self.sema.ast.exprs.get(x).loc();
-                    match self.expand_pattern_at(Some(ellipsis), |s| s.init_list(p))? {
+                    match self.expand_expr_pattern(p, Some(ellipsis), false, |s| s.init_list(p))? {
                         Expansion::Elements(ls) => {
                             out.extend(ls.iter().map(|l| self.sema.dependent_init_list(l)));
                         }
@@ -1360,6 +1357,26 @@ impl Substituter<'_, '_, '_> {
                 .find(|fr| fr.entity == f)
                 .map(|fr| fr.subst_locals.len())
         });
+        // An expansion statement in a non-template function expands its
+        // synthetic pattern outside any template instantiation frame; key
+        // the per-expansion resolutions to the enclosing function
+        // (spec/ast.md §18.9.2, WP-4313).
+        let inst_depth = self.sema.inst.stack.len() as u32;
+        let wkey = (self.sema.records_written_refs()
+            && self.sema.ast.written_refs.spec_key().is_none()
+            && self.sema.alias_guide_scope.is_none()
+            && self.sema.inst.stack.frames.iter().all(|fr| {
+                matches!(
+                    fr.kind,
+                    crate::templ::stack::FrameKind::LambdaSubstitution
+                        | crate::templ::stack::FrameKind::BindingInit
+                        | crate::templ::stack::FrameKind::RequirementInstantiation
+                )
+            }))
+        .then(|| {
+            let owner = active_fn.unwrap_or_else(|| self.sema.written_holder_ctx());
+            self.sema.ast.written_refs.set_spec_key(Some((inst_depth, owner)))
+        });
         let mut child = Substituter::new(&mut *self.sema, &args);
         child.locals.clone_from(&self.locals);
         child.pairs.clone_from(&self.pairs);
@@ -1393,6 +1410,9 @@ impl Substituter<'_, '_, '_> {
         let failed_init_use = child.failed_init_use;
         let failed_locals = std::mem::take(&mut child.failed_locals);
         drop(child);
+        if let Some(prev) = wkey {
+            self.sema.ast.written_refs.set_spec_key(prev);
+        }
         if let (Some(f), Some(mark)) = (active_fn, locals_mark)
             && let Some(fr) = self.sema.inst.stack.frames.iter_mut().rev().find(|fr| fr.entity == f)
         {

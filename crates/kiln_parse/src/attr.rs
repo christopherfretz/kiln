@@ -150,6 +150,9 @@ fn takes_expr_args(name: &str) -> bool {
             | "swift_async_context"
             | "swift_error_result"
             | "swift_indirect_result"
+            // clang `ErrorAttr`'s message (WP-4308).
+            | "error"
+            | "warning"
     ) || kiln_ast::attr::CC_ATTR_SPELLINGS.contains(&n)
         || class_b_takes_expr_args(n)
 }
@@ -279,7 +282,9 @@ fn string_literal_arg(name: &str, i: usize) -> bool {
         | "function_return"
         | "alias"
         | "ifunc"
-        | "weakref" => i == 0,
+        | "weakref"
+        | "error"
+        | "warning" => i == 0,
         // The messages of `enable_if` and `diagnose_if` (and the
         // latter's kind).
         "enable_if" => i == 1,
@@ -704,6 +709,20 @@ impl Parser<'_, '_> {
         }
     }
 
+    /// [`Parser::parse_gnu_attr_seq`] leaving deferred events after the final
+    /// `)` pending until the caller flushes them (used for trailing attributes
+    /// on an outermost class definition before complete-class replay).
+    pub(crate) fn parse_gnu_attr_seq_deferring(&mut self, out: &mut Vec<AttrId>) {
+        let mut first = true;
+        while self.at_kw(Kw::Attribute) {
+            if !first {
+                self.handle_pending_events();
+            }
+            first = false;
+            self.parse_gnu_attributes_inner(out, None, true);
+        }
+    }
+
     /// True at any attribute-specifier.
     pub(crate) fn at_attr(&self) -> bool {
         self.at_cxx11_attr() || matches!(self.kw(), Some(Kw::Alignas | Kw::Attribute))
@@ -1101,6 +1120,15 @@ impl Parser<'_, '_> {
                 // at its name when it has an argument list.
                 loc = name_loc;
                 self.parse_gsl_type_arg()
+            } else if clang_assume
+                && self.at(Punct::LParen)
+                && kiln_ast::attr::normalize_attr_name(&text) == "availability"
+            {
+                // clang `ParseAvailabilityAttribute` (WP-4306): the
+                // attribute starts at its name.
+                loc = name_loc;
+                let open = self.bump().span.lo;
+                self.parse_availability_args(open)
             } else if let Some(clause) = self.at(Punct::LParen).then(|| {
                 let sc = scope.map(|s| self.s.ast.symbols().as_str(s));
                 std_arg_clause(&text, sc, self.s.is_c(), self.std)
@@ -1254,6 +1282,15 @@ impl Parser<'_, '_> {
 
     /// [`Parser::parse_gnu_attributes`] after declarator `decl`, if any.
     fn parse_gnu_attributes_in(&mut self, out: &mut Vec<AttrId>, decl: Option<&Declarator>) {
+        self.parse_gnu_attributes_inner(out, decl, false);
+    }
+
+    fn parse_gnu_attributes_inner(
+        &mut self,
+        out: &mut Vec<AttrId>,
+        decl: Option<&Declarator>,
+        defer_after_close: bool,
+    ) {
         let record_clauses = self.s.ast.clause_extents.is_on();
         let kw_loc = self.bump().span.lo;
         if self.expect(Punct::LParen).is_none() {
@@ -1336,8 +1373,10 @@ impl Parser<'_, '_> {
         // StopAtSemi)`, once per `)`: "expected ')'" after the previous
         // token, without a "to match this '('" note (WP-878); both are
         // reported when both are missing, even at one location.
-        for _ in 0..2 {
-            if self.eat(Punct::RParen).is_none() {
+        for i in 0..2 {
+            if defer_after_close && i == 1 && self.at(Punct::RParen) {
+                self.bump_deferring_events();
+            } else if self.eat(Punct::RParen).is_none() {
                 let d = self
                     .s
                     .diag(DiagId::parse_expected, self.expected_loc())
@@ -1374,11 +1413,12 @@ impl Parser<'_, '_> {
     /// now or, in a class's member-specification, once the class is
     /// complete, as clang parses them.
     fn note_tsa_args(&mut self) {
-        let mut toks = Vec::new();
-        self.take_into(&mut toks);
-        self.capture_until(&[Punct::RParen], &mut toks, false, true);
-        let end = toks.last().map_or(self.loc(), |t| t.span.hi);
-        let toks = crate::class::LateToks { toks, end };
+        let (buf, ()) = self.capture_tokens(|p, out| {
+            p.take_into(out);
+            p.capture_until(&[Punct::RParen], out, false, true);
+        });
+        let end = buf.toks.last().map_or(self.loc(), |t| t.span.hi);
+        let toks = buf.finish(end);
         if let Some(c) = self.late.last_mut()
             && self.s.context() == c.record
         {
@@ -1395,7 +1435,7 @@ impl Parser<'_, '_> {
     /// is remembered (nothing instantiates them), and the attribute keeps
     /// no argument.
     pub(crate) fn replay_tsa_args(&mut self, toks: crate::class::LateToks) {
-        self.begin_replay(toks.toks, toks.end);
+        self.begin_replay_late(toks);
         self.s.diags.hold();
         let from = self.s.diags.held_len();
         self.s.enter_unevaluated();
@@ -1456,6 +1496,9 @@ impl Parser<'_, '_> {
         }
         let Some(open) = self.eat(Punct::LParen) else { return Some(Vec::new()) };
         let text = self.s.ast.symbols().as_str(name).to_owned();
+        if kiln_ast::attr::normalize_attr_name(&text) == "availability" {
+            return self.parse_availability_args(open);
+        }
         if !takes_expr_args(&text) {
             self.skip_until(&[Punct::RParen], false, true);
             return Some(Vec::new());

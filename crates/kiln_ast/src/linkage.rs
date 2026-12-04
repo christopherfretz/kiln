@@ -692,7 +692,11 @@ struct LinkageWalk<'a> {
     type_memo: FxHashMap<QualType, Memo<Linkage>>,
     tag_memo: FxHashMap<DeclId, Memo<Linkage>>,
     ent_memo: FxHashMap<DeclId, Memo<Linkage>>,
+    value_memo: FxHashMap<ConstValueId, Memo<Linkage>>,
+    refl_memo: FxHashMap<ReflectionId, Memo<Linkage>>,
     saw_cycle: bool,
+    #[cfg(test)]
+    value_visits: usize,
 }
 
 impl<'a> LinkageWalk<'a> {
@@ -703,7 +707,11 @@ impl<'a> LinkageWalk<'a> {
             type_memo: FxHashMap::default(),
             tag_memo: FxHashMap::default(),
             ent_memo: FxHashMap::default(),
+            value_memo: FxHashMap::default(),
+            refl_memo: FxHashMap::default(),
             saw_cycle: false,
+            #[cfg(test)]
+            value_visits: 0,
         }
     }
 
@@ -1243,6 +1251,31 @@ impl<'a> LinkageWalk<'a> {
 
     /// Weakest linkage named by reflection `id`.
     fn reflection_linkage(&mut self, id: ReflectionId) -> Linkage {
+        if id == ReflectionId::NULL {
+            return Linkage::External;
+        }
+        match self.refl_memo.get(&id).copied() {
+            Some(Memo::Done(r)) => return r,
+            Some(Memo::InProgress) => {
+                self.saw_cycle = true;
+                return Linkage::External;
+            }
+            None => {}
+        }
+        let prev_cycle = self.saw_cycle;
+        self.saw_cycle = false;
+        self.refl_memo.insert(id, Memo::InProgress);
+        let r = self.compute_reflection_linkage(id);
+        if self.saw_cycle {
+            self.refl_memo.remove(&id);
+        } else {
+            self.refl_memo.insert(id, Memo::Done(r));
+            self.saw_cycle = prev_cycle;
+        }
+        r
+    }
+
+    fn compute_reflection_linkage(&mut self, id: ReflectionId) -> Linkage {
         let ast = self.ast;
         match ast.reflections.get(id) {
             Reflectee::Null => Linkage::External,
@@ -1290,7 +1323,7 @@ impl<'a> LinkageWalk<'a> {
                     }
                     l
                 }
-                // Matches `kiln_abi::mangle::reflect::reflection_externally_visible`
+                // Matches `kiln_abi::mangle::reflect::reflection_externally_visible_in`
                 // (emits TU-local `ds_<id>_` when no DMS description is attached).
                 None => Linkage::Internal,
             },
@@ -1302,6 +1335,50 @@ impl<'a> LinkageWalk<'a> {
     /// pointers, references, member pointers, reflections, and aggregate
     /// relocations).
     fn value_linkage(&mut self, value: ConstValueId) -> Linkage {
+        let ast = self.ast;
+        match ast.consts.get(value) {
+            ConstValue::Scalar(Scalar::Pointer {
+                base:
+                    PtrBase::StringLit { .. }
+                    | PtrBase::Label { .. }
+                    | PtrBase::LabelDiff { .. }
+                    | PtrBase::Absolute,
+                ..
+            }) => return Linkage::Internal,
+            ConstValue::Scalar(
+                Scalar::Int { .. }
+                | Scalar::Bool { .. }
+                | Scalar::Float { .. }
+                | Scalar::Null { .. },
+            ) => return Linkage::External,
+            _ => {}
+        }
+        match self.value_memo.get(&value).copied() {
+            Some(Memo::Done(r)) => return r,
+            Some(Memo::InProgress) => {
+                self.saw_cycle = true;
+                return Linkage::External;
+            }
+            None => {}
+        }
+        let prev_cycle = self.saw_cycle;
+        self.saw_cycle = false;
+        self.value_memo.insert(value, Memo::InProgress);
+        let r = self.compute_value_linkage(value);
+        if self.saw_cycle {
+            self.value_memo.remove(&value);
+        } else {
+            self.value_memo.insert(value, Memo::Done(r));
+            self.saw_cycle = prev_cycle;
+        }
+        r
+    }
+
+    fn compute_value_linkage(&mut self, value: ConstValueId) -> Linkage {
+        #[cfg(test)]
+        {
+            self.value_visits += 1;
+        }
         let ast = self.ast;
         match ast.consts.get(value) {
             ConstValue::Scalar(Scalar::Pointer { base, .. }) => match base {
@@ -1340,7 +1417,11 @@ struct TuLocalWalk<'a> {
     ast: &'a Ast,
     decl_memo: FxHashMap<DeclId, Memo<Option<bool>>>,
     type_memo: FxHashMap<(QualType, bool), Memo<Option<bool>>>,
+    value_memo: FxHashMap<ConstValueId, Memo<Option<bool>>>,
+    refl_memo: FxHashMap<ReflectionId, Memo<Option<bool>>>,
     saw_cycle: bool,
+    #[cfg(test)]
+    value_visits: usize,
 }
 
 impl<'a> TuLocalWalk<'a> {
@@ -1349,7 +1430,11 @@ impl<'a> TuLocalWalk<'a> {
             ast,
             decl_memo: FxHashMap::default(),
             type_memo: FxHashMap::default(),
+            value_memo: FxHashMap::default(),
+            refl_memo: FxHashMap::default(),
             saw_cycle: false,
+            #[cfg(test)]
+            value_visits: 0,
         }
     }
 
@@ -1767,6 +1852,31 @@ impl<'a> TuLocalWalk<'a> {
 
     /// [basic.link]/16.3: TU-locality of a reflection value.
     fn reflection(&mut self, id: ReflectionId) -> Option<bool> {
+        if id == ReflectionId::NULL {
+            return Some(false);
+        }
+        match self.refl_memo.get(&id).copied() {
+            Some(Memo::Done(r)) => return r,
+            Some(Memo::InProgress) => {
+                self.saw_cycle = true;
+                return None;
+            }
+            None => {}
+        }
+        let prev_cycle = self.saw_cycle;
+        self.saw_cycle = false;
+        self.refl_memo.insert(id, Memo::InProgress);
+        let r = self.compute_reflection(id);
+        if self.saw_cycle {
+            self.refl_memo.remove(&id);
+        } else {
+            self.refl_memo.insert(id, Memo::Done(r));
+            self.saw_cycle = prev_cycle;
+        }
+        r
+    }
+
+    fn compute_reflection(&mut self, id: ReflectionId) -> Option<bool> {
         let ast = self.ast;
         match ast.reflections.get(id) {
             Reflectee::Null => Some(false),
@@ -1837,6 +1947,50 @@ impl<'a> TuLocalWalk<'a> {
     fn value(&mut self, value: ConstValueId) -> Option<bool> {
         let ast = self.ast;
         match ast.consts.get(value) {
+            ConstValue::Scalar(Scalar::Pointer {
+                base:
+                    PtrBase::StringLit { .. }
+                    | PtrBase::Label { .. }
+                    | PtrBase::LabelDiff { .. }
+                    | PtrBase::Absolute,
+                ..
+            }) => return Some(true),
+            ConstValue::Scalar(
+                Scalar::Int { .. }
+                | Scalar::Bool { .. }
+                | Scalar::Float { .. }
+                | Scalar::Null { .. },
+            ) => return Some(false),
+            _ => {}
+        }
+        match self.value_memo.get(&value).copied() {
+            Some(Memo::Done(r)) => return r,
+            Some(Memo::InProgress) => {
+                self.saw_cycle = true;
+                return None;
+            }
+            None => {}
+        }
+        let prev_cycle = self.saw_cycle;
+        self.saw_cycle = false;
+        self.value_memo.insert(value, Memo::InProgress);
+        let r = self.compute_value(value);
+        if self.saw_cycle {
+            self.value_memo.remove(&value);
+        } else {
+            self.value_memo.insert(value, Memo::Done(r));
+            self.saw_cycle = prev_cycle;
+        }
+        r
+    }
+
+    fn compute_value(&mut self, value: ConstValueId) -> Option<bool> {
+        #[cfg(test)]
+        {
+            self.value_visits += 1;
+        }
+        let ast = self.ast;
+        match ast.consts.get(value) {
             ConstValue::Scalar(Scalar::Pointer { base, .. }) => match base {
                 PtrBase::Decl(d) | PtrBase::Function(d) => self.decl(d),
                 PtrBase::Temporary(t) => {
@@ -1901,6 +2055,7 @@ fn fn_shares_local_linkage(ast: &Ast, f: DeclId) -> bool {
     match ast.templ_link(first).get() {
         Some((TemplLinkKind::MemberOfSpecialization, i)) => {
             ast.templates.member_spec(i).is_some_and(|m| m.kind != SpecKind::ExplicitSpecialization)
+                && !ast.has_written_out_of_class_member_def(first)
         }
         Some((TemplLinkKind::Specialization, _)) => ast.spec_info(first).is_some_and(|(_, s)| {
             matches!(
@@ -1908,8 +2063,212 @@ fn fn_shares_local_linkage(ast: &Ast, f: DeclId) -> bool {
                 SpecKind::ImplicitInstantiation
                     | SpecKind::ExplicitInstantiationDeclaration
                     | SpecKind::ExplicitInstantiationDefinition
-            )
+            ) || ast.class_scope_specialization_pattern(first).is_some()
         }),
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use kiln_source::Loc;
+    use kiln_source::symbol::Interner;
+
+    use super::*;
+    use crate::builder::{AstBuilder, DeclHead};
+    use crate::consts::{ByteImage, Reloc, UnionPath};
+    use crate::decl::VarSpec;
+    use crate::names::DeclName;
+    use crate::types::{TargetTypes, TypeContext};
+
+    fn new_ast() -> (Ast, Arc<Interner>) {
+        let interner = Arc::new(Interner::new());
+        let ast = Ast::new(Arc::clone(&interner), TypeContext::new(TargetTypes::default()));
+        (ast, interner)
+    }
+
+    fn ptr_scalar(ast: &mut Ast, ty: QualType, base: PtrBase) -> ConstValueId {
+        ast.consts
+            .push_scalar(Scalar::Pointer {
+                ty,
+                base,
+                offset: 0,
+                designated: None,
+                past: false,
+                unions: UnionPath::NONE,
+            })
+            .expect("push pointer scalar")
+    }
+
+    fn pair_agg(
+        ast: &mut Ast,
+        arr_ty: QualType,
+        left: ConstValueId,
+        right: ConstValueId,
+    ) -> ConstValueId {
+        let bytes = [0u8; 16];
+        let relocs = [Reloc { at: 0, value: left }, Reloc { at: 8, value: right }];
+        ast.consts
+            .push_aggregate(ByteImage {
+                ty: arr_ty,
+                bytes: &bytes,
+                relocs: &relocs,
+                padding: &[],
+                unions: &[],
+            })
+            .expect("push pair aggregate")
+    }
+
+    /// WP-4286: a 30-level shared `ConstValue::Aggregate` / `PtrBase::Const` DAG
+    /// (the `reflect_constant_array` chain shape) must be visited in linear time
+    /// by both `LinkageWalk::value_linkage` and `TuLocalWalk::value`, never `2^30`.
+    #[test]
+    fn value_linkage_and_tu_local_memoize_shared_const_dag() {
+        const DEPTH: usize = 30;
+        let (mut ast, interner) = new_ast();
+        let tu = ast.tu;
+        let name = |s: &str| DeclName::ident(interner.intern(s));
+
+        let void_ptr = ast.types.pointer_to(QualType::new(QualType::VOID.ty(), 1));
+        let ptr_ptr = ast.types.pointer_to(QualType::new(void_ptr.ty(), 1));
+        let arr2_void_ptr = ast.types.constant_array(void_ptr, 2, None);
+        let arr2_int = ast.types.constant_array(QualType::INT, 2, None);
+
+        // 1. External leaf: `constexpr int a0[] = {1, 0};`
+        let leaf_ext = ast
+            .consts
+            .push_aggregate(ByteImage {
+                ty: arr2_int,
+                bytes: &[1, 0, 0, 0, 0, 0, 0, 0],
+                relocs: &[],
+                padding: &[],
+                unions: &[],
+            })
+            .expect("push external leaf");
+        let mut p = ptr_scalar(&mut ast, void_ptr, PtrBase::Const(leaf_ext));
+        for _ in 0..DEPTH {
+            let agg = pair_agg(&mut ast, arr2_void_ptr, p, p);
+            p = ptr_scalar(&mut ast, ptr_ptr, PtrBase::Const(agg));
+        }
+
+        let mut lw = LinkageWalk::new(&ast);
+        assert_eq!(lw.value_linkage(p), Linkage::External);
+        assert!(
+            lw.value_visits <= 2 * DEPTH + 4,
+            "expected linear visits for external DAG, got {}",
+            lw.value_visits
+        );
+
+        let mut tw = TuLocalWalk::new(&ast);
+        assert_eq!(tw.value(p), Some(false));
+        assert!(
+            tw.value_visits <= 2 * DEPTH + 4,
+            "expected linear TU-local visits for external DAG, got {}",
+            tw.value_visits
+        );
+
+        // 2. Internal leaf via `PtrBase::Temporary` (extending `static` vs external var).
+        let static_var = AstBuilder::new(&mut ast).var(
+            DeclHead::new(tu, name("s"), Loc::INVALID),
+            QualType::INT,
+            VarSpec::default().with_storage(VarStorage::Static),
+            None,
+        );
+        let ext_var = AstBuilder::new(&mut ast).var(
+            DeclHead::new(tu, name("e"), Loc::INVALID),
+            QualType::INT,
+            VarSpec::default(),
+            None,
+        );
+        let static_tmp = AstBuilder::new(&mut ast).lifetime_extended_temporary(
+            static_var,
+            0,
+            QualType::INT,
+            Loc::INVALID,
+        );
+        let ext_tmp = AstBuilder::new(&mut ast).lifetime_extended_temporary(
+            ext_var,
+            0,
+            QualType::INT,
+            Loc::INVALID,
+        );
+
+        // Build a 30-level DAG whose left branch is external and right branch reaches
+        // the `static` temporary at the bottom: without memoization the external
+        // left sub-DAG would be traversed exponentially before reaching the right leaf.
+        let ext_tmp_ptr = ptr_scalar(&mut ast, void_ptr, PtrBase::Temporary(ext_tmp));
+        let static_tmp_ptr = ptr_scalar(&mut ast, void_ptr, PtrBase::Temporary(static_tmp));
+        let mut ext_chain = ext_tmp_ptr;
+        for _ in 0..DEPTH {
+            let agg = pair_agg(&mut ast, arr2_void_ptr, ext_chain, ext_chain);
+            ext_chain = ptr_scalar(&mut ast, ptr_ptr, PtrBase::Const(agg));
+        }
+        let mixed_top = pair_agg(&mut ast, arr2_void_ptr, ext_chain, static_tmp_ptr);
+
+        let mut lw2 = LinkageWalk::new(&ast);
+        assert_eq!(lw2.value_linkage(mixed_top), Linkage::Internal);
+        assert!(
+            lw2.value_visits <= 2 * DEPTH + 6,
+            "expected linear visits for mixed temp DAG, got {}",
+            lw2.value_visits
+        );
+
+        let mut tw2 = TuLocalWalk::new(&ast);
+        assert_eq!(tw2.value(mixed_top), Some(true));
+        assert!(
+            tw2.value_visits <= 2 * DEPTH + 6,
+            "expected linear TU-local visits for mixed temp DAG, got {}",
+            tw2.value_visits
+        );
+    }
+
+    /// WP-4286: shared `TemplateParamObject` DAG must be visited in linear time
+    /// by both `LinkageWalk` and `TuLocalWalk`.
+    #[test]
+    fn value_linkage_and_tu_local_memoize_shared_tpo_dag() {
+        const DEPTH: usize = 30;
+        let (mut ast, _interner) = new_ast();
+
+        let void_ptr = ast.types.pointer_to(QualType::new(QualType::VOID.ty(), 1));
+        let arr2_void_ptr = ast.types.constant_array(void_ptr, 2, None);
+
+        let leaf_agg = ast
+            .consts
+            .push_aggregate(ByteImage {
+                ty: arr2_void_ptr,
+                bytes: &[0u8; 16],
+                relocs: &[],
+                padding: &[],
+                unions: &[],
+            })
+            .expect("push leaf agg");
+        let mut cur_tpo = AstBuilder::new(&mut ast).template_param_object(arr2_void_ptr, leaf_agg);
+
+        for _ in 0..DEPTH {
+            let p = ptr_scalar(&mut ast, void_ptr, PtrBase::Decl(cur_tpo));
+            let agg = pair_agg(&mut ast, arr2_void_ptr, p, p);
+            cur_tpo = AstBuilder::new(&mut ast).template_param_object(arr2_void_ptr, agg);
+        }
+
+        assert_eq!(ast.linkage(cur_tpo), Linkage::External);
+        assert_eq!(ast.is_tu_local(cur_tpo), Some(false));
+
+        let mut lw = LinkageWalk::new(&ast);
+        assert_eq!(lw.entity_ref_linkage(cur_tpo), Linkage::External);
+        assert!(
+            lw.value_visits <= 2 * DEPTH + 4,
+            "expected linear visits for TPO DAG, got {}",
+            lw.value_visits
+        );
+
+        let mut tw = TuLocalWalk::new(&ast);
+        assert_eq!(tw.decl(cur_tpo), Some(false));
+        assert!(
+            tw.value_visits <= 2 * DEPTH + 4,
+            "expected linear TU-local visits for TPO DAG, got {}",
+            tw.value_visits
+        );
     }
 }
