@@ -8497,6 +8497,50 @@ int call() {
     );
 }
 
+/// The specialization records the friend declaration's own occurrence
+/// in either namespace opening, independently of the key mode (WP-4375).
+#[test]
+fn friend_trailing_return_rows_across_namespace_openings() {
+    const DEP: &str = include_str!(
+        "../../../tests/conformance/written_refs/Inputs/spec-redecl-friend-namespace.h"
+    );
+    let forms = [
+        (
+            "unqualified.cpp",
+            include_str!(
+                "../../../tests/conformance/written_refs/spec-redecl-friend-namespace-unqualified.cpp"
+            ),
+        ),
+        (
+            "qualified.cpp",
+            include_str!(
+                "../../../tests/conformance/written_refs/spec-redecl-friend-namespace-qualified.cpp"
+            ),
+        ),
+    ];
+    for (name, src) in forms {
+        let src = src.replacen("#include \"Inputs/spec-redecl-friend-namespace.h\"", DEP, 1);
+        let field_line = src.lines().position(|line| line.contains("int secret = 1")).unwrap();
+        let (ast, sm, dump) = parse_written_refs_keys_parity(name, &src);
+        let t = &ast.written_refs;
+        let entries: Vec<_> = t
+            .iter()
+            .filter(|(_, r)| r.role == RefRole::Member && sm.span_text(r.range) == Some("secret"))
+            .collect();
+        assert_eq!(entries.len(), 3, "{name}: definition, body and friend occurrences\n{dump}");
+        let mut spec = None;
+        for (id, _) in entries {
+            let rows: Vec<_> = t.specs_of(id).map(|(_, row)| row).collect();
+            let [row] = rows.as_slice() else {
+                panic!("{name}: expected one row for {id:?}\n{dump}")
+            };
+            let field = ast.decls.get(row.entity.expect("resolved private member"));
+            assert_eq!(line_col(&sm, field.loc()).0 as usize, field_line + 1, "{name}\n{dump}");
+            assert!(spec.replace(row.spec).is_none_or(|prev| prev == row.spec), "{name}\n{dump}");
+        }
+    }
+}
+
 /// WP-4147 (origin WP-3919): constructor mem-initializers naming dependent
 /// bases register their pattern nodes in `resolve_written_mem_init` and
 /// substitute under `WrittenScope::after(info.loc)` in `mem_initializer_one`,
