@@ -1934,6 +1934,18 @@ impl<'a, 'b> Mangler<'a, 'b> {
         Some((s.template, s.args))
     }
 
+    /// The template and arguments of `d` when it is a template
+    /// specialization or partial specialization (clang's `isTemplate`
+    /// treats `ClassTemplatePartialSpecializationDecl` as a specialization
+    /// of its primary template with its pattern arguments; WP-4383).
+    fn spec_or_partial_of(&self, d: DeclId) -> Option<(DeclId, ArgListId)> {
+        if let Some(s) = self.spec_of(d) {
+            return Some(s);
+        }
+        let (_, p) = self.ast.partial_spec_info(d)?;
+        Some((p.template, p.args))
+    }
+
     fn is_std(&self, ns: DeclId) -> bool {
         self.ast.decls.get(ns).kind() == DeclKind::Namespace
             && decl_name(self.ast, ns) == "std"
@@ -2592,7 +2604,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
         if self.try_sub(key) {
             return;
         }
-        if let Some((t, args)) = self.spec_of(c) {
+        if let Some((t, args)) = self.spec_or_partial_of(c) {
             // A variable template specialization: <template-prefix>
             // <template-args> (clang `mangleClosurePrefix`).
             self.template_prefix(t, stop, Structor::Complete);
@@ -2622,7 +2634,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
         let at_top = parent.is_none_or(|p| {
             Some(p) == stop || self.ast.decls.get(p).kind() == DeclKind::TranslationUnit
         });
-        let spec = self.spec_of(d);
+        let spec = self.spec_or_partial_of(d);
         let member_like = spec.is_some_and(|(t, _)| self.member_like_spec(t));
         if !member_like && (at_top || parent.is_some_and(|p| self.is_std(p))) {
             // <unscoped-name> / <unscoped-template-name> <template-args>
@@ -2723,7 +2735,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
         if self.try_sub(key) {
             return;
         }
-        if let Some((t, args)) = self.spec_of(dc) {
+        if let Some((t, args)) = self.spec_or_partial_of(dc) {
             self.template_prefix(t, stop, Structor::Complete);
             self.template_args(args);
         } else {

@@ -8,6 +8,30 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4383, WP-4385)
+
+- Class-template partial-specialization requires-clause lambda mangling (`WP-4383`):
+  - `Mangler::spec_or_partial_of` in `crates/kiln_abi/src/mangle.rs` now treats
+    `ClassTemplatePartialSpecialization` declarations as specializations of
+    their primary template with their pattern arguments in `prefix`, `name_in`,
+    and `closure_prefix`, so lambdas (and nested classes) in a partial
+    specialization's requires-clause mangle with `<template-prefix>
+    <template-args>` (`NS_IT_iEUlvE_E`) instead of the bare class name (`N2TS`).
+  - `Sema::is_dependent_decl_context` and `Sema::lambda_numbering_context` in
+    `crates/kiln_sema/src/lambda/mod.rs` now recognize `partial_spec_info` and
+    number class-scope lambdas (such as requires-clauses and `static_assert`s)
+    in dependent `CXXRecord` contexts, matching clang 19 and 22 across primary
+    templates, partial specializations, nested classes, and explicit
+    specializations.
+- Injected-class-name unresolved qualifier mangling (`WP-4385`):
+  - `Mangler::unresolved_type_or_simple_id` in `crates/kiln_abi/src/mangle/dep.rs`
+    now handles `TypeView::InjectedClassName` as a simple-id (the bare record
+    name), so `O::template In<int>::Q` in a constraint mangles as
+    `sr1O2InIiEE1Q` instead of `sr1OIT_E2InIiEE1Q` while explicit template-ids
+    (`O<T>::template In<int>::Q`) keep their template arguments.
+  - Added differential mangling probes `tests/mangle/lambda_partial_spec_requires.cpp`
+    and `tests/mangle/injected_class_unresolved_qualifier.cpp`. No PCH/BMI format change.
+
 ### Fixed (WP-4255, WP-4256)
 
 - Partial-specialization template template parameter checks (`WP-4255`):

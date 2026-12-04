@@ -1889,6 +1889,19 @@ impl Mangler<'_, '_> {
                 self.symbol(s);
                 return Some(false);
             }
+            // An injected-class-name written without template arguments
+            // (`O::template In<int>::Q` inside `O<T>`) is a simple-id:
+            // clang's `mangleUnresolvedTypeOrSimpleId` writes the bare
+            // record name (`sr1O2InIiEE1Q`), not the specialization's
+            // template arguments (`sr1OIT_E2InIiEE1Q`, WP-4385).
+            TypeView::InjectedClassName { pattern, .. } => {
+                let DeclNameView::Identifier(s) = ast.names.view(ast.decls.get(pattern).name())
+                else {
+                    return None;
+                };
+                self.symbol(s);
+                return Some(false);
+            }
             TypeView::Using { .. } => {
                 return self
                     .unresolved_type_or_simple_id(ast.types.desugar_once(written), recursive);
