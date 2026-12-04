@@ -2702,6 +2702,8 @@ GCC 16.1 checks enclosure against the namespace written in the qualifier.
 An explicit class instantiation through that parent still gives `QualifierUnstable`.
 These checks apply to both direct ownership and ownership through inline
 namespaces (WP-4404).
+For a qualifier component of a template directive, the query also checks
+the complete proposed name for the same portability refusals (WP-4427).
 
 Dependent names, class-member paths, and source forms without sufficient lookup
 evidence are refused. A recorded associated set can affect a call even

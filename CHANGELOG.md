@@ -106,6 +106,11 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 - A textual include after named-module replay reads the live header.
   The replay retains the recorded bytes for its own declarations.
 
+### Fixed (WP-4427)
+
+- Apply template-directive GCC portability refusals to queries on qualifier
+  components as well as queries on the declared name.
+
 ### Fixed (WP-4404)
 
 - Exact namespace respelling accepts kept unqualified partial
