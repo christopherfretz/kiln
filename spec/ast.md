@@ -6998,6 +6998,19 @@ instantiation stack (§8.4) from the innermost frame:
   template of a class template partial specialization
   (`PS<char, int>::g<...>`);
 
+- an expansion statement (`template for`, [stmt.expand], WP-4313): inside a
+  template instantiation (function template, member function of a class
+  template specialization, generic lambda's call operator) each element's
+  expansion already runs under that instantiation's frame, so dependent
+  operators, calls, members, and nested types in the pattern body record
+  their `SpecRef` rows (one per distinct resolution across elements) under
+  that specialization; inside a non-template function (including an
+  explicit specialization or non-generic lambda), where expansion runs
+  outside any template instantiation frame, `Substituter::expansion_element`
+  sets `spec_key` to the enclosing function at the current frame depth so
+  each element's resolutions are keyed to that function (zero `spec-miss`),
+  while nested template instantiations, concepts, partial specializations,
+  and generic lambdas inside the body keep their own keys (`expansion-stmt.cpp`);
 - a name in a constraint, resolved by satisfaction
   ([temp.constr.atomic]/3: the atomic constraint's expression
   substituted with the satisfying arguments; [temp.constr.sat]): the

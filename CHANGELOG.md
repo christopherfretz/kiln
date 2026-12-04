@@ -8,6 +8,18 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4313)
+
+- Key per-expansion written-reference `SpecRef` rows of an expansion statement
+  (`template for`, [stmt.expand]) inside a non-template function (including
+  non-generic lambdas and explicit specializations) to the enclosing function
+  via `WrittenRefs::set_spec_key` during `Substituter::expansion_element`
+  (`spec/ast.md` §18.9.2), eliminating false `spec-miss` on `(translation unit)`
+  and recording real per-iteration operator, call, member, and dependent-type
+  resolutions with keys-on/keys-off `specs()` parity and PCH/BMI round-trip
+  carriage while keeping nested template, concept, partial-specialization, and
+  generic-lambda keys isolated. No PCH/BMI format change.
+
 ### Added (WP-4245)
 
 - Substitution-key completeness accounts, stage 1 (`spec/ast.md` §18.14.11):
