@@ -8,6 +8,26 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4380)
+
+- Function template partial ordering with dependent `noexcept` (`WP-4380`):
+  - `Sema::mark_used_type` now traverses `TypeView::Function` exception
+    specifications (`DependentNoexcept`, `NoexceptExpr`, `Dynamic`), so
+    template parameters referenced only in a dependent `noexcept(...)` of a
+    function-reference, function-pointer, pointer-to-member-function, or
+    decayed function parameter type are marked used under
+    `[temp.deduct.partial]/12` and cannot remain undeduced during partial
+    ordering (fixing false selection instead of ambiguity for
+    `void(&)()` vs `void(&)() noexcept(T::v)` and related forms in C++17+).
+  - `Sema::deduce_noexcept` now deduces a bare `bool` non-type template
+    parameter from a dependent `noexcept(expr)` argument via
+    `TemplateArg::profile` (fixing inconsistent deductions during partial
+    ordering), rejects non-deduced exception-specification mismatches against
+    dependent `noexcept` under `-fclang-compat=22` while matching clang 19
+    under `-fclang-compat=19`, and validates non-deduced dependent
+    `noexcept(expr)` specifications on dependent function prototypes after
+    deduction in `Sema::ordering_dep_noexcept_match`. No PCH/BMI format change.
+
 ### Fixed (WP-4255, WP-4256)
 
 - Partial-specialization template template parameter checks (`WP-4255`):

@@ -216,6 +216,12 @@ pub struct DeducedArgs {
     /// of `A` are searched ([temp.deduct.call]/5, `deduce_from_bases`);
     /// `None` when nothing was given explicitly.
     pub call_seed: Option<std::sync::Arc<[TemplateArg]>>,
+    /// During partial ordering at `-fclang-compat=22`: non-deduced
+    /// dependent `noexcept(expr)` specifications from function prototypes
+    /// whose return or parameter types were dependent, paired with `A`'s
+    /// exception specification, to be substituted and compared once all
+    /// template arguments are deduced (`ordering_dep_noexcept_match`).
+    pub deferred_dep_noexcept: Vec<(kiln_ast::ids::ProfileId, ExcSpec)>,
 }
 
 impl DeducedArgs {
@@ -240,6 +246,7 @@ impl DeducedArgs {
             nttp_narrowed: None,
             loc: Loc::INVALID,
             call_seed: None,
+            deferred_dep_noexcept: Vec::new(),
         }
     }
 
@@ -1627,6 +1634,7 @@ impl Sema<'_, '_> {
                 let pps = t.params(&pf).to_vec();
                 let aps = t.params(&af).to_vec();
                 let (pexc, aexc) = (t.exc_spec(&pf), t.exc_spec(&af));
+                let body_dep = t.is_dependent(pf.ret()) || pps.iter().any(|&x| t.is_dependent(x));
                 let r = self.deduce_ty(pf.ret(), af.ret(), TdfFlags::NONE, d, next);
                 if r != Tdk::Success {
                     return r;
@@ -1636,7 +1644,7 @@ impl Sema<'_, '_> {
                 if r != Tdk::Success {
                     return r;
                 }
-                self.deduce_noexcept(pexc, aexc, flags, d, p, a)
+                self.deduce_noexcept(pexc, aexc, body_dep, flags, d, p, a)
             }
             TypeView::TemplateSpecialization { name, args, .. } => {
                 // The bases are tried from the deductions made before `A`
@@ -1829,16 +1837,22 @@ impl Sema<'_, '_> {
     }
 
     /// `noexcept(b)` of a function type `P` ([temp.deduct.type]/8).
+    #[allow(clippy::too_many_arguments, reason = "deduction state plus P/A and their ExcSpecs")]
     fn deduce_noexcept(
         &mut self,
         pexc: ExcSpec,
         aexc: ExcSpec,
+        body_dep: bool,
         flags: TdfFlags,
         d: &mut DeducedArgs,
         p: QualType,
         a: QualType,
     ) -> Tdk {
-        let a_nothrow = aexc.is_nothrow();
+        let a_dep = match aexc {
+            ExcSpec::DependentNoexcept(pr)
+            | ExcSpec::NoexceptExpr { value: NoexceptValue::Dependent(pr), .. } => Some(pr),
+            _ => None,
+        };
         if let ExcSpec::DependentNoexcept(pr)
         | ExcSpec::NoexceptExpr { value: NoexceptValue::Dependent(pr), .. } = pexc
         {
@@ -1846,24 +1860,48 @@ impl Sema<'_, '_> {
             if let Some(parm) = e.and_then(|e| self.nttp_of_expr(e))
                 && parm.depth == d.depth
             {
-                let v = self.int_const(QualType::BOOL, i128::from(a_nothrow));
-                let a = TemplateArg::value(QualType::BOOL, v);
-                return self.record_deduction(parm.index, parm.pack, a, d);
+                if matches!(aexc, ExcSpec::Deferred(_)) {
+                    return Tdk::Success;
+                }
+                let arg = if let Some(apr) = a_dep {
+                    TemplateArg::profile(apr)
+                } else {
+                    let v = self.int_const(QualType::BOOL, i128::from(aexc.is_nothrow()));
+                    TemplateArg::value(QualType::BOOL, v)
+                };
+                return self.record_deduction(parm.index, parm.pack, arg, d);
+            }
+            if d.ordering
+                && body_dep
+                && self.clang_compat >= 22
+                && !flags.contains(TdfFlags::ALLOW_COMPATIBLE_FUNCTION_TYPE)
+                && !flags.contains(TdfFlags::IGNORE_NONDEDUCED_NOEXCEPT)
+                && !matches!(aexc, ExcSpec::Deferred(_))
+            {
+                d.deferred_dep_noexcept.push((pr, aexc));
             }
             return Tdk::Success;
         }
         // Not yet instantiated (a member template of a class template
         // specialization, [temp.inst]/14): compared once known, as a
         // dependent one.
-        if matches!(pexc, ExcSpec::Deferred(_)) {
+        if matches!(pexc, ExcSpec::Deferred(_)) || matches!(aexc, ExcSpec::Deferred(_)) {
             return Tdk::Success;
         }
         // A call argument's (clang ignores a non-deduced mismatch there and
         // checks the deduced `A`, [temp.deduct.call]/4.2).
-        if pexc.is_nothrow() == a_nothrow
-            || flags.contains(TdfFlags::ALLOW_COMPATIBLE_FUNCTION_TYPE)
+        if flags.contains(TdfFlags::ALLOW_COMPATIBLE_FUNCTION_TYPE)
             || flags.contains(TdfFlags::IGNORE_NONDEDUCED_NOEXCEPT)
         {
+            return Tdk::Success;
+        }
+        // Under `-fclang-compat=19`, partial ordering of dependent function
+        // prototypes did not reject non-deduced exception-specification
+        // mismatches (clang 22 rejects them).
+        if d.ordering && self.clang_compat < 22 {
+            return Tdk::Success;
+        }
+        if a_dep.is_none() && pexc.is_nothrow() == aexc.is_nothrow() {
             Tdk::Success
         } else {
             d.info.first = Some(TemplateArg::ty(p));
