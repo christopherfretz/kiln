@@ -2694,9 +2694,7 @@ impl Oven {
     /// forgotten, the counters reset.
     fn begin_outermost(&mut self, silent: bool, enum_check: bool, const_context: bool) {
         self.clear_provisional_caches();
-        for g in self.provisional.drain(..) {
-            self.globals[g as usize].state = compile::GState::Unresolved;
-        }
+        self.clear_provisional_globals();
         self.run.silent = silent;
         self.run.enum_check = enum_check;
         self.run.const_context = const_context;
