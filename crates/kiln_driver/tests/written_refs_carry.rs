@@ -3336,3 +3336,187 @@ int use() {
     assert_eq!(via_img.stdout, via_replay.stdout, "BMI image vs replay dump parity");
     assert!(!via_img.stdout.contains("spec-miss"), "unexpected spec-miss:\n{}", via_img.stdout);
 }
+
+const ANON_UNION_ROUTE_SOURCE: &str = "\
+namespace legacy {
+  static union {
+    int au;
+    struct { int nested; };
+  };
+  inline int ua() { return au + nested; }
+}
+namespace {
+  union { int hidden_au; };
+  int uh() { return hidden_au; }
+}
+int use_anon() { return legacy::au + legacy::nested + legacy::ua() + uh() + hidden_au + ::hidden_au; }
+";
+
+/// WP-4290: namespace-scope anonymous-union routes (`QualStep::AnonRecord`)
+/// round-trip identically through PCH snapshots and restore.
+#[test]
+fn anon_union_routes_round_trip_through_pch() {
+    let dir = scratch("anon-union-routes-pch");
+    std::fs::write(dir.join("h.h"), format!("#pragma once\n{ANON_UNION_ROUTE_SOURCE}")).unwrap();
+    std::fs::write(dir.join("main.cpp"), "#include \"h.h\"\n").unwrap();
+    let parsed =
+        kiln(&dir, &["-std=c++20", "-fsyntax-only", "-fkiln-dump-written-refs", "main.cpp"]);
+    assert_eq!(parsed.code, 0, "{}", parsed.stderr);
+    let built = kiln(
+        &dir,
+        &["-std=c++20", "-x", "c++-header", "-fkiln-written-refs", "h.h", "-o", "h.h.pch"],
+    );
+    assert_eq!(built.code, 0, "{}", built.stderr);
+    let restored = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-v",
+            "-include-pch",
+            "h.h.pch",
+            "-fkiln-dump-written-refs",
+            "main.cpp",
+        ],
+    );
+    assert_eq!(restored.code, 0, "{}", restored.stderr);
+    assert!(restored.stderr.contains("snapshot matches; restoring it"), "{}", restored.stderr);
+    assert_eq!(restored.stdout, parsed.stdout);
+    assert!(restored.stdout.contains("routes=ord(legacy@"), "{}", restored.stdout);
+    assert!(restored.stdout.contains("routes=qual(legacy@"), "{}", restored.stdout);
+    assert!(restored.stdout.contains("anon:union@"), "{}", restored.stdout);
+    assert!(restored.stdout.contains("anon:struct@"), "{}", restored.stdout);
+}
+
+fn assert_anon_union_module_routes(check_args: &[String]) {
+    let result = run_front_end("kiln++", check_args, FrontEndOptions::default(), |fe| {
+        let ast = fe.ast;
+        let refs = &ast.written_refs;
+        let find_ref = |text: &str, qualified: bool, nth: usize| {
+            refs.iter()
+                .filter(|(_, r)| {
+                    r.role == RefRole::Expr
+                        && fe.sm.span_text(r.range) == Some(text)
+                        && qualified == (r.qualifier.link() != QualLink::None)
+                })
+                .nth(nth)
+                .unwrap_or_else(|| panic!("missing ref {text} (qualified={qualified}, nth={nth})"))
+        };
+        for (text, qualified, nth, want_steps) in [
+            ("au", false, 0, 1usize),
+            ("au", true, 0, 1usize),
+            ("au", true, 1, 2usize),
+            ("nested", false, 0, 2usize),
+            ("nested", true, 0, 2usize),
+            ("nested", true, 1, 3usize),
+            ("hidden_au", false, 0, 1usize),
+        ] {
+            let (id, row) = find_ref(text, qualified, nth);
+            assert_eq!(refs.route_state(id), RouteState::Complete, "{text} qual={qualified}");
+            let [route] = refs.routes(id) else {
+                panic!("expected 1 route for {text}: {:?}", refs.routes(id));
+            };
+            assert_eq!(Some(route.found), row.entity);
+            assert!(refs.route_selected(id, route));
+            let steps = ast.qual_steps(route);
+            assert_eq!(steps.len(), want_steps, "{text}: {steps:?}");
+            assert!(
+                matches!(steps.last(), Some(QualStep::AnonRecord(rec)) if ast.is_anonymous_record(*rec)),
+                "{text}: {steps:?}"
+            );
+        }
+    })
+    .unwrap();
+    assert_eq!(result.errors, 0, "{:?}", result.first_error);
+    assert!(result.value.is_some());
+}
+
+/// WP-4290: namespace-scope anonymous unions and their `QualStep::AnonRecord`
+/// routes carry identically through BMI declaration images and BMI replay.
+#[test]
+fn anon_union_routes_round_trip_through_module_image_and_replay() {
+    let dir = scratch("anon-union-routes-bmi");
+    let module = "wp4290_anon";
+    let mod_src = format!(
+        "export module {module};\n\
+namespace legacy {{\n\
+  static union {{\n\
+    int au;\n\
+    struct {{ int nested; }};\n\
+  }};\n\
+  int ua() {{ return au + nested; }}\n\
+}}\n\
+namespace via {{ using namespace legacy; }}\n\
+namespace {{\n\
+  union {{ int hidden_au; }};\n\
+  int uh() {{ return hidden_au; }}\n\
+}}\n\
+export int use_anon() {{ return legacy::au + legacy::nested + via::au + via::nested + legacy::ua(); }}\n"
+    );
+    std::fs::write(dir.join("wp4290_anon.cppm"), &mod_src).unwrap();
+    let consumer = dir.join("main.cpp");
+    std::fs::write(&consumer, format!("import {module};\nint main() {{ return use_anon(); }}\n"))
+        .unwrap();
+
+    let built = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fkiln-bmi-image",
+            "--precompile",
+            "-fkiln-written-refs",
+            "-x",
+            "c++-module",
+            "wp4290_anon.cppm",
+            "-o",
+            "wp4290_anon.pcm",
+        ],
+    );
+    assert_eq!(built.code, 0, "{}", built.stderr);
+
+    let mod_flag = format!("-fmodule-file={module}={}", dir.join("wp4290_anon.pcm").display());
+    let consumer_str = consumer.to_str().unwrap().to_owned();
+    let via_img = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-v",
+            "-fkiln-bmi-image",
+            "-fkiln-written-refs",
+            "-fkiln-dump-written-refs",
+            &mod_flag,
+            &consumer_str,
+        ],
+    );
+    assert_eq!(via_img.code, 0, "{}", via_img.stderr);
+    assert!(
+        via_img.stderr.contains("imported 'wp4290_anon' from its declaration image"),
+        "{}",
+        via_img.stderr
+    );
+
+    let via_replay = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fkiln-written-refs",
+            "-fkiln-dump-written-refs",
+            "-fmodule-file=wp4290_anon=wp4290_anon.cppm",
+            "main.cpp",
+        ],
+    );
+    assert_eq!(via_replay.code, 0, "{}", via_replay.stderr);
+    assert_eq!(via_img.stdout, via_replay.stdout, "BMI image vs replay dump parity");
+
+    let check_args = [
+        "-std=c++20".to_owned(),
+        "-fsyntax-only".to_owned(),
+        "-fkiln-bmi-image".to_owned(),
+        "-fkiln-written-refs".to_owned(),
+        mod_flag,
+        consumer_str,
+    ];
+    assert_anon_union_module_routes(&check_args);
+}

@@ -282,7 +282,7 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// version 241 (WP-4215 + WP-4218 on top of 240) `WrittenRefsSection::declared`
 /// links written declarations, and `LookupLog::list_origins` (`SearchDirOrigin`
 /// per search-list entry).
-pub(crate) const FORMAT_VERSION: u32 = 241;
+pub(crate) const FORMAT_VERSION: u32 = 242;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

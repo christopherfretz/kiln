@@ -8,6 +8,20 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Added (WP-4290)
+
+- Written references record transparent `QualStep::AnonRecord(DeclId)` route
+  steps (dumped as `anon:union@<l:c>` / `anon:struct@<l:c>`) with `Route::found`
+  pointing to the member `Field` for both qualified and unqualified lookups of
+  namespace-scope anonymous-union members, including nested anonymous
+  structs/unions, non-static anonymous unions in unnamed namespaces, inline
+  namespaces, and using-directives (`spec/ast.md` §18.16.4; class-scope and
+  block-scope anonymous-union lookups remain `RouteState::NotInScope`).
+- BMI declaration images now carry namespace-scope anonymous unions and
+  `QualStep::AnonRecord` route steps alongside PCH snapshots (`PCH: YES` —
+  `FORMAT_VERSION 241 -> 242`, `SCHEMA_HASH 7c4d2a13d780d7bd -> 1bf51f2df2ba5b11`;
+  `BMI capsule: NO`; `BMI image: YES` — `IMAGE_VERSION 134 -> 135`).
+
 ### Fixed (WP-4225)
 
 - Instantiating an out-of-line static data member definition applies its

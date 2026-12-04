@@ -37,6 +37,14 @@ fn steps(ast: &Ast, route: &Route) -> Vec<String> {
                 format!("udir:{}", name(ast, target))
             }
             QualStep::Inline(ns) => format!("inline:{}", name(ast, ns)),
+            QualStep::AnonRecord(rec) => {
+                let tag = match ast.decls.record(rec).map(|r| r.tag) {
+                    Some(kiln_ast::decl::TagKind::Union) => "union",
+                    Some(kiln_ast::decl::TagKind::Class) => "class",
+                    _ => "struct",
+                };
+                format!("anon:{tag}")
+            }
         })
         .collect()
 }
@@ -121,7 +129,7 @@ fn qualified_and_ordinary_routes_preserve_mixed_namespace_steps() {
             assert_eq!(steps(ast, route), want);
             let directives = ast.qual_steps(route).iter().filter_map(|step| match *step {
                 QualStep::Udir(dir) => Some(dir),
-                QualStep::Inline(_) => None,
+                QualStep::Inline(_) | QualStep::AnonRecord(_) => None,
             });
             assert!(refs.route_udirs(route).iter().copied().eq(directives));
         }
@@ -564,5 +572,218 @@ fn qualified_namespace_lookup_keeps_distinct_alias_declarations() {
             let id = row(ast, sm, 15, spelling);
             qualified(ast, only_route(ast, id), "legacy::a", &[]);
         }
+    });
+}
+
+#[test]
+fn namespace_scope_anonymous_union_routes_record_transparent_steps() {
+    let src = include_str!("../../../../tests/conformance/written_refs/anon-union-routes.cpp");
+    with_ast(src, |ast, sm| {
+        let refs = &ast.written_refs;
+
+        // Unqualified `au` inside `namespace legacy`.
+        let unqual_au = row(ast, sm, 9, "au");
+        let route = only_route(ast, unqual_au);
+        assert!(
+            matches!(route.kind, RouteKind::Ordinary { scope, udir: None, .. } if name(ast, scope) == "legacy")
+        );
+        assert_eq!(ast.decls.get(route.found).kind(), DeclKind::Field);
+        assert_eq!(Some(route.found), refs.get(unqual_au).entity);
+        assert!(refs.route_selected(unqual_au, route));
+        assert_eq!(steps(ast, route), ["anon:union"]);
+        let &[QualStep::AnonRecord(rec)] = ast.qual_steps(route) else {
+            panic!("expected single AnonRecord step, got {:?}", ast.qual_steps(route));
+        };
+        assert!(ast.is_anonymous_record(rec));
+
+        // Qualified `legacy::au`.
+        let qual_au = row(ast, sm, 11, "au");
+        let route = only_route(ast, qual_au);
+        qualified(ast, route, "legacy", &["anon:union"]);
+        assert_eq!(Some(route.found), refs.get(qual_au).entity);
+        assert!(refs.route_selected(qual_au, route));
+        assert_eq!(ast.qual_steps(route), &[QualStep::AnonRecord(rec)]);
+
+        // Nested anonymous struct and union inside a namespace-scope anonymous union.
+        for (line, spelling, is_qual, want) in [
+            (20, "s_mem", false, &["anon:union", "anon:struct"][..]),
+            (20, "deep", false, &["anon:union", "anon:struct", "anon:union"][..]),
+            (22, "s_mem", true, &["anon:union", "anon:struct"][..]),
+            (22, "deep", true, &["anon:union", "anon:struct", "anon:union"][..]),
+        ] {
+            let id = row(ast, sm, line, spelling);
+            let route = only_route(ast, id);
+            assert_eq!(ast.decls.get(route.found).kind(), DeclKind::Field);
+            assert_eq!(Some(route.found), refs.get(id).entity);
+            assert!(refs.route_selected(id, route));
+            if is_qual {
+                qualified(ast, route, "nested_ns", want);
+            } else {
+                assert!(
+                    matches!(route.kind, RouteKind::Ordinary { scope, udir: None, .. } if name(ast, scope) == "nested_ns")
+                );
+                assert_eq!(steps(ast, route), want);
+            }
+        }
+
+        // Non-static anonymous union in an unnamed namespace: direct inside it,
+        // and via its implicit using-directive outside it (unqualified and `::`).
+        let in_anon = row(ast, sm, 29, "anon_mem");
+        let route = only_route(ast, in_anon);
+        assert!(
+            matches!(route.kind, RouteKind::Ordinary { scope, udir: None, .. } if ast.decls.get(scope).name().is_empty())
+        );
+        assert_eq!(steps(ast, route), ["anon:union"]);
+        assert!(refs.route_selected(in_anon, route));
+
+        let global_refs: Vec<_> = refs
+            .iter()
+            .filter(|(_, r)| {
+                line_col(sm, r.range.lo).0 == 32 && sm.span_text(r.range) == Some("anon_mem")
+            })
+            .map(|(id, _)| id)
+            .collect();
+        assert_eq!(global_refs.len(), 2);
+        for (id, expect_qual) in [(global_refs[0], false), (global_refs[1], true)] {
+            let route = only_route(ast, id);
+            assert_eq!(Some(route.found), refs.get(id).entity);
+            assert!(refs.route_selected(id, route));
+            let [QualStep::Udir(dir), QualStep::AnonRecord(anon_rec)] = ast.qual_steps(route)
+            else {
+                panic!("unexpected steps: {:?}", ast.qual_steps(route));
+            };
+            assert!(ast.decls.get(*dir).has(DeclFlags::IMPLICIT));
+            assert!(ast.is_anonymous_record(*anon_rec));
+            assert_eq!(ast.udir_path(id), &[*dir]);
+            if expect_qual {
+                assert!(matches!(route.kind, RouteKind::Qualified { ns, .. } if ns == ast.tu));
+            } else {
+                assert!(
+                    matches!(route.kind, RouteKind::Ordinary { scope, udir: Some(_), .. } if scope == ast.tu)
+                );
+                assert_eq!(refs.route_udirs(route), &[*dir]);
+            }
+        }
+    });
+}
+
+#[test]
+fn anonymous_union_routes_cover_inline_udir_global_and_exclude_class_block() {
+    let src = include_str!("../../../../tests/conformance/written_refs/anon-union-routes.cpp");
+    with_ast(src, |ast, sm| {
+        let refs = &ast.written_refs;
+
+        // Inline namespace + using-directive + anonymous union.
+        let via_v = refs
+            .iter()
+            .filter(|(_, r)| {
+                line_col(sm, r.range.lo).0 == 42 && sm.span_text(r.range) == Some("v_mem")
+            })
+            .map(|(id, _)| id)
+            .collect::<Vec<_>>();
+        assert_eq!(via_v.len(), 2);
+        qualified(
+            ast,
+            only_route(ast, via_v[0]),
+            "versioned",
+            &["inline:versioned::v1", "anon:union"],
+        );
+        qualified(
+            ast,
+            only_route(ast, via_v[1]),
+            "via",
+            &["udir:versioned", "inline:versioned::v1", "anon:union"],
+        );
+
+        let block_udir_v = row(ast, sm, 43, "v_mem");
+        let route = only_route(ast, block_udir_v);
+        assert!(
+            matches!(route.kind, RouteKind::Ordinary { scope, udir: Some(_), .. } if scope == ast.tu)
+        );
+        assert_eq!(steps(ast, route), ["udir:versioned", "inline:versioned::v1", "anon:union"]);
+
+        // Global-scope static anonymous union.
+        let global_mems: Vec<_> = refs
+            .iter()
+            .filter(|(_, r)| {
+                line_col(sm, r.range.lo).0 == 46 && sm.span_text(r.range) == Some("global_mem")
+            })
+            .map(|(id, _)| id)
+            .collect();
+        assert_eq!(global_mems.len(), 2);
+        let ord_g = only_route(ast, global_mems[0]);
+        assert!(
+            matches!(ord_g.kind, RouteKind::Ordinary { scope, udir: None, .. } if scope == ast.tu)
+        );
+        assert_eq!(steps(ast, ord_g), ["anon:union"]);
+        let qual_g = only_route(ast, global_mems[1]);
+        assert!(matches!(qual_g.kind, RouteKind::Qualified { ns, .. } if ns == ast.tu));
+        assert_eq!(steps(ast, qual_g), ["anon:union"]);
+
+        // Class-scope and block-scope anonymous unions remain outside namespace routes.
+        for (line, spelling) in [
+            (53, "cls_au"),
+            (53, "cls_nested"),
+            (55, "cls_au"),
+            (55, "cls_nested"),
+            (56, "cls_au"),
+            (60, "local_au"),
+        ] {
+            for (id, r) in refs.iter() {
+                if line_col(sm, r.range.lo).0 == line && sm.span_text(r.range) == Some(spelling) {
+                    assert_eq!(
+                        refs.route_state(id),
+                        RouteState::NotInScope,
+                        "expected NotInScope for {spelling} on line {line}"
+                    );
+                }
+            }
+        }
+    });
+}
+
+#[test]
+fn ambiguous_qualified_anonymous_union_lookup_keeps_both_routes() {
+    let src = "\
+namespace left { static union { int au; }; }
+namespace right { static union { int au; }; }
+namespace both { using namespace left; using namespace right; }
+int f() { return both::au; }
+";
+    with_ast_errors(src, 1, |ast, sm| {
+        let refs = &ast.written_refs;
+        let id = row(ast, sm, 4, "au");
+        assert_eq!(refs.get(id).entity, None);
+        assert_eq!(refs.route_state(id), RouteState::Complete);
+        let routes = refs.routes(id);
+        assert_eq!(routes.len(), 2);
+        for ns in ["left", "right"] {
+            let want = [format!("udir:{ns}"), "anon:union".to_owned()];
+            let route = routes.iter().find(|r| steps(ast, r) == want).unwrap();
+            assert_eq!(ast.decls.get(route.found).kind(), DeclKind::Field);
+            assert!(!refs.route_selected(id, route));
+        }
+    });
+}
+
+#[test]
+fn unqualified_namespace_anon_union_found_from_member_function() {
+    let src = "\
+namespace legacy {
+  static union { int ns_au; };
+  struct S {
+    int m() { return ns_au; }
+  };
+}
+";
+    with_ast(src, |ast, sm| {
+        let id = row(ast, sm, 4, "ns_au");
+        let route = only_route(ast, id);
+        assert!(
+            matches!(route.kind, RouteKind::Ordinary { scope, udir: None, .. } if name(ast, scope) == "legacy")
+        );
+        assert_eq!(steps(ast, route), ["anon:union"]);
+        assert_eq!(Some(route.found), ast.written_refs.get(id).entity);
+        assert!(ast.written_refs.route_selected(id, route));
     });
 }

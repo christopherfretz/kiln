@@ -2654,7 +2654,7 @@ impl Sema<'_, '_> {
         if let Some(naming) = found.naming {
             self.note_last_naming(e, naming);
         }
-        if self.kind_of(d).is_function() || qualifier.is_some() {
+        if self.kind_of(d).is_function() || self.is_ns_anon_indirect(d) || qualifier.is_some() {
             self.note_expr_walk_prov(e, walk_prov);
         }
         e

@@ -616,7 +616,7 @@ pub enum RouteKind {
     },
 }
 
-/// An edge in a namespace lookup path (spec/ast.md §18.16.4, WP-4142).
+/// An edge in a namespace lookup path (spec/ast.md §18.16.4, WP-4142, WP-4290).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, kiln_snap::Snap)]
 pub enum QualStep {
     /// Follow this using-directive to its nominated namespace. An unnamed
@@ -624,6 +624,9 @@ pub enum QualStep {
     Udir(DeclId),
     /// Enter this inline namespace from its enclosing namespace.
     Inline(DeclId),
+    /// Enter this transparent anonymous union or nested anonymous record
+    /// ([class.union.anon]/1, WP-4290).
+    AnonRecord(DeclId),
 }
 
 /// A path interned in [`WrittenRefs`]. Resolve it with [`WrittenRefs::qual_steps`].
@@ -705,6 +708,7 @@ impl crate::Ast {
             refs.route_items.iter().map(|r| r.found).chain(recorded).chain(specs).chain(substs)
         {
             let d = self.strip_shadow(raw);
+            let d = self.indirect_field_leaf(d).unwrap_or(d);
             let template = self
                 .described_template(d)
                 .or_else(|| self.spec_info(d).map(|(_, info)| info.template));
@@ -4896,7 +4900,7 @@ impl WrittenRefs {
                             out.push_str(&pos(ast.decls.get(u).loc()));
                         }
                     }
-                    if self.qual_steps(r).iter().any(|step| matches!(step, QualStep::Inline(_))) {
+                    if self.qual_steps(r).iter().any(|step| !matches!(step, QualStep::Udir(_))) {
                         self.dump_qual_path(path, ast, names, pos, out);
                     }
                     out.push_str("->");
@@ -4939,21 +4943,33 @@ impl WrittenRefs {
     ) {
         for (i, &step) in self.qual_path_steps(path).iter().enumerate() {
             out.push_str(if i == 0 { ",steps=" } else { ">" });
-            let (decl, target) = match step {
+            match step {
                 QualStep::Udir(dir) => {
                     out.push_str("udir:");
-                    (dir, ast.using_target(dir))
+                    if let Some(target) = ast.using_target(dir) {
+                        names.write_decl_name(target, true, out);
+                    }
+                    out.push('@');
+                    out.push_str(&pos(ast.decls.get(dir).loc()));
                 }
                 QualStep::Inline(ns) => {
                     out.push_str("inline:");
-                    (ns, Some(ns))
+                    names.write_decl_name(ns, true, out);
+                    out.push('@');
+                    out.push_str(&pos(ast.decls.get(ns).loc()));
                 }
-            };
-            if let Some(target) = target {
-                names.write_decl_name(target, true, out);
+                QualStep::AnonRecord(rec) => {
+                    let tag = match ast.decls.record(rec).map(|r| r.tag) {
+                        Some(crate::decl::TagKind::Union) => "union",
+                        Some(crate::decl::TagKind::Class) => "class",
+                        _ => "struct",
+                    };
+                    out.push_str("anon:");
+                    out.push_str(tag);
+                    out.push('@');
+                    out.push_str(&pos(ast.decls.get(rec).loc()));
+                }
             }
-            out.push('@');
-            out.push_str(&pos(ast.decls.get(decl).loc()));
         }
     }
 }
@@ -5517,10 +5533,14 @@ mod tests {
     fn namespace_steps_intern_in_order() {
         let mut table = WrittenRefs::default();
         let ns = DeclId::new(2);
-        let steps = [QualStep::Udir(DeclId::new(3)), QualStep::Inline(DeclId::new(4))];
+        let steps = [
+            QualStep::Udir(DeclId::new(3)),
+            QualStep::Inline(DeclId::new(4)),
+            QualStep::AnonRecord(DeclId::new(6)),
+        ];
         let path = table.intern_qual_steps(&steps);
         assert_eq!(table.intern_qual_steps(&steps), path);
-        assert_ne!(table.intern_qual_steps(&[steps[1], steps[0]]), path);
+        assert_ne!(table.intern_qual_steps(&[steps[1], steps[0], steps[2]]), path);
         assert_eq!(table.intern_qual_steps(&[]), QualPath::EMPTY);
         let route = Route { found: DeclId::new(5), kind: RouteKind::Qualified { ns, path } };
         assert_eq!(table.qual_steps(&route), &steps);
