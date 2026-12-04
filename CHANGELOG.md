@@ -8,6 +8,18 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4292)
+
+- Itanium mangling of type references, vtables (`_ZTV`), VTTs (`_ZTT`),
+  construction vtables (`_ZTC`), RTTI (`_ZTI`/`_ZTS`), thunks, pointer-to-member
+  types, template arguments, ABI substitutions, and LLVM IR named record types
+  for out-of-line definitions of non-template tags (`struct`/`union`/`enum`)
+  declared inside inline namespaces now uses the definition's enclosing
+  namespace (`L::C` -> `N1L1CE`, `%"struct.L::C"`) while forward-declared-only
+  tags and class template specializations (primary, explicit, partial) keep the
+  inline namespace (`N1L2v1...E`), matching `clang++-19` and `clang++-22`. No
+  PCH/BMI format change.
+
 ### Fixed (WP-4225)
 
 - Instantiating an out-of-line static data member definition applies its

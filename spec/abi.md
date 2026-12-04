@@ -1657,6 +1657,21 @@ trip through llvm-cxxfilt / c++filt),
   `Sub::Opaque` slot so e.g. `template<class T, void_t<typename T::X>* P =
   nullptr>` mangles `TnPvLPv0E` without substituting the literal's type.
   Checked by `tests/mangle/noexcept_inst_dep.cpp`.
+- **Out-of-line tag definitions of inline-namespace entities** (WP-4292):
+  `effective_ctx` in `crates/kiln_abi/src/mangle.rs` and `qualified_name` in
+  `crates/kiln_codegen/src/module.rs` resolve the semantic context of a
+  non-template tag (`struct`/`union`/`enum`, excluding template patterns and
+  specializations) through `ast.definition(d)` when a definition exists
+  (matching clang's `TagType::getDecl()` returning the definition). Thus
+  `namespace L { inline namespace v1 { struct C; } } struct L::C { ... };`
+  mangles type references (`_Z9takeAfterRN1L1CE`), vtables (`_ZTVN1L1CE`),
+  VTTs (`_ZTTN1L3MidE`), construction vtables (`_ZTC3Top0_N1L3MidE`), RTTI
+  (`_ZTIN1L1CE`, `_ZTSN1L1CE`), thunks, pointer-to-member types, template
+  arguments, ABI substitutions, and LLVM IR named types (`%"struct.L::C"`)
+  under `L`, while forward-declared-only tags and class template
+  specializations (primary, explicit, and partial) retain the inline
+  namespace (`1L2v1`). Checked by `tests/mangle/out_of_line_inline_ns_tag.cpp`
+  and `tests/conformance/namespace.def/out-of-line-inline-ns-tag-ir.cpp`.
 
 ### 8.16 Landed (WP-204): constrained templates (`mangle/constraint.rs`)
 clang 19's mangling of C++20 constraints (cxx-abi #24, #47), checked by

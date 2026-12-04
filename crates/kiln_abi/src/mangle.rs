@@ -249,13 +249,18 @@ fn local_tag_key(ast: &Ast, d: DeclId) -> Option<(DeclId, kiln_source::symbol::S
 
 /// The semantic context of `d` as the mangler sees it (clang
 /// `getEffectiveDeclContext`): a closure type created in a default
-/// argument belongs to the parameter's function, and a namespace
-/// definition that extends a namespace of the enclosing namespace's
-/// inline namespace set ([namespace.def.general]/3) mangles under the
+/// argument belongs to the parameter's function, a namespace definition
+/// that extends a namespace of the enclosing namespace's inline
+/// namespace set ([namespace.def.general]/3) mangles under the
 /// namespace it is written in, its lexical context, as clang does
 /// (`namespace A { inline namespace I { namespace R {} } namespace R {
-/// int y; } }` gives `_ZN1A1R1yE`; spec/sema.md §4.6), and a block-scope
-/// `extern` declaration belongs to its namespace ([`local_extern_ns`]).
+/// int y; } }` gives `_ZN1A1R1yE`; spec/sema.md §4.6), a non-template
+/// tag (`struct`/`union`/`enum`) with a definition mangles under its
+/// definition's semantic context (clang `TagType::getDecl()` returns
+/// the definition, so `namespace L { inline namespace v1 { struct C; } }
+/// struct L::C {};` mangles types, vtables, RTTI and thunks under `L`;
+/// WP-4292), and a block-scope `extern` declaration belongs to its
+/// namespace ([`local_extern_ns`]).
 fn effective_ctx(ast: &Ast, d: DeclId) -> Option<DeclId> {
     if let Some(ns) = local_extern_ns(ast, d) {
         return Some(ns);
@@ -273,6 +278,13 @@ fn effective_ctx(ast: &Ast, d: DeclId) -> Option<DeclId> {
     }
     if let Some(c) = constrained_friend_class(ast, d) {
         return Some(c);
+    }
+    if matches!(ast.decls.get(d).kind(), DeclKind::CXXRecord | DeclKind::Enum)
+        && ast.described_template(d).is_none()
+        && ast.spec_info(d).is_none()
+        && let Some(def) = ast.definition(d)
+    {
+        return ast.decls.get(def).ctx();
     }
     ast.decls.get(d).ctx()
 }
