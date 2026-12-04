@@ -327,19 +327,21 @@ impl ReflectionId {
         u64::from(self.index() - 1)
     }
 
-    /// The evaluator's eight-byte representation, with optional typedef
-    /// alignment in its upper word. The lower word remains the identity.
-    pub fn bits_with_alignment(self, alignment: u32) -> u64 {
-        (u64::from(alignment) << 32) | self.bits()
+    /// The evaluator's eight-byte representation. The upper word can
+    /// retain an aligned type's spelling. The lower word is the identity.
+    pub fn bits_with_type(self, written_ty: Option<QualType>) -> u64 {
+        (u64::from(written_ty.map_or(0, QualType::to_raw)) << 32) | self.bits()
     }
 
-    /// Decodes the identity and optional alignment of an evaluator value.
-    pub fn decode_value(v: u128) -> Option<(Self, u32)> {
+    /// Decodes the identity and optional type spelling of an evaluator value.
+    pub fn decode_value(v: u128) -> Option<(Self, Option<QualType>)> {
         let v = u64::try_from(v).ok()?;
         let id = Self::from_bits(u128::from(v as u32))?;
-        let alignment = (v >> 32) as u32;
-        (alignment == 0 || (id != Self::NULL && alignment.is_power_of_two()))
-            .then_some((id, alignment))
+        let written = (v >> 32) as u32;
+        if written == 0 {
+            return Some((id, None));
+        }
+        (id != Self::NULL).then_some((id, Some(QualType::from_raw(written)?)))
     }
 
     /// The reflection whose Oven value is `v` (`None` past the id space:

@@ -273,22 +273,24 @@ impl TypeContext {
         self.reflection_arg_keys.get(&value).copied().unwrap_or(value)
     }
 
-    /// Whether a converted argument list carries any reflected typedef
-    /// alignment discarded by its specialization key.
-    pub fn args_have_reflection_alignment(&self, list: ArgListId) -> bool {
+    /// Whether a converted argument list carries a reflected type spelling
+    /// discarded by its specialization key.
+    pub fn args_have_reflection_type_spelling(&self, list: ArgListId) -> bool {
         !self.reflection_arg_keys.is_empty()
-            && self.args(list).iter().any(|&a| self.arg_has_reflection_alignment(a))
+            && self.args(list).iter().any(|&a| self.arg_has_reflection_type_spelling(a))
     }
 
-    /// Whether a converted argument or pack carries a reflected typedef
-    /// alignment discarded by its specialization key.
-    pub fn arg_has_reflection_alignment(&self, arg: TemplateArg) -> bool {
+    /// Whether a converted argument or pack carries a reflected type spelling
+    /// discarded by its specialization key.
+    pub fn arg_has_reflection_type_spelling(&self, arg: TemplateArg) -> bool {
         if self.reflection_arg_keys.is_empty() {
             return false;
         }
         match arg.view() {
             ArgView::Value { value, .. } => self.reflection_arg_keys.contains_key(&value),
-            ArgView::Pack(l) => self.args(l).iter().any(|&a| self.arg_has_reflection_alignment(a)),
+            ArgView::Pack(l) => {
+                self.args(l).iter().any(|&a| self.arg_has_reflection_type_spelling(a))
+            }
             _ => false,
         }
     }

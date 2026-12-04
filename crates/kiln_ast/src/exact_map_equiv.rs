@@ -2096,12 +2096,19 @@ impl SemEquiv<'_> {
                     acc
                 }
                 (
-                    Scalar::Reflection { ty: ta, id: ia, alignment: aa },
-                    Scalar::Reflection { ty: tb, id: ib, alignment: ab },
+                    Scalar::Reflection { ty: ta, id: ia, written_ty: wa },
+                    Scalar::Reflection { ty: tb, id: ib, written_ty: wb },
                 ) => {
                     // Layout queries can observe a difference even when
                     // reflection equality uses the same canonical identity.
-                    if aa != ab {
+                    let same_layout = match (wa, wb) {
+                        (Some(a), Some(b)) => {
+                            self.type_layout_stable(a, b, depth + 1, true).is_ok()
+                        }
+                        (None, None) => true,
+                        _ => false,
+                    };
+                    if !same_layout {
                         return SigCheck::SignatureChanged;
                     }
                     let mut acc = self.same_type(ta, tb, depth + 1);
@@ -3143,9 +3150,20 @@ impl SemEquiv<'_> {
     #[allow(clippy::too_many_lines, reason = "exhaustive layout-sugar and storage-type walker")]
     fn storage_type_layout_stable(
         &mut self,
+        old_ty: QualType,
+        new_ty: QualType,
+        depth: u32,
+    ) -> Result<(), Option<DeclId>> {
+        self.type_layout_stable(old_ty, new_ty, depth, false)
+    }
+
+    #[allow(clippy::too_many_lines, reason = "exhaustive layout-sugar and type walker")]
+    fn type_layout_stable(
+        &mut self,
         mut old_ty: QualType,
         mut new_ty: QualType,
         depth: u32,
+        through_indirection: bool,
     ) -> Result<(), Option<DeclId>> {
         if depth > MAX_DEPTH {
             return Err(None);
@@ -3226,6 +3244,20 @@ impl SemEquiv<'_> {
                         return Err(Some(o_edef));
                     }
                     return Ok(());
+                }
+                (TypeView::Pointer(oe), TypeView::Pointer(ne))
+                | (TypeView::LValueRef(oe), TypeView::LValueRef(ne))
+                | (TypeView::RValueRef(oe), TypeView::RValueRef(ne))
+                | (
+                    TypeView::MemberPointer { pointee: oe, .. },
+                    TypeView::MemberPointer { pointee: ne, .. },
+                ) if through_indirection => {
+                    old_ty = oe;
+                    new_ty = ne;
+                }
+                (TypeView::Function(op), TypeView::Function(np)) if through_indirection => {
+                    old_ty = op.ret();
+                    new_ty = np.ret();
                 }
                 (TypeView::Pointer(_), TypeView::Pointer(_))
                 | (TypeView::LValueRef(_), TypeView::LValueRef(_))

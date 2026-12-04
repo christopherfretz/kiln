@@ -47,12 +47,13 @@ use super::inst::{
     self, BASE_CONST, BASE_DECL, BASE_FUNCTION, BASE_LABEL, BASE_PARAM_OBJECT, BASE_STRING,
     BASE_TEMPORARY, BASE_TYPE_INFO, DMS_ALIGN, DMS_NAME, DMS_NUA, DMS_WIDTH, ENT_DECL, ENT_MEMBER,
     ENT_PATTERN, ENT_SPEC, ENT_TU, REFL_ALIAS, REFL_ALIAS_SPEC, REFL_TYPE, TY_ARRAY, TY_ATOMIC,
-    TY_BITINT, TY_BUILTIN, TY_COMPLEX, TY_ENUM, TY_FUNCTION, TY_INCOMPLETE_ARRAY, TY_LREF,
-    TY_MEMBER_POINTER, TY_POINTER, TY_RECORD, TY_RREF, TY_VECTOR,
+    TY_BITINT, TY_BUILTIN, TY_COMPLEX, TY_ENUM, TY_FUNCTION, TY_INCOMPLETE_ARRAY,
+    TY_LAYOUT_QUALIFIED_ARRAY, TY_LAYOUT_TYPEDEF, TY_LREF, TY_MEMBER_POINTER, TY_POINTER,
+    TY_RECORD, TY_RREF, TY_VECTOR,
 };
 use super::{
-    LocKey, Rd, TAG_AGGREGATE, TAG_AGGREGATE_EX, TAG_ALIGNED_REFLECTION, TAG_MEMBER_NULL,
-    TAG_MEMBER_POINTER, TAG_POINTER, TAG_REFLECTION, TAG_TYPED, file_index, loc_key, read_plain,
+    LocKey, Rd, TAG_AGGREGATE, TAG_AGGREGATE_EX, TAG_MEMBER_NULL, TAG_MEMBER_POINTER, TAG_POINTER,
+    TAG_REFLECTION, TAG_TYPED, TAG_WRITTEN_REFLECTION, file_index, loc_key, read_plain,
 };
 use crate::Sema;
 use kiln_ast::consts::UnionPath;
@@ -223,13 +224,15 @@ impl Sema<'_, '_> {
                     Scalar::MemberPtr { ty, member, kind, derived: flags & 2 != 0, path: &path };
                 return self.ast.consts.push_scalar(s).ok();
             }
-            TAG_REFLECTION | TAG_ALIGNED_REFLECTION => {
+            TAG_REFLECTION | TAG_WRITTEN_REFLECTION => {
                 if !matches!(view, TypeView::Builtin(BuiltinType::MetaInfo)) {
                     return None;
                 }
-                return self.wire_reflection(t, ty, r, d, tag == TAG_ALIGNED_REFLECTION);
+                return self.wire_reflection(t, ty, r, d, tag == TAG_WRITTEN_REFLECTION);
             }
             TAG_AGGREGATE_EX => return self.wire_aggregate(t, ty, r, d),
+            // Includes the version-6 alignment-only reflection. The
+            // evaluation runs again to recover the type spelling.
             _ => return None,
         };
         self.ast.consts.push_scalar(s).ok()
@@ -241,24 +244,31 @@ impl Sema<'_, '_> {
         ty: QualType,
         r: &mut Rd<'_>,
         depth: u32,
-        aligned: bool,
+        written: bool,
     ) -> Option<ConstValueId> {
-        let alignment = if aligned { r.u32().ok()? } else { 0 };
+        let written_ty = if written {
+            let q = self.wire_ty_impl(t, r, depth, true)?;
+            Some(self.ast.reflection_written_type(q)?)
+        } else {
+            None
+        };
         let refl = self.wire_reflectee(t, r, depth)?;
-        if aligned {
-            let valid_target = match refl {
-                Reflectee::Type(_) => true,
+        if let Some(written_ty) = written_ty {
+            let valid = match refl {
+                Reflectee::Type(q) => {
+                    self.ast.types.canonical(q) == self.ast.types.canonical(written_ty)
+                }
                 Reflectee::Value(c) => {
                     matches!(self.ast.consts.scalar(c), Some(Scalar::Reflection { .. }))
                 }
                 _ => false,
             };
-            if !valid_target || !alignment.is_power_of_two() {
+            if !valid {
                 return None;
             }
         }
         let id = self.ast.reflections.intern(refl).ok()?;
-        self.ast.consts.push_scalar(Scalar::Reflection { ty, id, alignment }).ok()
+        self.ast.consts.push_scalar(Scalar::Reflection { ty, id, written_ty }).ok()
     }
 
     fn wire_aggregate(
@@ -387,7 +397,7 @@ impl Sema<'_, '_> {
     /// A data member specification, interned in the Oven by its contents
     /// (and checked as `data_member_spec` checks its options).
     fn wire_dms(&mut self, t: usize, r: &mut Rd<'_>, d: u32) -> Option<Reflectee> {
-        let ty = self.wire_ty(t, r, d)?;
+        let ty = self.wire_ty_impl(t, r, d, true)?;
         let flags = r.u8().ok()?;
         let name = if flags & DMS_NAME != 0 {
             let b = r.bytes().ok()?;
@@ -528,6 +538,16 @@ impl Sema<'_, '_> {
 
     /// A structural type, rebuilt canonical.
     fn wire_ty(&mut self, t: usize, r: &mut Rd<'_>, depth: u32) -> Option<QualType> {
+        self.wire_ty_impl(t, r, depth, false)
+    }
+
+    fn wire_ty_impl(
+        &mut self,
+        t: usize,
+        r: &mut Rd<'_>,
+        depth: u32,
+        written: bool,
+    ) -> Option<QualType> {
         if depth > MAX_DEPTH {
             return None;
         }
@@ -537,6 +557,8 @@ impl Sema<'_, '_> {
             return None;
         }
         let q = match r.u8().ok()? {
+            TY_LAYOUT_TYPEDEF if written => self.wire_layout_typedef(t, r, d)?,
+            TY_LAYOUT_QUALIFIED_ARRAY if written => self.wire_layout_qualified_array(t, r, d)?,
             TY_BUILTIN => BuiltinType::from_index(u32::from(r.u8().ok()?))?.qual_type(),
             TY_BITINT => {
                 let signed = r.flag().ok()?;
@@ -547,20 +569,20 @@ impl Sema<'_, '_> {
                 self.ast.types.bit_int(signed, width)
             }
             TY_POINTER => {
-                let p = self.wire_ty(t, r, d)?;
+                let p = self.wire_ty_impl(t, r, d, written)?;
                 self.ast.types.pointer_to(p)
             }
             TY_LREF => {
-                let p = self.wire_ty(t, r, d)?;
+                let p = self.wire_ty_impl(t, r, d, written)?;
                 self.ast.types.lvalue_ref_to(p)
             }
             TY_RREF => {
-                let p = self.wire_ty(t, r, d)?;
+                let p = self.wire_ty_impl(t, r, d, written)?;
                 self.ast.types.rvalue_ref_to(p)
             }
             TY_MEMBER_POINTER => {
-                let p = self.wire_ty(t, r, d)?;
-                let c = self.wire_ty(t, r, d)?;
+                let p = self.wire_ty_impl(t, r, d, written)?;
+                let c = self.wire_ty_impl(t, r, d, written)?;
                 if !matches!(self.ast.types.canonical_view(c), TypeView::Record(_)) {
                     return None;
                 }
@@ -568,19 +590,19 @@ impl Sema<'_, '_> {
             }
             TY_ARRAY => {
                 let n = r.u64().ok()?;
-                let e = self.wire_ty(t, r, d)?;
+                let e = self.wire_ty_impl(t, r, d, written)?;
                 self.ast.types.constant_array(e, n, None)
             }
             TY_INCOMPLETE_ARRAY => {
-                let e = self.wire_ty(t, r, d)?;
+                let e = self.wire_ty_impl(t, r, d, written)?;
                 self.ast.types.incomplete_array(e)
             }
             TY_FUNCTION => {
-                let ret = self.wire_ty(t, r, d)?;
+                let ret = self.wire_ty_impl(t, r, d, written)?;
                 let n = r.count(2).ok()?;
                 let mut params = Vec::with_capacity(n);
                 for _ in 0..n {
-                    params.push(self.wire_ty(t, r, d)?);
+                    params.push(self.wire_ty_impl(t, r, d, written)?);
                 }
                 let b = r.take(4).ok()?;
                 let info = FuncInfo::from_bits(u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
@@ -605,15 +627,15 @@ impl Sema<'_, '_> {
                 q
             }
             TY_COMPLEX => {
-                let e = self.wire_ty(t, r, d)?;
+                let e = self.wire_ty_impl(t, r, d, written)?;
                 self.ast.types.complex(e)
             }
             TY_ATOMIC => {
-                let e = self.wire_ty(t, r, d)?;
+                let e = self.wire_ty_impl(t, r, d, written)?;
                 self.ast.types.atomic(e)
             }
             TY_VECTOR => {
-                let e = self.wire_ty(t, r, d)?;
+                let e = self.wire_ty_impl(t, r, d, written)?;
                 let count = r.u32().ok()?;
                 let kind = VectorKind::from_u8(r.u8().ok()?);
                 self.ast.types.vector(e, count, kind)
@@ -621,7 +643,35 @@ impl Sema<'_, '_> {
             _ => return None,
         };
         let q = self.ast.types.qualify(q, Quals::from_bits(cv));
-        Some(self.ast.types.canonical(q))
+        Some(if written { q } else { self.ast.types.canonical(q) })
+    }
+
+    fn wire_layout_typedef(&mut self, t: usize, r: &mut Rd<'_>, d: u32) -> Option<QualType> {
+        let decl = self.wire_ent(t, r, d)?;
+        if !matches!(self.ast.decls.get(decl).kind(), DeclKind::Typedef | DeclKind::TypeAlias) {
+            return None;
+        }
+        let under = self.wire_ty_impl(t, r, d, true)?;
+        let declared = self.ast.types.unqualified(self.ast.decls.get(decl).ty()?);
+        let base = self.ast.types.unqualified(under);
+        if self.ast.types.canonical(declared) != self.ast.types.canonical(base) {
+            return None;
+        }
+        Some(self.ast.types.typedef_type(decl, under).into())
+    }
+
+    fn wire_layout_qualified_array(
+        &mut self,
+        t: usize,
+        r: &mut Rd<'_>,
+        d: u32,
+    ) -> Option<QualType> {
+        let q = r.u8().ok()?;
+        let base = self.wire_ty_impl(t, r, d, true)?;
+        if !(1..=7).contains(&q) || !self.ast.types.is_array(base) {
+            return None;
+        }
+        Some(self.ast.types.qualify(base, Quals::from_bits(q)))
     }
 
     /// The entity at the start of `r`, resolved.

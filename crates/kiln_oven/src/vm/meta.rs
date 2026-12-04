@@ -275,7 +275,11 @@ impl Oven {
             }
             MetaOut::Frozen(cv) => Ok(self.thaw_ptr(b, cv, OTy(t2), top)),
             MetaOut::Deref(_) | MetaOut::Live { .. } => unfit(self),
-            MetaOut::Str(..) | MetaOut::SrcLoc(_) | MetaOut::Pair(..) | MetaOut::Infos(_) => {
+            MetaOut::Str(..)
+            | MetaOut::SrcLoc(_)
+            | MetaOut::Pair(..)
+            | MetaOut::Infos(_)
+            | MetaOut::InfoValues(_) => {
                 let Some((rc, s)) = site.and_then(|s| Some((s.result?, s))) else {
                     return unfit(self);
                 };

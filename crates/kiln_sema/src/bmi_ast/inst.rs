@@ -35,8 +35,8 @@ use kiln_source::{FileId, Loc, SourceManager};
 
 use super::{
     Rd, Res, Skip, TAG_AGGREGATE, TAG_AGGREGATE_EX, TAG_ALIGNED_REFLECTION, TAG_MEMBER_NULL,
-    TAG_MEMBER_POINTER, TAG_POINTER, TAG_REFLECTION, TAG_TYPED, bad, carried_value, loc_key,
-    put_bytes, put_u32, put_value, put_var, read_plain,
+    TAG_MEMBER_POINTER, TAG_POINTER, TAG_REFLECTION, TAG_TYPED, TAG_WRITTEN_REFLECTION, bad,
+    carried_value, loc_key, put_bytes, put_u32, put_value, put_var, read_plain,
 };
 
 /// The deepest nesting a key may have (entities, argument lists and
@@ -77,6 +77,8 @@ pub(super) const TY_ENUM: u8 = 10;
 pub(super) const TY_COMPLEX: u8 = 11;
 pub(super) const TY_ATOMIC: u8 = 12;
 pub(super) const TY_VECTOR: u8 = 13;
+pub(super) const TY_LAYOUT_TYPEDEF: u8 = 14;
+pub(super) const TY_LAYOUT_QUALIFIED_ARRAY: u8 = 15;
 
 /// Pointer base kinds (after [`TAG_POINTER`] and its flags).
 pub(super) const BASE_DECL: u8 = 0;
@@ -366,31 +368,72 @@ impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
     }
 
     fn ty(&mut self, q: QualType, depth: u32) -> Option<()> {
+        self.ty_impl(q, depth, false)
+    }
+
+    /// Peel source-only sugar until a structural node or a typedef whose
+    /// spelling the portable type encoding can retain.
+    fn portable_written_type(&self, q: QualType) -> Option<QualType> {
+        let mut cur = q;
+        loop {
+            match self.ast.types.view(cur.ty()) {
+                TypeView::Typedef { .. }
+                | TypeView::Pointer(_)
+                | TypeView::LValueRef(_)
+                | TypeView::RValueRef(_)
+                | TypeView::MemberPointer { .. }
+                | TypeView::ConstantArray(_)
+                | TypeView::IncompleteArray(_)
+                | TypeView::QualifiedArray { .. }
+                | TypeView::Function(_) => return Some(cur),
+                _ => {}
+            }
+            let next = self.ast.layout_desugar_once(cur);
+            if next == cur {
+                return None;
+            }
+            cur = next;
+        }
+    }
+
+    fn ty_impl(&mut self, q: QualType, depth: u32, written: bool) -> Option<()> {
         self.room(depth)?;
-        let ast = self.ast;
-        let types = &ast.types;
-        let c = types.canonical(q);
+        let types = &self.ast.types;
+        let c = if written && self.ast.reflection_written_type(q).is_some() {
+            self.portable_written_type(q)?
+        } else {
+            types.canonical(q)
+        };
         self.out.push(c.quals_bits());
         let d = depth + 1;
         match types.view(c.ty()) {
+            TypeView::Typedef { decl, underlying } if written => {
+                self.out.push(TY_LAYOUT_TYPEDEF);
+                self.ent(decl, d)?;
+                self.ty_impl(underlying, d, true)?;
+            }
+            TypeView::QualifiedArray { base, quals } if written => {
+                self.out.extend_from_slice(&[TY_LAYOUT_QUALIFIED_ARRAY, quals.bits()]);
+                self.ty_impl(QualType::unqual(base), d, true)?;
+            }
             TypeView::Builtin(b) => self.out.extend_from_slice(&[TY_BUILTIN, b as u8]),
             TypeView::BitInt { signed, width, .. } => {
                 self.out.extend_from_slice(&[TY_BITINT, u8::from(signed)]);
                 put_u32(&mut self.out, width);
             }
-            TypeView::Pointer(p) => self.wrap(TY_POINTER, p, d)?,
-            TypeView::LValueRef(p) => self.wrap(TY_LREF, p, d)?,
-            TypeView::RValueRef(p) => self.wrap(TY_RREF, p, d)?,
+            TypeView::Pointer(p) => self.wrap(TY_POINTER, p, d, written)?,
+            TypeView::LValueRef(p) => self.wrap(TY_LREF, p, d, written)?,
+            TypeView::RValueRef(p) => self.wrap(TY_RREF, p, d, written)?,
             TypeView::MemberPointer { pointee, class } => {
-                self.wrap(TY_MEMBER_POINTER, pointee, d)?;
+                self.wrap(TY_MEMBER_POINTER, pointee, d, written)?;
                 self.ty(QualType::unqual(class), d)?;
             }
             TypeView::ConstantArray(a) => {
                 self.out.push(TY_ARRAY);
                 self.out.extend_from_slice(&a.size.to_le_bytes());
-                self.ty(a.elem, d)?;
+                self.ty_impl(a.elem, d, written)?;
             }
-            TypeView::IncompleteArray(e) => self.wrap(TY_INCOMPLETE_ARRAY, e, d)?,
+            TypeView::IncompleteArray(e) => self.wrap(TY_INCOMPLETE_ARRAY, e, d, written)?,
             TypeView::Function(p) => {
                 let exc = match types.exc_spec(&p) {
                     ExcSpec::None => 0,
@@ -401,11 +444,11 @@ impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
                 if p.info().param_abis() != 0 {
                     return None;
                 }
-                self.wrap(TY_FUNCTION, p.ret(), d)?;
+                self.wrap(TY_FUNCTION, p.ret(), d, written)?;
                 let params = types.params(&p);
                 put_u32(&mut self.out, params.len() as u32);
                 for &t in params {
-                    self.ty(t, d)?;
+                    self.ty_impl(t, d, written)?;
                 }
                 self.out.extend_from_slice(&p.info().bits().to_le_bytes());
                 self.out.push(exc);
@@ -418,10 +461,10 @@ impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
                 self.out.push(TY_ENUM);
                 self.ent(e, d)?;
             }
-            TypeView::Complex(e) => self.wrap(TY_COMPLEX, e, d)?,
-            TypeView::Atomic(e) => self.wrap(TY_ATOMIC, e, d)?,
+            TypeView::Complex(e) => self.wrap(TY_COMPLEX, e, d, written)?,
+            TypeView::Atomic(e) => self.wrap(TY_ATOMIC, e, d, written)?,
             TypeView::Vector { elem, count, kind, .. } => {
-                self.wrap(TY_VECTOR, elem, d)?;
+                self.wrap(TY_VECTOR, elem, d, written)?;
                 put_u32(&mut self.out, count);
                 self.out.push(kind as u8);
             }
@@ -430,9 +473,9 @@ impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
         Some(())
     }
 
-    fn wrap(&mut self, tag: u8, inner: QualType, depth: u32) -> Option<()> {
+    fn wrap(&mut self, tag: u8, inner: QualType, depth: u32, written: bool) -> Option<()> {
         self.out.push(tag);
-        self.ty(inner, depth)
+        self.ty_impl(inner, depth, written)
     }
 
     /// A type inside a value: canonical already when [`KeyCx::exact`].
@@ -492,10 +535,12 @@ impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
                     self.ent(p, d)?;
                 }
             }
-            ConstValue::Scalar(Scalar::Reflection { id, alignment, .. }) => {
-                if self.exact && alignment != 0 {
-                    self.out.push(TAG_ALIGNED_REFLECTION);
-                    put_u32(&mut self.out, alignment);
+            ConstValue::Scalar(Scalar::Reflection { id, written_ty, .. }) => {
+                if self.exact
+                    && let Some(written_ty) = written_ty
+                {
+                    self.out.push(TAG_WRITTEN_REFLECTION);
+                    self.ty_impl(written_ty, d, true)?;
                 } else {
                     self.out.push(TAG_REFLECTION);
                 }
@@ -675,7 +720,7 @@ impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
     /// interned by its contents, so the contents are its identity.
     fn dms(&mut self, id: kiln_ast::ids::DmsId, d: u32) -> Option<()> {
         let s = *self.oven?.dms(id)?;
-        self.vty(s.ty, d)?;
+        self.ty_impl(s.ty, d, true)?;
         let flags = if s.name.is_some() { DMS_NAME } else { 0 }
             | if s.alignment.is_some() { DMS_ALIGN } else { 0 }
             | if s.bit_width.is_some() { DMS_WIDTH } else { 0 }
@@ -884,6 +929,16 @@ impl Ck<'_> {
                 }
             }
             TY_RECORD | TY_ENUM => self.ent(d)?,
+            TY_LAYOUT_TYPEDEF => {
+                self.ent(d)?;
+                self.ty(d)?;
+            }
+            TY_LAYOUT_QUALIFIED_ARRAY => {
+                if !(1..=7).contains(&self.r.u8()?) {
+                    return bad("bad qualified array in carried type");
+                }
+                self.ty(d)?;
+            }
             TY_VECTOR => {
                 self.ty(d)?;
                 self.r.u32()?;
@@ -956,6 +1011,10 @@ impl Ck<'_> {
                 }
             }
             TAG_REFLECTION => self.reflectee(d)?,
+            TAG_WRITTEN_REFLECTION => {
+                self.ty(d)?;
+                self.reflectee(d)?;
+            }
             TAG_ALIGNED_REFLECTION => {
                 if !self.r.u32()?.is_power_of_two() {
                     return bad("bad reflection alignment");

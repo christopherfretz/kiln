@@ -54,13 +54,13 @@ impl Sema<'_, '_> {
             TemplOp::TemplateArgumentsOf => {
                 let r = info_arg(args, 0)?;
                 let (_, l) = self.specialization_of(r, loc)?;
-                let mut v = std::mem::take(oven.meta_infos());
+                let mut v = std::mem::take(oven.meta_info_values());
                 v.clear();
                 let res = self.arg_reflections(l, &mut v, loc, 0);
                 let n = u32::try_from(v.len()).map_err(|_| MetaError::invalid());
-                *oven.meta_infos() = v;
+                *oven.meta_info_values() = v;
                 res?;
-                MetaOut::Infos(n?)
+                MetaOut::InfoValues(n?)
             }
             TemplOp::CanSubstitute | TemplOp::Substitute => {
                 return self.meta_substitute(t, args, out, ctx, oven);
@@ -69,7 +69,7 @@ impl Sema<'_, '_> {
         Ok(())
     }
 
-    /// The template and the (canonical, converted) arguments of
+    /// The template and the first converted arguments of
     /// specialization reflection `r`: a class, alias, function or variable
     /// template specialization (an alias of a class template
     /// specialization is not one, as `has_template_arguments`). Never
@@ -106,7 +106,7 @@ impl Sema<'_, '_> {
             _ => None,
         };
         match found {
-            Some((n, l)) => Ok((n, self.ast.types.canonical_args(l))),
+            Some((n, l)) => Ok((n, l)),
             None => {
                 fail(loc, format!("'{}' is not a template specialization", self.reflection_str(r)))
             }
@@ -129,7 +129,7 @@ impl Sema<'_, '_> {
     fn arg_reflections(
         &mut self,
         l: ArgListId,
-        out: &mut Vec<ReflectionId>,
+        out: &mut Vec<u64>,
         loc: Loc,
         depth: usize,
     ) -> Result<(), MetaError> {
@@ -140,8 +140,19 @@ impl Sema<'_, '_> {
         for i in 0..n {
             let a = self.ast.types.args(l)[i];
             let x = match a.view() {
-                ArgView::Type(t) => Reflectee::Type(self.ast.reflection_type(t)),
-                ArgView::Value { ty, value } => self.value_arg_reflectee(ty, value, loc)?,
+                ArgView::Type(t) => {
+                    Reflectee::Type(self.ast.reflection_type(self.ast.types.canonical(t)))
+                }
+                ArgView::Value { value, .. }
+                    if matches!(self.ast.consts.scalar(value), Some(Scalar::Reflection { .. })) =>
+                {
+                    let r = self.constant_reflection(value, loc)?;
+                    out.push(r.id.bits_with_type(r.written_ty));
+                    continue;
+                }
+                ArgView::Value { ty, value } => {
+                    self.value_arg_reflectee(self.ast.types.canonical(ty), value, loc)?
+                }
                 ArgView::Template(n) => {
                     Reflectee::Template(self.ast.types.canonical_template_name(n))
                 }
@@ -152,7 +163,7 @@ impl Sema<'_, '_> {
                 // A non-dependent specialization has no other argument.
                 _ => return fail(loc, "a dependent template argument has no reflection"),
             };
-            out.push(self.intern_reflection(x, loc)?);
+            out.push(self.intern_reflection(x, loc)?.bits());
         }
         Ok(())
     }

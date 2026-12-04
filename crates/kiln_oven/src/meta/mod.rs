@@ -7,7 +7,7 @@
 //! owns it. A later work package adds rows (or a file and a [`MetaOp`]
 //! variant), never a signature change. The VM half is `vm/meta.rs`.
 
-use kiln_ast::{ConstValueId, DeclId, ReflectionId};
+use kiln_ast::{ConstValueId, DeclId, QualType, ReflectionId};
 use kiln_source::Loc;
 
 use crate::Note;
@@ -320,6 +320,8 @@ pub enum MetaOut {
     /// A `vector<info>` (`materialize::Shape::Vector`) of the first `n`
     /// reflections the bridge wrote to [`crate::Oven::meta_infos`].
     Infos(u32),
+    /// A reflection vector whose elements can carry a written type spelling.
+    InfoValues(u32),
 }
 
 /// Why an intrinsic failed.
@@ -400,11 +402,14 @@ pub fn info_arg(args: &[u128], i: usize) -> Result<ReflectionId, MetaError> {
     info_value_arg(args, i).map(|(id, _)| id)
 }
 
-/// Argument `i` with any alignment retained from a typedef.
+/// Argument `i` with any type spelling retained for layout.
 ///
 /// # Errors
 /// The argument is absent or is not a valid reflection value.
-pub fn info_value_arg(args: &[u128], i: usize) -> Result<(ReflectionId, u32), MetaError> {
+pub fn info_value_arg(
+    args: &[u128],
+    i: usize,
+) -> Result<(ReflectionId, Option<QualType>), MetaError> {
     args.get(i).and_then(|&v| ReflectionId::decode_value(v)).ok_or_else(MetaError::invalid)
 }
 

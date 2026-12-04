@@ -522,7 +522,7 @@ fn kind2_carries_pointer_and_reflection_values() {
         let why = match m {
             "cv" | "cl" => None,
             "cx" => Some(
-                "constant results, 2 inside template instantiations (first not carried: an evaluation that failed)",
+                "constant results, 3 inside template instantiations (first not carried: an evaluation that failed)",
             ),
             _ => Some(" (first not carried: "),
         };
@@ -574,6 +574,72 @@ fn kind2_carries_pointer_and_reflection_values() {
             );
         }
     }
+}
+
+#[test]
+fn kind2_carries_the_written_type_of_aligned_reflections() {
+    let d = scratch("aligned-reflection-types");
+    std::fs::write(
+        d.join("m.cppm"),
+        r"
+export module m;
+export namespace std::meta {
+using info = decltype(^^int);
+consteval decltype(sizeof 0) alignment_of(info);
+consteval info remove_reference(info);
+}
+export typedef int Aligned [[gnu::aligned(16)]];
+export constexpr auto r = ^^const Aligned;
+export constexpr auto ref = ^^Aligned&;
+export constexpr auto measured = std::meta::alignment_of(std::meta::remove_reference(^^Aligned&));
+",
+    )
+    .unwrap();
+    std::fs::write(
+        d.join("u.cpp"),
+        "import m;\n\
+         static_assert(r == ^^const int);\n\
+         static_assert(std::meta::alignment_of(r) == 16);\n\
+         static_assert(std::meta::alignment_of(std::meta::remove_reference(ref)) == 16);\n\
+         static_assert(measured == 16);\n\
+         using Spliced = typename [: r :];\n\
+         static_assert(alignof(Spliced) == 16);\n",
+    )
+    .unwrap();
+    for kind in ["1", "2"] {
+        let mode = format!("-fkiln-bmi-kind={kind}");
+        ok(&d, &["-std=c++26", &mode, "--precompile", "m.cppm", "-o", "m.pcm"]);
+        ok(
+            &d,
+            &[
+                "-std=c++26",
+                "-fmodule-file=m=m.pcm",
+                "-fsyntax-only",
+                "-fconstexpr-report=report.json",
+                "u.cpp",
+            ],
+        );
+        let entries = report(&d.join("report.json"));
+        let evaluated_module_value = entries.iter().any(|(loc, _)| loc.starts_with("m.cppm:"));
+        assert_eq!(evaluated_module_value, kind == "1", "{mode}: {entries:?}");
+    }
+    // Older writers could lose the spelling inside an evaluation that
+    // ultimately returned a plain integer.
+    let mut old = kiln_pp::bmi::read(&std::fs::read(d.join("m.pcm")).unwrap()).unwrap();
+    let section = old.sections.iter_mut().find(|s| s.tag == kiln_pp::bmi::SECTION_CONSTS).unwrap();
+    section.bytes[4..8].copy_from_slice(&6u32.to_le_bytes());
+    std::fs::write(d.join("legacy.pcm"), kiln_pp::bmi::write(&old)).unwrap();
+    ok(
+        &d,
+        &[
+            "-std=c++26",
+            "-fmodule-file=m=legacy.pcm",
+            "-fsyntax-only",
+            "-fconstexpr-report=legacy.json",
+            "u.cpp",
+        ],
+    );
+    assert!(report(&d.join("legacy.json")).iter().any(|(loc, _)| loc.starts_with("m.cppm:")));
 }
 
 /// Damages the carried-constants section of `pcm` (behind a valid

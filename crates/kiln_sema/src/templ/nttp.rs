@@ -700,10 +700,10 @@ impl Sema<'_, '_> {
         match self.ast.consts.scalar(v)? {
             // A `std::meta::info` argument (-freflection spike): the
             // reflect-expression designating the same entity.
-            Scalar::Reflection { id, alignment, .. } => {
+            Scalar::Reflection { id, written_ty, .. } => {
                 let r = self.ast.reflections.get(id);
                 let expr = self.builder().reflect_expr(r, ty, loc, loc);
-                Some(if alignment == 0 {
+                Some(if written_ty.is_none() {
                     expr
                 } else {
                     self.builder().constant_expr(expr, Some(v))

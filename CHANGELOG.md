@@ -8,6 +8,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4401, WP-4402)
+
+- Reflection type queries and splices retain GNU aligned typedefs for
+  layout while keeping canonical reflection equality. Aggregate members
+  produced by `define_aggregate` use the retained alignment.
+
 ### Fixed (WP-4170, WP-4171)
 
 - Fixed enumerations use the natural alignment of the underlying integer.

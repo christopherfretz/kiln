@@ -201,6 +201,9 @@ Version 246 (WP-4171) carries the reflected typedef alignment in the
 constant value's second payload word and the map of canonical template
 argument values in `TypeContext`.
 
+Version 247 (WP-4402) uses a written type ID in the second payload word
+of a reflection that preserves an aligned typedef.
+
 ### SCHEMA_HASH and SHAPE_HASH
 
 `Snap::SCHEMA_HASH` is a compile-time constant per type (spec/snap.md

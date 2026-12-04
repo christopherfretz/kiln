@@ -20,7 +20,7 @@ use super::{
     ConstStore, ConstValue, F_AUX, F_DESIG, F_WIDE, FloatKind, IntBits, Pools, PtrBase, X_CODE,
     X_UPATH, hash_path, kind,
 };
-use crate::ids::{ConstValueId, DeclId, ReflectionId};
+use crate::ids::{ConstValueId, DeclId, QualType, ReflectionId};
 use crate::reflect::{Reflectee, ReflectionTable};
 
 impl ConstStore {
@@ -28,19 +28,23 @@ impl ConstStore {
     pub(crate) fn check_reflections(
         &self,
         reflections: &ReflectionTable,
+        type_count: usize,
     ) -> Result<(), &'static str> {
         for n in self.pools.nodes.iter().filter(|n| n.kind() == kind::REFL) {
             if n.a as usize > reflections.len() {
                 return Err("constant reflection id out of range");
             }
             if n.b != 0 {
+                if QualType::from_raw(n.b).is_none_or(|q| q.ty().index() as usize > type_count) {
+                    return Err("constant reflection type spelling out of range");
+                }
                 let id = ReflectionId::new(n.a);
                 match reflections.get(id) {
                     Reflectee::Type(_) => {}
                     Reflectee::Value(c)
                         if c.index() as usize <= self.len()
                             && self.node(c).kind() == kind::REFL => {}
-                    _ => return Err("invalid alignment on constant reflection"),
+                    _ => return Err("invalid type spelling on constant reflection"),
                 }
             }
         }
@@ -106,8 +110,9 @@ impl Pools {
                         .checked_add(n.extra() as usize)
                         .is_some_and(|e| e <= self.paths.len())
             }
-            kind::REFL => ReflectionId::try_new(n.a)
-                .is_some_and(|id| n.b == 0 || (id != ReflectionId::NULL && n.b.is_power_of_two())),
+            kind::REFL => ReflectionId::try_new(n.a).is_some_and(|id| {
+                n.b == 0 || (id != ReflectionId::NULL && QualType::from_raw(n.b).is_some())
+            }),
             kind::AGG => (n.a as usize) + 1 < self.aggs.len(),
             _ => false,
         }
@@ -190,6 +195,8 @@ impl Snap for ConstStore {
 
     const SCHEMA_HASH: u64 = SchemaHash::new("root", "ConstStore")
         .field::<Pools>("pools")
+        // The tagged reflection node's second payload is a type ID.
+        .skip("reflection_payload_b", "Option<QualType>")
         .skip("table", "HashTable<ConstValueId>")
         .skip("upath_ix", "HashTable<u32>")
         .finish();
@@ -197,6 +204,7 @@ impl Snap for ConstStore {
         let d = Desc::new("root")
             .hash(Self::SCHEMA_HASH)
             .field::<Pools>("pools")
+            .skip::<Option<QualType>>("reflection_payload_b")
             .skip::<HashTable<ConstValueId>>("table")
             .skip::<HashTable<u32>>("upath_ix");
         if s.register::<Self>(d) {

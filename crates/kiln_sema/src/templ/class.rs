@@ -278,7 +278,7 @@ impl Sema<'_, '_> {
     fn first_written_template_args(&mut self, conv: ConvertedArgs) -> ArgListId {
         if conv.sugared == conv.canonical
             || (self.clang_compat < 22
-                && !self.ast.types.args_have_reflection_alignment(conv.sugared))
+                && !self.ast.types.args_have_reflection_type_spelling(conv.sugared))
         {
             return conv.canonical;
         }
@@ -291,7 +291,7 @@ impl Sema<'_, '_> {
             .iter()
             .zip(&canonical)
             .map(|(&s, &c)| {
-                if self.ast.types.arg_has_reflection_alignment(s) {
+                if self.ast.types.arg_has_reflection_type_spelling(s) {
                     return s;
                 }
                 match s.view() {

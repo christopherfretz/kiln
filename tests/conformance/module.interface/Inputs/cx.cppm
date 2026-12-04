@@ -29,3 +29,5 @@ export constexpr info ra1 = std::meta::annotations_of(^^A)[1];
 export constexpr info ra2 = std::meta::annotations_of(^^A)[2];
 export constexpr info ram = std::meta::annotations_of(^^A::m)[0];
 export constexpr info rab = std::meta::annotations_of(std::meta::bases_of(^^C, std::meta::access_context::unchecked())[0])[0];
+export typedef int AlignedField [[gnu::aligned(16)]];
+export constexpr info rda = std::meta::data_member_spec(^^const AlignedField, {.name = "over"});

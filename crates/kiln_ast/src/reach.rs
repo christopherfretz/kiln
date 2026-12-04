@@ -1103,9 +1103,12 @@ impl<'a> Reach<'a> {
                         self.mark_qual(d);
                     }
                 }
-                Scalar::Reflection { ty, id, .. } => {
+                Scalar::Reflection { ty, id, written_ty } => {
                     self.mark_qual(ty);
                     self.mark_reflection(id);
+                    if let Some(written_ty) = written_ty {
+                        self.mark_qual(written_ty);
+                    }
                 }
                 Scalar::Int { ty, .. }
                 | Scalar::Bool { ty, .. }

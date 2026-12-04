@@ -443,7 +443,7 @@ impl ConstStore {
         }
     }
 
-    /// The template-argument key of `v`. A reflection's typedef alignment
+    /// The template-argument key of `v`. A reflection's written type
     /// is carried by its value but does not participate in entity identity.
     /// Aggregate images keep their layout and canonicalize such relocations.
     ///
@@ -455,7 +455,7 @@ impl ConstStore {
             return self.push_scalar(Scalar::Reflection {
                 ty: n.ty,
                 id: ReflectionId::new(n.a),
-                alignment: 0,
+                written_ty: None,
             });
         }
         if n.kind() != kind::AGG {
@@ -692,7 +692,11 @@ impl Pools {
                     path: &self.paths[start..start + n.extra() as usize],
                 }
             }
-            kind::REFL => Scalar::Reflection { ty, id: ReflectionId::new(n.a), alignment: n.b },
+            kind::REFL => Scalar::Reflection {
+                ty,
+                id: ReflectionId::new(n.a),
+                written_ty: QualType::from_raw(n.b),
+            },
             _ => {
                 let (r, e) = (self.aggs[n.a as usize], self.aggs[n.a as usize + 1]);
                 return ConstValue::Aggregate(ByteImage {
@@ -752,9 +756,9 @@ impl Pools {
                 }
             }
             Scalar::Int { .. } | Scalar::Bool { .. } | Scalar::Null { .. } => {}
-            Scalar::Reflection { id, alignment, .. } => {
-                if alignment != 0 && (id == ReflectionId::NULL || !alignment.is_power_of_two()) {
-                    return Err(ConstError::Malformed("invalid reflection alignment"));
+            Scalar::Reflection { id, written_ty, .. } => {
+                if written_ty.is_some() && id == ReflectionId::NULL {
+                    return Err(ConstError::Malformed("invalid reflection type spelling"));
                 }
             }
         }
@@ -842,9 +846,12 @@ impl Pools {
                 self.paths.extend_from_slice(path);
                 Node { ty, tag: tag(kind::MEMPTR, flags, path.len() as u32), a: member.index(), b }
             }
-            Scalar::Reflection { ty, id, alignment } => {
-                Node { ty, tag: tag(kind::REFL, 0, 0), a: id.index(), b: alignment }
-            }
+            Scalar::Reflection { ty, id, written_ty } => Node {
+                ty,
+                tag: tag(kind::REFL, 0, 0),
+                a: id.index(),
+                b: written_ty.map_or(0, QualType::to_raw),
+            },
         };
         self.nodes.push(node);
         Ok(id)
@@ -974,10 +981,10 @@ fn hash_scalar(s: &Scalar<'_>) -> u64 {
                 h.write_u32(d.index());
             }
         }
-        Scalar::Reflection { id, alignment, .. } => {
+        Scalar::Reflection { id, written_ty, .. } => {
             h.write_u32(tag(kind::REFL, 0, 0));
             h.write_u32(id.index());
-            h.write_u32(alignment);
+            h.write_u32(written_ty.map_or(0, QualType::to_raw));
         }
     }
     fx_finish(h)

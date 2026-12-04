@@ -32,6 +32,10 @@ static_assert(rab == annotations_of(bases_of(^^C, access_context::unchecked())[0
 static_assert(extract<int>(ra2) == 1 && extract<int>(rab) == 5);
 struct T;
 consteval { define_aggregate(^^T, {rd1, rd2, rd3, rd4}); }
+struct Overaligned;
+consteval { define_aggregate(^^Overaligned, {rda, rd2}); }
+static_assert(alignment_of(rda) == 16);
+static_assert(alignof(Overaligned) == 16 && sizeof(Overaligned) == 16);
 int main() {
   T t{};
   t.x = 1;

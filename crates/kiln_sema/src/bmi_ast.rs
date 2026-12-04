@@ -331,7 +331,12 @@ impl Sema<'_, '_> {
     /// corrupt-file fatal error at `at`.
     pub fn install_carried_constants(&mut self, path: &str, bytes: &[u8], at: Loc) {
         match decode(bytes) {
-            Ok(Decoded { paths, insts, map }) => {
+            Ok(Decoded { version, paths, insts, map }) => {
+                // Older reflection evaluations can have erased the layout
+                // spelling even when their final result is an integer.
+                if self.reflection && version < WRITTEN_REFLECTION_VERSION {
+                    return;
+                }
                 let paths = paths.into_iter().enumerate().map(|(i, p)| (p, i as u32)).collect();
                 let unit = self.module_current_unit();
                 self.bmi.tables.push(Table {
@@ -724,6 +729,7 @@ const TAG_AGGREGATE_EX: u8 = 9;
 /// A whole entry's value whose type is a reference to its expression's.
 const TAG_TYPED: u8 = 10;
 const TAG_ALIGNED_REFLECTION: u8 = 11;
+const TAG_WRITTEN_REFLECTION: u8 = 12;
 
 /// The first word of a versioned section. A version-1 section (WP-985)
 /// starts with its path count, which is never this.
@@ -734,8 +740,10 @@ const VERSIONED: u32 = u32::MAX;
 /// (WP-1047), 4 string literal, temporary and label pointer bases and
 /// alias template specialization, data member specification and
 /// annotation reflections (WP-1160), 5 a pointer's union path (pointer
-/// flag 4, WP-2200), and 6 a reflection with a typedef alignment (WP-4171).
-const VERSION: u32 = 6;
+/// flag 4, WP-2200), 6 a reflection with a typedef alignment (WP-4171),
+/// and 7 a reflection carrying the aligned type's spelling (WP-4402).
+const WRITTEN_REFLECTION_VERSION: u32 = 7;
+const VERSION: u32 = WRITTEN_REFLECTION_VERSION;
 
 fn put_u32(out: &mut Vec<u8>, v: u32) {
     out.extend_from_slice(&v.to_le_bytes());
@@ -995,23 +1003,28 @@ const MIN_ENTRY: usize = 4 + MIN_ENTRY_V1;
 /// A decoded section.
 #[derive(Debug, PartialEq)]
 struct Decoded {
+    version: u32,
     paths: Vec<String>,
     /// Instantiation key -> [`EvalKey::inst`].
     insts: FxHashMap<Box<[u8]>, u32>,
     map: FxHashMap<EvalKey, Carried>,
 }
 
-/// Decodes a carried-constants section of version 1, 2 or 3. Total: any
+/// Decodes a carried-constants section. Total: any
 /// malformed input is a [`SectionError`].
 fn decode(bytes: &[u8]) -> Res<Decoded> {
     let mut r = Rd(bytes);
-    let v2 = bytes.get(..4) == Some(&VERSIONED.to_le_bytes()[..]);
-    if v2 {
+    let version = if bytes.get(..4) == Some(&VERSIONED.to_le_bytes()[..]) {
         r.take(4)?;
-        if !(2..=VERSION).contains(&r.u32()?) {
+        let v = r.u32()?;
+        if !(2..=VERSION).contains(&v) {
             return bad("unsupported section version");
         }
-    }
+        v
+    } else {
+        1
+    };
+    let v2 = version >= 2;
     let npaths = r.count(4)?;
     let mut paths = Vec::with_capacity(npaths);
     for _ in 0..npaths {
@@ -1068,7 +1081,7 @@ fn decode(bytes: &[u8]) -> Res<Decoded> {
     if !r.0.is_empty() {
         return bad("trailing bytes");
     }
-    Ok(Decoded { paths, insts, map })
+    Ok(Decoded { version, paths, insts, map })
 }
 
 impl BmiState {

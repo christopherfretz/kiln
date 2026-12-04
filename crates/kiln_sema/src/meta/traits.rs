@@ -10,11 +10,11 @@ use kiln_ast::DeclId;
 use kiln_ast::QualType;
 use kiln_ast::ReflectionId;
 use kiln_ast::consts::{PtrBase, Scalar};
-use kiln_ast::decl::DeclKind;
+use kiln_ast::decl::{DeclFlags, DeclKind};
 use kiln_ast::expr::TypeTrait;
 use kiln_ast::reflect::Reflectee;
-use kiln_ast::types::{Quals, TemplateArg, UnaryTransformKind};
-use kiln_oven::{MetaCtx, MetaError, MetaOut, Oven, TraitOp, info_arg};
+use kiln_ast::types::{Quals, TemplateArg, TypeView, UnaryTransformKind};
+use kiln_oven::{MetaCtx, MetaError, MetaOut, Oven, TraitOp, info_arg, info_value_arg};
 use kiln_source::Loc;
 
 use super::fail;
@@ -331,7 +331,13 @@ impl Sema<'_, '_> {
             1
         } else {
             for (i, slot) in tys.iter_mut().enumerate().take(fixed) {
-                *slot = self.trait_operand(info_arg(args, i)?, loc)?;
+                let (r, written_ty) = info_value_arg(args, i)?;
+                let ty = self.trait_operand(r, loc)?;
+                *slot = if matches!(shape, Shape::Transform(_) | Shape::AddQuals(_)) {
+                    self.reflected_type_spelling(ty, written_ty)
+                } else {
+                    ty
+                };
             }
             fixed
         };
@@ -616,11 +622,12 @@ impl Sema<'_, '_> {
                     .ok_or(none)?
             }
             Shape::Transform(k) => {
-                let t = self.apply_unary_transform(k, tys[0], loc).ok_or(none)?;
+                let t = self.reflection_transform(k, tys[0], loc).ok_or(none)?;
                 return Ok(Answer::Type(t));
             }
             Shape::AddQuals(q) => {
-                let t = self.add_quals_transform(tys[0], q);
+                let t = self.reflection_array(tys[0]).unwrap_or(tys[0]);
+                let t = self.add_quals_transform(t, q);
                 return Ok(Answer::Type(t));
             }
             Shape::IsReflection => MetaOut::Scalar(u128::from(self.is_meta_info_type(tys[0]))),
@@ -744,11 +751,159 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// The reflection of `t`, canonical ([meta.reflection.traits]/5: the
-    /// result is never an alias).
-    fn type_reflection(&mut self, t: QualType, loc: Loc) -> Result<ReflectionId, MetaError> {
-        let t = self.ast.types.canonical(t);
-        Ok(self.intern_reflection(Reflectee::Type(t), loc)?)
+    /// Reflection transforms retain typedefs exposed through pointers,
+    /// references, and arrays. The result's identity is still canonical.
+    fn reflection_transform(
+        &mut self,
+        kind: UnaryTransformKind,
+        t: QualType,
+        loc: Loc,
+    ) -> Option<QualType> {
+        use UnaryTransformKind as K;
+        if self.ast.reflection_written_type(t).is_none() {
+            return self.apply_unary_transform(kind, t, loc);
+        }
+        let types = &self.ast.types;
+        let (kind, t) = match kind {
+            K::RemoveCvref if types.is_reference(t) => (K::RemoveCv, types.pointee_sugared(t)?),
+            K::RemoveCvref => (K::RemoveCv, t),
+            K::AddPointer | K::Decay if types.is_reference(t) => (kind, types.pointee_sugared(t)?),
+            _ => (kind, t),
+        };
+        let types = &self.ast.types;
+        Some(match kind {
+            K::RemovePointer if types.is_pointer(t) => types.pointee_sugared(t)?,
+            K::RemoveReference if types.is_reference(t) => types.pointee_sugared(t)?,
+            K::RemoveConst => self.reflection_remove_quals(t, Quals::CONST),
+            K::RemoveVolatile => self.reflection_remove_quals(t, Quals::VOLATILE),
+            K::RemoveCv => self.reflection_remove_quals(t, Quals::CV),
+            K::RemoveExtent => self.reflection_array_element(t).unwrap_or(t),
+            K::RemoveAllExtents => {
+                let mut elem = t;
+                while let Some(next) = self.reflection_array_element(elem) {
+                    elem = next;
+                }
+                elem
+            }
+            K::Decay if types.is_array(t) => {
+                let elem = self.reflection_array_element(t)?;
+                self.ast.types.pointer_to(elem)
+            }
+            K::Decay if !types.is_function(t) => self.reflection_remove_quals(t, Quals::CV),
+            K::MakeSigned | K::MakeUnsigned => {
+                let result = self.apply_unary_transform(kind, t, loc)?;
+                let types = &self.ast.types;
+                if types.canonical(result) == types.canonical(t) { t } else { result }
+            }
+            _ => self.apply_unary_transform(kind, t, loc)?,
+        })
+    }
+
+    /// Top-level cv applied to an array alias passes through to the
+    /// elements. A typedef of its own around that array can still carry
+    /// alignment on the whole type.
+    pub(super) fn reflection_layout_result(&mut self, t: QualType) -> QualType {
+        if !self.ast.types.is_array(t) {
+            return t;
+        }
+        let mut cur = t;
+        loop {
+            match self.ast.types.view(cur.ty()) {
+                TypeView::QualifiedArray { .. } => return self.reflection_array(cur).unwrap_or(t),
+                TypeView::Typedef { decl, .. }
+                    if self
+                        .ast
+                        .self_and_prev(decl)
+                        .any(|d| self.ast.decls.get(d).has(DeclFlags::HAS_ATTRS)) =>
+                {
+                    return t;
+                }
+                _ => {}
+            }
+            let next = self.ast.layout_desugar_once(cur);
+            if next == cur {
+                return t;
+            }
+            cur = next;
+        }
+    }
+
+    /// The structural array with its written element type. Qualifying an
+    /// array affects its elements and sheds attributes on the array alias.
+    fn reflection_array(&mut self, mut t: QualType) -> Option<QualType> {
+        if !self.ast.types.is_array(t) {
+            return None;
+        }
+        let mut quals = Quals::NONE;
+        loop {
+            match self.ast.types.view(t.ty()) {
+                TypeView::QualifiedArray { base, quals: array_quals } => {
+                    quals |= array_quals;
+                    t = QualType::unqual(base);
+                }
+                _ if self.ast.types.kind(t.ty()).is_array() => {
+                    return Some(self.ast.types.qualify(t, quals));
+                }
+                _ => {
+                    let next = self.ast.layout_desugar_once(t);
+                    if next == t {
+                        return None;
+                    }
+                    t = next;
+                }
+            }
+        }
+    }
+
+    fn reflection_array_element(&mut self, t: QualType) -> Option<QualType> {
+        let array = self.reflection_array(t)?;
+        match self.ast.types.view(array.ty()) {
+            TypeView::ConstantArray(a) => Some(a.elem),
+            TypeView::IncompleteArray(e)
+            | TypeView::DependentSizedArray { elem: e, .. }
+            | TypeView::VariableArray { elem: e, .. } => Some(e),
+            _ => self.ast.types.element(array),
+        }
+    }
+
+    fn reflection_remove_quals(&mut self, t: QualType, drop: Quals) -> QualType {
+        let types = &self.ast.types;
+        let have = types.effective_quals(t);
+        if (have & drop).is_empty() || types.is_reference(t) || types.is_function(t) {
+            return t;
+        }
+        let keep = Quals::from_bits(have.bits() & !drop.bits());
+        if let Some(array) = self.reflection_array(t) {
+            let unqual = match self.ast.types.view(array.ty()) {
+                TypeView::ConstantArray(a) => {
+                    let elem = self.reflection_remove_quals(a.elem, drop);
+                    return self.ast.types.constant_array(elem, a.size, a.size_expr);
+                }
+                TypeView::IncompleteArray(e) => {
+                    let elem = self.reflection_remove_quals(e, drop);
+                    return self.ast.types.incomplete_array(elem);
+                }
+                _ => self.ast.types.unqualified(array),
+            };
+            return self.ast.types.qualify(unqual, keep);
+        }
+        let mut unqual = t.without_quals();
+        while !(self.ast.types.effective_quals(unqual) & drop).is_empty() {
+            if let TypeView::Typedef { decl, underlying } = self.ast.types.view(unqual.ty()) {
+                let adjusted = self.reflection_remove_quals(underlying, drop);
+                // Keep the typedef as layout provenance even if its
+                // original underlying type supplied the qualifiers.
+                unqual = QualType::unqual(self.ast.types.typedef_type(decl, adjusted));
+                break;
+            }
+            let next = self.ast.layout_desugar_once(unqual);
+            if next == unqual {
+                unqual = self.ast.types.unqualified(unqual);
+                break;
+            }
+            unqual = next.without_quals();
+        }
+        self.ast.types.qualify(unqual, keep)
     }
 
     /// `out` from a quiet evaluation, or the failure as a note.
@@ -783,7 +938,7 @@ impl Sema<'_, '_> {
                 Ok(())
             }
             (None, Ok(Answer::Type(t))) => {
-                *out = MetaOut::Info(self.type_reflection(t, loc)?);
+                *out = self.canonical_type_reflection(t, loc)?.out();
                 Ok(())
             }
             (None, Err(f)) => fail(loc, lib_failure_note(op, f)),

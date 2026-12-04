@@ -101,7 +101,7 @@ impl Sema<'_, '_> {
         oven: &mut Oven,
     ) -> Result<(), MetaError> {
         let loc = ctx.loc;
-        let (r, alignment) = info_value_arg(args, 0)?;
+        let (r, written_ty) = info_value_arg(args, 0)?;
         *out = match m {
             MemberOp::MembersOf => {
                 let actx = access_ctx_arg(args, 1)?;
@@ -128,9 +128,7 @@ impl Sema<'_, '_> {
             }
             MemberOp::SizeOf => MetaOut::Scalar(u128::from(self.layout_size(r, ctx, oven)?)),
             MemberOp::AlignmentOf => {
-                let natural = self.layout_align(r, ctx, oven)?;
-                let align = if alignment == 0 { natural } else { u64::from(alignment) };
-                MetaOut::Scalar(u128::from(align))
+                MetaOut::Scalar(u128::from(self.layout_align(r, written_ty, ctx, oven)?))
             }
             MemberOp::BitSizeOf => MetaOut::Scalar(u128::from(self.layout_bit_size(r, ctx, oven)?)),
         };
@@ -874,16 +872,21 @@ impl Sema<'_, '_> {
     fn layout_align(
         &mut self,
         r: ReflectionId,
+        written_ty: Option<QualType>,
         ctx: &MetaCtx,
         oven: &mut Oven,
     ) -> Result<u64, MetaError> {
         let loc = ctx.loc;
-        let (t, width) = self.layout_type(r, ctx, "alignment_of", oven)?;
+        let (mut t, width) = self.layout_type(r, ctx, "alignment_of", oven)?;
         if width.is_some() {
             return fail(loc, "reflection not suitable for alignment_of");
         }
         // A variable's or data member's own alignment (`alignas` counts).
         let decl = match self.ast.reflections.get(r) {
+            Reflectee::Type(_) => {
+                t = self.reflected_type_spelling(t, written_ty);
+                None
+            }
             Reflectee::Decl(d) => Some(d),
             // A variable's complete object has the variable's alignment.
             Reflectee::Object(p) => match self.ast.consts.scalar(p) {

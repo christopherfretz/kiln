@@ -4566,8 +4566,8 @@ pub(crate) fn scalar_bits(s: &Scalar<'_>) -> Option<u128> {
         Scalar::Bool { value, .. } => Some(u128::from(*value)),
         Scalar::Float { bits, .. } => Some(*bits),
         Scalar::Null { .. } => Some(0),
-        Scalar::Reflection { id, alignment, .. } => {
-            Some(u128::from(id.bits_with_alignment(*alignment)))
+        Scalar::Reflection { id, written_ty, .. } => {
+            Some(u128::from(id.bits_with_type(*written_ty)))
         }
         _ => None,
     }
@@ -4730,17 +4730,13 @@ impl Compiler<'_> {
             ExprKind::CXXReflectExpr => match self.ast().exprs.reflect_value(e) {
                 Some(id) => {
                     let operand = self.ast().exprs.reflect_operand(e);
-                    let alignment = match operand {
-                        kiln_ast::reflect::Reflectee::Type(q) => self
-                            .typedef_align(q)
-                            .filter(|&a| {
-                                let canonical = self.ast().types.canonical(q);
-                                self.b.opaque_size_align(canonical).1 != a
-                            })
-                            .unwrap_or(0),
-                        _ => 0,
+                    let written_ty = match operand {
+                        kiln_ast::reflect::Reflectee::Type(q) => {
+                            self.ast().reflection_written_type(q)
+                        }
+                        _ => None,
                     };
-                    self.konst(dst, u128::from(id.bits_with_alignment(alignment)));
+                    self.konst(dst, u128::from(id.bits_with_type(written_ty)));
                     let ast = self.ast();
                     if let kiln_ast::reflect::Reflectee::Decl(d) = operand
                         && (is_local_var(ast, d) || is_local_binding(ast, d))

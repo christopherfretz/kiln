@@ -23,7 +23,7 @@ use kiln_ast::{DeclId, QualType, ReflectionId};
 use kiln_oven::{MetaCtx, MetaError, MetaOp, MetaOut, Oven, QueryOp, info_arg};
 use kiln_source::Loc;
 
-use super::fail;
+use super::{ConstantReflection, fail};
 use crate::Sema;
 
 impl Sema<'_, '_> {
@@ -88,7 +88,7 @@ impl Sema<'_, '_> {
                         self.use_reflected_var(r, loc, oven);
                     }
                 }
-                MetaOut::Info(self.reflect_type_of(r, loc, oven)?)
+                self.reflect_type_of(r, loc, oven)?.out()
             }
             QueryOp::ObjectOf => {
                 self.use_reflected_var(r, loc, oven);
@@ -98,7 +98,7 @@ impl Sema<'_, '_> {
                 self.use_reflected_var(r, loc, oven);
                 let mut value = self.reflect_constant_of(r, ctx, oven)?;
                 if value.id == r && matches!(self.ast.reflections.get(r), Reflectee::Value(_)) {
-                    value.alignment = kiln_oven::info_value_arg(args, 0)?.1;
+                    value.written_ty = kiln_oven::info_value_arg(args, 0)?.1;
                 }
                 value.out()
             }
@@ -107,15 +107,19 @@ impl Sema<'_, '_> {
                 None => return fail(loc, "reflection does not represent an entity with parent"),
             },
             QueryOp::Dealias => {
-                let (_, alignment) = kiln_oven::info_value_arg(args, 0)?;
+                let (_, written_ty) = kiln_oven::info_value_arg(args, 0)?;
                 let id = self.dealias(r, loc)?;
-                MetaOut::Scalar(u128::from(id.bits_with_alignment(alignment)))
+                let written_ty = self.layout_reflection_spelling(written_ty);
+                ConstantReflection { id, written_ty }.out()
             }
             QueryOp::OperatorOf => MetaOut::Scalar(u128::from(self.reflect_operator_of(r, loc)?)),
             QueryOp::VariableOf => {
                 MetaOut::Info(self.reflect_variable_of(r, ctx.nested_point, loc)?)
             }
-            QueryOp::ReturnTypeOf => MetaOut::Info(self.reflect_return_type_of(r, loc)?),
+            QueryOp::ReturnTypeOf => {
+                let (_, written_ty) = kiln_oven::info_value_arg(args, 0)?;
+                self.reflect_return_type_of(r, written_ty, loc)?.out()
+            }
             // The predicates ([meta.reflection.queries]): `query_pred`
             // (and its `entity_pred`) answer each of these.
             Q::HasTemplateArguments
@@ -354,7 +358,7 @@ impl Sema<'_, '_> {
         r: ReflectionId,
         loc: Loc,
         oven: &mut Oven,
-    ) -> Result<ReflectionId, MetaError> {
+    ) -> Result<ConstantReflection, MetaError> {
         let x = self.ast.reflections.get(r);
         // A data member description (T, N, A, W, NUA) has type T
         // ([meta.reflection.queries] *has-type*); its table is the Oven's.
@@ -374,8 +378,7 @@ impl Sema<'_, '_> {
             _ => self.type_of_reflectee(x),
         };
         match ty {
-            Some(t) if !self.ast.types.is_dependent(t) => {
-                let mut t = self.ast.types.canonical(t);
+            Some(mut t) if !self.ast.types.is_dependent(t) => {
                 if matches!(x, Reflectee::Decl(_))
                     && matches!(self.ast.types.canonical_view(t), TypeView::IncompleteArray(_))
                 {
@@ -384,7 +387,7 @@ impl Sema<'_, '_> {
                 if self.const_object(x) {
                     t = self.ast.types.qualify(t, Quals::CONST);
                 }
-                Ok(self.intern_reflection(Reflectee::Type(t), loc)?)
+                self.canonical_type_reflection(t, loc)
             }
             _ => fail(loc, format!("'{}' has no type", self.reflection_str(r))),
         }

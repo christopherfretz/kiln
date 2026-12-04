@@ -8,11 +8,12 @@
 
 use kiln_ast::decl::{DeclKind, ParamData};
 use kiln_ast::reflect::Reflectee;
-use kiln_ast::{DeclId, ReflectionId};
+use kiln_ast::types::TypeView;
+use kiln_ast::{DeclId, QualType, ReflectionId};
 use kiln_oven::MetaError;
 use kiln_source::Loc;
 
-use super::super::fail;
+use super::super::{ConstantReflection, fail};
 use crate::Sema;
 
 impl Sema<'_, '_> {
@@ -58,11 +59,12 @@ impl Sema<'_, '_> {
     pub(super) fn reflect_return_type_of(
         &mut self,
         r: ReflectionId,
+        written_ty: Option<QualType>,
         loc: Loc,
-    ) -> Result<ReflectionId, MetaError> {
+    ) -> Result<ConstantReflection, MetaError> {
         let x = self.ast.reflections.get(r);
         let t = match x {
-            Reflectee::Type(t) => Some(t),
+            Reflectee::Type(t) => Some(self.reflected_type_spelling(t, written_ty)),
             _ => self
                 .fn_decl(x)
                 .filter(|&f| {
@@ -73,14 +75,21 @@ impl Sema<'_, '_> {
                 .filter(|&f| !self.undeduced_decl(f))
                 .and_then(|f| self.ast.decls.get(f).ty()),
         };
-        let ret = t.and_then(|t| {
-            let c = self.ast.types.canonical(t);
-            self.ast.types.proto(c).map(kiln_ast::types::FuncProto::ret)
+        let ret = t.and_then(|mut t| {
+            loop {
+                if let TypeView::Function(proto) = self.ast.types.view(t.ty()) {
+                    break Some(proto.ret());
+                }
+                let next = self.ast.layout_desugar_once(t);
+                if next == t {
+                    break None;
+                }
+                t = next;
+            }
         });
         match ret {
             Some(ret) if !self.ast.types.is_dependent(ret) => {
-                let ret = self.ast.types.canonical(ret);
-                Ok(self.intern_reflection(Reflectee::Type(ret), loc)?)
+                self.canonical_type_reflection(ret, loc)
             }
             _ => fail(
                 loc,

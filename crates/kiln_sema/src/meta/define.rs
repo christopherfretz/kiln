@@ -14,7 +14,9 @@ use kiln_ast::reflect::Reflectee;
 use kiln_ast::types::{ArgView, BuiltinType};
 use kiln_ast::{DeclHead, DeclId, QualType, ReflectionId};
 use kiln_diag::DiagId;
-use kiln_oven::{DefineOp, Dms, MetaCtx, MetaError, MetaOut, Note, OptionsPlan, Oven, info_arg};
+use kiln_oven::{
+    DefineOp, Dms, MetaCtx, MetaError, MetaOut, Note, OptionsPlan, Oven, info_arg, info_value_arg,
+};
 use kiln_source::Loc;
 use kiln_source::fx::FxHashSet;
 use kiln_source::symbol::Symbol;
@@ -221,14 +223,14 @@ impl Sema<'_, '_> {
         oven: &mut Oven,
     ) -> Result<ReflectionId, MetaError> {
         let loc = ctx.loc;
-        let r = info_arg(args, 0)?;
+        let (r, written_ty) = info_value_arg(args, 0)?;
         let addr = *args.get(1).ok_or_else(MetaError::invalid)?;
         let Reflectee::Type(t) = self.ast.reflections.get(r) else {
             return fail(loc, format!("'{}' does not reflect a type", self.reflection_str(r)));
         };
         let plan = self.dms_plan(oven, loc)?;
         let raw = oven.meta_dms_options(addr, &plan)?;
-        let ty = self.ast.types.canonical(t);
+        let ty = self.reflected_type_spelling(self.ast.types.canonical(t), written_ty);
         let types = &self.ast.types;
         if types.is_void(ty) || types.is_function(ty) {
             return fail(loc, format!("'{}' is not an object or reference type", self.ty_str(ty)));

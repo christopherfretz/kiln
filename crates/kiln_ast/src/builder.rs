@@ -2828,7 +2828,9 @@ impl<'a> AstBuilder<'a> {
         };
         // The written type can carry alignment sugar that the identity drops.
         let stored = match operand {
-            Reflectee::Type(t) if key != operand && self.ast.layout_attributed_typedef(t) => {
+            Reflectee::Type(t)
+                if key != operand && self.ast.reflection_written_type(t).is_some() =>
+            {
                 operand
             }
             _ => key,

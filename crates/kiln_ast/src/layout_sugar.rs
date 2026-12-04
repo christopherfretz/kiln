@@ -56,6 +56,18 @@ impl Ast {
     /// typedef `T`). A canonical type answers at once.
     #[must_use]
     pub fn layout_attributed_typedef(&self, q: QualType) -> bool {
+        self.has_attributed_typedef(q, false)
+    }
+
+    /// The type spelling a reflection must retain for layout. Reflections
+    /// also keep aligned typedefs behind an indirection, where removing
+    /// a pointer or reference can make their alignment observable.
+    #[must_use]
+    pub fn reflection_written_type(&self, q: QualType) -> Option<QualType> {
+        self.has_attributed_typedef(q, true).then_some(q)
+    }
+
+    fn has_attributed_typedef(&self, q: QualType, indirections: bool) -> bool {
         let mut x = q;
         loop {
             if self.types.is_canonical(x.ty()) {
@@ -86,6 +98,19 @@ impl Ast {
                 }
                 TypeView::IncompleteArray(elem) => {
                     x = elem;
+                    continue;
+                }
+                TypeView::Pointer(pointee)
+                | TypeView::LValueRef(pointee)
+                | TypeView::RValueRef(pointee)
+                | TypeView::MemberPointer { pointee, .. }
+                    if indirections =>
+                {
+                    x = pointee;
+                    continue;
+                }
+                TypeView::Function(proto) if indirections => {
+                    x = proto.ret();
                     continue;
                 }
                 _ => {}

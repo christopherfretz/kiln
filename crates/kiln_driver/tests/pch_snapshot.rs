@@ -119,11 +119,13 @@ mod product {
 namespace std::meta {
 using info = decltype(^^int);
 consteval decltype(sizeof 0) alignment_of(info);
+consteval info remove_reference(info);
 template<class T> consteval info reflect_constant(const T&);
 template<class T> consteval T extract(info);
 }
 typedef int Aligned [[gnu::aligned(16)]];
 constexpr auto saved = ^^const Aligned;
+constexpr auto saved_ref = ^^Aligned&;
 constexpr auto wrapped = std::meta::reflect_constant(saved);
 template<decltype(saved) R> struct Hold {
   static constexpr auto align = std::meta::alignment_of(R);
@@ -136,6 +138,9 @@ static_assert(Hold<saved>::align == 16);
             d.join("t.cpp"),
             r"
 static_assert(std::meta::alignment_of(saved) == 16);
+static_assert(std::meta::alignment_of(std::meta::remove_reference(saved_ref)) == 16);
+using Spliced = typename [: saved :];
+static_assert(alignof(Spliced) == 16);
 static_assert(saved == (^^const int));
 static_assert(wrapped == std::meta::reflect_constant(^^const int));
 static_assert(std::meta::alignment_of(std::meta::extract<std::meta::info>(wrapped)) == 16);

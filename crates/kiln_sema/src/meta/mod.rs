@@ -23,7 +23,7 @@ pub(crate) use templ::SubstMemo;
 
 use kiln_ast::decl::DeclKind;
 use kiln_ast::types::BuiltinType;
-use kiln_ast::{DeclId, ReflectionId};
+use kiln_ast::{DeclId, QualType, ReflectionId, reflect::Reflectee};
 use kiln_oven::{AnnotOp, DefineOp, MetaCtx, MetaError, MetaOp, MetaOut, Oven};
 use kiln_source::Loc;
 
@@ -34,26 +34,25 @@ fn fail<T>(loc: Loc, msg: impl Into<String>) -> Result<T, MetaError> {
     Err(MetaError::note(loc, msg))
 }
 
-/// A constant reflection's semantic ID and the alignment carried by its
-/// scalar info value, when one is present.
+/// A constant reflection's identity and its optional type spelling for layout.
 struct ConstantReflection {
     id: ReflectionId,
-    alignment: u32,
+    written_ty: Option<QualType>,
 }
 
 impl ConstantReflection {
     fn out(self) -> MetaOut {
-        if self.alignment == 0 {
+        if self.written_ty.is_none() {
             MetaOut::Info(self.id)
         } else {
-            MetaOut::Scalar(u128::from(self.id.bits_with_alignment(self.alignment)))
+            MetaOut::Scalar(u128::from(self.id.bits_with_type(self.written_ty)))
         }
     }
 }
 
 impl From<ReflectionId> for ConstantReflection {
     fn from(id: ReflectionId) -> Self {
-        Self { id, alignment: 0 }
+        Self { id, written_ty: None }
     }
 }
 
@@ -69,12 +68,42 @@ fn is_identifier(s: &str) -> bool {
 const MAX_INLINE: usize = 64;
 
 impl Sema<'_, '_> {
+    fn canonical_type_reflection(
+        &mut self,
+        ty: QualType,
+        loc: Loc,
+    ) -> Result<ConstantReflection, MetaError> {
+        let written_ty = self.layout_reflection_spelling(self.ast.reflection_written_type(ty));
+        let id = self.intern_reflection(Reflectee::Type(self.ast.types.canonical(ty)), loc)?;
+        Ok(ConstantReflection { id, written_ty })
+    }
+
+    fn layout_reflection_spelling(&mut self, written: Option<QualType>) -> Option<QualType> {
+        let written = written.filter(|q| q.ty().index() as usize <= self.ast.types.len())?;
+        let ty = self.reflection_layout_result(written);
+        if ty == written { Some(ty) } else { self.ast.reflection_written_type(ty) }
+    }
+
+    /// The written type is useful only with the type identity it decorates.
+    pub(crate) fn reflected_type_spelling(
+        &self,
+        ty: QualType,
+        written: Option<QualType>,
+    ) -> QualType {
+        written
+            .filter(|&q| {
+                q.ty().index() as usize <= self.ast.types.len()
+                    && self.ast.types.canonical(q) == self.ast.types.canonical(ty)
+            })
+            .unwrap_or(ty)
+    }
+
     /// Whether `t` (a class type, or an array of one) is a class the
     /// running evaluation completed with `define_aggregate` that the
     /// running nested evaluation does not see (spec/reflection.md §6.2,
     /// CWG3162): incomplete there, whatever the AST says. One length
     /// check when no class was completed so.
-    pub(super) fn meta_hidden_completion(&self, t: kiln_ast::QualType, oven: &mut Oven) -> bool {
+    pub(super) fn meta_hidden_completion(&self, t: QualType, oven: &mut Oven) -> bool {
         if !oven.has_injected_completions() {
             return false;
         }

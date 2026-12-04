@@ -168,6 +168,9 @@ pub(crate) struct MetaState {
     /// allocation per call in steady state).
     #[snap(skip)]
     pub infos: Vec<ReflectionId>,
+    /// The elements of a [`MetaOut::InfoValues`] result.
+    #[snap(skip)]
+    pub info_values: Vec<u64>,
     /// The exception the last failing site throws, until its
     /// constructor's arguments are filled (`bi::META_EXC`).
     #[snap(skip)]
@@ -325,6 +328,11 @@ impl Oven {
         &mut self.meta.infos
     }
 
+    /// Scratch storage for the evaluator representation of reflection values.
+    pub fn meta_info_values(&mut self) -> &mut Vec<u64> {
+        &mut self.meta.info_values
+    }
+
     /// The length of `reflection_range` argument `r` (an argument
     /// value of a range parameter: its data pointer | length << 64).
     #[must_use]
@@ -401,9 +409,15 @@ impl Oven {
                 put(self, a, x)?;
                 put(self, c, y)?;
             }
-            (MetaOut::Infos(n), Recipe::Vector { begin, end, cap, elem }) => {
+            (
+                MetaOut::Infos(n) | MetaOut::InfoValues(n),
+                Recipe::Vector { begin, end, cap, elem },
+            ) => {
                 let n = n as usize;
-                if n > self.meta.infos.len() {
+                let written = matches!(out, MetaOut::InfoValues(_));
+                let available =
+                    if written { self.meta.info_values.len() } else { self.meta.infos.len() };
+                if n > available {
                     return Ok(false);
                 }
                 let (data, last) = if n == 0 {
@@ -423,7 +437,12 @@ impl Oven {
                     })?;
                     let mut q = data;
                     for i in 0..n {
-                        let v = u128::from(self.meta.infos[i].bits());
+                        let bits = if written {
+                            self.meta.info_values[i]
+                        } else {
+                            self.meta.infos[i].bits()
+                        };
+                        let v = u128::from(bits);
                         self.store(q, elem, v, ak::INIT, true)?;
                         q = self.ptr_add(q, 1, elem)?;
                     }

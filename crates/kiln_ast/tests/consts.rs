@@ -484,7 +484,7 @@ fn every_scalar_kind_roundtrips() {
     }
     let r = roundtrip(
         &mut st,
-        Scalar::Reflection { ty: ty(INFO), id: ReflectionId::new(1), alignment: 0 },
+        Scalar::Reflection { ty: ty(INFO), id: ReflectionId::new(1), written_ty: None },
     );
     assert_eq!(st.kind(r), ValueKind::Reflection);
     assert_eq!(st.reloc_width(r), Some(8));
@@ -492,20 +492,23 @@ fn every_scalar_kind_roundtrips() {
 }
 
 #[test]
-fn reflected_alignment_roundtrips_and_has_a_separate_template_key() {
+fn reflected_type_spelling_roundtrips_and_has_a_separate_template_key() {
     let mut store = ConstStore::default();
-    let ty = ty(INFO);
+    let info = ty(INFO);
     let id = ReflectionId::new(2);
-    let aligned = roundtrip(&mut store, Scalar::Reflection { ty, id, alignment: 16 });
-    let natural = roundtrip(&mut store, Scalar::Reflection { ty, id, alignment: 0 });
-    assert_ne!(aligned, natural);
-    assert_eq!(store.reflection_arg_key(aligned), Ok(natural));
-    assert_eq!(ReflectionId::decode_value(id.bits_with_alignment(16).into()), Some((id, 16)));
-    assert_eq!(ReflectionId::decode_value(id.bits_with_alignment(3).into()), None);
-    assert!(store.push_scalar(Scalar::Reflection { ty, id, alignment: 3 }).is_err());
+    let written_ty = Some(ty(INT));
+    let spelled = roundtrip(&mut store, Scalar::Reflection { ty: info, id, written_ty });
+    let natural = roundtrip(&mut store, Scalar::Reflection { ty: info, id, written_ty: None });
+    assert_ne!(spelled, natural);
+    assert_eq!(store.reflection_arg_key(spelled), Ok(natural));
+    assert_eq!(
+        ReflectionId::decode_value(id.bits_with_type(written_ty).into()),
+        Some((id, written_ty))
+    );
+    assert_eq!(ReflectionId::decode_value(u128::from(id.bits() | (3u64 << 32))), None);
     assert!(
         store
-            .push_scalar(Scalar::Reflection { ty, id: ReflectionId::NULL, alignment: 16 })
+            .push_scalar(Scalar::Reflection { ty: info, id: ReflectionId::NULL, written_ty })
             .is_err()
     );
 }
@@ -1169,7 +1172,7 @@ fn print_scalars() {
             "&S::m",
         ),
         (
-            push(Scalar::Reflection { ty: ty(INFO), id: ReflectionId::new(1), alignment: 0 }),
+            push(Scalar::Reflection { ty: ty(INFO), id: ReflectionId::new(1), written_ty: None }),
             "^^int",
             "^^int",
         ),
@@ -1840,9 +1843,10 @@ fn snapshot_checks_reflection_scalars() {
     let info = BuiltinType::MetaInfo.qual_type();
     let int = BuiltinType::Int.qual_type();
     let t = ast.reflections.intern(Reflectee::Type(int)).unwrap();
-    let c = ast.consts.push_scalar(Scalar::Reflection { ty: info, id: t, alignment: 0 }).unwrap();
+    let c =
+        ast.consts.push_scalar(Scalar::Reflection { ty: info, id: t, written_ty: None }).unwrap();
     let v = ast.reflections.intern(Reflectee::Value(c)).unwrap();
-    ast.consts.push_scalar(Scalar::Reflection { ty: info, id: v, alignment: 16 }).unwrap();
+    ast.consts.push_scalar(Scalar::Reflection { ty: info, id: v, written_ty: Some(int) }).unwrap();
 
     let restore = |ast: &Ast| {
         let mut w = kiln_snap::Writer::canonical();
@@ -1856,13 +1860,13 @@ fn snapshot_checks_reflection_scalars() {
         .push_scalar(Scalar::Bool { ty: BuiltinType::Bool.qual_type(), value: true })
         .unwrap();
     let r = ast.reflections.intern(Reflectee::Value(c)).unwrap();
-    ast.consts.push_scalar(Scalar::Reflection { ty: info, id: r, alignment: 16 }).unwrap();
-    let Err(err) = restore(&ast) else { panic!("an alignment on a non-info scalar survived") };
-    assert!(err.to_string().contains("invalid alignment on constant reflection"));
+    ast.consts.push_scalar(Scalar::Reflection { ty: info, id: r, written_ty: Some(int) }).unwrap();
+    let Err(err) = restore(&ast) else { panic!("a written type on a non-info scalar survived") };
+    assert!(err.to_string().contains("invalid type spelling on constant reflection"));
 
     let id = ReflectionId::new(ast.reflections.len() as u32 + 1);
     let mut missing = common::new_ast();
-    missing.consts.push_scalar(Scalar::Reflection { ty: info, id, alignment: 0 }).unwrap();
+    missing.consts.push_scalar(Scalar::Reflection { ty: info, id, written_ty: None }).unwrap();
     let Err(err) = restore(&missing) else { panic!("an invalid reflection id survived") };
     assert!(err.to_string().contains("constant reflection id out of range"));
 }

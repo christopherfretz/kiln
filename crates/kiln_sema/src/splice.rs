@@ -78,9 +78,9 @@ impl Sema<'_, '_> {
             return Spliced::Error;
         }
         self.splice_operand_not_odr_used(e);
-        if let Some(id) = self.splice_frozen_id(e) {
+        if let Some(entity) = self.splice_frozen_entity(e) {
             self.splice_fast += 1;
-            return Spliced::Entity(self.ast.reflections.get(id));
+            return Spliced::Entity(entity);
         }
         let e = crate::conv::decay(self, e);
         let v = match self.eval_const(e, EvalContext::new(EvalKind::Other, at)) {
@@ -92,10 +92,7 @@ impl Sema<'_, '_> {
                 return Spliced::Error;
             }
         };
-        match self.ast.consts.scalar(v) {
-            Some(Scalar::Reflection { id, .. }) => Spliced::Entity(self.ast.reflections.get(id)),
-            _ => Spliced::Entity(Reflectee::Null),
-        }
+        Spliced::Entity(self.scalar_splice_entity(v).unwrap_or(Reflectee::Null))
     }
 
     /// The reflection a frozen splice operand holds, read without an Oven
@@ -103,17 +100,27 @@ impl Sema<'_, '_> {
     /// `info` template parameter), a constant expression whose value is
     /// recorded, or a `constexpr` variable of type `std::meta::info`
     /// whose initializer is already evaluated.
-    fn splice_frozen_id(&self, e: ExprId) -> Option<ReflectionId> {
+    fn splice_frozen_entity(&self, e: ExprId) -> Option<Reflectee> {
         let mut e = e;
         for _ in 0..64 {
             match self.ast.exprs.get(e).kind() {
                 ExprKind::ParenExpr | ExprKind::ImplicitCastExpr => e = self.ast.exprs.operand(e),
                 ExprKind::SubstNonTypeTemplateParmExpr => e = self.ast.exprs.subst_replacement(e),
                 ExprKind::ConstantExpr => match self.ast.exprs.constant_value(e) {
-                    Some(v) => return self.scalar_reflection(v),
+                    Some(v) => return self.scalar_splice_entity(v),
                     None => e = self.ast.exprs.operand(e),
                 },
-                ExprKind::CXXReflectExpr => return self.ast.exprs.reflect_value(e),
+                ExprKind::CXXReflectExpr => {
+                    let written_ty = match self.ast.exprs.reflect_operand(e) {
+                        Reflectee::Type(ty) => self.ast.reflection_written_type(ty),
+                        _ => None,
+                    };
+                    return self
+                        .ast
+                        .exprs
+                        .reflect_value(e)
+                        .map(|id| self.splice_reflectee(id, written_ty));
+                }
                 ExprKind::DeclRefExpr => {
                     let d = self.ast.exprs.decl(e);
                     let v = self.ast.decls.var(d)?;
@@ -125,7 +132,7 @@ impl Sema<'_, '_> {
                         return None;
                     }
                     let VarEvalState::Value(c) = v.eval.state() else { return None };
-                    return self.scalar_reflection(c);
+                    return self.scalar_splice_entity(c);
                 }
                 _ => return None,
             }
@@ -133,10 +140,19 @@ impl Sema<'_, '_> {
         None
     }
 
-    fn scalar_reflection(&self, v: kiln_ast::ConstValueId) -> Option<ReflectionId> {
+    fn scalar_splice_entity(&self, v: kiln_ast::ConstValueId) -> Option<Reflectee> {
         match self.ast.consts.scalar(v)? {
-            Scalar::Reflection { id, .. } => Some(id),
+            Scalar::Reflection { id, written_ty, .. } => {
+                Some(self.splice_reflectee(id, written_ty))
+            }
             _ => None,
+        }
+    }
+
+    fn splice_reflectee(&self, id: ReflectionId, written_ty: Option<QualType>) -> Reflectee {
+        match self.ast.reflections.get(id) {
+            Reflectee::Type(ty) => Reflectee::Type(self.reflected_type_spelling(ty, written_ty)),
+            entity => entity,
         }
     }
 
@@ -312,7 +328,7 @@ impl Sema<'_, '_> {
         self.error(DiagId::sema_splice_missing_template_kw, self.begin_loc(e));
     }
 
-    /// Whether splice operand `e` is frozen ([`Self::splice_frozen_id`])
+    /// Whether splice operand `e` is frozen ([`Self::splice_frozen_entity`])
     /// and designates a template: a `<` after it then opens a template
     /// argument list even without `template` (as GCC 16.1; P2996
     /// [temp.names]/3 asks for `template` outside a type-only context).
@@ -321,8 +337,7 @@ impl Sema<'_, '_> {
         if self.expr_has_error(e) {
             return false;
         }
-        self.splice_frozen_id(e)
-            .is_some_and(|id| matches!(self.ast.reflections.get(id), Reflectee::Template(_)))
+        matches!(self.splice_frozen_entity(e), Some(Reflectee::Template(_)))
     }
 
     /// The template the splice-specifier of a
