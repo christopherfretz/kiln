@@ -142,8 +142,7 @@ pub struct ParseOptions {
     /// `-msve-vector-bits=N` ([`kiln_sema::Sema::sve_vector_bits`]).
     pub sve_vector_bits: Option<u32>,
     /// The target's platform of clang's `availability` attribute and its
-    /// version ([`kiln_sema::Sema::availability_platform`],
-    /// [`kiln_sema::Sema::availability_version`]).
+    /// version ([`kiln_ast::Ast::availability_target`]).
     pub availability_target: Option<(&'static str, kiln_ast::availability::Version)>,
     /// The `AArch64` CPU names ([`kiln_sema::Sema::aarch64_cpu_valid`]).
     pub aarch64_cpu_valid: fn(&str, bool) -> bool,
@@ -528,10 +527,7 @@ fn configure(s: &mut Sema<'_, '_>, opts: &ParseOptions) {
     s.complex_promoted = opts.complex_promoted;
     s.sve = opts.sve;
     s.sve_vector_bits = opts.sve_vector_bits;
-    if let Some((platform, version)) = opts.availability_target {
-        s.availability_platform = Some(platform);
-        s.availability_version = version;
-    }
+    s.ast.availability_target = opts.availability_target;
     s.aarch64_cpu_valid = opts.aarch64_cpu_valid;
     s.target_features.clone_from(&opts.target_features);
     s.x86_features.clone_from(&opts.x86_features);
@@ -912,6 +908,9 @@ pub fn continue_preprocessed<'a, 'sm>(
     p.s.set_written_ref_marks(opts.written_ref_marks);
     // The consumer records its own facts (spec/ast.md §25.5).
     p.s.ast.static_init_facts = opts.static_init_facts;
+    // The consumer's target decides availability (spec/sema.md
+    // "Availability").
+    p.s.ast.availability_target = opts.availability_target;
     // The consumer records from its own options; a restored prefix's
     // strings have no records (spec/ast.md §24.6, stage A).
     p.s.ast.fn_names.set_on(opts.fn_names);

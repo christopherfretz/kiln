@@ -1579,6 +1579,8 @@ impl Sema<'_, '_> {
         {
             return false;
         }
+        let was_undeclared =
+            self.ast.spec_info(spec).is_some_and(|(_, s)| s.kind == SpecKind::Undeclared);
         if let Some((i, _)) = self.ast.spec_info(spec) {
             let from_args = matched.map(|m| m.args);
             self.ast.templates.update_spec(i, |s| {
@@ -1632,7 +1634,11 @@ impl Sema<'_, '_> {
             self.inst.undefined_diagnosed.set(Some(spec));
             return false;
         }
-        self.ast.definition(spec).is_some()
+        let defined = self.ast.definition(spec).is_some();
+        if defined && implicit && was_undeclared {
+            self.diagnose_instantiated_availability(spec, poi);
+        }
+        defined
     }
 
     /// The member function templates of class template specialization

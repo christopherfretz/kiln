@@ -411,14 +411,6 @@ pub struct Sema<'a, 'sm> {
     /// `-msve-vector-bits=N` (clang's `VScaleMin` = `VScaleMax` = N/128):
     /// the one size `arm_sve_vector_bits` accepts (spec/sema.md "SVE").
     pub sve_vector_bits: Option<u32>,
-    /// The platform name of clang's `availability` attribute that the
-    /// target selects (`android` for a `*-linux-android*` triple), `None`
-    /// when the target has none (WP-4305).
-    pub availability_platform: Option<&'static str>,
-    /// The target platform's version (clang `getPlatformMinVersion`: the
-    /// `30` of `aarch64-linux-android30`); empty when the triple names
-    /// none, which makes every declaration available (WP-4306).
-    pub availability_version: kiln_ast::availability::Version,
     /// Whether `name` is an `AArch64` CPU of clang 22 (`true`) or clang 19
     /// (`isValidCPUName`, case-sensitive): the `cpu=` and `tune=` check of
     /// a `target("...")` attribute (WP-1187; set by the driver from its
@@ -1687,8 +1679,6 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             cf_protection_branch: false,
             sve: false,
             sve_vector_bits: None,
-            availability_platform: None,
-            availability_version: kiln_ast::availability::Version::default(),
             aarch64_cpu_valid: |_, _| true,
             target_features: Vec::new(),
             x86_features: Vec::new(),

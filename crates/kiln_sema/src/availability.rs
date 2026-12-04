@@ -7,14 +7,18 @@
 //! A declaration keeps only its own attributes (those its declaration
 //! wrote, after the merge among themselves). What clang's redeclaration
 //! merge inherits is recomputed from the redeclaration chain when a use
-//! asks ([`Sema::effective_availability`]), so nothing derived is stored;
+//! asks ([`Sema::effective_availability`], [`kiln_ast::Ast::chain_availability`],
+//! which codegen and the Oven also read for the weak import of a
+//! declaration not yet introduced), so nothing derived is stored;
 //! the merge's diagnostics are reported once, when the redeclaration is
 //! declared ([`Sema::merge_availability_attrs`]).
 
 use kiln_ast::attr::{AttrKind, AttrNode, AttrSyntax};
-use kiln_ast::availability::{Availability, Version, pretty_platform};
+pub(crate) use kiln_ast::availability::{AvailAttr, AvailResult};
+use kiln_ast::availability::{Availability, MergeDiag, pretty_platform};
 use kiln_ast::decl::DeclKind;
 use kiln_ast::ids::RawId;
+use kiln_ast::templates::SpecKind;
 use kiln_ast::{AttrId, DeclId, ExprId};
 use kiln_diag::DiagId;
 use kiln_source::Loc;
@@ -23,25 +27,6 @@ use kiln_source::symbol::Symbol;
 use crate::Sema;
 use crate::decl::AttrArg;
 
-/// One `availability` attribute of a declaration: the node, its decoded
-/// arguments, and whether the declaration inherited it (clang
-/// `Attr::isInherited`).
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct AvailAttr {
-    pub(crate) node: AttrNode,
-    pub(crate) av: Availability,
-    pub(crate) inherited: bool,
-}
-
-/// clang `AvailabilityResult`, in its order.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum AvailResult {
-    Available,
-    NotYetIntroduced,
-    Deprecated,
-    Unavailable,
-}
-
 /// The availability of a declaration for its uses (clang
 /// `Decl::getAvailability`): the result, the message after the name
 /// (`None`: none, the plain warning).
@@ -49,17 +34,6 @@ pub(crate) enum AvailResult {
 pub(crate) struct Verdict {
     pub(crate) result: AvailResult,
     pub(crate) text: Option<String>,
-}
-
-/// clang's `availability` priorities: an explicit attribute (0) wins over
-/// one a `#pragma clang attribute` applied (1).
-fn priority(n: &AttrNode) -> u8 {
-    u8::from(n.flags & AttrNode::AVAIL_PRAGMA != 0)
-}
-
-/// clang `versionsMatch` (not an override): either is empty, or equal.
-fn versions_match(x: Version, y: Version) -> bool {
-    x.is_empty() || y.is_empty() || x.same(y)
 }
 
 impl Sema<'_, '_> {
@@ -143,184 +117,93 @@ impl Sema<'_, '_> {
         true
     }
 
-    /// clang `checkAvailabilityAttr`: the versions in order (introduced
-    /// <= deprecated <= obsoleted), else a warning at `at` (with `emit`)
-    /// and `true`, the attribute ignored.
-    fn availability_misordered(
-        &mut self,
-        at: Loc,
-        n: &AttrNode,
-        v: [Version; 3],
-        emit: bool,
-    ) -> bool {
-        let [i, d, o] = v;
-        let bad = |x: Version, y: Version| !x.is_empty() && !y.is_empty() && x.cmp_key(y).is_gt();
-        let which = if bad(i, d) {
-            (1u32, d, 0u32, i)
-        } else if bad(i, o) {
-            (2, o, 0, i)
-        } else if bad(d, o) {
-            (2, o, 1, d)
-        } else {
-            return false;
-        };
-        if emit {
-            let msg = self
-                .diag(DiagId::sema_availability_ordering, at)
-                .arg(which.0)
-                .arg(self.avail_platform_shown(n))
-                .arg(which.1)
-                .arg(which.2)
-                .arg(which.3);
-            self.emit(msg);
+    /// clang `warn_availability_version_ordering` at `at` about `n`.
+    fn report_misordered(&mut self, at: Loc, n: &AttrNode, m: kiln_ast::availability::Misorder) {
+        let msg = self
+            .diag(DiagId::sema_availability_ordering, at)
+            .arg(m.early)
+            .arg(self.avail_platform_shown(n))
+            .arg(m.early_version)
+            .arg(m.late)
+            .arg(m.late_version);
+        self.emit(msg);
+    }
+
+    /// Reports the warnings of a merge ([`kiln_ast::availability::merge`]).
+    fn report_merge(&mut self, diags: Vec<MergeDiag>) {
+        for d in diags {
+            match d {
+                MergeDiag::Mismatch { existing, incoming } => {
+                    let note = self.diag(DiagId::note_previous_attribute, incoming.loc);
+                    let msg =
+                        self.diag(DiagId::sema_availability_mismatch, existing.loc).with_note(note);
+                    self.emit(msg);
+                }
+                MergeDiag::Misordered { node, order } => {
+                    self.report_misordered(node.loc, &node, order);
+                }
+            }
         }
-        true
     }
 
     /// clang `mergeAvailabilityAttr` (not an override): merges `incoming`
     /// into a declaration's attributes `existing`, which may lose
     /// attributes; whether `incoming`'s values become a new attribute.
+    /// The warnings are reported when `emit`.
     fn merge_availability(
         &mut self,
         existing: &mut Vec<AvailAttr>,
         incoming: &AvailAttr,
         emit: bool,
     ) -> bool {
-        let inc = incoming.av;
-        let mut merged = [inc.introduced, inc.deprecated, inc.obsoleted];
-        let mut found_any = false;
-        let mut i = 0;
-        while i < existing.len() {
-            let old = existing[i];
-            if old.node.a != incoming.node.a {
-                i += 1;
-                continue;
-            }
-            match priority(&old.node).cmp(&priority(&incoming.node)) {
-                std::cmp::Ordering::Less => return false,
-                std::cmp::Ordering::Greater => {
-                    existing.remove(i);
-                    continue;
-                }
-                std::cmp::Ordering::Equal => {}
-            }
-            found_any = true;
-            let o = old.av;
-            if !versions_match(o.introduced, inc.introduced)
-                || !versions_match(inc.deprecated, o.deprecated)
-                || !versions_match(inc.obsoleted, o.obsoleted)
-                || o.unavailable != inc.unavailable
-            {
-                if emit {
-                    let note = self.diag(DiagId::note_previous_attribute, incoming.node.loc);
-                    let msg =
-                        self.diag(DiagId::sema_availability_mismatch, old.node.loc).with_note(note);
-                    self.emit(msg);
-                }
-                existing.remove(i);
-                continue;
-            }
-            let olds = [o.introduced, o.deprecated, o.obsoleted];
-            let mut next = merged;
-            for (m, o) in next.iter_mut().zip(olds) {
-                if m.is_empty() {
-                    *m = o;
-                }
-            }
-            if self.availability_misordered(old.node.loc, &old.node, next, emit) {
-                existing.remove(i);
-                continue;
-            }
-            merged = next;
-            i += 1;
+        let mut diags = Vec::new();
+        let created = kiln_ast::availability::merge(existing, incoming, &mut |d| diags.push(d));
+        if emit {
+            self.report_merge(diags);
         }
-        let incs = [inc.introduced, inc.deprecated, inc.obsoleted];
-        if found_any && merged.iter().zip(incs).all(|(m, x)| m.same(x)) {
-            return false;
-        }
-        !self.availability_misordered(incoming.node.loc, &incoming.node, merged, emit)
-    }
-
-    /// `d`'s own `availability` attributes, in order.
-    fn own_availability_attrs(&self, d: DeclId) -> Vec<AvailAttr> {
-        self.ast
-            .lists
-            .iter::<AttrId>(self.ast.attrs.of_decl(d))
-            .filter_map(|a| {
-                let node = *self.ast.attrs.get(a);
-                if node.kind != AttrKind::AVAILABILITY {
-                    return None;
-                }
-                let av = self.avail_of(&node)?;
-                Some(AvailAttr { node, av, inherited: false })
-            })
-            .collect()
-    }
-
-    /// clang `mergeDeclAttributes` for `availability`: a redeclaration
-    /// with attributes `own` inherits each of `prev`'s (the previous
-    /// declaration's, inherited ones included) that
-    /// [`Sema::merge_availability`] creates, before its own.
-    fn inherit_availability(
-        &mut self,
-        own: Vec<AvailAttr>,
-        prev: &[AvailAttr],
-        emit: bool,
-    ) -> Vec<AvailAttr> {
-        let mut attrs = own;
-        for p in prev {
-            if self.merge_availability(&mut attrs, p, emit) {
-                let at = attrs.iter().position(|a| !a.inherited).unwrap_or(attrs.len());
-                attrs.insert(at, AvailAttr { inherited: true, ..*p });
-            }
-        }
-        attrs
+        created
     }
 
     /// The `availability` attributes declaration `d` has, as clang's
     /// redeclaration merge leaves them on the declaration a use finds
     /// (its latest): inherited ones first. A namespace definition's are
     /// its own (no merge); a declaration with none has its template
-    /// pattern's ([`Sema::avail_pattern`]).
+    /// pattern's ([`Sema::availability_attr_pattern`]).
     pub(crate) fn effective_availability(&mut self, d: DeclId) -> Vec<AvailAttr> {
         let latest = self.ast.latest(d);
         if self.kind_of(d) == DeclKind::Namespace {
-            return self.own_availability_attrs(latest);
+            return self.ast.own_availability_attrs(latest);
         }
-        let got = self.chain_availability(latest);
+        let got = self.ast.chain_availability(latest);
         if !got.is_empty() {
             return got;
         }
-        match self.avail_pattern(d) {
-            Some(p) => {
-                let latest = self.ast.latest(p);
-                self.chain_availability(latest)
-            }
+        match self.availability_attr_pattern(d) {
+            Some(p) => self.ast.chain_availability(self.ast.latest(p)),
             None => got,
         }
     }
 
-    /// The merged attributes of redeclaration `x` (its chain replayed
-    /// from the first declaration, silently).
-    fn chain_availability(&mut self, x: DeclId) -> Vec<AvailAttr> {
-        if self.find_attr(x, AttrKind::AVAILABILITY).is_none() {
-            return Vec::new();
+    /// The declaration whose `availability` attributes `d` has when it
+    /// has none of its own. A class template specialization has its
+    /// pattern's (the primary template's or the partial specialization's
+    /// definition) only once it is instantiated: clang's
+    /// `CheckTemplateIdType` instantiates `deprecated` and `unavailable`
+    /// at the template-id, but `availability` is instantiated with the
+    /// definition (`InstantiateClass`), so `TU<char> *p` is no use of an
+    /// unavailable class. Otherwise as [`Sema::avail_pattern`].
+    pub(crate) fn availability_attr_pattern(&self, d: DeclId) -> Option<DeclId> {
+        if self.ast.decls.record(d).is_none() {
+            return self.avail_pattern(d);
         }
-        let mut chain = vec![x];
-        let mut cur = self.ast.prev(x);
-        while let Some(p) = cur {
-            if chain.len() > 4096 {
-                break;
-            }
-            chain.push(p);
-            cur = self.ast.prev(p);
+        let (_, info) = self.ast.spec_info(d)?;
+        if matches!(info.kind, SpecKind::Undeclared | SpecKind::ExplicitSpecialization)
+            || info.from == d
+            || self.ast.definition(d).is_none()
+        {
+            return None;
         }
-        let mut eff: Vec<AvailAttr> = Vec::new();
-        for &c in chain.iter().rev() {
-            let own = self.own_availability_attrs(c);
-            eff = if eff.is_empty() { own } else { self.inherit_availability(own, &eff, false) };
-        }
-        eff
+        Some(info.from)
     }
 
     /// The merges of `d`'s own `availability` attributes among `attrs`
@@ -370,49 +253,14 @@ impl Sema<'_, '_> {
         }
         let Some(prev) = self.attr_merge_prev(d) else { return };
         let prev = self.ast.latest(prev);
-        let inherited = self.chain_availability(prev);
+        let inherited = self.ast.chain_availability(prev);
         if inherited.is_empty() {
             return;
         }
         let own: Vec<AvailAttr> = kept.iter().map(|&(_, x)| x).collect();
-        let _ = self.inherit_availability(own, &inherited, true);
-    }
-
-    /// clang `CheckAvailability` of one attribute for the target.
-    fn check_one_availability(&self, a: &AvailAttr) -> (AvailResult, String) {
-        let target = self.availability_version;
-        let name = self.ast.symbols().as_str(Symbol::from_index(a.node.a));
-        if target.is_empty() || self.availability_platform != Some(name) {
-            return (AvailResult::Available, String::new());
-        }
-        let pretty = pretty_platform(name).unwrap_or(name);
-        let hint =
-            a.av.message
-                .map(|m| self.ast.symbols().as_str(m))
-                .filter(|m| !m.is_empty())
-                .map_or_else(String::new, |m| format!(" - {m}"));
-        let av = a.av;
-        if av.unavailable {
-            return (AvailResult::Unavailable, format!("not available on {pretty}{hint}"));
-        }
-        if !av.introduced.is_empty() && target.cmp_key(av.introduced).is_lt() {
-            // clang appends the triple's environment name (`android`).
-            let text = format!("introduced in {pretty} {} android{hint}", av.introduced);
-            let r =
-                if av.strict { AvailResult::Unavailable } else { AvailResult::NotYetIntroduced };
-            return (r, text);
-        }
-        if !av.obsoleted.is_empty() && !target.cmp_key(av.obsoleted).is_lt() {
-            return (
-                AvailResult::Unavailable,
-                format!("obsoleted in {pretty} {}{hint}", av.obsoleted),
-            );
-        }
-        if !av.deprecated.is_empty() && !target.cmp_key(av.deprecated).is_lt() {
-            let text = format!("first deprecated in {pretty} {}{hint}", av.deprecated);
-            return (AvailResult::Deprecated, text);
-        }
-        (AvailResult::Available, String::new())
+        let mut diags = Vec::new();
+        let _ = kiln_ast::availability::inherit(own, &inherited, &mut |x| diags.push(x));
+        self.report_merge(diags);
     }
 
     /// clang `Decl::getAvailability` of `d` (its latest declaration): its
@@ -426,7 +274,7 @@ impl Sema<'_, '_> {
                 items.push((self.ast.attrs.get(a).loc, Some(a), None));
             }
         }
-        if !self.availability_version.is_empty() {
+        if self.ast.availability_target.is_some_and(|(_, v)| !v.is_empty()) {
             for x in self.effective_availability(d) {
                 items.push((x.node.loc, None, Some(x)));
             }
@@ -446,7 +294,7 @@ impl Sema<'_, '_> {
                 continue;
             }
             let Some(x) = avail else { continue };
-            let (r, text) = self.check_one_availability(&x);
+            let (r, text) = self.ast.check_availability(&x);
             if r == AvailResult::Unavailable {
                 return Verdict { result: r, text: Some(text) };
             }
@@ -465,9 +313,9 @@ impl Sema<'_, '_> {
     pub(crate) fn availability_note_loc(&mut self, owner: DeclId) -> Loc {
         let latest = self.ast.latest(owner);
         let at = self.ast.decls.get(latest).loc();
-        let Some(platform) = self.availability_platform else { return at };
+        let Some((platform, _)) = self.ast.availability_target else { return at };
         let first_for_target = |s: &mut Self, x: DeclId| {
-            let eff = s.chain_availability(x);
+            let eff = s.ast.chain_availability(x);
             eff.into_iter()
                 .find(|a| s.ast.symbols().as_str(Symbol::from_index(a.node.a)) == platform)
         };

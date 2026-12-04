@@ -100,6 +100,12 @@ pub struct Ast {
     /// §1.0): every entity has C language linkage, so names are not
     /// mangled ([C17 6.2.2], clang `shouldMangleCXXName`).
     pub lang_c: bool,
+    /// The target's platform of clang's `availability` attribute
+    /// (`android` for a `*-linux-android*` triple) and its version (the
+    /// API level; empty when the triple names none), `None` when the
+    /// target has no such platform (spec/sema.md "Availability"). Set
+    /// from the options; transient in snapshots.
+    pub availability_target: Option<(&'static str, crate::availability::Version)>,
     /// `-ffreestanding` ([intro.compliance.general]/7): no function is
     /// `main` ([basic.start.main]/1, clang `FunctionDecl::isMain`), so
     /// a global `main` is mangled and gets no implicit `return 0`.
@@ -588,6 +594,7 @@ impl Ast {
             split_greaters: kiln_source::fx::FxHashSet::default(),
             builtin_literals: crate::builtin_literals::BuiltinLiterals::default(),
             static_init_facts: false,
+            availability_target: None,
             eval_rejected: None,
             dependent_libraries: Vec::new(),
             instance_id: next_ast_id(),
@@ -2171,16 +2178,21 @@ impl Ast {
         self.is_weak_decl(d) || self.is_weak_imported(d)
     }
 
-    /// clang `Decl::isWeakImported`: `d` (or the pattern it was
-    /// instantiated from) carries `weak_import` on some declaration, and
-    /// it is not a function the translation unit defines (sema dropped
-    /// the attribute from a variable's definition, and codegen emits a
-    /// definition with its own linkage).
+    /// clang `Decl::isWeakImported`: `d` is not a function the
+    /// translation unit defines (codegen emits a definition with its own
+    /// linkage), and `d` (or the pattern it was instantiated from)
+    /// carries `weak_import` on some declaration (sema dropped the
+    /// attribute from a variable's definition), or an `availability`
+    /// attribute introduces it after the target's version
+    /// ([`Ast::availability_weak_imported`]; clang's `AR_NotYetIntroduced`,
+    /// the NDK's weak-symbol mode).
     pub fn is_weak_imported(&self, d: DeclId) -> bool {
+        if self.decls.function(d).is_some() && self.definition(d).is_some() {
+            return false;
+        }
         let k = crate::attr::AttrKind::WEAK_IMPORT;
-        self.attrs.has_kind(k)
-            && self.inherited_attr(d, k).is_some()
-            && (self.decls.function(d).is_none() || self.definition(d).is_none())
+        (self.attrs.has_kind(k) && self.inherited_attr(d, k).is_some())
+            || self.availability_weak_imported(d)
     }
 
     /// The symbol a GNU `weakref` declaration `d` refers to: the target of

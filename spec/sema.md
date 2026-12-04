@@ -3270,23 +3270,39 @@ instantiation unless stated.
   (`kiln_ast::availability`) in `b`; a pragma-applied one carries
   `AVAIL_PRAGMA` (clang's lower merge priority). The target platform and
   version come from the triple (`android` and the API level of
-  `*-linux-android<N>`; `ParseOptions::availability_target`); a target
-  without a version makes every declaration available, as in clang.
+  `*-linux-android<N>`; `ParseOptions::availability_target`, kept in
+  `Ast::availability_target`, transient in snapshots); a target without
+  a version makes every declaration available, as in clang.
   Each declaration stores only its own attributes after clang's
   in-declaration merge (`mergeAvailabilityAttr`: a mismatching pair
   warns "availability does not match previous declaration" and drops
   both; misordered versions warn); the inherited set is recomputed at a
-  use by replaying the redeclaration chain (`chain_availability`), and
-  the merge warnings are emitted once, at the declaration. A use is
+  use by replaying the redeclaration chain (`Ast::chain_availability`,
+  with the merge in `kiln_ast::availability`), and the merge warnings are
+  emitted once, at the declaration. A use is
   checked as clang's `CheckAvailability`: unavailable, introduced later
   (an error for `strict`, else silent), obsoleted, deprecated, with
   clang's message text ("introduced in Android 31 android") and the note
   at the declaration that wrote the effective attribute. The verdict
   feeds the `deprecated`/`unavailable` machinery (`deprecated.rs`):
   context suppression, the typedef-to-tag and enumerator-to-enum
-  fallbacks. A namespace's latest opening counts. The attribute is
-  carried by PCH (format 243) and the declaration image (`Op::Avail`,
-  IMAGE_VERSION 135).
+  fallbacks. A namespace's latest opening counts. A variable or
+  function introduced later than the target's version (not `strict`) is a
+  weak import (clang `Decl::isWeakImported`, the NDK's weak-symbol mode;
+  `Ast::is_weak_imported`): a declaration the unit does not define (a
+  function without a body, a variable no declaration of which defines it)
+  is an `extern_weak` reference, its address is not a constant (`&f !=
+  nullptr` is no constant expression) and testing it is no tautology. A
+  class template specialization takes its pattern's `availability`
+  (the primary template's or the partial specialization's) only once it
+  is instantiated (clang `InstantiateClass`; `CheckTemplateIdType`
+  instantiates only `deprecated`/`unavailable`), so `TU<char> *p` is no
+  use of an unavailable class; under clang 22 (`-fclang-compat=22`) an
+  implicit instantiation that makes an otherwise available
+  specialization deprecated or unavailable is diagnosed at its point of
+  instantiation (`diagnose_instantiated_availability`), which clang 19
+  does not do. The attribute is carried by PCH (format 246) and the
+  declaration image (`Op::Avail`, IMAGE_VERSION 136).
 - **Truthful feature tests** (WP-805): in compile modes
   `__has_attribute` / `__has_cpp_attribute` answer as clang does,
   also for a class-A name (clang rejects it with the same error; WP-1803

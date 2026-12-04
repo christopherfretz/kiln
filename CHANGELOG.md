@@ -22,9 +22,18 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   `message=`/`replacement=` are shown, redeclarations merge and inherit
   the attribute (with clang's `-Wavailability` warnings), and unavailable
   or deprecated contexts suppress uses as in clang. The bionic-style
-  `__availability__(android, strict, introduced=N)` behaves as in clang.
-  WP-4305's interim error for namespaces is removed. The attribute
-  survives precompiled headers and module declaration images.
+  `__availability__(android, strict, introduced=N)` is an error before
+  level N, as in clang; without `strict`, a function or variable
+  introduced after the target's level is a weak import as in clang (the
+  NDK's weak-symbol mode): a declaration the unit does not define is an
+  `extern_weak` reference, and `&f != nullptr` is not a constant
+  expression. A class template's attribute applies to a specialization
+  once it is instantiated (`TU<char> *p` is accepted); clang 22's
+  diagnostic at the point of instantiation is followed under
+  `-fclang-compat=22`, not under 19. WP-4305's interim error for
+  namespaces is removed. The attribute survives precompiled headers
+  (snapshot format 246) and module declaration images (IMAGE_VERSION
+  136).
   Diagnostics about a `[[clang::availability(...)]]` attribute point at
   its name, as clang's do.
 

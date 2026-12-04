@@ -52,7 +52,6 @@
 //! | `clang_compat` | configuration | `-fclang-compat=` |
 //! | `cf_protection_branch` | configuration | `-fcf-protection=` |
 //! | `sve`, `sve_vector_bits` | configuration | `-march=...+sve`, `-msve-vector-bits=` |
-//! | `availability_platform`, `availability_version` | configuration | `--target=` (the `availability` platform and its version) |
 //! | `aarch64_cpu_valid` | configuration | the driver's CPU table (a `fn`) |
 //! | `target_features`, `x86_features`, `target_attr_features` | configuration | `-march`/`-mcpu`/`-target-feature`, the x86 `-march=`/`-m<feature>`/`-mgeneral-regs-only` map, the driver's `target("...")` parser (a `fn`) |
 //! | `gnu_lib_builtins` | configuration | `-stdlib=libstdc++` |
@@ -239,7 +238,7 @@ macro_rules! sema_fields {
                 abstract_noted, long_double_reported, dyn_exc_rparen],
             configuration: [target, abi, exceptions, rtti, access_control, reflection, coro_aligned_allocation,
                 lax_vector_conversions, range_lifetime_extension, gnu, lex_opts, gnu89_inline, c,
-                clang_compat, cf_protection_branch, sve, sve_vector_bits, availability_platform, availability_version, aarch64_cpu_valid,
+                clang_compat, cf_protection_branch, sve, sve_vector_bits, aarch64_cpu_valid,
                 target_features, x86_features, target_attr_features,
                 gnu_lib_builtins, no_builtin, no_builtin_fns, freestanding, contracts, sized_deallocation,
                 aligned_allocation, contract_checks, short_enums, char8, lib_builtin_name, clang_constexpr_builtin, fp, fp_eval_on_command_line, complex_promoted, cfg_dump,
