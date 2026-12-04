@@ -66,6 +66,32 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   `3TwoIcES2_` under `-fclang-compat=22` and clang 19's `M1SFvvES3_` /
   `3TwoIciES2_` under `-fclang-compat=19`. No PCH/BMI format change.
 
+### Fixed (WP-4387)
+
+- Empty pack expansions (`kiln_sema::templ::pack`, `pack_empty`):
+  - Pre-check unexpanded parameter packs in a pack-expansion pattern before
+    probing or substituting non-pack operands ([temp.variadic]/7). When every
+    unexpanded pack in the pattern is substituted to an empty pack (with no
+    retained, partial, or dynamically evaluated packs and no length mismatch),
+    the expansion now yields zero elements without probing earlier invalid
+    non-pack operands, regardless of operand order. Covers function types
+    (`void(typename T::X, Ts)...`), `decltype` / expression patterns
+    (`decltype(F2<typename T::X, Ts>())...`,
+    `decltype(declval<typename T::X>() + declval<Ts>())...`), arrays
+    (`F2<typename T::X, Ts>[2]...`), pointers-to-members
+    (`F2<int T::X::*, Ts>...`), dependent non-type arguments
+    (`F3<I<T::k>, Ts, int>...`), NTTP packs (`F2<typename T::X, I<Ns>>...`),
+    `I<sizeof(Ts)>`, fold-expressions (`(0 + ... + sizeof(F2<typename T::X, Ts>))`),
+    base lists, mem-initializers, using-declarator packs, function parameter
+    packs, and template template parameter packs.
+  - When two substituted unexpanded packs in a pattern have mismatched lengths,
+    the length mismatch is diagnosed before substituting an invalid non-pack
+    operand, matching clang and GCC.
+  - Skipped empty pack expansions advance `written_used` and mark all skipped
+    dependent written references as `NotReached` under `SuspendKind::EmptySweep`
+    so substitution-key completeness accounting stays at `unaccounted == 0`
+    across both operand orders. No PCH/BMI format change.
+
 ### Fixed (WP-4255, WP-4256)
 
 - Partial-specialization template template parameter checks (`WP-4255`):

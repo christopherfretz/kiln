@@ -9365,3 +9365,74 @@ int use = ex_hetero() + ex_destruct() + ex_iter() + ex_t(ns::A{1}) + ex_nested()
     assert_eq!(entity_lines(expl_op), vec![None, Some(4)], "explicit spec +=\n{dump}");
     assert_eq!(spec_lines(expl_op), vec![114], "explicit spec key\n{dump}");
 }
+
+/// WP-4387: empty pack expansions skipping invalid non-pack operands in both
+/// operand orders (function types, `decltype`, binary operators, NTTP packs,
+/// `I<T::k>`, `I<sizeof(Ts)>`, folds) mark all skipped dependent written refs
+/// as `NotReached` so every committed `PartialMatch` key has `unaccounted == 0`
+/// and identical `specs()` with keys on and keys off.
+#[test]
+fn empty_pack_skips_non_pack_written_refs_accounted() {
+    let src = "\
+template <class...> struct L {};
+template <class...> using void_t = void;
+template <class, class> struct F2 {};
+template <class, class, class> struct F3 {};
+template <auto> struct I {};
+template <int...> struct IL {};
+template <class T> T declval();
+
+template <class T, class Q, class = void> struct PA { static constexpr int v = 0; };
+template <class T, class... Ts>
+struct PA<T, L<Ts...>, void_t<void(typename T::X, Ts)...>> { static constexpr int v = 1; };
+
+template <class T, class Q, class = void> struct PB { static constexpr int v = 0; };
+template <class T, class... Ts>
+struct PB<T, L<Ts...>, void_t<void(Ts, typename T::X)...>> { static constexpr int v = 1; };
+
+template <class T, class Q, class = void> struct PExprA { static constexpr int v = 0; };
+template <class T, class... Ts>
+struct PExprA<T, L<Ts...>, void_t<decltype(declval<typename T::X>() + declval<Ts>())...>> {
+  static constexpr int v = 1;
+};
+
+template <class T, class Q, class = void> struct PExprB { static constexpr int v = 0; };
+template <class T, class... Ts>
+struct PExprB<T, L<Ts...>, void_t<decltype(declval<Ts>() + declval<typename T::X>())...>> {
+  static constexpr int v = 1;
+};
+
+template <class T, class Q, class = void> struct PNttp { static constexpr int v = 0; };
+template <class T, int... Ns>
+struct PNttp<T, IL<Ns...>, void_t<F2<typename T::X, I<Ns>>...>> { static constexpr int v = 1; };
+
+template <class T, class Q, class = void> struct PK { static constexpr int v = 0; };
+template <class T, class... Ts>
+struct PK<T, L<Ts...>, void_t<F3<I<T::k>, Ts, int>...>> { static constexpr int v = 1; };
+
+template <class T, class Q, bool = true> struct PFold { static constexpr int v = 0; };
+template <class T, class... Ts>
+struct PFold<T, L<Ts...>, (... && (sizeof(F2<typename T::X, Ts>) > 0))> {
+  static constexpr int v = 1;
+};
+
+static_assert(PA<int, L<>>::v == 1);
+static_assert(PB<int, L<>>::v == 1);
+static_assert(PExprA<int, L<>>::v == 1);
+static_assert(PExprB<int, L<>>::v == 1);
+static_assert(PNttp<int, IL<>>::v == 1);
+static_assert(PK<int, L<>>::v == 1);
+static_assert(PFold<int, L<>>::v == 1);
+";
+    let (ast_on, _, dump_on) = parse_written_refs_keys_parity("wp4387_empty_pack.cpp", src);
+    let keys: Vec<_> = ast_on.written_refs.subst_keys().collect();
+    assert_eq!(keys.len(), 7, "expected 7 PartialMatch keys\n{dump_on}");
+    for (kid, k) in &keys {
+        assert_eq!(
+            k.unaccounted(),
+            Some(0),
+            "key {kid:?} had unaccounted={:?}\n{dump_on}",
+            k.unaccounted()
+        );
+    }
+}

@@ -2985,7 +2985,10 @@ impl Substituter<'_, '_, '_> {
                 // [temp.variadic]/5: one base per element.
                 let exprs: Vec<kiln_ast::ExprId> =
                     per_elem.iter().map(|&a| self.sema.ast.annots.get(a).expr).collect();
-                let elems = self.expand_pattern(|s| {
+                let mut pats = Vec::with_capacity(1 + exprs.len());
+                pats.push(crate::templ::pack_empty::PackPattern::Type(b.ty, b.loc));
+                pats.extend(exprs.iter().copied().map(crate::templ::pack_empty::PackPattern::Expr));
+                let elems = self.expand_patterns(&pats, None, false, |s| {
                     let scope = written::WrittenScope::after(b.loc);
                     let ty = s.with_written_scope(scope, |s| s.element_ty(b.ty, b.loc))?;
                     let es = exprs.iter().map(|&e| s.expr(e)).collect::<SubstResult<Vec<_>>>()?;
@@ -3440,7 +3443,14 @@ impl Substituter<'_, '_, '_> {
             // are substituted together, so a pack named only by the
             // conversion's type, or by both under different names, is
             // expanded once.
-            match self.expand_pattern(one)? {
+            let mut pats = vec![
+                crate::templ::pack_empty::PackPattern::Nns(pnns, qloc),
+                crate::templ::pack_empty::PackPattern::Decl(m),
+            ];
+            if let Some(t) = conv {
+                pats.push(crate::templ::pack_empty::PackPattern::Type(t, loc));
+            }
+            match self.expand_patterns(&pats, None, false, one)? {
                 crate::templ::pack::Expansion::Elements(v) => v,
                 // Its packs belong to a level not substituted yet: the
                 // declarator stays dependent, its qualifier or name still

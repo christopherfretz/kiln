@@ -92,7 +92,8 @@ impl Substituter<'_, '_, '_> {
                 // retained level (§7.2, `requires(T... t, U... u)` in a
                 // member template with only `T` known).
                 let r = self.sfinae(body, n.loc(), |s| {
-                    s.expand_pattern(|s| s.element_ty(pat, n.loc())).ok()
+                    s.expand_type_pattern(pat, n.loc(), None, false, |s| s.element_ty(pat, n.loc()))
+                        .ok()
                 });
                 match r {
                     Some((Some(Expansion::Elements(v)), Ok(()))) => {

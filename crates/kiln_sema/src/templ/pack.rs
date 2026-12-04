@@ -21,6 +21,7 @@ use kiln_diag::DiagId;
 use kiln_source::Loc;
 
 use crate::Sema;
+use crate::templ::pack_empty::{PackPattern, PackPrecheck};
 use crate::templ::subst::{SubstFail, SubstResult, Substituter};
 
 /// The state of the innermost expansion in progress.
@@ -322,22 +323,48 @@ impl Substituter<'_, '_, '_> {
         ellipsis: Option<Loc>,
         f: impl FnMut(&mut Self) -> SubstResult<T>,
     ) -> SubstResult<Expansion<T>> {
-        self.expand_pattern_impl(ellipsis, false, f)
+        self.expand_pattern_impl(&[], ellipsis, false, f)
     }
 
-    /// [`Self::expand_pattern_at`] for a site that re-forms the elements
-    /// [`Self::take_rewrap`] flags as expansions: a pack element that is
-    /// itself an expansion is substituted as its pattern.
-    pub(crate) fn expand_pattern_rewrap<T>(
+    /// [`Self::expand_pattern_at`] with the pattern's AST node(s) so an
+    /// expansion whose packs are all empty is skipped before probing non-pack
+    /// operands ([temp.variadic]/7, WP-4387).
+    pub(crate) fn expand_patterns<T>(
         &mut self,
+        patterns: &[PackPattern],
         ellipsis: Option<Loc>,
+        rewrap_ok: bool,
         f: impl FnMut(&mut Self) -> SubstResult<T>,
     ) -> SubstResult<Expansion<T>> {
-        self.expand_pattern_impl(ellipsis, true, f)
+        self.expand_pattern_impl(patterns, ellipsis, rewrap_ok, f)
+    }
+
+    /// [`Self::expand_patterns`] for a single type pattern.
+    pub(crate) fn expand_type_pattern<T>(
+        &mut self,
+        pat: QualType,
+        loc: Loc,
+        ellipsis: Option<Loc>,
+        rewrap_ok: bool,
+        f: impl FnMut(&mut Self) -> SubstResult<T>,
+    ) -> SubstResult<Expansion<T>> {
+        self.expand_pattern_impl(&[PackPattern::Type(pat, loc)], ellipsis, rewrap_ok, f)
+    }
+
+    /// [`Self::expand_patterns`] for a single expression pattern.
+    pub(crate) fn expand_expr_pattern<T>(
+        &mut self,
+        pat: ExprId,
+        ellipsis: Option<Loc>,
+        rewrap_ok: bool,
+        f: impl FnMut(&mut Self) -> SubstResult<T>,
+    ) -> SubstResult<Expansion<T>> {
+        self.expand_pattern_impl(&[PackPattern::Expr(pat)], ellipsis, rewrap_ok, f)
     }
 
     fn expand_pattern_impl<T>(
         &mut self,
+        patterns: &[PackPattern],
         ellipsis: Option<Loc>,
         rewrap_ok: bool,
         mut f: impl FnMut(&mut Self) -> SubstResult<T>,
@@ -347,6 +374,25 @@ impl Substituter<'_, '_, '_> {
         self.pack.ellipsis = ellipsis;
         self.pack.rewrap_ok = rewrap_ok;
         let saved_index = self.pack_index.take();
+        match self.precheck_patterns(patterns) {
+            PackPrecheck::Empty => {
+                self.mark_empty_patterns_not_reached(patterns);
+                self.pack = saved_state;
+                self.pack_index = saved_index;
+                self.pack.rewrap = Vec::new();
+                return Ok(Expansion::Elements(Vec::new()));
+            }
+            PackPrecheck::Mismatch { first_len, first_name, second_len, second_name, loc } => {
+                self.pack.expanding = Some((first_len, first_name));
+                self.pack_index = Some(0);
+                let _ = self.pack_reached(second_len, |_| second_name, loc);
+                self.pack = saved_state;
+                self.pack_index = saved_index;
+                self.pack.rewrap = Vec::new();
+                return Err(SubstFail);
+            }
+            PackPrecheck::Run => {}
+        }
         self.pack.probing = true;
         let outer = self.sema.lambda_mangle.begin_probe();
         let scope = self.sema.open_discard();
@@ -484,45 +530,33 @@ impl Substituter<'_, '_, '_> {
         Ok(Expansion::Elements(Vec::new()))
     }
 
-    /// Expands a list of pattern elements (§12 rule 2): an element that
-    /// is a pack expansion (`pattern_of` gives its pattern) is replaced
-    /// by its elements, each substituted by `each`; an expansion that
-    /// cannot be expanded yet is rebuilt by `rewrap`.
-    pub fn expand_list<T: Copy>(
-        &mut self,
-        items: &[T],
-        pattern_of: impl Fn(&Sema<'_, '_>, T) -> Option<T>,
-        mut each: impl FnMut(&mut Self, T) -> SubstResult<T>,
-        rewrap: impl Fn(&mut Self, T) -> T,
-    ) -> SubstResult<Vec<T>> {
-        let mut out = Vec::with_capacity(items.len());
-        for &x in items {
-            if let Some(p) = pattern_of(self.sema, x) {
-                match self.expand_pattern_rewrap(None, |s| each(s, p))? {
-                    Expansion::Elements(v) => {
-                        let rw = self.take_rewrap();
-                        for (k, y) in v.into_iter().enumerate() {
-                            out.push(if rw.get(k) == Some(&true) { rewrap(self, y) } else { y });
-                        }
-                    }
-                    Expansion::Unexpanded(y) => out.push(rewrap(self, y)),
-                }
-            } else {
-                out.push(each(self, x)?);
-            }
-        }
-        Ok(out)
-    }
-
     /// Substitutes into a list of types that may contain pack
     /// expansions.
     pub fn expand_types(&mut self, tys: &[QualType], loc: Loc) -> SubstResult<Vec<QualType>> {
-        self.expand_list(
-            tys,
-            type_pattern,
-            |s, q| s.element_ty(q, loc),
-            |s, q| s.sema.ast.types.pack_expansion(q, None),
-        )
+        let mut out = Vec::with_capacity(tys.len());
+        for &x in tys {
+            if let Some(p) = type_pattern(self.sema, x) {
+                match self.expand_type_pattern(p, loc, None, true, |s| s.element_ty(p, loc))? {
+                    Expansion::Elements(v) => {
+                        let rw = self.take_rewrap();
+                        for (k, y) in v.into_iter().enumerate() {
+                            let y = if rw.get(k) == Some(&true) {
+                                self.sema.ast.types.pack_expansion(y, None)
+                            } else {
+                                y
+                            };
+                            out.push(y);
+                        }
+                    }
+                    Expansion::Unexpanded(y) => {
+                        out.push(self.sema.ast.types.pack_expansion(y, None));
+                    }
+                }
+            } else {
+                out.push(self.element_ty(x, loc)?);
+            }
+        }
+        Ok(out)
     }
 
     /// One element of a type pack expansion: an element that still names
@@ -580,7 +614,7 @@ impl Substituter<'_, '_, '_> {
             };
             // A `PackExpansionExpr` is located at its `...`.
             let ellipsis = self.sema.ast.exprs.get(x).loc();
-            match self.expand_pattern_rewrap(Some(ellipsis), |s| s.element_expr(p))? {
+            match self.expand_expr_pattern(p, Some(ellipsis), true, |s| s.element_expr(p))? {
                 Expansion::Elements(v) => {
                     let rw = self.take_rewrap();
                     for (k, y) in v.into_iter().enumerate() {
@@ -654,6 +688,9 @@ impl Substituter<'_, '_, '_> {
         let t = pd.and_then(|x| x.original_ty).unwrap_or_else(|| self.decl_ty(p));
         let pat = type_pattern(self.sema, t)?;
         let loc = self.sema.ast.decls.get(p).loc();
+        if matches!(self.precheck_patterns(&[PackPattern::Type(pat, loc)]), PackPrecheck::Empty) {
+            return Some(0);
+        }
         let saved_state = std::mem::take(&mut self.pack);
         let saved_index = self.pack_index.take();
         self.pack.probing = true;
@@ -795,7 +832,9 @@ impl Substituter<'_, '_, '_> {
         // names its pack: it stays a fold over that slice, combined with
         // the rest (clang `TransformCXXFoldExpr`, "retain a pack
         // expansion for this slice").
-        let elems = match self.expand_pattern_rewrap(Some(ellipsis), |s| s.element_expr(pattern))? {
+        let elems = match self
+            .expand_expr_pattern(pattern, Some(ellipsis), true, |s| s.element_expr(pattern))?
+        {
             Expansion::Elements(v) => v,
             Expansion::Unexpanded(p) => {
                 let (l, r) = if right { (Some(p), init) } else { (init, Some(p)) };
@@ -933,7 +972,7 @@ impl Substituter<'_, '_, '_> {
             let p = self.kept_pack_pattern(|s| s.expr(pattern))?;
             return Ok(self.sema.act_pack_indexing(p, loc, index, end));
         }
-        match self.expand_pattern(|s| s.expr(pattern))? {
+        match self.expand_expr_pattern(pattern, None, false, |s| s.expr(pattern))? {
             Expansion::Unexpanded(p) => Ok(self.sema.act_pack_indexing(p, loc, index, end)),
             Expansion::Elements(v) => {
                 // clang 19 names the pack expression unquoted, clang 22
@@ -977,7 +1016,7 @@ impl Substituter<'_, '_, '_> {
             let at = self.sema.begin_loc(index);
             return Ok(self.sema.act_pack_indexing_type(p, at, index));
         }
-        match self.expand_pattern(|s| s.element_ty(pattern, loc))? {
+        match self.expand_type_pattern(pattern, loc, None, false, |s| s.element_ty(pattern, loc))? {
             Expansion::Unexpanded(p) => {
                 let at = self.sema.begin_loc(index);
                 Ok(self.sema.act_pack_indexing_type(p, at, index))

@@ -434,7 +434,7 @@ impl Substituter<'_, '_, '_> {
             }
             if let Some(p) = self.braced_pattern(x) {
                 let ellipsis = self.sema.ast.exprs.get(x).loc();
-                match self.expand_pattern_at(Some(ellipsis), |s| s.init_list(p))? {
+                match self.expand_expr_pattern(p, Some(ellipsis), false, |s| s.init_list(p))? {
                     crate::templ::pack::Expansion::Elements(ls) => {
                         out.extend(ls.into_iter().map(|il| self.sema.act_on_braced_arg(il)));
                     }
@@ -3696,7 +3696,7 @@ impl Substituter<'_, '_, '_> {
                     // `{a, b}...`: one braced-init-list per element
                     // ([temp.variadic]/5.4).
                     let ellipsis = self.sema.ast.exprs.get(x).loc();
-                    match self.expand_pattern_at(Some(ellipsis), |s| s.init_value(p))? {
+                    match self.expand_expr_pattern(p, Some(ellipsis), false, |s| s.init_value(p))? {
                         crate::templ::pack::Expansion::Elements(v) => out.extend(v),
                         crate::templ::pack::Expansion::Unexpanded(mut it) => {
                             it.value = InitValue::Expr(match it.value {
@@ -3953,7 +3953,19 @@ impl Substituter<'_, '_, '_> {
         if !info.pack_expansion {
             return Ok(vec![self.mem_initializer_one(info)?]);
         }
-        match self.expand_pattern(|s| s.mem_initializer_one(info))? {
+        let mut pats = Vec::new();
+        if let kiln_ast::templates::PatternMemInitId::Type { ty, .. } = info.id {
+            pats.push(crate::templ::pack_empty::PackPattern::Type(ty, info.loc));
+        }
+        match &info.init {
+            kiln_ast::templates::PatternMemInitArgs::Paren { args, .. } => {
+                pats.extend(args.iter().copied().map(crate::templ::pack_empty::PackPattern::Expr));
+            }
+            kiln_ast::templates::PatternMemInitArgs::List(e) => {
+                pats.push(crate::templ::pack_empty::PackPattern::Expr(*e));
+            }
+        }
+        match self.expand_patterns(&pats, None, false, |s| s.mem_initializer_one(info))? {
             crate::templ::pack::Expansion::Elements(v) => Ok(v),
             crate::templ::pack::Expansion::Unexpanded(mut x) => {
                 x.pack_expansion = true;
@@ -4361,13 +4373,18 @@ impl Substituter<'_, '_, '_> {
 
     /// Runs `f`, which substitutes the types written in expression `e`
     /// with anchor `loc`, under [`Self::written_expr_ty`]'s rule.
-    fn written_expr_scope<T>(&mut self, e: ExprId, loc: Loc, f: impl FnOnce(&mut Self) -> T) -> T {
+    pub(crate) fn written_expr_scope<T>(
+        &mut self,
+        e: ExprId,
+        loc: Loc,
+        f: impl FnOnce(&mut Self) -> T,
+    ) -> T {
         self.written_expr_scope_from(e, (loc, loc), f)
     }
 
     /// [`Self::written_expr_scope`] for substitutions anchored at `anchor`
     /// whose occurrences start at `from` (a qualifier before the name).
-    fn written_expr_scope_from<T>(
+    pub(crate) fn written_expr_scope_from<T>(
         &mut self,
         e: ExprId,
         (anchor, from): (Loc, Loc),

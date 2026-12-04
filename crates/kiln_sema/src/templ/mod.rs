@@ -31,6 +31,7 @@ pub mod member;
 pub mod nttp;
 pub mod order;
 pub mod pack;
+mod pack_empty;
 pub mod pending;
 pub mod report;
 pub mod spec;
