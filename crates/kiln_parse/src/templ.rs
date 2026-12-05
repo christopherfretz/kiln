@@ -1834,7 +1834,7 @@ impl Parser<'_, '_> {
         name: Symbol,
         name_loc: Loc,
     ) -> Result<TemplateIdRef, ()> {
-        let (args, l, r) = self.parse_template_arg_list().ok_or(())?;
+        let (args, _, _) = self.parse_template_arg_list().ok_or(())?;
         let (NameClass::TypeTemplate(d)
         | NameClass::VarTemplate(d)
         | NameClass::FunctionTemplate(d)
@@ -1846,8 +1846,7 @@ impl Parser<'_, '_> {
             return Err(());
         };
         let tn = self.s.template_name_for(d);
-        let _ = l;
-        self.s.act_template_id(tn, &args, name_loc, r)
+        self.s.act_template_id_in_parse(tn, &args, name_loc, self.parsing_alias_template_rhs)
     }
 
     /// At `typename name ;` or `typename name<args> ;` in a

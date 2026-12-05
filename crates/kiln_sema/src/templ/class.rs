@@ -531,11 +531,7 @@ impl Sema<'_, '_> {
     /// The type `name<args>` naming a specialization of alias template
     /// `tmpl` ([temp.alias]/2, §4.10): the aliased type with the
     /// arguments substituted, cached per canonical argument list.
-    #[allow(
-        clippy::result_unit_err,
-        clippy::too_many_lines,
-        reason = "`Err` means already diagnosed; handles caching, delegation and substitution"
-    )]
+    #[allow(clippy::result_unit_err, reason = "`Err` means already diagnosed")]
     pub fn alias_template_type(
         &mut self,
         name: TemplateNameId,
@@ -543,6 +539,19 @@ impl Sema<'_, '_> {
         written: &[TemplateArg],
         arg_locs: &[Loc],
         loc: Loc,
+    ) -> Result<QualType, ()> {
+        self.alias_template_type_with_availability(name, tmpl, written, arg_locs, loc, true)
+    }
+
+    #[allow(clippy::too_many_lines, reason = "handles caching, delegation and substitution")]
+    pub(crate) fn alias_template_type_with_availability(
+        &mut self,
+        name: TemplateNameId,
+        tmpl: DeclId,
+        written: &[TemplateArg],
+        arg_locs: &[Loc],
+        loc: Loc,
+        check_availability: bool,
     ) -> Result<QualType, ()> {
         let tmpl = self.ast.first(tmpl);
         let conv = self.check_template_args(tmpl, written, arg_locs, loc)?;
@@ -572,6 +581,12 @@ impl Sema<'_, '_> {
             self.discard_resolved_nttp_exprs(written);
             return Err(());
         }
+        let Some(pattern) = self.ast.template_info(tmpl).and_then(|i| i.pattern) else {
+            return Err(());
+        };
+        if check_availability {
+            self.warn_alias_template_availability(tmpl, pattern, loc);
+        }
         let list = self.resolved_written_arg_list(written);
         // clang 22 substitutes the arguments as written (`'Ptr<I>':'I *'`,
         // `'Ptr<Ptr<T>>':'Ptr<T> *'`), so the cache is per written list.
@@ -584,9 +599,6 @@ impl Sema<'_, '_> {
             self.note_completed_written_substitution(deleg);
             return Ok(self.alias_spec_type(name, list, u, conv, dependent));
         }
-        let Some(pattern) = self.ast.template_info(tmpl).and_then(|i| i.pattern) else {
-            return Err(());
-        };
         let Some(u) = self.ast.decls.typedef(pattern).map(|t| t.underlying) else { return Err(()) };
         let depth = self.template_param_depth(tmpl);
         let mut args = Self::outer_levels(tmpl, depth);
@@ -698,19 +710,22 @@ impl Sema<'_, '_> {
             }
             let _ = self.key_scope_close(k, r.is_ok());
         }
+        let availability_checked =
+            self.inst.stack.frames.last().is_some_and(|f| f.availability_checked);
         self.pop_inst_frame();
         let Ok(u) = r else {
             self.enable_if_alias_failure(tmpl, written.first().copied());
             return Err(());
         };
         self.note_completed_written_substitution(deleg);
-        // A substitution that checked access depends on the context it
-        // was used from: redone at every use, as clang does. One whose
+        // A substitution that checked access or availability depends on
+        // the context of the use, so redo it on each use, as clang does. One whose
         // error a SFINAE context captured (a narrowing list element in a
         // `decltype`) is redone too, so every use fails
         // ([temp.deduct.general]/8). One that created a lambda produces a
         // fresh closure type at each use ([expr.prim.lambda.closure]/1).
         if self.access_checks == checks
+            && !availability_checked
             && self.sfinae_errors() == trapped
             && self.ast.exprs.lambdas.len() == lambdas
         {

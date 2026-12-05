@@ -46,6 +46,15 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   unaccounted. A member-template default uses the region of the parameter
   that wrote it.
 
+### Fixed (WP-4468, WP-4486, WP-4487)
+
+- Out-of-line class-template member functions carry platform availability
+  from the redeclarations visible when the class specialization is formed.
+- Alias template-ids diagnose the alias declaration's availability, including
+  those that use a cached substitution.
+- An unavailable member template called through an object is diagnosed by
+  its template name and by its specialization name, as in Clang.
+
 ### Fixed (WP-4401, WP-4402)
 
 - Reflection layout and alignment propagation for GNU `__attribute__((aligned(N)))`

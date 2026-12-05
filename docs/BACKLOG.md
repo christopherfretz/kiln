@@ -1658,6 +1658,9 @@ the rows that must be MERGED first; rows with the same needs run in parallel.
 | WP-4225 | substitute alignment operands on out-of-line static data member definitions and record their written lookups | WP-1930 | done (#1162) |
 | WP-4305 | sema: namespace availability attribute for the active platform fails closed (interim; full semantics WP-4306) | WP-4245 | in progress |
 | WP-4306 | sema: clang availability attribute semantics for all declarations (platform/introduced/deprecated/obsoleted/unavailable/strict) | WP-4305 | done (#1185) |
+| WP-4468 | sema: preserve platform availability on instantiated out-of-line class-template member functions | WP-4306 | done (#1241) |
+| WP-4486 | sema: diagnose platform availability of alias template-ids | WP-4468 | done (#1241) |
+| WP-4487 | sema: diagnose the member template name and its specialization at unavailable calls through an object | WP-4468 | done (#1241) |
 | WP-4376 | oven/codegen: pointer-to-member-function null comparisons and boolean conversions consult `Ast::is_weak` so weak/weak_import member checks are rejected in constant evaluation and kept at runtime at -O0/-O2 | WP-4306 | done (#1193) |
 | WP-4382 | sema attrs: `__attribute__((weak))` on a non-static data member is kept silently; clang warns (`'weak' attribute only applies to variables, functions, and classes`) and drops it. Pre-existing | WP-4376 | open |
 | WP-4330 | parse: `enum class E __attribute__((deprecated)) { a };` (an attribute after the enum name of a definition; also `availability`) is rejected with "ISO C++ forbids forward references to 'enum' types"; clang accepts it and applies the attribute (rejects-valid) | WP-4306 | open |

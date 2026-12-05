@@ -1657,9 +1657,21 @@ impl Sema<'_, '_> {
         name: TemplateNameId,
         args: &[TemplateArg],
         l: Loc,
-        r: Loc,
+        _r: Loc,
     ) -> Result<TemplateIdRef, ()> {
-        let _ = r;
+        self.act_template_id_in_parse(name, args, l, false)
+    }
+
+    /// Forms a written template-id. Availability checks for alias
+    /// template-ids in an alias template's type-id wait for substitution.
+    #[allow(clippy::result_unit_err, reason = "`Err` means already diagnosed")]
+    pub fn act_template_id_in_parse(
+        &mut self,
+        name: TemplateNameId,
+        args: &[TemplateArg],
+        l: Loc,
+        alias_template_rhs: bool,
+    ) -> Result<TemplateIdRef, ()> {
         // Read by the alias template check of this template-id only.
         let ttp_expansion = std::mem::take(&mut self.templ.ttp_written_expansion);
         // CWG1430: where a pack expansion argument of a template template
@@ -1681,7 +1693,7 @@ impl Sema<'_, '_> {
                 }
             }
         }
-        let res = self.template_id(name, args, l, ttp_expansion);
+        let res = self.template_id(name, args, l, ttp_expansion, alias_template_rhs);
         // A dependent or instantiation-dependent specialization: where written (§5.8).
         if let Ok(TemplateIdRef::Type(t)) = res
             && self.is_instantiation_dependent_type(t)
@@ -1711,6 +1723,7 @@ impl Sema<'_, '_> {
         args: &[TemplateArg],
         l: Loc,
         ttp_expansion: bool,
+        alias_template_rhs: bool,
     ) -> Result<TemplateIdRef, ()> {
         let converted = self.injected_template_args(name, args);
         let args = converted.as_deref().unwrap_or(args);
@@ -1789,7 +1802,14 @@ impl Sema<'_, '_> {
                 // `CheckTemplateArgumentList` + `SubstTemplateTypeParmPack`).
                 if self.alias_args_substitutable(d, args) {
                     let locs = self.take_template_arg_locs();
-                    let t = self.alias_template_type(name, d, args, &locs, l)?;
+                    let t = self.alias_template_type_with_availability(
+                        name,
+                        d,
+                        args,
+                        &locs,
+                        l,
+                        !alias_template_rhs,
+                    )?;
                     return Ok(TemplateIdRef::Type(t));
                 }
                 // The arguments before the expansion are checked, and an

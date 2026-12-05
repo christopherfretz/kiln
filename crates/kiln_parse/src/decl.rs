@@ -851,12 +851,13 @@ impl Parser<'_, '_> {
             self.typename_pack_index = None;
             self.type_id_spec_loc = Loc::INVALID;
             let own = attrs.len();
-            self.next_tag_site = Some(if self.s.has_open_template_head() {
-                TagSite::AliasTemplate
-            } else {
-                TagSite::Alias
-            });
-            let Some(parsed) = self.parse_type_id_full(Some(&mut attrs), DeclSite::Alias) else {
+            let template = self.s.has_open_template_head();
+            self.next_tag_site =
+                Some(if template { TagSite::AliasTemplate } else { TagSite::Alias });
+            let outer = std::mem::replace(&mut self.parsing_alias_template_rhs, template);
+            let parsed = self.parse_type_id_full(Some(&mut attrs), DeclSite::Alias);
+            self.parsing_alias_template_rhs = outer;
+            let Some(parsed) = parsed else {
                 self.skip_to_semi();
                 return Vec::new();
             };
