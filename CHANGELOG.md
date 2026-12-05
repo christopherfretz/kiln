@@ -10,8 +10,8 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ### Fixed (WP-4565)
 
-- The AST operand roles describe the retained parameter index operands
-  of transient attributes checked for valid declaration subjects.
+- The AST operand roles describe the optional one-based symbol and
+  expression words retained by transient declaration attribute checks.
 
 ### Fixed (WP-4558)
 

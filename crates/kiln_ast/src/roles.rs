@@ -17,8 +17,9 @@
 //! derives its attribute format from [`attr_roles`]
 //! (`kiln_sema::bmi_image::attrs`), so the two cannot drift, and the
 //! tests check that every kind has a row and that each word's role
-//! agrees with what the builder writes. Values are stable within a PCH
-//! `FORMAT_VERSION`: a change to a row is a format change.
+//! agrees with what the builder writes. Operand representations are
+//! stable within a PCH `FORMAT_VERSION`. Changing how an operand is
+//! represented is a format change.
 
 use crate::attr::{AttrKind, AttrNode};
 use crate::expr::ExprKind;
@@ -53,6 +54,8 @@ pub enum Role {
     TemplateName,
     /// A `Symbol` index.
     Symbol,
+    /// A `Symbol` index plus one. Zero is valid only under [`Role::Opt`].
+    SymbolPlusOne,
     /// A raw [`crate::names::DeclName`].
     DeclName,
     /// A `StringLitId`.
@@ -73,6 +76,13 @@ pub enum Role {
     Opt(&'static Role),
     /// A `ListId` of words of the inner role ([`crate::lists::IdLists`]).
     List(&'static Role),
+    /// A `ListId` containing a required first word and a repeated tail.
+    HeadedList {
+        /// Role of the first word.
+        head: &'static Role,
+        /// Role of each subsequent word, for a tail of any length.
+        tail: &'static Role,
+    },
     /// An index into the named side arena (`StmtArena::ifs`, the type
     /// pairs): the record there is described by its Rust type.
     Side(&'static str),
@@ -1135,9 +1145,10 @@ pub static ATTR_ROLES: &[AttrRoles] = {
         at(
             K::TRIAGED,
             v("subject-table row + 1"),
-            Role::Opt(&Role::List(&v(
-                "first argument's symbol index + 1 (0 if absent), then raw ExprId or 0 per argument",
-            ))),
+            Role::Opt(&Role::HeadedList {
+                head: &Role::Opt(&Role::SymbolPlusOne),
+                tail: &Role::Opt(&E),
+            }),
         ),
     ]
 };
@@ -1371,6 +1382,10 @@ mod tests {
         out.push(r);
         match r {
             Role::Opt(i) | Role::List(i) => walk(i, out),
+            Role::HeadedList { head, tail } => {
+                walk(head, out);
+                walk(tail, out);
+            }
             Role::Bits(fs) => fs.iter().for_each(|f| walk(f.role, out)),
             Role::Cond { then, otherwise, .. } => {
                 walk(then, out);
