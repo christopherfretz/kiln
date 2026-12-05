@@ -11245,6 +11245,9 @@ PCH/BMI round-trip tests in `written_refs.rs`
   function found in multiple associated namespaces, or by both ordinary
   lookup and ADL, or through multiple using-directives / friend classes
   gets one `Route` per distinct route.
+  Ordinary type lookup also keeps the routes to distinct declarations
+  that designate the same canonical type, such as a class declaration
+  and a typedef-name introduced by different directives (WP-4536).
 - **C3:** for a non-member function with `ROUTES_COMPLETE`: `how == Adl`
   iff there is no `Ordinary` route (and at least one ADL route);
   `how == Both` iff routes of both kinds exist; `how == Unqualified` iff

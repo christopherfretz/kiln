@@ -51,3 +51,15 @@ void through_chain() {
   using namespace other;
   (void)seconds(1);
 }
+
+namespace td1 { struct TD {}; }
+namespace td2 { typedef td1::TD TD; }
+using namespace td1;
+using namespace td2;
+TD w;
+
+namespace Q {
+using namespace td1;
+using namespace td2;
+}
+Q::TD q;

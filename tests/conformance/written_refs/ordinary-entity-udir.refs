@@ -40,6 +40,15 @@
 50:19-50:28  using-directive  'durations' -> durations@47:11 in=using-directive@50:3 routes=ord(::->durations@47:11)
 51:19-51:24  using-directive  'other' -> other@48:11 in=using-directive@51:3 routes=ord(::->other@48:11)
 52:9-52:16  type  'seconds' -> std::chrono::seconds@11:7 in=through_chain@49:6 udir=std::chrono@47:23 routes=ord(::,udir=durations@50:3>std::chrono@47:23->std::chrono::seconds@11:7),ord(::,udir=other@51:3>durations@48:19>std::chrono@47:23->std::chrono::seconds@11:7)
+56:25-56:28  nns  'td1' -> td1@55:11 in=td2::TD@56:33 routes=ord(::->td1@55:11)
+56:30-56:32  type  'TD' -> td1::TD@55:24 q=56:25 in=td2::TD@56:33 routes=qual(td1@55:11->td1::TD@55:24)
+57:17-57:20  using-directive  'td1' -> td1@55:11 in=using-directive@57:1 routes=ord(::->td1@55:11)
+58:17-58:20  using-directive  'td2' -> td2@56:11 in=using-directive@58:1 routes=ord(::->td2@56:11)
+59:1-59:3  type  'TD' -> td1::TD@55:24 in=w@59:4 udir=td1@57:1 routes=ord(::,udir=td1@57:1->td1::TD@55:24),ord(::,udir=td2@58:1->td2::TD@56:33)
+62:17-62:20  using-directive  'td1' -> td1@55:11 in=using-directive@62:1 routes=ord(::->td1@55:11)
+63:17-63:20  using-directive  'td2' -> td2@56:11 in=using-directive@63:1 routes=ord(::->td2@56:11)
+65:1-65:2  nns  'Q' -> Q@61:11 in=q@65:7 routes=ord(::->Q@61:11)
+65:4-65:6  type  'TD' -> td1::TD@55:24 q=65:1 in=q@65:7 udir=td1@62:1 routes=qual(Q@61:11,steps=udir:td1@62:1->td1::TD@55:24),qual(Q@61:11,steps=udir:td2@63:1->td2::TD@56:33)
 token-less  22:57  builtin-conversion -> (builtin) in=llvm::sys::fs::CD_CreateAlways@22:39 how=builtin
 token-less  23:39  builtin-conversion -> (builtin) in=llvm::sys::fs::OF_None@23:29 how=builtin
 token-less  31:17  builtin-conversion -> (builtin) in=llvm::prune@29:12 how=builtin
