@@ -363,7 +363,7 @@ impl Sema<'_, '_> {
         });
         let Some(proto) = ty.and_then(|ty| self.ast.types.proto(ty)).copied() else { return };
         let shown = format!("'{}'", self.attr_shown(node, name));
-        if proto.info().no_proto() && name != "swift_async" {
+        if !self.attr_has_param_types(decl, proto) && name != "swift_async" {
             let (id, description) = match name {
                 "argument_with_type_tag" | "pointer_with_type_tag" => {
                     (DiagId::sema_attribute_wrong_decl_type_error, "non-K&R-style functions")

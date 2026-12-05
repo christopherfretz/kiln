@@ -3845,9 +3845,9 @@ instantiation unless stated.
     See spec/codegen.md "Allocation functions" for lowering.
   - **Function attribute parameter indices** (WP-4467, `attr_index.rs`).
     Resolve one-based indices against the declaration's parameter types.
-    Named parameters of a K&R definition supply these types for `nonnull`,
-    allocation and `format` checks. An unprototyped declaration without
-    named parameters still gets the attribute's subject diagnostic.
+    Named parameters of a K&R definition supply these types for all
+    index-taking attributes. An unprototyped declaration without named
+    parameters follows the attribute's rules for unprototyped subjects.
     The first slot counts an implicit object parameter. Clang 19 also
     counts that slot for explicit-object methods.
     Both releases check written attributes on an out-of-line static
