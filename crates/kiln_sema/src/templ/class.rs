@@ -2824,12 +2824,7 @@ impl Sema<'_, '_> {
             // Keep default-argument replay order-independent when `f` was
             // already defined earlier in the TU (WP-4263 hook 5).
             if self.inst.anon_window.tracking && self.ast.instantiated_from(f).is_some() {
-                let cur = self.func.as_ref().map(|s| s.decl);
-                if let Some((at, uses)) = self.inst.default_arg_uses.as_mut()
-                    && *at == cur
-                {
-                    uses.push((f, loc));
-                }
+                self.defer_default_use(f, loc);
             }
             return;
         }
@@ -2870,14 +2865,24 @@ impl Sema<'_, '_> {
     /// parsed or converted outside any other function body: then `f` is recorded
     /// for the default argument and queued where a call uses it.
     fn queue_or_defer_instantiation(&mut self, f: DeclId, loc: Loc) {
+        if !self.defer_default_use(f, loc) {
+            self.queue_instantiation(f, loc);
+        }
+    }
+
+    /// Records a use for the enclosing default argument. A function
+    /// body reached while building the argument has its own use context.
+    pub(crate) fn defer_default_use(&mut self, d: DeclId, loc: Loc) -> bool {
         let cur = self.func.as_ref().map(|s| s.decl);
         if let Some((at, uses)) = self.inst.default_arg_uses.as_mut()
             && *at == cur
         {
-            uses.push((f, loc));
-            return;
+            if uses.last() != Some(&(d, loc)) {
+                uses.push((d, loc));
+            }
+            return true;
         }
-        self.queue_instantiation(f, loc);
+        false
     }
 
     /// Begins a potentially evaluated default argument. References in
@@ -2928,6 +2933,9 @@ impl Sema<'_, '_> {
     /// declaration context, queue the instantiations deferred while building it.
     pub(crate) fn queue_default_arg_uses(&mut self, p: DeclId) {
         let Some(uses) = self.deferred_default_arg_uses(p) else { return };
+        if self.in_discarded_statement() {
+            return;
+        }
         if self.in_template() {
             // A template head alone leaves its enclosing declaration
             // context nondependent. This includes the parameters of a
@@ -2947,6 +2955,7 @@ impl Sema<'_, '_> {
         let uses = uses.to_vec();
         let saved = self.inst.default_arg_uses.take();
         for (f, at) in uses {
+            self.mark_used(f);
             self.note_used_for_instantiation(f, at);
             self.note_undefined_use(f, at);
         }
