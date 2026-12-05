@@ -9822,9 +9822,10 @@ provisional template key is replaced by a concrete specialization, the
 mark is removed.
 A reader may use a mark as conservative evidence
 that the keyed table does not cover all occurrences of that row.
-Completed alias substitutions and completed concrete defaults of class,
-variable and alias templates are covered by their own keys (WP-4479,
-WP-4481). A repeat of a keyed default reuses that key's coverage.
+Completed alias substitutions, concrete defaults of class, variable and
+alias templates, and concrete satisfaction checks are covered by their
+own keys (WP-4479, WP-4481, WP-4483). A repeat of a keyed substitution
+reuses that key's coverage.
 If an incomplete key leaves a corresponding template-keyed alias row
 outside that coverage, the verifier requires a mark for that substitution
 kind at the occurrence. The census reports marked rows per kind, including
@@ -9903,6 +9904,17 @@ keep their specialization rows under §18.9.2. Existing key-to-key
 delegation handling still applies (WP-4465). The differential verifier
 checks successful concrete substitutions against their keys or the
 trivial region proof.
+
+For `Satisfaction`, a completed non-trivial check of a concept or a
+declaration's associated constraints records a key whether checked
+directly or delegated by another key (WP-4483). Its identity is the first
+declaration of the checked entity and the canonical displayed arguments.
+Checks with dependent levels, partly failed mappings, or a translation-unit
+entity are outside this contract. A successful substitution that evaluates
+to false, or a substitution failure that settles an atom to false, can
+produce an `Unsatisfied` key. A hard error produces no key. A carried cache
+answer without a key or a linked-trivial proof is checked again. The
+differential verifier checks completed answers for keys and atomic roots.
 
 Read side: `subst_key(id)`, `subst_key_len()`, `subst_key_of(kind,
 template, args, extra)` (the identity index), `subst_rows(id)` (the run,
@@ -10061,8 +10073,8 @@ otherwise. The scope outlives the deduction frame: the frame is popped
 before the partial's associated constraints are checked, and the
 constraint check runs while the scope is open but reaches no frame that
 owns it, so the names of the partial's requires-clause have no
-`PartialMatch` row (their satisfaction is keyed by `Satisfaction`, a
-later stage). Partial ordering ([temp.spec.partial.order]) substitutes
+`PartialMatch` row (their satisfaction has its own `Satisfaction` key).
+Partial ordering ([temp.spec.partial.order]) substitutes
 and deduces again without an instantiation frame of its own: it runs
 suspended and records nothing. A repeated match of one (partial
 specialization, arguments) opens `Skip`.
@@ -10123,8 +10135,8 @@ Where each kind's scope opens and closes:
 `subst_rows(key)` is in the order the key's own substitution reached the
 names, an atomic constraint answered from the cache contributing its
 rows at the atom's position in the order its evaluation recorded them.
-A key's root (§18.14.10) has its slots in the order of the written
-arguments.
+A key's root (§18.14.10) follows the order of the written arguments or,
+for satisfaction, the order of the atoms of the associated constraints.
 The order depends on the key's pattern and arguments only: not on other
 keys, not on the order of instantiations, not on which answers came from
 a cache. (A buffer holds one key's rows in recording order.) The order
@@ -10370,14 +10382,14 @@ of its slots is fixed by the key's pattern:
 | `PartialMatch` | one `Args` slot per written argument of the partial specialization, in order: a written pack group element by element; a pack expansion's slot holds its elements in order, possibly none; a bare non-type template parameter's slot holds the deduced value; any other argument's slot holds the argument as substituted |
 | `Alias` | one `Type` slot holding the substituted aliased type (§18.14.1) |
 | `DefaultArg` | one `Args` slot holding the substituted and converted argument (WP-4465) |
-| `Satisfaction` | arrives with its key |
+| `Satisfaction` | one `Expr` slot per atomic constraint in checking order, `Failed` when its substitution fails, or `NotReached` when short-circuited |
 
 What a reader may rely on: a root's nodes are built by the same builders
 as an instantiated body's; the names and calls in them are resolved (no
 unresolved lookup node in a root reached from concrete arguments, also
-when the match is triggered inside a template definition); operands are
-unevaluated: nothing in a root is odr-used and no definition is
-instantiated for a function it names; a generic lambda's closure type is
+when the match is triggered inside a template definition). The recorded
+satisfaction expressions are the operands evaluated to settle each atom.
+The operands of a partial match are unevaluated. A generic lambda's closure type is
 a valid declaration, reachable from the root. A root is built from the
 canonical deduced arguments, so it holds nothing of how any use spelled
 its arguments; it keeps the partial specialization's own sugar (an alias
@@ -10394,7 +10406,9 @@ Over-reporting is acceptable; under-reporting is a defect.
 - **Parse-time regions (`RegionSpan`, `RegionPart`).** With
   `-fkiln-written-ref-keys` on, the parser records contiguous entry-id spans
   `[lo, hi)` per written template pattern (`Args`, `NttpType`, `TtpParams`,
-  `AliasType`, `DefaultArg`, `Constraint`). Off, nothing is recorded or
+  `AliasType`, `DefaultArg`, `Constraint`). Primary templates retain their
+  written type-constraints and requires-clause spans for satisfaction.
+  Off, nothing is recorded or
   allocated (`subst_mem() == (0, 0)`). Read APIs: `WrittenRefs::subst_region`
   (resolving member partials to their written pattern) and
   `WrittenRefs::subst_region_spans`. `WrittenRefs::truncate` drops regions,

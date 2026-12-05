@@ -8,6 +8,7 @@
 15:55-15:56  nns  'T' -> T@15:17 in=HasX@15:28
 15:58-15:59  type  'X' -> (dependent) q=15:55 in=HasX@15:28
 15:58-15:59  type  'X' -> S::X@23:9 spec=HasX@15:28
+15:58-15:59  type  'X' -> S::X@23:9 key=sat:HasX@15:28<S>
 16:30-16:31  type  'U' -> U@16:17 in=DTriv@16:40
 17:16-17:17  type  'V' -> V@16:26 in=DTriv::type@17:9
 19:39-19:40  nns  'U' -> U@19:17 in=DDep@19:52
@@ -82,10 +83,9 @@ keys  key=default:DDep@19:52<S>#1 root[0]=typename S::X
 keys  key=partial:PAlias@37:27<S, int> rows=0 unaccounted=0
 keys  key=partial:PAlias@37:27<S, int> root[0]=S
 keys  key=partial:PAlias@37:27<S, int> root[1]=A1<S>
-keys  key=partial:PConceptDep@58:27<S, true> rows=0 unaccounted=1
+keys  key=partial:PConceptDep@58:27<S, true> rows=0 unaccounted=0
 keys  key=partial:PConceptDep@58:27<S, true> root[0]=S
 keys  key=partial:PConceptDep@58:27<S, true> root[1]=HasX<S>
-keys  key=partial:PConceptDep@58:27<S, true> unaccounted-delegation=sat:HasX@15:28<S>
 keys  key=partial:PConceptTriv@51:27<S, true> rows=0 unaccounted=0
 keys  key=partial:PConceptTriv@51:27<S, true> root[0]=S
 keys  key=partial:PConceptTriv@51:27<S, true> root[1]=TrueC<S>
@@ -101,3 +101,5 @@ keys  key=partial:PNestedAlias@44:27<S, int> root[1]=AOuter<S>
 keys  key=partial:PTriv@30:8<S, void> rows=1 unaccounted=0
 keys  key=partial:PTriv@30:8<S, void> root[0]=S
 keys  key=partial:PTriv@30:8<S, void> root[1]=void_t<type_identity_t<typename S::X>>
+keys  key=sat:HasX@15:28<S> rows=1 unaccounted=0
+keys  key=sat:HasX@15:28<S> root[0]=requires { }

@@ -3546,6 +3546,17 @@ impl WrittenRefs {
         if self.subst.pending.is_empty() { None } else { self.subst.pending.remove(&x) }
     }
 
+    /// Some expressions still await overload resolution in this key scope.
+    pub fn has_pending_subst_for(&self, exprs: &[ExprId], scope: ScopeRef) -> bool {
+        !self.subst.pending.is_empty()
+            && exprs.iter().any(|x| {
+                self.subst
+                    .pending
+                    .get(x)
+                    .is_some_and(|&(_, s)| s.index == scope.index && s.serial == scope.serial)
+            })
+    }
+
     /// Removes pending overload-set entries `exprs` belonging to `scope`
     /// (used when a discarded pack probe is truncated).
     pub fn prune_subst_pending(&mut self, exprs: &[ExprId], scope: ScopeRef) {

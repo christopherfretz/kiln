@@ -1,0 +1,84 @@
+8:20-8:21  type  'T' -> T@8:17 in=mk@8:22
+9:27-9:32  base  'Base0' -> Base0@7:8 in=n1::A@9:23
+9:48-9:53  base  'Base0' -> Base0@7:8 in=n1::D@9:44
+9:64-9:69  type  'Base0' -> Base0@7:8 in=(anonymous)@9:69
+10:27-10:32  base  'Base0' -> Base0@7:8 in=n2::C@10:23
+10:43-10:48  type  'Base0' -> Base0@7:8 in=(anonymous)@10:48
+13:44-13:45  expr  'f' -> (dependent) in=CF@13:28 def=0+adl
+13:44-13:45  expr  'f' -> n1::f@9:62 spec=CF@13:28 how=adl adl-ns=n1@9:11,:: adl-cls=n1::A@9:23,Base0@7:8 adl-bring=n1@9:11<-n1::A@9:23;::<-Base0@7:8 routes=adl-ns(n1@9:11->n1::f@9:62)
+13:44-13:45  expr  'f' -> n1::f@9:62 spec=CF@13:28 how=adl adl-ns=n1@9:11,:: adl-cls=n1::D@9:44,Base0@7:8 adl-bring=n1@9:11<-n1::D@9:44;::<-Base0@7:8 routes=adl-ns(n1@9:11->n1::f@9:62)
+13:44-13:45  expr  'f' -> n2::f@10:41 spec=CF@13:28 how=adl adl-ns=n2@10:11,:: adl-cls=n2::C@10:23,Base0@7:8 adl-bring=n2@10:11<-n2::C@10:23;::<-Base0@7:8 routes=adl-ns(n2@10:11->n2::f@10:41)
+13:44-13:45  expr  'f' -> (unresolved) key=sat:CF@13:28<n3::NoMatch> unsatisfied
+13:44-13:45  expr  'f' -> n1::f@9:62 key=sat:CF@13:28<n1::A> how=adl adl-ns=n1@9:11,:: adl-cls=n1::A@9:23,Base0@7:8 adl-bring=n1@9:11<-n1::A@9:23;::<-Base0@7:8 routes=adl-ns(n1@9:11->n1::f@9:62)
+13:44-13:45  expr  'f' -> n1::f@9:62 key=sat:CF@13:28<n1::D> how=adl adl-ns=n1@9:11,:: adl-cls=n1::D@9:44,Base0@7:8 adl-bring=n1@9:11<-n1::D@9:44;::<-Base0@7:8 routes=adl-ns(n1@9:11->n1::f@9:62)
+13:44-13:45  expr  'f' -> n2::f@10:41 key=sat:CF@13:28<n2::C> how=adl adl-ns=n2@10:11,:: adl-cls=n2::C@10:23,Base0@7:8 adl-bring=n2@10:11<-n2::C@10:23;::<-Base0@7:8 routes=adl-ns(n2@10:11->n2::f@10:41)
+13:49-13:50  type  'T' -> T@13:17 in=CF@13:28
+13:46-13:48  expr  'mk' -> (dependent) in=CF@13:28 def=1+adl
+13:46-13:48  expr  'mk' def=mk@8:22
+13:46-13:48  expr  'mk' -> mk<n1::A>@8:22 found=mk@8:22 spec=CF@13:28 adl-ns= routes=ord(::->mk@8:22)
+13:46-13:48  expr  'mk' -> mk<n1::D>@8:22 found=mk@8:22 spec=CF@13:28 adl-ns= routes=ord(::->mk@8:22)
+13:46-13:48  expr  'mk' -> mk<n2::C>@8:22 found=mk@8:22 spec=CF@13:28 adl-ns= routes=ord(::->mk@8:22)
+13:46-13:48  expr  'mk' -> mk<n3::NoMatch>@8:22 found=mk@8:22 spec=CF@13:28 adl-ns= routes=ord(::->mk@8:22)
+13:46-13:48  expr  'mk' -> mk<n1::A>@8:22 found=mk@8:22 key=sat:CF@13:28<n1::A> adl-ns= routes=ord(::->mk@8:22)
+13:46-13:48  expr  'mk' -> mk<n1::D>@8:22 found=mk@8:22 key=sat:CF@13:28<n1::D> adl-ns= routes=ord(::->mk@8:22)
+13:46-13:48  expr  'mk' -> mk<n2::C>@8:22 found=mk@8:22 key=sat:CF@13:28<n2::C> adl-ns= routes=ord(::->mk@8:22)
+13:46-13:48  expr  'mk' -> mk<n3::NoMatch>@8:22 found=mk@8:22 key=sat:CF@13:28<n3::NoMatch> adl-ns= routes=ord(::->mk@8:22) unsatisfied
+14:11-14:13  concept  'CF' -> CF@13:28 in=W@14:24
+15:3-15:5  nns  'n1' -> n1@9:11 in=a@15:10 routes=ord(::->n1@9:11)
+15:7-15:8  type  'A' -> n1::A@9:23 q=15:3 in=a@15:10 routes=qual(n1@9:11->n1::A@9:23)
+15:1-15:2  template  'W' -> W@14:24 in=a@15:10
+16:3-16:5  nns  'n1' -> n1@9:11 in=d@16:10 routes=ord(::->n1@9:11)
+16:7-16:8  type  'D' -> n1::D@9:44 q=16:3 in=d@16:10 routes=qual(n1@9:11->n1::D@9:44)
+16:1-16:2  template  'W' -> W@14:24 in=d@16:10
+17:3-17:5  nns  'n2' -> n2@10:11 in=c@17:10 routes=ord(::->n2@10:11)
+17:7-17:8  type  'C' -> n2::C@10:23 q=17:3 in=c@17:10 routes=qual(n2@10:11->n2::C@10:23)
+17:1-17:2  template  'W' -> W@14:24 in=c@17:10
+18:3-18:5  nns  'n1' -> n1@9:11 in=again@18:10 routes=ord(::->n1@9:11)
+18:7-18:8  type  'A' -> n1::A@9:23 q=18:3 in=again@18:10 routes=qual(n1@9:11->n1::A@9:23)
+18:1-18:2  template  'W' -> W@14:24 in=again@18:10
+20:48-20:49  expr  'f' -> (dependent) in=Direct@20:28 def=0+adl
+20:48-20:49  expr  'f' -> n2::f@10:41 spec=Direct@20:28 how=adl adl-ns=n2@10:11,:: adl-cls=n2::C@10:23,Base0@7:8 adl-bring=n2@10:11<-n2::C@10:23;::<-Base0@7:8 routes=adl-ns(n2@10:11->n2::f@10:41)
+20:48-20:49  expr  'f' -> n2::f@10:41 key=sat:Direct@20:28<n2::C> how=adl adl-ns=n2@10:11,:: adl-cls=n2::C@10:23,Base0@7:8 adl-bring=n2@10:11<-n2::C@10:23;::<-Base0@7:8 routes=adl-ns(n2@10:11->n2::f@10:41)
+20:53-20:54  type  'T' -> T@20:17 in=Direct@20:28
+20:50-20:52  expr  'mk' -> (dependent) in=Direct@20:28 def=1+adl
+20:50-20:52  expr  'mk' def=mk@8:22
+20:50-20:52  expr  'mk' -> mk<n2::C>@8:22 found=mk@8:22 spec=Direct@20:28 adl-ns= routes=ord(::->mk@8:22)
+20:50-20:52  expr  'mk' -> mk<n2::C>@8:22 found=mk@8:22 key=sat:Direct@20:28<n2::C> adl-ns= routes=ord(::->mk@8:22)
+21:22-21:24  nns  'n2' -> n2@10:11 in=static_assert@21:1 routes=ord(::->n2@10:11)
+21:26-21:27  type  'C' -> n2::C@10:23 q=21:22 in=static_assert@21:1 routes=qual(n2@10:11->n2::C@10:23)
+21:15-21:21  concept  'Direct' -> Direct@20:28 in=static_assert@21:1
+22:19-22:21  nns  'n3' -> n3@11:11 in=static_assert@22:1 routes=ord(::->n3@11:11)
+22:23-22:30  type  'NoMatch' -> n3::NoMatch@11:23 q=22:19 in=static_assert@22:1 routes=qual(n3@11:11->n3::NoMatch@11:23)
+22:16-22:18  concept  'CF' -> CF@13:28 in=static_assert@22:1
+24:43-24:44  type  'T' -> T@24:17 in=Short@24:28
+24:65-24:66  expr  'f' -> (dependent) in=Short@24:28 def=0+adl
+24:70-24:71  type  'T' -> T@24:17 in=Short@24:28
+24:67-24:69  expr  'mk' -> (dependent) in=Short@24:28 def=1+adl
+24:67-24:69  expr  'mk' def=mk@8:22
+25:22-25:24  nns  'n1' -> n1@9:11 in=static_assert@25:1 routes=ord(::->n1@9:11)
+25:26-25:27  type  'A' -> n1::A@9:23 q=25:22 in=static_assert@25:1 routes=qual(n1@9:11->n1::A@9:23)
+25:16-25:21  concept  'Short' -> Short@24:28 in=static_assert@25:1
+keys  key=sat:CF@13:28<n1::A> rows=2 unaccounted=0
+keys  key=sat:CF@13:28<n1::A> root[0]=requires { }
+keys  key=sat:CF@13:28<n1::D> rows=2 unaccounted=0
+keys  key=sat:CF@13:28<n1::D> root[0]=requires { }
+keys  key=sat:CF@13:28<n2::C> rows=2 unaccounted=0
+keys  key=sat:CF@13:28<n2::C> root[0]=requires { }
+keys  key=sat:CF@13:28<n3::NoMatch> rows=2 unaccounted=0 unsatisfied
+keys  key=sat:CF@13:28<n3::NoMatch> root[0]=requires { }
+keys  key=sat:Direct@20:28<n2::C> rows=2 unaccounted=0
+keys  key=sat:Direct@20:28<n2::C> root[0]=requires { }
+keys  key=sat:Short@24:28<n1::A> rows=0 unaccounted=2 unsatisfied
+keys  key=sat:Short@24:28<n1::A> root[0]=sizeof(n1::A) == 0
+keys  key=sat:Short@24:28<n1::A> root[1]=-
+keys  key=sat:Short@24:28<n1::A> unaccounted-silent=24:65 expr 'f'
+keys  key=sat:Short@24:28<n1::A> unaccounted-silent=24:67 expr 'mk'
+keys  key=sat:W@14:24<n1::A> rows=0 unaccounted=0
+keys  key=sat:W@14:24<n1::A> root[0]=CF<n1::A>
+keys  key=sat:W@14:24<n1::D> rows=0 unaccounted=0
+keys  key=sat:W@14:24<n1::D> root[0]=CF<n1::D>
+keys  key=sat:W@14:24<n2::C> rows=0 unaccounted=0
+keys  key=sat:W@14:24<n2::C> root[0]=CF<n2::C>
+token-less  13:46  builtin-conversion -> (builtin) in=CF@13:28 spec=CF@13:28 how=builtin
+token-less  20:50  builtin-conversion -> (builtin) in=Direct@20:28 spec=Direct@20:28 how=builtin
+token-less  24:49  builtin-conversion -> (builtin) in=Short@24:28 how=builtin

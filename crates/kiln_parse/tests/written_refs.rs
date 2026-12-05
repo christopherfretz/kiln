@@ -1449,8 +1449,8 @@ int read_double() { return C<int>::double_attr; }
 /// Substitution keys, stage 0 (spec/ast.md §18.14.7): with the table on
 /// and keys off, a parse that instantiates templates, satisfies
 /// constraints and expands an alias template allocates nothing for keys
-/// and reports no memory row. With keys on, the alias contributes one
-/// key without changing the main entries or specialization rows.
+/// and reports no memory row. With keys on, alias and satisfaction keys
+/// contribute rows while preserving the main entries and specialization rows.
 #[test]
 fn keys_off_allocate_nothing_and_keys_on_preserve_unkeyed_dump() {
     let sat = SAT.replace("int run()", "int run_sat()");
@@ -1467,12 +1467,12 @@ fn keys_off_allocate_nothing_and_keys_on_preserve_unkeyed_dump() {
         on.lines().filter(|line| !line.starts_with("keys ") && !line.contains(" key=")).collect();
     assert_eq!(unkeyed, off.lines().collect::<Vec<_>>());
     let row = row.expect("a row with keys on");
-    assert_eq!(row.count, 1);
+    assert_eq!(row.count, 3);
 }
 
 /// [temp.alias]/2, [temp.param]/10 and [temp.constr.atomic]/3.
 /// WP-4479 and WP-4480 preserve the old rows while recording each concrete
-/// alias substitution and marking the defaults and constraints without keys.
+/// alias substitution and marking non-type parameter types without keys.
 #[test]
 fn alias_keys_record_adl_bindings_and_template_rows_report_unkeyed_origins() {
     use kiln_ast::written_refs::{RootTag, SpecUnkeyedKind, SubstKind};
@@ -1528,9 +1528,8 @@ Nttp<n1::A, 0> argument;
     }
     assert!(refs.specs().all(|(_, row)| !row.was_unkeyed(SpecUnkeyedKind::Alias)), "{dump}");
     assert!(refs.specs().all(|(_, row)| !row.was_unkeyed(SpecUnkeyedKind::DefaultArg)), "{dump}");
-    for kind in [SpecUnkeyedKind::Satisfaction, SpecUnkeyedKind::NttpType] {
-        assert!(refs.specs().any(|(_, row)| row.was_unkeyed(kind)), "{kind:?}: {dump}");
-    }
+    assert!(refs.specs().all(|(_, row)| !row.was_unkeyed(SpecUnkeyedKind::Satisfaction)), "{dump}");
+    assert!(refs.specs().any(|(_, row)| row.was_unkeyed(SpecUnkeyedKind::NttpType)), "{dump}");
 }
 
 /// WP-4481 ([temp.arg.general]/9): ordinary class, variable and alias
@@ -1580,6 +1579,61 @@ fn concrete_default_args_keep_distinct_adl_keys() {
         "conversion failure: {dump}"
     );
     assert!(refs.specs().all(|(_, row)| !row.was_unkeyed(SpecUnkeyedKind::DefaultArg)), "{dump}");
+}
+
+/// WP-4483: associated constraints delegate to the same concrete keys
+/// that a direct concept-id uses. Each key preserves its own ADL result.
+#[test]
+fn satisfaction_keys_hold_concrete_bindings_and_outcomes() {
+    use kiln_ast::written_refs::{RootTag, SpecUnkeyedKind, SubstKind, SubstOutcome};
+
+    let src =
+        include_str!("../../../tests/conformance/written_refs/subst-concrete-satisfaction.cpp");
+    let (ast, _, dump) = parse_written_refs_keys_parity("subst-concrete-satisfaction.cpp", src);
+    let refs = &ast.written_refs;
+    for (arg, namespace) in [("n1::A", "n1"), ("n1::D", "n1"), ("n2::C", "n2")] {
+        assert!(
+            dump.lines().any(|line| line.contains(&format!("'f' -> {namespace}::f"))
+                && line.contains(" key=sat:CF@")
+                && line.contains(&format!("<{arg}>"))),
+            "{dump}"
+        );
+        assert!(
+            dump.lines().any(|line| line.starts_with("keys  key=sat:CF@")
+                && line.contains(&format!("<{arg}> rows=2 unaccounted=0"))),
+            "{dump}"
+        );
+    }
+    let mut wrappers = 0;
+    let mut negative = 0;
+    for (id, key) in refs.subst_keys().filter(|(_, key)| key.kind == SubstKind::Satisfaction) {
+        let name = ast.decls.get(key.template).name().as_ident().unwrap();
+        match ast.symbols().as_str(name) {
+            "W" => {
+                wrappers += 1;
+                assert_eq!(key.unaccounted(), Some(0), "{dump}");
+                let &[deleg] = refs.subst_delegations(id) else { panic!("{dump}") };
+                assert_eq!(deleg.kind, SubstKind::Satisfaction);
+                assert!(refs.is_delegation_linked(&ast, deleg));
+            }
+            "Short" => {
+                negative += 1;
+                assert_eq!(key.outcome, SubstOutcome::Unsatisfied);
+                let roots = refs.subst_root(id);
+                assert_eq!(roots.len(), 2, "{dump}");
+                assert_eq!(roots[0].tag, RootTag::Expr);
+                assert_eq!(roots[1].tag, RootTag::NotReached);
+            }
+            "CF" if key.outcome == SubstOutcome::Unsatisfied => {
+                negative += 1;
+                assert_eq!(refs.subst_root(id)[0].tag, RootTag::Expr);
+            }
+            _ => assert_eq!(refs.subst_root(id)[0].tag, RootTag::Expr),
+        }
+    }
+    assert_eq!(wrappers, 3, "{dump}");
+    assert_eq!(negative, 2, "{dump}");
+    assert!(refs.specs().all(|(_, row)| !row.was_unkeyed(SpecUnkeyedKind::Satisfaction)), "{dump}");
 }
 
 /// Concrete aliases first reached during function constraint substitution

@@ -333,6 +333,7 @@ impl Parser<'_, '_> {
         }
         self.templated_decl = None;
         self.parse_templated_declaration(ctx, head, loc);
+        self.s.note_template_constraint_region(wmark, head, self.templated_decl);
         // The templated declaration claims the head's names (spec/ast.md
         // §18.3) and its requires-clause's closures (§5.9). An enclosing
         // head (`template<class T> template<class U>`) sees the same
@@ -2535,7 +2536,11 @@ impl Parser<'_, '_> {
         }
         self.bump();
         let scope = self.s.act_on_start_trailing_requires(d);
+        let lo = self.s.written_ref_len();
         d.trailing_requires = self.parse_requires_clause();
+        if d.trailing_requires.is_some() {
+            self.s.note_head_constraint_span(lo);
+        }
         self.s.act_on_end_trailing_requires(scope);
     }
 

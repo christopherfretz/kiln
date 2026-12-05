@@ -8,6 +8,13 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4483)
+
+- Written-reference keys retain constrained lookup results for each concrete
+  satisfaction check, including checks delegated by another substitution.
+  Satisfied and unsatisfied checks have independent evidence from each argument
+  list.
+
 ### Fixed (WP-4481)
 
 - Record written-reference keys and converted arguments for concrete

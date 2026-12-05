@@ -31,6 +31,7 @@ use kiln_ast::{ArgListId, DeclId, ExprId, RawId};
 use kiln_source::fx::FxHashMap;
 
 use crate::Sema;
+use crate::templ::concepts::AtomKey;
 use crate::templ::stack::FrameKind;
 
 /// An open key scope: its index on the scope stack.
@@ -84,6 +85,16 @@ pub(crate) struct KeyScopeMark {
     events_len: usize,
     delegations_len: usize,
     pending_len: usize,
+    misses: u16,
+}
+
+/// Evidence carried with a cached atomic constraint answer.
+#[derive(Debug)]
+pub(crate) struct KeyedAtom {
+    pub(crate) root: RootSlot,
+    rows: Vec<SubstRef>,
+    events: Vec<ScopeEvent>,
+    delegations: Vec<SubstDelegation>,
     misses: u16,
 }
 
@@ -153,6 +164,8 @@ pub(crate) struct KeyScopes {
     /// Successful concrete alias and default substitutions observed by the verifier.
     /// Absent unless written-reference verification was requested.
     pub(crate) completed_substitutions: Option<kiln_source::fx::FxHashSet<SubstDelegation>>,
+    /// Only concrete, recording satisfaction runs populate these facts.
+    pub(crate) atoms: FxHashMap<AtomKey, std::sync::Arc<KeyedAtom>>,
     /// The next scope's serial.
     serial: u32,
     /// Cleared buffers for the next scopes.
@@ -223,8 +236,10 @@ impl KeyScopes {
     /// A scope can resolve names in the context where it opened, even
     /// when it is dependent. An alias also records its ordinary rows.
     pub(crate) fn records_in_home_ctx(&self, r: ScopeRef, ctx: DeclId, has_spec: bool) -> bool {
-        self.recording(r)
-            .is_some_and(|s| s.home_ctx == ctx && (!has_spec || s.kind == SubstKind::Alias))
+        self.recording(r).is_some_and(|s| {
+            s.home_ctx == ctx
+                && (!has_spec || matches!(s.kind, SubstKind::Alias | SubstKind::Satisfaction))
+        })
     }
 }
 
@@ -732,6 +747,52 @@ impl Sema<'_, '_> {
         })
     }
 
+    /// Save the atom's contributions only when it completed all deferred
+    /// lookups and its facts are independent of earlier atoms in the key.
+    pub(crate) fn keyed_atom_since(&self, mark: KeyScopeMark, root: RootSlot) -> Option<KeyedAtom> {
+        let scope = ScopeRef { index: mark.index, serial: mark.serial, flags: 0 };
+        let s = self.key_scopes.recording(scope)?;
+        let events = s.events.get(mark.events_len..)?;
+        let rows = s.rows.get(mark.rows_len..)?;
+        if mark.delegations_len != 0
+            || self
+                .ast
+                .written_refs
+                .has_pending_subst_for(&s.pending_exprs[mark.pending_len..], scope)
+            || events.iter().any(|event| {
+                matches!(event, ScopeEvent::Credit(w)
+                if s.rows[..mark.rows_len].iter().any(|row| row.entry == *w))
+            })
+        {
+            return None;
+        }
+        Some(KeyedAtom {
+            root,
+            rows: rows.to_vec(),
+            events: events.to_vec(),
+            delegations: s.delegations[mark.delegations_len..].to_vec(),
+            misses: s.misses.saturating_sub(mark.misses),
+        })
+    }
+
+    /// Replays the keyed half of a cached atom without changing `specs()`.
+    pub(crate) fn replay_keyed_atom(&mut self, atom: &KeyedAtom) {
+        let Some(id) = self.written_key_scope() else { return };
+        let s = &mut self.key_scopes.scopes[id.0 as usize];
+        for &row in &atom.rows {
+            if !s.rows.contains(&row) {
+                s.rows.push(row);
+            }
+        }
+        s.events.extend_from_slice(&atom.events);
+        for &delegation in &atom.delegations {
+            if !s.delegations.contains(&delegation) {
+                s.delegations.push(delegation);
+            }
+        }
+        s.misses = s.misses.saturating_add(atom.misses);
+    }
+
     /// Truncates the scope captured by `mark` back to its pre-probe state when
     /// a pack probe found a pack and is being discarded (§3.1).
     pub(crate) fn key_scope_truncate(&mut self, mark: Option<KeyScopeMark>) {
@@ -866,7 +927,14 @@ impl Sema<'_, '_> {
     /// substitution fails, and the key is not committed.
     pub(crate) fn key_scope_poison(&mut self, scope: ScopeRef) {
         if self.key_scopes.recording(scope).is_some() {
-            self.key_scopes.scopes[scope.index as usize].poisoned = true;
+            let s = &mut self.key_scopes.scopes[scope.index as usize];
+            if s.kind == SubstKind::Satisfaction {
+                // A constraint can finish with an answer after a failed
+                // lookup. Keep the key incomplete if the site lost its row.
+                s.misses = s.misses.saturating_add(1);
+            } else {
+                s.poisoned = true;
+            }
         }
     }
 
@@ -920,7 +988,7 @@ impl Sema<'_, '_> {
     /// evaluating a requirement of a `requires`-expression (WP-4254); otherwise
     /// poisons `scope`. Never touches `specs()`.
     pub(crate) fn key_scope_unresolved_or_poison(&mut self, w: WrittenRefId, scope: ScopeRef) {
-        if self.in_requirement_for_scope(scope) {
+        if self.key_scope_accepts_unresolved(scope) {
             if self.in_written_resolution_trial() {
                 return;
             }
@@ -939,6 +1007,12 @@ impl Sema<'_, '_> {
         } else {
             self.key_scope_poison(scope);
         }
+    }
+
+    /// Unsatisfied requirements and atomic constraints are completed answers.
+    pub(crate) fn key_scope_accepts_unresolved(&self, scope: ScopeRef) -> bool {
+        self.in_requirement_for_scope(scope)
+            || self.key_scopes.recording(scope).is_some_and(|s| s.kind == SubstKind::Satisfaction)
     }
 
     /// Poisons the active recording key scope when evaluating a requirement
