@@ -42,6 +42,37 @@ fn only_call(ast: &Ast, root: ExprId) -> ExprId {
     call.expect("expected a call")
 }
 
+fn check_dependent_calls(ast: &Ast, qualified: bool, compat: u32) {
+    // Clang 19 and 22 emit these exact symbols for both spellings.
+    let callee = if qualified { "L_Z3depiE" } else { "3dep" };
+    for (name, prefix, argument) in [
+        ("constrained", "_ZN1DI5EmptyE11constrainedIiEEiv", "sr1DE1n"),
+        ("partial", "_ZN1PIP5EmptyE7partialIiEEiv", "sr1PIPT_EE1n"),
+    ] {
+        let pattern = function(ast, name, false);
+        let instance = function(ast, name, true);
+        let constraint = *ast.templates.trailing_requires.get(pattern).unwrap();
+        let call = only_call(ast, constraint);
+        for owner in [Some(pattern), Some(instance), None] {
+            assert_eq!(
+                call_spelling_uses_dependent_lookup(ast, call, owner, compat),
+                !qualified,
+                "{name} constraint with owner {owner:?}"
+            );
+        }
+        assert!(!call_spelling_uses_dependent_lookup(
+            ast,
+            returned_call(ast, instance),
+            Some(instance),
+            compat
+        ));
+        assert_eq!(
+            mangle_decl(ast, &mut AnonIds::new().with_clang_compat(compat), instance),
+            format!("{prefix}Qgtcl{callee}{argument}ELi0E")
+        );
+    }
+}
+
 #[test]
 fn expression_flags_follow_the_call_spelling_used_by_the_mangler() {
     let dir = scratch::scratch("call-lookup-flags");
@@ -104,6 +135,11 @@ fn expression_flags_follow_the_call_spelling_used_by_the_mangler() {
                     Some(constrained_instance),
                     compat
                 ));
+                assert_eq!(
+                    call_spelling_uses_dependent_lookup(ast, call, None, compat),
+                    !qualified,
+                    "unknown owner preserves the flagged ordinary callee spelling"
+                );
                 assert!(!call_spelling_uses_dependent_lookup(ast, constraint, None, compat));
                 assert_eq!(
                     mangle_decl(
@@ -114,32 +150,7 @@ fn expression_flags_follow_the_call_spelling_used_by_the_mangler() {
                     "_Z19ordinary_constraintIiEivQgtclL_Z1fvEELi0E"
                 );
 
-                // Clang 19 and 22 emit these exact symbols for both spellings.
-                let callee = if qualified { "L_Z3depiE" } else { "3dep" };
-                for (name, prefix, argument) in [
-                    ("constrained", "_ZN1DI5EmptyE11constrainedIiEEiv", "sr1DE1n"),
-                    ("partial", "_ZN1PIP5EmptyE7partialIiEEiv", "sr1PIPT_EE1n"),
-                ] {
-                    let pattern = function(ast, name, false);
-                    let instance = function(ast, name, true);
-                    let constraint = *ast.templates.trailing_requires.get(pattern).unwrap();
-                    let call = only_call(ast, constraint);
-                    assert_eq!(
-                        call_spelling_uses_dependent_lookup(ast, call, Some(instance), compat),
-                        !qualified,
-                        "{name} constraint"
-                    );
-                    assert!(!call_spelling_uses_dependent_lookup(
-                        ast,
-                        returned_call(ast, instance),
-                        Some(instance),
-                        compat
-                    ));
-                    assert_eq!(
-                        mangle_decl(ast, &mut AnonIds::new().with_clang_compat(compat), instance),
-                        format!("{prefix}Qgtcl{callee}{argument}ELi0E")
-                    );
-                }
+                check_dependent_calls(ast, qualified, compat);
             })
             .unwrap();
             assert_eq!(report.errors, 0, "{:?}", report.first_error);

@@ -12488,7 +12488,8 @@ spelling and lookup provenance through the written-reference evidence. It
 incorporates conditional ABI evidence through the corresponding ABI accessor.
 For `DEPENDENT_CALLEE_LOOKUP`, use
 `kiln_abi::call_spelling_uses_dependent_lookup` with the encoding owner and
-Clang compatibility (spec/abi.md §8.15). The operand roles for `a`, `b` and
+Clang compatibility (spec/abi.md §8.16). An unknown owner keeps potentially
+significant spelling evidence. The operand roles for `a`, `b` and
 `aux` continue to describe how to read those fields.
 
 ### 20.2 Descriptors of the borrowed views

@@ -85,13 +85,16 @@ struct CallSpelling {
     dependent_lookup: bool,
 }
 
-/// Whether the Itanium call expression uses the original dependent callee
-/// lookup form carried by [`ExprFlags::DEPENDENT_CALLEE_LOOKUP`].
+/// Whether to preserve the Itanium call spelling evidence carried by
+/// [`ExprFlags::DEPENDENT_CALLEE_LOOKUP`].
 ///
-/// Pass the function or function specialization whose signature is being
-/// mangled as `owner`, so current instantiations of partial specializations
-/// are recognized. Pass `None` for an expression mangled without an
-/// enclosing function encoding. A non-call expression returns `false`.
+/// Pass the function pattern or specialization whose signature is being
+/// encoded as `owner`. Its scope identifies the current instantiation
+/// of a partial specialization and gives the mangler's exact decision.
+/// With an unknown owner (`None`), a flagged call with a
+/// `DeclRefExpr` callee after transparent wrappers conservatively
+/// returns `true`. A non-call expression returns `false`.
+#[must_use]
 pub fn call_spelling_uses_dependent_lookup(
     ast: &Ast,
     call: ExprId,
@@ -104,9 +107,11 @@ pub fn call_spelling_uses_dependent_lookup(
     }
     let mut anon = AnonIds::new().with_clang_compat(clang_compat);
     let mut mangler = Mangler::new_unsuppressed(ast, &mut anon, "");
-    if let Some(owner) = owner {
-        mangler.class_scope = mangler.class_scope_of(owner);
-    }
+    let Some(owner) = owner else {
+        let callee = mangler.skip_transparent(ast.exprs.callee(call));
+        return ast.exprs.get(callee).kind() == ExprKind::DeclRefExpr;
+    };
+    mangler.class_scope = mangler.class_scope_of(owner);
     mangler.call_spelling(call).dependent_lookup
 }
 
