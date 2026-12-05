@@ -2697,9 +2697,13 @@ does not determine the directive's lexical scope.
 An unqualified declarative head uses its own written opening, including
 its function for a block-scope declaration. Block-scope declarator-ids
 cannot acquire a qualifier. An ordinary function definition in its own
-namespace gives `GccPortability` for a qualified declarator-id. A definition
-of an inline namespace member may name the enclosing namespace from that
-enclosing namespace. An explicit function specialization can qualify its
+namespace gives `GccPortability` for a qualified declarator-id. A
+non-template function definition may name the enclosing namespace of its
+inline namespace from that enclosing namespace. A function template
+definition gives `GccPortability` whenever its qualifier names a
+namespace other than the one that directly owns the template. GCC can
+treat a definition qualified through an inline parent as a separate
+template. An explicit function specialization can qualify its
 template-id in its own namespace, including in a nested namespace opening
 such as `namespace N::M { ... }`. Every
 using-declarator requires a nested-name-specifier, including later
@@ -2769,8 +2773,9 @@ GCC 16.1 checks enclosure against the namespace written in the qualifier.
 An explicit class instantiation through that parent still gives `QualifierUnstable`.
 These checks apply to both direct ownership and ownership through inline
 namespaces (WP-4404).
-For a qualifier component of a template directive, the query also checks
-the complete proposed name for the same portability refusals (WP-4427).
+For a qualifier component of a template directive or function template
+definition, the query also checks the complete proposed name for the same
+portability refusals (WP-4427, WP-4504).
 
 Dependent names, class-member paths, and source forms without sufficient lookup
 evidence are refused. A recorded associated set can affect a call even

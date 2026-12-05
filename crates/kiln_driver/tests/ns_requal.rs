@@ -2506,6 +2506,67 @@ fn qualified_definition_can_name_an_inline_parent() {
     });
 }
 
+/// [namespace.memdef], [dcl.meaning]: GCC can take an inline parent's
+/// qualifier on a function template definition as a distinct template.
+#[test]
+fn qualified_function_template_definition_requires_its_own_namespace() {
+    for (src, written, owner, first_parent) in [
+        (
+            "namespace N { inline namespace I { template<class T> int g(T); } \
+             template<class T> int I::g(T) { return 1; } }",
+            "I::",
+            &["N", "I"][..],
+            1,
+        ),
+        (
+            "namespace N { inline namespace I { template<class T> int g(T); } } \
+             template<class T> int ::N::I::g(T) { return 1; }",
+            "::N::I::",
+            &["N", "I"],
+            1,
+        ),
+        (
+            "namespace N::M { inline namespace I { int g(auto); } \
+             int I::g(auto) { return 1; } }",
+            "I::",
+            &["N", "M", "I"],
+            2,
+        ),
+        (
+            "namespace N { inline namespace I { inline namespace J { \
+             template<class T> int g(T); } } template<class T> int I::J::g(T) { return 1; } }",
+            "I::J::",
+            &["N", "I", "J"],
+            1,
+        ),
+    ] {
+        parse(src, |fe, _, _| {
+            let ast = fe.ast;
+            let session =
+                RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+            let start = src.find(&format!("{written}g(")).unwrap();
+            let parts = u8::try_from(written.trim_matches(':').split("::").count()).unwrap();
+            let id = row(fe, start + written.len(), RefRole::Redecl);
+            for n in first_parent..owner.len() {
+                let parent = NsRef::Real(ns(ast, &owner[..n]));
+                for rooted in [false, true] {
+                    assert_eq!(
+                        respell_admissible(&session, id, parts, parent, rooted),
+                        Err(RequalReason::GccPortability),
+                        "{src}, {:?}, rooted={rooted}",
+                        &owner[..n],
+                    );
+                }
+            }
+            assert_eq!(
+                respell_admissible(&session, id, parts, NsRef::Real(ns(ast, owner)), true),
+                Ok(owner.iter().map(|part| ast.symbols().intern(part)).collect()),
+                "{src}",
+            );
+        });
+    }
+}
+
 #[test]
 fn qualified_specialization_definition_in_nested_namespace() {
     for written in ["", "N::M::", "::N::M::"] {

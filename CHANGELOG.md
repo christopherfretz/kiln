@@ -10,9 +10,11 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ### Fixed (WP-4504)
 
-- Certify qualifier edits on an inline namespace member's definition in
-  the enclosing namespace and on explicit function specializations in
-  nested namespace openings when lookup and ownership agree.
+- Certify qualifier edits on non-template function definitions in the
+  enclosing namespace of their inline namespace and on explicit function
+  specializations in nested namespace openings when lookup and ownership
+  agree. A function template definition's qualifier must name its own
+  namespace to preserve the template's identity in GCC.
 
 ### Fixed (WP-4458)
 

@@ -33,6 +33,9 @@ pub enum RequalTag {
 pub enum DeclarativeSpelling {
     /// An ordinary declaration or an explicit instantiation.
     Ordinary,
+    /// An ordinary function definition. A qualified function template
+    /// definition must name the namespace that directly owns the template.
+    OrdinaryFunctionDefinition,
     /// A friend declaration.
     Friend,
     /// Keep an unqualified specialization or explicit instantiation as written.
@@ -62,7 +65,8 @@ pub enum DeclarativeOwnership {
     Owned,
     /// A qualified template name belongs to the named namespace's inline
     /// set. The lexical namespace encloses the template's own namespace,
-    /// but it does not enclose the namespace written in the qualifier.
+    /// and either the lexical namespace fails to enclose the qualifier's
+    /// namespace or a function template definition names an inline parent.
     SemanticNamespaceOnly,
     /// The declaration would not be owned here.
     Unowned,
@@ -481,9 +485,8 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
             .map(|ownership| ownership == DeclarativeOwnership::Owned)
     }
 
-    /// Classifies ownership of a declarative spelling. When a qualified
-    /// template declaration names an enclosing inline parent, distinguish
-    /// semantic ownership from ownership under the written qualifier.
+    /// Classifies ownership of a declarative spelling, including the direct
+    /// ownership required by a qualified function template definition.
     ///
     /// # Errors
     /// The site, namespace or ownership of the entity is uncertain.
@@ -535,6 +538,7 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         let inline = spelling.accepts_inline_member(namespace.is_some());
         let limit = LookupLimit::Site(at);
         let mut owns = false;
+        let mut direct = false;
         view.own_set(
             owner,
             name,
@@ -545,18 +549,21 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
             },
             Friends::Attached,
             &mut |item, held| {
+                let held_directly = matches!(held, NsHeld::Own);
                 if let NsRef::Real(d) = item
-                    && (matches!(held, NsHeld::Own)
-                        || inline && matches!(held, NsHeld::Inline { .. }))
+                    && (held_directly || inline && matches!(held, NsHeld::Inline { .. }))
                     && view.raw_before(d, limit, &self.module_visibility).is_some()
                 {
                     owns = true;
+                    direct |= held_directly;
                 }
             },
         );
+        let requires_direct = spelling == DeclarativeSpelling::OrdinaryFunctionDefinition
+            && (ast.decls.get(entity).kind() == DeclKind::FunctionTemplate || template.is_some());
         view.finish(if !owns {
             Unowned
-        } else if enclosed {
+        } else if enclosed && (direct || !requires_direct) {
             Owned
         } else {
             SemanticNamespaceOnly
