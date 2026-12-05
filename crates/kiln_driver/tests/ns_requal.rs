@@ -2492,6 +2492,46 @@ fn qualified_function_definition_distinguishes_explicit_specialization() {
 }
 
 #[test]
+fn qualified_definition_can_name_an_inline_parent() {
+    let src = "namespace N { inline namespace I { void f(); } void N::f() {} }";
+    parse(src, |fe, _, _| {
+        let ast = fe.ast;
+        let session =
+            RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+        let at = src.find("N::f").unwrap();
+        for id in [row(fe, at, RefRole::Nns), row(fe, at + 3, RefRole::Redecl)] {
+            assert_eq!(respell_admissible(&session, id, 0, NsRef::Real(ast.tu), false), Ok(vec![]));
+            assert_eq!(respell_admissible(&session, id, 0, NsRef::Real(ast.tu), true), Ok(vec![]));
+        }
+    });
+}
+
+#[test]
+fn qualified_specialization_definition_in_nested_namespace() {
+    for written in ["", "N::M::", "::N::M::"] {
+        let src = format!(
+            "namespace N::M {{ template<class T> int mf(T); \
+             template<> int {written}mf<long>(long) {{ return 1; }} }}"
+        );
+        parse(&src, |fe, _, _| {
+            let ast = fe.ast;
+            let session =
+                RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+            let target = NsRef::Real(ns(ast, &["N", "M"]));
+            let id = row(fe, src.find("mf<long>").unwrap(), RefRole::SpecTarget);
+            let replaced = if written.is_empty() { 0 } else { 2 };
+            for rooted in [false, true] {
+                assert_eq!(
+                    respell_admissible(&session, id, replaced, target, rooted),
+                    Ok(["N", "M"].map(|name| ast.symbols().intern(name)).to_vec()),
+                    "{written:?}, {rooted}"
+                );
+            }
+        });
+    }
+}
+
+#[test]
 fn using_enum_can_lose_its_qualifier() {
     let src = "namespace N { enum E { a }; using enum N::E; }
 ";

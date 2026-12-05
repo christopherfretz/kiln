@@ -667,19 +667,23 @@ fn check_declarative_ownership(
         matches!(spelling, QualifiedSpecialization { .. } | QualifiedInstantiation);
     let ordinary_function_definition =
         spelling == DeclarativeSpelling::Ordinary && definition.is_some_and(is_function_name);
-    if (template_directive || ordinary_function_definition)
-        && let Some(namespace) = namespace
-    {
-        let scope = lookup.edit_namespace(at, enclosing).map_err(|_| R::NoEvidence)?;
-        let local = scope == namespace;
-        if ordinary_function_definition && local
-            || template_directive
-                && gcc_rejects_template_qualification(
-                    entity_kind,
-                    spelling,
-                    definition.is_some_and(is_tag_definition_kind),
-                    local,
-                )
+    if let Some(namespace) = namespace {
+        // For an ordinary definition GCC checks the function's own namespace.
+        // Unqualified ownership tests direct membership in the edited view.
+        if ordinary_function_definition
+            && lookup
+                .owns_at(at, enclosing, None, entity, kind, spelling)
+                .map_err(|_| R::NoEvidence)?
+        {
+            return Err(R::GccPortability);
+        }
+        if template_directive
+            && gcc_rejects_template_qualification(
+                entity_kind,
+                spelling,
+                definition.is_some_and(is_tag_definition_kind),
+                lookup.edit_namespace(at, enclosing).map_err(|_| R::NoEvidence)? == namespace,
+            )
         {
             return Err(R::GccPortability);
         }

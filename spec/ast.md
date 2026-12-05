@@ -2697,8 +2697,11 @@ does not determine the directive's lexical scope.
 An unqualified declarative head uses its own written opening, including
 its function for a block-scope declaration. Block-scope declarator-ids
 cannot acquire a qualifier. An ordinary function definition in its own
-namespace gives `GccPortability` for added qualification. An explicit
-function specialization can qualify its template-id there. Every
+namespace gives `GccPortability` for a qualified declarator-id. A definition
+of an inline namespace member may name the enclosing namespace from that
+enclosing namespace. An explicit function specialization can qualify its
+template-id in its own namespace, including in a nested namespace opening
+such as `namespace N::M { ... }`. Every
 using-declarator requires a nested-name-specifier, including later
 entries in a list. A retained class template-id counts as a qualifier.
 A using-enum declaration may use an unqualified enum name.

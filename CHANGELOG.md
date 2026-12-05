@@ -8,6 +8,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4504)
+
+- Certify qualifier edits on an inline namespace member's definition in
+  the enclosing namespace and on explicit function specializations in
+  nested namespace openings when lookup and ownership agree.
+
 ### Fixed (WP-4458)
 
 - Qualifier certification derives lookup scopes from each written

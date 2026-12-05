@@ -1904,6 +1904,14 @@ namespace N { namespace Y { struct X {}; } template<class T, class U> constexpr 
 namespace N { template<class T> int f(T); template<> int /* qualifier */ f<int>(int) { return 1; } }
 // case lengthen/specialization-definition stable - N::
 namespace N { template<class T> int f(T); template<> int /* qualifier */ f<int>(int) { return 1; } }
+// case root/nested-specialization-definition stable - ::N::M::
+namespace N::M { template<class T> int mf(T); template<> int /* qualifier */ mf<long>(long) { return 1; } }
+// case lengthen/nested-specialization-definition stable - N::M::
+namespace N::M { template<class T> int mf(T); template<> int /* qualifier */ mf<long>(long) { return 1; } }
+// case root/inline-member-definition stable N:: ::N::
+namespace N { inline namespace I { void f(); } void /* qualifier */ N::f() {} }
+// case lengthen/inline-member-definition stable N:: N::I::
+namespace N { inline namespace I { void f(); } void /* qualifier */ N::f() {} }
 // case root/plain-definition gcc16 - ::N::
 namespace N { int f(int); int /* qualifier */ f(int) { return 1; } }
 // case remove/using-enum stable N:: -
