@@ -9,7 +9,7 @@
 
 use super::{Mangler, Structor, Sub};
 use kiln_ast::decl::{DeclFlags, DeclKind};
-use kiln_ast::expr::{BinaryOp, ExprDeps, ExprKind, TraitKind, UnaryOp};
+use kiln_ast::expr::{BinaryOp, ExprDeps, ExprFlags, ExprKind, TraitKind, UnaryOp};
 use kiln_ast::ids::{
     ArgListId, DeclId, ExprId, NnsId, QualType, TemplateNameId, TemplateParamListId,
 };
@@ -680,7 +680,7 @@ impl Mangler<'_, '_> {
             ExprKind::DeclRefExpr => {
                 let d = ast.exprs.decl(e);
                 !self.is_own_init_capture(d)
-                    && self.unresolved_decl_ref_nns(e).is_none()
+                    && !self.unresolved_decl_ref(e)
                     && matches!(
                         ast.decls.get(d).kind(),
                         DeclKind::EnumConstant
@@ -700,7 +700,8 @@ impl Mangler<'_, '_> {
     /// (`sr...`): either its qualifier ends at an unentered dependent tag
     /// (WP-4303), or its qualifier traverses a class with a dependent base to
     /// an inherited member (clang `CXXRecordDecl::hasAnyDependentBases`,
-    /// WP-4384).
+    /// WP-4384). A qualifier such as `WI<D::k>` also stays dependent
+    /// when its template argument names that inherited member (WP-4413).
     fn unresolved_decl_ref_nns(&self, e: ExprId) -> Option<NnsId> {
         if let Some(nns) = self.unentered_dep_tag_nns(e) {
             return Some(nns);
@@ -710,7 +711,95 @@ impl Mangler<'_, '_> {
         let nns = extra.qualifier?;
         let d = ast.exprs.decl(e);
         let name = ast.decls.get(d).name();
-        self.dep_base_inherited_nns(nns, name, false).map(|_| nns)
+        (self.dep_base_inherited_nns(nns, name, false).is_some()
+            || self.dep_base_qualifier_args(nns, 0))
+        .then_some(nns)
+    }
+
+    fn unresolved_decl_ref(&self, e: ExprId) -> bool {
+        self.unresolved_decl_ref_nns(e).is_some()
+            || self
+                .ast
+                .exprs
+                .decl_ref_extra(e)
+                .and_then(|r| r.template_args)
+                .is_some_and(|args| self.dep_base_expr_args(args, 0))
+    }
+
+    /// Whether the written qualifier contains a template-id whose
+    /// argument depends on lookup through a dependent base (WP-4413).
+    fn dep_base_qualifier_args(&self, mut nns: NnsId, depth: u32) -> bool {
+        loop {
+            let part = self.ast.types.nns_view(nns);
+            if let Nns::Type { ty, .. } = part
+                && self.written_args(ty).is_some_and(|a| self.dep_base_expr_args(a, depth))
+            {
+                return true;
+            }
+            let Some(prefix) = self.ast.types.nns_prefix(nns) else { return false };
+            nns = prefix;
+        }
+    }
+
+    fn dep_base_expr_args(&self, args: ArgListId, depth: u32) -> bool {
+        if depth > 32 {
+            return false;
+        }
+        self.ast.types.args(args).iter().any(|a| match a.view() {
+            ArgView::Expr { expr, .. } => self.dep_base_expr(expr, false, depth + 1),
+            ArgView::Profile(p) => self
+                .ast
+                .types
+                .profile_expr(p)
+                .is_some_and(|e| self.dep_base_expr(e, false, depth + 1)),
+            ArgView::Pack(p) => self.dep_base_expr_args(p, depth + 1),
+            _ => false,
+        })
+    }
+
+    /// Dependence from inherited qualified names for the Clang ABI only.
+    /// A call becomes dependent through the *type* of an argument.
+    /// Template-id arguments also retain value-dependent expressions,
+    /// including those with a known type (`int(D::k)` or `sizeof(D::k)`).
+    fn dep_base_expr(&self, e: ExprId, type_only: bool, depth: u32) -> bool {
+        if depth > 32 {
+            return false;
+        }
+        let ast = self.ast;
+        let e = self.skip_transparent(e);
+        let n = ast.exprs.get(e);
+        if n.kind() == ExprKind::DeclRefExpr {
+            let Some(extra) = ast.exprs.decl_ref_extra(e) else { return false };
+            let name = ast.decls.get(ast.exprs.decl(e)).name();
+            return extra.qualifier.is_some_and(|q| {
+                self.dep_base_inherited_nns(q, name, false).is_some()
+                    || self.dep_base_qualifier_args(q, depth + 1)
+            }) || extra
+                .template_args
+                .is_some_and(|a| self.dep_base_expr_args(a, depth + 1));
+        }
+        if type_only
+            && !matches!(
+                n.kind(),
+                ExprKind::CallExpr
+                    | ExprKind::CXXMemberCallExpr
+                    | ExprKind::CXXOperatorCallExpr
+                    | ExprKind::BinaryOperator
+                    | ExprKind::CompoundAssignOperator
+                    | ExprKind::UnaryOperator
+                    | ExprKind::ConditionalOperator
+                    | ExprKind::ArraySubscriptExpr
+                    | ExprKind::MemberExpr
+                    | ExprKind::PackExpansionExpr
+                    | ExprKind::InitListExpr
+            )
+        {
+            return self.has_dep_base_type(n.ty());
+        }
+        ast.exprs
+            .children(e, &ast.lists)
+            .into_iter()
+            .any(|child| self.dep_base_expr(child, type_only, depth + 1))
     }
 
     /// Whether `DeclRefExpr` `e` has a qualifier ending at a dependent class
@@ -744,12 +833,8 @@ impl Mangler<'_, '_> {
     fn decl_ref_expression(&mut self, e: ExprId, arity: usize) -> bool {
         let ast = self.ast;
         let d = ast.exprs.decl(e);
-        if let Some(nns) = self.unresolved_decl_ref_nns(e) {
-            if !self.unresolved_prefix(nns, false) {
-                return false;
-            }
-            let args = ast.exprs.decl_ref_extra(e).and_then(|r| r.template_args);
-            return self.base_unresolved_name(ast.decls.get(d).name(), args, arity);
+        if self.unresolved_decl_ref(e) {
+            return self.unresolved_decl_ref_expression(e, arity);
         }
         match ast.decls.get(d).kind() {
             DeclKind::NonTypeTemplateParm => {
@@ -813,6 +898,18 @@ impl Mangler<'_, '_> {
             _ => return false,
         }
         true
+    }
+
+    fn unresolved_decl_ref_expression(&mut self, e: ExprId, arity: usize) -> bool {
+        let ast = self.ast;
+        let extra = ast.exprs.decl_ref_extra(e);
+        if let Some(nns) = extra.and_then(|x| x.qualifier)
+            && !self.unresolved_prefix(nns, false)
+        {
+            return false;
+        }
+        let name = ast.decls.get(ast.exprs.decl(e)).name();
+        self.base_unresolved_name(name, extra.and_then(|x| x.template_args), arity)
     }
 
     /// One expression; `false` when it (or a subexpression) has no
@@ -1168,10 +1265,27 @@ impl Mangler<'_, '_> {
     fn call_expression(&mut self, expr: ExprId) -> bool {
         let ast = self.ast;
         self.out.push_str("cl");
-        let args: Vec<ExprId> = ast.lists.iter::<ExprId>(ast.exprs.call_args(expr)).collect();
+        let mut args: Vec<ExprId> = ast.lists.iter::<ExprId>(ast.exprs.call_args(expr)).collect();
+        let callee = ast.exprs.callee(expr);
+        let name = self.skip_transparent(callee);
+        let unresolved = ast.exprs.get(expr).has(ExprFlags::DEPENDENT_CALLEE_LOOKUP)
+            && ast.exprs.get(name).kind() == ExprKind::DeclRefExpr
+            && args.iter().any(|&arg| self.dep_base_expr(arg, true, 0));
+        // Clang has not filled the default arguments of a dependent call.
+        if unresolved
+            || (ast.exprs.get(name).kind() == ExprKind::DeclRefExpr
+                && self.unresolved_decl_ref(name))
+        {
+            args.retain(|&a| ast.exprs.get(a).kind() != ExprKind::CXXDefaultArgExpr);
+        }
         let packs = args.iter().any(|&a| ast.exprs.get(a).kind() == ExprKind::PackExpansionExpr);
         let arity = if packs { UNKNOWN_ARITY } else { args.len() };
-        if !self.expression_arity(ast.exprs.callee(expr), arity) {
+        let ok = if unresolved {
+            self.unresolved_decl_ref_expression(name, arity)
+        } else {
+            self.expression_arity(callee, arity)
+        };
+        if !ok {
             return false;
         }
         for arg in args {
@@ -1518,14 +1632,10 @@ impl Mangler<'_, '_> {
     fn delete_expression(&mut self, expr: ExprId) -> bool {
         let ast = self.ast;
         let node = ast.exprs.get(expr);
-        if node.has(kiln_ast::expr::ExprFlags::GLOBAL) {
+        if node.has(ExprFlags::GLOBAL) {
             self.out.push_str("gs");
         }
-        self.out.push_str(if node.has(kiln_ast::expr::ExprFlags::ARRAY_FORM) {
-            "da"
-        } else {
-            "dl"
-        });
+        self.out.push_str(if node.has(ExprFlags::ARRAY_FORM) { "da" } else { "dl" });
         self.expression(ast.exprs.delete_operand(expr))
     }
 
@@ -1589,7 +1699,7 @@ impl Mangler<'_, '_> {
         let node = ast.exprs.get(expr);
         let x = *ast.exprs.new_extra(expr);
         let style = ast.exprs.new_init_style(expr);
-        if node.has(kiln_ast::expr::ExprFlags::GLOBAL) {
+        if node.has(ExprFlags::GLOBAL) {
             self.out.push_str("gs");
         }
         self.out.push_str(if x.array_size.is_some() { "na" } else { "nw" });
@@ -1651,7 +1761,7 @@ impl Mangler<'_, '_> {
         let (arrow, nns, name, args) = if node.kind() == ExprKind::MemberExpr {
             let extra = ast.exprs.decl_ref_extra(expr);
             (
-                node.has(kiln_ast::expr::ExprFlags::ARROW),
+                node.has(ExprFlags::ARROW),
                 extra.and_then(|x| x.qualifier),
                 ast.decls.get(ast.exprs.decl(expr)).name(),
                 extra.and_then(|x| x.template_args),

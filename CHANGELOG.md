@@ -8,6 +8,14 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4413)
+
+- Keep Clang's dependent mangling for calls and template-ids that name an
+  inherited member through a class with a dependent base. Unqualified
+  calls, overload sets and function-template calls use the original lookup
+  form when the argument type becomes dependent for mangling. A qualified
+  singleton retains its resolved function name.
+
 ### Fixed (WP-4401, WP-4402)
 
 - Reflection layout and alignment propagation for GNU `__attribute__((aligned(N)))`
