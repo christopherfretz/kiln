@@ -1948,8 +1948,9 @@ pub enum MacroState { Undefined, Defined(u32) }
 accepts a C++ qualified declarator-id, including a leading `::`, with an
 optional parameter-declaration-clause and member cv/ref qualifiers. It
 returns the first declaration of each designated entity as a `DeclId` in
-the original AST, ordered by declaration. The C++ parser resolves the
-qualifier and reads types in the nominated scope. The fragment takes no
+the original AST, ordered by creation. The C++ parser resolves the
+qualifier and reads types in the nominated scope. A `decltype`-specifier
+is invalid as a declarator qualifier. The fragment takes no
 return type, default argument, exception specification or trailing return
 type. It uses C++ tokens without macro expansion.
 
@@ -1960,6 +1961,9 @@ using-declaration can resolve an intermediate qualifier, and a terminal
 using-declaration is an error when no actual declaration matches.
 `DesignatorOptions::include_hidden_friends` enables declarations otherwise
 available only to ADL, and defaults to false.
+Uninstantiated dependent friend patterns and implicitly declared special
+members are excluded. Members of an uninstantiated class template
+pattern and conversion function templates are outside this query.
 
 A bare name may designate an overload set. A parameter clause matches
 adjusted canonical parameter types, with top-level cv removed, and also
@@ -1983,8 +1987,14 @@ ambiguity, or failure to construct the private parsing context. The
 original TU's AST, source manager and diagnostics are unchanged.
 Lookup uses the finished unit's module visibility, including names
 made visible through imports.
-The parser uses a snapshot copy of the AST and source manager per
-query, with time and temporary memory proportional to the copied state.
+The front end retains the semantic side tables used by the PCH snapshot
+path, including inherited defaults, module visibility, and template
+instantiation state. `kiln_driver::with_designator_session(frontend, f)`
+restores one private copy of those tables, the AST, the evaluator, and
+the source manager. The closure can make multiple queries through
+`DesignatorSession::lookup`. The one-shot function runs a single lookup
+in such a session. The cost of restoring the state is proportional to
+the copied data and is paid once per session.
 
 #### 4.3.2 Unified namespace-qualified lookup core (WP-3994)
 `kiln_ast::lookup` owns the **single** core implementation of

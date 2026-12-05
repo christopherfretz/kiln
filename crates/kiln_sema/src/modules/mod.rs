@@ -454,21 +454,6 @@ impl Sema<'_, '_> {
         ma.same = same;
     }
 
-    /// Rebuild the main unit's lookup state from a finished AST.
-    pub(crate) fn restore_module_lookup(&mut self) {
-        if self.ast.modules.active {
-            self.modules.keys = self
-                .ast
-                .modules
-                .units
-                .iter()
-                .enumerate()
-                .filter_map(|(i, unit)| Some((unit.key.clone(), u16::try_from(i).ok()?)))
-                .collect();
-            self.module_recompute();
-        }
-    }
-
     // -- directives ----------------------------------------------------------------
 
     /// A module or import directive ([cpp.module], [cpp.import]) reached

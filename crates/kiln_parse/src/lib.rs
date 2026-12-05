@@ -51,7 +51,9 @@ use kiln_source::activity::{self, Phase};
 use kiln_source::symbol::Interner;
 use kiln_source::{FileId, Loc, SourceManager};
 
-pub use designator::{DesignatorError, DesignatorOptions, designator_lookup};
+pub use designator::{
+    DesignatorError, DesignatorOptions, DesignatorSession, with_designator_session,
+};
 pub use expr_extents::ExprExtents;
 pub use kiln_ast::assoc::{AssocSet, associated_entities};
 pub use kiln_ast::side_effects::has_side_effects;
@@ -509,6 +511,7 @@ fn configure(s: &mut Sema<'_, '_>, opts: &ParseOptions) {
     s.gnu89_inline = opts.gnu89_inline;
     s.c = opts.c;
     s.clang_compat = opts.clang_compat;
+    s.declare_fp8_typedefs();
     s.cf_protection_branch = opts.cf_protection_branch;
     s.ast.types.dtst_first_spelling = opts.clang_compat < 22;
     s.gnu_lib_builtins = opts.gnu_lib_builtins;
@@ -594,7 +597,6 @@ pub fn new_sema<'a, 'sm>(
         s.set_constexpr_profile_split();
     }
     configure(&mut s, opts);
-    s.declare_fp8_typedefs();
     s
 }
 
@@ -639,7 +641,30 @@ pub fn parse_preprocessed_with_host<'a, 'sm>(
     host: Option<Box<dyn HostCalls + Send>>,
 ) -> (ParsedTu, Preprocessor<'sm, 'a>) {
     let (p, main) = parse_to_end(pp, interner, diags, target, opts, limits, host);
-    kiln_snap::timing::timed_part("finish unit", || finish_tu(p, &main, opts))
+    kiln_snap::timing::timed_part("finish unit", || finish_tu(p, &main, opts, None))
+}
+
+/// Like [`parse_preprocessed_with_host`]. With `retain_sema`, the finished
+/// semantic state is available for private queries. No snapshot is
+/// encoded during parsing.
+#[must_use]
+#[allow(clippy::too_many_arguments, reason = "the parse configuration and state retention")]
+pub fn parse_preprocessed_with_state<'a, 'sm>(
+    pp: Preprocessor<'sm, 'a>,
+    interner: Arc<Interner>,
+    diags: &'a DiagEngine<'sm>,
+    target: Target,
+    opts: &ParseOptions,
+    limits: ConstexprLimits,
+    host: Option<Box<dyn HostCalls + Send>>,
+    retain_sema: bool,
+) -> (ParsedTu, Preprocessor<'sm, 'a>, Option<kiln_sema::FinishedSema<'a, 'sm>>) {
+    let (p, main) = parse_to_end(pp, interner, diags, target, opts, limits, host);
+    let mut state = None;
+    let (tu, pp) = kiln_snap::timing::timed_part("finish unit", || {
+        finish_tu(p, &main, opts, retain_sema.then_some(&mut state))
+    });
+    (tu, pp, state)
 }
 
 /// [`parse_preprocessed_with_host`] returning the finished [`Sema`] (the
@@ -722,6 +747,7 @@ fn finish_tu<'a, 'sm>(
     p: Parser<'a, 'sm>,
     main: &str,
     opts: &ParseOptions,
+    keep_state: Option<&mut Option<kiln_sema::FinishedSema<'a, 'sm>>>,
 ) -> (ParsedTu, Preprocessor<'sm, 'a>) {
     let (mut s, mut src, ambient_log, ordered_pragmas) = p.finish_with_exact_logs();
     let ambient_in_inst_reads = s.ambient_in_inst_reads();
@@ -748,7 +774,13 @@ fn finish_tu<'a, 'sm>(
     let image = s.take_module_image();
     let image_census = if opts.image_census { s.image_census() } else { None };
     let carried_hits = s.carried_hits();
-    let (mut ast, oven) = s.into_parts();
+    let (mut ast, oven) = if let Some(out) = keep_state {
+        let (ast, oven, state) = s.into_parts_with_state();
+        *out = state;
+        (ast, oven)
+    } else {
+        s.into_parts()
+    };
     if let Some(sites) = src.preprocessor().take_directive_sites() {
         let macros = src.preprocessor().take_macro_history();
         let lex_opts = *src.preprocessor().lex_options();
@@ -929,5 +961,5 @@ pub fn continue_preprocessed<'a, 'sm>(
     let phase = activity::enter(Phase::Parse, Loc::INVALID);
     p.parse_translation_unit();
     drop(phase);
-    kiln_snap::timing::timed_part("finish unit", || finish_tu(p, &main, opts))
+    kiln_snap::timing::timed_part("finish unit", || finish_tu(p, &main, opts, None))
 }

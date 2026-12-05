@@ -15,7 +15,7 @@ use kiln_ast::dump::{DumpOptions, Filter, dump};
 use kiln_diag::verify::{FileLookup, Verifier, VerifyOptions};
 use kiln_diag::{Diag, DiagEngine, DiagId, DiagOptions, MemorySink};
 use kiln_lex::Interner;
-use kiln_parse::{ParseOptions, parse_preprocessed_with_host};
+use kiln_parse::{ParseOptions, parse_preprocessed_with_state};
 use kiln_sema::target::Target;
 use kiln_source::{FileId, Loc, SourceManager, Span};
 
@@ -567,7 +567,15 @@ impl SyntaxJob<'_> {
             restore.timer.mark("continue");
             restore.timer.report();
             crate::pch_snapshot::phase("restore and main file with end of unit");
-            let fin = Finish { interner, popts: &popts, verify, dump_opts, hooks, search_identity };
+            let fin = Finish {
+                interner,
+                popts: &popts,
+                verify,
+                dump_opts,
+                hooks,
+                search_identity,
+                sema: None,
+            };
             self.after_parse(sm, engine, tu, pp, deps, main_id, &target, result, fin);
             return;
         }
@@ -588,7 +596,7 @@ impl SyntaxJob<'_> {
         };
         let limits = a.constexpr.limits();
         let main_id = pp.main_file();
-        let (tu, pp) = parse_preprocessed_with_host(
+        let (tu, pp, sema) = parse_preprocessed_with_state(
             pp,
             Arc::clone(interner),
             engine,
@@ -596,8 +604,17 @@ impl SyntaxJob<'_> {
             &popts,
             limits,
             crate::host_test::handler(a),
+            hooks.is_some(),
         );
-        let fin = Finish { interner, popts: &popts, verify, dump_opts, hooks, search_identity };
+        let fin = Finish {
+            interner,
+            popts: &popts,
+            verify,
+            dump_opts,
+            hooks,
+            search_identity,
+            sema: sema.as_ref(),
+        };
         self.after_parse(sm, engine, tu, pp, deps, main_id, &target, result, fin);
     }
 
@@ -679,7 +696,7 @@ impl SyntaxJob<'_> {
         // From the run's environment, not the process's (spec/driver.md
         // "Front-end library entry").
         tu.ast.written_refs.set_raw_dump(crate::env::wref_raw(&a.env));
-        let Finish { interner, popts, verify, dump_opts, hooks, search_identity } = fin;
+        let Finish { interner, popts, verify, dump_opts, hooks, search_identity, sema } = fin;
         let entry = hooks.is_some() || a.no_side_outputs;
         job.note_image_imports(&pp);
         if engine.error_count() == 0 && !entry {
@@ -699,6 +716,7 @@ impl SyntaxJob<'_> {
                 interner,
                 engine,
                 tu: &tu,
+                sema,
                 target,
                 lang: &job.std,
                 popts,
@@ -813,6 +831,7 @@ struct Finish<'f, 'h, 'sm> {
     dump_opts: Option<DumpOptions<'sm>>,
     hooks: Option<&'f mut Hooks<'h>>,
     search_identity: &'f str,
+    sema: Option<&'f kiln_sema::FinishedSema<'f, 'sm>>,
 }
 
 impl SyntaxJob<'_> {

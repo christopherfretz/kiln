@@ -1,66 +1,110 @@
 //! Declarator fragments for end-of-TU redeclaration lookup.
 
-use kiln_ast::Ast;
 use kiln_ast::ids::DeclId;
 use kiln_ast::types::{ExcSpec, TemplateArg};
 use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
 use kiln_lex::Punct;
 use kiln_pp::{PpOptions, Preprocessor};
-use kiln_sema::Sema;
 use kiln_sema::declspec::{Chunk, Declarator, DeclaratorContext, DefaultArg, SpecialName};
 use kiln_sema::target::Target;
+use kiln_sema::{FinishedSema, Oven, Sema};
 use kiln_snap::{Reader, Writer};
 use kiln_source::SourceManager;
+use kiln_source::symbol::Interner;
+use std::sync::Arc;
 
-use crate::{ParseOptions, Parser, TokenSource, configure, literal_options};
+use crate::{ConstexprLimits, ParseOptions, Parser, TokenSource, literal_options, new_sema};
 
 pub use kiln_sema::designator::{DesignatorError, DesignatorOptions};
 
-/// Looks up a C++ declarator fragment against a finished translation unit.
-///
-/// Declarations in the result are first declarations in `ast`. Lexing,
-/// parameter type formation and template matching run on private copies of
-/// `ast` and `sm`. A query does not append declarations, files, diagnostics
-/// or symbols to the original unit.
+/// A private parser reused for designator queries against one finished unit.
+pub struct DesignatorSession<'a, 'sm> {
+    sema: Option<Sema<'a, 'sm>>,
+    diags: &'a DiagEngine<'sm>,
+    symbols: &'sm Arc<Interner>,
+    target: &'a Target,
+    opts: &'a ParseOptions,
+    original_len: usize,
+}
+
+impl std::fmt::Debug for DesignatorSession<'_, '_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DesignatorSession")
+            .field("original_declarations", &self.original_len)
+            .finish_non_exhaustive()
+    }
+}
+
+impl DesignatorSession<'_, '_> {
+    /// Resolves one qualified declarator-id against the original unit.
+    ///
+    /// # Errors
+    /// See [`DesignatorError`].
+    pub fn lookup(
+        &mut self,
+        text: &str,
+        options: DesignatorOptions,
+    ) -> Result<Vec<DeclId>, DesignatorError> {
+        let sm = self.diags.sm();
+        let file = sm
+            .add_virtual("<designator>", format!("{text}\n"))
+            .map_err(|_| DesignatorError::ScratchSetup)?;
+        let mut pp_options = PpOptions::new(self.opts.std);
+        pp_options.char8 = self.opts.char8;
+        pp_options.gnu = self.opts.gnu;
+        pp_options.clang19_escapes = self.opts.clang_compat < 22;
+        pp_options.reflection = self.opts.reflection;
+        let pp = Preprocessor::new(sm, self.diags, self.symbols, pp_options);
+        let src = TokenSource::from_fragment(pp, self.diags, file)
+            .ok_or(DesignatorError::InvalidDesignator)?;
+        let sema = self.sema.take().ok_or(DesignatorError::ScratchSetup)?;
+        let mut parser = Parser::new(sema, src, literal_options(self.opts, self.target));
+        self.diags.hold();
+        let result = parser.parse_designator().and_then(|(d, args)| {
+            if self.diags.error_count() != 0 {
+                return Err(DesignatorError::InvalidDesignator);
+            }
+            parser.s.resolve_designator(&d, args.as_deref(), self.original_len, options)
+        });
+        for i in 0..self.diags.held_len() {
+            self.diags.drop_held(i);
+        }
+        self.diags.release();
+        self.sema = Some(parser.s);
+        result
+    }
+}
+
+/// Clones the finished unit and invokes `f` with a private query session.
 ///
 /// # Errors
-///
-/// See [`DesignatorError`].
-pub fn designator_lookup(
-    ast: &Ast,
+/// The state cannot be copied, or the input unit is C.
+pub fn with_designator_session<R>(
+    ast: &kiln_ast::Ast,
+    oven: &Oven,
+    sema: &FinishedSema<'_, '_>,
     sm: &SourceManager,
     target: &Target,
     parse_options: &ParseOptions,
-    text: &str,
-    options: DesignatorOptions,
-) -> Result<Vec<DeclId>, DesignatorError> {
+    f: impl FnOnce(&mut DesignatorSession<'_, '_>) -> R,
+) -> Result<R, DesignatorError> {
     if parse_options.c.is_some() {
         return Err(DesignatorError::InvalidDesignator);
     }
-    let original_len = ast.decls.len();
     let mut writer = Writer::new();
     writer.put(sm);
-    writer.put(ast);
+    writer.put(&ast.symbols_arc());
+    sema.snap_put(ast, oven, &mut writer).map_err(|_| DesignatorError::ScratchSetup)?;
     let bytes = writer.into_bytes();
     let mut reader = Reader::new(&bytes);
     let sm: SourceManager = reader.get().map_err(|_| DesignatorError::ScratchSetup)?;
-    let ast: Ast = reader.get().map_err(|_| DesignatorError::ScratchSetup)?;
-    let symbols = ast.symbols_arc();
-    let file = sm
-        .add_virtual("<designator>", format!("{text}\n"))
-        .map_err(|_| DesignatorError::ScratchSetup)?;
-    let diag_options =
-        DiagOptions { clang_compat: parse_options.clang_compat, ..Default::default() };
+    let symbols: Arc<Interner> = reader.get().map_err(|_| DesignatorError::ScratchSetup)?;
+    let diag_options = DiagOptions {
+        clang_compat: parse_options.clang_compat,
+        error_limit: 0,
+        ..Default::default()
+    };
     let diags = DiagEngine::new(&sm, &diag_options, MemorySink::new());
-    let mut pp_options = PpOptions::new(parse_options.std);
-    pp_options.char8 = parse_options.char8;
-    pp_options.gnu = parse_options.gnu;
-    pp_options.clang19_escapes = parse_options.clang_compat < 22;
-    pp_options.reflection = parse_options.reflection;
-    let pp = Preprocessor::new(&sm, &diags, &symbols, pp_options);
-    let src =
-        TokenSource::from_fragment(pp, &diags, file).ok_or(DesignatorError::InvalidDesignator)?;
-    let mut sema = Sema::for_designator(ast, &diags, target.clone());
     let opts = ParseOptions {
         written_refs: false,
         written_ref_keys: false,
@@ -71,19 +115,27 @@ pub fn designator_lookup(
         decl_order_verify: false,
         ..parse_options.clone()
     };
-    configure(&mut sema, &opts);
-    let mut parser = Parser::new(sema, src, literal_options(&opts, target));
-    let (d, arguments) = parser.parse_designator()?;
-    if diags.error_count() != 0 {
-        return Err(DesignatorError::InvalidDesignator);
-    }
-    parser.s.resolve_designator(&d, arguments.as_deref(), original_len, options)
+    let mut scratch =
+        new_sema(Arc::clone(&symbols), &diags, target.clone(), &opts, ConstexprLimits::default());
+    scratch.snap_restore(&mut reader).map_err(|_| DesignatorError::ScratchSetup)?;
+    let mut session = DesignatorSession {
+        sema: Some(scratch),
+        diags: &diags,
+        symbols: &symbols,
+        target,
+        opts: &opts,
+        original_len: ast.decls.len(),
+    };
+    Ok(f(&mut session))
 }
 
 impl Parser<'_, '_> {
     fn parse_designator(
         &mut self,
     ) -> Result<(Declarator, Option<Vec<TemplateArg>>), DesignatorError> {
+        if self.at_kw(crate::keywords::Kw::Decltype) {
+            return Err(DesignatorError::InvalidDesignator);
+        }
         let mut d = Declarator::new(DeclaratorContext::File, self.loc());
         let saved = self.s.set_entering_context(true);
         let qualifier = self.parse_nested_name_nns();

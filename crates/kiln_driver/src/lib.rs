@@ -46,7 +46,10 @@ mod placement;
 pub use placement::{Placement, PlacementReason, placement_admissible};
 mod designator;
 pub mod pp_cmd;
-pub use designator::{DesignatorError, DesignatorOptions, designator_lookup};
+pub use designator::{
+    DesignatorError, DesignatorOptions, DesignatorSession, designator_lookup,
+    with_designator_session,
+};
 mod requal;
 pub use requal::{RequalReason, RequalSession, requal_admissible, respell_admissible};
 pub mod rsp;

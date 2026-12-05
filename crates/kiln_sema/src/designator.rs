@@ -5,14 +5,13 @@ use kiln_ast::ids::{DeclId, QualType};
 use kiln_ast::lookup::LookupFlags;
 use kiln_ast::names::DeclName;
 use kiln_ast::types::{ArgView, TemplateArg};
-use kiln_diag::DiagEngine;
 
 use crate::Sema;
 use crate::declspec::{Chunk, Declarator, SpecialName};
-use crate::target::Target;
 
 /// Options for an end-of-translation-unit designator lookup.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct DesignatorOptions {
     /// Include namespace friend functions that ordinary lookup cannot find.
     pub include_hidden_friends: bool,
@@ -20,6 +19,7 @@ pub struct DesignatorOptions {
 
 /// Why an end-of-translation-unit designator lookup failed.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum DesignatorError {
     /// The input is not a C++ qualified declarator-id with an optional parameter clause.
     InvalidDesignator,
@@ -41,42 +41,7 @@ pub enum DesignatorError {
     ScratchSetup,
 }
 
-impl<'a, 'sm> Sema<'a, 'sm> {
-    /// Starts a private designator query over a copy of a finished AST.
-    /// Its implicit declarations are already present.
-    pub fn for_designator(ast: kiln_ast::Ast, diags: &'a DiagEngine<'sm>, abi: Target) -> Self {
-        let names = [
-            "__int128_t",
-            "__uint128_t",
-            "__builtin_va_list",
-            "__size_t",
-            "__signed_size_t",
-            "__ptrdiff_t",
-        ];
-        let names = names.map(|name| ast.symbols().get(name).map(DeclName::ident));
-        let mut builtin_types = [None; 6];
-        for d in ast.decls.ids() {
-            let decl = ast.decls.get(d);
-            if decl.ctx() == Some(ast.tu)
-                && decl.has(DeclFlags::IMPLICIT)
-                && !decl.loc().is_valid()
-                && let Some(i) = names.iter().position(|&name| name == Some(decl.name()))
-            {
-                builtin_types[i] = decl.ty();
-            }
-        }
-        let [i, u, va_list, size, signed_size, ptrdiff] = builtin_types;
-        let types = abi.types.clone();
-        let mut s = Self::with_abi(ast, diags, abi, types);
-        s.int128_typedefs = [i, u];
-        s.va_list_type = va_list;
-        s.size_t_sugar = size.unwrap_or(s.size_t_sugar);
-        s.signed_size_t_sugar = signed_size.unwrap_or(s.signed_size_t_sugar);
-        s.ptrdiff_t_sugar = ptrdiff.unwrap_or(s.ptrdiff_t_sugar);
-        s.restore_module_lookup();
-        s
-    }
-
+impl Sema<'_, '_> {
     /// Matches the parsed `d` in the nominated scope's redeclaration
     /// table. Declarations added while parsing the fragment do not
     /// participate in the result.
@@ -106,7 +71,24 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             let Some(entry) = self.module_visible_redecl_in(scope, entry) else { continue };
             let shadow = self.kind_of(entry) == DeclKind::UsingShadow;
             let target = self.ast.strip_shadow(entry);
-            if self.ast.is_block_scope_extern(target) {
+            let node = self.ast.decls.get(target);
+            let implicit_special = node.has(DeclFlags::IMPLICIT)
+                && (matches!(node.kind(), DeclKind::CXXConstructor | DeclKind::CXXDestructor)
+                    || node.kind() == DeclKind::CXXMethod
+                        && node.name()
+                            == DeclName::operator(kiln_ast::names::OverloadedOperator::Equal));
+            let friend_pattern = flags.contains(LookupFlags::ADL_ONLY)
+                && (node.has(DeclFlags::DEPENDENT_CTX)
+                    && node.kind() != DeclKind::FunctionTemplate
+                    || self
+                        .ast
+                        .decls
+                        .lexical_ctx(self.pattern_of(target).unwrap_or(target))
+                        .is_some_and(|parent| {
+                            kiln_ast::assoc::is_class_kind(self.kind_of(parent))
+                                && self.is_dependent_decl_context(parent)
+                        }));
+            if implicit_special || friend_pattern || self.ast.is_block_scope_extern(target) {
                 continue;
             }
             for matched in self.match_designator(target, d, arguments, original_len) {

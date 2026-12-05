@@ -8,6 +8,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Added (WP-3872)
+
+- Query C++ qualified declarator-ids in a finished `kiln_driver::FrontEnd`.
+  Use `with_designator_session` to reuse private semantic state across
+  multiple lookups.
+
 ### Fixed (WP-4483)
 
 - Written-reference keys retain constrained lookup results for each concrete

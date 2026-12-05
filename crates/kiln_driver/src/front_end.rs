@@ -235,6 +235,7 @@ pub struct FrontEnd<'r, 'sm> {
     pub diags: &'r DiagEngine<'sm>,
     /// The AST.
     pub ast: &'r Ast,
+    pub(crate) sema: Option<&'r kiln_sema::FinishedSema<'r, 'sm>>,
     /// The constant evaluator's state.
     pub oven: &'r Oven,
     /// The preprocessor at the end of the unit (its macro table, the
@@ -606,6 +607,7 @@ pub(crate) struct Unit<'u, 'sm> {
     pub(crate) interner: &'u Arc<Interner>,
     pub(crate) engine: &'u DiagEngine<'sm>,
     pub(crate) tu: &'u ParsedTu,
+    pub(crate) sema: Option<&'u kiln_sema::FinishedSema<'u, 'sm>>,
     pub(crate) target: &'u Target,
     pub(crate) lang: &'u LangStd,
     pub(crate) popts: &'u ParseOptions,
@@ -638,6 +640,7 @@ impl Hooks<'_> {
             interner: unit.interner,
             diags: unit.engine,
             ast: &unit.tu.ast,
+            sema: unit.sema,
             oven: &unit.tu.oven,
             pp,
             target: unit.target,

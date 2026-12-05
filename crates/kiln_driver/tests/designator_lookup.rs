@@ -4,7 +4,7 @@ mod scratch;
 
 use kiln_ast::decl::DeclKind;
 use kiln_driver::front_end::{FrontEnd, FrontEndOptions, run_front_end};
-use kiln_driver::{DesignatorError, DesignatorOptions, designator_lookup};
+use kiln_driver::{DesignatorError, DesignatorOptions, designator_lookup, with_designator_session};
 
 fn parse(src: &str, check: impl FnOnce(&FrontEnd<'_, '_>) + Send) {
     let dir = scratch::scratch("designator-lookup");
@@ -149,6 +149,117 @@ fn terminal_template_ids_select_existing_specializations() {
 }
 
 #[test]
+fn session_keeps_inherited_defaults_and_reuses_the_finished_unit() {
+    parse(
+        "namespace s {
+           template<class T, class U = T, int N = sizeof(U)> struct Two;
+           template<class T, class U, int N> struct Two { void m(U); };
+           template<class T, class U = T> void f(U);
+           template<class T, class U> void f(U) {}
+           template void f<int>(int);
+           Two<int> two;
+         }",
+        |tu| {
+            with_designator_session(tu, |session| {
+                let mut lookup = |name: &str| session.lookup(name, DesignatorOptions::default());
+                let member = lookup("s::Two<int>::m(int)").unwrap();
+                assert_eq!(member.len(), 1);
+                assert_eq!(lookup("s::Two<int, int, sizeof(int)>::m").unwrap(), member);
+                assert_eq!(
+                    lookup("s::Two<int>").unwrap(),
+                    lookup("s::Two<int, int, sizeof(int)>").unwrap()
+                );
+                assert_eq!(lookup("s::f<int>").unwrap(), lookup("s::f<int, int>(int)").unwrap());
+                assert_eq!(lookup("s::Two<short>::m"), Err(DesignatorError::NotFound));
+                assert_eq!(lookup("s::Two<short>"), Err(DesignatorError::NotFound));
+                for _ in 0..24 {
+                    assert_eq!(lookup("s::Unknown::m"), Err(DesignatorError::InvalidQualifier));
+                    assert_eq!(lookup("s::Two<int>::missing"), Err(DesignatorError::NotFound));
+                    assert_eq!(lookup("s::Two<int>::m(int)").unwrap(), member);
+                }
+            })
+            .unwrap();
+        },
+    );
+}
+
+#[test]
+fn libstdcxx_string_inherits_forward_declaration_defaults() {
+    let dir = scratch::scratch("designator-libstdcxx");
+    let source = dir.join("string.cpp");
+    std::fs::write(
+        &source,
+        "\
+#if __has_include(<bits/stdc++.h>)
+#include <bits/stdc++.h>
+#else
+#include <string>
+#endif
+std::string str;
+int use() { return str.size(); }
+",
+    )
+    .unwrap();
+    let args = ["-std=c++20", "-stdlib=libstdc++", "-fsyntax-only", source.to_str().unwrap()]
+        .map(str::to_owned);
+    let report = run_front_end("kiln++", &args, FrontEndOptions::default(), |tu| {
+        if tu.diags.error_count() != 0 {
+            return;
+        }
+        with_designator_session(tu, |session| {
+            let mut lookup = |name| session.lookup(name, DesignatorOptions::default()).unwrap();
+            let member = lookup("std::basic_string<char>::size");
+            let class = lookup("std::basic_string<char>");
+            assert_eq!(member.len(), 1);
+            assert_eq!(class.len(), 1);
+            assert_eq!(lookup("std::__cxx11::basic_string<char>::size"), member);
+            assert_eq!(lookup("std::__cxx11::basic_string<char>"), class);
+        })
+        .unwrap();
+    })
+    .unwrap();
+    if let Some(error) = &report.first_error
+        && error.id == Some(kiln_diag::DiagId::pp_file_not_found)
+        && error.args == ["string"]
+    {
+        return;
+    }
+    assert_eq!((report.errors, report.value), (0, Some(())), "{:?}", report.first_error);
+}
+
+#[test]
+fn excludes_implicit_special_members_and_uninstantiated_hidden_friends() {
+    parse(
+        "namespace n {
+           struct P {};
+           struct Q {};
+           P copy(P& p) { return p; }
+           void assign(P& a, P& b) { a = b; }
+           template<class T> struct W {
+               friend void wf(W) {}
+               template<class U> friend void generic(W, U) {}
+           };
+           struct Ordinary { template<class U> friend void ordinary(Ordinary, U) {} };
+           W<int> w;
+         }",
+        |tu| {
+            let mut opts = DesignatorOptions::default();
+            opts.include_hidden_friends = true;
+            let lookup = |name| designator_lookup(tu, name, opts);
+            for s in ["n::P::P", "n::Q::Q", "n::P::~P", "n::P::operator="] {
+                assert_eq!(lookup(s), Err(DesignatorError::NotFound), "{s}");
+            }
+            assert_eq!(lookup("decltype(n::w)::wf"), Err(DesignatorError::InvalidDesignator));
+            let concrete = lookup("n::wf(n::W<int>)").unwrap();
+            assert_eq!(concrete.len(), 1);
+            assert_eq!(lookup("n::wf").unwrap(), concrete);
+            assert_eq!(lookup("n::generic").unwrap().len(), 1);
+            assert_eq!(lookup("n::ordinary").unwrap().len(), 1);
+        },
+    );
+}
+
+#[test]
 fn declaration_types_reuse_builtins_and_preserve_nested_noexcept() {
     parse(
         "namespace n {
@@ -234,7 +345,8 @@ fn inline_sibling_ambiguity_and_hidden_friend_policy() {
             assert_eq!(lookup("n::g(int)").unwrap(), lookup("n::a::g").unwrap());
             assert_eq!(lookup("n::hidden(S)"), Err(DesignatorError::NotFound));
             assert_eq!(lookup("n::visible(S)").unwrap().len(), 1);
-            let include = DesignatorOptions { include_hidden_friends: true };
+            let mut include = DesignatorOptions::default();
+            include.include_hidden_friends = true;
             assert_eq!(designator_lookup(tu, "n::hidden(S)", include).unwrap().len(), 1);
         },
     );
@@ -257,7 +369,8 @@ fn terminal_lookup_requires_a_declaration_in_the_nominated_scope() {
             assert!(lookup("a::f(int)").is_ok());
             assert_eq!(lookup("b::f(int)"), Err(DesignatorError::NotFound));
             assert_eq!(lookup("b::Derived::inherited()"), Err(DesignatorError::NotFound));
-            let include = DesignatorOptions { include_hidden_friends: true };
+            let mut include = DesignatorOptions::default();
+            include.include_hidden_friends = true;
             assert_eq!(
                 designator_lookup(tu, "b::local(int)", include),
                 Err(DesignatorError::NotFound)

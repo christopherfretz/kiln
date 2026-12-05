@@ -1803,7 +1803,8 @@ included). `FrontEnd`, `FrontEndError`, `JobConfig` are
 `kiln_driver::designator_lookup(frontend, text, options)` queries a C++
 qualified declarator-id in a finished `FrontEnd` and returns canonical
 declaration IDs (spec/ast.md §4.3.1, "Designator lookup on the finished
-unit").
+unit"). `with_designator_session(frontend, f)` copies the finished
+semantic state once and gives `f` a reusable `DesignatorSession`.
 
 One code path with the executable. The command line goes through the
 same argument parser and the same stages as `kiln -fsyntax-only`, the
