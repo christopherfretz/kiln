@@ -11849,8 +11849,11 @@ impl Sema<'_, '_> {
             return None;
         }
         let kind = if templ { LookupKind::All } else { LookupKind::Tag };
+        let is_tag_target = |d| !templ || self.kind_of(d) == DeclKind::ClassTemplate;
         let found = self.lookup_in(q, n, kind);
-        if !templ && found.decls.is_empty() && !self.lookup_qualified(q, n, kind).decls.is_empty() {
+        if !found.decls.iter().copied().any(is_tag_target)
+            && self.lookup_qualified(q, n, kind).decls.into_iter().any(is_tag_target)
+        {
             return Some((Vec::new(), true));
         }
         if found.decls == found.found {
@@ -11860,7 +11863,7 @@ impl Sema<'_, '_> {
         let mut candidates = Vec::new();
         for (d, found) in found.decls.into_iter().zip(found.found) {
             let candidate = if templ {
-                if self.kind_of(d) != DeclKind::ClassTemplate {
+                if !is_tag_target(d) {
                     continue;
                 }
                 let Some(pattern) = self.pattern_of(d) else { continue };
