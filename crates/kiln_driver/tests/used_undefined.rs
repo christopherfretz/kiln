@@ -173,7 +173,7 @@ fn inventory_keys_qualify_special_members_once() {
     let dir = scratch::scratch("used-undefined-special-members");
     std::fs::write(
         dir.join("main.cc"),
-        r#"namespace r {
+        r"namespace r {
 struct It { It(); ~It(); };
 void f() { It it; }
 }
@@ -182,7 +182,7 @@ struct Task { struct promise_type { promise_type(); ~promise_type(); }; };
 template<class T> struct Box { Box(); ~Box(); };
 void f() { Task::promise_type p; Box<int> box; }
 }
-"#,
+",
     )
     .unwrap();
     let out = kiln(&dir, &["-std=c++20", "-fsyntax-only", FLAG, "main.cc"]);
@@ -236,7 +236,7 @@ fn inventory_sees_usable_header_unit_definitions() {
     let dir = scratch::scratch("used-undefined-header-unit");
     std::fs::write(
         dir.join("hu.hpp"),
-        r#"inline int header_inline() { return 1; }
+        r"inline int header_inline() { return 1; }
 inline int header_value = 2;
 template<class T> T header_instantiation(T x) { return x; }
 struct Member { Member() {} ~Member() {} };
@@ -246,7 +246,7 @@ int header_external_fn();
 extern int header_external_var;
 template<class T> T held(T x) { return x; }
 extern template int held(int);
-"#,
+",
     )
     .unwrap();
     std::fs::write(
@@ -277,7 +277,7 @@ fn inventory_sees_usable_named_module_definitions() {
     let dir = scratch::scratch("used-undefined-module");
     std::fs::write(
         dir.join("m.cppm"),
-        r#"export module m;
+        r"export module m;
 export int imported_noninline() { return 1; }
 export inline int imported_inline() { return 2; }
 export inline int imported_value = 3;
@@ -285,17 +285,17 @@ export int imported_external();
 export extern int imported_external_var;
 export template<class T> T local_instantiation(T x) { return x; }
 export template<class T> int local_variable = 4;
-"#,
+",
     )
     .unwrap();
     std::fs::write(
         dir.join("main.cc"),
-        r#"import m;
+        r"import m;
 int use() {
     return imported_noninline() + imported_inline() + imported_value +
         imported_external() + imported_external_var + local_instantiation(0) + local_variable<int>;
 }
-"#,
+",
     )
     .unwrap();
     kiln(
