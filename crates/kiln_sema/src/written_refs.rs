@@ -1463,6 +1463,20 @@ impl Sema<'_, '_> {
         self.report_declarative_ref_faults();
         if self.ast.written_refs.subst_keys_on() {
             self.verify_written_subst_accounts();
+            self.verify_completed_written_aliases();
+        }
+    }
+
+    fn verify_completed_written_aliases(&self) {
+        let Some(completed) = &self.key_scopes.completed_aliases else { return };
+        let refs = &self.ast.written_refs;
+        for &alias in completed {
+            if !refs.is_delegation_linked(&self.ast, alias) {
+                let at = self.ast.decls.get(alias.template).loc();
+                let name = self.decl_name(alias.template);
+                let msg = format!("completed substitution of alias '{name}' has no Alias key");
+                self.diag(DiagId::drv_verify_written_refs, at).arg(msg).emit(self.diags);
+            }
         }
     }
 

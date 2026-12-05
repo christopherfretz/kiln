@@ -150,6 +150,9 @@ pub(crate) struct KeyScopes {
     /// records re-run is the unit's own, whose key the image carries, so
     /// a scope opened meanwhile commits nothing.
     pub(crate) image_builds: u32,
+    /// Successful concrete alias substitutions observed by the verifier.
+    /// Absent unless written-reference verification was requested.
+    pub(crate) completed_aliases: Option<kiln_source::fx::FxHashSet<SubstDelegation>>,
     /// The next scope's serial.
     serial: u32,
     /// Cleared buffers for the next scopes.
@@ -241,9 +244,15 @@ pub(crate) struct RowKeys {
     pub(crate) spec: Option<DeclId>,
     pub(crate) key: Option<ScopeRef>,
     pub(crate) miss: Option<DeclId>,
+    pub(crate) template_kind: Option<SubstKind>,
 }
 
 impl Sema<'_, '_> {
+    /// Collect the semantic alias outcomes for the independent key verifier.
+    pub fn set_verify_written_alias_keys(&mut self, verify: bool) {
+        self.key_scopes.completed_aliases = verify.then(Default::default);
+    }
+
     /// Opens a key scope for the substitution of `template`'s pattern with
     /// the canonical arguments `args` (§18.14.3), owned by the innermost
     /// instantiation frame. `extra` is a `DefaultArg`'s parameter (0 for
@@ -1011,11 +1020,9 @@ impl Sema<'_, '_> {
         let expanded = node.is_some_and(|n| self.ast.written_refs.is_expanded_node(n))
             && !(s.kind == SubstKind::Alias
                 && self.ast.written_refs.get(w).enclosing.is_some_and(|e| {
-                    self.ast.first(e) == s.template
-                        || self
-                            .ast
-                            .described_template(e)
-                            .is_some_and(|t| self.ast.first(t) == s.template)
+                    let t = self.ast.described_template(e).unwrap_or(e);
+                    let written = WrittenRefs::subst_written_decl(&self.ast, s.template);
+                    self.ast.first(t) == self.ast.first(written)
                 }));
         let flags = if expanded { SUBST_EXPANDED } else { 0 };
         ScopeRef { index: id.0, serial: s.serial, flags }
@@ -1113,10 +1120,13 @@ impl Sema<'_, '_> {
         w: WrittenRefId,
         node: Option<PatternNode>,
     ) -> RowKeys {
-        let spec = self.written_spec_key();
-        let key = if self.key_scopes.scopes.is_empty() {
-            None
-        } else if let Some(owner) = self.written_key_owner() {
+        let owner = self.written_key_owner();
+        let (spec, template_kind) = self.written_spec_row().map_or((None, None), |(spec, kind)| {
+            let unkeyed = self.ast.written_refs.subst_keys_on()
+                && owner.is_none_or(|id| id.0 < self.key_scopes.silenced());
+            (Some(spec), kind.filter(|_| unkeyed))
+        });
+        let key = if let Some(owner) = owner {
             if self.key_scope_records(owner) {
                 self.key_scopes.scopes[owner.0 as usize].events.push(ScopeEvent::Reach(w));
                 Some(self.key_scope_ref(owner, w, node))
@@ -1129,7 +1139,7 @@ impl Sema<'_, '_> {
         } else {
             None
         };
-        RowKeys { spec, key, miss: None }
+        RowKeys { spec, key, miss: None, template_kind }
     }
 
     /// `keys` for a row of entry `w` made from pattern node `node` (the
@@ -1139,6 +1149,7 @@ impl Sema<'_, '_> {
             spec: keys.spec,
             key: keys.key.map(|k| self.key_scope_ref(KeyScopeId(k.index), w, Some(node))),
             miss: keys.miss,
+            template_kind: keys.template_kind,
         }
     }
 

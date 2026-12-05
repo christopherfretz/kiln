@@ -1449,11 +1449,10 @@ int read_double() { return C<int>::double_attr; }
 /// Substitution keys, stage 0 (spec/ast.md §18.14.7): with the table on
 /// and keys off, a parse that instantiates templates, satisfies
 /// constraints and expands an alias template allocates nothing for keys
-/// and reports no memory row; with keys on (no compiler path opens a key
-/// scope yet) the dump is the same and the `written_refs.subst` row
-/// counts 0 rows.
+/// and reports no memory row. With keys on, the alias contributes one
+/// key without changing the main entries or specialization rows.
 #[test]
-fn keys_off_allocate_nothing_and_keys_on_change_no_dump() {
+fn keys_off_allocate_nothing_and_keys_on_preserve_unkeyed_dump() {
     let sat = SAT.replace("int run()", "int run_sat()");
     let src = format!(
         "{SPECS}{sat}template <class T> using Size = decltype(T{{}}.size());\n\
@@ -1464,9 +1463,71 @@ fn keys_off_allocate_nothing_and_keys_on_change_no_dump() {
     assert!(row.is_none(), "no row with keys off");
     assert!(off.contains("spec="), "{off}");
     let (on, _, row) = run_keys(&src, true);
-    assert_eq!(on, off);
+    let unkeyed: Vec<_> =
+        on.lines().filter(|line| !line.starts_with("keys ") && !line.contains(" key=")).collect();
+    assert_eq!(unkeyed, off.lines().collect::<Vec<_>>());
     let row = row.expect("a row with keys on");
-    assert_eq!(row.count, 0);
+    assert_eq!(row.count, 1);
+}
+
+/// [temp.alias]/2, [temp.param]/10 and [temp.constr.atomic]/3.
+/// WP-4479 and WP-4480 preserve the old rows while recording each concrete
+/// alias substitution and marking the defaults and constraints without keys.
+#[test]
+fn alias_keys_record_adl_bindings_and_template_rows_report_unkeyed_origins() {
+    use kiln_ast::written_refs::{RootTag, SubstKind};
+
+    let src = r"
+struct Base {};
+template<class T> T mk();
+namespace n1 { struct A : Base {}; struct D : Base {}; int f(Base); }
+namespace n2 { struct C : Base {}; struct E : Base {}; struct F : Base {}; int f(Base); }
+template<class T> using R = decltype(f(mk<T>()));
+R<n1::A> a;
+R<n1::D> d;
+R<n2::C> c;
+template<class T> using Wrapped = R<T>;
+template<class T> struct Box {
+  template<class U> using Member = decltype(f(mk<U>()));
+  using Instantiated = Wrapped<T>;
+};
+Box<n1::A>::Member<n2::C> m;
+Box<n2::F>::Instantiated i;
+template<class T> struct Trial {};
+template<class T> requires (sizeof(R<T>) > 0) struct Trial<T> { static constexpr int value = 1; };
+// R<E>'s first lookup runs under the suspension around partial satisfaction.
+static_assert(Trial<n2::E>::value == 1);
+R<n2::E> cached;
+template<class T, class U = decltype(f(mk<T>()))> struct Default {};
+Default<n1::A> def;
+template<class T> concept Test = requires { f(mk<T>()); };
+static_assert(Test<n1::A>);
+";
+    let (ast, _, dump) = parse_written_refs_keys_parity("alias-keys.cpp", src);
+    let refs = &ast.written_refs;
+    let keys: Vec<_> = refs.subst_keys().filter(|(_, k)| k.kind == SubstKind::Alias).collect();
+    assert_eq!(keys.len(), 8, "{dump}");
+    for (id, key) in keys {
+        assert_eq!(key.unaccounted(), Some(0), "{dump}");
+        assert_eq!(refs.subst_root(id).len(), 1, "{dump}");
+        assert_eq!(refs.subst_root(id)[0].tag, RootTag::Type, "{dump}");
+    }
+    for (arg, ns) in
+        [("n1::A", "n1"), ("n1::D", "n1"), ("n2::C", "n2"), ("n2::E", "n2"), ("n2::F", "n2")]
+    {
+        assert!(
+            dump.lines().any(|line| {
+                line.contains(&format!("'f' -> {ns}::f"))
+                    && line.contains(" key=alias:R@")
+                    && line.contains(&format!("<{arg}>"))
+            }),
+            "{arg}: {dump}"
+        );
+    }
+    assert!(refs.specs().all(|(_, row)| !row.was_unkeyed(SubstKind::Alias)), "{dump}");
+    for kind in [SubstKind::DefaultArg, SubstKind::Satisfaction] {
+        assert!(refs.specs().any(|(_, row)| row.was_unkeyed(kind)), "{kind:?}: {dump}");
+    }
 }
 
 /// WP-4245 D1a, D7 & WP-4432: end-to-end API check for `subst_region`,

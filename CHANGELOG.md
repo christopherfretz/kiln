@@ -8,6 +8,13 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4479, WP-4480)
+
+- Written-reference keys capture the dependent lookups of concrete alias
+  substitutions, including aliases expanded in trials and nested aliases.
+  The table also marks template-keyed rows observed without an owning key
+  scope, and the written-reference census reports those marks by kind.
+
 ### Fixed (WP-4401, WP-4402)
 
 - Reflection layout and alignment propagation for GNU `__attribute__((aligned(N)))`

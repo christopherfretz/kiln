@@ -1185,8 +1185,9 @@ impl WrittenRefs {
             };
             let _ = writeln!(
                 out,
-                "census kind={} complete={} no_account={} unaccounted={} foreign={} expanded={} not_reached={} misses={} reach_short={} unlinked_alias={} unlinked_sat={} unlinked_default={} silent={} ttp_head={} nttp_type={} reach_short_roles={}",
+                "census kind={} rows={} complete={} no_account={} unaccounted={} foreign={} expanded={} not_reached={} misses={} reach_short={} unlinked_alias={} unlinked_sat={} unlinked_default={} silent={} ttp_head={} nttp_type={} reach_short_roles={}",
                 k.kind.spelling(),
+                rows.len(),
                 u8::from(complete),
                 u8::from(no_account),
                 unacc,
@@ -1204,7 +1205,21 @@ impl WrittenRefs {
                 fmt_roles(&reach_roles),
             );
         }
+        self.dump_unkeyed_census(&mut out);
         out
+    }
+
+    fn dump_unkeyed_census(&self, out: &mut String) {
+        let kinds = [SubstKind::Alias, SubstKind::DefaultArg, SubstKind::Satisfaction];
+        let mut unkeyed = [0usize; 3];
+        for (_, row) in self.specs() {
+            for (kind, count) in kinds.into_iter().zip(&mut unkeyed) {
+                *count += usize::from(row.was_unkeyed(kind));
+            }
+        }
+        for (kind, count) in kinds.into_iter().zip(unkeyed) {
+            let _ = writeln!(out, "census-unkeyed {} {count}", kind.spelling());
+        }
     }
 
     /// A root slot's dump text (§18.14.6): an `Args` slot's elements as

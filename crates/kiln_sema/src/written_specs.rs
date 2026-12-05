@@ -12,8 +12,8 @@ use kiln_ast::names::DeclName;
 use kiln_ast::types::Nns;
 use kiln_ast::written_refs::{
     AdlSet, PatternNode, PendingSpec, QualLink, REF_DEPENDENT, REF_MEMBER, REF_UNRESOLVED,
-    RefLookup, RefRole, RouteSetId, SPEC_BUILTIN, ScopeRef, SpecMiss, SpecRef, SpecRefId, SubstRef,
-    WrittenRefId,
+    RefLookup, RefRole, RouteSetId, SPEC_BUILTIN, ScopeRef, SpecMiss, SpecRef, SpecRefId,
+    SubstKind, SubstRef, WrittenRefId,
 };
 use kiln_ast::{DeclId, ExprId, NnsId, QualType};
 use kiln_source::Loc;
@@ -35,7 +35,7 @@ pub(crate) struct WrittenPush {
 
 #[derive(Clone, Copy, Debug)]
 enum WrittenSpecContext {
-    Rows(DeclId),
+    Rows(DeclId, Option<SubstKind>),
     GuideMiss(DeclId),
 }
 
@@ -82,8 +82,12 @@ impl Sema<'_, '_> {
     /// satisfied, or `None` outside an instantiation and inside a check
     /// that is not one (default-argument checking).
     pub(crate) fn written_spec_key(&self) -> Option<DeclId> {
+        self.written_spec_row().map(|(spec, _)| spec)
+    }
+
+    pub(crate) fn written_spec_row(&self) -> Option<(DeclId, Option<SubstKind>)> {
         match self.written_spec_context()? {
-            WrittenSpecContext::Rows(spec) => Some(spec),
+            WrittenSpecContext::Rows(spec, kind) => Some((spec, kind)),
             WrittenSpecContext::GuideMiss(_) => None,
         }
     }
@@ -259,12 +263,12 @@ impl Sema<'_, '_> {
                     || (self.alias_guide_frame(f)
                         && frames[scope.depth..i].iter().all(|f| self.direct_alias_frame(f))))
             {
-                return Some(Rows(scope.owner));
+                return Some(Rows(scope.owner, None));
             }
             if let Some((depth, s)) = over
                 && i < depth as usize
             {
-                return Some(Rows(s));
+                return Some(Rows(s, None));
             }
             match f.kind {
                 // Parts of the instantiation around them; a
@@ -273,24 +277,35 @@ impl Sema<'_, '_> {
                 FrameKind::LambdaSubstitution
                 | FrameKind::BindingInit
                 | FrameKind::RequirementInstantiation => {}
-                FrameKind::AliasTemplate | FrameKind::DefaultTemplateArg => {
-                    return Some(Rows(f.template));
+                FrameKind::AliasTemplate => {
+                    // A dependent alias expansion belongs to the enclosing
+                    // pattern. The key contract starts at concrete arguments.
+                    let concrete = self.templ.dependent_subst_frame != Some(i + 1);
+                    return Some(Rows(f.template, concrete.then_some(SubstKind::Alias)));
+                }
+                FrameKind::DefaultTemplateArg => {
+                    return Some(Rows(f.template, Some(SubstKind::DefaultArg)));
                 }
                 FrameKind::PriorArgSubstitution => {
-                    return Some(Rows(self.prior_arg_spec_key(f.entity, f.template)));
+                    return Some(Rows(self.prior_arg_spec_key(f.entity, f.template), None));
                 }
                 k if k.is_constraint_substitution() || k.is_satisfaction_check() => {
                     match self.kind_of(f.entity) {
                         DeclKind::RequiresExprBody => {}
                         // A builtin trait's own check (`__is_invocable`).
                         DeclKind::TranslationUnit => return None,
-                        _ => return Some(Rows(self.constraint_spec_key(f.entity))),
+                        _ => {
+                            return Some(Rows(
+                                self.constraint_spec_key(f.entity),
+                                Some(SubstKind::Satisfaction),
+                            ));
+                        }
                     }
                 }
                 FrameKind::BuildingDeductionGuides => {
                     if self.kind_of(f.template) == DeclKind::TypeAliasTemplate {
                         let alias = self.written_template_owner(f.template).unwrap_or(f.template);
-                        return Some(Rows(alias));
+                        return Some(Rows(alias, None));
                     }
                     return frames[..=i]
                         .iter()
@@ -298,18 +313,18 @@ impl Sema<'_, '_> {
                         .find_map(|f| self.written_template_owner(f.template))
                         .map(GuideMiss);
                 }
-                k if k.is_instantiation() => return Some(Rows(f.entity)),
+                k if k.is_instantiation() => return Some(Rows(f.entity, None)),
                 _ => return None,
             }
         }
-        guide.map(|scope| Rows(scope.owner)).or_else(|| over.map(|(_, s)| Rows(s)))
+        guide.map(|scope| Rows(scope.owner, None)).or_else(|| over.map(|(_, s)| Rows(s, None)))
     }
 
     /// A cached alias lookup has the same write-time owner it would have
     /// outside the deduction check.
     pub(crate) fn natural_written_spec_owner(&self) -> Option<DeclId> {
         match self.written_spec_context_with(None)? {
-            WrittenSpecContext::Rows(spec) | WrittenSpecContext::GuideMiss(spec) => Some(spec),
+            WrittenSpecContext::Rows(spec, _) | WrittenSpecContext::GuideMiss(spec) => Some(spec),
         }
     }
 
@@ -493,7 +508,7 @@ impl Sema<'_, '_> {
                     if self.in_requirement_for_scope(k) {
                         self.note_written_spec_qualifiers(
                             w,
-                            RowKeys { spec: None, key: Some(k), miss: None },
+                            RowKeys { spec: None, key: Some(k), miss: None, template_kind: None },
                             nns.or(fallback_nns),
                         );
                     }
@@ -645,7 +660,7 @@ impl Sema<'_, '_> {
             self.key_scope_note_deferred(k, w, x);
         }
         let pending = if let Some(spec) = keys.spec {
-            Some(PendingSpec::Row(spec))
+            Some(PendingSpec::Row(spec, keys.template_kind))
         } else if keys.key.is_none() {
             match self.missing_spec_row(Some(w), true) {
                 MissingSpecRow::Miss(owner) => Some(PendingSpec::Miss(owner)),
@@ -716,7 +731,7 @@ impl Sema<'_, '_> {
             self.key_scope_unresolved_or_poison(w, k);
             self.note_written_spec_qualifiers(
                 w,
-                RowKeys { spec: None, key: Some(k), miss: None },
+                RowKeys { spec: None, key: Some(k), miss: None, template_kind: None },
                 nns,
             );
         }
@@ -788,7 +803,7 @@ impl Sema<'_, '_> {
             }
             self.note_written_spec_qualifiers(
                 qid,
-                RowKeys { spec: None, key: Some(k), miss: None },
+                RowKeys { spec: None, key: Some(k), miss: None, template_kind: None },
                 prefix,
             );
         }
@@ -877,7 +892,7 @@ impl Sema<'_, '_> {
             self.note_key_scope_miss();
         }
         match self.written_spec_context() {
-            Some(WrittenSpecContext::Rows(spec) | WrittenSpecContext::GuideMiss(spec)) => {
+            Some(WrittenSpecContext::Rows(spec, _) | WrittenSpecContext::GuideMiss(spec)) => {
                 self.record_written_spec_miss(spec, at);
             }
             None if concrete && let Some(miss) = self.partial_occurrence_miss() => {
@@ -1054,7 +1069,7 @@ impl Sema<'_, '_> {
                 if self.in_requirement_for_scope(k) {
                     self.note_written_spec_qualifiers(
                         w,
-                        RowKeys { spec: None, key: Some(k), miss: None },
+                        RowKeys { spec: None, key: Some(k), miss: None, template_kind: None },
                         nns,
                     );
                 }
@@ -1198,13 +1213,17 @@ impl Sema<'_, '_> {
         self.ast.written_refs.forget_pattern_node(PatternNode::Expr(x), w);
         let keys = RowKeys {
             spec: spec.and_then(|p| match p.1 {
-                PendingSpec::Row(owner) => Some(owner),
+                PendingSpec::Row(owner, _) => Some(owner),
                 PendingSpec::Miss(_) => None,
             }),
             key: key.map(|p| p.1).filter(|&k| self.key_scopes.records(k)),
+            template_kind: spec.and_then(|p| match p.1 {
+                PendingSpec::Row(_, kind) => kind,
+                PendingSpec::Miss(_) => None,
+            }),
             miss: spec.and_then(|p| match p.1 {
                 PendingSpec::Miss(owner) => Some(owner),
-                PendingSpec::Row(_) => None,
+                PendingSpec::Row(..) => None,
             }),
         };
         let naming = naming
@@ -1522,6 +1541,7 @@ impl Sema<'_, '_> {
             naming_class: None,
             flags,
             how: RefLookup::None,
+            unkeyed: 0,
         };
         row.how = if builtin { RefLookup::Builtin } else { row.default_how(&r) };
         if let Some(h) = how
@@ -1567,6 +1587,12 @@ impl Sema<'_, '_> {
             None => None,
         };
         let spec = keys.spec.map(|_| {
+            if keys.key.is_none()
+                && let Some(kind) = keys.template_kind
+                && !self.has_committed_written_row(w, entity, found, builtin)
+            {
+                row.unkeyed = 1 << (kind as u8);
+            }
             let id = self.ast.written_refs.push_spec(row);
             self.capture_written_memo_row(id);
             id

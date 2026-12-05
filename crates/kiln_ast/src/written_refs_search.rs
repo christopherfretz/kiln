@@ -600,6 +600,7 @@ mod tests {
             naming_class: None,
             flags: 0,
             how: RefLookup::None,
+            unkeyed: 0,
         };
         let sid = t.push_spec(spec);
         t.set_spec_search(sid, off);
