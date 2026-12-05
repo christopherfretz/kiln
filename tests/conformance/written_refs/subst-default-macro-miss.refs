@@ -25,7 +25,9 @@ spec-miss  9:24 spec=R@13:8
 keys  key=default:R@13:8<S>#1 rows=2 unaccounted=2
 keys  key=default:R@13:8<S>#1 root[0]=void_t<decltype(...())>
 keys  key=default:R@13:8<S>#1 unaccounted-silent=9:24 type 'X'
+keys  key=default:R@13:8<S>#1 delegation=alias:void_t@10:26<int> trivial
 keys  key=default:R@13:8<S>#1 unaccounted-misses=1
 keys  key=partial:P@15:26<S, void> rows=1 unaccounted=0
 keys  key=partial:P@15:26<S, void> root[0]=S
 keys  key=partial:P@15:26<S, void> root[1]=typename R<S>::d
+keys  key=partial:P@15:26<S, void> delegation=default:R@13:8<S>#1

@@ -37,9 +37,12 @@
 keys  key=partial:Outer<S1>::PP@25:29<S2, void> rows=1 unaccounted=0
 keys  key=partial:Outer<S1>::PP@25:29<S2, void> root[0]=S2
 keys  key=partial:Outer<S1>::PP@25:29<S2, void> root[1]=void_t<typename S1::X, typename S2::Y>
+keys  key=partial:Outer<S1>::PP@25:29<S2, void> delegation=alias:void_t@10:27<int, char> trivial
 keys  key=partial:Outer<S2>::PP@25:29<S1, void> rows=1 unaccounted=0
 keys  key=partial:Outer<S2>::PP@25:29<S1, void> root[0]=S1
 keys  key=partial:Outer<S2>::PP@25:29<S1, void> root[1]=void_t<typename S2::X, typename S1::Y>
+keys  key=partial:Outer<S2>::PP@25:29<S1, void> delegation=alias:void_t@10:27<short, long> trivial
 keys  key=partial:vt@31:34<S1, void> rows=1 unaccounted=0
 keys  key=partial:vt@31:34<S1, void> root[0]=S1
 keys  key=partial:vt@31:34<S1, void> root[1]=void_t<typename S1::Y>
+keys  key=partial:vt@31:34<S1, void> delegation=alias:void_t@10:27<long> trivial

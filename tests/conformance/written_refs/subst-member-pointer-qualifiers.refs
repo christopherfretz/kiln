@@ -60,11 +60,13 @@ keys  key=alias:AliasMP@27:26<S> rows=1 unaccounted=0
 keys  key=alias:AliasMP@27:26<S> root[0]=int S::X::*
 keys  key=default:R@19:58<S>#1 rows=1 unaccounted=0
 keys  key=default:R@19:58<S>#1 root[0]=void_t<int S::X::*>
+keys  key=default:R@19:58<S>#1 delegation=alias:void_t@5:27<int S::X::*> trivial
 keys  key=default:Standalone@24:68<S>#1 rows=1 unaccounted=0
 keys  key=default:Standalone@24:68<S>#1 root[0]=decltype(sizeof(int S::X::*))
 keys  key=partial:P@21:27<S, void> rows=1 unaccounted=0
 keys  key=partial:P@21:27<S, void> root[0]=S
 keys  key=partial:P@21:27<S, void> root[1]=typename R<S>::d
+keys  key=partial:P@21:27<S, void> delegation=default:R@19:58<S>#1
 keys  key=partial:has@16:16<S, void> rows=1 unaccounted=0
 keys  key=partial:has@16:16<S, void> root[0]=S
 keys  key=partial:has@16:16<S, void> root[1]=decltype(void(sizeof(int S::X::*)))

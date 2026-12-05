@@ -40,6 +40,8 @@
 keys  key=partial:swappable@24:27<a::X, void> rows=3 unaccounted=0
 keys  key=partial:swappable@24:27<a::X, void> root[0]=a::X
 keys  key=partial:swappable@24:27<a::X, void> root[1]=void_t<decltype(swap(ref<a::X>(), ref<a::X>()))>
+keys  key=partial:swappable@24:27<a::X, void> delegation=alias:void_t@19:27<void> trivial
 keys  key=partial:swappable@24:27<a::Y, void> rows=3 unaccounted=0
 keys  key=partial:swappable@24:27<a::Y, void> root[0]=a::Y
 keys  key=partial:swappable@24:27<a::Y, void> root[1]=void_t<decltype(swap(ref<a::Y>(), ref<a::Y>()))>
+keys  key=partial:swappable@24:27<a::Y, void> delegation=alias:void_t@19:27<void> trivial

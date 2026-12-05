@@ -49,14 +49,18 @@
 30:15-30:27  concept  'NestedCaller' -> NestedCaller@26:27 in=static_assert@30:1
 keys  key=sat:Nested@25:36<n1::A, (no value)> rows=0 unaccounted=1
 keys  key=sat:Nested@25:36<n1::A, (no value)> root[0]=true
+keys  key=sat:Nested@25:36<n1::A, (no value)> delegation=sat:TypeDefault@19:9<n1::A, (no value), int> trivial
 keys  key=sat:Nested@25:36<n1::A, (no value)> unaccounted-misses=1
 keys  key=sat:NestedCaller@26:27<n1::A> rows=1 unaccounted=0
 keys  key=sat:NestedCaller@26:27<n1::A> root[0]=true
+keys  key=sat:NestedCaller@26:27<n1::A> delegation=sat:Nested@25:36<n1::A, (no value)>
 keys  key=sat:TypeCaller@23:27<n1::A> rows=1 unaccounted=1
 keys  key=sat:TypeCaller@23:27<n1::A> root[0]=true
+keys  key=sat:TypeCaller@23:27<n1::A> delegation=sat:TypeDefault@19:9<n1::A, (no value), int> trivial
 keys  key=sat:TypeCaller@23:27<n1::A> unaccounted-misses=1
 keys  key=sat:ValueCaller@24:27<n1::A> rows=1 unaccounted=1
 keys  key=sat:ValueCaller@24:27<n1::A> root[0]=true
+keys  key=sat:ValueCaller@24:27<n1::A> delegation=sat:ValueDefault@21:9<n1::A, (no value), 4> trivial
 keys  key=sat:ValueCaller@24:27<n1::A> unaccounted-misses=1
 token-less  18:49  builtin-conversion -> (builtin) in=TypeDefault@19:9 spec=TypeDefault@19:9 how=builtin
 token-less  19:64  builtin-conversion -> (builtin) in=TypeDefault@19:9 how=builtin

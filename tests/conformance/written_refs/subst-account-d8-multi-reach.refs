@@ -28,12 +28,16 @@
 keys  key=partial:P@19:31<L<>, void> rows=0 unaccounted=0
 keys  key=partial:P@19:31<L<>, void> root[0]=L<>
 keys  key=partial:P@19:31<L<>, void> root[1]=void_t<>
+keys  key=partial:P@19:31<L<>, void> delegation=alias:void_t@8:27<> trivial
 keys  key=partial:P@19:31<L<A, A>, void> rows=1 unaccounted=0
 keys  key=partial:P@19:31<L<A, A>, void> root[0]=L<A, A>
 keys  key=partial:P@19:31<L<A, A>, void> root[1]=void_t<typename A::X, typename A::X>
+keys  key=partial:P@19:31<L<A, A>, void> delegation=alias:void_t@8:27<int, int> trivial
 keys  key=partial:P@19:31<L<A, B>, void> rows=2 unaccounted=0
 keys  key=partial:P@19:31<L<A, B>, void> root[0]=L<A, B>
 keys  key=partial:P@19:31<L<A, B>, void> root[1]=void_t<typename A::X, typename B::X>
+keys  key=partial:P@19:31<L<A, B>, void> delegation=alias:void_t@8:27<int, long> trivial
 keys  key=partial:P@19:31<L<A>, void> rows=1 unaccounted=0
 keys  key=partial:P@19:31<L<A>, void> root[0]=L<A>
 keys  key=partial:P@19:31<L<A>, void> root[1]=void_t<typename A::X>
+keys  key=partial:P@19:31<L<A>, void> delegation=alias:void_t@8:27<int> trivial

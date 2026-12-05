@@ -75,10 +75,13 @@ keys  key=sat:Short@24:28<n1::A> unaccounted-silent=24:65 expr 'f'
 keys  key=sat:Short@24:28<n1::A> unaccounted-silent=24:67 expr 'mk'
 keys  key=sat:W@14:24<n1::A> rows=0 unaccounted=0
 keys  key=sat:W@14:24<n1::A> root[0]=CF<n1::A>
+keys  key=sat:W@14:24<n1::A> delegation=sat:CF@13:28<n1::A>
 keys  key=sat:W@14:24<n1::D> rows=0 unaccounted=0
 keys  key=sat:W@14:24<n1::D> root[0]=CF<n1::D>
+keys  key=sat:W@14:24<n1::D> delegation=sat:CF@13:28<n1::D>
 keys  key=sat:W@14:24<n2::C> rows=0 unaccounted=0
 keys  key=sat:W@14:24<n2::C> root[0]=CF<n2::C>
+keys  key=sat:W@14:24<n2::C> delegation=sat:CF@13:28<n2::C>
 token-less  13:46  builtin-conversion -> (builtin) in=CF@13:28 spec=CF@13:28 how=builtin
 token-less  20:50  builtin-conversion -> (builtin) in=Direct@20:28 spec=Direct@20:28 how=builtin
 token-less  24:49  builtin-conversion -> (builtin) in=Short@24:28 how=builtin

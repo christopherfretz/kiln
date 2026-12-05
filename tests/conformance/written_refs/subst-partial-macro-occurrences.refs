@@ -76,19 +76,25 @@
 keys  key=partial:Duplicated@31:8<n::S, void> rows=2 unaccounted=0
 keys  key=partial:Duplicated@31:8<n::S, void> root[0]=n::S
 keys  key=partial:Duplicated@31:8<n::S, void> root[1]=Void<typename n::S::X, typename n::S::X>
+keys  key=partial:Duplicated@31:8<n::S, void> delegation=alias:Void@6:26<n::S::X, n::S::X> trivial
 keys  key=partial:Mixed@21:8<n::S, void> rows=3 unaccounted=0
 keys  key=partial:Mixed@21:8<n::S, void> root[0]=n::S
 keys  key=partial:Mixed@21:8<n::S, void> root[1]=Void<typename n::S::X, typename n::S::X, typename n::S::X>
+keys  key=partial:Mixed@21:8<n::S, void> delegation=alias:Void@6:26<n::S::X, n::S::X, n::S::X> trivial
 keys  key=partial:Nested@39:8<n::S, 1, void> rows=2 unaccounted=0
 keys  key=partial:Nested@39:8<n::S, 1, void> root[0]=n::S
 keys  key=partial:Nested@39:8<n::S, 1, void> root[1]=sizeof(typename S::X)
 keys  key=partial:Nested@39:8<n::S, 1, void> root[2]=Void<typename n::S::X>
+keys  key=partial:Nested@39:8<n::S, 1, void> delegation=alias:Void@6:26<n::S::X> trivial
 keys  key=partial:Single@17:8<n::S, void> rows=1 unaccounted=0
 keys  key=partial:Single@17:8<n::S, void> root[0]=n::S
 keys  key=partial:Single@17:8<n::S, void> root[1]=Void<typename n::S::X>
+keys  key=partial:Single@17:8<n::S, void> delegation=alias:Void@6:26<n::S::X> trivial
 keys  key=partial:Whole@27:8<n::S, void> rows=1 unaccounted=0
 keys  key=partial:Whole@27:8<n::S, void> root[0]=n::S
 keys  key=partial:Whole@27:8<n::S, void> root[1]=Void<typename n::S::X>
+keys  key=partial:Whole@27:8<n::S, void> delegation=alias:Void@6:26<n::S::X> trivial
 keys  key=partial:variable@45:34<n::S, void> rows=1 unaccounted=0
 keys  key=partial:variable@45:34<n::S, void> root[0]=n::S
 keys  key=partial:variable@45:34<n::S, void> root[1]=Void<typename n::S::X>
+keys  key=partial:variable@45:34<n::S, void> delegation=alias:Void@6:26<n::S::X> trivial

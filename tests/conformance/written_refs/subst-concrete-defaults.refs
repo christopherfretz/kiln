@@ -103,6 +103,8 @@ keys  key=default:Variable@19:65<n2::C>#1 root[0]=decltype(f(mk<n2::C>()))
 keys  key=partial:HasValue@34:34<Constant, void> rows=0 unaccounted=0
 keys  key=partial:HasValue@34:34<Constant, void> root[0]=Constant
 keys  key=partial:HasValue@34:34<Constant, void> root[1]=Void<Value<Constant>>
+keys  key=partial:HasValue@34:34<Constant, void> delegation=default:Value@31:44<Constant>#1
+keys  key=partial:HasValue@34:34<Constant, void> delegation=alias:Void@32:26<Value<Constant>> trivial
 token-less  12:40  builtin-conversion -> (builtin) in=DD@12:58 spec=DD@12:58 how=builtin
 token-less  19:40  builtin-conversion -> (builtin) in=Variable@19:65 spec=Variable@19:65 how=builtin
 token-less  19:76  builtin-conversion -> (builtin) in=Variable@19:65 how=builtin

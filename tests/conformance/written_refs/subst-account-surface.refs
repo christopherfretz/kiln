@@ -54,6 +54,7 @@
 keys  key=partial:PDesig@22:27<S, void> rows=2 unaccounted=0
 keys  key=partial:PDesig@22:27<S, void> root[0]=S
 keys  key=partial:PDesig@22:27<S, void> root[1]=void_t<decltype(Agg{S::k})>
+keys  key=partial:PDesig@22:27<S, void> delegation=alias:void_t@9:27<Agg> trivial
 keys  key=partial:PIfConstexpr@58:8<S, void> rows=2 unaccounted=1
 keys  key=partial:PIfConstexpr@58:8<S, void> root[0]=S
 keys  key=partial:PIfConstexpr@58:8<S, void> root[1]=decltype(...() , void())
@@ -61,9 +62,11 @@ keys  key=partial:PIfConstexpr@58:8<S, void> unaccounted-silent=60:35 expr 'k'
 keys  key=partial:PMacro@39:27<S *, void> rows=1 unaccounted=0
 keys  key=partial:PMacro@39:27<S *, void> root[0]=S *
 keys  key=partial:PMacro@39:27<S *, void> root[1]=void_t<typename S::X>
+keys  key=partial:PMacro@39:27<S *, void> delegation=alias:void_t@9:27<S::X> trivial
 keys  key=partial:PMemPtr@30:27<S, void> rows=1 unaccounted=0
 keys  key=partial:PMemPtr@30:27<S, void> root[0]=S
 keys  key=partial:PMemPtr@30:27<S, void> root[1]=void_t<int S::X::*>
+keys  key=partial:PMemPtr@30:27<S, void> delegation=alias:void_t@9:27<int S::X::*> trivial
 keys  key=partial:PTtp@49:8<S, Holder<nullptr>> rows=1 unaccounted=0
 keys  key=partial:PTtp@49:8<S, Holder<nullptr>> root[0]=S
 keys  key=partial:PTtp@49:8<S, Holder<nullptr>> root[1]=Holder<nullptr>

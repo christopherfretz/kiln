@@ -1027,7 +1027,8 @@ impl WrittenRefs {
     /// one line `keys  key=<...> rows=<n> unaccounted=<k>[ foreign=<f>]`
     /// (`unaccounted=?` when no account is available), then one line per slot
     /// of its root (`root[<i>]=<text>`, as written: [`Self::write_root_slot`]);
-    /// the blocks sorted by their first line, each once.
+    /// delegation edges and then explanatory account lines. The blocks are
+    /// sorted by their first line, each once.
     pub(super) fn dump_key_blocks(
         &self,
         ast: &crate::Ast,
@@ -1063,8 +1064,9 @@ impl WrittenRefs {
                     Self::write_root_slot(slot, ast, written, &mut body);
                     body.push('\n');
                 }
-                if let Some(count) = k.unaccounted().filter(|&n| n != 0) {
-                    let mut named = 0usize;
+                let incomplete = k.unaccounted().filter(|&n| n != 0);
+                let mut named = 0usize;
+                if incomplete.is_some() {
                     for (entry, _, short) in self.subst_unaccounted_region_entries(ast, id) {
                         let r = self.get(entry);
                         let reason = if short { "reach-short" } else { "silent" };
@@ -1077,21 +1079,27 @@ impl WrittenRefs {
                         );
                         named += 1;
                     }
-                    for &d in self.subst_delegations(id) {
-                        if self.is_delegation_linked(ast, d) {
-                            continue;
-                        }
-                        let _ = write!(body, "keys  {key} unaccounted-delegation=");
-                        Self::write_key_identity(
-                            (d.kind, d.template, d.args, d.parameter()),
-                            ast,
-                            canon,
-                            pos,
-                            &mut body,
-                        );
-                        body.push('\n');
+                }
+                for &d in self.subst_delegations(id) {
+                    let linked = self.is_delegation_linked(ast, d);
+                    let field = if linked { "delegation" } else { "unaccounted-delegation" };
+                    let _ = write!(body, "keys  {key} {field}=");
+                    Self::write_key_identity(
+                        (d.kind, d.template, d.args, d.parameter()),
+                        ast,
+                        canon,
+                        pos,
+                        &mut body,
+                    );
+                    if linked && self.subst_delegation_key(d).is_none() {
+                        body.push_str(" trivial");
+                    }
+                    body.push('\n');
+                    if !linked {
                         named += 1;
                     }
+                }
+                if let Some(count) = incomplete {
                     let misses = self.subst_misses(id);
                     if misses != 0 {
                         let _ = writeln!(body, "keys  {key} unaccounted-misses={misses}");
