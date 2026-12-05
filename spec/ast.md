@@ -10330,7 +10330,8 @@ of its slots is fixed by the key's pattern:
 | kind | slots |
 |---|---|
 | `PartialMatch` | one `Args` slot per written argument of the partial specialization, in order: a written pack group element by element; a pack expansion's slot holds its elements in order, possibly none; a bare non-type template parameter's slot holds the deduced value; any other argument's slot holds the argument as substituted |
-| `Satisfaction`, `DefaultArg`, `Alias` | arrive with their keys |
+| `Alias` | one `Type` slot holding the substituted aliased type (WP-4432: committed when a non-trivial alias template sub-substitution is delegated from an active recording key scope) |
+| `Satisfaction`, `DefaultArg` | arrive with their keys |
 
 What a reader may rely on: a root's nodes are built by the same builders
 as an instantiated body's; the names and calls in them are resolved (no
@@ -10392,7 +10393,11 @@ Over-reporting is acceptable; under-reporting is a defect.
     inference. Each delegation is linked when a committed key with its
     identity exists or when its target's recorded region is provably trivial
     (`linked-trivial`, e.g. `void_t`, `type_identity_t`, `__void_t`,
-    `concept = true`); otherwise it counts as unaccounted.
+    `concept = true`); otherwise it counts as unaccounted. When a non-trivial
+    alias template is delegated from an active recording key scope
+    (`act_on_alias_template_specialization`, WP-4432), it opens and commits a
+    `SubstKind::Alias` key (bypassing `alias_cache` once when previously cached
+    without a key) so the parent delegation links cleanly.
   - **Explicit outer-bound records for member partials.** When an enclosing
     class specialization creates member partial `M`, live qualifying `specs()`
     rows for entries in the written partial's region are captured as explicit

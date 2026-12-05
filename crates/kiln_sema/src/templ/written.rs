@@ -342,6 +342,49 @@ impl Sema<'_, '_> {
         self.templ.tag_keyword_locs.get(&name).copied().unwrap_or(name)
     }
 
+    /// The next occurrence of `key` strictly after `prev` in expansion order
+    /// (before `limit` when valid), or `anchor` when none exists (WP-4433).
+    pub(crate) fn written_loc_after_alignment(
+        &self,
+        key: WrittenKey,
+        anchor: Loc,
+        prev: Loc,
+        limit: Loc,
+    ) -> Loc {
+        let Some(v) = self.templ.written_locs.get(&key) else { return anchor };
+        let start = self.alignment_loc_order(prev);
+        let end = limit.is_valid().then(|| self.alignment_loc_order(limit));
+        v.iter()
+            .copied()
+            .map(|at| (self.alignment_loc_order(at), at))
+            .filter(|(pos, _)| start < *pos && end.as_ref().is_none_or(|end| pos < end))
+            .min()
+            .map_or(anchor, |(_, at)| at)
+    }
+
+    /// Occurrence scope for substituting non-type template parameter `pd`'s
+    /// type: compares locations in expansion order (`WrittenSide::Alignment`)
+    /// so macro-written occurrences across multiple parameters or within one
+    /// parameter each map to their own written entry (WP-4433).
+    pub(crate) fn nttp_written_scope(
+        &self,
+        pd: DeclId,
+        next_pd: Option<DeclId>,
+        anchor: Loc,
+    ) -> WrittenScope {
+        let decl_loc = self.ast.decls.get(pd).loc();
+        if let Some(&begin) = self.ast.decls.cold.begin_loc.get(pd)
+            && self.alignment_loc_order(begin) <= self.alignment_loc_order(decl_loc)
+        {
+            let limit = next_pd
+                .and_then(|n| self.ast.decls.cold.begin_loc.get(n).copied())
+                .filter(|&nb| self.alignment_loc_order(begin) < self.alignment_loc_order(nb))
+                .unwrap_or(Loc::INVALID);
+            return WrittenScope { anchor, side: WrittenSide::Alignment, bound: begin, limit };
+        }
+        WrittenScope { side: WrittenSide::Before, bound: decl_loc, ..WrittenScope::after(anchor) }
+    }
+
     /// The written location of `key` on `scope`'s side of its bound, or
     /// nearest to `anchor` when there is none there (or no scope applies
     /// to `anchor`).

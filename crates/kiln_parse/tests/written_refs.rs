@@ -1469,13 +1469,14 @@ fn keys_off_allocate_nothing_and_keys_on_change_no_dump() {
     assert_eq!(row.count, 0);
 }
 
-/// WP-4245 D1a, D7: end-to-end API check for `subst_region`,
-/// `subst_delegations` (explicit alias delegation record + `linked-trivial`
-/// `void_t`), `subst_outer_bound` (explicit `(entry, enclosing_spec)` record
-/// for member partials), and `SubstKey::unaccounted()`.
+/// WP-4245 D1a, D7 & WP-4432: end-to-end API check for `subst_region`,
+/// `subst_delegations` (explicit alias delegation linked to a committed
+/// `SubstKind::Alias` key + `linked-trivial` `void_t`), `subst_outer_bound`
+/// (explicit `(entry, enclosing_spec)` record for member partials), and
+/// `SubstKey::unaccounted()`.
 #[test]
 fn subst_account_regions_delegations_and_outer_bound_api() {
-    use kiln_ast::written_refs::{RegionPart, SubstKind};
+    use kiln_ast::written_refs::{RegionPart, RootTag, SubstKind};
     let src = "\
 template <class...> using void_t = void;\n\
 template <class T> using A1 = typename T::X;\n\
@@ -1493,22 +1494,40 @@ static_assert(Outer<S1>::PP<S2>::v == 1);\n\
 static_assert(PA<S1>::v == 1);\n";
     with_keys(src, |ast, _sm| {
         let wr = &ast.written_refs;
-        assert_eq!(wr.subst_key_len(), 2);
+        assert_eq!(wr.subst_key_len(), 3);
         let mut saw_member = false;
-        let mut saw_alias = false;
+        let mut saw_partial_alias = false;
+        let mut saw_alias_key = false;
         for (id, k) in wr.subst_keys() {
-            assert_eq!(k.kind, SubstKind::PartialMatch);
             let ob = wr.subst_outer_bound(id);
             let delegs = wr.subst_delegations(id);
             let region: Vec<_> = wr.subst_region(ast, id).collect();
+            if k.kind == SubstKind::Alias {
+                saw_alias_key = true;
+                assert_eq!(k.unaccounted(), Some(0));
+                assert_eq!(region.len(), 1);
+                assert_eq!(region[0].1, RegionPart::AliasType);
+                assert_eq!(wr.subst_rows(id).len(), 1);
+                let root = wr.subst_root(id);
+                assert_eq!(root.len(), 1);
+                assert_eq!(root[0].tag, RootTag::Type);
+                continue;
+            }
+            assert_eq!(k.kind, SubstKind::PartialMatch);
             if ob.is_empty() {
-                saw_alias = true;
-                assert_eq!(k.unaccounted(), Some(1));
+                saw_partial_alias = true;
+                assert_eq!(k.unaccounted(), Some(0));
                 assert!(region.is_empty());
-                // D1a: explicit delegation record naming `A1<S1>`.
+                // D1a + WP-4432: explicit delegation record naming `A1<S1>`,
+                // non-trivial and linked to its committed `SubstKind::Alias` key.
                 assert_eq!(delegs.len(), 1);
                 assert_eq!(delegs[0].kind, SubstKind::Alias);
                 assert!(!wr.is_delegation_trivial(ast, delegs[0]));
+                assert!(wr.is_delegation_linked(ast, delegs[0]));
+                assert!(
+                    wr.subst_key_of(SubstKind::Alias, delegs[0].template, delegs[0].args, 0)
+                        .is_some()
+                );
             } else {
                 saw_member = true;
                 assert_eq!(k.unaccounted(), Some(0));
@@ -1527,7 +1546,7 @@ static_assert(PA<S1>::v == 1);\n";
                 assert!(wr.is_delegation_trivial(ast, delegs[0]));
             }
         }
-        assert!(saw_member && saw_alias);
+        assert!(saw_member && saw_partial_alias && saw_alias_key);
     });
 }
 
@@ -8911,6 +8930,206 @@ static_assert(v_ok<n::S, &f_vp> == 2);
         }
         assert_eq!((ok_entries, nope_entries), (3, 1));
     });
+}
+
+/// WP-4432 + WP-4433:
+/// - WP-4432: an alias template inside a partial-specialization NTTP type
+///   (`EI_t<true, void_t<typename T::X>> *P`, including nested aliases and
+///   aliases already present in `alias_cache` from an earlier top-level use)
+///   commits a linked `SubstKind::Alias` key (`unaccounted == 0`,
+///   `RootTag::Type`), leaving the enclosing `PartialMatch` key with
+///   `unaccounted == 0`. SFINAE-rejected alias NTTPs commit no keys.
+/// - WP-4433: every macro-written NTTP-type occurrence
+///   (`void_t<MX(typename T::X)> *Q, void_t<MX(typename T::X)> *R`, two
+///   occurrences in one NTTP, two separate partial specializations, whole-type
+///   macro NTTPs, and variable-template partials) receives a keyed
+///   `PartialMatch` row for `n::S::X`, with `unaccounted == 0` and full
+///   `specs()` parity between keys off and keys on.
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "pins WP-4432 alias keys/delegations and WP-4433 macro NTTP occurrences"
+)]
+fn partial_spec_nttp_alias_delegation_and_macro_occurrences() {
+    use kiln_ast::written_refs::{REF_DEPENDENT, RootTag, SubstKind};
+
+    let src = "\
+struct Base { struct X { int m; }; };
+namespace n { struct S : Base { struct X { int m; }; }; }
+template <class...> using void_t = void;
+template <bool B, class T = void> struct EI { using type = T; };
+template <class T> struct EI<false, T> {};
+template <bool B, class T = void> using EI_t = typename EI<B, T>::type;
+template <bool B, class T = void> using EI_t2 = EI_t<B, T>;
+#define MX(x) x
+#define MWRAP(x) void_t<x>
+
+// Prime `alias_cache` with `EI_t<true, void>` outside any key scope first.
+EI_t<true, void> *primed = nullptr;
+
+template <class T, void *P> struct WAlias { static constexpr int v = 1; };
+template <class T, EI_t<true, void_t<typename T::X>> *P> struct WAlias<T, P> { static constexpr int v = 2; };
+
+template <class T, void *P> struct WAliasNested { static constexpr int v = 1; };
+template <class T, EI_t2<true, void_t<typename T::X>> *P> struct WAliasNested<T, P> { static constexpr int v = 2; };
+
+template <class T, void *P> struct WAliasFalse { static constexpr int v = 1; };
+template <class T, EI_t<false, void_t<typename T::X>> *P> struct WAliasFalse<T, P> { static constexpr int v = 2; };
+
+template <class T, void *P> constexpr int v_alias = 1;
+template <class T, EI_t<true, void_t<typename T::X>> *P> constexpr int v_alias<T, P> = 2;
+
+template <class T, auto Q, auto R> struct WMacTwo { static constexpr int v = 1; };
+template <class T, void_t<MX(typename T::X)> *Q, void_t<MX(typename T::X)> *R> struct WMacTwo<T, Q, R> { static constexpr int v = 2; };
+
+template <class T, auto P> struct WMacSame { static constexpr int v = 1; };
+template <class T, void_t<MX(typename T::X), MX(typename T::X)> *P> struct WMacSame<T, P> { static constexpr int v = 2; };
+
+template <class T, auto Q> struct WMacA { static constexpr int v = 1; };
+template <class T, void_t<MX(typename T::X)> *Q> struct WMacA<T, Q> { static constexpr int v = 2; };
+
+template <class T, auto R> struct WMacB { static constexpr int v = 1; };
+template <class T, void_t<MX(typename T::X)> *R> struct WMacB<T, R> { static constexpr int v = 2; };
+
+template <class T, auto Q, auto R> struct WMacWhole { static constexpr int v = 1; };
+template <class T, MWRAP(typename T::X) *Q, MWRAP(typename T::X) *R> struct WMacWhole<T, Q, R> { static constexpr int v = 2; };
+
+template <class T, auto Q, auto R> constexpr int v_mac = 1;
+template <class T, void_t<MX(typename T::X)> *Q, void_t<MX(typename T::X)> *R> constexpr int v_mac<T, Q, R> = 2;
+
+static_assert(WAlias<n::S, nullptr>::v == 2);
+static_assert(WAliasNested<n::S, nullptr>::v == 2);
+static_assert(WAliasFalse<n::S, nullptr>::v == 1);
+static_assert(v_alias<n::S, nullptr> == 2);
+static_assert(WMacTwo<n::S, (void *)0, (void *)0>::v == 2);
+static_assert(WMacSame<n::S, (void *)0>::v == 2);
+static_assert(WMacA<n::S, (void *)0>::v == 2);
+static_assert(WMacB<n::S, (void *)0>::v == 2);
+static_assert(WMacWhole<n::S, (void *)0, (void *)0>::v == 2);
+static_assert(v_mac<n::S, (void *)0, (void *)0> == 2);
+";
+    let (ast, sm, dump) = parse_written_refs_keys_parity("wp4432_wp4433.cpp", src);
+    let wr = &ast.written_refs;
+
+    // 10 matching PartialMatch keys (9 test partials + `EI<false, void>`)
+    // + 2 Alias keys (`EI_t<true, void>` and `EI_t2<true, void>`).
+    let partial_keys: Vec<_> =
+        wr.subst_keys().filter(|(_, k)| k.kind == SubstKind::PartialMatch).collect();
+    let alias_keys: Vec<_> = wr.subst_keys().filter(|(_, k)| k.kind == SubstKind::Alias).collect();
+    assert_eq!(partial_keys.len(), 10, "expected 10 PartialMatch keys\n{dump}");
+    assert_eq!(alias_keys.len(), 2, "expected 2 Alias keys (EI_t and EI_t2)\n{dump}");
+
+    // Every committed key (PartialMatch and Alias) must be complete (`unaccounted == 0`).
+    for (kid, k) in wr.subst_keys() {
+        assert_eq!(
+            k.unaccounted(),
+            Some(0),
+            "key {kid:?} ({:?}) had unaccounted={:?}\n{dump}",
+            k.kind,
+            k.unaccounted()
+        );
+        for &d in wr.subst_delegations(kid) {
+            assert!(
+                wr.is_delegation_linked(&ast, d),
+                "key {kid:?} has unlinked delegation {d:?}\n{dump}"
+            );
+        }
+    }
+
+    // Pin the Alias keys: `EI_t` resolves `EI<true, void>::type` (1 row, Type root);
+    // `EI_t2` delegates to `EI_t` (0 rows, Type root, linked non-trivial delegation).
+    let mut saw_ei_t = false;
+    let mut saw_ei_t2 = false;
+    for &(kid, k) in &alias_keys {
+        let tpl_line = line_col(&sm, ast.decls.get(k.template).loc()).0;
+        let root = wr.subst_root(kid);
+        assert_eq!(root.len(), 1, "alias key root len\n{dump}");
+        assert_eq!(root[0].tag, RootTag::Type, "alias key root tag\n{dump}");
+        match tpl_line {
+            6 => {
+                saw_ei_t = true;
+                let rows = wr.subst_rows(kid);
+                assert_eq!(rows.len(), 1, "EI_t should bind `EI<true, void>::type`\n{dump}");
+                let e = rows[0].entity.expect("EI<true, void>::type");
+                assert_eq!(
+                    line_col(&sm, ast.decls.get(e).loc()).0,
+                    4,
+                    "EI::type on line 4\n{dump}"
+                );
+            }
+            7 => {
+                saw_ei_t2 = true;
+                assert!(wr.subst_rows(kid).is_empty(), "EI_t2 delegates to EI_t\n{dump}");
+                let delegs = wr.subst_delegations(kid);
+                assert_eq!(delegs.len(), 1, "EI_t2 delegation\n{dump}");
+                assert_eq!(delegs[0].kind, SubstKind::Alias);
+                assert!(!wr.is_delegation_trivial(&ast, delegs[0]));
+                assert!(wr.is_delegation_linked(&ast, delegs[0]));
+            }
+            other => panic!("unexpected alias key template line {other}\n{dump}"),
+        }
+    }
+    assert!(saw_ei_t && saw_ei_t2, "expected both EI_t and EI_t2 alias keys\n{dump}");
+
+    // Pin every `T::X` occurrence across all alias and macro NTTP partial specs.
+    let mut keyed_counts: std::collections::BTreeMap<u32, usize> =
+        std::collections::BTreeMap::new();
+    let mut false_alias_entries = 0usize;
+    for (id, r) in wr.iter() {
+        if r.flags & REF_DEPENDENT == 0 {
+            continue;
+        }
+        let line = line_col(&sm, r.range.lo).0;
+        if line == 6 {
+            // `typename EI<B, T>::type` inside `EI_t` is keyed under `SubstKind::Alias`.
+            let rows: Vec<_> = wr.subst_rows_of(id).collect();
+            assert_eq!(rows.len(), 1, "line 6 EI::type row\n{dump}");
+            assert_eq!(wr.subst_key(rows[0].0).kind, SubstKind::Alias);
+            continue;
+        }
+        let rows: Vec<_> = wr.subst_rows_of(id).collect();
+        if line == 21 {
+            // SFINAE-rejected `EI_t<false, void_t<typename T::X>>` commits no key.
+            false_alias_entries += 1;
+            assert!(
+                rows.is_empty(),
+                "line 21 SFINAE-rejected partial must have no keyed rows\n{dump}"
+            );
+            continue;
+        }
+        assert_eq!(
+            rows.len(),
+            1,
+            "line {line}: expected 1 PartialMatch row for occurrence {id:?}, got {rows:?}\n{dump}"
+        );
+        let (kid, row) = rows[0];
+        assert_eq!(
+            wr.subst_key(kid).kind,
+            SubstKind::PartialMatch,
+            "line {line}: expected PartialMatch key\n{dump}"
+        );
+        let e = row.entity.expect("resolved n::S::X");
+        assert_eq!(
+            line_col(&sm, ast.decls.get(e).loc()).0,
+            2,
+            "line {line}: expected n::S::X (line 2)\n{dump}"
+        );
+        *keyed_counts.entry(line).or_default() += 1;
+    }
+    assert_eq!(false_alias_entries, 1);
+    // Single-occurrence lines: 15 (WAlias), 18 (WAliasNested), 24 (v_alias),
+    // 33 (WMacA), 36 (WMacB).
+    // Two-occurrence lines: 27 (WMacTwo Q+R), 30 (WMacSame), 39 (WMacWhole Q+R),
+    // 42 (v_mac Q+R).
+    for (line, want) in
+        [(15, 1), (18, 1), (24, 1), (27, 2), (30, 2), (33, 1), (36, 1), (39, 2), (42, 2)]
+    {
+        assert_eq!(
+            keyed_counts.get(&line).copied().unwrap_or(0),
+            want,
+            "line {line}: expected {want} keyed T::X occurrence(s), counts={keyed_counts:?}\n{dump}"
+        );
+    }
 }
 
 const WP4255_TTP_SRC: &str = "\

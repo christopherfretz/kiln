@@ -1,8 +1,9 @@
-// WP-4245 §4, D1a, D9: delegations to non-trivial alias templates (including
-// nested aliases), concepts, and default template arguments are persisted on
-// the key and count as unaccounted until their own key stages land; trivial
-// targets (`void_t`, `type_identity_t`, `concept = true`, trivial defaults)
-// are `linked-trivial` (`unaccounted=0`).
+// WP-4245 §4, D1a, D9 & WP-4432: delegations to non-trivial alias templates
+// (including nested aliases) commit linked `SubstKind::Alias` keys
+// (`unaccounted=0`); concepts and default template arguments remain persisted
+// on the key as unaccounted until their own key stages land; trivial targets
+// (`void_t`, `type_identity_t`, `concept = true`, trivial defaults) are
+// `linked-trivial` (`unaccounted=0`).
 //@ written-refs: subst-account-delegations.refs
 //@ args: -fkiln-written-ref-keys
 //@ std: c++20

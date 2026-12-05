@@ -313,7 +313,6 @@ impl Sema<'_, '_> {
         poi: Loc,
     ) -> bool {
         use crate::templ::pack::{Expansion, type_pattern};
-        use crate::templ::written::{WrittenScope, WrittenSide};
 
         for (j, (&pd, &a)) in params.iter().zip(deduced).enumerate() {
             if self.kind_of(pd) != DeclKind::NonTypeTemplateParm {
@@ -336,20 +335,7 @@ impl Sema<'_, '_> {
                 continue;
             }
             let prior = &deduced[..j];
-            let decl_loc = self.ast.decls.get(pd).loc();
-            let scope = match self.ast.decls.cold.begin_loc.get(pd) {
-                Some(&begin) if begin <= decl_loc => WrittenScope {
-                    anchor: poi,
-                    side: WrittenSide::After,
-                    bound: begin,
-                    limit: Loc::INVALID,
-                },
-                _ => WrittenScope {
-                    side: WrittenSide::Before,
-                    bound: decl_loc,
-                    ..WrittenScope::after(poi)
-                },
-            };
+            let scope = self.nttp_written_scope(pd, params.get(j + 1).copied(), poi);
             if self.is_pack_decl(pd)
                 && let Some(pattern) = type_pattern(self, pty)
             {
