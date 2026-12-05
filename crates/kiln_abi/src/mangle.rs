@@ -4634,6 +4634,9 @@ impl<'a, 'b> Mangler<'a, 'b> {
     ///   - Otherwise (`top` itself is instantiation-dependent non-dependent,
     ///     e.g. `void_t<T::X>*` or `void(*)() noexcept(N)` in C++14), `top`
     ///     occupies a non-matching substitution slot (`Sub::Opaque`).
+    ///
+    /// A retained written exception type also uses `Sub::Type(top)`, so
+    /// repeated dependent dynamic exception specifications substitute.
     fn normalize_ty(&self, q: QualType) -> (QualType, Sub, bool) {
         let types = &self.ast.types;
         let qf = types.flags(q.ty());
@@ -4660,7 +4663,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
         let tf = types.flags(top.ty());
         let top_inst_only =
             tf.contains(TypeFlags::INSTANTIATION_DEPENDENT) && !tf.contains(TypeFlags::DEPENDENT);
-        if !top_inst_only && !written_exception {
+        if written_exception || !top_inst_only {
             return (top, Sub::Type(top), true);
         }
         (top, Sub::Opaque, true)
@@ -5205,6 +5208,12 @@ impl<'a, 'b> Mangler<'a, 'b> {
             return;
         }
         if let TypeView::Function(p) = ast.types.view(pointee.ty()) {
+            // A retained written exception type shares the normal type
+            // substitution, including across member and free pointers.
+            if matches!(self.normalize_ty(pointee), (_, Sub::Type(_), true)) {
+                self.ty(pointee);
+                return;
+            }
             // Clang `mangleType(const MemberPointerType *)`: when the pointee
             // is directly a `FunctionProtoType` (the canonical form), emit the
             // function type directly without looking up substitutions and push
