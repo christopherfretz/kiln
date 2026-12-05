@@ -480,7 +480,18 @@ impl Sema<'_, '_> {
     pub(crate) fn nttp_placeholder_matches(&mut self, pt: QualType, at: QualType) -> bool {
         let pt = crate::conv::strip_cv(self, pt);
         if self.contains_undeduced_auto(pt) {
-            let Some(deduced) = self.deduce_match_exact_exc(pt, at) else { return false };
+            let deduced = if self.clang_compat < 22
+                && self.is_auto_forwarding_reference(pt)
+                && matches!(self.ast.types.canonical_view(at), TypeView::LValueRef(_))
+            {
+                // Clang 19 treats the argument's lvalue reference as the
+                // type deduced for `auto` in `auto &&`. Clang 22 compares
+                // the reference constructors when deducing from a type.
+                at
+            } else {
+                let Some(deduced) = self.deduce_match_exact_exc(pt, at) else { return false };
+                deduced
+            };
             // A bare `C auto` parameter has its immediately-declared constraint
             // attached by `attach_nttp_type_constraint` and checked by
             // `partial_constraints_ok`; any other constrained placeholder

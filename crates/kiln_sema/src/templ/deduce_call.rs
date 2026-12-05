@@ -1259,6 +1259,14 @@ impl Sema<'_, '_> {
         // from a template-id's argument of another type (clang
         // `ConvertDeducedTemplateArgument`).
         if let Some((at, pt)) = d.nttp_mismatch {
+            if self.clang_compat >= 22
+                && self.is_auto_forwarding_reference(pt)
+                && matches!(self.ast.types.canonical_view(at), TypeView::LValueRef(_))
+            {
+                d.info.first = Some(TemplateArg::ty(pt));
+                d.info.second = Some(TemplateArg::ty(at));
+                return Err(DeductionFailure::new(Tdk::NonDeducedMismatch, d));
+            }
             let (x, y) = self.ty_diff(at, pt);
             let diag = self.diag(DiagId::sema_deduced_nttp_type_mismatch, loc).arg(x).arg(y);
             let mut f = DeductionFailure::new(Tdk::SubstitutionFailure, d);
