@@ -6041,10 +6041,10 @@ formed it:
     (`check_deduced_partial_nttp_types`, `templ/order.rs`), it uses
     `nttp_written_scope` (`templ/written.rs`, WP-4433): when the
     parameter's decl-specifiers' start is recorded and comes no later
-    than its name, the scope is `WrittenSide::Alignment` from that
-    start, bounded by the next parameter's start when there is one.
-    Alignment compares locations in expansion order
-    (`alignment_loc_order`), not by raw `Loc`, so every macro-written
+    than its name, the scope is `WrittenSide::Expansion { include_end:
+    false }` from that start, bounded (exclusive) by the next parameter's
+    start when there is one. The scope compares locations in expansion
+    order (`expansion_loc_order`), not by raw `Loc`, so every macro-written
     occurrence (`void_t<MX(typename T::X)> *Q, void_t<MX(typename
     T::X)> *R`, or two within one parameter's type) maps to its own
     written entry and gets its partial-specialization key (the NTTP-type

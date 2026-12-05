@@ -6,7 +6,8 @@
 use kiln_ast::decl::DeclKind;
 use kiln_ast::ids::{ArgListId, TemplateNameId};
 use kiln_ast::types::{ArgView, TemplateArg, TemplateName, TypeFlags, TypeView};
-use kiln_ast::{DeclId, ExprId, QualType};
+use kiln_ast::written_refs::{RootSlot, SubstDelegation, SubstKind};
+use kiln_ast::{DeclId, ExprId, QualType, RawId};
 use kiln_diag::DiagId;
 use kiln_oven::EvalContext;
 use kiln_source::{Loc, Span};
@@ -188,23 +189,25 @@ impl Sema<'_, '_> {
         self.ast.types.arg_list(&out)
     }
 
-    /// Where the default of template parameter `p` of `tmpl` was written
-    /// when `p` inherits it from an earlier declaration (the `=` of the
-    /// parameter at `p`'s position there), for the occurrence scope of
-    /// the per-specialization table only (`None` with it off).
-    fn inherited_default_loc(&self, tmpl: DeclId, p: DeclId) -> Option<Loc> {
+    /// The parameter that supplies the default, including defaults inherited
+    /// from an earlier redeclaration. Its written `=` bounds occurrences.
+    fn written_default_param(&self, tmpl: DeclId, p: DeclId) -> DeclId {
         if self.templ.default_locs.contains_key(&p) || !self.ast.written_refs.has_pattern_nodes() {
-            return None;
+            return p;
         }
-        let pat = self.pattern_of(tmpl)?;
+        let Some(pat) = self.pattern_of(tmpl) else { return p };
         let lists: Vec<Vec<DeclId>> = self
             .ast
             .redecls_of(pat)
             .filter_map(|x| self.ast.described_template(x))
             .map(|x| self.template_params(x))
             .collect();
-        let i = lists.iter().find_map(|l| l.iter().position(|&x| x == p))?;
-        lists.iter().find_map(|l| l.get(i).and_then(|o| self.templ.default_locs.get(o).copied()))
+        let Some(i) = lists.iter().find_map(|l| l.iter().position(|&x| x == p)) else { return p };
+        lists
+            .iter()
+            .filter_map(|l| l.get(i).copied())
+            .find(|o| self.templ.default_locs.contains_key(o))
+            .unwrap_or(p)
     }
 
     /// The parameters of template `tmpl`, in order.
@@ -2411,27 +2414,36 @@ impl Sema<'_, '_> {
         // Its occurrences are after the `=` of the declaration that wrote
         // it, also when `p` inherits it (the occurrence scope only;
         // diagnostics keep `at`).
-        let written_at =
-            dependent.then(|| self.inherited_default_loc(tmpl, p)).flatten().unwrap_or(at);
+        let source = if dependent { self.written_default_param(tmpl, p) } else { p };
+        let written_at = self.templ.default_locs.get(&source).copied().unwrap_or(at);
+        let mut default_key = None;
         let a = if dependent {
-            if !self.key_scopes.scopes.is_empty()
-                && !prior.iter().any(|&x| {
-                    self.ast.types.arg_flags(x).intersects(TypeFlags::DEPENDENT_INSTANTIATION)
-                })
+            let so_far = self.ast.types.arg_list(prior);
+            let delegation = if self.written_key_scope().is_some()
+                && !self
+                    .ast
+                    .types
+                    .arg_list_flags(so_far)
+                    .intersects(TypeFlags::DEPENDENT_INSTANTIATION)
             {
-                let so_far = self.ast.types.arg_list(prior);
-                let canon = self.ast.types.canonical_args(so_far);
-                self.key_scope_delegate(
-                    kiln_ast::written_refs::SubstKind::DefaultArg,
-                    self.ast.first(tmpl),
-                    canon,
-                    kiln_ast::RawId::raw(p),
-                );
-            }
+                let d = SubstDelegation {
+                    kind: SubstKind::DefaultArg,
+                    template: self.ast.first(tmpl),
+                    args: self.ast.types.canonical_args(so_far),
+                    extra: p.raw(),
+                };
+                self.key_scope_delegate(d.kind, d.template, d.args, d.extra);
+                (!self.ast.written_refs.is_delegation_linked(&self.ast, d)).then_some(d)
+            } else {
+                None
+            };
             if !self.push_inst_frame(FrameKind::DefaultTemplateArg, p, tmpl, loc) {
                 return Err(());
             }
-            let so_far = self.ast.types.arg_list(prior);
+            if let Some(d) = delegation {
+                default_key = self
+                    .key_scope_open_with_region(d.kind, d.template, source, d.args, d.extra, None);
+            }
             self.set_frame_args(so_far);
             let args = self.prior_levels(tmpl, depth, prior);
             // A declarator error names the parameter, at the default's
@@ -2493,8 +2505,12 @@ impl Sema<'_, '_> {
                     }
                     res
                 });
+                self.finish_default_arg_key(default_key, r);
                 self.pop_inst_frame();
                 return r;
+            }
+            if r.is_err() {
+                self.finish_default_arg_key(default_key, r);
             }
             // Substituted: the instantiation frame ends here (clang
             // `SubstDefaultTemplateArgument`).
@@ -2510,7 +2526,11 @@ impl Sema<'_, '_> {
         if let Some(r_angle) = checking
             && !self.push_inst_frame(FrameKind::DefaultArgChecking, p, tmpl, r_angle)
         {
+            self.finish_default_arg_key(default_key, Err(()));
             return Err(());
+        }
+        if let Some(id) = default_key {
+            self.key_scope_transfer_to_frame(id);
         }
         let cap_expr = match a.view() {
             ArgView::Expr { expr, .. } => Some(expr),
@@ -2521,6 +2541,7 @@ impl Sema<'_, '_> {
             self.nttp_resolve.capture.push(crate::templ::NttpCapture::for_expr(expr, inst_depth));
         }
         let r = self.check_template_arg(tmpl, depth, p, a, at, prior);
+        self.finish_default_arg_key(default_key, r);
         if checking.is_some() {
             self.pop_inst_frame();
         }
@@ -2542,6 +2563,21 @@ impl Sema<'_, '_> {
             }
         }
         r
+    }
+
+    fn finish_default_arg_key(
+        &mut self,
+        key: Option<crate::written_keys::KeyScopeId>,
+        result: Result<TemplateArg, ()>,
+    ) {
+        let Some(key) = key else { return };
+        if let Ok(arg) = result
+            && self.key_scope_records(key)
+        {
+            let args = self.ast.types.arg_list(&[arg]);
+            self.key_scope_set_root(key, &[RootSlot::args(args)]);
+        }
+        let _ = self.key_scope_close(key, result.is_ok());
     }
 
     /// Whether the pattern parameter where `p`'s default argument was written

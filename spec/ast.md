@@ -10062,22 +10062,23 @@ non-`PartialOrderingTtp` frame is `FrameKind::PartialSpecDeduction` for
 Class and variable partial specializations substitute their written
 argument list with an occurrence scope bounded by the template-id
 (WP-4193). The substitution consumes repeated occurrences of an
-interned dependent type in written order, including types written
-inside expression arguments. A spelling in the body, base list or
-requires-clause cannot supply an argument's row. The
+interned dependent type in token expansion order, including types written
+inside expression arguments or supplied by a macro body or argument
+(WP-4456). Each copy of a repeated macro argument has its own
+occurrence. A spelling in the body, base list or requires-clause cannot
+supply an argument's row. The
 scope leaves the key's argument roots and the body's separate
 `specs()` rows intact. PCH snapshots and declaration images carry
 the bound when the producer records written references; a missing
 occurrence still yields the §18.9.1 miss when the match succeeds.
 
-Where each kind's scope opens and closes (stage 1 opens `PartialMatch`
-only):
+Where each kind's scope opens and closes:
 
 | kind | open | completed |
 |---|---|---|
 | `PartialMatch` | after the deduced arguments are set in `deduce_partial` (`templ/order.rs`), before `check_deduced_template_template_args`, `check_deduced_partial_nttp_types`, and `partial_args_match` | the deduced template-template parameter checks, non-type parameter type checks, and substituted arguments match the specialization's with no substitution failure, and the partial's constraints are satisfied |
 | `Satisfaction` | after the check's arguments are set in `satisfy` (`templ/concepts/sat.rs`), not for dependent levels, a partly failed parameter mapping or a translation-unit entity | the check produced an answer, satisfied or not |
-| `DefaultArg` | after the prior arguments are set in `default_template_arg_in` (`templ/args.rs`) | substituted, and converted where the site checks |
+| `DefaultArg` | in `default_template_arg_in` (`templ/args.rs`), when an active key delegates a non-trivial dependent default with concrete prior arguments | substituted and converted |
 | `Alias` | after the alias template's frame is pushed in `alias_template_type` (`templ/class.rs`), arguments not dependent | the type-id substituted |
 
 #### 18.14.4 Row order
@@ -10331,7 +10332,8 @@ of its slots is fixed by the key's pattern:
 |---|---|
 | `PartialMatch` | one `Args` slot per written argument of the partial specialization, in order: a written pack group element by element; a pack expansion's slot holds its elements in order, possibly none; a bare non-type template parameter's slot holds the deduced value; any other argument's slot holds the argument as substituted |
 | `Alias` | one `Type` slot holding the substituted aliased type (WP-4432: committed when a non-trivial alias template sub-substitution is delegated from an active recording key scope) |
-| `Satisfaction`, `DefaultArg` | arrive with their keys |
+| `DefaultArg` | one `Args` slot holding the substituted and converted argument (WP-4465) |
+| `Satisfaction` | arrives with its key |
 
 What a reader may rely on: a root's nodes are built by the same builders
 as an instantiated body's; the names and calls in them are resolved (no
@@ -10398,6 +10400,10 @@ Over-reporting is acceptable; under-reporting is a defect.
     (`act_on_alias_template_specialization`, WP-4432), it opens and commits a
     `SubstKind::Alias` key (bypassing `alias_cache` once when previously cached
     without a key) so the parent delegation links cleanly.
+    A delegated dependent default similarly commits a `SubstKind::DefaultArg`
+    key after successful substitution and argument checking (WP-4465).
+    Inherited defaults account for the region of the parameter that wrote
+    the default.
   - **Explicit outer-bound records for member partials.** When an enclosing
     class specialization creates member partial `M`, live qualifying `specs()`
     rows for entries in the written partial's region are captured as explicit
@@ -10412,7 +10418,11 @@ Over-reporting is acceptable; under-reporting is a defect.
   differential verifier independently recomputes committed key accounts from
   committed tables and checks invariants 1–3. The hidden driver flag
   `-fkiln-dump-written-ref-census` and `cargo xtask written-refs census`
-  aggregate completeness counts by kind, role, and reason against tracked
+  aggregate completeness counts by kind, role, and reason. The normal
+  written-reference dump names unaccounted region entries by location,
+  role, and spelling, and unlinked delegations by target key (WP-4465).
+  A count with no recorded occurrence is shown as misses or other.
+  The census compares counts against tracked
   baselines in `tests/written_refs_census/` (after WP-4255 and WP-4256,
   `tests/written_refs_census/conformance-written-refs.txt` records
   `files=246`, `kind=partial keys=93 complete=85 no-account=0`,
