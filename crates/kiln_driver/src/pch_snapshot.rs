@@ -514,6 +514,10 @@ const USED_MARKING_POLICY: &str = "2";
 const ALIAS_NTTP_CONVERSIONS: &str = "dependent alias parameter conversions";
 const ALIAS_NTTP_CONVERSIONS_POLICY: &str = "3";
 
+/// The producer accounts for alias NTTP types and template-template heads.
+const ALIAS_NTTP_ACCOUNTING: &str = "alias NTTP type accounting";
+const ALIAS_NTTP_ACCOUNTING_POLICY: &str = "2";
+
 /// [`identity`] and the search list it describes.
 fn identity_and_list(
     args: &Args,
@@ -529,6 +533,7 @@ fn identity_and_list(
     add(WRITTEN_TYPE_PATTERNS, WRITTEN_TYPE_PATTERNS_POLICY.to_owned());
     add(USED_MARKING, USED_MARKING_POLICY.to_owned());
     add(ALIAS_NTTP_CONVERSIONS, ALIAS_NTTP_CONVERSIONS_POLICY.to_owned());
+    add(ALIAS_NTTP_ACCOUNTING, ALIAS_NTTP_ACCOUNTING_POLICY.to_owned());
     add("kiln build", format!("kiln {} {}", bmi::KILN_VERSION, bmi::kiln_sha()));
     // The job's working directory (spec/driver.md "Working directory").
     add(WORKING_DIRECTORY, args.work_dir.current().unwrap_or_default().display().to_string());
@@ -1058,6 +1063,9 @@ fn snapshot_head(
             Refusal::configuration("dependent alias parameter conversions differ"),
             false,
         ));
+    }
+    if component(&id, ALIAS_NTTP_ACCOUNTING) != Some(ALIAS_NTTP_ACCOUNTING_POLICY) {
+        return Err((Refusal::configuration("alias NTTP type accounting differs"), false));
     }
     let lookups: kiln_pp::LookupLog = r.get().map_err(decode)?;
     // WP-1396: a damaged log is a section that cannot be read (`-v`

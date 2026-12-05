@@ -1,0 +1,60 @@
+8:36-8:37  expr  'N' -> N@8:14 in=wv@8:31
+8:34-8:35  template  'W' -> W@6:24 in=wv@8:31
+8:31-8:33  spec-target  'wv' -> wv@7:33 in=wv@8:31
+8:42-8:43  expr  'N' -> N@8:14 in=wv@8:31
+9:19-9:20  type  'T' -> T@9:16 in=mk@9:21
+15:28-15:29  expr  'g' -> (dependent) in=AD@15:53 def=2+adl
+15:28-15:29  expr  'g' def=g@10:6
+15:28-15:29  expr  'g' def=g@12:5
+15:28-15:29  expr  'g' -> g@12:5 spec=AD@15:53 adl-ns= routes=ord(::->g@12:5)
+15:33-15:34  type  'T' -> T@15:16 in=AD@15:53
+15:30-15:32  expr  'mk' -> (dependent) in=AD@15:53 def=1+adl
+15:30-15:32  expr  'mk' def=mk@9:21
+15:30-15:32  expr  'mk' -> mk<int>@9:21 found=mk@9:21 spec=AD@15:53 adl-ns= routes=ord(::->mk@9:21)
+15:67-15:68  expr  'N' -> N@15:40 in=AD@15:53
+15:58-15:59  template  'W' -> W@6:24 in=AD@15:53
+16:39-16:40  type  'T' -> T@16:16 in=KAD@16:27
+16:36-16:38  template  'AD' -> AD@15:53 in=KAD@16:27
+16:33-16:35  expr  'wv' -> wv@7:33 in=KAD@16:27
+16:43-16:45  operator  '==' -> (dependent) in=KAD@16:27 search=operator==:unqualified+per-instantiation(member,member-rev,adl,ne-search) def=0+adl
+16:43-16:45  operator  '==' -> (builtin) spec=KAD@16:27 how=builtin routes=none
+16:43-16:45  operator  '==' -> (builtin) key=sat:KAD@16:27<int> how=builtin routes=none
+17:40-17:41  type  'T' -> T@17:16 in=KADx@17:27
+17:37-17:39  template  'AD' -> AD@15:53 in=KADx@17:27
+17:34-17:36  expr  'wv' -> wv@7:33 in=KADx@17:27
+17:47-17:49  operator  '==' -> (dependent) in=KADx@17:27 search=operator==:unqualified+per-instantiation(member,member-rev,adl,ne-search) def=0+adl
+17:47-17:49  operator  '==' -> (builtin) spec=KADx@17:27 how=builtin routes=none
+17:47-17:49  operator  '==' -> (builtin) key=sat:KADx@17:27<int> how=builtin routes=none
+18:42-18:43  type  'T' -> T@18:16 in=Plain@18:25
+18:33-18:34  template  'W' -> W@6:24 in=Plain@18:25
+19:46-19:47  type  'T' -> T@19:16 in=Control@19:27
+19:40-19:45  template  'Plain' -> Plain@18:25 in=Control@19:27
+19:37-19:39  expr  'wv' -> wv@7:33 in=Control@19:27
+19:50-19:52  operator  '==' -> (dependent) in=Control@19:27 search=operator==:unqualified+per-instantiation(member,member-rev,adl,ne-search) def=0+adl
+19:50-19:52  operator  '==' -> (builtin) spec=Control@19:27 how=builtin routes=none
+19:50-19:52  operator  '==' -> (builtin) key=sat:Control@19:27<int> how=builtin routes=none
+22:15-22:18  concept  'KAD' -> KAD@16:27 in=static_assert@22:1
+22:27-22:31  concept  'KADx' -> KADx@17:27 in=static_assert@22:1
+26:15-26:22  concept  'Control' -> Control@19:27 in=static_assert@26:1
+keys  key=alias:AD@15:53<int, 0> rows=0 unaccounted=2
+keys  key=alias:AD@15:53<int, 0> root[0]=W<sizeof (0)>
+keys  key=alias:AD@15:53<int, 0> unaccounted-silent=15:28 expr 'g'
+keys  key=alias:AD@15:53<int, 0> unaccounted-silent=15:30 expr 'mk'
+keys  key=alias:Plain@18:25<int> rows=0 unaccounted=0
+keys  key=alias:Plain@18:25<int> root[0]=W<sizeof(int)>
+keys  key=partial:wv@8:31<W<4>> rows=0 unaccounted=0
+keys  key=partial:wv@8:31<W<4>> root[0]=W<4>
+keys  key=partial:wv@8:31<W<4>> root[1]=-
+keys  key=sat:Control@19:27<int> rows=1 unaccounted=0
+keys  key=sat:Control@19:27<int> root[0]=wv<Plain<int>> == sizeof(int)
+keys  key=sat:KAD@16:27<int> rows=1 unaccounted=1
+keys  key=sat:KAD@16:27<int> root[0]=wv<AD<int>> == sizeof(int)
+keys  key=sat:KAD@16:27<int> unaccounted-misses=1
+keys  key=sat:KADx@17:27<int> rows=1 unaccounted=1
+keys  key=sat:KADx@17:27<int> root[0]=wv<AD<int, 0>> == sizeof(int)
+keys  key=sat:KADx@17:27<int> unaccounted-misses=1
+token-less  15:60  builtin-conversion -> (builtin) in=AD@15:53 spec=AD@15:53 how=builtin
+token-less  16:33  builtin-conversion -> (builtin) in=KAD@16:27 spec=KAD@16:27 how=builtin
+token-less  17:34  builtin-conversion -> (builtin) in=KADx@17:27 spec=KADx@17:27 how=builtin
+token-less  18:35  builtin-conversion -> (builtin) in=Plain@18:25 spec=Plain@18:25 how=builtin
+token-less  19:37  builtin-conversion -> (builtin) in=Control@19:27 spec=Control@19:27 how=builtin
