@@ -11833,26 +11833,85 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// A using-declaration can expose a class without changing where it
+    /// belongs. A qualified class definition needs a corresponding
+    /// declaration in the nominated namespace or its inline set
+    /// ([class.pre]/3, [basic.scope.scope]/7, [namespace.udecl]/2).
+    /// Returns the eligible candidates when a using-shadow was excluded.
+    fn class_definition_using_candidates(
+        &self,
+        q: DeclId,
+        n: Symbol,
+        templ: bool,
+    ) -> Option<Vec<DeclId>> {
+        if !matches!(self.kind_of(q), DeclKind::Namespace | DeclKind::TranslationUnit) {
+            return None;
+        }
+        let kind = if templ { LookupKind::All } else { LookupKind::Tag };
+        let found = self.lookup_in(q, n, kind);
+        if found.decls == found.found {
+            return None;
+        }
+        let mut excluded = false;
+        let mut candidates = Vec::new();
+        for (d, found) in found.decls.into_iter().zip(found.found) {
+            let candidate = if templ {
+                if self.kind_of(d) != DeclKind::ClassTemplate {
+                    continue;
+                }
+                let Some(pattern) = self.pattern_of(d) else { continue };
+                self.ast.latest(pattern)
+            } else {
+                d
+            };
+            if self.ast.shadow_using(found).is_some()
+                && self.ast.decls.record(candidate).is_some()
+                && !self.class_nominable_in_namespace(candidate, q)
+            {
+                excluded = true;
+            } else {
+                candidates.push(candidate);
+            }
+        }
+        excluded.then_some(candidates)
+    }
+
+    fn class_nominable_in_namespace(&self, class: DeclId, q: DeclId) -> bool {
+        let primary = |c| self.ast.primary_context(self.ast.redecl_context(c));
+        let q = primary(q);
+        let owner = self.ast.decls.get(self.ast.first(class)).ctx().map(primary);
+        std::iter::successors(owner, |&ns| {
+            if self.ast.is_inline_namespace(ns) {
+                self.ast.decls.get(ns).ctx().map(primary)
+            } else {
+                None
+            }
+        })
+        .take(10_000)
+        .any(|ns| ns == q)
+    }
+
     /// The declarations a tag named `n` may refer to or redeclare
     /// ([dcl.type.elab]/2-3); `templ` when it has a template head
     /// ([temp.class]: it redeclares the template's latest pattern).
+    /// `None` means a definition through a using-declaration was diagnosed.
     fn tag_redecl_lookup(
         &mut self,
         n: Symbol,
         qualifier: Option<DeclId>,
         use_: TagUse,
         templ: bool,
-        opaque_enum: bool,
+        (is_enum, opaque_enum): (bool, bool),
         (nloc, friend_via): (Loc, Option<&mut Option<DeclId>>),
-    ) -> Vec<DeclId> {
+    ) -> Option<Vec<DeclId>> {
         // C23 6.2.1p4: in a parameter list, a declaration redeclares only
         // a tag of that list; a reference finds it first.
         if qualifier.is_none() && self.c_in_proto_tag_scope() {
             if let Some(d) = self.c_proto_tag(n) {
-                return vec![d];
+                return Some(vec![d]);
             }
             if use_ != TagUse::Reference {
-                return Vec::new();
+                return Some(Vec::new());
             }
         }
         if use_ != TagUse::Reference
@@ -11860,8 +11919,22 @@ impl Sema<'_, '_> {
         {
             let kind = if templ { LookupKind::All } else { LookupKind::Tag };
             self.note_qualified_redecl_walk(q, DeclName::ident(n), kind, nloc);
+            if !is_enum
+                && use_ == TagUse::Definition
+                && let Some(candidates) = self.class_definition_using_candidates(q, n, templ)
+            {
+                if candidates.is_empty() {
+                    let diag = self
+                        .diag(DiagId::sema_member_def_no_match, nloc)
+                        .arg(sym_str(self, n))
+                        .arg(self.qualifier_desc(q));
+                    self.emit(diag);
+                    return None;
+                }
+                return Some(candidates);
+            }
         }
-        match (qualifier, use_) {
+        Some(match (qualifier, use_) {
             (None, _) if templ => self
                 .lookup_current_scope(n)
                 .into_iter()
@@ -11930,7 +12003,7 @@ impl Sema<'_, '_> {
                 .into_iter()
                 .filter(|&d| is_tag_kind(self.ast.decls.get(d).kind()))
                 .collect(),
-        }
+        })
     }
 
     fn records_elaborated_use(&self) -> bool {
@@ -12408,17 +12481,20 @@ impl Sema<'_, '_> {
                 && !class_shadow
                 && self.diagnose_tag_ref_template_param(n, nloc);
             let found = if class_shadow || param_shadow {
-                Vec::new()
+                Some(Vec::new())
             } else {
                 self.tag_redecl_lookup(
                     n,
                     qualifier,
                     use_,
                     head.is_some(),
-                    opaque_enum,
+                    (is_enum, opaque_enum),
                     (nloc, friend_via),
                 )
             };
+            let rejected_using = found.is_none();
+            conflict |= rejected_using;
+            let found = found.unwrap_or_default();
             if found.is_empty() && qualifier.is_none() && !self.c_in_proto_tag_scope() {
                 conflict = self.diagnose_tag_kind_conflict(
                     keyword,
@@ -12563,7 +12639,9 @@ impl Sema<'_, '_> {
                         self.module_merge_hidden_redecl(p);
                     }
                 }
-            } else if let Some(q) = qualifier {
+            } else if let Some(q) = qualifier
+                && !rejected_using
+            {
                 let o = match use_ {
                     TagUse::Reference => self.lookup_qualified(q, n, LookupKind::Nested).decls,
                     _ => Vec::new(),
