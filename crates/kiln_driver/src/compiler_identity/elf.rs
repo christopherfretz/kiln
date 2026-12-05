@@ -53,10 +53,20 @@ pub(super) fn inspect(path: &Path) -> Result<Driver, UnknownReason> {
     gcc_driver_data(&data, expected).ok_or(UnknownReason::UnrecognizedDriver)
 }
 
+// Diagnostic formats only the GCC driver (gcc.cc) prints. Each is passed by
+// pointer to a printf-style function, so it stays a whole NUL-terminated
+// string in `.rodata` on every target. Strings that the driver copies with a
+// known length, such as `COLLECT_GCC=`, are not evidence: x86-64 GCC inlines
+// those copies as immediates and unterminated vector loads.
+const GCC_DRIVER_FORMATS: [&[u8]; 4] = [
+    b"gcc version %s %s\n",
+    b"gcc driver version %s %sexecuting gcc version %s\n",
+    b"Configured with: %s\n",
+    b"Thread model: %s\n",
+];
+
 fn gcc_driver_data(data: &[u8], expected: Option<u32>) -> Option<Driver> {
-    let mut collect_gcc = false;
-    let mut collect_options = false;
-    let mut version_banner = false;
+    let mut found = [false; GCC_DRIVER_FORMATS.len()];
     let mut read_version_next = false;
     let mut version = None;
     for string in data.split(|&byte| byte == 0).filter(|s| !s.is_empty()) {
@@ -65,17 +75,15 @@ fn gcc_driver_data(data: &[u8], expected: Option<u32>) -> Option<Driver> {
                 Some(version_triplet(string).filter(|&(major, _, _)| expected == Some(major)));
             read_version_next = false;
         }
-        match string {
-            b"COLLECT_GCC=" => collect_gcc = true,
-            b"COLLECT_GCC_OPTIONS=" => collect_options = true,
-            b"gcc version %s %s\n" => version_banner = true,
+        if let Some(index) = GCC_DRIVER_FORMATS.iter().position(|&format| format == string) {
+            found[index] = true;
+        } else if string == b"%s %s%s\n" && version.is_none() && expected.is_some() {
             // GCC builds can place the version immediately after this
             // banner format, with zero padding for alignment.
-            b"%s %s%s\n" if version.is_none() && expected.is_some() => read_version_next = true,
-            _ => {}
+            read_version_next = true;
         }
     }
-    (collect_gcc && collect_options && version_banner).then_some(Driver::Gcc(version.flatten()))
+    found.iter().all(|&found| found).then_some(Driver::Gcc(version.flatten()))
 }
 
 /// The little-endian ELF64 section information for a Linux executable.
@@ -275,12 +283,36 @@ fn quad(bytes: &[u8], at: usize) -> Option<u64> {
 mod tests {
     use super::*;
 
+    // Excerpts of Debian trixie's x86-64 `gcc-14` `.rodata`, in file order.
+    // `COLLECT_GCC=` and `COLLECT_GCC_OPTIONS=` exist there only as
+    // unterminated 16-byte vector-load chunks.
+    const AMD64_GCC_14: &[u8] = b"gcc driver version %s %sexecuting gcc version %s\n\0\
+        %s %s%s\n\0\x0014.2.0\0(Debian 14.2.0-19) \0\
+        Configured with: %s\n\0Thread model: %s\n\0gcc version %s %s\n\0\
+        COLLECT_AS_OPTIOCOLLECT_LTO_WRAPOFFLOAD_TARGET_N\x01\0\
+        x86_64-linux-gnuCOLLECT_GCC_OPTI\xff\0";
+
     #[test]
     fn gcc_version_requires_a_matching_resolved_file_suffix() {
-        let data =
-            b"COLLECT_GCC=\0gcc version %s %s\n\0%s %s%s\n\0\0\x0014.2.0\0COLLECT_GCC_OPTIONS=\0";
+        let data = AMD64_GCC_14;
         assert!(matches!(gcc_driver_data(data, Some(14)), Some(Driver::Gcc(Some((14, 2, 0))))));
         assert!(matches!(gcc_driver_data(data, Some(13)), Some(Driver::Gcc(None))));
         assert!(matches!(gcc_driver_data(data, None), Some(Driver::Gcc(None))));
+    }
+
+    #[test]
+    fn gcc_driver_needs_every_whole_driver_format() {
+        assert!(gcc_driver_data(AMD64_GCC_14, Some(14)).is_some());
+        for format in GCC_DRIVER_FORMATS {
+            let mut data = AMD64_GCC_14.to_vec();
+            let at = data.windows(format.len()).position(|w| w == format).unwrap();
+            // A truncated or merged string is not the format itself.
+            data[at + format.len() - 1] = b'!';
+            assert!(gcc_driver_data(&data, Some(14)).is_none());
+        }
+        // Whole `COLLECT_*` strings without the driver formats are not a
+        // GCC driver either.
+        let collect = b"COLLECT_GCC=\0COLLECT_GCC_OPTIONS=\0%s %s%s\n\0\x0014.2.0\0";
+        assert!(gcc_driver_data(collect, Some(14)).is_none());
     }
 }

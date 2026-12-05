@@ -76,6 +76,7 @@ fn clang_elf(major: u32) -> Vec<u8> {
     ])
 }
 
+// The x86-64 layout: `COLLECT_GCC_OPTIONS=` is only an unterminated chunk.
 fn gcc_elf() -> Vec<u8> {
     elf_with_sections(&[
         (1, 3, 0, 0, b"\0.shstrtab\0.rodata\0"),
@@ -84,7 +85,9 @@ fn gcc_elf() -> Vec<u8> {
             1,
             0,
             0,
-            b"COLLECT_GCC=\0gcc version %s %s\n\0%s %s%s\n\0\0\x0014.2.0\0COLLECT_GCC_OPTIONS=\0",
+            b"gcc driver version %s %sexecuting gcc version %s\n\0%s %s%s\n\0\0\x0014.2.0\0\
+              Configured with: %s\n\0Thread model: %s\n\0gcc version %s %s\n\0\
+              x86_64-linux-gnuCOLLECT_GCC_OPTI\xff\0",
         ),
     ])
 }
