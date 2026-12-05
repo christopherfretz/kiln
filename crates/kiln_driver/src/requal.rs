@@ -234,7 +234,7 @@ pub enum RequalReason {
     DeclaresTag,
     /// Every declaration of the tag comes from a moved elaborated use.
     FindsMovedTag,
-    /// The name declares a new entity.
+    /// The name introduces an entity or its declarative form forbids qualification.
     DeclaratorId,
     /// The name is a friend declaration that introduces an entity.
     FriendDeclares,
@@ -510,9 +510,9 @@ fn check_edit_site(
         original.rooted && rooted,
         &leaders,
     )?;
-    if declared_head.is_some()
-        && (rooted || !qualifier.is_empty())
-        && session.ast.decls.get(scopes.first).kind().is_function()
+    if (rooted || !qualifier.is_empty())
+        && (is_deduction_guide_name(session.ast, row)
+            || declared_head.is_some() && session.ast.decls.get(scopes.first).kind().is_function())
     {
         return Err(R::DeclaratorId);
     }
@@ -534,6 +534,16 @@ fn check_edit_site(
         return Err(R::HiddenEntity);
     }
     Ok(scopes)
+}
+
+fn is_deduction_guide_name(ast: &Ast, row: &WrittenRef) -> bool {
+    row.role == RefRole::Template
+        && row.enclosing.is_some_and(|d| {
+            let pattern = ast.template_info(d).and_then(|t| t.pattern).unwrap_or(d);
+            let decl = ast.decls.get(pattern);
+            // The guide's template-id after `->` also has role Template.
+            decl.kind() == DeclKind::CXXDeductionGuide && decl.loc() == row.range.lo
+        })
 }
 
 fn check_target_namespace(
@@ -614,13 +624,21 @@ fn declarative_spelling(
         };
     }
     if row.role == RefRole::Redecl {
-        let template_kind = ast
-            .written_refs
-            .declared(id)
-            .map(|d| ast.decls.get(ast.described_template(d).unwrap_or(d)).kind());
-        return match template_kind {
-            Some(DeclKind::FunctionTemplate) => DeclarativeSpelling::FunctionTemplateRedeclaration,
-            Some(DeclKind::VarTemplate) => DeclarativeSpelling::VariableTemplateRedeclaration,
+        let Some(declared) = ast.written_refs.declared(id) else {
+            return DeclarativeSpelling::Ordinary;
+        };
+        let template = ast.described_template(declared).unwrap_or(declared);
+        return match ast.decls.get(template).kind() {
+            DeclKind::FunctionTemplate => DeclarativeSpelling::FunctionTemplateRedeclaration,
+            DeclKind::VarTemplate => {
+                let pattern =
+                    ast.template_info(declared).and_then(|t| t.pattern).unwrap_or(declared);
+                if ast.is_var_definition(pattern) {
+                    DeclarativeSpelling::VariableTemplateDefinition
+                } else {
+                    DeclarativeSpelling::VariableTemplateRedeclaration
+                }
+            }
             _ => DeclarativeSpelling::Ordinary,
         };
     }
@@ -708,6 +726,7 @@ fn check_declarative_ownership(
             DeclarativeSpelling::Ordinary
                 | DeclarativeSpelling::OrdinaryFunctionDefinition
                 | DeclarativeSpelling::VariableTemplateRedeclaration
+                | DeclarativeSpelling::VariableTemplateDefinition
         ) && lookup
             .owns_at(at, enclosing, None, entity, kind, spelling)
             .map_err(|_| R::NoEvidence)?

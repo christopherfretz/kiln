@@ -166,6 +166,14 @@ VT_DEF = "template<class T> int N::I::vt = 1; int use() { return N::vt<int>; }"
 FT_DECL = "namespace N { inline namespace I { template<class T> int g(T); } }"
 FT_DEF = "template<class T> int N::I::g(T) { return 1; } int use() { return N::g(1); }"
 ALIASES = "namespace A = N::I; namespace B = N;"
+VC_DECL = "namespace N { inline namespace I { template<class T> extern const int vc; } }"
+VC_DEF = "template<class T> constexpr int {site}vc = sizeof(T);"
+VC_CHECK = ("template<int> struct Value {}; static_assert(N::I::vc<int> == sizeof(int)); "
+            "static_assert(__is_same(Value<N::I::vc<long>>, Value<sizeof(long)>));")
+GUIDE = ("namespace N { template<class T> struct S { S(int); }; {site}S(int) -> S<long>; "
+         "static_assert(__is_same(decltype(S(1)), S<long>)); }")
+GUIDE_ARG = ("namespace N { struct Tag {}; template<class T> struct S { S(int); }; "
+             "S(int) -> S<{site}Tag>; static_assert(__is_same(decltype(S(1)), S<Tag>)); }")
 
 OWN_NAMESPACE_CASES = [
     ("function", "namespace N { int f(int); int {site}f(int); int f(int) { return 1; } }", "N::"),
@@ -193,12 +201,21 @@ REDECL_CASES = [
     *(explicit(f"wp4532/vt-extern-global/{target}", f"{VT_DECL} template<class T> extern int {{site}}vt; {VT_DEF}", "N::I::", target)
       for target in ("N::", "::N::", "::N::I::")),
     *(explicit(f"wp4532/vt-extern-alias/{target}", f"{VT_DECL} {ALIASES} template<class T> extern int {{site}}vt; {VT_DEF}", "A::", target)
-      for target in ("B::", "N::")),
+      for target in ("B::", "N::", "::N::")),
     *(explicit(f"wp4532/ft-decl-global/{target}", f"{FT_DECL} template<class T> int {{site}}g(T); {FT_DEF}", "N::I::", target)
       for target in ("N::", "::N::")),
     *(explicit(f"wp4532/ft-decl-alias/{target}", f"{FT_DECL} {ALIASES} template<class T> int {{site}}g(T); {FT_DEF}", "A::", target)
       for target in ("B::", "N::")),
-    explicit("wp4532/vt-def-global", f"{VT_DECL} template<class T> int {{site}}vt = 1; int use() {{ return N::vt<int>; }}", "::N::I::", "::N::"),
+    *(explicit(f"wp4532/vt-def-global/{target}", f"{VC_DECL} {VC_DEF} {VC_CHECK}", "N::I::", target)
+      for target in ("N::", "::N::", "::N::I::")),
+    *(explicit(f"wp4532/vt-def-alias/{target}", f"{VC_DECL} {ALIASES} {VC_DEF} {VC_CHECK}", "A::", target)
+      for target in ("B::", "N::", "::N::I::")),
+    *(explicit(f"wp4532/vt-def-enclosing/{target}", f"namespace O {{ {VC_DECL} {VC_DEF} {VC_CHECK} }}", "N::I::", target)
+      for target in ("O::N::", "::O::N::", "::O::N::I::")),
+    *(explicit(f"wp4532/deduction-guide/{target}", GUIDE, "", target)
+      for target in ("N::", "::N::")),
+    *(explicit(f"wp4532/deduction-guide-result-argument/{target}", GUIDE_ARG, "", target)
+      for target in ("N::", "::N::")),
 ]
 
 EDIT_CASES = [
