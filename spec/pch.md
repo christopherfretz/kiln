@@ -352,6 +352,7 @@ correct compile either way (`tests/pch_snapshot.rs` `cross_version`):
 | another or missing designated initializer profiles policy | warning `-Wpch-snapshot-unused` (`designated initializer profiles differ`), replay even with `-fno-validate-pch` |
 | another or missing attribute parameter index policy | warning `-Wpch-snapshot-unused`, replay even with `-fno-validate-pch` |
 | another or missing member-template default origin policy in C++ | warning `-Wpch-snapshot-unused` (`member template default origins differ`), replay even with `-fno-validate-pch` |
+| another or missing partial specialization argument range policy in C++ | warning `-Wpch-snapshot-unused` (`partial specialization argument ranges differ`), replay even with `-fno-validate-pch` |
 | `KILNPCH 1` | `error: PCH file '<p>' uses an older format that is no longer supported` |
 
 ## Identity
@@ -384,6 +385,7 @@ same state agree (`tests/pch_snapshot.rs` `identity_components`;
 | working directory | the current directory; not compared when the prefix does not depend on it (below) | relative paths: the header, `-I`, `__FILE__` |
 | language | the resolved standard (`LangStd`: C or C++, the standard, GNU or not; a C header's snapshot is refused by a C++ consumer and by another C standard) | `-std=`, `-ansi`, `-x`, the driver mode's default |
 | member template default origins | `1` since WP-4637, present for C++ | the origin of an instantiated member-template parameter with a substituted default, including when written-reference recording is disabled |
+| partial specialization argument ranges | `1` since WP-4646, present for C++ | the partial's template-id bound used to choose source locations during substitution in every recording mode (spec/ast.md §18.14.3) |
 | target | the triple and the resolved target features | `--target`, `-march`, `-mcpu`, `-m<feature>`, `-target-feature` |
 | include search path | the resolved search list (each directory with its characteristic: `-v`'s text does not tell `-I` from `-isystem`) and the `--embed-dir` list; equal text is the fast path, other text is compared by the prefix's lookups (below) | `-I`, `-iquote`, `-isystem`, `-idirafter`, `-cxx-isystem`, `--sysroot`, `-isysroot`, `--gcc-toolchain`, `--gcc-install-dir`, the GCC installation found, `-stdlib`, `--llvm-dir`, `-resource-dir`, `-nostdinc*` |
 | -D/-U list | `-D`/`-U` in order | the command-line macros |

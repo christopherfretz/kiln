@@ -8,6 +8,13 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4646)
+
+- Use the partial specialization's argument range to select the same
+  instantiation locations in every written-reference recording mode.
+  Older C++ PCH snapshots replay and older native BMI images require
+  replay to recover this source evidence.
+
 ### Fixed (WP-4637)
 
 - Keep the origin of an instantiated member-template parameter with a

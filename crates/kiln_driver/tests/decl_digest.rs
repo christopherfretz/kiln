@@ -32,6 +32,8 @@ static_assert(sizeof(S<long>::Inner<char>) == sizeof(long));
 int use(Alias<int>& s) { s.f(3); return reveal(s, s.member()); }
 ";
 
+const PARTIAL_ARGUMENT_RANGE: &str = include_str!("fixtures/partial_argument_range.hpp");
+
 const STD_HEADERS: &str = r"
 #include <vector>
 #include <map>
@@ -58,7 +60,7 @@ struct DeclKey {
     specialization_args: Option<Vec<String>>,
 }
 
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Debug, Eq, Ord, PartialEq, PartialOrd)]
 struct SpecializationFacts {
     kind: String,
     template: DeclKey,
@@ -70,7 +72,7 @@ struct SpecializationFacts {
     defaulted: u64,
 }
 
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Debug, Eq, Ord, PartialEq, PartialOrd)]
 struct DeclFacts {
     flags: u8,
     context: Option<DeclKey>,
@@ -186,49 +188,6 @@ fn decl_digest(fe: &FrontEnd<'_, '_>) -> DeclDigest {
     digest
 }
 
-/// WP-4646. In libstdc++ 14, partial matching completes this allocator at
-/// `bits/alloc_traits.h:75:43` with recording off. With recording on or
-/// keys enabled, the written qualifier makes it use `70:27`. Compare every
-/// other fact of the same declaration, including the rest of `SpecInfo`.
-fn matches_libstdcxx_allocator_poi(
-    key: &DeclKey,
-    plain: &[DeclFacts],
-    recorded: &[DeclFacts],
-) -> bool {
-    if key.kind != "CXXRecord"
-        || key.name != "std::allocator"
-        || key
-            .specialization_args
-            .as_ref()
-            .is_none_or(|args| args.as_slice() != ["Type std::pair<const int, int>"])
-        || !key.location.spelling.as_ref().is_some_and(|(file, offset)| {
-            *offset == 4329 && file.ends_with("/include/c++/14/bits/allocator.h")
-        })
-    {
-        return false;
-    }
-    let ([plain], [recorded]) = (plain, recorded) else { return false };
-    let (Some(a), Some(b)) = (&plain.spec_info, &recorded.spec_info) else { return false };
-    if a.kind != "ImplicitInstantiation" {
-        return false;
-    }
-    let (before, after) = (&a.point_of_instantiation, &b.point_of_instantiation);
-    let (Some((file, 2526)), Some((recorded_file, 2359))) = (&before.expansion, &after.expansion)
-    else {
-        return false;
-    };
-    if file != recorded_file
-        || !file.ends_with("/include/c++/14/bits/alloc_traits.h")
-        || before.spelling != before.expansion
-        || after.spelling != after.expansion
-    {
-        return false;
-    }
-    let mut expected = plain.clone();
-    expected.spec_info.as_mut().unwrap().point_of_instantiation = after.clone();
-    &expected == recorded
-}
-
 fn observe(path: &Path, compat: u32, mode: &str) -> DeclDigest {
     let mut args = vec![
         "-fsyntax-only".to_owned(),
@@ -254,7 +213,11 @@ fn observe(path: &Path, compat: u32, mode: &str) -> DeclDigest {
 #[test]
 fn declaration_digest_is_independent_of_written_reference_recording() {
     let dir = scratch::scratch("decl-digest");
-    for (file, source) in [("templates.cpp", TEMPLATES), ("std-headers.cpp", STD_HEADERS)] {
+    for (file, source) in [
+        ("templates.cpp", TEMPLATES),
+        ("partial-argument-range.cpp", PARTIAL_ARGUMENT_RANGE),
+        ("std-headers.cpp", STD_HEADERS),
+    ] {
         let path = dir.join(file);
         std::fs::write(&path, source).unwrap();
         for compat in [19, 22] {
@@ -263,13 +226,6 @@ fn declaration_digest_is_independent_of_written_reference_recording() {
                 let observed = observe(&path, compat, mode);
                 for (key, expected) in &baseline {
                     let actual = observed.get(key);
-                    if file == "std-headers.cpp"
-                        && actual.is_some_and(|actual| {
-                            matches_libstdcxx_allocator_poi(key, expected, actual)
-                        })
-                    {
-                        continue;
-                    }
                     assert_eq!(actual, Some(expected), "{file} compat {compat} {mode}: {key:?}");
                 }
                 assert_eq!(baseline.len(), observed.len(), "{file} compat {compat} {mode}");
