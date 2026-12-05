@@ -130,7 +130,9 @@ use locs::{FileRec, LocTable, SlocRec};
 /// initializers read during constraint evaluation.
 /// Version 148 (WP-4629) also links direct variable template initializers
 /// to their concept Satisfaction accounts.
-pub(crate) const IMAGE_VERSION: u32 = 148;
+/// Version 149 (WP-4629 review) covers other value-dependent variable
+/// template initializers.
+pub(crate) const IMAGE_VERSION: u32 = 149;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

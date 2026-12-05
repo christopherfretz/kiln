@@ -11,8 +11,8 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 ### Fixed (WP-4629)
 
 - Link a constraint that reads a variable template to the Satisfaction
-  account of its direct concept initializer. Count a miss when the
-  initializer's argument substitution cannot be accounted for.
+  account of its direct or forwarded concept initializer. Count a miss
+  for a value-dependent initializer whose lookup cannot be accounted for.
 
 ### Fixed (WP-4635)
 

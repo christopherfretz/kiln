@@ -22,16 +22,17 @@
 //! committed with the rows.
 
 use kiln_ast::decl::{ConstexprKind, DeclKind};
-use kiln_ast::expr::ExprKind;
+use kiln_ast::expr::{ExprKind, TypeTrait};
+use kiln_ast::ids::ListId;
 use kiln_ast::templates::{PatternMemInitArgs, PatternMemInitId, SpecKind};
-use kiln_ast::types::{ArgView, TypeFlags, TypeView};
+use kiln_ast::types::{ArgView, Nns, TypeFlags, TypeView};
 use kiln_ast::written_refs::{
     OuterBoundEntry, PatternNode, QualLink, REF_DEPENDENT, REF_UNRESOLVED, RootSlot, SPEC_BUILTIN,
     SPEC_DEAD, SUBST_DEPENDENT, SUBST_EXPANDED, SUBST_NO_ACCOUNT, SUBST_UNACCOUNTED_MAX, ScopeRef,
     SpecMiss, SpecUnkeyedKind, SubstAccountCommit, SubstDelegation, SubstKeyId, SubstKind,
     SubstOutcome, SubstRef, WrittenRefId, WrittenRefs,
 };
-use kiln_ast::{ArgListId, DeclId, ExprId, RawId};
+use kiln_ast::{ArgListId, DeclId, ExprId, NnsId, QualType, RawId};
 use kiln_source::Span;
 use kiln_source::fx::{FxHashMap, FxHashSet};
 
@@ -587,11 +588,9 @@ impl Sema<'_, '_> {
         self.put_walk_stack(pending);
     }
 
-    /// A dependent concept-id used directly as a variable template's
-    /// initializer can have a Satisfaction account of its own. Recover it
-    /// from the selected specialization's initializer, including when it
-    /// was instantiated before the caller. The template-id that names the
-    /// variable need not have a dependent lookup row.
+    /// Recover the account of an evaluated variable template initializer,
+    /// including when the specialization was instantiated before the caller.
+    /// A definition-time binding can reach it without a dependent row.
     fn note_satisfaction_var_template_init(&mut self, owner: KeyScopeId, e: ExprId) {
         let var = self.ast.exprs.decl(e);
         let Some((_, info)) = self.ast.spec_info(var) else { return };
@@ -599,37 +598,196 @@ impl Sema<'_, '_> {
             return;
         }
         let pattern = self.var_pattern_def(var).unwrap_or(info.from);
-        let init = |d| {
-            self.ast.redecls_of(d).find_map(|r| {
-                self.ast
-                    .decls
-                    .var(r)
-                    .and_then(|v| v.init)
-                    .map(|x| self.ignore_paren_full_imp_casts(x))
-            })
+        let source = self.written_var_initializer(pattern);
+        let concrete = self.written_var_initializer(var);
+        if source.map_or(concrete.is_none(), |init| !self.expr_is_value_dependent(init)) {
+            return;
+        }
+        if let Some((source, concrete)) = source.zip(concrete) {
+            if let Some(delegation) = self.initializer_concept_account(source, concrete) {
+                self.key_scope_delegate_to(
+                    owner,
+                    delegation.kind,
+                    delegation.template,
+                    delegation.args,
+                    delegation.extra,
+                );
+                return;
+            }
+            let args = self.key_scopes.scopes[owner.0 as usize].args;
+            if info.from_args.is_none()
+                && self.initializer_is_own_type_trait(info.template, args, source, concrete)
+            {
+                return;
+            }
+        }
+        self.key_scopes.scopes[owner.0 as usize].events.push(ScopeEvent::ConstexprLookup(e));
+    }
+
+    fn written_var_initializer(&self, var: DeclId) -> Option<ExprId> {
+        self.ast
+            .redecls_of(var)
+            .find_map(|d| self.ast.decls.var(d)?.init.map(|e| self.ignore_paren_full_imp_casts(e)))
+    }
+
+    /// Follow direct forwarding expressions only as far as they establish
+    /// a link to an existing Satisfaction identity. More general evaluation
+    /// can need lookup outside both keys.
+    fn initializer_concept_account(
+        &self,
+        mut source: ExprId,
+        mut concrete: ExprId,
+    ) -> Option<SubstDelegation> {
+        let mut seen = FxHashSet::default();
+        loop {
+            if self.ast.exprs.get(source).kind() == ExprKind::ConceptSpecializationExpr {
+                return self.direct_initializer_concept_account(source, concrete);
+            }
+            let var = self.forwarded_initializer_var(source, concrete)?;
+            if !seen.insert(self.ast.first(var)) {
+                return None;
+            }
+            let pattern = self.var_pattern_def(var).or_else(|| self.ast.instantiated_from(var))?;
+            source = self.written_var_initializer(pattern)?;
+            concrete = self.written_var_initializer(var)?;
+        }
+    }
+
+    /// A forwarded id names a variable template by its definition-time
+    /// binding, or a static member of a directly named class template's
+    /// own specialization. Prove the forwarding template-id has no
+    /// dependent selection or argument conversion outside the linked key.
+    fn forwarded_initializer_var(&self, source: ExprId, concrete: ExprId) -> Option<DeclId> {
+        let ast = &self.ast;
+        if ast.exprs.get(concrete).kind() != ExprKind::DeclRefExpr {
+            return None;
+        }
+        let var = ast.exprs.decl(concrete);
+        if self.kind_of(var) != DeclKind::Var {
+            return None;
+        }
+        let written = ast.exprs.get(source);
+        let (info, args) = match written.kind() {
+            ExprKind::UnresolvedLookupExpr
+                if written.aux() == 0
+                    && !ast.templates.expr_nns.get(source).is_some_and(|&q| {
+                        ast.types.nns_flags(q).intersects(TypeFlags::DEPENDENT_INSTANTIATION)
+                    }) =>
+            {
+                let (_, info) = ast.spec_info(var)?;
+                let mut candidates = ast.lists.iter::<DeclId>(ListId::new(written.b()));
+                if ast.first(ast.strip_shadow(candidates.next()?)) != ast.first(info.template)
+                    || candidates
+                        .any(|d| ast.first(ast.strip_shadow(d)) != ast.first(info.template))
+                {
+                    return None;
+                }
+                (info, *ast.templates.expr_targs.get(source)?)
+            }
+            ExprKind::DependentScopeDeclRefExpr => {
+                let nns = NnsId::from_raw(written.a())?;
+                let Nns::Type { ty, prefix, .. } = ast.types.nns_view(nns) else { return None };
+                if prefix.is_some_and(|q| {
+                    ast.types.nns_flags(q).intersects(TypeFlags::DEPENDENT_INSTANTIATION)
+                }) || ast.templates.expr_targs.get(source).is_some()
+                {
+                    return None;
+                }
+                let TypeView::TemplateSpecialization { name, args, alias: false, .. } =
+                    ast.types.view(ty.ty())
+                else {
+                    return None;
+                };
+                let (_, info) = ast.spec_info(ast.first(ast.decls.get(var).ctx()?))?;
+                if ast.types.template_decl(name).map(|d| ast.first(d))
+                    != Some(ast.first(info.template))
+                {
+                    return None;
+                }
+                (info, args)
+            }
+            _ => return None,
         };
-        let source = init(pattern);
-        let concept = |x| self.ast.exprs.get(x).kind() == ExprKind::ConceptSpecializationExpr;
-        if source.is_some_and(|x| !concept(x) || !self.expr_is_value_dependent(x)) {
-            return;
-        }
-        let concrete = init(var);
-        if source.is_none() && !concrete.is_some_and(concept) {
-            return;
-        }
-        if let Some(delegation) =
-            source.zip(concrete).and_then(|(p, x)| self.direct_initializer_concept_account(p, x))
+        let template = ast.first(info.template);
+        let t = ast.template_info(template)?;
+        let params = ast.templates.param_list(t.params).params;
+        if info.kind == SpecKind::ExplicitSpecialization
+            || info.from_args.is_some()
+            || !ast.templates.partials_of(template).is_empty()
+            || t.constraint.is_some()
+            || ast
+                .lists
+                .iter::<DeclId>(params)
+                .any(|p| ast.template_parm(p).is_some_and(|p| p.constraint.is_some()))
+            || !self.initializer_has_plain_type_args(params, args)
         {
-            self.key_scope_delegate_to(
-                owner,
-                delegation.kind,
-                delegation.template,
-                delegation.args,
-                delegation.extra,
-            );
-        } else {
-            self.key_scopes.scopes[owner.0 as usize].events.push(ScopeEvent::ConstexprLookup(e));
+            return None;
         }
+        Some(var)
+    }
+
+    /// These traits inspect type identity or category without completing a
+    /// class or resolving a call. Each operand is a bare type parameter
+    /// of the initializer's template and its concrete type is a key argument.
+    fn initializer_is_own_type_trait(
+        &self,
+        template: DeclId,
+        key_args: ArgListId,
+        source: ExprId,
+        concrete: ExprId,
+    ) -> bool {
+        let ast = &self.ast;
+        let ex = &ast.exprs;
+        if ex.get(source).kind() != ExprKind::TypeTraitExpr
+            || ex.get(concrete).kind() != ExprKind::TypeTraitExpr
+            || !matches!(
+                ex.type_trait(source),
+                TypeTrait::IsSame
+                    | TypeTrait::IsVoid
+                    | TypeTrait::IsNullptr
+                    | TypeTrait::IsIntegral
+                    | TypeTrait::IsFloatingPoint
+                    | TypeTrait::IsArithmetic
+                    | TypeTrait::IsArray
+                    | TypeTrait::IsBoundedArray
+                    | TypeTrait::IsUnboundedArray
+                    | TypeTrait::IsPointer
+                    | TypeTrait::IsLvalueReference
+                    | TypeTrait::IsRvalueReference
+                    | TypeTrait::IsReference
+                    | TypeTrait::IsMemberPointer
+                    | TypeTrait::IsMemberFunctionPointer
+                    | TypeTrait::IsMemberObjectPointer
+                    | TypeTrait::IsEnum
+                    | TypeTrait::IsUnion
+                    | TypeTrait::IsClass
+                    | TypeTrait::IsFunction
+                    | TypeTrait::IsFundamental
+                    | TypeTrait::IsCompound
+                    | TypeTrait::IsObject
+                    | TypeTrait::IsScalar
+                    | TypeTrait::IsConst
+                    | TypeTrait::IsVolatile
+                    | TypeTrait::IsSigned
+                    | TypeTrait::IsUnsigned
+            )
+            || ex.type_trait(source) != ex.type_trait(concrete)
+        {
+            return false;
+        }
+        let Some(info) = ast.template_info(template) else { return false };
+        let params = ast.templates.param_list(info.params).params;
+        ast.lists.iter::<QualType>(ex.type_trait_args(source)).all(|q| {
+            q.quals_bits() == 0
+                && matches!(ast.types.view(q.ty()), TypeView::TemplateTypeParm(d)
+                    if !self.is_pack_decl(d) && ast.lists.iter::<DeclId>(params).any(|p| p == d))
+        }) && ast.lists.iter::<QualType>(ex.type_trait_args(concrete)).all(|q| {
+            let q = ast.types.canonical(q);
+            ast.types
+                .args(key_args)
+                .iter()
+                .any(|a| matches!(a.view(), ArgView::Type(t) if ast.types.canonical(t) == q))
+        })
     }
 
     /// A full list of ordinary type parameters has the same canonical
@@ -655,29 +813,31 @@ impl Sema<'_, '_> {
         let args = self.ast.exprs.concept_spec_args(concrete)?;
         let params = self.ast.templates.param_list(self.ast.template_info(target)?.params).params;
         let types = &self.ast.types;
-        let count = self.ast.lists.len(params);
-        if types.args(source_args).len() != count
-            || types.args(args).len() != count
+        if types.args(args).len() != self.ast.lists.len(params)
             || types.arg_list_flags(args).intersects(TypeFlags::DEPENDENT_INSTANTIATION)
+            || !self.initializer_has_plain_type_args(params, source_args)
         {
             return None;
         }
-        let simple_args = self.ast.lists.iter::<DeclId>(params).zip(types.args(source_args)).all(
-            |(p, a)| {
+        Some(SubstDelegation {
+            kind: SubstKind::Satisfaction,
+            template: target,
+            args: types.canonical_args(args),
+            extra: 0,
+        })
+    }
+
+    fn initializer_has_plain_type_args(&self, params: ListId, args: ArgListId) -> bool {
+        let types = &self.ast.types;
+        types.args(args).len() == self.ast.lists.len(params)
+            && self.ast.lists.iter::<DeclId>(params).zip(types.args(args)).all(|(p, a)| {
                 self.kind_of(p) == DeclKind::TemplateTypeParm
                     && !self.is_pack_decl(p)
                     && matches!(a.view(), ArgView::Type(t) if
                         !self.is_instantiation_dependent_type(t)
                             || matches!(types.view(t.ty()),
                                 TypeView::TemplateTypeParm(_) | TypeView::CanonTemplateTypeParm { pack: false, .. }))
-            },
-        );
-        simple_args.then(|| SubstDelegation {
-            kind: SubstKind::Satisfaction,
-            template: target,
-            args: types.canonical_args(args),
-            extra: 0,
-        })
+            })
     }
 
     fn has_dependent_constexpr_definition(&self, function: DeclId) -> bool {
