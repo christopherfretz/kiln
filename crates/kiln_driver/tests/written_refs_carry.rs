@@ -4445,7 +4445,7 @@ inline int ex_hdr(int t) {
 /// images with `unaccounted=0` and dump parity against replay.
 #[test]
 #[allow(clippy::too_many_lines, reason = "tests both PCH and BMI round trips")]
-fn wp4432_wp4433_alias_delegation_and_macro_nttp_round_trip() {
+fn alias_and_default_delegations_and_macro_nttp_round_trip() {
     let body = "\
 struct S { struct X {}; };
 template <class...> using void_t = void;
@@ -4458,6 +4458,10 @@ struct WAlias<T, P> { static constexpr int v = 2; };
 template <class T, auto Q, auto R> struct WMac { static constexpr int v = 1; };
 template <class T, void_t<MX(typename T::X)> *Q, void_t<MX(typename T::X)> *R>
 struct WMac<T, Q, R> { static constexpr int v = 2; };
+template <class T, class U = typename T::X> struct Default { using type = U; };
+template <class T, class = void> struct WDefault {};
+template <class T> struct WDefault<T, void_t<typename Default<T>::type>> { static constexpr int v = 2; };
+static_assert(WDefault<S>::v == 2);
 static_assert(WAlias<S, nullptr>::v == 2);
 static_assert(WMac<S, (void *)0, (void *)0>::v == 2);
 ";
@@ -4515,9 +4519,10 @@ static_assert(WMac<S, (void *)0, (void *)0>::v == 2);
     assert_eq!(via_pch.stdout, via_inc.stdout, "PCH vs -include dump parity");
     assert!(
         via_pch.stdout.contains("key=alias:EI_t@")
+            && via_pch.stdout.contains("key=default:Default@")
             && via_pch.stdout.contains("key=partial:WAlias@")
             && via_pch.stdout.contains("key=partial:WMac@"),
-        "expected Alias + PartialMatch keys in PCH dump:\n{}",
+        "expected Alias, DefaultArg and PartialMatch keys in PCH dump:\n{}",
         via_pch.stdout
     );
     for line in
@@ -4588,9 +4593,10 @@ static_assert(WMac<S, (void *)0, (void *)0>::v == 2);
     assert_eq!(via_bmi.stdout, via_replay.stdout, "BMI vs replay dump parity");
     assert!(
         via_bmi.stdout.contains("key=alias:EI_t@")
+            && via_bmi.stdout.contains("key=default:Default@")
             && via_bmi.stdout.contains("key=partial:WAlias@")
             && via_bmi.stdout.contains("key=partial:WMac@"),
-        "expected Alias + PartialMatch keys in BMI dump:\n{}",
+        "expected Alias, DefaultArg and PartialMatch keys in BMI dump:\n{}",
         via_bmi.stdout
     );
     for line in

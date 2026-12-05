@@ -50,6 +50,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
     coverage. PCH snapshot `FORMAT_VERSION` bumped to 251;
     BMI carried-constants `VERSION` bumped to 7; BMI image format unchanged.
 
+### Fixed (WP-4465)
+
+- Partial-specialization accounts link dependent default template arguments
+  to their own substitution keys. Written-reference dumps identify
+  unaccounted occurrences and delegation targets.
+
 ### Fixed (WP-4432, WP-4433)
 
 - Written-reference substitution keys for partial-specialization NTTP types:

@@ -13,6 +13,7 @@
 19:39-19:40  nns  'U' -> U@19:17 in=DDep@19:52
 19:42-19:43  type  'X' -> (dependent) q=19:39 in=DDep@19:52
 19:42-19:43  type  'X' -> S::X@23:9 spec=DDep@19:52
+19:42-19:43  type  'X' -> S::X@23:9 key=default:DDep@19:52<S>#1
 20:16-20:17  type  'V' -> V@19:26 in=DDep::type@20:9
 30:14-30:15  type  'T' -> T@29:17 in=PTriv@30:8
 30:49-30:50  nns  'T' -> T@29:17 in=PTriv@30:8
@@ -76,16 +77,19 @@ keys  key=alias:A1@12:26<S> rows=1 unaccounted=0
 keys  key=alias:A1@12:26<S> root[0]=typename S::X
 keys  key=alias:AOuter@13:26<S> rows=0 unaccounted=0
 keys  key=alias:AOuter@13:26<S> root[0]=A1<S>
+keys  key=default:DDep@19:52<S>#1 rows=1 unaccounted=0
+keys  key=default:DDep@19:52<S>#1 root[0]=typename S::X
 keys  key=partial:PAlias@37:27<S, int> rows=0 unaccounted=0
 keys  key=partial:PAlias@37:27<S, int> root[0]=S
 keys  key=partial:PAlias@37:27<S, int> root[1]=A1<S>
 keys  key=partial:PConceptDep@58:27<S, true> rows=0 unaccounted=1
 keys  key=partial:PConceptDep@58:27<S, true> root[0]=S
 keys  key=partial:PConceptDep@58:27<S, true> root[1]=HasX<S>
+keys  key=partial:PConceptDep@58:27<S, true> unaccounted-delegation=sat:HasX@15:28<S>
 keys  key=partial:PConceptTriv@51:27<S, true> rows=0 unaccounted=0
 keys  key=partial:PConceptTriv@51:27<S, true> root[0]=S
 keys  key=partial:PConceptTriv@51:27<S, true> root[1]=TrueC<S>
-keys  key=partial:PDefDep@72:27<S, void> rows=1 unaccounted=1
+keys  key=partial:PDefDep@72:27<S, void> rows=1 unaccounted=0
 keys  key=partial:PDefDep@72:27<S, void> root[0]=S
 keys  key=partial:PDefDep@72:27<S, void> root[1]=void_t<typename DDep<S>::type>
 keys  key=partial:PDefTriv@65:27<S, void> rows=1 unaccounted=0
