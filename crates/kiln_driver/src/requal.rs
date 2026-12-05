@@ -637,7 +637,39 @@ fn instantiation_context(
     // Written references on a class instantiation belong to the named
     // declaration, which can be reused by directives in different
     // namespaces. The source opening supplies the occurrence's scope.
-    Ok(Some(session.source_index()?.lexical_opening_at(at).unwrap_or(ast.tu)))
+    lexical_instantiation_opening(session, at).map(Some)
+}
+
+fn lexical_instantiation_opening(
+    session: &RequalSession<'_, '_>,
+    at: Loc,
+) -> Result<DeclId, RequalReason> {
+    let ast = session.ast;
+    let sm = session.sm;
+    let index = session.source_index()?;
+    let mut site = at;
+    while site.is_valid() {
+        if let Some(opening) = index.lexical_opening_at(site) {
+            // A header inherits its includer's scope, but it can close an
+            // opening before the directive being queried. Check the actual
+            // braces in TU order before using that opening or an ancestor.
+            let mut scope = Some(opening);
+            while let Some(d) = scope.filter(|&d| d != ast.tu) {
+                let (lo, hi) = if let Some(ns) = ast.namespace_def(d) {
+                    (ns.lbrace, ns.rbrace.ok_or(RequalReason::NoEvidence)?)
+                } else {
+                    let extent = ast.decl_extent(d).ok_or(RequalReason::NoEvidence)?;
+                    (extent.body.lo, extent.body.hi)
+                };
+                if is_before_in_tu(sm, lo, at) && is_before_in_tu(sm, at, hi) {
+                    return Ok(d);
+                }
+                scope = ast.decls.lexical_ctx(d);
+            }
+        }
+        site = sm.include_loc(site);
+    }
+    Ok(ast.tu)
 }
 
 fn written_context(
