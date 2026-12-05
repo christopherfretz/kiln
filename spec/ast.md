@@ -12432,8 +12432,11 @@ promise that comes with them.
   `ArgList`, `TemplateName`, `Symbol`, `DeclName`, `StringLit`,
   `ConstValue`, `Reflection`, `Lambda`, `Annotation`), a `QualType`
   (`Type`), a raw `Loc`, a builtin id, `Opt(r)` (0 or an `r`),
-  `List(r)` (a `ListId` of `r`s), a side-table index (`Side`) or record
-  (`Record`), an enum value at most `max` (`Enum`), a `Bool`, a plain
+  `List(r)` (a `ListId` of `r`s), `HeadedList { head, tail }` (a
+  `ListId` with one `head` word followed by zero or more `tail` words),
+  `SymbolPlusOne` (a one-based index into the symbol interner), a
+  side-table index (`Side`) or record (`Record`), an enum value at most
+  `max` (`Enum`), a `Bool`, a plain
   number (`Value`), `Bits(fields)` (named bit fields, each with its own
   role) and `Cond { when, then, otherwise }`, a role that depends on a
   flag bit, on `aux` (a bit or a value) or on the value of the node's
@@ -12462,6 +12465,16 @@ promise that comes with them.
   `F | A << 16`. A missing expression in a written operand is encoded
   as zero. Rejected nodes may retain their written operands in the
   attribute arena (WP-4558).
+- `TRIAGED.a` holds its one-based class-C subject-table row.
+  `TRIAGED.b` is zero if the attribute does not retain written index
+  operands. Otherwise it is a headed list whose first word holds the
+  leading identifier's one-based symbol index or zero. The tail holds
+  one raw `ExprId` per written argument, including the first, with zero
+  for each non-expression argument. The role checks the head and tail
+  words against their arenas. Detecting an extra valid `ExprId` would
+  require an independent written argument count. Sema reads the list
+  during subject and index checks. The node stays in the attribute arena
+  and is never attached or carried by a declaration image (WP-4565).
 - The module-image writer and reader derive their per-attribute word
   checks from `ATTR_ROLES` (`bmi_image::attrs::op_of`), so the image and
   the table cannot drift; a golden copy of the earlier hand-written

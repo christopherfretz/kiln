@@ -8,6 +8,11 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4565)
+
+- The AST operand roles describe the optional one-based symbol and
+  expression words retained by transient declaration attribute checks.
+
 ### Fixed (WP-4558)
 
 - The AST operand roles describe the written forms of `malloc` and

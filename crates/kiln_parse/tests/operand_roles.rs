@@ -13,6 +13,7 @@
 use std::sync::Arc;
 
 use kiln_ast::attr::{AttrKind, AttrNode};
+use kiln_ast::expr::ExprKind;
 use kiln_ast::ids::RawId;
 use kiln_ast::roles::{
     ATTR_FLAGS, Field, Role, Words, attr_roles, expr_roles, stmt_roles, type_roles,
@@ -128,6 +129,12 @@ impl Check<'_> {
         w != 0 && (w as usize) <= len
     }
 
+    fn list(&self, w: u32) -> Option<&[u32]> {
+        let id = ListId::from_raw(w)?;
+        let ast = self.ast;
+        ((w as usize) < ast.lists.count() + 2).then(|| ast.lists.get(id))
+    }
+
     /// Whether `w` fits `r` (after resolving its conditions on the node's
     /// `flags` and `aux`).
     fn fits(&self, r: &Role, w: u32, cx: Words) -> bool {
@@ -142,11 +149,15 @@ impl Check<'_> {
             Role::Type => {
                 QualType::from_raw(w).is_some_and(|q| q.ty().index() as usize <= ast.types.len())
             }
+            Role::SymbolPlusOne => Self::in_range(w, ast.symbols().len()),
             Role::Opt(inner) => w == 0 || self.fits(inner, w, cx),
             Role::List(inner) => {
-                (w as usize) < ast.lists.count() + 2
-                    && w != 0
-                    && ast.lists.get(ListId::new(w)).iter().all(|&e| self.fits(inner, e, cx))
+                self.list(w).is_some_and(|list| list.iter().all(|&e| self.fits(inner, e, cx)))
+            }
+            Role::HeadedList { head, tail } => {
+                self.list(w).and_then(<[u32]>::split_first).is_some_and(|(&first, rest)| {
+                    self.fits(head, first, cx) && rest.iter().all(|&e| self.fits(tail, e, cx))
+                })
             }
             Role::Enum { max, .. } => w <= max,
             Role::Bool => w <= 1,
@@ -293,6 +304,87 @@ fn rejected_parameter_index_operands_fit_their_roles() {
     assert!(c.bad.is_empty(), "{}", c.bad.join("\n"));
 }
 
+/// WP-4565: the original Clang 22 fixture leaves six retained operand
+/// lists in the arena, including missing identifiers and a string argument.
+#[test]
+fn triaged_parameter_index_operands_fit_their_roles() {
+    let ast =
+        parse(include_str!("../../../tests/conformance/dcl.attr/parameter-indices-clang22.cpp"));
+    let written: Vec<_> = (1..=ast.attrs.len())
+        .map(|i| ast.attrs.get(AttrId::new(u32::try_from(i).unwrap())))
+        .filter(|node| node.kind == AttrKind::TRIAGED)
+        .map(|node| ast.lists.get(ListId::from_raw(node.b).expect("retained operands")))
+        .collect();
+    let [tag, pointer_tag, implicit_tag, format_matches, format_arg, ownership] =
+        written.as_slice()
+    else {
+        panic!("expected six triaged attributes, found {}", written.len());
+    };
+    let ident = |name| ast.symbols().get(name).unwrap().index() + 1;
+    let expr = |raw| ExprId::from_raw(raw).expect("expression operand");
+    let index = |raw| ast.exprs.int_value(expr(raw));
+    for tag in [tag, pointer_tag, implicit_tag] {
+        let &[head, 0, a, b] = *tag else { panic!("expected a tag and two indices: {tag:?}") };
+        assert_eq!(head, ident("mpi"));
+        assert_eq!((index(a), index(b)), (Some(1), Some(2)));
+    }
+    let &[head, 0, at, format] = *format_matches else {
+        panic!("expected an archetype, index and format string: {format_matches:?}");
+    };
+    assert_eq!(head, ident("printf"));
+    assert_eq!(index(at), Some(2));
+    assert_eq!(ast.exprs.get(expr(format)).kind(), ExprKind::StringLiteral);
+    let &[0, at] = *format_arg else { panic!("expected just an index: {format_arg:?}") };
+    assert_eq!(index(at), Some(2));
+    let &[head, 0, at] = *ownership else {
+        panic!("expected an ownership module and index: {ownership:?}");
+    };
+    assert_eq!(head, ident("malloc"));
+    assert_eq!(index(at), Some(2));
+
+    let c = check(&ast);
+    assert!(c.bad.is_empty(), "{}", c.bad.join("\n"));
+}
+
+/// WP-4565: check the symbol head and each expression word in `TRIAGED.b`.
+#[test]
+fn rejects_malformed_triaged_operands() {
+    let mut ast = parse("const char* select(int, const char*) __attribute__((format_arg(2)));");
+    let seed = (1..=ast.attrs.len())
+        .map(|i| *ast.attrs.get(AttrId::new(u32::try_from(i).unwrap())))
+        .find(|node| node.kind == AttrKind::TRIAGED)
+        .expect("format_arg retains a triaged node");
+    let good = ast.lists.get(ListId::from_raw(seed.b).expect("retained operands"));
+    let &[0, expr] = good else { panic!("expected one index: {good:?}") };
+    assert_eq!(ast.exprs.int_value(ExprId::from_raw(expr).unwrap()), Some(2));
+
+    let malformed: &[(&str, &[u32])] = &[
+        ("out-of-range head symbol", &[0xdead_beef, expr]),
+        ("out-of-range index expression", &[0, 0x7fff_ffff]),
+        ("out-of-range trailing expression", &[0, expr, 0x1234_5678]),
+        ("out-of-range head and expressions", &[0xffff_ffff, 0xffff_fffe, 0xffff_fffd]),
+        ("missing head word", &[]),
+    ];
+    let expected: Vec<_> = malformed
+        .iter()
+        .map(|(label, words)| {
+            let b = ast.lists.push_raw(words).raw();
+            let id = ast.attrs.push(AttrNode { b, ..seed });
+            (label, format!("attr {} kind {} b:", id.raw(), seed.kind.0))
+        })
+        .collect();
+    let c = check(&ast);
+    assert_eq!(c.bad.len(), malformed.len(), "{:?}", c.bad);
+    for (label, prefix) in expected {
+        assert!(c.bad.iter().any(|error| error.starts_with(&prefix)), "{label}: {:?}", c.bad);
+    }
+
+    let limit = u32::try_from(ast.symbols().len()).unwrap();
+    assert!(limit > 0);
+    assert!(c.fits(&Role::SymbolPlusOne, limit, Words::default()));
+    assert!(!c.fits(&Role::SymbolPlusOne, limit + 1, Words::default()));
+}
+
 /// WP-4550: checked declaration attributes hold the consumed form, including
 /// on redeclarations, an instantiated declaration, and a system header.
 #[test]
@@ -306,7 +398,9 @@ fn attached_parameter_index_flags_are_consumed() {
             void* size(unsigned a, unsigned b) __attribute__((alloc_size(1, 2)));
             template<class T> __attribute__((alloc_align(2))) void* alignment(T, T);
             void* instantiate = alignment(1u, 8u);
+            [[clang::acquire_capability]]
             int print(int, const char*, ...) __attribute__((format(printf, 2, 3)));
+            [[gnu::format_arg(2), gnu::nonnull(2)]] const char* passthrough(int, const char*);
             "#,
         );
         let mut expected = vec![
@@ -319,6 +413,7 @@ fn attached_parameter_index_flags_are_consumed() {
             ("size", AttrKind::ALLOC_SIZE, AttrNode::CHECKED, 2),
             ("alignment", AttrKind::ALLOC_ALIGN, AttrNode::CHECKED, 2),
             ("print", AttrKind::FORMAT, AttrNode::CHECKED, 1),
+            ("passthrough", AttrKind::NONNULL, AttrNode::CHECKED | AttrNode::GNU_SCOPED, 1),
         ];
         let mut header = String::from(
             "#pragma GCC system_header\n\
@@ -381,7 +476,31 @@ fn attached_parameter_index_flags_are_consumed() {
                 assert_checked_index_operands(ast, node, name);
             }
         }
+        assert_triaged_nodes_are_unattached(ast, clang_compat);
     }
+}
+
+fn assert_triaged_nodes_are_unattached(ast: &Ast, clang_compat: u32) {
+    // Successful subject checks leave both forms in the arena while the
+    // implemented format and nonnull attributes attach.
+    let triaged: Vec<_> = (1..=ast.attrs.len())
+        .map(|i| ast.attrs.get(AttrId::new(u32::try_from(i).unwrap())))
+        .filter(|node| node.kind == AttrKind::TRIAGED)
+        .collect();
+    let [empty, retained] = triaged.as_slice() else {
+        panic!("clang {clang_compat}: expected two triaged nodes, found {}", triaged.len());
+    };
+    assert_eq!(empty.b, 0);
+    let args = ast.lists.get(ListId::from_raw(retained.b).unwrap());
+    let &[0, arg] = args else { panic!("clang {clang_compat}: expected an index: {args:?}") };
+    assert_eq!(ast.exprs.int_value(ExprId::from_raw(arg).unwrap()), Some(2));
+    for decl in ast.decls.ids() {
+        for attr in ast.lists.iter::<AttrId>(ast.attrs.of_decl(decl)) {
+            assert_ne!(ast.attrs.get(attr).kind, AttrKind::TRIAGED);
+        }
+    }
+    let c = check(ast);
+    assert!(c.bad.is_empty(), "clang {clang_compat}: {}", c.bad.join("\n"));
 }
 
 fn assert_checked_index_operands(ast: &Ast, node: &AttrNode, name: &str) {

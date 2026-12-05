@@ -194,6 +194,16 @@ impl<'a> Reach<'a> {
                     }
                 }
             }
+            Role::HeadedList { head, tail } => {
+                if let Some(l) = ListId::from_raw(val)
+                    && let Some((&first, rest)) = self.ast.lists.get(l).split_first()
+                {
+                    self.mark_attr_word(head, words, first);
+                    for &raw in rest {
+                        self.mark_attr_word(tail, words, raw);
+                    }
+                }
+            }
             Role::Type => {
                 if let Some(q) = QualType::from_raw(val) {
                     self.mark_qual(q);
