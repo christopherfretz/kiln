@@ -320,7 +320,8 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// `info` vector results).
 /// version 252 (WP-4501) adds `PpRecord::image_by_file`, rebuilt on
 /// restore from the declaration image records.
-pub(crate) const FORMAT_VERSION: u32 = 252;
+/// version 253 (WP-4489) adds the transient `PpRecord::read_count`.
+pub(crate) const FORMAT_VERSION: u32 = 253;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

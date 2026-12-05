@@ -26,6 +26,37 @@ use kiln_snap::Snap;
 use crate::macros::MacroDef;
 use crate::options::PpRecordScope;
 
+// Define PpRecord's methods through this macro so newly added public shared
+// accessors are counted at entry, even if they never inspect a table.
+macro_rules! record_methods {
+    (@methods [$($methods:tt)*]) => {
+        impl PpRecord { $($methods)* }
+    };
+    (@methods [$($methods:tt)*]
+        $(#[$attr:meta])* pub fn $name:ident $(<$($param:lifetime),+>)?
+        (&$($lifetime:lifetime)? $receiver:ident $(, $($args:tt)*)?)
+        $(-> $result:ty)? $body:block $($rest:tt)*
+    ) => {
+        record_methods! { @methods [
+            $($methods)*
+            $(#[$attr])* pub fn $name $(<$($param),+>)?
+            (&$($lifetime)? $receiver $(, $($args)*)?) $(-> $result)? {
+                $receiver.count_read();
+                $body
+            }
+        ] $($rest)* }
+    };
+    (@methods [$($methods:tt)*] $(#[$attr:meta])* pub $next:ident $($rest:tt)*) => {
+        compile_error!("public PpRecord methods must be audited shared accessors");
+    };
+    (@methods [$($methods:tt)*] $method:item $($rest:tt)*) => {
+        record_methods! { @methods [$($methods)* $method] $($rest)* }
+    };
+    ($($methods:tt)*) => {
+        record_methods! { @methods [] $($methods)* }
+    };
+}
+
 mod carry;
 mod shadow;
 mod stage3;
@@ -1172,6 +1203,8 @@ impl RecordFlags {
 /// The preprocessing record of one translation unit.
 #[derive(Debug, Snap)]
 pub struct PpRecord {
+    #[snap(skip)]
+    read_count: std::cell::Cell<u64>,
     scope: PpRecordScope,
     defs: Vec<Definition>,
     exps: Vec<Expansion>,
@@ -1241,8 +1274,23 @@ fn ptr(d: &Rc<MacroDef>) -> usize {
 }
 
 impl PpRecord {
+    /// Calls made so far to this record's public shared accessors. Calls
+    /// from one accessor to another count separately. This method leaves
+    /// the count alone. The counter is local to this record and saturates
+    /// at `u64::MAX`.
+    pub fn audit_reads(&self) -> u64 {
+        self.read_count.get()
+    }
+
+    fn count_read(&self) {
+        self.read_count.set(self.read_count.get().saturating_add(1));
+    }
+}
+
+record_methods! {
     pub(crate) fn new(va_opt: Symbol, scope: PpRecordScope) -> PpRecord {
         PpRecord {
+            read_count: std::cell::Cell::new(0),
             scope,
             defs: Vec::new(),
             exps: Vec::new(),
@@ -3162,6 +3210,40 @@ mod tests {
                 assert_eq!(r.spelled_in(&sm, Loc::from_raw(raw)), SpelledIn::Outside);
             }
         }
+    }
+
+    /// The PP record audit counts shared accessors at call time (WP-4489).
+    #[test]
+    fn audit_counts_shared_accessors() {
+        use super::{IncContext, PpRecord, PpRecordScope};
+        use kiln_snap::{Reader, Writer};
+        use kiln_source::SourceManager;
+
+        let va_opt = kiln_lex::Interner::new().intern("__VA_OPT__");
+        let record = PpRecord::new(va_opt, PpRecordScope::Full);
+        let sm = SourceManager::new();
+        assert_eq!(record.audit_reads(), 0);
+        assert_eq!(record.scope(), PpRecordScope::Full);
+        assert!(record.defs().is_empty());
+        assert_eq!(record.inclusion_of(&sm, Loc::INVALID), IncContext::Unknown);
+        assert!(record.shadow().is_none());
+        assert!(record.made_text(&sm, Loc::INVALID).is_none());
+        let queries = record.queries();
+        assert_eq!(record.audit_reads(), 6);
+        assert_eq!(queries.count(), 0);
+        assert_eq!(record.audit_reads(), 6);
+
+        // Nested accessor calls count too, including on the miss path.
+        assert!(record.made(&sm, Loc::INVALID).is_none());
+        assert_eq!(record.audit_reads(), 8);
+        assert_eq!(record.audit_reads(), 8);
+
+        let mut writer = Writer::new();
+        writer.put(&record);
+        let bytes = writer.into_bytes();
+        let copy: PpRecord = Reader::new(&bytes).get().unwrap();
+        assert_eq!(record.audit_reads(), 8);
+        assert_eq!(copy.audit_reads(), 0);
     }
 
     /// Declaration images use their latest matching file row before and
