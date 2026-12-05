@@ -12462,6 +12462,15 @@ promise that comes with them.
   `F | A << 16`. A missing expression in a written operand is encoded
   as zero. Rejected nodes may retain their written operands in the
   attribute arena (WP-4558).
+- `TRIAGED.a` holds its one-based class-C subject-table row.
+  `TRIAGED.b` is zero if the attribute does not retain written index
+  operands. Otherwise it is a `ListId` whose first word holds the leading
+  identifier's symbol index plus one, or zero when the first argument
+  is not an identifier. The list then holds one raw `ExprId` per written
+  argument, including the first, with zero for each non-expression
+  argument. Sema reads the list during subject and index checks. The node
+  stays in the attribute arena and is never attached or carried by a
+  declaration image (WP-4565).
 - The module-image writer and reader derive their per-attribute word
   checks from `ATTR_ROLES` (`bmi_image::attrs::op_of`), so the image and
   the table cannot drift; a golden copy of the earlier hand-written

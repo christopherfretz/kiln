@@ -546,9 +546,12 @@ impl AttrKind {
     pub const ERROR: AttrKind = AttrKind(301);
     /// A class-C attribute of the triage (`kiln_sema::attr_triage`) that
     /// kiln accepts and drops, kept only until its subject is known
-    /// (WP-4307): `a` is its row in sema's subject table plus one. Sema
-    /// checks it against clang's subject diagnostics and drops it; the
-    /// builder never attaches it.
+    /// (WP-4307): `a` is its row in sema's subject table plus one. `b`
+    /// is zero or a `ListId` of retained index operands (WP-4467). The
+    /// first word is the leading identifier's symbol index plus one
+    /// (zero if absent). Then each argument, including the first, has
+    /// one word with its raw `ExprId` or zero for a non-expression.
+    /// Sema checks the node and drops it; the builder never attaches it.
     pub const TRIAGED: AttrKind = AttrKind(302);
 
     /// Whether this is one of the vector type attributes, which are

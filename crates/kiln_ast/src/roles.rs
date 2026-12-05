@@ -1132,7 +1132,13 @@ pub static ATTR_ROLES: &[AttrRoles] = {
             &[bit("ERROR_IS_WARNING", 2)],
         ),
         // Transient: dropped by sema's subject check, never attached.
-        at(K::TRIAGED, v("subject-table row + 1"), Z),
+        at(
+            K::TRIAGED,
+            v("subject-table row + 1"),
+            Role::Opt(&Role::List(&v(
+                "first argument's symbol index + 1 (0 if absent), then raw ExprId or 0 per argument",
+            ))),
+        ),
     ]
 };
 
