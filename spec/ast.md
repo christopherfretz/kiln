@@ -1995,8 +1995,11 @@ instantiation state. `kiln_driver::with_designator_session(frontend, f)`
 restores one private copy of those tables, the AST, the evaluator, and
 the source manager. The closure can make multiple queries through
 `DesignatorSession::lookup`. The one-shot function runs a single lookup
-in such a session. The query reports pending member-reference errors
-before returning. It discards its scratch state after a parse or semantic
+in such a session. A pending member-reference error from forming the
+qualifier yields `InvalidQualifier`. Pending errors from the terminal
+name or its parameters yield `InvalidDesignator` when lookup would
+otherwise succeed or report `NotFound`. The query discards its scratch
+state after a parse or semantic
 error, when the semantic context has unfinished expression work, when the
 fragment can declare a type or local name, or when lookup changes the
 declaration tables or expands a template beyond forming its defaults. The

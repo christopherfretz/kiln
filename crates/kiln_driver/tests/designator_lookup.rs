@@ -301,7 +301,7 @@ fn failed_member_designators_leave_the_next_query_at_rest() {
                 "n::A<n::B<char>::bm>",
             ];
             let expected = cases.map(|text| designator_lookup(tu, text, options));
-            assert!(expected[0].is_err());
+            assert_eq!(expected[0], Err(DesignatorError::InvalidQualifier));
             assert!(expected[2].is_err());
             assert!(expected[4].is_err());
             assert_eq!(expected[1].as_ref().unwrap().len(), 1);
@@ -331,7 +331,7 @@ fn designators_report_pending_member_errors_in_nested_decltype_operands() {
         "namespace n {
            struct P { int pf(); int field; };
            template<class T> struct Tm { int tm(); };
-           template<class T, class U = decltype(T::pf, 0)> struct DT {};
+           template<class T, class U = decltype(T::pf, 0)> struct DT { void dt(); };
            template<int N> struct A { void m(); };
            A<1> a;
            void g(int);
@@ -362,6 +362,19 @@ fn designators_report_pending_member_errors_in_nested_decltype_operands() {
                         Err(DesignatorError::InvalidDesignator),
                         "{text}"
                     );
+                }
+                for text in ["n::A<n::P::pf>::m", "n::DT<n::P>::dt", "n::DT<n::P>::nope"] {
+                    assert_eq!(
+                        session.lookup(text, options),
+                        Err(DesignatorError::InvalidQualifier),
+                        "{text}"
+                    );
+                    assert_eq!(
+                        designator_lookup(tu, text, options),
+                        Err(DesignatorError::InvalidQualifier),
+                        "{text}"
+                    );
+                    assert_eq!(session.lookup(valid, options).unwrap(), member, "after {text}");
                 }
                 for text in ["n::g(decltype(n::P::field, 0))", "n::g(decltype(&n::P::pf, 0))"] {
                     assert_eq!(session.lookup(text, options).unwrap(), overload, "{text}");

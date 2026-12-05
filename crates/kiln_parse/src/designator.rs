@@ -92,13 +92,15 @@ impl<'a, 'sm> DesignatorSession<'a, 'sm> {
         let mut parser = Parser::new(sema, src, literal_options(self.opts, self.target));
         self.diags.hold();
         let (result, expanded) = track_designator_expansion(|| {
-            let result = parser.parse_designator().and_then(|(d, args)| {
+            let result = parser.parse_designator(first_expr).and_then(|(d, args)| {
                 if self.diags.error_count() != 0 {
                     return Err(DesignatorError::InvalidDesignator);
                 }
                 parser.s.resolve_designator(&d, args.as_deref(), self.original_len, options)
             });
-            if parser.s.diagnose_designator_members(first_expr) {
+            if parser.s.diagnose_designator_members(first_expr)
+                && matches!(result, Ok(_) | Err(DesignatorError::NotFound))
+            {
                 return Err(DesignatorError::InvalidDesignator);
             }
             result
@@ -207,6 +209,7 @@ fn with_scratch<R>(
 impl Parser<'_, '_> {
     fn parse_designator(
         &mut self,
+        first_expr: usize,
     ) -> Result<(Declarator, Option<Vec<TemplateArg>>), DesignatorError> {
         let mut d = Declarator::new(DeclaratorContext::File, self.loc());
         self.reject_declarative_splice_scope(&mut d);
@@ -216,9 +219,15 @@ impl Parser<'_, '_> {
         let saved = self.s.set_entering_context(true);
         let qualifier = self.parse_nested_name_nns();
         self.s.set_entering_context(saved);
+        // A default template argument can defer a member diagnostic
+        // until after the parser has formed the qualifier.
+        let invalid_member = self.s.diagnose_designator_members(first_expr);
         let q = qualifier
             .map_err(|()| DesignatorError::InvalidQualifier)?
             .ok_or(DesignatorError::InvalidDesignator)?;
+        if invalid_member {
+            return Err(DesignatorError::InvalidQualifier);
+        }
         d.qualifier = Some(q.ctx);
         d.qualifier_nns = Some(q.nns);
 
