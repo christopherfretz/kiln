@@ -327,7 +327,8 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// Version 257 (WP-4488) adds the Clang configuration diagnostics.
 /// Version 258 (WP-4537) adds `RouteKind::Member` to written references.
 /// Version 259 (WP-4533) adds the post-name namespace attribute diagnostic.
-pub(crate) const FORMAT_VERSION: u32 = 259;
+/// Version 260 (WP-4560) records whether a friend binding awaits instantiation.
+pub(crate) const FORMAT_VERSION: u32 = 260;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

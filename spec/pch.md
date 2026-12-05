@@ -128,7 +128,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 259)
+u32 FORMAT_VERSION                      little-endian (now 260)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -259,6 +259,8 @@ identifying a pack-index qualifier's pack name (spec/ast.md §18.16.4).
 Version 259 (WP-4533) adds the post-name namespace attribute diagnostic.
 The existing namespace header byte also carries the attribute placement
 flags (spec/ast.md §19.4).
+
+Version 260 (WP-4560) records whether a friend binding awaits instantiation.
 
 ### SCHEMA_HASH and SHAPE_HASH
 

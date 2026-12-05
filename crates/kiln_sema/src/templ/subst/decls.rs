@@ -2622,7 +2622,12 @@ impl Substituter<'_, '_, '_> {
                 let target = self.sema.friend_type_binding_target(ty);
                 self.sema.write_friend_binding(
                     fd,
-                    kiln_ast::FriendBinding { bound: target, introduces: false, ..binding },
+                    kiln_ast::FriendBinding {
+                        bound: target,
+                        introduces: false,
+                        deferred_to_instantiation: false,
+                        ..binding
+                    },
                 );
                 last = Some(fd);
             }
@@ -2891,7 +2896,12 @@ impl Substituter<'_, '_, '_> {
         let fd = self.sema.builder().friend(record, loc, FriendTarget::Decl(t));
         self.sema.write_friend_binding(
             fd,
-            kiln_ast::FriendBinding { bound: ok.then_some(t), introduces: false, ..binding },
+            kiln_ast::FriendBinding {
+                bound: ok.then_some(t),
+                introduces: false,
+                deferred_to_instantiation: false,
+                ..binding
+            },
         );
         if ok {
             let first = self.sema.ast.first(t);
@@ -3076,6 +3086,7 @@ impl Substituter<'_, '_, '_> {
                 bound: heads_match.then_some(t_inst),
                 via: heads_match.then_some(via).flatten(),
                 introduces: heads_match && prev_t.is_none(),
+                deferred_to_instantiation: false,
             }
         } else {
             kiln_ast::FriendBinding { introduces: false, ..binding }

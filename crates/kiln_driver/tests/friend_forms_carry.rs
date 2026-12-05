@@ -56,6 +56,83 @@ struct Q { friend void ::N::k(); };\n";
 
 const MAIN: &str = "struct R { friend void N::k(); };\nS<int> s;\n";
 
+const DEFERRED_BINDING_PATTERNS: &str =
+    include_str!("../../../tests/conformance/temp.friend/deferred-binding-patterns.cpp");
+const INSTANTIATE_BINDINGS: &str = "template struct sample::Entry<int>;\n\
+    template struct sample::Pool<int>;\n";
+
+fn assert_deferred_binding_dump(dump: &str) {
+    assert_eq!(
+        dump.matches("bound=none status=deferred-to-instantiation introduces=false").count(),
+        4,
+        "{dump}"
+    );
+    assert_eq!(
+        dump.matches("FriendBinding Ordinary bound=none introduces=false").count(),
+        1,
+        "{dump}"
+    );
+    for name in ["Entry@", "EntryScope@", "PoolItem@", "use_entry@", "check_entry@"] {
+        assert!(dump.contains(&format!("bound=sample::{name}")), "missing {name}:\n{dump}");
+    }
+}
+
+#[test]
+fn deferred_friend_bindings_survive_snapshot_restore() {
+    let dir = scratch("deferred-binding-pch");
+    std::fs::write(dir.join("p.h"), DEFERRED_BINDING_PATTERNS).unwrap();
+    std::fs::write(dir.join("use.cpp"), INSTANTIATE_BINDINGS).unwrap();
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let dump = ["-std=c++20", compat, "-fsyntax-only", "-fkiln-dump-friend-bindings"];
+        let (code, direct, err) =
+            kiln(&dir, &[&dump[..], &["-include", "p.h", "use.cpp"]].concat());
+        assert_eq!(code, 0, "{err}");
+        assert_deferred_binding_dump(&direct);
+        let (code, _, err) =
+            kiln(&dir, &["-std=c++20", compat, "-x", "c++-header", "p.h", "-o", "p.pch"]);
+        assert_eq!(code, 0, "{err}");
+        let (code, restored, err) =
+            kiln(&dir, &[&dump[..], &["-include-pch", "p.pch", "use.cpp"]].concat());
+        assert_eq!(code, 0, "{err}");
+        assert!(err.contains("snapshot-timing: restore"), "{err}");
+        assert_eq!(restored, direct);
+    }
+}
+
+#[test]
+fn deferred_friend_bindings_survive_module_image() {
+    let dir = scratch("deferred-binding-image");
+    let unit = format!("export module deferred;\nexport {{\n{DEFERRED_BINDING_PATTERNS}\n}}\n");
+    std::fs::write(dir.join("deferred.cppm"), unit).unwrap();
+    std::fs::write(dir.join("use.cpp"), format!("import deferred;\n{INSTANTIATE_BINDINGS}"))
+        .unwrap();
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let common = ["-std=c++20", compat, "-v", "-fkiln-bmi-image"];
+        let (code, _, err) = kiln(
+            &dir,
+            &[&common[..], &["--precompile", "deferred.cppm", "-o", "deferred.pcm"]].concat(),
+        );
+        assert_eq!(code, 0, "{err}");
+        assert!(err.contains("with a declaration image of "), "{err}");
+        let (code, dump, err) = kiln(
+            &dir,
+            &[
+                &common[..],
+                &[
+                    "-fsyntax-only",
+                    "-fkiln-dump-friend-bindings",
+                    "-fmodule-file=deferred=deferred.pcm",
+                    "use.cpp",
+                ],
+            ]
+            .concat(),
+        );
+        assert_eq!(code, 0, "{err}");
+        assert!(err.contains("imported 'deferred' from its declaration image"), "{err}");
+        assert_deferred_binding_dump(&dump);
+    }
+}
+
 /// The dump flag's golden, and the same rows (positions in the header)
 /// whether the header is included or restored from its snapshot.
 #[test]
