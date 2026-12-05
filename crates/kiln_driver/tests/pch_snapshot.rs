@@ -361,13 +361,13 @@ static_assert(alignof(typename [: saved :]) == 16);
         }
     }
 
-    /// WP-4050, WP-4107, WP-4613: old closure numbers can be stored in a
+    /// WP-4050, WP-4107, WP-4613, WP-4622: old closure numbers can be stored in a
     /// snapshot of the same schema from a build with no commit ID.
     #[test]
     fn old_closure_numbering_replays() {
         let d = built("old-closure-numbering", &[]);
         let pch = std::fs::read(d.join("h.pch")).unwrap();
-        let policies = [None, Some("2"), Some("3"), Some("4"), Some("5"), Some("6")];
+        let policies = [None, Some("2"), Some("3"), Some("4"), Some("5"), Some("6"), Some("7")];
         let old_versions = policies.map(|policy| {
             with_section(&pch, |bytes| {
                 let (header, body) = bytes.split_at(12); // magic and format version

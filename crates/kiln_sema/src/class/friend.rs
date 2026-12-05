@@ -285,18 +285,32 @@ impl Sema<'_, '_> {
         if l.depth == 0 {
             return false;
         }
-        let mut cs: Vec<kiln_ast::ExprId> = self
-            .ast
-            .lists
-            .iter::<DeclId>(l.params)
-            .filter_map(|p| self.ast.template_parm(p).and_then(|i| i.constraint))
-            .collect();
-        cs.extend(l.requires);
-        cs.extend(trailing);
-        cs.retain(|&c| !self.is_err_expr(c));
+        let cs = self.friend_constraint_exprs(list, trailing);
         if cs.is_empty() {
             return false;
         }
+        let enclosing_records = self.friend_enclosing_templates(enclosing_class);
+        let max_depth = u32::from(l.depth);
+        cs.iter().any(|&c| self.expr_names_enclosing(c, max_depth, &enclosing_records, 0))
+    }
+
+    fn friend_constraint_exprs(
+        &self,
+        list: TemplateParamListId,
+        trailing: Option<kiln_ast::ExprId>,
+    ) -> Vec<kiln_ast::ExprId> {
+        let l = self.ast.templates.param_list(list);
+        self.ast
+            .lists
+            .iter::<DeclId>(l.params)
+            .filter_map(|p| self.ast.template_parm(p).and_then(|i| i.constraint))
+            .chain(l.requires)
+            .chain(trailing)
+            .filter(|&c| !self.is_err_expr(c))
+            .collect()
+    }
+
+    fn friend_enclosing_templates(&self, enclosing_class: Option<DeclId>) -> Vec<DeclId> {
         let mut enclosing_records = Vec::new();
         let mut cur = enclosing_class;
         while let Some(c) = cur {
@@ -311,8 +325,31 @@ impl Sema<'_, '_> {
             }
             cur = self.ast.decls.get(c).ctx();
         }
-        let max_depth = u32::from(l.depth);
-        cs.iter().any(|&c| self.expr_names_enclosing(c, max_depth, &enclosing_records, 0))
+        enclosing_records
+    }
+
+    fn number_friend_constraint_probes(
+        &mut self,
+        list: TemplateParamListId,
+        trailing: Option<kiln_ast::ExprId>,
+        record: DeclId,
+    ) {
+        if self.clang_compat >= 22
+            || !self.inst.stack.is_empty()
+            || self.current_class().is_none_or(|c| c.constraint_lambdas.is_empty())
+        {
+            return;
+        }
+        let depth = u32::from(self.ast.templates.param_list(list).depth);
+        let enclosing = self.friend_enclosing_templates(Some(record));
+        for c in self.friend_constraint_exprs(list, trailing) {
+            self.reserve_constraint_lambda_numbers(c, record);
+            // Clang's checker stops at the first associated constraint
+            // that refers to one of the enclosing templates.
+            if self.expr_names_enclosing(c, depth, &enclosing, 0) {
+                break;
+            }
+        }
     }
 
     fn parm_names_enclosing(&self, p: DeclId, max_depth: u32) -> bool {
@@ -1333,6 +1370,9 @@ impl Sema<'_, '_> {
             d
         };
         let f = self.act_on_function(ds, ty, d, name, true);
+        if let Some(head) = head {
+            self.number_friend_constraint_probes(head, d.trailing_requires, record);
+        }
         if concrete_qualified_def && !self.ast.decls.get(f).has(kiln_ast::decl::DeclFlags::INVALID)
         {
             self.report_qualified_friend_def(d);

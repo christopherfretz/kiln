@@ -8,6 +8,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4622)
+
+- Clang compatibility 19 now reserves the closure numbering slots consumed
+  by the enclosing-template check on friend function template constraints.
+  The later friend signatures use the same lambda numbers as Clang.
+
 ### Added (WP-3872)
 
 - Query C++ qualified declarator-ids in a finished `kiln_driver::FrontEnd`.

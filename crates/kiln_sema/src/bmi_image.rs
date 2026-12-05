@@ -122,7 +122,8 @@ use locs::{FileRec, LocTable, SlocRec};
 /// and the lookup counts of short-circuited constraint slots.
 /// Version 144 (WP-4513–4515) requires the corrected numbering of closures
 /// that follow lambdas in requires-expressions.
-pub(crate) const IMAGE_VERSION: u32 = 144;
+/// 145 (WP-4622) reserves Clang 19's hidden-friend constraint lambda slots.
+pub(crate) const IMAGE_VERSION: u32 = 145;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

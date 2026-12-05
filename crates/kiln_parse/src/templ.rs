@@ -1047,7 +1047,10 @@ impl Parser<'_, '_> {
             name_loc = self.tok_at(i).span.lo;
         }
         let written = Self::punct_of(self.tok_at(i + 1)) == Some(Punct::Less);
+        let start = self.loc();
+        let lambda_mark = self.s.lambda_mark();
         let (c, args) = self.parse_concept_name_or(not_concept)?;
+        self.s.note_constraint_lambdas(start, lambda_mark);
         let valid = self.s.check_type_constraint_args(c, &args, written, full, name_loc);
         Some((c, args, valid))
     }
@@ -2547,6 +2550,7 @@ impl Parser<'_, '_> {
     /// `requires` ([temp.pre]/1, [temp.pre]/9): primary expressions
     /// joined by `&&` and `||`.
     pub(crate) fn parse_requires_clause(&mut self) -> Option<ExprId> {
+        let lambda_mark = self.s.lambda_mark();
         let saved = std::mem::replace(
             &mut self.class_constraint_context,
             self.s.class_constraint_context(),
@@ -2561,7 +2565,9 @@ impl Parser<'_, '_> {
                 .map(|right| self.s.act_on_constraint_binary(BinaryOp::LOr, left, right, loc));
         }
         self.class_constraint_context = saved;
-        self.s.act_on_requires_clause(lhs?)
+        let clause = self.s.act_on_requires_clause(lhs?)?;
+        self.s.note_constraint_lambdas(self.s.ast.exprs.get(clause).loc(), lambda_mark);
+        Some(clause)
     }
 
     fn parse_constraint_and(&mut self) -> Option<ExprId> {
