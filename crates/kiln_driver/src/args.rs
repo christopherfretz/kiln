@@ -755,6 +755,8 @@ pub struct Args {
     /// Whether Clang's installed directory needs facts outside the
     /// canonical executable and invocation paths.
     pub clang_install_dir_option: Option<crate::compiler_identity::ClangInstallDirOption>,
+    /// Clang's driver mode option from the original, unspliced command.
+    pub clang_driver_mode_option: Option<crate::compiler_identity::ClangDriverModeOption>,
     /// The program name driver diagnostics carry (`kiln`, `kiln++`).
     pub program: String,
     /// The driver mode: the program name's, else the last
@@ -1633,12 +1635,15 @@ impl Args {
     pub fn parse_as(argv0: &str, argv: &[String]) -> Args {
         let clang_install_dir_option =
             crate::compiler_identity::ClangInstallDirOption::from_args(argv);
+        let clang_driver_mode_option =
+            crate::compiler_identity::ClangDriverModeOption::from_args(argv);
         let spliced = crate::codegen_flags::splice_preprocessor_args(argv);
         let argv = spliced.as_slice();
         let mut a = Args {
             argv: argv.to_vec(),
             argv0: argv0.to_owned(),
             clang_install_dir_option,
+            clang_driver_mode_option,
             program: program_basename(argv0).to_owned(),
             mode: DriverMode::from_program_name(argv0),
             predef: PredefArgs { clang_compat: DEFAULT_CLANG_COMPAT, ..PredefArgs::default() },
