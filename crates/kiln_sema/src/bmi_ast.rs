@@ -734,8 +734,10 @@ const VERSIONED: u32 = u32::MAX;
 /// (WP-1047), 4 string literal, temporary and label pointer bases and
 /// alias template specialization, data member specification and
 /// annotation reflections (WP-1160), 5 a pointer's union path (pointer
-/// flag 4, WP-2200), and 6 a reflection with a typedef alignment (WP-4171).
-const VERSION: u32 = 6;
+/// flag 4, WP-2200), 6 a reflection with a typedef alignment (WP-4171),
+/// and 7 aligned data member specification reflectees and packed
+/// multi-level pointer/reference reflection alignments (WP-4401, WP-4402).
+const VERSION: u32 = 7;
 
 fn put_u32(out: &mut Vec<u8>, v: u32) {
     out.extend_from_slice(&v.to_le_bytes());
@@ -1456,6 +1458,25 @@ mod tests {
         aligned.extend_from_slice(&ty);
         assert_eq!(inst::check_value(&mut Rd(&aligned), 1), Ok(()));
 
+        // Data member specification reflectee (tag 9) with alignment (WP-4401).
+        aligned.truncate(prefix);
+        aligned.extend_from_slice(&[
+            9,
+            0,
+            inst::TY_BUILTIN,
+            BuiltinType::Int as u8,
+            0, // flags
+            0, // annotation count
+        ]);
+        assert_eq!(inst::check_value(&mut Rd(&aligned), 1), Ok(()));
+
+        // Packed pointer/reference reflection alignment (WP-4402).
+        let nested = kiln_ast::reflect::ReflAlign::encode_levels(&[0, 16, 0, 0, 0, 0]);
+        let mut ptr_aligned = vec![TAG_ALIGNED_REFLECTION];
+        put_u32(&mut ptr_aligned, nested);
+        ptr_aligned.extend_from_slice(&ty);
+        assert_eq!(inst::check_value(&mut Rd(&ptr_aligned), 1), Ok(()));
+
         aligned.truncate(prefix);
         aligned.extend_from_slice(&[6, 0, inst::TY_BUILTIN, BuiltinType::MetaInfo as u8]);
         aligned.push(TAG_REFLECTION);
@@ -1470,6 +1491,11 @@ mod tests {
         aligned[prefix] = 0;
         aligned[1] = 3; // not a power of two
         assert_eq!(inst::check_value(&mut Rd(&aligned), 1), problem);
+        // Non-canonical tagged alignment (all inner levels zero).
+        let mut bad_tagged = vec![TAG_ALIGNED_REFLECTION];
+        put_u32(&mut bad_tagged, 1 << 31);
+        bad_tagged.extend_from_slice(&ty);
+        assert_eq!(inst::check_value(&mut Rd(&bad_tagged), 1), problem);
     }
 
     /// The same damage as [`fuzz_truncate_flip_lengths`], over WP-1047

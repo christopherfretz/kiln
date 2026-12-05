@@ -247,13 +247,13 @@ impl Sema<'_, '_> {
         let refl = self.wire_reflectee(t, r, depth)?;
         if aligned {
             let valid_target = match refl {
-                Reflectee::Type(_) => true,
+                Reflectee::Type(_) | Reflectee::DataMemberSpec(_) => true,
                 Reflectee::Value(c) => {
                     matches!(self.ast.consts.scalar(c), Some(Scalar::Reflection { .. }))
                 }
                 _ => false,
             };
-            if !valid_target || !alignment.is_power_of_two() {
+            if !valid_target || !kiln_ast::reflect::ReflAlign::is_valid_nonzero(alignment) {
                 return None;
             }
         }

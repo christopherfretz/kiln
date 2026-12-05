@@ -317,6 +317,119 @@ impl HeapSize for ReflectionTable {
     }
 }
 
+/// Encoded reflection-carried alignment (WP-4171, WP-4401, WP-4402).
+///
+/// A `std::meta::info` value's upper 32 bits carry zero, a plain power-of-two
+/// byte alignment (top-level only, bit 31 clear), or a tagged shift register
+/// (bit 31 set, bit 30 clear) holding six 5-bit alignment exponents
+/// (`0` = default, `1..=31` = `1 << (e - 1)` bytes) for indirection levels
+/// `0..6` (peeling pointer/reference layers). A single top-level alignment
+/// always normalizes to the untagged power-of-two form.
+#[derive(Debug)]
+pub struct ReflAlign;
+
+impl ReflAlign {
+    /// Maximum indirection depth tracked by the packed 32-bit encoding.
+    pub const MAX_LEVELS: usize = 6;
+    const TAG: u32 = 1 << 31;
+    const RESERVED_BIT: u32 = 1 << 30;
+    const PAYLOAD_MASK: u32 = 0x3fff_ffff;
+    const LANE_MASK: u32 = 0x1f;
+
+    #[inline]
+    const fn align_to_exp(a: u32) -> u32 {
+        if a == 0 || (a & Self::TAG) != 0 || !a.is_power_of_two() {
+            0
+        } else {
+            a.trailing_zeros() + 1
+        }
+    }
+
+    #[inline]
+    const fn exp_to_align(e: u32) -> u32 {
+        if e == 0 { 0 } else { 1u32 << (e - 1) }
+    }
+
+    /// Whether `raw` is a valid non-zero encoded reflection alignment.
+    #[inline]
+    pub const fn is_valid_nonzero(raw: u32) -> bool {
+        if raw == 0 {
+            false
+        } else if (raw & Self::TAG) == 0 {
+            raw.is_power_of_two()
+        } else {
+            (raw & Self::RESERVED_BIT) == 0 && ((raw & Self::PAYLOAD_MASK) >> 5) != 0
+        }
+    }
+
+    /// Encodes up to [`Self::MAX_LEVELS`] indirection-level alignments
+    /// (in bytes, power of two or `0`) into the canonical 32-bit word.
+    #[must_use]
+    pub fn encode_levels(levels: &[u32; Self::MAX_LEVELS]) -> u32 {
+        let mut payload = 0u32;
+        for (i, &a) in levels.iter().enumerate() {
+            payload |= Self::align_to_exp(a) << (i * 5);
+        }
+        if (payload >> 5) == 0 {
+            Self::exp_to_align(payload & Self::LANE_MASK)
+        } else {
+            Self::TAG | payload
+        }
+    }
+
+    /// The top-level (level 0) alignment in bytes, or `0` when natural.
+    #[inline]
+    #[must_use]
+    pub const fn outer(raw: u32) -> u32 {
+        if raw == 0 {
+            0
+        } else if (raw & Self::TAG) == 0 {
+            raw
+        } else {
+            Self::exp_to_align(raw & Self::LANE_MASK)
+        }
+    }
+
+    /// Shifts all levels down by one pointer/reference indirection
+    /// (`T` -> `T*` / `T&`).
+    #[inline]
+    #[must_use]
+    pub const fn push_indirection(raw: u32) -> u32 {
+        if raw == 0 {
+            return 0;
+        }
+        if (raw & Self::TAG) == 0 {
+            let e0 = Self::align_to_exp(raw);
+            if e0 == 0 { 0 } else { Self::TAG | (e0 << 5) }
+        } else {
+            let shifted = ((raw & Self::PAYLOAD_MASK) << 5) & Self::PAYLOAD_MASK;
+            if shifted == 0 { 0 } else { Self::TAG | shifted }
+        }
+    }
+
+    /// Strips one pointer/reference indirection (`T*` / `T&` -> `T`).
+    #[inline]
+    #[must_use]
+    pub const fn pop_indirection(raw: u32) -> u32 {
+        if raw == 0 || (raw & Self::TAG) == 0 {
+            return 0;
+        }
+        let shifted = (raw & Self::PAYLOAD_MASK) >> 5;
+        if (shifted >> 5) == 0 {
+            Self::exp_to_align(shifted & Self::LANE_MASK)
+        } else {
+            Self::TAG | shifted
+        }
+    }
+
+    /// Clears only the top-level (level 0) alignment, preserving inner levels.
+    #[inline]
+    #[must_use]
+    pub const fn without_outer(raw: u32) -> u32 {
+        if raw == 0 || (raw & Self::TAG) == 0 { 0 } else { raw & !Self::LANE_MASK }
+    }
+}
+
 impl ReflectionId {
     /// The null reflection (a value-initialized `std::meta::info`).
     pub const NULL: ReflectionId = ReflectionId::new(1);
@@ -327,18 +440,20 @@ impl ReflectionId {
         u64::from(self.index() - 1)
     }
 
-    /// The evaluator's eight-byte representation, with optional typedef
-    /// alignment in its upper word. The lower word remains the identity.
+    /// The evaluator's eight-byte representation, with optional encoded
+    /// typedef alignment in its upper word. The lower word remains the
+    /// identity.
     pub fn bits_with_alignment(self, alignment: u32) -> u64 {
         (u64::from(alignment) << 32) | self.bits()
     }
 
-    /// Decodes the identity and optional alignment of an evaluator value.
+    /// Decodes the identity and optional encoded alignment of an evaluator
+    /// value.
     pub fn decode_value(v: u128) -> Option<(Self, u32)> {
         let v = u64::try_from(v).ok()?;
         let id = Self::from_bits(u128::from(v as u32))?;
         let alignment = (v >> 32) as u32;
-        (alignment == 0 || (id != Self::NULL && alignment.is_power_of_two()))
+        (alignment == 0 || (id != Self::NULL && ReflAlign::is_valid_nonzero(alignment)))
             .then_some((id, alignment))
     }
 

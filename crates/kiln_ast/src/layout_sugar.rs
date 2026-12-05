@@ -23,7 +23,7 @@
 
 use crate::Ast;
 use crate::decl::{DeclFlags, DeclKind};
-use crate::types::TypeView;
+use crate::types::{TypeAttrKind, TypeView};
 use crate::{DeclId, QualType};
 
 impl Ast {
@@ -74,6 +74,9 @@ impl Ast {
                 {
                     return true;
                 }
+                TypeView::Attributed { kind: TypeAttrKind::Aligned, .. } => {
+                    return true;
+                }
                 // `desugar_once` of a qualified array is its canonical
                 // type, which drops the typedef in its base.
                 TypeView::QualifiedArray { base, .. } => {
@@ -96,5 +99,78 @@ impl Ast {
             }
             x = d;
         }
+    }
+
+    /// If `q` desugars through layout sugar to a reference type, returns its
+    /// referent type with its sugar preserved (`A8&`, `const A8&`,
+    /// `decltype(ref_to_A8)`).
+    #[must_use]
+    pub fn layout_ref_pointee(&self, q: QualType) -> Option<QualType> {
+        let mut x = q;
+        loop {
+            match self.types.view(x.ty()) {
+                TypeView::LValueRef(p) | TypeView::RValueRef(p) => return Some(p),
+                _ => {}
+            }
+            let d = self.layout_desugar_once(x);
+            if d.ty() == x.ty() {
+                return None;
+            }
+            x = d;
+        }
+    }
+
+    /// If `q` desugars through layout sugar and array wrappers to a pointer or
+    /// reference type, returns its pointee/referent with its sugar preserved
+    /// (`A8*`, `const A8*`, `A8**`, `A8*[2]`, `APtrA8`, `A8&`).
+    #[must_use]
+    pub fn layout_pointee(&self, q: QualType) -> Option<QualType> {
+        let mut x = q;
+        loop {
+            match self.types.view(x.ty()) {
+                TypeView::Pointer(p) | TypeView::LValueRef(p) | TypeView::RValueRef(p) => {
+                    return Some(p);
+                }
+                TypeView::QualifiedArray { base, .. } => {
+                    x = QualType::unqual(base);
+                    continue;
+                }
+                TypeView::ConstantArray(a) => {
+                    x = a.elem;
+                    continue;
+                }
+                TypeView::IncompleteArray(elem) => {
+                    x = elem;
+                    continue;
+                }
+                _ => {}
+            }
+            let d = self.layout_desugar_once(x);
+            if d.ty() == x.ty() {
+                return None;
+            }
+            x = d;
+        }
+    }
+
+    /// Whether `q` or any pointee/referent up to
+    /// [`crate::reflect::ReflAlign::MAX_LEVELS`] indirections deep carries
+    /// layout alignment sugar. Canonical types short-circuit immediately.
+    #[must_use]
+    pub fn layout_attributed_anywhere(&self, q: QualType) -> bool {
+        let mut cur = q;
+        for _ in 0..crate::reflect::ReflAlign::MAX_LEVELS {
+            if self.types.is_canonical(cur.ty()) {
+                return false;
+            }
+            if self.layout_attributed_typedef(cur) {
+                return true;
+            }
+            let Some(next) = self.layout_pointee(cur) else {
+                return false;
+            };
+            cur = next;
+        }
+        false
     }
 }

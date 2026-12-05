@@ -34,18 +34,18 @@ impl Sema<'_, '_> {
     /// of type `std::meta::info` reflecting a type.
     pub fn act_on_splice_type(&mut self, e: ExprId, open: Loc, close: Loc) -> Option<QualType> {
         let _ = close;
-        let r = match self.splice_entity(e) {
+        let (r, alignment) = match self.splice_entity(e) {
             crate::splice::Spliced::Error => return None,
             crate::splice::Spliced::Dependent => {
                 let p = self.dependent_profile(e);
                 return Some(self.ast.types.splice_type(e, Some(p), None));
             }
-            crate::splice::Spliced::Entity(r) => r,
+            crate::splice::Spliced::Entity(r, alignment) => (r, alignment),
         };
         let at = self.begin_loc(e);
         let _ = open;
         if let Reflectee::Type(t) = r {
-            Some(t)
+            Some(self.apply_reflection_alignment(t, alignment))
         } else if let Reflectee::Template(n) = r
             && self.ast.types.template_decl(n).is_some_and(|d| {
                 matches!(self.kind_of(d), DeclKind::ClassTemplate | DeclKind::TypeAliasTemplate)

@@ -2095,6 +2095,7 @@ impl Printer<'_> {
             | TypeAttrKind::Nullable
             | TypeAttrKind::NullUnspecified
             | TypeAttrKind::NullableResult
+            | TypeAttrKind::Aligned
             | TypeAttrKind::Other => {}
             TypeAttrKind::LifetimeBound => self.push(" [[clang::lifetimebound]]"),
             TypeAttrKind::NoDeref => self.push(" __attribute__((noderef))"),
