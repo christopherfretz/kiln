@@ -128,7 +128,9 @@ use locs::{FileRec, LocTable, SlocRec};
 /// constexpr bodies, and inherited names reached through dependent bases.
 /// Version 147 also accounts for dependent construction and default member
 /// initializers read during constraint evaluation.
-pub(crate) const IMAGE_VERSION: u32 = 147;
+/// Version 148 includes default member initializers reached through implicit
+/// subobject construction (WP-4647).
+pub(crate) const IMAGE_VERSION: u32 = 148;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

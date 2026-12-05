@@ -21,7 +21,7 @@
 //! scope also holds its key's root (§18.14.10), set once by the site and
 //! committed with the rows.
 
-use kiln_ast::decl::ConstexprKind;
+use kiln_ast::decl::{ConstexprKind, CtorInitKind, Defaulted};
 use kiln_ast::expr::ExprKind;
 use kiln_ast::templates::{PatternMemInitArgs, PatternMemInitId};
 use kiln_ast::written_refs::{
@@ -594,10 +594,7 @@ impl Sema<'_, '_> {
         }
         let definition = self.ast.definition(function).unwrap_or(function);
         if self.kind_of(function) == kiln_ast::decl::DeclKind::CXXConstructor
-            && self.ast.ctor_inits(definition).any(|init| {
-                self.ast.exprs.get(init.init).kind() == ExprKind::CXXDefaultInitExpr
-                    && self.has_dependent_default_member_init(init.init)
-            })
+            && self.ctor_uses_dependent_default_init(definition)
         {
             return true;
         }
@@ -610,6 +607,44 @@ impl Sema<'_, '_> {
                 || self.ast.decls.function(definition).is_some_and(|f| f.body.is_some()),
                 |body| self.body_may_need_dependent_lookup(body),
             )
+    }
+
+    /// Follows implicit initialization of members of instantiated classes.
+    /// A defaulted subobject constructor can read its own default member
+    /// initializer even when neither constructor has a written initializer.
+    fn ctor_uses_dependent_default_init(&self, definition: DeclId) -> bool {
+        let ast = &self.ast;
+        let mut next = Some(definition);
+        let mut pending = Vec::new();
+        let mut seen = FxHashSet::default();
+        while let Some(ctor) = next.take().or_else(|| pending.pop()) {
+            for init in ast.ctor_inits(ctor) {
+                let kind = ast.exprs.get(init.init).kind();
+                if kind == ExprKind::CXXDefaultInitExpr
+                    && self.has_dependent_default_member_init(init.init)
+                {
+                    return true;
+                }
+                if init.is_written()
+                    || init.kind != CtorInitKind::Field
+                    || !matches!(
+                        kind,
+                        ExprKind::CXXConstructExpr | ExprKind::CXXTemporaryObjectExpr
+                    )
+                    || ast.instantiated_from(DeclId::new(init.target)).is_none()
+                {
+                    continue;
+                }
+                let child = ast.exprs.constructor(init.init);
+                let child = ast.definition(child).unwrap_or(child);
+                if ast.decls.function(child).is_some_and(|f| f.spec.defaulted() != Defaulted::No)
+                    && seen.insert(child)
+                {
+                    pending.push(child);
+                }
+            }
+        }
+        false
     }
 
     fn ctor_pattern_has_dependent_init(&self, pattern: DeclId) -> bool {

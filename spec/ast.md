@@ -10643,9 +10643,13 @@ Over-reporting is acceptable; under-reporting is a defect.
   has removed its dependence. This includes evaluation of nested
   requirements and template arguments. The account counts one miss per
   affected lookup row or potentially evaluated call, construction, or
-  default initializer expression (WP-4635). Transitive dependence through
-  non-templated callee code, virtual dispatch, or a function pointer is
-  outside this check (WP-4641).
+  default initializer expression (WP-4635). An evaluated construction also
+  counts a miss if implicitly initializing a member of an instantiated class
+  uses a defaulted subobject constructor that reaches a dependent default
+  member initializer. The miss belongs to the evaluated construction even
+  when more than one implicit member initialization is traversed (WP-4647).
+  Transitive dependence through non-templated callee code, virtual
+  dispatch, or a function pointer is outside this check (WP-4641).
   A variable template-id with a definition-time binding can have no
   dependent row, as in `flag<T>` in a constraint. Its initializer's
   evidence is a separate accounting gap (WP-4629).
