@@ -1657,6 +1657,11 @@ impl Args {
         if no_canonical_prefixes {
             a.errors.push(ArgError::ClangConfigOption("-no-canonical-prefixes".to_owned()));
         }
+        if clang_install_dir_option
+            == Some(crate::compiler_identity::ClangInstallDirOption::Override)
+        {
+            a.errors.push(ArgError::ClangConfigOption("-ccc-install-dir".to_owned()));
+        }
         let mut x: Option<XType> = None;
         let mut verify = VerifyRaw::default();
         let mut i = 0;

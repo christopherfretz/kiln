@@ -1871,8 +1871,8 @@ targets are unavailable from the filesystem identity.
 `--no-default-config` or a nonempty `CLANG_NO_DEFAULT_CONFIG` disables
 the default search. Kiln forwards `--no-default-config` to delegated
 Clang assembler, linker and probe commands. `--config=<file>`, `--config <file>`,
-`--config-user-dir=`, `--config-system-dir=` and
-`-no-canonical-prefixes` are refused with `drv_clang_config_option`,
+`--config-user-dir=`, `--config-system-dir=`, `-no-canonical-prefixes`
+and `-ccc-install-dir` are refused with `drv_clang_config_option`,
 including with defaults disabled. `drv_clang_config_environment`
 refuses a proven Clang command with nonempty `CCC_OVERRIDE_OPTIONS`
 or, in `clang-cl` mode, `CL` or `_CL_`, which can inject configuration

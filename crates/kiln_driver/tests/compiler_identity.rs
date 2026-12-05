@@ -421,6 +421,8 @@ fn clang_config_refusal_precedes_compilation_on_the_library_and_cli_paths() {
         &["--config-user-dir=other"],
         &["--config-system-dir=other"],
         &["-no-canonical-prefixes"],
+        &["-ccc-install-dir", "other"],
+        &["-ccc-install-dir=other"],
     ] {
         let mut with_disabled = vec!["--no-default-config"];
         with_disabled.extend_from_slice(flags);
