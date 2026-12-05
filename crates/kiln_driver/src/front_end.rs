@@ -64,6 +64,8 @@ pub struct FrontEndOptions {
     /// of the words the caller passed (WP-2411). A caller that reads the
     /// files itself (from an edited tree, or to learn which it read)
     /// expands them with [`crate::rsp::expand_with`] and turns this off.
+    /// With expansion off, a surviving `@word` leaves compiler identity
+    /// unable to prove the effective Clang mode.
     pub response_files: bool,
     /// Where the driver reads its environment variables (`KILN_*`,
     /// `PATH`, `SOURCE_DATE_EPOCH`, `HOME`, `XDG_CACHE_HOME`): the
@@ -488,40 +490,46 @@ pub fn run_front_end<R: Send>(
     options: FrontEndOptions,
     f: impl FnOnce(&FrontEnd<'_, '_>) -> R + Send,
 ) -> Result<FrontEndReport<R>, FrontEndError> {
-    run_front_end_with_fixed_clock(argv0, command_line, options, None, f)
+    let base = options.base_work_dir()?;
+    let expanded;
+    let command_line = if options.response_files {
+        expanded =
+            crate::rsp::expand_checked(command_line, &base).map_err(FrontEndError::ResponseFile)?;
+        &expanded.words
+    } else {
+        command_line
+    };
+    run_front_end_with_fixed_clock(argv0, command_line, options, &base, None, f)
 }
 
 /// Crate-internal variant of [`run_front_end`] that injects a fixed
 /// `(__DATE__, __TIME__)` pair into the preprocessor when the command line did
 /// not already fix reproducible time (used by [`crate::exact_path`] for D5).
+/// The caller has already expanded `command_line` against `base` when
+/// `options.response_files` is true.
 #[allow(clippy::needless_pass_by_value, reason = "matches run_front_end: options own the overlay")]
 pub(crate) fn run_front_end_with_fixed_clock<R: Send>(
     argv0: &str,
     command_line: &[String],
     options: FrontEndOptions,
+    base: &WorkDir,
     fixed_date_time: Option<(String, String)>,
     f: impl FnOnce(&FrontEnd<'_, '_>) -> R + Send,
 ) -> Result<FrontEndReport<R>, FrontEndError> {
-    let base = options.base_work_dir()?;
-    let command_line = if options.response_files {
-        crate::rsp::expand_checked(command_line, &base).map_err(FrontEndError::ResponseFile)?.words
-    } else {
-        command_line.to_vec()
-    };
     if !options.own_thread {
         return panic::catch_unwind(AssertUnwindSafe(|| {
-            run_here(argv0, &command_line, &options, &base, fixed_date_time.as_ref(), f)
+            run_here(argv0, command_line, &options, base, fixed_date_time.as_ref(), f)
         }))
         .unwrap_or_else(|p| Err(FrontEndError::Panicked(payload_text(&*p))));
     }
-    let size = crate::templ_opts::stack_size_of(&command_line);
+    let size = crate::templ_opts::stack_size_of(command_line);
     std::thread::scope(|s| {
         let h = std::thread::Builder::new()
             .name("kiln-front-end".into())
             .stack_size(size)
             .spawn_scoped(s, || {
                 StackGuard::install(size);
-                run_here(argv0, &command_line, &options, &base, fixed_date_time.as_ref(), f)
+                run_here(argv0, command_line, &options, base, fixed_date_time.as_ref(), f)
             })
             .map_err(FrontEndError::Thread)?;
         h.join().unwrap_or_else(|p| Err(FrontEndError::Panicked(payload_text(&*p))))
@@ -884,8 +892,13 @@ pub(crate) fn entry_args(
     command_line: &[String],
     env: &Environment,
     work_dir: &WorkDir,
+    response_files_expanded: bool,
 ) -> Args {
-    let mut args = Args::parse_expanded_as(argv0, command_line);
+    let mut args = if response_files_expanded {
+        Args::parse_expanded_as(argv0, command_line)
+    } else {
+        Args::parse_as(argv0, command_line)
+    };
     args.env = env.clone();
     args.no_side_outputs = true;
     args.resolve_work_dir(work_dir);
@@ -901,7 +914,8 @@ fn run_here<R>(
     fixed_date_time: Option<&(String, String)>,
     f: impl FnOnce(&FrontEnd<'_, '_>) -> R,
 ) -> Result<FrontEndReport<R>, FrontEndError> {
-    let mut args = entry_args(argv0, command_line, &options.environment, base);
+    let mut args =
+        entry_args(argv0, command_line, &options.environment, base, options.response_files);
     // The command line's `-fkiln-written-refs`: the parser's option, and
     // the module cache's key of a module built in process (a module file
     // carries the table its producer recorded, spec/ast.md §18.10.2).
@@ -1119,7 +1133,7 @@ pub fn std_config(
 ) -> Result<FrontEndReport<JobConfig>, FrontEndError> {
     let base = options.base_work_dir()?;
     let cl = ["-fsyntax-only".to_owned(), format!("-std={std}"), "std-config.cpp".to_owned()];
-    let args = entry_args("kiln++", &cl, &options.environment, &base);
+    let args = entry_args("kiln++", &cl, &options.environment, &base, false);
     let host = Host::new(options.stderr.clone());
     let diag_opts = crate::diag_options(&args);
     let dsm = SourceManager::new();

@@ -1327,7 +1327,7 @@ pub fn run_exact_path<R: Send>(
         command_line.to_vec()
     };
 
-    let args = entry_args(argv0, &expanded_cl, &options.environment, &base);
+    let args = entry_args(argv0, &expanded_cl, &options.environment, &base, options.response_files);
     if args.pch.xclang_include.is_some() {
         return Err(ExactPathError::PchRefused { flag: "-Xclang -include-pch".to_owned() });
     }
@@ -1394,7 +1394,6 @@ pub fn run_exact_path<R: Send>(
     }
 
     let mut p_prime_options = options;
-    p_prime_options.response_files = false;
     p_prime_options.decl_extents = true;
     p_prime_options.record_lookups = true;
     p_prime_options.overlay = if overlay.is_empty() { None } else { Some(Arc::new(overlay)) };
@@ -1403,6 +1402,7 @@ pub fn run_exact_path<R: Send>(
         argv0,
         &expanded_cl,
         p_prime_options,
+        &base,
         Some(p_config.fixed_date_time.clone()),
         |fe_prime| {
             check_config_equivalence(p_ast, p_sm, p_config, fe_prime)?;

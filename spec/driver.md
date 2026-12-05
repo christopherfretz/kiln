@@ -264,13 +264,19 @@ before anything else is parsed (`rsp::expand`, both in `main` and in
 `run_as`; in the front-end library entry unless its `response_files`
 option is off, and never in an evaluation session's command line,
 WP-2411), as clang's driver (`ExpansionContext::expandResponseFiles`,
-GNU tokenizer, `RelativeNames` off): whitespace separates arguments, `'`
-and `"` quote (an empty pair is an empty argument), and a backslash
-takes the next character literally, also inside quotes. A nested
+GNU tokenizer, `RelativeNames` off): space, tab, carriage return and line
+feed separate arguments. Single and double quotes protect their contents,
+and a backslash takes the next character literally, also inside quotes.
+An empty token is discarded, and a final backslash is literal. A token
+containing a NUL is truncated at the first NUL before it is passed as an
+argument, including when truncation leaves an empty argument. A leading
+UTF-8 byte-order mark is removed, and a UTF-16 byte-order mark selects
+strict decoding in the specified byte order. Checked expansion rejects
+files that cannot be decoded as UTF-8 or marked UTF-16. A nested
 `@file` is expanded in turn, relative to the current directory (not to
-the file naming it). An `@` alone is no response file. CMake's Makefile
-generator links through `@CMakeFiles/<target>.dir/objects1.rsp` when a
-target has many objects.
+the file naming it). An `@` alone names the working directory and fails
+with `Is a directory`. CMake's Makefile generator links through
+`@CMakeFiles/<target>.dir/objects1.rsp` when a target has many objects.
 
 What a file that cannot be read does is clang's (19 and 22 agree):
 
@@ -295,11 +301,10 @@ empty `dir` joins nothing); the hook answers `RspFile::Bytes`,
 `RspFile::Missing` (left as written) or `RspFile::Unreadable(reason)`
 (the error above). It returns an `Expansion`: the words, and the
 response files read, in the order read (a nested one after the file
-naming it), as the paths the hook was asked for; or the `RspError`
-(`Unreadable { path, reason }`, `Recursive { path }`, whose text is
-clang's). `rsp::expand_checked(argv, work_dir)` is it over the host's
-file system, the working directory made absolute; `run_as` prints its
-error and exits with 1, and the front-end library entry returns
+naming it), as the paths the hook was asked for, or an `RspError` for a
+failed read, cycle or decoding error. `rsp::expand_checked(argv, work_dir)`
+uses the host's file system and an absolute working directory.
+`run_as` prints its error and exits with 1, and the front-end library entry returns
 `FrontEndError::ResponseFile`. `rsp::expand` and `rsp::expand_in` are
 the lenient wrappers (an error gives back the words unexpanded), for
 callers that report nothing (the crash reproducer, the scanner's
@@ -1900,8 +1905,10 @@ an empty value, or with nonempty `CL` or `_CL_` in `clang-cl` mode. These
 variables can inject configuration flags.
 
 The executable, library front end and dependency scanner treat surviving
-`@word` operands as literals after response-file expansion. With raw
-`Args::parse_as` input that still has an unexpanded response file, the
+`@word` operands as literals after successful response-file expansion.
+The library front end with `response_files` off and the evaluation
+session parse raw arguments without reading response files. With raw
+`Args::parse_as` input that has an unexpanded response file, the
 effective configuration search of a proven Clang 16 or newer or
 version-unknown Clang is uncertain. Kiln conservatively refuses if any
 `*.cfg` entry exists in the resolved driver's directory.

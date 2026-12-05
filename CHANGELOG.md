@@ -13,6 +13,9 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 - Refuse compile commands when their resolved Clang driver can supply an
   unsupported default configuration. Honor `--no-default-config` and diagnose
   explicit configuration overrides.
+- Match Clang's GNU response-file token boundaries, byte-order mark
+  decoding and NUL truncation. Keep an unexpanded response file visible
+  to compiler identity when expansion is disabled.
 
 ### Added (WP-4485)
 

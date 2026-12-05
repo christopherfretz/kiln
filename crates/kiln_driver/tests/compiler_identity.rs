@@ -1,17 +1,20 @@
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use kiln_diag::DiagId;
+use kiln_diag::{DiagId, SharedBuffer};
 use kiln_driver::args::{Args, DriverMode};
 use kiln_driver::clang_config::{ClangConfigAssessment, ClangConfigError};
 use kiln_driver::compiler_identity::{
     CompilerFamily, Evidence, Fact, UnknownReason, identify_compiler,
 };
 use kiln_driver::env::Environment;
-use kiln_driver::front_end::{FrontEndOptions, run_front_end};
+use kiln_driver::front_end::{FrontEndError, FrontEndOptions, run_front_end};
 use kiln_driver::llvm::{LlvmInstall, Origin};
+use kiln_driver::rsp::RspError;
+use kiln_driver::session::{SessionRefused, with_eval_session};
 use kiln_driver::{Io, SharedWriter, run_as};
 use kiln_source::WorkDir;
 
@@ -826,4 +829,162 @@ fn clang_config_refuses_after_expansion_leaves_literal_at_operands() {
     let source = scratch.0.join("main.cc");
     let scan = ["--", clang, "-c", source.to_str().unwrap(), "-o", "@out"];
     assert_eq!(run_as("kiln-scan-deps", &words(&scan), cli()), 1);
+}
+
+fn capturing_io(stderr: &SharedBuffer) -> Io {
+    Io {
+        stdout: Box::new(std::io::sink()),
+        stderr: SharedWriter::new(stderr.clone()),
+        stdin: Box::new(std::io::empty()),
+    }
+}
+
+#[test]
+fn clang_config_uses_clangs_response_file_words() {
+    let scratch = Scratch::new();
+    let clang = scratch.0.join("clang++");
+    executable(&clang, &clang_elf(22));
+    let clang = clang.to_str().unwrap();
+    let config = scratch.0.join("clang++.cfg");
+    fs::write(&config, b"-DFROM_CONFIG").unwrap();
+    let source = scratch.0.join("main.cc");
+    fs::write(&source, b"namespace proof {}").unwrap();
+    let source = source.to_str().unwrap();
+    let rsp = scratch.0.join("flags.rsp");
+    let rsp_word = format!("@{}", rsp.display());
+    let operand = "-o --no-default-config";
+    let utf16 = |bom: [u8; 2], encode: fn(u16) -> [u8; 2]| {
+        bom.into_iter().chain(operand.encode_utf16().flat_map(encode)).collect::<Vec<_>>()
+    };
+    let le = utf16([0xff, 0xfe], u16::to_le_bytes);
+    let be = utf16([0xfe, 0xff], u16::to_be_bytes);
+    for (contents, should_refuse) in [
+        (b"-DX\x0b--no-default-config".as_slice(), true),
+        (b"-DX\x0c--no-default-config", true),
+        ("-DX\u{a0}--no-default-config".as_bytes(), true),
+        (b"-o '' --no-default-config", true),
+        (b"-DX\x0b--driver-mode=gcc", true),
+        (b"-o\0out --no-default-config", true),
+        (b"\xef\xbb\xbf-o --no-default-config", true),
+        (&le, true),
+        (&be, true),
+        (b"-o '\0out' --no-default-config", false),
+    ] {
+        fs::write(&rsp, contents).unwrap();
+        let frontend = words(&["-fsyntax-only", source, &rsp_word]);
+        let mut options = FrontEndOptions::default();
+        options.environment = Environment::fixed([] as [(&str, &str); 0]);
+        let report = run_front_end(clang, &frontend, options, |_| ()).unwrap();
+        assert_eq!(report.driver_errors, u32::from(should_refuse), "{contents:?}: {report:?}");
+        if should_refuse {
+            let error = report.first_error.unwrap();
+            assert_eq!(error.id, Some(DiagId::drv_clang_default_config), "{contents:?}");
+            assert_eq!(error.args, [config.to_str().unwrap()], "{contents:?}");
+        } else {
+            assert_eq!(report.value, Some(()), "{contents:?}: {report:?}");
+        }
+
+        let cli = words(&["--help", &rsp_word]);
+        let scan = words(&["--", clang, "-c", source, &rsp_word]);
+        for (program, command) in [(clang, cli), ("kiln-scan-deps", scan)] {
+            let err = SharedBuffer::new();
+            let status = run_as(program, &command, capturing_io(&err));
+            let text = err.contents();
+            assert_eq!(status, i32::from(should_refuse), "{program} {contents:?}: {text}");
+            assert_eq!(
+                text.contains("Clang default configuration file"),
+                should_refuse,
+                "{program} {contents:?}: {text}"
+            );
+            assert_eq!(text.contains(config.to_str().unwrap()), should_refuse, "{program}: {text}");
+        }
+    }
+}
+
+#[test]
+fn clang_config_keeps_unread_response_files_unknown() {
+    let scratch = Scratch::new();
+    let clang = scratch.0.join("clang++");
+    executable(&clang, &clang_elf(22));
+    let clang = clang.to_str().unwrap();
+    let source = scratch.0.join("main.cc");
+    fs::write(&source, b"namespace proof {}").unwrap();
+    let rsp = scratch.0.join("dm.rsp");
+    fs::write(&rsp, b"--driver-mode=cl").unwrap();
+    let rsp = format!("@{}", rsp.display());
+    let command = words(&[
+        "-fsyntax-only",
+        "--target=x86_64-linux-gnu",
+        source.to_str().unwrap(),
+        "-Xlinker",
+        &rsp,
+    ]);
+    let frontend = || {
+        let mut options = FrontEndOptions::default();
+        options.response_files = false;
+        options.environment = Environment::fixed([] as [(&str, &str); 0]);
+        run_front_end(clang, &command, options, |_| ()).unwrap()
+    };
+    let session =
+        || with_eval_session(clang, &command, capturing_io(&SharedBuffer::new()), |r| r.map(drop));
+    assert_eq!(frontend().value, Some(()));
+    assert_eq!(session(), Ok(()));
+
+    let config = scratch.0.join("clang-cl.cfg");
+    fs::write(&config, b"-DFROM_CONFIG").unwrap();
+    let refused = frontend();
+    assert_eq!(refused.value, None);
+    assert_eq!(refused.driver_errors, 1);
+    let error = refused.first_error.unwrap();
+    assert_eq!(error.id, Some(DiagId::drv_clang_default_config));
+    assert_eq!(error.args, [config.to_str().unwrap()]);
+    let refused = session();
+    let Err(SessionRefused::CommandLine { message }) = refused else { panic!("{refused:?}") };
+    assert!(message.contains(config.to_str().unwrap()), "{message}");
+}
+
+#[test]
+fn clang_config_cannot_use_undecodable_response_files_as_evidence() {
+    let scratch = Scratch::new();
+    let clang = scratch.0.join("clang++");
+    executable(&clang, &clang_elf(22));
+    let clang = clang.to_str().unwrap();
+    let source = scratch.0.join("main.cc");
+    fs::write(&source, b"namespace proof {}").unwrap();
+    let rsp = scratch.0.join("bad.rsp");
+    fs::write(&rsp, b"@\xff --no-default-config").unwrap();
+    let rsp_word = format!("@{}", rsp.display());
+    let frontend = words(&["-fsyntax-only", source.to_str().unwrap(), &rsp_word]);
+    let result = run_front_end(clang, &frontend, FrontEndOptions::default(), |_| ());
+    assert!(
+        matches!(result, Err(FrontEndError::ResponseFile(RspError::InvalidUtf8 { path })) if path == rsp)
+    );
+    let err = SharedBuffer::new();
+    assert_eq!(run_as(clang, &words(&["--help", &rsp_word]), capturing_io(&err)), 1);
+    assert!(err.contents().contains("is not valid UTF-8"), "{}", err.contents());
+
+    fs::write(
+        scratch.0.join("db.json"),
+        r#"[{"directory": ".", "file": "main.cc",
+              "arguments": ["./clang++", "-c", "main.cc", "-Xlinker", "@bad.rsp"]}]"#,
+    )
+    .unwrap();
+    let scanner = Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln-scan-deps");
+    let scan = || {
+        Command::new(&scanner)
+            .args(["-compilation-database", "db.json"])
+            .current_dir(&scratch.0)
+            .output()
+            .unwrap()
+    };
+    let output = scan();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    fs::write(scratch.0.join("custom.cfg"), b"-DFROM_CONFIG").unwrap();
+    let output = scan();
+    let text = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{text}");
+    assert!(
+        text.contains("Clang default configuration file") && text.contains("custom.cfg"),
+        "{text}"
+    );
 }

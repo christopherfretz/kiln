@@ -1643,8 +1643,7 @@ impl Args {
         Self::parse_as_impl(argv0, argv, false)
     }
 
-    /// Like [`Self::parse_as`] for words already expanded by the caller, or
-    /// supplied literally by an entry point that does not read response files.
+    /// Like [`Self::parse_as`] for words already expanded by the caller.
     /// A surviving `@word` is a literal argument.
     pub fn parse_expanded_as(argv0: &str, argv: &[String]) -> Args {
         Self::parse_as_impl(argv0, argv, true)
