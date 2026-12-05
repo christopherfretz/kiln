@@ -131,8 +131,11 @@ impl Sema<'_, '_> {
                 .flat_map(|range| refs.iter_range(range))
         };
         // An alias can have dependent arguments even when the function's
-        // canonical return type is already concrete.
-        if !names().any(|(_, row)| row.role == RefRole::Type && row.flags & REF_DEPENDENT != 0) {
+        // canonical return type is already concrete. A member-pointer
+        // class type can be written as a qualifier.
+        if !names().any(|(_, row)| {
+            matches!(row.role, RefRole::Type | RefRole::Nns) && row.flags & REF_DEPENDENT != 0
+        }) {
             return;
         }
         let mut seen = FxHashSet::default();

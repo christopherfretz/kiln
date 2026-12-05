@@ -7549,6 +7549,108 @@ the initializer, or after default initialization, and before the
 Names there are not odr-used.
 
 ### 5.2 Odr-use
+
+#### The `DeclFlags::USED` contract (WP-4516)
+
+After end-of-translation-unit instantiation, a function or variable
+odr-used by the translation unit has `DeclFlags::USED` on its first
+declaration. Query `Ast::first` for any redeclaration. The flag is
+monotone and represents the whole translation unit, including uses in
+headers and uses made available by PCH or module imports. The final
+answer is available after the importing translation unit finishes.
+The bit also records the constexpr special-member definitions described
+below. It records no use locations or attribution to individual files.
+Linkage and emission have separate rules (spec/abi.md, "Emission query").
+
+A reference to a known declaration in an uninstantiated dependent
+pattern can set `REFERENCED`. Instantiation can then record an odr-use
+from that reference.
+An unresolved dependent member access marks neither bit on a candidate
+declaration. Extracting a concrete function pointer through reflection
+can trigger instantiation of the specialization while the enclosing
+template pattern is being parsed.
+
+Ordinary references in unevaluated operands or discarded `if constexpr`
+branches do not set `USED`. Clang defines and marks a nondependent
+constexpr defaulted special member when constant evaluation can need it
+in a template definition or discarded statement. A default argument can
+carry uses to the call that consumes it. This includes Clang's replay of a
+consumed default in an unevaluated operand. A call discarded by
+`if constexpr` does not consume the default for `USED`, including at
+Clang compatibility level 19. Clang 19 can mark the default's callee
+used there, although neither compiler emits its body for that use.
+At compatibility level 19, a written variable initializer has its own
+potentially evaluated context, including inside a discarded statement.
+
+Implicit odr-uses include the constructors selected to default-initialize
+bases and members of a trivial default constructor. Value-initialization
+that zero-initializes using a trivial default constructor only references
+that constructor. The read of `std::tuple_size<E>::value` used to determine
+a structured binding's arity likewise records a reference.
+Kiln marks calls in a default member initializer when it checks the
+initializer. Clang defers those use marks until an initialization consumes
+it, as pinned by the unused, constructor and aggregate cases in
+`crates/kiln_parse/tests/odr_used/cases.cpp`.
+
+Potentially invoked nontrivial destructors are odr-used, including those
+of potentially constructed subobjects of a trivial default constructor,
+array elements, and by-value arguments destroyed by the caller under the
+Itanium ABI.
+An array allocation potentially invokes its element destructor even
+in a nondependent expression reused at instantiation. The uses also
+include functions selected for inherited and defaulted members,
+range-based for and coroutine operations, and the deallocation function
+selected by a virtual destructor.
+
+Calls name the member declarations of an `extern template` specialization.
+An inline member's instantiated body can add uses in the calling
+translation unit. Uses in a suppressed out-of-class definition are
+accounted for in the translation unit that instantiates the definition.
+
+#### Exceptions pinned for declaration-use tracking (WP-4538, WP-4539)
+
+- **Out-of-class defaulting (WP-4538).** Clang marks an out-of-class
+  defaulted special member `used` at its definition, including a member
+  defined by explicit instantiation. Kiln marks it `USED` on use.
+- **Defaulted comparisons in template patterns (WP-4538).** A call to a
+  defaulted `operator==` or `operator<=>` solely in a never-instantiated
+  template leaves the operator `REFERENCED` in Kiln. Clang marks it
+  `used`.
+- **Reflection in template patterns (WP-4539).** A nondependent
+  `std::meta::extract` of a function pointer in a never-instantiated
+  template marks the extracted function `USED`. If extraction
+  instantiates a function body, that body's callees can also become
+  `USED`. The inventory lists the extracted function and its callees
+  when their definitions are unavailable. GCC 16.1 can link the pinned
+  example without those definitions.
+- **Static data member initialization in template patterns (WP-4539).**
+  Naming a concrete specialization's static data member, such as
+  `SD<int>::s`, in a never-instantiated template can instantiate the
+  member's initializer in Kiln. Its callee is marked `USED` and is
+  listed if undefined. Clang leaves the callee `referenced` in the
+  pinned case.
+- **Library builtin exclusion (WP-4539).** The inventory excludes a
+  first declaration that carries a compiler builtin ID or a recorded
+  library builtin ID. Kiln records the latter when sema recognizes a
+  namespace-scope C-linkage function whose name and type match an enabled
+  library builtin table entry (ignoring its exception specification)
+  and finds its `__builtin_` twin at the selected compatibility level.
+  The dialect, `-fno-builtin`, and `-fno-builtin-<name>` govern which
+  entries are enabled. For the usual C declarations with builtins enabled,
+  the inventory excludes `strlen` and `printf` and includes a used,
+  undefined `atoi`.
+- **Anonymous union copy (WP-4539).** Kiln can mark an anonymous union's
+  implicit copy constructor `USED` when its only use is in a
+  never-instantiated template.
+
+The `o`, `c`, and `s` markers in
+`crates/kiln_parse/tests/odr_used/cases.cpp` pin out-of-class defaulting,
+defaulted comparisons, and static data member initialization,
+respectively. The reflection case is pinned in
+`crates/kiln_driver/tests/used_undefined.rs`.
+
+#### Recording references
+
 - A DeclRefExpr to a variable is a *potential* odr-use, queued in
   `pending_odr`.
 - `act_on_full_expr` resolves the queue at the end of each
