@@ -4,7 +4,7 @@ use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
 use std::fmt;
 
-use kiln_ast::decl::{DeclFlags, DeclKind};
+use kiln_ast::decl::{DeclFlags, DeclKind, FriendTarget};
 use kiln_ast::exact_map::is_before_in_tu;
 use kiln_ast::lookup::{LookupKind, NsLookupResult};
 use kiln_ast::names::DeclName;
@@ -335,7 +335,8 @@ fn check_spelling(
         // A qualifier edit can keep its own binding while changing how
         // GCC interprets the declaration. Check the complete name with
         // the same edit.
-        if matches!(head.role, RefRole::SpecTarget | RefRole::Redecl)
+        if (matches!(head.role, RefRole::SpecTarget | RefRole::Redecl)
+            || is_friend_function_template(session.ast, terminal))
             && matches!(
                 check_row_spelling(session, terminal, replaced, target, rooted, true),
                 Err(RequalReason::GccPortability)
@@ -580,10 +581,17 @@ fn written_definition_kind(
         return None;
     }
     let declared = refs.declared(terminal)?;
+    let kind = ast.decls.get(declared).kind();
+    let defines_variable_template = row.role == RefRole::Redecl
+        && kind == DeclKind::Var
+        && ast.described_template(declared).is_some()
+        && ast.is_var_definition(declared);
     ast.decl_extents
         .rows_of(declared)
-        .any(|extent| extent.name.lo == row.range.lo && extent.body.is_valid())
-        .then(|| ast.decls.get(declared).kind())
+        .any(|extent| {
+            extent.name.lo == row.range.lo && (extent.body.is_valid() || defines_variable_template)
+        })
+        .then_some(if defines_variable_template { DeclKind::VarTemplate } else { kind })
 }
 
 fn is_tag_definition_kind(kind: DeclKind) -> bool {
@@ -606,7 +614,11 @@ fn declarative_spelling(
     qualifier: &[Symbol],
 ) -> DeclarativeSpelling {
     if row.role == RefRole::Elaborated {
-        return DeclarativeSpelling::Friend;
+        return if is_friend_function_template(ast, id) {
+            DeclarativeSpelling::FriendFunctionTemplate
+        } else {
+            DeclarativeSpelling::Friend
+        };
     }
     if row.role != RefRole::SpecTarget {
         return DeclarativeSpelling::Ordinary;
@@ -635,6 +647,16 @@ fn declarative_spelling(
     }
 }
 
+fn is_friend_function_template(ast: &Ast, id: WrittenRefId) -> bool {
+    ast.written_refs.declared(id).is_some_and(|friend| {
+        ast.decls.get(friend).kind() == DeclKind::Friend
+            && matches!(
+                ast.decls.friend_target(friend),
+                FriendTarget::Decl(target) if ast.decls.get(target).kind() == DeclKind::FunctionTemplate
+            )
+    })
+}
+
 fn check_declarative_ownership(
     ast: &Ast,
     lookup: &NamespaceLookupAt<'_, '_>,
@@ -649,8 +671,12 @@ fn check_declarative_ownership(
     let entity_kind = ast.decls.get(ast.first(ast.strip_shadow(entity))).kind();
     let ordinary_function_definition =
         spelling == DeclarativeSpelling::Ordinary && definition.is_some_and(is_function_name);
+    let variable_template_definition =
+        spelling == DeclarativeSpelling::Ordinary && definition == Some(DeclKind::VarTemplate);
     let spelling = if ordinary_function_definition {
         DeclarativeSpelling::OrdinaryFunctionDefinition
+    } else if variable_template_definition {
+        DeclarativeSpelling::VariableTemplateDefinition
     } else {
         spelling
     };
@@ -673,9 +699,9 @@ fn check_declarative_ownership(
     let template_directive =
         matches!(spelling, QualifiedSpecialization { .. } | QualifiedInstantiation);
     if let Some(namespace) = namespace {
-        // For an ordinary definition GCC checks the function's own namespace.
+        // GCC rejects qualification on these definitions in the entity's own namespace.
         // Unqualified ownership tests direct membership in the edited view.
-        if ordinary_function_definition
+        if (ordinary_function_definition || variable_template_definition)
             && lookup
                 .owns_at(at, enclosing, None, entity, kind, spelling)
                 .map_err(|_| R::NoEvidence)?
