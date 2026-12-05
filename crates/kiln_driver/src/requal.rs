@@ -273,7 +273,7 @@ pub fn requal_admissible(
 
 /// Checks replacing the first `replaced` named qualifier components of a
 /// written name with the returned namespace path. The remaining qualifier
-/// components and the terminal token stay in place. A zero-component
+/// components and the terminal name stay in place. A zero-component
 /// unrooted replacement with the TU as target tests the spelling as written.
 ///
 /// # Errors
@@ -292,7 +292,8 @@ struct WrittenName {
     start: Loc,
     rooted: bool,
     qualifier: Vec<Symbol>,
-    terminal: Symbol,
+    terminal: DeclName,
+    terminal_lead: Symbol,
 }
 
 fn check_spelling(
@@ -388,13 +389,24 @@ fn check_row_spelling(
     let refs = &session.ast.written_refs;
     let row = refs.slice(id.index()..id.index() + 1).first().ok_or(R::NoNameToken)?;
     let original = written_name(session, id, row)?;
+    if matches!(session.ast.names.view(original.terminal), DeclNameView::Conversion(_)) {
+        return check_conversion_spelling(
+            session,
+            row,
+            &original,
+            replaced,
+            target,
+            rooted,
+            declarative,
+        );
+    }
     let (mut kind, needs_ownership) = lookup_kind(session.ast, id, row, declarative)?;
     if refs.adl_set(id).is_some_and(|set| {
         !set.namespaces().is_empty() || !set.classes().is_empty() || !set.enums().is_empty()
     }) {
         return Err(R::HiddenEntity);
     }
-    if session.ast.macro_state_at(original.terminal, original.start).is_none() {
+    if session.ast.macro_state_at(original.terminal_lead, original.start).is_none() {
         return Err(R::NoEvidence);
     }
     if !declarative && (original.rooted || !original.qualifier.is_empty()) {
@@ -420,7 +432,7 @@ fn check_row_spelling(
     }
     let qualifier: Vec<_> = path.iter().chain(suffix).copied().collect();
     let scopes = check_edit_site(session, id, row, &original, &qualifier, &path, rooted)?;
-    let name = DeclName::ident(original.terminal);
+    let name = original.terminal;
     let original_lookup = session.original_lookup()?;
     let expected = original_found_set(session, id, row, &original, (scopes.first, kind))?;
     if expected.is_empty() {
@@ -493,7 +505,7 @@ fn check_edit_site(
     rooted: bool,
 ) -> Result<ScopeSet, RequalReason> {
     use RequalReason as R;
-    let first = |parts: &[Symbol]| parts.first().copied().unwrap_or(original.terminal);
+    let first = |parts: &[Symbol]| parts.first().copied().unwrap_or(original.terminal_lead);
     let leaders = [
         (!original.rooted).then(|| first(&original.qualifier)),
         (!rooted).then(|| first(qualifier)),
@@ -542,6 +554,47 @@ fn check_edit_site(
         return Err(R::HiddenEntity);
     }
     Ok(scopes)
+}
+
+/// A conversion is a class member. Certify the namespace edit at the
+/// class-name component and retain the class lookup and type-id together.
+fn check_conversion_spelling(
+    session: &RequalSession<'_, '_>,
+    row: &WrittenRef,
+    original: &WrittenName,
+    replaced: u8,
+    target: NsRef,
+    rooted: bool,
+    declarative: bool,
+) -> Result<Vec<Symbol>, RequalReason> {
+    use RequalReason as R;
+    if !declarative {
+        return Err(R::DeclarativeRow);
+    }
+    if row.role != RefRole::Redecl || usize::from(replaced) >= original.qualifier.len() {
+        return Err(R::UnsupportedForm);
+    }
+    // An edited namespace could change a name inside the retained type-id.
+    // The class lookup alone proves stability only with the original namespace view.
+    if !session.cf.is_empty() {
+        return Err(R::NoEvidence);
+    }
+    let ast = session.ast;
+    let refs = &ast.written_refs;
+    let QualLink::Entry(class_ref) = row.qualifier.link() else { return Err(R::UnsupportedForm) };
+    let entity = row.entity.ok_or(R::NoEvidence)?;
+    let class = ast.decls.get(entity).ctx().ok_or(R::NotNamespaceMember)?;
+    let qualifier = refs.get(class_ref).entity.ok_or(R::NoEvidence)?;
+    let named_class = ast.decls.get(qualifier).ty().and_then(|ty| ast.types.as_record(ty));
+    if named_class.is_none_or(|d| ast.first(d) != ast.first(class))
+        || !ast
+            .lookup_local(class, original.terminal)
+            .iter_ordinary()
+            .any(|d| ast.first(d) == ast.first(entity))
+    {
+        return Err(R::NoEvidence);
+    }
+    check_row_spelling(session, class_ref, replaced, target, rooted, true)
 }
 
 fn is_deduction_guide_name(
@@ -872,7 +925,7 @@ fn original_found_set(
                     enclosing,
                     &original.qualifier,
                     original.rooted,
-                    DeclName::ident(original.terminal),
+                    original.terminal,
                     kind,
                 )
                 .map_err(|_| R::NoEvidence)?
@@ -973,7 +1026,7 @@ fn written_name(
 ) -> Result<WrittenName, RequalReason> {
     use RequalReason as R;
     let refs = &session.ast.written_refs;
-    let mut tokens = vec![terminal.range];
+    let mut qualifier_spans = Vec::new();
     let mut current = id;
     let mut dependent = false;
     let mut inexact = false;
@@ -999,7 +1052,7 @@ fn written_name(
             QualLink::Specifier => return Err(R::UnsupportedForm),
             QualLink::Entry(q) if q.index() < current.index() => {
                 current = q;
-                tokens.push(refs.get(q).range);
+                qualifier_spans.push(refs.get(q).range);
             }
             QualLink::Entry(_) => return Err(R::NoEvidence),
         }
@@ -1016,27 +1069,60 @@ fn written_name(
     if inexact {
         return Err(R::NoEvidence);
     }
-    let mut spelled = Vec::new();
-    let mut punct = rooted;
-    for token in raw {
-        if punct {
-            if token.kind != TokKind::Punct(Punct::ColonColon) {
-                return Err(R::UnsupportedForm);
-            }
-        } else {
-            let TokKind::Identifier(name) = token.kind else { return Err(R::NoNameToken) };
-            if tokens.pop() != Some(token.span) {
-                return Err(R::UnsupportedForm);
-            }
-            spelled.push(name);
-        }
-        punct = !punct;
+    let mut raw = raw.as_slice();
+    if rooted {
+        raw = after_colon_colon(raw)?;
     }
-    if !tokens.is_empty() || !punct {
+    let mut qualifier = Vec::new();
+    for span in qualifier_spans.into_iter().rev() {
+        let [token, rest @ ..] = raw else { return Err(R::UnsupportedForm) };
+        let TokKind::Identifier(name) = token.kind else { return Err(R::NoNameToken) };
+        if span != token.span {
+            return Err(R::UnsupportedForm);
+        }
+        qualifier.push(name);
+        raw = after_colon_colon(rest)?;
+    }
+    let (name, terminal_lead) = written_terminal_name(session.ast, terminal, raw)?;
+    Ok(WrittenName { start, rooted, qualifier, terminal: name, terminal_lead })
+}
+
+fn after_colon_colon(raw: &[Token]) -> Result<&[Token], RequalReason> {
+    match raw {
+        [first, rest @ ..] if first.kind == TokKind::Punct(Punct::ColonColon) => Ok(rest),
+        _ => Err(RequalReason::UnsupportedForm),
+    }
+}
+
+fn written_terminal_name(
+    ast: &Ast,
+    row: &WrittenRef,
+    raw: &[Token],
+) -> Result<(DeclName, Symbol), RequalReason> {
+    use RequalReason as R;
+    let [first, rest @ ..] = raw else { return Err(R::NoNameToken) };
+    let TokKind::Identifier(lead) = first.kind else { return Err(R::NoNameToken) };
+    if first.span == row.range && rest.is_empty() {
+        return Ok((DeclName::ident(lead), lead));
+    }
+    if lead.as_str(ast.symbols()) != "operator"
+        || first.span.lo != row.range.lo
+        || rest.last().is_none_or(|last| last.span.hi != row.range.hi)
+        || !matches!(row.role, RefRole::Redecl | RefRole::SpecTarget)
+    {
         return Err(R::UnsupportedForm);
     }
-    let terminal = spelled.pop().ok_or(R::NoNameToken)?;
-    Ok(WrittenName { start, rooted, qualifier: spelled, terminal })
+    // The parser recorded the whole operator-function-id or conversion-type-id.
+    // Its spelling is retained verbatim, so recover the typed lookup name
+    // from the recorded declaration without reparsing the type-id.
+    let name =
+        row.entity.map(|d| ast.decls.get(ast.strip_shadow(d)).name()).ok_or(R::NoEvidence)?;
+    match ast.names.view(name) {
+        DeclNameView::Operator(_)
+        | DeclNameView::LiteralOperator(_)
+        | DeclNameView::Conversion(_) => Ok((name, lead)),
+        _ => Err(R::NoNameToken),
+    }
 }
 
 fn lex_written_name(

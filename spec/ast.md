@@ -2702,9 +2702,18 @@ such as using-declarators and explicit-specialization targets. Both take
 a target namespace `NsRef` and return the named components to write,
 with a leading `::` when `rooted` is true. A zero-component replacement
 with the translation unit as target and `rooted == false` tests the
-existing spelling. The terminal identifier and any components beyond
+existing spelling. The terminal name and any components beyond
 `replaced` are retained. The target path is the named namespace chain
 from the translation unit, with aliases resolved.
+
+For a qualified operator or literal-operator declarator-id, lookup uses
+the recorded typed name and compares the full candidate set. The edit
+retains every token of the operator-function-id. For a conversion
+redeclaration, the query can replace only the namespace components before
+the class. It proves that the retained class name still denotes the same
+class and keeps its member lookup and conversion-type-id. A conversion
+with an edited namespace view gives `NoEvidence` because the view may
+change lookup inside the retained type-id (WP-4645).
 
 For a class-head name, request an unrooted spelling so the query checks
 that spelling in its written context. Clang 19 and 22 accept
@@ -2733,7 +2742,7 @@ splice gives `TriviaInExtent`. Ordinary whitespace is allowed. Adding or
 removing a leading `::` gives `QualifierGlues` when the preceding token
 could attach to the new spelling or merge with its first token. The
 boundary check uses preprocessing tokens, skipping comments.
-The trivia check includes the terminal identifier when lookup is for a
+The trivia check includes the whole terminal name when lookup is for a
 prefix row.
 The query requires exact-site evidence and can give `NoEvidence`. It
 does not compare macro state across possible paste positions.
