@@ -27,9 +27,11 @@ use kiln_source::{FileId, Loc, SourceManager, Span};
 
 use crate::placement::{is_live, placement_admissible, precedes_line_splice, source_instances};
 
+mod in_place;
 mod position;
 mod scopes;
 mod signature;
+pub use in_place::respell_out_of_line_in_place;
 use position::Positions;
 use scopes::{Frame, ScopeSet, scope_set};
 use signature::SignaturePositions;

@@ -2733,6 +2733,35 @@ gives `NoEvidence`. At the same offset in kept text, the paste precedes
 the qualifier edit. If both are insertions, supply one edit containing
 the pasted text followed by the qualifier.
 
+`respell_out_of_line_in_place(&session, terminal, openings, new_root)`
+checks a qualified ordinary function or variable definition when a
+caller renames selected lexical openings at their original positions
+(WP-4645). Use a session with the empty counterfactual and pass the
+`Redecl` terminal row. Each selected `NamespaceDef` ID designates the
+outermost namespace opening that contains it, including the first
+component of a nested-namespace-definition. The caller replaces the
+name of that outermost opening with the fresh root name. The query
+returns the revised path, which the caller writes with a leading `::`
+in place of the definition's qualifier.
+
+The query reads each declaration at its original translation-unit
+position. A prior ordinary declaration in a selected opening must own
+the definition, and the complete set found by the proposed spelling
+must match the original set. A redeclaration of a carried candidate
+left in an unselected opening, a missing earlier overload or a
+destination root already present in the unit gives
+`QualifierUnstable`. The query refuses inline lookup contributions
+and using-declarations whose contributed set it cannot prove. The
+original lookup can reach the definition's namespace through a
+using-directive.
+
+Only the selected opening name tokens and the written declarator-id
+need editable file text. Directives and macro expansions in an opening's
+body, including an unrelated reopening, do not invoke the cut-and-paste
+rules. This query uses the declaration identities and types in the unit.
+Other edits, including any references in the signature and the
+function body, have their own checks.
+
 The query checks preprocessing at the real edit offset in the unique
 live file instance. A component to be written that is an active macro
 gives `QualifierIsMacro(component)`. A written name inside an invocation

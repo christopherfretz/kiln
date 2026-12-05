@@ -53,7 +53,10 @@ pub use designator::{
     with_designator_session,
 };
 mod requal;
-pub use requal::{RequalReason, RequalSession, requal_admissible, respell_admissible};
+pub use requal::{
+    RequalReason, RequalSession, requal_admissible, respell_admissible,
+    respell_out_of_line_in_place,
+};
 pub mod rsp;
 pub mod sanitize;
 pub mod scan_deps;
