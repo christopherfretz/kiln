@@ -321,6 +321,14 @@ impl Sema<'_, '_> {
         Some(KeyScopeId(id))
     }
 
+    /// Reattaches an open default-argument key to the checking frame after
+    /// its substitution frame has ended.
+    pub(crate) fn key_scope_transfer_to_frame(&mut self, id: KeyScopeId) {
+        let frame = self.inst.stack.frames.len() - 1;
+        self.inst.stack.frames[frame].key_scope = id.0 + 1;
+        self.key_scopes.scopes[id.0 as usize].frame = frame as u32;
+    }
+
     /// Whether scope `id` records (its site builds a root only then):
     /// open in `Record` mode and not silenced by a suspension.
     pub(crate) fn key_scope_records(&self, id: KeyScopeId) -> bool {

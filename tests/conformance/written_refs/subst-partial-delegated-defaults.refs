@@ -1,0 +1,163 @@
+17:37-17:38  type  'T' -> T@17:16 in=Designator@17:26
+17:51-17:54  type  'Agg' -> Agg@7:8 in=Designator@17:26
+17:56-17:57  designator  'a' -> (dependent) in=Designator@17:26
+17:56-17:57  designator  'a' -> Agg::a@7:18 key=partial:Designator@17:26<n::S, void>
+17:60-17:61  nns  'T' -> T@17:16 in=Designator@17:26
+17:63-17:64  expr  'k' -> (dependent) q=17:60 in=Designator@17:26
+17:63-17:64  expr  'k' -> n::S::k@10:24 key=partial:Designator@17:26<n::S, void>
+17:40-17:41  template  'V' -> V@6:26 in=Designator@17:26
+17:26-17:36  spec-target  'Designator' -> Designator@16:40 in=Designator@17:26
+18:12-18:13  nns  'n' -> n@8:11 in=designator@18:18 routes=ord(::->n@8:11)
+18:15-18:16  type  'S' -> n::S@9:8 q=18:12 in=designator@18:18 routes=qual(n@8:11->n::S@9:8)
+18:1-18:11  template  'Designator' -> Designator@16:40 in=designator@18:18
+20:44-20:46  template  'TT' -> TT@20:32 in=FD@20:60
+22:42-22:43  type  'T' -> T@22:16 in=TemplateDefault@22:26
+22:57-22:58  nns  'T' -> T@22:16 in=TemplateDefault@22:26
+22:60-22:61  nns  'X' -> (dependent) q=22:57 in=TemplateDefault@22:26
+22:60-22:61  nns  'X' -> n::S::X@12:10 key=partial:TemplateDefault@22:26<n::S, void>
+22:72-22:73  template  'Z' -> (dependent) q=22:60 in=TemplateDefault@22:26
+22:72-22:73  template  'Z' -> n::S::X::Z@12:37 key=partial:TemplateDefault@22:26<n::S, void>
+22:54-22:56  nns  'FD' -> FD@20:60 in=TemplateDefault@22:26
+22:76-22:80  type  'type' -> (dependent) q=22:54 in=TemplateDefault@22:26
+22:76-22:80  type  'type' -> FD<n::S::X::Z>::type@20:71 key=partial:TemplateDefault@22:26<n::S, void>
+22:26-22:41  spec-target  'TemplateDefault' -> TemplateDefault@21:40 in=TemplateDefault@22:26
+23:17-23:18  nns  'n' -> n@8:11 in=template_default@23:23 routes=ord(::->n@8:11)
+23:20-23:21  type  'S' -> n::S@9:8 q=23:17 in=template_default@23:23 routes=qual(n@8:11->n::S@9:8)
+23:1-23:16  template  'TemplateDefault' -> TemplateDefault@21:40 in=template_default@23:23
+26:49-26:50  nns  'U' -> U@26:16 in=A@26:25
+26:52-26:53  type  'X' -> (dependent) q=26:49 in=A@26:25
+26:52-26:53  type  'X' -> n::S::X@12:10 spec=A@26:25
+26:52-26:53  type  'X' -> n::S::X@12:10 key=alias:A@26:25<n::S>
+26:38-26:39  nns  'F' -> F@25:24 in=A@26:25
+26:56-26:60  type  'type' -> (dependent) q=26:38 in=A@26:25
+26:56-26:60  type  'type' -> F<n::S::X>::type@25:34 spec=A@26:25
+26:56-26:60  type  'type' -> F<n::S::X>::type@25:34 key=alias:A@26:25<n::S>
+28:32-28:33  type  'T' -> T@28:16 in=Alias@28:26
+28:37-28:38  type  'T' -> T@28:16 in=Alias@28:26
+28:35-28:36  template  'A' -> A@26:25 in=Alias@28:26
+28:26-28:31  spec-target  'Alias' -> Alias@27:40 in=Alias@28:26
+29:7-29:8  nns  'n' -> n@8:11 in=alias@29:13 routes=ord(::->n@8:11)
+29:10-29:11  type  'S' -> n::S@9:8 q=29:7 in=alias@29:13 routes=qual(n@8:11->n::S@9:8)
+29:1-29:6  template  'Alias' -> Alias@27:40 in=alias@29:13
+32:39-32:40  type  'T' -> T@32:16 in=Enable@32:26
+32:26-32:32  spec-target  'Enable' -> Enable@31:39 in=Enable@32:26
+32:57-32:58  type  'T' -> T@32:16 in=Enable::type@32:50
+33:67-33:68  expr  'B' -> B@33:15 in=EnableIf@33:40
+33:70-33:71  type  'T' -> T@33:24 in=EnableIf@33:40
+33:60-33:66  nns  'Enable' -> Enable@31:39 in=EnableIf@33:40
+33:74-33:78  type  'type' -> (dependent) q=33:60 in=EnableIf@33:40
+33:74-33:78  type  'type' -> Enable<true>::type@32:50 spec=EnableIf@33:40
+33:74-33:78  type  'type' -> Enable<true>::type@32:50 key=alias:EnableIf@33:40<true, void>
+36:52-36:56  nns  'Flag' -> Flag@36:16 in=Choose@37:8
+36:58-36:63  expr  'value' -> (dependent) q=36:52 in=Choose@37:8
+36:58-36:63  expr  'value' -> n::S::value@11:25 spec=Choose@37:8
+36:58-36:63  expr  'value' -> n::S::value@11:25 key=default:Choose@37:8<n::S>#1
+36:39-36:45  nns  'Enable' -> Enable@31:39 in=Choose@37:8
+36:67-36:71  type  'type' -> (dependent) q=36:39 in=Choose@37:8
+36:67-36:71  type  'type' -> Enable<true>::type@32:50 spec=Choose@37:8
+36:67-36:71  type  'type' -> Enable<true>::type@32:50 key=default:Choose@37:8<n::S>#1
+38:58-38:62  type  'Flag' -> Flag@38:16 in=Disjunction@38:28
+38:51-38:57  nns  'Choose' -> Choose@37:8 in=Disjunction@38:28
+38:65-38:69  type  'type' -> (dependent) q=38:51 in=Disjunction@38:28
+38:65-38:69  type  'type' -> Choose<n::S>::type@37:23 spec=Disjunction@38:28
+38:65-38:69  type  'type' -> Choose<n::S>::type@37:23 key=alias:Disjunction@38:28<n::S>
+40:43-40:44  type  'T' -> T@40:16 in=CheckDisjunction@40:26
+40:58-40:59  type  'T' -> T@40:16 in=CheckDisjunction@40:26
+40:46-40:57  template  'Disjunction' -> Disjunction@38:28 in=CheckDisjunction@40:26
+40:26-40:42  spec-target  'CheckDisjunction' -> CheckDisjunction@39:40 in=CheckDisjunction@40:26
+41:18-41:19  nns  'n' -> n@8:11 in=disjunction@41:24 routes=ord(::->n@8:11)
+41:21-41:22  type  'S' -> n::S@9:8 q=41:18 in=disjunction@41:24 routes=qual(n@8:11->n::S@9:8)
+41:1-41:17  template  'CheckDisjunction' -> CheckDisjunction@39:40 in=disjunction@41:24
+44:43-44:44  nns  'T' -> T@44:16 in=Member@44:25
+44:46-44:47  type  'X' -> (dependent) q=44:43 in=Member@44:25
+44:46-44:47  type  'X' -> n::S::X@12:10 spec=Member@44:25
+44:46-44:47  type  'X' -> n::S::X@12:10 key=alias:Member@44:25<n::S>
+45:60-45:66  template  'Member' -> Member@44:25 in=Detector@45:75
+46:61-46:62  type  'T' -> T@46:16 in=Detector@46:52
+46:69-46:70  type  'T' -> T@46:16 in=Detector@46:52
+46:66-46:68  template  'Op' -> Op@46:41 in=Detector@46:52
+46:64-46:65  template  'V' -> V@6:26 in=Detector@46:52
+46:74-46:76  template  'Op' -> Op@46:41 in=Detector@46:52
+46:52-46:60  spec-target  'Detector' -> Detector@45:75 in=Detector@46:52
+47:10-47:11  nns  'n' -> n@8:11 in=detector@47:16 routes=ord(::->n@8:11)
+47:13-47:14  type  'S' -> n::S@9:8 q=47:10 in=detector@47:16 routes=qual(n@8:11->n::S@9:8)
+47:1-47:9  template  'Detector' -> Detector@45:75 in=detector@47:16
+51:41-51:42  type  'T' -> T@51:16 in=FormatProvider@51:26
+51:59-51:60  nns  'T' -> T@51:16 in=FormatProvider@51:26
+51:62-51:67  expr  'value' -> (dependent) q=51:59 in=FormatProvider@51:26
+51:62-51:67  expr  'value' -> n::S::value@11:25 key=partial:FormatProvider@51:26<n::S, void>
+51:44-51:52  template  'EnableIf' -> EnableIf@33:40 in=FormatProvider@51:26
+51:26-51:40  spec-target  'FormatProvider' -> FormatProvider@50:40 in=FormatProvider@51:26
+52:16-52:17  nns  'n' -> n@8:11 in=formatter@52:22 routes=ord(::->n@8:11)
+52:19-52:20  type  'S' -> n::S@9:8 q=52:16 in=formatter@52:22 routes=qual(n@8:11->n::S@9:8)
+52:1-52:15  template  'FormatProvider' -> FormatProvider@50:40 in=formatter@52:22
+55:45-55:46  nns  'T' -> T@55:16 in=AddConst@55:25
+55:48-55:49  type  'X' -> (dependent) q=55:45 in=AddConst@55:25
+55:48-55:49  type  'X' -> n::S::X@12:10 spec=AddConst@55:25
+55:48-55:49  type  'X' -> n::S::X@12:10 key=alias:AddConst@55:25<n::S>
+57:41-57:42  type  'T' -> T@57:16 in=ThroughPointer@57:26
+57:56-57:57  type  'T' -> T@57:16 in=ThroughPointer@57:26
+57:47-57:55  template  'AddConst' -> AddConst@55:25 in=ThroughPointer@57:26
+57:45-57:46  template  'V' -> V@6:26 in=ThroughPointer@57:26
+57:26-57:40  spec-target  'ThroughPointer' -> ThroughPointer@56:40 in=ThroughPointer@57:26
+58:16-58:17  nns  'n' -> n@8:11 in=pointer@58:23 routes=ord(::->n@8:11)
+58:19-58:20  type  'S' -> n::S@9:8 q=58:16 in=pointer@58:23 routes=qual(n@8:11->n::S@9:8)
+58:1-58:15  template  'ThroughPointer' -> ThroughPointer@56:40 in=pointer@58:23
+61:36-61:37  nns  'T' -> T@61:16 in=Ptr@61:49
+61:39-61:40  type  'X' -> (dependent) q=61:36 in=Ptr@61:49
+61:39-61:40  type  'X' -> n::S::X@12:10 spec=Ptr@61:49
+61:39-61:40  type  'X' -> n::S::X@12:10 key=default:Ptr@61:49<n::S>#1
+62:35-62:38  redecl  'Ptr' -> Ptr@61:49 in=Ptr@62:35
+62:53-62:54  type  'U' -> U@62:25 in=Ptr::tag@62:47
+65:40-65:41  type  'T' -> T@65:16 in=Handler@65:26
+65:34-65:39  template  'Error' -> Error@63:25 in=Handler@65:26
+65:50-65:51  type  'T' -> T@65:16 in=(anonymous)@65:52
+65:46-65:49  template  'Ptr' -> Ptr@62:35 in=(anonymous)@65:52
+65:26-65:33  spec-target  'Handler' -> Handler@64:27 in=Handler@65:26
+66:20-66:21  nns  'n' -> n@8:11 in=(anonymous)@66:25 routes=ord(::->n@8:11)
+66:23-66:24  type  'S' -> n::S@9:8 q=66:20 in=(anonymous)@66:25 routes=qual(n@8:11->n::S@9:8)
+66:16-66:19  template  'Ptr' -> Ptr@62:35 in=(anonymous)@66:25
+66:1-66:8  template  'Handler' -> Handler@64:27 in=handler@66:28
+keys  key=alias:A@26:25<n::S> rows=2 unaccounted=0
+keys  key=alias:A@26:25<n::S> root[0]=typename F<n::S::X>::type
+keys  key=alias:AddConst@55:25<n::S> rows=1 unaccounted=0
+keys  key=alias:AddConst@55:25<n::S> root[0]=const typename n::S::X
+keys  key=alias:Disjunction@38:28<n::S> rows=1 unaccounted=0
+keys  key=alias:Disjunction@38:28<n::S> root[0]=typename Choose<n::S>::type
+keys  key=alias:EnableIf@33:40<true, void> rows=1 unaccounted=0
+keys  key=alias:EnableIf@33:40<true, void> root[0]=typename Enable<true, void>::type
+keys  key=alias:Member@44:25<n::S> rows=1 unaccounted=0
+keys  key=alias:Member@44:25<n::S> root[0]=typename n::S::X
+keys  key=default:Choose@37:8<n::S>#1 rows=2 unaccounted=0
+keys  key=default:Choose@37:8<n::S>#1 root[0]=typename Enable<!bool(S::value)>::type
+keys  key=default:FD@20:60<n::S::X::Z>#1 rows=0 unaccounted=0
+keys  key=default:FD@20:60<n::S::X::Z>#1 root[0]=n::S::X::Z<int>
+keys  key=default:Ptr@61:49<n::S>#1 rows=1 unaccounted=0
+keys  key=default:Ptr@61:49<n::S>#1 root[0]=typename n::S::X
+keys  key=partial:Alias@28:26<n::S, void> rows=0 unaccounted=0
+keys  key=partial:Alias@28:26<n::S, void> root[0]=n::S
+keys  key=partial:Alias@28:26<n::S, void> root[1]=A<n::S>
+keys  key=partial:CheckDisjunction@40:26<n::S, void> rows=0 unaccounted=0
+keys  key=partial:CheckDisjunction@40:26<n::S, void> root[0]=n::S
+keys  key=partial:CheckDisjunction@40:26<n::S, void> root[1]=Disjunction<n::S>
+keys  key=partial:Designator@17:26<n::S, void> rows=2 unaccounted=0
+keys  key=partial:Designator@17:26<n::S, void> root[0]=n::S
+keys  key=partial:Designator@17:26<n::S, void> root[1]=V<decltype(Agg{S::k})>
+keys  key=partial:Detector@46:52<n::S, void, Member> rows=0 unaccounted=0
+keys  key=partial:Detector@46:52<n::S, void, Member> root[0]=n::S
+keys  key=partial:Detector@46:52<n::S, void, Member> root[1]=V<Member<n::S>>
+keys  key=partial:Detector@46:52<n::S, void, Member> root[2]=Member
+keys  key=partial:Enable@32:26<true, void> rows=0 unaccounted=0
+keys  key=partial:Enable@32:26<true, void> root[0]=true
+keys  key=partial:Enable@32:26<true, void> root[1]=void
+keys  key=partial:FormatProvider@51:26<n::S, void> rows=1 unaccounted=0
+keys  key=partial:FormatProvider@51:26<n::S, void> root[0]=n::S
+keys  key=partial:FormatProvider@51:26<n::S, void> root[1]=EnableIf<!bool(S::value)>
+keys  key=partial:Handler@65:26<int (&)(Ptr<n::S>)> rows=0 unaccounted=0
+keys  key=partial:Handler@65:26<int (&)(Ptr<n::S>)> root[0]=Error<n::S> (&)(Ptr<n::S>)
+keys  key=partial:TemplateDefault@22:26<n::S, void> rows=3 unaccounted=0
+keys  key=partial:TemplateDefault@22:26<n::S, void> root[0]=n::S
+keys  key=partial:TemplateDefault@22:26<n::S, void> root[1]=typename FD<n::S::X::template Z>::type
+keys  key=partial:ThroughPointer@57:26<n::S *, void> rows=0 unaccounted=0
+keys  key=partial:ThroughPointer@57:26<n::S *, void> root[0]=n::S *
+keys  key=partial:ThroughPointer@57:26<n::S *, void> root[1]=V<AddConst<n::S>>

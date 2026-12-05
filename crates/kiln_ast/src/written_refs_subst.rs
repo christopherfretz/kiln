@@ -10,10 +10,10 @@
 //! (`kiln_sema::written_keys`); this module is the storage, the read API,
 //! the dump and the memory row.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 
-use kiln_source::Loc;
+use kiln_source::{Loc, SourceManager};
 
 use super::{
     AdlSet, OuterBoundEntry, PatternNode, REF_DEPENDENT, REF_UNRESOLVED, ROUTES_COMPLETE, RefMark,
@@ -612,8 +612,7 @@ impl WrittenRefs {
             return;
         }
         // Track declarations whose region lost an entry or was dropped.
-        let mut dropped_regions: std::collections::HashSet<DeclId> =
-            std::collections::HashSet::new();
+        let mut dropped_regions: HashSet<DeclId> = HashSet::new();
         if !t.regions.is_empty() {
             let mut any_dropped = false;
             for (&d, &(lo, len)) in &t.regions {
@@ -915,13 +914,23 @@ impl WrittenRefs {
         pos: &dyn Fn(Loc) -> String,
         out: &mut String,
     ) {
-        out.push_str(k.kind.spelling());
+        Self::write_key_identity((k.kind, k.template, k.args, k.parameter()), ast, names, pos, out);
+    }
+
+    fn write_key_identity(
+        (kind, template, args, parameter): (SubstKind, DeclId, ArgListId, Option<DeclId>),
+        ast: &crate::Ast,
+        names: &crate::diag_names::DiagNames<'_>,
+        pos: &dyn Fn(Loc) -> String,
+        out: &mut String,
+    ) {
+        out.push_str(kind.spelling());
         out.push(':');
-        let shown = match k.kind {
+        let shown = match kind {
             SubstKind::PartialMatch => {
-                ast.partial_spec_info(k.template).map_or(k.template, |(_, p)| p.template)
+                ast.partial_spec_info(template).map_or(template, |(_, p)| p.template)
             }
-            _ => k.template,
+            _ => template,
         };
         let mut s = String::new();
         names.write_decl_name(shown, true, &mut s);
@@ -930,9 +939,9 @@ impl WrittenRefs {
         }
         out.push_str(&s);
         out.push('@');
-        out.push_str(&pos(ast.decls.get(k.template).loc()));
-        crate::types::write_arg_list_scoped_of(&ast.types, names, shown, k.args, out);
-        if let Some(p) = k.parameter() {
+        out.push_str(&pos(ast.decls.get(template).loc()));
+        crate::types::write_arg_list_scoped_of(&ast.types, names, shown, args, out);
+        if let Some(p) = parameter {
             let i = ast.template_parm(p).map_or(0, |i| i.index);
             let _ = write!(out, "#{i}");
         }
@@ -1010,6 +1019,7 @@ impl WrittenRefs {
     pub(super) fn dump_key_blocks(
         &self,
         ast: &crate::Ast,
+        sm: &SourceManager,
         canon: &crate::diag_names::DiagNames<'_>,
         written: &crate::diag_names::DiagNames<'_>,
         pos: &dyn Fn(Loc) -> String,
@@ -1041,6 +1051,44 @@ impl WrittenRefs {
                     Self::write_root_slot(slot, ast, written, &mut body);
                     body.push('\n');
                 }
+                if let Some(count) = k.unaccounted().filter(|&n| n != 0) {
+                    let mut named = 0usize;
+                    for (entry, _, short) in self.unaccounted_region_entries(ast, id) {
+                        let r = self.get(entry);
+                        let reason = if short { "reach-short" } else { "silent" };
+                        let at = pos(r.range.lo);
+                        let role = r.role.spelling();
+                        let spelling = sm.span_text(r.range).unwrap_or("?");
+                        let _ = writeln!(
+                            body,
+                            "keys  {key} unaccounted-{reason}={at} {role} '{spelling}'"
+                        );
+                        named += 1;
+                    }
+                    for &d in self.subst_delegations(id) {
+                        if self.is_delegation_linked(ast, d) {
+                            continue;
+                        }
+                        let _ = write!(body, "keys  {key} unaccounted-delegation=");
+                        Self::write_key_identity(
+                            (d.kind, d.template, d.args, d.parameter()),
+                            ast,
+                            canon,
+                            pos,
+                            &mut body,
+                        );
+                        body.push('\n');
+                        named += 1;
+                    }
+                    let misses = self.subst_misses(id);
+                    if misses != 0 {
+                        let _ = writeln!(body, "keys  {key} unaccounted-misses={misses}");
+                    }
+                    let remainder = usize::from(count).saturating_sub(named + usize::from(misses));
+                    if remainder != 0 {
+                        let _ = writeln!(body, "keys  {key} unaccounted-other={remainder}");
+                    }
+                }
                 (l, body)
             })
             .collect();
@@ -1050,6 +1098,34 @@ impl WrittenRefs {
             out.push_str(&l);
             out.push_str(&body);
         }
+    }
+
+    /// Region entries without a qualifying row or positive exemption.
+    /// The final flag identifies a recorded multi-reach shortfall.
+    fn unaccounted_region_entries<'a>(
+        &'a self,
+        ast: &'a crate::Ast,
+        id: SubstKeyId,
+    ) -> impl Iterator<Item = (WrittenRefId, RegionPart, bool)> + 'a {
+        let bound: HashSet<_> = self
+            .subst_rows(id)
+            .iter()
+            .filter(|r| {
+                r.flags & SUBST_EXPANDED == 0
+                    && (r.entity.is_some()
+                        || r.flags & (SPEC_BUILTIN | SUBST_DEPENDENT | REF_UNRESOLVED) != 0)
+            })
+            .map(|r| r.entry)
+            .chain(self.subst_outer_bound(id).iter().map(|r| r.entry))
+            .chain(self.subst_not_reached(id).iter().copied())
+            .collect();
+        let short: HashSet<_> = self.subst_reach_short(id).iter().copied().collect();
+        let mut seen = HashSet::new();
+        self.subst_region(ast, id).filter_map(move |(entry, part, _)| {
+            let is_short = short.contains(&entry);
+            ((is_short || !bound.contains(&entry)) && seen.insert(entry))
+                .then_some((entry, part, is_short))
+        })
     }
 
     /// Machine-readable completeness census dump (`-fkiln-dump-written-ref-census`,
@@ -1085,28 +1161,11 @@ impl WrittenRefs {
             let mut nttp_roles: HashMap<&'static str, usize> = HashMap::new();
             let mut reach_roles: HashMap<&'static str, usize> = HashMap::new();
             if !no_account {
-                let bound_set: std::collections::HashSet<WrittenRefId> = rows
-                    .iter()
-                    .filter(|r| {
-                        r.flags & SUBST_EXPANDED == 0
-                            && (r.entity.is_some()
-                                || r.flags & (SPEC_BUILTIN | SUBST_DEPENDENT | REF_UNRESOLVED) != 0)
-                    })
-                    .map(|r| r.entry)
-                    .collect();
-                let outer_set: std::collections::HashSet<WrittenRefId> =
-                    self.subst_outer_bound(id).iter().map(|o| o.entry).collect();
-                let nr_set: std::collections::HashSet<WrittenRefId> = nr.iter().copied().collect();
-                let rs_set: std::collections::HashSet<WrittenRefId> =
-                    reach_short.iter().copied().collect();
-                for (w, part, _) in self.subst_region(ast, id) {
+                for (w, part, short) in self.unaccounted_region_entries(ast, id) {
                     let role = self.get(w).role.spelling();
-                    if rs_set.contains(&w) {
+                    if short {
                         *reach_roles.entry(role).or_default() += 1;
-                    } else if !bound_set.contains(&w)
-                        && !outer_set.contains(&w)
-                        && !nr_set.contains(&w)
-                    {
+                    } else {
                         match part {
                             RegionPart::TtpParams => *ttp_roles.entry(role).or_default() += 1,
                             RegionPart::NttpType => *nttp_roles.entry(role).or_default() += 1,
