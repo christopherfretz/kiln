@@ -20,6 +20,7 @@ use crate::templ::actions::TemplateIdRef;
 use crate::templ::args::{ArgLookup, LevelMode};
 use crate::templ::written::{NestedParam, WrittenKey};
 
+#[derive(Clone, Copy)]
 enum TypeUse {
     Type,
     Qualifier { rebuilt_prefix: Option<NnsId> },

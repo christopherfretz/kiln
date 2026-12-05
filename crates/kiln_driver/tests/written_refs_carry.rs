@@ -454,10 +454,9 @@ fn compare_keys_dump(off: &str, on: &str) -> Result<(), String> {
             line.strip_prefix("spec-miss  ").and_then(|m| m.split_once(" spec="))
             && !still_missing.contains(line)
         {
-            if !on
-                .lines()
-                .any(|l| keyed_row_covers_miss(l, at, owner) || keyed_partial_accounts_for_miss(l, at, owner))
-            {
+            if !on.lines().any(|l| {
+                keyed_row_covers_miss(l, at, owner) || keyed_partial_accounts_for_miss(l, at, owner)
+            }) {
                 return Err(format!(
                     "miss disappeared without a matching keyed row or miss account: {line}"
                 ));

@@ -7658,9 +7658,8 @@ in the keyed table, under its `PartialMatch` key (§18.14).
   no exemption, with pattern nodes recorded. This includes a missing
   pattern node or the absence of a usable row key (WP-4192). `spec` is the
   specialization key the row would have had, or the nearest written template
-  if there is none. It
-  is the translation unit when a written owner cannot be identified,
-  printed as `spec=(translation unit)` in the dump.
+  if there is none. When a written owner cannot be identified, `spec` is the
+  translation unit, printed as `spec=(translation unit)` in the dump.
   This can be the source template of an instantiated member template.
   An implicit deduction guide's default argument uses its guide
   template as described in §18.9.2.
