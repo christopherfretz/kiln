@@ -330,7 +330,7 @@ fn kind2_falls_back_to_kind1() {
     assert_eq!(o.code, 1, "{}", o.stderr);
 }
 
-/// WP-4563: decoding older constants still validates the capsule, but the
+/// Decoding older deduction policies still validates the capsule, but the
 /// importer re-evaluates its source instead of trusting their results.
 #[test]
 fn old_nttp_deduction_policies_recompute_capsule_constants() {
@@ -352,7 +352,7 @@ fn old_nttp_deduction_policies_recompute_capsule_constants() {
     assert_eq!(fresh.code, 1, "the importer should use the cached value: {}", fresh.stderr);
     assert!(fresh.stderr.contains("static assertion failed"), "{}", fresh.stderr);
 
-    for version in [7u32, 8] {
+    for version in [7u32, 8, 9] {
         let constants = capsule.sections.iter_mut().find(|s| s.tag == bmi::SECTION_CONSTS).unwrap();
         assert_eq!(&constants.bytes[..4], &u32::MAX.to_le_bytes());
         constants.bytes[4..8].copy_from_slice(&version.to_le_bytes());

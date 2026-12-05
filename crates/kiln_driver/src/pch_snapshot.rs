@@ -516,6 +516,10 @@ const USED_MARKING_POLICY: &str = "2";
 const PARTIAL_NTTP_TYPES: &str = "partial specialization parameter types";
 const PARTIAL_NTTP_TYPES_POLICY: &str = "1";
 
+/// Whether partial ordering deduces the types of symbolic array bounds.
+const SYMBOLIC_BOUND_ORDERING: &str = "symbolic array bound ordering";
+const SYMBOLIC_BOUND_ORDERING_POLICY: &str = "1";
+
 /// [`identity`] and the search list it describes.
 fn identity_and_list(
     args: &Args,
@@ -531,6 +535,7 @@ fn identity_and_list(
     add(WRITTEN_TYPE_PATTERNS, WRITTEN_TYPE_PATTERNS_POLICY.to_owned());
     add(USED_MARKING, USED_MARKING_POLICY.to_owned());
     add(PARTIAL_NTTP_TYPES, PARTIAL_NTTP_TYPES_POLICY.to_owned());
+    add(SYMBOLIC_BOUND_ORDERING, SYMBOLIC_BOUND_ORDERING_POLICY.to_owned());
     add("kiln build", format!("kiln {} {}", bmi::KILN_VERSION, bmi::kiln_sha()));
     // The job's working directory (spec/driver.md "Working directory").
     add(WORKING_DIRECTORY, args.work_dir.current().unwrap_or_default().display().to_string());
@@ -1060,6 +1065,9 @@ fn snapshot_head(
             Refusal::configuration("partial specialization parameter types differ"),
             false,
         ));
+    }
+    if component(&id, SYMBOLIC_BOUND_ORDERING) != Some(SYMBOLIC_BOUND_ORDERING_POLICY) {
+        return Err((Refusal::configuration("symbolic array bound ordering differs"), false));
     }
     let lookups: kiln_pp::LookupLog = r.get().map_err(decode)?;
     // WP-1396: a damaged log is a section that cannot be read (`-v`
