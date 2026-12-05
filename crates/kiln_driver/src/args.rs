@@ -778,6 +778,9 @@ pub struct Args {
     /// every analysed function body, in clang's `debug.DumpCFG` layout
     /// (spec/sema.md §7.5.1).
     pub dump_cfg: bool,
+    /// `-fkiln-dump-used-but-undefined`: report used entities without
+    /// definitions in this translation unit (spec/driver.md, WP-4517).
+    pub dump_used_but_undefined: bool,
     /// `-fkiln-dump-written-refs` (`-fsyntax-only` and codegen): record the
     /// written-reference table and print it (spec/ast.md §18.6).
     pub dump_written_refs: bool,
@@ -2333,6 +2336,7 @@ impl Args {
             }
             "-fdump-vtable-layouts" => self.dump_vtable_layouts = true,
             "-fkiln-dump-cfg" => self.dump_cfg = true,
+            "-fkiln-dump-used-but-undefined" => self.dump_used_but_undefined = true,
             "-fkiln-dump-written-refs" => {
                 self.written_refs = true;
                 self.dump_written_refs = true;

@@ -355,6 +355,7 @@ fn excluded(args: &Args) -> Args {
         dump_record_layouts: d.dump_record_layouts,
         dump_vtable_layouts: d.dump_vtable_layouts,
         dump_cfg: d.dump_cfg,
+        dump_used_but_undefined: d.dump_used_but_undefined,
         dump_written_refs: d.dump_written_refs,
         dump_written_ref_census: d.dump_written_ref_census,
         // The written-reference table is carried when the producer
@@ -1472,6 +1473,7 @@ pub(crate) fn single_pass_blocker(
         (args.dump_record_layouts, "-fdump-record-layouts"),
         (args.dump_vtable_layouts, "-fdump-vtable-layouts"),
         (args.dump_cfg, "-fkiln-dump-cfg"),
+        (args.dump_used_but_undefined, "-fkiln-dump-used-but-undefined"),
         (args.dump_written_refs, "-fkiln-dump-written-refs"),
         (args.dump_written_ref_census, "-fkiln-dump-written-ref-census"),
         (args.dump_decl_extents, "-fkiln-dump-decl-extents"),

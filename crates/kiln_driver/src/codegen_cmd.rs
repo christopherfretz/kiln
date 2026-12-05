@@ -600,6 +600,9 @@ impl CodegenJob<'_> {
         // prints the layouts as Sema completes each class, before the
         // object.
         out.dumps.push_str(&tu.cfg_dump);
+        if a.dump_used_but_undefined {
+            crate::used_undefined::dump(&tu.ast, sm, &mut out.dumps);
+        }
         if a.dump_written_refs {
             tu.ast.written_refs.set_raw_dump(crate::env::wref_raw(&a.env));
             out.dumps.push_str(&tu.ast.written_refs.dump(&tu.ast, sm, main_id));
