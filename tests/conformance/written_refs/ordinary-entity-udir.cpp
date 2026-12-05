@@ -63,3 +63,10 @@ using namespace td1;
 using namespace td2;
 }
 Q::TD q;
+
+namespace Mixed {
+struct Type {};
+namespace aliases { using Type = Mixed::Type; }
+using namespace aliases;
+Type mixed;
+}

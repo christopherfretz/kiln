@@ -2901,11 +2901,13 @@ impl Sema<'_, '_> {
             };
         let udir = self.written_udir_from_walk(key, target, name, &p);
         if r.qualifier.link() == QualLink::None
-            && udir.path != RefUdirPath::Absent
+            && (udir.path != RefUdirPath::Absent || (found.decls.len() > 1 && !p.udirs.is_empty()))
             && !self.kind_of(key).is_function()
             && self.kind_of(key) != DeclKind::FunctionTemplate
             && self.ast.written_refs.route_set_id(id).is_none()
         {
+            // The selected declaration can be direct when another
+            // declaration of the same type was found by a directive.
             self.record_ordinary_nonfunction_routes(id, name, key, &found, &p);
         }
         Some((injected, udir))
@@ -2926,9 +2928,12 @@ impl Sema<'_, '_> {
             && let Some(ty) = self.designated_type(key)
         {
             equivalents.extend(
-                found.decls.iter().filter_map(|&d| {
-                    (self.designated_type(d) == Some(ty)).then(|| self.ast.first(d))
-                }),
+                found
+                    .decls
+                    .iter()
+                    .copied()
+                    .filter(|&d| self.designated_type(d) == Some(ty))
+                    .map(|d| self.ast.first(d)),
             );
         }
         let (routes, complete) = self
