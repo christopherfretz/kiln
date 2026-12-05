@@ -2766,11 +2766,14 @@ does not determine the directive's lexical scope.
 An unqualified declarative head uses its own written opening, including
 its function for a block-scope declaration. A block-scope declarator-id
 or the leading name or result template-id of a deduction guide cannot
-acquire a qualifier (`DeclaratorId`, [temp.deduct.guide]). The query uses
+acquire a qualifier (`DeclaratorId`, [temp.deduct.guide]). An opaque enum
+declaration likewise requires a simple identifier ([dcl.enum]). The query uses
 the written `->` to identify the result template-id. Names in its template
 arguments still use the ordinary lookup checks. A qualified non-template
 redeclaration in the entity's own namespace gives `GccPortability`,
-including an `extern` redeclaration and a definition. A non-template redeclaration may name
+including an `extern` redeclaration and a definition. An unrooted enum
+definition can name its own namespace when each qualifier component names
+a namespace directly (WP-4580). A non-template redeclaration may name
 the enclosing namespace of its inline namespace from that enclosing
 namespace. A primary function template definition, a primary variable
 template redeclaration, and a friend function template declaration require
@@ -2844,8 +2847,8 @@ The query returns `GccPortability` for a rooted class-head or enum-head
 name in a definition, including a template definition or specialization
 and a query on a prefix of a nested head. A class specialization
 definition also refuses a qualifier that names the lexical namespace.
-A class or enum declaration without a body can retain either
-qualification when its lookup and ownership checks pass. A qualified
+A class declaration without a body can retain either qualification when
+its lookup and ownership checks pass. A qualified
 variable-template specialization or instantiation that names the lexical
 namespace gives the same reason. When a qualified specialization or
 function or variable instantiation names an enclosing inline parent, the query reports

@@ -2256,21 +2256,8 @@ fn generated_declarator_scope_matrix() {
             disagreed.push((label, edited.clone()));
         }
         for result in edited {
-            if label.starts_with("wp4532/") {
-                // A single variable-template redeclaration can appear safe.
-                // The mixed-redeclaration cases show why it requires the
-                // template's direct owner in the general case.
-                let inline_parent_var =
-                    label.starts_with("wp4532/vt-extern-") && !label.ends_with("/::N::I::");
-                if inline_parent_var {
-                    assert_eq!(result, Err(RequalReason::GccPortability), "{label}");
-                } else if verdict == "stable" {
-                    assert!(result.is_ok(), "{label}: stable edit refused: {result:?}");
-                } else if label.starts_with("wp4532/deduction-guide/") {
-                    assert_eq!(result, Err(RequalReason::DeclaratorId), "{label}");
-                } else {
-                    assert_eq!(result, Err(RequalReason::GccPortability), "{label}");
-                }
+            if label.starts_with("wp4532/") || label.starts_with("wp4580/") {
+                check_namespace_ownership_matrix_case(label, verdict, &result);
             }
             if verdict == "stable" {
                 match result {
@@ -2293,6 +2280,27 @@ fn generated_declarator_scope_matrix() {
     assert!(unsound.is_empty(), "unsound certifications: {unsound:#?}");
     assert!(accepted >= 318, "only {accepted} valid edits certified");
     assert!(disagreed.is_empty(), "prefix and terminal disagreed: {disagreed:#?}");
+}
+
+fn check_namespace_ownership_matrix_case(
+    label: &str,
+    verdict: &str,
+    result: &Result<Vec<Symbol>, RequalReason>,
+) {
+    // A single variable-template redeclaration can appear safe. The
+    // mixed-redeclaration cases show why it needs the direct owner.
+    let inline_parent_var = label.starts_with("wp4532/vt-extern-") && !label.ends_with("/::N::I::");
+    if verdict == "stable" && !inline_parent_var {
+        assert!(result.is_ok(), "{label}: stable edit refused: {result:?}");
+    } else {
+        let reason =
+            if label.starts_with("wp4532/deduction-guide/") || label == "wp4580/opaque-enum" {
+                RequalReason::DeclaratorId
+            } else {
+                RequalReason::GccPortability
+            };
+        assert_eq!(result, &Err(reason), "{label}");
+    }
 }
 
 #[test]

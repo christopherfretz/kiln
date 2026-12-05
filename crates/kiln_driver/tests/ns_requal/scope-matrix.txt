@@ -2130,3 +2130,25 @@ namespace N { struct Tag {}; template<class T> struct S { S(int); }; S(int) -> S
 namespace N { template<class T> struct S { S(int); }; S(int) -> S</* qualifier */ S<long>>; static_assert(__is_same(decltype(S(1)), S<S<long>>)); }
 // case wp4532/deduction-guide-result-nested-template/::N:: stable - ::N::
 namespace N { template<class T> struct S { S(int); }; S(int) -> S</* qualifier */ S<long>>; static_assert(__is_same(decltype(S(1)), S<S<long>>)); }
+// case wp4580/scoped/relative stable - N::
+namespace N { enum class E : int; enum class /* qualifier */ E : int { a }; } int use(N::E e) { return int(e); }
+// case wp4580/scoped/rooted gcc16 - ::N::
+namespace N { enum class E : int; enum class /* qualifier */ E : int { a }; } int use(N::E e) { return int(e); }
+// case wp4580/unscoped/relative stable - N::
+namespace N { enum E : int; enum /* qualifier */ E : int { a }; } int use(N::E e) { return int(e); }
+// case wp4580/unscoped/rooted gcc16 - ::N::
+namespace N { enum E : int; enum /* qualifier */ E : int { a }; } int use(N::E e) { return int(e); }
+// case wp4580/nested/relative stable - N::M::
+namespace N::M { enum class E : int; enum class /* qualifier */ E : int { a }; } int use(N::M::E e) { return int(e); }
+// case wp4580/nested/rooted gcc16 - ::N::M::
+namespace N::M { enum class E : int; enum class /* qualifier */ E : int { a }; } int use(N::M::E e) { return int(e); }
+// case wp4580/inline/relative stable - N::I::
+namespace N { inline namespace I { enum class E : int; enum class /* qualifier */ E : int { a }; } } int use(N::E e) { return int(e); }
+// case wp4580/inline/rooted gcc16 - ::N::I::
+namespace N { inline namespace I { enum class E : int; enum class /* qualifier */ E : int { a }; } } int use(N::E e) { return int(e); }
+// case wp4580/enum-qualifier-removal stable N:: -
+namespace N { enum class E : int; enum class /* qualifier */ N::E : int { a }; } int use(N::E e) { return int(e); }
+// case wp4580/alias-shadow gcc16 - N::
+namespace N { namespace N = ::N; enum class E : int; enum class /* qualifier */ E : int { a }; }
+// case wp4580/opaque-enum clang19,clang22,gcc16 - N::
+namespace N { enum class E : int; enum class /* qualifier */ E : int; }

@@ -191,6 +191,27 @@ OWN_NAMESPACE_CASES = [
     ("extern-variable", "namespace N { extern int v; extern int {site}v; int v = 1; }", "N::"),
 ]
 
+ENUM_DEFINITION_CASES = [
+    ("scoped", "namespace N { enum class E : int; enum class {site}E : int { a }; } "
+     "int use(N::E e) { return int(e); }", "N::"),
+    ("unscoped", "namespace N { enum E : int; enum {site}E : int { a }; } "
+     "int use(N::E e) { return int(e); }", "N::"),
+    ("nested", "namespace N::M { enum class E : int; enum class {site}E : int { a }; } "
+     "int use(N::M::E e) { return int(e); }", "N::M::"),
+    ("inline", "namespace N { inline namespace I { enum class E : int; "
+     "enum class {site}E : int { a }; } } int use(N::E e) { return int(e); }", "N::I::"),
+]
+ENUM_CASES = [
+    *(explicit(f"wp4580/{name}/{form}", source, "", after)
+      for name, source, target in ENUM_DEFINITION_CASES
+      for form, after in (("relative", target), ("rooted", "::" + target))),
+    explicit("wp4580/enum-qualifier-removal", ENUM_DEFINITION_CASES[0][1], "N::", ""),
+    explicit("wp4580/alias-shadow", "namespace N { namespace N = ::N; "
+             "enum class E : int; enum class {site}E : int { a }; }", "", "N::"),
+    explicit("wp4580/opaque-enum", "namespace N { enum class E : int; "
+             "enum class {site}E : int; }", "", "N::"),
+]
+
 REDECL_CASES = [
     *(explicit(f"wp4532/own-{name}/{form}", source, "", after)
       for name, source, target in OWN_NAMESPACE_CASES
@@ -301,6 +322,7 @@ EDIT_CASES = [
     explicit("root/inline-child", "namespace N { inline namespace I { int f(); } } int use() { return {site}f(); }", "N::", "::N::"),
     explicit("lengthen/alias", "namespace N { namespace A { int f(); } namespace Alias = A; int use() { return {site}f(); } }", "Alias::", "::N::A::"),
     *REDECL_CASES,
+    *ENUM_CASES,
 ]
 
 
