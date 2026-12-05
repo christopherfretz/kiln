@@ -353,13 +353,13 @@ static_assert(__is_same(Hold<saved>, Hold<^^const int>));
         }
     }
 
-    /// WP-4050: old closure numbers can be stored in a snapshot of the
+    /// WP-4050, WP-4107: old closure numbers can be stored in a snapshot of the
     /// same schema from a build with the same version and no commit ID.
     #[test]
     fn old_closure_numbering_replays() {
         let d = built("old-closure-numbering", &[]);
         let pch = std::fs::read(d.join("h.pch")).unwrap();
-        let old_versions = [None, Some("2"), Some("3")].map(|policy| {
+        let old_versions = [None, Some("2"), Some("3"), Some("4"), Some("5")].map(|policy| {
             with_section(&pch, |bytes| {
                 let (header, body) = bytes.split_at(12); // magic and format version
                 let mut reader = kiln_snap::Reader::new(body);
@@ -388,6 +388,40 @@ static_assert(__is_same(Hold<saved>, Hold<^^const int>));
                 assert_eq!(note(&replay), "not used: Itanium closure numbering differs");
                 assert!(replay.stderr.contains("[-Wpch-snapshot-unused]"), "{}", replay.stderr);
             }
+        }
+    }
+
+    /// WP-4107: a delayed member exception spec and a lambda declarator's
+    /// exception spec share the corresponding body's numbering stream.
+    #[test]
+    fn noexcept_closure_numbering_survives_snapshot() {
+        let d = scratch("noexcept-closure-numbering");
+        std::fs::write(
+            d.join("h.h"),
+            "inline auto outer = []() noexcept(noexcept([]{}())) { return [] { return 47; }; };\n\
+             inline int consume(decltype(outer()) c) { return c(); }\n\
+             struct Header {\n\
+               auto make() noexcept(noexcept([]{}())) { return [] { return 53; }; }\n\
+             };\n\
+             inline int consume_member(decltype(Header{}.make()) c) { return c(); }\n",
+        )
+        .unwrap();
+        std::fs::write(
+            d.join("t.cpp"),
+            "int entry() { return consume(outer()) + consume_member(Header{}.make()); }\n",
+        )
+        .unwrap();
+        for target in ["--target=aarch64-unknown-linux-gnu", "--target=x86_64-unknown-linux-gnu"] {
+            let base = [target, "-std=c++26", "-fclang-compat=19"];
+            let produce = [base.as_slice(), &["-x", "c++-header", "-v", "h.h", "-o", "h.pch"]];
+            assert_eq!(note(&ok(&d, &produce.concat())), "written");
+            let emit = &["-include-pch", "h.pch", "-S", "-emit-llvm", "-v", "t.cpp", "-o", "-"];
+            let restored = ok(&d, &[base.as_slice(), emit].concat());
+            assert_eq!(note(&restored), USED);
+            let replay = ok(&d, &[base.as_slice(), &["-fno-kiln-pch-snapshot"], emit].concat());
+            assert_eq!(restored.stdout, replay.stdout);
+            assert!(restored.stdout.contains("@_Z7consumeZNK5outerMUlvE_clEvEUlvE0_("));
+            assert!(restored.stdout.contains("@_Z14consume_memberZN6Header4makeEvEUlvE0_("));
         }
     }
 

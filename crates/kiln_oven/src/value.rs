@@ -136,6 +136,25 @@ pub(crate) fn var_info(ast: &Ast, d: DeclId) -> VarInfo {
     info
 }
 
+/// Whether a variable with no initializer yet (or mid-initialization) could
+/// later become usable in a constant expression (or gain a constant array
+/// bound for pointer arithmetic): `constexpr`, a reference, a non-`volatile`
+/// `const`-qualified object (including `const`-element arrays and `const`
+/// structs/unions), or an array of unknown bound (`extern int arr[];`, whose
+/// bound becomes known at definition). Plain non-`const` known-bound globals
+/// (`int g;`, `extern int g;`) never become constant and must not disable
+/// memoisation across speculative trials (WP-4374).
+#[inline]
+fn may_become_constant(ast: &Ast, info: &VarInfo) -> bool {
+    let q = ast.types.effective_quals(info.ty);
+    info.usable
+        || (!q.is_volatile() && (info.is_const || q.is_const()))
+        || matches!(
+            ast.types.canonical_view(info.ty),
+            kiln_ast::types::TypeView::IncompleteArray(_)
+        )
+}
+
 /// CWG 3135 ([dcl.struct.bind]/7, C++26): the holding variable `r` of a
 /// tuple-like structured binding whose initializer (`get<i>`) is a
 /// prvalue is an object of type `T_i`, whose object kiln keeps as the
@@ -330,6 +349,7 @@ impl Oven {
             self.globals[g as usize].state = GState::Unresolved;
         }
         self.run.provisional_set.clear();
+        self.run.has_provisional_const = false;
     }
 
     /// Invalidates static entries whose thawed bytes hold a pointer into a
@@ -2060,6 +2080,9 @@ impl Oven {
                 };
                 if provisional {
                     self.mark_provisional(g);
+                    if may_become_constant(b.ast(), &info) {
+                        self.run.has_provisional_const = true;
+                    }
                     self.note_thaw_ephemeral(false);
                 }
                 p
@@ -2387,6 +2410,9 @@ impl Oven {
         if info.state == VarEvalState::Evaluating {
             // Mid-initialization: kept for this evaluation only.
             self.mark_provisional(g);
+            if may_become_constant(b.ast(), &info) {
+                self.run.has_provisional_const = true;
+            }
             self.note_thaw_ephemeral(false);
         }
         let lax = (self.run.lax, self.mem.lax);
@@ -2473,6 +2499,9 @@ impl Oven {
                 // automatic variable has no `eval_inner` placeholder to
                 // restore; WP-465).
                 self.mark_provisional(g);
+                if may_become_constant(b.ast(), &info) {
+                    self.run.has_provisional_const = true;
+                }
                 self.note_thaw_ephemeral(false);
                 self.global_obj_for(
                     g,

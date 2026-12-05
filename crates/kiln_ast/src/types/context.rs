@@ -1613,8 +1613,8 @@ impl TypeContext {
         }
     }
 
-    /// The expression written by the `decltype` (or dependent-bound
-    /// array, or dependent-size vector) type that created the canonical type `canonical`
+    /// The `decltype`, dependent array bound, vector size or `noexcept`
+    /// expression in the spelling that created the canonical type `canonical`
     /// ([`TypeContext::arg_origin`]); else the profile's first
     /// expression in the TU.
     pub fn expr_origin(&self, canonical: TypeId, p: ProfileId) -> Option<ExprId> {

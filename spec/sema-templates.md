@@ -2864,6 +2864,16 @@ Out-of-class partial specializations of a member template (WP-150):
 | ExplInstDecl | error | ok | ok |
 | ExplInstDef | error | ignored | error: "duplicate explicit instantiation of 'X<int>'" |
 
+**Defaults of class-scope function specializations** (WP-4059). Matching
+a member function template within its class can precede replay of the
+template's default arguments ([class.mem.general]/7). The match records
+its pending defaults against the original parameters. Promotion to the
+written specialization transfers the links. A call after replay
+instantiates the default in the specialization's context with its
+template arguments. A use while the template default is still unparsed
+reports clang's "recursive evaluation of default argument" at the
+specialization's parameter with a note at the call.
+
 **An explicit instantiation definition** of a class ([temp.explicit]/10)
 instantiates the definitions of every member that is defined in the
 pattern and not yet explicitly specialized, including the out-of-line
@@ -5503,7 +5513,11 @@ member is an error at its instantiation
   `tests/conformance/temp.deduct.general/werror-warning-not-substitution-failure.cpp`).
   A warning whose default mapping is an error follows the same rule.
   clang's `SFINAEFailure` warnings fail it whatever their mapping
-  (`is_sfinae_failure`): the designated-initializer order/override
+  (`is_sfinae_failure`): `ext_pointer_to_const_ref_member_on_rvalue`
+  for a pre-C++20 pointer-to-member call on an rvalue and
+  `ext_bad_cxx_cast_qualifiers_away_incoherent` for a `reinterpret_cast`
+  across unlike levels (WP-4112, spec/sema-conv.md §3), the
+  designated-initializer order/override
   ExtWarns (spec/sema.md), the regular-vs-reversed rewritten-operator
   tie (`-Wambiguous-reversed-operator`, spec/sema-overload.md §5.3;
   WP-1322), a rewritten `operator==` not returning `bool`

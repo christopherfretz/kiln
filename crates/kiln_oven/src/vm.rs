@@ -89,6 +89,8 @@ struct Pending {
     d0: u32,
     /// `RunState::impure` at entry.
     impure0: u64,
+    /// `RunState::no_memo` at entry (WP-4374).
+    no_memo0: u64,
     /// `Memory::heap_ops` at entry.
     heap0: u64,
 }
@@ -115,6 +117,20 @@ pub(crate) struct RunState {
     /// that checks it) and nested evaluations (R-OVEN-1: their records and
     /// diagnostics). A call that executed one is not memoized.
     pub impure: u64,
+    /// Memo-only suppression counter (WP-4374): bumped when a speculative
+    /// trial (`__builtin_constant_p`, `__builtin_object_size`, or contract
+    /// trials) catches a `NotConstant` fault that depends on a provisional
+    /// potentially-constant global, a `flags::RESOLVING` placeholder, a
+    /// mid-initialization union, or an undefined `constexpr` callee. Kept
+    /// separate from `impure` so `Oven::impure_count` (read by sema for
+    /// immediate-invocation escalation) is unaffected.
+    pub no_memo: u64,
+    /// True when at least one global marked provisional in this evaluation
+    /// could later become usable in a constant expression (`const` object,
+    /// reference, or `constexpr` declaration); plain non-const globals
+    /// (`int g;`, `extern int g;`) do not set this. Cleared alongside
+    /// [`Oven::provisional`] in [`Oven::clear_provisional_globals`].
+    pub has_provisional_const: bool,
     /// Nested global initializations in progress.
     pub nesting: u32,
     /// Number of times a nested variable initialization was declined at
@@ -1175,7 +1191,29 @@ impl Oven {
         let out = match r {
             Ok(()) => Ok(Some(v)),
             Err((f, _)) if f.kind() != FailKind::NotConstant => Err(f),
-            Err(_) => {
+            Err((f, _)) => {
+                // Any NotConstant fault caught in a speculative trial
+                // (`__builtin_constant_p`, `__builtin_object_size`, or contract
+                // trials) that depends on a provisional potentially-constant or
+                // incomplete-array global, a scalar `flags::RESOLVING`
+                // placeholder (aggregates use `Op::BindObject` / `GState::Bound`
+                // which already bumps `impure`, WP-1100), or an undefined
+                // `constexpr` callee may change once those entities are defined
+                // later in the TU: suppress memoisation of enclosing calls via
+                // `no_memo` without perturbing `impure` / `Oven::impure_count`
+                // (WP-4374).
+                let suppress_memo = self.run.has_provisional_const
+                    || match f {
+                        Fault::Mem { p, .. } => self
+                            .mem
+                            .alloc_any(Ptr::decode(p))
+                            .is_some_and(|a| a.flags & flags::RESOLVING != 0),
+                        Fault::Callee(c) => self.func_state(c) == FState::Undefined,
+                        _ => false,
+                    };
+                if suppress_memo {
+                    self.run.no_memo += 1;
+                }
                 while self.run.pending.len() > pend {
                     if let Some(p) = self.run.pending.pop() {
                         self.mem.peak = self.mem.peak.max(p.peak_saved);
@@ -3108,6 +3146,7 @@ impl Oven {
                 maxd_saved: self.run.maxd,
                 d0: active + 1,
                 impure0: self.run.impure,
+                no_memo0: self.run.no_memo,
                 heap0: self.mem.heap_ops,
             });
             if self.run.checking {
@@ -3210,7 +3249,11 @@ impl Oven {
         // pointer to an object a later delete frees).
         // A lax fold's result may depend on a read a strict evaluation
         // rejects.
-        if self.run.impure == p.impure0 && self.mem.heap_ops == p.heap0 && !self.run.lax {
+        if self.run.impure == p.impure0
+            && self.run.no_memo == p.no_memo0
+            && self.mem.heap_ops == p.heap0
+            && !self.run.lax
+        {
             self.memo.insert(p.key, val);
         }
         self.mem.peak = self.mem.peak.max(p.peak_saved);

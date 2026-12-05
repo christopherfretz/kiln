@@ -128,7 +128,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 249)
+u32 FORMAT_VERSION                      little-endian (now 250)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -224,6 +224,12 @@ tag sets, and deferred vtable requesters) so tag propagation continues
 identically across PCH boundaries
 (`reproducible::anon_window_tags_round_trip`).
 
+Version 250 (batch51) carries (WP-4112) the diagnostics for pre-C++20
+pointer-to-member calls on rvalues through `const &` and for casts that
+drop qualifiers through unrelated levels, and (WP-4059) the diagnostic ids
+for a use of a template default argument whose parsing waits for class
+completion.
+
 ### SCHEMA_HASH and SHAPE_HASH
 
 `Snap::SCHEMA_HASH` is a compile-time constant per type (spec/snap.md
@@ -316,7 +322,7 @@ same state agree (`tests/pch_snapshot.rs` `identity_components`;
 | component | what it is | covers |
 |---|---|---|
 | (schema hash) | checked first, before the identity is decoded | the layout of every root and of the lookup log |
-| Itanium closure numbering | `4` since WP-4050, which adds this component | the numbering policy of closures already present in the stored AST (spec/abi.md §8.9), including when the producer lacks a commit ID |
+| Itanium closure numbering | `6` since WP-4107's delayed-member update (`5` in its first revision, `4` since WP-4050, which adds this component) | the numbering policy of closures already present in the stored AST (spec/abi.md §8.9), including when the producer lacks a commit ID |
 | kiln build | `kiln <version> <commit>` | the build that wrote it |
 | working directory | the current directory; not compared when the prefix does not depend on it (below) | relative paths: the header, `-I`, `__FILE__` |
 | language | the resolved standard (`LangStd`: C or C++, the standard, GNU or not; a C header's snapshot is refused by a C++ consumer and by another C standard) | `-std=`, `-ansi`, `-x`, the driver mode's default |

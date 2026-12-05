@@ -182,16 +182,8 @@ impl Sema<'_, '_> {
         }
         let from = self.ast.types.pointer_to(et);
         let to = self.ast.types.pointer_to(r);
-        if matches!(
-            conv::casts_away_constness(self, from, to),
-            conv::CastAway::Similar | conv::CastAway::SimilarKind
-        ) {
-            let msg = self
-                .diag(DiagId::sema_bad_cast_qualifiers_away, loc)
-                .arg(style.select())
-                .arg(self.ty_arg(et))
-                .arg(self.ty_arg(ty));
-            self.emit(msg);
+        let loss = conv::casts_away_constness(self, from, to);
+        if self.check_reinterpret_qualifiers(loss, et, ty, loc).is_err() {
             return self.recover(ty, &[e], loc);
         }
         // clang: `CK_NoOp` when the two pointer types are the same,

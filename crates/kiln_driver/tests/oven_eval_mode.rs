@@ -1460,3 +1460,72 @@ int r_call() { return f(); }
         assert_eq!((b_call, b_body), (Some(19), Some(19)), "order B (body then call)");
     });
 }
+
+/// WP-4374 (r4 M1): speculative trials (`__builtin_constant_p`) that fail for
+/// ordinary runtime reasons inside a `constexpr` variable initializer or after
+/// touching a plain non-const global (`int g;`, `extern int g;`) must keep
+/// memoisation enabled (otherwise fib-like recursion becomes exponential).
+#[test]
+fn wp4374_memo_hits_preserved_for_var_init_and_nonconst_global() {
+    let var_init_src = r"
+int rt();
+constexpr int fib_trial(int n) {
+    if (__builtin_constant_p(rt()))
+        return -1;
+    return n < 2 ? n : fib_trial(n - 1) + fib_trial(n - 2);
+}
+constexpr int x = fib_trial(22);
+static_assert(x == 17711);
+";
+    with_sema(var_init_src, Std::Cxx23, |sema| {
+        let hits = sema.oven().stats().totals().memo_hits;
+        assert!(
+            hits >= 20,
+            "variable initializer with runtime trial must stay memoised (>=20 hits), got {hits}"
+        );
+    });
+
+    let ptr_range_src = r"
+constexpr bool ptr_in_range(const int *p, const int *lo, const int *hi) {
+    if (__builtin_constant_p(lo <= p && p < hi))
+        return lo <= p && p < hi;
+    return false;
+}
+constexpr int fib_range(int n) {
+    int a = 0, b = 1;
+    if (ptr_in_range(&a, &b, &b + 1))
+        return -1;
+    return n < 2 ? n : fib_range(n - 1) + fib_range(n - 2);
+}
+constexpr int r = fib_range(22);
+static_assert(r == 17711);
+";
+    with_sema(ptr_range_src, Std::Cxx23, |sema| {
+        let hits = sema.oven().stats().totals().memo_hits;
+        assert!(
+            hits >= 20,
+            "__is_pointer_in_range trial in var init must stay memoised (>=20 hits), got {hits}"
+        );
+    });
+
+    let nonconst_global_src = r"
+int g;
+extern int eg;
+int rt();
+constexpr int fib_nonconst(int n) {
+    const int *p = &g;
+    const int *q = &eg;
+    if (p == q || __builtin_constant_p(rt()))
+        return -1;
+    return n < 2 ? n : fib_nonconst(n - 1) + fib_nonconst(n - 2);
+}
+static_assert(fib_nonconst(22) == 17711);
+";
+    with_sema(nonconst_global_src, Std::Cxx23, |sema| {
+        let hits = sema.oven().stats().totals().memo_hits;
+        assert!(
+            hits >= 20,
+            "touching non-const globals must not disable memoisation (>=20 hits), got {hits}"
+        );
+    });
+}

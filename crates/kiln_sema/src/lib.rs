@@ -2755,7 +2755,9 @@ fn is_access_error(id: DiagId) -> bool {
 fn is_sfinae_failure(id: DiagId) -> bool {
     matches!(
         id,
-        DiagId::sema_cce_narrowing_value
+        DiagId::ext_bad_cxx_cast_qualifiers_away_incoherent
+            | DiagId::ext_pointer_to_const_ref_member_on_rvalue
+            | DiagId::sema_cce_narrowing_value
             | DiagId::sema_designated_init_brace_elision
             | DiagId::sema_designated_init_reordered
             | DiagId::sema_increment_bool

@@ -84,6 +84,7 @@ note_deduction_non_deduced_mismatch = Note (2) "candidate template ignored: coul
 note_deduction_underqualified = Note (3) "candidate template ignored: cannot deduce a type for '{0}' that would make '{1}' equal '{2}'";
 note_default_arg_declared_here = Note (0) "default argument declared here";
 note_default_arg_instantiation_here = Note (1) "in instantiation of default argument for '{0}' required here";
+note_default_arg_used_here = Note (0) "default argument used here";
 note_default_function_arg_instantiation_here = Note (1) "in instantiation of default function argument expression for '{0}' required here";
 note_default_member_init_not_yet_parsed = Note (0) "default member initializer declared here";
 note_defaulted_cmp_ambiguous = Note (4) "defaulted '{0}' is implicitly deleted because implied {1:|'==' |'<' }comparison {2:|for member {3} |for base class {3} }is ambiguous";

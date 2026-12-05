@@ -457,3 +457,91 @@ fn cost_split_line() {
     oven.set_profile_split(false);
     assert_eq!(oven.split_summary(), None);
 }
+
+/// WP-4374: address-only references to initializer-less `extern` globals and
+/// reads of already-defined constants both stay memoised and leave
+/// `Oven::impure_count` unchanged.
+#[test]
+fn memo_caches_extern_addr_and_defined() {
+    let undef_addr = "\
+extern const int L;
+constexpr bool f_addr() { return &L == &L; }
+static_assert(f_addr() && f_addr());
+";
+    let mut tu = Tu::new(undef_addr);
+    let mut oven = Oven::new(Budget::default());
+    let impure0 = oven.impure_count();
+    tu.run(&mut oven).expect("ok");
+    assert!(oven.stats().totals().memo_hits >= 1, "address-only query must still memoise");
+    assert_eq!(oven.impure_count(), impure0, "address-only query must not bump impure_count");
+
+    let defined = "\
+const int K = 3;
+constexpr bool f_def() { return K == 3; }
+static_assert(f_def() && f_def());
+";
+    let mut tu = Tu::new(defined);
+    let mut oven = Oven::new(Budget::default());
+    tu.run(&mut oven).expect("ok");
+    assert!(oven.stats().totals().memo_hits >= 1, "defined constant call must still memoise");
+}
+
+/// WP-4374: taking the address of an initializer-less `extern` global without
+/// reading its value must neither bump `Oven::impure_count` (which sema uses
+/// for immediate-invocation tracking) nor disable memoisation of enclosing
+/// pure calls (`fib(25)` must hit the memo cache).
+#[test]
+fn extern_global_address_preserves_memo_and_impure_count() {
+    let src = "
+extern int registry;
+extern const int ext_c;
+constexpr int fib(int n) {
+  if (&registry == nullptr || &ext_c == nullptr)
+    return -1;
+  return n < 2 ? n : fib(n - 1) + fib(n - 2);
+}
+static_assert(fib(25) == 75025);
+";
+    let mut tu = Tu::new(src);
+    let mut oven = Oven::new(Budget::default());
+    let impure0 = oven.impure_count();
+    tu.run(&mut oven).expect("fib(25) should succeed");
+    assert_eq!(
+        oven.impure_count(),
+        impure0,
+        "address-only reference to initializer-less globals must not bump impure_count"
+    );
+    let hits = oven.stats().totals().memo_hits;
+    assert!(hits >= 20, "expected memoized fib(25) (>=20 memo hits), got {hits}");
+}
+
+/// WP-4374: a `constexpr` pointer initialized with `&n` of a still-undefined
+/// `extern const` variable stays provisional (re-thawed on each evaluation so
+/// a later definition of `n` takes effect), reusing its backed static slot so
+/// 10k evaluations keep footprint and `static_bytes` flat.
+#[test]
+fn provisional_pointer_thaw_does_not_grow() {
+    let src = "\
+extern const int n;
+constexpr const int *p = &n;
+static_assert(p == &n);
+";
+    let mut tu = Tu::new(src);
+    let Some(&Item::Assert { cond, loc }) =
+        tu.items.iter().find(|i| matches!(i, Item::Assert { .. }))
+    else {
+        panic!("assert")
+    };
+    let mut oven = Oven::new(Budget::default());
+    tu.run(&mut oven).expect("ok");
+    for _ in 0..16 {
+        tu.eval(&mut oven, cond, loc).expect("ok");
+    }
+    let warm = oven.footprint();
+    let stat = oven.stats().totals().static_bytes;
+    for _ in 0..10_000 {
+        tu.eval(&mut oven, cond, loc).expect("ok");
+    }
+    assert_eq!(oven.footprint(), warm, "no growth after warm-up");
+    assert_eq!(oven.stats().totals().static_bytes, stat, "static space flat");
+}

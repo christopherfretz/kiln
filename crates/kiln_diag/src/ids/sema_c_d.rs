@@ -388,6 +388,7 @@ sema_default_arg_declared_later = Error (2) "use of default argument to function
 sema_default_arg_in_partial_spec = Error (0) "default template argument in a class template partial specialization";
 // [dcl.fct.default]/6 (WP-1470; clang `err_param_default_argument_makes_ctor_special`).
 sema_default_arg_makes_ctor_special = Error (1) "addition of default argument on redeclaration makes this constructor a {0:default|copy|move} constructor";
+sema_default_arg_recursive = Error (0) "recursive evaluation of default argument";
 sema_default_arg_redefinition = Error (0) "redefinition of default argument";
 sema_default_init_const = Error (1) "default initialization of an object of const type {0}";
 sema_default_init_const_no_ctor = Error (1) "default initialization of an object of const type {0} without a user-provided default constructor";

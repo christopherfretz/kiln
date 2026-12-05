@@ -8,6 +8,35 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4439, WP-4440)
+
+- **WP-4439:** Local classes and their member functions inside an explicitly instantiated exported function template (or explicitly instantiated class template member function) are no longer treated as non-discardable strong definitions owned by the module unit (`Emit::enclosing_is_implicit_instantiation` now stops at enclosing functions, matching `governing_explicit_inst_compat` and `class_instantiation_kind`, and `Emit::is_implicit_instantiation` / `class_is_templated_or_instantiated` recognize instantiated local classes). Importers now emit local class member functions and vtables `linkonce_odr` on use so module + importer link cleanly across BMI kind-1, kind-2 replay, and kind-2 declaration images.
+- **WP-4440:** `Sema::match_function_spec_noted` and `Sema::match_function_spec_quiet` (`crates/kiln_sema/src/templ/funcs.rs`) now compare against `declared_fn_type(s)` instead of `ast.decls.get(s).ty()`, so `template auto rec<int>();` (and other deduced return placeholders) after prior implicit instantiation and return-type deduction matches the declared placeholder type (`auto ()`) instead of failing with `"could not match 'L ()' against 'auto ()'"`. No PCH or BMI format change.
+
+### Fixed (WP-4112)
+
+- Substitution rejects pre-C++20 pointer-to-member calls on rvalues
+  through `const &` and reinterpret casts that strip qualifiers through
+  unrelated levels, regardless of the warning mapping. Direct uses follow
+  Clang's extension diagnostics.
+- Bumps PCH snapshot `FORMAT_VERSION` to 250 (the new diagnostic ids); the
+  BMI capsule and BMI image formats are unchanged.
+### Fixed (WP-4059, WP-4060)
+
+- In-class explicit specializations of member function templates inherit
+  defaults whose parsing waits for class completion.
+- Itanium local names preserve enclosing prototype depth when mangling a
+  function's signature. Parameter references inside that encoding now use
+  the corresponding `fL` level.
+- Bumps PCH snapshot `FORMAT_VERSION` to 250 (the new diagnostic ids, shared
+  with WP-4112); the BMI capsule and BMI image formats are unchanged.
+### Fixed (WP-4106, WP-4107)
+
+- Itanium mangling includes dependent exception specifications on nested
+  function types and in their template arguments, including in C++14.
+- Lambdas in delayed member exception specifications, instantiated
+  exception specifications and lambda declarators reserve their numbers
+  before the surrounding function's body lambdas.
 ### Fixed (WP-4384)
 
 - ABI mangling of qualified names and types through a class with a dependent
@@ -142,6 +171,20 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 ### Fixed (WP-4263 Stage 2)
 
 - **WP-4263 (Stage 2):** Template instantiations of unnamed local classes with a `typedef` name for linkage now compute suppressed linkage-name tags (`Ut_` / `$_N` vs `1L`) via an order-independent Sema request graph (`InstState::anon_window`), matching clang 19 and 22 across local member functions (including `constexpr` methods instantiated on use before `local_methods`), transitive function/class/variable template specializations, vtable-reached virtuals, generic lambdas, and libstdc++ STL instantiations while remaining ODR-safe across TU instantiation-order permutations, late definitions, and PCH snapshots. Hardens nested partial `Mangler` construction (`sub_mangler`) against dropping `suppressed` and verifies `C5`/`D5` structor comdat names against clang 19 and 22. Bumps PCH snapshot `FORMAT_VERSION` to `249` (no BMI capsule or BMI image format change).
+### Fixed (WP-4374)
+
+- Constant-expression caching across points of definition (`WP-4374`):
+  - Calling a `constexpr` or `consteval` function that tests
+    `__builtin_constant_p` on a forward-declared `extern const` variable,
+    forward-declared `constexpr` object, reference, array, or function, or a
+    variable mid-initialization no longer caches a stale `false` result once
+    the later definition appears (covering direct reads, pointers, direct
+    references, class NTTPs, virtual calls, `dynamic_cast`, `typeid`, address
+    comparisons, pointer arithmetic on unknown-bound arrays, and objects under
+    construction).
+  - Functions that only take the address of an initializer-less `extern`
+    variable without reading its value remain cached, and `consteval`
+    escalation diagnostics are unaffected. No PCH/BMI format change.
 
 ### Fixed (WP-4392)
 

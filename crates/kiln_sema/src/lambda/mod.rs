@@ -302,6 +302,11 @@ pub(crate) struct LambdaScope {
     /// `requires`-clause, where clang already enters the call operator's
     /// `DeclContext`; WP-3953).
     pub(crate) post_params: bool,
+    /// The call operator is not declared yet while its exception
+    /// specification is parsed or substituted. Lambdas formed there
+    /// provisionally take numbers in the closure's context.
+    exception_spec_open: bool,
+    exception_lambdas: Vec<LambdaId>,
 }
 
 impl Sema<'_, '_> {
@@ -322,6 +327,14 @@ impl Sema<'_, '_> {
             && !l.body_open
         {
             l.post_params = true;
+        }
+    }
+
+    /// Whether the innermost lambda is processing its exception spec.
+    pub fn set_lambda_exception_spec_open(&mut self, open: bool) {
+        if let Some(l) = self.lambdas.last_mut() {
+            debug_assert!(!l.body_open);
+            l.exception_spec_open = open;
         }
     }
 
@@ -439,6 +452,8 @@ impl Sema<'_, '_> {
             vla_bounds: Vec::new(),
             first_expr: self.ast.exprs.len(),
             post_params: false,
+            exception_spec_open: false,
+            exception_lambdas: Vec::new(),
         });
         self.act_on_explicit_captures(id, intro);
         self.create_init_capture_vars(id);
@@ -954,11 +969,34 @@ impl Sema<'_, '_> {
     /// <lambda-sig>; any other has internal linkage and
     /// no number.
     fn number_lambda(&mut self, id: LambdaId, closure: DeclId, f: DeclId) {
+        self.bind_lambda_exception_numbers(closure, f);
         if let Some(m) = self.lambda_mangle.inherited.take() {
             self.ast.exprs.lambdas.get_mut(id).mangling = m;
             return;
         }
+        let n = self.lambdas.len();
+        if n >= self.lambda_base + 2 {
+            let outer = &mut self.lambdas[n - 2];
+            if outer.exception_spec_open
+                && self.ast.decls.get(closure).ctx() == Some(outer.saved_ctx)
+            {
+                let ctx = outer.closure;
+                outer.exception_lambdas.push(id);
+                self.record_lambda_number(id, f, ctx, None);
+                return;
+            }
+        }
         let Some((key, context)) = self.lambda_numbering_context(closure) else { return };
+        self.record_lambda_number(id, f, key, context);
+    }
+
+    fn record_lambda_number(
+        &mut self,
+        id: LambdaId,
+        f: DeclId,
+        key: DeclId,
+        context: Option<DeclId>,
+    ) {
         // clang `ItaniumNumberingContext::getManglingNumber` keys on the
         // mangled <lambda-sig>.
         let sig = kiln_abi::mangle::lambda_sig(&self.ast, f);
@@ -971,6 +1009,35 @@ impl Sema<'_, '_> {
         let m = &mut self.ast.exprs.lambdas.get_mut(id).mangling;
         m.number = number;
         m.context = context;
+    }
+
+    /// The call operator's declarator and body share a numbering stream.
+    /// Transfer the provisional stream, including any active pack-probe
+    /// journal, before entering the body.
+    fn bind_lambda_exception_numbers(&mut self, closure: DeclId, f: DeclId) {
+        let Some(l) = self.lambdas.last_mut() else { return };
+        let children = std::mem::take(&mut l.exception_lambdas);
+        if children.is_empty() {
+            return;
+        }
+        let m = &mut self.lambda_mangle;
+        for id in children {
+            let Some(op) = self.ast.exprs.lambdas.get(id).call_op else { continue };
+            let sig = kiln_abi::mangle::lambda_sig(&self.ast, op);
+            self.ast.exprs.lambdas.get_mut(id).mangling.context = Some(f);
+            let mut key = (closure, sig);
+            if let Some(n) = m.numbers.remove(&key) {
+                key.0 = f;
+                m.numbers.insert(key, n);
+            }
+        }
+        if let Some(journal) = &mut m.journal {
+            for (ctx, _) in journal {
+                if *ctx == closure {
+                    *ctx = f;
+                }
+            }
+        }
     }
 
     /// The numbering context of a closure type created in context `ctx`
@@ -1194,6 +1261,8 @@ impl Sema<'_, '_> {
     /// clang `isInLineFunction`: `dc` or a lexically enclosing function
     /// (up to the namespace) is inline, or (clang 20+ in a C++20 named
     /// module unit, WP-4117) externally visible (external or module linkage).
+    /// Delayed exception specs run before the body opens and marks its
+    /// function implicitly inline.
     fn in_inline_function(&self, dc: DeclId) -> bool {
         let mut c = Some(dc);
         while let Some(d) = c {
@@ -1207,7 +1276,10 @@ impl Sema<'_, '_> {
                         x.spec.is_inline()
                             || x.spec.implicit_inline()
                             || x.spec.constexpr_kind() != ConstexprKind::None
-                    })
+                    }) || (self.delayed_bodies.contains(&r)
+                        && self.ast.decls.lexical_ctx(r).is_some_and(|lexical| {
+                            self.implicit_inline_member_definition(r, lexical)
+                        }))
                 }) || (self.decl_in_named_module_for_lambda(d)
                     && !kiln_abi::mangle::is_internal_symbol(&self.ast, d)))
             {

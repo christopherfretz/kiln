@@ -150,9 +150,14 @@ member (never a member function pointer), and the reinterpret step is
 member functions convert (`CastKind::ReinterpretMemberPointer`; codegen
 keeps the bits, so a null data member pointer stays `-1`, and the Oven
 fails it as clang's invalid subexpression, [expr.const]/10.15); a data
-member pointer and a member function pointer never do, and a
-`reinterpret_cast` casting constness away is `casts away qualifiers`
-(WP-1467, `tests/conformance/expr.reinterpret.cast/member-pointer-c-style*.cpp`).
+member pointer and a member function pointer never do. A
+`reinterpret_cast` that casts away qualifiers through levels of the same
+kind is ill-formed (WP-1467,
+`tests/conformance/expr.reinterpret.cast/member-pointer-c-style*.cpp`).
+Qualifier loss through unlike levels is accepted as an extension with
+the default-on `-Wcast-qual-unrelated` warning. It fails substitution
+regardless of the warning mapping (WP-4112,
+`tests/conformance/expr.reinterpret.cast/unrelated-qualifiers-*.cpp`).
 
 The deprecated string literal conversion ([depr.string]; C++03
 [conv.array]/2): a narrow or wide string literal, possibly parenthesized
