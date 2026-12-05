@@ -178,6 +178,13 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   later closures match Clang 22 symbols. Clang 19 compatibility is
   unchanged.
 
+### Fixed (WP-4613)
+
+- At Clang 22 compatibility, number lambdas in the written requirements of
+  constrained class-template members and hidden friends. Each requires-expression
+  has its own sequence. Namespace-scope signatures retain their anonymous
+  ordinals.
+
 ### Fixed (WP-4513, WP-4514, WP-4515)
 
 - Match Clang 19 and 22 lambda numbering in requires-expressions in bodies,

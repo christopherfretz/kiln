@@ -522,6 +522,7 @@ impl Substituter<'_, '_, '_> {
                 .then_some(loc),
             static_: spec.is_some_and(|s| s.storage() == FnStorage::Static).then_some(loc),
             explicit_params: data.explicit_params,
+            class_constraint_context: None,
             attrs: Vec::new(),
         }
     }

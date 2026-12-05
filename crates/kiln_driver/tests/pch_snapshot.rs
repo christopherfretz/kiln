@@ -361,13 +361,14 @@ static_assert(alignof(typename [: saved :]) == 16);
         }
     }
 
-    /// WP-4050, WP-4107: old closure numbers can be stored in a snapshot of the
-    /// same schema from a build with the same version and no commit ID.
+    /// WP-4050, WP-4107, WP-4613: old closure numbers can be stored in a
+    /// snapshot of the same schema from a build with no commit ID.
     #[test]
     fn old_closure_numbering_replays() {
         let d = built("old-closure-numbering", &[]);
         let pch = std::fs::read(d.join("h.pch")).unwrap();
-        let old_versions = [None, Some("2"), Some("3"), Some("4"), Some("5")].map(|policy| {
+        let policies = [None, Some("2"), Some("3"), Some("4"), Some("5"), Some("6")];
+        let old_versions = policies.map(|policy| {
             with_section(&pch, |bytes| {
                 let (header, body) = bytes.split_at(12); // magic and format version
                 let mut reader = kiln_snap::Reader::new(body);
@@ -435,6 +436,7 @@ static_assert(alignof(typename [: saved :]) == 16);
 
     /// WP-4513–4515: a requirement lambda in the restored prefix changes
     /// the link name of a body closure only at Clang compatibility 19.
+    /// WP-4613 also checks the signature's class and namespace sequences.
     #[test]
     fn requirement_lambda_numbering_survives_snapshot() {
         let d = scratch("requirement-lambda-numbering");
@@ -443,10 +445,19 @@ static_assert(alignof(typename [: saved :]) == 16);
             "inline auto make = []() noexcept(requires { [] { return 1; }; }) {\n\
                  return [] { return 3; };\n\
              };\n\
-             inline int consume(decltype(make()) c) { return c(); }\n",
+             inline int consume(decltype(make()) c) { return c(); }\n\
+             template<class T> struct A {\n\
+               int f() requires requires { [] { return T{}; }; } { return 1; }\n\
+             };\n\
+             template<class T> requires requires { [] { return T{}; }; }\n\
+             int z(T) { return 2; }\n",
         )
         .unwrap();
-        std::fs::write(d.join("t.cpp"), "int entry() { return consume(make()); }\n").unwrap();
+        std::fs::write(
+            d.join("t.cpp"),
+            "int entry() { return consume(make()) + A<int>{}.f() + z(0); }\n",
+        )
+        .unwrap();
         for (compat, ordinal) in [("-fclang-compat=19", "0"), ("-fclang-compat=22", "")] {
             let base = ["-std=c++20", compat];
             let produce = [base.as_slice(), &["-x", "c++-header", "-v", "h.h", "-o", "h.pch"]];
@@ -458,6 +469,9 @@ static_assert(alignof(typename [: saved :]) == 16);
             assert_eq!(restored.stdout, replay.stdout);
             let symbol = format!("@_Z7consumeZNK4makeMUlvE_clEvEUlvE{ordinal}_(");
             assert!(restored.stdout.contains(&symbol), "{compat}: {}", restored.stdout);
+            for symbol in ["@_ZN1AIiE1fEvQrqXLN1AUlvE_EEE(", "@\"_Z1zIiQrqXL3$_0EEEiT_\"("] {
+                assert!(restored.stdout.contains(symbol), "{compat}: {}", restored.stdout);
+            }
         }
     }
 

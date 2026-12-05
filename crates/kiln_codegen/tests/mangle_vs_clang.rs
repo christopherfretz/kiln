@@ -1248,6 +1248,14 @@ fn requires_lambda_numbering_and_signatures_match_both_oracles() {
     }
 }
 
+/// WP-4613: class-template constraints number each requires-expression's
+/// closures locally, which also preserves the namespace's anonymous ordinals.
+#[test]
+fn class_template_requirement_lambdas_match_both_oracles() {
+    mangling_matches_both_oracles("requires_lambda_member_signature.cpp", 3);
+    mangling_matches_both_oracles("requires_lambda_member_signature_variants.cpp", 12);
+}
+
 fn mangling_matches_both_oracles(name: &str, min_symbols: usize) {
     let file = corpus_dir().join(name);
     let src = std::fs::read_to_string(&file).expect("read mangling fixture");
