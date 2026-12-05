@@ -243,6 +243,10 @@ image records.
 Version 254 (WP-4489) classifies the transient `PpRecord::read_count`
 field. The accessor audit starts at zero when the record decodes.
 
+Version 255 (WP-4533) adds the post-name namespace attribute diagnostic.
+The existing namespace header byte also carries the attribute placement
+flags (spec/ast.md §19.4).
+
 ### SCHEMA_HASH and SHAPE_HASH
 
 `Snap::SCHEMA_HASH` is a compile-time constant per type (spec/snap.md

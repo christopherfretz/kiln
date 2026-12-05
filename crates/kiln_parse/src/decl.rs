@@ -2,6 +2,7 @@
 
 use kiln_ast::attr::{AttrKind, AttrSyntax};
 use kiln_ast::decl::{EnumData, InitStyle};
+use kiln_ast::decl_extents::NamespaceHead;
 use kiln_ast::expr::ExprKind;
 use kiln_ast::names::DeclName;
 use kiln_ast::strings::StringEncoding;
@@ -453,7 +454,6 @@ impl Parser<'_, '_> {
         // The header's flags, scanned ahead to its `{` (spec/ast.md §19.4).
         let head_flags = self.ext_namespace_scan();
         let inline_loc = self.eat_kw(Kw::Inline);
-        let inline = inline_loc.is_some();
         let ns_loc = self.bump().span.lo;
         let ns_amark = self.s.ast.clause_extents.attr_mark();
         let mut attrs = Vec::new();
@@ -463,11 +463,10 @@ impl Parser<'_, '_> {
         // An attribute-specifier, even an empty `[[]]` or one whose
         // attributes are all dropped, makes a nested namespace definition
         // ill-formed ([namespace.def.general]/1).
-        let mut had_spec = self.loc() != attrs_start;
+        let pre_name_spec = self.loc() != attrs_start;
         if let Some(name) = self.ident()
             && self.peek_is(1, Punct::Equal)
         {
-            let _ = ns_loc;
             self.s.reject_annotations_in(&attrs, Some("a namespace alias"));
             if attrs.iter().any(|&a| self.s.ast.attrs.get(a).kind != AttrKind::ANNOTATION) {
                 self.s.error(DiagId::parse_attributes_on_namespace_alias, attrs_start);
@@ -487,17 +486,20 @@ impl Parser<'_, '_> {
         let Some((names, name_spans)) = self.parse_namespace_names(inline_loc) else {
             return;
         };
-        if self.s.clang_compat >= 22 && !names.is_empty() {
-            // clang 22: only GNU attributes may follow the name; a C++11
-            // specifier-seq there is reported and dropped ([namespace.def]
-            // puts it before the name; spec/parse.md "Attributes").
+        let after_name = self.loc();
+        if self.s.clang_compat >= 22 && names.len() > 1 {
+            // Keep clang 22's recovery for attributes on a nested definition.
             self.diagnose_and_skip_cxx11_attrs();
             self.parse_gnu_attr_seq(&mut attrs);
             self.diagnose_and_skip_cxx11_attrs();
         }
         let post_attrs_start = self.loc();
-        self.parse_attributes(&mut attrs);
-        had_spec |= self.loc() != post_attrs_start;
+        if names.len() == 1 {
+            self.parse_namespace_tail_attrs(&mut attrs);
+        } else {
+            self.parse_attributes(&mut attrs);
+        }
+        let had_spec = pre_name_spec || self.loc() != post_attrs_start;
         let first_attr_loc = if attrs_before_name || had_spec && self.loc() == post_attrs_start {
             attrs_start
         } else {
@@ -516,7 +518,7 @@ impl Parser<'_, '_> {
         let open = self.loc();
         let mut opened = Vec::new();
         if names.is_empty() {
-            let ns = self.s.act_on_start_namespace(None, inline, ns_loc, open);
+            let ns = self.s.act_on_start_namespace(None, inline_loc.is_some(), ns_loc, open);
             if self.mods.is_some() {
                 self.s.module_note_anon_namespace(ns, open);
             }
@@ -527,6 +529,13 @@ impl Parser<'_, '_> {
         }
         self.apply_namespace_attrs(&opened, &attrs, nested_attrs, ns_amark);
         if self.ext_on() {
+            let mut head_flags = head_flags;
+            if pre_name_spec {
+                head_flags |= NamespaceHead::HAS_ATTRS | NamespaceHead::ATTRS_BEFORE_NAME;
+            }
+            if !names.is_empty() && open != after_name {
+                head_flags |= NamespaceHead::HAS_ATTRS | NamespaceHead::ATTRS_AFTER_NAME;
+            }
             let kws = std::iter::once(inline_loc).filter(|_| names.is_empty());
             let kws = kws.chain(names.iter().map(|x| x.2));
             self.ext_namespace_heads(&opened, kws, ns_loc, head_flags);

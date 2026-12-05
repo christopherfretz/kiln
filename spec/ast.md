@@ -11930,6 +11930,14 @@ together, before its body, reads the flags by looking ahead from the
 header's first token to its `{` (no token is consumed, no event fires
 early), and records `rbrace` when closing the body.
 
+WP-4533 also records `ATTRS_BEFORE_NAME` and `ATTRS_AFTER_NAME` in the
+header flags. The parser sets these when consuming a specifier before
+the first name or after the last name, respectively. An unnamed
+namespace's specifiers count as before the name. Both flags imply
+`HAS_ATTRS`, including for empty specifiers or attributes that sema
+drops. Clause extents, when enabled, give each parsed specifier's
+raw token locations and declaration target (§27).
+
 **Namespace-definition view (`NamespaceDef`, WP-3875).**
 `DeclExtents::namespace_def(ast, d)` / `Ast::namespace_def(d)` (and the
 `ExactSizeIterator` `DeclExtents::namespace_defs(ast)` /
@@ -11950,6 +11958,8 @@ declaration order, assembled on demand from `ns_heads`, the opening's
 | `component_count` | `u32` | component count of the nested-namespace-definition (`1` when non-nested) |
 | `first_decl` | `DeclId` | first component's `DeclId` (`decl` when `component_index == 0`) |
 | `has_attrs` | `bool` | `NamespaceHead::HAS_ATTRS` |
+| `attrs_before_name` | `bool` | `NamespaceHead::ATTRS_BEFORE_NAME` |
+| `attrs_after_name` | `bool` | `NamespaceHead::ATTRS_AFTER_NAME` |
 | `not_spelled` | `bool` | `NamespaceHead::NOT_SPELLED` |
 
 **Invariant** (checked by `DeclExtents::verify_namespace_defs(ast)`): when
@@ -12053,7 +12063,8 @@ way.
   the rows' written attributes of §19.2, 117 since WP-3850, which
   carries the namespace openings' headers of §19.4, 121 since WP-3875,
   which adds `rbrace` to each namespace header entry and carries each
-  extent row's pre-computed file-range verdict of §19.10). A
+  extent row's pre-computed file-range verdict of §19.10, and 140 since
+  WP-4533, which adds the namespace attribute placement flags). A
   module unit parsed with the
   table on carries a row
   per record that has one and per parameter of a function record,

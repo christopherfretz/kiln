@@ -2492,6 +2492,17 @@ for `^^`, §5 for splices).
     `tests/conformance/stmt.goto/computed-goto-*.cpp`.
 
 ### 6.2 Attributes (`attr.rs`)
+
+**Attributes after a namespace name (WP-4533).** A named, single-component
+namespace definition accepts a `[[...]]` specifier after its name. The
+specifier reaches the same namespace subject checks as one before the
+name, including the use-site warning for `deprecated`. The first
+post-name `[[` gets `an attribute list cannot appear here` under
+`-Wpedantic`, using clang 22's diagnostic wording. Both compatibility
+levels accept the spelling by default, following clang 19's acceptance.
+GNU attribute specifiers keep their existing placement rules. The
+opening records the attribute placement (spec/ast.md §19.4).
+
 - **Syntax:** `[[ ]]` (with `using ns:`), `alignas(…)`, and GNU
   `__attribute__((…))` are all collected as scope, name and arguments.
 - **Attribute scopes** (WP-889/WP-891; clang

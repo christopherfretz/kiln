@@ -732,7 +732,16 @@ impl Parser<'_, '_> {
     /// `__attribute__((...))`) into `out`.
     pub(crate) fn parse_attributes(&mut self, out: &mut Vec<AttrId>) {
         let held = self.s.hold_unknown_attrs();
-        self.parse_attributes_held(out, true);
+        self.parse_attributes_held(out, true, false);
+        self.s.release_unknown_attrs(held);
+    }
+
+    /// Attributes after a single namespace name ([namespace.def.general]/1).
+    /// GNU attributes already belong there. Diagnose the first `[[...]]`
+    /// under `-Wpedantic` and keep it for the usual namespace subject checks.
+    pub(crate) fn parse_namespace_tail_attrs(&mut self, out: &mut Vec<AttrId>) {
+        let held = self.s.hold_unknown_attrs();
+        self.parse_attributes_held(out, true, true);
         self.s.release_unknown_attrs(held);
     }
 
@@ -741,13 +750,22 @@ impl Parser<'_, '_> {
     /// are declaration specifiers rather than tag attributes (C11/C23 6.7.5).
     pub(crate) fn parse_tag_attributes(&mut self, out: &mut Vec<AttrId>) {
         let held = self.s.hold_unknown_attrs();
-        self.parse_attributes_held(out, false);
+        self.parse_attributes_held(out, false, false);
         self.s.release_unknown_attrs(held);
     }
 
-    fn parse_attributes_held(&mut self, out: &mut Vec<AttrId>, allow_c_alignas: bool) {
+    fn parse_attributes_held(
+        &mut self,
+        out: &mut Vec<AttrId>,
+        allow_c_alignas: bool,
+        mut warn_namespace_tail: bool,
+    ) {
         loop {
             if self.at_cxx11_attr() {
+                if warn_namespace_tail {
+                    self.s.error(DiagId::parse_ext_namespace_post_name_attributes, self.loc());
+                    warn_namespace_tail = false;
+                }
                 self.parse_cxx11_attributes(out);
             } else if self.at_kw(Kw::Alignas)
                 && (allow_c_alignas

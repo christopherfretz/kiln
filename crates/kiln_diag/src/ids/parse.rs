@@ -147,6 +147,7 @@ parse_ext_lambda_template_parameter_list = ExtWarn [Cxx20Extensions] (0) "explic
 // WP-1630: clang ext_implicit_typename ([temp.res.general]/4, P0634R3) before C++20; clang 19 words it as `_19`.
 parse_ext_missing_typename = ExtWarn [Cxx20Extensions] (1) "missing 'typename' prior to dependent type name '{0}' is a C++20 extension";
 parse_ext_missing_typename_19 = ExtWarn [Cxx20Extensions] (1) "missing 'typename' prior to dependent type name {0}; implicit 'typename' is a C++20 extension";
+parse_ext_namespace_post_name_attributes = Extension (0) "an attribute list cannot appear here";
 // WP-1645: clang ext_nonstatic_member_init ([class.mem.general], C++11 N2756).
 parse_ext_nonstatic_member_init = ExtWarn [Cxx11Extensions] (0) "default member initializer for non-static data member is a C++11 extension";
 parse_ext_pack_indexing = ExtWarn [Cxx26Extensions] (0) "pack indexing is a C++2c extension";
