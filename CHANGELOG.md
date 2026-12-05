@@ -15,8 +15,10 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   declarations through inline namespaces.
 - Reject ambiguous namespace-qualified tag declarations and definitions in
   both Clang compatibility modes, following the C++ standard and GCC.
-  Clang can silently discard those definitions. Kiln diagnoses the
-  ambiguity and skips the rejected body.
+  Clang can silently discard those definitions. Kiln skips rejected tag
+  definitions without a template-id and continues to diagnose errors
+  inside ambiguous class template specialization bodies. Standalone
+  qualified declarations retain Clang's qualifier diagnostic.
 
 ### Added (WP-4516, WP-4517)
 

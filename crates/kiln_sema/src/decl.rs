@@ -5517,7 +5517,16 @@ impl Sema<'_, '_> {
         prev: DeclId,
         definition: bool,
     ) -> kiln_diag::Diag {
-        let loc = self.ast.decls.get(prev).loc();
+        self.note_prev_at(msg, prev, definition, self.ast.decls.get(prev).loc())
+    }
+
+    fn note_prev_at(
+        &self,
+        msg: kiln_diag::Diag,
+        prev: DeclId,
+        definition: bool,
+        loc: Loc,
+    ) -> kiln_diag::Diag {
         let id = if definition {
             DiagId::note_previous_definition
         } else {
@@ -9087,7 +9096,7 @@ impl Sema<'_, '_> {
         let msg = self
             .diag(DiagId::sema_redefinition_different_kind, d.name_loc())
             .arg(sym_str(self, name));
-        let msg = self.note_prev(msg, rep, true);
+        let msg = self.note_prev_at(msg, rep, true, self.conflict_loc(rep));
         self.emit(msg);
         true
     }
@@ -12210,9 +12219,10 @@ impl Sema<'_, '_> {
     /// ([dcl.type.elab]/1, [dcl.enum]/1: a standalone class or opaque enum
     /// declaration cannot be qualified); clang's
     /// `err_standalone_class_nested_name_specifier` at the qualifier.
-    pub fn check_standalone_tag_qualifier(&mut self, keyword: TagKeyword, qual_loc: Loc) {
+    /// Returns true when diagnosed.
+    pub fn check_standalone_tag_qualifier(&mut self, keyword: TagKeyword, qual_loc: Loc) -> bool {
         if self.at_explicit_head() || self.templ.member_spec.is_some() {
-            return;
+            return false;
         }
         let kind = match keyword {
             TagKeyword::Class => 0u8,
@@ -12221,6 +12231,7 @@ impl Sema<'_, '_> {
             _ => 1,
         };
         self.emit(self.diag(DiagId::sema_standalone_tag_qualifier, qual_loc).arg(kind));
+        true
     }
 
     /// After an elaborated reference `struct n` in a block diagnosed as
@@ -12309,6 +12320,8 @@ impl Sema<'_, '_> {
         if let Some(q) = qual
             && matches!(use_, TagUse::Declaration | TagUse::Definition)
         {
+            let standalone =
+                use_ == TagUse::Declaration && self.check_standalone_tag_qualifier(keyword, q.loc);
             let template =
                 (keyword != TagKeyword::Enum && !self.nested_tag && self.has_open_template_head())
                     .then_some(DeclKind::ClassTemplate);
@@ -12316,15 +12329,15 @@ impl Sema<'_, '_> {
                 && self.at_explicit_head()
                 && self.has_explicit_inst_head())
                 && let Some((n, at)) = name
-                && self.diagnose_ambiguous_namespace_redecl(q.ctx, n, template, at)
+                && let Some(found) = self.ambiguous_namespace_redecl(q.ctx, n, template)
             {
+                if !standalone {
+                    self.diagnose_ambiguous_reference(DeclName::ident(n), &found, false, at);
+                }
                 self.nested_tag = false;
                 self.extraneous_tag_head = None;
                 self.discard_spec_headers();
                 return None;
-            }
-            if use_ == TagUse::Declaration {
-                self.check_standalone_tag_qualifier(keyword, q.loc);
             }
         }
         // The tag's lookup runs now, past what the parser read after the
@@ -17970,18 +17983,27 @@ impl Sema<'_, '_> {
         template: Option<DeclKind>,
         loc: Loc,
     ) -> bool {
-        if !matches!(self.kind_of(qualifier), DeclKind::Namespace | DeclKind::TranslationUnit) {
+        let Some(found) = self.ambiguous_namespace_redecl(qualifier, name, template) else {
             return false;
+        };
+        self.diagnose_ambiguous_reference(DeclName::ident(name), &found, false, loc);
+        true
+    }
+
+    fn ambiguous_namespace_redecl(
+        &self,
+        qualifier: DeclId,
+        name: Symbol,
+        template: Option<DeclKind>,
+    ) -> Option<Vec<DeclId>> {
+        if !matches!(self.kind_of(qualifier), DeclKind::Namespace | DeclKind::TranslationUnit) {
+            return None;
         }
         let lookup = if template.is_some() { LookupKind::All } else { LookupKind::Tag };
         let mut found = self.lookup_in(qualifier, name, lookup).decls;
         found
             .retain(|&d| !self.is_invalid_decl(d) && template.is_none_or(|k| self.kind_of(d) == k));
-        if !self.ast.is_ambiguous_ordinary_lookup(&found) {
-            return false;
-        }
-        self.diagnose_ambiguous_reference(DeclName::ident(name), &found, false, loc);
-        true
+        self.ast.is_ambiguous_ordinary_lookup(&found).then_some(found)
     }
 
     /// clang's `err_ambiguous_reference` for distinct entities `decls`
