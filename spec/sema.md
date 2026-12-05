@@ -3840,19 +3840,28 @@ instantiation unless stated.
     argument`, or `argument may only refer to a function parameter of
     integer type`. A nonpointer result (`alloc_align` also accepts a
     reference) produces a `-Wignored-attributes` warning. Without a
-    prototype, the attribute `only applies to non-K&R-style functions`.
+    prototype or the named parameters of a definition, the attribute
+    `only applies to non-K&R-style functions`.
     See spec/codegen.md "Allocation functions" for lowering.
   - **Function attribute parameter indices** (WP-4467, `attr_index.rs`).
-    Resolve one-based indices against the function prototype during
-    declaration checking. The first slot counts an implicit object
-    parameter. Clang 19 also counts that slot for explicit-object methods.
+    Resolve one-based indices against the declaration's parameter types.
+    Named parameters of a K&R definition supply these types for `nonnull`,
+    allocation and `format` checks. An unprototyped declaration without
+    named parameters still gets the attribute's subject diagnostic.
+    The first slot counts an implicit object parameter. Clang 19 also
+    counts that slot for explicit-object methods.
     Both releases check written attributes on an out-of-line static
-    definition before inheriting its storage class. When the source
-    convention adds a slot that is absent from the lowered function,
-    stored allocation, format and nonnull indices address the actual
-    parameter. Clang 22 diagnostics preserve the scope of attributes
-    written with `[[gnu::]]` or `[[clang::]]` when the message names the
-    attribute.
+    definition before inheriting its storage class. Allocation and format
+    attributes keep their source indices for later lowering and call
+    checking. A static definition's `nonnull` indices omit the object
+    slot from that initial check. Explicit-object `nonnull` lowering
+    counts that slot at Clang 19 compatibility and counts only the
+    written parameters at Clang 22 compatibility. Static members keep
+    these attributes from out-of-line declarations visible at class
+    instantiation. `alloc_align` revalidates its source index and
+    parameter type on the instantiated declaration. Clang 22 diagnostics
+    preserve the scope of attributes written with `[[gnu::]]` or
+    `[[clang::]]` when the message names the attribute.
     - `argument_with_type_tag` and `pointer_with_type_tag` check both
       indices, numbered as attribute arguments 2 and 3. The pointer tag
       additionally requires a declared pointer at the first index.

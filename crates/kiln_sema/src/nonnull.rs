@@ -95,7 +95,7 @@ impl Sema<'_, '_> {
                 self.ast.types.proto(f).filter(|p| !p.info().no_proto())
             })
         };
-        let Some(proto) = proto.filter(|p| !p.info().no_proto()).copied() else {
+        let Some(proto) = proto.copied().filter(|p| self.attr_has_param_types(d, *p)) else {
             let msg = self
                 .diag(DiagId::sema_attribute_wrong_decl_type, node.loc)
                 .arg(shown)
@@ -106,7 +106,9 @@ impl Sema<'_, '_> {
         let slots = self.attr_param_slots(d, proto);
         let params = self.ast.types.params(&proto).to_vec();
         let variadic = proto.variadic();
-        let correction = self.attr_index_adjustment(d, slots);
+        // Clang's nonnull lowering omits the temporarily visible object
+        // slot of an out-of-line static redeclaration.
+        let correction = u32::from(self.attr_inherited_static(d));
         let raw_indices = node.flags & AttrNode::WRITTEN_PARAMETER_INDICES != 0;
         let written = ListId::from_raw(node.a).unwrap_or(ListId::EMPTY);
         let written = self.ast.lists.get(written).to_vec();
@@ -256,7 +258,11 @@ impl Sema<'_, '_> {
         if self.ast.described_template(f).is_some() {
             return None;
         }
-        let this = u64::from(self.is_implicit_object_member(f));
+        let this = u64::from(if self.clang_compat < 22 {
+            self.is_instance_member(f)
+        } else {
+            self.is_implicit_object_member(f)
+        });
         let want = u64::from(index) + 1 + this;
         for &g in &chain {
             for a in self.ast.lists.iter::<AttrId>(self.ast.attrs.of_decl(g)) {

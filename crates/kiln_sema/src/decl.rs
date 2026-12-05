@@ -19520,7 +19520,7 @@ impl Sema<'_, '_> {
             _ => "alloc_align",
         };
         let name = format!("'{}'", self.attr_shown(&node, canonical));
-        if proto.info().no_proto() && node.kind != AttrKind::MALLOC {
+        if !self.attr_has_param_types(d, proto) && node.kind != AttrKind::MALLOC {
             let msg = self
                 .diag(DiagId::sema_attribute_wrong_decl_type, node.loc)
                 .arg(name)
@@ -19546,7 +19546,6 @@ impl Sema<'_, '_> {
                 || self.check_malloc_deallocator(attr, node, &name);
         }
         let slots = self.attr_param_slots(d, proto);
-        let correction = self.attr_index_adjustment(d, slots);
         let written = node.flags & AttrNode::WRITTEN_PARAMETER_INDICES != 0;
         let mut indices = [0; 2];
         for (i, raw) in [node.a, node.b].into_iter().enumerate() {
@@ -19583,14 +19582,32 @@ impl Sema<'_, '_> {
                 self.emit(msg);
                 return false;
             }
-            indices[i] =
-                if written { self.attr_index_literal(n - correction, at).raw() } else { raw };
+            indices[i] = if written { self.attr_index_literal(n, at).raw() } else { raw };
         }
         if written {
             self.ast.attrs.set_args(attr, indices[0], indices[1]);
             self.ast.attrs.set_flags(attr, node.flags & !AttrNode::WRITTEN_PARAMETER_INDICES);
         }
         true
+    }
+
+    /// Clang instantiates `alloc_align` from its source index against
+    /// the new declaration. The synthesized operand is at the attribute.
+    pub(crate) fn check_instantiated_alloc_align(
+        &mut self,
+        d: DeclId,
+        attr: AttrId,
+        node: AttrNode,
+    ) -> bool {
+        let Some(index) = ExprId::from_raw(node.a)
+            .and_then(|e| self.ast.exprs.int_value(e))
+            .and_then(|index| u32::try_from(index).ok())
+        else {
+            return false;
+        };
+        let a = self.attr_index_literal(index, node.loc).raw();
+        let operand = AttrNode { a, flags: node.flags & !AttrNode::CHECKED, ..node };
+        self.check_alloc_attr(d, attr, operand)
     }
 
     /// clang `Type::isAlignValT`: `q` is (sugar for) an enumeration
@@ -19626,8 +19643,8 @@ impl Sema<'_, '_> {
         let Some(proto) = self
             .decl_function_type(d, kind)
             .and_then(|ty| self.ast.types.proto(ty))
-            .filter(|proto| !proto.info().no_proto())
             .copied()
+            .filter(|proto| self.attr_has_param_types(d, *proto))
         else {
             let what = "Objective-C methods, blocks, and non-K&R-style functions";
             let msg = self.diag(DiagId::sema_attribute_wrong_decl_type, node.loc).arg(name);
@@ -19692,10 +19709,7 @@ impl Sema<'_, '_> {
             }
         }
         if written {
-            let correction = self.attr_index_adjustment(d, slots);
-            let f = (f - correction).min(0xffff);
-            let first = first.saturating_sub(correction).min(0xffff);
-            self.ast.attrs.set_args(attr, node.a, f | first << 16);
+            self.ast.attrs.set_args(attr, node.a, f.min(0xffff) | first.min(0xffff) << 16);
             self.ast.attrs.set_flags(attr, node.flags & !AttrNode::WRITTEN_PARAMETER_INDICES);
         }
         true

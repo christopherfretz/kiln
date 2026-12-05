@@ -179,7 +179,9 @@ impl Cg<'_> {
             }
             let f = self.ast.first(d);
             let this = u32::from(
-                self.ast.decls.get(f).kind() == DeclKind::CXXMethod && !self.is_static_method(f),
+                self.ast.decls.get(f).kind() == DeclKind::CXXMethod
+                    && !self.is_static_method(f)
+                    && !self.is_explicit_object_method(f),
             );
             return self.attr_index(n.a)?.checked_sub(1 + this).map(|i| i as usize);
         }

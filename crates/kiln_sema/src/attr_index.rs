@@ -13,8 +13,7 @@ use kiln_source::{Loc, Span};
 use crate::Sema;
 use crate::decl::AttrArg;
 
-/// The slots visible to a one-based attribute index. A function type
-/// without a prototype contributes no named or variadic parameters.
+/// The slots visible to a one-based attribute index.
 #[derive(Clone, Copy)]
 pub(crate) struct ParamSlots {
     named: usize,
@@ -94,12 +93,16 @@ impl IndexOperand<'_> {
 }
 
 impl Sema<'_, '_> {
+    /// A K&R definition provides parameter types even though its function
+    /// type has no prototype. An unprototyped declaration has no such types.
+    pub(crate) fn attr_has_param_types(&self, decl: DeclId, proto: FuncProto) -> bool {
+        !proto.info().no_proto() || self.kind_of(decl).is_function() && proto.num_params() != 0
+    }
+
     pub(crate) fn attr_param_slots(&self, decl: DeclId, proto: FuncProto) -> ParamSlots {
-        let prototyped = !proto.info().no_proto();
         // Clang checks an out-of-line static method's written attributes
         // before inheriting the storage class from its prior declaration.
-        let inherited_static = self.kind_of(decl) == DeclKind::CXXMethod
-            && self.ast.decls.function(decl).is_some_and(|f| f.spec.storage_inherited());
+        let inherited_static = self.attr_inherited_static(decl);
         let implicit_object = if self.clang_compat < 22 {
             // Clang 19's isInstanceMethod counts explicit object members
             // as instance methods here. Clang 22 uses hasImplicitObjectParameter.
@@ -109,16 +112,19 @@ impl Sema<'_, '_> {
                 || self.kind_of(decl).is_function() && self.is_implicit_object_member(decl)
         };
         ParamSlots {
-            named: if prototyped { proto.num_params() as usize } else { 0 },
+            named: if self.attr_has_param_types(decl, proto) {
+                proto.num_params() as usize
+            } else {
+                0
+            },
             implicit_object,
-            variadic: prototyped && proto.variadic(),
+            variadic: !proto.info().no_proto() && proto.variadic(),
         }
     }
 
-    /// The source numbering can include an object slot that the
-    /// declaration's actual ABI does not have.
-    pub(crate) fn attr_index_adjustment(&self, decl: DeclId, slots: ParamSlots) -> u32 {
-        u32::from(slots.implicit_object && !self.is_implicit_object_member(decl))
+    pub(crate) fn attr_inherited_static(&self, decl: DeclId) -> bool {
+        self.kind_of(decl) == DeclKind::CXXMethod
+            && self.ast.decls.function(decl).is_some_and(|f| f.spec.storage_inherited())
     }
 
     pub(crate) fn check_attr_param_index(

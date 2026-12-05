@@ -1240,6 +1240,9 @@ impl Substituter<'_, '_, '_> {
         // redeclaring a function keeps that function's own as well, on
         // its earlier declarations.
         self.class_attrs(f, d);
+        if friend.is_none() && self.sema.is_static_method(f) {
+            self.static_member_index_attrs(f, d);
+        }
         // A `weak` attribute written on an out-of-line redeclaration or
         // definition of the pattern already seen when the class
         // specialization is instantiated makes the instantiated member
