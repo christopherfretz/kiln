@@ -884,6 +884,21 @@ impl Sema<'_, '_> {
                 && self.placeholder_keyword(pty).is_none()
             {
                 self.builder().implicit_cast(CastKind::Dependent, expr, pty, ValueCategory::PRValue)
+            } else if t.is_integral(pty)
+                && (t.is_integral(ety) || t.as_enum(ety).is_some())
+                && !t.same_type(pty, ety)
+            {
+                // The argument can stay value-dependent after its type
+                // is known. The alias body uses the converted type.
+                let Ok(c) = crate::conv::implicit_convert(
+                    self,
+                    expr,
+                    pty,
+                    crate::conv::ConvCtx::Initialization,
+                ) else {
+                    continue;
+                };
+                c
             } else if !t.is_dependent(pty) && t.as_record(pty).is_some() && !t.is_dependent(ety) {
                 // Checked by `check_template_args`: no new diagnostic.
                 let Ok(c) = self.convert_dependent_class_nttp_arg(pty, expr, loc) else { continue };

@@ -10033,8 +10033,13 @@ ambiguity errors.
   the converted prior arguments. A conversion that still depends on those
   arguments carries the substituted type so `sizeof(N)` in the alias body
   stays dependent even when the written default is an integer literal
-  (WP-4545). Narrowing waits for the
-  value, and a parameter of placeholder type, a parameter pack's type, a
+  (WP-4545). A value-dependent integral argument for a known integral
+  parameter type carries the ordinary implicit conversion into the alias
+  body. In `AD<int, sizeof(T)>` with an `int` parameter, `sizeof(N)` uses
+  `int` even though the argument is value-dependent. A dependent alias
+  conversion's profile includes its destination type so it cannot share
+  a profile with the same operand converted to a known type (WP-4589).
+  Narrowing waits for the value, and a parameter of placeholder type, a parameter pack's type, a
   type that names dependent prior arguments, and an explicit argument
   of a function template-id (`f<i>()`) wait for substitution
   (`nttp_type_pending`). A missing argument needs a default, which is

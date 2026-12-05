@@ -510,9 +510,9 @@ const WRITTEN_TYPE_PATTERNS_POLICY: &str = "member-pointer class types";
 const USED_MARKING: &str = "declaration use marking";
 const USED_MARKING_POLICY: &str = "2";
 
-/// The producer preserved dependent alias argument conversions (WP-4545).
+/// The producer preserved and profiled dependent alias argument conversions (WP-4545, WP-4589).
 const ALIAS_NTTP_CONVERSIONS: &str = "dependent alias parameter conversions";
-const ALIAS_NTTP_CONVERSIONS_POLICY: &str = "1";
+const ALIAS_NTTP_CONVERSIONS_POLICY: &str = "3";
 
 /// [`identity`] and the search list it describes.
 fn identity_and_list(

@@ -8,10 +8,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
-### Fixed (WP-4545)
+### Fixed (WP-4545, WP-4589)
 
 - Substitute dependent non-type parameter types before using their
   defaults in an alias template body.
+- Apply integral conversions to value-dependent alias arguments. Keep
+  their dependent conversions distinct when profiling the aliased type.
 
 ### Added (WP-4516, WP-4517)
 

@@ -119,7 +119,9 @@ use locs::{FileRec, LocTable, SlocRec};
 /// Version 141 (WP-4282) requires written member-pointer class type patterns.
 /// Version 142 (WP-4516) requires the updated declaration use marks.
 /// Version 143 (WP-4545) requires converted dependent alias arguments.
-pub(crate) const IMAGE_VERSION: u32 = 143;
+/// Version 145 (WP-4589) includes the conversions and profiles of explicit
+/// value-dependent alias arguments.
+pub(crate) const IMAGE_VERSION: u32 = 145;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
