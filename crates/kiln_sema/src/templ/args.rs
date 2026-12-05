@@ -1250,7 +1250,26 @@ impl Sema<'_, '_> {
         prior: &[TemplateArg],
         at: Loc,
     ) -> Result<QualType, ()> {
-        let ty = self.ast.decls.get(p).ty().unwrap_or(QualType::ERROR);
+        self.nttp_type_at_element(tmpl, depth, p, prior, at, None)
+    }
+
+    /// Substitute the parameter type of one element of a deduced pack.
+    /// The prior arguments include the packs expanded by its type.
+    pub(super) fn nttp_type_at_element(
+        &mut self,
+        tmpl: DeclId,
+        depth: u16,
+        p: DeclId,
+        prior: &[TemplateArg],
+        at: Loc,
+        element: Option<u32>,
+    ) -> Result<QualType, ()> {
+        let mut ty = self.ast.decls.get(p).ty().unwrap_or(QualType::ERROR);
+        if element.is_some()
+            && let Some(pattern) = crate::templ::pack::type_pattern(self, ty)
+        {
+            ty = pattern;
+        }
         if !self.is_instantiation_dependent_type(ty) {
             return Ok(ty);
         }
@@ -1259,6 +1278,7 @@ impl Sema<'_, '_> {
         self.in_template_context(tmpl, |s| {
             let mut s = Substituter::new(s, &args);
             s.final_subst = true;
+            s.pack_index = element;
             // Its type starts at its decl-specifiers when known (so a
             // declarator like `auto (*P)(typename T::X)` finds names written
             // after `P`; spec/sema-templates.md §5.8).

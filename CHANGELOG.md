@@ -8,6 +8,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4546)
+
+- Check a deduced non-type template argument against the function template's
+  parameter type after substitution, including dependent packs. Reject
+  mismatches when the argument is deduced from a template-id.
+
 ### Added (WP-4516, WP-4517)
 
 - The driver exposes `used_but_undefined` and
