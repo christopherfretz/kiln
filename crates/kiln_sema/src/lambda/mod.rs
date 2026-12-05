@@ -10,7 +10,9 @@
 //! closure and returns the `LambdaExpr`. [`Sema::act_on_lambda_error`]
 //! abandons a lambda whose body could not be parsed.
 
-use kiln_ast::decl::{Access, ConstexprKind, DeclFlags, DeclKind, FnSpec, FnStorage, ParamData};
+use kiln_ast::decl::{
+    Access, ConstexprKind, DeclFlags, DeclKind, EnumData, FnSpec, FnStorage, ParamData,
+};
 use kiln_ast::ids::{AttrId, ExprId, LambdaId, StmtId};
 use kiln_ast::lambda::{CaptureDefault, CaptureKind, ClosureThunk, LambdaData};
 use kiln_ast::names::{DeclName, OverloadedOperator};
@@ -410,7 +412,7 @@ impl Sema<'_, '_> {
             let Some(parent) = self.ast.decls.get(ctx).ctx() else { break };
             if self.clang_compat >= 22
                 && self.kind_of(parent) == DeclKind::CXXRecord
-                && self.ast.decls.enumeration(ctx).is_some_and(|e| e.is_scoped())
+                && self.ast.decls.enumeration(ctx).is_some_and(EnumData::is_scoped)
                 && (self.is_dependent_decl_context(parent)
                     || self.inst.stack.in_non_alias_instantiation())
             {
@@ -1002,8 +1004,15 @@ impl Sema<'_, '_> {
                 return;
             }
         }
-        let Some((key, context)) = self.lambda_numbering_context(closure) else { return };
-        self.record_lambda_number(id, f, key, context);
+        let Some(ctx) = self.ast.decls.get(closure).ctx() else { return };
+        let numbering = if self.kind_of(ctx) == DeclKind::Enum {
+            Some((ctx, None))
+        } else {
+            self.lambda_numbering_context(ctx)
+        };
+        if let Some((key, context)) = numbering {
+            self.record_lambda_number(id, f, key, context);
+        }
     }
 
     fn record_lambda_number(
@@ -1058,12 +1067,8 @@ impl Sema<'_, '_> {
 
     /// The numbering context of a closure type created in context `ctx`
     /// (its parent) and its context declaration, if it has one.
-    fn lambda_numbering_context(&self, closure: DeclId) -> Option<(DeclId, Option<DeclId>)> {
-        let ctx = self.ast.decls.get(closure).ctx()?;
+    fn lambda_numbering_context(&self, ctx: DeclId) -> Option<(DeclId, Option<DeclId>)> {
         let kind = self.kind_of(ctx);
-        if kind == DeclKind::Enum {
-            return Some((ctx, None));
-        }
         if self.in_lambda_declarator() {
             // In an enclosing lambda's parameter-declaration-clause or
             // template head (a parameter's type or default argument), before

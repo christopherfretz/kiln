@@ -50,9 +50,11 @@ template<class T> struct D {
   template<Rel<D> U> static void constrained(U) {}
   static Rel<D> auto placeholder() { return 1; }
   template<class U> static auto trailing(U) -> decltype((void)Okay<D>, U()) { return {}; }
+  template<class U> static auto trailing_mixed(U) -> decltype((void)Rel<D, D>, U()) { return {}; }
 };
 template void D<int>::constrained(int);
 template int D<int>::trailing(int);
+template int D<int>::trailing_mixed(int);
 int call_placeholder() { return D<int>::placeholder(); }
 
 template<class T> struct Q {
