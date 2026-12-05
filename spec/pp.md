@@ -2100,6 +2100,13 @@ GNU line marker 8, per
 instance 8 and per `#pragma once` 4 (checked by a unit test in
 `record.rs`). Carried through PCH snapshots (`FORMAT_VERSION` 231; BMI capsules and module declaration images do not carry `PpRecord`, so neither schema changes). `bytes()` is the total, including the definitions
 only the record keeps alive. Recording off allocates nothing.
+`PpRecord::audit_reads()` reports the number of calls to that record's
+public shared accessors (WP-4489). It counts calls at entry, including
+queries that return early and calls between accessors. Obtaining an
+iterator counts at the time of the call. Reading the counter leaves
+it unchanged. The count saturates at `u64::MAX` and starts at zero on
+construction and snapshot decode.
+
 `-fkiln-memory-report` shows it as the `pp.record` row. Stage 3 adds,
 per made row 8 bytes plus 4 per operand, per stringize entry with at
 least one internal space 8 bytes (inline bitmask up to 31 tokens; plus

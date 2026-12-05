@@ -46,7 +46,7 @@ pub enum RecordCarry {
     Off,
 }
 
-impl PpRecord {
+record_methods! {
     /// `exported` (a header unit's definition as its importers see it,
     /// after the preprocessor-state record's round trip) is `recorded`,
     /// the definition the record saw made in the unit: expansions, reads

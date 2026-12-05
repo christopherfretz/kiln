@@ -55,6 +55,11 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 - An unavailable member template called through an object is diagnosed by
   its template name and by its specialization name, as in Clang.
 
+### Added (WP-4489)
+
+- `PpRecord::audit_reads()` counts each record's public shared accessor
+  calls, including lookups that return without a result.
+
 ### Changed (WP-4501)
 
 - Preprocessing-record inclusion queries use a file index for declaration

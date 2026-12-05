@@ -321,7 +321,8 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// Version 252 (WP-4480) carries the unkeyed marks of specialization rows.
 /// Version 253 (WP-4501) adds `PpRecord::image_by_file`, rebuilt on
 /// restore from the declaration image records.
-pub(crate) const FORMAT_VERSION: u32 = 253;
+/// Version 254 (WP-4489) adds the transient `PpRecord::read_count`.
+pub(crate) const FORMAT_VERSION: u32 = 254;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
