@@ -329,6 +329,7 @@ correct compile either way (`tests/pch_snapshot.rs` `cross_version`):
 | another or missing written type pattern policy | warning `-Wpch-snapshot-unused` (`written type patterns differ`), replay even with `-fno-validate-pch` |
 | another or missing declaration use policy | warning `-Wpch-snapshot-unused` (`declaration use marking differs`), replay even with `-fno-validate-pch` |
 | another or missing qualified function template specializations policy | warning `-Wpch-snapshot-unused` (`qualified function template specializations differ`), replay even with `-fno-validate-pch` |
+| another or missing qualified explicit template instantiations policy | warning `-Wpch-snapshot-unused` (`qualified explicit template instantiations differ`), replay even with `-fno-validate-pch` |
 | `KILNPCH 1` | `error: PCH file '<p>' uses an older format that is no longer supported` |
 
 ## Identity

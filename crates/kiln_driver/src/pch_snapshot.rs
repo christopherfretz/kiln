@@ -511,6 +511,8 @@ const USED_MARKING: &str = "declaration use marking";
 const USED_MARKING_POLICY: &str = "2";
 const QUALIFIED_FUNCTION_SPECIALIZATIONS: &str = "qualified function template specializations";
 const QUALIFIED_FUNCTION_SPECIALIZATIONS_POLICY: &str = "1";
+const QUALIFIED_INSTANTIATIONS: &str = "qualified explicit template instantiations";
+const QUALIFIED_INSTANTIATIONS_POLICY: &str = "2";
 
 /// [`identity`] and the search list it describes.
 fn identity_and_list(
@@ -527,6 +529,7 @@ fn identity_and_list(
     add(WRITTEN_TYPE_PATTERNS, WRITTEN_TYPE_PATTERNS_POLICY.to_owned());
     add(USED_MARKING, USED_MARKING_POLICY.to_owned());
     add(QUALIFIED_FUNCTION_SPECIALIZATIONS, QUALIFIED_FUNCTION_SPECIALIZATIONS_POLICY.to_owned());
+    add(QUALIFIED_INSTANTIATIONS, QUALIFIED_INSTANTIATIONS_POLICY.to_owned());
     add("kiln build", format!("kiln {} {}", bmi::KILN_VERSION, bmi::kiln_sha()));
     // The job's working directory (spec/driver.md "Working directory").
     add(WORKING_DIRECTORY, args.work_dir.current().unwrap_or_default().display().to_string());
@@ -1056,6 +1059,12 @@ fn snapshot_head(
     {
         return Err((
             Refusal::configuration("qualified function template specializations differ"),
+            false,
+        ));
+    }
+    if component(&id, QUALIFIED_INSTANTIATIONS) != Some(QUALIFIED_INSTANTIATIONS_POLICY) {
+        return Err((
+            Refusal::configuration("qualified explicit template instantiations differ"),
             false,
         ));
     }

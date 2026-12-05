@@ -4765,9 +4765,10 @@ impl Parser<'_, '_> {
 
     /// `name<args>` as the declarator-id after a template head, when
     /// `name` is a function or variable template: an explicit or partial
-    /// specialization ([temp.expl.spec]/1, [temp.spec.partial]/1). The
-    /// arguments are parsed and recorded on the declarator, or it is
-    /// dropped ([`Sema::act_on_specialization_declarator_id`]).
+    /// specialization or instantiation ([temp.expl.spec]/1,
+    /// [temp.spec.partial]/1, [temp.explicit]). The arguments are parsed
+    /// and recorded on the declarator, or it is dropped
+    /// ([`Sema::act_on_specialization_declarator_id`]).
     fn parse_specialization_declarator_id(&mut self, d: &mut Declarator, name: Symbol, loc: Loc) {
         let target = if !d.friend
             && let Some(candidates) =

@@ -2749,10 +2749,11 @@ impl Sema<'_, '_> {
             .find(|&d| self.kind_of(d) == kind)
     }
 
-    /// Competing declarations for a qualified template-id declarator.
-    /// A variable template specialization needs unambiguous lookup. An
-    /// explicit function template specialization also diagnoses a class
-    /// or alias template in the same lookup before matching the signature.
+    /// Competing declarations for a qualified template declarator.
+    /// Explicit instantiations and variable template specializations need
+    /// unambiguous name lookup. Function overload sets proceed to signature
+    /// matching. An explicit function specialization also diagnoses a class
+    /// or alias template in that lookup.
     /// The flag requests function recovery so a definition can check its
     /// body without specializing any candidate.
     pub fn ambiguous_template_declarator_candidates(
@@ -2760,20 +2761,25 @@ impl Sema<'_, '_> {
         name: Symbol,
         qualifier: Option<DeclId>,
     ) -> Option<(Vec<DeclId>, bool)> {
-        if self.has_explicit_inst_head() {
+        let inst = self.has_explicit_inst_head();
+        if inst && !self.at_explicit_head() {
             return None;
         }
         let found = self.ambiguous_specialization_lookup(qualifier?, name)?;
         let variable = found.iter().any(|&d| self.kind_of(d) == DeclKind::VarTemplate);
-        let function = self.has_explicit_spec_head()
-            && found.iter().any(|&d| self.kind_of(d) == DeclKind::FunctionTemplate)
+        let function = found.iter().any(|&d| self.kind_of(d) == DeclKind::FunctionTemplate);
+        if inst {
+            return (variable || function).then_some((found, false));
+        }
+        let recover = function
+            && self.has_explicit_spec_head()
             && found.iter().any(|&d| {
                 matches!(self.kind_of(d), DeclKind::ClassTemplate | DeclKind::TypeAliasTemplate)
             });
-        (variable || function).then_some((found, function && !variable))
+        (variable || recover).then_some((found, recover && !variable))
     }
 
-    /// Diagnose the ambiguous declarator after parsing its arguments.
+    /// Diagnose the ambiguous declarator before matching a specialization.
     pub fn reject_ambiguous_template_declarator(
         &mut self,
         name: Symbol,

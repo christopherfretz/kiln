@@ -1094,6 +1094,12 @@ class-head-name (or variable declarator-id) is a template-id:
   `template void f(int);` (the args are deduced),
   `template int A<int>::s;`.
 - A declaration: `extern template …`.
+- A namespace-qualified function or variable template name must have
+  unambiguous lookup in the namespace and its inline set. This includes
+  a function name whose arguments are deduced without a template-id.
+  Competing declarations produce one `reference to 'X' is ambiguous`
+  diagnostic with candidate notes for either explicit-instantiation form.
+  A function overload set proceeds to matching and partial ordering (WP-4587).
 - By signature ([temp.explicit]/4, [temp.deduct.decl], WP-580): a
   function declarator with no template-id names the specialization of a
   function template found by redeclaration lookup of its name whose

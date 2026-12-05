@@ -120,7 +120,9 @@ use locs::{FileRec, LocTable, SlocRec};
 /// Version 142 (WP-4516) requires the updated declaration use marks.
 /// Version 145 (WP-4593) requires the mixed-kind function template
 /// specialization check.
-pub(crate) const IMAGE_VERSION: u32 = 145;
+/// Version 146 (WP-4587) also requires the qualified explicit instantiation
+/// lookup check, including deduced function arguments.
+pub(crate) const IMAGE_VERSION: u32 = 146;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
