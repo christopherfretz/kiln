@@ -390,22 +390,12 @@ fn check_row_spelling(
     let row = refs.slice(id.index()..id.index() + 1).first().ok_or(R::NoNameToken)?;
     let original = written_name(session, id, row)?;
     if matches!(session.ast.names.view(original.terminal), DeclNameView::Conversion(_)) {
-        return check_conversion_spelling(
-            session,
-            row,
-            &original,
-            replaced,
-            target,
-            rooted,
-            declarative,
-        );
+        if !declarative {
+            return Err(R::DeclarativeRow);
+        }
+        return check_conversion_spelling(session, row, &original, replaced, target, rooted);
     }
     let (mut kind, needs_ownership) = lookup_kind(session.ast, id, row, declarative)?;
-    if refs.adl_set(id).is_some_and(|set| {
-        !set.namespaces().is_empty() || !set.classes().is_empty() || !set.enums().is_empty()
-    }) {
-        return Err(R::HiddenEntity);
-    }
     if session.ast.macro_state_at(original.terminal_lead, original.start).is_none() {
         return Err(R::NoEvidence);
     }
@@ -565,12 +555,8 @@ fn check_conversion_spelling(
     replaced: u8,
     target: NsRef,
     rooted: bool,
-    declarative: bool,
 ) -> Result<Vec<Symbol>, RequalReason> {
     use RequalReason as R;
-    if !declarative {
-        return Err(R::DeclarativeRow);
-    }
     if row.role != RefRole::Redecl || usize::from(replaced) >= original.qualifier.len() {
         return Err(R::UnsupportedForm);
     }
@@ -1016,6 +1002,11 @@ fn lookup_kind(
         RefRole::Operator | RefRole::UdSuffix => return Err(R::NoNameToken),
         _ => return Err(R::UnsupportedForm),
     };
+    if ast.written_refs.adl_set(id).is_some_and(|set| {
+        !set.namespaces().is_empty() || !set.classes().is_empty() || !set.enums().is_empty()
+    }) {
+        return Err(R::HiddenEntity);
+    }
     Ok((kind, needs_ownership))
 }
 
