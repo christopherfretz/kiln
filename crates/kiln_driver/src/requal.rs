@@ -7,7 +7,7 @@ use std::fmt;
 use kiln_ast::decl::{DeclFlags, DeclKind, FriendTarget};
 use kiln_ast::exact_map::is_before_in_tu;
 use kiln_ast::lookup::{LookupKind, NsLookupResult};
-use kiln_ast::names::DeclName;
+use kiln_ast::names::{DeclName, DeclNameView};
 use kiln_ast::ns_lookup::{
     DeclarativeOwnership, DeclarativeSpelling, NamespaceLookupAt, NsCounterfactual, NsRef,
     NsViewError, RequalTag,
@@ -234,7 +234,7 @@ pub enum RequalReason {
     DeclaresTag,
     /// Every declaration of the tag comes from a moved elaborated use.
     FindsMovedTag,
-    /// The name declares a new entity.
+    /// The name introduces an entity or its declarative form forbids qualification.
     DeclaratorId,
     /// The name is a friend declaration that introduces an entity.
     FriendDeclares,
@@ -510,9 +510,9 @@ fn check_edit_site(
         original.rooted && rooted,
         &leaders,
     )?;
-    if declared_head.is_some()
-        && (rooted || !qualifier.is_empty())
-        && session.ast.decls.get(scopes.first).kind().is_function()
+    if (rooted || !qualifier.is_empty())
+        && (is_deduction_guide_name(session, row, original.start)?
+            || declared_head.is_some() && session.ast.decls.get(scopes.first).kind().is_function())
     {
         return Err(R::DeclaratorId);
     }
@@ -534,6 +534,41 @@ fn check_edit_site(
         return Err(R::HiddenEntity);
     }
     Ok(scopes)
+}
+
+fn is_deduction_guide_name(
+    session: &RequalSession<'_, '_>,
+    row: &WrittenRef,
+    start: Loc,
+) -> Result<bool, RequalReason> {
+    use RequalReason as R;
+    let Some(owner) = row.enclosing.filter(|_| row.role == RefRole::Template) else {
+        return Ok(false);
+    };
+    let ast = session.ast;
+    let pattern = ast.template_info(owner).and_then(|t| t.pattern).unwrap_or(owner);
+    let decl = ast.decls.get(pattern);
+    if decl.kind() != DeclKind::CXXDeductionGuide {
+        return Ok(false);
+    }
+    if decl.loc() == row.range.lo {
+        return Ok(true);
+    }
+    let DeclNameView::DeductionGuide(template) = ast.names.view(decl.name()) else {
+        return Err(R::NoEvidence);
+    };
+    if row.entity.is_none_or(|entity| ast.first(entity) != ast.first(template)) {
+        return Ok(false);
+    }
+    // The result's simple-template-id starts after `->`. A nested template
+    // name can denote the same template but starts at a different token.
+    let (_, prev) = written_token_neighbors(session, start)?;
+    let prev = prev.ok_or(R::NoEvidence)?;
+    let source = session.source_index()?;
+    if source.macro_position(prev.span.lo) != source.macro_position(start) {
+        return Err(R::NoEvidence);
+    }
+    Ok(prev.kind == TokKind::Punct(Punct::Arrow))
 }
 
 fn check_target_namespace(
@@ -614,13 +649,13 @@ fn declarative_spelling(
         };
     }
     if row.role == RefRole::Redecl {
-        let template_kind = ast
-            .written_refs
-            .declared(id)
-            .map(|d| ast.decls.get(ast.described_template(d).unwrap_or(d)).kind());
-        return match template_kind {
-            Some(DeclKind::FunctionTemplate) => DeclarativeSpelling::FunctionTemplateRedeclaration,
-            Some(DeclKind::VarTemplate) => DeclarativeSpelling::VariableTemplateRedeclaration,
+        let Some(declared) = ast.written_refs.declared(id) else {
+            return DeclarativeSpelling::Ordinary;
+        };
+        let template = ast.described_template(declared).unwrap_or(declared);
+        return match ast.decls.get(template).kind() {
+            DeclKind::FunctionTemplate => DeclarativeSpelling::FunctionTemplateRedeclaration,
+            DeclKind::VarTemplate => DeclarativeSpelling::VariableTemplateRedeclaration,
             _ => DeclarativeSpelling::Ordinary,
         };
     }
@@ -703,11 +738,14 @@ fn check_declarative_ownership(
     if let Some(namespace) = namespace {
         // GCC rejects qualification on these forms in the entity's own namespace.
         // Unqualified ownership tests direct membership in the edited view.
-        if (ordinary_function_definition
-            || spelling == DeclarativeSpelling::VariableTemplateRedeclaration)
-            && lookup
-                .owns_at(at, enclosing, None, entity, kind, spelling)
-                .map_err(|_| R::NoEvidence)?
+        if matches!(
+            spelling,
+            DeclarativeSpelling::Ordinary
+                | DeclarativeSpelling::OrdinaryFunctionDefinition
+                | DeclarativeSpelling::VariableTemplateRedeclaration
+        ) && lookup
+            .owns_at(at, enclosing, None, entity, kind, spelling)
+            .map_err(|_| R::NoEvidence)?
         {
             return Err(R::GccPortability);
         }
@@ -1083,28 +1121,12 @@ fn check_root_boundary(
     adding: bool,
 ) -> Result<(), RequalReason> {
     use RequalReason as R;
-    let (file, offset) = session.sm.offset_of(start).ok_or(R::NoEvidence)?;
-    let base = Loc::from_raw(start.to_raw() - offset);
-    let len = session.sm.file_len(file).ok_or(R::NoEvidence)?;
-    let opts = session.ast.placement_lex_options.ok_or(R::NoEvidence)?;
-    let mut cache = session.boundary_tokens.borrow_mut();
-    let tokens =
-        cache.entry(base).or_insert_with(|| lex_boundary_tokens(session, file, base, len, opts));
-    let pos = tokens.partition_point(|t| t.span.lo < start);
-    let current = tokens.get(pos).filter(|t| t.span.lo == start).ok_or(R::NoEvidence)?;
+    let (current, prev) = written_token_neighbors(session, start)?;
     let separated = current.has(TokFlags::LEADING_SPACE) || current.has(TokFlags::START_OF_LINE);
     if !adding && separated {
         return Ok(());
     }
-    // Even at the start of the main buffer, a forced include can supply
-    // the preceding token.
-    let prev = pos.checked_sub(1).and_then(|i| tokens.get(i)).ok_or(R::NoEvidence)?;
-    if prev.span.hi > start
-        || prev.kind == TokKind::Eod
-        || !is_live(session.sm, session.pp, base, prev.span.lo)
-    {
-        return Err(R::NoEvidence);
-    }
+    let prev = prev.ok_or(R::NoEvidence)?;
     if !adding {
         return match prev.kind {
             TokKind::Identifier(_)
@@ -1167,6 +1189,31 @@ fn check_root_boundary(
         TokKind::Other(_) | TokKind::Unknown => Err(R::NoEvidence),
         _ => Ok(()),
     }
+}
+
+/// Finds the edit token and, when the file proves it, its preceding token.
+fn written_token_neighbors(
+    session: &RequalSession<'_, '_>,
+    start: Loc,
+) -> Result<(Token, Option<Token>), RequalReason> {
+    use RequalReason as R;
+    let (file, offset) = session.sm.offset_of(start).ok_or(R::NoEvidence)?;
+    let base = Loc::from_raw(start.to_raw() - offset);
+    let len = session.sm.file_len(file).ok_or(R::NoEvidence)?;
+    let opts = session.ast.placement_lex_options.ok_or(R::NoEvidence)?;
+    let mut cache = session.boundary_tokens.borrow_mut();
+    let tokens =
+        cache.entry(base).or_insert_with(|| lex_boundary_tokens(session, file, base, len, opts));
+    let pos = tokens.partition_point(|t| t.span.lo < start);
+    let current = tokens.get(pos).filter(|t| t.span.lo == start).ok_or(R::NoEvidence)?;
+    // Even at the start of the main buffer, a forced include can supply
+    // the preceding token.
+    let prev = pos.checked_sub(1).and_then(|i| tokens.get(i)).filter(|t| {
+        t.span.hi <= start
+            && t.kind != TokKind::Eod
+            && is_live(session.sm, session.pp, base, t.span.lo)
+    });
+    Ok((*current, prev.copied()))
 }
 
 fn lex_boundary_tokens(
