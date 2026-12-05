@@ -1862,11 +1862,14 @@ the parsed command's `-fclang-compat` setting and default intact.
 
 ### Clang configuration files (WP-4488)
 
-Kiln checks the proven installed directory of a compile command's Clang
-16 or later for default configuration files. It uses the command's
-launch directory and environment to identify the executable, following
-symbolic links as in WP-4485. The check uses filesystem metadata and
-leaves config contents unread. If the check finds a candidate,
+Kiln checks the directory containing the resolved Clang executable for
+default configuration files. This matches Clang's `Driver::Dir`, the
+parent of `ClangExecutable` that its config search uses, including in
+Clang 16–18. The command's launch directory and environment identify the
+executable, following symbolic links as in WP-4485. The check applies to
+Clang 16 or later and to a proven Clang executable whose version is
+unknown. It uses filesystem metadata and leaves config contents unread.
+If the check finds a candidate,
 `drv_clang_default_config` names it and the driver refuses the command
 before preparing a job. If the check fails, `drv_clang_config_search`
 names the path and error. The executable, library front end and
@@ -1877,25 +1880,28 @@ Linux target. It tries `<triple>-<mode>.cfg` using the effective mode
 and then the invoked executable's suffix. It then tries `<mode>.cfg`
 using the same mode and suffix order, followed by `<triple>.cfg`. If
 the effective target is unavailable from the command, the check can
-refuse on a possible target-specific candidate in the installed
-directory. The installed Clang's compiled-in target and registered
+refuse on a possible target-specific candidate in the driver directory.
+The Clang executable's compiled-in target and registered
 targets are unavailable from the filesystem identity.
 
 `--no-default-config` or a nonempty `CLANG_NO_DEFAULT_CONFIG` disables
 the default search. Kiln forwards `--no-default-config` to delegated
 Clang assembler, linker and probe commands. `--config=<file>`, `--config <file>`,
-`--config-user-dir=`, `--config-system-dir=`, `-no-canonical-prefixes`
-and `-ccc-install-dir` are refused with `drv_clang_config_option`,
-including with defaults disabled. `drv_clang_config_environment`
+`--config-user-dir=`, `--config-system-dir=`, a final
+`-no-canonical-prefixes` and `-ccc-install-dir` are refused with
+`drv_clang_config_option`, including with defaults disabled. A later
+`-canonical-prefixes` restores the canonical search. `drv_clang_config_environment`
 refuses a proven Clang command with `CCC_OVERRIDE_OPTIONS` set, including
 an empty value, or with nonempty `CL` or `_CL_` in `clang-cl` mode. These
-variables can inject configuration
-flags.
+variables can inject configuration flags.
 
 `Args::clang_config_assessment(identity)` reports the result for
-an already identified compiler. `InstalledDirOnly` records the
+an already identified compiler. `DriverDirectoryOnly` records the
 directory searched and the optional candidate. Clang's build-time
-system and user configuration directories were not examined.
+system and user configuration directories are outside the check.
+`NotApplicable` identifies a known compiler outside the check.
+`Unknown` records why the executable or search is unproven, including
+wrapped or missing executables and unexpanded response files.
 
 ### Front-end library entry (WP-2120 for tooling clients)
 

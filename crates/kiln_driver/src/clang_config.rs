@@ -9,8 +9,8 @@ use kiln_source::Span;
 
 use crate::args::{ArgError, Args};
 use crate::compiler_identity::{
-    CLANG_DRIVER_SUFFIXES, ClangDriverModeOption, CompilerIdentity, Fact, UnknownReason,
-    clang_driver_name, clang_program_mode, resolve_executable,
+    CLANG_DRIVER_SUFFIXES, ClangDriverModeOption, CompilerFamily, CompilerIdentity, Fact,
+    UnknownReason, clang_driver_name, clang_program_mode, resolve_executable,
 };
 
 /// The driver arguments relevant to Clang's configuration search.
@@ -38,14 +38,16 @@ impl ConfigOptions {
 pub enum ClangConfigAssessment {
     /// Default configuration files were disabled by the command.
     Disabled,
-    /// The compiler's identity does not establish Clang 16 or later.
+    /// The executable is known to be outside the Clang default config check.
     NotApplicable,
-    /// Only the installed directory was examined. Clang's build-time user
+    /// The executable or the configuration search could not be identified.
+    Unknown(UnknownReason),
+    /// Only the real driver's directory was examined. Clang's build-time user
     /// and system directories were not examined.
-    InstalledDirOnly {
+    DriverDirectoryOnly {
         directory: PathBuf,
         /// A file Clang can read. A target that cannot be established from the
-        /// command admits a conservative match in the installed directory.
+        /// command admits a conservative match in the driver directory.
         candidate: Option<PathBuf>,
     },
 }
@@ -57,7 +59,7 @@ pub enum ClangConfigError {
     Option(String),
     /// The environment can inject arbitrary driver options.
     Environment(&'static str),
-    /// The installed directory or one of the candidate paths could not be checked.
+    /// The driver directory or one of the candidate paths could not be checked.
     Io { path: PathBuf, source: io::Error },
 }
 
@@ -95,13 +97,22 @@ impl Args {
         if let Some(option) = explicit_option(self) {
             return Err(ClangConfigError::Option(option.to_owned()));
         }
-        let Some(major) = identity.compat_for_command().filter(|&major| major >= 16) else {
+        match identity.family {
+            Fact::Known { value: CompilerFamily::Clang, .. } => {}
+            Fact::Known { .. } => return Ok(ClangConfigAssessment::NotApplicable),
+            Fact::Unknown(reason) => return Ok(ClangConfigAssessment::Unknown(reason)),
+        }
+        let major = identity.major.value().copied();
+        if major.is_some_and(|major| major < 16) {
             return Ok(ClangConfigAssessment::NotApplicable);
-        };
+        }
         if self.env.var_os("CCC_OVERRIDE_OPTIONS").is_some()
-            || identity.installed_dir == Fact::Unknown(UnknownReason::ClangOverrideOptions)
+            || identity.driver_mode == Fact::Unknown(UnknownReason::ClangOverrideOptions)
         {
             return Err(ClangConfigError::Environment("CCC_OVERRIDE_OPTIONS"));
+        }
+        if self.clang_driver_mode_option == Some(ClangDriverModeOption::UnexpandedResponseFile) {
+            return Ok(ClangConfigAssessment::Unknown(UnknownReason::UnexpandedResponseFile));
         }
         let name = driver_name(&self.argv0, major);
         let mode = match &self.clang_driver_mode_option {
@@ -110,7 +121,7 @@ impl Args {
                 clang_program_mode(
                     &self.argv0,
                     identity.driver_real.value().map(PathBuf::as_path),
-                    Some(major),
+                    major,
                 )
                 .0
             }
@@ -127,8 +138,12 @@ impl Args {
         {
             return Ok(ClangConfigAssessment::Disabled);
         }
-        let Some(directory) = identity.installed_dir.value() else {
-            return Ok(ClangConfigAssessment::NotApplicable);
+        let directory = match &identity.driver_real {
+            Fact::Known { value, .. } => value.parent(),
+            Fact::Unknown(reason) => return Ok(ClangConfigAssessment::Unknown(*reason)),
+        };
+        let Some(directory) = directory else {
+            return Ok(ClangConfigAssessment::Unknown(UnknownReason::NotFound));
         };
         let mode = match mode {
             "g++" => "clang++",
@@ -142,7 +157,10 @@ impl Args {
             .then(|| linux_target(self.clang_config.target.as_deref()?))
             .flatten();
         let candidate = find_config(directory, target.as_deref(), mode, &name)?;
-        Ok(ClangConfigAssessment::InstalledDirOnly { directory: directory.clone(), candidate })
+        Ok(ClangConfigAssessment::DriverDirectoryOnly {
+            directory: directory.to_owned(),
+            candidate,
+        })
     }
 }
 
@@ -180,7 +198,7 @@ pub(crate) fn refuse(args: &Args, drv: &DiagEngine<'_>) -> bool {
                 .arg(path.display().to_string())
                 .arg(source.to_string())
         }
-        Ok(ClangConfigAssessment::InstalledDirOnly { candidate: Some(path), .. }) => {
+        Ok(ClangConfigAssessment::DriverDirectoryOnly { candidate: Some(path), .. }) => {
             Diag::new(DiagId::drv_clang_default_config, Span::INVALID)
                 .arg(path.display().to_string())
         }
@@ -196,8 +214,8 @@ struct DriverName<'a> {
     suffix: Option<&'a str>,
 }
 
-fn driver_name(name: &str, major: u32) -> DriverName<'_> {
-    let Some(name) = clang_driver_name(name, Some(major)) else { return DriverName::default() };
+fn driver_name(name: &str, major: Option<u32>) -> DriverName<'_> {
+    let Some(name) = clang_driver_name(name, major) else { return DriverName::default() };
     let prefix_len = name.spelling.len() - name.suffix.len();
     let separator = name.spelling[..prefix_len].rfind('-');
     let start = separator.map_or(0, |pos| pos + 1);

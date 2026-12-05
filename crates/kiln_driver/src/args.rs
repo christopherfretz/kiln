@@ -1644,7 +1644,6 @@ impl Args {
         let clang_driver_mode_option =
             crate::compiler_identity::ClangDriverModeOption::from_args(argv);
         let clang_config = crate::clang_config::ConfigOptions::from_driver_argv(argv);
-        let no_canonical_prefixes = argv.iter().any(|arg| arg == "-no-canonical-prefixes");
         let (spliced, forwarded) =
             crate::codegen_flags::splice_preprocessor_args_with_origins(argv);
         let argv = spliced.as_slice();
@@ -1659,7 +1658,9 @@ impl Args {
             predef: PredefArgs { clang_compat: DEFAULT_CLANG_COMPAT, ..PredefArgs::default() },
             ..Args::default()
         };
-        if no_canonical_prefixes {
+        if clang_install_dir_option
+            == Some(crate::compiler_identity::ClangInstallDirOption::NonCanonicalPrefixes)
+        {
             a.errors.push(ArgError::ClangConfigOption("-no-canonical-prefixes".to_owned()));
         }
         let mut x: Option<XType> = None;
@@ -1696,7 +1697,7 @@ impl Args {
                         i += usize::from(i < argv.len());
                         continue;
                     }
-                    "-no-canonical-prefixes" => continue,
+                    "-canonical-prefixes" | "-no-canonical-prefixes" => continue,
                     _ if [
                         "--config=",
                         "--config-user-dir=",

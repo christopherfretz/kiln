@@ -54,23 +54,29 @@ fn u64_at(out: &mut [u8], at: usize, value: u64) {
 /// A synthetic ELF section table with the evidence contained in Debian's
 /// Clang executable. It deliberately has no code to run.
 fn clang_elf(major: u32) -> Vec<u8> {
+    clang_elf_with_major(Some(major))
+}
+
+fn clang_elf_with_major(major: Option<u32>) -> Vec<u8> {
     const NAMES: &[u8] = b"\0.shstrtab\0.dynstr\0.dynsym\0.dynamic\0";
     let mut strings = vec![0];
     let symbol = strings.len() as u32;
     strings.extend_from_slice(b"_Z10clang_mainiPPcRKN4llvm11ToolContextE\0");
-    let clang_lib = strings.len() as u64;
-    strings.extend_from_slice(format!("libclang-cpp.so.{major}.1\0").as_bytes());
-    let llvm_lib = strings.len() as u64;
-    strings.extend_from_slice(format!("libLLVM.so.{major}.1\0").as_bytes());
     let mut symbols = [0; 24];
     u32_at(&mut symbols, 0, symbol);
     symbols[4] = 0x12;
     u16_at(&mut symbols, 6, 1);
     let mut dynamic = [0; 48];
-    u64_at(&mut dynamic, 0, 1);
-    u64_at(&mut dynamic, 8, clang_lib);
-    u64_at(&mut dynamic, 16, 1);
-    u64_at(&mut dynamic, 24, llvm_lib);
+    if let Some(major) = major {
+        let clang_lib = strings.len() as u64;
+        strings.extend_from_slice(format!("libclang-cpp.so.{major}.1\0").as_bytes());
+        let llvm_lib = strings.len() as u64;
+        strings.extend_from_slice(format!("libLLVM.so.{major}.1\0").as_bytes());
+        u64_at(&mut dynamic, 0, 1);
+        u64_at(&mut dynamic, 8, clang_lib);
+        u64_at(&mut dynamic, 16, 1);
+        u64_at(&mut dynamic, 24, llvm_lib);
+    }
 
     elf_with_sections(&[
         (1, 3, 0, 0, NAMES),
@@ -437,7 +443,7 @@ fn clang_config_search_follows_target_mode_and_invoked_suffix() {
         let assert_candidate = |args: &Args, name: Option<&str>| {
             assert_eq!(
                 assess(args),
-                ClangConfigAssessment::InstalledDirOnly {
+                ClangConfigAssessment::DriverDirectoryOnly {
                     directory: installed.clone(),
                     candidate: name.map(|name| installed.join(name)),
                 },
@@ -475,7 +481,7 @@ fn clang_config_search_follows_target_mode_and_invoked_suffix() {
 }
 
 #[test]
-fn clang_config_uses_the_invocation_directory_through_clang_18() {
+fn clang_config_uses_the_real_driver_directory_even_through_clang_18() {
     let scratch = Scratch::new();
     let installed = scratch.0.join("bin");
     let farm = scratch.0.join("farm");
@@ -483,20 +489,31 @@ fn clang_config_uses_the_invocation_directory_through_clang_18() {
     fs::create_dir(&farm).unwrap();
     let cwd = WorkDir::at(&scratch.0).unwrap();
     symlink("../bin/clang", farm.join("clang++")).unwrap();
-    let cfg = farm.join("clang++.cfg");
-    fs::write(&cfg, b"-DLOCAL_CONFIG=1").unwrap();
+    fs::write(farm.join("clang++.cfg"), b"-DLOCAL_CONFIG=1").unwrap();
     let mut args = Args::parse_as("farm/clang++", &[]);
     args.env = Environment::fixed([] as [(&str, &str); 0]);
-    for (major, dir, candidate) in [(18, &farm, Some(&cfg)), (19, &installed, None)] {
+    let cfg = installed.join("clang++.cfg");
+    for major in [16, 18, 19, 22] {
         executable(&installed.join("clang"), &clang_elf(major));
         let identity = args.compiler_identity(&cwd, None);
+        let expected_installed = if major <= 18 { &farm } else { &installed };
+        assert_eq!(identity.installed_dir.value(), Some(expected_installed));
         assert_eq!(
             args.clang_config_assessment(&identity).unwrap(),
-            ClangConfigAssessment::InstalledDirOnly {
-                directory: dir.clone(),
-                candidate: candidate.cloned(),
+            ClangConfigAssessment::DriverDirectoryOnly {
+                directory: installed.clone(),
+                candidate: None
             }
         );
+        fs::write(&cfg, b"-DREAL_DRIVER_CONFIG=1").unwrap();
+        assert_eq!(
+            args.clang_config_assessment(&identity).unwrap(),
+            ClangConfigAssessment::DriverDirectoryOnly {
+                directory: installed.clone(),
+                candidate: Some(cfg.clone())
+            }
+        );
+        fs::remove_file(&cfg).unwrap();
     }
 }
 
@@ -515,7 +532,7 @@ fn clang_config_unknown_target_and_earlier_compilers() {
     executable(&scratch.0.join("clang++"), &clang_elf(22));
     assert_eq!(
         args.clang_config_assessment(&args.compiler_identity(&cwd, None)).unwrap(),
-        ClangConfigAssessment::InstalledDirOnly {
+        ClangConfigAssessment::DriverDirectoryOnly {
             directory: scratch.0.clone(),
             candidate: Some(path)
         },
@@ -529,6 +546,47 @@ fn clang_config_unknown_target_and_earlier_compilers() {
             injected.clang_config_assessment(&identity),
             Err(ClangConfigError::Environment("CCC_OVERRIDE_OPTIONS")),
         ));
+    }
+}
+
+#[test]
+fn clang_config_searches_a_proven_clang_without_a_version() {
+    let scratch = Scratch::new();
+    executable(&scratch.0.join("clang"), &clang_elf_with_major(None));
+    let config = scratch.0.join("clang.cfg");
+    fs::write(&config, b"-DFROM_STATIC_CLANG_DIR").unwrap();
+    let cwd = WorkDir::at(&scratch.0).unwrap();
+    let mut args = Args::parse_as("./clang", &[]);
+    args.env = Environment::fixed([] as [(&str, &str); 0]);
+    let identity = args.compiler_identity(&cwd, None);
+    assert_eq!(identity.family.value(), Some(&CompilerFamily::Clang));
+    assert_eq!(identity.major, Fact::Unknown(UnknownReason::VersionUnavailable));
+    assert_eq!(identity.installed_dir, Fact::Unknown(UnknownReason::VersionUnavailable));
+    assert_eq!(
+        args.clang_config_assessment(&identity).unwrap(),
+        ClangConfigAssessment::DriverDirectoryOnly {
+            directory: scratch.0.clone(),
+            candidate: Some(config),
+        }
+    );
+}
+
+#[test]
+fn clang_config_records_why_the_compiler_is_unknown() {
+    let scratch = Scratch::new();
+    let cwd = WorkDir::at(&scratch.0).unwrap();
+    executable(&scratch.0.join("wrapper"), b"#!/bin/sh\nexit 1\n");
+    executable(&scratch.0.join("gcc-14"), &gcc_elf());
+    for (argv0, expected) in [
+        ("./wrapper", ClangConfigAssessment::Unknown(UnknownReason::Wrapper)),
+        ("./missing", ClangConfigAssessment::Unknown(UnknownReason::NotFound)),
+        ("clang", ClangConfigAssessment::Unknown(UnknownReason::PathUnset)),
+        ("./gcc-14", ClangConfigAssessment::NotApplicable),
+    ] {
+        let mut args = Args::parse_as(argv0, &[]);
+        args.env = Environment::fixed([] as [(&str, &str); 0]);
+        let identity = args.compiler_identity(&cwd, None);
+        assert_eq!(args.clang_config_assessment(&identity).unwrap(), expected);
     }
 }
 
@@ -558,9 +616,13 @@ fn clang_config_refusal_precedes_compilation_on_the_library_and_cli_paths() {
     fs::create_dir(&config).unwrap();
     let clean = run(&[]);
     assert_eq!(clean.value, Some(()), "{clean:?}");
+    let restored = ["-no-canonical-prefixes", "-canonical-prefixes"];
+    assert_eq!(run(&restored).value, Some(()));
     fs::remove_dir(&config).unwrap();
     symlink("../farm/clang++.cfg", &config).unwrap();
-    for flags in [&[][..], &["-Xclang", "--no-default-config"], &["-Wp,--no-default-config"]] {
+    for flags in
+        [&[][..], &restored, &["-Xclang", "--no-default-config"], &["-Wp,--no-default-config"]]
+    {
         let refused = run(flags);
         assert_eq!(refused.value, None);
         assert_eq!(refused.driver_errors, 1);
@@ -584,6 +646,7 @@ fn clang_config_refusal_precedes_compilation_on_the_library_and_cli_paths() {
         &["--config-user-dir=other"],
         &["--config-system-dir=other"],
         &["-no-canonical-prefixes"],
+        &["-canonical-prefixes", "-no-canonical-prefixes"],
         &["-ccc-install-dir", "other"],
         &["-ccc-install-dir=other"],
     ] {
