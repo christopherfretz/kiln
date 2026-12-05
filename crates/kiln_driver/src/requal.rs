@@ -471,7 +471,7 @@ fn check_row_spelling(
                 session.ast,
                 lookup,
                 (original.start, enclosing),
-                after.namespace,
+                (after.namespace, &qualifier),
                 entity,
                 kind,
                 (spelling, definition),
@@ -510,8 +510,16 @@ fn check_edit_site(
         original.rooted && rooted,
         &leaders,
     )?;
+    // An opaque enum declaration records its name as an elaborated row.
+    // In that row the enclosing enum declaration owns the name token.
+    let opaque_enum = row.role == RefRole::Elaborated
+        && row.enclosing.is_some_and(|d| {
+            let decl = session.ast.decls.get(d);
+            decl.kind() == DeclKind::Enum && decl.loc() == row.range.lo
+        });
     if (rooted || !qualifier.is_empty())
-        && (is_deduction_guide_name(session, row, original.start)?
+        && (opaque_enum
+            || is_deduction_guide_name(session, row, original.start)?
             || declared_head.is_some() && session.ast.decls.get(scopes.first).kind().is_function())
     {
         return Err(R::DeclaratorId);
@@ -700,7 +708,7 @@ fn check_declarative_ownership(
     ast: &Ast,
     lookup: &NamespaceLookupAt<'_, '_>,
     (at, enclosing): (Loc, DeclId),
-    namespace: Option<NsRef>,
+    (namespace, qualifier): (Option<NsRef>, &[Symbol]),
     entity: DeclId,
     kind: LookupKind,
     (spelling, definition): (DeclarativeSpelling, Option<DeclKind>),
@@ -736,8 +744,9 @@ fn check_declarative_ownership(
     let template_directive =
         matches!(spelling, QualifiedSpecialization { .. } | QualifiedInstantiation);
     if let Some(namespace) = namespace {
-        // GCC rejects qualification on these forms in the entity's own namespace.
         // Unqualified ownership tests direct membership in the edited view.
+        // GCC accepts an unrooted enum definition naming actual namespaces.
+        // A spelling that reaches the same owner through an alias can fail.
         if matches!(
             spelling,
             DeclarativeSpelling::Ordinary
@@ -746,6 +755,8 @@ fn check_declarative_ownership(
         ) && lookup
             .owns_at(at, enclosing, None, entity, kind, spelling)
             .map_err(|_| R::NoEvidence)?
+            && (definition != Some(DeclKind::Enum)
+                || !uses_namespace_names(ast, lookup, at, enclosing, qualifier)?)
         {
             return Err(R::GccPortability);
         }
@@ -761,6 +772,34 @@ fn check_declarative_ownership(
         }
     }
     Ok(())
+}
+
+fn uses_namespace_names(
+    ast: &Ast,
+    lookup: &NamespaceLookupAt<'_, '_>,
+    at: Loc,
+    enclosing: DeclId,
+    qualifier: &[Symbol],
+) -> Result<bool, RequalReason> {
+    for (i, &part) in qualifier.iter().enumerate() {
+        let found = lookup
+            .lookup(
+                at,
+                enclosing,
+                &qualifier[..i],
+                false,
+                DeclName::ident(part),
+                LookupKind::Nested,
+            )
+            .map_err(|_| RequalReason::NoEvidence)?;
+        let Some(NsLookupResult::Found(entries)) = found.map(|lookup| lookup.found) else {
+            return Ok(false);
+        };
+        if entries.iter().any(|e| ast.decls.get(e.decl).kind() != DeclKind::Namespace) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 fn gcc_rejects_template_qualification(

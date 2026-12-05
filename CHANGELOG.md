@@ -8,6 +8,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4580)
+
+- Certify an unrooted namespace qualifier on an enum definition in its
+  own namespace when it resolves directly and preserves the binding.
+  Refuse qualifiers on opaque enum declarations.
+
 ### Fixed (WP-4532)
 
 - Refuse qualifiers on non-template redeclarations in the entity's own
