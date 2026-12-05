@@ -8,6 +8,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4614)
+
+- Instantiate dependent exception specifications when checking explicit
+  specializations of class template members. Older pre-C++17 C++ PCH
+  snapshots replay to check the declarations again.
+
 ### Added (WP-3872)
 
 - Query C++ qualified declarator-ids in a finished `kiln_driver::FrontEnd`.
