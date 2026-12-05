@@ -121,7 +121,10 @@ use locs::{FileRec, LocTable, SlocRec};
 /// Version 143 (WP-4563) requires substituted NTTP type checks in partial matches.
 /// Version 144 (WP-4590) requires distinct deduction of `auto` and `decltype(auto)` NTTPs.
 /// Version 145 requires the corresponding template-id parameter's type in ordering.
-pub(crate) const IMAGE_VERSION: u32 = 145;
+/// Version 146 requires exact nested qualifiers in placeholder NTTP matching (WP-4608).
+/// Version 147 also applies the qualifier check in nested template-ids during
+/// matching and omits it in partial ordering (WP-4608 review).
+pub(crate) const IMAGE_VERSION: u32 = 147;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

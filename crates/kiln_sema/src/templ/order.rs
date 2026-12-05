@@ -157,7 +157,7 @@ impl Sema<'_, '_> {
         // `template<int> A` (GCC; clang 19 and 22 match; §6.2).
         d.nttp_types = true;
         d.deferred_nttp_types = Some(Vec::new());
-        let mut ok = self.deduce_args(&ps, as_, true, &mut d, poi) == Tdk::Success;
+        let mut ok = self.deduce_partial_args(&ps, as_, tmpl, &mut d, poi) == Tdk::Success;
         ok &= d.nttp_mismatch.is_none();
         if ok && p.has_pack {
             self.empty_undeduced_packs(list.params, &mut d);
@@ -403,7 +403,8 @@ impl Sema<'_, '_> {
                 *roots.last_mut().expect("slot for the current NTTP") = RootSlot::ty(subst_ty);
             }
             let subst_ty = self.adjust_nttp_type(subst_ty);
-            if !checks.all(|c| self.substituted_nttp_type_matches(subst_ty, c.ty))
+            if !checks
+                .all(|c| self.substituted_nttp_type_matches(subst_ty, c.ty, c.exact_qualifiers))
                 || !self.value_fits_param_type(subst_ty, a)
             {
                 return false;
@@ -432,7 +433,7 @@ impl Sema<'_, '_> {
                 return false;
             };
             let ty = self.adjust_nttp_type(ty);
-            if !self.substituted_nttp_type_matches(ty, check.ty) {
+            if !self.substituted_nttp_type_matches(ty, check.ty, check.exact_qualifiers) {
                 return false;
             }
         }
@@ -503,6 +504,15 @@ impl Sema<'_, '_> {
     /// ([temp.func.order]/3) is a unique type, so only a bare placeholder
     /// matches it.
     pub(crate) fn nttp_placeholder_matches(&mut self, pt: QualType, at: QualType) -> bool {
+        self.nttp_placeholder_matches_in_slot(pt, at, false)
+    }
+
+    pub(super) fn nttp_placeholder_matches_in_slot(
+        &mut self,
+        pt: QualType,
+        at: QualType,
+        exact_qualifiers: bool,
+    ) -> bool {
         let pt = crate::conv::strip_cv(self, pt);
         if self.contains_undeduced_auto(pt) {
             use kiln_ast::types::AutoKeyword::{Auto, DecltypeAuto};
@@ -524,7 +534,9 @@ impl Sema<'_, '_> {
             {
                 return false;
             }
-            let Some(deduced) = self.deduce_match_exact_exc(pt, at) else { return false };
+            let Some(deduced) = self.deduce_match_nttp(pt, at, exact_qualifiers) else {
+                return false;
+            };
             // A bare `C auto` parameter has its immediately-declared constraint
             // attached by `attach_nttp_type_constraint` and checked by
             // `partial_constraints_ok`; any other constrained placeholder
@@ -543,7 +555,8 @@ impl Sema<'_, '_> {
             };
             let same_class =
                 t.canonical(QualType::unqual(class)) == t.canonical(QualType::unqual(ac));
-            return same_class && self.nttp_placeholder_matches(pointee, ap);
+            return same_class
+                && self.nttp_placeholder_matches_in_slot(pointee, ap, exact_qualifiers);
         }
         if let Some((_, tmpl)) = self.undeduced_ctad(t.canonical(pt)) {
             return self.ctad_placeholder_matches(tmpl, at);
@@ -1003,9 +1016,9 @@ impl Sema<'_, '_> {
         // clang does (`template <class... P> C<0, T<P...>>` against
         // `template <int R, class... P> C<R, T<P...>>`).
         d.expansions = true;
+        d.ordering = true;
         d.deferred_nttp_types = Some(Vec::new());
-        let ok = self.deduce_partial_order_args(&ps, &as_, pa.template, &mut d, loc)
-            == Tdk::Success
+        let ok = self.deduce_partial_args(&ps, &as_, pa.template, &mut d, loc) == Tdk::Success
             && d.nttp_mismatch.is_none();
         if ok && pb.has_pack {
             // [temp.deduct.partial]: `C<A, B...>` deduces from `C<A'>`

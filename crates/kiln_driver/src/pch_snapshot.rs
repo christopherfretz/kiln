@@ -515,9 +515,9 @@ const USED_MARKING_POLICY: &str = "2";
 const PARTIAL_NTTP_TYPES: &str = "partial specialization parameter types";
 const PARTIAL_NTTP_TYPES_POLICY: &str = "1";
 
-/// Whether placeholder deduction distinguishes reference and value arguments.
+/// Policy for placeholder non-type argument deduction and partial ordering.
 const PLACEHOLDER_NTTP_DEDUCTION: &str = "placeholder non-type template argument deduction";
-const PLACEHOLDER_NTTP_DEDUCTION_POLICY: &str = "2";
+const PLACEHOLDER_NTTP_DEDUCTION_POLICY: &str = "4";
 
 /// [`identity`] and the search list it describes.
 fn identity_and_list(

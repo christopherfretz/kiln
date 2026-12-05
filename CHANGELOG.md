@@ -8,6 +8,14 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4608)
+
+- Require matching nested qualifiers when deducing a placeholder non-type
+  template parameter from a fixed slot or a nested template-id. Partial
+  ordering compares the synthesized arguments without this qualifier check.
+  Older snapshots and capsule constants are recomputed, and declaration
+  images require the updated deduction rules.
+
 ### Fixed (WP-4590)
 
 - Deduce value types for bare `auto` and preserve reference types for

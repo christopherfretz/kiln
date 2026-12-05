@@ -1735,7 +1735,7 @@ impl Sema<'_, '_> {
             } else {
                 continue;
             };
-            if !self.substituted_nttp_type_matches(pty, aty) {
+            if !self.substituted_nttp_type_matches(pty, aty, check.exact_qualifiers) {
                 let (x, y) = self.ty_diff(aty, pty);
                 let diag = self.diag(DiagId::sema_deduced_nttp_type_mismatch, loc).arg(x).arg(y);
                 self.emit(diag);

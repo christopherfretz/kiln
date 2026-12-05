@@ -624,17 +624,20 @@ impl Sema<'_, '_> {
         )
     }
 
-    /// Like [`Self::deduce_match`], but requires exact exception-specification
-    /// equality (no `noexcept` -> potentially-throwing function-pointer
-    /// conversion). Used by template-parameter placeholder matching
-    /// ([`Sema::nttp_placeholder_matches`]) so placeholder function-pointer
-    /// partial specializations match consistently with fixed and dependent ones.
-    pub(crate) fn deduce_match_exact_exc(&mut self, p: QualType, a: QualType) -> Option<QualType> {
+    /// Matches a placeholder NTTP with exact exception specifications.
+    /// Template-id deduction can also require exact nested qualifiers
+    /// ([temp.deduct.type]/20).
+    pub(crate) fn deduce_match_nttp(
+        &mut self,
+        p: QualType,
+        a: QualType,
+        exact_qualifiers: bool,
+    ) -> Option<QualType> {
         self.deduce_match_in(
             p,
             a,
             DeduceMatchOpts {
-                allow_qual: true,
+                allow_qual: !exact_qualifiers,
                 ptr_level: false,
                 under_ptr: false,
                 fn_exc: FnExcConv::Exact,
@@ -642,7 +645,7 @@ impl Sema<'_, '_> {
         )
     }
 
-    /// Recursive worker for [`Self::deduce_match`] and [`Self::deduce_match_exact_exc`].
+    /// Recursive worker for [`Self::deduce_match`] and [`Self::deduce_match_nttp`].
     fn deduce_match_in(
         &mut self,
         p: QualType,
