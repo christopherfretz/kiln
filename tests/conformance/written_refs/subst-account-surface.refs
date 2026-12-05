@@ -1,5 +1,4 @@
 spec-miss  30:27 spec=PMemPtr@30:27
-spec-miss  39:27 spec=PMacro@39:27
 22:34-22:35  type  'T' -> T@22:17 in=PDesig@22:27
 22:53-22:56  type  'Agg' -> Agg@10:8 in=PDesig@22:27
 22:58-22:59  designator  'a' -> (dependent) in=PDesig@22:27
@@ -17,6 +16,7 @@ spec-miss  39:27 spec=PMacro@39:27
 39:34-39:35  type  'T' -> T@39:17 in=PMacro@39:27
 39:52-39:53  nns  'T' -> T@39:17 in=PMacro@39:27 exp=39:46
 35:30-35:31  type  'X' -> (dependent) q=39:52 in=PMacro@39:27 exp=39:46
+35:30-35:31  type  'X' -> S::X@14:10 key=partial:PMacro@39:27<S *, void>
 39:39-39:45  template  'void_t' -> void_t@9:27 in=PMacro@39:27
 39:27-39:33  spec-target  'PMacro' -> PMacro@36:41 in=PMacro@39:27
 44:11-44:12  nns  'S' -> S@13:8 in=Holder@44:26
@@ -57,12 +57,15 @@ keys  key=partial:PDesig@22:27<S, void> root[1]=void_t<decltype(Agg{S::k})>
 keys  key=partial:PIfConstexpr@58:8<S, void> rows=2 unaccounted=1
 keys  key=partial:PIfConstexpr@58:8<S, void> root[0]=S
 keys  key=partial:PIfConstexpr@58:8<S, void> root[1]=decltype(...() , void())
-keys  key=partial:PMacro@39:27<S *, void> rows=0 unaccounted=2
+keys  key=partial:PIfConstexpr@58:8<S, void> unaccounted-silent=60:35 expr 'k'
+keys  key=partial:PMacro@39:27<S *, void> rows=1 unaccounted=0
 keys  key=partial:PMacro@39:27<S *, void> root[0]=S *
 keys  key=partial:PMacro@39:27<S *, void> root[1]=void_t<typename S::X>
 keys  key=partial:PMemPtr@30:27<S, void> rows=0 unaccounted=2
 keys  key=partial:PMemPtr@30:27<S, void> root[0]=S
 keys  key=partial:PMemPtr@30:27<S, void> root[1]=void_t<int S::X::*>
+keys  key=partial:PMemPtr@30:27<S, void> unaccounted-silent=30:52 nns 'X'
+keys  key=partial:PMemPtr@30:27<S, void> unaccounted-misses=1
 keys  key=partial:PTtp@49:8<S, Holder<nullptr>> rows=1 unaccounted=0
 keys  key=partial:PTtp@49:8<S, Holder<nullptr>> root[0]=S
 keys  key=partial:PTtp@49:8<S, Holder<nullptr>> root[1]=Holder<nullptr>
