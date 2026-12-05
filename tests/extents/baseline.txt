@@ -1100,6 +1100,8 @@ unit tests/conformance/dcl.init.string/char-array.cpp cbda6d5a9ec1d1ec ImplicitV
 unit tests/conformance/dcl.init.string/p2513-probe.cpp 8e47d6fda6244b7e
 unit tests/conformance/dcl.init.string/string-literal-dependent-element-run.cpp adfb1ad1192f236a CXXDefaultInitExpr=1/1
 unit tests/conformance/dcl.init.string/utf8-literal-fno-char8t.cpp 3d85143193c3fd34
+unit tests/conformance/dcl.inline/constexpr-member-first-definition.cpp 058809690a2cfddb
+unit tests/conformance/dcl.inline/inline-variable-redeclaration.cpp af706ee986261f5c
 unit tests/conformance/dcl.inline/p1-inline-variable-accepted.cpp 360a20d389c40ae5 CXXConstructExpr=1/1
 unit tests/conformance/dcl.link/across-namespaces.cpp 35cb5e058e33ddd2
 unit tests/conformance/dcl.link/concatenated-language-string-run.cpp 88e5f84a13651c2f
@@ -1192,6 +1194,7 @@ unit tests/conformance/dcl.type.decltype/declval.cpp 5889818b89b7953b
 unit tests/conformance/dcl.type.decltype/dependent.cpp 4a7b4127c504c68d
 unit tests/conformance/dcl.type.decltype/id-vs-paren.cpp 46a3b3943a398918 CXXConstructExpr=1/1 CXXDefaultInitExpr=1/1 ImplicitValueInitExpr=2/2
 unit tests/conformance/dcl.type.decltype/incomplete-call.cpp 0c0fdfadd60801a2
+unit tests/conformance/dcl.type.decltype/member-function-without-object-controls.cpp 6822f5e278fe9dd3 CXXConstructExpr=1/1
 unit tests/conformance/dcl.type.decltype/n3276-probe.cpp 8a7d7c8ead72e15d
 unit tests/conformance/dcl.type.decltype/reference-nttp-class-type.cpp 089dd8340bc0ebef
 unit tests/conformance/dcl.type.decltype/unevaluated.cpp cce215f83131af3c
@@ -2329,6 +2332,9 @@ unit tests/conformance/temp.deduct.type/constrained-placeholder-nttp-prior-param
 unit tests/conformance/temp.deduct.type/cwg1584-cv-function.cpp 85c8cc045203c3a0
 unit tests/conformance/temp.deduct.type/default-arg-friend-first-declaration.cpp 0875aea9eac491e6
 unit tests/conformance/temp.deduct.type/default-completion-friend-first.cpp cedc1e1f7c904516 CXXConstructExpr=1/1
+unit tests/conformance/temp.deduct.type/dependent-array-bound-narrowing-pack.cpp 6964bcdb94699592
+unit tests/conformance/temp.deduct.type/dependent-array-bound-narrowing.cpp d15ce9cf6fc4bcde
+unit tests/conformance/temp.deduct.type/dependent-nttp-type-mismatch.cpp cd8ce7483eb1f186
 unit tests/conformance/temp.deduct.type/dependent-template-name-template-argument-run.cpp e0c17640936b4c8a CXXConstructExpr=2/2
 unit tests/conformance/temp.deduct.type/dependent-template-name-template-argument.cpp 52bc5a957e6524ba
 unit tests/conformance/temp.deduct.type/friend-first-default-arg.cpp 6a4af8f7e37f83fc
@@ -2386,7 +2392,6 @@ unit tests/conformance/temp.dep.type/p8-out-of-line-nondependent-alias-arg.cpp 9
 unit tests/conformance/temp.dep.type/pattern-typedef-debuginfo-run.cpp b36337360bf0cea4 CXXConstructExpr=1/1 ImplicitValueInitExpr=1/1
 unit tests/conformance/temp.dep.type/template-template-member-class-nested.cpp 35844c8358350a50 CXXConstructExpr=2/2
 unit tests/conformance/temp.dep.type/typedef-current-instantiation-qualifier.cpp d064e2d1b5209bf3 CXXConstructExpr=1/1
-unit tests/conformance/temp.dep/cwg1558-partial-spec-head-pack.cpp e979018db7f862b4
 unit tests/conformance/temp.dep/dependent-base-member-template-default-args-run.cpp d40551a5ed9598d8 CXXConstructExpr=7/7 CXXThisExpr=3/9
 unit tests/conformance/temp.dep/local-class-dependent-patterns-run.cpp 2bb832005d1dee7a CXXThisExpr=7/11 ImplicitCastExpr=3/22
 unit tests/conformance/temp.dep/overloaded-operator-arrow-chain.cpp 5079059229343906 CXXDefaultInitExpr=1/1 CXXThisExpr=14/14 DeclRefExpr=19/57 ImplicitCastExpr=19/56
@@ -2512,6 +2517,7 @@ unit tests/conformance/temp.friend/libstdcxx-qualified-friend-in-class-template.
 unit tests/conformance/temp.friend/member-of-specialization-friend-run.cpp fddfd4e0719c9e24
 unit tests/conformance/temp.friend/member-template-specialization-friend-run.cpp f7ee13cb516d9eae CXXConstructExpr=2/2
 unit tests/conformance/temp.friend/p1-friend-template-forms-accepted.cpp 0c0cc88a22eb51ae CXXConstructExpr=1/1
+unit tests/conformance/temp.friend/p9-inherited-type-alias-distinct.cpp 87ef1b616ecf27e0 CXXConstructExpr=2/2
 unit tests/conformance/temp.friend/qualified-friend-elaborated-param-refs.cpp 1edbf5c879cb709f
 unit tests/conformance/temp.friend/qualified-friend-elaborated-param.cpp a3e59aec434213ab CXXConstructExpr=15/15
 unit tests/conformance/temp.friend/qualified-friend-hidden-ool-and-using-run.cpp 589ff7552e2e9377 CXXConstructExpr=3/3
@@ -2675,6 +2681,7 @@ unit tests/conformance/temp.spec.partial.general/written-call-argument-run.cpp 1
 unit tests/conformance/temp.spec.partial.match/access-checked-in-template-context.cpp 1f662020aad941b1
 unit tests/conformance/temp.spec.partial.match/access-in-partial-specialization-context.cpp 73e2a4151cfc2e7d
 unit tests/conformance/temp.spec.partial.match/constraint-access-befriended-specialization.cpp 9326ea0b6d1a39dd
+unit tests/conformance/temp.spec.partial.match/dependent-nttp-expanded-type.cpp 5c8a6ba05995f873
 unit tests/conformance/temp.spec.partial.match/nttp-class-placeholder-qualified-run.cpp 9356808ae69b695e CXXThisExpr=1/1
 unit tests/conformance/temp.spec.partial.match/nttp-class-placeholder-run.cpp b66402add6d99873 CXXThisExpr=2/2
 unit tests/conformance/temp.spec.partial.match/nttp-param-type-own-template-run.cpp 339fc22fbabaeb87 CXXConstructExpr=2/2 CXXFoldExpr=1/1 ConceptSpecializationExpr=6/6
