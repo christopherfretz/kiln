@@ -121,6 +121,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   Lookups with an ordinary specialization-row owner retain their miss
   alongside the keyed count, including dependent alias and default arguments.
 
+### Fixed (WP-4535)
+
+- Record the namespace lookup routes of qualified operator and literal
+  operator definitions, including inline namespace paths and the earlier
+  declarations in the overload set.
+
 ### Fixed (WP-4483)
 
 - Written-reference keys retain constrained lookup results for each concrete
