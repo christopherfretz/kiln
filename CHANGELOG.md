@@ -8,6 +8,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4597)
+
+- Diagnose qualified namespace function and function-template redeclarations
+  that try to redeclare a target from another namespace through a
+  using-declaration.
+
 ### Added (WP-3872)
 
 - Query C++ qualified declarator-ids in a finished `kiln_driver::FrontEnd`.
