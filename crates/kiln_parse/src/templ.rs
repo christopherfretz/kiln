@@ -470,7 +470,7 @@ impl Parser<'_, '_> {
             return false;
         }
         let i = self.pos() + 1;
-        if let Some((end, _, class, _, qual)) = self.scan_name_qual_at(i) {
+        if let Some((end, _, class, name, qual)) = self.scan_name_qual_at(i) {
             // When the qualifier is an unresolved specialization scope
             // (e.g. `O<1+2>::Regular::New<short>`), lookahead cannot tell
             // whether the final name is a template in the specialization;
@@ -489,7 +489,16 @@ impl Parser<'_, '_> {
                 && !corrected
                 && end > i
                 && self.ident_of(self.tok_at(end - 1)).is_some()
-                && self.tok_at(end).kind == TokKind::Punct(Punct::Less);
+                && self.tok_at(end).kind == TokKind::Punct(Punct::Less)
+                && !qual.is_some_and(|q| {
+                    self.s
+                        .ambiguous_qualified_specialization_candidate(
+                            q,
+                            name,
+                            DeclKind::ClassTemplate,
+                        )
+                        .is_some()
+                });
         }
         // A qualifier naming nothing (`template<> struct NS::Z<int>`):
         // `[::] identifier (:: identifier)* <`.

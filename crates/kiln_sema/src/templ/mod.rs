@@ -2732,7 +2732,19 @@ impl Sema<'_, '_> {
         {
             return None;
         }
-        self.ambiguous_specialization_lookup(q, name)?
+        self.ambiguous_qualified_specialization_candidate(q, name, kind)
+    }
+
+    /// A candidate of the requested kind in an ambiguous qualified lookup.
+    /// An explicit-specialization lookahead can query this before it starts
+    /// the specialization head.
+    pub fn ambiguous_qualified_specialization_candidate(
+        &self,
+        qualifier: DeclId,
+        name: Symbol,
+        kind: DeclKind,
+    ) -> Option<DeclId> {
+        self.ambiguous_specialization_lookup(qualifier, name)?
             .into_iter()
             .find(|&d| self.kind_of(d) == kind)
     }

@@ -12,8 +12,8 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 - Diagnose ambiguous namespace-qualified class and variable template
   specializations when a candidate has a different declaration kind.
-  A primary class template definition also diagnoses a competing plain
-  class in the inline namespace set.
+  A primary class template definition also diagnoses competing tags,
+  typedef-names and alias templates in the inline namespace set.
 
 ### Fixed (WP-4543)
 

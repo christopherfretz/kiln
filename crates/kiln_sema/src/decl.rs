@@ -17989,8 +17989,9 @@ impl Sema<'_, '_> {
     }
 
     /// A tag or primary class template redeclaration ([class.pre]/3,
-    /// [dcl.enum]/4). Definitions of class templates must distinguish a
-    /// plain class of the same name in another inline namespace.
+    /// [dcl.enum]/4). A class template definition must distinguish all
+    /// corresponding names in the nominated namespace's inline set
+    /// ([basic.scope.scope]/4, /7).
     fn ambiguous_tag_redecl(
         &self,
         qualifier: DeclId,
@@ -18000,11 +18001,33 @@ impl Sema<'_, '_> {
     ) -> Option<Vec<DeclId>> {
         let lookup = if template { LookupKind::All } else { LookupKind::Tag };
         let mut found = self.namespace_redecl_candidates(qualifier, name, lookup);
-        if template {
+        if template && definition {
+            let qualifier = self.ast.first(qualifier);
             found.retain(|&d| {
                 let kind = self.kind_of(d);
-                kind == DeclKind::ClassTemplate || (definition && kind == DeclKind::CXXRecord)
+                if kind.is_function()
+                    || matches!(
+                        kind,
+                        DeclKind::Var
+                            | DeclKind::VarTemplate
+                            | DeclKind::VarTemplateSpecialization
+                            | DeclKind::VarTemplatePartialSpecialization
+                            | DeclKind::FunctionTemplate
+                            | DeclKind::EnumConstant
+                    )
+                {
+                    return false;
+                }
+                // Lookup follows using-shadows. A declaration introduced
+                // only by a using-declaration from another namespace is
+                // not nominable here.
+                self.ast.decls.get(d).ctx().is_some_and(|scope| {
+                    let scope = self.ast.first(self.ast.redecl_context(scope));
+                    scope == qualifier || self.is_inline_descendant(scope, qualifier)
+                })
             });
+        } else if template {
+            found.retain(|&d| self.kind_of(d) == DeclKind::ClassTemplate);
         }
         self.ast.is_ambiguous_ordinary_lookup(&found).then_some(found)
     }
