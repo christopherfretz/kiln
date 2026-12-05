@@ -2,7 +2,7 @@
 8:16-8:20  base  'Base' -> Base@5:8 in=n::Other@8:8
 12:44-12:45  type  'T' -> T@12:26 in=(anonymous)@12:45
 13:51-13:52  nns  'T' -> T@13:17 in=GA4@13:26
-13:54-13:55  type  'X' -> (dependent) q=13:51 in=GA4@13:26
+13:54-13:55  type  'X' -> (dependent) q=13:51 in=GA4@13:26 dep-lookup=type-member
 13:54-13:55  type  'X' -> n::Other::X@8:30 spec=<deduction guide for GA4><n::Other>@13:20
 13:54-13:55  type  'X' -> n::Other::X@8:30 spec=GA4@13:26
 13:54-13:55  type  'X' -> n::S::X@7:26 spec=<deduction guide for GA4><n::S>@13:20
@@ -28,7 +28,7 @@
 17:38-17:43  type  'Other' -> n::Other@8:8 q=17:35 in=rhs_explicit_second@17:15 routes=qual(n@6:11->n::Other@8:8)
 19:35-19:36  type  'T' -> T@19:17 in=(anonymous)@19:36
 20:49-20:50  nns  'T' -> T@20:17 in=GA3@21:7
-20:52-20:53  type  'X' -> (dependent) q=20:49 in=GA3@21:7
+20:52-20:53  type  'X' -> (dependent) q=20:49 in=GA3@21:7 dep-lookup=type-member
 20:52-20:53  type  'X' -> n::Other::X@8:30 spec=<deduction guide for GA3><n::Other>@21:1
 20:52-20:53  type  'X' -> n::Other::X@8:30 spec=GA3@21:7
 20:52-20:53  type  'X' -> n::S::X@7:26 spec=<deduction guide for GA3><n::S>@21:1

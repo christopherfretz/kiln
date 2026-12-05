@@ -1,13 +1,13 @@
 12:21-12:22  nns  'T' -> T@11:17 in=C::operator typename type-parameter-0-0::Y@12:3
-12:24-12:25  type  'Y' -> (dependent) q=12:21 in=C::operator typename type-parameter-0-0::Y@12:3
+12:24-12:25  type  'Y' -> (dependent) q=12:21 in=C::operator typename type-parameter-0-0::Y@12:3 dep-lookup=type-member
 12:24-12:25  type  'Y' -> A::Y@9:19 spec=C<A>@11:27
 14:36-14:37  nns  'U' -> U@14:17 in=(anonymous)@14:40
-14:39-14:40  type  'Y' -> (dependent) q=14:36 in=(anonymous)@14:40
+14:39-14:40  type  'Y' -> (dependent) q=14:36 in=(anonymous)@14:40 dep-lookup=type-member
 14:39-14:40  type  'Y' -> B::Y@10:19 spec=z<B>@14:25
 15:22-15:23  type  'T' -> T@15:17 in=C::operator typename type-parameter-0-0::Y@15:26
 15:20-15:21  nns  'C' -> C@11:27 in=C::operator typename type-parameter-0-0::Y@15:26
 15:44-15:45  nns  'T' -> T@15:17 in=C::operator typename type-parameter-0-0::Y@15:26
-15:47-15:48  type  'Y' -> (dependent) q=15:44 in=C::operator typename type-parameter-0-0::Y@15:26
+15:47-15:48  type  'Y' -> (dependent) q=15:44 in=C::operator typename type-parameter-0-0::Y@15:26 dep-lookup=type-member
 15:47-15:48  type  'Y' -> A::Y@9:19 spec=C<A>::operator Y@15:26
 15:26-15:48  redecl  'operator typename T::Y' -> C::operator typename type-parameter-0-0::Y@12:3 q=15:20 in=C::operator typename type-parameter-0-0::Y@15:26
 16:16-16:17  type  'A' -> A@9:8 in=c@16:19

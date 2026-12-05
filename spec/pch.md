@@ -340,6 +340,7 @@ correct compile either way (`tests/pch_snapshot.rs` `cross_version`):
 | another or missing declaration use policy | warning `-Wpch-snapshot-unused` (`declaration use marking differs`), replay even with `-fno-validate-pch` |
 | another or missing designated initializer profiles policy | warning `-Wpch-snapshot-unused` (`designated initializer profiles differ`), replay even with `-fno-validate-pch` |
 | another or missing attribute parameter index policy | warning `-Wpch-snapshot-unused`, replay even with `-fno-validate-pch` |
+| another or missing written-reference dependent lookup policy | warning `-Wpch-snapshot-unused` (`written-reference dependent lookup differs`), replay even with `-fno-validate-pch` |
 | `KILNPCH 1` | `error: PCH file '<p>' uses an older format that is no longer supported` |
 
 ## Identity
@@ -364,6 +365,7 @@ same state agree (`tests/pch_snapshot.rs` `identity_components`;
 | written-reference satisfaction keys | `3` since WP-4509 | the coverage policy for partial concept-id mappings and their unkeyed defaults already checked in the prefix (spec/ast.md §18.14), including when the producer lacks a commit ID |
 | designated initializer profiles | `1` since WP-4552 | the written designators and braces in stored dependent expression profiles (spec/types.md §7.2) |
 | attribute parameter indices | `1` since WP-4550 | the flag state of normalized parameter indices in stored attributes (spec/ast.md §20.1), including when the producer lacks a commit ID |
+| written-reference dependent lookup | `type member` since WP-4626 | the classification of deferred member lookup through dependent type qualifiers in stored written-reference patterns (spec/ast.md §18.9.1), including when the producer lacks a commit ID |
 | kiln build | `kiln <version> <commit>` | the build that wrote it |
 | working directory | the current directory; not compared when the prefix does not depend on it (below) | relative paths: the header, `-I`, `__FILE__` |
 | language | the resolved standard (`LangStd`: C or C++, the standard, GNU or not; a C header's snapshot is refused by a C++ consumer and by another C standard) | `-std=`, `-ansi`, `-x`, the driver mode's default |

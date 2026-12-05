@@ -1,26 +1,26 @@
 ttarg_mod.cppm:5:51-5:53  template  'Tm' -> Tm@ttarg_mod.cppm:5:34 in=tg::Def::z@ttarg_mod.cppm:5:59
 ttarg_mod.cppm:6:35-6:36  nns  'T' -> T@ttarg_mod.cppm:6:17 in=tg::W::d@ttarg_mod.cppm:6:50
-ttarg_mod.cppm:6:47-6:48  template  'Z' -> (dependent) q=ttarg_mod.cppm:6:35 in=tg::W::d@ttarg_mod.cppm:6:50
+ttarg_mod.cppm:6:47-6:48  template  'Z' -> (dependent) q=ttarg_mod.cppm:6:35 in=tg::W::d@ttarg_mod.cppm:6:50 dep-lookup=type-member
 ttarg_mod.cppm:6:47-6:48  template  'Z' -> tg::A::Z@ttarg_mod.cppm:3:36 spec=tg::W<tg::A>@ttarg_mod.cppm:6:27
 ttarg_mod.cppm:6:47-6:48  template  'Z' -> tg::B::Z@ttarg_mod.cppm:4:36 spec=tg::W<tg::B>@ttarg_mod.cppm:6:27
 ttarg_mod.cppm:6:31-6:34  template  'Def' -> tg::Def@ttarg_mod.cppm:5:45 in=tg::W::d@ttarg_mod.cppm:6:50
 ttarg_mod.cppm:7:79-7:80  nns  'T' -> T@ttarg_mod.cppm:7:48 in=tg::TT::I@ttarg_mod.cppm:7:101
-ttarg_mod.cppm:7:91-7:92  template  'Z' -> (dependent) q=ttarg_mod.cppm:7:79 in=tg::TT::I@ttarg_mod.cppm:7:101
+ttarg_mod.cppm:7:91-7:92  template  'Z' -> (dependent) q=ttarg_mod.cppm:7:79 in=tg::TT::I@ttarg_mod.cppm:7:101 dep-lookup=type-member
 ttarg_mod.cppm:7:91-7:92  template  'Z' -> tg::A::Z@ttarg_mod.cppm:3:36 spec=tg::TT<int>::I@ttarg_mod.cppm:7:101
 ttarg_mod.cppm:7:91-7:92  template  'Z' -> tg::B::Z@ttarg_mod.cppm:4:36 spec=tg::TT<int>::I@ttarg_mod.cppm:7:101
 ttarg_mod.cppm:7:105-7:107  template  'Tm' -> Tm@ttarg_mod.cppm:7:74 in=tg::TT::I::z@ttarg_mod.cppm:7:113
 ttarg_mod.cppm:8:48-8:49  nns  'T' -> T@ttarg_mod.cppm:8:17 in=tg::TA@ttarg_mod.cppm:8:69
-ttarg_mod.cppm:8:60-8:61  template  'Z' -> (dependent) q=ttarg_mod.cppm:8:48 in=tg::TA@ttarg_mod.cppm:8:69
+ttarg_mod.cppm:8:60-8:61  template  'Z' -> (dependent) q=ttarg_mod.cppm:8:48 in=tg::TA@ttarg_mod.cppm:8:69 dep-lookup=type-member
 ttarg_mod.cppm:8:60-8:61  template  'Z' -> tg::A::Z@ttarg_mod.cppm:3:36 spec=tg::TA@ttarg_mod.cppm:8:69
 ttarg_mod.cppm:8:60-8:61  template  'Z' -> tg::B::Z@ttarg_mod.cppm:4:36 spec=tg::TA@ttarg_mod.cppm:8:69
 ttarg_mod.cppm:8:74-8:76  template  'Tm' -> Tm@ttarg_mod.cppm:8:43 in=tg::TA@ttarg_mod.cppm:8:69
 ttarg_mod.cppm:9:48-9:49  nns  'T' -> T@ttarg_mod.cppm:9:17 in=tg::CC@ttarg_mod.cppm:9:71
-ttarg_mod.cppm:9:60-9:61  template  'Z' -> (dependent) q=ttarg_mod.cppm:9:48 in=tg::CC@ttarg_mod.cppm:9:71
+ttarg_mod.cppm:9:60-9:61  template  'Z' -> (dependent) q=ttarg_mod.cppm:9:48 in=tg::CC@ttarg_mod.cppm:9:71 dep-lookup=type-member
 ttarg_mod.cppm:9:60-9:61  template  'Z' -> tg::A::Z@ttarg_mod.cppm:3:36 spec=tg::CC@ttarg_mod.cppm:9:71
 ttarg_mod.cppm:9:60-9:61  template  'Z' -> tg::B::Z@ttarg_mod.cppm:4:36 spec=tg::CC@ttarg_mod.cppm:9:71
 ttarg_mod.cppm:9:83-9:85  template  'Tm' -> Tm@ttarg_mod.cppm:9:43 in=tg::CC@ttarg_mod.cppm:9:71
 ttarg_mod.cppm:10:80-10:81  nns  'T' -> T@ttarg_mod.cppm:10:49 in=tg::lf()::(lambda)::operator()@ttarg_mod.cppm:10:40
-ttarg_mod.cppm:10:92-10:93  template  'Z' -> (dependent) q=ttarg_mod.cppm:10:80 in=tg::lf()::(lambda)::operator()@ttarg_mod.cppm:10:40
+ttarg_mod.cppm:10:92-10:93  template  'Z' -> (dependent) q=ttarg_mod.cppm:10:80 in=tg::lf()::(lambda)::operator()@ttarg_mod.cppm:10:40 dep-lookup=type-member
 ttarg_mod.cppm:10:92-10:93  template  'Z' -> tg::A::Z@ttarg_mod.cppm:3:36 spec=tg::lf()::(lambda)::operator()<tg::A, tg::A::Z>@ttarg_mod.cppm:10:40
 ttarg_mod.cppm:10:92-10:93  template  'Z' -> tg::B::Z@ttarg_mod.cppm:4:36 spec=tg::lf()::(lambda)::operator()<tg::B, tg::B::Z>@ttarg_mod.cppm:10:40
 ttarg_mod.cppm:10:95-10:96  type  'T' -> T@ttarg_mod.cppm:10:49 in=(anonymous)@ttarg_mod.cppm:10:96

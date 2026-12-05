@@ -1,24 +1,24 @@
 11:44-11:45  type  'T' -> T@11:17 in=type_identity_t@11:26
 12:40-12:41  nns  'T' -> T@12:17 in=A1@12:26
-12:43-12:44  type  'X' -> (dependent) q=12:40 in=A1@12:26
+12:43-12:44  type  'X' -> (dependent) q=12:40 in=A1@12:26 dep-lookup=type-member
 12:43-12:44  type  'X' -> S::X@23:9 spec=A1@12:26
 12:43-12:44  type  'X' -> S::X@23:9 key=alias:A1@12:26<S>
 13:38-13:39  type  'T' -> T@13:17 in=AOuter@13:26
 13:35-13:37  template  'A1' -> A1@12:26 in=AOuter@13:26
 15:55-15:56  nns  'T' -> T@15:17 in=HasX@15:28
-15:58-15:59  type  'X' -> (dependent) q=15:55 in=HasX@15:28
+15:58-15:59  type  'X' -> (dependent) q=15:55 in=HasX@15:28 dep-lookup=type-member
 15:58-15:59  type  'X' -> S::X@23:9 spec=HasX@15:28
 15:58-15:59  type  'X' -> S::X@23:9 key=sat:HasX@15:28<S>
 16:30-16:31  type  'U' -> U@16:17 in=DTriv@16:40
 17:16-17:17  type  'V' -> V@16:26 in=DTriv::type@17:9
 19:39-19:40  nns  'U' -> U@19:17 in=DDep@19:52
-19:42-19:43  type  'X' -> (dependent) q=19:39 in=DDep@19:52
+19:42-19:43  type  'X' -> (dependent) q=19:39 in=DDep@19:52 dep-lookup=type-member
 19:42-19:43  type  'X' -> S::X@23:9 spec=DDep@19:52
 19:42-19:43  type  'X' -> S::X@23:9 key=default:DDep@19:52<S>#1
 20:16-20:17  type  'V' -> V@19:26 in=DDep::type@20:9
 30:14-30:15  type  'T' -> T@29:17 in=PTriv@30:8
 30:49-30:50  nns  'T' -> T@29:17 in=PTriv@30:8
-30:52-30:53  type  'X' -> (dependent) q=30:49 in=PTriv@30:8
+30:52-30:53  type  'X' -> (dependent) q=30:49 in=PTriv@30:8 dep-lookup=type-member
 30:52-30:53  type  'X' -> S::X@23:9 key=partial:PTriv@30:8<S, void>
 30:24-30:39  template  'type_identity_t' -> type_identity_t@11:26 in=PTriv@30:8
 30:17-30:23  template  'void_t' -> void_t@10:27 in=PTriv@30:8
@@ -42,14 +42,14 @@
 65:36-65:37  type  'T' -> T@65:17 in=PDefTriv@65:27
 65:61-65:62  type  'T' -> T@65:17 in=PDefTriv@65:27
 65:55-65:60  nns  'DTriv' -> DTriv@16:40 in=PDefTriv@65:27
-65:65-65:69  type  'type' -> (dependent) q=65:55 in=PDefTriv@65:27
+65:65-65:69  type  'type' -> (dependent) q=65:55 in=PDefTriv@65:27 dep-lookup=type-member
 65:65-65:69  type  'type' -> DTriv<S>::type@17:9 key=partial:PDefTriv@65:27<S, void>
 65:39-65:45  template  'void_t' -> void_t@10:27 in=PDefTriv@65:27
 65:27-65:35  spec-target  'PDefTriv' -> PDefTriv@62:41 in=PDefTriv@65:27
 72:35-72:36  type  'T' -> T@72:17 in=PDefDep@72:27
 72:59-72:60  type  'T' -> T@72:17 in=PDefDep@72:27
 72:54-72:58  nns  'DDep' -> DDep@19:52 in=PDefDep@72:27
-72:63-72:67  type  'type' -> (dependent) q=72:54 in=PDefDep@72:27
+72:63-72:67  type  'type' -> (dependent) q=72:54 in=PDefDep@72:27 dep-lookup=type-member
 72:63-72:67  type  'type' -> DDep<S>::type@20:9 key=partial:PDefDep@72:27<S, void>
 72:38-72:44  template  'void_t' -> void_t@10:27 in=PDefDep@72:27
 72:27-72:34  spec-target  'PDefDep' -> PDefDep@69:41 in=PDefDep@72:27

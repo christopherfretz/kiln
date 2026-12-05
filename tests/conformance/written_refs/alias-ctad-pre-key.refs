@@ -4,7 +4,7 @@
 9:32-9:33  type  'T' -> T@9:17 in=(anonymous)@9:33
 9:35-9:36  type  'U' -> U@9:26 in=(anonymous)@9:36
 9:54-9:55  nns  'T' -> T@9:17 in=(anonymous)@9:60
-9:57-9:58  type  'X' -> (dependent) q=9:54 in=(anonymous)@9:60
+9:57-9:58  type  'X' -> (dependent) q=9:54 in=(anonymous)@9:60 dep-lookup=type-member
 9:57-9:58  type  'X' -> n::S::X@6:40 spec=GA5@10:26
 9:38-9:44  template  'void_t' -> void_t@7:27 in=(anonymous)@9:60
 9:68-9:69  type  'T' -> T@9:17 in=<deduction guide for G5>@9:29
@@ -25,7 +25,7 @@
 17:50-17:51  type  'T' -> T@17:16 in=Identity::type@17:43
 18:52-18:53  type  'T' -> T@18:16 in=(anonymous)@18:60
 18:43-18:51  nns  'Identity' -> Identity@17:26 in=(anonymous)@18:60
-18:56-18:60  type  'type' -> (dependent) q=18:43 in=(anonymous)@18:60
+18:56-18:60  type  'type' -> (dependent) q=18:43 in=(anonymous)@18:60 dep-lookup=type-member
 18:56-18:60  type  'type' -> Identity<n::S>::type@17:43 spec=G6<n::S>@18:26
 18:62-18:65  type  'Tag' -> Tag@16:8 in=(anonymous)@18:65
 19:4-19:5  nns  'n' -> n@6:11 in=(anonymous)@19:8 routes=ord(::->n@6:11)
@@ -36,7 +36,7 @@
 19:18-19:20  template  'G6' -> G6@18:26 in=<deduction guide for G6>@19:1
 19:1-19:3  template  'G6' -> G6@18:26 in=<deduction guide for G6>@19:1
 20:43-20:44  nns  'T' -> T@20:16 in=GA6@20:56
-20:46-20:47  type  'X' -> (dependent) q=20:43 in=GA6@20:56
+20:46-20:47  type  'X' -> (dependent) q=20:43 in=GA6@20:56 dep-lookup=type-member
 20:46-20:47  type  'X' -> n::S::X@6:40 spec=GA6@20:56
 20:27-20:33  template  'void_t' -> void_t@7:27 in=GA6@20:56
 20:65-20:66  type  'T' -> T@20:16 in=GA6@20:56

@@ -10,7 +10,7 @@
 26:28-26:29  type  'T' -> T@25:17 in=m@25:24
 26:26-26:27  nns  'D' -> n::D@18:27 q=26:23 in=m@25:24 routes=qual(n@13:11->n::D@18:27)
 26:43-26:44  type  'T' -> T@25:17 in=m@25:24
-26:41-26:42  expr  'w' -> (dependent) q=26:26 in=m@25:24
+26:41-26:42  expr  'w' -> (dependent) q=26:26 in=m@25:24 dep-lookup=type-member
 26:41-26:42  expr  'w' -> n::D<long>::w@19:43 found=n::D<long>::w@19:43 spec=m<long>@25:24
 26:21-26:22  operator  '+' -> (dependent) in=m@25:24 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 26:21-26:22  operator  '+' -> (builtin) spec=m<long>@25:24 how=builtin routes=none

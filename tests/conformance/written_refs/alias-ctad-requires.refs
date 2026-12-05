@@ -1,7 +1,7 @@
 6:26-6:30  base  'Base' -> Base@5:8 in=n::S@6:22
 7:35-7:36  type  'T' -> T@7:17 in=(anonymous)@7:36
 8:49-8:50  nns  'T' -> T@8:17 in=GA3@8:63
-8:52-8:53  type  'X' -> (dependent) q=8:49 in=GA3@8:63
+8:52-8:53  type  'X' -> (dependent) q=8:49 in=GA3@8:63 dep-lookup=type-member
 8:52-8:53  type  'X' -> n::S::X@6:40 spec=<deduction guide for GA3><n::S>@8:57
 8:72-8:73  type  'T' -> T@8:17 in=GA3@8:63
 8:69-8:71  template  'G3' -> G3@7:27 in=GA3@8:63

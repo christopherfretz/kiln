@@ -1,25 +1,25 @@
 25:31-25:32  base  'T' -> T@25:17 in=D@25:27
 25:34-25:35  nns  'T' -> T@25:17 in=D@25:27
-25:37-25:42  base  'inner' -> (dependent) q=25:34 in=D@25:27
+25:37-25:42  base  'inner' -> (dependent) q=25:34 in=D@25:27 dep-lookup=type-member
 25:37-25:42  base  'inner' -> V::inner@16:10 spec=D<V>@25:27
 25:37-25:42  base  'inner' -> W::inner@23:10 spec=D<W>@25:27
 26:9-26:10  nns  'T' -> T@25:17 in=D::type-parameter-0-0@26:12
-26:12-26:13  using-decl  'T' -> (dependent) q=26:9 in=D::type-parameter-0-0@26:12
+26:12-26:13  using-decl  'T' -> (dependent) q=26:9 in=D::type-parameter-0-0@26:12 dep-lookup=type-member
 26:12-26:13  using-decl  'T' -> V::V@12:3 spec=D<V>@25:27
 26:12-26:13  using-decl  'T' -> W::W@19:3 spec=D<W>@25:27
 27:9-27:10  nns  'T' -> T@25:17 in=D::size@27:12
-27:12-27:16  using-decl  'size' -> (dependent) q=27:9 in=D::size@27:12
+27:12-27:16  using-decl  'size' -> (dependent) q=27:9 in=D::size@27:12 dep-lookup=type-member
 27:12-27:16  using-decl  'size' -> V::size@14:7 spec=D<V>@25:27
 27:12-27:16  using-decl  'size' -> W::size@21:7 spec=D<W>@25:27
 28:18-28:19  nns  'T' -> T@25:17 in=D::t@28:21
-28:21-28:22  using-decl  't' -> (dependent) q=28:18 in=D::t@28:21
+28:21-28:22  using-decl  't' -> (dependent) q=28:18 in=D::t@28:21 dep-lookup=type-member
 28:21-28:22  using-decl  't' -> V::t@15:9 spec=D<V>@25:27
 28:21-28:22  using-decl  't' -> W::t@22:9 spec=D<W>@25:27
 29:18-29:19  nns  'T' -> T@25:17 in=D::u@29:28
-29:21-29:26  nns  'inner' -> (dependent) q=29:18 in=D::u@29:28
+29:21-29:26  nns  'inner' -> (dependent) q=29:18 in=D::u@29:28 dep-lookup=type-member
 29:21-29:26  nns  'inner' -> V::inner@16:10 spec=D<V>@25:27
 29:21-29:26  nns  'inner' -> W::inner@23:10 spec=D<W>@25:27
-29:28-29:29  using-decl  'u' -> (dependent) q=29:21 in=D::u@29:28
+29:28-29:29  using-decl  'u' -> (dependent) q=29:21 in=D::u@29:28 dep-lookup=type-member
 29:28-29:29  using-decl  'u' -> V::inner::u@16:24 spec=D<V>@25:27
 29:28-29:29  using-decl  'u' -> W::inner::u@23:24 spec=D<W>@25:27
 30:3-30:4  type  't' -> (dependent) in=D::get@30:5
@@ -39,14 +39,14 @@
 34:31-34:32  base  'D' -> D@25:27 in=E@34:27
 35:11-35:12  type  'T' -> T@34:17 in=E::size@35:15
 35:9-35:10  nns  'D' -> D@25:27 in=E::size@35:15
-35:15-35:19  using-decl  'size' -> (dependent) q=35:9 in=E::size@35:15
+35:15-35:19  using-decl  'size' -> (dependent) q=35:9 in=E::size@35:15 dep-lookup=type-member
 35:15-35:19  using-decl  'size' -> V::size@14:7 spec=E<V>@34:27 naming=D<V>@25:27
 36:29-36:33  expr  'size' -> (dependent) in=E::more@36:7 def=1+base+using
 36:29-36:33  expr  'size' def=E::size@35:15
 36:29-36:33  expr  'size' -> V::size@14:7 found=E<V>::size@35:15 spec=E<V>::more@36:7
 40:38-40:40  base  'Ts' -> Ts@40:20 in=Over@40:31
 41:9-41:11  nns  'Ts' -> Ts@40:20 in=Over::operator()@41:13
-41:13-41:23  using-decl  'operator()' -> (dependent) q=41:9 in=Over::operator()@41:13
+41:13-41:23  using-decl  'operator()' -> (dependent) q=41:9 in=Over::operator()@41:13 dep-lookup=type-member
 41:13-41:23  using-decl  'operator()' -> F1::operator()@38:18 spec=Over<F1, F2>@40:31
 41:13-41:23  using-decl  'operator()' -> F2::operator()@39:18 spec=Over<F1, F2>@40:31
 44:5-44:6  type  'V' -> V@11:8 in=a@44:8

@@ -66,7 +66,7 @@
 72:22-72:24  expr  'Ts' -> Ts@71:20 in=constrained_fn@73:5
 72:40-72:42  type  'Ts' -> Ts@71:20 in=constrained_fn@73:5
 72:35-72:39  nns  'Pred' -> Pred@68:27 in=constrained_fn@73:5
-72:45-72:50  expr  'value' -> (dependent) q=72:35 in=constrained_fn@73:5
+72:45-72:50  expr  'value' -> (dependent) q=72:35 in=constrained_fn@73:5 dep-lookup=type-member
 72:45-72:50  expr  'value' -> Pred<int>::value@69:25 spec=constrained_fn@73:5
 72:51-72:53  operator  '&&' -> (dependent) in=constrained_fn@73:5 search=operator&&:unqualified+per-instantiation(member,adl) def=0+adl
 72:51-72:53  operator  '&&' -> (builtin) spec=constrained_fn@73:5 how=builtin routes=none

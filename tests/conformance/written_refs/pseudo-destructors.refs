@@ -29,11 +29,11 @@
 28:7-28:8  type  'T' -> T@26:17 tilde=28:6 in=dependent@26:25
 33:43-33:44  type  'T' -> T@33:17 in=t@33:51
 33:41-33:42  nns  'W' -> W@30:27 in=t@33:51
-33:47-33:49  type  'In' -> (dependent) q=33:41 in=t@33:51
+33:47-33:49  type  'In' -> (dependent) q=33:41 in=t@33:51 dep-lookup=type-member
 33:56-33:57  expr  't' -> t@33:51 in=scoped@33:25
 33:61-33:62  type  'T' -> T@33:17 in=scoped@33:25
 33:59-33:60  nns  'W' -> W@30:27 in=scoped@33:25
-33:65-33:67  type  'In' -> (dependent) q=33:59 in=scoped@33:25
-33:70-33:72  type  'In' -> (dependent) q=33:59 tilde=33:69 in=scoped@33:25
+33:65-33:67  type  'In' -> (dependent) q=33:59 in=scoped@33:25 dep-lookup=type-member
+33:70-33:72  type  'In' -> (dependent) q=33:59 tilde=33:69 in=scoped@33:25 dep-lookup=type-member
 34:20-34:29  expr  'dependent' -> dependent<int>@26:25 found=dependent@26:25 in=use@34:6 adl-ns= routes=ord(::->dependent@26:25)
 34:30-34:31  expr  'p' -> p@34:15 in=use@34:6

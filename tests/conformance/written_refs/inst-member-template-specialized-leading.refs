@@ -1,21 +1,21 @@
 13:39-13:40  nns  'U' -> U@13:18 in=C::mt@13:75
-13:42-13:43  type  'Z' -> (dependent) q=13:39 in=C::mt@13:75
+13:42-13:43  type  'Z' -> (dependent) q=13:39 in=C::mt@13:75 dep-lookup=type-member
 13:42-13:43  type  'Z' -> In2::Z@10:20 spec=C<Input>::mt<In2>@16:58
 13:54-13:55  nns  'U' -> U@13:18 in=C::mt@13:75
-13:57-13:58  type  'Z' -> (dependent) q=13:54 in=C::mt@13:75
+13:57-13:58  type  'Z' -> (dependent) q=13:54 in=C::mt@13:75 dep-lookup=type-member
 13:57-13:58  type  'Z' -> In2::Z@10:20 spec=C<Input>::mt<In2>@16:58
 13:69-13:70  nns  'U' -> U@13:18 in=C::mt@13:75
-13:72-13:73  type  'Z' -> (dependent) q=13:69 in=C::mt@13:75
+13:72-13:73  type  'Z' -> (dependent) q=13:69 in=C::mt@13:75 dep-lookup=type-member
 13:72-13:73  type  'Z' -> In2::Z@10:20 spec=C<Input>::mt<In2>@16:58
 13:28-13:29  template  'P' -> P@7:44 in=C::mt@13:75
 16:12-16:13  nns  'U' -> U@15:27 in=C<Input>::mt@16:58
-16:15-16:16  type  'Z' -> (dependent) q=16:12 in=C<Input>::mt@16:58
+16:15-16:16  type  'Z' -> (dependent) q=16:12 in=C<Input>::mt@16:58 dep-lookup=type-member
 16:15-16:16  type  'Z' -> In2::Z@10:20 spec=C<Input>::mt<In2>@16:58
 16:27-16:28  nns  'U' -> U@15:27 in=C<Input>::mt@16:58
-16:30-16:31  type  'Z' -> (dependent) q=16:27 in=C<Input>::mt@16:58
+16:30-16:31  type  'Z' -> (dependent) q=16:27 in=C<Input>::mt@16:58 dep-lookup=type-member
 16:30-16:31  type  'Z' -> In2::Z@10:20 spec=C<Input>::mt<In2>@16:58
 16:42-16:43  nns  'U' -> U@15:27 in=C<Input>::mt@16:58
-16:45-16:46  type  'Z' -> (dependent) q=16:42 in=C<Input>::mt@16:58
+16:45-16:46  type  'Z' -> (dependent) q=16:42 in=C<Input>::mt@16:58 dep-lookup=type-member
 16:45-16:46  type  'Z' -> In2::Z@10:20 spec=C<Input>::mt<In2>@16:58
 16:1-16:2  template  'P' -> P@7:44 in=C<Input>::mt@16:58
 16:50-16:55  type  'Input' -> Input@9:8 in=C<Input>::mt@16:58
@@ -26,17 +26,17 @@
 17:25-17:28  type  'In2' -> In2@10:8 in=u@17:6
 17:22-17:24  expr  'mt' -> C<Input>::mt<In2>@16:58 found=C<Input>::mt@16:58 q=17:12 in=u@17:6
 20:40-20:41  nns  'U' -> U@20:18 in=E::mt@20:61
-20:43-20:44  type  'Z' -> (dependent) q=20:40 in=E::mt@20:61
+20:43-20:44  type  'Z' -> (dependent) q=20:40 in=E::mt@20:61 dep-lookup=type-member
 20:43-20:44  type  'Z' -> In2::Z@10:20 spec=E<Input>::mt<In2>@23:44
 20:55-20:56  nns  'U' -> U@20:18 in=E::mt@20:61
-20:58-20:59  type  'Z' -> (dependent) q=20:55 in=E::mt@20:61
+20:58-20:59  type  'Z' -> (dependent) q=20:55 in=E::mt@20:61 dep-lookup=type-member
 20:58-20:59  type  'Z' -> In2::Z@10:20 spec=E<Input>::mt<In2>@23:44
 20:28-20:30  template  'P2' -> P2@8:35 in=E::mt@20:61
 23:13-23:14  nns  'U' -> U@22:27 in=E<Input>::mt@23:44
-23:16-23:17  type  'Z' -> (dependent) q=23:13 in=E<Input>::mt@23:44
+23:16-23:17  type  'Z' -> (dependent) q=23:13 in=E<Input>::mt@23:44 dep-lookup=type-member
 23:16-23:17  type  'Z' -> In2::Z@10:20 spec=E<Input>::mt<In2>@23:44
 23:28-23:29  nns  'U' -> U@22:27 in=E<Input>::mt@23:44
-23:31-23:32  type  'Z' -> (dependent) q=23:28 in=E<Input>::mt@23:44
+23:31-23:32  type  'Z' -> (dependent) q=23:28 in=E<Input>::mt@23:44 dep-lookup=type-member
 23:31-23:32  type  'Z' -> In2::Z@10:20 spec=E<Input>::mt<In2>@23:44
 23:1-23:3  template  'P2' -> P2@8:35 in=E<Input>::mt@23:44
 23:36-23:41  type  'Input' -> Input@9:8 in=E<Input>::mt@23:44
@@ -47,20 +47,20 @@
 24:26-24:29  type  'In2' -> In2@10:8 in=u2@24:6
 24:23-24:25  expr  'mt' -> E<Input>::mt<In2>@23:44 found=E<Input>::mt@23:44 q=24:13 in=u2@24:6
 28:41-28:42  nns  'V' -> V@28:20 in=Outer::In::f@28:77
-28:44-28:45  type  'Z' -> (dependent) q=28:41 in=Outer::In::f@28:77
+28:44-28:45  type  'Z' -> (dependent) q=28:41 in=Outer::In::f@28:77 dep-lookup=type-member
 28:44-28:45  type  'Z' -> Input::Z@9:22 spec=Outer<Input>::In<In2>::f<Input>@32:63
 28:56-28:57  nns  'U' -> U@27:18 in=Outer::In::f@28:77
-28:59-28:60  type  'Z' -> (dependent) q=28:56 in=Outer::In::f@28:77
+28:59-28:60  type  'Z' -> (dependent) q=28:56 in=Outer::In::f@28:77 dep-lookup=type-member
 28:59-28:60  type  'Z' -> In2::Z@10:20 spec=Outer<Input>::In<In2>@27:28
 28:71-28:72  nns  'V' -> V@28:20 in=Outer::In::f@28:77
-28:74-28:75  type  'Z' -> (dependent) q=28:71 in=Outer::In::f@28:77
+28:74-28:75  type  'Z' -> (dependent) q=28:71 in=Outer::In::f@28:77 dep-lookup=type-member
 28:74-28:75  type  'Z' -> Input::Z@9:22 spec=Outer<Input>::In<In2>::f<Input>@32:63
 28:30-28:31  template  'P' -> P@7:44 in=Outer::In::f@28:77
 32:12-32:13  nns  'V' -> V@31:38 in=Outer<Input>::In<In2>::f@32:63
-32:15-32:16  type  'Z' -> (dependent) q=32:12 in=Outer<Input>::In<In2>::f@32:63
+32:15-32:16  type  'Z' -> (dependent) q=32:12 in=Outer<Input>::In<In2>::f@32:63 dep-lookup=type-member
 32:15-32:16  type  'Z' -> Input::Z@9:22 spec=Outer<Input>::In<In2>::f<Input>@32:63
 32:34-32:35  nns  'V' -> V@31:38 in=Outer<Input>::In<In2>::f@32:63
-32:37-32:38  type  'Z' -> (dependent) q=32:34 in=Outer<Input>::In<In2>::f@32:63
+32:37-32:38  type  'Z' -> (dependent) q=32:34 in=Outer<Input>::In<In2>::f@32:63 dep-lookup=type-member
 32:37-32:38  type  'Z' -> Input::Z@9:22 spec=Outer<Input>::In<In2>::f<Input>@32:63
 32:1-32:2  template  'P' -> P@7:44 in=Outer<Input>::In<In2>::f@32:63
 32:46-32:51  type  'Input' -> Input@9:8 in=Outer<Input>::In<In2>::f@32:63

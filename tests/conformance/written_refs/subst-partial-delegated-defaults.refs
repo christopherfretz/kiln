@@ -3,7 +3,7 @@
 17:56-17:57  designator  'a' -> (dependent) in=Designator@17:26
 17:56-17:57  designator  'a' -> Agg::a@7:18 key=partial:Designator@17:26<n::S, void>
 17:60-17:61  nns  'T' -> T@17:16 in=Designator@17:26
-17:63-17:64  expr  'k' -> (dependent) q=17:60 in=Designator@17:26
+17:63-17:64  expr  'k' -> (dependent) q=17:60 in=Designator@17:26 dep-lookup=type-member
 17:63-17:64  expr  'k' -> n::S::k@10:24 key=partial:Designator@17:26<n::S, void>
 17:40-17:41  template  'V' -> V@6:26 in=Designator@17:26
 17:26-17:36  spec-target  'Designator' -> Designator@16:40 in=Designator@17:26
@@ -13,23 +13,23 @@
 20:44-20:46  template  'TT' -> TT@20:32 in=FD@20:60
 22:42-22:43  type  'T' -> T@22:16 in=TemplateDefault@22:26
 22:57-22:58  nns  'T' -> T@22:16 in=TemplateDefault@22:26
-22:60-22:61  nns  'X' -> (dependent) q=22:57 in=TemplateDefault@22:26
+22:60-22:61  nns  'X' -> (dependent) q=22:57 in=TemplateDefault@22:26 dep-lookup=type-member
 22:60-22:61  nns  'X' -> n::S::X@12:10 key=partial:TemplateDefault@22:26<n::S, void>
-22:72-22:73  template  'Z' -> (dependent) q=22:60 in=TemplateDefault@22:26
+22:72-22:73  template  'Z' -> (dependent) q=22:60 in=TemplateDefault@22:26 dep-lookup=type-member
 22:72-22:73  template  'Z' -> n::S::X::Z@12:37 key=partial:TemplateDefault@22:26<n::S, void>
 22:54-22:56  nns  'FD' -> FD@20:60 in=TemplateDefault@22:26
-22:76-22:80  type  'type' -> (dependent) q=22:54 in=TemplateDefault@22:26
+22:76-22:80  type  'type' -> (dependent) q=22:54 in=TemplateDefault@22:26 dep-lookup=type-member
 22:76-22:80  type  'type' -> FD<n::S::X::Z>::type@20:71 key=partial:TemplateDefault@22:26<n::S, void>
 22:26-22:41  spec-target  'TemplateDefault' -> TemplateDefault@21:40 in=TemplateDefault@22:26
 23:17-23:18  nns  'n' -> n@8:11 in=template_default@23:23 routes=ord(::->n@8:11)
 23:20-23:21  type  'S' -> n::S@9:8 q=23:17 in=template_default@23:23 routes=qual(n@8:11->n::S@9:8)
 23:1-23:16  template  'TemplateDefault' -> TemplateDefault@21:40 in=template_default@23:23
 26:49-26:50  nns  'U' -> U@26:16 in=A@26:25
-26:52-26:53  type  'X' -> (dependent) q=26:49 in=A@26:25
+26:52-26:53  type  'X' -> (dependent) q=26:49 in=A@26:25 dep-lookup=type-member
 26:52-26:53  type  'X' -> n::S::X@12:10 spec=A@26:25
 26:52-26:53  type  'X' -> n::S::X@12:10 key=alias:A@26:25<n::S>
 26:38-26:39  nns  'F' -> F@25:24 in=A@26:25
-26:56-26:60  type  'type' -> (dependent) q=26:38 in=A@26:25
+26:56-26:60  type  'type' -> (dependent) q=26:38 in=A@26:25 dep-lookup=type-member
 26:56-26:60  type  'type' -> F<n::S::X>::type@25:34 spec=A@26:25
 26:56-26:60  type  'type' -> F<n::S::X>::type@25:34 key=alias:A@26:25<n::S>
 28:32-28:33  type  'T' -> T@28:16 in=Alias@28:26
@@ -45,20 +45,20 @@
 33:67-33:68  expr  'B' -> B@33:15 in=EnableIf@33:40
 33:70-33:71  type  'T' -> T@33:24 in=EnableIf@33:40
 33:60-33:66  nns  'Enable' -> Enable@31:39 in=EnableIf@33:40
-33:74-33:78  type  'type' -> (dependent) q=33:60 in=EnableIf@33:40
+33:74-33:78  type  'type' -> (dependent) q=33:60 in=EnableIf@33:40 dep-lookup=type-member
 33:74-33:78  type  'type' -> Enable<true>::type@32:50 spec=EnableIf@33:40
 33:74-33:78  type  'type' -> Enable<true>::type@32:50 key=alias:EnableIf@33:40<true, void>
 36:52-36:56  nns  'Flag' -> Flag@36:16 in=Choose@37:8
-36:58-36:63  expr  'value' -> (dependent) q=36:52 in=Choose@37:8
+36:58-36:63  expr  'value' -> (dependent) q=36:52 in=Choose@37:8 dep-lookup=type-member
 36:58-36:63  expr  'value' -> n::S::value@11:25 spec=Choose@37:8
 36:58-36:63  expr  'value' -> n::S::value@11:25 key=default:Choose@37:8<n::S>#1
 36:39-36:45  nns  'Enable' -> Enable@31:39 in=Choose@37:8
-36:67-36:71  type  'type' -> (dependent) q=36:39 in=Choose@37:8
+36:67-36:71  type  'type' -> (dependent) q=36:39 in=Choose@37:8 dep-lookup=type-member
 36:67-36:71  type  'type' -> Enable<true>::type@32:50 spec=Choose@37:8
 36:67-36:71  type  'type' -> Enable<true>::type@32:50 key=default:Choose@37:8<n::S>#1
 38:58-38:62  type  'Flag' -> Flag@38:16 in=Disjunction@38:28
 38:51-38:57  nns  'Choose' -> Choose@37:8 in=Disjunction@38:28
-38:65-38:69  type  'type' -> (dependent) q=38:51 in=Disjunction@38:28
+38:65-38:69  type  'type' -> (dependent) q=38:51 in=Disjunction@38:28 dep-lookup=type-member
 38:65-38:69  type  'type' -> Choose<n::S>::type@37:23 spec=Disjunction@38:28
 38:65-38:69  type  'type' -> Choose<n::S>::type@37:23 key=alias:Disjunction@38:28<n::S>
 40:43-40:44  type  'T' -> T@40:16 in=CheckDisjunction@40:26
@@ -69,7 +69,7 @@
 41:21-41:22  type  'S' -> n::S@9:8 q=41:18 in=disjunction@41:24 routes=qual(n@8:11->n::S@9:8)
 41:1-41:17  template  'CheckDisjunction' -> CheckDisjunction@39:40 in=disjunction@41:24
 44:43-44:44  nns  'T' -> T@44:16 in=Member@44:25
-44:46-44:47  type  'X' -> (dependent) q=44:43 in=Member@44:25
+44:46-44:47  type  'X' -> (dependent) q=44:43 in=Member@44:25 dep-lookup=type-member
 44:46-44:47  type  'X' -> n::S::X@12:10 spec=Member@44:25
 44:46-44:47  type  'X' -> n::S::X@12:10 key=alias:Member@44:25<n::S>
 45:60-45:66  template  'Member' -> Member@44:25 in=Detector@45:75
@@ -84,7 +84,7 @@
 47:1-47:9  template  'Detector' -> Detector@45:75 in=detector@47:16
 51:41-51:42  type  'T' -> T@51:16 in=FormatProvider@51:26
 51:59-51:60  nns  'T' -> T@51:16 in=FormatProvider@51:26
-51:62-51:67  expr  'value' -> (dependent) q=51:59 in=FormatProvider@51:26
+51:62-51:67  expr  'value' -> (dependent) q=51:59 in=FormatProvider@51:26 dep-lookup=type-member
 51:62-51:67  expr  'value' -> n::S::value@11:25 key=partial:FormatProvider@51:26<n::S, void>
 51:44-51:52  template  'EnableIf' -> EnableIf@33:40 in=FormatProvider@51:26
 51:26-51:40  spec-target  'FormatProvider' -> FormatProvider@50:40 in=FormatProvider@51:26
@@ -92,7 +92,7 @@
 52:19-52:20  type  'S' -> n::S@9:8 q=52:16 in=formatter@52:22 routes=qual(n@8:11->n::S@9:8)
 52:1-52:15  template  'FormatProvider' -> FormatProvider@50:40 in=formatter@52:22
 55:45-55:46  nns  'T' -> T@55:16 in=AddConst@55:25
-55:48-55:49  type  'X' -> (dependent) q=55:45 in=AddConst@55:25
+55:48-55:49  type  'X' -> (dependent) q=55:45 in=AddConst@55:25 dep-lookup=type-member
 55:48-55:49  type  'X' -> n::S::X@12:10 spec=AddConst@55:25
 55:48-55:49  type  'X' -> n::S::X@12:10 key=alias:AddConst@55:25<n::S>
 57:41-57:42  type  'T' -> T@57:16 in=ThroughPointer@57:26
@@ -104,7 +104,7 @@
 58:19-58:20  type  'S' -> n::S@9:8 q=58:16 in=pointer@58:23 routes=qual(n@8:11->n::S@9:8)
 58:1-58:15  template  'ThroughPointer' -> ThroughPointer@56:40 in=pointer@58:23
 61:36-61:37  nns  'T' -> T@61:16 in=Ptr@61:49
-61:39-61:40  type  'X' -> (dependent) q=61:36 in=Ptr@61:49
+61:39-61:40  type  'X' -> (dependent) q=61:36 in=Ptr@61:49 dep-lookup=type-member
 61:39-61:40  type  'X' -> n::S::X@12:10 spec=Ptr@61:49
 61:39-61:40  type  'X' -> n::S::X@12:10 key=default:Ptr@61:49<n::S>#1
 62:35-62:38  redecl  'Ptr' -> Ptr@61:49 in=Ptr@62:35

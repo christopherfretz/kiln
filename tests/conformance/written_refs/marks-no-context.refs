@@ -4,7 +4,7 @@
 9:42-9:43  expr  't' -> t@9:30 in=dep@9:24 mark=@9:24
 9:44-9:45  member  'm' -> (dependent) in=dep@9:24 mark=none
 9:48-9:49  nns  'T' -> T@9:17 in=dep@9:24 mark=@9:24
-9:51-9:52  expr  'n' -> (dependent) q=9:48 in=dep@9:24 mark=none
+9:51-9:52  expr  'n' -> (dependent) q=9:48 in=dep@9:24 dep-lookup=type-member mark=none
 9:46-9:47  operator  '+' -> (dependent) in=dep@9:24 search=operator+:unqualified+per-instantiation(member,adl) mark=@9:24 def=0+adl
 11:8-11:12  label  'done' -> done@12:1 in=lab@10:5 mark=none
 15:1-15:2  type  'P' -> P@8:8 in=p@15:3 mark=@12:1

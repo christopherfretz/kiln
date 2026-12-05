@@ -1,7 +1,7 @@
 19:35-19:37  type  'Ts' -> Ts@19:20 in=P@19:31
 19:33-19:34  template  'L' -> L@9:28 in=P@19:31
 19:59-19:61  nns  'Ts' -> Ts@19:20 in=P@19:31
-19:63-19:64  type  'X' -> (dependent) q=19:59 in=P@19:31
+19:63-19:64  type  'X' -> (dependent) q=19:59 in=P@19:31 dep-lookup=type-member
 19:63-19:64  type  'X' -> A::X@11:9 key=partial:P@19:31<L<A, A>, void>
 19:63-19:64  type  'X' -> A::X@11:9 key=partial:P@19:31<L<A, B>, void>
 19:63-19:64  type  'X' -> A::X@11:9 key=partial:P@19:31<L<A>, void>
