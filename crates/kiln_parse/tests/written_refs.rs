@@ -1905,6 +1905,63 @@ fn accepted_dependent_values_keep_partial_and_default_misses() {
 
 /// [temp.alias]/2, WP-4482. The keyed root keeps the alias's own
 /// decltype expression and resolves it with canonical arguments.
+
+#[test]
+fn dependent_construction_misses_are_reachable_from_callers() {
+    use kiln_ast::written_refs::{SubstKind, SubstOutcome};
+
+    let source = include_str!(
+        "../../../tests/conformance/written_refs/Inputs/constraint-dependent-construction.h"
+    );
+    for compat in [19, 22] {
+        for (proof, outcome) in
+            [("", SubstOutcome::Unsatisfied), ("#define PROOF\n", SubstOutcome::Substituted)]
+        {
+            for warm in ["", "#define WARM\n"] {
+                with_keys_in_compat(&format!("{proof}{warm}{source}"), compat, |ast, _| {
+                    let refs = &ast.written_refs;
+                    let mut checked = 0;
+                    let mut stable = 0;
+                    for (id, key) in
+                        refs.subst_keys().filter(|(_, key)| key.kind == SubstKind::Satisfaction)
+                    {
+                        let Some(name) = ast.decls.get(key.template).name().as_ident() else {
+                            continue;
+                        };
+                        let name = ast.symbols().as_str(name);
+                        let misses = match name {
+                            "StableInit" | "UnevaluatedInit" => {
+                                assert_eq!(key.unaccounted(), Some(0), "{name}");
+                                assert_eq!(refs.subst_misses(id), 0, "{name}");
+                                stable += 1;
+                                continue;
+                            }
+                            "Nest" => 2,
+                            "Init" | "Body" | "Aggr" | "Dmi" | "Closure" => 1,
+                            _ => continue,
+                        };
+                        let [edge] = refs.subst_delegations(id) else {
+                            panic!("expected one constraint delegation for {name}");
+                        };
+                        let target = refs.subst_delegation_key(*edge).expect("constraint key");
+                        assert!(refs.is_delegation_linked(ast, *edge));
+                        assert_eq!(key.unaccounted(), Some(0), "{name}");
+                        assert_eq!(refs.subst_key(target).outcome, outcome, "{name}");
+                        assert_eq!(refs.subst_key(target).unaccounted(), Some(misses), "{name}");
+                        assert_eq!(refs.subst_misses(target), misses, "{name}");
+                        checked += 1;
+                    }
+                    assert_eq!(checked, 6);
+                    assert_eq!(stable, 2);
+                });
+            }
+        }
+    }
+}
+
+/// [temp.alias]/2, WP-4482. The keyed root keeps the alias's own
+/// decltype expression and resolves it with canonical arguments.
+
 #[test]
 fn alias_key_root_uses_canonical_arguments_and_keeps_pattern_sugar() {
     use kiln_ast::types::{PrintOptions, TypeView, print_type};

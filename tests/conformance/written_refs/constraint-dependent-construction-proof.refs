@@ -1,0 +1,164 @@
+constraint-dependent-construction.h:2:45-2:46  type  'T' -> T@constraint-dependent-construction.h:2:16 in=HasBar@constraint-dependent-construction.h:2:27
+constraint-dependent-construction.h:2:52-2:55  expr  'bar' -> (dependent) in=HasBar@constraint-dependent-construction.h:2:27 def=0+adl
+constraint-dependent-construction.h:2:52-2:55  expr  'bar' -> N::bar@constraint-dependent-construction.h:30:20 spec=HasBar@constraint-dependent-construction.h:2:27 how=adl adl-ns=N@constraint-dependent-construction.h:1:11 adl-cls=N::X@constraint-dependent-construction.h:1:22 adl-bring=N@constraint-dependent-construction.h:1:11<-N::X@constraint-dependent-construction.h:1:22 routes=adl-ns(N@constraint-dependent-construction.h:1:11->N::bar@constraint-dependent-construction.h:30:20)
+constraint-dependent-construction.h:2:52-2:55  expr  'bar' -> N::bar@constraint-dependent-construction.h:30:20 key=sat:HasBar@constraint-dependent-construction.h:2:27<N::X> how=adl adl-ns=N@constraint-dependent-construction.h:1:11 adl-cls=N::X@constraint-dependent-construction.h:1:22 adl-bring=N@constraint-dependent-construction.h:1:11<-N::X@constraint-dependent-construction.h:1:22 routes=adl-ns(N@constraint-dependent-construction.h:1:11->N::bar@constraint-dependent-construction.h:30:20)
+constraint-dependent-construction.h:2:56-2:57  expr  't' -> t@constraint-dependent-construction.h:2:47 in=HasBar@constraint-dependent-construction.h:2:27
+constraint-dependent-construction.h:6:29-6:30  mem-init  'b' -> Initialized::b@constraint-dependent-construction.h:5:8 in=Initialized::Initialized<T>@constraint-dependent-construction.h:6:13 would-be-dep
+constraint-dependent-construction.h:6:38-6:39  type  'T' -> T@constraint-dependent-construction.h:4:16 in=Initialized::Initialized<T>@constraint-dependent-construction.h:6:13
+constraint-dependent-construction.h:6:31-6:37  concept  'HasBar' -> HasBar@constraint-dependent-construction.h:2:27 in=Initialized::Initialized<T>@constraint-dependent-construction.h:6:13
+constraint-dependent-construction.h:10:26-10:27  expr  'b' -> Assigned::b@constraint-dependent-construction.h:9:8 in=Assigned::Assigned<T>@constraint-dependent-construction.h:10:13 would-be-dep
+constraint-dependent-construction.h:10:37-10:38  type  'T' -> T@constraint-dependent-construction.h:8:16 in=Assigned::Assigned<T>@constraint-dependent-construction.h:10:13
+constraint-dependent-construction.h:10:30-10:36  concept  'HasBar' -> HasBar@constraint-dependent-construction.h:2:27 in=Assigned::Assigned<T>@constraint-dependent-construction.h:10:13
+constraint-dependent-construction.h:12:54-12:55  type  'T' -> T@constraint-dependent-construction.h:12:16 in=Aggregate::b@constraint-dependent-construction.h:12:43
+constraint-dependent-construction.h:12:47-12:53  concept  'HasBar' -> HasBar@constraint-dependent-construction.h:2:27 in=Aggregate::b@constraint-dependent-construction.h:12:43
+constraint-dependent-construction.h:14:19-14:20  type  'T' -> T@constraint-dependent-construction.h:13:16 in=Defaulted::b@constraint-dependent-construction.h:14:8
+constraint-dependent-construction.h:14:12-14:18  concept  'HasBar' -> HasBar@constraint-dependent-construction.h:2:27 in=Defaulted::b@constraint-dependent-construction.h:14:8
+constraint-dependent-construction.h:19:38-19:39  type  'T' -> T@constraint-dependent-construction.h:19:18 in=(anonymous)@constraint-dependent-construction.h:19:39
+constraint-dependent-construction.h:19:43-19:44  mem-init  'b' -> Nested::b@constraint-dependent-construction.h:18:8 in=Nested::Nested@constraint-dependent-construction.h:19:31
+constraint-dependent-construction.h:19:45-19:46  type  'T' -> T@constraint-dependent-construction.h:19:18 in=Nested::Nested@constraint-dependent-construction.h:19:31
+constraint-dependent-construction.h:19:49-19:50  member  'b' -> (dependent) in=Nested::Nested@constraint-dependent-construction.h:19:31
+constraint-dependent-construction.h:19:49-19:50  member  'b' -> Initialized<N::X>::b@constraint-dependent-construction.h:5:8 spec=Nested::Nested<Initialized<N::X>>@constraint-dependent-construction.h:19:31
+constraint-dependent-construction.h:22:41-22:42  type  'T' -> T@constraint-dependent-construction.h:22:16 in=ctor_init@constraint-dependent-construction.h:22:53
+constraint-dependent-construction.h:22:29-22:40  template  'Initialized' -> Initialized@constraint-dependent-construction.h:4:26 in=ctor_init@constraint-dependent-construction.h:22:53
+constraint-dependent-construction.h:22:46-22:47  member  'b' -> (dependent) in=ctor_init@constraint-dependent-construction.h:22:53
+constraint-dependent-construction.h:22:46-22:47  member  'b' -> Initialized<N::X>::b@constraint-dependent-construction.h:5:8 spec=ctor_init@constraint-dependent-construction.h:22:53
+constraint-dependent-construction.h:22:46-22:47  member  'b' -> Initialized<N::X>::b@constraint-dependent-construction.h:5:8 key=sat:ctor_init@constraint-dependent-construction.h:22:53<N::X>
+constraint-dependent-construction.h:22:63-22:64  type  'T' -> T@constraint-dependent-construction.h:22:16 in=(anonymous)@constraint-dependent-construction.h:22:64
+constraint-dependent-construction.h:23:38-23:39  type  'T' -> T@constraint-dependent-construction.h:23:16 in=ctor_body@constraint-dependent-construction.h:23:50
+constraint-dependent-construction.h:23:29-23:37  template  'Assigned' -> Assigned@constraint-dependent-construction.h:8:26 in=ctor_body@constraint-dependent-construction.h:23:50
+constraint-dependent-construction.h:23:43-23:44  member  'b' -> (dependent) in=ctor_body@constraint-dependent-construction.h:23:50
+constraint-dependent-construction.h:23:43-23:44  member  'b' -> Assigned<N::X>::b@constraint-dependent-construction.h:9:8 spec=ctor_body@constraint-dependent-construction.h:23:50
+constraint-dependent-construction.h:23:43-23:44  member  'b' -> Assigned<N::X>::b@constraint-dependent-construction.h:9:8 key=sat:ctor_body@constraint-dependent-construction.h:23:50<N::X>
+constraint-dependent-construction.h:23:60-23:61  type  'T' -> T@constraint-dependent-construction.h:23:16 in=(anonymous)@constraint-dependent-construction.h:23:61
+constraint-dependent-construction.h:24:39-24:40  type  'T' -> T@constraint-dependent-construction.h:24:16 in=aggregate@constraint-dependent-construction.h:24:51
+constraint-dependent-construction.h:24:29-24:38  template  'Aggregate' -> Aggregate@constraint-dependent-construction.h:12:26 in=aggregate@constraint-dependent-construction.h:24:51
+constraint-dependent-construction.h:24:44-24:45  member  'b' -> (dependent) in=aggregate@constraint-dependent-construction.h:24:51
+constraint-dependent-construction.h:24:44-24:45  member  'b' -> Aggregate<N::X>::b@constraint-dependent-construction.h:12:43 spec=aggregate@constraint-dependent-construction.h:24:51
+constraint-dependent-construction.h:24:44-24:45  member  'b' -> Aggregate<N::X>::b@constraint-dependent-construction.h:12:43 key=sat:aggregate@constraint-dependent-construction.h:24:51<N::X>
+constraint-dependent-construction.h:24:61-24:62  type  'T' -> T@constraint-dependent-construction.h:24:16 in=(anonymous)@constraint-dependent-construction.h:24:62
+constraint-dependent-construction.h:25:39-25:40  type  'T' -> T@constraint-dependent-construction.h:25:16 in=ctor_default@constraint-dependent-construction.h:25:51
+constraint-dependent-construction.h:25:29-25:38  template  'Defaulted' -> Defaulted@constraint-dependent-construction.h:13:26 in=ctor_default@constraint-dependent-construction.h:25:51
+constraint-dependent-construction.h:25:44-25:45  member  'b' -> (dependent) in=ctor_default@constraint-dependent-construction.h:25:51
+constraint-dependent-construction.h:25:44-25:45  member  'b' -> Defaulted<N::X>::b@constraint-dependent-construction.h:14:8 spec=ctor_default@constraint-dependent-construction.h:25:51
+constraint-dependent-construction.h:25:44-25:45  member  'b' -> Defaulted<N::X>::b@constraint-dependent-construction.h:14:8 key=sat:ctor_default@constraint-dependent-construction.h:25:51<N::X>
+constraint-dependent-construction.h:25:64-25:65  type  'T' -> T@constraint-dependent-construction.h:25:16 in=(anonymous)@constraint-dependent-construction.h:25:65
+constraint-dependent-construction.h:26:29-26:35  type  'Nested' -> Nested@constraint-dependent-construction.h:17:8 in=nested@constraint-dependent-construction.h:26:61
+constraint-dependent-construction.h:26:48-26:49  type  'T' -> T@constraint-dependent-construction.h:26:16 in=nested@constraint-dependent-construction.h:26:61
+constraint-dependent-construction.h:26:36-26:47  template  'Initialized' -> Initialized@constraint-dependent-construction.h:4:26 in=nested@constraint-dependent-construction.h:26:61
+constraint-dependent-construction.h:26:54-26:55  member  'b' -> Nested::b@constraint-dependent-construction.h:18:8 in=nested@constraint-dependent-construction.h:26:61
+constraint-dependent-construction.h:26:68-26:69  type  'T' -> T@constraint-dependent-construction.h:26:16 in=(anonymous)@constraint-dependent-construction.h:26:69
+constraint-dependent-construction.h:27:48-27:49  type  'T' -> T@constraint-dependent-construction.h:27:16 in=(lambda)::operator()@constraint-dependent-construction.h:27:29
+constraint-dependent-construction.h:27:41-27:47  concept  'HasBar' -> HasBar@constraint-dependent-construction.h:2:27 in=(lambda)::operator()@constraint-dependent-construction.h:27:29
+constraint-dependent-construction.h:27:53-27:54  operator  '(' -> (dependent) close=constraint-dependent-construction.h:27:54 in=closure@constraint-dependent-construction.h:27:61 search=operator():per-instantiation(member,conversions)
+constraint-dependent-construction.h:27:53-27:54  operator  '(' -> closure(type-parameter-0-0)::(lambda)::operator()@constraint-dependent-construction.h:27:29 spec=closure@constraint-dependent-construction.h:27:61 how=member routes=none search=operator():member+conversions
+constraint-dependent-construction.h:27:53-27:54  operator  '(' -> closure(type-parameter-0-0)::(lambda)::operator()@constraint-dependent-construction.h:27:29 key=sat:closure@constraint-dependent-construction.h:27:61<N::X> how=member routes=none
+constraint-dependent-construction.h:27:69-27:70  type  'T' -> T@constraint-dependent-construction.h:27:16 in=(anonymous)@constraint-dependent-construction.h:27:70
+constraint-dependent-construction.h:30:24-30:25  type  'X' -> N::X@constraint-dependent-construction.h:1:22 in=(anonymous)@constraint-dependent-construction.h:30:25
+constraint-dependent-construction.h:37:43-37:44  type  'T' -> T@constraint-dependent-construction.h:37:16 in=Init@constraint-dependent-construction.h:37:27
+constraint-dependent-construction.h:37:50-37:59  expr  'ctor_init' -> (dependent) in=Init@constraint-dependent-construction.h:37:27 def=1+adl
+constraint-dependent-construction.h:37:50-37:59  expr  'ctor_init' def=ctor_init@constraint-dependent-construction.h:22:53
+constraint-dependent-construction.h:37:50-37:59  expr  'ctor_init' -> ctor_init<N::X>@constraint-dependent-construction.h:22:53 found=ctor_init@constraint-dependent-construction.h:22:53 spec=Init@constraint-dependent-construction.h:37:27 adl-ns=N@constraint-dependent-construction.h:1:11 adl-cls=N::X@constraint-dependent-construction.h:1:22 adl-bring=N@constraint-dependent-construction.h:1:11<-N::X@constraint-dependent-construction.h:1:22 routes=ord(::->ctor_init@constraint-dependent-construction.h:22:53)
+constraint-dependent-construction.h:37:50-37:59  expr  'ctor_init' -> ctor_init<N::X>@constraint-dependent-construction.h:22:53 found=ctor_init@constraint-dependent-construction.h:22:53 key=sat:Init@constraint-dependent-construction.h:37:27<N::X> adl-ns=N@constraint-dependent-construction.h:1:11 adl-cls=N::X@constraint-dependent-construction.h:1:22 adl-bring=N@constraint-dependent-construction.h:1:11<-N::X@constraint-dependent-construction.h:1:22 routes=ord(::->ctor_init@constraint-dependent-construction.h:22:53)
+constraint-dependent-construction.h:37:60-37:61  expr  't' -> t@constraint-dependent-construction.h:37:45 in=Init@constraint-dependent-construction.h:37:27
+constraint-dependent-construction.h:38:43-38:44  type  'T' -> T@constraint-dependent-construction.h:38:16 in=Body@constraint-dependent-construction.h:38:27
+constraint-dependent-construction.h:38:50-38:59  expr  'ctor_body' -> (dependent) in=Body@constraint-dependent-construction.h:38:27 def=1+adl
+constraint-dependent-construction.h:38:50-38:59  expr  'ctor_body' def=ctor_body@constraint-dependent-construction.h:23:50
+constraint-dependent-construction.h:38:50-38:59  expr  'ctor_body' -> ctor_body<N::X>@constraint-dependent-construction.h:23:50 found=ctor_body@constraint-dependent-construction.h:23:50 spec=Body@constraint-dependent-construction.h:38:27 adl-ns=N@constraint-dependent-construction.h:1:11 adl-cls=N::X@constraint-dependent-construction.h:1:22 adl-bring=N@constraint-dependent-construction.h:1:11<-N::X@constraint-dependent-construction.h:1:22 routes=ord(::->ctor_body@constraint-dependent-construction.h:23:50)
+constraint-dependent-construction.h:38:50-38:59  expr  'ctor_body' -> ctor_body<N::X>@constraint-dependent-construction.h:23:50 found=ctor_body@constraint-dependent-construction.h:23:50 key=sat:Body@constraint-dependent-construction.h:38:27<N::X> adl-ns=N@constraint-dependent-construction.h:1:11 adl-cls=N::X@constraint-dependent-construction.h:1:22 adl-bring=N@constraint-dependent-construction.h:1:11<-N::X@constraint-dependent-construction.h:1:22 routes=ord(::->ctor_body@constraint-dependent-construction.h:23:50)
+constraint-dependent-construction.h:38:60-38:61  expr  't' -> t@constraint-dependent-construction.h:38:45 in=Body@constraint-dependent-construction.h:38:27
+constraint-dependent-construction.h:39:43-39:44  type  'T' -> T@constraint-dependent-construction.h:39:16 in=Aggr@constraint-dependent-construction.h:39:27
+constraint-dependent-construction.h:39:50-39:59  expr  'aggregate' -> (dependent) in=Aggr@constraint-dependent-construction.h:39:27 def=1+adl
+constraint-dependent-construction.h:39:50-39:59  expr  'aggregate' def=aggregate@constraint-dependent-construction.h:24:51
+constraint-dependent-construction.h:39:50-39:59  expr  'aggregate' -> aggregate<N::X>@constraint-dependent-construction.h:24:51 found=aggregate@constraint-dependent-construction.h:24:51 spec=Aggr@constraint-dependent-construction.h:39:27 adl-ns=N@constraint-dependent-construction.h:1:11 adl-cls=N::X@constraint-dependent-construction.h:1:22 adl-bring=N@constraint-dependent-construction.h:1:11<-N::X@constraint-dependent-construction.h:1:22 routes=ord(::->aggregate@constraint-dependent-construction.h:24:51)
+constraint-dependent-construction.h:39:50-39:59  expr  'aggregate' -> aggregate<N::X>@constraint-dependent-construction.h:24:51 found=aggregate@constraint-dependent-construction.h:24:51 key=sat:Aggr@constraint-dependent-construction.h:39:27<N::X> adl-ns=N@constraint-dependent-construction.h:1:11 adl-cls=N::X@constraint-dependent-construction.h:1:22 adl-bring=N@constraint-dependent-construction.h:1:11<-N::X@constraint-dependent-construction.h:1:22 routes=ord(::->aggregate@constraint-dependent-construction.h:24:51)
+constraint-dependent-construction.h:39:60-39:61  expr  't' -> t@constraint-dependent-construction.h:39:45 in=Aggr@constraint-dependent-construction.h:39:27
+constraint-dependent-construction.h:40:42-40:43  type  'T' -> T@constraint-dependent-construction.h:40:16 in=Dmi@constraint-dependent-construction.h:40:27
+constraint-dependent-construction.h:40:49-40:61  expr  'ctor_default' -> (dependent) in=Dmi@constraint-dependent-construction.h:40:27 def=1+adl
+constraint-dependent-construction.h:40:49-40:61  expr  'ctor_default' def=ctor_default@constraint-dependent-construction.h:25:51
+constraint-dependent-construction.h:40:49-40:61  expr  'ctor_default' -> ctor_default<N::X>@constraint-dependent-construction.h:25:51 found=ctor_default@constraint-dependent-construction.h:25:51 spec=Dmi@constraint-dependent-construction.h:40:27 adl-ns=N@constraint-dependent-construction.h:1:11 adl-cls=N::X@constraint-dependent-construction.h:1:22 adl-bring=N@constraint-dependent-construction.h:1:11<-N::X@constraint-dependent-construction.h:1:22 routes=ord(::->ctor_default@constraint-dependent-construction.h:25:51)
+constraint-dependent-construction.h:40:49-40:61  expr  'ctor_default' -> ctor_default<N::X>@constraint-dependent-construction.h:25:51 found=ctor_default@constraint-dependent-construction.h:25:51 key=sat:Dmi@constraint-dependent-construction.h:40:27<N::X> adl-ns=N@constraint-dependent-construction.h:1:11 adl-cls=N::X@constraint-dependent-construction.h:1:22 adl-bring=N@constraint-dependent-construction.h:1:11<-N::X@constraint-dependent-construction.h:1:22 routes=ord(::->ctor_default@constraint-dependent-construction.h:25:51)
+constraint-dependent-construction.h:40:62-40:63  expr  't' -> t@constraint-dependent-construction.h:40:44 in=Dmi@constraint-dependent-construction.h:40:27
+constraint-dependent-construction.h:41:43-41:44  type  'T' -> T@constraint-dependent-construction.h:41:16 in=Nest@constraint-dependent-construction.h:41:27
+constraint-dependent-construction.h:41:50-41:56  expr  'nested' -> (dependent) in=Nest@constraint-dependent-construction.h:41:27 def=1+adl
+constraint-dependent-construction.h:41:50-41:56  expr  'nested' def=nested@constraint-dependent-construction.h:26:61
+constraint-dependent-construction.h:41:50-41:56  expr  'nested' -> nested<N::X>@constraint-dependent-construction.h:26:61 found=nested@constraint-dependent-construction.h:26:61 spec=Nest@constraint-dependent-construction.h:41:27 adl-ns=N@constraint-dependent-construction.h:1:11 adl-cls=N::X@constraint-dependent-construction.h:1:22 adl-bring=N@constraint-dependent-construction.h:1:11<-N::X@constraint-dependent-construction.h:1:22 routes=ord(::->nested@constraint-dependent-construction.h:26:61)
+constraint-dependent-construction.h:41:50-41:56  expr  'nested' -> nested<N::X>@constraint-dependent-construction.h:26:61 found=nested@constraint-dependent-construction.h:26:61 key=sat:Nest@constraint-dependent-construction.h:41:27<N::X> adl-ns=N@constraint-dependent-construction.h:1:11 adl-cls=N::X@constraint-dependent-construction.h:1:22 adl-bring=N@constraint-dependent-construction.h:1:11<-N::X@constraint-dependent-construction.h:1:22 routes=ord(::->nested@constraint-dependent-construction.h:26:61)
+constraint-dependent-construction.h:41:57-41:58  expr  't' -> t@constraint-dependent-construction.h:41:45 in=Nest@constraint-dependent-construction.h:41:27
+constraint-dependent-construction.h:42:46-42:47  type  'T' -> T@constraint-dependent-construction.h:42:16 in=Closure@constraint-dependent-construction.h:42:27
+constraint-dependent-construction.h:42:53-42:60  expr  'closure' -> (dependent) in=Closure@constraint-dependent-construction.h:42:27 def=1+adl
+constraint-dependent-construction.h:42:53-42:60  expr  'closure' def=closure@constraint-dependent-construction.h:27:61
+constraint-dependent-construction.h:42:53-42:60  expr  'closure' -> closure<N::X>@constraint-dependent-construction.h:27:61 found=closure@constraint-dependent-construction.h:27:61 spec=Closure@constraint-dependent-construction.h:42:27 adl-ns=N@constraint-dependent-construction.h:1:11 adl-cls=N::X@constraint-dependent-construction.h:1:22 adl-bring=N@constraint-dependent-construction.h:1:11<-N::X@constraint-dependent-construction.h:1:22 routes=ord(::->closure@constraint-dependent-construction.h:27:61)
+constraint-dependent-construction.h:42:53-42:60  expr  'closure' -> closure<N::X>@constraint-dependent-construction.h:27:61 found=closure@constraint-dependent-construction.h:27:61 key=sat:Closure@constraint-dependent-construction.h:42:27<N::X> adl-ns=N@constraint-dependent-construction.h:1:11 adl-cls=N::X@constraint-dependent-construction.h:1:22 adl-bring=N@constraint-dependent-construction.h:1:11<-N::X@constraint-dependent-construction.h:1:22 routes=ord(::->closure@constraint-dependent-construction.h:27:61)
+constraint-dependent-construction.h:42:61-42:62  expr  't' -> t@constraint-dependent-construction.h:42:48 in=Closure@constraint-dependent-construction.h:42:27
+constraint-dependent-construction.h:45:20-45:21  nns  'N' -> N@constraint-dependent-construction.h:1:11 in=static_assert@constraint-dependent-construction.h:45:1 routes=ord(::->N@constraint-dependent-construction.h:30:11)
+constraint-dependent-construction.h:45:23-45:24  type  'X' -> N::X@constraint-dependent-construction.h:1:22 q=constraint-dependent-construction.h:45:20 in=static_assert@constraint-dependent-construction.h:45:1 routes=qual(N@constraint-dependent-construction.h:1:11->N::X@constraint-dependent-construction.h:1:22)
+constraint-dependent-construction.h:45:15-45:19  concept  'Init' -> Init@constraint-dependent-construction.h:37:27 in=static_assert@constraint-dependent-construction.h:45:1
+constraint-dependent-construction.h:45:34-45:35  nns  'N' -> N@constraint-dependent-construction.h:1:11 in=static_assert@constraint-dependent-construction.h:45:1 routes=ord(::->N@constraint-dependent-construction.h:30:11)
+constraint-dependent-construction.h:45:37-45:38  type  'X' -> N::X@constraint-dependent-construction.h:1:22 q=constraint-dependent-construction.h:45:34 in=static_assert@constraint-dependent-construction.h:45:1 routes=qual(N@constraint-dependent-construction.h:1:11->N::X@constraint-dependent-construction.h:1:22)
+constraint-dependent-construction.h:45:29-45:33  concept  'Body' -> Body@constraint-dependent-construction.h:38:27 in=static_assert@constraint-dependent-construction.h:45:1
+constraint-dependent-construction.h:45:48-45:49  nns  'N' -> N@constraint-dependent-construction.h:1:11 in=static_assert@constraint-dependent-construction.h:45:1 routes=ord(::->N@constraint-dependent-construction.h:30:11)
+constraint-dependent-construction.h:45:51-45:52  type  'X' -> N::X@constraint-dependent-construction.h:1:22 q=constraint-dependent-construction.h:45:48 in=static_assert@constraint-dependent-construction.h:45:1 routes=qual(N@constraint-dependent-construction.h:1:11->N::X@constraint-dependent-construction.h:1:22)
+constraint-dependent-construction.h:45:43-45:47  concept  'Aggr' -> Aggr@constraint-dependent-construction.h:39:27 in=static_assert@constraint-dependent-construction.h:45:1
+constraint-dependent-construction.h:45:61-45:62  nns  'N' -> N@constraint-dependent-construction.h:1:11 in=static_assert@constraint-dependent-construction.h:45:1 routes=ord(::->N@constraint-dependent-construction.h:30:11)
+constraint-dependent-construction.h:45:64-45:65  type  'X' -> N::X@constraint-dependent-construction.h:1:22 q=constraint-dependent-construction.h:45:61 in=static_assert@constraint-dependent-construction.h:45:1 routes=qual(N@constraint-dependent-construction.h:1:11->N::X@constraint-dependent-construction.h:1:22)
+constraint-dependent-construction.h:45:57-45:60  concept  'Dmi' -> Dmi@constraint-dependent-construction.h:40:27 in=static_assert@constraint-dependent-construction.h:45:1
+constraint-dependent-construction.h:45:75-45:76  nns  'N' -> N@constraint-dependent-construction.h:1:11 in=static_assert@constraint-dependent-construction.h:45:1 routes=ord(::->N@constraint-dependent-construction.h:30:11)
+constraint-dependent-construction.h:45:78-45:79  type  'X' -> N::X@constraint-dependent-construction.h:1:22 q=constraint-dependent-construction.h:45:75 in=static_assert@constraint-dependent-construction.h:45:1 routes=qual(N@constraint-dependent-construction.h:1:11->N::X@constraint-dependent-construction.h:1:22)
+constraint-dependent-construction.h:45:70-45:74  concept  'Nest' -> Nest@constraint-dependent-construction.h:41:27 in=static_assert@constraint-dependent-construction.h:45:1
+constraint-dependent-construction.h:45:92-45:93  nns  'N' -> N@constraint-dependent-construction.h:1:11 in=static_assert@constraint-dependent-construction.h:45:1 routes=ord(::->N@constraint-dependent-construction.h:30:11)
+constraint-dependent-construction.h:45:95-45:96  type  'X' -> N::X@constraint-dependent-construction.h:1:22 q=constraint-dependent-construction.h:45:92 in=static_assert@constraint-dependent-construction.h:45:1 routes=qual(N@constraint-dependent-construction.h:1:11->N::X@constraint-dependent-construction.h:1:22)
+constraint-dependent-construction.h:45:84-45:91  concept  'Closure' -> Closure@constraint-dependent-construction.h:42:27 in=static_assert@constraint-dependent-construction.h:45:1
+constraint-dependent-construction.h:51:19-51:20  type  'T' -> T@constraint-dependent-construction.h:50:16 in=Stable::b@constraint-dependent-construction.h:51:8
+constraint-dependent-construction.h:51:12-51:18  concept  'HasBar' -> HasBar@constraint-dependent-construction.h:2:27 in=Stable::b@constraint-dependent-construction.h:51:8
+constraint-dependent-construction.h:52:24-52:25  mem-init  'b' -> Stable::b@constraint-dependent-construction.h:51:8 in=Stable::Stable<T>@constraint-dependent-construction.h:52:13 would-be-dep
+constraint-dependent-construction.h:54:47-54:48  type  'T' -> T@constraint-dependent-construction.h:54:16 in=StableInit@constraint-dependent-construction.h:54:27
+constraint-dependent-construction.h:54:40-54:46  template  'Stable' -> Stable@constraint-dependent-construction.h:50:26 in=StableInit@constraint-dependent-construction.h:54:27
+constraint-dependent-construction.h:54:52-54:53  member  'b' -> (dependent) in=StableInit@constraint-dependent-construction.h:54:27
+constraint-dependent-construction.h:54:52-54:53  member  'b' -> Stable<N::X>::b@constraint-dependent-construction.h:51:8 spec=StableInit@constraint-dependent-construction.h:54:27
+constraint-dependent-construction.h:54:52-54:53  member  'b' -> Stable<N::X>::b@constraint-dependent-construction.h:51:8 key=sat:StableInit@constraint-dependent-construction.h:54:27<N::X>
+constraint-dependent-construction.h:55:68-55:69  type  'T' -> T@constraint-dependent-construction.h:55:16 in=UnevaluatedInit@constraint-dependent-construction.h:55:27
+constraint-dependent-construction.h:55:56-55:67  template  'Initialized' -> Initialized@constraint-dependent-construction.h:4:26 in=UnevaluatedInit@constraint-dependent-construction.h:55:27
+constraint-dependent-construction.h:55:84-55:85  type  'T' -> T@constraint-dependent-construction.h:55:16 in=UnevaluatedInit@constraint-dependent-construction.h:55:27
+constraint-dependent-construction.h:55:74-55:83  template  'Aggregate' -> Aggregate@constraint-dependent-construction.h:12:26 in=UnevaluatedInit@constraint-dependent-construction.h:55:27
+constraint-dependent-construction.h:56:26-56:27  nns  'N' -> N@constraint-dependent-construction.h:1:11 in=static_assert@constraint-dependent-construction.h:56:1 routes=ord(::->N@constraint-dependent-construction.h:30:11)
+constraint-dependent-construction.h:56:29-56:30  type  'X' -> N::X@constraint-dependent-construction.h:1:22 q=constraint-dependent-construction.h:56:26 in=static_assert@constraint-dependent-construction.h:56:1 routes=qual(N@constraint-dependent-construction.h:1:11->N::X@constraint-dependent-construction.h:1:22)
+constraint-dependent-construction.h:56:15-56:25  concept  'StableInit' -> StableInit@constraint-dependent-construction.h:54:27 in=static_assert@constraint-dependent-construction.h:56:1
+constraint-dependent-construction.h:56:51-56:52  nns  'N' -> N@constraint-dependent-construction.h:1:11 in=static_assert@constraint-dependent-construction.h:56:1 routes=ord(::->N@constraint-dependent-construction.h:30:11)
+constraint-dependent-construction.h:56:54-56:55  type  'X' -> N::X@constraint-dependent-construction.h:1:22 q=constraint-dependent-construction.h:56:51 in=static_assert@constraint-dependent-construction.h:56:1 routes=qual(N@constraint-dependent-construction.h:1:11->N::X@constraint-dependent-construction.h:1:22)
+constraint-dependent-construction.h:56:35-56:50  concept  'UnevaluatedInit' -> UnevaluatedInit@constraint-dependent-construction.h:55:27 in=static_assert@constraint-dependent-construction.h:56:1
+keys  key=sat:Aggr@constraint-dependent-construction.h:39:27<N::X> rows=1 unaccounted=0
+keys  key=sat:Aggr@constraint-dependent-construction.h:39:27<N::X> root[0]=requires (N::X t) { }
+keys  key=sat:Body@constraint-dependent-construction.h:38:27<N::X> rows=1 unaccounted=0
+keys  key=sat:Body@constraint-dependent-construction.h:38:27<N::X> root[0]=requires (N::X t) { }
+keys  key=sat:Closure@constraint-dependent-construction.h:42:27<N::X> rows=1 unaccounted=0
+keys  key=sat:Closure@constraint-dependent-construction.h:42:27<N::X> root[0]=requires (N::X t) { }
+keys  key=sat:Dmi@constraint-dependent-construction.h:40:27<N::X> rows=1 unaccounted=0
+keys  key=sat:Dmi@constraint-dependent-construction.h:40:27<N::X> root[0]=requires (N::X t) { }
+keys  key=sat:HasBar@constraint-dependent-construction.h:2:27<N::X> rows=1 unaccounted=0
+keys  key=sat:HasBar@constraint-dependent-construction.h:2:27<N::X> root[0]=requires (N::X t) { }
+keys  key=sat:Init@constraint-dependent-construction.h:37:27<N::X> rows=1 unaccounted=0
+keys  key=sat:Init@constraint-dependent-construction.h:37:27<N::X> root[0]=requires (N::X t) { }
+keys  key=sat:Nest@constraint-dependent-construction.h:41:27<N::X> rows=1 unaccounted=0
+keys  key=sat:Nest@constraint-dependent-construction.h:41:27<N::X> root[0]=requires (N::X t) { }
+keys  key=sat:StableInit@constraint-dependent-construction.h:54:27<N::X> rows=1 unaccounted=0
+keys  key=sat:StableInit@constraint-dependent-construction.h:54:27<N::X> root[0]=Stable<X>{}.b
+keys  key=sat:UnevaluatedInit@constraint-dependent-construction.h:55:27<N::X> rows=0 unaccounted=0
+keys  key=sat:UnevaluatedInit@constraint-dependent-construction.h:55:27<N::X> root[0]=requires { }
+keys  key=sat:aggregate@constraint-dependent-construction.h:24:51<N::X> rows=1 unaccounted=1
+keys  key=sat:aggregate@constraint-dependent-construction.h:24:51<N::X> root[0]=Aggregate<X>{...}.b
+keys  key=sat:aggregate@constraint-dependent-construction.h:24:51<N::X> unaccounted-misses=1
+keys  key=sat:closure@constraint-dependent-construction.h:27:61<N::X> rows=1 unaccounted=1
+keys  key=sat:closure@constraint-dependent-construction.h:27:61<N::X> root[0]=...()
+keys  key=sat:closure@constraint-dependent-construction.h:27:61<N::X> unaccounted-misses=1
+keys  key=sat:ctor_body@constraint-dependent-construction.h:23:50<N::X> rows=1 unaccounted=1
+keys  key=sat:ctor_body@constraint-dependent-construction.h:23:50<N::X> root[0]=Assigned<X>{}.b
+keys  key=sat:ctor_body@constraint-dependent-construction.h:23:50<N::X> unaccounted-misses=1
+keys  key=sat:ctor_default@constraint-dependent-construction.h:25:51<N::X> rows=1 unaccounted=1
+keys  key=sat:ctor_default@constraint-dependent-construction.h:25:51<N::X> root[0]=Defaulted<X>{}.b
+keys  key=sat:ctor_default@constraint-dependent-construction.h:25:51<N::X> unaccounted-misses=1
+keys  key=sat:ctor_init@constraint-dependent-construction.h:22:53<N::X> rows=1 unaccounted=1
+keys  key=sat:ctor_init@constraint-dependent-construction.h:22:53<N::X> root[0]=Initialized<X>{}.b
+keys  key=sat:ctor_init@constraint-dependent-construction.h:22:53<N::X> unaccounted-misses=1
+keys  key=sat:nested@constraint-dependent-construction.h:26:61<N::X> rows=0 unaccounted=2
+keys  key=sat:nested@constraint-dependent-construction.h:26:61<N::X> root[0]=Nested(Initialized<X>{}).b
+keys  key=sat:nested@constraint-dependent-construction.h:26:61<N::X> unaccounted-misses=2

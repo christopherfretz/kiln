@@ -23,6 +23,7 @@
 
 use kiln_ast::decl::ConstexprKind;
 use kiln_ast::expr::ExprKind;
+use kiln_ast::templates::{PatternMemInitArgs, PatternMemInitId};
 use kiln_ast::written_refs::{
     OuterBoundEntry, PatternNode, QualLink, REF_DEPENDENT, REF_UNRESOLVED, RootSlot, SPEC_BUILTIN,
     SPEC_DEAD, SUBST_DEPENDENT, SUBST_EXPANDED, SUBST_NO_ACCOUNT, SUBST_UNACCOUNTED_MAX, ScopeRef,
@@ -80,8 +81,8 @@ pub(crate) enum ScopeEvent {
     /// Multi-element pack expansion saw this entry in some element(s) and
     /// missed it in at least one other element (WP-4245 D8).
     ReachShort(WrittenRefId),
-    /// Constant evaluation can read this call's dependent pattern body.
-    ConstexprBody(ExprId),
+    /// Constant evaluation can read a dependent body or initializer here.
+    ConstexprLookup(ExprId),
 }
 
 /// Snapshot of an open recording key scope before a pack probe, allowing O(1)
@@ -490,15 +491,16 @@ impl Sema<'_, '_> {
                 _ => s.extra,
             };
             if accounts_for_dependent_values(s.kind) {
-                let calls: FxHashSet<_> = s
+                let evaluated: FxHashSet<_> = s
                     .events
                     .iter()
                     .filter_map(|event| match event {
-                        ScopeEvent::ConstexprBody(call) => Some(*call),
+                        ScopeEvent::ConstexprLookup(expr) => Some(*expr),
                         _ => None,
                     })
                     .collect();
-                s.misses = s.misses.saturating_add(u16::try_from(calls.len()).unwrap_or(u16::MAX));
+                s.misses =
+                    s.misses.saturating_add(u16::try_from(evaluated.len()).unwrap_or(u16::MAX));
                 for row in &s.rows {
                     if row
                         .entity
@@ -676,8 +678,8 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// Records calls whose bodies can contribute dependent lookup during
-    /// constant evaluation. A nested requirement or template argument has
+    /// Records calls and initializers that can contribute dependent lookup
+    /// during constant evaluation. A nested requirement or template argument has
     /// its own evaluation even inside an unevaluated requires-expression.
     pub(crate) fn note_key_constexpr_eval(&mut self, root: ExprId) {
         let owner = self
@@ -689,46 +691,100 @@ impl Sema<'_, '_> {
         }
         let mut pending = self.take_walk_stack(root);
         while let Some(e) = pending.pop() {
-            match self.ast.exprs.get(e).kind() {
+            let dependent = match self.ast.exprs.get(e).kind() {
                 ExprKind::RequiresExpr
                 | ExprKind::CXXNoexceptExpr
                 | ExprKind::UnaryExprOrTypeTraitExpr
                 | ExprKind::ExpressionTraitExpr => continue,
                 ExprKind::CallExpr
                 | ExprKind::CXXMemberCallExpr
-                | ExprKind::CXXOperatorCallExpr
-                    if self
-                        .callee_decl(e)
-                        .is_some_and(|f| self.has_dependent_constexpr_body(f)) =>
-                {
-                    if let Some(index) = owner {
-                        self.key_scopes.scopes[index].events.push(ScopeEvent::ConstexprBody(e));
-                    } else {
-                        self.note_deduced_default_miss();
-                        break;
-                    }
+                | ExprKind::CXXOperatorCallExpr => {
+                    self.callee_decl(e).is_some_and(|f| self.has_dependent_constexpr_definition(f))
                 }
-                _ => {}
+                ExprKind::CXXConstructExpr
+                | ExprKind::CXXTemporaryObjectExpr
+                | ExprKind::CXXInheritedCtorInitExpr => {
+                    self.has_dependent_constexpr_definition(self.ast.exprs.constructor(e))
+                }
+                ExprKind::CXXDefaultInitExpr => self.has_dependent_default_member_init(e),
+                _ => false,
+            };
+            if dependent {
+                if let Some(index) = owner {
+                    self.key_scopes.scopes[index].events.push(ScopeEvent::ConstexprLookup(e));
+                } else {
+                    self.note_deduced_default_miss();
+                    break;
+                }
             }
             self.ast.exprs.children_into(e, &self.ast.lists, &mut pending);
         }
         self.put_walk_stack(pending);
     }
 
-    fn has_dependent_constexpr_body(&self, function: DeclId) -> bool {
+    fn has_dependent_constexpr_definition(&self, function: DeclId) -> bool {
         let Some(f) = self.ast.decls.function(function) else { return false };
         if f.spec.constexpr_kind() == ConstexprKind::None {
             return false;
         }
-        let pattern = self.ast.function_pattern(function);
+        let mut pattern = self.ast.function_pattern(function);
+        // A lambda's rebuilt call operator uses the written pattern link.
+        while let Some(&outer) = self.written_tl_patterns.get(&pattern) {
+            pattern = outer;
+        }
+        let definition = self.ast.definition(function).unwrap_or(function);
+        if self.kind_of(function) == kiln_ast::decl::DeclKind::CXXConstructor
+            && self.ast.ctor_inits(definition).any(|init| {
+                self.ast.exprs.get(init.init).kind() == ExprKind::CXXDefaultInitExpr
+                    && self.has_dependent_default_member_init(init.init)
+            })
+        {
+            return true;
+        }
         if self.ast.first(pattern) == self.ast.first(function) {
             return false;
         }
-        let body = |decl| self.ast.definition(decl).and_then(|d| self.ast.decls.function(d)?.body);
-        body(pattern).map_or_else(
-            || body(function).is_some(),
-            |body| self.body_may_need_dependent_lookup(body),
-        )
+        let pattern = self.ast.definition(pattern).unwrap_or(pattern);
+        self.ctor_pattern_has_dependent_init(pattern)
+            || self.ast.decls.function(pattern).and_then(|f| f.body).map_or_else(
+                || self.ast.decls.function(definition).is_some_and(|f| f.body.is_some()),
+                |body| self.body_may_need_dependent_lookup(body),
+            )
+    }
+
+    fn ctor_pattern_has_dependent_init(&self, pattern: DeclId) -> bool {
+        let Some(inits) = self.ast.pattern_mem_inits(pattern) else { return false };
+        inits.failed
+            || inits.inits.iter().any(|init| {
+                let dependent_target = match init.id {
+                    PatternMemInitId::Type { ty, .. } => self.ast.types.is_dependent(ty),
+                    _ => false,
+                };
+                let args = match &init.init {
+                    PatternMemInitArgs::Paren { args, .. } => args,
+                    PatternMemInitArgs::List(e) => std::slice::from_ref(e),
+                };
+                init.pack_expansion
+                    || dependent_target
+                    || args.iter().any(|&e| self.initializer_may_need_dependent_lookup(e))
+            })
+    }
+
+    fn has_dependent_default_member_init(&self, e: ExprId) -> bool {
+        let mut field = self.ast.exprs.default_init_field(e);
+        while let Some(pattern) = self.ast.instantiated_from(field).filter(|&p| p != field) {
+            if self
+                .ast
+                .decls
+                .field(pattern)
+                .and_then(|f| f.init)
+                .is_some_and(|init| self.initializer_may_need_dependent_lookup(init))
+            {
+                return true;
+            }
+            field = pattern;
+        }
+        false
     }
 
     /// The inherited declaration is known now, but its selection can
@@ -857,7 +913,7 @@ impl Sema<'_, '_> {
                         reach_short_flag[i] = true;
                     }
                 }
-                ScopeEvent::Defer(_) | ScopeEvent::ConstexprBody(_) => {}
+                ScopeEvent::Defer(_) | ScopeEvent::ConstexprLookup(_) => {}
             }
         }
         let ob = {
@@ -1168,7 +1224,9 @@ impl Sema<'_, '_> {
         }
         let touched_entry = |ev: ScopeEvent| match ev {
             ScopeEvent::Credit(w) | ScopeEvent::NotReached(w) | ScopeEvent::Defer(w) => Some(w),
-            ScopeEvent::Reach(_) | ScopeEvent::ReachShort(_) | ScopeEvent::ConstexprBody(_) => None,
+            ScopeEvent::Reach(_) | ScopeEvent::ReachShort(_) | ScopeEvent::ConstexprLookup(_) => {
+                None
+            }
         };
         let mut all_entries: Vec<WrittenRefId> =
             s.events[first..last].iter().copied().filter_map(touched_entry).collect();
