@@ -602,8 +602,10 @@ impl Sema<'_, '_> {
             }
         }
         let sm = self.diags.sm();
-        match sm.presumed_line_col(loc) {
-            Some(p) => (sm.remap_macro_path(&sm.presumed_file_name(&p, loc)), p.line, p.col),
+        match sm.builtin_presumed_line_col(loc) {
+            Some(p) => {
+                (sm.remap_macro_path(&sm.builtin_presumed_file_name(&p, loc)), p.line, p.col)
+            }
             None => (String::new(), 0, 0),
         }
     }

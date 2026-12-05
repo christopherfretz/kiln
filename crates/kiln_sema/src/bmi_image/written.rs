@@ -8,6 +8,10 @@
 //! components are), so an error substituting an imported pattern sits at
 //! the same name, with the same caret, as after a replay.
 //!
+//! WP-4231 carries the ordered locations of dependent names in a
+//! function's leading return type (`templ.leading_type_locs`). Unlike
+//! the per-key lists, these lists keep parser order through macros.
+//!
 //! The same holds for the written parameters of function types inside
 //! other declarators (`templ.nested_params`, spec/sema-templates.md
 //! §5.8.1; WP-1859): substituting an imported pattern checks them again
@@ -19,6 +23,8 @@ use kiln_ast::{ArgListId, DeclId, NnsId, QualType};
 use super::{ArgRec, Image, NnsRec, Payload, QRef, Rd, Res, W, Wr, Writer, bad};
 use crate::Sema;
 use crate::templ::written::{NestedParam, WrittenKey};
+use kiln_source::Loc;
+use kiln_source::fx::FxHashSet;
 
 /// One entry: its key and its locations.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -45,13 +51,15 @@ enum Key {
     /// A dependent template name, by its carrier type `nns::template
     /// name<>` (WP-1342, WP-3919).
     Tmpl(u32),
+    /// The function record of an ordered leading return type list.
+    Leading(u32),
 }
 
 impl Writer<'_, '_, '_> {
     /// Adds the written locations of the carried dependent names.
-    pub(super) fn written_section(&mut self) {
+    pub(super) fn written_section(&mut self) -> W<()> {
         let mut out: Vec<(u32, WrittenRec)> = Vec::new();
-        let table: Vec<(WrittenKey, Vec<kiln_source::Loc>)> =
+        let table: Vec<(WrittenKey, Vec<Loc>)> =
             self.s.templ.written_locs.iter().map(|(k, v)| (*k, v.clone())).collect();
         for (k, v) in table {
             let key = match k {
@@ -81,12 +89,37 @@ impl Writer<'_, '_, '_> {
                 out.push((first, WrittenRec { key, locs }));
             }
         }
+        let mut leading: Vec<(u32, &[Loc])> = self
+            .s
+            .templ
+            .leading_type_locs
+            .iter()
+            .filter_map(|(d, locs)| self.recs.get(d).map(|&r| (r, locs.as_slice())))
+            .collect();
+        leading.sort_unstable_by_key(|&(rec, _)| rec);
+        for (rec, locs) in leading {
+            let mapped = locs.iter().map(|&loc| self.loc(loc)).collect::<W<Vec<u32>>>();
+            if let Ok(locs) = mapped
+                && let Some(&first) = locs.first()
+                && !locs.contains(&super::NONE)
+                && matches!(self.img.decls[rec as usize].payload, Payload::Function { .. })
+            {
+                out.push((first, WrittenRec { key: Key::Leading(rec), locs }));
+            } else {
+                // A shortened list would advance to the wrong occurrence.
+                self.miss(
+                    rec,
+                    "a leading return type's written occurrence list the image does not carry",
+                )?;
+            }
+        }
         // Deterministic: by first location, then key.
         out.sort_by(|a, b| {
             a.0.cmp(&b.0).then_with(|| format!("{:?}", a.1).cmp(&format!("{:?}", b.1)))
         });
         self.img.written = out.into_iter().map(|(_, r)| r).collect();
         self.nested_section();
+        Ok(())
     }
 
     /// Adds the written nested parameters whose type is carried.
@@ -586,6 +619,10 @@ pub(super) fn encode_written(w: &mut Wr, v: &[WrittenRec]) {
                 w.u8(2);
                 w.u32(*t);
             }
+            Key::Leading(rec) => {
+                w.u8(3);
+                w.u32(*rec);
+            }
         }
         w.len(r.locs.len());
         for &l in &r.locs {
@@ -602,6 +639,7 @@ pub(super) fn decode_written(r: &mut Rd<'_>) -> Res<Vec<WrittenRec>> {
             0 => Key::Ty(r.q()?),
             1 => Key::Nns(r.steps()?),
             2 => Key::Tmpl(r.u32()?),
+            3 => Key::Leading(r.u32()?),
             _ => return bad("bad written-location key"),
         };
         let k = r.count(4)?;
@@ -656,8 +694,9 @@ pub(super) fn validate_nested(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Re
     if img.nested.iter().all(|r| qref_ok(r.ty)) { Ok(()) } else { bad("bad nested parameter type") }
 }
 
-/// Checks each key's type and qualifier steps.
+/// Checks each key's type, qualifier steps, or function record.
 pub(super) fn validate_written(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<()> {
+    let mut leading = FxHashSet::default();
     for r in &img.written {
         let ok = match &r.key {
             Key::Ty(q) => qref_ok(*q),
@@ -668,9 +707,30 @@ pub(super) fn validate_written(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> R
                 super::steps_ok(img, s, img.decls.len())
                     && s.iter().all(|st| !matches!(st, NnsRec::Ty(q, _) if !qref_ok(*q)))
             }
+            Key::Leading(rec) => {
+                img.decls
+                    .get(*rec as usize)
+                    .is_some_and(|d| matches!(d.payload, Payload::Function { .. }))
+                    && leading.insert(*rec)
+                    && !r.locs.is_empty()
+            }
         };
         if !ok {
             return bad("bad written-location key");
+        }
+    }
+    Ok(())
+}
+
+/// The leading return type lists must map in full to source locations.
+pub(super) fn validate_leading_type_offsets(img: &Image, bases: &[u32]) -> Res<()> {
+    for r in &img.written {
+        if matches!(r.key, Key::Leading(_))
+            && !r.locs.iter().all(|&l| {
+                l != super::NONE && super::Locs::in_space(bases, &img.files, &img.slocs, l)
+            })
+        {
+            return bad("bad leading return type location");
         }
     }
     Ok(())
@@ -702,6 +762,12 @@ impl Sema<'_, '_> {
                         Some(n) => WrittenKey::Nns(n),
                         None => continue,
                     }
+                }
+                Key::Leading(rec) => {
+                    let d = ids[*rec as usize];
+                    let locs = r.locs.iter().map(|&l| main.get(l)).collect();
+                    self.templ.leading_type_locs.insert(d, locs);
+                    continue;
                 }
             };
             let v = self.templ.written_locs.entry(key).or_default();
@@ -911,6 +977,41 @@ mod tests {
             let mut img = written_sample();
             f(&mut img);
             assert!(decode(&encode(&img)).is_err(), "{what}");
+        }
+    }
+
+    #[test]
+    fn leading_type_locations_round_trip() {
+        type Corrupt = (&'static str, fn(&mut Image));
+        let mut img = template_sample();
+        let f = img
+            .decls
+            .iter()
+            .rposition(|d| matches!(d.payload, Payload::Function { .. }))
+            .expect("a function record") as u32;
+        // A macro token precedes a file token in the parser even though
+        // its location is in a later image record.
+        let macro_loc = img.files[0].len + 1;
+        img.slocs.push(super::super::SlocRec::Macro {
+            spelling: 259,
+            len: 5,
+            exp: [310, 312],
+            name: [250, 253],
+        });
+        img.written = vec![WrittenRec { key: Key::Leading(f), locs: vec![macro_loc, 313] }];
+        assert_eq!(decode(&encode(&img)), Ok(img.clone()));
+        let corrupt: [Corrupt; 6] = [
+            ("duplicate function", |i| i.written.push(i.written[0].clone())),
+            ("non-function record", |i| i.written[0].key = Key::Leading(0)),
+            ("record out of range", |i| i.written[0].key = Key::Leading(9999)),
+            ("empty locations", |i| i.written[0].locs.clear()),
+            ("absent location", |i| i.written[0].locs[0] = NONE),
+            ("location out of range", |i| i.written[0].locs[0] = 9999),
+        ];
+        for (what, mutate) in corrupt {
+            let mut bad = img.clone();
+            mutate(&mut bad);
+            assert!(decode(&encode(&bad)).is_err(), "{what}");
         }
     }
 

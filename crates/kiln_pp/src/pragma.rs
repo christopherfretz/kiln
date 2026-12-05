@@ -323,7 +323,7 @@ pub fn wrap_differential_pp_pragmas() -> Vec<(&'static str, &'static str, &'stat
     PpBuiltinPragma::ALL.iter().map(|p| p.wrap_sample()).collect()
 }
 
-impl Preprocessor<'_, '_> {
+impl<'a> Preprocessor<'a, '_> {
     /// Dispatches a pragma whose tokens are next in the stream (clang's
     /// `PragmaNamespace` tree with the builtin handlers, and the `-E`
     /// printer's catch-all handlers for the rest). `span` is the `pragma`
@@ -368,14 +368,8 @@ impl Preprocessor<'_, '_> {
                         second.tok.span.lo
                     } else {
                         toks.push(second.tok);
-                        let expand = self.opts.parser_pragmas
-                            && matches!(
-                                (ns, sub),
-                                ("GCC", Some("unroll" | "nounroll"))
-                                    | ("clang", Some("loop" | "attribute" | "optimize"))
-                            );
-                        let eod = self.rest_of_pragma(&mut toks, expand);
-                        if expand && self.opts.record_directives {
+                        let (eod, expanded) = self.read_parser_pragma_ns(ns, sub, &mut toks);
+                        if expanded && self.opts.record_directives {
                             self.note_expanded_pragma_digest(intro, &toks);
                         }
                         eod
@@ -383,6 +377,27 @@ impl Preprocessor<'_, '_> {
                     self.pass_pragma(intro, span, start, eod, toks);
                     return;
                 }
+            }
+            Some("STDC") => {
+                let second = self.lex_unexpanded();
+                let sub = second.ident().map(|s| self.interner.as_str(s));
+                let mut toks = vec![first.tok];
+                let eod = if second.is_eod_or_eof() {
+                    second.tok.span.lo
+                } else {
+                    toks.push(second.tok);
+                    if self.opts.parser_pragmas && sub == Some("FENV_ROUND") {
+                        let eod = self.lazy_stdc_fenv_round(&mut toks);
+                        if self.opts.record_directives {
+                            self.note_expanded_pragma_digest(intro, &toks);
+                        }
+                        eod
+                    } else {
+                        self.rest_of_pragma(&mut toks, false)
+                    }
+                };
+                self.pass_pragma(intro, span, start, eod, toks);
+                return;
             }
             _ => None,
         };
@@ -395,43 +410,11 @@ impl Preprocessor<'_, '_> {
             first.tok.span.lo
         } else {
             toks.push(first.tok);
-            if self.opts.parser_pragmas && name == Some("comment") {
-                let eod = self.rest_of_comment_pragma(&mut toks);
-                if self.opts.record_directives {
-                    self.note_expanded_pragma_digest(intro, &toks);
-                }
-                eod
-            } else if self.opts.parser_pragmas && name == Some("unused") {
-                let eod = self.rest_of_unused_pragma(&mut toks);
-                if self.opts.record_directives {
-                    self.note_expanded_pragma_digest(intro, &toks);
-                }
-                eod
-            } else {
-                // clang's `-E` printer expands `#pragma omp` (its
-                // printer handler is registered with token expansion),
-                // while the parser does not expand `#pragma omp`
-                // without `-fopenmp` (WP-4111). The parser's `pack`
-                // (`PragmaPackHandler`) and loop-hint handlers expand
-                // under `parser_pragmas` only.
-                let expand = (!self.opts.parser_pragmas && name == Some("omp"))
-                    || (self.opts.parser_pragmas
-                        && matches!(
-                            name,
-                            Some(
-                                "pack"
-                                    | "unroll"
-                                    | "nounroll"
-                                    | "unroll_and_jam"
-                                    | "nounroll_and_jam"
-                            )
-                        ));
-                let eod = self.rest_of_pragma(&mut toks, expand);
-                if expand && self.opts.record_directives {
-                    self.note_expanded_pragma_digest(intro, &toks);
-                }
-                eod
+            let (eod, expanded) = self.read_parser_pragma(name, &mut toks);
+            if expanded && self.opts.record_directives {
+                self.note_expanded_pragma_digest(intro, &toks);
             }
+            eod
         };
         self.pass_pragma(intro, span, start, eod, toks);
     }
@@ -545,6 +528,60 @@ impl Preprocessor<'_, '_> {
         self.rest_of_pragma(toks, lp.is_punct(Punct::LParen))
     }
 
+    /// Reads the operands of a `GCC` / `clang` namespace pragma passed to the
+    /// parser: lazily macro-expanded under `parser_pragmas`, unexpanded under
+    /// `-E`. Returns `(eod, expanded)`.
+    fn read_parser_pragma_ns(
+        &mut self,
+        ns: &str,
+        sub: Option<&str>,
+        toks: &mut Vec<Token>,
+    ) -> (Loc, bool) {
+        if !self.opts.parser_pragmas {
+            return (self.rest_of_pragma(toks, false), false);
+        }
+        match (ns, sub) {
+            ("GCC", Some("unroll")) => (self.lazy_unroll_hint(toks, false), true),
+            ("GCC", Some("nounroll")) => (self.lazy_unroll_hint(toks, true), true),
+            ("clang", Some("loop")) => (self.lazy_clang_loop(toks), true),
+            ("clang", Some("attribute")) => (self.lazy_clang_attribute(toks), true),
+            ("clang", Some("fp")) => (self.lazy_clang_fp(toks), true),
+            ("clang", Some("optimize")) => (self.lazy_clang_optimize(toks), true),
+            ("clang", Some("max_tokens_here" | "max_tokens_total")) => {
+                (self.lazy_clang_max_tokens(toks), true)
+            }
+            _ => (self.rest_of_pragma(toks, false), false),
+        }
+    }
+
+    /// Reads the operands of a top-level pragma passed to the parser: `#pragma
+    /// omp` expands only under `-E` (not during compilation without `-fopenmp`,
+    /// WP-4111); parser pragmas expand lazily token-by-token under
+    /// `parser_pragmas` and stay unexpanded under `-E`. Returns `(eod, expanded)`.
+    fn read_parser_pragma(&mut self, name: Option<&str>, toks: &mut Vec<Token>) -> (Loc, bool) {
+        if name == Some("omp") {
+            let expand = !self.opts.parser_pragmas;
+            return (self.rest_of_pragma(toks, expand), expand);
+        }
+        if !self.opts.parser_pragmas {
+            return (self.rest_of_pragma(toks, false), false);
+        }
+        match name {
+            Some("comment") => (self.rest_of_comment_pragma(toks), true),
+            Some("unused") => (self.rest_of_unused_pragma(toks), true),
+            Some("pack") => (self.lazy_pack(toks), true),
+            Some("weak") => (self.lazy_weak(toks), true),
+            Some("options") => (self.lazy_options_align(toks, true), true),
+            Some("align") => (self.lazy_options_align(toks, false), true),
+            Some("redefine_extname") => (self.lazy_redefine_extname(toks), true),
+            Some("ms_struct") => (self.lazy_ms_struct(toks), true),
+            Some("float_control") => (self.lazy_float_control(toks), true),
+            Some("unroll" | "unroll_and_jam") => (self.lazy_unroll_hint(toks, false), true),
+            Some("nounroll" | "nounroll_and_jam") => (self.lazy_unroll_hint(toks, true), true),
+            _ => (self.rest_of_pragma(toks, false), false),
+        }
+    }
+
     /// Appends the pragma's remaining tokens (without the `Eod`) and returns
     /// the `Eod` token's location.
     fn rest_of_pragma(&mut self, toks: &mut Vec<Token>, expand: bool) -> Loc {
@@ -555,6 +592,407 @@ impl Preprocessor<'_, '_> {
             }
             toks.push(t.tok);
         }
+    }
+
+    /// Identifier spelling of `t`, if it is an identifier (keywords included).
+    fn tok_word(&self, t: &PpTok) -> Option<&'a str> {
+        t.ident().map(|s| self.interner.as_str(s))
+    }
+
+    /// Reads one macro-expanded pragma token; returns `None` (setting `*eod`)
+    /// on `Eod` / `Eof`, otherwise appends it to `toks` and returns it.
+    fn pragma_lex(&mut self, toks: &mut Vec<Token>, eod: &mut Loc) -> Option<PpTok> {
+        let t = self.lex();
+        if t.is_eod_or_eof() {
+            *eod = t.tok.span.lo;
+            None
+        } else {
+            toks.push(t.tok);
+            Some(t)
+        }
+    }
+
+    /// Reads the trailing token after a complete pragma: records `eod` on
+    /// `Eod`/`Eof`, otherwise appends that one extra token and stops so the
+    /// rest of the directive line is discarded unexpanded.
+    fn pragma_expect_eod(&mut self, toks: &mut Vec<Token>, eod: &mut Loc) {
+        let _ = self.pragma_lex(toks, eod);
+    }
+
+    /// Reads macro-expanded tokens up to and including the matching `)`
+    /// (starting after `(`). Returns `false` on `Eod`/`Eof`.
+    fn pragma_balanced_parens(&mut self, toks: &mut Vec<Token>, eod: &mut Loc) -> bool {
+        let mut open = 1usize;
+        while let Some(t) = self.pragma_lex(toks, eod) {
+            if t.is_punct(Punct::LParen) {
+                open += 1;
+            } else if t.is_punct(Punct::RParen) {
+                open -= 1;
+                if open == 0 {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    /// Lazy reader matching clang's `PragmaPackHandler`: expands tokens only
+    /// as far as the handler consumes them before bailing out on a syntax error.
+    fn lazy_pack(&mut self, toks: &mut Vec<Token>) -> Loc {
+        let mut eod = Loc::INVALID;
+        let Some(lp) = self.pragma_lex(toks, &mut eod) else { return eod };
+        if !lp.is_punct(Punct::LParen) {
+            return eod;
+        }
+        let Some(mut cur) = self.pragma_lex(toks, &mut eod) else { return eod };
+        if cur.tok.kind == TokKind::PpNumber {
+            let Some(next) = self.pragma_lex(toks, &mut eod) else { return eod };
+            cur = next;
+        } else if let Some(word) = self.tok_word(&cur) {
+            match word {
+                "show" => {
+                    let Some(next) = self.pragma_lex(toks, &mut eod) else { return eod };
+                    cur = next;
+                }
+                "push" | "pop" => {
+                    let Some(next) = self.pragma_lex(toks, &mut eod) else { return eod };
+                    cur = next;
+                    if cur.is_punct(Punct::Comma) {
+                        let Some(arg) = self.pragma_lex(toks, &mut eod) else { return eod };
+                        if arg.tok.kind == TokKind::PpNumber {
+                            let Some(next) = self.pragma_lex(toks, &mut eod) else { return eod };
+                            cur = next;
+                        } else if arg.ident().is_some() {
+                            let Some(next) = self.pragma_lex(toks, &mut eod) else { return eod };
+                            cur = next;
+                            if cur.is_punct(Punct::Comma) {
+                                let Some(align) = self.pragma_lex(toks, &mut eod) else {
+                                    return eod;
+                                };
+                                if align.tok.kind != TokKind::PpNumber {
+                                    return eod;
+                                }
+                                let Some(next) = self.pragma_lex(toks, &mut eod) else {
+                                    return eod;
+                                };
+                                cur = next;
+                            }
+                        } else {
+                            return eod;
+                        }
+                    }
+                }
+                _ => return eod,
+            }
+        }
+        if !cur.is_punct(Punct::RParen) {
+            return eod;
+        }
+        self.pragma_expect_eod(toks, &mut eod);
+        eod
+    }
+
+    /// Lazy reader matching clang's `PragmaLoopHintHandler` (`#pragma clang loop`).
+    fn lazy_clang_loop(&mut self, toks: &mut Vec<Token>) -> Loc {
+        const LOOP_OPTIONS: &[&str] = &[
+            "vectorize",
+            "interleave",
+            "unroll",
+            "distribute",
+            "vectorize_predicate",
+            "vectorize_width",
+            "interleave_count",
+            "unroll_count",
+            "pipeline",
+            "pipeline_initiation_interval",
+        ];
+        let mut eod = Loc::INVALID;
+        let Some(mut cur) = self.pragma_lex(toks, &mut eod) else { return eod };
+        while let Some(word) = self.tok_word(&cur) {
+            if !LOOP_OPTIONS.contains(&word) {
+                return eod;
+            }
+            let Some(lp) = self.pragma_lex(toks, &mut eod) else { return eod };
+            if !lp.is_punct(Punct::LParen) {
+                return eod;
+            }
+            if !self.pragma_balanced_parens(toks, &mut eod) {
+                return eod;
+            }
+            let Some(next) = self.pragma_lex(toks, &mut eod) else { return eod };
+            cur = next;
+        }
+        eod
+    }
+
+    /// Lazy reader matching clang's `PragmaUnrollHintHandler`.
+    fn lazy_unroll_hint(&mut self, toks: &mut Vec<Token>, no_arg: bool) -> Loc {
+        let mut eod = Loc::INVALID;
+        let Some(first) = self.pragma_lex(toks, &mut eod) else { return eod };
+        if no_arg {
+            return eod;
+        }
+        if first.is_punct(Punct::LParen) {
+            if self.pragma_balanced_parens(toks, &mut eod) {
+                self.pragma_expect_eod(toks, &mut eod);
+            }
+            return eod;
+        }
+        self.rest_of_pragma(toks, true)
+    }
+
+    /// Lazy reader matching clang's `PragmaAttributeHandler`
+    /// (`#pragma clang attribute`).
+    fn lazy_clang_attribute(&mut self, toks: &mut Vec<Token>) -> Loc {
+        let mut eod = Loc::INVALID;
+        let Some(first) = self.pragma_lex(toks, &mut eod) else { return eod };
+        let mut has_ns = false;
+        let action = if let Some(w) = self.tok_word(&first)
+            && w != "push"
+            && w != "pop"
+        {
+            has_ns = true;
+            let Some(dot) = self.pragma_lex(toks, &mut eod) else { return eod };
+            if !dot.is_punct(Punct::Period) {
+                return eod;
+            }
+            let Some(next) = self.pragma_lex(toks, &mut eod) else { return eod };
+            next
+        } else {
+            first
+        };
+        if action.is_punct(Punct::LParen) {
+            if has_ns {
+                return eod;
+            }
+            let before = toks.len();
+            if self.pragma_balanced_parens(toks, &mut eod) && toks.len() > before + 1 {
+                self.pragma_expect_eod(toks, &mut eod);
+            }
+            return eod;
+        }
+        match self.tok_word(&action) {
+            Some("push") => {
+                let Some(lp) = self.pragma_lex(toks, &mut eod) else { return eod };
+                if !lp.is_punct(Punct::LParen) {
+                    return eod;
+                }
+                let before = toks.len();
+                if self.pragma_balanced_parens(toks, &mut eod) && toks.len() > before + 1 {
+                    self.pragma_expect_eod(toks, &mut eod);
+                }
+            }
+            Some("pop") => {
+                self.pragma_expect_eod(toks, &mut eod);
+            }
+            _ => {}
+        }
+        eod
+    }
+
+    /// Lazy reader matching clang's `PragmaWeakHandler` (`#pragma weak`).
+    fn lazy_weak(&mut self, toks: &mut Vec<Token>) -> Loc {
+        let mut eod = Loc::INVALID;
+        let Some(name) = self.pragma_lex(toks, &mut eod) else { return eod };
+        if name.ident().is_none() {
+            return eod;
+        }
+        let Some(next) = self.pragma_lex(toks, &mut eod) else { return eod };
+        if next.is_punct(Punct::Equal) {
+            let Some(target) = self.pragma_lex(toks, &mut eod) else { return eod };
+            if target.ident().is_none() {
+                return eod;
+            }
+            self.pragma_expect_eod(toks, &mut eod);
+        }
+        eod
+    }
+
+    /// Lazy reader matching clang's `ParseAlignPragma` (`#pragma options align`
+    /// and `#pragma align`).
+    fn lazy_options_align(&mut self, toks: &mut Vec<Token>, options: bool) -> Loc {
+        let mut eod = Loc::INVALID;
+        if options {
+            let Some(t) = self.pragma_lex(toks, &mut eod) else { return eod };
+            if self.tok_word(&t) != Some("align") {
+                return eod;
+            }
+        }
+        let Some(eq) = self.pragma_lex(toks, &mut eod) else { return eod };
+        if !eq.is_punct(Punct::Equal) {
+            return eod;
+        }
+        let Some(opt) = self.pragma_lex(toks, &mut eod) else { return eod };
+        if !matches!(
+            self.tok_word(&opt),
+            Some("native" | "natural" | "packed" | "power" | "mac68k" | "reset")
+        ) {
+            return eod;
+        }
+        self.pragma_expect_eod(toks, &mut eod);
+        eod
+    }
+
+    /// Lazy reader matching clang's `PragmaOptimizeHandler`
+    /// (`#pragma clang optimize`).
+    fn lazy_clang_optimize(&mut self, toks: &mut Vec<Token>) -> Loc {
+        let mut eod = Loc::INVALID;
+        let Some(arg) = self.pragma_lex(toks, &mut eod) else { return eod };
+        if !matches!(self.tok_word(&arg), Some("on" | "off")) {
+            return eod;
+        }
+        self.pragma_expect_eod(toks, &mut eod);
+        eod
+    }
+
+    /// Lazy reader matching clang's `PragmaMaxTokensHereHandler` /
+    /// `PragmaMaxTokensTotalHandler`.
+    fn lazy_clang_max_tokens(&mut self, toks: &mut Vec<Token>) -> Loc {
+        let mut eod = Loc::INVALID;
+        let Some(arg) = self.pragma_lex(toks, &mut eod) else { return eod };
+        if arg.tok.kind != TokKind::PpNumber {
+            return eod;
+        }
+        let sp = self.spelling(&arg.tok);
+        let n = kiln_lex::literal::classify_number_in(&sp, self.lex_opts.std, self.lex_opts.c);
+        let valid = !n.has_error
+            && matches!(
+                n.class,
+                kiln_lex::literal::NumberClass::Integer(i)
+                    if i.ud_suffix.is_none()
+                        && i.value().and_then(|v| u64::try_from(v).ok()).is_some()
+            );
+        if !valid {
+            return eod;
+        }
+        self.pragma_expect_eod(toks, &mut eod);
+        eod
+    }
+
+    /// Lazy reader matching clang's `PragmaRedefineExtnameHandler`.
+    fn lazy_redefine_extname(&mut self, toks: &mut Vec<Token>) -> Loc {
+        let mut eod = Loc::INVALID;
+        let Some(old) = self.pragma_lex(toks, &mut eod) else { return eod };
+        if old.ident().is_none() {
+            return eod;
+        }
+        let Some(new) = self.pragma_lex(toks, &mut eod) else { return eod };
+        if new.ident().is_none() {
+            return eod;
+        }
+        self.pragma_expect_eod(toks, &mut eod);
+        eod
+    }
+
+    /// Lazy reader matching clang's `PragmaMSStructHandler`.
+    fn lazy_ms_struct(&mut self, toks: &mut Vec<Token>) -> Loc {
+        let mut eod = Loc::INVALID;
+        let Some(arg) = self.pragma_lex(toks, &mut eod) else { return eod };
+        if !matches!(self.tok_word(&arg), Some("on" | "off" | "reset")) {
+            return eod;
+        }
+        self.pragma_expect_eod(toks, &mut eod);
+        eod
+    }
+
+    /// Lazy reader matching clang's `PragmaFPHandler` (`#pragma clang fp`).
+    fn lazy_clang_fp(&mut self, toks: &mut Vec<Token>) -> Loc {
+        let mut eod = Loc::INVALID;
+        let Some(mut cur) = self.pragma_lex(toks, &mut eod) else { return eod };
+        while let Some(opt) = self.tok_word(&cur) {
+            let valid_vals: &[&str] = match opt {
+                "contract" => &["on", "off", "fast"],
+                "reassociate" | "reciprocal" => &["on", "off"],
+                "exceptions" => &["ignore", "maytrap", "strict"],
+                "eval_method" => &["source", "double", "extended"],
+                _ => return eod,
+            };
+            let Some(lp) = self.pragma_lex(toks, &mut eod) else { return eod };
+            if !lp.is_punct(Punct::LParen) {
+                return eod;
+            }
+            let Some(val) = self.pragma_lex(toks, &mut eod) else { return eod };
+            if !self.tok_word(&val).is_some_and(|w| valid_vals.contains(&w)) {
+                return eod;
+            }
+            let Some(rp) = self.pragma_lex(toks, &mut eod) else { return eod };
+            if !rp.is_punct(Punct::RParen) {
+                return eod;
+            }
+            let Some(next) = self.pragma_lex(toks, &mut eod) else { return eod };
+            cur = next;
+        }
+        eod
+    }
+
+    /// Lazy reader matching clang's `PragmaFloatControlHandler`.
+    fn lazy_float_control(&mut self, toks: &mut Vec<Token>) -> Loc {
+        let mut eod = Loc::INVALID;
+        let Some(lp) = self.pragma_lex(toks, &mut eod) else { return eod };
+        if !lp.is_punct(Punct::LParen) {
+            return eod;
+        }
+        let Some(kind_tok) = self.pragma_lex(toks, &mut eod) else { return eod };
+        let Some(kind) = self.tok_word(&kind_tok) else {
+            return eod;
+        };
+        // Clang lexes the token after the action identifier before checking
+        // whether the action is recognized (so `float_control(bogus F(1))`
+        // expands `F(1)` and reports malformed at it).
+        let Some(mut cur) = self.pragma_lex(toks, &mut eod) else { return eod };
+        match kind {
+            "push" | "pop" => {
+                if !cur.is_punct(Punct::RParen) {
+                    return eod;
+                }
+            }
+            "precise" | "except" => {
+                if !cur.is_punct(Punct::RParen) {
+                    if !cur.is_punct(Punct::Comma) {
+                        return eod;
+                    }
+                    let Some(arg) = self.pragma_lex(toks, &mut eod) else { return eod };
+                    if !matches!(self.tok_word(&arg), Some("on" | "off" | "push")) {
+                        return eod;
+                    }
+                    let Some(next) = self.pragma_lex(toks, &mut eod) else { return eod };
+                    cur = next;
+                    if cur.is_punct(Punct::Comma) {
+                        let Some(push_tok) = self.pragma_lex(toks, &mut eod) else { return eod };
+                        if self.tok_word(&push_tok) != Some("push") {
+                            return eod;
+                        }
+                        let Some(next) = self.pragma_lex(toks, &mut eod) else { return eod };
+                        cur = next;
+                    }
+                    if !cur.is_punct(Punct::RParen) {
+                        return eod;
+                    }
+                }
+            }
+            _ => return eod,
+        }
+        self.pragma_expect_eod(toks, &mut eod);
+        eod
+    }
+
+    /// Lazy reader matching clang's `PragmaSTDC_FENV_ROUNDHandler`.
+    fn lazy_stdc_fenv_round(&mut self, toks: &mut Vec<Token>) -> Loc {
+        const MODES: &[&str] = &[
+            "FE_TOWARDZERO",
+            "FE_TONEAREST",
+            "FE_UPWARD",
+            "FE_DOWNWARD",
+            "FE_TONEARESTFROMZERO",
+            "FE_DYNAMIC",
+        ];
+        let mut eod = Loc::INVALID;
+        let Some(mode) = self.pragma_lex(toks, &mut eod) else { return eod };
+        if !self.tok_word(&mode).is_some_and(|w| MODES.contains(&w)) {
+            return eod;
+        }
+        self.pragma_expect_eod(toks, &mut eod);
+        eod
     }
 
     /// Offers an unconsumed pragma to [`crate::PpCallbacks::pragma`];
@@ -720,6 +1158,7 @@ impl Preprocessor<'_, '_> {
         let exp = self.rec_pragma;
         self.shadow_stack_event(name, push);
         if push {
+            self.note_header_macro_read(name, true);
             let cur = self.macros.get_rc(name).cloned();
             if let Some(d) = &cur {
                 // Allow the pushed definition to be redefined later.
@@ -739,6 +1178,7 @@ impl Preprocessor<'_, '_> {
             self.pushed.entry(name).or_default().push(cur);
             return;
         }
+        self.note_header_macro_stack_read(name);
         let Some(stack) = self.pushed.get_mut(&name) else {
             self.emit(Diag::new(DiagId::pp_pragma_pop_without_push, t.tok.span).arg(text));
             if let Some(r) = self.record.as_deref_mut()
@@ -752,6 +1192,7 @@ impl Preprocessor<'_, '_> {
         if stack.is_empty() {
             self.pushed.remove(&name);
         }
+        self.note_header_macro_write(name);
         self.note_macro_change(name, def.as_deref(), t.tok.span.lo);
         self.record_macro_event(name, def.as_deref(), t.tok.span.lo);
         if self.rec_full() {
@@ -936,7 +1377,7 @@ mod tests {
         assert_eq!(destringize(r#"uR"(q)""#), " q");
     }
 
-    fn pragma_tokens(src: &str, parser_pragmas: bool) -> Vec<Vec<String>> {
+    fn pragma_run(src: &str, parser_pragmas: bool) -> (Vec<Vec<String>>, Vec<String>, usize) {
         let sm = SourceManager::new();
         let file = sm.add_virtual("t.cpp", src.to_owned()).unwrap();
         let interner = Interner::new();
@@ -945,24 +1386,32 @@ mod tests {
         opts.parser_pragmas = parser_pragmas;
         let mut pp = Preprocessor::new(&sm, &diags, &interner, opts);
         pp.enter_main_file(file);
-        let mut out = Vec::new();
+        let mut pragmas = Vec::new();
+        let mut tokens = Vec::new();
         loop {
             match pp.next_item() {
                 PpItem::Token(t) if t.kind == kiln_lex::TokKind::Eof => break,
-                PpItem::Marker(Marker::Pragma { tokens, .. }) => {
+                PpItem::Token(t) => {
                     let lex_opts = *pp.lex_options();
                     let sm_ref = pp.source_manager();
-                    out.push(
-                        tokens
-                            .iter()
-                            .map(|t| spelling(sm_ref, t, &lex_opts).into_owned())
-                            .collect(),
+                    tokens.push(spelling(sm_ref, &t, &lex_opts).into_owned());
+                }
+                PpItem::Marker(Marker::Pragma { tokens: ptoks, .. }) => {
+                    let lex_opts = *pp.lex_options();
+                    let sm_ref = pp.source_manager();
+                    pragmas.push(
+                        ptoks.iter().map(|t| spelling(sm_ref, t, &lex_opts).into_owned()).collect(),
                     );
                 }
-                _ => {}
+                PpItem::Marker(_) => {}
             }
         }
-        out
+        let err_count = diags.error_count() as usize;
+        (pragmas, tokens, err_count)
+    }
+
+    fn pragma_tokens(src: &str, parser_pragmas: bool) -> Vec<Vec<String>> {
+        pragma_run(src, parser_pragmas).0
     }
 
     #[test]
@@ -996,6 +1445,88 @@ _Pragma(\"pack(P2)\")
                 vec!["pack", "(", "P2", ")"],
             ]
         );
+    }
+
+    #[test]
+    fn lazy_pack_stops_without_expanding_tail() {
+        let src = "\
+#define F(a, b) a
+#pragma pack(bogus F(1))
+#pragma pack(bogus __COUNTER__ __COUNTER__)
+#pragma pack bogus __COUNTER__
+#pragma pack(push, __COUNTER__, bogus __COUNTER__)
+#pragma pack(2) __COUNTER__ __COUNTER__
+_Pragma(\"pack(bogus F(1))\")
+_Pragma(\"pack(bogus __COUNTER__ __COUNTER__)\")
+__COUNTER__
+";
+        let (pragmas, toks, errs) = pragma_run(src, true);
+        assert_eq!(errs, 0, "unconsumed F(1) must not expand");
+        assert_eq!(
+            pragmas,
+            vec![
+                vec!["pack", "(", "bogus"],
+                vec!["pack", "(", "bogus"],
+                vec!["pack", "bogus"],
+                vec!["pack", "(", "push", ",", "0", ","],
+                vec!["pack", "(", "2", ")", "1"],
+                vec!["pack", "(", "bogus"],
+                vec!["pack", "(", "bogus"],
+            ]
+        );
+        assert_eq!(toks, vec!["2"]);
+
+        // `-E` keeps every pragma token unexpanded and leaves __COUNTER__ at 0.
+        let (_, raw_toks, raw_errs) = pragma_run(src, false);
+        assert_eq!(raw_errs, 0);
+        assert_eq!(raw_toks, vec!["0"]);
+    }
+
+    #[test]
+    fn lazy_other_pragmas_stop_without_expanding_tail() {
+        let src = "\
+#define F(a, b) a
+#define NAME foo
+#define ON on
+#define LIM 100
+#pragma clang loop bogus F(1)
+#pragma clang loop unroll(enable) 123 __COUNTER__
+#pragma nounroll __COUNTER__ __COUNTER__
+#pragma unroll(4) __COUNTER__ __COUNTER__
+#pragma clang attribute ns bogus F(1)
+#pragma clang attribute ns.(F(1))
+#pragma clang attribute push() F(1)
+#pragma weak NAME
+#pragma weak 123 F(1)
+#pragma weak foo __COUNTER__ __COUNTER__
+#pragma options align=bogus F(1)
+#pragma align=native extra __COUNTER__
+#pragma clang optimize ON
+#pragma clang optimize bogus F(1)
+#pragma clang max_tokens_here LIM
+#pragma clang max_tokens_here bogus F(1)
+#pragma clang max_tokens_total 100 __COUNTER__ __COUNTER__
+#pragma redefine_extname 123 F(1)
+#pragma ms_struct bogus F(1)
+#pragma clang fp bogus F(1)
+#pragma float_control(123 F(1))
+#pragma STDC FENV_ROUND bogus F(1)
+__COUNTER__
+";
+        let (pragmas, toks, errs) = pragma_run(src, true);
+        assert_eq!(errs, 0, "unconsumed F(1) must not expand");
+        assert_eq!(pragmas[7], vec!["weak", "foo"]);
+        assert_eq!(pragmas[12], vec!["clang", "optimize", "on"]);
+        assert_eq!(pragmas[14], vec!["clang", "max_tokens_here", "100"]);
+        // Consumed __COUNTER__: nounroll(0), unroll(4)(1), weak(2), max_tokens_total(3) -> 4.
+        assert_eq!(toks, vec!["4"]);
+
+        let (raw_pragmas, raw_toks, raw_errs) = pragma_run(src, false);
+        assert_eq!(raw_errs, 0);
+        assert_eq!(raw_pragmas[7], vec!["weak", "NAME"]);
+        assert_eq!(raw_pragmas[12], vec!["clang", "optimize", "ON"]);
+        assert_eq!(raw_pragmas[14], vec!["clang", "max_tokens_here", "LIM"]);
+        assert_eq!(raw_toks, vec!["0"]);
     }
 
     #[test]

@@ -54,6 +54,7 @@ kiln <version> <commit|-> -fclang-compat=<N>
 cwd <producer's working directory>
 main <the header, as spelled>
 include <a -include of the producer>    (0 or more, in order)
+pch_boundary <1-based include count>    (0 or more, chained PCHs only, strictly increasing)
 opt b\t<option>\t0|1                    a language option (bool)
 opt v\t<option>\t<value>                a language option (value)
 target <triple>
@@ -127,7 +128,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 246)
+u32 FORMAT_VERSION                      little-endian (now 249)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -207,6 +208,21 @@ Version 248 (WP-4307) adds the class-C subject diagnostic ids
 carries (WP-4171) the reflected typedef alignment in the constant value's
 second payload word and the map of canonical template argument values in
 `TypeContext`.
+
+Version 249 (batch50) carries the new pragma diagnostic ids (WP-4072:
+`parse_numeric_udl`, `parse_pragma_max_tokens_*`), the
+`-Wnon-c-typedef-for-linkage` diagnostic ids (WP-4096), the transient
+`Sema::pending_friend_cmp` (WP-4386), and (WP-4231) the ordered dependent
+name locations in a function's leading return type, including
+macro-expansion locations, and the link from an explicitly specialized
+member function template's generated first declaration to its written
+in-class signature (spec/ast.md §18.9.4). It also adds (WP-4194) the
+header-unit input conflict diagnostic and records captured source
+spellings on header-unit file ranges, and (WP-4263 Stage 2)
+`InstState::anon_window` (`AnonWindowGraph`: request edges, pins, seeds,
+tag sets, and deferred vtable requesters) so tag propagation continues
+identically across PCH boundaries
+(`reproducible::anon_window_tags_round_trip`).
 
 ### SCHEMA_HASH and SHAPE_HASH
 
@@ -693,13 +709,23 @@ directives with `-include-pch` (`tests/pch_snapshot.rs`
 
 **State carried across the PCH.** Identical to replay
 (`tests/pch_snapshot.rs` `open_state_at_the_end_of_the_prefix`,
-`c_header`; `tests/pch_decls.rs`): `#pragma push_macro` without its pop,
-`#pragma clang diagnostic push` without its pop, `#pragma pack(push)`,
-`#pragma GCC visibility push`, `#pragma once` in the header (the main
+`pragma_visibility_not_carried_across_pch`, `c_header`; `tests/pch_decls.rs`):
+`#pragma push_macro` without its pop, `#pragma clang diagnostic push` without
+its pop, `#pragma pack(push)`, `#pragma once` in the header (the main
 file's `#include` of it is skipped), `#pragma STDC FP_CONTRACT`, a
 pending `#pragma weak` (the alias form too), a pending `#pragma
 redefine_extname`; C headers (tentative and K&R definitions,
-`_Static_assert`, `#pragma pack`, VLA typedefs in the main file). A
+`_Static_assert`, `#pragma pack`, VLA typedefs in the main file).
+`#pragma GCC visibility push` is *not* carried across a PCH boundary in
+either snapshot or replay mode, including every inner boundary of a
+chained PCH (matching clang 19/22: declarations inside each PCH keep
+their pushed visibility, declarations in the next PCH or consumer do not
+inherit it, pushes from a consumer's own `-include` survive into the
+consumer, and `#pragma GCC visibility pop` in the next PCH or consumer
+reports `#pragma visibility pop with no matching #pragma visibility
+push`; `pragma_visibility_not_carried_across_pch`,
+`pragma_visibility_consumer_include_survives_pch`,
+`pragma_visibility_chained_pch`). A
 header that ends inside a `#pragma clang attribute push` or inside `#if`
 is an error at the producer (no PCH). `#pragma STDC FENV_ACCESS ON` is
 an error in any header.

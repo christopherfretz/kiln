@@ -35,37 +35,37 @@ pub enum DeclarativeSpelling {
     Ordinary,
     /// A friend declaration.
     Friend,
-    /// Keep an unqualified explicit specialization as written.
+    /// Keep an unqualified specialization or explicit instantiation as written.
     KeepUnqualifiedSpecialization,
-    /// An explicit specialization with a proposed namespace qualifier.
+    /// A full or partial specialization with a proposed namespace qualifier.
     QualifiedSpecialization {
         /// The qualifier begins with `::`.
         rooted: bool,
     },
+    /// An explicit instantiation with a proposed namespace qualifier.
+    QualifiedInstantiation,
 }
 
 impl DeclarativeSpelling {
-    fn accepts_inline_member(
-        self,
-        qualified: bool,
-        local_qualifier: bool,
-        primary: DeclKind,
-    ) -> bool {
+    fn accepts_inline_member(self, qualified: bool) -> bool {
         match self {
             Self::KeepUnqualifiedSpecialization => !qualified,
-            Self::QualifiedSpecialization { rooted } => {
-                qualified
-                    && match primary {
-                        // GCC rejects a class-head's leading `::` and
-                        // extra qualification within the same namespace.
-                        DeclKind::ClassTemplate => !rooted && !local_qualifier,
-                        DeclKind::VarTemplate => !local_qualifier,
-                        _ => true,
-                    }
-            }
             _ => qualified,
         }
     }
+}
+
+/// Whether a namespace can own the proposed declarative spelling.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeclarativeOwnership {
+    /// Lookup and the lexical namespace both support the declaration.
+    Owned,
+    /// A qualified template name belongs to the named namespace's inline
+    /// set. The lexical namespace encloses the template's own namespace,
+    /// but it does not enclose the namespace written in the qualifier.
+    SemanticNamespaceOnly,
+    /// The declaration would not be owned here.
+    Unowned,
 }
 
 /// The namespace denoted by the qualifier and the terminal lookup result.
@@ -323,6 +323,14 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         self.edit_scope(at, enclosing).map(|(_, site)| site.at)
     }
 
+    /// The lexical namespace of the edited name, including at a known paste.
+    ///
+    /// # Errors
+    /// The row is missing source evidence or its paste position is unknown.
+    pub fn edit_namespace(&self, at: Loc, enclosing: DeclId) -> Result<NsRef, NsViewError> {
+        self.edit_scope(at, enclosing).map(|(namespace, _)| namespace)
+    }
+
     /// Spells the named namespaces from the translation unit down to
     /// `target`. The translation unit itself gives an empty sequence.
     /// Returns `None` when an unnamed namespace prevents that spelling.
@@ -453,9 +461,10 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
     /// find an entity without making it a member of this namespace.
     /// An ordinary qualified declaration must appear in a namespace
     /// enclosing the named namespace. A qualified friend can name a
-    /// namespace elsewhere. An unqualified explicit specialization can be
-    /// kept in the inline namespace's enclosing namespace. Other
-    /// unqualified spellings require a direct member of the edit's namespace.
+    /// namespace elsewhere. Unqualified specializations and explicit
+    /// instantiations can be kept in the inline namespace's enclosing
+    /// namespace. Other unqualified spellings require a direct member of
+    /// the edit's namespace.
     ///
     /// # Errors
     /// The site, namespace or ownership of the entity is uncertain.
@@ -468,6 +477,26 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         kind: LookupKind,
         spelling: DeclarativeSpelling,
     ) -> Result<bool, NsViewError> {
+        self.declarative_ownership_at(at, enclosing, namespace, entity, kind, spelling)
+            .map(|ownership| ownership == DeclarativeOwnership::Owned)
+    }
+
+    /// Classifies ownership of a declarative spelling. When a qualified
+    /// template declaration names an enclosing inline parent, distinguish
+    /// semantic ownership from ownership under the written qualifier.
+    ///
+    /// # Errors
+    /// The site, namespace or ownership of the entity is uncertain.
+    pub fn declarative_ownership_at(
+        &self,
+        at: Loc,
+        enclosing: DeclId,
+        namespace: Option<NsRef>,
+        entity: DeclId,
+        kind: LookupKind,
+        spelling: DeclarativeSpelling,
+    ) -> Result<DeclarativeOwnership, NsViewError> {
+        use DeclarativeOwnership::{Owned, SemanticNamespaceOnly, Unowned};
         let view = &self.view;
         let ast = view.ast;
         view.take_fail();
@@ -477,8 +506,16 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
             Some(ns) => view.check_ns(ns)?,
             None => scope,
         };
-        if spelling != DeclarativeSpelling::Friend && !view.encloses_in_view(scope, owner) {
-            return Ok(false);
+        let enclosed =
+            spelling == DeclarativeSpelling::Friend || view.encloses_in_view(scope, owner);
+        if !enclosed
+            && !matches!(
+                spelling,
+                DeclarativeSpelling::QualifiedSpecialization { .. }
+                    | DeclarativeSpelling::QualifiedInstantiation
+            )
+        {
+            return Ok(Unowned);
         }
         let entity = ast.first(ast.strip_shadow(entity));
         let name = ast.decls.get(entity).name();
@@ -488,8 +525,14 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
             .or_else(|| ast.partial_spec_info(entity).map(|(_, info)| info.template))
             .or_else(|| ast.described_template(entity))
             .map(|d| ast.first(d));
-        let primary = ast.decls.get(template.unwrap_or(entity)).kind();
-        let inline = spelling.accepts_inline_member(namespace.is_some(), scope == owner, primary);
+        if !enclosed
+            && !view
+                .place_of(template.unwrap_or(entity))
+                .is_some_and(|semantic| view.encloses_in_view(scope, semantic))
+        {
+            return Ok(Unowned);
+        }
+        let inline = spelling.accepts_inline_member(namespace.is_some());
         let limit = LookupLimit::Site(at);
         let mut owns = false;
         view.own_set(
@@ -511,7 +554,13 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
                 }
             },
         );
-        view.finish(owns)
+        view.finish(if !owns {
+            Unowned
+        } else if enclosed {
+            Owned
+        } else {
+            SemanticNamespaceOnly
+        })
     }
 
     fn qualifier_scope(&self, matched: ExactMatch) -> Result<Option<NsRef>, NsViewError> {

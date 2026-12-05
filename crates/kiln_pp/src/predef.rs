@@ -510,6 +510,48 @@ pub fn build_predefines(base: &str, cfg: &PredefConfig, cmdline: &[CmdMacro]) ->
     out
 }
 
+/// Sorted byte offsets in `predefines` (built by [`build_predefines`])
+/// right after each 1-based `#include` line in the `<command line>` section
+/// listed in `replay_boundaries` (ignoring `0`). Used when replaying a
+/// single or chained PCH (`-fno-kiln-pch-snapshot`, or a chained PCH's
+/// snapshot build) to mark every PCH boundary without adding lines to
+/// `<command line>` (WP-4099).
+#[must_use]
+pub fn pch_replay_end_offsets(predefines: &str, replay_boundaries: &[usize]) -> Vec<u32> {
+    if replay_boundaries.is_empty() {
+        return Vec::new();
+    }
+    let Some(start) = predefines.find("# 1 \"<command line>\"") else {
+        return Vec::new();
+    };
+    let mut targets: Vec<usize> = replay_boundaries.iter().copied().filter(|&n| n > 0).collect();
+    if targets.is_empty() {
+        return Vec::new();
+    }
+    targets.sort_unstable();
+    targets.dedup();
+    let mut out = Vec::with_capacity(targets.len());
+    let mut next_target = 0;
+    let mut off = start;
+    let mut seen = 0;
+    for line in predefines[start..].split_inclusive('\n') {
+        off += line.len();
+        if line.starts_with("#include \"") {
+            seen += 1;
+            if seen == targets[next_target] {
+                if let Ok(o) = u32::try_from(off) {
+                    out.push(o);
+                }
+                next_target += 1;
+                if next_target == targets.len() {
+                    break;
+                }
+            }
+        }
+    }
+    out
+}
+
 /// `f` inside a `"..."` header name, `\\` and `"` escaped.
 fn push_escaped(out: &mut String, f: &str) {
     for c in f.chars() {
@@ -1390,5 +1432,26 @@ mod tests {
             &format!("{base},{crypto},NEON_SVE_BRIDGE 1"),
         );
         assert_arm(arm((8, 0), "fp-armv8,neon,rcpc,rcpc3", None, c19), &format!("{base},RCPC 3"));
+    }
+
+    #[test]
+    fn pch_replay_end_offsets_single_and_chained() {
+        let mut cfg = PredefConfig::new(true);
+        cfg.implicit_includes = vec!["a.h".into(), "b.h".into(), "extra.h".into()];
+        let pre = build_predefines("", &cfg, &[]);
+        assert!(pch_replay_end_offsets(&pre, &[]).is_empty());
+        assert!(pch_replay_end_offsets(&pre, &[0]).is_empty());
+        let offs = pch_replay_end_offsets(&pre, &[2, 1, 1, 0]);
+        assert_eq!(offs.len(), 2);
+        assert!(
+            pre[offs[0] as usize..].starts_with("#include \"b.h\"\n"),
+            "{}",
+            &pre[offs[0] as usize..]
+        );
+        assert!(
+            pre[offs[1] as usize..].starts_with("#include \"extra.h\"\n"),
+            "{}",
+            &pre[offs[1] as usize..]
+        );
     }
 }

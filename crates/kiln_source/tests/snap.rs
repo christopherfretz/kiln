@@ -12,7 +12,8 @@ use kiln_snap::{from_bytes, schema_hash, to_bytes, to_bytes_canonical};
 use kiln_source::hash::content_hash;
 use kiln_source::symbol::Interner;
 use kiln_source::{
-    ExpansionKind, FileId, FileKind, LazyFile, LazyOutcome, Loc, SourceManager, Span,
+    ExpansionKind, FileId, FileKind, LazyFile, LazyOutcome, Loc, SourceManager, SourcePathStyle,
+    SourcePathUse, Span,
 };
 
 struct TempDir(PathBuf);
@@ -231,6 +232,43 @@ fn source_manager_round_trip_answers_every_query_alike() {
     assert_eq!(found[1], format!("{:?}", ids[2]));
     assert_eq!(found[2], format!("{:?}", ids[5]));
     assert_ne!(found[3], format!("{:?}", ids[6]));
+}
+
+#[test]
+fn source_manager_keeps_recorded_include_spellings() {
+    let sm = SourceManager::new();
+    let main = sm.add_virtual("main.cpp", "import \"dep.h\";\n".into()).unwrap();
+    let file = sm.add_virtual("live/dep.h", "first\nsecond\n".into()).unwrap();
+    let from = sm.loc(main, 0);
+    let included =
+        sm.add_inclusion_as(file, from, Some(("recorded/dep.h", Some("recorded//dep.h")))).unwrap();
+    let root = sm.add_inclusion_as(file, Loc::INVALID, Some(("root/dep.h", None))).unwrap();
+    sm.add_line_directive(file, 6, 30, Some("redirected.h"));
+    sm.note_source_path_use(included, SourcePathUse::FileMacro);
+    sm.note_source_path_use(included.with_offset(6), SourcePathUse::FileBuiltin);
+    assert_eq!(sm.source_path_uses(file).collect::<Vec<_>>(), [SourcePathUse::FileMacro]);
+
+    let restored: SourceManager = from_bytes(&to_bytes(&sm)).unwrap();
+    for sm in [&sm, &restored] {
+        sm.set_source_path_style(SourcePathStyle::Gcc);
+        assert_eq!(sm.presumed_line_col(included).unwrap().file_name, "live/dep.h");
+        let p = sm.builtin_presumed_line_col(included).unwrap();
+        assert_eq!(p.file_name, "recorded/dep.h");
+        assert_eq!(sm.builtin_presumed_file_name(&p, included), "recorded//dep.h");
+        assert_eq!(sm.offset_of(included), Some((file, 0)));
+        assert_eq!(sm.include_loc(included), from);
+        assert_eq!(sm.include_loc(root), Loc::INVALID);
+        assert_eq!(sm.presumed_line_col(root).unwrap().file_name, "live/dep.h");
+        assert_eq!(sm.builtin_presumed_line_col(root).unwrap().file_name, "root/dep.h");
+        assert_eq!(sm.presumed_line_col(sm.loc(file, 0)).unwrap().file_name, "live/dep.h");
+        let after_line = included.with_offset(6);
+        let p = sm.presumed_line_col(after_line).unwrap();
+        assert_eq!(p.line, 30);
+        assert_eq!(sm.presumed_file_name(&p, after_line), "redirected.h");
+        let p = sm.builtin_presumed_line_col(after_line).unwrap();
+        assert_eq!(sm.builtin_presumed_file_name(&p, after_line), "redirected.h");
+    }
+    assert!(restored.source_path_uses(file).next().is_none());
 }
 
 #[test]

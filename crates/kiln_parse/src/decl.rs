@@ -1219,7 +1219,8 @@ impl Parser<'_, '_> {
         // decl-specifier: (its position, the token index after it, its
         // attributes).
         let mut trailing: Option<(Loc, usize, Vec<AttrId>)> = None;
-        let record_type_refs = ctx == DeclaratorContext::File && self.s.records_written_refs();
+        let record_type_refs = matches!(ctx, DeclaratorContext::File | DeclaratorContext::Member)
+            && self.s.records_written_refs();
         let mut before_specifier = (None, self.s.ast.written_refs.len());
         loop {
             if record_type_refs {
@@ -3256,6 +3257,7 @@ impl Parser<'_, '_> {
         // template, a partial or explicit specialization, or a member of a
         // class template defined out of line) takes no declarator.
         let templated = !nested && keyword != TagKeyword::Enum && self.s.in_template_declaration();
+        let explicit_inst = !nested && self.s.has_explicit_inst_head();
         let wmark = self.s.written_ref_mark().filter(|_| self.s.records_written_refs());
         let explicit_instantiation = self.s.has_explicit_inst_head() && use_ == TagUse::Declaration;
         let d = self.s.act_on_tag_qual(keyword, name, qual, use_, scoped, fixed, kw_loc);
@@ -3350,7 +3352,7 @@ impl Parser<'_, '_> {
             let name = name.map_or(Span::INVALID, |(_, l)| Span::new(l, name_end));
             self.ext_tag_head(d, kw_loc, ext_qual, name);
         }
-        self.s.act_on_tag_attrs(d, &attrs, use_);
+        self.s.act_on_tag_attrs(d, &attrs, use_, explicit_inst);
         if use_ != TagUse::Reference {
             self.s.ast.clause_extents.bind_attrs_range(
                 tag_amark,
@@ -3583,6 +3585,7 @@ impl Parser<'_, '_> {
         // clang then requires `template<>`).
         let nested = Self::nested_tag_context(ctx);
         let templated = !nested && self.s.in_template_declaration();
+        let explicit_inst = !nested && self.s.has_explicit_inst_head();
         let heads = (nested && use_ == TagUse::Definition).then(|| self.s.hide_open_heads());
         let explicit_instantiation = self.s.has_explicit_inst_head() && use_ == TagUse::Declaration;
         let r = self.s.act_on_class_template_id_tag(
@@ -3646,7 +3649,7 @@ impl Parser<'_, '_> {
                     tag_amark_end,
                     kiln_ast::clause_extents::AttrTarget::Decl(d),
                 );
-                self.s.act_on_tag_attrs(d, &attrs, use_);
+                self.s.act_on_tag_attrs(d, &attrs, use_, explicit_inst);
             }
             if use_ == TagUse::Definition {
                 match rec {
@@ -3954,9 +3957,11 @@ impl Parser<'_, '_> {
         rest: fn(&mut Self, &mut Declarator),
     ) {
         let loc = self.loc();
+        let written_start = self.s.ast.written_refs.len();
         let saved = self.s.set_entering_context(false);
         let qual = self.parse_nested_name_nns();
         self.s.set_entering_context(saved);
+        let written_end = self.s.ast.written_refs.len();
         let qual = match qual {
             Ok(Some(q)) if self.pos() == star => Some(q),
             _ => {
@@ -3981,6 +3986,11 @@ impl Parser<'_, '_> {
         d.attrs.append(&mut self.chunk_decl_attrs);
         rest(self, d);
         d.push_chunk(Chunk::MemberPointer { qual, quals, loc, star: star_loc }, nulls);
+        if written_start < written_end
+            && matches!(d.chunks.first(), Some(Chunk::Function { trailing: None, .. }))
+        {
+            d.returned_type_refs.push(written_start..written_end);
+        }
     }
 
     /// Attributes appertaining to a type, after a ptr-operator or an
@@ -4498,6 +4508,8 @@ impl Parser<'_, '_> {
     /// or parenthesized declarator ([dcl.array], [dcl.fct]).
     fn parse_declarator_suffixes(&mut self, d: &mut Declarator, abstract_ok: bool) {
         loop {
+            let start = matches!(d.chunks.first(), Some(Chunk::Function { trailing: None, .. }))
+                .then(|| self.s.ast.written_refs.len());
             if self.at(Punct::LSquare) && !self.at_cxx11_attr() {
                 let open = self.bump().span.lo;
                 self.parse_bracket_quals(d, open);
@@ -4510,6 +4522,12 @@ impl Parser<'_, '_> {
                     if size.is_none() {
                         d.invalid = true;
                         self.skip_until(&[Punct::RSquare], false, false);
+                    }
+                }
+                if let Some(start) = start {
+                    let end = self.s.ast.written_refs.len();
+                    if start < end {
+                        d.returned_type_refs.push(start..end);
                     }
                 }
                 self.expect_closing(Punct::RSquare, Punct::LSquare, open);
@@ -4552,6 +4570,12 @@ impl Parser<'_, '_> {
                     ambiguous = amb;
                 }
                 self.parse_function_suffix(d, ambiguous);
+                if let Some(start) = start {
+                    let end = self.s.ast.written_refs.len();
+                    if start < end {
+                        d.returned_type_refs.push(start..end);
+                    }
+                }
                 // [dcl.fct]/1: an attribute-specifier-seq after the
                 // parameter clause appertains to the function type.
                 // GNU attributes after it are the declarator's (parsed

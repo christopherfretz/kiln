@@ -46,6 +46,73 @@ leading_member_types.h:19:28-19:29  operator  '+' -> (builtin) spec=Derived<Inpu
 leading_member_types.h:19:48-19:49  type  'T' -> T@leading_member_types.h:18:16 in=Derived::expression@leading_member_types.h:19:52
 leading_member_types.h:19:40-19:47  nns  'Derived' -> Derived@leading_member_types.h:5:26 in=Derived::expression@leading_member_types.h:19:52
 leading_member_types.h:19:52-19:62  redecl  'expression' -> Derived::expression@leading_member_types.h:11:30 q=leading_member_types.h:19:40 in=Derived::expression@leading_member_types.h:19:52
+leading_member_types.h:22:45-22:46  type  'T' -> T@leading_member_types.h:22:16 in=Traits::Z@leading_member_types.h:22:41
+leading_member_types.h:24:24-24:25  type  'T' -> T@leading_member_types.h:23:16 in=Relink::Alias@leading_member_types.h:24:9
+leading_member_types.h:24:17-24:23  template  'Traits' -> Traits@leading_member_types.h:22:26 in=Relink::Alias@leading_member_types.h:24:9
+leading_member_types.h:26:26-26:31  nns  'Alias' -> Relink::Alias@leading_member_types.h:24:9 in=Relink::by_alias@leading_member_types.h:26:74
+leading_member_types.h:26:33-26:34  type  'Z' -> (dependent) q=leading_member_types.h:26:26 in=Relink::by_alias@leading_member_types.h:26:74
+leading_member_types.h:26:33-26:34  type  'Z' -> Traits<Input>::Z@leading_member_types.h:22:41 spec=Relink<Input>@leading_member_types.h:23:26
+leading_member_types.h:26:45-26:50  nns  'Alias' -> Relink::Alias@leading_member_types.h:24:9 in=Relink::by_alias@leading_member_types.h:26:74
+leading_member_types.h:26:52-26:53  type  'Z' -> (dependent) q=leading_member_types.h:26:45 in=Relink::by_alias@leading_member_types.h:26:74
+leading_member_types.h:26:52-26:53  type  'Z' -> Traits<Input>::Z@leading_member_types.h:22:41 spec=Relink<Input>@leading_member_types.h:23:26
+leading_member_types.h:26:64-26:69  nns  'Alias' -> Relink::Alias@leading_member_types.h:24:9 in=Relink::by_alias@leading_member_types.h:26:74
+leading_member_types.h:26:71-26:72  type  'Z' -> (dependent) q=leading_member_types.h:26:64 in=Relink::by_alias@leading_member_types.h:26:74
+leading_member_types.h:26:71-26:72  type  'Z' -> Traits<Input>::Z@leading_member_types.h:22:41 spec=Relink<Input>@leading_member_types.h:23:26
+leading_member_types.h:26:10-26:16  template  'Triple' -> Triple@leading_member_types.h:21:44 in=Relink::by_alias@leading_member_types.h:26:74
+leading_member_types.h:27:29-27:30  type  'T' -> T@leading_member_types.h:23:16 in=Relink::by_member@leading_member_types.h:27:74
+leading_member_types.h:27:26-27:28  nns  'In' -> Relink::In@leading_member_types.h:25:28 in=Relink::by_member@leading_member_types.h:27:74
+leading_member_types.h:27:33-27:34  type  'Z' -> (dependent) q=leading_member_types.h:27:26 in=Relink::by_member@leading_member_types.h:27:74
+leading_member_types.h:27:33-27:34  type  'Z' -> Relink<Input>::In<Input>::Z@leading_member_types.h:25:39 spec=Relink<Input>@leading_member_types.h:23:26
+leading_member_types.h:27:48-27:49  type  'T' -> T@leading_member_types.h:23:16 in=Relink::by_member@leading_member_types.h:27:74
+leading_member_types.h:27:45-27:47  nns  'In' -> Relink::In@leading_member_types.h:25:28 in=Relink::by_member@leading_member_types.h:27:74
+leading_member_types.h:27:52-27:53  type  'Z' -> (dependent) q=leading_member_types.h:27:45 in=Relink::by_member@leading_member_types.h:27:74
+leading_member_types.h:27:52-27:53  type  'Z' -> Relink<Input>::In<Input>::Z@leading_member_types.h:25:39 spec=Relink<Input>@leading_member_types.h:23:26
+leading_member_types.h:27:67-27:68  type  'T' -> T@leading_member_types.h:23:16 in=Relink::by_member@leading_member_types.h:27:74
+leading_member_types.h:27:64-27:66  nns  'In' -> Relink::In@leading_member_types.h:25:28 in=Relink::by_member@leading_member_types.h:27:74
+leading_member_types.h:27:71-27:72  type  'Z' -> (dependent) q=leading_member_types.h:27:64 in=Relink::by_member@leading_member_types.h:27:74
+leading_member_types.h:27:71-27:72  type  'Z' -> Relink<Input>::In<Input>::Z@leading_member_types.h:25:39 spec=Relink<Input>@leading_member_types.h:23:26
+leading_member_types.h:27:10-27:16  template  'Triple' -> Triple@leading_member_types.h:21:44 in=Relink::by_member@leading_member_types.h:27:74
+leading_member_types.h:30:24-30:25  type  'T' -> T@leading_member_types.h:29:16 in=Relink::by_alias@leading_member_types.h:31:49
+leading_member_types.h:30:17-30:23  nns  'Relink' -> Relink@leading_member_types.h:23:26 in=Relink::by_alias@leading_member_types.h:31:49
+leading_member_types.h:30:28-30:33  nns  'Alias' -> Relink::Alias@leading_member_types.h:24:9 q=leading_member_types.h:30:17 in=Relink::by_alias@leading_member_types.h:31:49
+leading_member_types.h:30:35-30:36  type  'Z' -> (dependent) q=leading_member_types.h:30:28 in=Relink::by_alias@leading_member_types.h:31:49
+leading_member_types.h:30:35-30:36  type  'Z' -> Traits<Input>::Z@leading_member_types.h:22:41 spec=Relink<Input>::by_alias@leading_member_types.h:31:49
+leading_member_types.h:30:54-30:55  type  'T' -> T@leading_member_types.h:29:16 in=Relink::by_alias@leading_member_types.h:31:49
+leading_member_types.h:30:47-30:53  nns  'Relink' -> Relink@leading_member_types.h:23:26 in=Relink::by_alias@leading_member_types.h:31:49
+leading_member_types.h:30:58-30:63  nns  'Alias' -> Relink::Alias@leading_member_types.h:24:9 q=leading_member_types.h:30:47 in=Relink::by_alias@leading_member_types.h:31:49
+leading_member_types.h:30:65-30:66  type  'Z' -> (dependent) q=leading_member_types.h:30:58 in=Relink::by_alias@leading_member_types.h:31:49
+leading_member_types.h:30:65-30:66  type  'Z' -> Traits<Input>::Z@leading_member_types.h:22:41 spec=Relink<Input>::by_alias@leading_member_types.h:31:49
+leading_member_types.h:31:24-31:25  type  'T' -> T@leading_member_types.h:29:16 in=Relink::by_alias@leading_member_types.h:31:49
+leading_member_types.h:31:17-31:23  nns  'Relink' -> Relink@leading_member_types.h:23:26 in=Relink::by_alias@leading_member_types.h:31:49
+leading_member_types.h:31:28-31:33  nns  'Alias' -> Relink::Alias@leading_member_types.h:24:9 q=leading_member_types.h:31:17 in=Relink::by_alias@leading_member_types.h:31:49
+leading_member_types.h:31:35-31:36  type  'Z' -> (dependent) q=leading_member_types.h:31:28 in=Relink::by_alias@leading_member_types.h:31:49
+leading_member_types.h:31:35-31:36  type  'Z' -> Traits<Input>::Z@leading_member_types.h:22:41 spec=Relink<Input>::by_alias@leading_member_types.h:31:49
+leading_member_types.h:30:1-30:7  template  'Triple' -> Triple@leading_member_types.h:21:44 in=Relink::by_alias@leading_member_types.h:31:49
+leading_member_types.h:31:45-31:46  type  'T' -> T@leading_member_types.h:29:16 in=Relink::by_alias@leading_member_types.h:31:49
+leading_member_types.h:31:38-31:44  nns  'Relink' -> Relink@leading_member_types.h:23:26 in=Relink::by_alias@leading_member_types.h:31:49
+leading_member_types.h:31:49-31:57  redecl  'by_alias' -> Relink::by_alias@leading_member_types.h:26:74 q=leading_member_types.h:31:38 in=Relink::by_alias@leading_member_types.h:31:49
+leading_member_types.h:33:24-33:25  type  'T' -> T@leading_member_types.h:32:16 in=Relink::by_member@leading_member_types.h:34:58
+leading_member_types.h:33:17-33:23  nns  'Relink' -> Relink@leading_member_types.h:23:26 in=Relink::by_member@leading_member_types.h:34:58
+leading_member_types.h:33:40-33:41  type  'T' -> T@leading_member_types.h:32:16 in=Relink::by_member@leading_member_types.h:34:58
+leading_member_types.h:33:37-33:39  nns  'In' -> Relink::In@leading_member_types.h:25:28 q=leading_member_types.h:33:17 in=Relink::by_member@leading_member_types.h:34:58
+leading_member_types.h:33:44-33:45  type  'Z' -> (dependent) q=leading_member_types.h:33:37 in=Relink::by_member@leading_member_types.h:34:58
+leading_member_types.h:33:44-33:45  type  'Z' -> Relink<Input>::In<Input>::Z@leading_member_types.h:25:39 spec=Relink<Input>::by_member@leading_member_types.h:34:58
+leading_member_types.h:33:63-33:64  type  'T' -> T@leading_member_types.h:32:16 in=Relink::by_member@leading_member_types.h:34:58
+leading_member_types.h:33:56-33:62  nns  'Relink' -> Relink@leading_member_types.h:23:26 in=Relink::by_member@leading_member_types.h:34:58
+leading_member_types.h:33:79-33:80  type  'T' -> T@leading_member_types.h:32:16 in=Relink::by_member@leading_member_types.h:34:58
+leading_member_types.h:33:76-33:78  nns  'In' -> Relink::In@leading_member_types.h:25:28 q=leading_member_types.h:33:56 in=Relink::by_member@leading_member_types.h:34:58
+leading_member_types.h:33:83-33:84  type  'Z' -> (dependent) q=leading_member_types.h:33:76 in=Relink::by_member@leading_member_types.h:34:58
+leading_member_types.h:33:83-33:84  type  'Z' -> Relink<Input>::In<Input>::Z@leading_member_types.h:25:39 spec=Relink<Input>::by_member@leading_member_types.h:34:58
+leading_member_types.h:34:24-34:25  type  'T' -> T@leading_member_types.h:32:16 in=Relink::by_member@leading_member_types.h:34:58
+leading_member_types.h:34:17-34:23  nns  'Relink' -> Relink@leading_member_types.h:23:26 in=Relink::by_member@leading_member_types.h:34:58
+leading_member_types.h:34:40-34:41  type  'T' -> T@leading_member_types.h:32:16 in=Relink::by_member@leading_member_types.h:34:58
+leading_member_types.h:34:37-34:39  nns  'In' -> Relink::In@leading_member_types.h:25:28 q=leading_member_types.h:34:17 in=Relink::by_member@leading_member_types.h:34:58
+leading_member_types.h:34:44-34:45  type  'Z' -> (dependent) q=leading_member_types.h:34:37 in=Relink::by_member@leading_member_types.h:34:58
+leading_member_types.h:34:44-34:45  type  'Z' -> Relink<Input>::In<Input>::Z@leading_member_types.h:25:39 spec=Relink<Input>::by_member@leading_member_types.h:34:58
+leading_member_types.h:33:1-33:7  template  'Triple' -> Triple@leading_member_types.h:21:44 in=Relink::by_member@leading_member_types.h:34:58
+leading_member_types.h:34:54-34:55  type  'T' -> T@leading_member_types.h:32:16 in=Relink::by_member@leading_member_types.h:34:58
+leading_member_types.h:34:47-34:53  nns  'Relink' -> Relink@leading_member_types.h:23:26 in=Relink::by_member@leading_member_types.h:34:58
+leading_member_types.h:34:58-34:67  redecl  'by_member' -> Relink::by_member@leading_member_types.h:27:74 q=leading_member_types.h:34:47 in=Relink::by_member@leading_member_types.h:34:58
 9:11-9:16  type  'Input' -> Input@7:8 in=instance@9:18
 9:3-9:10  template  'Derived' -> Derived@leading_member_types.h:5:26 in=instance@9:18
 10:10-10:18  expr  'instance' -> instance@9:18 in=run@8:5
@@ -57,6 +124,12 @@ leading_member_types.h:19:52-19:62  redecl  'expression' -> Derived::expression@
 10:60-10:65  member  'value' -> Derived<Input>::value@leading_member_types.h:10:14 in=run@8:5
 10:68-10:76  expr  'instance' -> instance@9:18 in=run@8:5
 10:77-10:87  member  'expression' -> Derived<Input>::expression@leading_member_types.h:19:52 in=run@8:5
+13:10-13:15  type  'Input' -> Input@7:8 in=use_relinked@12:6
+13:3-13:9  nns  'Relink' -> Relink@leading_member_types.h:23:26 in=use_relinked@12:6
+13:18-13:26  expr  'by_alias' -> Relink<Input>::by_alias@leading_member_types.h:31:49 q=13:3 in=use_relinked@12:6
+14:10-14:15  type  'Input' -> Input@7:8 in=use_relinked@12:6
+14:3-14:9  nns  'Relink' -> Relink@leading_member_types.h:23:26 in=use_relinked@12:6
+14:18-14:27  expr  'by_member' -> Relink<Input>::by_member@leading_member_types.h:34:58 q=14:3 in=use_relinked@12:6
 token-less  10:25  builtin-conversion -> (builtin) in=run@8:5 how=builtin
 token-less  10:66  builtin-conversion -> (builtin) in=run@8:5 how=builtin
 token-less  10:87  builtin-conversion -> (builtin) in=run@8:5 how=builtin

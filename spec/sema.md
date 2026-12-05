@@ -2884,14 +2884,43 @@ argument deduction not allowed in function prototype"); the ids
     ordinary unnamed class, so a member of type `I` keeps its default
     member initializer (WP-782). Test:
     class.union.anon/alias-of-unnamed-class-is-not-anonymous-run.cpp.
-- **Unnamed tags named by a typedef or alias-declaration** record their
-  typedef-name with `set_typedef_for_anon` ([dcl.typedef]/9; WP-4237 extends
-  this to `using L = struct { ... };` / `using E = enum { ... };` for
-  unqualified, unchunked tag definitions, includes any tag declared in an
-  alias-declaration's type-id in the enclosing `DeclStmt` so local tags inside
-  class-template member functions and member templates instantiate before the
-  alias, and propagates `typedef_for_anon` through template instantiation for
-  `DeclKind::TypeAlias` as well as `DeclKind::Typedef`).
+- **Unnamed tags named by a typedef or alias declaration** ([dcl.typedef]/9,
+  WP-4096, WP-4237):
+  - *Linkage name propagation*. Both `typedef struct { ... } A;` and a direct
+    unqualified alias declaration with no declarator chunks (`using A =
+    struct { ... };`, `using E = enum { ... };`) pass `(tag, keyword)` into
+    `act_on_typedef`, which records the typedef/alias with
+    `set_typedef_for_anon` at namespace, class, class-template (propagated
+    across instantiation by `Substituter::typedef_decl_in`), and local scopes
+    (including declared tags in block `DeclStmt`s so local tags inside
+    class-template member functions and member templates instantiate before the
+    alias).
+    In `kiln_abi/src/mangle.rs` (`unnamed_tag_ctx`), class-scope unnamed tags
+    with `typedef_for_anon` are excluded from `Ut_` unnamed-tag numbering,
+    whereas function-local typedef/alias-named unnamed tags still count when
+    numbering unnamed tags in that function and emit the corresponding
+    discriminator on their linkage name.
+  - *`-Wnon-c-typedef-for-linkage`* (ExtWarn, on by default, P1766R1; clang
+    `checkForNonCTypedefForLinkage` / `findNonCCompatibleMember`). In C++
+    mode (outside typedef/alias instantiation), `check_non_c_typedef_for_linkage`
+    walks the unnamed class's bases and members (recursing into nested class
+    definitions) for the first non-C-compatible feature: base class, default
+    member initializer, member declaration, friend declaration, or lambda
+    expression (closure `CXXRecord`s are checked despite `DeclFlags::IMPLICIT`;
+    under `-fclang-compat=19`, member `Enum` definitions are also walked for
+    closures in enumerator initializers, matching clang 19's `DeclContext`
+    placement, whereas clang 22 leaves them inside `EnumDecl` and is silent).
+    Reports `anonymous non-C-compatible type given name for linkage purposes
+    by {typedef|alias} declaration; add a tag name here` with an insertion
+    fix-it after the class-key, followed by `type is not C-compatible due to
+    this {base class|default member initializer|member declaration|friend
+    declaration|lambda expression}` and `type is given name 'N' for linkage
+    purposes by this {typedef|alias} declaration` notes. Tests:
+    `dcl.typedef/alias-linkage-name-{ir,run}.cpp`,
+    `dcl.typedef/alias-linkage-name-wp4096-run.cpp`,
+    `dcl.typedef/non-c-typedef-for-linkage*.cpp`,
+    `tests/mangle/alias_linkage_name.cpp`,
+    `tests/codegen/alias_linkage_name.cpp`.
 - **Elaborated-type-specifier checks** (WP-1017, [dcl.type.elab]):
   - *Wrong class-key or `enum`*. `use of 'X' with tag type that does not
     match previous declaration` is reported at the class-key, with
@@ -4057,10 +4086,21 @@ instantiation unless stated.
   attribute first added on a redeclaration after the definition is
   `attribute declaration must precede definition` [-Wignored-attributes].
   `#pragma GCC visibility push(V)`/`pop` keeps a stack
-  (`Sema::vis_stack`); an externally visible namespace-scope function or
+  (`AmbientState::vis_stack`); an externally visible namespace-scope function or
   variable, or a class, declared under a push with no attribute on it or
   a previous declaration gets the pushed visibility as an implicit
-  attribute. A namespace definition with a `visibility` attribute
+  attribute. Explicit instantiations of class templates and member
+  classes (including `extern template` and explicit instantiations of
+  already-declared specializations) do not inherit the pushed
+  visibility (WP-4098; an explicit `__attribute__((visibility(...)))` on
+  the explicit instantiation still applies, and primary templates and
+  explicit class specializations still inherit the pragma). `vis_stack`
+  is not carried across a PCH boundary (WP-4099): it is part of the
+  snapshotted `AmbientState`, but `Parser::end_prefix` clears it before
+  the snapshot is written, and replay clears it at `Event::EndPchPrefix`
+  at each PCH boundary, so a consumer's
+  `pop` reports an unmatched-pop error and a consumer's own `-include`
+  push still applies. A namespace definition with a `visibility` attribute
   suspends the stack in its body (a marker, pushed before its `{` is
   consumed and popped before its `}` is, since consuming either lexes a
   following pragma): a `pop` there is `#pragma visibility pop with no

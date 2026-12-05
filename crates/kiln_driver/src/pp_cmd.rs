@@ -296,6 +296,8 @@ impl Job<'_> {
         o.clang19_escapes = a.predef.clang_compat == kiln_pp::ClangCompat::Clang19;
         o.main_is_header = a.pch.header_main || a.header_unit_main.is_some();
         o.meta_hint = self.meta_hint();
+        o.pch_replay_end_offsets =
+            kiln_pp::pch_replay_end_offsets(&predefines, &a.pch.replay_prefix_boundaries);
         o.predefines = predefines;
         o.pp_record = a.pp_record || a.dump_pp_record;
         o.pp_record_scope = a.pp_record_scope;

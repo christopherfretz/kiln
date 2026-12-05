@@ -471,6 +471,13 @@ impl MiOpt {
     }
 }
 
+/// Where to start an `#include_next` lookup in a header replay's log.
+#[derive(Clone, Copy)]
+pub(crate) enum ReplayLookup {
+    Live,
+    Recorded(Option<u32>),
+}
+
 /// A buffer being lexed.
 #[allow(clippy::struct_excessive_bools)]
 pub(crate) struct FileFrame<'a> {
@@ -488,6 +495,8 @@ pub(crate) struct FileFrame<'a> {
     pub(crate) conds: Vec<Cond>,
     /// Search-path index the file was found at (for `#include_next`).
     pub(crate) lookup: Option<u32>,
+    /// The producer's index for the same include in its recorded unit.
+    pub(crate) replay_lookup: ReplayLookup,
     pub(crate) system: bool,
     /// An `extern "C"` system header (implies `system`).
     pub(crate) extern_c: bool,
@@ -1400,6 +1409,18 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
         system: bool,
         extern_c: bool,
     ) {
+        self.push_file_as(file, from, inc, lookup, (system, extern_c), None);
+    }
+
+    pub(crate) fn push_file_as(
+        &mut self,
+        file: FileId,
+        from: Option<Loc>,
+        inc: Option<Loc>,
+        lookup: Option<u32>,
+        (system, extern_c): (bool, bool),
+        spelling: Option<&crate::modules::RecordedHeaderSpelling>,
+    ) {
         self.suspend_macro_history();
         crate::profile::count!(files_entered);
         if self.entered.contains(&file) {
@@ -1409,7 +1430,13 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
         // the end of its expansion. If location space is exhausted the
         // inclusion lexes in the buffer's own range (no include stack in
         // its diagnostics) rather than failing.
-        let base = inc.and_then(|at| self.sm.add_inclusion(file, self.sm.expansion_loc(at)).ok());
+        let name = spelling.map(|s| (s.name.as_str(), s.gcc_name.as_deref()));
+        let base = if inc.is_some() || name.is_some() {
+            let at = inc.map_or(Loc::INVALID, |at| self.sm.expansion_loc(at));
+            self.sm.add_inclusion_as(file, at, name).ok()
+        } else {
+            None
+        };
         let base = base.unwrap_or_else(|| {
             if inc.is_some()
                 && let Some(r) = self.record.as_deref_mut()
@@ -1447,6 +1474,8 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
             pend: TokFlags::empty(),
             conds: Vec::new(),
             lookup,
+            replay_lookup: spelling
+                .map_or(ReplayLookup::Live, |s| ReplayLookup::Recorded(s.lookup_index)),
             system,
             extern_c,
             marker_depth: 0,
@@ -1520,7 +1549,11 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
         if let Some(t) = self.pending.take() {
             return PpItem::Token(t);
         }
-        let t = self.lex().tok;
+        let Some(t) = self.lex_inner(true).map(|pt| pt.tok) else {
+            let m = self.markers.pop_front().expect("yield_markers returned without a marker");
+            self.marker_out(&m);
+            return PpItem::Marker(m);
+        };
         if self.record.is_some() && t.span.lo.is_macro() && t.kind != TokKind::Eof {
             self.sm.record_macro_output(t.span.lo);
         }
@@ -1755,14 +1788,25 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
     /// The main loop: the next token, macro-expanded unless
     /// `disable_expand`, with directives executed.
     pub(crate) fn lex(&mut self) -> PpTok {
+        self.lex_inner(false).expect("lex_inner(false) always yields a token")
+    }
+
+    /// Core of [`Self::lex`]. When `yield_markers` is true (only at the top
+    /// level of [`Self::next_item_kept`]), returns `None` as soon as a
+    /// directive, `_Pragma`, or file exit queues a marker, so pragma
+    /// diagnostics run before subsequent directives are lexed.
+    fn lex_inner(&mut self, yield_markers: bool) -> Option<PpTok> {
         loop {
+            if yield_markers && self.pragma_marker_queued() {
+                return None;
+            }
             if self.in_directive
                 && let Some(e) = self.dir_eod
             {
-                return PpTok::new(e);
+                return Some(PpTok::new(e));
             }
             match self.frames.last_mut() {
-                None => return PpTok::new(eof_tok(Span::INVALID)),
+                None => return Some(PpTok::new(eof_tok(Span::INVALID))),
                 Some(Frame::Macro(m)) => {
                     if m.idx >= m.toks.len() {
                         self.pop_macro();
@@ -1774,7 +1818,7 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
                         if self.in_directive {
                             self.dir_eod = Some(t.tok);
                         }
-                        return t;
+                        return Some(t);
                     }
                     if let Some(s) = t.ident() {
                         let no_expand = match self.frames.last() {
@@ -1785,9 +1829,12 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
                             if self.macro_history.is_some() && !self.in_directive {
                                 self.macro_history_name(t.tok.span.lo, s);
                             }
+                            if !t.pf.contains(crate::tok::PpFlags::NO_EXPAND) {
+                                self.note_header_macro_read(s, true);
+                            }
                             if self.macros.is_defined(s) {
                                 match self.handle_identifier(t) {
-                                    Some(t) => return t,
+                                    Some(t) => return Some(t),
                                     None => continue,
                                 }
                             } else if self.rec_scratch_depth > 0
@@ -1798,7 +1845,7 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
                             self.shadow_mention(s, t.tok.span.lo);
                         }
                     }
-                    return t;
+                    return Some(t);
                 }
                 Some(Frame::File(_)) => {
                     let (t, phys_sol) = self.lex_file_tok_phys();
@@ -1814,17 +1861,15 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
                         }
                         TokKind::Eof => {
                             if self.end_of_file(t) {
-                                return PpTok::new(t);
+                                return Some(PpTok::new(t));
                             }
                         }
                         TokKind::Identifier(s) => {
+                            if !self.disable_expand {
+                                self.note_header_macro_read(s, true);
+                            }
                             if phys_sol
-                                && (s == self.syms.module
-                                    || s == self.syms.import
-                                    || s == self.syms.export)
-                                && !self.disable_expand
-                                && self.opts.c.is_none()
-                                && self.opts.cxx20()
+                                && self.may_start_module_directive(s)
                                 && self.maybe_module_directive(t, s)
                             {
                                 continue;
@@ -1835,7 +1880,7 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
                                 }
                                 if self.macros.is_defined(s) {
                                     match self.handle_identifier(PpTok::new(t)) {
-                                        Some(t) => return t,
+                                        Some(t) => return Some(t),
                                         None => continue,
                                     }
                                 } else if self.rec_scratch_depth > 0 {
@@ -1843,13 +1888,28 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
                                 }
                                 self.shadow_mention(s, t.span.lo);
                             }
-                            return PpTok::new(t);
+                            return Some(PpTok::new(t));
                         }
-                        _ => return PpTok::new(t),
+                        _ => return Some(PpTok::new(t)),
                     }
                 }
             }
         }
+    }
+
+    /// Whether a `#pragma` marker is queued for the parser (with
+    /// `PpOptions::parser_pragmas`), so [`Self::lex_inner`] yields it first.
+    fn pragma_marker_queued(&self) -> bool {
+        self.opts.parser_pragmas && self.markers.iter().any(|m| matches!(m, Marker::Pragma { .. }))
+    }
+
+    /// Whether identifier `s` at the start of a line can begin a C++20
+    /// `module`, `import` or `export` directive here.
+    fn may_start_module_directive(&self, s: Symbol) -> bool {
+        (s == self.syms.module || s == self.syms.import || s == self.syms.export)
+            && !self.disable_expand
+            && self.opts.c.is_none()
+            && self.opts.cxx20()
     }
 
     /// Lexes with macro expansion disabled (clang `LexUnexpandedToken`).

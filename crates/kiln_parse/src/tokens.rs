@@ -41,8 +41,8 @@ pub enum Event {
         action: kiln_sema::pragma_pack::PackAction,
         /// The label of `push` / `pop`.
         label: Option<String>,
-        /// The alignment, if one is given.
-        align: Option<kiln_sema::pragma_pack::PackAlignArg>,
+        /// The alignment token, if one is given.
+        align: Option<Token>,
     },
     /// `#pragma options align=k` / `#pragma align=k`.
     PragmaOptionsAlign {
@@ -65,6 +65,10 @@ pub enum Event {
         /// The pushed visibility (`None` for `pop`).
         push: Option<String>,
     },
+    /// End of a replayed PCH prefix (`-fno-kiln-pch-snapshot`, WP-4099):
+    /// resets per-TU pragma state that clang does not carry across a PCH
+    /// boundary (the `#pragma GCC visibility` stack).
+    EndPchPrefix,
     /// `#pragma weak name` or `#pragma weak name = target`.
     PragmaWeak {
         /// The name.
@@ -318,6 +322,11 @@ pub struct TokenSource<'a, 'sm> {
     /// The delivered tokens' rows ([`crate::ParseOptions::token_table`]);
     /// `None` when the option is off.
     rows: Option<Vec<TokenRow>>,
+    /// Sorted byte offsets inside `<built-in>` right after each `#include`
+    /// ending a replayed PCH prefix in a single or chained PCH (WP-4099);
+    /// each offset is popped once [`Event::EndPchPrefix`] has been queued
+    /// for it.
+    pch_replay_end_offsets: VecDeque<u32>,
 }
 
 impl std::fmt::Debug for TokenSource<'_, '_> {
@@ -342,6 +351,7 @@ impl<'a, 'sm> TokenSource<'a, 'sm> {
         } else {
             ALTERNATIVE_TOKENS.iter().map(|&(s, p)| (interner.intern(s), p)).collect()
         };
+        let pch_replay_end_offsets = pp.options().pch_replay_end_offsets.iter().copied().collect();
         TokenSource {
             pp,
             diags,
@@ -352,6 +362,7 @@ impl<'a, 'sm> TokenSource<'a, 'sm> {
             alternatives,
             keep_all: false,
             rows: None,
+            pch_replay_end_offsets,
         }
     }
 
@@ -534,7 +545,6 @@ impl<'a, 'sm> TokenSource<'a, 'sm> {
                     interner: self.pp.interner(),
                     sm: self.pp.source_manager(),
                     lex_opts: self.pp.lex_options(),
-                    macros: self.pp.macros(),
                 };
                 if let Some(e) = classify(&cx, span, start, eod, &tokens) {
                     self.events.push_back((next, e));
@@ -550,6 +560,40 @@ impl<'a, 'sm> TokenSource<'a, 'sm> {
             Marker::UnitEnd { key, image } => {
                 self.events.push_back((next, Event::UnitEnd { key, image }));
             }
+            Marker::FileChange(fc) => {
+                if !self.pch_replay_end_offsets.is_empty()
+                    && let Some(predef) = self.pp.predefines_file()
+                {
+                    let sm = self.pp.source_manager();
+                    let at_or_past = |loc: Loc, end_off: u32| {
+                        sm.offset_of(loc).is_some_and(|(f, off)| f == predef && off >= end_off)
+                    };
+                    let mut fired = false;
+                    while let Some(&end_off) = self.pch_replay_end_offsets.front() {
+                        let crossed = match fc {
+                            kiln_pp::FileChange::Exit { file, exited, resume, .. } => {
+                                exited == predef || (file == predef && at_or_past(resume, end_off))
+                            }
+                            kiln_pp::FileChange::Enter { from: Some(from), .. } => {
+                                at_or_past(from, end_off)
+                            }
+                            kiln_pp::FileChange::Rename { file, at, .. } => {
+                                file == predef && at_or_past(at, end_off)
+                            }
+                            kiln_pp::FileChange::Enter { from: None, .. }
+                            | kiln_pp::FileChange::SystemHeader { .. } => false,
+                        };
+                        if !crossed {
+                            break;
+                        }
+                        self.pch_replay_end_offsets.pop_front();
+                        fired = true;
+                    }
+                    if fired {
+                        self.events.push_back((next, Event::EndPchPrefix));
+                    }
+                }
+            }
             // Already reported by the preprocessor, or no effect on
             // phase 7 (the `#embed` bytes are ordinary literals). A module
             // directive left as text: only a preprocessing-only run
@@ -558,7 +602,6 @@ impl<'a, 'sm> TokenSource<'a, 'sm> {
             Marker::Module { directive: None, .. }
             | Marker::PragmaMessage { .. }
             | Marker::Ident { .. }
-            | Marker::FileChange(_)
             | Marker::Embed { .. }
             | Marker::Define { .. }
             | Marker::Undef { .. }

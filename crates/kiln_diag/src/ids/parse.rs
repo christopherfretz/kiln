@@ -193,6 +193,7 @@ parse_namespace_nonnamespace_scope = Error (0) "namespaces can only be defined i
 // WP-3856: clang err_inline_nested_namespace_definition ([namespace.def.general]/1).
 parse_nested_namespace_inline = Error (0) "nested namespace definition cannot be 'inline'";
 parse_nested_namespaces_with_attributes = Error (0) "attributes cannot be specified on a nested namespace definition";
+parse_numeric_udl = Error (0) "numeric literal with user-defined suffix cannot be used here";
 parse_only_constructors_take_base_inits = Error (0) "only constructors take base initializers";
 parse_paren_sizeof_parameter_pack = Error (1) "missing parentheses around the size of parameter pack '{0}'";
 parse_postfix_after_unary_requires_parens = Error (1) "expression cannot be followed by a postfix {0} operator; add parentheses";
@@ -242,6 +243,8 @@ parse_pragma_invalid_keyword = Error (1) "invalid argument; expected {0}";
 parse_pragma_loop_invalid_option = Error (2) "{0:invalid|missing} option{1}; expected vectorize, vectorize_width, interleave, interleave_count, unroll, unroll_count, pipeline, pipeline_initiation_interval, vectorize_predicate, or distribute";
 parse_pragma_loop_invalid_vectorize_option = Error (0) "vectorize_width loop hint malformed; use vectorize_width(X, fixed) or vectorize_width(X, scalable) where X is an integer, or vectorize_width('fixed' or 'scalable')";
 parse_pragma_loop_missing_argument = Error (1) "missing argument; expected {0}";
+parse_pragma_max_tokens_expected_int = Error (1) "expected an integer argument in '#pragma clang {0}'";
+parse_pragma_max_tokens_missing_arg = Error (1) "missing argument to '#pragma clang {0}'; expected integer";
 parse_pragma_misplaced_in_decl = Error (1) "this pragma cannot appear in {0} declaration";
 parse_pragma_ms_struct_malformed = Warning [IgnoredPragmas] (0) "incorrect use of '#pragma ms_struct on|off' - ignored";
 parse_pragma_optimize_extra_arg = Error (1) "unexpected extra argument '{0}' to '#pragma clang optimize'";

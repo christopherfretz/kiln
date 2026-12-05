@@ -267,6 +267,20 @@ struct TypoSpec {
     after: Vec<(u32, Diag)>,
 }
 
+/// Deferred inputs for lazily populating `Sema::friend_cmp_constraints` when
+/// redeclaration matching of an instantiated friend function template actually
+/// encounters a prior candidate with non-identical constraints (WP-4386).
+#[derive(Debug)]
+pub(crate) struct PendingFriendCmp {
+    pub(crate) old_params: Vec<DeclId>,
+    pub(crate) new_params: Vec<DeclId>,
+    pub(crate) req: Option<ExprId>,
+    pub(crate) pattern: DeclId,
+    pub(crate) inst_ctx: DeclId,
+    pub(crate) args: templ::args::MultiLevelArgs,
+    pub(crate) pairs: Vec<(DeclId, DeclId)>,
+}
+
 /// The semantic-analysis state of one translation unit (spec/sema.md §1).
 ///
 /// `'a` is the borrow of the diagnostics engine and `'sm` the source
@@ -335,8 +349,9 @@ pub struct Sema<'a, 'sm> {
     /// immediate function context: checked again in each instantiation
     /// ([`Sema::note_inst_consteval_only`]).
     pub(crate) consteval_only_pattern: kiln_source::fx::FxHashSet<ExprId>,
-    /// Non-`constexpr` variables whose constant initializer holds a
-    /// consteval-only leaf: their value is checked once initialized
+    /// Variables whose constant initializer holds a consteval-only leaf
+    /// or validates an immediate invocation that cannot fold on its own.
+    /// Their value is checked once initialized
     /// ([`Sema::check_consteval_only_var`], P4101R1 [expr.const.const]/3).
     pub(crate) consteval_only_inits: kiln_source::fx::FxHashSet<DeclId>,
     /// Whether each evaluated variable is an immediate object (or refers
@@ -875,6 +890,10 @@ pub struct Sema<'a, 'sm> {
     /// compares instead ([temp.over.link]/6; clang's
     /// `AreConstraintExpressionsEqual`, WP-446).
     pub(crate) friend_cmp_constraints: kiln_source::fx::FxHashMap<ExprId, ExprId>,
+    /// Deferred inputs for lazily populating `friend_cmp_constraints` only if
+    /// redeclaration matching actually encounters a prior candidate with
+    /// non-identical constraints ([temp.friend], [temp.constr.decl]; WP-4386).
+    pub(crate) pending_friend_cmp: Option<PendingFriendCmp>,
     /// While a friend of a class template is redeclared: a friend
     /// function template one of whose constraints names an enclosing
     /// template's parameter, or a non-template friend with a
@@ -1790,6 +1809,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             instantiating_friend_template: false,
             delayed_bodies: kiln_source::fx::FxHashSet::default(),
             friend_cmp_constraints: kiln_source::fx::FxHashMap::default(),
+            pending_friend_cmp: None,
             friend_template_apart: false,
             constinit_locs: kiln_source::fx::FxHashMap::default(),
             ref_usable: kiln_source::fx::FxHashMap::default(),

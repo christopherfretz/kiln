@@ -3384,7 +3384,7 @@ impl Parser<'_, '_> {
 
     /// Reports the literal diagnostics `ds` of token `t` with spelling
     /// `sp` (`enc`: a character literal's encoding).
-    fn literal_diags(
+    pub(crate) fn literal_diags(
         &self,
         t: &Token,
         sp: &str,
@@ -3456,7 +3456,7 @@ impl Parser<'_, '_> {
     /// `sp` of literal token `t` ([lex.ext]): its own bytes, located
     /// through any line splice in the token (spec/ast.md §18.13.4), so
     /// never the token's last `suffix.len()` bytes when it was cleaned.
-    fn ud_suffix_span(&self, t: &Token, sp: &str, suffix: Option<&str>) -> Option<Span> {
+    pub(crate) fn ud_suffix_span(&self, t: &Token, sp: &str, suffix: Option<&str>) -> Option<Span> {
         let n = suffix?.len();
         let lo = if t.flags.contains(TokFlags::NEEDS_CLEANING)
             && let Some(text) = self.sm.span_text(t.span)

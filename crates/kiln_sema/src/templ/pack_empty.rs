@@ -31,7 +31,7 @@ use kiln_source::Loc;
 use crate::templ::args::ArgLookup;
 use crate::templ::pack::PackName;
 use crate::templ::subst::{DeclOrPack, Substituter};
-use crate::templ::written::WrittenKey;
+use crate::templ::written::{WrittenKey, WrittenScope};
 
 const MAX_WALK_DEPTH: u32 = 256;
 
@@ -39,6 +39,7 @@ const MAX_WALK_DEPTH: u32 = 256;
 #[derive(Clone, Copy)]
 pub(crate) enum PackPattern {
     Type(QualType, Loc),
+    ScopedType(QualType, Loc, WrittenScope),
     Expr(ExprId),
     Nns(NnsId, Loc),
     TemplateName(TemplateNameId, Loc),
@@ -86,7 +87,9 @@ impl Substituter<'_, '_, '_> {
         let mut col = PackCollector::default();
         for &pat in patterns {
             match pat {
-                PackPattern::Type(q, loc) => self.collect_type_packs(q, loc, &mut col, 0),
+                PackPattern::Type(q, loc) | PackPattern::ScopedType(q, loc, _) => {
+                    self.collect_type_packs(q, loc, &mut col, 0);
+                }
                 PackPattern::Expr(e) => self.collect_expr_packs(e, &mut col, 0),
                 PackPattern::Nns(n, loc) => self.collect_nns_packs(n, loc, &mut col, 0),
                 PackPattern::TemplateName(tn, loc) => {
@@ -761,7 +764,10 @@ impl Substituter<'_, '_, '_> {
     pub(crate) fn mark_empty_patterns_not_reached(&mut self, patterns: &[PackPattern]) {
         let need_keys =
             self.sema.ast.written_refs.subst_keys_on() && !self.sema.key_scopes.scopes.is_empty();
-        if !need_keys && self.written_scope.is_none() {
+        if !need_keys
+            && self.written_scope.is_none()
+            && !patterns.iter().any(|pat| matches!(pat, PackPattern::ScopedType(..)))
+        {
             return;
         }
         if need_keys {
@@ -770,6 +776,9 @@ impl Substituter<'_, '_, '_> {
         for &pat in patterns {
             match pat {
                 PackPattern::Type(q, loc) => self.mark_empty_type(q, loc, 0),
+                PackPattern::ScopedType(q, loc, scope) => {
+                    self.with_written_scope(scope, |s| s.mark_empty_type(q, loc, 0));
+                }
                 PackPattern::Expr(e) => self.mark_empty_expr(e, 0),
                 PackPattern::Nns(n, loc) => self.mark_empty_nns(n, loc, 0),
                 PackPattern::TemplateName(tn, loc) => self.mark_empty_template_name(tn, loc, 0),
@@ -1239,7 +1248,7 @@ impl Substituter<'_, '_, '_> {
                             }
                         }
                         Requirement::Type(t, at) => {
-                            let scope = crate::templ::written::WrittenScope::after(at);
+                            let scope = WrittenScope::after(at);
                             self.with_written_scope(scope, |s| s.mark_empty_type(t, at, d));
                         }
                     }

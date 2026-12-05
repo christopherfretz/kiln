@@ -115,9 +115,13 @@ Buffers:
   Otherwise the file is loaded as `load_regular_file` does, and `text`
   is handed back (`(id, Some(text))`, or the error with `text`) so that
   the caller can compare it with the file's text.
-  A live header-unit import verifies a buffer admitted by size alone.
-  Failed verification requires a fresh load, while locations in the
-  replayed unit keep referring to the recorded bytes.
+  A subsequent live load verifies a buffer admitted by size alone
+  against the bytes from the open file. Matching bytes retain the
+  buffer's identity. Different bytes get a separate live buffer,
+  and locations in the replayed unit continue to refer to the
+  recorded bytes. A shared buffer keeps its display name, and
+  live searches for quoted headers and resources use the directory
+  of the first live path that reached it.
 - `read_open_file(&mut File, &Metadata) -> io::Result<Vec<u8>>`: reads an
   opened file whole in one sized read, the length from the metadata
   already fetched (no second `fstat` or probe read as `fs::read` makes).
@@ -244,10 +248,17 @@ WP-1262):
   kept instead when it is strictly shorter (libcpp `maybe_shorter_path`).
   The first record of a file wins. `gcc_file_name(file)` is the record,
   else `file_name(file)`.
-- `presumed_file_name(&PresumedLoc, Loc)`: the spelling of the
-  source-location builtins and `source_location_of`: `p.file_name` under
-  `Clang`; under `Gcc` the `gcc_file_name` of a file reached through
-  `#include` whose presumed name is not a `#line` one, else `p.file_name`.
+- `presumed_file_name(&PresumedLoc, Loc)`: `p.file_name` under `Clang`;
+  under `Gcc` the `gcc_file_name` of a file reached through `#include`
+  whose presumed name is not a `#line` one, else `p.file_name`.
+  A header-unit capsule can supply per-range spellings through
+  `add_inclusion_as`. File-name macros and source-location queries use
+  `builtin_presumed_line_col` and `builtin_presumed_file_name` to read
+  these spellings. Diagnostics, debug information and sanitizer locations
+  use the ordinary presumed position. A `#line` filename applies to both.
+  `note_source_path_use` records the builtin that observed the physical
+  spelling of a file, and `source_path_uses` reports those observations
+  for header-unit input comparisons.
   `#line` keeps the kind. kiln_diag suppresses warnings located in system
   headers (spec/diag.md §5.4).
 
@@ -782,7 +793,9 @@ derive it. The field classification tables are at the impls
   names, presumed names, file kinds, include-guard suggestions, gcc
   spellings and the allocation frontiers are written as they are, so every
   `FileId` and `Loc` is unchanged and content added after the restore gets
-  the ids and locations it would have got in the original.
+  the ids and locations it would have got in the original. This includes
+  any captured spelling on an inclusion range. The file-name observations
+  used while comparing header-unit import contexts are transient.
 - **File text is not stored.** A buffer read from disk is written as its
   path and the content hash of its decoded text and restored as a lazy
   buffer of that path (`Origin::Lazy`, the `add_lazy_file` mechanism): the

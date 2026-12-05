@@ -301,7 +301,16 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// `sema_attribute_independent_class_typedef_only`); typedef alignment for
 /// reflection values and the `TypeContext::reflection_arg_keys` map of
 /// witness-free template arguments (WP-4171).
-pub(crate) const FORMAT_VERSION: u32 = 248;
+/// version 249 (batch50 on top of 248): new pragma diagnostic IDs
+/// (WP-4072: `parse_numeric_udl`, `parse_pragma_max_tokens_*`); the
+/// `-Wnon-c-typedef-for-linkage` diagnostic IDs (WP-4096); the transient
+/// `Sema::pending_friend_cmp` (WP-4386); ordered leading return type
+/// locations and the written signature source of a specialized member
+/// function template (WP-4231); the header-unit input conflict diagnostic
+/// and captured source spellings for header-unit file ranges (WP-4194);
+/// `InstState::anon_window` (`AnonWindowGraph`: order-independent request
+/// graph for unnamed local class linkage-name suppression, WP-4263).
+pub(crate) const FORMAT_VERSION: u32 = 249;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

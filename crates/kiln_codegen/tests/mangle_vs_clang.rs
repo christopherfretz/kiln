@@ -47,7 +47,7 @@ fn corpus_dir() -> PathBuf {
 
 /// Kiln's names for every function and variable declared in `src`.
 fn kiln_names(src: &str, arch: Arch) -> Result<BTreeSet<String>, String> {
-    kiln_names_with_opts(src, arch, &ParseOptions::default(), 19)
+    kiln_names_compat(src, arch, 19)
 }
 
 fn kiln_names_compat(src: &str, arch: Arch, compat: u32) -> Result<BTreeSet<String>, String> {
@@ -788,20 +788,22 @@ template <class T> int priv_rec() {
 int entry() { return rec<int>() + priv_rec<Priv>(); }
 ";
 
-/// WP-4263 Stage 1: hand-populating `ast.templates.anon_window_tags` suppresses
-/// the typedef linkage name to `Ut_` / `Ut<n>_` (or `$_N` when internal) for
+/// WP-4263 Stage 2: Sema's request graph automatically populates
+/// `ast.templates.anon_window_tags` for eligible entities, suppressing the
+/// typedef linkage name to `Ut_` / `Ut<n>_` (or `$_N` when internal) for
 /// `mangle_decl`, `mangle_structor`, `mangle_guard`, and `mangle_ref_temporary`,
 /// while keeping `1L` for vtables, RTTI, thunks, structor comdats, `_ZTW`/`_ZTH`,
 /// and static locals (and their guards).
 #[test]
 fn anon_window_tags_suppression_plumbing() {
+    use kiln_ast::RawId as _;
     let sm = SourceManager::new();
     let file =
-        sm.add_virtual("wp4263_stage1.cpp", ANON_WINDOW_SRC.to_owned()).expect("location space");
+        sm.add_virtual("wp4263_stage2.cpp", ANON_WINDOW_SRC.to_owned()).expect("location space");
     let interner = Arc::new(Interner::new());
     let sink = MemorySink::new();
     let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
-    let mut tu = parse_tu(
+    let tu = parse_tu(
         &sm,
         &interner,
         file,
@@ -814,32 +816,20 @@ fn anon_window_tags_suppression_plumbing() {
         sink.take().into_iter().filter(|d| d.level >= Level::Error).map(|d| d.message).collect();
     assert!(errors.is_empty(), "parse errors: {errors:?}");
 
-    // Stage 1 does not populate `anon_window_tags` from Sema yet.
-    assert!(tu.ast.templates.anon_window_tags_empty());
-    let d = find_anon_window_decls(&tu.ast);
-
-    // Baseline before populating `anon_window_tags`: everything uses `1L`.
-    {
-        let mut anon = mangle::AnonIds::new();
-        assert_eq!(mangle::mangle_decl(&tu.ast, &mut anon, d.l_g), "_ZZ3recIiEivEN1L1gEv");
-        assert_eq!(
-            mangle::mangle_decl(&tu.ast, &mut anon, d.take_n),
-            "_Z4takeIZZ3recIiEivEN1L1gEvE1NEiT_"
-        );
-    }
-
-    // Hand-populate `anon_window_tags` for the eligible entities.
-    let list_l = tu.ast.lists.push(&[d.tag_l]);
-    let list_k = tu.ast.lists.push(&[d.tag_k]);
-    let list_p = tu.ast.lists.push(&[d.tag_p]);
-    for e in [d.l_g, d.take_n, d.vb_constructor, d.vb_destructor, d.vt_n, d.tl_n] {
-        tu.ast.templates.set_anon_window_tags(e, list_l);
-    }
-    tu.ast.templates.set_anon_window_tags(d.take2_lk, list_k);
-    tu.ast.templates.set_anon_window_tags(d.p_g, list_p);
+    // Stage 2 populates `anon_window_tags` automatically from Sema's request graph.
     assert!(!tu.ast.templates.anon_window_tags_empty());
-
+    let d = find_anon_window_decls(&tu.ast);
     let ast = &tu.ast;
+    let tags_of = |decl: kiln_ast::DeclId| -> &[u32] {
+        ast.templates.anon_window_tags_of(ast.first(decl)).map_or(&[], |list| ast.lists.get(list))
+    };
+    for e in [d.l_g, d.take_n, d.vb_constructor, d.vb_destructor, d.vt_n, d.tl_n] {
+        assert_eq!(tags_of(e), &[ast.first(d.tag_l).raw()], "expected tag L on {e:?}");
+    }
+    assert_eq!(tags_of(d.take2_lk), &[ast.first(d.tag_k).raw()]);
+    assert_eq!(tags_of(d.p_g), &[ast.first(d.tag_p).raw()]);
+    assert!(tags_of(d.sl_var).is_empty(), "static local must not be tagged");
+
     let mut anon = mangle::AnonIds::new();
 
     // Eligible entities suppressed to `Ut_` (and `Ut0_` for 2nd tag K, `$_0` for internal P).
@@ -933,6 +923,84 @@ fn assert_non_suppressed_symbols(
     assert_eq!(
         mangle::mangle_guard(ast, anon, d.sl_var, 0),
         "_ZGVZ4takeIZZ3recIiEivEN1L1gEvE1NEiT_E2sl"
+    );
+}
+
+/// WP-4263 Stage 2 (sub-mangler guard): nested partial manglers (`sub_mangler`)
+/// inside `Mangler` — `KilnHashed` reflection literals (`reflect.rs`) and
+/// `template_head_differs` (`constraint.rs`) — must inherit `self.suppressed`
+/// rather than dropping it via a fresh unsuppressed `Mangler`.
+#[test]
+fn anon_window_sub_mangler_preserves_suppressed() {
+    // 1. `KilnHashed` reflection literal inside a `Ut_`-suppressed specialization.
+    let refl_src = r"
+namespace std::meta { using info = decltype(^^int); }
+template <std::meta::info R> int rtake() { return 1; }
+template <class T> int rrec() {
+    typedef struct {
+        int g() {
+            struct N {};
+            return rtake<^^N>();
+        }
+    } L;
+    return L{}.g();
+}
+int entry() { return rrec<int>(); }
+";
+    let sm = SourceManager::new();
+    let file = sm.add_virtual("wp4263_sub_refl.cpp", refl_src.to_owned()).expect("location space");
+    let interner = Arc::new(Interner::new());
+    let sink = MemorySink::new();
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+    let opts =
+        ParseOptions { std: kiln_lex::Std::Cxx26, reflection: true, ..ParseOptions::default() };
+    let mut tu = parse_tu(
+        &sm,
+        &interner,
+        file,
+        &engine,
+        Target::for_arch(Arch::AArch64),
+        &opts,
+        ConstexprLimits::default(),
+    );
+    let errors: Vec<String> =
+        sink.take().into_iter().filter(|d| d.level >= Level::Error).map(|d| d.message).collect();
+    assert!(errors.is_empty(), "reflection parse errors: {errors:?}");
+
+    let rtake_spec = tu
+        .ast
+        .decls
+        .ids()
+        .find(|&d| {
+            let n = tu.ast.decls.get(d);
+            n.kind() == DeclKind::Function
+                && tu.ast.first(d) == d
+                && tu.ast.spec_info(d).is_some()
+                && mangle::decl_name(&tu.ast, d) == "rtake"
+        })
+        .expect("rtake<^^N>");
+
+    // With `suppressed` active: both GCC structural mode and KilnHashed mode
+    // must reflect `Ut_` (not `1L`).
+    let mut anon_gcc = mangle::AnonIds::with_reflection_mangling(mangle::ReflectionMangling::Gcc);
+    let gcc_suppressed = mangle::mangle_decl(&tu.ast, &mut anon_gcc, rtake_spec);
+    assert!(
+        gcc_suppressed.contains("Ut_"),
+        "expected Ut_ in GCC reflection mangling, got {gcc_suppressed}"
+    );
+    let mut anon_hash =
+        mangle::AnonIds::with_reflection_mangling(mangle::ReflectionMangling::KilnHashed);
+    let hashed_suppressed = mangle::mangle_decl(&tu.ast, &mut anon_hash, rtake_spec);
+
+    // Clear `anon_window_tags` on `rtake_spec` and verify KilnHashed changes
+    // (proving `sub_mangler` actually honored `self.suppressed` when hashing).
+    tu.ast.templates.set_anon_window_tags(rtake_spec, kiln_ast::ids::ListId::EMPTY);
+    let mut anon_hash_unsup =
+        mangle::AnonIds::with_reflection_mangling(mangle::ReflectionMangling::KilnHashed);
+    let hashed_unsuppressed = mangle::mangle_decl(&tu.ast, &mut anon_hash_unsup, rtake_spec);
+    assert_ne!(
+        hashed_suppressed, hashed_unsuppressed,
+        "KilnHashed sub-mangler lost `suppressed`: both hashed to {hashed_suppressed}"
     );
 }
 
@@ -1121,4 +1189,30 @@ fn dependent_base_lookup_matches_clang_19_and_22() {
         failures.len(),
         failures.join("\n")
     );
+}
+
+#[test]
+fn wp4350_wp4351_match_clang22_on_both_arches() {
+    let dir = corpus_dir();
+    let files = [
+        dir.join("lambda_in_member_requires_clause.cpp"),
+        dir.join("constrained_friend_member_qualifier.cpp"),
+    ];
+    for file in &files {
+        let src = std::fs::read_to_string(file).expect("read mangle test");
+        for &(triple, arch) in TRIPLES {
+            let Some(clang_syms) = clang_names_with("clang++-22", file, triple) else {
+                continue;
+            };
+            let clang_syms = clang_syms.expect("clang++-22 compile");
+            let kiln_syms = kiln_names_compat(&src, arch, 22).expect("kiln parse");
+            for sym in &clang_syms {
+                assert!(
+                    kiln_syms.contains(sym),
+                    "{} [{triple}] (clang-22): kiln missing {sym}",
+                    file.display()
+                );
+            }
+        }
+    }
 }

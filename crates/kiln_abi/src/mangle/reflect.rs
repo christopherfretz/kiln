@@ -505,9 +505,10 @@ impl Mangler<'_, '_> {
         let r = id.map_or(Reflectee::Null, |id| self.ast.reflections.get(id));
         if self.anon.refl_mode == ReflectionMangling::KilnHashed {
             // The structural form in a fresh substitution context, so the
-            // hash is the reflectee's alone.
+            // hash is the reflectee's alone, while preserving the enclosing
+            // symbol's `suppressed` local-class tags (WP-4263).
             let body = {
-                let mut m = Mangler::new(self.ast, &mut *self.anon, "");
+                let mut m = self.sub_mangler("");
                 m.reflection(r);
                 m.out
             };

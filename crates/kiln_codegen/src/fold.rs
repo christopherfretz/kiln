@@ -224,14 +224,14 @@ pub(crate) fn prepass(ast: &mut Ast, oven: &mut Oven, target: &Target) -> Folds 
                 v
             }
             (_, Some(StaticInit::Dynamic)) => None,
-            // A `constexpr` variable sema already evaluated keeps that value
+            // A variable sema already evaluated keeps that value
             // (clang `VarDecl::evaluateValue` is cached and
             // `tryEmitForInitializer` reads it): its initializer is
             // manifestly constant-evaluated either way, and only sema's
             // bridge runs the reflection intrinsics (`constexpr bool b =
             // type_of(R) == ^^int;`, spec/reflection.md §8.3; `static
             // constexpr auto s = std::define_static_array(r);`, WP-479).
-            (Some(&var), _) if let Some(v) = sema_value(b.ast, var) => Some(v),
+            (Some(&var), _) if let Some(v) = sema_any_value(b.ast, var) => Some(v),
             (Some(&var), _) => match oven.fold_constant_init(&mut b, e, var) {
                 // clang `ConstantEmitter::tryEmitPrivateForVarInit`: an
                 // initializer that is not constant is folded again outside
@@ -460,14 +460,6 @@ fn recorded_destruction(ast: &Ast, d: DeclId) -> Option<StaticDestruction> {
 fn sema_any_value(ast: &Ast, d: DeclId) -> Option<ConstValueId> {
     match ast.decls.var(d)?.eval.state() {
         kiln_ast::decl::VarEvalState::Value(c) => Some(c),
-        _ => None,
-    }
-}
-
-fn sema_value(ast: &Ast, d: DeclId) -> Option<ConstValueId> {
-    let v = ast.decls.var(d)?;
-    match v.eval.state() {
-        kiln_ast::decl::VarEvalState::Value(c) if v.spec.is_constexpr() => Some(c),
         _ => None,
     }
 }

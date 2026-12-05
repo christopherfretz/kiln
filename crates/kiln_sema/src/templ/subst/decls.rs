@@ -601,14 +601,17 @@ impl Substituter<'_, '_, '_> {
     pub(crate) fn param_infos(&mut self, f: DeclId) -> SubstResult<Vec<ParamInfo>> {
         let params = self.params_of(f);
         let from = self.param_attrs_params(f, &params);
+        let written = self.signature_source_params(f);
         let mut out = Vec::with_capacity(params.len());
-        for (p, ap) in params.into_iter().zip(from) {
+        for (i, (p, ap)) in params.iter().copied().zip(from).enumerate() {
             let an = *self.sema.ast.decls.get(ap);
             let at = an.loc();
             let pd = self.sema.ast.decls.param(p).copied();
             // The function-scope depth stays (`ParamData::scope_depth`).
             let depth = pd.map_or(0, |x| x.flags & ParamData::SCOPE_DEPTH_MASK);
             let (ty_decl, ty_n, t) = self.param_type_source(p, ap, pd);
+            let loc = ty_n.loc();
+            let scope = self.param_written_scope(&params, written.as_deref(), i, ty_decl);
             let name = an.name().as_ident().filter(|_| !an.name().is_empty()).map(|s| (s, at));
             // The attributes of `ap` (`p`, or its counterpart in the
             // declaration the attributes come from) are instantiated onto
@@ -621,8 +624,7 @@ impl Substituter<'_, '_, '_> {
             {
                 // A function parameter pack ([temp.variadic]/2): one
                 // parameter per element (§7.1).
-                let (loc, scope) = (ty_n.loc(), self.decl_written_scope(ty_decl, ty_n.loc()));
-                let tys = match self.with_written_scope(scope, |s| {
+                let tys = match self.with_written_expr_scope(scope, |s| {
                     s.expand_type_pattern(pat, loc, None, false, |s| s.element_ty(pat, loc))
                 })? {
                     crate::templ::pack::Expansion::Elements(v) => v,
@@ -680,13 +682,12 @@ impl Substituter<'_, '_, '_> {
                 self.locals.insert(p, DeclOrPack::Pack(l));
                 continue;
             }
-            let scope = self.decl_written_scope(ty_decl, ty_n.loc());
             let begin = self.decl_begin(ty_decl);
             let outer = self.type_begin.replace(begin);
             let outer_ref = self.swap_ref_loc(ty_decl);
             let named = ty_n.name().as_ident().map(|x| (x, ty_n.loc()));
             let outer_name = std::mem::replace(&mut self.declarator_name, named);
-            let ty = self.with_written_scope(scope, |s| s.ty(t, ty_n.loc()));
+            let ty = self.with_written_expr_scope(scope, |s| s.ty(t, loc));
             self.type_begin = outer;
             (self.ref_loc, self.chunk_loc) = outer_ref;
             self.declarator_name = outer_name;
@@ -733,6 +734,31 @@ impl Substituter<'_, '_, '_> {
             .function(f)
             .map(|x| ast.lists.iter::<DeclId>(x.params).collect())
             .unwrap_or_default()
+    }
+
+    fn signature_source_params(&self, f: DeclId) -> Option<Vec<DeclId>> {
+        let source = self.sema.signature_source(f);
+        (source != f).then(|| self.params_of(source))
+    }
+
+    fn signature_source_param(
+        &self,
+        params: &[DeclId],
+        written: Option<&[DeclId]>,
+        index: usize,
+    ) -> Option<DeclId> {
+        let p = params[index];
+        let Some(written) = written else { return Some(p) };
+        let decls = &self.sema.ast.decls;
+        let at = decls.get(p).loc();
+        if params.len() == written.len() && decls.get(written[index]).loc() == at {
+            return Some(written[index]);
+        }
+        // An enclosing class pack can change the number of parameters.
+        // Instantiated parameters still retain their source locations.
+        let mut matches = written.iter().copied().filter(|&w| decls.get(w).loc() == at);
+        let source = matches.next()?;
+        matches.next().is_none().then_some(source)
     }
 
     /// The parameters whose attributes, names and locations the
@@ -791,6 +817,26 @@ impl Substituter<'_, '_, '_> {
         }
     }
 
+    fn param_written_scope(
+        &self,
+        params: &[DeclId],
+        written: Option<&[DeclId]>,
+        index: usize,
+        type_source: DeclId,
+    ) -> WrittenScope {
+        let loc = self.sema.ast.decls.get(type_source).loc();
+        if type_source != params[index] {
+            // A pre-C++17 exception specification can make this
+            // redeclaration supply its own written parameter type.
+            return self.decl_written_scope(type_source, loc);
+        }
+        if let Some(d) = self.signature_source_param(params, written, index) {
+            return self.decl_written_scope(d, loc);
+        }
+        // An empty range forbids attribution to another parameter.
+        WrittenScope { bound: loc.with_offset(1), limit: loc, ..WrittenScope::after(loc) }
+    }
+
     /// The occurrence rule of pattern function `d`'s return type (§5.8),
     /// and whether it is substituted before the parameters: a leading
     /// return type is written before the declarator-id; a conversion
@@ -803,24 +849,22 @@ impl Substituter<'_, '_, '_> {
         loc: Loc,
     ) -> (WrittenScope, bool) {
         let ast = &self.sema.ast;
+        let source = self.sema.signature_source(d);
         let conversion = ast.decls.get(d).name().kind() == DeclNameKind::Conversion;
         if !trailing && !conversion {
-            return (
-                WrittenScope {
-                    anchor: loc,
-                    side: WrittenSide::Before,
-                    bound: loc,
-                    limit: Loc::INVALID,
-                },
-                true,
-            );
+            let side =
+                self.sema.leading_type_source(d).map_or(WrittenSide::Before, WrittenSide::Leading);
+            return (WrittenScope { anchor: loc, side, bound: loc, limit: Loc::INVALID }, true);
         }
         // After the `->` when it was recorded: the last parameter's own
         // type may name the same entity after its name.
-        let last = ast.decls.function(d).and_then(|f| ast.lists.iter::<DeclId>(f.params).last());
-        let bound = match self.sema.templ.trailing_arrow.get(&d) {
+        let source_loc = if source == d { loc } else { ast.decls.get(source).loc() };
+        let last =
+            ast.decls.function(source).and_then(|f| ast.lists.iter::<DeclId>(f.params).last());
+        let bound = match self.sema.templ.trailing_arrow.get(&source) {
             Some(&arrow) if trailing => arrow,
-            _ => last.map_or(loc, |p| ast.decls.get(p).loc().max(loc)),
+            _ if conversion => source_loc,
+            _ => last.map_or(source_loc, |p| ast.decls.get(p).loc().max(source_loc)),
         };
         (WrittenScope { anchor: loc, side: WrittenSide::After, bound, limit: Loc::INVALID }, false)
     }
@@ -846,10 +890,18 @@ impl Substituter<'_, '_, '_> {
                     .is_some_and(|p| p.info().trailing_return());
                 self.ret_written_scope(d, trailing, ast.decls.get(d).loc()).0
             }
-            Some(j) => match self.params_of(d).get(j) {
-                Some(&p) => self.decl_written_scope(p, ast.decls.get(p).loc()),
-                None => WrittenScope { anchor: Loc::INVALID, ..WrittenScope::after(anchor) },
-            },
+            Some(j) => {
+                let params = self.params_of(d);
+                match params.get(j) {
+                    Some(&p) => self.param_written_scope(
+                        &params,
+                        self.signature_source_params(d).as_deref(),
+                        j,
+                        p,
+                    ),
+                    None => WrittenScope { anchor: Loc::INVALID, ..WrittenScope::after(anchor) },
+                }
+            }
         };
         WrittenScope { anchor, ..sc }
     }
@@ -2193,24 +2245,13 @@ impl Substituter<'_, '_, '_> {
         self.sema.infer_gsl_instantiated_typedef(d, td);
         if failed {
             self.sema.invalidate(td);
-        }
-        // `typedef enum { } D;` / `using D = enum { };` in a template: the
-        // instantiated unnamed tag takes the instantiated typedef-name for
-        // linkage purposes as the pattern's did ([dcl.typedef]/9; clang
-        // `VisitTypedefNameDecl`), so `S<false>::D` mangles as
-        // `N1SILb0EE1DE`, not as the unnamed type `Ut_`.
-        if !failed {
-            let types = &self.sema.ast.types;
-            let tag_of = |q: QualType| types.as_record(q).or_else(|| types.as_enum(q));
-            if let Some(old) = tag_of(u)
-                && self.sema.ast.decls.typedef_for_anon(old) == Some(d)
-                && let Some(new) = tag_of(ty)
-                && new != old
-                && self.sema.ast.decls.get(new).name().is_empty()
-                && self.sema.ast.decls.typedef_for_anon(new).is_none()
-            {
-                let _ = self.sema.ast.decls.set_typedef_for_anon(new, td);
-            }
+        } else {
+            // `typedef enum { } D;` / `using D = enum { };` in a template: the
+            // instantiated unnamed tag takes the instantiated typedef-name for
+            // linkage purposes as the pattern's did ([dcl.typedef]/9; clang
+            // `VisitTypedefNameDecl`), so `S<false>::D` mangles as
+            // `N1SILb0EE1DE`, not as the unnamed type `Ut_`.
+            self.propagate_typedef_for_anon(d, td, u, ty);
         }
         // A typedef's `__attribute__((aligned(N)))` is instantiated with
         // it (clang `InstantiateAttrs`; libc++'s `atomic_ref` names its
@@ -2221,6 +2262,24 @@ impl Substituter<'_, '_, '_> {
             self.copy_begin_loc(d, td, ty);
         }
         Ok(td)
+    }
+
+    /// Transfers `typedef_for_anon` from pattern typedef/alias `d` to
+    /// instantiated `td` when `u` names an unnamed tag whose linkage name was
+    /// `d` ([dcl.typedef]/9), and closes any open WP-4263 window on `new`.
+    fn propagate_typedef_for_anon(&mut self, d: DeclId, td: DeclId, u: QualType, ty: QualType) {
+        let types = &self.sema.ast.types;
+        let tag_of = |q: QualType| types.as_record(q).or_else(|| types.as_enum(q));
+        if let Some(old) = tag_of(u)
+            && self.sema.ast.decls.typedef_for_anon(old) == Some(d)
+            && let Some(new) = tag_of(ty)
+            && new != old
+            && self.sema.ast.decls.get(new).name().is_empty()
+            && self.sema.ast.decls.typedef_for_anon(new).is_none()
+        {
+            let _ = self.sema.ast.decls.set_typedef_for_anon(new, td);
+            self.sema.close_anon_window(new);
+        }
     }
 
     /// Keeps pattern `d`'s decl-specifier start on its instantiation `new`

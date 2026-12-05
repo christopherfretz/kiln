@@ -311,6 +311,15 @@ impl SemaBridge for Bridge<'_, '_, '_> {
         // evaluation). Implicit and defaulted members are defined here on
         // demand from WP-067b.
         if let Some(b) = self.sema.defined_body(f) {
+            // Order-independence (WP-4263): a constant evaluation that needs
+            // `f`'s body records the request edge even if `f` was already
+            // instantiated earlier in the TU.
+            if self.sema.inst.anon_window.tracking
+                && self.sema.inst.eval_loc.is_some()
+                && self.sema.ast.instantiated_from(f).is_some()
+            {
+                self.sema.note_anon_request(f);
+            }
             // Instantiated by other work (another function's
             // instantiation, in this run or an earlier one): this
             // compilation reaches it, so the function's compilation is

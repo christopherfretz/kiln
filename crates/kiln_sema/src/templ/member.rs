@@ -466,13 +466,32 @@ impl Substituter<'_, '_, '_> {
         self.sema.ast.templates.dependent_depth += 1;
         let ol = *self.sema.ast.templates.param_list(info.params);
         let old: Vec<DeclId> = self.sema.ast.lists.iter::<DeclId>(ol.params).collect();
-        let (cmp, apart) = self.friend_cmp_constraints(&old, ol.requires, pattern);
-        let saved_cmp = std::mem::replace(&mut self.sema.friend_cmp_constraints, cmp);
+        let enclosing =
+            self.sema.ast.decls.lexical_ctx(pattern).or_else(|| self.sema.ast.decls.lexical_ctx(t));
+        let trailing = self.sema.ast.templates.trailing_requires.get(pattern).copied();
+        let apart = self.sema.constraints_name_enclosing(info.params, trailing, enclosing);
+        let has_constraints = ol.requires.is_some()
+            || trailing.is_some()
+            || old
+                .iter()
+                .any(|&p| self.sema.ast.template_parm(p).and_then(|i| i.constraint).is_some());
+        let pending = (!apart && has_constraints).then(|| crate::PendingFriendCmp {
+            old_params: old.clone(),
+            new_params: params.clone(),
+            req: ol.requires,
+            pattern,
+            inst_ctx: self.sema.ctx,
+            args: self.args.clone(),
+            pairs: self.pairs.clone(),
+        });
+        let saved_cmp = std::mem::take(&mut self.sema.friend_cmp_constraints);
+        let saved_pending = std::mem::replace(&mut self.sema.pending_friend_cmp, pending);
         let saved_apart = std::mem::replace(&mut self.sema.friend_template_apart, apart);
         let saved = std::mem::replace(&mut self.sema.instantiating_friend_template, true);
         let r = self.function_decl(pattern, DeclaratorContext::Member, Some(loc));
         self.sema.instantiating_friend_template = saved;
         self.sema.friend_cmp_constraints = saved_cmp;
+        self.sema.pending_friend_cmp = saved_pending;
         self.sema.friend_template_apart = saved_apart;
         self.sema.act_on_finish_template_decl();
         self.sema.templ.cur = None;
@@ -539,78 +558,6 @@ impl Substituter<'_, '_, '_> {
                 self.sema.emit(m);
             }
         }
-    }
-
-    /// The constraints of friend template pattern `pattern` (those of
-    /// its template parameters `old`, its head's requires-clause `req`
-    /// and its trailing requires-clause) mapped to their substitution,
-    /// for redeclaration matching only (`Sema::friend_cmp_constraints`):
-    /// the redeclared friend keeps the pattern's constraints, whose own
-    /// parameters are one level deeper than the namespace scope
-    /// template's (`template<class T1, three_way_comparable C> friend
-    /// auto operator<=>(const stack<T1, C>&, ...)` in libc++ 22's
-    /// `stack`). A constraint that substitutes to a non-dependent one
-    /// names only the enclosing class's parameters ([temp.friend]/9):
-    /// it is not mapped, so the friend stays apart. The flag: some
-    /// constraint names an enclosing template's parameter (or the
-    /// injected-class-name), so the friend declares its own template
-    /// ([temp.friend]/9; `Sema::friend_template_apart`).
-    fn friend_cmp_constraints(
-        &mut self,
-        old: &[DeclId],
-        req: Option<kiln_ast::ExprId>,
-        pattern: DeclId,
-    ) -> (kiln_source::fx::FxHashMap<kiln_ast::ExprId, kiln_ast::ExprId>, bool) {
-        let mut cs: Vec<kiln_ast::ExprId> = old
-            .iter()
-            .filter_map(|&p| self.sema.ast.template_parm(p).and_then(|i| i.constraint))
-            .collect();
-        cs.extend(req);
-        let trailing = self.sema.ast.templates.trailing_requires.get(pattern).copied();
-        cs.extend(trailing);
-        // A trailing requires-clause may name the function's parameters
-        // (`requires (sizeof(u) > 1)`), not declared yet: parameters with
-        // the substituted types stand for them, dropped again before the
-        // pattern is redeclared (WP-1146).
-        let mut fn_params = Vec::new();
-        if trailing.is_some() {
-            let ps: Vec<DeclId> = self
-                .sema
-                .ast
-                .decls
-                .function(pattern)
-                .map(|f| self.sema.ast.lists.iter::<DeclId>(f.params).collect())
-                .unwrap_or_default();
-            let loc = self.sema.ast.decls.get(pattern).loc();
-            for p in ps {
-                if !self.locals.contains_key(&p) && self.nested_prototype_param(p, loc).is_ok() {
-                    fn_params.push(p);
-                }
-            }
-        }
-        let mut m = kiln_source::fx::FxHashMap::default();
-        let mut apart = false;
-        let saved_used = self.outer_used.replace(false);
-        for c in cs {
-            let r = self.expr(c);
-            apart |= self.outer_used.replace(false);
-            if let Ok(e) = r
-                && self
-                    .sema
-                    .ast
-                    .exprs
-                    .get(e)
-                    .deps()
-                    .intersects(kiln_ast::expr::ExprDeps::TYPE_VALUE_INST)
-            {
-                m.insert(c, e);
-            }
-        }
-        self.outer_used.set(saved_used);
-        for p in fn_params {
-            self.locals.remove(&p);
-        }
-        (m, apart)
     }
 
     /// Declares the pattern of a member template (the head is open).
