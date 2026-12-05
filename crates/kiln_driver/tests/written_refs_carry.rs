@@ -375,6 +375,98 @@ fn a_module_compiled_without_the_table_is_unrecorded() {
     }
 }
 
+#[test]
+fn dependent_nttp_type_names_survive_native_module_import() {
+    let dir = scratch("module-dependent-nttp");
+    std::fs::write(
+        dir.join("nttp.cppm"),
+        "export module nttp;\n\
+         export struct Arg {};\n\
+         export Arg make(int);\n\
+         export long select(Arg);\n\
+         export template<class T, decltype(select(make(T{})) + 0L) N> struct C {\n\
+           static constexpr auto width = sizeof(N);\n\
+         };\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("use.cpp"),
+        "import nttp;\nstatic_assert(C<int, 0>::width == sizeof(long));\n",
+    )
+    .unwrap();
+
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let common = ["-std=c++20", compat, "-fkiln-written-ref-keys", "-v"];
+        let producer = ["-fkiln-bmi-image", "--precompile", "nttp.cppm", "-o", "nttp.pcm"];
+        let built = kiln(&dir, &[&common[..], &producer[..]].concat());
+        assert_eq!(built.code, 0, "{}", built.stderr);
+        assert!(built.stderr.contains("with a declaration image"), "{}", built.stderr);
+
+        let consumer =
+            ["-fsyntax-only", "-fkiln-dump-written-refs", "-fmodule-file=nttp=nttp.pcm", "use.cpp"];
+        let native = kiln(&dir, &[&common[..], &["-fkiln-bmi-image"], &consumer[..]].concat());
+        let replay = kiln(&dir, &[&common[..], &["-fno-kiln-bmi-image"], &consumer[..]].concat());
+        assert_eq!(native.code, 0, "{}", native.stderr);
+        assert_eq!(replay.code, 0, "{}", replay.stderr);
+        assert!(
+            native.stderr.contains("imported 'nttp' from its declaration image"),
+            "{}",
+            native.stderr
+        );
+        assert_eq!(native.stdout, replay.stdout);
+        for spelling in
+            ["expr  'select' -> select@", "expr  'make' -> make@", "operator  '+' -> (builtin)"]
+        {
+            assert!(
+                native
+                    .stdout
+                    .lines()
+                    .any(|line| line.contains(spelling) && line.contains("spec=C")),
+                "{}",
+                native.stdout
+            );
+        }
+    }
+}
+
+#[test]
+fn uncarried_written_names_still_refuse_the_declaration_image() {
+    let dir = scratch("module-uncarried-name");
+    std::fs::write(
+        dir.join("uncarried.cppm"),
+        "export module uncarried;\n\
+         export int ignored_body() {\n\
+           auto x = []<class T>(T t) { return lookup(t); };\n\
+           return 0;\n\
+         }\n",
+    )
+    .unwrap();
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let built = kiln(
+            &dir,
+            &[
+                "-std=c++20",
+                compat,
+                "-fkiln-bmi-image",
+                "-fkiln-written-refs",
+                "-v",
+                "--precompile",
+                "uncarried.cppm",
+                "-o",
+                "uncarried.pcm",
+            ],
+        );
+        assert_eq!(built.code, 0, "{}", built.stderr);
+        assert!(
+            built.stderr.contains(
+                "no declaration image: a written name of a declaration the image does not carry"
+            ),
+            "{}",
+            built.stderr
+        );
+    }
+}
+
 /// §18.8 (WP-2170): the names of a thread-safety attribute's arguments
 /// are entries but not pattern nodes (no instantiation rebuilds them), so
 /// a dependent or undeclared one in a module unit compiled with the

@@ -2644,7 +2644,7 @@ impl Writer<'_, '_, '_> {
     /// argument (WP-1300): written with its own records, constants and
     /// strings, so the image's bodies (perhaps mid-walk) stay as they
     /// were. Its root is its last expression.
-    pub(super) fn texpr_section(&mut self, e: ExprId) -> W<Bodies> {
+    pub(super) fn texpr_section(&mut self, e: ExprId) -> W<(Bodies, FxHashMap<ExprId, u32>)> {
         if self.bs.texpr >= 8 {
             return Err("an expression in a type nested too deeply");
         }
@@ -2663,13 +2663,14 @@ impl Writer<'_, '_, '_> {
         let r = self.walk(Node::E(e));
         let bs = &mut self.bs;
         bs.texpr -= 1;
-        (bs.emap, bs.smap, bs.cmap, bs.strmap) = saved;
+        let expressions = std::mem::replace(&mut bs.emap, saved.0);
+        (bs.smap, bs.cmap, bs.strmap) = (saved.1, saved.2, saved.3);
         let b = std::mem::replace(&mut self.img.bodies, bodies);
         let i = r?;
         if !b.stmts.is_empty() || i as usize + 1 != b.exprs.len() {
             return Err("a statement in an expression in a type");
         }
-        Ok(b)
+        Ok((b, expressions))
     }
 
     pub(super) fn expr_word(&self, e: ExprId) -> W<u32> {

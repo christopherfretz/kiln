@@ -37,6 +37,7 @@ use kiln_ast::types::{
     BuiltinType, ExcSpec, ExprOperand, FuncProto, NoexceptValue, TemplateArg, TypeKind,
     TypeOfOperand, TypeView, VectorKind,
 };
+use kiln_ast::written_refs::PatternNode;
 use kiln_ast::{DeclId, ExprId, QualType, TypeId};
 
 use super::body::{self, Bodies};
@@ -437,8 +438,19 @@ pub(super) fn texpr_locs(img: &Image, out: &mut Vec<u32>) {
 impl Writer<'_, '_, '_> {
     /// The section of expression `e` (an index into `Image::texprs`).
     pub(super) fn texpr(&mut self, e: ExprId) -> W<u32> {
-        let b = self.texpr_section(e)?;
+        let (b, expressions) = self.texpr_section(e)?;
         let i = u32::try_from(self.img.texprs.len()).map_err(|_| "too many expressions")?;
+        let refs = &self.s.ast.written_refs;
+        if refs.has_pattern_nodes() {
+            for (node, expr) in expressions {
+                if refs.pattern_entry(PatternNode::Expr(node)).is_some()
+                    || refs.pattern_entry(PatternNode::Oper(node, 0)).is_some()
+                    || refs.pattern_entry(PatternNode::Oper(node, 1)).is_some()
+                {
+                    self.texpr_nodes.entry(node).or_default().push((i, expr));
+                }
+            }
+        }
         self.img.texprs.push(b);
         Ok(i)
     }

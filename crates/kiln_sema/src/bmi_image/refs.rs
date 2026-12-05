@@ -44,7 +44,7 @@ use kiln_ast::written_refs::{
     WrittenRef, WrittenRefId, search_names, search_reversible,
 };
 use kiln_ast::written_refs::{LookupMark, MARK_IMPORTED};
-use kiln_ast::{ArgListId, DeclId, QualType, RawId as _};
+use kiln_ast::{ArgListId, DeclId, ExprId, QualType, RawId as _};
 use kiln_source::fx::{FxHashMap, FxHashSet};
 use kiln_source::symbol::Symbol;
 use kiln_source::{FileId, Loc, Span};
@@ -219,6 +219,13 @@ pub(super) enum NodeRec {
         entry: u32,
         expr: u32,
         slot: u8,
+    },
+    /// A pattern expression encoded with a type or template argument.
+    Texpr {
+        entry: u32,
+        section: u32,
+        expr: u32,
+        oper_slot: Option<u8>,
     },
 }
 
@@ -1223,12 +1230,10 @@ impl Writer<'_, '_, '_> {
                 continue;
             }
             out.nodes.push(match n {
-                PatternNode::Expr(e) => NodeRec::Expr {
-                    entry,
-                    expr: self
-                        .expr_word(e)
-                        .map_err(|_| "a dependent written name outside the image's bodies")?,
-                },
+                PatternNode::Expr(e) => {
+                    self.ref_expr_nodes(entry, e, None, out)?;
+                    continue;
+                }
                 PatternNode::Type(q, l) => {
                     let loc = self.ref_loc(l)?;
                     NodeRec::Type { entry, ty: self.qref(q)?, loc }
@@ -1236,13 +1241,10 @@ impl Writer<'_, '_, '_> {
                 PatternNode::Decl(d) => {
                     NodeRec::Decl { entry, decl: self.ref_word(d).ok_or(UNCARRIED)? }
                 }
-                PatternNode::Oper(e, slot) => NodeRec::Oper {
-                    entry,
-                    expr: self
-                        .expr_word(e)
-                        .map_err(|_| "a dependent written operator outside the image's bodies")?,
-                    slot,
-                },
+                PatternNode::Oper(e, slot) => {
+                    self.ref_expr_nodes(entry, e, Some(slot), out)?;
+                    continue;
+                }
                 PatternNode::Template(n, l) => {
                     let TemplateName::DependentIdentifier { nns, name } =
                         self.s.ast.types.template_name_view(n)
@@ -1282,6 +1284,40 @@ impl Writer<'_, '_, '_> {
         }
         Ok(())
     }
+
+    /// Attach the written name to each encoded copy of its source expression.
+    /// In particular the written and canonical forms of a dependent type can
+    /// encode the same source expression in distinct sections.
+    fn ref_expr_nodes(
+        &self,
+        entry: u32,
+        e: ExprId,
+        oper_slot: Option<u8>,
+        out: &mut RefsRec,
+    ) -> W<()> {
+        let before = out.nodes.len();
+        if let Ok(expr) = self.expr_word(e) {
+            out.nodes.push(match oper_slot {
+                Some(slot) => NodeRec::Oper { entry, expr, slot },
+                None => NodeRec::Expr { entry, expr },
+            });
+        }
+        if let Some(copies) = self.texpr_nodes.get(&e) {
+            out.nodes.extend(copies.iter().map(|&(section, expr)| NodeRec::Texpr {
+                entry,
+                section,
+                expr,
+                oper_slot,
+            }));
+        }
+        if before != out.nodes.len() {
+            Ok(())
+        } else if oper_slot.is_some() {
+            Err("a dependent written operator outside the image's bodies")
+        } else {
+            Err("a dependent written name outside the image's bodies")
+        }
+    }
 }
 
 /// One pattern node record: its tag, then its words.
@@ -1315,7 +1351,36 @@ fn encode_node(b: &mut Wr, n: &NodeRec) {
             b.u32(ty);
             b.u32(loc);
         }
+        NodeRec::Texpr { entry, section, expr, oper_slot } => {
+            b.u8(5);
+            b.u32(entry);
+            b.u32(section);
+            b.u32(expr);
+            b.u8(oper_slot.unwrap_or(2));
+        }
     }
+}
+
+fn decode_node(r: &mut Rd) -> Res<NodeRec> {
+    Ok(match r.u8()? {
+        0 => NodeRec::Expr { entry: r.u32()?, expr: r.u32()? },
+        1 => NodeRec::Type { entry: r.u32()?, ty: r.q()?, loc: r.u32()? },
+        2 => NodeRec::Decl { entry: r.u32()?, decl: r.u32()? },
+        3 => NodeRec::Oper { entry: r.u32()?, expr: r.u32()?, slot: r.u8()? },
+        4 => NodeRec::Template { entry: r.u32()?, ty: r.u32()?, loc: r.u32()? },
+        5 => {
+            let entry = r.u32()?;
+            let section = r.u32()?;
+            let expr = r.u32()?;
+            let oper_slot = match r.u8()? {
+                slot @ (0 | 1) => Some(slot),
+                2 => None,
+                _ => return bad("bad written-reference expression slot"),
+            };
+            NodeRec::Texpr { entry, section, expr, oper_slot }
+        }
+        _ => return bad("bad written-reference pattern node"),
+    })
 }
 
 fn encode_sets_and_routes(b: &mut Wr, t: &RefsRec) {
@@ -1715,14 +1780,7 @@ pub(super) fn decode_refs(r: &mut Rd, want: bool) -> Res<Refs> {
         t.specs.push(SpecRec { words, flags: r.u8()?, how: r.u8()?, unkeyed: r.u8()? });
     }
     for _ in 0..r.count(NODE_BYTES)? {
-        t.nodes.push(match r.u8()? {
-            0 => NodeRec::Expr { entry: r.u32()?, expr: r.u32()? },
-            1 => NodeRec::Type { entry: r.u32()?, ty: r.q()?, loc: r.u32()? },
-            2 => NodeRec::Decl { entry: r.u32()?, decl: r.u32()? },
-            3 => NodeRec::Oper { entry: r.u32()?, expr: r.u32()?, slot: r.u8()? },
-            4 => NodeRec::Template { entry: r.u32()?, ty: r.u32()?, loc: r.u32()? },
-            _ => return bad("bad written-reference pattern node"),
-        });
+        t.nodes.push(decode_node(&mut r)?);
     }
     for _ in 0..r.count(UDIR_BYTES)? {
         t.udirs.push([r.u32()?, r.u32()?, r.u32()?]);
@@ -2046,6 +2104,11 @@ pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
         NodeRec::Oper { entry, expr, slot } => entry < ne && expr < nx && slot < 2,
         NodeRec::Template { entry, ty, .. } => {
             entry < ne && qref_ok(QRef { ty, quals: 0 }) && super::tttp::dep_tname_ty(img, ty)
+        }
+        NodeRec::Texpr { entry, section, expr, oper_slot } => {
+            entry < ne
+                && oper_slot.is_none_or(|slot| slot < 2)
+                && img.texprs.get(section as usize).is_some_and(|b| (expr as usize) < b.exprs.len())
         }
     });
     let ok_udirs = t.udirs.iter().all(|&[entry, d, u]| entry < ne && word_ok(d) && word_ok(u));
@@ -2567,6 +2630,18 @@ impl Sema<'_, '_> {
             NodeRec::Template { entry, ty, loc: l } => {
                 let q = self.image_ty(img, tys, cx.ids, QRef { ty, quals: 0 });
                 (entry, PatternNode::Template(self.image_dep_tname(q)?, loc(l)))
+            }
+            NodeRec::Texpr { entry, section, expr, oper_slot } => {
+                let b = img.texprs.get(section as usize)?;
+                let remaining = b.exprs.len().checked_sub(1)?.checked_sub(expr as usize)?;
+                let root = self.image_texpr_build(img, tys, cx.ids, section)?;
+                let node =
+                    ExprId::from_raw(root.raw().checked_sub(u32::try_from(remaining).ok()?)?)?;
+                let pattern = match oper_slot {
+                    Some(slot) => PatternNode::Oper(node, slot),
+                    None => PatternNode::Expr(node),
+                };
+                (entry, pattern)
             }
         })
     }
@@ -3417,6 +3492,25 @@ mod tests {
         let skipped = decode_with(&on, false).expect("skipped");
         assert_eq!(skipped.refs, Refs::Skipped);
         assert_eq!(Image { refs: Refs::Off, ..skipped }, decode(&off).expect("off"));
+    }
+
+    #[test]
+    fn pattern_nodes_in_expression_sections_round_trip_and_validate() {
+        let mut img = with_table();
+        img.texprs.push(super::super::body::Bodies {
+            consts: img.bodies.consts.clone(),
+            exprs: vec![img.bodies.exprs[0].clone()],
+            ..Default::default()
+        });
+        table(&mut img).nodes[0] =
+            NodeRec::Texpr { entry: 1, section: 0, expr: 0, oper_slot: None };
+        assert_eq!(decode(&encode(&img)).as_ref(), Ok(&img));
+        for (section, expr) in [(1, 0), (0, 1)] {
+            table(&mut img).nodes[0] = NodeRec::Texpr { entry: 1, section, expr, oper_slot: None };
+            let bytes = encode(&img);
+            assert!(decode(&bytes).is_err());
+            assert!(decode_with(&bytes, false).is_ok());
+        }
     }
 
     #[test]
