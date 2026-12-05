@@ -819,6 +819,7 @@ struct WrapPtr {
 constexpr std::array<int, 3> arr_i = {1, -2, 300};
 constexpr std::array<Pair, 2> arr_p = {Pair{1, 'a'}, Pair{-5, 'z'}};
 constexpr int a2d[2][2] = {{1, 2}, {3, 4}};
+constexpr char str[] = "ab";
 struct Base { int x; };
 struct Derived : Base { int y; };
 struct WithUnion { union { int u; long v; }; };
@@ -826,6 +827,17 @@ struct WithStruct { struct { int s1; int s2; }; };
 constexpr Derived derived[] = {{1, 2}, {3, 4}};
 constexpr WithUnion unions[] = {{.u = 5}, {.v = 6}};
 constexpr WithStruct structs[] = {{7, 8}, {9, 10}};
+struct L : Base {};
+struct R : Base {};
+struct Diamond : L, R {};
+constexpr Diamond repeated[] = {{{{13}}, {{14}}}};
+struct Other { int z; };
+struct Both : Base, Other {};
+constexpr Both twice[] = {{{1}, {2}}, {{3}, {4}}};
+
+struct WholePointer { const int (*p)[3]; };
+constexpr auto entire_int = &[:std::meta::reflect_constant_array(arr_i):];
+constexpr auto entire_str = &[:std::meta::reflect_constant_array(str):];
 
 template <const char* S>
 struct XC {
@@ -851,6 +863,10 @@ template <auto P>
 struct XM {
   static int check();
 };
+template <const int (*P)[3]> struct XA { static int check(); };
+template <const char (*P)[3]> struct XS { static int check(); };
+template <WholePointer W> struct XAW { static int check(); };
+template <auto P> struct XBase { static int check(); };
 
 #ifdef DEF_TU
 template <const char* S>
@@ -877,6 +893,10 @@ template <auto P>
 int XM<P>::check() {
   return *P;
 }
+template <const int (*P)[3]> int XA<P>::check() { return (*P)[2]; }
+template <const char (*P)[3]> int XS<P>::check() { return (*P)[1]; }
+template <WholePointer W> int XAW<W>::check() { return (*W.p)[0]; }
+template <auto P> int XBase<P>::check() { return sizeof(*P); }
 
 template struct XC<std::define_static_string("ab")>;
 template struct XC<std::define_static_string("")>;
@@ -889,6 +909,12 @@ template struct XM<&std::define_static_array(derived)[1].x>;
 template struct XM<&std::define_static_array(unions)[0].u>;
 template struct XM<&std::define_static_array(unions)[1].v>;
 template struct XM<&std::define_static_array(structs)[1].s2>;
+template struct XM<&std::define_static_array(repeated)[0].L::x>;
+template struct XM<&std::define_static_array(repeated)[0].R::x>;
+template struct XA<entire_int>;
+template struct XS<entire_str>;
+template struct XAW<WholePointer{entire_int}>;
+template struct XBase<static_cast<const Other*>(&std::define_static_array(twice)[1])>;
 #else
 extern template struct XC<std::define_static_string("ab")>;
 extern template struct XC<std::define_static_string("")>;
@@ -901,6 +927,12 @@ extern template struct XM<&std::define_static_array(derived)[1].x>;
 extern template struct XM<&std::define_static_array(unions)[0].u>;
 extern template struct XM<&std::define_static_array(unions)[1].v>;
 extern template struct XM<&std::define_static_array(structs)[1].s2>;
+extern template struct XM<&std::define_static_array(repeated)[0].L::x>;
+extern template struct XM<&std::define_static_array(repeated)[0].R::x>;
+extern template struct XA<entire_int>;
+extern template struct XS<entire_str>;
+extern template struct XAW<WholePointer{entire_int}>;
+extern template struct XBase<static_cast<const Other*>(&std::define_static_array(twice)[1])>;
 
 int main() {
   if (XC<std::define_static_string("ab")>::check() != ('a' + 'b')) return 1;
@@ -914,6 +946,12 @@ int main() {
   if (XM<&std::define_static_array(unions)[0].u>::check() != 5) return 9;
   if (XM<&std::define_static_array(unions)[1].v>::check() != 6) return 10;
   if (XM<&std::define_static_array(structs)[1].s2>::check() != 10) return 11;
+  if (XM<&std::define_static_array(repeated)[0].L::x>::check() != 13) return 12;
+  if (XM<&std::define_static_array(repeated)[0].R::x>::check() != 14) return 13;
+  if (XA<entire_int>::check() != 300) return 14;
+  if (XS<entire_str>::check() != 'b') return 15;
+  if (XAW<WholePointer{entire_int}>::check() != 1) return 16;
+  if (XBase<static_cast<const Other*>(&std::define_static_array(twice)[1])>::check() != sizeof(Other)) return 17;
   return 0;
 }
 #endif
@@ -972,7 +1010,7 @@ fn gcc_pointer_nttp_define_static_link_both_directions() {
                 .collect()
         };
         let (k, g) = (defs("k_def.o"), defs("g_def.o"));
-        assert_eq!(k.len(), 11, "{tag}: expected 11 check() specializations: {k:?}");
+        assert_eq!(k.len(), 17, "{tag}: expected 17 check() specializations: {k:?}");
         assert_eq!(k, g, "{tag}: WP-4418 pointer-NTTP symbol mismatch vs g++-16");
 
         // Direction 1: kiln defines, g++-16 calls.
@@ -1012,20 +1050,45 @@ struct Both : Left, Right {};
 constexpr Both members[] = {{{3}, {5}}};
 constexpr auto frozen = std::define_static_array(members).data();
 template<auto P> int read() { return *P; }
+constexpr Both more_members[] = {{{3}, {5}}, {{7}, {9}}};
+constexpr auto both = std::define_static_array(more_members).data();
+
+template<std::meta::info R> int pointer_kind() {
+  if constexpr (std::meta::type_of(R) == ^^const void*) return 2;
+  else return 1;
+}
+template<auto P> bool both_pointer_kinds() {
+  using std::meta::reflect_constant;
+  return pointer_kind<reflect_constant(P)>() == 1
+      && pointer_kind<reflect_constant(static_cast<const void*>(P))>() == 2;
+}
+constexpr char const* str = std::define_static_string("xy");
+
+struct Pair { int x, y; };
+constexpr Pair pairs[] = {{1, 2}, {3, 4}};
+constexpr const Pair *pair = std::define_static_array(pairs).data();
 
 int main() {
   if (size<element>() != sizeof(int)) return 1;
   if (size<array>() != sizeof(values) || size<object>() != sizeof(values)) return 2;
   if (read<&frozen->Left::x>() != 3) return 3;
   if (read<&frozen->Right::x>() != 5) return 4;
+  if (size<&both[1]>() != sizeof(Both)) return 5;
+  if (size<static_cast<const Right*>(&both[1])>() != sizeof(Right)) return 6;
+  if (!both_pointer_kinds<element>() || !both_pointer_kinds<element + 1>()) return 7;
+  if (!both_pointer_kinds<&pair->y>() || !both_pointer_kinds<&pair[1].x>()) return 8;
+  if (!both_pointer_kinds<str>() || !both_pointer_kinds<str + 1>()) return 9;
+  if (!both_pointer_kinds<array>()) return 10;
 }
 "#,
     )
     .unwrap();
     for mode in ["gcc", "kiln"] {
         let flag = format!("-fkiln-reflection-mangling={mode}");
-        kiln(&d, &[&flag, "t.cpp", "-o", "t.out"]);
-        run(&mut Command::new(d.join("t.out")));
+        for char_mode in ["-fsigned-char", "-funsigned-char"] {
+            kiln(&d, &[&flag, char_mode, "t.cpp", "-o", "t.out"]);
+            run(&mut Command::new(d.join("t.out")));
+        }
     }
     let _ = std::fs::remove_dir_all(&d);
 }

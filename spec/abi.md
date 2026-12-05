@@ -1232,13 +1232,18 @@ unadjusted alignment, as the classification does (WP-583).
   `L _Z <len> _ZTA <value> E` (built in a fresh substitution table via
   `mangle_const_object`, WP-4293, WP-4418): array-to-pointer decay at offset 0
   (`define_static_string("ab")`, `define_static_array(a).data()`) omits `so`
-  and writes `[X]adL_Z<len>_ZTA...E[E]`. Whole-array addresses retain `so`
-  with the array referent type, giving them distinct symbols from decayed
-  pointers. Named member and index subobjects use `dt`/`ix` around
+  and writes `[X]adL_Z<len>_ZTA...E[E]`. A whole-array address retains `so`
+  with the array referent type when its type is deduced or reflected.
+  An explicitly typed argument or field keeps the GCC spelling. Named
+  member and index subobjects use `dt`/`ix` around
   `L_Z<len>_ZTA...E`. An anonymous aggregate step uses its first named
   field, and a base step is omitted when the following field name uniquely
-  identifies its subobject. Past-the-end pointers, pointers to a base itself
-  and inherited-member paths with competing field names use `so`.
+  identifies its subobject. A repeated base field uses GCC's cast to the
+  base branch that contains it. A reflected `void*` uses a cast and `so`
+  to preserve both its pointer type and the subobject it designates.
+  GCC 16.1 can encode a complete array element and its secondary bases
+  with the same name. Kiln uses that name for the first secondary base
+  and keeps `so` for the other values.
   Inside `mangle_const_object`, arrays keep `const` element
   qualification (`const T[N]` → `A<N>_K<T>`, matching `[dcl.array]` and GCC
   16.1; non-array objects such as empty `reflect_constant_array`'s

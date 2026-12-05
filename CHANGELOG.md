@@ -21,8 +21,10 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
     members and anonymous aggregates). Templates such as
     `X<std::define_static_string("ab")>` and
     `X<std::define_static_array(...).data()>` cross-link with `g++-16` in
-    both directions. Whole-array pointer arguments keep a distinct `so`
-    encoding so they cannot select the decayed pointer's specialization.
+    both directions. A whole-array address uses `so` when the argument's
+    type is deduced or reflected. A fixed pointer parameter or field keeps
+    GCC's spelling. A reflected `void*` retains the cast and typed subobject
+    path, and repeated bases keep the cast that selects their branch.
   - **WP-4417:** inside standalone `_ZTA` frozen constant objects
     (`mangle_const_object`), emit GCC 16.1's inner `tl <array-type> ... E`
     wrapper for non-empty direct union member char arrays (even when

@@ -461,7 +461,7 @@ const EXPECTED_CONST_OBJ_FNS: &[(&str, &str)] = &[
     ("_Z7f_scharIXadL_Z20_ZTAXtlA2_KaLS_97EEEEEEiv", "linkonce_odr"),
     ("_Z7f_scharIXadL_Z21_ZTAXtlA2_KaLS_255EEEEEEiv", "linkonce_odr"),
     ("_Z7f_ucharIXadL_Z21_ZTAXtlA2_KhLS_200EEEEEEiv", "linkonce_odr"),
-    ("_Z9f_arr_ptrIXadsoA2_KiL_Z24_ZTAXtlA2_KiLi10ELi20EEEEEEEiv", "linkonce_odr"),
+    ("_Z9f_arr_ptrIXadL_Z24_ZTAXtlA2_KiLi10ELi20EEEEEEiv", "linkonce_odr"),
     ("_Z9f_arr_refIL_Z24_ZTAXtlA2_KiLi10ELi20EEEEEiv", "linkonce_odr"),
     (
         "_Z8f_nestedIXadL_Z80_ZTAXtlA2_KPKiadL_Z24_ZTAXtlA2_KiLi10ELi20EEEEadL_Z24_ZTAXtlA2_KiLi10ELi20EEEEEEEEEiv",

@@ -395,6 +395,9 @@ fn is_unnumbered_closure(ast: &Ast, r: DeclId) -> bool {
 /// A substitution candidate ([abi:mangling.compression]).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Sub {
+    /// Lvalue reference introduced by the cast selecting a repeated base
+    /// in GCC's frozen subobject expression. The referent includes its cv.
+    FrozenBaseRef(QualType),
     /// A namespace, class or enumeration (also as a type).
     Decl(DeclId),
     /// A template (as a template prefix or template template argument).
@@ -1930,6 +1933,25 @@ pub(super) struct ClassScopeEntry {
     pub(super) key: DeclId,
 }
 
+/// How much of a constant's type the containing encoding already names.
+#[derive(Clone, Copy)]
+enum ValueContext {
+    DeducedArgument,
+    TypedArgument,
+    Subvalue,
+    Reflection,
+}
+
+impl ValueContext {
+    fn top(self) -> bool {
+        matches!(self, Self::DeducedArgument | Self::TypedArgument)
+    }
+
+    fn needs_exact_type(self) -> bool {
+        matches!(self, Self::DeducedArgument | Self::Reflection)
+    }
+}
+
 /// The Itanium mangler state for one symbol.
 #[allow(clippy::struct_excessive_bools, reason = "independent per-run flags")]
 struct Mangler<'a, 'b> {
@@ -3069,7 +3091,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
             // A variable template specialization: <template-prefix>
             // <template-args> (clang `mangleClosurePrefix`).
             self.template_prefix(t, stop, Structor::Complete);
-            self.template_args(args);
+            self.template_args_of(t, args);
         } else {
             if let Some(p) = self.parent(c) {
                 self.prefix(p, stop);
@@ -3202,7 +3224,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
         }
         if let Some((t, args)) = self.spec_or_partial_of(dc) {
             self.template_prefix(t, stop, Structor::Complete);
-            self.template_args(args);
+            self.template_args_of(t, args);
         } else {
             if let Some(c) = self.closure_prefix_decl(dc) {
                 self.closure_prefix(c, stop);
@@ -3621,6 +3643,12 @@ impl<'a, 'b> Mangler<'a, 'b> {
         if a == b {
             return true;
         }
+        if let (Sub::FrozenBaseRef(referent), Sub::Type(ty))
+        | (Sub::Type(ty), Sub::FrozenBaseRef(referent)) = (a, b)
+        {
+            return matches!(self.ast.types.canonical_view(ty), TypeView::LValueRef(q)
+                if self.ast.types.same_type(q, referent));
+        }
         let (Sub::Type(mut qa), Sub::Type(mut qb)) = (a, b) else {
             return false;
         };
@@ -3680,28 +3708,28 @@ impl<'a, 'b> Mangler<'a, 'b> {
             && self
                 .parent(t)
                 .is_none_or(|c| ast.decls.record(c).is_none_or(|r| r.lambda.is_none()));
-        let params: Vec<DeclId> = match ast.template_info(t) {
-            Some(info) if overloadable => {
-                let l = *ast.templates.param_list(info.params);
-                ast.lists.iter::<DeclId>(l.params).collect()
-            }
-            _ => return self.template_args(list),
+        let Some(info) = ast.template_info(t) else {
+            return self.template_args(list);
         };
+        let mut params = ast.lists.iter::<DeclId>(ast.templates.param_list(info.params).params);
+        let mut previous = None;
         self.out.push('I');
         let args: Vec<_> = ast.types.args(list).to_vec();
-        for (i, a) in args.into_iter().enumerate() {
+        for a in args {
             let a = a.view();
-            let p = params.get(i).or_else(|| {
-                params.last().filter(|&&p| ast.template_parm(p).is_some_and(|x| x.pack))
-            });
-            if let Some(&p) = p
+            let p = params
+                .next()
+                .or_else(|| previous.filter(|&p| ast.template_parm(p).is_some_and(|x| x.pack)));
+            previous = p;
+            if overloadable
+                && let Some(p) = p
                 && self.needs_param_decl(p, a)
             {
                 self.type_or_template_param_decl(p);
             }
-            self.template_arg(a);
+            self.template_arg_with_param(a, p);
         }
-        if let Some(r) = self.head_requires(t) {
+        if overloadable && let Some(r) = self.head_requires(t) {
             self.requires_clause(r, false);
         }
         self.out.push('E');
@@ -3753,9 +3781,20 @@ impl<'a, 'b> Mangler<'a, 'b> {
     }
 
     fn template_arg(&mut self, a: ArgView) {
+        self.template_arg_with_param(a, None);
+    }
+
+    fn template_arg_with_param(&mut self, a: ArgView, param: Option<DeclId>) {
         match a {
             ArgView::Type(q) => self.ty(q),
-            ArgView::Value { ty, value } => self.value_arg(ty, value),
+            ArgView::Value { ty, value } => {
+                let known = param
+                    .and_then(|p| self.ast.decls.get(p).ty())
+                    .is_some_and(|q| !self.ast.types.flags(q.ty()).contains(TypeFlags::UNDEDUCED));
+                let context =
+                    if known { ValueContext::TypedArgument } else { ValueContext::DeducedArgument };
+                self.value_in_arg(ty, value, context);
+            }
             ArgView::Template(n) | ArgView::TemplateExpansion { name: n, .. } => {
                 if matches!(a, ArgView::TemplateExpansion { .. }) {
                     self.out.push_str("Dp");
@@ -3766,7 +3805,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
                 self.out.push('J');
                 let args: Vec<_> = self.ast.types.args(l).to_vec();
                 for x in args {
-                    self.template_arg(x.view());
+                    self.template_arg_with_param(x.view(), param);
                 }
                 self.out.push('E');
             }
@@ -3868,17 +3907,17 @@ impl<'a, 'b> Mangler<'a, 'b> {
     /// A non-type template argument value: `L <type> <value> E`, or
     /// `L <mangled-name> E` for a reference to an entity.
     fn value_arg(&mut self, ty: QualType, value: ConstValueId) {
-        self.value_in_arg(ty, value, true);
+        self.value_in_arg(ty, value, ValueContext::DeducedArgument);
     }
 
     /// clang `mangleValueInTemplateArg`: value `value` of type `ty`; at
     /// the top level of a template argument (`top`) a non-primary
     /// expression is wrapped in `X…E`.
-    fn value_in_arg(&mut self, ty: QualType, value: ConstValueId, top: bool) {
+    fn value_in_arg(&mut self, ty: QualType, value: ConstValueId, context: ValueContext) {
         let ty = self.value_type(ty);
         match self.ast.consts.get(value) {
-            ConstValue::Aggregate(img) => self.image_value(&img, ty, 0, top),
-            ConstValue::Scalar(s) => self.scalar_value(ty, &s, top),
+            ConstValue::Aggregate(img) => self.image_value(&img, ty, 0, context.top()),
+            ConstValue::Scalar(s) => self.scalar_value(ty, &s, context),
         }
     }
 
@@ -3895,7 +3934,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
         }
     }
 
-    fn scalar_value(&mut self, ty: QualType, s: &Scalar<'_>, top: bool) {
+    fn scalar_value(&mut self, ty: QualType, s: &Scalar<'_>, context: ValueContext) {
         match *s {
             Scalar::Int { signed, bits, .. } => self.int_literal(ty, signed, &bits),
             Scalar::Bool { value, .. } => {
@@ -3907,11 +3946,11 @@ impl<'a, 'b> Mangler<'a, 'b> {
             Scalar::Null { .. } => self.null_literal(ty),
             Scalar::Pointer { base, offset, designated, past, unions, .. } => {
                 let sel = self.ast.consts.union_path(unions);
-                self.pointer_value(ty, base, (offset, past), designated, sel, top);
+                self.pointer_value(ty, base, (offset, past), designated, sel, context);
             }
             Scalar::MemberPtr { member, path, derived, .. } => {
                 // `[X] [mc <type>] adL <member> E [<offset>] [E] [E]`.
-                if top {
+                if context.top() {
                     self.out.push('X');
                 }
                 if !path.is_empty() {
@@ -3938,7 +3977,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
                     }
                     self.out.push('E');
                 }
-                if top {
+                if context.top() {
                     self.out.push('E');
                 }
             }
@@ -4014,7 +4053,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
             self.out.push_str("_ZTA");
             if let Some(v) = ast.templates.param_object_value(d) {
                 let ty = ast.decls.get(d).ty().unwrap_or(QualType::INT);
-                self.value_in_arg(ty, v, true);
+                self.value_in_arg(ty, v, ValueContext::TypedArgument);
             }
             return;
         }
@@ -4069,6 +4108,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
         enum Component {
             Field(String),
             Index(u64),
+            BaseCast(QualType),
         }
         let Some(obj) = obj_ty else { return false };
         let w = kiln_ast::consts::designate(self.ast, obj, offset, pointee, past, sel, false);
@@ -4078,12 +4118,27 @@ impl<'a, 'b> Mangler<'a, 'b> {
         let mut components = Vec::with_capacity(w.steps.len());
         let mut current = Some(obj);
         let mut derived = None;
+        let mut bases = Vec::new();
         for s in &w.steps {
             match *s {
                 Step::Field { field, .. } => {
                     let Some(name) = self.field_designator_name(field) else { return false };
-                    if derived.take().is_some_and(|ty| !self.unique_member_designator(ty, &name)) {
-                        return false;
+                    if let Some(ty) = derived.take() {
+                        match self.count_member_designators(ty, &name, field) {
+                            Some(1) => {}
+                            Some(2..) => {
+                                let base = bases.iter().copied().find_map(|d| {
+                                    let q = self.ast.decls.get(d).ty()?;
+                                    (self.count_member_designators(q, &name, field) == Some(1))
+                                        .then_some(q)
+                                });
+                                let Some(base) = base else { return false };
+                                let cv = base.quals_bits() | Quals::CONST.bits();
+                                components.push(Component::BaseCast(QualType::new(base.ty(), cv)));
+                            }
+                            _ => return false,
+                        }
+                        bases.clear();
                     }
                     components.push(Component::Field(name));
                     current = self.ast.decls.get(field).ty();
@@ -4098,18 +4153,39 @@ impl<'a, 'b> Mangler<'a, 'b> {
                 Step::Base { class, is_virtual: false } => {
                     let Some(ty) = current else { return false };
                     derived.get_or_insert(ty);
+                    bases.push(class);
                     current = self.ast.decls.get(class).ty();
                 }
                 Step::Base { .. } | Step::Opaque => return false,
             }
         }
-        if derived.is_some() {
+        if let Some(ty) = derived {
+            // GCC's index encoding omits the base adjustment. Give it to
+            // one secondary base so it can still be linked across compilers.
+            if !matches!(components.last(), Some(Component::Index(_)))
+                || !matches!(bases.as_slice(), [base] if self.first_secondary_base(ty) == Some(*base))
+            {
+                return false;
+            }
+        } else if matches!(components.last(), Some(Component::Index(_)))
+            && current.and_then(|q| self.first_secondary_base(q)).is_some()
+        {
+            // The complete element would otherwise reuse the base's name.
             return false;
         }
         for component in components.iter().rev() {
             match component {
                 Component::Field(_) => self.out.push_str("dt"),
                 Component::Index(_) => self.out.push_str("ix"),
+                Component::BaseCast(ty) => {
+                    self.out.push_str("cv");
+                    let key = Sub::FrozenBaseRef(self.ast.types.canonical(*ty));
+                    if !self.try_sub(key) {
+                        self.out.push('R');
+                        self.ty(*ty);
+                        self.subs.push(key);
+                    }
+                }
             }
         }
         self.out.push('L');
@@ -4119,6 +4195,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
         for component in &components {
             match component {
                 Component::Field(n) => self.source_name(n),
+                Component::BaseCast(_) => {}
                 Component::Index(i) => {
                     self.out.push('L');
                     self.ty(ptrdiff);
@@ -4129,14 +4206,13 @@ impl<'a, 'b> Mangler<'a, 'b> {
         true
     }
 
-    /// The name left by omitting base steps must identify just one physical
-    /// field. GCC can collide for qualified accesses to hidden or duplicated
-    /// base members, including two subobjects of the same base type.
-    fn unique_member_designator(&self, ty: QualType, name: &str) -> bool {
+    /// Counts occurrences of the same field. Different fields with this
+    /// name collide in GCC and must keep their explicit offsets instead.
+    fn count_member_designators(&self, ty: QualType, name: &str, target: DeclId) -> Option<usize> {
         let mut classes = vec![ty];
-        let mut found = false;
+        let mut count = 0;
         while let Some(ty) = classes.pop() {
-            let Shape::Record { members, .. } = self.ast.shape(ty) else { return false };
+            let Shape::Record { members, .. } = self.ast.shape(ty) else { return None };
             for member in members {
                 if member.base_class.is_some() && !member.is_virtual {
                     classes.push(member.ty);
@@ -4145,14 +4221,22 @@ impl<'a, 'b> Mangler<'a, 'b> {
                         || (member.name.is_empty()
                             && self.field_designator_name(field).as_deref() == Some(name)))
                 {
-                    if found {
-                        return false;
+                    if field != target {
+                        return None;
                     }
-                    found = true;
+                    count += 1;
                 }
             }
         }
-        found
+        Some(count)
+    }
+
+    fn first_secondary_base(&self, ty: QualType) -> Option<DeclId> {
+        self.ast.types.as_record(ty)?;
+        let Shape::Record { members, .. } = self.ast.shape(ty) else { return None };
+        members
+            .into_iter()
+            .find_map(|m| if m.offset_bits != 0 && !m.is_virtual { m.base_class } else { None })
     }
 
     /// Whether `obj` (a `PtrBase::Const` object's cv-unqualified stored
@@ -4232,31 +4316,28 @@ impl<'a, 'b> Mangler<'a, 'b> {
         (offset, past): (u64, bool),
         designated: Option<QualType>,
         sel: &[DeclId],
-        top: bool,
+        context: ValueContext,
     ) {
-        enum PtrEntity {
-            Decl(DeclId),
-            Const(ConstValueId),
-        }
         let ast = self.ast;
+        let top = context.top();
         let is_ref =
             matches!(ast.types.canonical_view(ty), TypeView::LValueRef(_) | TypeView::RValueRef(_));
         let pointee = designated.or_else(|| ast.types.pointee(ty));
-        let ent = match base {
-            PtrBase::Decl(d) | PtrBase::Function(d) => PtrEntity::Decl(d),
+        let (decl_ent, const_ent) = match base {
+            PtrBase::Decl(d) | PtrBase::Function(d) => (Some(d), None),
             // The object of a CWG 3135 holding variable `r` (a tuple-like
             // binding whose `get` returns a prvalue) is `r` itself, a
             // variable named as its binding: `L_Z1bE`, as GCC 16.1
             // mangles it (clang 22 rejects the argument; WP-1829).
             PtrBase::Temporary(t) if ast.holding_object(t).is_some() => {
-                PtrEntity::Decl(ast.holding_object(t).unwrap_or(t))
+                (Some(ast.holding_object(t).unwrap_or(t)), None)
             }
             // A frozen constant object (`reflect_constant_array` /
             // `reflect_constant_string`, P3491R3) mangles as a template
             // parameter object `_ZTA <value>` (WP-4293), or as a distinct
             // TU-local synthetic entity (`const_entity`) when unmangleable or
             // over-cap (matching `Vis::compute_value`'s internal linkage).
-            PtrBase::Const(c) => PtrEntity::Const(c),
+            PtrBase::Const(c) => (None, Some(c)),
             PtrBase::TypeInfo(t) => {
                 self.out.push_str(if top { "X" } else { "" });
                 self.out.push_str(if is_ref { "ti" } else { "adti" });
@@ -4275,10 +4356,9 @@ impl<'a, 'b> Mangler<'a, 'b> {
         // starts at the object's type, `T_i`.
         let obj_ty = match base {
             PtrBase::Temporary(t) => ast.decls.get(t).ty(),
-            _ => match ent {
-                PtrEntity::Decl(d) => ast.decls.get(d).ty(),
-                PtrEntity::Const(c) => Some(ast.consts.ty(c)),
-            },
+            _ => decl_ent
+                .and_then(|d| ast.decls.get(d).ty())
+                .or_else(|| const_ent.map(|c| ast.consts.ty(c))),
         };
         let path = match base {
             PtrBase::Decl(_) | PtrBase::Temporary(_) | PtrBase::Const(_) => {
@@ -4299,6 +4379,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
         // GCC gives the whole-array address the same symbol as the array's
         // decayed pointer. Keep the array referent in the `so` encoding.
         let whole_array_address = whole
+            && context.needs_exact_type()
             && !const_array_decay
             && !is_ref
             && matches!(base, PtrBase::Const(_))
@@ -4315,7 +4396,9 @@ impl<'a, 'b> Mangler<'a, 'b> {
                 (Some(dt), Some(pt)) => !ast.types.same_type(dt, pt),
                 _ => false,
             };
-        let conv = top && ((designated.is_some() && !is_ref) || converted);
+        let frozen_conversion =
+            matches!(base, PtrBase::Const(_)) && context.needs_exact_type() && designated.is_some();
+        let conv = frozen_conversion || (top && ((designated.is_some() && !is_ref) || converted));
         let wrap = top && (!is_ref || !whole || conv);
         if wrap {
             self.out.push('X');
@@ -4327,13 +4410,10 @@ impl<'a, 'b> Mangler<'a, 'b> {
         if !is_ref {
             self.out.push_str("ad");
         }
-        let (decl_ent, const_ent) = match ent {
-            PtrEntity::Decl(d) => (Some(d), None),
-            PtrEntity::Const(c) => (None, Some(c)),
-        };
         if whole && !whole_array_address {
             self.emit_ptr_entity(decl_ent, const_ent);
         } else if let Some(c) = const_ent
+            && !frozen_conversion
             && !path.past_end
             && self.emit_const_subobject_expr(c, obj_ty, (offset, past), pointee, sel)
         {
@@ -4414,7 +4494,9 @@ impl<'a, 'b> Mangler<'a, 'b> {
             !matches!(shape, Shape::Array { .. } | Shape::Vector { .. } | Shape::Record { .. });
         if scalar && let Some(v) = Self::reloc_at(img, at) {
             if let ConstValue::Scalar(s) = self.ast.consts.get(v) {
-                self.scalar_value(ty, &s, top);
+                let context =
+                    if top { ValueContext::TypedArgument } else { ValueContext::Subvalue };
+                self.scalar_value(ty, &s, context);
             }
             return;
         }

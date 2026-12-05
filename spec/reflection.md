@@ -1734,8 +1734,11 @@ built without the flag matches a consumer built without it.
   `char` members keep signed literals `Lan1E`/`Lcn1E`, WP-4355, WP-4398,
   WP-4417); pointer NTTPs to frozen constant objects (`define_static_string`,
   `define_static_array`, WP-4418) write GCC 16.1's `XadL_Z<len>_ZTA...EE` form;
-  whole-array pointers keep `so` with the array type to avoid GCC 16.1's
-  collision with the decayed element pointer. Kiln writes code units for
+  whole-array pointers keep `so` with the array type in pointer reflections
+  and deduced template arguments to avoid GCC 16.1's collision with the
+  decayed element pointer. Explicitly typed arguments and fields use GCC's
+  spelling. Reflected `void*` values retain their cast and subobject type.
+  Kiln writes code units for
   `u`, `U` and `L` string literals. GCC 16.1 writes raw bytes for those
   literals, so their symbols differ. Standalone class-type `reflect_constant`
   and `define_static_object` template parameter objects (`mangle_param_object`)
