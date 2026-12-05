@@ -625,19 +625,19 @@ impl Sema<'_, '_> {
     }
 
     /// Matches a placeholder NTTP with exact exception specifications.
-    /// A fixed slot in a template-id also requires exact nested qualifiers
+    /// Template-id deduction can also require exact nested qualifiers
     /// ([temp.deduct.type]/20).
     pub(crate) fn deduce_match_nttp(
         &mut self,
         p: QualType,
         a: QualType,
-        fixed_slot: bool,
+        exact_qualifiers: bool,
     ) -> Option<QualType> {
         self.deduce_match_in(
             p,
             a,
             DeduceMatchOpts {
-                allow_qual: !fixed_slot,
+                allow_qual: !exact_qualifiers,
                 ptr_level: false,
                 under_ptr: false,
                 fn_exc: FnExcConv::Exact,

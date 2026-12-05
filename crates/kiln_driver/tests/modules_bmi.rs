@@ -354,7 +354,7 @@ fn old_partial_match_policy_recomputes_capsule_constants() {
 
     let index = capsule.sections.iter().position(|s| s.tag == bmi::SECTION_CONSTS).unwrap();
     assert_eq!(&capsule.sections[index].bytes[..4], &u32::MAX.to_le_bytes());
-    for version in [7u32, 10] {
+    for version in [7u32, 10, 11] {
         capsule.sections[index].bytes[4..8].copy_from_slice(&version.to_le_bytes());
         std::fs::write(d.join("m.pcm"), bmi::write(&capsule)).unwrap();
         ok(&d, args);

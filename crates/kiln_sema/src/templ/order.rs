@@ -403,7 +403,8 @@ impl Sema<'_, '_> {
                 *roots.last_mut().expect("slot for the current NTTP") = RootSlot::ty(subst_ty);
             }
             let subst_ty = self.adjust_nttp_type(subst_ty);
-            if !checks.all(|c| self.substituted_nttp_type_matches(subst_ty, c.ty, c.fixed_slot))
+            if !checks
+                .all(|c| self.substituted_nttp_type_matches(subst_ty, c.ty, c.exact_qualifiers))
                 || !self.value_fits_param_type(subst_ty, a)
             {
                 return false;
@@ -432,7 +433,7 @@ impl Sema<'_, '_> {
                 return false;
             };
             let ty = self.adjust_nttp_type(ty);
-            if !self.substituted_nttp_type_matches(ty, check.ty, check.fixed_slot) {
+            if !self.substituted_nttp_type_matches(ty, check.ty, check.exact_qualifiers) {
                 return false;
             }
         }
@@ -510,7 +511,7 @@ impl Sema<'_, '_> {
         &mut self,
         pt: QualType,
         at: QualType,
-        fixed_slot: bool,
+        exact_qualifiers: bool,
     ) -> bool {
         let pt = crate::conv::strip_cv(self, pt);
         if self.contains_undeduced_auto(pt) {
@@ -533,7 +534,9 @@ impl Sema<'_, '_> {
             {
                 return false;
             }
-            let Some(deduced) = self.deduce_match_nttp(pt, at, fixed_slot) else { return false };
+            let Some(deduced) = self.deduce_match_nttp(pt, at, exact_qualifiers) else {
+                return false;
+            };
             // A bare `C auto` parameter has its immediately-declared constraint
             // attached by `attach_nttp_type_constraint` and checked by
             // `partial_constraints_ok`; any other constrained placeholder
@@ -552,7 +555,8 @@ impl Sema<'_, '_> {
             };
             let same_class =
                 t.canonical(QualType::unqual(class)) == t.canonical(QualType::unqual(ac));
-            return same_class && self.nttp_placeholder_matches_in_slot(pointee, ap, fixed_slot);
+            return same_class
+                && self.nttp_placeholder_matches_in_slot(pointee, ap, exact_qualifiers);
         }
         if let Some((_, tmpl)) = self.undeduced_ctad(t.canonical(pt)) {
             return self.ctad_placeholder_matches(tmpl, at);
