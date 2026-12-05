@@ -145,7 +145,8 @@ pub(crate) struct DeferredNttpBound {
 enum BoundKind {
     Array,
     Vector,
-    Int,
+    BitInt,
+    AddressSpace,
 }
 
 /// The arguments deduced so far for the parameters of one template
@@ -1587,7 +1588,7 @@ impl Sema<'_, '_> {
         if r != Tdk::Success {
             return r;
         }
-        self.deduce_bound(space, Some(asize), d, BoundKind::Int)
+        self.deduce_bound(space, Some(asize), d, BoundKind::AddressSpace)
     }
 
     /// The structural cases of [`Self::deduce_ty`] once `P` is neither
@@ -1683,7 +1684,7 @@ impl Sema<'_, '_> {
                     TypeView::DependentBitInt { signed: s, width: aw } if s == signed => Err(aw),
                     _ => return mismatch(d),
                 };
-                self.deduce_bound(width, Some(w), d, BoundKind::Int)
+                self.deduce_bound(width, Some(w), d, BoundKind::BitInt)
             }
             TypeView::Function(pf) => {
                 let TypeView::Function(af) = av else { return mismatch(d) };
@@ -1867,11 +1868,11 @@ impl Sema<'_, '_> {
                     .filter(|&t| {
                         !self.ast.types.is_dependent(t) && !self.contains_undeduced_auto(t)
                     })
-                    .unwrap_or_else(|| {
-                        if kind == BoundKind::Int { QualType::INT } else { self.size_type() }
+                    .unwrap_or_else(|| match kind {
+                        BoundKind::BitInt | BoundKind::AddressSpace => QualType::INT,
+                        BoundKind::Array | BoundKind::Vector => self.size_type(),
                     });
                 if let Some(bounds) = &mut d.deferred_nttp_bounds
-                    && (!d.ordering || kind == BoundKind::Array)
                     && declared.is_some_and(|t| {
                         self.ast.types.is_dependent(t) && !self.contains_undeduced_auto(t)
                     })

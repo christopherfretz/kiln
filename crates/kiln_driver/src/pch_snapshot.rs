@@ -516,9 +516,9 @@ const USED_MARKING_POLICY: &str = "2";
 const PARTIAL_NTTP_TYPES: &str = "partial specialization parameter types";
 const PARTIAL_NTTP_TYPES_POLICY: &str = "1";
 
-/// Whether function template ordering checks the type deduced for a fixed array bound.
+/// Which fixed bounds function template ordering checks after deduction.
 const ARRAY_BOUND_ORDERING: &str = "constant array bound partial ordering";
-const ARRAY_BOUND_ORDERING_POLICY: &str = "1";
+const ARRAY_BOUND_ORDERING_POLICY: &str = "2";
 
 /// [`identity`] and the search list it describes.
 fn identity_and_list(

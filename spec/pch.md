@@ -358,7 +358,7 @@ same state agree (`tests/pch_snapshot.rs` `identity_components`;
 | written type patterns | `member-pointer class types` since WP-4282 | whether the producer links a dependent member-pointer class type to its written qualifier (spec/ast.md §18.9.4) |
 | declaration use marking | `2` since WP-4516 | the `DeclFlags::USED` marking policy in the stored AST (spec/sema.md §5.2), including when the producer lacks a commit ID |
 | partial specialization parameter types | `1` since WP-4563 | the dependent non-type parameter type check that selected partial specializations in the stored AST (spec/sema-templates.md §6.2) |
-| constant array bound partial ordering | `1` since WP-4584 | the function template ordering checks used for fixed array bounds (spec/sema-templates.md §6.7); a missing or different policy replays even with `-fno-validate-pch` |
+| constant array bound partial ordering | `2` since WP-4607, `1` since WP-4584 | the function template ordering checks used for fixed array bounds, vector lengths, and `_BitInt` widths (spec/sema-templates.md §6.7). A missing or different policy replays even with `-fno-validate-pch` |
 | kiln build | `kiln <version> <commit>` | the build that wrote it |
 | working directory | the current directory; not compared when the prefix does not depend on it (below) | relative paths: the header, `-I`, `__FILE__` |
 | language | the resolved standard (`LangStd`: C or C++, the standard, GNU or not; a C header's snapshot is refused by a C++ consumer and by another C standard) | `-std=`, `-ansi`, `-x`, the driver mode's default |

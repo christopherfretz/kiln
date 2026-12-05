@@ -742,9 +742,10 @@ const VERSIONED: u32 = u32::MAX;
 /// Version 8 requires the substituted NTTP type check for partial
 /// specialization matching (WP-4563). Version 9 also requires the
 /// substituted type check for deduced array bounds (WP-4562). Version 10
-/// requires the updated function template partial ordering (WP-4584).
-const VERSION: u32 = 10;
-const NTTP_DEDUCTION_VERSION: u32 = 10;
+/// requires the updated array-bound partial ordering (WP-4584). Version 11
+/// extends that ordering to vector lengths and `_BitInt` widths (WP-4607).
+const VERSION: u32 = 11;
+const NTTP_DEDUCTION_VERSION: u32 = 11;
 
 fn put_u32(out: &mut Vec<u8>, v: u32) {
     out.extend_from_slice(&v.to_le_bytes());
