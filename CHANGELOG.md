@@ -74,6 +74,11 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 - Report Clang-compatible compound statement extents for defaulted
   special-member bodies.
 
+### Fixed (WP-4579)
+
+- Report an inline declaration after definition when an out-of-class
+  `constexpr` redeclaration first makes a static data member inline.
+
 ### Added (WP-4516, WP-4517)
 
 - The driver exposes `used_but_undefined` and
