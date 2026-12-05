@@ -8,6 +8,14 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4512)
+
+- Require full declarator-id evidence for namespace qualifier edits
+  on redeclaration and specialization prefixes, including member and
+  operator declarators. Refuse edits that change a class or enum
+  definition's nominated namespace or rely on unrooted lookup inside
+  a namespace reopening through an omitted inline parent.
+
 ### Added (WP-3872)
 
 - Query C++ qualified declarator-ids in a finished `kiln_driver::FrontEnd`.
