@@ -117,7 +117,9 @@ use locs::{FileRec, LocTable, SlocRec};
 /// Version 139 (WP-4480) carries the unkeyed marks of specialization rows.
 /// Version 140 (WP-4509) carries holes in Satisfaction key argument lists
 /// and the lookup counts of short-circuited constraint slots.
-pub(crate) const IMAGE_VERSION: u32 = 140;
+/// Version 141 (WP-4540) requires the NTTP type coverage policy and its
+/// written parameter spans in the refs section.
+pub(crate) const IMAGE_VERSION: u32 = 141;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

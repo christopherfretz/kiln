@@ -8,6 +8,13 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4540)
+
+- Record dependent lookups in non-type template parameter types on
+  the key that converted their arguments. Report a coverage gap when
+  a concept mapping has a failed prior argument or function deduction
+  cannot carry the type lookup evidence to the caller.
+
 ### Fixed (WP-4509)
 
 - Keep delegated written-reference evidence when only part of a concept-id
