@@ -1066,6 +1066,9 @@ fn snapshot_head(
     if component(&id, DESIGNATED_INIT_PROFILES) != Some(DESIGNATED_INIT_PROFILES_POLICY) {
         return Err((Refusal::configuration("designated initializer profiles differ"), false));
     }
+    if component(&id, ATTRIBUTE_PARAMETER_INDICES) != Some(ATTRIBUTE_PARAMETER_INDEX_POLICY) {
+        return Err((Refusal::configuration("attribute parameter indices differ"), false));
+    }
     let lookups: kiln_pp::LookupLog = r.get().map_err(decode)?;
     // WP-1396: a damaged log is a section that cannot be read (`-v`
     // only, as a decoding error), not a configuration refusal.

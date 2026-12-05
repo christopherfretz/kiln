@@ -864,6 +864,7 @@ pub const ATTR_FLAGS: &[Field] =
     &[bit("IMPLICIT", 0), bit("inherited", 1), bit("GNU_SCOPED", 3), bit("CHECKED", 6)];
 
 const CHECKED: When = When::Flag(AttrNode::CHECKED);
+const WRITTEN_INDICES: When = When::Flag(AttrNode::WRITTEN_PARAMETER_INDICES);
 /// Before the checks: the raw `ExprId` of the first argument as written
 /// (0: none), `b` the argument count.
 const ARG0: Role = Role::Opt(&Role::Expr);
@@ -917,7 +918,11 @@ pub static ATTR_ROLES: &[AttrRoles] = {
         atf(
             K::FORMAT,
             v("archetype (0 printf)"),
-            v("F | A << 16, one-based argument indices"),
+            Role::Cond {
+                when: WRITTEN_INDICES,
+                then: &Role::List(&OE),
+                otherwise: &v("F | A << 16, one-based argument indices"),
+            },
             &[bit("WRITTEN_PARAMETER_INDICES", 5)],
         ),
         at(K::CONST, Z, Z),
@@ -963,7 +968,12 @@ pub static ATTR_ROLES: &[AttrRoles] = {
         at(K::ASM_LABEL, Role::StringLit, Z),
         at(K::BUILTIN, Role::Builtin, Z),
         at(K::EXT_VECTOR_TYPE, E, Z),
-        at(K::MALLOC, Z, Z),
+        atf(
+            K::MALLOC,
+            Role::Cond { when: WRITTEN_INDICES, then: &OE, otherwise: &Z },
+            Role::Cond { when: WRITTEN_INDICES, then: &OE, otherwise: &Z },
+            &[bit("WRITTEN_PARAMETER_INDICES", 5)],
+        ),
         // `IntegerLiteral`s: the one-based parameter indices.
         atf(K::ALLOC_SIZE, E, OE, &[bit("WRITTEN_PARAMETER_INDICES", 5)]),
         atf(K::ALLOC_ALIGN, E, Z, &[bit("WRITTEN_PARAMETER_INDICES", 5)]),

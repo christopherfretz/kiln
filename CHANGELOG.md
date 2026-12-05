@@ -35,6 +35,13 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   dependent expressions. Nested designators and explicitly braced
   subobject initializers retain their distinct Clang encodings.
 
+### Fixed (WP-4558)
+
+- The AST operand roles describe the written forms of `malloc` and
+  `format`, including rejected attributes that remain in the arena.
+  PCH snapshot refusal names the attribute parameter index policy when
+  it differs.
+
 ### Added (WP-4516, WP-4517)
 
 - The driver exposes `used_but_undefined` and
