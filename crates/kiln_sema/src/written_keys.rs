@@ -147,6 +147,9 @@ pub(crate) struct KeyScope {
 #[derive(Debug, Default)]
 pub(crate) struct KeyScopes {
     pub(crate) scopes: Vec<KeyScope>,
+    /// The template whose arguments are checked, and whether a lookup
+    /// reached its ordinary table outside the caller's key.
+    template_argument_lookup: Option<(DeclId, bool)>,
     /// The open suspensions, innermost last: each the number of scopes
     /// it silences (those open when it began, and those an outer
     /// suspension silences), its instantiation depth, and its kind
@@ -190,6 +193,7 @@ impl KeyScopes {
     /// No scope open and none suspended (the pool is scratch).
     pub(crate) fn at_rest(&self) -> bool {
         self.scopes.is_empty()
+            && self.template_argument_lookup.is_none()
             && self.suspend.is_empty()
             && self.partial_misses.is_empty()
             && self.current_instantiation_rebuild.is_none()
@@ -739,6 +743,45 @@ impl Sema<'_, '_> {
             .map(|_| scope.kind)
     }
 
+    /// A class or variable template's argument check can fail before it
+    /// forms a specialization. Account to the caller for lookups in that
+    /// check that reached only the template's ordinary written refs.
+    pub(crate) fn with_template_argument_lookup_account<T>(
+        &mut self,
+        template: DeclId,
+        check: impl FnOnce(&mut Self) -> Result<T, ()>,
+    ) -> Result<T, ()> {
+        use kiln_ast::decl::DeclKind;
+
+        let before = self.key_scope_mark().filter(|_| {
+            matches!(self.kind_of(template), DeclKind::ClassTemplate | DeclKind::VarTemplate)
+        });
+        let Some(before) = before else { return check(self) };
+        let template = self.ast.first(template);
+        let previous = self.key_scopes.template_argument_lookup.replace((template, false));
+        let result = check(self);
+        let lookup = std::mem::replace(&mut self.key_scopes.template_argument_lookup, previous);
+        if result.is_err()
+            && lookup.is_some_and(|(_, reached)| reached)
+            && self.key_scope_mark().is_some_and(|after| {
+                (before.index, before.serial, before.misses)
+                    == (after.index, after.serial, after.misses)
+            })
+        {
+            let _ = self.note_key_scope_miss();
+        }
+        result
+    }
+
+    pub(crate) fn note_template_argument_lookup(&mut self, owner: DeclId) {
+        if let Some((template, false)) = self.key_scopes.template_argument_lookup
+            && self.ast.first(owner) == template
+            && !self.in_written_resolution_trial()
+        {
+            self.key_scopes.template_argument_lookup = Some((template, true));
+        }
+    }
+
     /// Records an explicit delegation `(kind, template, args, extra)` on the
     /// active recording key scope, if any (WP-4245 §4, D1a).
     pub(crate) fn key_scope_delegate(
@@ -1273,6 +1316,11 @@ impl Sema<'_, '_> {
         } else {
             None
         };
+        if key.is_none()
+            && let Some(spec) = spec
+        {
+            self.note_template_argument_lookup(spec);
+        }
         RowKeys { spec, key, miss: None, template_kind }
     }
 

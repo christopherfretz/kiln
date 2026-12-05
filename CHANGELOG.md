@@ -8,6 +8,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4588)
+
+- Report incomplete written-reference coverage when a failed class or
+  variable template argument check performs an unkeyed lookup in the
+  template parameter head.
+
 ### Added (WP-3872)
 
 - Query C++ qualified declarator-ids in a finished `kiln_driver::FrontEnd`.

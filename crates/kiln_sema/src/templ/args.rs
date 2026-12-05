@@ -276,7 +276,9 @@ impl Sema<'_, '_> {
             Vec::new()
         };
         let arg_locs = if arg_locs.is_empty() { &substituted[..] } else { arg_locs };
-        let r = self.check_template_args_at(tmpl, written, arg_locs, loc);
+        let r = self.with_template_argument_lookup_account(tmpl, |s| {
+            s.check_template_args_at(tmpl, written, arg_locs, loc)
+        });
         self.inst.template_id_loc = saved;
         if r.is_err() {
             self.discard_resolved_nttp_exprs(written);

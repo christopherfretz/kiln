@@ -970,6 +970,7 @@ impl Sema<'_, '_> {
     }
 
     fn record_written_spec_miss(&mut self, owner: DeclId, at: Loc) {
+        self.note_template_argument_lookup(owner);
         let at = if owner == self.ast.tu && !at.is_valid() {
             self.inst
                 .stack

@@ -10076,6 +10076,11 @@ calling key records an unaccounted lookup gap. The default can look up
 names in the mapped concept's frame before its Satisfaction key opens.
 The gap stays on the key that maps the concept-id, including a nested
 concept, and the ordinary specialization rows still record its lookups.
+A class or variable template can fail its argument check before it forms a
+specialization. If that check reached a dependent lookup recorded only in
+the template's ordinary table, the calling key reports a miss (WP-4588).
+This covers a non-type parameter's type and a template-template parameter's
+head, including checks of both explicit and defaulted arguments.
 For a non-trivial check, an unavailable target or target account makes
 the delegation unlinked.
 Checks with dependent levels or a translation-unit entity are outside this
