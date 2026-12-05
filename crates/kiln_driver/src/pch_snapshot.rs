@@ -513,7 +513,7 @@ const USED_MARKING_POLICY: &str = "2";
 /// Whether the producer checked member specialization exception specifications
 /// after resolving the selected member (WP-4614, WP-4620).
 const MEMBER_SPEC_EXCEPTIONS: &str = "member specialization exception checks";
-const MEMBER_SPEC_EXCEPTION_POLICY: &str = "2";
+const MEMBER_SPEC_EXCEPTION_POLICY: &str = "3";
 
 /// The producer's policy for the Satisfaction coverage stored in the AST.
 const SATISFACTION_KEYS: &str = "written-reference satisfaction keys";

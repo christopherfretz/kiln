@@ -10,8 +10,9 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ### Fixed (WP-4620)
 
-- Resolve the selected constructor, destructor, or conversion function's
-  dependent exception specification before checking an explicit specialization.
+- Resolve the selected constructor, destructor, conversion function, or
+  assignment operator's dependent exception specification before checking
+  an explicit specialization.
 
 ### Fixed (WP-4614)
 

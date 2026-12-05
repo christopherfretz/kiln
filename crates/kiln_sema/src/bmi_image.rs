@@ -120,9 +120,10 @@ use locs::{FileRec, LocTable, SlocRec};
 /// Version 142 (WP-4516) requires the updated declaration use marks.
 /// Version 143 (WP-4509) carries holes in Satisfaction key argument lists
 /// and the lookup counts of short-circuited constraint slots.
-/// Version 144 (WP-4620) requires exception checks for special member
-/// specializations.
-pub(crate) const IMAGE_VERSION: u32 = 144;
+/// Version 144 (WP-4620) requires exception checks for constructor,
+/// destructor, and conversion function specializations.
+/// Version 145 includes assignment operator specializations in those checks.
+pub(crate) const IMAGE_VERSION: u32 = 145;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

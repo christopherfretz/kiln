@@ -700,7 +700,7 @@ impl Sema<'_, '_> {
                     // Resolve only the selected member's dependent
                     // specification. The redeclaration check also computes
                     // an unwritten destructor specification.
-                    let check_spec_exc = explicit_spec && !*invalid && shape != Shape::Assign;
+                    let check_spec_exc = explicit_spec && !*invalid;
                     if check_spec_exc
                         && !self.in_template()
                         && self.uninstantiated_exc.contains_key(&self.ast.first(p))
