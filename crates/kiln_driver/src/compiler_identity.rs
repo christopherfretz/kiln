@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use kiln_source::WorkDir;
 
-use crate::args::{Args, DriverMode};
+use crate::args::{Args, DriverMode, program_basename};
 use crate::env::Environment;
 use crate::llvm::LlvmInstall;
 
@@ -18,7 +18,6 @@ use crate::llvm::LlvmInstall;
 pub enum CompilerFamily {
     Clang,
     Gcc,
-    Other,
 }
 
 /// The evidence supporting a compiler identity fact.
@@ -29,6 +28,8 @@ pub enum Evidence {
     CanonicalPath,
     /// The directory containing the resolved Clang driver.
     DriverDirectory,
+    /// The directory of the original invocation path, made absolute.
+    InvocationDirectory,
     /// A defined ELF symbol for the Clang driver entry point.
     ClangDriverSymbol,
     /// The Clang shared-library dependency declared in the ELF file.
@@ -61,6 +62,37 @@ pub enum UnknownReason {
     ConflictingVersions,
     NotApplicable,
     NoSelectedInstallation,
+    UnsupportedDriverMode,
+    NonCanonicalPrefixes,
+    InstallDirectoryOverride,
+    UnexpandedResponseFile,
+}
+
+/// Command-line options that make Clang's installed directory unavailable
+/// to the filesystem-only identity query.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClangInstallDirOption {
+    NonCanonicalPrefixes,
+    Override,
+    UnexpandedResponseFile,
+}
+
+impl ClangInstallDirOption {
+    pub(crate) fn from_args(args: &[String]) -> Option<Self> {
+        if args.iter().any(|arg| arg == "-ccc-install-dir" || arg.starts_with("-ccc-install-dir="))
+        {
+            return Some(Self::Override);
+        }
+        if args.iter().any(|arg| arg.starts_with('@')) {
+            return Some(Self::UnexpandedResponseFile);
+        }
+        let last = args
+            .iter()
+            .rev()
+            .find(|arg| matches!(arg.as_str(), "-canonical-prefixes" | "-no-canonical-prefixes"));
+        (last.is_some_and(|arg| arg == "-no-canonical-prefixes"))
+            .then_some(Self::NonCanonicalPrefixes)
+    }
 }
 
 /// One independently established compiler identity fact.
@@ -131,7 +163,31 @@ impl Args {
         command_directory: &WorkDir,
         selected: Option<&LlvmInstall>,
     ) -> CompilerIdentity {
-        identify_compiler(&self.argv0, command_directory, &self.env, selected)
+        let driver = match resolve_executable(&self.argv0, command_directory, &self.env) {
+            Ok(driver) => driver,
+            Err(reason) => return CompilerIdentity::unknown(reason),
+        };
+        self.compiler_identity_from_resolved(driver, selected)
+    }
+
+    pub(super) fn compiler_identity_from_resolved(
+        &self,
+        driver: ResolvedDriver,
+        selected: Option<&LlvmInstall>,
+    ) -> CompilerIdentity {
+        let mut identity = identify_resolved_compiler(&self.argv0, driver, selected);
+        if identity.family.value() == Some(&CompilerFamily::Clang)
+            && let Some(option) = self.clang_install_dir_option
+        {
+            identity.installed_dir = Fact::Unknown(match option {
+                ClangInstallDirOption::NonCanonicalPrefixes => UnknownReason::NonCanonicalPrefixes,
+                ClangInstallDirOption::Override => UnknownReason::InstallDirectoryOverride,
+                ClangInstallDirOption::UnexpandedResponseFile => {
+                    UnknownReason::UnexpandedResponseFile
+                }
+            });
+        }
+        identity
     }
 }
 
@@ -150,38 +206,76 @@ pub fn identify_compiler(
     identify_resolved_compiler(argv0, driver, selected)
 }
 
-pub(super) fn identify_resolved_compiler(
+fn identify_resolved_compiler(
     argv0: &str,
-    driver: PathBuf,
+    driver: ResolvedDriver,
     selected: Option<&LlvmInstall>,
 ) -> CompilerIdentity {
-    let mut identity = match elf::inspect(&driver) {
+    let name = unversioned_name(argv0);
+    let mut identity = match elf::inspect(&driver.real) {
         Ok(elf::Driver::Clang { clang_major, llvm_major }) => {
-            clang_identity(&driver, clang_major, llvm_major, selected)
+            let multicall =
+                driver.real.to_str().is_some_and(|p| unversioned_name(p) == "llvm-driver");
+            if multicall && !is_clang_driver_name(name) {
+                CompilerIdentity::unknown(UnknownReason::UnrecognizedDriver)
+            } else {
+                clang_identity(&driver, clang_major, llvm_major, selected)
+            }
         }
         Ok(elf::Driver::Gcc(version)) => gcc_identity(version, selected),
-        Err(reason) => {
-            let mut identity = CompilerIdentity::unknown(reason);
-            identity.driver_real = Fact::known(driver, Evidence::CanonicalPath);
-            return identity;
-        }
+        Err(reason) => CompilerIdentity::unknown(reason),
     };
-    identity.driver_real = Fact::known(driver, Evidence::CanonicalPath);
-    identity.driver_mode = Fact::known(DriverMode::from_program_name(argv0), Evidence::ProgramName);
+    identity.driver_real = Fact::known(driver.real, Evidence::CanonicalPath);
+    if let Some(&family) = identity.family.value() {
+        identity.driver_mode = driver_mode(family, name);
+    }
     identity
 }
 
+fn unversioned_name(argv0: &str) -> &str {
+    let name = program_basename(argv0);
+    let name = name.strip_suffix(".exe").unwrap_or(name);
+    let base = name.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.');
+    base.strip_suffix('-').unwrap_or(base)
+}
+
+fn is_clang_driver_name(name: &str) -> bool {
+    [
+        "clang",
+        "clang++",
+        "clang-c++",
+        "clang-cc",
+        "clang-gcc",
+        "clang-g++",
+        "clang-cl",
+        "clang-cpp",
+        "clang-dxc",
+    ]
+    .iter()
+    .any(|suffix| name.strip_suffix(suffix).is_some_and(|p| p.is_empty() || p.ends_with('-')))
+}
+
+fn driver_mode(family: CompilerFamily, name: &str) -> Fact<DriverMode> {
+    let unsupported = name.ends_with("cpp")
+        || (family == CompilerFamily::Clang
+            && ["cl", "dxc", "flang", "flang-new"].iter().any(|suffix| name.ends_with(suffix)));
+    if unsupported {
+        return Fact::Unknown(UnknownReason::UnsupportedDriverMode);
+    }
+    let mode = if name.ends_with("++") { DriverMode::Gxx } else { DriverMode::Gcc };
+    Fact::known(mode, Evidence::ProgramName)
+}
+
 fn clang_identity(
-    driver: &Path,
+    driver: &ResolvedDriver,
     clang_major: elf::Major,
     llvm_major: elf::Major,
     selected: Option<&LlvmInstall>,
 ) -> CompilerIdentity {
     let mut identity = CompilerIdentity::unknown(UnknownReason::VersionUnavailable);
     identity.family = Fact::known(CompilerFamily::Clang, Evidence::ClangDriverSymbol);
-    let installed_dir = driver.parent().expect("canonical executable is inside a directory");
-    identity.installed_dir = Fact::known(installed_dir.to_owned(), Evidence::DriverDirectory);
-    let resource = installed_dir.parent().and_then(|prefix| {
+    let real_dir = driver.real.parent().expect("canonical executable is inside a directory");
+    let resource = real_dir.parent().and_then(|prefix| {
         let major = crate::llvm::clang_resource_major(prefix)?;
         prefix.join(format!("lib/clang/{major}/include/stddef.h")).is_file().then_some(major)
     });
@@ -194,6 +288,19 @@ fn clang_identity(
         (Ok(None), None) => Fact::Unknown(UnknownReason::VersionUnavailable),
         (Err(reason), _) => Fact::Unknown(reason),
     };
+    identity.installed_dir = match identity.major {
+        // Through 18, driver's SetInstallDir uses the invocation path
+        // after making it absolute without following symlinks. From 19
+        // onward the Driver constructor uses the canonical executable.
+        Fact::Known { value: ..=18, .. } => driver
+            .invocation
+            .parent()
+            .map_or(Fact::Unknown(UnknownReason::VersionUnavailable), |dir| {
+                Fact::known(dir.to_owned(), Evidence::InvocationDirectory)
+            }),
+        Fact::Known { .. } => Fact::known(real_dir.to_owned(), Evidence::DriverDirectory),
+        Fact::Unknown(reason) => Fact::Unknown(reason),
+    };
     identity.llvm_major = match llvm_major {
         Ok(Some(major)) => Fact::known(major, Evidence::LlvmLibrary),
         Ok(None) => Fact::Unknown(UnknownReason::VersionUnavailable),
@@ -202,7 +309,7 @@ fn clang_identity(
     identity.selected =
         selected.map_or(Fact::Unknown(UnknownReason::NoSelectedInstallation), |llvm| {
             match fs::canonicalize(llvm.dir.join("bin/clang++")) {
-                Ok(linker) => Fact::known(linker == driver, Evidence::SelectedInstallation),
+                Ok(linker) => Fact::known(linker == driver.real, Evidence::SelectedInstallation),
                 Err(error) => Fact::Unknown(io_reason(&error)),
             }
         });
@@ -239,11 +346,16 @@ fn io_reason(error: &io::Error) -> UnknownReason {
     }
 }
 
+pub(super) struct ResolvedDriver {
+    invocation: PathBuf,
+    pub(super) real: PathBuf,
+}
+
 pub(super) fn resolve_executable(
     argv0: &str,
     directory: &WorkDir,
     env: &Environment,
-) -> Result<PathBuf, UnknownReason> {
+) -> Result<ResolvedDriver, UnknownReason> {
     if argv0.is_empty() {
         return Err(UnknownReason::MissingProgram);
     }
@@ -252,7 +364,8 @@ pub(super) fn resolve_executable(
         let real = directory.canonicalize(p).map_err(|e| io_reason(&e))?;
         let metadata = real.metadata().map_err(|e| io_reason(&e))?;
         if metadata.is_file() && metadata.permissions().mode() & 0o111 != 0 {
-            Ok(real)
+            let invocation = directory.absolute(p).map_err(|e| io_reason(&e))?;
+            Ok(ResolvedDriver { invocation, real })
         } else {
             Err(UnknownReason::NotExecutable)
         }
@@ -264,7 +377,7 @@ pub(super) fn resolve_executable(
     let mut reason = UnknownReason::NotFound;
     for entry in std::env::split_paths(&path) {
         match executable(&entry.join(argv0)) {
-            Ok(real) => return Ok(real),
+            Ok(driver) => return Ok(driver),
             Err(UnknownReason::NotFound) => {}
             Err(error) => reason = error,
         }

@@ -8,7 +8,7 @@ use kiln_diag::{Diag, DiagEngine, DiagId};
 use kiln_source::Span;
 
 use crate::args::{ArgError, Args, program_basename};
-use crate::compiler_identity::{CompilerIdentity, identify_resolved_compiler, resolve_executable};
+use crate::compiler_identity::{CompilerIdentity, resolve_executable};
 
 /// The driver arguments relevant to Clang's configuration search.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -153,10 +153,10 @@ pub(crate) fn refuse(args: &Args, drv: &DiagEngine<'_>) -> bool {
             return false;
         };
         // Ordinary Kiln invocations need only resolve their own path.
-        if std::env::current_exe().ok().as_ref() == Some(&driver) {
+        if std::env::current_exe().ok().as_ref() == Some(&driver.real) {
             return false;
         }
-        let identity = identify_resolved_compiler(&args.argv0, driver, None);
+        let identity = args.compiler_identity_from_resolved(driver, None);
         args.clang_config_assessment(&identity)
     };
     let diagnostic = match assessment {
