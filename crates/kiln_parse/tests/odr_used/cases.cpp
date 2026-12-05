@@ -1,5 +1,6 @@
 // The comments check the named entity: + USED, - no USED,
-// r REFERENCED only, n neither bit, d Clang 19's discarded-default difference.
+// r REFERENCED only, n neither bit, d Clang 19's discarded-default difference,
+// m Kiln's early marking of a default member initializer's callee.
 
 void free_call();                       // + free_call
 void redeclared_call();                // + redeclared_call
@@ -263,6 +264,102 @@ struct VirtualDelete {
     static void operator delete(void*); // + VirtualDelete::operator delete
 };
 VirtualDelete::~VirtualDelete() {}
+
+// Trivial default-initialization still selects subobject constructors.
+struct MemberCtor { MemberCtor(int); constexpr MemberCtor() = default; }; // + MemberCtor::MemberCtor
+struct MemberCtorHolder { MemberCtor member; };
+MemberCtorHolder member_ctor_holder;
+struct BaseCtor { BaseCtor(int); constexpr BaseCtor() = default; }; // + BaseCtor::BaseCtor
+struct BaseCtorHolder : BaseCtor {};
+BaseCtorHolder base_ctor_holder;
+struct ArrayCtor { ArrayCtor(int); constexpr ArrayCtor() = default; }; // + ArrayCtor::ArrayCtor
+struct ArrayCtorHolder { ArrayCtor members[2][3]; };
+struct NestedCtorHolder { ArrayCtorHolder holder; };
+NestedCtorHolder nested_ctor_holders[2];
+struct NewMemberCtor { NewMemberCtor(int); constexpr NewMemberCtor() = default; }; // + NewMemberCtor::NewMemberCtor
+struct NewCtorHolder { NewMemberCtor member; };
+auto new_ctor_holder = new NewCtorHolder;
+
+struct UnusedSubobjectCtor { UnusedSubobjectCtor(int); constexpr UnusedSubobjectCtor() = default; }; // n UnusedSubobjectCtor::UnusedSubobjectCtor
+struct UnusedCtorHolder { UnusedSubobjectCtor member; };
+extern UnusedCtorHolder unused_ctor_holder;
+struct UnevaluatedSubobjectCtor {
+    UnevaluatedSubobjectCtor(int);
+    constexpr UnevaluatedSubobjectCtor() = default; // n UnevaluatedSubobjectCtor::UnevaluatedSubobjectCtor
+};
+struct UnevaluatedCtorHolder { UnevaluatedSubobjectCtor member; };
+using UnevaluatedConstructor = decltype(UnevaluatedCtorHolder());
+
+// Constant evaluation can need a defaulted member while parsing a pattern
+// or discarded branch. An ordinary user-provided member is referenced only.
+struct PatternTrivCtor { constexpr PatternTrivCtor() = default; }; // + PatternTrivCtor::PatternTrivCtor
+struct PatternUserCtor { constexpr PatternUserCtor() {} }; // + PatternUserCtor::PatternUserCtor
+struct PatternDefaultCtor {
+    PatternUserCtor member;
+    constexpr PatternDefaultCtor() = default; // + PatternDefaultCtor::PatternDefaultCtor
+};
+struct PatternCtorOnly { constexpr PatternCtorOnly() {} }; // r PatternCtorOnly::PatternCtorOnly
+struct PatternUserDtor { constexpr ~PatternUserDtor() {} }; // + PatternUserDtor::~PatternUserDtor
+struct PatternDefaultDtor {
+    PatternUserDtor member;
+    constexpr ~PatternDefaultDtor() = default; // + PatternDefaultDtor::~PatternDefaultDtor
+};
+template<class T> void unused_special_members() {
+    PatternTrivCtor trivial;
+    PatternDefaultCtor nontrivial;
+    PatternDefaultDtor destructor;
+    PatternCtorOnly ordinary;
+}
+struct DiscardTrivCtor { constexpr DiscardTrivCtor() = default; }; // + DiscardTrivCtor::DiscardTrivCtor
+struct DiscardUserCtor { constexpr DiscardUserCtor() {} }; // + DiscardUserCtor::DiscardUserCtor
+struct DiscardDefaultCtor {
+    DiscardUserCtor member;
+    constexpr DiscardDefaultCtor() = default; // + DiscardDefaultCtor::DiscardDefaultCtor
+};
+struct DiscardCtorOnly { constexpr DiscardCtorOnly() {} }; // r DiscardCtorOnly::DiscardCtorOnly
+void discard_special_members() {
+    if constexpr (false) {
+        DiscardTrivCtor trivial;
+        DiscardDefaultCtor nontrivial;
+        DiscardCtorOnly ordinary;
+    }
+}
+
+// Zero-initialization references the trivial default constructor.
+struct ValueInitCtor { int member; };     // r ValueInitCtor::ValueInitCtor
+int value_init_read() { return ValueInitCtor().member; }
+struct ValueInitCastCtor { int member; }; // r ValueInitCastCtor::ValueInitCastCtor
+template<class T> int shared_value_init() { return ValueInitCastCtor().member; }
+template int shared_value_init<int>();
+struct DefaultInitCtor { int member; };   // + DefaultInitCtor::DefaultInitCtor
+void default_init() { DefaultInitCtor value; }
+struct ValueInitNewCtor { int member; };  // r ValueInitNewCtor::ValueInitNewCtor
+auto value_init_new = new ValueInitNewCtor();
+struct ValueInitBraceCtor { ValueInitBraceCtor(int); ValueInitBraceCtor() = default; }; // r ValueInitBraceCtor::ValueInitBraceCtor
+ValueInitBraceCtor value_init_braced{};
+struct ValueInitNonTrivCtor { ValueInitNonTrivCtor() {} }; // + ValueInitNonTrivCtor::ValueInitNonTrivCtor
+auto value_init_nontrivial = ValueInitNonTrivCtor();
+
+struct TupleSizeProbe { int first; };
+template<unsigned long I> int get(TupleSizeProbe);
+namespace std {
+template<class T> struct tuple_size;
+template<unsigned long I, class T> struct tuple_element;
+template<> struct tuple_size<TupleSizeProbe> {
+    static constexpr int value = 1;     // r std::tuple_size::value
+};
+template<> struct tuple_element<0, TupleSizeProbe> { using type = int; };
+}
+void unpack_size(TupleSizeProbe arg) { auto [unpacked] = arg; }
+
+int unused_member_initializer();       // m unused_member_initializer
+struct UnusedMemberInitializer { int member = unused_member_initializer(); };
+int used_member_initializer();          // + used_member_initializer
+struct UsedMemberInitializer { int member = used_member_initializer(); };
+UsedMemberInitializer direct_member_initializer;
+int aggregate_member_initializer();     // + aggregate_member_initializer
+struct AggregateMemberInitializer { int member = aggregate_member_initializer(); };
+AggregateMemberInitializer implicit_member_initializer{};
 
 namespace range_probe {
 struct Iter {

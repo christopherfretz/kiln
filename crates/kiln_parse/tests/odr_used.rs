@@ -131,7 +131,7 @@ fn used_on_first_decl_matches_clang() {
             }
             let (flag, name) = marker.split_once(' ')?;
             match flag {
-                "+" | "-" | "r" | "n" | "d" => Some((name, flag)),
+                "+" | "-" | "r" | "n" | "d" | "m" => Some((name, flag)),
                 _ => None,
             }
         })
@@ -176,7 +176,7 @@ fn used_on_first_decl_matches_clang() {
                 let clang_used = expected || flag == "d" && version == 19;
                 if rows.is_empty()
                     || used != clang_used
-                    || (flag == "r" || flag == "d" && version == 22) && !referenced
+                    || (matches!(flag, "r" | "m") || flag == "d" && version == 22) && !referenced
                     || flag == "n" && referenced
                 {
                     mismatches
@@ -185,8 +185,9 @@ fn used_on_first_decl_matches_clang() {
             }
             let matching = decls.get(selector).map_or(&[][..], Vec::as_slice);
             let used = matching.iter().any(|&d| ast.decls.get(ast.first(d)).has(DeclFlags::USED));
-            if matching.is_empty() || used != expected {
-                mismatches.push(format!("Kiln {version} {selector}: expected {expected}, got {used} with {} declarations", matching.len()));
+            let kiln_used = expected || flag == "m";
+            if matching.is_empty() || used != kiln_used {
+                mismatches.push(format!("Kiln {version} {selector}: expected {kiln_used}, got {used} with {} declarations", matching.len()));
             }
             let referenced = matching.iter().any(|&d| ast.decls.get(d).has(DeclFlags::REFERENCED));
             if matches!(flag, "r" | "d") && !referenced || flag == "n" && referenced {

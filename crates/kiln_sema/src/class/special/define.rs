@@ -1253,7 +1253,8 @@ impl Sema<'_, '_> {
                 if bc.is_none() {
                     self.warn_deprecated_use(m, if call.udc { sites.access } else { loc });
                 }
-                self.mark_function_referenced(m, loc);
+                let zeroing = call.info.zeroing || call.value_init && !self.is_user_provided(m);
+                self.mark_constructor_referenced(m, loc, zeroing);
                 let explicit_first = call.direct
                     && bc.is_none()
                     && call.args.len() == 1
@@ -1261,7 +1262,6 @@ impl Sema<'_, '_> {
                     && self.copy_or_move_ctor_param(m, class);
                 let args = self.ctor_args(am, call.args, call.narrowing, explicit_first, loc)?;
                 self.check_diagnose_if_call(am, &args, loc);
-                let zeroing = call.info.zeroing || call.value_init && !self.is_user_provided(m);
                 let info = ConstructInfo { zeroing, ..call.info };
                 let e = match call.temp_end {
                     Some(end) => self.builder().temporary_object(
@@ -1943,20 +1943,6 @@ impl Sema<'_, '_> {
     }
 
     // -- destructors -------------------------------------------------------
-
-    /// A trivial default constructor still potentially invokes the
-    /// destructors of its subobjects ([class.base.init]/12).
-    pub(crate) fn reference_trivial_default_ctor_dtors(&mut self, ctor: DeclId, loc: Loc) {
-        let node = *self.ast.decls.get(ctor);
-        let Some(class) = node.ctx() else { return };
-        if node.has(DeclFlags::USED) || self.defn_bits(class).contains(DefinitionBits::TRIVIAL_DTOR)
-        {
-            return;
-        }
-        let saved = self.push_synth(ctor, SynthKind::Special(SpecialKind::DefaultCtor), loc);
-        self.mark_base_and_member_dtors_referenced(node.loc(), class);
-        self.pop_synth(saved);
-    }
 
     /// clang `MarkBaseAndMemberDestructorsReferenced` ([class.base.init]/12,
     /// [class.dtor]/13): the destructors of the potentially constructed

@@ -7489,16 +7489,23 @@ declaration. Query `Ast::first` for any redeclaration. The flag is
 monotone and represents the whole translation unit, including uses in
 headers and uses made available by PCH or module imports. The final
 answer is available after the importing translation unit finishes.
-The bit records no use locations or attribution to individual files.
+The bit also records the constexpr special-member definitions described
+below. It records no use locations or attribution to individual files.
 Linkage and emission have separate rules (spec/abi.md, "Emission query").
 
 A reference to a known declaration in an uninstantiated dependent
 pattern can set `REFERENCED`. Instantiation can then record an odr-use
 from that reference.
 An unresolved dependent member access marks neither bit on a candidate
-declaration. Ordinary references in unevaluated operands or discarded
-`if constexpr` branches do not set `USED`. A default argument can carry
-uses to the call that consumes it. This includes Clang's replay of a
+declaration. Extracting a concrete function pointer through reflection
+can trigger instantiation of the specialization while the enclosing
+template pattern is being parsed.
+
+Ordinary references in unevaluated operands or discarded `if constexpr`
+branches do not set `USED`. Clang defines and marks a nondependent
+constexpr defaulted special member when constant evaluation can need it
+in a template definition or discarded statement. A default argument can
+carry uses to the call that consumes it. This includes Clang's replay of a
 consumed default in an unevaluated operand. A call discarded by
 `if constexpr` does not consume the default for `USED`, including at
 Clang compatibility level 19. Clang 19 can mark the default's callee
@@ -7506,10 +7513,20 @@ used there, although neither compiler emits its body for that use.
 At compatibility level 19, a written variable initializer has its own
 potentially evaluated context, including inside a discarded statement.
 
-Implicit odr-uses include selected constructors and potentially invoked
-nontrivial destructors, including those of potentially constructed
-subobjects of a trivial default constructor, array elements, and
-by-value arguments destroyed by the caller under the Itanium ABI.
+Implicit odr-uses include the constructors selected to default-initialize
+bases and members of a trivial default constructor. Value-initialization
+that zero-initializes using a trivial default constructor only references
+that constructor. The read of `std::tuple_size<E>::value` used to determine
+a structured binding's arity likewise records a reference.
+Kiln marks calls in a default member initializer when it checks the
+initializer. Clang defers those use marks until an initialization consumes
+it, as pinned by the unused, constructor and aggregate cases in
+`crates/kiln_parse/tests/odr_used/cases.cpp`.
+
+Potentially invoked nontrivial destructors are odr-used, including those
+of potentially constructed subobjects of a trivial default constructor,
+array elements, and by-value arguments destroyed by the caller under the
+Itanium ABI.
 An array allocation potentially invokes its element destructor even
 in a nondependent expression reused at instantiation. The uses also
 include functions selected for inherited and defaulted members,

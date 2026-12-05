@@ -144,9 +144,12 @@ impl Sema<'_, '_> {
                     }
                     self.reference_shared_name(x, kind, loc, &mut stack);
                 }
-                ExprKind::CXXConstructExpr
-                | ExprKind::CXXTemporaryObjectExpr
-                | ExprKind::CXXInheritedCtorInitExpr => {
+                ExprKind::CXXConstructExpr | ExprKind::CXXTemporaryObjectExpr => {
+                    let c = self.ast.exprs.constructor(x);
+                    let zeroing = self.ast.exprs.construct_info(x).zeroing;
+                    self.mark_constructor_referenced(c, loc, zeroing);
+                }
+                ExprKind::CXXInheritedCtorInitExpr => {
                     let c = self.ast.exprs.constructor(x);
                     self.mark_function_referenced(c, loc);
                 }

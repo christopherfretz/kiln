@@ -1404,14 +1404,19 @@ impl Sema<'_, '_> {
     /// [`Sema::mark_used`] for a use at `loc`: a member function of a
     /// class template specialization is instantiated ([temp.inst]/5).
     pub(crate) fn mark_used_at(&mut self, d: DeclId, loc: Loc) {
-        if self.unevaluated > 0 || self.in_template() || self.in_discarded_statement() {
+        if self.unevaluated > 0 || self.in_discarded_statement() {
             return;
         }
-        if !self.defer_default_use(d, loc) {
+        let in_template = self.in_template();
+        if !in_template && !self.defer_default_use(d, loc) {
             self.mark_used(d);
         }
+        // An evaluated reflection can need a concrete function's definition
+        // while the enclosing template pattern is being parsed.
         self.note_used_for_instantiation(d, loc);
-        self.note_undefined_use(d, loc);
+        if !in_template {
+            self.note_undefined_use(d, loc);
+        }
     }
 
     /// Converts `e` to `ty` as in `ctx`, diagnosing failure (the result
