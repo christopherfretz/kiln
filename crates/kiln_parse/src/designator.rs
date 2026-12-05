@@ -98,13 +98,22 @@ impl<'a, 'sm> DesignatorSession<'a, 'sm> {
                 parser.s.resolve_designator(&d, args.as_deref(), self.original_len, options)
             })
         });
+        // A parse or semantic error can leave deferred diagnostics in
+        // Sema, for example a non-static member reference in a failed
+        // template argument. They belong only to this fragment.
+        let invalid = self.diags.error_count() != 0
+            || matches!(
+                result,
+                Err(DesignatorError::InvalidDesignator | DesignatorError::InvalidQualifier)
+            );
         for i in 0..self.diags.held_len() {
             self.diags.drop_held(i);
         }
         self.diags.release();
         // An instantiation can add declarations to a previously entered
         // scope, for example a friend definition. Keep only the result IDs.
-        if !can_declare
+        if !invalid
+            && !can_declare
             && !expanded
             && parser.s.ast.lookup.generation() == lookup_generation
             && !self.diags.has_fatal()

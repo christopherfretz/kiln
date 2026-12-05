@@ -274,6 +274,58 @@ fn session_instantiation_cannot_supply_a_friend_to_a_later_query() {
 }
 
 #[test]
+fn failed_member_designators_leave_the_next_query_at_rest() {
+    parse(
+        "namespace n {
+           struct P { int pf(); int a; };
+           template<class T> struct B { int bm; };
+           template<int N> struct A { void m(); };
+           constexpr int nine = 1;
+           B<char> b;
+           A<1> a;
+         }",
+        |tu| {
+            let options = DesignatorOptions::default();
+            let cases = [
+                "n::A<n::P::pf>::m",
+                "n::A<n::nine>::m",
+                "n::A<n::P::a>::m",
+                "n::A<1>::m",
+                "n::A<n::B<char>::bm>::m",
+                "n::A<sizeof(char)>::m",
+                "n::A<1>::missing",
+                "n::Unknown::m",
+                "n::A<",
+                "n::A<n::P::pf>",
+                "n::A<n::P::a>",
+                "n::A<n::B<char>::bm>",
+            ];
+            let expected = cases.map(|text| designator_lookup(tu, text, options));
+            assert!(expected[0].is_err());
+            assert!(expected[2].is_err());
+            assert!(expected[4].is_err());
+            assert_eq!(expected[1].as_ref().unwrap().len(), 1);
+            assert_eq!(expected[1], expected[3]);
+            assert_eq!(expected[3], expected[5]);
+            with_designator_session(tu, |session| {
+                let mut compare = |i| {
+                    assert_eq!(&session.lookup(cases[i], options), &expected[i], "{}", cases[i]);
+                };
+                for i in 0..cases.len() {
+                    compare(i);
+                }
+                let mut seed = 0x25bc_7a21u32;
+                for _ in 0..200 {
+                    seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                    compare(((seed >> 16) as usize) % cases.len());
+                }
+            })
+            .unwrap();
+        },
+    );
+}
+
+#[test]
 fn session_rejects_declarative_splice_qualifiers() {
     parse_with_args(
         "namespace n { struct C { C(); static void sdm(); }; void ov(int); }",

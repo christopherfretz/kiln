@@ -1995,11 +1995,13 @@ instantiation state. `kiln_driver::with_designator_session(frontend, f)`
 restores one private copy of those tables, the AST, the evaluator, and
 the source manager. The closure can make multiple queries through
 `DesignatorSession::lookup`. The one-shot function runs a single lookup
-in such a session. A query discards its scratch state when the fragment
-can declare a type or local name, or lookup changes the declaration
-tables or expands a template beyond forming its defaults. The next
-query then restores the finished state. Other lookups reuse
-their scratch state, and allocations can accumulate until the session ends.
+in such a session. A query discards its scratch state after a parse or
+semantic error, when the fragment can declare a type or local name, or
+when lookup changes the declaration tables or expands a template beyond
+forming its defaults. The next query pays the full cost of restoring
+this translation unit's finished state. A fatal diagnostic requires an
+independent restore for each remaining query. Other lookups reuse their
+scratch state, and allocations can accumulate until the session ends.
 
 #### 4.3.2 Unified namespace-qualified lookup core (WP-3994)
 `kiln_ast::lookup` owns the **single** core implementation of

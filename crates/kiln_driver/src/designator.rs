@@ -24,9 +24,11 @@ pub fn designator_lookup(
     with_designator_session(frontend, |session| session.lookup(text, options))?
 }
 
-/// Runs `f` with a reusable private query session. Queries that can declare
-/// types or that instantiate templates discard their scratch state. Other
-/// query allocations can accumulate until the session ends.
+/// Runs `f` with a reusable private query session. Queries that produce
+/// errors or can change declaration lookup discard their scratch state.
+/// The next query restores the complete finished state. A fatal diagnostic
+/// requires an independent restore for every remaining query. Allocations
+/// from ordinary queries can accumulate until the session ends.
 ///
 /// # Errors
 /// See [`DesignatorError`].
