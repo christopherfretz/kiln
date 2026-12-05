@@ -1911,6 +1911,11 @@ clang 19's mangling of C++20 constraints (cxx-abi #24, #47), checked by
   qualified singleton stays resolved. In either case, the call encodes
   the written arguments, omitting implicit conversions and default
   arguments. Template-ids use the arguments and qualifier as written.
+  The qualifier of an inherited reference in a friend constraint can
+  name the lexically enclosing partial specialization, as in
+  `D<T*>::n` inside a friend of `D<T*>`. In both compatibility modes,
+  this uses the written template-id in the unresolved `sr` encoding
+  when the partial specialization has a dependent base (WP-4561).
   Semantic lookup and overload resolution still use the non-dependent
   bases found by standard lookup.
 - **Constrained placeholders** `Dk`/`DK <type-constraint>` (`C auto`,
