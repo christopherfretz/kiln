@@ -528,6 +528,10 @@ const MEMBER_LIKE_FRIEND_POLICY: &str = "2";
 const DECLTYPE_MEMBER_VALIDATION: &str = "decltype member validation";
 const DECLTYPE_MEMBER_POLICY: &str = "1";
 
+/// The producer kept macro-expansion locations of defaulted declarator ends.
+const DEFAULTED_MEMBER_LOCATIONS: &str = "defaulted member macro locations";
+const DEFAULTED_MEMBER_LOCATIONS_POLICY: &str = "1";
+
 /// [`identity`] and the search list it describes.
 fn identity_and_list(
     args: &Args,
@@ -548,6 +552,7 @@ fn identity_and_list(
         add(MEMBER_LIKE_FRIENDS, MEMBER_LIKE_FRIEND_POLICY.to_owned());
     }
     add(DECLTYPE_MEMBER_VALIDATION, DECLTYPE_MEMBER_POLICY.to_owned());
+    add(DEFAULTED_MEMBER_LOCATIONS, DEFAULTED_MEMBER_LOCATIONS_POLICY.to_owned());
     add("kiln build", format!("kiln {} {}", bmi::KILN_VERSION, bmi::kiln_sha()));
     // The job's working directory (spec/driver.md "Working directory").
     add(WORKING_DIRECTORY, args.work_dir.current().unwrap_or_default().display().to_string());
@@ -1085,6 +1090,9 @@ fn snapshot_head(
     }
     if component(&id, DECLTYPE_MEMBER_VALIDATION) != Some(DECLTYPE_MEMBER_POLICY) {
         return Err((Refusal::configuration("decltype member validation differs"), false));
+    }
+    if component(&id, DEFAULTED_MEMBER_LOCATIONS) != Some(DEFAULTED_MEMBER_LOCATIONS_POLICY) {
+        return Err((Refusal::configuration("defaulted member macro locations differ"), false));
     }
     let lookups: kiln_pp::LookupLog = r.get().map_err(decode)?;
     // WP-1396: a damaged log is a section that cannot be read (`-v`
