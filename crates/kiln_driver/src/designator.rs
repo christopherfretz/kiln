@@ -24,8 +24,9 @@ pub fn designator_lookup(
     with_designator_session(frontend, |session| session.lookup(text, options))?
 }
 
-/// Copies the finished front end once and runs `f` with a reusable query
-/// session. All query allocations stay in the private copy.
+/// Runs `f` with a reusable private query session. Queries that can declare
+/// types or that instantiate templates discard their scratch state. Other
+/// query allocations can accumulate until the session ends.
 ///
 /// # Errors
 /// See [`DesignatorError`].

@@ -296,7 +296,7 @@ macro_rules! sema_fields {
                 friend_class_template, extraneous_tag_head, nested_tag, inst_enable_if,
                 declspec_nulls, image_texprs, bmi, extensions_silenced,
                 temp_copy_second_step, vararg_copying, inst_outer_anchor, eval_replay,
-                key_scopes, alias_guide_scope, nttp_resolve],
+                key_scopes, alias_guide_scope, nttp_resolve, designator_expanded_template],
             scratch: [cfg_body, uninit_scratch, walk_stack, conv_walk_stack, equiv_scratch,
                 cand_scratch, deduce_scratch, complex_div_unmet, recent_toks,
                 written_walk_prov, lmarks],

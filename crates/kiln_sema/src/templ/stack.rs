@@ -607,6 +607,11 @@ impl Sema<'_, '_> {
         let start_bytes = self.ast.node_live_bytes();
         let start_nodes = self.ast.node_count();
         self.ast.begin_instantiation();
+        if let Some(expanded) = &mut self.designator_expanded_template
+            && !matches!(kind, FrameKind::DefaultTemplateArg | FrameKind::DefaultArgChecking)
+        {
+            *expanded = true;
+        }
         self.inst.stack.push(InstFrame {
             kind,
             entity,

@@ -37,11 +37,22 @@ pub enum DesignatorError {
         /// The conflicting canonical declarations in the original translation unit.
         candidates: Vec<DeclId>,
     },
-    /// A private parsing context could not be constructed.
+    /// The unit did not end at rest, or a private parsing context could not be constructed.
     ScratchSetup,
 }
 
 impl Sema<'_, '_> {
+    /// Starts tracking template expansion in one designator query.
+    pub fn begin_designator_query(&mut self) {
+        self.designator_expanded_template = Some(false);
+    }
+
+    /// Ends the query and reports whether template expansion could have
+    /// left state that a later query would observe.
+    pub fn end_designator_query(&mut self) -> bool {
+        self.designator_expanded_template.take().unwrap_or(false)
+    }
+
     /// Matches the parsed `d` in the nominated scope's redeclaration
     /// table. Declarations added while parsing the fragment do not
     /// participate in the result.

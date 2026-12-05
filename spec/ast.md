@@ -1982,9 +1982,11 @@ existing specializations. A specialization made only while answering
 a query cannot appear in the result.
 
 The query returns `DesignatorError` for malformed input, a qualifier
-that cannot resolve, no matching declaration, a using-only result,
-ambiguity, or failure to construct the private parsing context. The
-original TU's AST, source manager and diagnostics are unchanged.
+that cannot resolve, no matching declaration, a using-only result or
+ambiguity. `ScratchSetup` means the unit did not end at rest, for
+example after a fatal diagnostic, or the private parsing context could
+not be constructed. The original TU's AST, source manager and diagnostics
+are unchanged.
 Lookup uses the finished unit's module visibility, including names
 made visible through imports.
 The front end retains the semantic side tables used by the PCH snapshot
@@ -1993,8 +1995,11 @@ instantiation state. `kiln_driver::with_designator_session(frontend, f)`
 restores one private copy of those tables, the AST, the evaluator, and
 the source manager. The closure can make multiple queries through
 `DesignatorSession::lookup`. The one-shot function runs a single lookup
-in such a session. The cost of restoring the state is proportional to
-the copied data and is paid once per session.
+in such a session. A query discards its scratch state when the fragment
+can declare a type or local name, or lookup changes the declaration
+tables or expands a template beyond forming its defaults. The next
+query then restores the finished state. Other lookups reuse
+their scratch state, and allocations can accumulate until the session ends.
 
 #### 4.3.2 Unified namespace-qualified lookup core (WP-3994)
 `kiln_ast::lookup` owns the **single** core implementation of

@@ -4277,7 +4277,7 @@ impl Parser<'_, '_> {
     /// [dcl.meaning]/1, [expr.prim.id.qual]/3: a splice-scope-specifier
     /// never begins a declarative nested-name-specifier. The declaration
     /// is dropped; the name after the qualifier is parsed for recovery.
-    fn reject_declarative_splice_scope(&mut self, d: &mut Declarator) {
+    pub(crate) fn reject_declarative_splice_scope(&mut self, d: &mut Declarator) {
         if d.ctx != DeclaratorContext::TypeName
             && self.at_splice()
             && let Some(cc) = self.decltype_scope_end(self.pos())

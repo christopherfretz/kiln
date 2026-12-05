@@ -400,6 +400,17 @@ impl<'a, 'sm> TokenSource<'a, 'sm> {
         }
     }
 
+    /// Whether a fully lexed fragment can contain a source declaration.
+    pub(crate) fn fragment_may_declare(&self) -> bool {
+        self.toks.iter().any(|token| match token.kind {
+            TokKind::Punct(Punct::LBrace | Punct::Semi) => true,
+            TokKind::Identifier(symbol) => {
+                matches!(self.pp.interner().as_str(symbol), "class" | "struct" | "union" | "enum")
+            }
+            _ => false,
+        })
+    }
+
     /// Records a row for every token delivered from now on
     /// ([`crate::ParseOptions::token_table`], spec/parse.md §2.6).
     pub fn record_tokens(&mut self, on: bool) {

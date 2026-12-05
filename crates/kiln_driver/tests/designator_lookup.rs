@@ -7,10 +7,19 @@ use kiln_driver::front_end::{FrontEnd, FrontEndOptions, run_front_end};
 use kiln_driver::{DesignatorError, DesignatorOptions, designator_lookup, with_designator_session};
 
 fn parse(src: &str, check: impl FnOnce(&FrontEnd<'_, '_>) + Send) {
+    parse_with_args(src, &["-std=c++23"], check);
+}
+
+fn parse_with_args(src: &str, options: &[&str], check: impl FnOnce(&FrontEnd<'_, '_>) + Send) {
     let dir = scratch::scratch("designator-lookup");
     let file = dir.join("input.cpp");
     std::fs::write(&file, src).unwrap();
-    let args = ["-std=c++23", "-fsyntax-only", file.to_str().unwrap()].map(str::to_owned);
+    let args = options
+        .iter()
+        .copied()
+        .chain(["-fsyntax-only", file.to_str().unwrap()])
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
     let report = run_front_end("kiln++", &args, FrontEndOptions::default(), check).unwrap();
     assert_eq!(report.errors, 0, "{:?}", report.first_error);
     assert_eq!(report.value, Some(()));
@@ -177,6 +186,109 @@ fn session_keeps_inherited_defaults_and_reuses_the_finished_unit() {
                     assert_eq!(lookup("s::Two<int>::missing"), Err(DesignatorError::NotFound));
                     assert_eq!(lookup("s::Two<int>::m(int)").unwrap(), member);
                 }
+            })
+            .unwrap();
+        },
+    );
+}
+
+#[test]
+fn session_type_definitions_do_not_change_later_queries() {
+    parse(
+        "namespace n {
+           struct Inc;
+           void g(int*);
+           template<int> struct A { void m(); };
+           A<8> object;
+         }",
+        |tu| {
+            let options = DesignatorOptions::default();
+            let size = "n::A<sizeof(n::Inc)>::m";
+            assert_eq!(
+                designator_lookup(tu, size, options),
+                Err(DesignatorError::InvalidDesignator)
+            );
+            with_designator_session(tu, |session| {
+                let original = session.lookup("n::A<8>::m", options).unwrap();
+                assert_eq!(session.lookup(size, options), Err(DesignatorError::InvalidDesignator));
+                let defines = "n::g(int[sizeof(struct n::Inc { int a; int b; })])";
+                assert_eq!(
+                    session.lookup(defines, options),
+                    Err(DesignatorError::InvalidDesignator)
+                );
+                assert_eq!(session.lookup(size, options), Err(DesignatorError::InvalidDesignator));
+                assert_eq!(session.lookup("n::A<8>::m", options).unwrap(), original);
+            })
+            .unwrap();
+        },
+    );
+}
+
+#[test]
+fn session_repeats_new_elaborated_type_diagnostics() {
+    parse("namespace n { enum Existing : int; void ov(int); void ov(Existing); }", |tu| {
+        let options = DesignatorOptions::default();
+        with_designator_session(tu, |session| {
+            let existing = session.lookup("n::ov(Existing)", options).unwrap();
+            for _ in 0..3 {
+                assert_eq!(
+                    session.lookup("n::ov(enum NewEnum)", options),
+                    Err(DesignatorError::InvalidDesignator)
+                );
+                assert_eq!(
+                    session.lookup("n::ov(NewEnum)", options),
+                    Err(DesignatorError::InvalidDesignator)
+                );
+                assert_eq!(session.lookup("n::ov(enum Existing)", options).unwrap(), existing);
+            }
+        })
+        .unwrap();
+    });
+}
+
+#[test]
+fn session_instantiation_cannot_supply_a_friend_to_a_later_query() {
+    parse(
+        "namespace n {
+           template<int N> struct Flag { friend constexpr int on(Flag<N>); };
+           template<int N> struct Def { friend constexpr int on(Flag<N>) { return 8; } };
+           template<int N> struct A { void m(); };
+           Flag<1> flag;
+           A<1> a1;
+           A<8> a8;
+         }",
+        |tu| {
+            let options = DesignatorOptions::default();
+            let uses_friend = "n::A<on(n::flag)>::m";
+            let before = designator_lookup(tu, uses_friend, options);
+            assert_eq!(before, Err(DesignatorError::InvalidQualifier));
+            with_designator_session(tu, |session| {
+                let one = session.lookup("n::A<1>::m", options).unwrap();
+                assert_eq!(session.lookup("n::A<sizeof(n::Def<1>)>::m", options).unwrap(), one);
+                assert_eq!(session.lookup(uses_friend, options), before);
+                assert_eq!(session.lookup("n::A<1>::m", options).unwrap(), one);
+            })
+            .unwrap();
+        },
+    );
+}
+
+#[test]
+fn session_rejects_declarative_splice_qualifiers() {
+    parse_with_args(
+        "namespace n { struct C { C(); static void sdm(); }; void ov(int); }",
+        &["-std=c++26", "-freflection"],
+        |tu| {
+            let options = DesignatorOptions::default();
+            with_designator_session(tu, |session| {
+                for text in ["[:^^n::C:]::sdm", "[:^^n:]::ov(int)", "[:^^n::C:]::C()"] {
+                    assert_eq!(
+                        session.lookup(text, options),
+                        Err(DesignatorError::InvalidDesignator),
+                        "{text}"
+                    );
+                }
+                assert_eq!(session.lookup("n::C::sdm", options).unwrap().len(), 1);
             })
             .unwrap();
         },
