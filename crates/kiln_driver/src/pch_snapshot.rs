@@ -61,6 +61,8 @@ pub(crate) const SCHEMA_HASH: u64 = kiln_snap::SchemaHash::new("snapshot", "root
     // The head's lookup log (WP-3275: hashed so a change of its shape is
     // a format change).
     .field::<kiln_pp::LookupLog>("lookup log")
+    // The head requires this identity component before restoring partial matches.
+    .note(PARTIAL_ARRAY_BOUND_TYPES)
     .finish();
 
 /// The descriptor walk of the same roots ([`SCHEMA_HASH`]'s readable
@@ -327,7 +329,8 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// Version 257 (WP-4488) adds the Clang configuration diagnostics.
 /// Version 258 (WP-4546) adds the transient deduced argument type checks.
 /// Version 259 (WP-4562) adds the transient deduced array-bound checks.
-pub(crate) const FORMAT_VERSION: u32 = 259;
+/// Version 260 (WP-4604) requires the converted array bounds in partial matches.
+pub(crate) const FORMAT_VERSION: u32 = 260;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
@@ -521,6 +524,10 @@ const PARTIAL_NTTP_TYPES_POLICY: &str = "1";
 const ARRAY_BOUND_ARGUMENT_TYPES: &str = "array bound argument types";
 const ARRAY_BOUND_ARGUMENT_TYPES_POLICY: &str = "3";
 
+/// The policy for converting deduced bounds in stored partial matches.
+const PARTIAL_ARRAY_BOUND_TYPES: &str = "partial specialization array bound types";
+const PARTIAL_ARRAY_BOUND_TYPE_POLICY: &str = "2";
+
 /// [`identity`] and the search list it describes.
 fn identity_and_list(
     args: &Args,
@@ -537,6 +544,7 @@ fn identity_and_list(
     add(USED_MARKING, USED_MARKING_POLICY.to_owned());
     add(PARTIAL_NTTP_TYPES, PARTIAL_NTTP_TYPES_POLICY.to_owned());
     add(ARRAY_BOUND_ARGUMENT_TYPES, ARRAY_BOUND_ARGUMENT_TYPES_POLICY.to_owned());
+    add(PARTIAL_ARRAY_BOUND_TYPES, PARTIAL_ARRAY_BOUND_TYPE_POLICY.to_owned());
     add("kiln build", format!("kiln {} {}", bmi::KILN_VERSION, bmi::kiln_sha()));
     // The job's working directory (spec/driver.md "Working directory").
     add(WORKING_DIRECTORY, args.work_dir.current().unwrap_or_default().display().to_string());
@@ -1069,6 +1077,12 @@ fn snapshot_head(
     }
     if component(&id, ARRAY_BOUND_ARGUMENT_TYPES) != Some(ARRAY_BOUND_ARGUMENT_TYPES_POLICY) {
         return Err((Refusal::configuration("array bound argument types differ"), false));
+    }
+    if component(&id, PARTIAL_ARRAY_BOUND_TYPES) != Some(PARTIAL_ARRAY_BOUND_TYPE_POLICY) {
+        return Err((
+            Refusal::configuration("partial specialization array bound types differ"),
+            false,
+        ));
     }
     let lookups: kiln_pp::LookupLog = r.get().map_err(decode)?;
     // WP-1396: a damaged log is a section that cannot be read (`-v`

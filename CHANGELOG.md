@@ -8,6 +8,13 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4639)
+
+- Convert vector sizes, `_BitInt` widths and address-space numbers to the
+  substituted non-type parameter type in partial specializations. A bound
+  deduced with an independent type now names the same specialization as
+  an explicitly typed argument.
+
 ### Fixed (WP-4632)
 
 - Deduce `unsigned int` from GNU vector bounds and `int` from extended
@@ -19,6 +26,13 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 - Store deduced vector bounds, `_BitInt` widths and address-space
   arguments with the non-type parameter's substituted type. Deduced
   and explicit calls now use the same function template specialization.
+
+### Fixed (WP-4604)
+
+- In a class or variable template partial specialization, a deduced array
+  bound has the type of its substituted non-type parameter. This type is
+  used in the specialization, in diagnostics, and in its written-reference
+  match key.
 
 ### Fixed (WP-4591)
 

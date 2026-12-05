@@ -746,8 +746,10 @@ const VERSIONED: u32 = u32::MAX;
 /// Version 11 extends the conversion to vector bounds, `_BitInt` widths
 /// and address-space arguments (WP-4631).
 /// Version 12 requires the bounds' vector-specific deduction types (WP-4632).
-const VERSION: u32 = 12;
-const NTTP_DEDUCTION_VERSION: u32 = 12;
+/// Version 13 also requires the substituted type of bounds in partial matches
+/// (WP-4604, WP-4639).
+const VERSION: u32 = 13;
+const NTTP_DEDUCTION_VERSION: u32 = 13;
 
 fn put_u32(out: &mut Vec<u8>, v: u32) {
     out.extend_from_slice(&v.to_le_bytes());

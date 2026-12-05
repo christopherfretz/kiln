@@ -124,7 +124,8 @@ use locs::{FileRec, LocTable, SlocRec};
 /// Version 146 (WP-4631) also requires converted vector bounds, `_BitInt`
 /// widths and address-space arguments.
 /// Version 147 (WP-4632) requires vector-specific bound deduction types.
-pub(crate) const IMAGE_VERSION: u32 = 147;
+/// Version 148 (WP-4604, WP-4639) requires converted bounds in partial matches.
+pub(crate) const IMAGE_VERSION: u32 = 148;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
