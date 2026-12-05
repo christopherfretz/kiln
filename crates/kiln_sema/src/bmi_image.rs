@@ -120,7 +120,8 @@ use locs::{FileRec, LocTable, SlocRec};
 /// Version 142 (WP-4516) requires the updated declaration use marks.
 /// Version 143 (WP-4509) carries holes in Satisfaction key argument lists
 /// and the lookup counts of short-circuited constraint slots.
-pub(crate) const IMAGE_VERSION: u32 = 143;
+/// Version 144 (WP-4577) requires checked friend class template defaults.
+pub(crate) const IMAGE_VERSION: u32 = 144;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

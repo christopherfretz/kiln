@@ -790,6 +790,7 @@ O<int>::S<int> inst;
 /// late-parsed `noexcept(expr)` emits each written `ExprId` at most once from
 /// `Ast::decl_written_exprs` (no overlap between head walk, `written_decl_type`,
 /// `FriendTarget::Type`, and `FriendForm::qualifier`).
+/// The written defaults on `UX` are retained after their diagnostics.
 #[test]
 fn friend_decl_written_exprs_emits_no_duplicates() {
     use std::collections::HashSet;
@@ -840,7 +841,8 @@ S<int> inst;
         }
         (friend_count, total_exprs)
     });
-    assert!(r.errors.is_empty(), "{:?}", r.errors);
+    let default_error = "default template argument not permitted on a friend template";
+    assert_eq!(r.errors, [(16, 16, default_error.to_owned()), (16, 33, default_error.to_owned())]);
     assert!(r.value.0 >= 4, "expected pattern + instantiated friends: {:?}", r.value);
     assert!(r.value.1 >= 8, "expected non-empty friend written exprs: {:?}", r.value);
 }

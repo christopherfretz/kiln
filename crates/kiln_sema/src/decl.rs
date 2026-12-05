@@ -13109,7 +13109,7 @@ impl Sema<'_, '_> {
         let _ = self.check_template_in_local_class(false, Loc::INVALID);
         // [temp.local]/6 (clang `CheckClassTemplate`; WP-1042).
         self.check_template_param_shadow(n, nloc);
-        self.check_friend_class_template_defaults(head);
+        self.check_friend_template_defaults(head);
         // [namespace.memdef]/3 stops the search at the innermost enclosing
         // namespace, so a member class template of an enclosing class
         // (or its injected-class-name) is found by ordinary lookup and
@@ -13365,7 +13365,7 @@ impl Sema<'_, '_> {
         };
         let mismatch = std::mem::take(&mut self.templ.head_mismatch);
         if !mismatch {
-            self.check_friend_class_template_defaults(head);
+            self.check_friend_template_defaults(head);
         }
         self.templ.cur = None;
         let pattern = t.and_then(|t| self.pattern_of(t).map(|p| (t, p))).filter(|_| !mismatch);

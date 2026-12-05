@@ -510,6 +510,10 @@ const WRITTEN_TYPE_PATTERNS_POLICY: &str = "member-pointer class types";
 const USED_MARKING: &str = "declaration use marking";
 const USED_MARKING_POLICY: &str = "2";
 
+/// The producer applied the default-argument rules to friend class templates.
+const FRIEND_CLASS_DEFAULTS: &str = "friend class template defaults";
+const FRIEND_CLASS_DEFAULTS_POLICY: &str = "2";
+
 /// The producer's policy for the Satisfaction coverage stored in the AST.
 const SATISFACTION_KEYS: &str = "written-reference satisfaction keys";
 const SATISFACTION_KEY_POLICY: &str = "3";
@@ -528,6 +532,7 @@ fn identity_and_list(
     add(CLOSURE_NUMBERING, CLOSURE_NUMBERING_POLICY.to_owned());
     add(WRITTEN_TYPE_PATTERNS, WRITTEN_TYPE_PATTERNS_POLICY.to_owned());
     add(USED_MARKING, USED_MARKING_POLICY.to_owned());
+    add(FRIEND_CLASS_DEFAULTS, FRIEND_CLASS_DEFAULTS_POLICY.to_owned());
     add(SATISFACTION_KEYS, SATISFACTION_KEY_POLICY.to_owned());
     add("kiln build", format!("kiln {} {}", bmi::KILN_VERSION, bmi::kiln_sha()));
     // The job's working directory (spec/driver.md "Working directory").
@@ -1052,6 +1057,12 @@ fn snapshot_head(
     }
     if component(&id, USED_MARKING) != Some(USED_MARKING_POLICY) {
         return Err((Refusal::configuration("declaration use marking differs"), false));
+    }
+    if component(&id, FRIEND_CLASS_DEFAULTS) != Some(FRIEND_CLASS_DEFAULTS_POLICY) {
+        return Err((
+            Refusal::configuration("friend class template default checking differs"),
+            false,
+        ));
     }
     let lookups: kiln_pp::LookupLog = r.get().map_err(decode)?;
     // WP-1396: a damaged log is a section that cannot be read (`-v`
