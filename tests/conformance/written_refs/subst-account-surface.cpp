@@ -1,8 +1,8 @@
 // WP-4245 §0, §2.2, D9 (updated by WP-4255, WP-4256): completeness accounts
 // bind designators (`PDesig`) and TTP parameter heads (`PTtp`) with
 // `unaccounted=0`, while failing closed (`unaccounted > 0`) on remaining
-// known sites (member-pointer qualifiers, macro-spelled arguments, and
-// discarded `if constexpr` branches inside lambdas).
+// known sites (member-pointer qualifiers and discarded `if constexpr` branches).
+// Macro-spelled arguments also bind with `unaccounted=0` (WP-4456).
 //@ written-refs: subst-account-surface.refs
 //@ args: -fkiln-written-ref-keys
 //@ std: c++20
@@ -31,7 +31,7 @@ template <class T> struct PMemPtr<T, void_t<int T::X::*>> {
   static constexpr int v = 1;
 };
 
-// Macro-spelled argument: miss on partial -> unaccounted >= 1.
+// Macro-spelled argument: keyed row -> unaccounted=0 (WP-4456).
 #define DEP_X(T) typename T::X
 template <class T, class = void> struct PMacro {
   static constexpr int v = 0;
