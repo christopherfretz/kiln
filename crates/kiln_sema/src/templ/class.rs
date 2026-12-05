@@ -2754,9 +2754,15 @@ impl Sema<'_, '_> {
             return;
         };
         let pattern = self.ast.instantiated_from(f).unwrap_or(f);
-        // Still unparsed: the caller diagnoses the use; the entry stays
-        // so that a SFINAE use does not lose it.
         let Some(init) = init.or_else(|| self.ast.decls.field(pattern).and_then(|x| x.init)) else {
+            if self.ast.decls.get(pattern).has(DeclFlags::INVALID) {
+                // Parsing the pattern's initializer already diagnosed the
+                // failure. No initializer remains to instantiate.
+                let _ = self.inst.deferred_nsdmis.remove(&f);
+                self.invalidate(f);
+            }
+            // Otherwise the initializer is still pending. The caller
+            // diagnoses the use, and a SFINAE use leaves the entry intact.
             return;
         };
         let _ = self.inst.deferred_nsdmis.remove(&f);
@@ -3536,10 +3542,7 @@ impl Substituter<'_, '_, '_> {
         if let Ok(i) = i {
             self.sema.act_on_field_init(field, i);
         } else {
-            if self.sema.nsdmi_this.last().is_some_and(|&(f, _)| f == field) {
-                self.sema.nsdmi_this.pop();
-            }
-            self.sema.invalidate(field);
+            self.sema.act_on_failed_field_init(field);
         }
     }
 
