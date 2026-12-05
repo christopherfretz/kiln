@@ -8,6 +8,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4510)
+
+- Written-reference dumps show delegation targets for every substitution key.
+  Member template default keys credit ordinary lookup rows recorded while
+  instantiating their enclosing class.
+
 ### Added (WP-3872)
 
 - Query C++ qualified declarator-ids in a finished `kiln_driver::FrontEnd`.

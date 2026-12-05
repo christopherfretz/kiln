@@ -10393,8 +10393,9 @@ entries, in the `keys` block: one line
 `keys  key=<...> rows=<n> unaccounted=<k>[ foreign=<f>]` (with
 `unaccounted=?` when `unaccounted()` is `None`, `foreign=<f>` only when
 non-zero, and ` unsatisfied` for an `Unsatisfied` key), then one line per
-root slot, `keys  key=<...> root[<i>]=<text>`, in slot order. The blocks are sorted
-by their key. A slot's text: an `Args` slot's elements as written, not
+root slot, `keys  key=<...> root[<i>]=<text>`, in slot order. The block
+also prints delegation edges and account details (§18.14.11). The blocks
+are sorted by their key. A slot's text: an `Args` slot's elements as written, not
 canonicalised (an alias template-id with its arguments, a `decltype`
 with its operand), comma-separated, `<empty>` for none; `-` for
 `NotReached`; `failed` for `Failed`; a type as written for `Type`; the
@@ -10663,12 +10664,15 @@ Over-reporting is acceptable; under-reporting is a defect.
     An active parent key records its delegation to that default.
     Inherited defaults and instantiated member-template defaults account
     for the original parameter that wrote the default.
-  - **Explicit outer-bound records for member partials.** When an enclosing
-    class specialization creates member partial `M`, live qualifying `specs()`
-    rows for entries in the written partial's region are captured as explicit
-    `OuterBoundEntry { entry, spec }` records naming the enclosing class
-    specialization (`WrittenRefs::subst_outer_bound(K)`), so the join to
-    `specs()` is by `DeclId`.
+  - **Explicit outer-bound records.** When an enclosing class specialization
+    creates a member partial or substitutes the template head of a member,
+    capture its live ordinary `specs()` rows with a concrete entity or builtin
+    for dependent entries in the written partial or default argument region.
+    The `OuterBoundEntry { entry, spec }` records name the enclosing class
+    specialization, so the join to `specs()` is by `DeclId`. A member default's
+    records belong to the copied parameter, with coverage taken from the
+    parameter that wrote the default. `WrittenRefs::subst_outer_bound(K)`
+    reads that evidence for the committed key (WP-4510).
 - **Carriage, verifier, and census.** PCH `FORMAT_VERSION` 241 and BMI
   `IMAGE_VERSION` 134 carry the account count, region spans (BMI validates
   contiguity on merge and drops non-contiguous regions to `?`), `outer_bound`
@@ -10686,7 +10690,13 @@ Over-reporting is acceptable; under-reporting is a defect.
   `-fkiln-dump-written-ref-census` and `cargo xtask written-refs census`
   aggregate completeness counts by kind, role, and reason. The normal
   written-reference dump names unaccounted region entries by location,
-  role, and spelling, and unlinked delegations by target key (WP-4465).
+  role, and spelling. It prints every delegation by its target identity,
+  including for a parent with a zero or unknown account (WP-4510).
+  A linked edge is `delegation=<target>`. If a trivial region proves the
+  link without a committed key, the line ends in ` trivial`. An unlinked
+  edge is `unaccounted-delegation=<target>` (WP-4465). A dump reader uses
+  the same recursive check as an API reader, following identities and
+  visiting each key once.
   A count with no recorded occurrence is shown as misses or other.
   The census also counts short-circuited dependent lookups whose written
   ranges are inside skipped atoms. This diagnostic count leaves the

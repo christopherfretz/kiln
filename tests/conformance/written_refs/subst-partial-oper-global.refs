@@ -28,3 +28,4 @@
 keys  key=partial:shl@19:27<a::X, void> rows=3 unaccounted=0
 keys  key=partial:shl@19:27<a::X, void> root[0]=a::X
 keys  key=partial:shl@19:27<a::X, void> root[1]=void_t<decltype(val<a::X>() << val<a::X>())>
+keys  key=partial:shl@19:27<a::X, void> delegation=alias:void_t@14:27<int> trivial

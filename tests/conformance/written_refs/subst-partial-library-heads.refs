@@ -118,19 +118,24 @@ keys  key=partial:Duration@55:8<CommonResult, P1, P2, void> root[0]=CommonResult
 keys  key=partial:Duration@55:8<CommonResult, P1, P2, void> root[1]=P1
 keys  key=partial:Duration@55:8<CommonResult, P1, P2, void> root[2]=P2
 keys  key=partial:Duration@55:8<CommonResult, P1, P2, void> root[3]=Void<typename CommonResult::type>
+keys  key=partial:Duration@55:8<CommonResult, P1, P2, void> delegation=alias:Void@5:27<unsigned int> trivial
 keys  key=partial:Fold@67:8<CommonResult, Pack<short, long>, void> rows=1 unaccounted=0
 keys  key=partial:Fold@67:8<CommonResult, Pack<short, long>, void> root[0]=CommonResult
 keys  key=partial:Fold@67:8<CommonResult, Pack<short, long>, void> root[1]=Pack<short, long>
 keys  key=partial:Fold@67:8<CommonResult, Pack<short, long>, void> root[2]=Void<typename CommonResult::type>
+keys  key=partial:Fold@67:8<CommonResult, Pack<short, long>, void> delegation=alias:Void@5:27<unsigned int> trivial
 keys  key=partial:Invocable@47:8<CallResult, long, false, void> rows=1 unaccounted=0
 keys  key=partial:Invocable@47:8<CallResult, long, false, void> root[0]=CallResult
 keys  key=partial:Invocable@47:8<CallResult, long, false, void> root[1]=long
 keys  key=partial:Invocable@47:8<CallResult, long, false, void> root[2]=false
 keys  key=partial:Invocable@47:8<CallResult, long, false, void> root[3]=Void<typename CallResult::type>
+keys  key=partial:Invocable@47:8<CallResult, long, false, void> delegation=alias:Void@5:27<int> trivial
 keys  key=partial:IteratorTraits@19:8<Iterator, void> rows=5 unaccounted=0
 keys  key=partial:IteratorTraits@19:8<Iterator, void> root[0]=Iterator
 keys  key=partial:IteratorTraits@19:8<Iterator, void> root[1]=Void<typename Iterator::iterator_category, typename Iterator::value_type, typename Iterator::difference_type, typename Iterator::pointer, typename Iterator::reference>
+keys  key=partial:IteratorTraits@19:8<Iterator, void> delegation=alias:Void@5:27<Category, int, long, int *, int &> trivial
 keys  key=partial:Rebind@9:8<Allocator, int, void> rows=2 unaccounted=0
 keys  key=partial:Rebind@9:8<Allocator, int, void> root[0]=Allocator
 keys  key=partial:Rebind@9:8<Allocator, int, void> root[1]=int
 keys  key=partial:Rebind@9:8<Allocator, int, void> root[2]=Void<typename Allocator::template Allocator::template rebind<int>::other>
+keys  key=partial:Rebind@9:8<Allocator, int, void> delegation=alias:Void@5:27<int *> trivial

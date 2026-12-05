@@ -129,3 +129,4 @@
 keys  key=partial:C::has_eq@44:10<n::S, void> rows=2 unaccounted=0
 keys  key=partial:C::has_eq@44:10<n::S, void> root[0]=n::S
 keys  key=partial:C::has_eq@44:10<n::S, void> root[1]=void_t<decltype(val<n::S>() == 1)>
+keys  key=partial:C::has_eq@44:10<n::S, void> delegation=alias:void_t@24:27<bool> trivial

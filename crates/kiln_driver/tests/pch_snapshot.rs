@@ -399,6 +399,35 @@ static_assert(alignof(typename [: saved :]) == 16);
         }
     }
 
+    /// WP-4510: the old snapshot's member default can have incomplete
+    /// accounts or lack the evidence needed to form future accounts.
+    #[test]
+    fn old_member_default_accounting_replays() {
+        let d = built("old-member-default-accounting", &["-fkiln-written-ref-keys"]);
+        let pch = std::fs::read(d.join("h.pch")).unwrap();
+        let old = with_section(&pch, |bytes| {
+            let (header, body) = bytes.split_at(12);
+            let mut reader = kiln_snap::Reader::new(body);
+            let hash: u64 = reader.get().unwrap();
+            let mut id: Vec<(String, String)> = reader.get().unwrap();
+            let index = id
+                .iter()
+                .position(|(name, _)| name == "written-reference member default accounting")
+                .unwrap();
+            id.remove(index);
+            let mut writer = kiln_snap::Writer::new();
+            writer.put(&hash);
+            writer.put(&id);
+            [header, &writer.into_bytes(), &body[reader.offset()..]].concat()
+        });
+        let args = consume(&["-fkiln-written-ref-keys", "-Xclang", "-fno-validate-pch"]);
+        assert_eq!(note(&ok(&d, &args)), USED);
+        std::fs::write(d.join("h.pch"), old).unwrap();
+        let replay = ok(&d, &args);
+        assert_eq!(note(&replay), "not used: written-reference member default accounting differs");
+        assert!(replay.stderr.contains("[-Wpch-snapshot-unused]"), "{}", replay.stderr);
+    }
+
     /// WP-4107: a delayed member exception spec and a lambda declarator's
     /// exception spec share the corresponding body's numbering stream.
     #[test]

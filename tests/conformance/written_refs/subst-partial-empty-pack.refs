@@ -128,63 +128,79 @@ keys  key=partial:DeepA@34:40<Nested, L<short>, void> rows=3 unaccounted=0
 keys  key=partial:DeepA@34:40<Nested, L<short>, void> root[0]=Nested
 keys  key=partial:DeepA@34:40<Nested, L<short>, void> root[1]=L<short>
 keys  key=partial:DeepA@34:40<Nested, L<short>, void> root[2]=void_t<F3<typename Nested::X::Y, typename Nested::X, short>>
+keys  key=partial:DeepA@34:40<Nested, L<short>, void> delegation=alias:void_t@7:27<F3<int, Nested::X, short>> trivial
 keys  key=partial:DeepA@34:40<S, L<>, void> rows=0 unaccounted=0
 keys  key=partial:DeepA@34:40<S, L<>, void> root[0]=S
 keys  key=partial:DeepA@34:40<S, L<>, void> root[1]=L<>
 keys  key=partial:DeepA@34:40<S, L<>, void> root[2]=void_t<>
+keys  key=partial:DeepA@34:40<S, L<>, void> delegation=alias:void_t@7:27<> trivial
 keys  key=partial:DeepA@34:40<int, L<>, void> rows=0 unaccounted=0
 keys  key=partial:DeepA@34:40<int, L<>, void> root[0]=int
 keys  key=partial:DeepA@34:40<int, L<>, void> root[1]=L<>
 keys  key=partial:DeepA@34:40<int, L<>, void> root[2]=void_t<>
+keys  key=partial:DeepA@34:40<int, L<>, void> delegation=alias:void_t@7:27<> trivial
 keys  key=partial:DeepB@36:40<Nested, L<short>, void> rows=3 unaccounted=0
 keys  key=partial:DeepB@36:40<Nested, L<short>, void> root[0]=Nested
 keys  key=partial:DeepB@36:40<Nested, L<short>, void> root[1]=L<short>
 keys  key=partial:DeepB@36:40<Nested, L<short>, void> root[2]=void_t<F3<short, typename Nested::X, typename Nested::X::Y>>
+keys  key=partial:DeepB@36:40<Nested, L<short>, void> delegation=alias:void_t@7:27<F3<short, Nested::X, int>> trivial
 keys  key=partial:DeepB@36:40<S, L<>, void> rows=0 unaccounted=0
 keys  key=partial:DeepB@36:40<S, L<>, void> root[0]=S
 keys  key=partial:DeepB@36:40<S, L<>, void> root[1]=L<>
 keys  key=partial:DeepB@36:40<S, L<>, void> root[2]=void_t<>
+keys  key=partial:DeepB@36:40<S, L<>, void> delegation=alias:void_t@7:27<> trivial
 keys  key=partial:DeepB@36:40<int, L<>, void> rows=0 unaccounted=0
 keys  key=partial:DeepB@36:40<int, L<>, void> root[0]=int
 keys  key=partial:DeepB@36:40<int, L<>, void> root[1]=L<>
 keys  key=partial:DeepB@36:40<int, L<>, void> root[2]=void_t<>
+keys  key=partial:DeepB@36:40<int, L<>, void> delegation=alias:void_t@7:27<> trivial
 keys  key=partial:PA@11:40<S, L<>, void> rows=0 unaccounted=0
 keys  key=partial:PA@11:40<S, L<>, void> root[0]=S
 keys  key=partial:PA@11:40<S, L<>, void> root[1]=L<>
 keys  key=partial:PA@11:40<S, L<>, void> root[2]=void_t<>
+keys  key=partial:PA@11:40<S, L<>, void> delegation=alias:void_t@7:27<> trivial
 keys  key=partial:PA@11:40<S, L<char, long>, void> rows=1 unaccounted=0
 keys  key=partial:PA@11:40<S, L<char, long>, void> root[0]=S
 keys  key=partial:PA@11:40<S, L<char, long>, void> root[1]=L<char, long>
 keys  key=partial:PA@11:40<S, L<char, long>, void> root[2]=void_t<F2<typename S::X, char>, F2<typename S::X, long>>
+keys  key=partial:PA@11:40<S, L<char, long>, void> delegation=alias:void_t@7:27<F2<int, char>, F2<int, long>> trivial
 keys  key=partial:PA@11:40<S, L<short>, void> rows=1 unaccounted=0
 keys  key=partial:PA@11:40<S, L<short>, void> root[0]=S
 keys  key=partial:PA@11:40<S, L<short>, void> root[1]=L<short>
 keys  key=partial:PA@11:40<S, L<short>, void> root[2]=void_t<F2<typename S::X, short>>
+keys  key=partial:PA@11:40<S, L<short>, void> delegation=alias:void_t@7:27<F2<int, short>> trivial
 keys  key=partial:PA@11:40<int, L<>, void> rows=0 unaccounted=0
 keys  key=partial:PA@11:40<int, L<>, void> root[0]=int
 keys  key=partial:PA@11:40<int, L<>, void> root[1]=L<>
 keys  key=partial:PA@11:40<int, L<>, void> root[2]=void_t<>
+keys  key=partial:PA@11:40<int, L<>, void> delegation=alias:void_t@7:27<> trivial
 keys  key=partial:PB@13:40<S, L<>, void> rows=0 unaccounted=0
 keys  key=partial:PB@13:40<S, L<>, void> root[0]=S
 keys  key=partial:PB@13:40<S, L<>, void> root[1]=L<>
 keys  key=partial:PB@13:40<S, L<>, void> root[2]=void_t<>
+keys  key=partial:PB@13:40<S, L<>, void> delegation=alias:void_t@7:27<> trivial
 keys  key=partial:PB@13:40<S, L<char, long>, void> rows=1 unaccounted=0
 keys  key=partial:PB@13:40<S, L<char, long>, void> root[0]=S
 keys  key=partial:PB@13:40<S, L<char, long>, void> root[1]=L<char, long>
 keys  key=partial:PB@13:40<S, L<char, long>, void> root[2]=void_t<F2<char, typename S::X>, F2<long, typename S::X>>
+keys  key=partial:PB@13:40<S, L<char, long>, void> delegation=alias:void_t@7:27<F2<char, int>, F2<long, int>> trivial
 keys  key=partial:PB@13:40<S, L<short>, void> rows=1 unaccounted=0
 keys  key=partial:PB@13:40<S, L<short>, void> root[0]=S
 keys  key=partial:PB@13:40<S, L<short>, void> root[1]=L<short>
 keys  key=partial:PB@13:40<S, L<short>, void> root[2]=void_t<F2<short, typename S::X>>
+keys  key=partial:PB@13:40<S, L<short>, void> delegation=alias:void_t@7:27<F2<short, int>> trivial
 keys  key=partial:PB@13:40<int, L<>, void> rows=0 unaccounted=0
 keys  key=partial:PB@13:40<int, L<>, void> root[0]=int
 keys  key=partial:PB@13:40<int, L<>, void> root[1]=L<>
 keys  key=partial:PB@13:40<int, L<>, void> root[2]=void_t<>
+keys  key=partial:PB@13:40<int, L<>, void> delegation=alias:void_t@7:27<> trivial
 keys  key=partial:Tail@26:40<S, L<>, void> rows=1 unaccounted=0
 keys  key=partial:Tail@26:40<S, L<>, void> root[0]=S
 keys  key=partial:Tail@26:40<S, L<>, void> root[1]=L<>
 keys  key=partial:Tail@26:40<S, L<>, void> root[2]=void_t<typename S::X>
+keys  key=partial:Tail@26:40<S, L<>, void> delegation=alias:void_t@7:27<int> trivial
 keys  key=partial:Tail@26:40<S, L<short>, void> rows=2 unaccounted=0
 keys  key=partial:Tail@26:40<S, L<short>, void> root[0]=S
 keys  key=partial:Tail@26:40<S, L<short>, void> root[1]=L<short>
 keys  key=partial:Tail@26:40<S, L<short>, void> root[2]=void_t<F2<typename S::X, short>, typename S::X>
+keys  key=partial:Tail@26:40<S, L<short>, void> delegation=alias:void_t@7:27<F2<int, short>, int> trivial

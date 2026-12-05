@@ -28,13 +28,23 @@ impl Substituter<'_, '_, '_> {
     pub(crate) fn member_template(&mut self, t: DeclId) -> SubstResult<DeclId> {
         let Some(info) = self.sema.ast.template_info(t).copied() else { return Err(SubstFail) };
         let Some(pattern) = info.pattern else { return Err(SubstFail) };
+        let outer_spec = if self.sema.ast.written_refs.subst_keys_on() {
+            self.sema.written_spec_key().filter(|&spec| self.sema.ast.decls.record(spec).is_some())
+        } else {
+            None
+        };
+        let before = self.sema.ast.written_refs.spec_len_raw();
         self.open_substituted_head(info.params)?;
+        let after = self.sema.ast.written_refs.spec_len_raw();
         let r = self.member_template_pattern(pattern);
         self.sema.act_on_finish_template_decl();
         self.sema.templ.cur = None;
         let d = r?;
         if let Some(x) = self.sema.template_of(d) {
             self.locals.insert(pattern, DeclOrPack::Decl(d));
+            if let Some(spec) = outer_spec {
+                self.capture_member_default_outer_bounds(t, x, spec, before..after);
+            }
             if !self.sema.associated_constraints(t).is_empty() {
                 self.sema.inst.concepts.member_constraints.insert(x, (t, self.args.clone()));
             }
@@ -42,6 +52,58 @@ impl Substituter<'_, '_, '_> {
             return Ok(x);
         }
         Err(SubstFail)
+    }
+
+    /// Keep the ordinary rows made while substituting each default in the
+    /// enclosing class. The copied parameter identifies this use of the
+    /// written default, including through a redeclaration.
+    fn capture_member_default_outer_bounds(
+        &mut self,
+        pattern: DeclId,
+        template: DeclId,
+        spec: DeclId,
+        rows: std::ops::Range<usize>,
+    ) {
+        use kiln_ast::written_refs::{
+            OuterBoundEntry, REF_DEPENDENT, RegionPart, SPEC_BUILTIN, SPEC_DEAD,
+        };
+
+        if !self.sema.ast.decls.get(template).ctx().is_some_and(|c| self.sema.encloses(spec, c)) {
+            return;
+        }
+        let old = self.sema.template_params(pattern);
+        let new = self.sema.template_params(template);
+        for (p, np) in old.into_iter().zip(new) {
+            if self.sema.template_default(np).is_none() {
+                continue;
+            }
+            let written = self.sema.written_default_param(pattern, p);
+            let refs = &self.sema.ast.written_refs;
+            let spans = refs.subst_region_spans(written);
+            if spans.is_empty() {
+                continue;
+            }
+            let mut entries = refs.subst_outer_bound_of(p).to_vec();
+            for r in refs.specs_raw_since(rows.start).iter().take(rows.len()) {
+                if r.spec != spec
+                    || r.flags & SPEC_DEAD != 0
+                    || (r.entity.is_none() && r.flags & SPEC_BUILTIN == 0)
+                {
+                    continue;
+                }
+                let i = r.entry.index() as u32;
+                if refs.get(r.entry).flags & REF_DEPENDENT != 0
+                    && spans
+                        .iter()
+                        .any(|s| s.part == RegionPart::DefaultArg && s.lo <= i && i < s.hi)
+                {
+                    entries.push(OuterBoundEntry { entry: r.entry, spec });
+                }
+            }
+            entries.sort_unstable();
+            entries.dedup();
+            self.sema.ast.written_refs.set_outer_bound(np, &entries);
+        }
     }
 
     /// Redeclares a class-scope explicit specialization of a member
