@@ -331,7 +331,7 @@ impl Sema<'_, '_> {
                 // Keep the injected class name for member parsing while
                 // leaving both primary templates' lookups untouched.
                 let h = DeclHead::new(q, DeclName::ident(name), name_loc);
-                let mut h = h.flags(DeclFlags::INVALID);
+                let mut h = h.flags(DeclFlags::INVALID); // ledger: born invalid
                 h.lexical = Some(self.ctx);
                 let recovery = self.builder().record(h, Self::tag_kind_of(keyword), None);
                 self.builder().unregister_name(recovery);
