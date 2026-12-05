@@ -512,7 +512,7 @@ const USED_MARKING_POLICY: &str = "2";
 
 /// The producer applied the default-argument rules to friend class templates.
 const FRIEND_CLASS_DEFAULTS: &str = "friend class template defaults";
-const FRIEND_CLASS_DEFAULTS_POLICY: &str = "1";
+const FRIEND_CLASS_DEFAULTS_POLICY: &str = "2";
 
 /// The producer's policy for the Satisfaction coverage stored in the AST.
 const SATISFACTION_KEYS: &str = "written-reference satisfaction keys";

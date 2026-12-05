@@ -252,8 +252,12 @@ impl Sema<'_, '_> {
         if !inner_head {
             heads.truncate(1);
         }
+        if self.inst.stack.is_empty() {
+            for &head in &heads {
+                self.reject_member_template_defaults(head);
+            }
+        }
         let inner_list = heads.get(1).copied();
-        self.check_friend_template_defaults(inner_list);
         self.take_open_heads();
         let fd =
             self.builder().friend(record, loc, FriendTarget::Type { ty: base, owned_tag: None });

@@ -3104,11 +3104,15 @@ instantiation unless stated.
   permitted on a friend template" at each defaulted parameter (its name,
   or the `=` when unnamed); the default no longer counts for the
   redeclaration rules. The class template check applies in dependent
-  contexts in both compatibility modes (WP-4577). For an unqualified
-  friend of a class template, Clang 19 and 22 accept the default and GCC
-  16.1 diagnoses it.
-  The check covers the friend template's own parameters and leaves any
-  default in a template-template parameter's inner list available.
+  contexts in both compatibility modes (WP-4577). Clang 19 and 22
+  accept a new default on an unqualified friend class template inside a
+  class template. They diagnose a repeated default when the friend is
+  instantiated. GCC 16.1 diagnoses the unqualified default.
+  For a qualified friend naming a member of a dependent class template,
+  every written head is checked at declaration. The diagnostic is
+  "cannot add a default template argument to the definition of a member
+  of a class template", as in Clang 19 and 22. These checks leave defaults
+  in a template-template parameter's inner list available.
   A class template's friend function template definition with a default
   is checked again when the class is instantiated (`templ/member.rs`,
   `friend_template_redeclared_defaults`; WP-2363): when the template was

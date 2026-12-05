@@ -1717,10 +1717,11 @@ impl Sema<'_, '_> {
 
     /// [temp.param]/12: no default template argument in a head of the
     /// definition of a member of a class template outside its class
-    /// (clang's `err_template_parameter_default_template_member`, at the
-    /// parameter, `TPC_ClassTemplateMember`). The default is dropped from
-    /// the redeclaration checks, as clang removes it.
-    fn reject_member_template_defaults(&mut self, list: TemplateParamListId) {
+    /// or in a qualified friend that redeclares a dependent record's
+    /// member (clang's `err_template_parameter_default_template_member`,
+    /// at the parameter, `TPC_ClassTemplateMember`). Drop the default
+    /// from redeclaration checks.
+    pub(crate) fn reject_member_template_defaults(&mut self, list: TemplateParamListId) {
         let l = *self.ast.templates.param_list(list);
         for p in self.ast.lists.iter::<DeclId>(l.params) {
             if self.templ.default_locs.remove(&p).is_some() {
