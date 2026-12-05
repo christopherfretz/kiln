@@ -11,10 +11,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 ### Fixed (WP-4590)
 
 - Deduce value types for bare `auto` and preserve reference types for
-  `decltype(auto)` when matching non-type template arguments. Prefer the
-  `auto` template when both forms match a value. Older PCH snapshots and
-  module capsule constants are recomputed, and declaration images require
-  the updated deduction rules.
+  `decltype(auto)` when matching non-type template arguments. When the
+  corresponding template-id parameter has a placeholder type, `auto` is
+  more specialized than `decltype(auto)` for the draft's value case.
+  A fixed parameter supplies its own type for both comparisons. Older
+  PCH snapshots and module capsule constants are recomputed, and
+  declaration images require the updated deduction rules.
 
 ### Fixed (WP-4563)
 

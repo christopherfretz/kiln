@@ -6678,17 +6678,24 @@ corresponding parameter in the matched specialization
 ([temp.deduct.type]/20, [dcl.type.auto.deduct]). Bare `auto` deduces a
 value type, so its deduction fails when the corresponding parameter has
 reference type. `decltype(auto)` preserves the reference. In partial
-ordering, `auto` also fails against a synthesized `decltype(auto)`, which
-can represent a reference. The inverse deduction succeeds. Thus the
-reference argument `G<(j)>` in the draft's example only matches
-`decltype(auto)`, and for the value argument `G<j>` the `auto` template
-is more specialized (WP-4590). Kiln applies this rule to functions and
-class or variable partial specializations at both compatibility levels.
-Clang 19 and 22 reject the reference deduction for `auto` in E and G,
-accept F's reference deduction for `decltype(auto)`, and report ambiguity
-for G's value argument. GCC 16.1 accepts F's reference deduction, accepts
-bare `auto` against the references in E and G when it is the only
-candidate, and selects `decltype(auto)` for G's value argument.
+ordering, a corresponding parameter with a placeholder type can receive
+a synthesized `decltype(auto)` value. Deducing an `auto` type from that
+value fails, and the inverse deduction succeeds ([dcl.type.auto.deduct]/3,
+[temp.func.order]/3, [CWG2900](https://cplusplus.github.io/CWG/issues/2900.html)).
+Thus the reference argument `G<(j)>` in the draft's example only matches
+`decltype(auto)`, and for `G<j>` the `auto` template is more specialized
+(WP-4590). A fixed parameter supplies its type to both comparisons,
+including `T` substituted as `int` in `D<int, x>` of
+`template<class T, T q> struct D`. Both directions deduce `int` or the
+structural type `C`. Both `auto &` and `decltype(auto)` deduce `int &`
+from a fixed `int &` parameter, so the two candidates are ambiguous.
+Kiln applies the rule to functions and class or variable partial
+specializations at both compatibility levels.
+Clang 19 and 22 agree on the fixed types and on the reference deductions
+in E, F and G. They report ambiguity for G's value argument. GCC 16.1
+accepts bare `auto` against the references in E and G when it is the only
+candidate and selects `decltype(auto)` for G's value argument and the
+fixed-type competitions.
 An array bound deduces a value of the parameter's type; one that type cannot
 represent is recorded (`DeducedArgs::nttp_narrowed`) and fails the same
 way, as clang's conversion of the `std::size_t` bound narrows: "non-type

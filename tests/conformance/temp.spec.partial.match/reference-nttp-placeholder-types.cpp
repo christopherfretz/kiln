@@ -49,3 +49,11 @@ static_assert(match<G<j>> == 1);
 static_assert(!value_only<G<(j)>>);
 static_assert(value_only<G<j>>);
 }
+
+namespace mixed_primary {
+template<int p, decltype(auto) q> struct Both;
+template<class> struct Match;
+template<auto x> struct Match<Both<x, x>> { static constexpr int value = 1; };
+template<decltype(auto) x> struct Match<Both<x, x>> { static constexpr int value = 2; };
+static_assert(Match<Both<1, 1>>::value == 1);
+}

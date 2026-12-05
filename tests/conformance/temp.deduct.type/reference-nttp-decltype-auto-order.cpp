@@ -24,3 +24,10 @@ const int j = 0;
 short *g(G<(j)> *ap) { return f(ap); }
 long *g(G<j> *ap) { return f(ap); }
 }
+
+namespace auto_primary {
+template<auto q> struct H;
+template<auto x> long *f(H<x> *);
+template<decltype(auto) x> short *f(H<x> *);
+long *g(H<1> *p) { return f(p); }
+}

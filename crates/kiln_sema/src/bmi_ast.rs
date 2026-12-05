@@ -741,8 +741,9 @@ const VERSIONED: u32 = u32::MAX;
 /// multi-level pointer/reference reflection alignments (WP-4401, WP-4402).
 /// Version 8 requires the updated partial specialization match (WP-4563).
 /// Version 9 requires distinct deduction of `auto` and `decltype(auto)` NTTPs (WP-4590).
-const VERSION: u32 = 9;
-const NTTP_DEDUCTION_VERSION: u32 = 9;
+/// Version 10 also requires the corresponding template-id parameter's type in ordering.
+const VERSION: u32 = 10;
+const NTTP_DEDUCTION_VERSION: u32 = 10;
 
 fn put_u32(out: &mut Vec<u8>, v: u32) {
     out.extend_from_slice(&v.to_le_bytes());

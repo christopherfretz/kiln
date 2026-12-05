@@ -8,7 +8,8 @@ use kiln_ast::decl::DeclKind;
 use kiln_ast::expr::ExprKind;
 use kiln_ast::ids::{ArgListId, ListId};
 use kiln_ast::types::{
-    ArgView, ExcSpec, ExprOperand, NoexceptValue, TemplateArg, TypeFlags, TypeKind, TypeView,
+    ArgView, AutoKeyword, ExcSpec, ExprOperand, NoexceptValue, TemplateArg, TypeFlags, TypeKind,
+    TypeView,
 };
 use kiln_ast::{DeclId, ExprId, QualType};
 use kiln_diag::{Diag, DiagId};
@@ -160,10 +161,9 @@ pub struct DeducedArgs {
     /// as empty ([temp.deduct.type]/9; clang `PackDeductionScope::finish`).
     /// Partial ordering reads it ([temp.deduct.partial]/12).
     pub empty_expanded: Vec<u16>,
-    /// Deducing for the partial ordering of function templates
-    /// ([temp.func.order]/3): `A` is the other template's transformed
-    /// parameter type, so a template template parameter's template-id
-    /// takes `A`'s extra arguments as its defaults (`deduce_ttp_id_args`).
+    /// Deducing for partial ordering: `A` is the other template's
+    /// transformed parameter type ([temp.func.order]/3) or partial
+    /// specialization argument list ([temp.spec.partial.order]/1).
     pub ordering: bool,
     /// A non-type parameter typed by another template parameter
     /// (`template<class T, T N>`) does not deduce its type from the
@@ -198,10 +198,10 @@ pub struct DeducedArgs {
     pub nttp_types: bool,
     /// See `nttp_types`.
     pub nttp_mismatch: Option<(QualType, QualType)>,
-    /// Template-id argument types kept until deduction substitutes the
-    /// corresponding parameter types. None when that phase will not run.
-    /// Only the resulting diagnostic can outlive the deduction, so the
-    /// pending checks are omitted from snapshots.
+    /// Template-id argument types retained for checking after substitution.
+    /// Class partial ordering also records comparisons already made against
+    /// a fixed template-id slot, so the final check can skip those slots.
+    /// Neither use outlives deduction.
     #[snap(skip)]
     pub(crate) deferred_nttp_types: Option<Vec<DeferredNttpType>>,
     /// Deducing a function template: the first array bound deduced for a
@@ -240,6 +240,17 @@ pub struct DeducedArgs {
 }
 
 impl DeducedArgs {
+    /// Function-specific partial-ordering rules. The class or variable
+    /// comparison sets `ordering` but checks fixed NTTP types separately.
+    fn fn_ordering(&self) -> bool {
+        self.ordering && self.nttp_types
+    }
+
+    /// Class or variable template partial ordering.
+    fn partial_ordering(&self) -> bool {
+        self.ordering && !self.nttp_types
+    }
+
     /// Nothing deduced yet for `n` parameters at `depth`.
     pub fn new(depth: u16, n: usize) -> Self {
         DeducedArgs {
@@ -315,26 +326,98 @@ impl Sema<'_, '_> {
         if loc.is_valid() {
             d.loc = loc;
         }
-        self.deduce_arg_list(ps, as_, must_match, d, 0, loc)
+        self.deduce_arg_list(ps, as_, None, must_match, d, 0)
+    }
+
+    /// Deduces partial specialization arguments for ordering, with the
+    /// primary's own parameter types available at each argument slot.
+    pub(super) fn deduce_partial_order_args(
+        &mut self,
+        ps: &[TemplateArg],
+        as_: &[TemplateArg],
+        primary: DeclId,
+        d: &mut DeducedArgs,
+        loc: Loc,
+    ) -> Tdk {
+        d.loc = loc;
+        d.ordering = true;
+        let params = self.ordering_template_params(primary);
+        self.deduce_arg_list(ps, as_, params, true, d, 0)
+    }
+
+    fn ordering_template_params(&self, tmpl: DeclId) -> Option<(DeclId, ListId)> {
+        let params = self.ast.template_info(tmpl).map(|i| i.params).or_else(|| {
+            (self.kind_of(tmpl) == DeclKind::TemplateTemplateParm)
+                .then(|| self.ast.template_parm(tmpl)?.params)
+                .flatten()
+        })?;
+        Some((tmpl, self.ast.templates.param_list(params).params))
+    }
+
+    /// The fixed type of the corresponding template parameter when A
+    /// forwards a synthesized decltype(auto) argument into its template-id.
+    /// After flattening a pack its elements share the trailing parameter.
+    fn ordering_nttp_slot_type(
+        &mut self,
+        owner: Option<(DeclId, ListId)>,
+        args: &[TemplateArg],
+        index: usize,
+        arg: TemplateArg,
+        loc: Loc,
+    ) -> Option<QualType> {
+        let (tmpl, params) = owner?;
+        let arg = self.arg_expansion_pattern(arg).unwrap_or(arg);
+        let at = self.nttp_arg_type(arg)?;
+        if !matches!(
+            self.ast.types.canonical_view(at),
+            TypeView::Auto { keyword: AutoKeyword::DecltypeAuto, .. }
+        ) {
+            return None;
+        }
+        let len = self.ast.lists.len(params);
+        let pos = index.min(len.checked_sub(1)?);
+        let p = self.ast.lists.at::<DeclId>(params, pos)?;
+        let parm = *self.ast.template_parm(p)?;
+        if (index >= len && !parm.pack) || self.kind_of(p) != DeclKind::NonTypeTemplateParm {
+            return None;
+        }
+        let ty = self.ast.decls.get(p).ty()?;
+        let mut ty = match self.ast.types.canonical_view(ty) {
+            TypeView::PackExpansion { pattern, .. } => pattern,
+            _ => ty,
+        };
+        if self.nttp_type_has_placeholder(ty) {
+            return None;
+        }
+        if self.ast.types.is_dependent(ty) {
+            let element = parm.pack.then(|| u32::try_from(index - pos).ok()).flatten();
+            let prior = args.get(..pos)?;
+            self.key_scope_suspend();
+            let fixed = self.nttp_type_at_element(tmpl, parm.depth, p, prior, loc, element);
+            self.key_scope_resume();
+            ty = fixed.ok()?;
+        }
+        (ty != QualType::ERROR && !self.ast.types.is_dependent(ty)).then_some(ty)
     }
 
     fn deduce_arg_list(
         &mut self,
         ps: &[TemplateArg],
         as_: &[TemplateArg],
+        a_params: Option<(DeclId, ListId)>,
         must_match: bool,
         d: &mut DeducedArgs,
         level: u32,
-        loc: Loc,
     ) -> Tdk {
         if ps.iter().chain(as_).any(|a| self.is_pack_arg(*a)) {
-            return self.deduce_arg_list_packs(ps, as_, must_match, d, level, loc);
+            return self.deduce_arg_list_packs(ps, as_, a_params, must_match, d, level);
         }
         if ps.len() != as_.len() && (must_match || as_.len() < ps.len()) {
             return Tdk::MiscellaneousDeductionFailure;
         }
-        for (&p, &a) in ps.iter().zip(as_) {
-            let r = self.deduce_arg(p, a, d, level, loc);
+        for (index, (&p, &a)) in ps.iter().zip(as_).enumerate() {
+            let slot_ty = self.ordering_nttp_slot_type(a_params, as_, index, a, d.loc);
+            let r = self.deduce_arg(p, a, d, level, slot_ty);
             if r != Tdk::Success {
                 return r;
             }
@@ -349,10 +432,10 @@ impl Sema<'_, '_> {
         &mut self,
         ps: &[TemplateArg],
         as_: &[TemplateArg],
+        a_params: Option<(DeclId, ListId)>,
         must_match: bool,
         d: &mut DeducedArgs,
         level: u32,
-        loc: Loc,
     ) -> Tdk {
         let ps = self.flatten_args(ps);
         // [temp.deduct.type]/9: a pack expansion that is not the last
@@ -363,6 +446,7 @@ impl Sema<'_, '_> {
         if ps.iter().rev().skip(1).any(|&p| self.is_pack_arg(p)) {
             return Tdk::Success;
         }
+        let original = as_;
         let as_ = self.flatten_args(as_);
         for (k, &p) in ps.iter().enumerate() {
             if let Some(pat) = self.arg_expansion_pattern(p) {
@@ -385,19 +469,22 @@ impl Sema<'_, '_> {
                 }
                 return self.deduce_pack_elements(rest.len(), d, |s, i, d| {
                     if let Some((ap, n)) = s.type_expansion_parts(pat, rest[i], d) {
-                        return s.deduce_pattern_from_expansion(pat, ap, n, d, level, loc);
+                        return s.deduce_pattern_from_expansion(pat, ap, n, d, level);
                     }
                     if let Some((an, n)) = Self::template_expansion_parts(pat, rest[i], d) {
-                        return s.deduce_template_from_expansion(pat, an, n, d, level, loc);
+                        return s.deduce_template_from_expansion(pat, an, n, d, level);
                     }
-                    s.deduce_arg(pat, rest[i], d, level, loc)
+                    let slot_ty =
+                        s.ordering_nttp_slot_type(a_params, original, k + i, rest[i], d.loc);
+                    s.deduce_arg(pat, rest[i], d, level, slot_ty)
                 });
             }
             let Some(&a) = as_.get(k) else { return Tdk::MiscellaneousDeductionFailure };
             if self.is_pack_arg(a) {
                 return Tdk::MiscellaneousDeductionFailure;
             }
-            let r = self.deduce_arg(p, a, d, level, loc);
+            let slot_ty = self.ordering_nttp_slot_type(a_params, original, k, a, d.loc);
+            let r = self.deduce_arg(p, a, d, level, slot_ty);
             if r != Tdk::Success {
                 return r;
             }
@@ -453,9 +540,8 @@ impl Sema<'_, '_> {
         n: Option<u32>,
         d: &mut DeducedArgs,
         level: u32,
-        loc: Loc,
     ) -> Tdk {
-        let r = self.deduce_arg(pat, TemplateArg::template(an), d, level, loc);
+        let r = self.deduce_arg(pat, TemplateArg::template(an), d, level, None);
         if r != Tdk::Success {
             return r;
         }
@@ -482,9 +568,8 @@ impl Sema<'_, '_> {
         n: Option<u32>,
         d: &mut DeducedArgs,
         level: u32,
-        loc: Loc,
     ) -> Tdk {
-        let r = self.deduce_arg(pat, TemplateArg::ty(ap), d, level, loc);
+        let r = self.deduce_arg(pat, TemplateArg::ty(ap), d, level, None);
         if r != Tdk::Success {
             return r;
         }
@@ -766,7 +851,7 @@ impl Sema<'_, '_> {
         a: TemplateArg,
         d: &mut DeducedArgs,
         level: u32,
-        loc: Loc,
+        slot_ty: Option<QualType>,
     ) -> Tdk {
         let mismatch = |d: &mut DeducedArgs| {
             d.info.first = Some(p);
@@ -786,10 +871,10 @@ impl Sema<'_, '_> {
                 let t = &self.ast.types;
                 if t.canonical_arg(p) == t.canonical_arg(a) { Tdk::Success } else { mismatch(d) }
             }
-            ArgView::Expr { expr, .. } => self.deduce_expr_arg(Some(expr), p, a, d),
+            ArgView::Expr { expr, .. } => self.deduce_expr_arg(Some(expr), p, a, d, slot_ty),
             ArgView::Profile(pr) => {
                 let e = self.ast.types.profile_expr(pr);
-                self.deduce_expr_arg(e, p, a, d)
+                self.deduce_expr_arg(e, p, a, d, slot_ty)
             }
             ArgView::Null => Tdk::Success,
             // An argument pack, or a template pack expansion `TT...`, of
@@ -799,7 +884,7 @@ impl Sema<'_, '_> {
             // elements matched in turn, the expansion's pattern against
             // every `A` element.
             ArgView::Pack(_) | ArgView::TemplateExpansion { .. } => {
-                self.deduce_arg_list(&[p], &[a], true, d, level, loc)
+                self.deduce_arg_list(&[p], &[a], None, true, d, level)
             }
         }
     }
@@ -814,6 +899,7 @@ impl Sema<'_, '_> {
         p: TemplateArg,
         a: TemplateArg,
         d: &mut DeducedArgs,
+        slot_ty: Option<QualType>,
     ) -> Tdk {
         let Some(parm) = e.and_then(|e| self.nttp_of_expr(e)) else {
             return self.check_nondeduced_value(e, p, a, d);
@@ -824,8 +910,8 @@ impl Sema<'_, '_> {
         match a.view() {
             ArgView::Value { .. } | ArgView::Expr { .. } | ArgView::Profile(_) => {
                 let r = self.record_deduction(parm.index, parm.pack, a, d);
-                if r == Tdk::Success && d.nttp_types && d.nttp_mismatch.is_none() {
-                    d.nttp_mismatch = self.template_id_nttp_type_mismatch(e, a, d);
+                if r == Tdk::Success && (d.nttp_types || d.ordering) && d.nttp_mismatch.is_none() {
+                    d.nttp_mismatch = self.template_id_nttp_type_mismatch(e, a, d, slot_ty);
                 }
                 if r != Tdk::Success || parm.pack {
                     return r;
@@ -897,6 +983,7 @@ impl Sema<'_, '_> {
         e: Option<ExprId>,
         a: TemplateArg,
         d: &mut DeducedArgs,
+        slot_ty: Option<QualType>,
     ) -> Option<(QualType, QualType)> {
         let decl = self.deduced_nttp_decl(self.nttp_decl_of_expr(e?)?, d);
         let pt = self.ast.decls.get(decl).ty()?;
@@ -905,7 +992,12 @@ impl Sema<'_, '_> {
             _ => pt,
         };
         let dependent = self.ast.types.is_dependent(pt);
-        if pt == QualType::ERROR || (dependent && d.deferred_nttp_types.is_none()) {
+        let placeholder = self.nttp_type_has_placeholder(pt);
+        let order_placeholder = d.ordering && placeholder;
+        if pt == QualType::ERROR
+            || (d.partial_ordering() && !placeholder)
+            || (dependent && d.deferred_nttp_types.is_none() && !order_placeholder)
+        {
             return None;
         }
         let a = self.arg_expansion_pattern(a).unwrap_or(a);
@@ -914,26 +1006,11 @@ impl Sema<'_, '_> {
         // partial ordering), whose declared type it has (retaining `&` for
         // reference NTTPs): another one (a dependent `1` in `ie<I, 1>`) is
         // converted to the parameter's type only when substituted.
-        let named = |s: &Self, x: ExprId| {
-            let p = s.nttp_decl_of_expr(x)?;
-            if let Some(t) = s.ast.decls.get(p).ty() {
-                return Some(match s.ast.types.canonical_view(t) {
-                    TypeView::PackExpansion { pattern, .. } => pattern,
-                    _ => t,
-                });
-            }
-            Some(s.ast.exprs.get(x).ty())
-        };
-        let at = match a.view() {
-            ArgView::Expr { expr, .. } => named(self, expr)?,
-            ArgView::Profile(pr) => named(self, self.ast.types.profile_expr(pr)?)?,
-            ArgView::Value { ty, .. } => ty,
-            _ => return None,
-        };
-        if at == QualType::ERROR {
+        if !d.partial_ordering() && !self.names_nttp(a) {
             return None;
         }
-        if dependent {
+        let at = self.nttp_arg_type(a)?;
+        if dependent && !order_placeholder {
             let parm = self.ast.template_parm(decl)?;
             let element = if parm.pack { Some(u32::try_from(d.pack_elem?).ok()?) } else { None };
             d.deferred_nttp_types.as_mut()?.push(DeferredNttpType {
@@ -943,7 +1020,20 @@ impl Sema<'_, '_> {
             });
             return None;
         }
-        if self.nttp_type_has_placeholder(pt) {
+        if placeholder {
+            // [temp.deduct.type]/20 deduces from the corresponding
+            // parameter of A's specialization. Its fixed type survives
+            // forwarding a synthesized decltype(auto) argument to it.
+            if d.partial_ordering()
+                && let Some(ty) = slot_ty
+                && let Some(parm) = self.ast.template_parm(decl)
+                && let Some(checks) = &mut d.deferred_nttp_types
+            {
+                let element =
+                    if parm.pack { Some(u32::try_from(d.pack_elem?).ok()?) } else { None };
+                checks.push(DeferredNttpType { param: parm.index, element, ty });
+            }
+            let at = slot_ty.unwrap_or(at);
             if !d.ordering
                 && self.ast.types.is_dependent(at)
                 && !self.nttp_type_has_placeholder(at)
@@ -1760,17 +1850,14 @@ impl Sema<'_, '_> {
             // as the one-element list it is part of ([temp.deduct.type]/9;
             // the pattern deduced against `A`, each deduced value one
             // element of its pack).
-            TypeView::PackExpansion { .. } => {
-                let loc = d.loc;
-                self.deduce_arg_list(
-                    &[TemplateArg::ty(p)],
-                    &[TemplateArg::ty(a)],
-                    true,
-                    d,
-                    next,
-                    loc,
-                )
-            }
+            TypeView::PackExpansion { .. } => self.deduce_arg_list(
+                &[TemplateArg::ty(p)],
+                &[TemplateArg::ty(a)],
+                None,
+                true,
+                d,
+                next,
+            ),
             // Non-deduced contexts ([temp.deduct.type]/5): the
             // qualifier of a qualified-id, `decltype`, pack indexing,
             // type transforms. clang 19 also does not deduce through
@@ -1916,7 +2003,7 @@ impl Sema<'_, '_> {
                 };
                 return self.record_deduction(parm.index, parm.pack, arg, d);
             }
-            if d.ordering
+            if d.fn_ordering()
                 && body_dep
                 && self.clang_compat >= 22
                 && !flags.contains(TdfFlags::ALLOW_COMPATIBLE_FUNCTION_TYPE)
@@ -1943,7 +2030,7 @@ impl Sema<'_, '_> {
         // Under `-fclang-compat=19`, partial ordering of dependent function
         // prototypes did not reject non-deduced exception-specification
         // mismatches (clang 22 rejects them).
-        if d.ordering && self.clang_compat < 22 {
+        if d.fn_ordering() && self.clang_compat < 22 {
             return Tdk::Success;
         }
         if a_dep.is_none() && pexc.is_nothrow() == aexc.is_nothrow() {
@@ -2030,10 +2117,11 @@ impl Sema<'_, '_> {
         // `A` a template template parameter's template-id: a unique type
         // of partial ordering ([temp.func.order]/3).
         let unique = self.template_parm_of_name(aname).is_some();
+        let a_params = d.ordering.then(|| self.ordering_template_params(atmpl)).flatten();
         let r = if n != as_.len() && self.template_parm_of_name(name).is_some() && !packs {
             self.deduce_ttp_id_args(&ps, &as_, (atmpl, unique), d, level)
         } else {
-            self.deduce_arg_list(&ps, &as_, true, d, level, d.loc)
+            self.deduce_arg_list(&ps, &as_, a_params, true, d, level)
         };
         if r == Tdk::NonDeducedMismatch {
             // clang deduces against `P`'s canonical arguments, so an inner
@@ -2070,15 +2158,16 @@ impl Sema<'_, '_> {
         level: u32,
     ) -> Tdk {
         let (atmpl, unique) = a;
+        let a_params = d.ordering.then(|| self.ordering_template_params(atmpl)).flatten();
         let n = ps.len();
         if n > as_.len() {
             if unique && self.clang_compat < 22 {
-                return self.deduce_arg_list(&ps[..as_.len()], as_, true, d, level, d.loc);
+                return self.deduce_arg_list(&ps[..as_.len()], as_, a_params, true, d, level);
             }
-            return self.deduce_arg_list(ps, as_, true, d, level, d.loc);
+            return self.deduce_arg_list(ps, as_, a_params, true, d, level);
         }
-        let r = self.deduce_arg_list(ps, &as_[..n], true, d, level, d.loc);
-        if r != Tdk::Success || unique || d.ordering {
+        let r = self.deduce_arg_list(ps, &as_[..n], a_params, true, d, level);
+        if r != Tdk::Success || unique || d.fn_ordering() {
             return r;
         }
         let mut full = as_[..n].to_vec();
