@@ -498,7 +498,7 @@ const CLOSURE_NUMBERING_POLICY: &str = "6";
 
 /// The producer's policy for the USED bits already stored in the AST.
 const USED_MARKING: &str = "declaration use marking";
-const USED_MARKING_POLICY: &str = "1";
+const USED_MARKING_POLICY: &str = "2";
 
 /// [`identity`] and the search list it describes.
 fn identity_and_list(

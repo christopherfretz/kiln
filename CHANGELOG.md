@@ -12,12 +12,22 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 - The driver exposes `used_but_undefined` and
   `-fkiln-dump-used-but-undefined` for the final translation unit. The
-  inventory includes used functions and variables without a definition in
-  the unit, including members.
+  inventory includes used functions and variables without a usable
+  definition in the unit, including members. Recognized builtins are
+  omitted. Restored PCHs, header units and usable inline module definitions
+  can supply definitions.
 - The language specification documents the final `DeclFlags::USED` bit
   and its coverage for explicit and implicit uses. Older PCH snapshots
   replay to recompute the flags, and declaration images require the new
   marking policy.
+
+### Fixed (WP-4516, WP-4517)
+
+- Reflection in a template still instantiates a concrete function whose
+  definition is needed. Marking follows the selected subobject constructors
+  and constexpr defaulted special members, and zero-only value-initialization
+  does not mark a trivial default constructor as used.
+- Declaration keys qualify constructors and destructors once.
 
 ### Fixed (WP-4479, WP-4480)
 
