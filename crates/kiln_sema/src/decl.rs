@@ -2084,15 +2084,25 @@ impl Sema<'_, '_> {
     /// [`Sema::type_for_declarator`] with the location of the
     /// decl-specifier-seq's type-specifier (where a trailing return type
     /// without `auto` is diagnosed).
-    #[allow(
-        clippy::too_many_lines,
-        reason = "one arm per declarator chunk, as clang's GetFullTypeForDeclarator"
-    )]
     pub fn type_for_declarator_at(
         &mut self,
         base: QualType,
         spec_loc: Loc,
         d: &Declarator,
+    ) -> QualType {
+        self.type_for_declarator_in_array_run(base, spec_loc, d, &mut None)
+    }
+
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one arm per declarator chunk, as clang's GetFullTypeForDeclarator"
+    )]
+    pub(crate) fn type_for_declarator_in_array_run(
+        &mut self,
+        base: QualType,
+        spec_loc: Loc,
+        d: &Declarator,
+        array_dimensions: &mut Option<(QualType, ArrayDimensions)>,
     ) -> QualType {
         // A type-id's redundant parentheses (a new-type-id's are checked
         // by `act_on_new`, before its bounds are split off).
@@ -2113,7 +2123,6 @@ impl Sema<'_, '_> {
             self.pending_chunk_loc = Self::inner_chunk_loc(d);
         }
         let mut prev_ref = false;
-        let mut array_dimensions = None;
         let recover = std::mem::take(&mut self.declarator_int_recovery);
         let declares_fn = std::mem::take(&mut self.declarator_declares_fn)
             && matches!(
@@ -2416,7 +2425,7 @@ impl Sema<'_, '_> {
                             None => fail!(),
                         },
                     };
-                    array_dimensions = match self.ast.types.view(ty.ty()) {
+                    *array_dimensions = match self.ast.types.view(ty.ty()) {
                         TypeView::ConstantArray(a) => Some((
                             ty,
                             dimensions.map_or_else(

@@ -632,3 +632,16 @@ fn array_declarator_dimensions_scale_linearly() {
         format!("typedef int I __attribute__((aligned(4))); void f(I{});", "[1]".repeat(n))
     });
 }
+
+#[test]
+fn substituted_and_new_array_dimensions_scale_linearly() {
+    assert_linear("substituted fixed array bounds", 512, true, |n| {
+        format!("template<class T> using A = T{}; A<int>* ptr;", "[1]".repeat(n))
+    });
+    assert_linear("substituted dependent array bounds", 512, true, |n| {
+        format!("template<class T, int N> using A = T{}; A<int, 1>* ptr;", "[N]".repeat(n))
+    });
+    assert_linear("new-expression array bounds", 512, true, |n| {
+        format!("void* make() {{ return new int{}; }}", "[1]".repeat(n))
+    });
+}

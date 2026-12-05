@@ -31,10 +31,6 @@ impl Sema<'_, '_> {
     /// would place its elements off their alignment. Returns whether it
     /// did: the array type is then not formed (clang's `BuildArrayType`
     /// returns no type).
-    pub(crate) fn check_array_element_alignment(&mut self, elem: QualType, loc: Loc) -> bool {
-        self.check_declarator_array_alignment(elem, loc, None)
-    }
-
     pub(crate) fn check_declarator_array_alignment(
         &mut self,
         elem: QualType,
