@@ -370,7 +370,8 @@ impl Baseline {
             "# The expression kinds kiln gives no written extent, per unit of `cargo xtask\n\
              # extents` (spec/harness.md \"Expression extents\"): unit, FNV-1a hash of its\n\
              # text, <Kind>=<none>/<total>. A unit whose text is unchanged may not get a\n\
-             # larger None share of any kind. Regenerate: cargo xtask extents --update-baseline\n\
+             # larger None share of any kind. An absent unit has a zero None budget.\n\
+             # Regenerate: cargo xtask extents --update-baseline\n\
              # The arch line names the host it was recorded on; other hosts are not gated.\n",
         );
         if let Some(a) = &self.arch {
@@ -384,6 +385,29 @@ impl Baseline {
             out.push('\n');
         }
         out
+    }
+
+    /// The kinds that exceed their recorded shares, or `None` if the
+    /// recorded unit's text changed. A unit with no row has a zero budget.
+    fn regressions(&self, unit: &str, hash: u64, counts: &NoneCounts) -> Option<Vec<String>> {
+        let recorded = self.units.get(unit);
+        if recorded.is_some_and(|(h, _)| *h != hash) {
+            return None;
+        }
+        let mut grew = Vec::new();
+        for (kind, &(n, t)) in counts {
+            let (bn, bt) =
+                recorded.and_then(|(_, old)| old.get(kind).copied()).unwrap_or((0, t.max(1)));
+            if n * bt > bn * t {
+                let budget = if recorded.is_some() {
+                    format!("baseline {bn}/{bt}")
+                } else {
+                    format!("baseline 0/{t}, no row")
+                };
+                grew.push(format!("none-grew {unit} {kind}: {n}/{t} ({budget})"));
+            }
+        }
+        Some(grew)
     }
 }
 
@@ -1455,25 +1479,15 @@ pub fn execute(root: &Path, kiln: &Path, opts: &Options) -> Result<Report, Strin
                     }
                 }
                 let hash = std::fs::read(u.dir.join(&u.file)).map_or(0, |b| fnv1a(&b));
-                let counts: BTreeMap<String, (usize, usize)> =
+                let counts: NoneCounts =
                     none_counts(&kiln).into_iter().filter(|(_, (n, _))| *n > 0).collect();
                 if let Some(base) = &baseline {
-                    match base.units.get(&u.name) {
-                        Some((h, old)) if *h == hash => {
-                            let all = none_counts(&kiln);
-                            for (k, &(n, t)) in &all {
-                                let (bn, bt) = old.get(k).copied().unwrap_or((0, t.max(1)));
-                                // n/t > bn/bt
-                                if n * bt > bn * t {
-                                    bad = true;
-                                    lines.push(format!(
-                                        "none-grew {} {k}: {n}/{t} (baseline {bn}/{bt})",
-                                        u.name
-                                    ));
-                                }
-                            }
+                    match base.regressions(&u.name, hash, &counts) {
+                        Some(grew) => {
+                            bad |= !grew.is_empty();
+                            lines.extend(grew);
                         }
-                        _ => stale += 1,
+                        None => stale += 1,
                     }
                 }
                 fresh.units.insert(u.name.clone(), (hash, counts));
@@ -1523,7 +1537,7 @@ pub fn execute(root: &Path, kiln: &Path, opts: &Options) -> Result<Report, Strin
     if stale > 0 {
         let _ = writeln!(
             text,
-            "baseline: {stale} units new or changed since the baseline (not gated; \
+            "baseline: {stale} units changed since the baseline (not gated; \
              cargo xtask extents --update-baseline)"
         );
     }

@@ -2209,8 +2209,10 @@ clang's end for the statement kinds where clang omits `;`, §26.2).
   hash of its text and each kind with a `None` share, `unit <path> <hash>
   <Kind>=<none>/<total>...`. A unit whose text is unchanged may not get
   a larger `None` share of any kind (`none-grew <unit> <Kind>: n/t
-  (baseline n/t)`, a failure); a new or changed unit is not gated and is
-  counted on a `baseline:` line. `--update-baseline` rewrites the file
+  (baseline n/t)`, a failure). A unit absent from the baseline has a
+  zero `None` budget. When a recorded unit's source changes, the share
+  check is skipped and the unit is counted on a `baseline:` line.
+  `--update-baseline` rewrites the file
   from a whole default run (not with `--shard`, `--compdb` or
   `--filter`). Its `arch <arch>` line names the host architecture it
   was recorded on (`std::env::consts::ARCH`): the system headers a unit
