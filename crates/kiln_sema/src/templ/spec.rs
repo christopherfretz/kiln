@@ -317,7 +317,7 @@ impl Sema<'_, '_> {
             self.emit(d);
             TagForm::ExplicitSpec
         };
-        if matches!(form, TagForm::Partial | TagForm::ExplicitSpec)
+        if matches!(form, TagForm::Partial | TagForm::ExplicitSpec | TagForm::ExplicitInst { .. })
             && let (Some(q), Some(name)) = (qualifier, self.ast.decls.get(tmpl).name().as_ident())
             && self.diagnose_ambiguous_namespace_redecl(
                 q,
