@@ -8,6 +8,11 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4601)
+
+- Reject default template arguments on qualified friend function template
+  declarations. Older PCH snapshots replay to check these declarations.
+
 ### Fixed (WP-4577)
 
 - Diagnose default template arguments on friend class templates inside class

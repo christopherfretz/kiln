@@ -165,6 +165,30 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// The declaration of a friend function template. A member of a
+    /// dependent class template reached through an enclosing parameter
+    /// has clang's member diagnostic even without a separate outer head.
+    fn check_friend_function_template_defaults(
+        &mut self,
+        head: Option<TemplateParamListId>,
+        d: &Declarator,
+    ) {
+        use kiln_ast::types::TypeFlags;
+
+        let Some(head) = head.filter(|_| self.inst.stack.is_empty() && !self.templ.fn_def_next)
+        else {
+            return;
+        };
+        if d.qualifier_nns.is_some_and(|nns| {
+            self.ast.types.nns_flags(nns).intersects(TypeFlags::DEPENDENT)
+                && self.member_friend_shape(nns).is_some()
+        }) {
+            self.reject_member_template_defaults(head);
+        } else {
+            self.check_friend_template_defaults(Some(head));
+        }
+    }
+
     /// [dcl.fct.default]/4: a friend declaration `f` that specifies a
     /// default argument is a definition and the only declaration of its
     /// function (clang `ActOnFriendFunctionDecl`; a later redeclaration
@@ -1364,9 +1388,7 @@ impl Sema<'_, '_> {
         // errors held for them follow (WP-1848).
         self.after_def_prev = None;
         self.release_after_def_held();
-        if !def {
-            self.check_friend_template_defaults(head);
-        }
+        self.check_friend_function_template_defaults(head, d);
         let target = self.finish_template_pattern(f).unwrap_or(f);
         if d.qualifier.is_none() && d.op_name.is_none() && d.lit_suffix.is_none() {
             self.record_extern_c(name, f);
@@ -1510,6 +1532,7 @@ impl Sema<'_, '_> {
             SpecialName::Conversion(t) => self.rebuild_fn_type(ty, t, None, false),
             _ => return None,
         };
+        self.check_friend_function_template_defaults(head, d);
         let at = d.name_loc();
         if let Some(l) = ds.constinit {
             // [dcl.constinit]/1: only on variables (clang
