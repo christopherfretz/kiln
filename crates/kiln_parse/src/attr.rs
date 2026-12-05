@@ -797,6 +797,7 @@ impl Parser<'_, '_> {
     /// specifiers, at the start of the last run if one follows the name.
     pub(crate) fn parse_namespace_alias_attrs(&mut self, mut alias_attr: Option<Loc>) {
         let held = self.s.hold_unknown_attrs();
+        let mark = self.s.held_attr_diag_mark();
         let mut dropped = Vec::new();
         loop {
             let at = self.loc();
@@ -814,7 +815,8 @@ impl Parser<'_, '_> {
                 break;
             }
         }
-        drop(self.s.take_held_attr_diags(held));
+        self.s.discard_held_attr_diags_from(mark);
+        self.s.release_unknown_attrs(held);
         if let Some(at) = alias_attr {
             self.s.error(DiagId::parse_attributes_on_namespace_alias, at);
         }

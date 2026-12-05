@@ -18358,6 +18358,20 @@ impl Sema<'_, '_> {
         self.unknown_attr_held.take().unwrap_or_default()
     }
 
+    /// The offset before a nested sequence's attribute diagnostics.
+    pub fn held_attr_diag_mark(&self) -> usize {
+        self.unknown_attr_held.as_ref().map_or(0, Vec::len)
+    }
+
+    /// Discard a rejected sequence's held diagnostics, keeping any earlier
+    /// ones from the outer sequence. Returns whether any were discarded.
+    pub fn discard_held_attr_diags_from(&mut self, mark: usize) -> bool {
+        let Some(held) = &mut self.unknown_attr_held else { return false };
+        let discarded = held.len() > mark;
+        held.truncate(mark);
+        discarded
+    }
+
     /// Emits diagnostic `d` of the attribute at `loc` shown as `shown`
     /// (quoted), or holds it while [`Sema::hold_unknown_attrs`] does.
     pub(crate) fn emit_attr_diag(&mut self, d: kiln_diag::Diag, loc: Loc, shown: String) {
