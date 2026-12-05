@@ -56,6 +56,11 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   to their own substitution keys. Written-reference dumps identify
   unaccounted occurrences and delegation targets.
 
+### Fixed (WP-4456)
+
+- Partial-specialization substitution records dependent names supplied by
+  macros, including repeated uses of the same argument, in expansion order.
+
 ### Fixed (WP-4432, WP-4433)
 
 - Written-reference substitution keys for partial-specialization NTTP types:

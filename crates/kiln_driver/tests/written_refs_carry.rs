@@ -680,7 +680,8 @@ fn partial_type_occurrences_round_trip_through_pch_and_module_image() {
     let pattern = "\
 template<class...> using Void = void;\n\
 template<class T, int = sizeof(int), class = void> struct P {};\n\
-template<class T> struct P<T, sizeof(typename T::X), Void<typename T::X>> {\n\
+#define PASS(arg) arg\n\
+template<class T> struct P<T, sizeof(typename T::X), Void<PASS(typename T::X)>> {\n\
 \x20 using Result = typename T::X;\n\
 };\n";
     let use_pattern = "\
@@ -701,9 +702,9 @@ static_assert(__is_same(P<S>::Result, int));\n";
     };
     let keyed_lines = |out: &Out, source: &str| {
         assert!(!out.stdout.lines().any(|l| l.starts_with("spec-miss")), "{}", out.stdout);
-        let key = format!("key=partial:P@{source}:5:26<S, 4, void>");
+        let key = format!("key=partial:P@{source}:6:26<S, 4, void>");
         let lines: Vec<_> = out.stdout.lines().filter(|l| l.contains(&key)).collect();
-        for (range, line) in ["5:50-5:51", "5:71-5:72"].into_iter().zip(lines.iter().copied()) {
+        for (range, line) in ["6:50-6:51", "6:76-6:77"].into_iter().zip(lines.iter().copied()) {
             let head = format!("{source}:{range}  type  'X' -> S::X@2:18 {key}");
             assert!(line.starts_with(&head), "expected {head}, got {line}");
         }
