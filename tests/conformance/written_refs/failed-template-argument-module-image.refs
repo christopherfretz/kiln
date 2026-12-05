@@ -1,0 +1,17 @@
+unrecorded  module failed_head keys left out (1 keys, 0 rows)
+failed_template_argument_lookup.cppm:4:28-4:29  nns  'T' -> T@failed_template_argument_lookup.cppm:4:16 in=CP@failed_template_argument_lookup.cppm:4:50
+failed_template_argument_lookup.cppm:4:31-4:35  type  'Type' -> (dependent) q=failed_template_argument_lookup.cppm:4:28 in=CP@failed_template_argument_lookup.cppm:4:50
+failed_template_argument_lookup.cppm:4:31-4:35  type  'Type' -> Token::Type@failed_template_argument_lookup.cppm:3:22 spec=CP@failed_template_argument_lookup.cppm:4:50
+failed_template_argument_lookup.cppm:5:43-5:44  type  'T' -> T@failed_template_argument_lookup.cppm:5:16 in=KC@failed_template_argument_lookup.cppm:5:27
+failed_template_argument_lookup.cppm:5:40-5:42  template  'CP' -> CP@failed_template_argument_lookup.cppm:4:50 in=KC@failed_template_argument_lookup.cppm:5:27
+failed_template_argument_lookup.cppm:6:10-6:12  concept  'KC' -> KC@failed_template_argument_lookup.cppm:5:27 in=select@failed_template_argument_lookup.cppm:6:21
+failed_template_argument_lookup.cppm:6:28-6:29  type  'T' -> T@failed_template_argument_lookup.cppm:6:13 in=(anonymous)@failed_template_argument_lookup.cppm:6:29
+failed_template_argument_lookup.cppm:8:38-8:44  expr  'select' -> select@failed_template_argument_lookup.cppm:7:6 in=result@failed_template_argument_lookup.cppm:8:22 how=both adl-ns=:: adl-cls=Token@failed_template_argument_lookup.cppm:3:8 adl-bring=::<-Token@failed_template_argument_lookup.cppm:3:8 routes=ord(::->select@failed_template_argument_lookup.cppm:7:6),adl-ns(::->select@failed_template_argument_lookup.cppm:7:6)
+failed_template_argument_lookup.cppm:8:45-8:50  type  'Token' -> Token@failed_template_argument_lookup.cppm:3:8 in=result@failed_template_argument_lookup.cppm:8:22
+8:15-8:21  expr  'result' -> result@failed_template_argument_lookup.cppm:8:22 in=static_assert@8:1
+keys  key=sat:KC@failed_template_argument_lookup.cppm:5:27<Token> rows=0 unaccounted=1 unsatisfied
+keys  key=sat:KC@failed_template_argument_lookup.cppm:5:27<Token> root[0]=failed
+keys  key=sat:KC@failed_template_argument_lookup.cppm:5:27<Token> unaccounted-misses=1
+token-less  8:15  builtin-conversion -> (builtin) in=static_assert@8:1 how=builtin
+token-less  failed_template_argument_lookup.cppm:5:49  builtin-conversion -> (builtin) in=KC@failed_template_argument_lookup.cppm:5:27 how=builtin
+token-less  failed_template_argument_lookup.cppm:8:31  builtin-conversion -> (builtin) in=result@failed_template_argument_lookup.cppm:8:22 how=builtin

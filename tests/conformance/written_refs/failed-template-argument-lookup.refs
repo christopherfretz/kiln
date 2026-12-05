@@ -1,0 +1,89 @@
+7:19-7:20  type  'T' -> T@7:16 in=mk@7:21
+19:37-19:39  expr  'gq' -> (dependent) in=CP@19:73 def=2+adl
+19:37-19:39  expr  'gq' def=gq@8:6
+19:37-19:39  expr  'gq' def=gq@14:7
+19:37-19:39  expr  'gq' -> gq@14:7 spec=CP@19:73 adl-ns= routes=ord(::->gq@14:7)
+19:43-19:44  type  'T' -> T@19:16 in=CP@19:73
+19:40-19:42  expr  'mk' -> (dependent) in=CP@19:73 def=1+adl
+19:40-19:42  expr  'mk' def=mk@7:21
+19:40-19:42  expr  'mk' -> mk<int>@7:21 found=mk@7:21 spec=CP@19:73 adl-ns= routes=ord(::->mk@7:21)
+19:62-19:64  template  'XP' -> XP@18:24 in=CP@19:73
+20:37-20:39  expr  'gq' -> (dependent) in=vp@20:80 def=2+adl
+20:37-20:39  expr  'gq' def=gq@8:6
+20:37-20:39  expr  'gq' def=gq@14:7
+20:37-20:39  expr  'gq' -> gq@14:7 spec=vp@20:80 adl-ns= routes=ord(::->gq@14:7)
+20:43-20:44  type  'T' -> T@20:16 in=vp@20:80
+20:40-20:42  expr  'mk' -> (dependent) in=vp@20:80 def=1+adl
+20:40-20:42  expr  'mk' def=mk@7:21
+20:40-20:42  expr  'mk' -> mk<int>@7:21 found=mk@7:21 spec=vp@20:80 adl-ns= routes=ord(::->mk@7:21)
+20:62-20:64  template  'XP' -> XP@18:24 in=vp@20:80
+21:28-21:30  expr  'gn' -> (dependent) in=CN@21:55 def=2+adl
+21:28-21:30  expr  'gn' def=gn@9:5
+21:28-21:30  expr  'gn' def=gn@15:7
+21:28-21:30  expr  'gn' -> gn@15:7 spec=CN@21:55 adl-ns= routes=ord(::->gn@15:7)
+21:34-21:35  type  'T' -> T@21:16 in=CN@21:55
+21:31-21:33  expr  'mk' -> (dependent) in=CN@21:55 def=1+adl
+21:31-21:33  expr  'mk' def=mk@7:21
+21:31-21:33  expr  'mk' -> mk<int>@7:21 found=mk@7:21 spec=CN@21:55 adl-ns= routes=ord(::->mk@7:21)
+22:28-22:30  expr  'gn' -> (dependent) in=vn@22:62 def=2+adl
+22:28-22:30  expr  'gn' def=gn@9:5
+22:28-22:30  expr  'gn' def=gn@15:7
+22:28-22:30  expr  'gn' -> gn@15:7 spec=vn@22:62 adl-ns= routes=ord(::->gn@15:7)
+22:34-22:35  type  'T' -> T@22:16 in=vn@22:62
+22:31-22:33  expr  'mk' -> (dependent) in=vn@22:62 def=1+adl
+22:31-22:33  expr  'mk' def=mk@7:21
+22:31-22:33  expr  'mk' -> mk<int>@7:21 found=mk@7:21 spec=vn@22:62 adl-ns= routes=ord(::->mk@7:21)
+24:55-24:56  type  'T' -> T@24:16 in=KC@24:27
+24:52-24:54  template  'CP' -> CP@19:73 in=KC@24:27
+25:46-25:47  type  'T' -> T@25:16 in=KV@25:27
+25:43-25:45  expr  'vp' -> vp@20:80 in=KV@25:27
+26:56-26:57  type  'T' -> T@26:16 in=KNC@26:27
+26:53-26:55  template  'CN' -> CN@21:55 in=KNC@26:27
+27:47-27:48  type  'T' -> T@27:16 in=KNV@27:27
+27:44-27:46  expr  'vn' -> vn@22:62 in=KNV@27:27
+28:56-28:57  type  'T' -> T@28:16 in=KCE@28:27
+28:59-28:61  template  'XP' -> XP@18:24 in=KCE@28:27
+28:53-28:55  template  'CP' -> CP@19:73 in=KCE@28:27
+29:48-29:49  type  'T' -> T@29:16 in=KNVE@29:27
+29:45-29:47  expr  'vn' -> vn@22:62 in=KNVE@29:27
+31:46-31:48  template  'XP' -> XP@18:24 in=CleanC@31:57
+33:19-33:20  type  'T' -> T@33:16 in=PlainFailure@33:35
+34:59-34:60  type  'T' -> T@34:16 in=CC@34:27
+34:52-34:58  template  'CleanC' -> CleanC@31:57 in=CC@34:27
+35:51-35:52  type  'T' -> T@35:16 in=CV@35:27
+35:43-35:50  expr  'clean_v' -> clean_v@32:44 in=CV@35:27
+36:65-36:66  type  'T' -> T@36:16 in=CF@36:27
+36:52-36:64  template  'PlainFailure' -> PlainFailure@33:35 in=CF@36:27
+42:16-42:18  concept  'KC' -> KC@24:27 in=static_assert@42:1
+42:28-42:30  concept  'KV' -> KV@25:27 in=static_assert@42:1
+42:40-42:43  concept  'KNC' -> KNC@26:27 in=static_assert@42:1
+42:53-42:56  concept  'KNV' -> KNV@27:27 in=static_assert@42:1
+43:16-43:19  concept  'KCE' -> KCE@28:27 in=static_assert@43:1
+43:29-43:33  concept  'KNVE' -> KNVE@29:27 in=static_assert@43:1
+45:15-45:17  concept  'CC' -> CC@34:27 in=static_assert@45:1
+45:26-45:28  concept  'CV' -> CV@35:27 in=static_assert@45:1
+45:38-45:40  concept  'CF' -> CF@36:27 in=static_assert@45:1
+keys  key=sat:CC@34:27<int> rows=0 unaccounted=0
+keys  key=sat:CC@34:27<int> root[0]=requires { }
+keys  key=sat:CF@36:27<int *> rows=0 unaccounted=0 unsatisfied
+keys  key=sat:CF@36:27<int *> root[0]=requires { }
+keys  key=sat:CV@35:27<int> rows=0 unaccounted=0
+keys  key=sat:CV@35:27<int> root[0]=requires { }
+keys  key=sat:KC@24:27<int> rows=0 unaccounted=1 unsatisfied
+keys  key=sat:KC@24:27<int> root[0]=requires { }
+keys  key=sat:KC@24:27<int> unaccounted-misses=1
+keys  key=sat:KCE@28:27<int> rows=0 unaccounted=1 unsatisfied
+keys  key=sat:KCE@28:27<int> root[0]=requires { }
+keys  key=sat:KCE@28:27<int> unaccounted-misses=1
+keys  key=sat:KNC@26:27<int> rows=0 unaccounted=1 unsatisfied
+keys  key=sat:KNC@26:27<int> root[0]=requires { }
+keys  key=sat:KNC@26:27<int> unaccounted-misses=1
+keys  key=sat:KNV@27:27<int> rows=0 unaccounted=1 unsatisfied
+keys  key=sat:KNV@27:27<int> root[0]=requires { }
+keys  key=sat:KNV@27:27<int> unaccounted-misses=1
+keys  key=sat:KNVE@29:27<int> rows=0 unaccounted=1 unsatisfied
+keys  key=sat:KNVE@29:27<int> root[0]=requires { }
+keys  key=sat:KNVE@29:27<int> unaccounted-misses=1
+keys  key=sat:KV@25:27<int> rows=0 unaccounted=1 unsatisfied
+keys  key=sat:KV@25:27<int> root[0]=requires { }
+keys  key=sat:KV@25:27<int> unaccounted-misses=1
