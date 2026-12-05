@@ -241,12 +241,6 @@ impl Sema<'_, '_> {
         self.emit(msg);
     }
 
-    /// Sets whether the parser is reading an alias template's type-id.
-    /// Returns the previous state for restoration when it finishes.
-    pub fn set_parsing_alias_template_rhs(&mut self, active: bool) -> bool {
-        std::mem::replace(&mut self.parsing_alias_template_rhs, active)
-    }
-
     /// An alias template-id names its pattern even when the aliased type is
     /// cached. Clang 19 diagnoses the alias inside its substitution frame,
     /// and Clang 22 opens the frame afterwards.
@@ -258,7 +252,6 @@ impl Sema<'_, '_> {
     ) {
         if self.ast.availability_target.is_none()
             || !self.ast.decls.get(pattern).has(DeclFlags::HAS_ATTRS)
-            || (self.parsing_alias_template_rhs && self.inst.stack.is_empty())
         {
             return;
         }

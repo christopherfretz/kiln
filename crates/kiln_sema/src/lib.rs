@@ -610,8 +610,6 @@ pub struct Sema<'a, 'sm> {
     /// for a pattern naming a dependent type (clang
     /// `TemplateDeclInstantiator::InstantiateTypedefNameDecl`).
     pub(crate) in_typedef_instantiation: bool,
-    /// A type-alias template's own type-id defers its alias availability checks.
-    pub(crate) parsing_alias_template_rhs: bool,
     pub(crate) scopes: scope::ScopeStack,
     /// The current semantic declaration context.
     pub(crate) ctx: DeclId,
@@ -1742,7 +1740,6 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             inferred_noreturn: kiln_source::fx::FxHashSet::default(),
             gsl_inferred_pointers: kiln_source::fx::FxHashSet::default(),
             in_typedef_instantiation: false,
-            parsing_alias_template_rhs: false,
             scopes: scope::ScopeStack::from(vec![scope::Scope {
                 first_decl: 0,
                 ..scope::Scope::new(ScopeKind::TranslationUnit, Some(tu))

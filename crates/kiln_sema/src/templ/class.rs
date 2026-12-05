@@ -531,11 +531,7 @@ impl Sema<'_, '_> {
     /// The type `name<args>` naming a specialization of alias template
     /// `tmpl` ([temp.alias]/2, §4.10): the aliased type with the
     /// arguments substituted, cached per canonical argument list.
-    #[allow(
-        clippy::result_unit_err,
-        clippy::too_many_lines,
-        reason = "`Err` means already diagnosed; handles caching, delegation and substitution"
-    )]
+    #[allow(clippy::result_unit_err, reason = "`Err` means already diagnosed")]
     pub fn alias_template_type(
         &mut self,
         name: TemplateNameId,
@@ -543,6 +539,19 @@ impl Sema<'_, '_> {
         written: &[TemplateArg],
         arg_locs: &[Loc],
         loc: Loc,
+    ) -> Result<QualType, ()> {
+        self.alias_template_type_with_availability(name, tmpl, written, arg_locs, loc, true)
+    }
+
+    #[allow(clippy::too_many_lines, reason = "handles caching, delegation and substitution")]
+    pub(crate) fn alias_template_type_with_availability(
+        &mut self,
+        name: TemplateNameId,
+        tmpl: DeclId,
+        written: &[TemplateArg],
+        arg_locs: &[Loc],
+        loc: Loc,
+        check_availability: bool,
     ) -> Result<QualType, ()> {
         let tmpl = self.ast.first(tmpl);
         let conv = self.check_template_args(tmpl, written, arg_locs, loc)?;
@@ -575,7 +584,9 @@ impl Sema<'_, '_> {
         let Some(pattern) = self.ast.template_info(tmpl).and_then(|i| i.pattern) else {
             return Err(());
         };
-        self.warn_alias_template_availability(tmpl, pattern, loc);
+        if check_availability {
+            self.warn_alias_template_availability(tmpl, pattern, loc);
+        }
         let list = self.resolved_written_arg_list(written);
         // clang 22 substitutes the arguments as written (`'Ptr<I>':'I *'`,
         // `'Ptr<Ptr<T>>':'Ptr<T> *'`), so the cache is per written list.

@@ -854,9 +854,9 @@ impl Parser<'_, '_> {
             let template = self.s.has_open_template_head();
             self.next_tag_site =
                 Some(if template { TagSite::AliasTemplate } else { TagSite::Alias });
-            let outer = self.s.set_parsing_alias_template_rhs(template);
+            let outer = std::mem::replace(&mut self.parsing_alias_template_rhs, template);
             let parsed = self.parse_type_id_full(Some(&mut attrs), DeclSite::Alias);
-            self.s.set_parsing_alias_template_rhs(outer);
+            self.parsing_alias_template_rhs = outer;
             let Some(parsed) = parsed else {
                 self.skip_to_semi();
                 return Vec::new();
