@@ -13,7 +13,7 @@ use kiln_ast::types::Nns;
 use kiln_ast::written_refs::{
     AdlSet, PatternNode, PendingSpec, QualLink, REF_DEPENDENT, REF_MEMBER, REF_UNRESOLVED,
     RefLookup, RefRole, RouteSetId, SPEC_BUILTIN, ScopeRef, SpecMiss, SpecRef, SpecRefId,
-    SpecUnkeyedKind, SubstRef, WrittenRefId,
+    SpecUnkeyedKind, SubstKind, SubstRef, WrittenRefId,
 };
 use kiln_ast::{DeclId, ExprId, NnsId, QualType};
 use kiln_source::Loc;
@@ -890,20 +890,20 @@ impl Sema<'_, '_> {
     /// name it substituted at `at` (§18.9.4 "Misses"): the row it would
     /// have recorded for the current specialization is counted instead of
     /// dropped, so a client can tell an incomplete table from a name never
-    /// substituted. A guide transform can also record a miss before a
-    /// concrete specialization has been formed.
+    /// substituted. A key counts its own concrete miss. A partial match
+    /// without a specialization-row owner only needs the keyed count.
+    /// A guide transform can record a miss before a specialization forms.
     pub(crate) fn note_written_spec_miss(&mut self, at: Loc, concrete: bool) {
-        if concrete {
-            self.note_key_scope_miss();
-        }
+        let partial_match = concrete && self.note_key_scope_miss() == Some(SubstKind::PartialMatch);
         match self.written_spec_context() {
             Some(WrittenSpecContext::Rows(spec, _) | WrittenSpecContext::GuideMiss(spec)) => {
                 self.record_written_spec_miss(spec, at);
             }
+            None if partial_match => {}
             None if concrete && let Some(miss) = self.partial_occurrence_miss() => {
                 // Matching substituted a written argument, but the nearest
                 // occurrence of its interned type can be in the body. Use the
-                // partial's template-id as the anchor in either key mode.
+                // partial's template-id as the anchor for an unkeyed miss.
                 if let Some((_, pending)) = self.key_scopes.partial_misses.last_mut() {
                     *pending = Some(miss);
                 }

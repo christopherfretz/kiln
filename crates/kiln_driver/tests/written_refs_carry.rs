@@ -439,7 +439,7 @@ fn without_key_lines(dump: &str) -> String {
 }
 
 /// Compare the ordinary dump byte for byte, allowing a miss to disappear
-/// only if an actual concrete keyed row names its occurrence and owner.
+/// only when the keyed table accounts for it.
 fn compare_keys_dump(off: &str, on: &str) -> Result<(), String> {
     let plain_on = without_key_lines(on);
     if plain_on == off {
@@ -454,9 +454,11 @@ fn compare_keys_dump(off: &str, on: &str) -> Result<(), String> {
             line.strip_prefix("spec-miss  ").and_then(|m| m.split_once(" spec="))
             && !still_missing.contains(line)
         {
-            if !on.lines().any(|l| keyed_row_covers_miss(l, at, owner)) {
+            if !on.lines().any(|l| {
+                keyed_row_covers_miss(l, at, owner) || keyed_partial_accounts_for_miss(l, at, owner)
+            }) {
                 return Err(format!(
-                    "miss disappeared without a matching concrete keyed row: {line}"
+                    "miss disappeared without a matching keyed row or miss account: {line}"
                 ));
             }
         } else {
@@ -485,9 +487,27 @@ fn keyed_row_covers_miss(line: &str, at: &str, owner: &str) -> bool {
         .is_some_and(|args| args.starts_with('<'))
 }
 
+fn keyed_partial_accounts_for_miss(line: &str, at: &str, owner: &str) -> bool {
+    // An unkeyed partial miss is anchored at the template-id and can
+    // represent several substitutions. In the keyed dump each miss count
+    // belongs to the specific arguments of a partial match.
+    if owner.rsplit_once('@').map(|(_, loc)| loc) != Some(at) {
+        return false;
+    }
+    let Some(tail) = line.strip_prefix("keys  key=partial:").and_then(|l| l.strip_prefix(owner))
+    else {
+        return false;
+    };
+    tail.starts_with('<')
+        && tail
+            .rsplit_once(" unaccounted-misses=")
+            .and_then(|(_, count)| count.parse::<u16>().ok())
+            .is_some_and(|count| count > 0)
+}
+
 /// spec/ast.md §18.14.8: observing substitution keys preserves the main
 /// entries and ordinary specialization rows on every compiling corpus file.
-/// A miss can disappear only when a concrete key covers the same resolution.
+/// A miss can disappear only when the keyed table accounts for it.
 #[test]
 fn keys_leave_the_corpus_dump_unchanged() {
     let dir = scratch("keys-corpus");
@@ -540,8 +560,7 @@ fn keys_leave_the_corpus_dump_unchanged() {
     assert!(checked >= 40, "only {checked} corpus files were compared");
 }
 
-/// Pin the comparison's sole exception with a concrete row in the dump
-/// format. The corpus also contains misses that persist in both modes.
+/// Pin the comparison's exceptions using the dump format.
 #[test]
 fn keys_can_cover_only_a_matching_miss() {
     let ordinary = "5:17-5:21  type  'type' -> (dependent) in=P@5:8\n\
@@ -563,6 +582,19 @@ fn keys_can_cover_only_a_matching_miss() {
     let changed = on.replace("spec=P<A>@5:8", "spec=P<B>@5:8");
     assert!(compare_keys_dump(&off, &changed).is_err());
     assert!(compare_keys_dump(ordinary, &off).is_err());
+
+    let at_head = format!("spec-miss  5:8 spec=P@5:8\n{ordinary}");
+    let accounted = "keys  key=partial:P@5:8<A, void> unaccounted-misses=1\n";
+    assert_eq!(compare_keys_dump(&at_head, &format!("{ordinary}{accounted}")), Ok(()));
+    assert!(compare_keys_dump(&off, &format!("{ordinary}{accounted}")).is_err());
+    for unrelated in [
+        accounted.replace("P@5:8", "P@5:9"),
+        accounted.replace("P@5:8", "Q@5:8"),
+        accounted.replace("key=partial:", "key=alias:"),
+        accounted.replace("misses=1", "misses=0"),
+    ] {
+        assert!(compare_keys_dump(&at_head, &format!("{ordinary}{unrelated}")).is_err());
+    }
 }
 
 const TEMPLATED: &str = "namespace n { struct S { using t = int; }; }\n\

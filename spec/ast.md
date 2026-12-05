@@ -7049,12 +7049,14 @@ a separate table: the main table keeps one entry per written name.
   rows, and a client maps it by position, as for the template-head. A
   covered recording site accounts for every concrete resolution (WP-4192).
   Its primary outcome is a `specs()` row, a substitution-key row when
-  there is no specialization row, or a `SpecMiss` when neither row can
-  be placed. A specialization row may also have a keyed projection
-  (§18.14.3). If a row cannot be placed because there is no specialization
-  key, its miss names the nearest written template. If the recording
-  site cannot identify a written owner, the miss uses the translation
-  unit as its key. A repeated resolution can reuse its existing row.
+  there is no specialization row, or a miss when neither row can be
+  placed. A specialization row may also have a keyed projection
+  (§18.14.3). A substitution key that owns a concrete lookup accounts for
+  its miss under that key (§18.14.11). When the lookup also has a
+  specialization-row owner, a `SpecMiss` still names that owner. An
+  unkeyed miss with no specialization names the nearest written template,
+  falling back to the translation unit when the site cannot identify a
+  written owner. A repeated resolution can reuse its existing row.
   These are the exemptions:
 
   - A failed substitution (SFINAE or a hard error).
@@ -7063,8 +7065,8 @@ a separate table: the main table keeps one entry per written name.
   - Temporarily, partial-specialization deduction with substitution
     keys off and a known pattern occurrence. When a successful partial
     match resolves a name whose written occurrence cannot be located
-    precisely, both modes report a miss at the partial specialization's
-    template-id.
+    precisely, an unkeyed match reports a miss at the partial
+    specialization's template-id. A keyed match counts its own miss.
 
   An unresolved recovery row for a hard error remains available as in
   §18.9.3. A still-dependent name can carry its pattern node to the next
@@ -7714,13 +7716,16 @@ in the keyed table, under its `PartialMatch` key (§18.14).
 
 - **Misses** (WP-3919). Each covered recording site (§18.9.1
   "Completeness") notes a `SpecMiss { spec, at }` (`spec_misses()`,
-  kept once) when it cannot place a concrete resolution in either
+  kept once) when it cannot place a concrete resolution in the ordinary
   row table and the substitution has no exemption, with pattern nodes
-  recorded. This includes a missing pattern node or the absence of a
-  usable row key (WP-4192). `spec` is the specialization key the row
-  would have had, or the nearest written template if there is none. It
-  is the translation unit when a written owner cannot be identified,
-  printed as `spec=(translation unit)` in the dump.
+  recorded. A partial match with no ordinary row owner counts its miss
+  only on its substitution key when one is available. A key for an alias
+  or default argument may count the same miss in addition to its ordinary
+  record. This includes a missing pattern node or the absence of a
+  usable row key (WP-4192). `spec` is the
+  specialization key the row would have had, or the nearest written template
+  if there is none. When a written owner cannot be identified, `spec` is the
+  translation unit, printed as `spec=(translation unit)` in the dump.
   This can be the source template of an instantiated member template.
   An implicit deduction guide's default argument uses its guide
   template as described in §18.9.2.
@@ -7745,7 +7750,9 @@ in the keyed table, under its `PartialMatch` key (§18.14).
   its name. A failure inside a SFINAE context, which records nothing
   anyway (§18.9.3), is no miss, and neither is a `T::template X<U>`
   substituted as a qualifier component: its row is the qualifier
-  entry's (role `nns`), not a type node's. Expression and operator
+  entry's (role `nns`). The component and its enclosing
+  nested-name-specifier share one substituted prefix when they represent
+  the same written occurrence (WP-4470). Expression and operator
   recording sites (WP-3933) note misses by the same contract:
   `note_written_spec_expr` and `note_written_spec_failed` note a miss at
   the pattern expression's location when
@@ -10345,9 +10352,10 @@ Stage 1 (`PartialMatch` keys and roots) changes the keyed table alone:
 it adds no `specs()` row and removes none.
 
 Turning keys on leaves the main entries and specialization rows
-unchanged. `spec_misses()` can lose a miss only when a concrete keyed
-row covers the same resolution. A partial-specialization deduction
-with keys off can likewise become a concrete keyed row with keys on.
+unchanged. A partial-specialization match with no ordinary row owner may
+replace its `SpecMiss` with a keyed row for the same resolution or a miss
+on its `PartialMatch` key (§18.14.11). A lookup with an ordinary row
+owner retains its `SpecMiss` even if a substitution key counts it.
 
 **WP-4255 and WP-4256** (both keep `specs()` identical with keys on and
 keys off):
@@ -10502,7 +10510,11 @@ Over-reporting is acceptable; under-reporting is a defect.
     misses are truncated back to their pre-probe state so empty expansions
     keep no probe rows and row sets do not depend on operand order.
   - **Key-scoped misses.** Concrete resolution misses while a recording key
-    scope owns the lookup increment `scope.misses` (`subst_misses(K)`).
+    scope owns the lookup increment `scope.misses`. A completed key commits
+    these misses by `SubstKeyId` (`subst_misses(K)`). They affect only that
+    key's completeness account. The `spec_misses()` table records misses
+    independently for ordinary row owners, including aliases and defaults
+    with keys of their own (WP-4470).
   - **Explicit delegation records.** Sub-substitutions without a
     specialization identity (`alias_template_type`, `default_template_arg_in`,
     `check_concept` / `check_constraints`, and `partial_constraints_ok`) record
@@ -10544,7 +10556,14 @@ Over-reporting is acceptable; under-reporting is a defect.
   records, delegation records, and sparse per-key metadata. Under
   `KILN_VERIFY_WRITTEN_REFS=1` (and `-fkiln-dump-written-refs`), the
   differential verifier independently recomputes committed key accounts from
-  committed tables and checks invariants 1–3. The hidden driver flag
+  committed tables and checks invariants 1–3. The ordinary-miss part of
+  check 3 applies when all committed `PartialMatch` keys for a written
+  partial have `unaccounted=0` and the table has no prefix or module gap.
+  It requires the absence of a match miss naming that written partial
+  at its template-id anchor. A shared source range does not identify
+  the lookup owner. An alias, default argument or other ordinary lookup
+  may record a miss there under its own owner, and a carried key gap
+  can leave a miss for an omitted match. The hidden driver flag
   `-fkiln-dump-written-ref-census` and `cargo xtask written-refs census`
   aggregate completeness counts by kind, role, and reason. The normal
   written-reference dump names unaccounted region entries by location,

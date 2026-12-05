@@ -8,6 +8,14 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4470)
+
+- Written-reference substitutions reuse the qualifier of a dependent
+  template-id, recording the lookup once at its written occurrence.
+  A substitution-key miss affects the account of its owning key.
+  Lookups with an ordinary specialization-row owner retain their miss
+  alongside the keyed count, including dependent alias and default arguments.
+
 ### Fixed (WP-4483)
 
 - Written-reference keys retain constrained lookup results for each concrete
