@@ -4191,6 +4191,8 @@ struct MemberSpecInfo { instantiated_from: DeclId, kind: SpecKind, point_of_inst
 for decls with a `TemplLink`, and a sparse map for other kinds
 (`Field`, `EnumConstant`, `ParmVar`, `Typedef`, `UsingShadow`, local
 decls), so every instantiated decl reaches its pattern in O(1).
+A member-template parameter whose default is substituted reaches its
+pattern through the sparse map in either recording mode (WP-4637).
 An unnamed member class (`struct { T x; } m;`, an anonymous struct or
 union, nested ones, those of member class templates and partial
 specializations) is a `MemberOfSpecialization` of the class it is
