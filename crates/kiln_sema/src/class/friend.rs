@@ -344,11 +344,16 @@ impl Sema<'_, '_> {
                     || self.type_names_enclosing(injected, max_depth, enc, lvl)
             }
             TypeView::Elaborated { nns, named, .. } => {
-                let typedef_named =
-                    matches!(t.view(named.ty()), TypeView::Typedef { .. } | TypeView::Using { .. });
                 nns.is_some_and(|n| {
-                    (self.clang_compat < 22 || !typedef_named)
-                        && self.nns_names_enclosing(n, max_depth, enc, lvl)
+                    let count_qualifier = match t.view(named.ty()) {
+                        TypeView::Typedef { decl, .. } | TypeView::Using { shadow: decl, .. }
+                            if self.clang_compat >= 22 =>
+                        {
+                            self.constraint_ref_through_dependent_base(n, decl, enc)
+                        }
+                        _ => true,
+                    };
+                    count_qualifier && self.nns_names_enclosing(n, max_depth, enc, lvl)
                 }) || self.type_names_enclosing(named, max_depth, enc, lvl)
             }
             TypeView::Typedef { underlying, .. } | TypeView::Using { underlying, .. } => {
@@ -583,6 +588,59 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Clang leaves a qualified lookup through a class with a dependent
+    /// base unresolved when the name is inherited. Kiln has already
+    /// resolved the declaration here, so check each step of the qualifier
+    /// for that case (WP-4553).
+    fn constraint_ref_through_dependent_base(
+        &self,
+        mut nns: NnsId,
+        decl: DeclId,
+        enclosing: &[DeclId],
+    ) -> bool {
+        use kiln_ast::types::Nns;
+        let ast = &self.ast;
+        let mut name = ast.decls.get(decl).name();
+        while let Nns::Type { ty, prefix, .. } = ast.types.nns_view(nns) {
+            if let Some(class) =
+                self.constraint_qualifier_class(ty, enclosing).and_then(|d| ast.definition(d))
+                && self.has_dependent_bases(class)
+                && ast.decls.get(class).name() != name
+                && ast.lookup_local(class, name).iter_ordinary().next().is_none()
+            {
+                return true;
+            }
+            let Some(parent) = prefix else { return false };
+            let Some((entity, found)) = self.written_type_entity(ty, 0) else { return false };
+            name = ast.decls.get(found.unwrap_or(entity)).name();
+            nns = parent;
+        }
+        false
+    }
+
+    /// Resolve `D<T>` against the friend pattern's enclosing classes.
+    /// During replay the current context is the instantiated class, so
+    /// the written specialization need not be the current instantiation there.
+    fn constraint_qualifier_class(&self, ty: QualType, enclosing: &[DeclId]) -> Option<DeclId> {
+        let ast = &self.ast;
+        if let Some(class) = ast.types.as_record(ty) {
+            return Some(class);
+        }
+        let TypeView::TemplateSpecialization { name, args, .. } = ast.types.canonical_view(ty)
+        else {
+            return None;
+        };
+        let template = ast.first(ast.types.template_decl(name)?);
+        enclosing.iter().copied().find(|&class| {
+            if let Some((_, partial)) = ast.partial_spec_info(class) {
+                return ast.first(partial.template) == template
+                    && partial.canonical == ast.types.canonical_args(args);
+            }
+            ast.described_template(class).is_some_and(|t| ast.first(t) == template)
+                && self.names_own_args(template, args)
+        })
+    }
+
     #[allow(clippy::too_many_lines, reason = "one arm per type/decl-carrying ExprKind")]
     fn expr_names_enclosing(
         &self,
@@ -600,14 +658,13 @@ impl Sema<'_, '_> {
         let lvl = lvl + 1;
         let hit = match n.kind() {
             ExprKind::DeclRefExpr => {
-                self.parm_names_enclosing(self.ast.exprs.decl(e), max_depth)
-                    || (self.clang_compat < 22
-                        && self
-                            .ast
-                            .exprs
-                            .decl_ref_extra(e)
-                            .and_then(|x| x.qualifier)
-                            .is_some_and(|q| self.nns_names_enclosing(q, max_depth, enc, lvl)))
+                let decl = self.ast.exprs.decl(e);
+                self.parm_names_enclosing(decl, max_depth)
+                    || self.ast.exprs.decl_ref_extra(e).and_then(|x| x.qualifier).is_some_and(|q| {
+                        (self.clang_compat < 22
+                            || self.constraint_ref_through_dependent_base(q, decl, enc))
+                            && self.nns_names_enclosing(q, max_depth, enc, lvl)
+                    })
             }
             ExprKind::SizeOfPackExpr => {
                 DeclId::from_raw(n.a()).is_some_and(|d| self.parm_names_enclosing(d, max_depth))

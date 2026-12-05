@@ -323,6 +323,25 @@ static_assert(alignof(typename [: saved :]) == 16);
         bytes
     }
 
+    fn with_identity_component(pch: &[u8], name: &str, policy: Option<&str>) -> Vec<u8> {
+        with_section(pch, |bytes| {
+            let (header, body) = bytes.split_at(12); // magic and format version
+            let mut reader = kiln_snap::Reader::new(body);
+            let hash: u64 = reader.get().unwrap();
+            let mut id: Vec<(String, String)> = reader.get().unwrap();
+            let index = id.iter().position(|(component, _)| component == name).unwrap();
+            if let Some(policy) = policy {
+                policy.clone_into(&mut id[index].1);
+            } else {
+                id.remove(index);
+            }
+            let mut writer = kiln_snap::Writer::new();
+            writer.put(&hash);
+            writer.put(&id);
+            [header, &writer.into_bytes(), &body[reader.offset()..]].concat()
+        })
+    }
+
     /// The current snapshot format version: the last line of the
     /// checked-in format record (`FORMAT_VERSION` is crate-private), so
     /// a version bump does not edit these tests.
@@ -367,25 +386,8 @@ static_assert(alignof(typename [: saved :]) == 16);
     fn old_closure_numbering_replays() {
         let d = built("old-closure-numbering", &[]);
         let pch = std::fs::read(d.join("h.pch")).unwrap();
-        let old_versions = [None, Some("2"), Some("3"), Some("4"), Some("5")].map(|policy| {
-            with_section(&pch, |bytes| {
-                let (header, body) = bytes.split_at(12); // magic and format version
-                let mut reader = kiln_snap::Reader::new(body);
-                let hash: u64 = reader.get().unwrap();
-                let mut id: Vec<(String, String)> = reader.get().unwrap();
-                let index =
-                    id.iter().position(|(name, _)| name == "Itanium closure numbering").unwrap();
-                if let Some(policy) = policy {
-                    id[index].1 = policy.to_owned();
-                } else {
-                    id.remove(index);
-                }
-                let mut writer = kiln_snap::Writer::new();
-                writer.put(&hash);
-                writer.put(&id);
-                [header, &writer.into_bytes(), &body[reader.offset()..]].concat()
-            })
-        });
+        let old_versions = [None, Some("2"), Some("3"), Some("4"), Some("5")]
+            .map(|policy| with_identity_component(&pch, "Itanium closure numbering", policy));
         for flags in [&[][..], &["-Xclang", "-fno-validate-pch"][..]] {
             let args = consume(flags);
             std::fs::write(d.join("h.pch"), &pch).unwrap();
@@ -394,6 +396,29 @@ static_assert(alignof(typename [: saved :]) == 16);
                 std::fs::write(d.join("h.pch"), old).unwrap();
                 let replay = ok(&d, &args);
                 assert_eq!(note(&replay), "not used: Itanium closure numbering differs");
+                assert!(replay.stderr.contains("[-Wpch-snapshot-unused]"), "{}", replay.stderr);
+            }
+        }
+    }
+
+    /// WP-4553: an instantiated friend in the old snapshot can carry a
+    /// different classification even when the layout and build ID agree.
+    #[test]
+    fn old_member_like_constrained_friend_policy_replays() {
+        let compat = "-fclang-compat=22";
+        let d = built("old-member-like-constrained-friends", &[compat]);
+        let path = d.join("h.pch");
+        let pch = std::fs::read(&path).unwrap();
+        let old_versions = [None, Some("1")]
+            .map(|policy| with_identity_component(&pch, "member-like constrained friends", policy));
+        for flags in [[compat].as_slice(), &[compat, "-Xclang", "-fno-validate-pch"]] {
+            let args = consume(flags);
+            std::fs::write(&path, &pch).unwrap();
+            assert_eq!(note(&ok(&d, &args)), USED);
+            for old in &old_versions {
+                std::fs::write(&path, old).unwrap();
+                let replay = ok(&d, &args);
+                assert_eq!(note(&replay), "not used: member-like constrained friends differ");
                 assert!(replay.stderr.contains("[-Wpch-snapshot-unused]"), "{}", replay.stderr);
             }
         }
