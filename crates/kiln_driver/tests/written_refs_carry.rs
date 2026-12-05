@@ -3146,6 +3146,52 @@ template <class T> int run_op(T a, T b) {
     assert!(r_bmi.value.is_some());
 }
 
+/// A lookup in an imported member-pointer type reaches both the alias
+/// key and the ordinary specialization rows.
+#[test]
+fn member_pointer_qualifier_round_trips_through_module_image() {
+    let dir = scratch("member-pointer-qualifier-image");
+    std::fs::write(
+        dir.join("member_ptr.cppm"),
+        "\
+export module member_ptr;
+export struct S { struct X { int m; }; };
+export template<class T> using Ptr = int T::X::*;
+export template<class T> int T::X::* select(int);
+",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("use.cpp"),
+        "import member_ptr;\nstatic_assert(__is_same(Ptr<S>, decltype(select<S>(0))));\n",
+    )
+    .unwrap();
+    let flags = ["-std=c++20", "-fkiln-bmi-image", "-fkiln-written-ref-keys"];
+    let bmi = ["--precompile", "member_ptr.cppm", "-o", "member_ptr.pcm"];
+    let built = kiln(&dir, &[&flags[..], &bmi[..]].concat());
+    assert_eq!(built.code, 0, "{}", built.stderr);
+
+    let consumer = [
+        "-v",
+        "-fsyntax-only",
+        "-fkiln-dump-written-refs",
+        "-fmodule-file=member_ptr=member_ptr.pcm",
+        "use.cpp",
+    ];
+    let imported = kiln(&dir, &[&flags[..], &consumer[..]].concat());
+    assert_eq!(imported.code, 0, "{}", imported.stderr);
+    assert!(
+        imported.stderr.contains("imported 'member_ptr' from its declaration image"),
+        "{}",
+        imported.stderr
+    );
+    let dump = imported.stdout;
+    assert!(dump.contains("nns  'X' -> S::X@member_ptr.cppm:2:26 key=alias:Ptr"), "{dump}");
+    assert!(dump.contains("nns  'X' -> S::X@member_ptr.cppm:2:26 spec=select<S>"), "{dump}");
+    assert!(dump.contains("rows=1 unaccounted=0"), "{dump}");
+    assert!(!dump.contains("spec-miss"), "{dump}");
+}
+
 const QUAL_PATH_SOURCE: &str = "\
 namespace RouteRoot {
   inline namespace v1 {

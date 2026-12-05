@@ -8,6 +8,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4282)
+
+- Written references record dependent class lookups in pointers to members
+  such as `int T::X::*`, including during alias substitution, partial
+  specialization matching, default arguments, and constraints.
+
 ### Added (WP-4488)
 
 - Refuse compile commands when their resolved Clang driver can supply an
