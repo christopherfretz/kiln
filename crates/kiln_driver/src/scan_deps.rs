@@ -516,6 +516,10 @@ fn scan(args: &Args, cmd: &[String], diags: SharedWriter) -> Option<Scanned> {
     diag_opts.show_carets = false;
     let dsm = SourceManager::new();
     let drv = make_engine(&dsm, &diag_opts, diags.clone(), None);
+    if crate::clang_config::refuse(args, &drv) {
+        drv.flush();
+        return None;
+    }
     for e in &args.errors {
         crate::emit_arg_error(e, &drv);
     }

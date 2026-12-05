@@ -128,7 +128,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 251)
+u32 FORMAT_VERSION                      little-endian (now 252)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -235,6 +235,8 @@ Version 251 (WP-4401, WP-4402) adds `TypeAttrKind::Aligned` (storing
 `define_aggregate` fields carry GNU aligned-typedef alignment without
 creating a synthetic type alias) and the transient `MetaState::info_values`
 scratch buffer in `kiln_oven`.
+
+Version 252 (WP-4488) adds the Clang configuration diagnostics.
 
 ### SCHEMA_HASH and SHAPE_HASH
 

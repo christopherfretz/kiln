@@ -1825,6 +1825,42 @@ compares the Clang executable with that installation's resolved
 `compat_for_command()` accessor returns a proven Clang major. It leaves
 the parsed command's `-fclang-compat` setting and default intact.
 
+### Clang configuration files (WP-4488)
+
+Kiln checks the proven installed directory of a compile command's Clang
+16 or later for default configuration files. It uses the command's
+launch directory and environment to identify the executable, following
+symbolic links as in WP-4485. The check uses filesystem metadata and
+leaves config contents unread. If the check finds a candidate,
+`drv_clang_default_config` names it and the driver refuses the command
+before preparing a job. If the check fails, `drv_clang_config_search`
+names the path and error. The executable, library front end and
+dependency scanner share the check.
+
+The check uses Clang's default candidate order for an explicit supported
+Linux target. It tries `<triple>-<mode>.cfg` using the effective mode
+and then the invoked executable's suffix. It then tries `<mode>.cfg`
+using the same mode and suffix order, followed by `<triple>.cfg`. If
+the effective target is unavailable from the command, the check can
+refuse on a possible target-specific candidate in the installed
+directory. The installed Clang's compiled-in target and registered
+targets are unavailable from the filesystem identity.
+
+`--no-default-config` or a nonempty `CLANG_NO_DEFAULT_CONFIG` disables
+the default search. Kiln forwards `--no-default-config` to delegated
+Clang assembler, linker and probe commands. `--config=<file>`, `--config <file>`,
+`--config-user-dir=`, `--config-system-dir=` and
+`-no-canonical-prefixes` are refused with `drv_clang_config_option`,
+including with defaults disabled. `drv_clang_config_environment`
+refuses a proven Clang command with nonempty `CCC_OVERRIDE_OPTIONS`
+or, in `clang-cl` mode, `CL` or `_CL_`, which can inject configuration
+flags.
+
+`Args::clang_config_assessment(identity)` reports the result for
+an already identified compiler. `InstalledDirOnly` records the
+directory searched and the optional candidate. Clang's build-time
+system and user configuration directories were not examined.
+
 ### Front-end library entry (WP-2120 for tooling clients)
 
 `kiln_driver::front_end::run_front_end(argv0, command_line, options, f)`

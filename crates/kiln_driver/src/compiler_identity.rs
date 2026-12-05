@@ -147,6 +147,14 @@ pub fn identify_compiler(
         Ok(driver) => driver,
         Err(reason) => return CompilerIdentity::unknown(reason),
     };
+    identify_resolved_compiler(argv0, driver, selected)
+}
+
+pub(super) fn identify_resolved_compiler(
+    argv0: &str,
+    driver: PathBuf,
+    selected: Option<&LlvmInstall>,
+) -> CompilerIdentity {
     let mut identity = match elf::inspect(&driver) {
         Ok(elf::Driver::Clang { clang_major, llvm_major }) => {
             clang_identity(&driver, clang_major, llvm_major, selected)
@@ -231,7 +239,7 @@ fn io_reason(error: &io::Error) -> UnknownReason {
     }
 }
 
-fn resolve_executable(
+pub(super) fn resolve_executable(
     argv0: &str,
     directory: &WorkDir,
     env: &Environment,

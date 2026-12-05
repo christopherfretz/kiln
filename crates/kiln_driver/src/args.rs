@@ -618,6 +618,8 @@ pub enum ArgError {
     /// An option whose value kiln does not support: `(option, value)`
     /// ("unsupported argument '{v}' to option '{opt}'"; `--driver-mode=`).
     UnsupportedValue(String, String),
+    /// An option that changes Clang's configuration files or search path.
+    ClangConfigOption(String),
     /// An option the target does not support: `(option, triple)`
     /// ("unsupported option '{opt}' for target '{triple}'").
     UnsupportedForTarget(String, String),
@@ -752,6 +754,10 @@ pub struct Args {
     pub argv: Vec<String>,
     /// The compiler program spelling as supplied, including directories.
     pub argv0: String,
+    /// The directory the command was launched in, before `-working-directory`.
+    pub command_directory: kiln_source::WorkDir,
+    /// Driver options that select Clang's configuration files.
+    pub clang_config: crate::clang_config::ConfigOptions,
     /// The program name driver diagnostics carry (`kiln`, `kiln++`).
     pub program: String,
     /// The driver mode: the program name's, else the last
@@ -1628,16 +1634,23 @@ impl Args {
     /// which sets [`Args::program`] and the default [`Args::mode`].
     #[allow(clippy::too_many_lines, reason = "one pass over argv, in clang's order")]
     pub fn parse_as(argv0: &str, argv: &[String]) -> Args {
-        let spliced = crate::codegen_flags::splice_preprocessor_args(argv);
+        let clang_config = crate::clang_config::ConfigOptions::from_driver_argv(argv);
+        let no_canonical_prefixes = argv.iter().any(|arg| arg == "-no-canonical-prefixes");
+        let (spliced, forwarded) =
+            crate::codegen_flags::splice_preprocessor_args_with_origins(argv);
         let argv = spliced.as_slice();
         let mut a = Args {
             argv: argv.to_vec(),
             argv0: argv0.to_owned(),
+            clang_config,
             program: program_basename(argv0).to_owned(),
             mode: DriverMode::from_program_name(argv0),
             predef: PredefArgs { clang_compat: DEFAULT_CLANG_COMPAT, ..PredefArgs::default() },
             ..Args::default()
         };
+        if no_canonical_prefixes {
+            a.errors.push(ArgError::ClangConfigOption("-no-canonical-prefixes".to_owned()));
+        }
         let mut x: Option<XType> = None;
         let mut verify = VerifyRaw::default();
         let mut i = 0;
@@ -1648,6 +1661,7 @@ impl Args {
                 a.claim_no_unused(m, &argv[m.0..i]);
             }
             let mut arg = argv[i].as_str();
+            let direct = !forwarded[i];
             match arg {
                 "--start-no-unused-arguments" => no_unused = true,
                 "--end-no-unused-arguments" => no_unused = false,
@@ -1659,6 +1673,28 @@ impl Args {
             i += 1;
             if matches!(arg, "--start-no-unused-arguments" | "--end-no-unused-arguments") {
                 continue;
+            }
+            if direct {
+                match arg {
+                    "--no-default-config" => {
+                        a.clang_config.disabled = true;
+                        continue;
+                    }
+                    "--config" => {
+                        a.errors.push(ArgError::ClangConfigOption(arg.to_owned()));
+                        i += usize::from(i < argv.len());
+                        continue;
+                    }
+                    "-no-canonical-prefixes" => continue,
+                    _ if ["--config=", "--config-user-dir=", "--config-system-dir="]
+                        .iter()
+                        .any(|prefix| arg.starts_with(prefix)) =>
+                    {
+                        a.errors.push(ArgError::ClangConfigOption(arg.to_owned()));
+                        continue;
+                    }
+                    _ => {}
+                }
             }
             // `-Xclang <arg>`: kiln has no separate frontend command line;
             // the argument is parsed like any other. A separate value of a
@@ -1772,6 +1808,13 @@ impl Args {
                 if let Valued::Next = value {
                     i += 1;
                 }
+                if direct && !xclang && (arg == "-target" || arg.starts_with("--target=")) {
+                    a.clang_config.target = match value {
+                        Valued::Joined(v) => Some(v.to_owned()),
+                        Valued::Next if !forwarded[i - 1] => Some(argv[i - 1].clone()),
+                        _ => None,
+                    };
+                }
                 a.split_valued_arg(opt, value, argv.get(i - 1), xclang, &mut x);
                 a.pch.note_valued(opt, given, xclang, a.includes.len());
                 continue;
@@ -1862,6 +1905,7 @@ impl Args {
     /// `base`: `-working-directory` joined onto `base` (the option wins; a
     /// relative one is relative to `base`), else `base`.
     pub fn resolve_work_dir(&mut self, base: &kiln_source::WorkDir) {
+        self.command_directory = base.clone();
         self.work_dir = match &self.working_directory {
             Some(d) => base.resolve(std::path::Path::new(d)).unwrap_or_else(|_| base.clone()),
             None => base.clone(),

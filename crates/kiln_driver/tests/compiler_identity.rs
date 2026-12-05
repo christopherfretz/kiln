@@ -3,12 +3,16 @@ use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
+use kiln_diag::DiagId;
 use kiln_driver::args::{Args, DriverMode};
+use kiln_driver::clang_config::{ClangConfigAssessment, ClangConfigError};
 use kiln_driver::compiler_identity::{
     CompilerFamily, Evidence, Fact, UnknownReason, identify_compiler,
 };
 use kiln_driver::env::Environment;
+use kiln_driver::front_end::{FrontEndOptions, run_front_end};
 use kiln_driver::llvm::{LlvmInstall, Origin};
+use kiln_driver::{Io, SharedWriter, run_as};
 use kiln_source::WorkDir;
 
 struct Scratch(PathBuf);
@@ -49,15 +53,15 @@ fn u64_at(out: &mut [u8], at: usize, value: u64) {
 
 /// A synthetic ELF section table with the evidence contained in Debian's
 /// Clang executable. It deliberately has no code to run.
-fn clang_elf() -> Vec<u8> {
+fn clang_elf(major: u32) -> Vec<u8> {
     const NAMES: &[u8] = b"\0.shstrtab\0.dynstr\0.dynsym\0.dynamic\0";
     let mut strings = vec![0];
     let symbol = strings.len() as u32;
     strings.extend_from_slice(b"_Z10clang_mainiPPcRKN4llvm11ToolContextE\0");
     let clang_lib = strings.len() as u64;
-    strings.extend_from_slice(b"libclang-cpp.so.19.1\0");
+    strings.extend_from_slice(format!("libclang-cpp.so.{major}.1\0").as_bytes());
     let llvm_lib = strings.len() as u64;
-    strings.extend_from_slice(b"libLLVM.so.19.1\0");
+    strings.extend_from_slice(format!("libLLVM.so.{major}.1\0").as_bytes());
     let mut symbols = [0; 24];
     u32_at(&mut symbols, 0, symbol);
     symbols[4] = 0x12;
@@ -108,7 +112,7 @@ fn debian_symlinks_and_a_symlink_farm_resolve_to_the_same_installation() {
     fs::create_dir_all(&installed).unwrap();
     fs::create_dir(scratch.0.join("usr/bin")).unwrap();
     fs::create_dir(scratch.0.join("farm")).unwrap();
-    executable(&installed.join("clang"), &clang_elf());
+    executable(&installed.join("clang"), &clang_elf(19));
     symlink("clang", installed.join("clang++")).unwrap();
     symlink("../lib/llvm-19/bin/clang++", scratch.0.join("usr/bin/clang++-19")).unwrap();
     symlink("../usr/lib/llvm-19/bin/clang++", scratch.0.join("farm/clang++")).unwrap();
@@ -142,7 +146,7 @@ fn wrappers_and_missing_or_non_executable_paths_have_no_proven_family() {
         &scratch.0.join("clang++-99"),
         b"#!/bin/sh\necho should-not-run > ran\necho clang version 99.0.0\n",
     );
-    executable(&scratch.0.join("ccache"), &clang_elf());
+    executable(&scratch.0.join("ccache"), &clang_elf(19));
     symlink("ccache", scratch.0.join("clang")).unwrap();
     for name in ["clang++-99", "clang"] {
         let identity = identify_compiler(name, &cwd, &env, None);
@@ -153,7 +157,7 @@ fn wrappers_and_missing_or_non_executable_paths_have_no_proven_family() {
     assert!(!scratch.0.join("ran").exists());
     let missing = identify_compiler("clang++-19", &cwd, &env, None);
     assert_eq!(missing.family, Fact::Unknown(UnknownReason::NotFound));
-    fs::write(scratch.0.join("g++"), clang_elf()).unwrap();
+    fs::write(scratch.0.join("g++"), clang_elf(19)).unwrap();
     let no_exec = identify_compiler("g++", &cwd, &env, None);
     assert_eq!(no_exec.family, Fact::Unknown(UnknownReason::NotExecutable));
 }
@@ -162,14 +166,16 @@ fn wrappers_and_missing_or_non_executable_paths_have_no_proven_family() {
 fn system_clang_and_gcc_are_read_without_running_them() {
     let cwd = WorkDir::process();
     let env = Environment::fixed([] as [(&str, &str); 0]);
-    let clang = Path::new("/usr/bin/clang++-19");
-    let expected = PathBuf::from("/usr/lib/llvm-19/bin/clang");
-    if clang.canonicalize().ok().as_ref() == Some(&expected) {
-        let identity = identify_compiler("/usr/bin/clang++-19", &cwd, &env, None);
-        assert_eq!(identity.driver_real.value(), Some(&expected));
-        assert_eq!(identity.installed_dir.value().map(PathBuf::as_path), expected.parent());
-        assert_eq!(identity.compat_for_command(), Some(19));
-        assert_eq!(identity.llvm_major.value(), Some(&19));
+    for major in [19, 22] {
+        let clang = format!("/usr/bin/clang++-{major}");
+        let expected = PathBuf::from(format!("/usr/lib/llvm-{major}/bin/clang"));
+        if Path::new(&clang).canonicalize().ok().as_ref() == Some(&expected) {
+            let identity = identify_compiler(&clang, &cwd, &env, None);
+            assert_eq!(identity.driver_real.value(), Some(&expected));
+            assert_eq!(identity.installed_dir.value().map(PathBuf::as_path), expected.parent());
+            assert_eq!(identity.compat_for_command(), Some(major));
+            assert_eq!(identity.llvm_major.value(), Some(&major));
+        }
     }
     if Path::new("/usr/bin/gcc-14").is_file() {
         let identity = identify_compiler("/usr/bin/gcc-14", &cwd, &env, None);
@@ -177,4 +183,163 @@ fn system_clang_and_gcc_are_read_without_running_them() {
         assert_eq!(identity.major.value(), Some(&14));
         assert_eq!(identity.compat_for_command(), None);
     }
+}
+
+fn words(words: &[&str]) -> Vec<String> {
+    words.iter().map(|s| (*s).to_owned()).collect()
+}
+
+#[test]
+fn clang_config_search_follows_target_mode_and_invoked_suffix() {
+    for major in [16, 19, 22] {
+        let scratch = Scratch::new();
+        let installed = scratch.0.join("bin");
+        fs::create_dir(&installed).unwrap();
+        executable(&installed.join("clang"), &clang_elf(major));
+        symlink("clang", installed.join("clang-g++-19")).unwrap();
+        let cwd = WorkDir::at(&scratch.0).unwrap();
+        let args = |flags: &[&str]| {
+            let mut args = Args::parse_as("bin/clang-g++-19", &words(flags));
+            args.env = Environment::fixed([] as [(&str, &str); 0]);
+            args
+        };
+        let assess = |args: &Args| {
+            let identity = args.compiler_identity(&cwd, None);
+            args.clang_config_assessment(&identity).unwrap()
+        };
+        let assert_candidate = |args: &Args, name: Option<&str>| {
+            assert_eq!(
+                assess(args),
+                ClangConfigAssessment::InstalledDirOnly {
+                    directory: installed.clone(),
+                    candidate: name.map(|name| installed.join(name)),
+                },
+            );
+        };
+        let flags = args(&["--target=x86_64-linux-gnu"]);
+        fs::write(installed.join("aarch64-unknown-linux-gnu.cfg"), b"-DOTHER=1").unwrap();
+        fs::write(installed.join("clang.cfg"), b"-DC=1").unwrap();
+        assert_candidate(&flags, None);
+        let by_target = "x86_64-unknown-linux-gnu.cfg";
+        fs::write(installed.join(by_target), b"-DTARGET=1").unwrap();
+        assert_candidate(&flags, Some(by_target));
+        fs::write(installed.join("clang-g++.cfg"), b"-DSUFFIX=1").unwrap();
+        assert_candidate(&flags, Some("clang-g++.cfg"));
+        let by_suffix = "x86_64-unknown-linux-gnu-clang-g++.cfg";
+        fs::write(installed.join(by_suffix), b"-DCOMBINED_SUFFIX=1").unwrap();
+        assert_candidate(&flags, Some(by_suffix));
+        let by_mode = "x86_64-unknown-linux-gnu-clang++.cfg";
+        fs::write(installed.join(by_mode), b"-DCOMBINED_MODE=1").unwrap();
+        assert_candidate(&flags, Some(by_mode));
+        let gcc_mode = args(&["-target", "x86_64-linux-gnu", "--driver-mode=gcc"]);
+        assert_candidate(&gcc_mode, Some(by_suffix));
+        let by_gcc_mode = "x86_64-unknown-linux-gnu-clang.cfg";
+        fs::write(installed.join(by_gcc_mode), b"-DCOMBINED_GCC=1").unwrap();
+        assert_candidate(&gcc_mode, Some(by_gcc_mode));
+        assert_eq!(assess(&args(&["--no-default-config"])), ClangConfigAssessment::Disabled);
+        let mut env_disabled = args(&[]);
+        env_disabled.env = Environment::fixed([("CLANG_NO_DEFAULT_CONFIG", "1")]);
+        assert_eq!(assess(&env_disabled), ClangConfigAssessment::Disabled);
+    }
+}
+
+#[test]
+fn clang_config_unknown_target_and_earlier_compilers() {
+    let scratch = Scratch::new();
+    executable(&scratch.0.join("clang++"), &clang_elf(15));
+    let cwd = WorkDir::at(&scratch.0).unwrap();
+    let args = Args::parse_as("./clang++", &[]);
+    let path = scratch.0.join("aarch64-unknown-linux-gnu-clang++.cfg");
+    fs::write(&path, b"-DCONFIG=1").unwrap();
+    assert_eq!(
+        args.clang_config_assessment(&args.compiler_identity(&cwd, None)).unwrap(),
+        ClangConfigAssessment::NotApplicable,
+    );
+    executable(&scratch.0.join("clang++"), &clang_elf(22));
+    assert_eq!(
+        args.clang_config_assessment(&args.compiler_identity(&cwd, None)).unwrap(),
+        ClangConfigAssessment::InstalledDirOnly {
+            directory: scratch.0.clone(),
+            candidate: Some(path)
+        },
+    );
+    let mut injected = args;
+    injected.env = Environment::fixed([("CCC_OVERRIDE_OPTIONS", "+--config=example.cfg")]);
+    assert!(matches!(
+        injected.clang_config_assessment(&injected.compiler_identity(&cwd, None)),
+        Err(ClangConfigError::Environment("CCC_OVERRIDE_OPTIONS")),
+    ));
+}
+
+#[test]
+fn clang_config_refusal_precedes_compilation_on_the_library_and_cli_paths() {
+    let scratch = Scratch::new();
+    let installed = scratch.0.join("bin");
+    fs::create_dir(&installed).unwrap();
+    fs::create_dir(scratch.0.join("farm")).unwrap();
+    fs::create_dir(scratch.0.join("job")).unwrap();
+    executable(&installed.join("clang"), &clang_elf(19));
+    symlink("../bin/clang", scratch.0.join("farm/clang++")).unwrap();
+    fs::write(scratch.0.join("job/main.cc"), b"int main() { return 0; }").unwrap();
+    fs::write(scratch.0.join("farm/clang++.cfg"), b"-DSYMLINK_CONFIG").unwrap();
+    let opts = || {
+        let mut options = FrontEndOptions::default();
+        options.working_directory = Some(scratch.0.clone());
+        options.environment = Environment::fixed([("PATH", "farm")]);
+        options.own_thread = false;
+        options
+    };
+    let command = |more: &[&str]| {
+        [words(&["-fsyntax-only", "-working-directory", "job", "main.cc"]), words(more)].concat()
+    };
+    let run = |more: &[&str]| run_front_end("clang++", &command(more), opts(), |_| ()).unwrap();
+    let config = installed.join("clang++.cfg");
+    fs::create_dir(&config).unwrap();
+    let clean = run(&[]);
+    assert_eq!(clean.value, Some(()), "{clean:?}");
+    fs::remove_dir(&config).unwrap();
+    symlink("../farm/clang++.cfg", &config).unwrap();
+    for flags in [&[][..], &["-Xclang", "--no-default-config"], &["-Wp,--no-default-config"]] {
+        let refused = run(flags);
+        assert_eq!(refused.value, None);
+        assert_eq!(refused.driver_errors, 1);
+        let error = refused.first_error.unwrap();
+        assert_eq!(error.id, Some(DiagId::drv_clang_default_config));
+        assert_eq!(error.args, [config.to_str().unwrap()]);
+    }
+    assert_eq!(run(&["--no-default-config"]).value, Some(()));
+    fs::write(scratch.0.join("disable.rsp"), b"--no-default-config").unwrap();
+    assert_eq!(run(&["@disable.rsp"]).value, Some(()));
+
+    for flags in [
+        &["--config=other.cfg"][..],
+        &["--config", "other.cfg"],
+        &["--config-user-dir=other"],
+        &["--config-system-dir=other"],
+        &["-no-canonical-prefixes"],
+    ] {
+        let mut with_disabled = vec!["--no-default-config"];
+        with_disabled.extend_from_slice(flags);
+        let refused = run(&with_disabled);
+        assert_eq!(refused.value, None);
+        assert_eq!(refused.driver_errors, 1);
+        assert_eq!(refused.first_error.unwrap().id, Some(DiagId::drv_clang_config_option));
+    }
+
+    let cli = || Io {
+        stdout: Box::new(std::io::sink()),
+        stderr: SharedWriter::new(std::io::sink()),
+        stdin: Box::new(std::io::empty()),
+    };
+    let argv0 = scratch.0.join("farm/clang++");
+    assert_eq!(run_as(argv0.to_str().unwrap(), &words(&["--help"]), cli()), 1);
+    assert_eq!(
+        run_as(argv0.to_str().unwrap(), &words(&["--help", "--no-default-config"]), cli()),
+        0,
+    );
+    let source = scratch.0.join("job/main.cc");
+    let mut scan = words(&["--", argv0.to_str().unwrap(), "-c", source.to_str().unwrap()]);
+    assert_eq!(run_as("kiln-scan-deps", &scan, cli()), 1);
+    scan.push("--no-default-config".to_owned());
+    assert_eq!(run_as("kiln-scan-deps", &scan, cli()), 0);
 }

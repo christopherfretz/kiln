@@ -14,6 +14,7 @@ mod aarch64_levels;
 pub mod args;
 pub mod backend_hook;
 mod cdb;
+pub mod clang_config;
 pub mod codegen_cmd;
 pub mod compiler_identity;
 pub use codegen_cmd::visibility_options;
@@ -234,6 +235,9 @@ pub(crate) fn emit_arg_error(e: &ArgError, engine: &DiagEngine<'_>) {
             .note(DiagId::drv_verify_prefix_spelling, Span::INVALID),
         ArgError::UnsupportedValue(o, v) => {
             Diag::new(DiagId::drv_unsupported_option_argument, Span::INVALID).arg(o).arg(v)
+        }
+        ArgError::ClangConfigOption(option) => {
+            Diag::new(DiagId::drv_clang_config_option, Span::INVALID).arg(option)
         }
         ArgError::UnsupportedForTarget(o, t) => {
             Diag::new(DiagId::drv_unsupported_opt_for_target, Span::INVALID).arg(o).arg(t)
@@ -1085,6 +1089,10 @@ pub fn run_as(argv0: &str, command_line: &[String], mut io: Io) -> i32 {
     let dsm = SourceManager::new();
     let drv =
         make_engine(&dsm, &driver_options(&diag_opts), io.stderr.clone(), Some(&args.program));
+    if clang_config::refuse(&args, &drv) {
+        drv.flush();
+        return 1;
+    }
     command_line_checks(&args, &drv);
     let tc = toolchain_of(&args, &drv);
     pch_snapshot::phase("toolchain");

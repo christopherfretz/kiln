@@ -987,6 +987,11 @@ pub(crate) fn prepare<R>(
     let diag_opts = crate::diag_options(args);
     let dsm = SourceManager::new();
     let drv = engines.make(&dsm, &crate::driver_options(&diag_opts), Some(&args.program));
+    if crate::clang_config::refuse(args, &drv) {
+        drv.flush();
+        engines.done(&drv);
+        return None;
+    }
     crate::command_line_checks(args, &drv);
     let tc = crate::toolchain_of(args, &drv);
     crate::toolchain_checks(args, &tc, &drv);

@@ -8,6 +8,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4488)
+
+- Refuse compile commands when their proven Clang installation can supply an
+  unsupported default configuration. Honor `--no-default-config` and diagnose
+  explicit configuration overrides.
+
 ### Added (WP-4485)
 
 - Expose the filesystem identity of a compile command's compiler to driver
