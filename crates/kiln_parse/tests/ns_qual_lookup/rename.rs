@@ -480,3 +480,249 @@ fn inline_opening_must_precede_plain_wrappers_and_reopenings() {
     assert_eq!(view.rename_report().unwrap().merges.len(), 1);
     assert_eq!(view.resolve_ns_path(root, &[u.sym("llvm")]).unwrap(), None);
 }
+
+#[test]
+fn reports_range_structured_binding_and_defaulted_comparison_adl() {
+    use kiln_ast::written_refs::TokenLessRole::{DefaultedCmpMember, Get, RangeBegin, RangeEnd};
+
+    let u = parse(
+        "namespace fallback {
+           struct Base {};
+           constexpr int first[] = {1};
+           constexpr const int* begin(const Base&) { return first; }
+           constexpr const int* end(const Base&) { return first + 1; }
+           template<unsigned I> constexpr int get(const Base&) { return 1; }
+           constexpr bool operator==(const Base&, const Base&) { return true; }
+         }
+         namespace mason { struct S : fallback::Base {}; }
+         namespace llvm {
+           constexpr int second[] = {2};
+           constexpr const int* begin(const mason::S&) { return second; }
+           constexpr const int* end(const mason::S&) { return second + 1; }
+           template<unsigned I> constexpr int get(const mason::S&) { return 2; }
+           constexpr bool operator==(const mason::S&, const mason::S&) { return false; }
+         }
+         namespace std {
+           template<class T> struct tuple_size;
+           template<unsigned, class T> struct tuple_element;
+           template<> struct tuple_size<mason::S> { static constexpr int value = 1; };
+           template<> struct tuple_element<0, mason::S> { using type = int; };
+         }
+         namespace mason { struct C { S s; constexpr bool operator==(const C&) const = default; }; }
+         constexpr int loop() { int sum = 0; for (int n : mason::S{}) sum += n; return sum; }
+         constexpr int binding() { auto [v] = mason::S{}; return v; }
+         constexpr int unaffected() {
+           int sum = 0; for (int n : fallback::Base{}) sum += n; return sum;
+         }
+         static_assert(loop() == 1);
+         static_assert(binding() == 1);
+         static_assert(unaffected() == 1);
+         static_assert(mason::C{} == mason::C{});",
+    );
+    let path = [u.sym("mason")];
+    let cf = NsCounterfactual { rename_ns: &[(u.ns("llvm"), &path)], ..Default::default() };
+    let report = analyze_ns_rename(&u.ast, &u.sm, &cf).unwrap();
+    let mut roles = report.unverified_token_less.iter().map(|row| row.role).collect::<Vec<_>>();
+    roles.sort_unstable();
+    assert_eq!(roles, [RangeBegin, RangeEnd, Get, DefaultedCmpMember], "{report:?}");
+    for row in report.unverified_token_less {
+        assert_eq!(row.index, 0);
+        assert_ne!(row.holder, Some(u.decl("", "unaffected")));
+        let set = u.ast.written_refs.token_less_adl_set(&row).expect("original ADL set");
+        assert!(set.namespaces().contains(&u.ns("mason")));
+    }
+    assert!(report.collisions.is_empty(), "{:?}", report.collisions);
+}
+
+#[test]
+fn rejects_incompatible_function_redeclaration_details() {
+    use kiln_ast::NsMergeConflictKind::{CompatibleRedeclaration, Conflict, Unverified};
+
+    let u = parse(
+        "namespace mason {
+           int repeated_default(int = 1);
+           constexpr int mismatched();
+           consteval int immediate();
+           void must_be_noreturn();
+           void deleted();
+           int late_inline() { return 1; }
+           [[noreturn]] void early_noreturn();
+           inline int early_inline() { return 1; }
+           int add_default(int);
+           auto deduced() { return 1; }
+         }
+         namespace llvm {
+           int repeated_default(int = 1);
+           int mismatched();
+           constexpr int immediate();
+           [[noreturn]] void must_be_noreturn();
+           void deleted() = delete;
+           inline int late_inline();
+           void early_noreturn();
+           int early_inline();
+           int add_default(int = 1);
+           int deduced();
+         }",
+    );
+    let path = [u.sym("mason")];
+    let cf = NsCounterfactual { rename_ns: &[(u.ns("llvm"), &path)], ..Default::default() };
+    let report = analyze_ns_rename(&u.ast, &u.sm, &cf).unwrap();
+    let actual = report.collisions.iter().map(|c| (c.name, c.kind)).collect::<Vec<_>>();
+    let expected = [
+        (u.id("repeated_default"), Conflict),
+        (u.id("mismatched"), Conflict),
+        (u.id("immediate"), Conflict),
+        (u.id("must_be_noreturn"), Conflict),
+        (u.id("deleted"), Conflict),
+        (u.id("late_inline"), Conflict),
+        (u.id("early_noreturn"), CompatibleRedeclaration),
+        (u.id("early_inline"), CompatibleRedeclaration),
+        (u.id("add_default"), CompatibleRedeclaration),
+        (u.id("deduced"), Unverified),
+    ];
+    assert_eq!(actual, expected, "{report:?}");
+}
+
+#[test]
+fn compares_block_scope_declarations_in_their_merged_target_namespace() {
+    use kiln_ast::NsMergeConflictKind::{CompatibleRedeclaration, Conflict};
+
+    let u = parse(
+        "namespace mason {
+           int object;
+           int kind_difference;
+           void return_type(int);
+           void same_type(int);
+           void first() { extern int only_in_blocks; }
+         }
+         namespace llvm {
+           void inside() {
+             extern double object;
+             void kind_difference();
+             int return_type(int);
+             void same_type(int);
+             extern double only_in_blocks;
+             int local_only;
+           }
+           int local_only;
+         }",
+    );
+    let path = [u.sym("mason")];
+    let cf = NsCounterfactual { rename_ns: &[(u.ns("llvm"), &path)], ..Default::default() };
+    let report = analyze_ns_rename(&u.ast, &u.sm, &cf).unwrap();
+    let actual = report.collisions.iter().map(|c| (c.name, c.kind)).collect::<Vec<_>>();
+    assert_eq!(
+        actual,
+        [
+            (u.id("object"), Conflict),
+            (u.id("kind_difference"), Conflict),
+            (u.id("return_type"), Conflict),
+            (u.id("same_type"), CompatibleRedeclaration),
+            (u.id("only_in_blocks"), Conflict),
+        ],
+        "{report:?}"
+    );
+    for collision in report.collisions {
+        assert!(collision.declarations.into_iter().any(|d| u.ast.is_block_scope_extern(d)));
+    }
+}
+
+#[test]
+fn separates_overload_signatures_and_detects_parameters_whose_tags_merge() {
+    use kiln_ast::NsMergeConflictKind::{CompatibleRedeclaration, Conflict};
+
+    let u = parse(
+        "struct A { int a; };
+         struct B { int b; };
+         template<class T> concept Wide = sizeof(T) > 1;
+         template<class T> concept More = Wide<T> && sizeof(T) > 2;
+         namespace mason {
+           int* begin(const A&);
+           int* end(const A&);
+           A operator co_await(A);
+           template<class T> auto returns(T t) -> decltype(t.a);
+           template<Wide T> int constraints(T);
+           template<class T> int head(T);
+           struct Same;
+           int formerly_distinct(Same*) { return 1; }
+         }
+         namespace llvm {
+           int* begin(const B&);
+           int* end(const B&);
+           B operator co_await(B);
+           template<class T> auto returns(T t) -> decltype(t.b);
+           template<More T> int constraints(T);
+           template<class T, int N = 0> int head(T);
+           struct Same;
+           int formerly_distinct(Same*) { return 2; }
+         }",
+    );
+    let path = [u.sym("mason")];
+    let cf = NsCounterfactual { rename_ns: &[(u.ns("llvm"), &path)], ..Default::default() };
+    let report = analyze_ns_rename(&u.ast, &u.sm, &cf).unwrap();
+    let actual = report.collisions.iter().map(|c| (c.name, c.kind)).collect::<Vec<_>>();
+    assert_eq!(
+        actual,
+        [(u.id("Same"), CompatibleRedeclaration), (u.id("formerly_distinct"), Conflict),],
+        "{report:?}"
+    );
+}
+
+#[test]
+fn wraps_nested_openings_below_their_original_lexical_parent() {
+    let u = parse(
+        "namespace llvm {
+           namespace yaml { int early; }
+           namespace mason { namespace yaml { int existing; } }
+         }
+         namespace llvm::yaml { int later; }",
+    );
+    let yaml = u.ns("llvm::yaml");
+    let existing = u.ns("llvm::mason::yaml");
+    let target = [u.sym("llvm"), u.sym("mason"), u.sym("yaml")];
+    let cf = NsCounterfactual { rename_ns: &[(yaml, &target)], ..Default::default() };
+    let view = NamespaceLookupAt::new(&u.ast, &u.sm, &cf).unwrap();
+    let root = NsRef::Real(u.ast.tu);
+    assert_eq!(view.resolve_ns_path(root, &target).unwrap(), Some(NsRef::Real(existing)));
+    assert_eq!(view.resolve_ns_path(root, &[target[0], target[2]]).unwrap(), None);
+    for (name, owner) in
+        [("early", "llvm::yaml"), ("later", "llvm::yaml"), ("existing", "llvm::mason::yaml")]
+    {
+        let rows = view.lookup_in_namespace(NsRef::Real(existing), u.id(name)).unwrap();
+        assert_eq!(rows.decls().collect::<Vec<_>>(), [u.decl(owner, name)]);
+    }
+    let report = view.rename_report().unwrap();
+    assert_eq!(report.merges.len(), 2, "{report:?}");
+    assert!(report.merges.iter().any(|m| m.namespace == NsRef::Real(existing)));
+    assert!(!report.merges.iter().any(|m| m.namespace == NsRef::Real(u.ns("llvm"))));
+}
+
+#[test]
+fn warm_path_lookup_ignores_unrelated_namespace_children() {
+    use kiln_ast::ns_lookup::view_steps;
+    use std::fmt::Write;
+
+    let work = |count| {
+        let mut source =
+            String::from("namespace llvm::yaml { int a; } namespace mason::yaml { int b; }");
+        for i in 0..count {
+            writeln!(source, "namespace unrelated_{i} {{}}").unwrap();
+        }
+        let u = parse(&source);
+        let target = [u.sym("mason"), u.sym("yaml")];
+        let cf =
+            NsCounterfactual { rename_ns: &[(u.ns("llvm"), &target[..1])], ..Default::default() };
+        let view = NamespaceLookupAt::new(&u.ast, &u.sm, &cf).unwrap();
+        let root = NsRef::Real(u.ast.tu);
+        let yaml = Some(NsRef::Real(u.ns("mason::yaml")));
+        assert_eq!(view.resolve_ns_path(root, &target).unwrap(), yaml);
+        view_steps();
+        for _ in 0..20 {
+            assert_eq!(view.resolve_ns_path(root, &target).unwrap(), yaml);
+        }
+        view_steps()
+    };
+    let small = work(8);
+    assert!(small > 0);
+    assert_eq!(work(4_000), small);
+}
