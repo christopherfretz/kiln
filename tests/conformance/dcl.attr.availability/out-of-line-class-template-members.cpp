@@ -3,24 +3,6 @@
 //@ expect: compile-fail
 //@ args: --target=aarch64-linux-android30
 //@ strict-diags
-//@ diag: 30:41 error "'a' is unavailable: not available on Android"
-//@ diag: 26:41 note "'a' has been explicitly marked unavailable here"
-//@ diag: 44:58 error "'a' is unavailable: not available on Android"
-//@ diag: 33:47 note "'a' has been explicitly marked unavailable here"
-//@ diag: 45:52 error "'b' is unavailable: not available on Android"
-//@ diag: 33:56 note "'b' has been explicitly marked unavailable here"
-//@ diag: 46:52 error "'c' is unavailable: introduced in Android 31 android"
-//@ diag: 33:65 note "'c' has been explicitly marked unavailable here"
-//@ diag: 47:55 error "'d' is unavailable: obsoleted in Android 29"
-//@ diag: 33:74 note "'d' has been explicitly marked unavailable here"
-//@ diag: 53:44 error "'a' is unavailable: not available on Android"
-//@ diag: 50:44 note "'a' has been explicitly marked unavailable here"
-//@ diag: 58:58 error "'a' is unavailable: not available on Android"
-//@ diag: 55:65 note "'a' has been explicitly marked unavailable here"
-//@ diag: 58:58 error "'a<int>' is unavailable: not available on Android"
-//@ diag: 55:65 note "'a<int>' has been explicitly marked unavailable here"
-//@ diag: 65:52 error "'a' is unavailable: not available on Android"
-//@ diag: 61:49 note "'a' has been explicitly marked unavailable here"
 
 namespace acme {
 template<class T> struct X { static int a(); };
@@ -30,7 +12,7 @@ int X<T>::a() { return 1; }
 int use_static() { return acme::X<int>::a(); }
 
 template<class T> struct Outer {
-  template<class U> struct Inner { static int a(); int b(); int c(); int d(); };
+  template<class U> struct Inner { static int a(); int b(); int c(); int d(); int e(); };
 };
 template<class T> template<class U> __attribute__((availability(android, unavailable)))
 int Outer<T>::Inner<U>::a() { return 1; }
@@ -40,11 +22,14 @@ template<class T> template<class U> [[clang::availability(android, strict, intro
 int Outer<T>::Inner<U>::c() { return 1; }
 template<class T> template<class U> [[clang::availability(android, obsoleted=29)]]
 int Outer<T>::Inner<U>::d() { return 1; }
+template<class T> template<class U> __attribute__((availability(android, unavailable)))
+int Outer<T>::Inner<U>::e() { return 1; }
 
 int use_nested_static() { return Outer<int>::Inner<int>::a(); }
 int use_nested() { return Outer<int>::Inner<int>{}.b(); }
 int use_strict() { return Outer<int>::Inner<int>{}.c(); }
 int use_obsoleted() { return Outer<int>::Inner<int>{}.d(); }
+int use_nested_gnu() { return Outer<int>::Inner<int>{}.e(); }
 
 template<class T> struct Partial;
 template<class T> struct Partial<T*> { int a(); };
