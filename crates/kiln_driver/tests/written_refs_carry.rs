@@ -4075,7 +4075,12 @@ fn partial_satisfaction_delegations_survive_pch() {
     let body = concat!(
         include_str!("../../../tests/conformance/written_refs/subst-partial-satisfaction.cpp"),
         "\ntemplate<class T> concept Short = false && requires { f(mk<T>()); };\n",
-        "static_assert(!Short<n1::A>);\n"
+        "static_assert(!Short<n1::A>);\n",
+        "namespace defaults {\n",
+        include_str!(
+            "../../../tests/conformance/written_refs/subst-partial-satisfaction-defaults.cpp"
+        ),
+        "}\n",
     );
     std::fs::write(dir.join("h.h"), body).unwrap();
     std::fs::write(dir.join("use.cpp"), "").unwrap();
@@ -4120,6 +4125,18 @@ fn partial_satisfaction_delegations_survive_pch() {
         assert_eq!(checked, 2);
         let (short, _) = refs.subst_keys().find(|(_, k)| named(k.template, "Short")).unwrap();
         assert_eq!(refs.subst_root(short)[1].short_circuited_lookups(), 2);
+        for name in ["TypeCaller", "ValueCaller", "Nested"] {
+            let (_, owner) = refs.subst_keys().find(|(_, k)| named(k.template, name)).unwrap();
+            assert_eq!(owner.unaccounted(), Some(1), "{name}");
+        }
+        let (caller, _) =
+            refs.subst_keys().find(|(_, k)| named(k.template, "NestedCaller")).unwrap();
+        let [delegation] = refs.subst_delegations(caller) else {
+            panic!("one delegation to Nested");
+        };
+        assert!(named(delegation.template, "Nested"));
+        let target = refs.subst_delegation_key(*delegation).unwrap();
+        assert_eq!(refs.subst_key(target).unaccounted(), Some(1));
     };
 
     let common = [

@@ -9968,6 +9968,11 @@ declaration of the checked entity and the canonical displayed arguments.
 For a partly failed concept-id mapping, each failed parameter has a null
 argument slot, including a pack whose mapping failed. The key records the
 remaining check and the calling key delegates to that identity (WP-4509).
+When a default is substituted after an earlier argument failed, the
+calling key records an unaccounted lookup gap. The default can look up
+names in the mapped concept's frame before its Satisfaction key opens.
+The gap stays on the key that maps the concept-id, including a nested
+concept, and the ordinary specialization rows still record its lookups.
 For a non-trivial check, an unavailable target or target account makes
 the delegation unlinked.
 Checks with dependent levels or a translation-unit entity are outside this
@@ -10187,7 +10192,7 @@ Where each kind's scope opens and closes:
 | kind | open | completed |
 |---|---|---|
 | `PartialMatch` | after the deduced arguments are set in `deduce_partial` (`templ/order.rs`), before `check_deduced_template_template_args`, `check_deduced_partial_nttp_types`, and `partial_args_match` | the deduced template-template parameter checks, non-type parameter type checks, and substituted arguments match the specialization's with no substitution failure, and the partial's constraints are satisfied |
-| `Satisfaction` | after the check's arguments are set in `satisfy` (`templ/concepts/sat.rs`), including concrete partial mappings | the check produced an answer, satisfied or not |
+| `Satisfaction` | after the check's arguments are set in `satisfy` (`templ/concepts/sat.rs`), including concrete partial mappings. Checks with dependent levels, translation-unit and requires-expression body entities, or unexpanded packs in the displayed arguments open no key | the check produced an answer, satisfied or not |
 | `DefaultArg` | in `default_template_arg_in` (`templ/args.rs`), for a non-trivial dependent default with concrete prior arguments in a class, variable or alias template, or for an existing delegation | substituted and converted |
 | `Alias` | after the alias template's frame is pushed in `alias_template_type` (`templ/class.rs`), arguments not dependent | the type-id substituted |
 

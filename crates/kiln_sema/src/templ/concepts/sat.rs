@@ -1133,6 +1133,12 @@ impl Sema<'_, '_> {
                     args.push(TemplateArg::NULL);
                     continue;
                 }
+                if mask != 0 {
+                    // The default is substituted in the mapped concept's
+                    // frame, outside the caller's lookup scope. Keep the
+                    // caller incomplete until that substitution has a key.
+                    self.note_key_scope_miss();
+                }
                 let prior = args.clone();
                 self.in_sfinae(FrameKind::ConstraintSubstitution, c, None, at, |s| {
                     s.default_template_arg(c, depth, p, def, at, &prior).ok()

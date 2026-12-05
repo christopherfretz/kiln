@@ -12,7 +12,9 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 - Keep delegated written-reference evidence when only part of a concept-id
   argument mapping fails. The caller records the result of the delegated
-  check, and the census reports dependent names in skipped constraint arms.
+  check and reports a coverage gap when a default is substituted after an
+  earlier argument failed. The census reports dependent names in skipped
+  constraint arms.
 
 ### Fixed (WP-4483)
 
