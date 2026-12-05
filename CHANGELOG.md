@@ -8,6 +8,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4631)
+
+- Store deduced vector bounds, `_BitInt` widths and address-space
+  arguments with the non-type parameter's substituted type. Deduced
+  and explicit calls now use the same function template specialization.
+
 ### Fixed (WP-4591)
 
 - Convert a deduced function template array bound to the non-type

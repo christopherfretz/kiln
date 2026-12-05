@@ -743,8 +743,10 @@ const VERSIONED: u32 = u32::MAX;
 /// specialization matching (WP-4563). Version 9 also requires the
 /// substituted type check for deduced array bounds (WP-4562).
 /// Version 10 requires conversion of array-bound template arguments (WP-4591).
-const VERSION: u32 = 10;
-const NTTP_DEDUCTION_VERSION: u32 = 10;
+/// Version 11 extends the conversion to vector bounds, `_BitInt` widths
+/// and address-space arguments (WP-4631).
+const VERSION: u32 = 11;
+const NTTP_DEDUCTION_VERSION: u32 = 11;
 
 fn put_u32(out: &mut Vec<u8>, v: u32) {
     out.extend_from_slice(&v.to_le_bytes());

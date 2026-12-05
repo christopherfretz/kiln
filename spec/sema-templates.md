@@ -6686,6 +6686,11 @@ each element is checked against its own substituted type (WP-4562,
 `tests/conformance/temp.deduct.type/dependent-array-bound-narrowing.cpp`).
 A representable array bound is converted to that type before using the
 argument in constraints, the specialization's signature or its body.
+Function deduction also converts a representable GNU or extended vector
+bound, `_BitInt` width or address-space argument to the substituted
+parameter type before forming the specialization (WP-4631).
+A call can deduce the type from another parameter in either argument
+order. That call and the explicit template-id then share a specialization.
 When a C++17 or later partial specialization deduces an otherwise
 undeduced type parameter from an array bound alone, the type is
 `std::size_t` ([temp.deduct.type]/14, WP-4591).

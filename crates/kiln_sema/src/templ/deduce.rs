@@ -132,7 +132,7 @@ pub(crate) struct DeferredNttpType {
     pub(crate) ty: QualType,
 }
 
-/// A bound to check for narrowing once its parameter's type is known.
+/// A bound to check and convert once its parameter's type is known.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct DeferredNttpBound {
     pub(crate) param: u16,
