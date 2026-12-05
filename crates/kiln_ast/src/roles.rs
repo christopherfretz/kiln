@@ -830,7 +830,12 @@ pub static ATTR_ROLES: &[AttrRoles] = {
         // (`IDENT_ARG`); the check pushes a new node with the value.
         atf(K::VISIBILITY, VIS_A, VIS_B, &[bit("IDENT_ARG", 2)]),
         at(K::SECTION, Role::Opt(&Role::StringLit), Z),
-        at(K::FORMAT, v("archetype (0 printf)"), v("F | A << 16, one-based argument indices")),
+        atf(
+            K::FORMAT,
+            v("archetype (0 printf)"),
+            v("F | A << 16, one-based argument indices"),
+            &[bit("WRITTEN_PARAMETER_INDICES", 5)],
+        ),
         at(K::CONST, Z, Z),
         at(K::PURE, Z, Z),
         at(K::COLD, Z, Z),
@@ -876,8 +881,8 @@ pub static ATTR_ROLES: &[AttrRoles] = {
         at(K::EXT_VECTOR_TYPE, E, Z),
         at(K::MALLOC, Z, Z),
         // `IntegerLiteral`s: the one-based parameter indices.
-        at(K::ALLOC_SIZE, E, OE),
-        at(K::ALLOC_ALIGN, E, Z),
+        atf(K::ALLOC_SIZE, E, OE, &[bit("WRITTEN_PARAMETER_INDICES", 5)]),
+        atf(K::ALLOC_ALIGN, E, Z, &[bit("WRITTEN_PARAMETER_INDICES", 5)]),
         at(K::USING_IF_EXISTS, Z, Z),
         at(K::HOT, Z, Z),
         at(K::FLAG_ENUM, Z, Z),
@@ -888,7 +893,7 @@ pub static ATTR_ROLES: &[AttrRoles] = {
         at(K::NAKED, Z, Z),
         at(K::MAY_ALIAS, Z, Z),
         // `IntegerLiteral`s: the one-based parameter indices; empty: all.
-        at(K::NONNULL, EL, Z),
+        atf(K::NONNULL, EL, Z, &[bit("WRITTEN_PARAMETER_INDICES", 5)]),
         at(K::RETURNS_NONNULL, Z, Z),
         at(K::INIT_PRIORITY, v("priority"), Z),
         at(K::LOOP_HINT, OE, v("attr::LoopHint::pack: option | state << 8 | spelling << 16")),
