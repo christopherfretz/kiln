@@ -3104,7 +3104,13 @@ instantiation unless stated.
   permitted on a friend template" at each defaulted parameter (its name,
   or the `=` when unnamed); the default no longer counts for the
   redeclaration rules. The class template check applies in dependent
-  contexts in both compatibility modes (WP-4577). Clang 19 and 22
+  contexts in both compatibility modes (WP-4577). WP-4603 also checks
+  the written heads when a dependent qualified friend is ignored. A
+  known member class template reached through the primary’s injected
+  specialization receives no unsupported-friend warning. For a nested
+  member template qualifier such as `Host<T>::template Mid<U>::`, each
+  consumed head uses the member-of-a-class-template diagnostic (WP-4605).
+  Clang 19 and 22
   accept a new default on an unqualified friend class template inside a
   class template. They diagnose a repeated default when the friend is
   instantiated. GCC 16.1 diagnoses the unqualified default.

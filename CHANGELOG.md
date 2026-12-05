@@ -8,6 +8,13 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4603, WP-4605)
+
+- Check defaults in dependent qualified friend class template heads even
+  when the qualifier cannot be bound. Apply the member diagnostic to heads
+  used by a nested class template qualifier and warn only for unsupported
+  qualifier cases.
+
 ### Fixed (WP-4577)
 
 - Diagnose default template arguments on friend class templates inside class

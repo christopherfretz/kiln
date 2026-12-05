@@ -2092,7 +2092,7 @@ impl Sema<'_, '_> {
         {
             return Some(fd);
         }
-        if owned.is_none() && self.ignore_dependent_friend_class_template(ds, base, loc) {
+        if owned.is_none() && self.ignore_dependent_friend_class_template(ds, base, record, loc) {
             return None;
         }
         let target = FriendTarget::Type { ty: base, owned_tag: owned };

@@ -10,7 +10,7 @@
 //@ diag: 19:36 error "default template argument not permitted on a friend template"
 //@ diag: 22:21 error "default template argument not permitted on a friend template"
 //@ diag: 28:19 error "default template argument not permitted on a friend template"
-//@ diag: 28:51 warning "for friend template declaration is not supported; ignoring this friend declaration"
+// The qualified member's declaration context is known, so it gives no warning.
 template<class> struct Model;
 namespace N { template<class T> struct Q; }
 template<class T> struct X {
