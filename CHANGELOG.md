@@ -8,6 +8,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4542)
+
+- Build multidimensional array declarators in time proportional to their
+  number of constant dimensions. Size and alignment checks preserve each
+  written bound and the array's element type.
+
 ### Added (WP-4516, WP-4517)
 
 - The driver exposes `used_but_undefined` and

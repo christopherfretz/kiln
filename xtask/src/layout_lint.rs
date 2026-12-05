@@ -11,7 +11,7 @@
 //! - `ensure_layout(` (other than `query_ensure_layout(` and trait method `fn ensure_layout(`)
 //! - `type_size_align(` (other than `query_type_size_align(` / `query_type_size_align_ref(`)
 //! - `record_layout(` (other than `query_record_layout_direct(` / `ensure_record_layout(`)
-//! - `array_layout(` / `kiln_abi::Layouter` / `Layouter::`
+//! - `array_layout(` / `constant_array_layout(` / `kiln_abi::Layouter` / `Layouter::`
 //! - `kiln_abi::layout::` (`decl_align`, `decl_max_align`, `compat::*`, imports)
 //! - `.layouts.get` (direct reads of `Ast::layouts`, including `get_or_*`)
 
@@ -153,6 +153,11 @@ fn scan_file(rel: &str, src: &str) -> Vec<String> {
         if line.contains("kiln_abi::array_layout") || has_standalone_call(line, "array_layout") {
             hit("array_layout");
         }
+        if line.contains("kiln_abi::constant_array_layout")
+            || has_standalone_call(line, "constant_array_layout")
+        {
+            hit("constant_array_layout");
+        }
         if line.contains("kiln_abi::Layouter") || line.contains("Layouter::") {
             hit("Layouter");
         }
@@ -214,6 +219,7 @@ fn unauthorized(s: &mut Sema<'_, '_>, ty: QualType, d: DeclId) {
     let _ = kiln_abi::ensure_layout(&mut s.ast, d, &s.abi);
     let _ = ensure_layout(&mut s.ast, d, &s.abi);
     let _ = kiln_abi::type_size_align(&s.ast, ty, &s.abi);
+    let _ = kiln_abi::constant_array_layout(&s.ast, ty, 2, 3, &s.abi);
     let _ = kiln_abi::record_layout(&s.ast, d, &s.abi);
     let _ = s.ast.layouts.get(d);
     let _ = kiln_abi::Layouter::new(&s.ast, &s.abi);
@@ -227,16 +233,17 @@ fn ignored_in_unit_tests(ast: &Ast, d: DeclId) {
     let findings = scan_file("crates/kiln_sema/src/rogue_caller.rs", fixture);
     assert_eq!(
         findings.len(),
-        8,
-        "expected exactly 8 unauthorized layout bypass findings, got:\n{}",
+        9,
+        "expected exactly 9 unauthorized layout bypass findings, got:\n{}",
         findings.join("\n")
     );
     assert!(findings[0].contains("target::size_align"), "{findings:#?}");
     assert!(findings[1].contains("ensure_layout"), "{findings:#?}");
     assert!(findings[2].contains("ensure_layout"), "{findings:#?}");
     assert!(findings[3].contains("type_size_align"), "{findings:#?}");
-    assert!(findings[4].contains("record_layout"), "{findings:#?}");
-    assert!(findings[5].contains(".layouts.get"), "{findings:#?}");
-    assert!(findings[6].contains("Layouter"), "{findings:#?}");
-    assert!(findings[7].contains("kiln_abi::layout::*"), "{findings:#?}");
+    assert!(findings[4].contains("constant_array_layout"), "{findings:#?}");
+    assert!(findings[5].contains("record_layout"), "{findings:#?}");
+    assert!(findings[6].contains(".layouts.get"), "{findings:#?}");
+    assert!(findings[7].contains("Layouter"), "{findings:#?}");
+    assert!(findings[8].contains("kiln_abi::layout::*"), "{findings:#?}");
 }

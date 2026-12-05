@@ -1726,6 +1726,11 @@ Redeclaration and linkage rules:
   `alignof(E)` was 1 while the layout used 8; WP-1604). Tests:
   `dcl.array/over-aligned-enum{,-element-errors}.cpp`,
   `tests/c/dcl/over-aligned-enum.c`.
+  While forming consecutive constant array dimensions, the declarator
+  keeps the written element type and the dimension counts (WP-4542).
+  Size and alignment checks use this information through the layout
+  query, in the same order as each bound is checked. The compiler retains
+  every array type and bound for type identity and source tools.
 
 ### 4.3 Functions
 - `act_on_start_function` and `act_on_finish_function` bracket a body.

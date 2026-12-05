@@ -4,6 +4,7 @@
 //! attributes.
 
 use crate::class::SpecialKind;
+use crate::layout::ArrayDimensions;
 use kiln_ast::attr::{AttrKind, AttrNode, AttrSyntax};
 use kiln_ast::decl::{
     Access, ConstexprKind, DeclFlags, DeclKind, DeclMisc, Defaulted, DefinitionBits, EnumData,
@@ -2112,6 +2113,7 @@ impl Sema<'_, '_> {
             self.pending_chunk_loc = Self::inner_chunk_loc(d);
         }
         let mut prev_ref = false;
+        let mut array_dimensions = None;
         let recover = std::mem::take(&mut self.declarator_int_recovery);
         let declares_fn = std::mem::take(&mut self.declarator_declares_fn)
             && matches!(
@@ -2279,6 +2281,11 @@ impl Sema<'_, '_> {
                 }
                 Chunk::Array { size, loc } => {
                     prev_ref = false;
+                    // Paren-space and other intervening chunks may change the
+                    // element type. Use the accumulated bounds only on the
+                    // exact array type just built.
+                    let dimensions =
+                        array_dimensions.filter(|&(array, _)| array == ty).map(|(_, d)| d);
                     // clang `BuildArrayType`: in C++ an array of `void`
                     // has an incomplete element type ([dcl.array]/1).
                     if t.is_void(ty) {
@@ -2337,7 +2344,7 @@ impl Sema<'_, '_> {
                     // are contiguous, so an over-aligned typedef element
                     // whose size is not a multiple of its alignment is an
                     // error (WP-1595), and the declarator is invalid.
-                    if self.check_array_element_alignment(ty, *loc) {
+                    if self.check_declarator_array_alignment(ty, *loc, dimensions) {
                         fail!();
                     }
                     ty = match size {
@@ -2388,7 +2395,9 @@ impl Sema<'_, '_> {
                             // clang `BuildArrayType`: more than the
                             // maximum object size, before anything is laid
                             // out ([dcl.array]/1, [intro.memory]; WP-1456).
-                            Some(Ok((n, _))) if self.array_too_large(n, ty) => {
+                            Some(Ok((n, _)))
+                                if self.declarator_array_too_large(n, ty, dimensions) =>
+                            {
                                 let l = self.begin_loc(*e);
                                 let msg = self
                                     .diag(DiagId::sema_array_too_large, l)
@@ -2406,6 +2415,16 @@ impl Sema<'_, '_> {
                             }
                             None => fail!(),
                         },
+                    };
+                    array_dimensions = match self.ast.types.view(ty.ty()) {
+                        TypeView::ConstantArray(a) => Some((
+                            ty,
+                            dimensions.map_or_else(
+                                || ArrayDimensions::new(a.elem, a.size),
+                                |d| d.with_outer(a.size),
+                            ),
+                        )),
+                        _ => None,
                     };
                 }
                 Chunk::Function {

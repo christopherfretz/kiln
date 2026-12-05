@@ -35,6 +35,27 @@ pub fn size_align(ast: &Ast, ty: QualType, target: &Target) -> Option<(u64, u64)
     Some((l.size, l.align))
 }
 
+/// A run of constant array chunks just built by a declarator. Keep the
+/// unwrapped element's sugar for alignment and defer its layout until the
+/// query: a later bound can instantiate a class and change completeness.
+#[derive(Clone, Copy)]
+pub(crate) struct ArrayDimensions {
+    pub(crate) element: QualType,
+    inner: u64,
+    outer: u64,
+}
+
+impl ArrayDimensions {
+    pub(crate) fn new(element: QualType, size: u64) -> Self {
+        Self { element, inner: size, outer: 1 }
+    }
+
+    pub(crate) fn with_outer(mut self, size: u64) -> Self {
+        self.outer = self.outer.saturating_mul(size);
+        self
+    }
+}
+
 /// Read-only lookup of an already-computed [`RecordLayout`] for post-run
 /// evaluation-session value decoding (`crates/kiln_sema/src/session_value.rs`,
 /// outside semantic analysis). Kept inside the sealed layout module so no
@@ -193,7 +214,25 @@ impl Sema<'_, '_> {
     /// `&self` callers: records the exact same `(size, align)` + record layout
     /// digest into the current reader's `layout_digest` on EVERY call.
     pub(crate) fn query_type_size_align_ref(&self, ty: QualType) -> Option<(u64, u64)> {
-        let res = size_align(&self.ast, ty, &self.abi);
+        self.query_declarator_array_layout(ty, None)
+    }
+
+    /// Layout of a just-built constant array, using its accumulated bounds.
+    /// The original type still supplies attribution and records the query.
+    pub(crate) fn query_declarator_array_layout(
+        &self,
+        ty: QualType,
+        dimensions: Option<ArrayDimensions>,
+    ) -> Option<(u64, u64)> {
+        let res = match dimensions {
+            Some(d) => crate::target::is_complete_object(&self.ast, d.element).then(|| {
+                let l = kiln_abi::constant_array_layout(
+                    &self.ast, d.element, d.inner, d.outer, &self.abi,
+                );
+                (l.size, l.align)
+            }),
+            None => size_align(&self.ast, ty, &self.abi),
+        };
         if self.ast.decl_extents.is_on() {
             let rec_def = self.peel_record_for_layout(ty);
             let computed = rec_def.and_then(|def| {

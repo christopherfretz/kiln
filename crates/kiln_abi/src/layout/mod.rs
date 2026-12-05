@@ -43,6 +43,15 @@ pub(crate) struct Info {
 
 impl Info {
     const DEGENERATE: Info = Info { width: 0, align: 8 };
+
+    fn constant_array(self, count: u64) -> Self {
+        let width = align_to(self.width.saturating_mul(count), self.align);
+        Self { width, align: self.align }
+    }
+
+    fn in_bytes(self) -> TypeLayout {
+        TypeLayout { size: self.width / 8, align: (self.align / 8).max(1) }
+    }
 }
 
 /// What a field contributes to the empty-subobject map.
@@ -216,8 +225,7 @@ impl<'a> Layouter<'a> {
 
     /// `sizeof` and `alignof` of `q` ([expr.sizeof], [expr.alignof]).
     pub fn type_layout(&mut self, q: QualType) -> TypeLayout {
-        let i = self.type_info(q);
-        TypeLayout { size: i.width / 8, align: (i.align / 8).max(1) }
+        self.type_info(q).in_bytes()
     }
 
     /// The unadjusted (natural) alignment of `q` in bytes (clang
@@ -387,9 +395,8 @@ impl<'a> Layouter<'a> {
                 Info { width: size * 8, align: t.pointer_size * 8 }
             }
             TypeView::ConstantArray(a) => {
-                let e = self.type_info(a.elem);
-                let width = e.width.saturating_mul(a.size);
-                Info { width: align_to(width, e.align), align: e.align }
+                kiln_ast::expr::note_search_steps(1);
+                self.type_info(a.elem).constant_array(a.size)
             }
             TypeView::IncompleteArray(elem) => Info { width: 0, align: self.type_info(elem).align },
             TypeView::VariableArray { elem, .. } | TypeView::DependentSizedArray { elem, .. } => {
@@ -584,6 +591,23 @@ pub fn array_layout(ast: &Ast, elem: QualType, count: u64, target: &Target) -> T
     TypeLayout { size: e.size.saturating_mul(count), align: e.align }
 }
 
+/// Layout of directly nested constant arrays around `elem`. The innermost
+/// array has `inner` elements. `outer` is the saturating product of the
+/// remaining bounds, or one when there is only one dimension.
+pub fn constant_array_layout(
+    ast: &Ast,
+    elem: QualType,
+    inner: u64,
+    outer: u64,
+    target: &Target,
+) -> TypeLayout {
+    let mut info = Layouter::new(ast, target).type_info(elem).constant_array(inner);
+    // The innermost width has already been aligned to the common element
+    // alignment. Wider arrays retain that alignment, even on saturation.
+    info.width = info.width.saturating_mul(outer);
+    info.in_bytes()
+}
+
 /// The Itanium layout of class `record` on `target` (spec/types.md §11).
 pub fn record_layout(ast: &Ast, record: DeclId, target: &Target) -> RecordLayout {
     Layouter::new(ast, target).record(record).clone()
@@ -637,8 +661,32 @@ mod tests {
     use kiln_source::Loc;
     use kiln_source::symbol::Interner;
 
-    use super::{Layouter, ensure_layout};
+    use super::{Layouter, constant_array_layout, ensure_layout, type_size_align};
     use crate::target::target;
+
+    #[test]
+    fn constant_array_layout_matches_nested_types() {
+        let tgt = target("x86_64-unknown-linux-gnu").expect("target");
+        let mut ast = Ast::new(Arc::new(Interner::new()), TypeContext::new(tgt.types.clone()));
+        let elem = BuiltinType::Short.qual_type();
+        let aligned = ast.types.attributed_aligned(elem, 16);
+        // Rounding the first dimension before multiplying the later
+        // bounds matters for aligned sugar. Zero and overflowing bounds
+        // also retain the layout rule's saturation.
+        for e in [elem, aligned] {
+            for (inner, middle, outer) in
+                [(3_u64, 7_u64, 2_u64), (3, u64::MAX, 2), (u64::MAX, 3, 0), (0, u64::MAX, u64::MAX)]
+            {
+                let i = ast.types.constant_array(e, inner, None);
+                let m = ast.types.constant_array(i, middle, None);
+                let o = ast.types.constant_array(m, outer, None);
+                assert_eq!(
+                    constant_array_layout(&ast, e, inner, middle.saturating_mul(outer), &tgt),
+                    type_size_align(&ast, o, &tgt)
+                );
+            }
+        }
+    }
 
     /// [basic.types.general]/5: an incomplete class has no layout, so
     /// `ensure_layout` refuses it, before its definition and inside its

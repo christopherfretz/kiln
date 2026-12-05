@@ -23,6 +23,7 @@ use kiln_diag::DiagId;
 use kiln_source::Loc;
 
 use crate::Sema;
+use crate::layout::ArrayDimensions;
 
 impl Sema<'_, '_> {
     /// Reports `size of array element ... isn't a multiple of its
@@ -31,14 +32,24 @@ impl Sema<'_, '_> {
     /// did: the array type is then not formed (clang's `BuildArrayType`
     /// returns no type).
     pub(crate) fn check_array_element_alignment(&mut self, elem: QualType, loc: Loc) -> bool {
-        let sugar = !self.ast.types.is_canonical(elem.ty()) && self.has_attributed_typedef(elem);
+        self.check_declarator_array_alignment(elem, loc, None)
+    }
+
+    pub(crate) fn check_declarator_array_alignment(
+        &mut self,
+        elem: QualType,
+        loc: Loc,
+        dimensions: Option<ArrayDimensions>,
+    ) -> bool {
+        let base = dimensions.map_or(elem, |d| d.element);
+        let sugar = !self.ast.types.is_canonical(elem.ty()) && self.has_attributed_typedef(base);
         if !sugar && !self.is_attributed_enum(elem) {
             return false;
         }
-        if self.is_dependent_type(elem) || !self.is_complete(elem) {
+        if self.is_dependent_type(elem) || !self.is_complete(base) {
             return false;
         }
-        let Some((size, align)) = self.query_type_size_align_ref(elem) else {
+        let Some((size, align)) = self.query_declarator_array_layout(elem, dimensions) else {
             return false;
         };
         if align <= 1 || size % align == 0 {

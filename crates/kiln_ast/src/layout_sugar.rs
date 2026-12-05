@@ -84,6 +84,7 @@ impl Ast {
                     continue;
                 }
                 TypeView::ConstantArray(a) => {
+                    crate::expr::note_search_steps(1);
                     x = a.elem;
                     continue;
                 }
