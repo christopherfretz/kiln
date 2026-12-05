@@ -6,6 +6,7 @@ use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
 use kiln_lex::Punct;
 use kiln_pp::{PpOptions, Preprocessor};
 use kiln_sema::declspec::{Chunk, Declarator, DeclaratorContext, DefaultArg, SpecialName};
+use kiln_sema::designator::track_designator_expansion;
 use kiln_sema::target::Target;
 use kiln_sema::{FinishedSema, Oven, Sema};
 use kiln_snap::{Reader, Writer};
@@ -82,19 +83,20 @@ impl<'a, 'sm> DesignatorSession<'a, 'sm> {
         // A declaration, including an elaborated type in a malformed
         // fragment, can affect later lookup even if the query fails.
         let can_declare = src.fragment_may_declare();
-        let mut sema = match self.sema.take() {
+        let sema = match self.sema.take() {
             Some(sema) => sema,
             None => self.restore()?,
         };
         let lookup_generation = sema.ast.lookup.generation();
-        sema.begin_designator_query();
         let mut parser = Parser::new(sema, src, literal_options(self.opts, self.target));
         self.diags.hold();
-        let result = parser.parse_designator().and_then(|(d, args)| {
-            if self.diags.error_count() != 0 {
-                return Err(DesignatorError::InvalidDesignator);
-            }
-            parser.s.resolve_designator(&d, args.as_deref(), self.original_len, options)
+        let (result, expanded) = track_designator_expansion(|| {
+            parser.parse_designator().and_then(|(d, args)| {
+                if self.diags.error_count() != 0 {
+                    return Err(DesignatorError::InvalidDesignator);
+                }
+                parser.s.resolve_designator(&d, args.as_deref(), self.original_len, options)
+            })
         });
         for i in 0..self.diags.held_len() {
             self.diags.drop_held(i);
@@ -102,7 +104,6 @@ impl<'a, 'sm> DesignatorSession<'a, 'sm> {
         self.diags.release();
         // An instantiation can add declarations to a previously entered
         // scope, for example a friend definition. Keep only the result IDs.
-        let expanded = parser.s.end_designator_query();
         if !can_declare
             && !expanded
             && parser.s.ast.lookup.generation() == lookup_generation

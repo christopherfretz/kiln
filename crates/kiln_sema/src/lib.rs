@@ -1568,9 +1568,6 @@ pub struct Sema<'a, 'sm> {
     /// Template heads and parse-time template state (WP-069,
     /// spec/sema-templates.md §11.2).
     pub(crate) templ: templ::TemplState,
-    /// Whether the active designator query expanded a template beyond
-    /// forming or checking a default argument. `None` outside a query.
-    pub(crate) designator_expanded_template: Option<bool>,
     /// The expressions of the declaration image being built (WP-1300).
     pub(crate) image_texprs: bmi_image::TexprState,
     /// The instantiation engine (spec/sema-templates.md §11.2; WP-070a).
@@ -1975,7 +1972,6 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             initializing: None,
             inst_enable_if: None,
             templ: templ::TemplState::default(),
-            designator_expanded_template: None,
             image_texprs: bmi_image::TexprState::default(),
             inst: templ::InstState::default(),
             abstract_noted: kiln_source::fx::FxHashSet::default(),

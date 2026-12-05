@@ -1,5 +1,7 @@
 //! Terminal redeclaration lookup for declarator fragments.
 
+use std::cell::Cell;
+
 use kiln_ast::decl::{DeclFlags, DeclKind};
 use kiln_ast::ids::{DeclId, QualType};
 use kiln_ast::lookup::LookupFlags;
@@ -41,18 +43,38 @@ pub enum DesignatorError {
     ScratchSetup,
 }
 
+thread_local! {
+    // The parser runs one query synchronously on its front-end thread.
+    static QUERY_EXPANDED_TEMPLATE: Cell<Option<bool>> = const { Cell::new(None) };
+}
+
+/// Runs a single designator query and reports whether it expanded a
+/// template beyond forming or checking a default argument.
+pub fn track_designator_expansion<R>(query: impl FnOnce() -> R) -> (R, bool) {
+    struct Restore<'a>(&'a Cell<Option<bool>>, Option<bool>);
+    impl Drop for Restore<'_> {
+        fn drop(&mut self) {
+            self.0.set(self.1);
+        }
+    }
+    QUERY_EXPANDED_TEMPLATE.with(|state| {
+        let _restore = Restore(state, state.replace(Some(false)));
+        (query(), state.get().unwrap_or(false))
+    })
+}
+
+pub(crate) fn note_designator_expansion(kind: crate::templ::stack::FrameKind) {
+    use crate::templ::stack::FrameKind::{DefaultArgChecking, DefaultTemplateArg};
+    if !matches!(kind, DefaultTemplateArg | DefaultArgChecking) {
+        QUERY_EXPANDED_TEMPLATE.with(|state| {
+            if state.get().is_some() {
+                state.set(Some(true));
+            }
+        });
+    }
+}
+
 impl Sema<'_, '_> {
-    /// Starts tracking template expansion in one designator query.
-    pub fn begin_designator_query(&mut self) {
-        self.designator_expanded_template = Some(false);
-    }
-
-    /// Ends the query and reports whether template expansion could have
-    /// left state that a later query would observe.
-    pub fn end_designator_query(&mut self) -> bool {
-        self.designator_expanded_template.take().unwrap_or(false)
-    }
-
     /// Matches the parsed `d` in the nominated scope's redeclaration
     /// table. Declarations added while parsing the fragment do not
     /// participate in the result.
