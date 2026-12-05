@@ -1966,11 +1966,27 @@ fn qual_paths_ok(img: &Image, t: &RefsRec) -> bool {
         }
     }) && t.route_sets.iter().flat_map(|set| &set.routes).all(|r| match r.tag {
         4 => r.a == LEX_TU || namespace(r.a),
-        5 => img
-            .decls
-            .get(r.a as usize)
-            .is_some_and(|d| matches!(d.payload, super::Payload::Record { .. })),
+        5 => member_route_class_ok(img, r.a),
         _ => true,
+    })
+}
+
+/// A class carried directly, by a class-template specialization record,
+/// or by a reference to an instantiated member class.
+fn member_route_class_ok(img: &Image, class: u32) -> bool {
+    use super::Payload;
+
+    img.decls.get(class as usize).is_some_and(|d| match d.payload {
+        Payload::Record { .. } => true,
+        Payload::Spec { template, .. } => img
+            .decls
+            .get(template as usize)
+            .is_some_and(|d| matches!(d.payload, Payload::Template { kind: 1, .. })),
+        Payload::Member { pattern, .. } => img
+            .decls
+            .get(pattern as usize)
+            .is_some_and(|d| matches!(d.payload, Payload::Record { .. })),
+        _ => false,
     })
 }
 

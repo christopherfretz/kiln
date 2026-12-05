@@ -5104,8 +5104,9 @@ flags include `ROUTES_AMBIGUOUS` so recovery declarations cannot
 pick routes from an ambiguous set after import.
 
 Since WP-4537 (`IMAGE_VERSION = 140`), route item tag 5 represents
-class member lookup through a type-valued specifier. Its `a` word is
-a class declaration record and its `b` and `path` words are `NONE`.
+class member lookup through a type-valued specifier. Its `a` word
+names a class carried as a record, a class-template specialization, or
+an instantiated member class. The `b` and `path` words are `NONE`.
 The entry flag `REF_PACK_INDEX_QUALIFIER` marks the written pack name
 of a pack-index qualifier.
 

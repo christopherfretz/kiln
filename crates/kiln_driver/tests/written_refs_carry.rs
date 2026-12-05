@@ -4668,12 +4668,73 @@ static_assert(WMac<S, (void *)0, (void *)0>::v == 2);
     }
 }
 
+const MEMBER_SPECIFIER_ROUTES: &str = "
+struct Base { static constexpr int value = 3; };
+struct Scope : Base {};
+template<class T> struct W : Base { struct Nested : Base {}; };
+template<class T> struct W<T*> : Base {};
+using Direct = Scope;
+using Primary = W<int>;
+using Partial = W<int*>;
+using Nested = W<W<int>>;
+using Member = W<int>::Nested;
+
+inline constexpr int read = decltype(Direct{})::value;
+inline constexpr int primary = decltype(Primary{})::value;
+inline constexpr int partial = decltype(Partial{})::value;
+inline constexpr int nested = decltype(Nested{})::value;
+inline constexpr int member = decltype(Member{})::value;
+";
+
+fn check_member_specifier_routes(ast: &kiln_ast::Ast, sm: &kiln_source::SourceManager) {
+    use kiln_ast::decl::DeclKind;
+
+    let refs = &ast.written_refs;
+    let decl = |name, kind| {
+        let symbol = ast.symbols().get(name).unwrap();
+        ast.decls
+            .ids()
+            .find(|&d| {
+                let decl = ast.decls.get(d);
+                decl.kind() == kind && decl.name().as_ident() == Some(symbol)
+            })
+            .unwrap_or_else(|| panic!("missing declaration {name}"))
+    };
+    for (holder, alias) in [
+        ("read", "Direct"),
+        ("primary", "Primary"),
+        ("partial", "Partial"),
+        ("nested", "Nested"),
+        ("member", "Member"),
+    ] {
+        let holder = decl(holder, DeclKind::Var);
+        let (id, row) = refs
+            .iter()
+            .find(|(_, r)| {
+                r.enclosing == Some(holder)
+                    && r.qualifier.link() == QualLink::Specifier
+                    && sm.span_text(r.range) == Some("value")
+            })
+            .unwrap_or_else(|| panic!("missing member reference for {alias}"));
+        assert_eq!(refs.route_state(id), RouteState::Complete, "{alias}");
+        let [route] = refs.routes(id) else { panic!("{alias}: {:?}", refs.routes(id)) };
+        let RouteKind::Member { class } = route.kind else { panic!("{alias}: {route:?}") };
+        let ty = ast.decls.typedef(decl(alias, DeclKind::TypeAlias)).unwrap().underlying;
+        let expected = ast.types.as_record(ty).unwrap();
+        assert_eq!(class, ast.first(expected), "{alias}");
+        if alias == "Partial" {
+            let (_, spec) = ast.spec_info(class).unwrap();
+            assert!(ast.partial_spec_info(spec.from).is_some());
+        }
+        assert_eq!(row.entity, Some(ast.first(route.found)), "{alias}");
+        assert!(refs.route_selected(id, route), "{alias}");
+    }
+}
+
 #[test]
 fn member_specifier_routes_round_trip_through_pch_and_module_image() {
     let dir = scratch("member-specifier-routes");
-    let source = "struct Base { static constexpr int value = 3; };\n\
-                  struct Scope : Base {};\n\
-                  inline constexpr int read = decltype(Scope{})::value;\n";
+    let source = MEMBER_SPECIFIER_ROUTES;
     std::fs::write(dir.join("h.h"), format!("#pragma once\n{source}")).unwrap();
     std::fs::write(dir.join("main.cpp"), "#include \"h.h\"\n").unwrap();
     let plain =
@@ -4711,14 +4772,19 @@ fn member_specifier_routes_round_trip_through_pch_and_module_image() {
         format!("export module member_routes;\nexport {{\n{source}}}\n"),
     )
     .unwrap();
-    std::fs::write(dir.join("consumer.cpp"), "import member_routes;\nstatic_assert(read == 3);\n")
-        .unwrap();
+    std::fs::write(
+        dir.join("consumer.cpp"),
+        "import member_routes;\n\
+         static_assert(read == 3 && primary == 3 && partial == 3 && nested == 3 && member == 3);\n",
+    )
+    .unwrap();
     let built = kiln(
         &dir,
         &[
             "-std=c++20",
             "-fkiln-bmi-image",
             "--precompile",
+            "-v",
             "-fkiln-written-refs",
             "member_routes.cppm",
             "-o",
@@ -4726,6 +4792,7 @@ fn member_specifier_routes_round_trip_through_pch_and_module_image() {
         ],
     );
     assert_eq!(built.code, 0, "{}", built.stderr);
+    assert!(built.stderr.contains("with a declaration image of"), "{}", built.stderr);
     let args = [
         "-std=c++20".to_owned(),
         "-fsyntax-only".to_owned(),
@@ -4743,21 +4810,7 @@ fn member_specifier_routes_round_trip_through_pch_and_module_image() {
         imported.stderr
     );
     let checked = run_front_end("kiln++", &args, FrontEndOptions::default(), |fe| {
-        let ast = fe.ast;
-        let refs = &ast.written_refs;
-        let (id, row) = refs
-            .iter()
-            .find(|(_, r)| {
-                r.qualifier.link() == QualLink::Specifier
-                    && fe.sm.span_text(r.range) == Some("value")
-            })
-            .unwrap();
-        assert_eq!(refs.route_state(id), RouteState::Complete);
-        let [route] = refs.routes(id) else { panic!("{:?}", refs.routes(id)) };
-        let RouteKind::Member { class } = route.kind else { panic!("{route:?}") };
-        assert_eq!(ast.symbols().as_str(ast.decls.get(class).name().as_ident().unwrap()), "Scope");
-        assert_eq!(row.entity, Some(ast.first(route.found)));
-        assert!(refs.route_selected(id, route));
+        check_member_specifier_routes(fe.ast, fe.sm);
     })
     .unwrap();
     assert_eq!(checked.errors, 0, "{:?}", checked.first_error);
