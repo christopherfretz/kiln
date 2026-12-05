@@ -1301,6 +1301,15 @@ impl Substituter<'_, '_, '_> {
                 while ex(self).get(p).kind() == ExprKind::CXXBindTemporaryExpr {
                     p = ex(self).operand(p);
                 }
+                if style == CastStyle::Functional
+                    && ex(self).get(p).kind() == ExprKind::CXXStdInitializerListExpr
+                {
+                    // An explicitly typed list is rebuilt from the backing
+                    // array's written clauses, including the outer cast.
+                    let b = self.braced_source(p).ok_or(SubstFail)?;
+                    let l = self.braced_list(b)?;
+                    return Ok(self.sema.act_on_list_cast(ty, &l, loc));
+                }
                 if self.sema.ast.exprs.get(p).kind() == ExprKind::InitListExpr {
                     let l = self.init_list(p)?;
                     return Ok(self.sema.act_on_list_cast(ty, &l, loc));
