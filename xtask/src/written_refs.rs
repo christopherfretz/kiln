@@ -60,6 +60,7 @@ pub(crate) struct KindStats {
     pub foreign: u64,
     pub expanded: u64,
     pub not_reached_empty: u64,
+    pub not_reached_short_circuit: u64,
     pub reason_silent: u64,
     pub reason_miss: u64,
     pub reason_deleg_alias: u64,
@@ -97,6 +98,7 @@ impl CensusReport {
             let mut foreign = 0u64;
             let mut expanded = 0u64;
             let mut not_reached = 0u64;
+            let mut short_circuited = 0u64;
             let mut misses = 0u64;
             let mut reach_short = 0u64;
             let mut unlinked_alias = 0u64;
@@ -117,6 +119,7 @@ impl CensusReport {
                     "foreign" => foreign = v.parse().unwrap_or(0),
                     "expanded" => expanded = v.parse().unwrap_or(0),
                     "not_reached" => not_reached = v.parse().unwrap_or(0),
+                    "short_circuited" => short_circuited = v.parse().unwrap_or(0),
                     "misses" => misses = v.parse().unwrap_or(0),
                     "reach_short" => reach_short = v.parse().unwrap_or(0),
                     "unlinked_alias" => unlinked_alias = v.parse().unwrap_or(0),
@@ -140,6 +143,7 @@ impl CensusReport {
             st.foreign += foreign;
             st.expanded += expanded;
             st.not_reached_empty += not_reached;
+            st.not_reached_short_circuit += short_circuited;
             st.reason_miss += misses;
             st.reason_reach_short += reach_short;
             st.reason_deleg_alias += unlinked_alias;
@@ -194,8 +198,11 @@ impl CensusReport {
                 st.reason_nttp_type,
                 st.reason_reach_short
             );
-            let _ =
-                writeln!(out, "  not-reached by reason: empty-expansion {}", st.not_reached_empty);
+            let _ = writeln!(
+                out,
+                "  not-reached by reason: empty-expansion {}  short-circuit {}",
+                st.not_reached_empty, st.not_reached_short_circuit
+            );
             let _ = writeln!(out, "  foreign: {}  expanded: {}", st.foreign, st.expanded);
         }
         out
@@ -262,8 +269,10 @@ impl CensusReport {
                 let st = rep.kinds.entry(k.clone()).or_default();
                 let mut it = rest.split_whitespace();
                 while let (Some(r), Some(n)) = (it.next(), it.next()) {
-                    if r == "empty-expansion" {
-                        st.not_reached_empty = n.parse().unwrap_or(0);
+                    match r {
+                        "empty-expansion" => st.not_reached_empty = n.parse().unwrap_or(0),
+                        "short-circuit" => st.not_reached_short_circuit = n.parse().unwrap_or(0),
+                        _ => {}
                     }
                 }
             } else if let Some(rest) = line.strip_prefix("foreign:") {

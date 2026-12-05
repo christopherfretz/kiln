@@ -1,0 +1,66 @@
+11:19-11:20  type  'T' -> T@11:16 in=mk@11:21
+13:12-13:16  base  'Base' -> Base@8:8 in=n1::A@13:8
+14:7-14:11  type  'Base' -> Base@8:8 in=(anonymous)@14:11
+15:7-15:11  type  'Base' -> Base@8:8 in=(anonymous)@15:11
+18:47-18:48  expr  'g' -> (dependent) in=TypeDefault@19:9 def=1+adl
+18:47-18:48  expr  'g' def=g@9:6
+18:47-18:48  expr  'g' -> n1::g@14:5 spec=TypeDefault@19:9 how=adl adl-ns=n1@12:11,:: adl-cls=n1::A@13:8,Base@8:8 adl-bring=n1@12:11<-n1::A@13:8;::<-Base@8:8 routes=adl-ns(n1@12:11->n1::g@14:5)
+18:52-18:53  type  'T' -> T@18:16 in=TypeDefault@19:9
+18:49-18:51  expr  'mk' -> (dependent) in=TypeDefault@19:9 def=1+adl
+18:49-18:51  expr  'mk' def=mk@11:21
+18:49-18:51  expr  'mk' -> mk<n1::A>@11:21 found=mk@11:21 spec=TypeDefault@19:9 adl-ns= routes=ord(::->mk@11:21)
+19:30-19:31  type  'V' -> V@18:34 in=TypeDefault@19:9
+19:58-19:59  type  'U' -> U@18:25 in=TypeDefault@19:9
+20:43-20:44  expr  'f' -> (dependent) in=ValueDefault@21:9 def=1+adl
+20:43-20:44  expr  'f' def=f@10:6
+20:43-20:44  expr  'f' -> n1::f@15:5 spec=ValueDefault@21:9 how=adl adl-ns=n1@12:11,:: adl-cls=n1::A@13:8,Base@8:8 adl-bring=n1@12:11<-n1::A@13:8;::<-Base@8:8 routes=adl-ns(n1@12:11->n1::f@15:5)
+20:48-20:49  type  'T' -> T@20:16 in=ValueDefault@21:9
+20:45-20:47  expr  'mk' -> (dependent) in=ValueDefault@21:9 def=1+adl
+20:45-20:47  expr  'mk' def=mk@11:21
+20:45-20:47  expr  'mk' -> mk<n1::A>@11:21 found=mk@11:21 spec=ValueDefault@21:9 adl-ns= routes=ord(::->mk@11:21)
+21:24-21:25  expr  'N' -> N@20:32 in=ValueDefault@21:9
+21:51-21:52  type  'U' -> U@20:25 in=ValueDefault@21:9
+23:52-23:53  type  'T' -> T@23:16 in=TypeCaller@23:27
+23:64-23:65  nns  'T' -> T@23:16 in=TypeCaller@23:27
+23:67-23:74  type  'missing' -> (dependent) q=23:64 in=TypeCaller@23:27
+23:67-23:74  type  'missing' -> (unresolved) key=sat:TypeCaller@23:27<n1::A>
+23:40-23:51  concept  'TypeDefault' -> TypeDefault@19:9 in=TypeCaller@23:27
+24:54-24:55  type  'T' -> T@24:16 in=ValueCaller@24:27
+24:66-24:67  nns  'T' -> T@24:16 in=ValueCaller@24:27
+24:69-24:76  type  'missing' -> (dependent) q=24:66 in=ValueCaller@24:27
+24:69-24:76  type  'missing' -> (unresolved) key=sat:ValueCaller@24:27<n1::A>
+24:41-24:53  concept  'ValueDefault' -> ValueDefault@21:9 in=ValueCaller@24:27
+25:57-25:58  type  'T' -> T@25:16 in=Nested@25:36
+25:60-25:61  type  'U' -> U@25:25 in=Nested@25:36
+25:45-25:56  concept  'TypeDefault' -> TypeDefault@19:9 in=Nested@25:36
+26:49-26:50  type  'T' -> T@26:16 in=NestedCaller@26:27
+26:61-26:62  nns  'T' -> T@26:16 in=NestedCaller@26:27
+26:64-26:71  type  'missing' -> (dependent) q=26:61 in=NestedCaller@26:27
+26:64-26:71  type  'missing' -> (unresolved) key=sat:NestedCaller@26:27<n1::A>
+26:42-26:48  concept  'Nested' -> Nested@25:36 in=NestedCaller@26:27
+28:26-28:28  nns  'n1' -> n1@12:11 in=static_assert@28:1 routes=ord(::->n1@12:11)
+28:30-28:31  type  'A' -> n1::A@13:8 q=28:26 in=static_assert@28:1 routes=qual(n1@12:11->n1::A@13:8)
+28:15-28:25  concept  'TypeCaller' -> TypeCaller@23:27 in=static_assert@28:1
+29:27-29:29  nns  'n1' -> n1@12:11 in=static_assert@29:1 routes=ord(::->n1@12:11)
+29:31-29:32  type  'A' -> n1::A@13:8 q=29:27 in=static_assert@29:1 routes=qual(n1@12:11->n1::A@13:8)
+29:15-29:26  concept  'ValueCaller' -> ValueCaller@24:27 in=static_assert@29:1
+30:28-30:30  nns  'n1' -> n1@12:11 in=static_assert@30:1 routes=ord(::->n1@12:11)
+30:32-30:33  type  'A' -> n1::A@13:8 q=30:28 in=static_assert@30:1 routes=qual(n1@12:11->n1::A@13:8)
+30:15-30:27  concept  'NestedCaller' -> NestedCaller@26:27 in=static_assert@30:1
+keys  key=sat:Nested@25:36<n1::A, (no value)> rows=0 unaccounted=1
+keys  key=sat:Nested@25:36<n1::A, (no value)> root[0]=true
+keys  key=sat:Nested@25:36<n1::A, (no value)> unaccounted-misses=1
+keys  key=sat:NestedCaller@26:27<n1::A> rows=1 unaccounted=0
+keys  key=sat:NestedCaller@26:27<n1::A> root[0]=true
+keys  key=sat:TypeCaller@23:27<n1::A> rows=1 unaccounted=1
+keys  key=sat:TypeCaller@23:27<n1::A> root[0]=true
+keys  key=sat:TypeCaller@23:27<n1::A> unaccounted-misses=1
+keys  key=sat:ValueCaller@24:27<n1::A> rows=1 unaccounted=1
+keys  key=sat:ValueCaller@24:27<n1::A> root[0]=true
+keys  key=sat:ValueCaller@24:27<n1::A> unaccounted-misses=1
+token-less  18:49  builtin-conversion -> (builtin) in=TypeDefault@19:9 spec=TypeDefault@19:9 how=builtin
+token-less  19:64  builtin-conversion -> (builtin) in=TypeDefault@19:9 how=builtin
+token-less  20:36  builtin-conversion -> (builtin) in=ValueDefault@21:9 spec=ValueDefault@21:9 how=builtin
+token-less  20:45  builtin-conversion -> (builtin) in=ValueDefault@21:9 spec=ValueDefault@21:9 how=builtin
+token-less  21:24  builtin-conversion -> (builtin) in=ValueDefault@21:9 how=builtin
+token-less  21:57  builtin-conversion -> (builtin) in=ValueDefault@21:9 how=builtin

@@ -1945,6 +1945,72 @@ pub enum MacroState { Undefined, Defined(u32) }
   also under an unrelated view, which must give the same answer), each
   plain case cross-checked with clang++-19 on the equivalent `N::name`.
 
+##### Designator lookup on the finished unit (WP-3872)
+
+`kiln_driver::designator_lookup(&FrontEnd, &str, DesignatorOptions)`
+accepts a C++ qualified declarator-id, including a leading `::`, with an
+optional parameter-declaration-clause and member cv/ref qualifiers. It
+returns the first declaration of each designated entity as a `DeclId` in
+the original AST, ordered by creation. The C++ parser resolves the
+qualifier and reads types in the nominated scope. A `decltype`-specifier
+is invalid as a declarator qualifier. The fragment takes no
+return type, default argument, exception specification or trailing return
+type. It uses C++ tokens without macro expansion.
+
+For the terminal name, the query performs the redeclaration lookup of
+[dcl.meaning]/1 in the nominated context and its inline namespace set.
+It follows neither using-directives nor class bases for that name. A
+using-declaration can resolve an intermediate qualifier, and a terminal
+using-declaration is an error when no actual declaration matches.
+`DesignatorOptions::include_hidden_friends` enables declarations otherwise
+available only to ADL, and defaults to false.
+Uninstantiated dependent friend patterns and implicitly declared special
+members are excluded. Members of an uninstantiated class template
+pattern and conversion function templates are outside this query.
+
+A bare name may designate an overload set. A parameter clause matches
+adjusted canonical parameter types, with top-level cv removed, and also
+matches variadic status, explicit object parameters and member cv/ref
+qualifiers. It identifies one declaration, with ambiguity reported as an
+error. Results that are not
+an overload set are ambiguous without a clause as well, including same
+signatures in distinct inline namespaces. A bare template name can
+designate its template declaration. A name with a parameter clause and
+no template argument list selects a non-template function. To select an
+existing function template specialization with a clause, use a terminal
+template-id, such as `n::f<int>(int)` or `n::f<>(int)`. Without a clause,
+the supplied arguments and template defaults must identify the
+specialization. Class and variable template-ids can also designate
+existing specializations. A specialization made only while answering
+a query cannot appear in the result.
+
+The query returns `DesignatorError` for malformed input, a qualifier
+that cannot resolve, no matching declaration, a using-only result or
+ambiguity. `ScratchSetup` means the unit did not end at rest, for
+example after a fatal diagnostic, or the private parsing context could
+not be constructed. The original TU's AST, source manager and diagnostics
+are unchanged.
+Lookup uses the finished unit's module visibility, including names
+made visible through imports.
+The front end retains the semantic side tables used by the PCH snapshot
+path, including inherited defaults, module visibility, and template
+instantiation state. `kiln_driver::with_designator_session(frontend, f)`
+restores one private copy of those tables, the AST, the evaluator, and
+the source manager. The closure can make multiple queries through
+`DesignatorSession::lookup`. The one-shot function runs a single lookup
+in such a session. A pending member-reference error from forming the
+qualifier yields `InvalidQualifier`. Pending errors from the terminal
+name or its parameters yield `InvalidDesignator` when lookup would
+otherwise succeed or report `NotFound`. The query discards its scratch
+state after a parse or semantic
+error, when the semantic context has unfinished expression work, when the
+fragment can declare a type or local name, or when lookup changes the
+declaration tables or expands a template beyond forming its defaults. The
+next query pays the full cost of restoring this translation unit's finished
+state, including when the previous query diagnosed a miss. A fatal diagnostic
+requires an independent restore for each remaining query. Other lookups reuse their
+scratch state, and allocations can accumulate until the session ends.
+
 #### 4.3.2 Unified namespace-qualified lookup core (WP-3994)
 `kiln_ast::lookup` owns the **single** core implementation of
 namespace-qualified lookup (`[namespace.qual]`), scope filtering, and
@@ -9916,8 +9982,9 @@ A reader may use a mark as conservative evidence
 that the keyed table does not cover all occurrences of that row.
 Completed alias substitutions, concrete defaults of class, variable and
 alias templates, and concrete satisfaction checks are covered by their
-own keys (WP-4479, WP-4481, WP-4483). A repeat of a keyed substitution
-reuses that key's coverage.
+own keys (WP-4479, WP-4481, WP-4483). A repeated substitution reuses the
+coverage already committed for its identity. A semantic cache hit can
+require a separate recording run if that coverage is missing.
 If an incomplete key leaves a corresponding template-keyed alias row
 outside that coverage, the verifier requires a mark for that substitution
 kind at the occurrence. The census reports marked rows per kind, including
@@ -10001,8 +10068,18 @@ For `Satisfaction`, a completed non-trivial check of a concept or a
 declaration's associated constraints records a key whether checked
 directly or delegated by another key (WP-4483). Its identity is the first
 declaration of the checked entity and the canonical displayed arguments.
-Checks with dependent levels, partly failed mappings, or a translation-unit
-entity are outside this contract. A successful substitution that evaluates
+For a partly failed concept-id mapping, each failed parameter has a null
+argument slot, including a pack whose mapping failed. The key records the
+remaining check and the calling key delegates to that identity (WP-4509).
+When a default is substituted after an earlier argument failed, the
+calling key records an unaccounted lookup gap. The default can look up
+names in the mapped concept's frame before its Satisfaction key opens.
+The gap stays on the key that maps the concept-id, including a nested
+concept, and the ordinary specialization rows still record its lookups.
+For a non-trivial check, an unavailable target or target account makes
+the delegation unlinked.
+Checks with dependent levels or a translation-unit entity are outside this
+contract. A successful substitution that evaluates
 to false, or a substitution failure that settles an atom to false, can
 produce an `Unsatisfied` key. A hard error produces no key. A carried cache
 answer without a key or a linked-trivial proof is checked again. The
@@ -10218,7 +10295,7 @@ Where each kind's scope opens and closes:
 | kind | open | completed |
 |---|---|---|
 | `PartialMatch` | after the deduced arguments are set in `deduce_partial` (`templ/order.rs`), before `check_deduced_template_template_args`, `check_deduced_partial_nttp_types`, and `partial_args_match` | the deduced template-template parameter checks, non-type parameter type checks, and substituted arguments match the specialization's with no substitution failure, and the partial's constraints are satisfied |
-| `Satisfaction` | after the check's arguments are set in `satisfy` (`templ/concepts/sat.rs`), not for dependent levels, a partly failed parameter mapping or a translation-unit entity | the check produced an answer, satisfied or not |
+| `Satisfaction` | after the check's arguments are set in `satisfy` (`templ/concepts/sat.rs`), including concrete partial mappings. Checks with dependent levels, translation-unit and requires-expression body entities, or unexpanded packs in the displayed arguments open no key | the check produced an answer, satisfied or not |
 | `DefaultArg` | in `default_template_arg_in` (`templ/args.rs`), for a non-trivial dependent default with concrete prior arguments in a class, variable or alias template, or for an existing delegation | substituted and converted |
 | `Alias` | after the alias template's frame is pushed in `alias_template_type` (`templ/class.rs`), arguments not dependent | the type-id substituted |
 
@@ -10491,6 +10568,11 @@ not substituted has `NotReached`. An expanded parameter type pack has
 one `Type` slot per substituted element, or `NotReached` for an empty
 expansion. Partial matches that fail commit no root.
 
+A concept-id occupies one atom slot in the calling key. If its partial
+mapping led to a completed check, that slot holds the resulting boolean
+and the delegated key holds the checked concept's individual atom slots.
+A failed mapping parameter only fails the atoms that need it.
+
 What a reader may rely on: a root's nodes are built by the same builders
 as an instantiated body's; the names and calls in them are resolved (no
 unresolved lookup node in a root reached from concrete arguments, also
@@ -10606,6 +10688,9 @@ Over-reporting is acceptable; under-reporting is a defect.
   written-reference dump names unaccounted region entries by location,
   role, and spelling, and unlinked delegations by target key (WP-4465).
   A count with no recorded occurrence is shown as misses or other.
+  The census also counts short-circuited dependent lookups whose written
+  ranges are inside skipped atoms. This diagnostic count leaves the
+  completeness account unchanged.
   The census compares counts against tracked
   baselines in `tests/written_refs_census/` (after WP-4255 and WP-4256,
   `tests/written_refs_census/conformance-written-refs.txt` records

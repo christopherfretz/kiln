@@ -27,6 +27,34 @@ fn round<T: Snap>(v: &T) -> T {
     }
 }
 
+#[test]
+fn replay_keeps_the_prefix_and_restores_reader_state() {
+    let prefix = Arc::new(String::from("prefix"));
+    let suffix = Arc::new(String::from("suffix"));
+    let mut writer = Writer::new();
+    writer.put(&prefix);
+    writer.put(&(Arc::clone(&prefix), suffix));
+    let bytes = writer.into_bytes();
+    let mut reader = Reader::new(&bytes);
+    let prefix: Arc<String> = reader.get().unwrap();
+    let offset = reader.offset();
+    let read_pair = |r: &mut Reader<'_>| r.get::<(Arc<String>, Arc<String>)>();
+    let first = reader.replay(read_pair).unwrap();
+    let _ = reader.replay(|r| {
+        r.note_id(0, 42);
+        read_pair(r)?;
+        Err::<(), _>(r.invalid::<()>("test"))
+    });
+    assert_eq!(reader.offset(), offset);
+    assert_eq!(reader.id_max(0), 0);
+    let second = read_pair(&mut reader).unwrap();
+    reader.finish().unwrap();
+    assert!(Arc::ptr_eq(&prefix, &first.0));
+    assert!(Arc::ptr_eq(&prefix, &second.0));
+    assert_eq!(first.1, second.1);
+    assert!(!Arc::ptr_eq(&first.1, &second.1));
+}
+
 // ----- derive shapes (spec/snap.md "The derive") ------------------------
 
 #[derive(Snap, Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
