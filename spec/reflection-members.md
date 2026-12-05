@@ -175,9 +175,22 @@ gone; `__kiln_define_member` (spec/reflection.md §6.3) stays.
   variable, non-static data member or direct base agree with `sizeof` /
   `alignof` (a variable's or member's `alignas` counts; a reference
   member measures as a pointer). For a type reflected through a GNU
-  aligned typedef, `alignment_of` uses the requested alignment through
-  alias, cv and `decltype` sugar (WP-4171). `bit_size_of` of a bit-field is its
-  width; `size_of` and `alignment_of` reject one.
+  aligned typedef (directly, through cv/`decltype`/pointer/reference
+  sugar, or through `type_of`, `return_type_of`, `dealias`, alignment-
+  preserving transforms, or `data_member_spec`; WP-4171, WP-4401,
+  WP-4402), `alignment_of` reads the top-level (`ReflAlign::outer`)
+  alignment carried on the `info` value — returning the natural pointer
+  alignment for reference types and for pointers whose alignment lives
+  only on a pointee (`^^A8*`), and returning an explicit
+  `data_member_options::alignment` when a `data_member_spec` specifies
+  one. `data_member_spec` validates `.alignment` against the carried
+  top-level alignment (rejecting values smaller than an aligned typedef's
+  alignment), preserves the full `ReflAlign` word on the returned
+  description reflection for `alignment_of(dms)` and `type_of(dms)`, and
+  `define_aggregate` re-attaches it as `TypeAttrKind::Aligned` sugar on
+  the injected `FieldDecl` so `sizeof`, `alignof`, and `offsetof` match
+  GCC 16.1. `bit_size_of` of a bit-field is its width; `size_of` and
+  `alignment_of` reject one.
 - All of it reads the record layout `offsetof`/`sizeof` use
   (`kiln_abi::ensure_layout`); `tests/conformance/meta.reflection.layout/`
   checks the `tests/layout` classes both ways.

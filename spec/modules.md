@@ -2122,25 +2122,34 @@ entries  u32 count (at least 1), then each entry:
                            (var at, ty, value); var union count, then
                            (var at, ent active member)
         10 typed:          ty (a reference type), then the value
-        11 aligned reflection (version 6, WP-4171): u32 alignment in bytes,
-                           then a type or scalar value of type info, as in tag 8
+        11 aligned reflection (version 6, WP-4171; extended in version 7,
+                           WP-4401/WP-4402): u32 encoded reflection alignment
+                           (`ReflAlign`: plain power-of-two top-level bytes or
+                           bit-31 tagged 6-level indirection shift register),
+                           then a type (0), data member specification (9,
+                           version 7), or scalar value (6) of type info, as in
+                           tag 8
 ```
 
 A value part 1 could carry keeps part 1's bytes (tags 0-4), also inside
 an aggregate+ or a key. Tags 5–10 appear from version 3, the
 pointer bases 5–7 and reflection forms marked version 4 from version 4,
 and pointer flag bit 2 from version 5. Tag 11 carries the layout of an
-evaluated reflection from version 6. Entity keys retain tag 8 because
-typedef alignment does not change the reflection's identity.
+evaluated reflection from version 6, and from version 7 also accepts
+data member specification reflectees (tag 9) and packed multi-level
+pointer/reference alignments (`ReflAlign`). Entity keys retain tag 8
+because typedef alignment does not change the reflection's identity.
 Values nest at most 48 levels, like keys (an entry's value has no length cap).
 
 - **Versioned.** Version 1 (WP-985) had no marker, version or
   instantiation table, and no `inst` field; its first word is the path
   count, never `0xffffffff`. The reader reads version 1 as written (every
-  entry at index 0) and accepts versions 1 through 6. Version 2 (WP-1046)
+  entry at index 0) and accepts versions 1 through 7. Version 2 (WP-1046)
   is version 3 without tags 5–10 and the `U` entity. Version 3 (WP-1047)
   omits the forms marked version 4 above. Version 4 omits pointer flag
-  bit 2, and version 5 omits tag 11. Only carried keys are written.
+  bit 2, version 5 omits tag 11, and version 6 omits tag-11 data member
+  specifications and bit-31 tagged `ReflAlign` words. Only carried keys
+  are written.
   Instantiation keys that no kept entry uses are dropped and the rest
   renumbered.
 - **Deterministic.** Paths are in first-use order and entries in

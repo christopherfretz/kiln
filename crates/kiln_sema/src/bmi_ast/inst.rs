@@ -957,13 +957,14 @@ impl Ck<'_> {
             }
             TAG_REFLECTION => self.reflectee(d)?,
             TAG_ALIGNED_REFLECTION => {
-                if !self.r.u32()?.is_power_of_two() {
+                if !kiln_ast::reflect::ReflAlign::is_valid_nonzero(self.r.u32()?) {
                     return bad("bad reflection alignment");
                 }
-                // The only aligned reflectees are a type and a scalar value
-                // of type info. A scalar value has no cv in its wire type.
+                // Aligned reflectees are a type (0), a data member
+                // specification (9), or a scalar value (6) of type info. A
+                // scalar value has no cv in its wire type.
                 match self.r.0 {
-                    [0, ..] => {}
+                    [0 | 9, ..] => {}
                     [6, 0, TY_BUILTIN, ty, TAG_REFLECTION | TAG_ALIGNED_REFLECTION, ..]
                         if *ty == BuiltinType::MetaInfo as u8 => {}
                     _ => return bad("bad reflection alignment"),

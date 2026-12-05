@@ -4733,15 +4733,7 @@ impl Compiler<'_> {
                 Some(id) => {
                     let operand = self.ast().exprs.reflect_operand(e);
                     let alignment = match operand {
-                        kiln_ast::reflect::Reflectee::Type(q) => {
-                            let target = self.ast().layout_ref_pointee(q).unwrap_or(q);
-                            self.typedef_align(target)
-                                .filter(|&a| {
-                                    let canonical = self.ast().types.canonical(target);
-                                    self.b.opaque_size_align(canonical).1 != a
-                                })
-                                .unwrap_or(0)
-                        }
+                        kiln_ast::reflect::Reflectee::Type(q) => self.reflection_type_alignment(q),
                         _ => 0,
                     };
                     self.konst(dst, u128::from(id.bits_with_alignment(alignment)));
@@ -5133,6 +5125,43 @@ impl Compiler<'_> {
         }
         let (size, align) = self.b.opaque_size_align(q);
         (size != 0).then_some(align)
+    }
+
+    /// Encodes any non-default typedef/`TypeAttrKind::Aligned` alignments
+    /// carried by `q` and its pointees/referents (up to
+    /// [`kiln_ast::reflect::ReflAlign::MAX_LEVELS`] indirections deep).
+    fn reflection_type_alignment(&mut self, q: QualType) -> u32 {
+        use kiln_ast::reflect::ReflAlign;
+        use kiln_ast::types::TypeView;
+        if !self.ast().layout_attributed_anywhere(q) {
+            return 0;
+        }
+        let mut lanes = [0u32; ReflAlign::MAX_LEVELS];
+        let mut cur = q;
+        for slot in &mut lanes {
+            if self.ast().layout_ref_pointee(cur).is_none()
+                && self.ast().layout_attributed_typedef(cur)
+            {
+                let mut target = cur;
+                if let TypeView::QualifiedArray { base, .. } = self.ast().types.view(target.ty()) {
+                    target = QualType::unqual(base);
+                }
+                if let TypeView::IncompleteArray(elem) = self.ast().types.view(target.ty()) {
+                    target = elem;
+                }
+                if let Some(a) = self.typedef_align(target) {
+                    let canonical = self.ast().types.canonical(target);
+                    if self.b.opaque_size_align(canonical).1 != a {
+                        *slot = a;
+                    }
+                }
+            }
+            let Some(next) = self.ast().layout_pointee(cur) else {
+                break;
+            };
+            cur = next;
+        }
+        ReflAlign::encode_levels(&lanes)
     }
 
     /// The declaration an `alignof e` operand names: `e` (under

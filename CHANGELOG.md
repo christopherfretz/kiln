@@ -24,22 +24,31 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
     `define_aggregate` applies that alignment to injected fields (`sizeof 16 /
     alignof 16`, and `char` + `A8` `sizeof 32 / alignof 16 / offsetof 16`,
     matching GCC 16.1).
-  - Propagated GNU aligned-typedef alignment through `type_of` (variables,
-    objects, members, parameters, data-member descriptions), `return_type_of`,
-    `dealias`, unary type transforms (`remove_cv`/`const`/`volatile`,
-    `add_const`/`volatile`/`cv`, `remove_reference`/`cvref`,
-    `add_lvalue_reference`/`add_rvalue_reference`, `remove_extent`/`all_extents`,
-    non-array/non-function `decay`, and identity `make_signed`/`make_unsigned`),
-    type splices (`typename [: ^^const A8 :]`, `[: ^^A8& :]`, transformed
-    reflections), `template_arguments_of`, and `substitute`.
+  - Propagated GNU aligned-typedef alignment (including multi-level pointer and
+    reference alignments via packed `ReflAlign` encoding) through `type_of`
+    (variables, objects, members, parameters, data-member descriptions),
+    `return_type_of`, `dealias`, unary type transforms (`remove_cv`/`const`/
+    `volatile`, `add_const`/`volatile`/`cv`, `remove_pointer`/`add_pointer`,
+    `remove_reference`/`cvref`, `add_lvalue_reference`/`add_rvalue_reference`,
+    `remove_extent`/`all_extents`, `decay`, and identity `make_signed`/
+    `make_unsigned`), type splices (`typename [: ^^const A8 :]`,
+    `[: remove_pointer(^^A8*) :]`, `[: ^^A8& :]`, transformed reflections),
+    `template_arguments_of`, and `substitute`.
+  - Extended kind-2 BMI carried-constants (`bmi_ast::VERSION` 6 -> 7) so
+    `TAG_ALIGNED_REFLECTION` accepts `DataMemberSpec` reflectees and packed
+    `ReflAlign` words, preventing kind-2 `.pcm` corruption on exported
+    aligned `data_member_spec` constants.
   - Fixed `alignof(T&)` in `kiln_oven` to preserve referent layout sugar via
     `Ast::layout_ref_pointee`.
   - Added GCC 16.1 differential conformance coverage
     (`tests/conformance/meta.reflection.layout/aligned-typedef-propagation.cpp`),
-    cross-TU `kiln` + `g++-16` ABI link-and-run test
-    (`gcc_define_aggregate_aligned_typedef_link`), and PCH snapshot restore
+    kind-1/kind-2 module conformance coverage
+    (`tests/conformance/module.interface/carried-aligned-dms-run.cpp`),
+    cross-TU `kiln` + `g++-16` ABI and module link-and-run tests
+    (`gcc_define_aggregate_aligned_typedef_link`,
+    `gcc_module_carried_aligned_dms_kind1_and_kind2`), and PCH snapshot restore
     coverage. PCH snapshot `FORMAT_VERSION` bumped to 250 (`3a03343fe7089b37`);
-    BMI capsule and BMI image formats unchanged.
+    BMI carried-constants `VERSION` bumped to 7; BMI image format unchanged.
 
 ### Fixed (WP-4384)
 

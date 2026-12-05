@@ -74,6 +74,17 @@ enum Answer {
     Type(QualType, u32),
 }
 
+/// Alignment carried by a leading reflection operand into a type trait.
+#[derive(Clone, Copy)]
+struct LeadAlign {
+    refl: ReflectionId,
+    align: u32,
+}
+
+impl LeadAlign {
+    const NONE: Self = Self { refl: ReflectionId::NULL, align: 0 };
+}
+
 /// The second argument a copy/move/default trait implies.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Implied {
@@ -326,17 +337,23 @@ impl Sema<'_, '_> {
         // The leading type operands (`tuple_element(I, T)` has its type
         // second).
         let mut tys = [QualType::ERROR; 2];
-        let mut lead_align = [0u32; 2];
+        let mut lead_align = [LeadAlign::NONE; 2];
         let lead = if let Shape::LibIndexed(_) = shape {
             let (r, a) = info_value_arg(args, 1)?;
             tys[0] = self.trait_operand(r, loc)?;
-            lead_align[0] = if a != 0 { a } else { self.trait_operand_alignment(r) };
+            lead_align[0] = LeadAlign {
+                refl: r,
+                align: if a != 0 { a } else { self.trait_operand_alignment(r) },
+            };
             1
         } else {
             for i in 0..fixed {
                 let (r, a) = info_value_arg(args, i)?;
                 tys[i] = self.trait_operand(r, loc)?;
-                lead_align[i] = if a != 0 { a } else { self.trait_operand_alignment(r) };
+                lead_align[i] = LeadAlign {
+                    refl: r,
+                    align: if a != 0 { a } else { self.trait_operand_alignment(r) },
+                };
             }
             fixed
         };
@@ -589,43 +606,143 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// When `r` reflects an unqualified array typedef (e.g.
+    /// `typedef int Arr[2] __attribute__((aligned(32)))`), returns the
+    /// alignment carried by its stripped element type rather than the outer
+    /// array alias itself (`remove_extent(^^Arr)` gives 4, matching GCC 16.1).
+    fn array_alias_element_alignment(&self, r: ReflectionId, all_extents: bool) -> Option<u32> {
+        use kiln_ast::types::TypeView;
+        let orig = match self.ast.reflections.get(r) {
+            Reflectee::Type(t) => t,
+            Reflectee::Decl(d)
+                if matches!(self.kind_of(d), DeclKind::Typedef | DeclKind::TypeAlias) =>
+            {
+                self.ast.decls.get(d).ty()?
+            }
+            _ => return None,
+        };
+        let mut cur = orig;
+        let mut crossed_alias = false;
+        let mut elem = loop {
+            match self.ast.types.view(cur.ty()) {
+                TypeView::ConstantArray(a) => break a.elem,
+                TypeView::IncompleteArray(e) => break e,
+                TypeView::QualifiedArray { base, .. } => {
+                    cur = QualType::unqual(base);
+                    continue;
+                }
+                TypeView::Typedef { .. }
+                | TypeView::Attributed { .. }
+                | TypeView::TemplateSpecialization { .. } => {
+                    crossed_alias = true;
+                }
+                _ => {}
+            }
+            let d = self.ast.layout_desugar_once(cur);
+            if d.ty() == cur.ty() {
+                return None;
+            }
+            cur = d;
+        };
+        if !crossed_alias {
+            return None;
+        }
+        if all_extents {
+            loop {
+                match self.ast.types.view(elem.ty()) {
+                    TypeView::ConstantArray(a) => elem = a.elem,
+                    TypeView::IncompleteArray(e) => elem = e,
+                    TypeView::QualifiedArray { base, .. } => elem = QualType::unqual(base),
+                    _ => break,
+                }
+            }
+        }
+        Some(self.reflection_type_alignment(elem))
+    }
+
     /// Alignment carried from a unary type transform's input onto its result
-    /// (WP-4402): cv/reference/array-extent transforms preserve GNU
-    /// aligned-typedef alignment, `decay` preserves it for non-array,
-    /// non-function inputs, and `make_signed`/`make_unsigned` preserve it only
-    /// when the canonical type is unchanged.
+    /// (WP-4402): cv/array-extent transforms keep the encoded alignment,
+    /// pointer/reference additions and removals shift its indirection levels,
+    /// `decay` shifts arrays to pointers and drops functions, and
+    /// `make_signed`/`make_unsigned` preserve it only when the canonical type
+    /// is unchanged.
     fn transform_output_alignment(
         &self,
         k: UnaryTransformKind,
         input: QualType,
         output: QualType,
-        in_align: u32,
+        in_align: LeadAlign,
     ) -> u32 {
         use UnaryTransformKind as K;
-        if in_align == 0 {
+        use kiln_ast::reflect::ReflAlign;
+        if in_align.align == 0 {
             return self.reflection_type_alignment(output);
         }
         match k {
-            K::RemoveConst
-            | K::RemoveVolatile
-            | K::RemoveCv
-            | K::RemoveReference
-            | K::AddLvalueReference
-            | K::AddRvalueReference
-            | K::RemoveCvref
-            | K::RemoveExtent
-            | K::RemoveAllExtents => in_align,
+            K::RemoveConst | K::RemoveVolatile | K::RemoveCv => in_align.align,
+            K::RemovePointer => {
+                if self.ast.types.is_pointer(input) {
+                    ReflAlign::pop_indirection(in_align.align)
+                } else {
+                    in_align.align
+                }
+            }
+            K::AddPointer => {
+                if self.ast.types.is_reference(input) {
+                    if self.ast.types.is_pointer(output) {
+                        ReflAlign::without_outer(in_align.align)
+                    } else {
+                        ReflAlign::pop_indirection(in_align.align)
+                    }
+                } else if self.ast.types.is_pointer(output) {
+                    ReflAlign::push_indirection(in_align.align)
+                } else {
+                    in_align.align
+                }
+            }
+            K::RemoveReference | K::RemoveCvref => {
+                if self.ast.types.is_reference(input) {
+                    ReflAlign::pop_indirection(in_align.align)
+                } else {
+                    in_align.align
+                }
+            }
+            K::AddLvalueReference | K::AddRvalueReference => {
+                if self.ast.types.is_reference(input) {
+                    in_align.align
+                } else if self.ast.types.is_reference(output) {
+                    ReflAlign::push_indirection(in_align.align)
+                } else {
+                    in_align.align
+                }
+            }
+            K::RemoveExtent | K::RemoveAllExtents => self
+                .array_alias_element_alignment(in_align.refl, k == K::RemoveAllExtents)
+                .unwrap_or(in_align.align),
             K::Decay => {
+                let is_ref = self.ast.types.is_reference(input);
+                let a = if is_ref {
+                    ReflAlign::pop_indirection(in_align.align)
+                } else {
+                    in_align.align
+                };
                 let nr = self.non_reference(input);
-                if self.ast.types.is_array(nr) || self.ast.types.is_function(nr) {
+                if self.ast.types.is_array(nr) {
+                    let elem = if is_ref {
+                        a
+                    } else {
+                        self.array_alias_element_alignment(in_align.refl, false).unwrap_or(a)
+                    };
+                    ReflAlign::push_indirection(elem)
+                } else if self.ast.types.is_function(nr) {
                     0
                 } else {
-                    in_align
+                    a
                 }
             }
             K::MakeSigned | K::MakeUnsigned => {
                 if self.ast.types.canonical(output) == self.ast.types.canonical(input) {
-                    in_align
+                    in_align.align
                 } else {
                     0
                 }
@@ -641,7 +758,7 @@ impl Sema<'_, '_> {
         op: TraitOp,
         shape: Shape,
         tys: &[QualType],
-        in_align: u32,
+        in_align: LeadAlign,
         args: &[u128],
         out: &mut MetaOut,
         loc: Loc,
@@ -656,7 +773,7 @@ impl Sema<'_, '_> {
         &mut self,
         shape: Shape,
         tys: &[QualType],
-        in_align: u32,
+        in_align: LeadAlign,
         args: &[u128],
         loc: Loc,
     ) -> Result<Answer, LibFailure> {
@@ -690,7 +807,7 @@ impl Sema<'_, '_> {
             }
             Shape::AddQuals(q) => {
                 let t = self.add_quals_transform(tys[0], q);
-                return Ok(Answer::Type(t, in_align));
+                return Ok(Answer::Type(t, in_align.align));
             }
             Shape::IsReflection => MetaOut::Scalar(u128::from(self.is_meta_info_type(tys[0]))),
             Shape::IsStructural => bool_out(self.is_structural_type(tys[0], loc)).ok_or(none)?,

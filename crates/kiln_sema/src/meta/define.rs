@@ -268,8 +268,9 @@ impl Sema<'_, '_> {
             Some(a) => {
                 let reference = self.ast.types.is_reference(ty);
                 if !reference && self.is_complete(ty) {
-                    let natural = if type_align != 0 {
-                        u64::from(type_align)
+                    let outer_align = kiln_ast::reflect::ReflAlign::outer(type_align);
+                    let natural = if outer_align != 0 {
+                        u64::from(outer_align)
                     } else {
                         self.query_type_size_align_ref(ty).map_or(0, |x| x.1)
                     };

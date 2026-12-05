@@ -817,49 +817,53 @@ consteval {
       data_member_spec(^^char, {.name = "c"}),
       data_member_spec(^^const A8, {.name = "a"}),
       data_member_spec(^^decltype(gx), {.name = "b"}),
+      data_member_spec(remove_pointer(^^A8*), {.name = "d"}),
   });
 }
 
 struct Spliced {
   char c;
   typename [: ^^const A8 :] a;
+  typename [: remove_pointer(^^A8*) :] d;
 };
 
 struct LayoutInfo {
-  std::size_t sz_inj, al_inj, off_a, off_b;
-  std::size_t sz_spl, al_spl, off_spl;
+  std::size_t sz_inj, al_inj, off_a, off_b, off_d;
+  std::size_t sz_spl, al_spl, off_spl_a, off_spl_d;
 };
 
 LayoutInfo kiln_layout();
-Injected kiln_make(char c, int a, int b);
+Injected kiln_make(char c, int a, int b, int d);
 int kiln_read(const Injected& x, const Spliced& y);
 
 #ifdef KILN_TU
 LayoutInfo kiln_layout() {
   return {
       sizeof(Injected), alignof(Injected), offsetof(Injected, a), offsetof(Injected, b),
-      sizeof(Spliced), alignof(Spliced), offsetof(Spliced, a),
+      offsetof(Injected, d),
+      sizeof(Spliced), alignof(Spliced), offsetof(Spliced, a), offsetof(Spliced, d),
   };
 }
-Injected kiln_make(char c, int a, int b) { return {c, a, b}; }
+Injected kiln_make(char c, int a, int b, int d) { return {c, a, b, d}; }
 int kiln_read(const Injected& x, const Spliced& y) {
-  return int(x.c) + x.a * 10 + x.b * 100 + int(y.c) + y.a * 1000;
+  return int(x.c) + x.a * 10 + x.b * 100 + x.d * 1000 + int(y.c) + y.a * 10000 + y.d * 100000;
 }
 #else
 int main() {
   LayoutInfo k = kiln_layout();
   if (k.sz_inj != sizeof(Injected) || k.al_inj != alignof(Injected) ||
-      k.off_a != offsetof(Injected, a) || k.off_b != offsetof(Injected, b)) {
+      k.off_a != offsetof(Injected, a) || k.off_b != offsetof(Injected, b) ||
+      k.off_d != offsetof(Injected, d)) {
     return 1;
   }
   if (k.sz_spl != sizeof(Spliced) || k.al_spl != alignof(Spliced) ||
-      k.off_spl != offsetof(Spliced, a)) {
+      k.off_spl_a != offsetof(Spliced, a) || k.off_spl_d != offsetof(Spliced, d)) {
     return 2;
   }
-  Injected v = kiln_make(3, 4, 5);
-  if (v.c != 3 || v.a != 4 || v.b != 5) return 3;
-  Spliced s{6, 7};
-  if (kiln_read(v, s) != 3 + 40 + 500 + 6 + 7000) return 4;
+  Injected v = kiln_make(3, 4, 5, 6);
+  if (v.c != 3 || v.a != 4 || v.b != 5 || v.d != 6) return 3;
+  Spliced s{7, 8, 9};
+  if (kiln_read(v, s) != 3 + 40 + 500 + 6000 + 7 + 80000 + 900000) return 4;
   return 0;
 }
 #endif
@@ -867,8 +871,9 @@ int main() {
 
 /// WP-4401 + WP-4402: a kiln TU defining layout-dependent functions over a
 /// `define_aggregate` struct and a type-spliced struct containing GNU aligned
-/// typedefs links cleanly against a g++-16 caller TU and agrees on size,
-/// alignment, field offsets, by-value return, and by-reference field reads.
+/// typedefs (including `remove_pointer(^^A8*)`) links cleanly against a g++-16
+/// caller TU and agrees on size, alignment, field offsets, by-value return,
+/// and by-reference field reads.
 #[test]
 fn gcc_define_aggregate_aligned_typedef_link() {
     let Some(gcc) = std::env::var_os("KILN_GCC").filter(|g| !g.is_empty()) else {
@@ -894,6 +899,151 @@ fn gcc_define_aggregate_aligned_typedef_link() {
     run(gcc_cmd().args(["main.o", "k.o", "-o", "a.out"]));
     let st = Command::new(d.join("a.out")).status().unwrap();
     assert!(st.success(), "cross-compiler link+run failed: {st:?}");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+const ALIGNED_DMS_MODULE_IFACE: &str = r#"
+module;
+#include <meta>
+export module aligned_dms_mod;
+
+typedef int A8 __attribute__((aligned(16)));
+typedef A8* APtrA8 __attribute__((aligned(32)));
+
+export constexpr std::meta::info d_a8 = std::meta::data_member_spec(^^A8, {.name = "a"});
+export constexpr std::meta::info d_remptr =
+    std::meta::data_member_spec(std::meta::remove_pointer(^^A8*), {.name = "b"});
+export constexpr std::meta::info d_aptra8 = std::meta::data_member_spec(^^APtrA8, {.name = "p"});
+"#;
+
+const ALIGNED_DMS_MODULE_USE: &str = r#"
+#include <cstddef>
+#include <cstdio>
+#include <meta>
+import aligned_dms_mod;
+
+struct Out;
+consteval {
+  std::meta::define_aggregate(^^Out, {
+      std::meta::data_member_spec(^^char, {.name = "c"}),
+      d_a8,
+      d_remptr,
+      d_aptra8,
+  });
+}
+
+int main() {
+  std::printf("%zu %zu %zu %zu %zu\n",
+              sizeof(Out), alignof(Out),
+              offsetof(Out, a), offsetof(Out, b), offsetof(Out, p));
+  return 0;
+}
+"#;
+
+const ALIGNED_DMS_GCC_REF: &str = r#"
+#include <cstddef>
+#include <cstdio>
+#include <meta>
+
+typedef int A8 __attribute__((aligned(16)));
+typedef A8* APtrA8 __attribute__((aligned(32)));
+
+constexpr std::meta::info d_a8 = std::meta::data_member_spec(^^A8, {.name = "a"});
+constexpr std::meta::info d_remptr =
+    std::meta::data_member_spec(std::meta::remove_pointer(^^A8*), {.name = "b"});
+constexpr std::meta::info d_aptra8 = std::meta::data_member_spec(^^APtrA8, {.name = "p"});
+
+struct Out;
+consteval {
+  std::meta::define_aggregate(^^Out, {
+      std::meta::data_member_spec(^^char, {.name = "c"}),
+      d_a8,
+      d_remptr,
+      d_aptra8,
+  });
+}
+
+int main() {
+  std::printf("%zu %zu %zu %zu %zu\n",
+              sizeof(Out), alignof(Out),
+              offsetof(Out, a), offsetof(Out, b), offsetof(Out, p));
+  return 0;
+}
+"#;
+
+/// WP-4401 + WP-4402: exporting `data_member_spec` of GNU aligned typedefs in
+/// both `--bmi-kind 1` and `--bmi-kind 2` builds cleanly, compiles the `.pcm`
+/// with `kiln -c m.pcm`, and produces the same `define_aggregate` layout
+/// (`sizeof`, `alignof`, `offsetof`) as `g++-16`.
+#[test]
+fn gcc_module_carried_aligned_dms_kind1_and_kind2() {
+    let Some(gcc) = std::env::var_os("KILN_GCC").filter(|g| !g.is_empty()) else {
+        eprintln!("skipping: KILN_GCC is not set");
+        return;
+    };
+    let Some(toolchain) = gcc_toolchain_of(Path::new(&gcc)) else {
+        eprintln!("skipping: cannot derive --gcc-toolchain from KILN_GCC={gcc:?}");
+        return;
+    };
+    let tc_arg = format!("--gcc-toolchain={}", toolchain.display());
+    let d = scratch("aligned-dms-mod");
+    std::fs::write(d.join("m.cppm"), ALIGNED_DMS_MODULE_IFACE).unwrap();
+    std::fs::write(d.join("use.cpp"), ALIGNED_DMS_MODULE_USE).unwrap();
+    std::fs::write(d.join("ref.cpp"), ALIGNED_DMS_GCC_REF).unwrap();
+
+    // GCC 16.1 reference output (single TU; GCC 16.1 does not serialize
+    // data_member_spec across -fmodules CMIs).
+    run(Command::new(&gcc)
+        .args(["-std=c++26", "-freflection", "ref.cpp", "-o", "gcc_out"])
+        .current_dir(&d));
+    let gcc_out = Command::new(d.join("gcc_out")).output().unwrap();
+    assert!(gcc_out.status.success());
+    let expected = String::from_utf8(gcc_out.stdout).unwrap();
+    assert_eq!(expected.trim(), "96 32 16 32 64");
+
+    for kind in ["1", "2"] {
+        let pcm = format!("m_k{kind}.pcm");
+        let mo = format!("m_k{kind}.o");
+        let uo = format!("use_k{kind}.o");
+        let exe = format!("kiln_k{kind}");
+        run(Command::new(kilnpp())
+            .args([
+                "-std=c++26",
+                "-freflection",
+                &tc_arg,
+                &format!("-fkiln-bmi-kind={kind}"),
+                "--precompile",
+                "m.cppm",
+                "-o",
+                &pcm,
+            ])
+            .current_dir(&d));
+        // Compiling the `.pcm` directly exercises carried-constant decoding on
+        // the module file itself (`kiln -c m.pcm`).
+        run(Command::new(kilnpp())
+            .args(["-std=c++26", "-freflection", &tc_arg, "-c", &pcm, "-o", &mo])
+            .current_dir(&d));
+        run(Command::new(kilnpp())
+            .args([
+                "-std=c++26",
+                "-freflection",
+                &tc_arg,
+                &format!("-fmodule-file=aligned_dms_mod={pcm}"),
+                "-c",
+                "use.cpp",
+                "-o",
+                &uo,
+            ])
+            .current_dir(&d));
+        run(Command::new(&gcc).args([&uo, &mo, "-o", &exe]).current_dir(&d));
+        let k_out = Command::new(d.join(&exe)).output().unwrap();
+        assert!(k_out.status.success(), "kiln kind-{kind} binary failed");
+        assert_eq!(
+            String::from_utf8(k_out.stdout).unwrap(),
+            expected,
+            "kiln kind-{kind} layout diverged from g++-16"
+        );
+    }
     let _ = std::fs::remove_dir_all(&d);
 }
 

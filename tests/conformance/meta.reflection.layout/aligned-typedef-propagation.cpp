@@ -17,10 +17,16 @@ typedef int A8 __attribute__((aligned(16)));
 struct P32 { int a[8]; };
 typedef P32 AP32 __attribute__((aligned(32)));
 typedef int* APtr __attribute__((aligned(32)));
+typedef A8* APtrA8 __attribute__((aligned(32)));
+typedef int Arr32[2] __attribute__((aligned(32)));
 
 A8 gx = 0;
 const A8 gcx = 0;
 A8& grx = gx;
+A8* gp = &gx;
+const A8* gcp = &gx;
+A8* const gpc = &gx;
+AP32 garr[2] = {};
 alignas(32) int gy = 0;
 
 struct HasMem {
@@ -83,10 +89,45 @@ static_assert(alignment_of(make_unsigned(^^A8)) == alignof(unsigned));
 static_assert(alignment_of(remove_extent(^^AP32[2])) == 32);
 static_assert(alignment_of(remove_all_extents(^^AP32[2][3])) == 32);
 static_assert(alignment_of(add_pointer(^^A8)) == alignof(void*));
+static_assert(alignment_of(remove_pointer(^^A8*)) == 16);
+static_assert(alignment_of(remove_pointer(^^const A8*)) == 16);
+static_assert(alignment_of(remove_pointer(^^A8* const)) == 16);
+static_assert(alignment_of(remove_pointer(type_of(^^gp))) == 16);
+static_assert(alignment_of(remove_pointer(type_of(^^gcp))) == 16);
+static_assert(alignment_of(remove_pointer(type_of(^^gpc))) == 16);
+static_assert(alignment_of(remove_pointer(add_pointer(^^A8))) == 16);
+static_assert(alignment_of(remove_pointer(add_pointer(^^const A8))) == 16);
+static_assert(alignment_of(remove_pointer(add_pointer(^^A8&))) == 16);
+static_assert(alignment_of(remove_pointer(^^A8**)) == alignof(void*));
+static_assert(alignment_of(remove_pointer(remove_pointer(^^A8**))) == 16);
+static_assert(alignment_of(remove_pointer(decay(^^AP32[2]))) == 32);
+static_assert(alignment_of(remove_pointer(decay(type_of(^^garr)))) == 32);
+static_assert(alignment_of(remove_pointer(decay(^^AP32 (&)[2]))) == 32);
+static_assert(alignment_of(remove_pointer(remove_reference(^^A8*&))) == 16);
+static_assert(alignment_of(remove_pointer(remove_reference(add_lvalue_reference(^^A8*)))) == 16);
+static_assert(alignment_of(remove_pointer(remove_extent(^^A8*[2]))) == 16);
+static_assert(alignment_of(remove_pointer(remove_pointer(decay(^^A8*[2])))) == 16);
+static_assert(alignment_of(remove_extent(remove_pointer(^^AP32 (*)[2]))) == 32);
+static_assert(alignment_of(remove_pointer(^^A8)) == 16);
+static_assert(alignment_of(remove_reference(^^A8)) == 16);
+static_assert(alignment_of(^^Arr32) == 32);
+static_assert(alignment_of(remove_extent(^^Arr32)) == alignof(int));
+static_assert(alignment_of(remove_all_extents(^^Arr32)) == alignof(int));
+static_assert(alignment_of(remove_pointer(decay(^^Arr32))) == alignof(int));
 static_assert(alignment_of(^^APtr) == 32);
 static_assert(alignment_of(^^const APtr) == 32);
 static_assert(alignment_of(remove_cv(^^const APtr)) == 32);
 static_assert(alignment_of(remove_pointer(^^APtr)) == alignof(int));
+static_assert(alignment_of(remove_pointer(^^APtr*)) == 32);
+static_assert(alignment_of(remove_pointer(remove_pointer(^^APtr*))) == alignof(int));
+static_assert(alignment_of(remove_pointer(add_pointer(^^APtr))) == 32);
+static_assert(alignment_of(^^APtrA8) == 32);
+static_assert(alignment_of(^^const APtrA8) == 32);
+static_assert(alignment_of(remove_cv(^^const APtrA8)) == 32);
+static_assert(alignment_of(remove_pointer(^^APtrA8)) == 16);
+static_assert(alignment_of(remove_pointer(^^const APtrA8)) == 16);
+static_assert(alignment_of(remove_pointer(^^APtrA8*)) == 32);
+static_assert(alignment_of(remove_pointer(remove_pointer(^^APtrA8*))) == 16);
 
 // -- WP-4402: type splices ---------------------------------------------------
 static_assert(alignof(typename [: ^^A8 :]) == 16);
@@ -95,9 +136,12 @@ static_assert(alignof(typename [: dealias(^^A8) :]) == 16);
 static_assert(alignof(typename [: remove_cv(^^const A8) :]) == 16);
 static_assert(alignof(typename [: add_const(^^A8) :]) == 16);
 static_assert(alignof(typename [: remove_reference(^^A8&) :]) == 16);
+static_assert(alignof(typename [: remove_pointer(^^A8*) :]) == 16);
+static_assert(alignof(typename [: remove_pointer(^^APtr*) :]) == 32);
 static_assert(alignof(typename [: type_of(^^gx) :]) == 16);
 static_assert(alignof(typename [: ^^A8& :]) == 16);
 static_assert(alignment_of(remove_reference(^^typename [: ^^A8& :])) == 16);
+static_assert(alignment_of(remove_pointer(^^typename [: ^^A8* :])) == 16);
 static_assert(!is_type_alias(^^typename [: ^^const A8 :]));
 static_assert(!is_type_alias(^^typename [: dealias(^^A8) :]));
 
@@ -108,6 +152,22 @@ struct SplicedStruct {
 static_assert(sizeof(SplicedStruct) == 32);
 static_assert(alignof(SplicedStruct) == 16);
 static_assert(offsetof(SplicedStruct, a) == 16);
+
+struct SplicedRemPtr {
+  char c;
+  typename [: remove_pointer(^^A8*) :] a = 0;
+};
+static_assert(sizeof(SplicedRemPtr) == 32);
+static_assert(alignof(SplicedRemPtr) == 16);
+static_assert(offsetof(SplicedRemPtr, a) == 16);
+
+struct SplicedRemPtrAPtr {
+  char c;
+  typename [: remove_pointer(^^APtr*) :] p = nullptr;
+};
+static_assert(sizeof(SplicedRemPtrAPtr) == 64);
+static_assert(alignof(SplicedRemPtrAPtr) == 32);
+static_assert(offsetof(SplicedRemPtrAPtr, p) == 32);
 
 // -- WP-4402: template_arguments_of and substitute ---------------------------
 constexpr info hold_a8_arg = template_arguments_of(^^Hold<^^A8>)[0];
@@ -145,12 +205,23 @@ static_assert(dms_throws(^^const A8, {.name = "a", .alignment = 8}));
 static_assert(!dms_throws(^^A8, {.name = "a", .alignment = 16}));
 static_assert(!dms_throws(^^A8, {.name = "a", .alignment = 32}));
 static_assert(!dms_throws(^^A8, {.name = "a", .bit_width = 4}));
+constexpr info dms_a8_ptr = data_member_spec(^^A8*, {.name = "p"});
+constexpr info dms_aptra8 = data_member_spec(^^APtrA8, {.name = "q"});
+static_assert(alignment_of(dms_a8_ptr) == alignof(void*));
+static_assert(alignment_of(remove_pointer(type_of(dms_a8_ptr))) == 16);
+static_assert(!dms_throws(^^A8*, {.name = "p", .alignment = alignof(void*)}));
+static_assert(alignment_of(dms_aptra8) == 32);
+static_assert(alignment_of(type_of(dms_aptra8)) == 32);
+static_assert(alignment_of(remove_pointer(type_of(dms_aptra8))) == 16);
+static_assert(dms_throws(^^APtrA8, {.name = "q", .alignment = 16}));
+static_assert(!dms_throws(^^APtrA8, {.name = "q", .alignment = 32}));
 
 struct AggDirect;
 struct AggCharThenA8;
 struct AggConstA8;
 struct AggDecltype;
 struct AggRemovedCv;
+struct AggRemovedPtr;
 struct AggTypeOfVar;
 struct AggTypeOfMem;
 struct AggTemplateArg;
@@ -173,6 +244,10 @@ consteval {
   define_aggregate(^^AggRemovedCv, {
       data_member_spec(^^char, {.name = "c"}),
       data_member_spec(remove_cv(^^const A8), {.name = "a"}),
+  });
+  define_aggregate(^^AggRemovedPtr, {
+      data_member_spec(^^char, {.name = "c"}),
+      data_member_spec(remove_pointer(^^A8*), {.name = "a"}),
   });
   define_aggregate(^^AggTypeOfVar, {
       data_member_spec(^^char, {.name = "c"}),
@@ -211,6 +286,10 @@ static_assert(offsetof(AggDecltype, a) == 16);
 
 static_assert(sizeof(AggRemovedCv) == 32 && alignof(AggRemovedCv) == 16);
 static_assert(offsetof(AggRemovedCv, a) == 16);
+
+static_assert(sizeof(AggRemovedPtr) == 32 && alignof(AggRemovedPtr) == 16);
+static_assert(offsetof(AggRemovedPtr, a) == 16);
+static_assert(offset_of(^^AggRemovedPtr::a).bytes == 16);
 
 static_assert(sizeof(AggTypeOfVar) == 32 && alignof(AggTypeOfVar) == 16);
 static_assert(offsetof(AggTypeOfVar, a) == 16);

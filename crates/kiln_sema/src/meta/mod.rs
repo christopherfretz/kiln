@@ -69,63 +69,110 @@ fn is_identifier(s: &str) -> bool {
 const MAX_INLINE: usize = 64;
 
 impl Sema<'_, '_> {
-    /// Non-default alignment (in bytes) carried by `q` (or its referent, for a
-    /// reference type) through an aligned typedef or `TypeAttrKind::Aligned`
-    /// node; `0` when the type matches its canonical alignment.
+    /// Encoded non-default alignment carried by `q` and any pointee/referent
+    /// indirections inside it through aligned typedefs or
+    /// `TypeAttrKind::Aligned` nodes; `0` when every level matches its
+    /// canonical alignment.
     pub(crate) fn reflection_type_alignment(&self, q: kiln_ast::QualType) -> u32 {
+        use kiln_ast::reflect::ReflAlign;
         use kiln_ast::types::TypeView;
-        let mut target = self.ast.layout_ref_pointee(q).unwrap_or(q);
-        if !self.ast.layout_attributed_typedef(target) {
+        if !self.ast.layout_attributed_anywhere(q) {
             return 0;
         }
-        if let TypeView::IncompleteArray(elem) = self.ast.types.view(target.ty()) {
-            target = elem;
+        let mut lanes = [0u32; ReflAlign::MAX_LEVELS];
+        let mut cur = q;
+        for slot in &mut lanes {
+            if self.ast.layout_ref_pointee(cur).is_none() && self.ast.layout_attributed_typedef(cur)
+            {
+                let mut target = cur;
+                if let TypeView::QualifiedArray { base, .. } = self.ast.types.view(target.ty()) {
+                    target = kiln_ast::QualType::unqual(base);
+                }
+                if let TypeView::IncompleteArray(elem) = self.ast.types.view(target.ty()) {
+                    target = elem;
+                }
+                if let Some((_, align)) = self.query_type_size_align_ref(target) {
+                    let canonical = self.ast.types.canonical(target);
+                    let natural = self.query_type_size_align_ref(canonical).map_or(0, |x| x.1);
+                    if align != natural {
+                        *slot = u32::try_from(align).unwrap_or(0);
+                    }
+                }
+            }
+            let Some(next) = self.ast.layout_pointee(cur) else {
+                break;
+            };
+            cur = next;
         }
-        let Some((_, align)) = self.query_type_size_align_ref(target) else {
-            return 0;
-        };
-        let canonical = self.ast.types.canonical(target);
-        let natural = self.query_type_size_align_ref(canonical).map_or(0, |x| x.1);
-        if align == natural { 0 } else { u32::try_from(align).unwrap_or(0) }
+        ReflAlign::encode_levels(&lanes)
     }
 
-    /// Re-attaches reflection-carried alignment `alignment` onto canonical type
-    /// `t` (or onto its referent when `t` is a reference) using
-    /// `TypeAttrKind::Aligned`, unless `t` already carries layout alignment
-    /// sugar.
+    /// Re-attaches encoded reflection-carried alignment `alignment` onto `t`
+    /// (and its pointee/referent layers when inner levels are present) using
+    /// `TypeAttrKind::Aligned`, unless a level already carries layout
+    /// alignment sugar.
     pub(crate) fn apply_reflection_alignment(
         &mut self,
         t: kiln_ast::QualType,
         alignment: u32,
     ) -> kiln_ast::QualType {
-        use kiln_ast::types::TypeView;
+        use kiln_ast::reflect::ReflAlign;
         if alignment == 0 {
             return t;
         }
+        let outer = ReflAlign::outer(alignment);
+        let inner = ReflAlign::pop_indirection(alignment);
+        let t = if inner != 0 { self.apply_inner_reflection_alignment(t, inner) } else { t };
+        if outer != 0 && !self.ast.layout_attributed_typedef(t) {
+            self.ast.types.attributed_aligned(t, outer)
+        } else {
+            t
+        }
+    }
+
+    fn apply_inner_reflection_alignment(
+        &mut self,
+        t: kiln_ast::QualType,
+        inner: u32,
+    ) -> kiln_ast::QualType {
+        use kiln_ast::types::TypeView;
+        let quals = t.quals();
         match self.ast.types.view(t.ty()) {
-            TypeView::LValueRef(p) => {
-                let p = if self.ast.layout_attributed_typedef(p) {
-                    p
-                } else {
-                    self.ast.types.attributed_aligned(p, alignment)
-                };
-                self.ast.types.lvalue_ref_to(p)
-            }
-            TypeView::RValueRef(p) => {
-                let p = if self.ast.layout_attributed_typedef(p) {
-                    p
-                } else {
-                    self.ast.types.attributed_aligned(p, alignment)
-                };
-                self.ast.types.rvalue_ref_to(p)
-            }
-            _ => {
-                if self.ast.layout_attributed_typedef(t) {
+            TypeView::Pointer(p) => {
+                let p2 = self.apply_reflection_alignment(p, inner);
+                if p2 == p {
                     t
                 } else {
-                    self.ast.types.attributed_aligned(t, alignment)
+                    let ptr = self.ast.types.pointer_to(p2);
+                    self.ast.types.qualify(ptr, quals)
                 }
             }
+            TypeView::LValueRef(p) => {
+                let p2 = self.apply_reflection_alignment(p, inner);
+                if p2 == p { t } else { self.ast.types.lvalue_ref_to(p2) }
+            }
+            TypeView::RValueRef(p) => {
+                let p2 = self.apply_reflection_alignment(p, inner);
+                if p2 == p { t } else { self.ast.types.rvalue_ref_to(p2) }
+            }
+            TypeView::ConstantArray(a) => {
+                let e2 = self.apply_inner_reflection_alignment(a.elem, inner);
+                if e2 == a.elem {
+                    t
+                } else {
+                    self.ast.types.constant_array(e2, a.size, a.size_expr)
+                }
+            }
+            TypeView::IncompleteArray(elem) => {
+                let e2 = self.apply_inner_reflection_alignment(elem, inner);
+                if e2 == elem { t } else { self.ast.types.incomplete_array(e2) }
+            }
+            TypeView::QualifiedArray { base, quals: aq } => {
+                let b2 =
+                    self.apply_inner_reflection_alignment(kiln_ast::QualType::unqual(base), inner);
+                if b2.ty() == base { t } else { self.ast.types.qualify(b2, aq) }
+            }
+            _ => t,
         }
     }
 
