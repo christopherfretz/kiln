@@ -2853,6 +2853,14 @@ Out-of-class partial specializations of a member template (WP-150):
   specialization must satisfy its constraints ("constraints not satisfied
   for variable template 'v' [with T = char]", [temp.names]/8; WP-1470,
   `temp.expl.spec/constraints-{un,}satisfied.cpp`).
+- An explicit specialization of a non-template member can match a
+  declaration whose dependent exception specification still awaits
+  instantiation. The specialization instantiates the matched member's
+  specification and compares it before merging the declarations
+  ([except.spec], WP-4614). The comparison applies even before C++17,
+  when the function type omits the exception specification. A missing
+  non-throwing specification is diagnosed with its instantiated spelling,
+  a fix-it where possible, and a note at the previous declaration.
 
 **Allowed `SpecKind` transitions** (clang's `CheckSpecializationInstantiationRedecl`):
 

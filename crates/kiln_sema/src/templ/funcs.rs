@@ -1125,7 +1125,9 @@ impl Sema<'_, '_> {
     /// `'f<int>' is missing exception specification 'noexcept'` (fix-it at
     /// `fix_at`); otherwise `exception specification in declaration does
     /// not match previous declaration`; each with `previous declaration is
-    /// here` at `loc`, and false: the declaration is invalid.
+    /// here`. A function template specialization is noted at `loc`, and a
+    /// non-template member is noted at its previous declaration. Returns
+    /// false if the declaration is invalid.
     pub(crate) fn check_spec_exc_spec(
         &mut self,
         s: DeclId,
@@ -1153,7 +1155,11 @@ impl Sema<'_, '_> {
         } else {
             self.diag(DiagId::sema_exception_spec_mismatch, loc)
         };
-        e = e.with_note(self.diag(DiagId::note_previous_declaration, loc));
+        e = if self.ast.member_spec_info(self.ast.first(s)).is_some() {
+            self.note_prev(e, s, false)
+        } else {
+            e.with_note(self.diag(DiagId::note_previous_declaration, loc))
+        };
         self.emit(e);
         false
     }
@@ -1434,6 +1440,7 @@ impl Sema<'_, '_> {
             return None;
         }
         let mut exc = None;
+        let mut deferred = None;
         let mut close = None;
         for &c in &cands {
             if self.kind_of(c).payload() != kiln_ast::decl::PayloadClass::Function
@@ -1461,7 +1468,7 @@ impl Sema<'_, '_> {
                 }
                 return Some(Some(self.ast.first(c)));
             }
-            if exc.is_none() && self.same_ignoring_exc_spec(pty, ty) {
+            if self.same_ignoring_exc_spec(pty, ty) {
                 // [except.spec]/4 (C++11): an explicit instantiation need
                 // not repeat the exception specification (libc++'s
                 // extern template list omits `noexcept`; clang's
@@ -1469,8 +1476,23 @@ impl Sema<'_, '_> {
                 if inst && matches!(self.written_exc_spec(ty), ExcSpec::None) {
                     return Some(Some(self.ast.first(c)));
                 }
-                exc = Some(c);
+                // A deferred specification is not a mismatch. First find
+                // the corresponding declaration, then instantiate its
+                // specification as part of merging it (WP-4614). An exact
+                // match still wins. A specialization without a requires-
+                // clause does not newly match a constrained-only candidate.
+                let first = self.ast.first(c);
+                if !inst
+                    && self.uninstantiated_exc.contains_key(&first)
+                    && self.ast.templates.trailing_requires.get(first).is_none()
+                {
+                    deferred = deferred.or(Some(first));
+                }
+                exc = exc.or(Some(c));
             }
+        }
+        if let Some(c) = deferred {
+            return Some(Some(c));
         }
         if templates && !member_only {
             return None;
@@ -1507,17 +1529,25 @@ impl Sema<'_, '_> {
             self.emit(e);
             return Some(None);
         }
-        // [dcl.meaning.general]/2 (clang's `err_member_decl_does_not_match`).
+        self.diagnose_member_spec_no_match(q, name, d.name_loc(), close);
+        Some(None)
+    }
+
+    /// [dcl.meaning.general]/2 (clang's `err_member_decl_does_not_match`).
+    fn diagnose_member_spec_no_match(
+        &mut self,
+        class: DeclId,
+        name: DeclName,
+        loc: Loc,
+        close: Option<DeclId>,
+    ) {
         let id = if self.templ.fn_def_next {
             DiagId::sema_member_def_no_match
         } else {
             DiagId::sema_member_decl_no_match
         };
-        let e = self
-            .diag(id, d.name_loc())
-            .arg(self.decl_name_str(name))
-            .arg(self.class_context_str(q));
-        let e = self.with_class_defined_note(e, q);
+        let e = self.diag(id, loc).arg(self.decl_name_str(name)).arg(self.class_context_str(class));
+        let e = self.with_class_defined_note(e, class);
         let e = match close {
             Some(c) => {
                 let loc = self.ast.decls.get(c).loc();
@@ -1526,7 +1556,6 @@ impl Sema<'_, '_> {
             None => e,
         };
         self.emit(e);
-        Some(None)
     }
 
     /// Member `c` of a class template specialization has a trailing
@@ -1817,6 +1846,15 @@ impl Sema<'_, '_> {
         // `MergeFunctionDecl`, ahead of the `constexpr` check).
         if let Some((id, sel)) = self.defaulted_member_definition(m) {
             self.emit(self.diag(id, name_loc).arg(sel));
+            return None;
+        }
+        let prev = self.ast.latest(m);
+        if !self.check_spec_exc_spec(
+            prev,
+            ty,
+            name_loc,
+            crate::except::missing_exc_spec_fixit_loc(d),
+        ) {
             return None;
         }
         self.check_spec_default_args(m, d, m);
