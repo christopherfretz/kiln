@@ -60,9 +60,13 @@ int call_placeholder() { return D<int>::placeholder(); }
 template<class T> struct Q {
   template<class U> struct N {
     template<class V> static int h(V) requires Okay<N> && Okay<Q> { return 1; }
+    template<class V> static int outer_first(V) requires Okay<Q> && Okay<N> { return 2; }
+    template<class V> static int mixed(V) requires Rel<V, Q> && Okay<N> { return 3; }
   };
 };
 template int Q<int>::N<int>::h(int);
+template int Q<int>::N<int>::outer_first(int);
+template int Q<int>::N<int>::mixed(int);
 
 int init();
 template<class T> struct Reg { static int x; };
@@ -79,3 +83,24 @@ template<class T> struct Count {
 static_assert(static_cast<int>(Count<int>::E::n) == 1);
 template struct Count<int>;
 Count<int> count;
+
+// Scoped enums inside local classes keep the class as the lambda's owner.
+template<class T> int local_function() {
+  struct Local { enum class E { e = (&Reg<decltype([] {})>::x != nullptr) }; };
+  return static_cast<int>(Local::E::e);
+}
+template int local_function<int>();
+
+template<class T> struct LocalMember {
+  static int function() {
+    struct Local { enum class E { e = (&Reg<decltype([] {})>::x != nullptr) }; };
+    return static_cast<int>(Local::E::e);
+  }
+};
+template int LocalMember<int>::function();
+
+inline constexpr auto local_generic = []<class T>(T) {
+  struct Local { enum class E { e = (&Reg<decltype([] {})>::x != nullptr) }; };
+  return static_cast<int>(Local::E::e);
+};
+int call_local_generic() { return local_generic(0); }

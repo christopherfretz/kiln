@@ -337,11 +337,13 @@ declarator context. See `tests/codegen/noexcept_lambda_numbering.cpp` and
 
 An enumerator initializer's closure ordinarily uses the enum's enclosing
 context and numbering stream. At Clang compatibility level 22 and later,
-a scoped enum in a class template owns its closures and numbering stream.
+a scoped enum in a class template outside a function owns its closures and
+numbering stream. The scoped enum of a local class uses that class's
+context, including when the enclosing function is instantiated.
 A local enum in a non-template inline function shares the function's
-stream at every compatibility level. Clang 22 can give a closure in an
-unscoped local enum and the first same-signature lambda in the function
-the same mangled name, leading to merged symbols (WP-4405).
+stream at every compatibility level. This intentionally differs from
+Clang 22, which can give a closure in an unscoped local enum and the first
+same-signature lambda in the function the same mangled name (WP-4405).
 
 A static data member of a templated class (clang `TemplatedVariable`:
 `Var->getDeclContext()->isRecord() && IsInNonspecializedTemplate`) is a

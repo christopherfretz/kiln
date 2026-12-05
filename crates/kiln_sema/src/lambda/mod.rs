@@ -404,15 +404,16 @@ impl Sema<'_, '_> {
         } else {
             None
         };
-        // Clang 22 uses the scoped member enum as the closure's context.
-        // Keep the enclosing function's stream for local enums to prevent
-        // their closures from colliding with later lambdas in that function.
+        // Clang 22 uses the scoped member enum as the closure's context
+        // outside functions. A local class keeps its closure context even
+        // when its enclosing function was instantiated.
         let mut ctx = self.ctx;
         while self.kind_of(ctx) == DeclKind::Enum {
             let Some(parent) = self.ast.decls.get(ctx).ctx() else { break };
             if self.clang_compat >= 22
                 && self.kind_of(parent) == DeclKind::CXXRecord
                 && self.ast.decls.enumeration(ctx).is_some_and(EnumData::is_scoped)
+                && self.enclosing_function(parent).is_none()
                 && (self.is_dependent_decl_context(parent)
                     || self.inst.stack.in_non_alias_instantiation())
             {

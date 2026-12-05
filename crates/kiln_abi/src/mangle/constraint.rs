@@ -249,8 +249,8 @@ impl Mangler<'_, '_> {
 
     /// An injected name written for a template template parameter retains
     /// its type spelling. In a dependent return type the enclosing class
-    /// may already have been instantiated. In a constraint Clang 22 can
-    /// reuse the pattern's prefix if a nested injected name introduced it.
+    /// may already have been instantiated. In a constraint Clang 22 shares
+    /// the injected type's substitution with a nested name's class prefix.
     fn injected_concept_type(&mut self, mut ty: QualType) -> bool {
         let ast = self.ast;
         let pattern = loop {
