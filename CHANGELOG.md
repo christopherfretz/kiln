@@ -8,6 +8,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4642)
+
+- Preserve explicit instantiation declarations and definitions of member
+  class templates in native BMI images. An importer leaves the affected
+  members' definitions to the unit that provides them.
+
 ### Added (WP-3872)
 
 - Query C++ qualified declarator-ids in a finished `kiln_driver::FrontEnd`.
