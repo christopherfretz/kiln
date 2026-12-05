@@ -323,25 +323,6 @@ static_assert(alignof(typename [: saved :]) == 16);
         bytes
     }
 
-    fn with_identity_component(pch: &[u8], name: &str, policy: Option<&str>) -> Vec<u8> {
-        with_section(pch, |bytes| {
-            let (header, body) = bytes.split_at(12); // magic and format version
-            let mut reader = kiln_snap::Reader::new(body);
-            let hash: u64 = reader.get().unwrap();
-            let mut id: Vec<(String, String)> = reader.get().unwrap();
-            let index = id.iter().position(|(component, _)| component == name).unwrap();
-            if let Some(policy) = policy {
-                policy.clone_into(&mut id[index].1);
-            } else {
-                id.remove(index);
-            }
-            let mut writer = kiln_snap::Writer::new();
-            writer.put(&hash);
-            writer.put(&id);
-            [header, &writer.into_bytes(), &body[reader.offset()..]].concat()
-        })
-    }
-
     /// The current snapshot format version: the last line of the
     /// checked-in format record (`FORMAT_VERSION` is crate-private), so
     /// a version bump does not edit these tests.
