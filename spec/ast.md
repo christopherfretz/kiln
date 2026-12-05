@@ -2695,6 +2695,15 @@ instantiation can name a primary template in that namespace's inline set.
 Each intervening namespace must be inline. A using-directive cannot
 establish this ownership. These checks can give `QualifierUnstable`.
 
+A qualifier edit that changes the written spelling of a dependent name
+in a template signature gives `DependentName` (WP-4445), including
+when the query is on a resolved prefix. Itanium mangling can encode the
+written qualification in a constraint, a `decltype` operand, an
+exception specification, an array bound or a non-type template
+argument. Exact lookup equivalence alone cannot certify such an edit.
+The guard uses the declaration's written extent and the dependent
+terminal's qualifier links.
+
 The query returns `GccPortability` for a rooted class-head or enum-head
 name in a definition, including a template definition or specialization
 and a query on a prefix of a nested head. A class specialization

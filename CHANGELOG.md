@@ -8,6 +8,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4445)
+
+- Refuse qualifier edits that change the written spelling of a
+  dependent name in a signature. Its Itanium mangling can encode the
+  qualifier even when the edited lookup finds the same declaration.
+
 ### Fixed (WP-4435)
 
 - Check qualifier edits in the written scope of declarations, including

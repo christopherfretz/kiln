@@ -322,6 +322,73 @@ fn declaration_qualifier_can_shorten_when_written_scope_has_the_same_namespace()
 }
 
 #[test]
+fn dependent_signature_qualifiers_keep_their_written_spelling() {
+    let src = concat!(
+        "template<class T> struct Pred {\n",
+        "  static constexpr bool value = true, other = true;\n",
+        "  static constexpr int n = 3; };\n",
+        "constexpr bool take(bool b) { return b; }\n",
+        "template<class T> requires (take(Pred<T>::value && Pred<T>::other)) void f() {}\n",
+        "template void f<int>();\n",
+        "template<class T> auto ret() -> decltype(Pred<T>::n) { return 0; }\n",
+        "template auto ret<int>() -> const int;\n",
+        "template<class T> void parm(decltype(Pred<T>::n)) {}\n",
+        "template void parm<int>(const int);\n",
+        "template<class T> void ex(void(*)() noexcept(Pred<T>::value)) {}\n",
+        "template void ex<int>(void(*)() noexcept);\n",
+        "template<class T> void bound(int (&)[Pred<T>::n]) {}\n",
+        "template void bound<int>(int (&)[3]);\n",
+        "template<int> struct Num {};\n",
+        "template<class T> void nttp(Num<Pred<T>::n>) {}\n",
+        "template void nttp<int>(Num<3>);\n",
+        "template<class T> bool body() { return Pred<T>::value; }\n",
+        "template bool body<int>();\n",
+    );
+    parse(src, |fe, _, _| {
+        let session =
+            RequalSession::new(fe.ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+        let tu = NsRef::Real(fe.ast.tu);
+        let names: Vec<_> = src.match_indices("Pred<T>::").map(|(at, _)| at).collect();
+        let (&body, signature) = names.split_last().unwrap();
+        assert_eq!(signature.len(), 7);
+        for &at in signature {
+            let id = row(fe, at, RefRole::Nns);
+            assert_eq!(respell_admissible(&session, id, 0, tu, false), Ok(vec![]));
+            assert_eq!(
+                respell_admissible(&session, id, 0, tu, true),
+                Err(RequalReason::DependentName),
+                "line starting at byte {at}"
+            );
+        }
+        assert_eq!(
+            respell_admissible(&session, row(fe, body, RefRole::Nns), 0, tu, true),
+            Ok(vec![])
+        );
+    });
+}
+
+#[test]
+fn dependent_signature_also_refuses_relative_qualifier_changes() {
+    let src = concat!(
+        "namespace N { template<class> struct Pred { static constexpr bool value = true; }; }\n",
+        "using namespace N;\n",
+        "template<class T> requires (N::Pred<T>::value) void f() {}\n",
+        "template void f<int>();\n",
+    );
+    parse(src, |fe, _, _| {
+        let session =
+            RequalSession::new(fe.ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+        let tu = NsRef::Real(fe.ast.tu);
+        let id = row(fe, src.rfind("Pred<T>::").unwrap(), RefRole::Nns);
+        assert_eq!(respell_admissible(&session, id, 0, tu, false), Ok(vec![]));
+        assert_eq!(
+            respell_admissible(&session, id, 1, tu, false),
+            Err(RequalReason::DependentName)
+        );
+    });
+}
+
+#[test]
 fn explicit_instantiation_uses_its_own_scope_after_specialization() {
     let src = concat!(
         "namespace N { namespace M { template<class> struct C {}; ",
