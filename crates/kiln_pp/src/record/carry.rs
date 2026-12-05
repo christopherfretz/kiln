@@ -46,7 +46,7 @@ pub enum RecordCarry {
     Off,
 }
 
-impl PpRecord {
+record_methods! {
     /// `exported` (a header unit's definition as its importers see it,
     /// after the preprocessor-state record's round trip) is `recorded`,
     /// the definition the record saw made in the unit: expansions, reads
@@ -92,11 +92,13 @@ impl PpRecord {
     /// declaration image, whose locations are in `files`.
     pub(crate) fn image(&mut self, module: &str, at: Loc, files: &[FileId]) {
         self.set_flag(RecordFlags::IMPORTED);
+        let image = self.images.len();
+        self.image_by_file.extend(files.iter().map(|&file| (file, image)));
         self.images.push(ImageUnit { module: module.into(), at, files: files.into() });
     }
 
-    /// The pointer index and `push_macro` index stacks of a decoded record.
-    fn rebuild_index(&mut self) {
+    /// The pointer, image file and `push_macro` indexes of a decoded record.
+    fn rebuild_indexes(&mut self) {
         self.by_ptr.clear();
         for (i, d) in self.defs.iter().enumerate() {
             self.by_ptr.insert(ptr(&d.def), DefIx(i as u32));
@@ -105,6 +107,10 @@ impl PpRecord {
             self.by_ptr.insert(ptr(a), *d);
         }
         self.s3.rebuild_push_stacks();
+        self.image_by_file.clear();
+        for (i, image) in self.images.iter().enumerate() {
+            self.image_by_file.extend(image.files.iter().map(|&file| (file, i)));
+        }
     }
 
     fn check_structure_empty(&self) -> Result<(), &'static str> {
@@ -333,11 +339,10 @@ impl Preprocessor<'_, '_> {
             (PpRecordScope::Full, PpRecordScope::Structure) => {
                 rec.narrow_to_structure();
             }
-            (PpRecordScope::Full, PpRecordScope::Full) => {
-                rec.rebuild_index();
-            }
-            (PpRecordScope::Structure, PpRecordScope::Structure) => {}
+            (PpRecordScope::Full, PpRecordScope::Full)
+            | (PpRecordScope::Structure, PpRecordScope::Structure) => {}
         }
+        rec.rebuild_indexes();
         rec.restore_shadow(self.record.as_deref_mut().and_then(|r| r.shadow.take()));
         self.record = Some(Box::new(rec));
         Ok(RecordCarry::Restored)

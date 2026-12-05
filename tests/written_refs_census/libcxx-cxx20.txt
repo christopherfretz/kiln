@@ -1,10 +1,10 @@
 files=1
-kind=alias keys=553 complete=532 no-account=0 rows=378 unkeyed=0
+kind=alias keys=553 complete=545 no-account=0 rows=378 unkeyed=0
   unaccounted by role:   expr 14  operator 8
-  unaccounted by reason: silent 22  miss 0  delegation:alias 0  delegation:sat 31  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
+  unaccounted by reason: silent 22  miss 0  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0
   foreign: 21  expanded: 0
-kind=default keys=75 complete=75 no-account=0 rows=9 unkeyed=120
+kind=default keys=348 complete=348 no-account=0 rows=165 unkeyed=0
   unaccounted by role:   none
   unaccounted by reason: silent 0  miss 0  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0
@@ -14,13 +14,13 @@ kind=nttp-type keys=0 complete=0 no-account=0 rows=0 unkeyed=0
   unaccounted by reason: silent 0  miss 0  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0
   foreign: 0  expanded: 0
-kind=partial keys=398 complete=328 no-account=0 rows=93 unkeyed=0
-  unaccounted by role:   none
-  unaccounted by reason: silent 0  miss 0  delegation:alias 0  delegation:sat 70  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
-  not-reached by reason: empty-expansion 0
-  foreign: 0  expanded: 0
-kind=sat keys=0 complete=0 no-account=0 rows=0 unkeyed=213
+kind=partial keys=398 complete=398 no-account=0 rows=93 unkeyed=0
   unaccounted by role:   none
   unaccounted by reason: silent 0  miss 0  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
+  not-reached by reason: empty-expansion 0
+  foreign: 0  expanded: 0
+kind=sat keys=796 complete=748 no-account=0 rows=517 unkeyed=0
+  unaccounted by role:   expr 46  member 6  operator 55  type 4
+  unaccounted by reason: silent 111  miss 0  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0
   foreign: 0  expanded: 0

@@ -333,6 +333,7 @@ impl Parser<'_, '_> {
         }
         self.templated_decl = None;
         self.parse_templated_declaration(ctx, head, loc);
+        self.s.note_template_constraint_region(wmark, head, self.templated_decl);
         // The templated declaration claims the head's names (spec/ast.md
         // §18.3) and its requires-clause's closures (§5.9). An enclosing
         // head (`template<class T> template<class U>`) sees the same
@@ -1833,7 +1834,7 @@ impl Parser<'_, '_> {
         name: Symbol,
         name_loc: Loc,
     ) -> Result<TemplateIdRef, ()> {
-        let (args, l, r) = self.parse_template_arg_list().ok_or(())?;
+        let (args, _, _) = self.parse_template_arg_list().ok_or(())?;
         let (NameClass::TypeTemplate(d)
         | NameClass::VarTemplate(d)
         | NameClass::FunctionTemplate(d)
@@ -1845,8 +1846,7 @@ impl Parser<'_, '_> {
             return Err(());
         };
         let tn = self.s.template_name_for(d);
-        let _ = l;
-        self.s.act_template_id(tn, &args, name_loc, r)
+        self.s.act_template_id_in_parse(tn, &args, name_loc, self.parsing_alias_template_rhs)
     }
 
     /// At `typename name ;` or `typename name<args> ;` in a
@@ -2535,7 +2535,11 @@ impl Parser<'_, '_> {
         }
         self.bump();
         let scope = self.s.act_on_start_trailing_requires(d);
+        let lo = self.s.written_ref_len();
         d.trailing_requires = self.parse_requires_clause();
+        if d.trailing_requires.is_some() {
+            self.s.note_head_constraint_span(lo);
+        }
         self.s.act_on_end_trailing_requires(scope);
     }
 

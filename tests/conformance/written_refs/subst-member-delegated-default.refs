@@ -1,0 +1,26 @@
+6:40-6:41  nns  'T' -> T@5:16 in=O::I@7:10
+6:63-6:64  nns  'U' -> U@6:18 in=O::I@7:10
+6:66-6:67  type  'X' -> (dependent) q=6:63 in=O::I@7:10
+6:66-6:67  type  'X' -> B::X@12:18 spec=O<A>::I@7:10
+6:66-6:67  type  'X' -> B::X@12:18 key=default:O<A>::I@7:10<B>#1
+6:52-6:53  template  'R' -> (dependent) q=6:40 in=O::I@7:10
+6:52-6:53  template  'R' -> A::R@10:25 spec=O<A>@5:26
+7:27-7:28  type  'W' -> W@6:27 in=O::I::type@7:20
+16:28-16:29  type  'T' -> T@16:16 in=P@16:26
+16:42-16:43  type  'T' -> T@16:16 in=P@16:26
+16:40-16:41  nns  'O' -> O@5:26 in=P@16:26
+16:57-16:58  type  'B' -> B@12:8 in=P@16:26
+16:55-16:56  nns  'I' -> (dependent) q=16:40 in=P@16:26
+16:55-16:56  nns  'I' -> O<A>::I@7:10 key=partial:P@16:26<A, void>
+16:61-16:65  type  'type' -> (dependent) q=16:55 in=P@16:26
+16:61-16:65  type  'type' -> O<A>::I<B>::type@7:20 key=partial:P@16:26<A, void>
+16:26-16:27  spec-target  'P' -> P@15:40 in=P@16:26
+19:17-19:18  type  'A' -> A@9:8 in=static_assert@19:1
+19:15-19:16  nns  'P' -> P@15:40 in=static_assert@19:1
+19:21-19:22  expr  'v' -> P<A>::v@17:24 q=19:15 in=static_assert@19:1
+keys  key=default:O<A>::I@7:10<B>#1 rows=1 unaccounted=1
+keys  key=default:O<A>::I@7:10<B>#1 root[0]=typename A::template R<typename B::X>
+keys  key=default:O<A>::I@7:10<B>#1 unaccounted-silent=6:52 template 'R'
+keys  key=partial:P@16:26<A, void> rows=2 unaccounted=0
+keys  key=partial:P@16:26<A, void> root[0]=A
+keys  key=partial:P@16:26<A, void> root[1]=typename O<A>::template O<A>::template I<B>::type

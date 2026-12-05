@@ -236,6 +236,13 @@ Version 251 (WP-4401, WP-4402) adds `TypeAttrKind::Aligned` (storing
 creating a synthetic type alias) and the transient `MetaState::info_values`
 scratch buffer in `kiln_oven`.
 
+Version 253 (WP-4501) classifies the transient `PpRecord::image_by_file`
+index. Snapshot restore builds the index from the carried declaration
+image records.
+
+Version 254 (WP-4489) classifies the transient `PpRecord::read_count`
+field. The accessor audit starts at zero when the record decodes.
+
 ### SCHEMA_HASH and SHAPE_HASH
 
 `Snap::SCHEMA_HASH` is a compile-time constant per type (spec/snap.md

@@ -1,0 +1,237 @@
+#!/usr/bin/env python3
+"""Regenerate scope-matrix.txt with Clang 19, Clang 22 and GCC 16.
+
+Run this script with the output path as its argument. GCC16 selects the
+GCC compiler. Each baseline must compile under all three compilers. The
+edit then has to compile and keep its defined symbols with each.
+The recipes use static assertions, specificity or incompatible declarations
+to expose lookup differences that would otherwise produce no symbol.
+"""
+
+from concurrent.futures import ThreadPoolExecutor
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+COMP = {"clang19": ["clang++-19", "-std=c++2c"], "clang22": ["clang++-22", "-std=c++2c"],
+        "gcc16": [os.environ.get("GCC16", "g++-16"), "-std=c++26"]}
+def ybody(v): # distinct entities and values per world owner
+    b, n, t = {"L": ("false", 3, "long"), "N": ("true", 2, "int"), "M": ("false", 4, "short")}[v]
+    return ("namespace Y { struct X {}; constexpr bool b = %s; constexpr int n = %d; using T = %s; "
+            "template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }" % (b, n, t))
+VAL = {"L": "3", "N": "2", "M": "4"}
+# non-friend cases: (name, decls inside N, redeclaration at L, invert)
+NF = [
+ ("lead_ret", "{Q}X r();", "Y::X N::r() { return {}; }", 0),
+ ("lead_var", "extern {Q}X v;", "Y::X N::v{};", 0),
+ ("lead_decltype", "decltype({Q}X{}) dl();", "decltype(Y::X{}) N::dl() { return {}; }", 0),
+ ("head_requires", "template<class T> requires {Q}K<T> void rh(T);", "template<class T> requires Y::K<T> void N::rh(T) {} void u() { N::rh(1); }", 0),
+ ("head_nttp_type", "template<{Q}T V> void tp();", "template<Y::T V> void N::tp() {} void u() { N::tp<1>(); }", 0),
+ ("head_type_constraint", "template<{Q}K T> void tc(T);", "template<Y::K T> void N::tc(T) {} void u() { N::tc(1); }", 0),
+ ("head_default_targ", "template<class T, int V> constexpr int dt();", "template<class T, int V = Y::n> constexpr int N::dt() { return V; } static_assert(N::dt<int>() == {VAL});", 0),
+ ("nns_targ", "template<class> struct A { void m(); }; template<> void A<{Q}X>::m() {}", "template<> void N::A<Y::X>::m() {}", 1),
+ ("declid_targ_fn", "template<class T> void h() {} template<> void h<{Q}X>() {}", "template<> void N::h<Y::X>() {}", 1),
+ ("declid_targ_var", "template<class T> int vt = 0; template<> int vt<{Q}X> = 1;", "template<> int N::vt<Y::X> = 2;", 1),
+ ("declid_targ_cls", "template<class T> struct CT {}; template<> struct CT<{Q}X> {};", "template<> struct N::CT<Y::X> {};", 1),
+ ("declid_targ_partial", "template<class T, class U> struct PS {}; template<class T> struct PS<T, {Q}X> {};", "template<class T> struct N::PS<T, Y::X> {};", 1),
+ ("declid_targ_mem_named", "struct S { template<class T> void f() {} }; template<> void S::f<{Q}X>() {}", "template<> void N::S::f<Y::X>() {}", 1),
+ ("declid_targ_mem_named_ct", "template<class U> struct C { template<class T> void f() {} }; template<> template<> void C<int>::f<{Q}X>() {}", "template<> template<> void N::C<int>::f<Y::X>() {}", 1),
+ ("op_targ_free", "struct S2 {}; template<class T> bool operator<(S2, int) { return 1; } template<> bool operator< <{Q}X>(S2, int) { return 0; }", "template<> bool N::operator< <Y::X>(N::S2, int) { return 1; }", 1),
+ ("op_targ_mem", "struct S { template<class T> bool operator()(int) { return 1; } }; template<> bool S::operator()<{Q}X>(int) { return 0; }", "template<> bool N::S::operator()<Y::X>(int) { return 1; }", 1),
+ ("op_targ_mem_ct", "template<class U> struct C { template<class T> bool operator<(int) { return 1; } }; template<> template<> bool C<int>::operator< <{Q}X>(int) { return 0; }", "template<> template<> bool N::C<int>::operator< <Y::X>(int) { return 1; }", 1),
+ ("conv_type", "struct S3 { operator {Q}X(); };", "N::S3::operator Y::X() { return {}; }", 0),
+ ("enum_base", "enum class E : {Q}T;", "enum class N::E : Y::T { a };", 0),
+ ("enum_base_member", "struct S4 { enum class E : {Q}T; };", "enum class N::S4::E : Y::T { a };", 0),
+ ("enum_enumerator", "enum class E2 : int;", "enum class N::E2 : int { a = Y::n }; static_assert(int(N::E2::a) == {VAL});", 0),
+ ("base_clause", "struct D;", "struct N::D : Y::X {}; static_assert(__is_base_of({Q}X, N::D));", 0),
+ ("class_body", "struct D2;", "struct N::D2 { Y::X x; }; static_assert(__is_same(decltype(N::D2::x), {Q}X));", 0),
+ ("param", "void p({Q}X);", "void N::p(Y::X) {}", 0),
+ ("param_default", "constexpr int pd(int);", "constexpr int N::pd(int i = Y::n) { return i; } static_assert(N::pd() == {VAL});", 0),
+ ("trail_ret", "auto t() -> {Q}X;", "auto N::t() -> Y::X { return {}; }", 0),
+ ("noexcept", "void q() noexcept({Q}b);", "void N::q() noexcept(Y::b) {}", 0),
+ ("trail_requires", "template<class T> void rq(T) requires {Q}K<T>;", "template<class T> void N::rq(T) requires Y::K<T> {} void u() { N::rq(1); }", 0),
+ ("array_bound", "extern int arr[{Q}n];", "int N::arr[Y::n];", 0),
+ ("var_init", "extern const int vi;", "constexpr int N::vi = Y::n; static_assert(N::vi == {VAL});", 0),
+ ("static_member_init", "struct S5 { static const int k; };", "constexpr int N::S5::k = Y::n; static_assert(N::S5::k == {VAL});", 0),
+ ("fn_body", "int fb();", "int N::fb() { static_assert(Y::n == {VAL}); return 0; }", 0),
+ ("ctor_init", "struct S6 { int i; S6(); };", "N::S6::S6() : i((static_cast<void>(sizeof(char[Y::n == {VAL} ? 1 : -1])), 0)) {}", 0),
+ ("cm_lead", "struct S7 { {Q}X r(); };", "Y::X N::S7::r() { return {}; }", 0),
+ ("cm_param", "struct S7 { void m({Q}X); };", "void N::S7::m(Y::X) {}", 0),
+ ("cm_noexcept", "struct S7 { void q() noexcept({Q}b); };", "void N::S7::q() noexcept(Y::b) {}", 0),
+ ("cm_trail", "struct S7 { auto t() -> {Q}X; };", "auto N::S7::t() -> Y::X { return {}; }", 0),
+ ("ei_cls", "template<class T> struct EI { void m() {} };", "template struct N::EI<Y::X>; template struct N::EI<{QO}X>;", 0),
+ ("ei_fn", "template<class T> void ef() {}", "template void N::ef<Y::X>(); template void N::ef<{QO}X>();", 0),
+ ("ei_op", "struct S8 {}; template<class T> bool operator>(S8, int) { return 1; }", "template bool N::operator> <Y::X>(N::S8, int); template bool N::operator> <{QO}X>(N::S8, int);", 0),
+ ("ei_op_mem", "struct S9 { template<class T> bool operator()(int) { return 1; } };", "template bool N::S9::operator()<Y::X>(int); template bool N::S9::operator()<{QO}X>(int);", 0),
+ ("ei_named_mem", "struct S9 { template<class T> bool f(int) { return 1; } };", "template bool N::S9::f<Y::X>(int); template bool N::S9::f<{QO}X>(int);", 0),
+]
+# friend cases: (name, decls inside N, friend line in class M::C, post text at global)
+FR = [
+ ("f_lead", "{Q}X fl();", "friend Y::X N::fl();", ""),
+ ("f_head_nttp", "template<{Q}T V> void ftp();", "template<Y::T V> friend void N::ftp();", "template<{Q}T V> void N::ftp() { M::C::p(); } void u() { N::ftp<1>(); }"),
+ ("f_param", "void g({Q}X);", "friend void N::g(Y::X);", ""),
+ ("f_trail", "auto ft() -> {Q}X;", "friend auto N::ft() -> Y::X;", ""),
+ ("f_noexcept", "void fq() noexcept({Q}b);", "friend void N::fq() noexcept(Y::b);", ""),
+ ("f_requires", "template<class T> void fr(T) requires {Q}K<T>;", "template<class T> friend void N::fr(T) requires Y::K<T>;", "template<class T> void N::fr(T) requires {Q}K<T> { M::C::p(); } void u() { N::fr(1); }"),
+ ("f_targ", "template<class T> void fh(T);", "friend void N::fh<Y::X>({Q}X);", ""),
+ ("f_op_targ", "struct S8 {}; template<class T> bool operator<=(S8, int);", "friend bool N::operator<= <Y::X>(N::S8, int);",
+  "template<class T> bool N::operator<=(S8, int) { return M::C::p(); } template bool N::operator<= <{Q}X>(N::S8, int);"),
+ ("fc_param", "struct S9 { void m({Q}X); };", "friend void N::S9::m(Y::X);", ""),
+ ("fc_trail", "struct S9 { auto t() -> {Q}X; };", "friend auto N::S9::t() -> Y::X;", ""),
+ ("fc_noexcept", "struct S9 { void q() noexcept({Q}b); };", "friend void N::S9::q() noexcept(Y::b);", "void N::S9::q() noexcept({Q}b) { M::C::p(); }"),
+ ("fc_conv", "struct S9 { operator {Q}X(); };", "friend N::S9::operator Y::X();", "N::S9::operator {Q}X() { M::C::p(); return {}; }"),
+ ("fc_lead", "struct S9 { {Q}X r(); };", "friend Y::X N::S9::r();", ""),
+ ("f_class", "struct FC;", "friend struct N::FC; static_assert(sizeof(Y::X) && Y::n == {VALM});", ""),
+ ("fc_requires", "struct S9 { template<class T> void r(T) requires {Q}K<T>; };", "template<class T> friend void N::S9::r(T) requires Y::K<T>;", "template<class T> void N::S9::r(T) requires {Q}K<T> { M::C::p(); } void u() { N::S9().r(1); }"),
+ ("fc_targ", "struct S9 { template<class T> void h(T); };", "friend void N::S9::h<Y::X>({Q}X);", ""),
+ ("fc_op_targ", "struct S9 { template<class T> bool operator()(int); };", "friend bool N::S9::operator()<Y::X>(int);",
+  "template<class T> bool N::S9::operator()(int) { return M::C::p(); } template bool N::S9::operator()<{Q}X>(int);"),
+]
+
+SITE = "/* qualifier */ "
+def with_target(source, qual, position):
+    assert position >= 0
+    return source[:position] + SITE + qual + source[position + len("Y::"):]
+
+def nonfriend(case, world, outer):
+    name, decls, definition, invert = case
+    if invert and world == "n_only":
+        return None
+    owner = "L" if world == "lexical" else "N"
+    qualification = (
+        ("::O::Y::" if owner == "L" else "::O::N::Y::")
+        if outer else ("::Y::" if owner == "L" else "::N::Y::")
+    )
+    other = ("::O::N::Y::" if owner == "L" else "::O::Y::") if outer else (
+        "::N::Y::" if owner == "L" else "::Y::"
+    )
+    if not outer and owner == "L":
+        return None      # Removing only the root from ::Y:: has no prefix edit.
+    if "Y::" not in definition:
+        return None
+    definition = with_target(definition, qualification, definition.index("Y::"))
+    definition = definition.replace("{Q}", qualification).replace("{QO}", other).replace("{VAL}", VAL[owner])
+    lexical = {
+        "n_only": "",
+        "lexical": ybody("L"),
+        "nominated": ybody("L"),
+        "same": "namespace Y = N::Y;",
+    }[world]
+    n_namespace = f'namespace N {{ {ybody("N")} }}\n'
+    setup = (n_namespace + lexical if world == "same" else lexical + "\n" + n_namespace)
+    declared_with = other if invert else qualification
+    source = setup + "namespace N { " + decls.replace("{Q}", declared_with) + " }\n" + definition + "\n"
+    if outer:
+        source = f"namespace O {{\n{source}}}\n"
+    return (f'{name}/{world}/{"enclosing" if outer else "global"}', source, qualification)
+
+def friend(case, world):
+    name, decls, friend_line, post = case
+    if name == "f_class":
+        return None
+    owner = "M" if world in ("lexical", "l_only") else "N"
+    qualification = "::M::Y::" if owner == "M" else "::N::Y::"
+    lexical = {
+        "n_only": "",
+        "l_only": ybody("M"),
+        "lexical": ybody("M"),
+        "nominated": ybody("M"),
+        "same": "namespace Y = ::N::Y;",
+    }[world]
+    n_namespace = str() if world == "l_only" else ybody("N")
+    prefix = f'namespace N {{ {n_namespace} }}\nnamespace M {{ {lexical} }}\n'
+    decls = decls.replace("{Q}", qualification)
+    friend_line = with_target(friend_line, qualification, friend_line.index("Y::"))
+    friend_line = friend_line.replace("{Q}", qualification).replace("{VALM}", VAL[owner])
+    post = post.replace("{Q}", qualification)
+    source = prefix + f"namespace N {{ {decls} }}\nnamespace M {{ class C {{ static bool p() {{ return true; }} public: {friend_line} }}; }}\n{post}\n"
+    return (f'{name}/{world}/friend', source, qualification)
+
+def compile_and_symbols(path, compiler):
+    output = path.with_suffix(".o")
+    run = subprocess.run([*compiler, "-w", "-c", str(path), "-o", str(output)], capture_output=True, text=True)
+    if run.returncode:
+        return None
+    nm = subprocess.check_output(["nm", "--defined-only", "-P", str(output)], text=True)
+    return {line.split()[0] for line in nm.splitlines() if line.startswith("_Z")}
+
+def explicit(label, template, before, after):
+    return label, template.replace("{site}", SITE + before) + "\n", before, after
+
+
+EDIT_CASES = [
+    explicit("root/block-function", "void f(int); template<class T> void use(T) { void {site}f(int); }", "", "::"),
+    explicit("root/block-namespace-function", "namespace N { void f(int); void use() { void {site}f(int); } }", "", "::N::"),
+    explicit("root/block-variable", "extern int vv; void use() { extern int {site}vv; }", "", "::"),
+    explicit("remove/second-using", "namespace lib { struct W {}; int count; } using lib::W, {site}count;", "lib::", ""),
+    explicit("remove/third-using", "namespace lib { struct W {}; int count, other; } namespace Z { using lib::W, lib::count, {site}other; }", "lib::", ""),
+    explicit("remove/block-using", "namespace source { int exact; } template<class T> void use() { using {site}exact; }", "source::", ""),
+    explicit("shadow/member-head", "namespace N { namespace Y { struct X {}; } namespace I { template<class Q> struct A { N::Y::X g(); }; } template<class Y> {site}X I::A<Y>::g() { return {}; } }", "N::Y::", "Y::"),
+    explicit("shadow/member-template-head", "namespace N { namespace Y { struct X {}; } namespace I { template<class Q> struct A { template<class R> N::Y::X g(R); }; } template<class Y> template<class U> {site}X I::A<Y>::g(U) { return {}; } }", "N::Y::", "Y::"),
+    explicit("shadow/partial-head", "namespace N { namespace Y { struct X {}; } namespace I { template<class Y, class T> struct PS; } template<class Y> struct I::PS<Y, {site}X> {}; }", "N::Y::", "Y::"),
+    explicit("shadow/renamed-suffix", "namespace N { namespace Y { struct X {}; } namespace I { template<class Q> struct A { void g(N::Y::X); }; } template<class Y> void I::A<Y>::g({site}X) {} }", "N::Y::", "Y::"),
+    explicit("shadow/three-renamed-heads", "namespace N { namespace Y { struct X {}; } namespace I { template<class Q> struct A { template<class R> struct B { template<class S> void g(S, N::Y::X); }; }; } template<class Y> template<class U> template<class V> void I::A<Y>::B<U>::g(V, {site}X) {} }", "N::Y::", "Y::"),
+    explicit("shadow/member-initializer", "namespace N { namespace Y { constexpr int n = 1; } namespace I { template<class Q> struct A { static const int c; }; } template<class Y> const int I::A<Y>::c = {site}n; static_assert(I::A<int>::c == 1); }", "N::Y::", "Y::"),
+    explicit("shadow/unqualified-class-partial", "namespace N { namespace Y { struct X {}; } template<class T, class U> struct PS { static constexpr int v = 0; }; template<class Y> struct PS<Y, {site}X> { static constexpr int v = 1; }; static_assert(PS<int, Y::X>::v == 1); }", "N::Y::", "Y::"),
+    explicit("shadow/in-class-partial", "namespace N { namespace Y { struct X {}; } struct C { template<class T, class U> struct PS { static constexpr int v = 0; }; template<class Y> struct PS<Y, {site}X> { static constexpr int v = 1; }; }; static_assert(C::PS<int, Y::X>::v == 1); }", "N::Y::", "Y::"),
+    explicit("shadow/unqualified-variable-partial", "namespace N { namespace Y { struct X {}; } template<class T, class U> constexpr int v = 0; template<class Y> constexpr int v<Y, {site}X> = 1; static_assert(v<int, Y::X> == 1); }", "N::Y::", "Y::"),
+    explicit("root/specialization-definition", "namespace N { template<class T> int f(T); template<> int {site}f<int>(int) { return 1; } }", "", "::N::"),
+    explicit("lengthen/specialization-definition", "namespace N { template<class T> int f(T); template<> int {site}f<int>(int) { return 1; } }", "", "N::"),
+    explicit("root/plain-definition", "namespace N { int f(int); int {site}f(int) { return 1; } }", "", "::N::"),
+    explicit("remove/using-enum", "namespace N { enum E { a }; using enum {site}E; }", "N::", ""),
+    explicit("root/base", "namespace N { struct S {}; } struct D : {site}S {};", "N::", "::N::"),
+    explicit("root/member-with-base", "namespace N { struct M {}; } struct Base {}; struct D : Base { {site}M m; };", "N::", "::N::"),
+    explicit("root/function-body", "namespace N { int n; } int use() { using namespace N; return {site}n; }", "N::", "::N::"),
+    explicit("lengthen/member-template-suffix", "namespace N { namespace Y { struct X {}; } template<class T> struct A { void f(Y::X); }; } template<class T> void N::A<T>::f({site}X) {}", "Y::", "::N::Y::"),
+    explicit("unroot/nested-member-suffix", "namespace N { namespace Y { struct X {}; } template<class T> struct A { template<class U> struct B { template<class V> void f(V, Y::X); }; }; } template<class T> template<class U> template<class V> void N::A<T>::B<U>::f(V, {site}X) {}", "::N::Y::", "N::Y::"),
+    explicit("shorten/friend-in-class-template", "namespace N { namespace Y { using X = int; } struct A { void f(Y::X); }; } template<class T> struct B { friend void N::A::f({site}X); }; template struct B<int>;", "::N::Y::", "Y::"),
+    explicit("root/redeclaration", "namespace N { int f(); int f(); } int use() { return {site}f(); }", "N::", "::N::"),
+    explicit("root/after-explicit-specialization", "namespace N { template<class T> int f(); template<> int f<int>() { return 1; } } int use() { return {site}f<int>(); }", "N::", "::N::"),
+    explicit("root/inline-child", "namespace N { inline namespace I { int f(); } } int use() { return {site}f(); }", "N::", "::N::"),
+    explicit("lengthen/alias", "namespace N { namespace A { int f(); } namespace Alias = A; int use() { return {site}f(); } }", "Alias::", "::N::A::"),
+]
+
+
+def evaluate(case):
+    label, source, qualifier, *replacement = case
+    replacement = replacement[0] if replacement else "Y::"
+    edited = source.replace(SITE + qualifier, SITE + replacement, 1)
+    divergences = []
+    with tempfile.TemporaryDirectory(prefix="kiln-scope-") as d:
+        original_file = Path(d) / "before.cpp"
+        edited_file = Path(d) / "after.cpp"
+        original_file.write_text(source)
+        edited_file.write_text(edited)
+        for compiler, command in COMP.items():
+            baseline = compile_and_symbols(original_file, command)
+            if baseline is None:
+                return label, "skip", source, qualifier, replacement
+            actual = compile_and_symbols(edited_file, command)
+            if actual != baseline:
+                divergences.append(compiler)
+    return label, ",".join(divergences) or "stable", source, qualifier, replacement
+
+def main(path):
+    cases = [
+        *(nonfriend(case, world, outer)
+          for case in NF for world in ("n_only", "lexical", "nominated", "same") for outer in (False, True)),
+        *(friend(case, world)
+          for case in FR for world in ("n_only", "l_only", "lexical", "nominated", "same")),
+        *EDIT_CASES,
+    ]
+    skipped = 0
+    with ThreadPoolExecutor(3) as pool, Path(path).open("w") as output:
+        for label, verdict, source, before, after in pool.map(evaluate, filter(None, cases)):
+            if verdict == "skip":
+                skipped += 1
+                continue
+            edit = f" {after or '-'}" if after != "Y::" else ""
+            output.write(f"// case {label} {verdict} {before or '-'}{edit}\n{source}")
+    if skipped != 40:
+        raise RuntimeError(f"Expected 40 rejected baselines, got {skipped}")
+    print(f"Skipped {skipped} baselines rejected by at least one compiler")
+
+if __name__ == "__main__":
+    main(sys.argv[1])

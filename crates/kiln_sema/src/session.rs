@@ -787,6 +787,7 @@ impl Sema<'_, '_> {
                     trace: None,
                     key_scope: 0,
                     subst_locals: Vec::new(),
+                    availability_checked: false,
                     cwg1558_clang_notes: Vec::new(),
                 });
                 let ctx = self.sess_context();

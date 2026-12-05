@@ -672,6 +672,63 @@ fn a_prefix_without_keys_has_no_partial_match_keys() {
     }
 }
 
+/// A committed default key whose pattern region is unavailable must leave
+/// its caller's delegation unlinked, including in the completeness census.
+#[test]
+fn a_member_default_from_a_keys_off_prefix_is_unlinked() {
+    let dir = scratch("accountless-default");
+    let fixture =
+        include_str!("../../../tests/conformance/written_refs/subst-member-delegated-default.cpp");
+    let (prefix, source) = fixture.split_once("// A consuming partial match.\n").unwrap();
+    std::fs::write(dir.join("defs.h"), prefix).unwrap();
+    std::fs::write(dir.join("main.cpp"), source).unwrap();
+
+    let made = kiln(
+        &dir,
+        &["-std=c++20", "-fkiln-written-refs", "-x", "c++-header", "defs.h", "-o", "defs.pch"],
+    );
+    assert_eq!(made.code, 0, "{}", made.stderr);
+    let used = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fkiln-dump-written-refs",
+            "-fkiln-dump-written-ref-census",
+            "-fkiln-written-ref-keys",
+            "-include-pch",
+            "defs.pch",
+            "main.cpp",
+        ],
+    );
+    assert_eq!(used.code, 0, "{}", used.stderr);
+    assert!(used.stderr.contains("snapshot-timing: restore"), "{}", used.stderr);
+    let dump = &used.stdout;
+    assert!(dump.starts_with("unrecorded  precompiled prefix keys ("), "{dump}");
+    assert!(
+        dump.lines().any(|l| l.starts_with("keys  key=default:O<A>::I@")
+            && l.ends_with("<B>#1 rows=1 unaccounted=?")),
+        "{dump}"
+    );
+    assert!(
+        dump.lines().any(|l| l.starts_with("keys  key=partial:P@")
+            && l.ends_with("<A, void> rows=2 unaccounted=1")),
+        "{dump}"
+    );
+    assert!(dump.contains("unaccounted-delegation=default:O<A>::I@"), "{dump}");
+    assert!(
+        dump.lines().any(|l| l.starts_with("census kind=default rows=1 complete=0 no_account=1 ")
+            && l.contains(" unlinked_alias=1 ")),
+        "{dump}"
+    );
+    assert!(
+        dump.lines().any(|l| l
+            .starts_with("census kind=partial rows=2 complete=0 no_account=0 unaccounted=1 ")
+            && l.contains(" unlinked_default=1 ")),
+        "{dump}"
+    );
+}
+
 /// WP-4193: save an unmatched partial specialization and form its first
 /// match after restoring the producer's written head occurrences.
 #[test]

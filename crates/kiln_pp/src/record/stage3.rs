@@ -757,7 +757,7 @@ fn ix(d: Option<DefIx>) -> u32 {
     d.map_or(NONE, |d| d.0)
 }
 
-impl PpRecord {
+record_methods! {
     // ---- building: made tokens ----
 
     /// The operands of the paste or `#__VA_OPT__` being made start again.

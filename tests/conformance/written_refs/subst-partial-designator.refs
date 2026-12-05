@@ -57,9 +57,11 @@
 62:38-62:41  type  'Agg' -> Agg@14:8 in=PReq@62:64
 62:43-62:44  designator  'a' -> (dependent) in=PReq@62:64
 62:43-62:44  designator  'a' -> Agg::a@15:7 spec=PReq@62:64
+62:43-62:44  designator  'a' -> Agg::a@15:7 key=default:PReq@62:64<S>#1
 62:47-62:48  nns  'T' -> T@62:17 in=PReq@62:64
 62:50-62:51  expr  'k' -> (dependent) q=62:47 in=PReq@62:64
 62:50-62:51  expr  'k' -> S::k@29:24 spec=PReq@62:64
+62:50-62:51  expr  'k' -> S::k@29:24 key=default:PReq@62:64<S>#1
 65:32-65:33  type  'T' -> T@65:17 in=PReq@65:27
 65:27-65:31  spec-target  'PReq' -> PReq@62:64 in=PReq@65:27
 74:16-74:17  type  'T' -> T@73:17 in=PLambda@74:8
@@ -124,6 +126,8 @@
 105:1-105:4  type  'Agg' -> Agg@14:8 in=use_dep@105:5
 105:22-105:25  type  'Agg' -> Agg@14:8 in=use_dep@105:5
 105:15-105:21  expr  'dep_fn' -> dep_fn<Agg>@91:22 found=dep_fn@91:22 in=use_dep@105:5 adl-ns= routes=ord(::->dep_fn@91:22)
+keys  key=default:PReq@62:64<S>#1 rows=2 unaccounted=0
+keys  key=default:PReq@62:64<S>#1 root[0]=true
 keys  key=partial:PDepAgg@52:27<Agg, void> rows=1 unaccounted=0
 keys  key=partial:PDepAgg@52:27<Agg, void> root[0]=Agg
 keys  key=partial:PDepAgg@52:27<Agg, void> root[1]=void_t<decltype(Agg{1, {...}, {...}})>

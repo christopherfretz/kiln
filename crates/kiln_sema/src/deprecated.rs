@@ -16,7 +16,7 @@
 //! an assignment to one, and a volatile structured binding declaration.
 
 use kiln_ast::attr::{AttrKind, AttrNode};
-use kiln_ast::decl::DeclKind;
+use kiln_ast::decl::{DeclFlags, DeclKind};
 use kiln_ast::expr::{BinaryOp, ExprKind};
 use kiln_ast::templates::SpecKind;
 use kiln_ast::{AttrId, DeclId, ExprId, QualType};
@@ -241,6 +241,41 @@ impl Sema<'_, '_> {
         self.emit(msg);
     }
 
+    /// An alias template-id names its pattern even when the aliased type is
+    /// cached. Clang 19 diagnoses the alias inside its substitution frame,
+    /// and Clang 22 opens the frame afterwards.
+    pub(crate) fn warn_alias_template_availability(
+        &mut self,
+        tmpl: DeclId,
+        pattern: DeclId,
+        loc: Loc,
+    ) {
+        if self.ast.availability_target.is_none()
+            || !self.ast.decls.get(pattern).has(DeclFlags::HAS_ATTRS)
+        {
+            return;
+        }
+        let verdict = self.availability_verdict(pattern);
+        if verdict.result < AvailResult::Deprecated {
+            return;
+        }
+        if self.clang_compat >= 22 || self.delay_alias_availability() {
+            self.warn_availability(pattern, verdict, pattern, None, loc);
+        } else if self.push_inst_frame(
+            crate::templ::stack::FrameKind::AliasTemplate,
+            pattern,
+            tmpl,
+            loc,
+        ) {
+            self.warn_availability(pattern, verdict, pattern, None, loc);
+            self.pop_inst_frame();
+        }
+    }
+
+    fn delay_alias_availability(&self) -> bool {
+        self.func.is_none() && self.depr_points.last() == Some(&self.ctx)
+    }
+
     /// [`Sema::warn_deprecated_use`] of member function template `t`
     /// named by an overloaded operator call (clang `CreateFunctionRefExpr`
     /// calls `DiagnoseUseOfDecl` on the found template and then on the
@@ -264,6 +299,14 @@ impl Sema<'_, '_> {
         note_at: Option<Loc>,
         loc: Loc,
     ) {
+        // An alias's type-id can reference an unavailable entity in a
+        // context that suppresses the diagnostic. Check again at each use,
+        // including when this substitution is nested in another alias.
+        for frame in &mut self.inst.stack.frames {
+            if frame.kind == crate::templ::stack::FrameKind::AliasTemplate {
+                frame.availability_checked = true;
+            }
+        }
         let unavail = v.result == AvailResult::Unavailable;
         let name = self.name_for_diagnostic(d);
         let text = v.text;
@@ -302,7 +345,11 @@ impl Sema<'_, '_> {
             // location; both print.
             msg = msg.allow_duplicate();
         }
-        if self.inst.stack.is_empty() && self.depr_points.last() == Some(&self.ctx) {
+        let alias_template =
+            self.kind_of(d) == DeclKind::TypeAlias && self.ast.described_template(d).is_some();
+        if (self.inst.stack.is_empty() && self.depr_points.last() == Some(&self.ctx))
+            || (alias_template && self.delay_alias_availability())
+        {
             let level = self.depr_points.len();
             self.delayed_deprecations.push((level, msg, unavail));
             return;
