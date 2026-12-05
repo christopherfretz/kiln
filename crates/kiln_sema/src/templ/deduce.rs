@@ -859,9 +859,10 @@ impl Sema<'_, '_> {
     /// from the type of the argument `a` (clang's
     /// `DeduceNonTypeTemplateArgument`, `TDF_SkipNonDependent`; a
     /// reference parameter matches the argument's type as that
-    /// reference). `e` names the parameter.
+    /// reference). `e` names the parameter. Clang 22 also deduces the
+    /// type during partial ordering in language modes before C++17.
     fn deduce_nttp_type(&mut self, e: Option<ExprId>, a: TemplateArg, d: &mut DeducedArgs) -> Tdk {
-        if self.std < kiln_lex::Std::Cxx17 {
+        if self.std < kiln_lex::Std::Cxx17 && !(d.ordering && self.clang_compat >= 22) {
             return Tdk::Success;
         }
         let Some(decl) = e.and_then(|e| self.nttp_decl_of_expr(e)) else { return Tdk::Success };
@@ -1887,7 +1888,14 @@ impl Sema<'_, '_> {
             Some(Err(ExprOperand::Expr(e))) => self.ast.builder().template_arg_expr(e),
             None => return Tdk::Success,
         };
-        self.record_deduction(parm.index, parm.pack, a, d)
+        let result = self.record_deduction(parm.index, parm.pack, a, d);
+        if result == Tdk::Success && d.ordering && !int_bound && matches!(asize, Some(Err(_))) {
+            // In partial ordering a dependent bound supplies a typed
+            // expression. Its type can deduce an earlier parameter and
+            // conflict with a deduction from another function parameter.
+            return self.deduce_nttp_type(e, a, d);
+        }
+        result
     }
 
     /// `noexcept(b)` of a function type `P` ([temp.deduct.type]/8).
