@@ -780,7 +780,10 @@ impl WrittenRefs {
     fn validate_specs(specs: &[SpecRef]) -> Result<HashMap<SpecRef, u32>, &'static str> {
         let mut seen = HashMap::new();
         for (i, r) in specs.iter().enumerate() {
-            if r.flags & SPEC_DEAD == 0 && seen.insert(*r, i as u32).is_some() {
+            if r.unkeyed & !super::SPEC_UNKEYED_MASK != 0 {
+                return Err("invalid unkeyed substitution kinds");
+            }
+            if r.flags & SPEC_DEAD == 0 && seen.insert(r.identity(), i as u32).is_some() {
                 return Err("a per-specialization row kept twice");
             }
         }
@@ -1272,6 +1275,7 @@ mod tests {
             naming_class: None,
             flags: 0,
             how: RefLookup::None,
+            unkeyed: 0,
             routes: None,
         };
         let sid = ast.written_refs.push_spec(spec);
@@ -1430,6 +1434,7 @@ mod tests {
             naming_class: None,
             flags: 0,
             how: RefLookup::None,
+            unkeyed: 0,
         };
         let sid = ast.written_refs.push_spec(spec);
         ast.written_refs.set_spec_search(sid, lt);
@@ -1642,6 +1647,7 @@ mod tests {
             naming_class: None,
             flags: SPEC_BUILTIN,
             how: RefLookup::Builtin,
+            unkeyed: 0,
         };
         ast.written_refs.push_spec(row);
         let bytes = put(&ast);

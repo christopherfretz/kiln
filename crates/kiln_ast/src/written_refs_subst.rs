@@ -18,9 +18,9 @@ use kiln_source::{Loc, SourceManager};
 use super::{
     AdlSet, OuterBoundEntry, PatternNode, REF_DEPENDENT, REF_UNRESOLVED, ROUTES_COMPLETE, RefMark,
     RegionPart, RegionSpan, RootSlot, RootTag, Route, RouteState, SPEC_BUILTIN, SUBST_DEPENDENT,
-    SUBST_EXPANDED, SubstAccountCommit, SubstDelegation, SubstIdentity, SubstKey, SubstKeyId,
-    SubstKind, SubstOutcome, SubstRef, Unrecorded, WrittenRef, WrittenRefId, WrittenRefs, dump_adl,
-    dump_rewrite_flags, dump_udir,
+    SUBST_EXPANDED, SpecUnkeyedKind, SubstAccountCommit, SubstDelegation, SubstIdentity, SubstKey,
+    SubstKeyId, SubstKind, SubstOutcome, SubstRef, Unrecorded, WrittenRef, WrittenRefId,
+    WrittenRefs, dump_adl, dump_rewrite_flags, dump_udir,
 };
 use crate::decl::DeclKind;
 use crate::ids::{ArgListId, DeclId};
@@ -1053,7 +1053,7 @@ impl WrittenRefs {
                 }
                 if let Some(count) = k.unaccounted().filter(|&n| n != 0) {
                     let mut named = 0usize;
-                    for (entry, _, short) in self.unaccounted_region_entries(ast, id) {
+                    for (entry, _, short) in self.subst_unaccounted_region_entries(ast, id) {
                         let r = self.get(entry);
                         let reason = if short { "reach-short" } else { "silent" };
                         let at = pos(r.range.lo);
@@ -1100,9 +1100,10 @@ impl WrittenRefs {
         }
     }
 
-    /// Region entries without a qualifying row or positive exemption.
+    /// A committed key's unaccounted region entries, without a qualifying
+    /// row or positive exemption.
     /// The final flag identifies a recorded multi-reach shortfall.
-    fn unaccounted_region_entries<'a>(
+    pub fn subst_unaccounted_region_entries<'a>(
         &'a self,
         ast: &'a crate::Ast,
         id: SubstKeyId,
@@ -1161,7 +1162,7 @@ impl WrittenRefs {
             let mut nttp_roles: HashMap<&'static str, usize> = HashMap::new();
             let mut reach_roles: HashMap<&'static str, usize> = HashMap::new();
             if !no_account {
-                for (w, part, short) in self.unaccounted_region_entries(ast, id) {
+                for (w, part, short) in self.subst_unaccounted_region_entries(ast, id) {
                     let role = self.get(w).role.spelling();
                     if short {
                         *reach_roles.entry(role).or_default() += 1;
@@ -1185,8 +1186,9 @@ impl WrittenRefs {
             };
             let _ = writeln!(
                 out,
-                "census kind={} complete={} no_account={} unaccounted={} foreign={} expanded={} not_reached={} misses={} reach_short={} unlinked_alias={} unlinked_sat={} unlinked_default={} silent={} ttp_head={} nttp_type={} reach_short_roles={}",
+                "census kind={} rows={} complete={} no_account={} unaccounted={} foreign={} expanded={} not_reached={} misses={} reach_short={} unlinked_alias={} unlinked_sat={} unlinked_default={} silent={} ttp_head={} nttp_type={} reach_short_roles={}",
                 k.kind.spelling(),
+                rows.len(),
                 u8::from(complete),
                 u8::from(no_account),
                 unacc,
@@ -1204,7 +1206,21 @@ impl WrittenRefs {
                 fmt_roles(&reach_roles),
             );
         }
+        self.dump_unkeyed_census(&mut out);
         out
+    }
+
+    fn dump_unkeyed_census(&self, out: &mut String) {
+        let kinds = SpecUnkeyedKind::ALL;
+        let mut unkeyed = [0usize; SpecUnkeyedKind::ALL.len()];
+        for (_, row) in self.specs() {
+            for (kind, count) in kinds.into_iter().zip(&mut unkeyed) {
+                *count += usize::from(row.was_unkeyed(kind));
+            }
+        }
+        for (kind, count) in kinds.into_iter().zip(unkeyed) {
+            let _ = writeln!(out, "census-unkeyed {} {count}", kind.spelling());
+        }
     }
 
     /// A root slot's dump text (§18.14.6): an `Args` slot's elements as

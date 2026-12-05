@@ -1739,7 +1739,7 @@ pub const SPEC_BUILTIN: u8 = 32;
 #[derive(Clone, Copy, Debug)]
 pub enum PendingSpec {
     /// Record a row for this specialization.
-    Row(DeclId),
+    Row(DeclId, Option<SpecUnkeyedKind>),
     /// Record a miss with this key if no substitution row covers it.
     Miss(DeclId),
 }
@@ -1790,9 +1790,56 @@ pub struct SpecRef {
     pub flags: u8,
     /// How lookup found the name (§18.7.2).
     pub how: RefLookup,
+    /// Template-keyed substitutions that recorded this row without a key
+    /// scope. See [`SpecUnkeyedKind`]. Deduplication preserves the union.
+    pub unkeyed: u8,
 }
 
+/// What template-keyed substitution can leave a closing mark on a row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum SpecUnkeyedKind {
+    /// An alias template's type-id with concrete arguments.
+    Alias = 1 << (SubstKind::Alias as u8),
+    /// A default template argument.
+    DefaultArg = 1 << (SubstKind::DefaultArg as u8),
+    /// An associated constraint.
+    Satisfaction = 1 << (SubstKind::Satisfaction as u8),
+    /// A non-type template parameter's type.
+    NttpType = 1 << 5,
+}
+
+impl SpecUnkeyedKind {
+    /// All the closing marks reported by the census.
+    pub const ALL: [Self; 4] = [Self::Alias, Self::DefaultArg, Self::Satisfaction, Self::NttpType];
+
+    /// The census spelling of the kind.
+    pub const fn spelling(self) -> &'static str {
+        match self {
+            Self::Alias => "alias",
+            Self::DefaultArg => "default",
+            Self::Satisfaction => "sat",
+            Self::NttpType => "nttp-type",
+        }
+    }
+}
+
+/// Bits used by [`SpecRef::unkeyed`].
+pub const SPEC_UNKEYED_MASK: u8 = SpecUnkeyedKind::Alias as u8
+    | SpecUnkeyedKind::DefaultArg as u8
+    | SpecUnkeyedKind::Satisfaction as u8
+    | SpecUnkeyedKind::NttpType as u8;
+
 impl SpecRef {
+    pub(super) const fn identity(self) -> Self {
+        Self { flags: self.flags & !SPEC_DEAD, unkeyed: 0, ..self }
+    }
+
+    /// Whether the row was recorded outside a key of this kind.
+    pub const fn was_unkeyed(&self, kind: SpecUnkeyedKind) -> bool {
+        self.unkeyed & kind as u8 != 0
+    }
+
     /// The `how` the dump leaves out (spec/ast.md §18.7.5), with the
     /// qualifier of the pattern entry `r`.
     pub fn default_how(&self, r: &WrittenRef) -> RefLookup {
@@ -3401,13 +3448,15 @@ impl WrittenRefs {
     /// (one resolution is kept once, §18.9.1).
     pub fn push_spec(&mut self, r: SpecRef) -> SpecRefId {
         let r = SpecRef { flags: r.flags & !SPEC_DEAD, ..r };
-        if let Some(&i) = self.spec_seen.get(&r) {
+        let identity = r.identity();
+        if let Some(&i) = self.spec_seen.get(&identity) {
+            self.specs[i as usize].unkeyed |= r.unkeyed;
             return SpecRefId::from_index(i as usize);
         }
         let i = self.specs.len();
         self.specs.push(r);
         self.push_spec_mark();
-        self.spec_seen.insert(r, i as u32);
+        self.spec_seen.insert(identity, i as u32);
         SpecRefId::from_index(i)
     }
 
@@ -3425,22 +3474,29 @@ impl WrittenRefs {
         if new == old {
             return id;
         }
-        if self.spec_seen.get(&old) == Some(&(i as u32)) {
-            self.spec_seen.remove(&old);
+        let old_identity = old.identity();
+        let new_identity = new.identity();
+        if old_identity == new_identity {
+            self.specs[i] = new;
+            return id;
         }
-        if let Some(&j) = self.spec_seen.get(&new) {
+        if self.spec_seen.get(&old_identity) == Some(&(i as u32)) {
+            self.spec_seen.remove(&old_identity);
+        }
+        if let Some(&j) = self.spec_seen.get(&new_identity) {
+            self.specs[j as usize].unkeyed |= new.unkeyed;
             self.specs[i].flags |= SPEC_DEAD;
             return SpecRefId::from_index(j as usize);
         }
         self.specs[i] = new;
-        self.spec_seen.insert(new, i as u32);
+        self.spec_seen.insert(new_identity, i as u32);
         id
     }
 
     /// The rebuilt overload set `x` of pattern entry `entry` awaits
     /// overload resolution in specialization `spec`.
     pub fn defer_spec(&mut self, x: ExprId, entry: WrittenRefId, spec: DeclId) {
-        self.defer_spec_outcome(x, entry, PendingSpec::Row(spec));
+        self.defer_spec_outcome(x, entry, PendingSpec::Row(spec, None));
     }
 
     /// As [`Self::defer_spec`], for a set with no specialization key yet.
@@ -3457,7 +3513,7 @@ impl WrittenRefs {
     /// The pattern entry and specialization of the rebuilt overload set
     /// `x` while it awaits resolution.
     pub fn spec_pending_for(&self, x: ExprId) -> Option<(WrittenRefId, DeclId)> {
-        let &(entry, PendingSpec::Row(spec)) = self.spec_pending.get(&x)? else { return None };
+        let &(entry, PendingSpec::Row(spec, _)) = self.spec_pending.get(&x)? else { return None };
         Some((entry, spec))
     }
 
@@ -3672,8 +3728,9 @@ impl WrittenRefs {
         for i in mark as usize..self.specs.len() {
             let r = self.specs[i];
             if r.flags & SPEC_DEAD == 0 && drop(r.spec) {
-                if self.spec_seen.get(&r) == Some(&(i as u32)) {
-                    self.spec_seen.remove(&r);
+                let identity = r.identity();
+                if self.spec_seen.get(&identity) == Some(&(i as u32)) {
+                    self.spec_seen.remove(&identity);
                 }
                 self.specs[i].flags |= SPEC_DEAD;
             }
@@ -3689,7 +3746,10 @@ impl WrittenRefs {
         for i in mark as usize..self.specs.len() {
             let r = self.specs[i];
             if r.flags & SPEC_DEAD == 0 && r.spec == from {
-                let _ = self.update_spec(SpecRefId::from_index(i), |r| r.spec = to);
+                let _ = self.update_spec(SpecRefId::from_index(i), |r| {
+                    r.spec = to;
+                    r.unkeyed = 0;
+                });
             }
         }
     }
@@ -5867,6 +5927,7 @@ mod tests {
             routes: None,
             flags: 0,
             how: RefLookup::Member,
+            unkeyed: 0,
         }
     }
 
@@ -6044,6 +6105,7 @@ mod tests {
             entity: None,
             flags: SPEC_BUILTIN,
             how: RefLookup::Builtin,
+            unkeyed: 0,
             ..spec_row(arrow, 10, 1)
         };
         let unresolved = SpecRef { flags: REF_UNRESOLVED, how: RefLookup::Unqualified, ..builtin };
