@@ -541,6 +541,24 @@ fn rooted_friend_suffix_does_not_use_the_class_lookup() {
 }
 
 #[test]
+fn dependent_friend_target_needs_scope_evidence_for_relative_lookup() {
+    let src = concat!(
+        "namespace N { namespace Y { using X = int; } ",
+        "template<class> struct C { void m(Y::X); }; }\n",
+        "namespace M { template<class T> struct B { ",
+        "friend void N::C<T>::m(::N::Y::X); }; }\n",
+    );
+    parse(src, |fe, _, _| {
+        let session =
+            RequalSession::new(fe.ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+        let tu = NsRef::Real(fe.ast.tu);
+        let id = row(fe, src.find("::N::Y::X").unwrap() + 8, RefRole::Type);
+        assert_eq!(respell_admissible(&session, id, 0, tu, true), Ok(vec![]));
+        assert_eq!(respell_admissible(&session, id, 1, tu, false), Err(RequalReason::NoEvidence),);
+    });
+}
+
+#[test]
 fn operator_template_arguments_use_their_written_declarator() {
     let src = concat!(
         "namespace Y { struct X {}; }\n",

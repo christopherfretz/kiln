@@ -2685,8 +2685,10 @@ member uses the nominated class's scope in its parameters, trailing
 return and trailing requires-clause. For an exception operand or a
 namespace-qualified friend's suffix, an unrooted spelling must
 preserve the binding in both the nominated scope and the befriending
-class's lexical scope to account for GCC and Clang's different lookup. A rooted spelling starts at the global
-namespace. An explicit instantiation uses the context where it is written.
+class's lexical scope to account for GCC and Clang's different lookup.
+A rooted spelling starts at the global namespace. When the friend's
+target scope is dependent, a relative spelling requires evidence of
+that scope. An explicit instantiation uses the context where it is written.
 Using-directives, aliases and inline namespaces participate in the
 lookup. When comparing a namespace qualifier, the namespace and an alias
 that names it denote the same scope. The terminal must find the same

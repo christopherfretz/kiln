@@ -356,7 +356,8 @@ fn check_row_spelling(
     if !unchanged && let Some(reason) = tag_hazard(lookup, row.range.lo)? {
         return Err(reason);
     }
-    let (enclosing, friend_lexical) = written_context(session, id, row, original.start);
+    let (enclosing, friend_lexical) =
+        written_context(session, id, row, original.start, original.rooted && rooted)?;
     let edit_at = lookup.edit_site(original.start, enclosing).map_err(|_| R::NoEvidence)?;
     if rooted != original.rooted {
         check_root_boundary(session, original.start, edit_at, rooted)?;
@@ -680,27 +681,32 @@ fn written_context(
     id: WrittenRefId,
     row: &WrittenRef,
     start: Loc,
-) -> (DeclId, Option<DeclId>) {
+    both_rooted: bool,
+) -> Result<(DeclId, Option<DeclId>), RequalReason> {
     let ast = session.ast;
     let enclosing = row.enclosing.unwrap_or(ast.tu);
     let decl = ast.decls.get(enclosing);
     let declared_name = matches!(row.role, RefRole::SpecTarget | RefRole::Redecl)
         && ast.written_refs.declared(id) == Some(enclosing);
     if declared_name || in_lexical_prefix(session, enclosing, start) {
-        return (ast.decls.lexical_ctx(enclosing).unwrap_or(enclosing), None);
+        return Ok((ast.decls.lexical_ctx(enclosing).unwrap_or(enclosing), None));
     }
     if let Some(suffix) = friend_suffix_at(session, start) {
+        let Some(target) = suffix.target else {
+            // A dependent friend target has no established target scope.
+            return if both_rooted { Ok((enclosing, None)) } else { Err(RequalReason::NoEvidence) };
+        };
         // A parameter provides the function's scope plus parameter shadow
         // evidence. The Friend node itself stays in the befriending class.
-        let scope = if decl.kind() == DeclKind::ParmVar && decl.ctx() == Some(suffix.target) {
+        let scope = if decl.kind() == DeclKind::ParmVar && decl.ctx() == Some(target) {
             enclosing
         } else {
-            suffix.target
+            target
         };
         let terminal = ast.written_refs.get(session.written_terminal(id));
         let needs_lexical = suffix.namespace_target
             || suffix.exception.is_some_and(|range| contains(session.sm, range, terminal.range.lo));
-        return (scope, suffix.lexical.filter(|_| needs_lexical));
+        return Ok((scope, suffix.lexical.filter(|_| needs_lexical)));
     }
     // Operator template arguments of a member specialization can retain
     // the class as their holder. The declaration's name span still
@@ -729,10 +735,10 @@ fn written_context(
                     })
             })
         }) {
-            return (ast.decls.lexical_ctx(owner).unwrap_or(enclosing), None);
+            return Ok((ast.decls.lexical_ctx(owner).unwrap_or(enclosing), None));
         }
     }
-    (enclosing, None)
+    Ok((enclosing, None))
 }
 
 fn in_lexical_prefix(session: &RequalSession<'_, '_>, d: DeclId, at: Loc) -> bool {
@@ -755,7 +761,7 @@ fn in_lexical_prefix(session: &RequalSession<'_, '_>, d: DeclId, at: Loc) -> boo
 
 #[derive(Clone, Copy)]
 struct FriendSuffix {
-    target: DeclId,
+    target: Option<DeclId>,
     lexical: Option<DeclId>,
     namespace_target: bool,
     exception: Option<Span>,
@@ -771,8 +777,22 @@ fn friend_suffix_at(session: &RequalSession<'_, '_>, at: Loc) -> Option<FriendSu
                     return None;
                 }
                 let decl = ast.decls.get(owner);
+                let range = Span::new(extent.name.hi, extent.own.hi);
                 let (target, lexical) = if decl.kind() == DeclKind::Friend {
-                    let FriendTarget::Decl(d) = ast.decls.friend_target(owner) else { return None };
+                    let d = match ast.decls.friend_target(owner) {
+                        FriendTarget::Decl(d) => d,
+                        FriendTarget::Type { .. } => {
+                            return Some((
+                                range,
+                                FriendSuffix {
+                                    target: None,
+                                    lexical: None,
+                                    namespace_target: false,
+                                    exception: None,
+                                },
+                            ));
+                        }
+                    };
                     (ast.template_info(d).and_then(|info| info.pattern).unwrap_or(d), decl.ctx())
                 } else if decl.kind().is_function() && decl.misc().friend() != FriendKind::None {
                     (owner, ast.decls.lexical_ctx(owner))
@@ -784,7 +804,6 @@ fn friend_suffix_at(session: &RequalSession<'_, '_>, at: Loc) -> Option<FriendSu
                     ast.decls.get(target_context).kind(),
                     DeclKind::Namespace | DeclKind::TranslationUnit
                 );
-                let range = Span::new(extent.name.hi, extent.own.hi);
                 let exception = if namespace {
                     None
                 } else {
@@ -792,7 +811,13 @@ fn friend_suffix_at(session: &RequalSession<'_, '_>, at: Loc) -> Option<FriendSu
                 };
                 Some((
                     range,
-                    FriendSuffix { target, lexical, namespace_target: namespace, exception },
+                    FriendSuffix {
+                        target: (ast.decls.get(target).misc().friend() != FriendKind::Undeclared)
+                            .then_some(target),
+                        lexical,
+                        namespace_target: namespace,
+                        exception,
+                    },
                 ))
             }),
         )
