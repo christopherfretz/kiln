@@ -16,6 +16,7 @@ use kiln_ast::ids::ArgListId;
 use kiln_ast::names::DeclName;
 use kiln_ast::stmt::{ExpansionData, ExpansionForm, StmtKind};
 use kiln_ast::types::{AutoKeyword, Quals};
+use kiln_ast::written_refs::SpecKeyOverride;
 use kiln_ast::{DeclHead, DeclId, ExprId, ListId, QualType, StmtId};
 use kiln_diag::{DiagClass, DiagId};
 use kiln_oven::{EvalContext, EvalKind};
@@ -1375,7 +1376,8 @@ impl Substituter<'_, '_, '_> {
             }))
         .then(|| {
             let owner = active_fn.unwrap_or_else(|| self.sema.written_holder_ctx());
-            self.sema.ast.written_refs.set_spec_key(Some((inst_depth, owner)))
+            let owner = SpecKeyOverride { depth: inst_depth, spec: owner, unkeyed: None };
+            self.sema.ast.written_refs.set_spec_key(Some(owner))
         });
         let mut child = Substituter::new(&mut *self.sema, &args);
         child.locals.clone_from(&self.locals);

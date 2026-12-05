@@ -11,6 +11,7 @@ use kiln_ast::decl::{ConstexprKind, DeclFlags, DeclKind, SubstFailedKind};
 use kiln_ast::ids::{ArgListId, ListId, RawId};
 use kiln_ast::templates::SpecKind;
 use kiln_ast::types::{ExcSpec, NoexceptValue, TypeView};
+use kiln_ast::written_refs::SpecKeyOverride;
 use kiln_ast::{DeclId, ExprId};
 use kiln_source::Loc;
 
@@ -183,9 +184,10 @@ impl Sema<'_, '_> {
         // The names its signature resolves are the specialization's
         // (spec/ast.md §18.9.2), though the frames say the template.
         let depth = self.inst.stack.len() as u32;
-        let wkey = self
-            .records_written_refs()
-            .then(|| self.ast.written_refs.set_spec_key(Some((depth, spec))));
+        let wkey = self.records_written_refs().then(|| {
+            let owner = SpecKeyOverride { depth, spec, unkeyed: None };
+            self.ast.written_refs.set_spec_key(Some(owner))
+        });
         let r = self.in_inst_context(ctx, |s| {
             s.access_ctx = Some(access);
             let saved = if guide { s.requires_access_replay.replace(false) } else { None };
@@ -314,9 +316,10 @@ impl Sema<'_, '_> {
         // The names its explicit-specifier resolves are the specialization's
         // (spec/ast.md §18.9.2), though the SFINAE frame says the template.
         let depth = self.inst.stack.len() as u32;
-        let wkey = self
-            .records_written_refs()
-            .then(|| self.ast.written_refs.set_spec_key(Some((depth, spec))));
+        let wkey = self.records_written_refs().then(|| {
+            let owner = SpecKeyOverride { depth, spec, unkeyed: None };
+            self.ast.written_refs.set_spec_key(Some(owner))
+        });
         let r = self.in_inst_context(ctx, |s| {
             s.access_ctx = Some(access);
             let mut sub = Substituter::new(s, &margs);
