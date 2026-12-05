@@ -108,6 +108,14 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   nanoseconds on Linux, through compiler teardown. It also records CPU
   for driver refusals that return a report without calling the callback.
 
+### Fixed (WP-4467)
+
+- Validate function attribute parameter indices against a prototype or the
+  named parameters of a K&R definition, using the applicable Clang 19 or 22
+  object-parameter and variadic rules. Diagnostics now cover type-tag and
+  ownership attributes, format-string attributes, allocation attributes,
+  `nonnull`, callback indices and XRay counts.
+
 ### Fixed (WP-4401, WP-4402)
 
 - Reflection layout and alignment propagation for GNU `__attribute__((aligned(N)))`

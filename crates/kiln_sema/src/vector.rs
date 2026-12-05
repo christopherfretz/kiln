@@ -121,7 +121,16 @@ impl Sema<'_, '_> {
             AttrKind::ALLOC_SIZE | AttrKind::ALLOC_ALIGN => {
                 ControlFlow::Break(self.alloc_attribute(kind, syntax, args, loc))
             }
-            AttrKind::NONNULL => ControlFlow::Break(self.nonnull_attribute(syntax, args, loc)),
+            AttrKind::MALLOC if !args.is_empty() => {
+                let a = crate::attr_index::raw_index_expr(&args[0]);
+                let b = args.get(1).map_or(0, crate::attr_index::raw_index_expr);
+                let flags = AttrNode::WRITTEN_PARAMETER_INDICES;
+                let node = AttrNode { kind, syntax, flags, loc, a, b };
+                ControlFlow::Break(Some(self.ast.attrs.push(node)))
+            }
+            AttrKind::NONNULL => {
+                ControlFlow::Break(Some(self.nonnull_attribute(syntax, args, loc)))
+            }
             AttrKind::FORMAT => ControlFlow::Break(self.format_attribute(syntax, args, loc)),
             AttrKind::CONSTRUCTOR | AttrKind::DESTRUCTOR => {
                 ControlFlow::Break(Some(self.ctor_dtor_attribute(kind, syntax, args, loc)))
@@ -384,7 +393,10 @@ impl Sema<'_, '_> {
         loc: Loc,
         partial: bool,
     ) -> Option<AttrId> {
-        let name = "'format'";
+        use crate::attr_index::{IndexOperand, raw_index_expr};
+
+        let mut node = AttrNode { kind: AttrKind::FORMAT, syntax, flags: 0, loc, a: 0, b: 0 };
+        let name = format!("'{}'", self.attr_shown(&node, "format"));
         if args.len() != 3 && !(partial && (1..3).contains(&args.len())) {
             let msg =
                 self.diag(DiagId::sema_attribute_wrong_number_arguments, loc).arg(name).arg("3");
@@ -420,33 +432,36 @@ impl Sema<'_, '_> {
                 return None;
             }
         };
+        node.a = a;
+        if !partial {
+            let words: Vec<u32> = args[1..].iter().map(raw_index_expr).collect();
+            node.flags = AttrNode::WRITTEN_PARAMETER_INDICES;
+            node.b = self.ast.lists.push_raw(&words).raw();
+            return Some(self.ast.attrs.push(node));
+        }
         let mut idx = [0u32; 2];
         for (i, arg) in args[1..].iter().enumerate() {
-            let v = match arg {
-                AttrArg::Expr(e) => self.fold_int(*e),
-                AttrArg::Type(_) | AttrArg::Ident(..) | AttrArg::Availability(..) => None,
+            let expr = match *arg {
+                AttrArg::Expr(expr) => Some(expr),
+                _ => None,
             };
-            let Some(v) = v else {
-                let msg = self
-                    .diag(DiagId::sema_attribute_param_not_ice, loc)
-                    .arg(name)
-                    .arg((i + 2).to_string());
-                self.emit(msg);
-                return None;
+            let operand = IndexOperand {
+                name: &name,
+                loc,
+                number: i + 2,
+                range: expr.map(|e| self.expr_range(e)),
             };
-            idx[i] = u32::try_from(v).map_or(0xfffe, |v| v.min(0xfffe));
+            let v = self.attr_index_integer(operand, expr)?;
+            let at = expr.map_or(loc, |e| self.ast.exprs.get(e).loc());
+            idx[i] = self.attr_index_u32(v, at)?.min(0xfffe);
         }
-        let flags = if args.len() < 3 { u8::try_from(args.len()).unwrap_or(0) } else { 0 };
-        let node =
-            AttrNode { kind: AttrKind::FORMAT, syntax, flags, loc, a, b: idx[0] | idx[1] << 16 };
+        node.flags = if args.len() < 3 { u8::try_from(args.len()).unwrap_or(0) } else { 0 };
+        node.b = idx[0] | idx[1] << 16;
         Some(self.ast.attrs.push(node))
     }
 
-    /// GNU `alloc_size(n[, m])` / `alloc_align(n)` as written: integer
-    /// constants, each kept as an `IntegerLiteral` at its argument (zero
-    /// for a negative value, which is out of bounds) and checked against
-    /// the declaration in `check_decl_attrs` (clang `handleAllocSizeAttr`
-    /// / `AddAllocAlignAttr`).
+    /// GNU `alloc_size(n[, m])` / `alloc_align(n)` as written. The
+    /// declaration check validates the prototype and each expression.
     pub(crate) fn alloc_attribute(
         &mut self,
         kind: AttrKind,
@@ -454,8 +469,9 @@ impl Sema<'_, '_> {
         args: &[AttrArg],
         loc: Loc,
     ) -> Option<AttrId> {
+        use crate::attr_index::raw_index_expr;
+
         let size = kind == AttrKind::ALLOC_SIZE;
-        let name = if size { "'alloc_size'" } else { "'alloc_align'" };
         if size && (args.is_empty() || args.len() > 2) {
             let msg =
                 self.diag(DiagId::sema_alloc_size_arg_count, loc).arg(u32::from(!args.is_empty()));
@@ -468,25 +484,14 @@ impl Sema<'_, '_> {
             self.emit(msg);
             return None;
         }
-        let mut idx = [0u32; 2];
-        for (i, arg) in args.iter().enumerate() {
-            let v = match arg {
-                AttrArg::Expr(e) => self.fold_int(*e).map(|v| (v, self.ast.exprs.get(*e).loc())),
-                AttrArg::Type(_) | AttrArg::Ident(..) | AttrArg::Availability(..) => None,
-            };
-            let Some((v, at)) = v else {
-                let msg = self
-                    .diag(DiagId::sema_attribute_param_not_ice, loc)
-                    .arg(name)
-                    .arg((i + 1).to_string());
-                self.emit(msg);
-                return None;
-            };
-            let v = u64::try_from(v).unwrap_or(0);
-            let ty = self.size_type();
-            idx[i] = self.builder().int_literal(ty, v, kiln_ast::expr::Radix::Decimal, at).raw();
-        }
-        let node = AttrNode { kind, syntax, flags: 0, loc, a: idx[0], b: idx[1] };
+        let node = AttrNode {
+            kind,
+            syntax,
+            flags: AttrNode::WRITTEN_PARAMETER_INDICES,
+            loc,
+            a: raw_index_expr(&args[0]),
+            b: args.get(1).map_or(0, raw_index_expr),
+        };
         Some(self.ast.attrs.push(node))
     }
 

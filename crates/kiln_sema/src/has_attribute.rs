@@ -140,7 +140,7 @@ impl Sema<'_, '_> {
         // its spelling (WP-4308).
         let probe = if args.is_empty() && kind != AttrKind::ERROR {
             None
-        } else if kind == AttrKind::FORMAT && args.len() < 3 {
+        } else if kind == AttrKind::FORMAT {
             match self.format_attribute_n(AttrSyntax::Gnu, args, name_loc, true) {
                 Some(p) => Some(p),
                 None => return false,
@@ -151,6 +151,19 @@ impl Sema<'_, '_> {
                 None => return false,
             }
         };
+        if let Some(attr) = probe {
+            let node = *self.ast.attrs.get(attr);
+            let valid = match kind {
+                AttrKind::ALLOC_SIZE | AttrKind::ALLOC_ALIGN => {
+                    self.fold_allocation_probe(attr, node)
+                }
+                AttrKind::NONNULL => self.fold_nonnull_operands(attr, node),
+                _ => true,
+            };
+            if !valid {
+                return false;
+            }
+        }
         let kind = probe.map_or(kind, |p| self.ast.attrs.get(p).kind);
         // GCC keeps the attributes written in a type-id operand on the
         // type it builds (`ATTR (aligned (8)) int`); kiln, as clang, drops
