@@ -8,6 +8,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4570)
+
+- Reject ambiguous qualified class template instantiations, including
+  `extern template` declarations, when competing templates are declared
+  in a namespace and its inline namespace set.
+
 ### Fixed (WP-4543)
 
 - Diagnose ambiguous namespace-qualified variable template redeclarations

@@ -510,6 +510,10 @@ const WRITTEN_TYPE_PATTERNS_POLICY: &str = "member-pointer class types";
 const USED_MARKING: &str = "declaration use marking";
 const USED_MARKING_POLICY: &str = "2";
 
+/// Whether a qualified explicit class instantiation required unique lookup.
+const EXPLICIT_CLASS_INSTANTIATION: &str = "qualified class instantiation lookup";
+const EXPLICIT_CLASS_INSTANTIATION_POLICY: &str = "1";
+
 /// [`identity`] and the search list it describes.
 fn identity_and_list(
     args: &Args,
@@ -524,6 +528,7 @@ fn identity_and_list(
     add(CLOSURE_NUMBERING, CLOSURE_NUMBERING_POLICY.to_owned());
     add(WRITTEN_TYPE_PATTERNS, WRITTEN_TYPE_PATTERNS_POLICY.to_owned());
     add(USED_MARKING, USED_MARKING_POLICY.to_owned());
+    add(EXPLICIT_CLASS_INSTANTIATION, EXPLICIT_CLASS_INSTANTIATION_POLICY.to_owned());
     add("kiln build", format!("kiln {} {}", bmi::KILN_VERSION, bmi::kiln_sha()));
     // The job's working directory (spec/driver.md "Working directory").
     add(WORKING_DIRECTORY, args.work_dir.current().unwrap_or_default().display().to_string());
@@ -1047,6 +1052,12 @@ fn snapshot_head(
     }
     if component(&id, USED_MARKING) != Some(USED_MARKING_POLICY) {
         return Err((Refusal::configuration("declaration use marking differs"), false));
+    }
+    if component(&id, EXPLICIT_CLASS_INSTANTIATION) != Some(EXPLICIT_CLASS_INSTANTIATION_POLICY) {
+        return Err((
+            Refusal::configuration("qualified class instantiation lookup differs"),
+            false,
+        ));
     }
     let lookups: kiln_pp::LookupLog = r.get().map_err(decode)?;
     // WP-1396: a damaged log is a section that cannot be read (`-v`

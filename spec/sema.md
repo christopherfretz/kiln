@@ -1078,6 +1078,9 @@ translation unit that fails costs about what it costs clang:
   templates. Class template specializations do the same. The body of an
   ambiguous explicit or partial class specialization is checked as an
   invalid recovery class that belongs to neither primary template.
+  An explicitly instantiated class template-id, including an
+  `extern template` declaration, also requires one primary template
+  after qualified lookup and reports the same ambiguity (WP-4570).
   Redeclaration lookup leaves out using-shadows
   (`current_scope_shadows` returns those, for §4.8's conflict checks). If the current scope is the outermost block of a
   control statement (a Block directly above a Control scope), it also
