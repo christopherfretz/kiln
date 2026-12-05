@@ -6034,12 +6034,25 @@ formed it:
   - A concept-id's arguments checked for satisfaction use *after* the
     concept's name, each argument after the occurrences the previous
     one used (`subst_concept_arg_group`).
-  - A non-type template parameter's type uses *before* its name, and a
-    template parameter's default *after* its `=` (or after its name when
-    no `=` was recorded): when a member template's head is substituted
-    (`templ/member.rs`), when an argument's NTTP type is checked
-    (`nttp_type`) and when a default is used (`default_template_arg_in`,
-    `templ/args.rs`). A default inherited from an earlier declaration
+  - A non-type template parameter's type uses *before* its name when a
+    member template's head is substituted (`templ/member.rs`). When an
+    argument's NTTP type is checked (`nttp_type`, `templ/args.rs`) and
+    when a partial specialization's deduced NTTP types are checked
+    (`check_deduced_partial_nttp_types`, `templ/order.rs`), it uses
+    `nttp_written_scope` (`templ/written.rs`, WP-4433): when the
+    parameter's decl-specifiers' start is recorded and comes no later
+    than its name, the scope is `WrittenSide::Alignment` from that
+    start, bounded by the next parameter's start when there is one.
+    Alignment compares locations in expansion order
+    (`alignment_loc_order`), not by raw `Loc`, so every macro-written
+    occurrence (`void_t<MX(typename T::X)> *Q, void_t<MX(typename
+    T::X)> *R`, or two within one parameter's type) maps to its own
+    written entry and gets its partial-specialization key (the NTTP-type
+    regions, keys and completeness account of spec/ast.md
+    §18.14.10–18.14.11). Otherwise it is *before* the name. A template
+    parameter's default uses *after* its `=` (or after its name when no
+    `=` was recorded): when a member template's head is substituted and
+    when a default is used (`default_template_arg_in`, `templ/args.rs`). A default inherited from an earlier declaration
     uses the `=` of the declaration that wrote it
     (`inherited_default_loc`), so its diagnostics point at that
     occurrence, as clang's do (a member template of a class

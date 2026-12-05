@@ -27,10 +27,11 @@ holds `index - 1`. The high word (`ReflAlign`, WP-4171, WP-4401, WP-4402)
 is zero, a plain power-of-two byte alignment (bit 31 clear) when only the
 top-level type carries a GNU aligned-typedef alignment, or a bit-31 tagged
 shift register (bit 30 clear) packing six 5-bit alignment exponents (`0` =
-default, `1..=31` = `1 << (e - 1)` bytes) for indirection levels `0..6`
+default, `1..=31` = `1 << (e - 1)` bytes), one per indirection level,
 across pointer and reference layers (`^^A8*`, `^^A8**`, `^^A8&`,
-`^^APtrA8`, `^^APtrA8*`, `^^A8*[2]`). Single-level alignments always
-normalize to the untagged power-of-two form. Zero initialization gives
+`^^APtrA8`, `^^APtrA8*`, `^^A8*[2]`). Levels 0..5 are carried; deeper
+levels fall back to the natural alignment; see WP-4453. Single-level
+alignments always normalize to the untagged power-of-two form. Zero initialization gives
 the null reflection (id 1, always present).
 
 **Alignment propagation across metafunctions.**
