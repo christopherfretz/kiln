@@ -7038,14 +7038,13 @@ fn misses_are_local_to_the_substitution_key() {
 }
 
 /// WP-4470 ([temp.arg.general], [temp.spec.partial.match]): a default's
-/// keyed miss does not replace its ordinary specialization miss.
+/// keyed miss does not replace its ordinary specialization miss. The miss
+/// comes from a type written through a macro in the default's lambda body.
 #[test]
 fn default_argument_key_keeps_the_specialization_miss() {
     use kiln_ast::written_refs::SubstKind;
 
-    let src = include_str!(
-        "../../../tests/conformance/written_refs/subst-default-member-pointer-miss.cpp"
-    );
+    let src = include_str!("../../../tests/conformance/written_refs/subst-default-macro-miss.cpp");
     for keys in [false, true] {
         let opts = ParseOptions {
             written_refs: true,
@@ -7058,8 +7057,8 @@ fn default_argument_key_keeps_the_specialization_miss() {
             let [miss] = refs.spec_misses() else {
                 panic!("one ordinary miss: {:?}", refs.spec_misses())
             };
-            assert_eq!(line_col(sm, miss.at), (9, 29));
-            assert_eq!(line_col(sm, ast.decls.get(miss.spec).loc()), (9, 57));
+            assert_eq!(line_col(sm, miss.at), (9, 24));
+            assert_eq!(line_col(sm, ast.decls.get(miss.spec).loc()), (13, 8));
             if keys {
                 let [(id, default), (_, partial)] = refs.subst_keys().collect::<Vec<_>>()[..]
                 else {
