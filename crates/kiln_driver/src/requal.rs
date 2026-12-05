@@ -242,7 +242,7 @@ pub enum RequalReason {
     DeclarativeRow,
     /// The spelling resolves a different name or yields a different found set.
     QualifierUnstable,
-    /// GCC rejects this qualifier on a definition, specialization or instantiation.
+    /// GCC can reject this qualifier or assign a different entity to the declaration.
     GccPortability,
     /// Adding or removing a leading global qualifier changes the token boundary.
     QualifierGlues,
@@ -332,9 +332,9 @@ fn check_spelling(
         }
     }
     if row.role == RefRole::Nns {
-        // A qualifier edit can keep its own binding and still spell a
-        // template directive in a form GCC rejects. Apply the directive's
-        // portability rule using the complete name and the same edit.
+        // A qualifier edit can keep its own binding while changing how
+        // GCC interprets the declaration. Check the complete name with
+        // the same edit.
         if matches!(head.role, RefRole::SpecTarget | RefRole::Redecl)
             && matches!(
                 check_row_spelling(session, terminal, replaced, target, rooted, true),
@@ -647,6 +647,13 @@ fn check_declarative_ownership(
     use DeclarativeSpelling::{QualifiedInstantiation, QualifiedSpecialization};
     use RequalReason as R;
     let entity_kind = ast.decls.get(ast.first(ast.strip_shadow(entity))).kind();
+    let ordinary_function_definition =
+        spelling == DeclarativeSpelling::Ordinary && definition.is_some_and(is_function_name);
+    let spelling = if ordinary_function_definition {
+        DeclarativeSpelling::OrdinaryFunctionDefinition
+    } else {
+        spelling
+    };
     match lookup
         .declarative_ownership_at(at, enclosing, namespace, entity, kind, spelling)
         .map_err(|_| R::NoEvidence)?
@@ -665,21 +672,23 @@ fn check_declarative_ownership(
     }
     let template_directive =
         matches!(spelling, QualifiedSpecialization { .. } | QualifiedInstantiation);
-    let ordinary_function_definition =
-        spelling == DeclarativeSpelling::Ordinary && definition.is_some_and(is_function_name);
-    if (template_directive || ordinary_function_definition)
-        && let Some(namespace) = namespace
-    {
-        let scope = lookup.edit_namespace(at, enclosing).map_err(|_| R::NoEvidence)?;
-        let local = scope == namespace;
-        if ordinary_function_definition && local
-            || template_directive
-                && gcc_rejects_template_qualification(
-                    entity_kind,
-                    spelling,
-                    definition.is_some_and(is_tag_definition_kind),
-                    local,
-                )
+    if let Some(namespace) = namespace {
+        // For an ordinary definition GCC checks the function's own namespace.
+        // Unqualified ownership tests direct membership in the edited view.
+        if ordinary_function_definition
+            && lookup
+                .owns_at(at, enclosing, None, entity, kind, spelling)
+                .map_err(|_| R::NoEvidence)?
+        {
+            return Err(R::GccPortability);
+        }
+        if template_directive
+            && gcc_rejects_template_qualification(
+                entity_kind,
+                spelling,
+                definition.is_some_and(is_tag_definition_kind),
+                lookup.edit_namespace(at, enclosing).map_err(|_| R::NoEvidence)? == namespace,
+            )
         {
             return Err(R::GccPortability);
         }
