@@ -1228,17 +1228,17 @@ unadjusted alignment, as the classification does (WP-583).
   reflection-mangling modes; WP-4356, `tests/mangle/nttp_const_array_member.cpp`).
   Pointers and references to frozen constant objects (`PtrBase::Const`, e.g. P3491R3
   `reflect_constant_array` / `reflect_constant_string` / `define_static_*`
-  results) mangle as Itanium C++ ABI template parameter objects
-  `L _ZTA <value> E` with `const` element qualification (`const T[N]` →
-  `A<N>_K<T>`, matching `[dcl.array]` and GCC 16.1; non-array objects such as
-  empty `reflect_constant_array`'s `std::array<T, 0>` drop top-level `const`
-  as for `TemplateParamObject`), shared substitutions, and `so` subobject paths
-  (e.g. `XadsoKiL_ZTAXtlA2_S0_Li10ELi20EEEEEE` for `define_static_array({10, 20}).data()`,
-  `XadL_ZTAXtlA2_KiLi10ELi20EEEEEE` for a whole-array pointer,
-  `L_ZTAXtlA2_KiLi10ELi20EEEE` for a whole-array reference, applying the
-  object's implicit `const` qualification when deciding whether a `cv`
-  conversion is needed; GCC 16.1 diverges on pointer NTTPs by using its
-  non-standard `L_Z<len>_ZTA...E` / non-`so` form, WP-4293). Codegen emits
+  results) mangle in GCC 16.1's length-prefixed source-name form
+  `L _Z <len> _ZTA <value> E` (built in a fresh substitution table via
+  `mangle_const_object`, WP-4293, WP-4418): array-to-pointer decay at offset 0
+  (`define_static_string("ab")`, `define_static_array(a).data()`) omits `so`
+  and writes `[X]adL_Z<len>_ZTA...E[E]`, named member/index subobjects use
+  `dt`/`ix` around `L_Z<len>_ZTA...E`, and past-the-end or base subobjects fall
+  back to `so`. Inside `mangle_const_object`, arrays keep `const` element
+  qualification (`const T[N]` → `A<N>_K<T>`, matching `[dcl.array]` and GCC
+  16.1; non-array objects such as empty `reflect_constant_array`'s
+  `std::array<T, 0>` drop top-level `const` as for `TemplateParamObject`).
+  Codegen emits
   every mangleable `PtrBase::Const` object — including `define_static_array`,
   `define_static_string`, and `define_static_object` — as a `@_ZTA<value>`
   template parameter object (`linkonce_odr` in its own comdat when externally
@@ -1248,16 +1248,20 @@ unadjusted alignment, as the classification does (WP-583).
   relocations such as `__builtin_source_location()`'s string-literal pointers
   stay private `.constant` globals). `define_static_string` and 1-byte
   character arrays (`char`, `signed char`, `unsigned char`, `char8_t` — both
-  top-level and nested inside class/array members, NUL-terminated or not,
-  `const`-qualified or not — WP-4355, WP-4398) therefore emit their own COMDAT
-  `@_ZTA` global (with unsigned-byte literals using the element's qualified
-  type — `LS_<u8>E` when `const`-qualified, `La<u8>E`/`Lc<u8>E`/`Lh<u8>E`/
-  `LDu<u8>E` when unqualified — on both `-fsigned-char` and `-funsigned-char`
-  to match GCC 16.1's `STRING_CST` COMDAT symbol names byte-for-byte, while
-  scalar `signed char`/`char` members keep signed `Lan1E`/`Lcn1E` and C++20
-  class-NTTP `TemplateParamObject`s via `mangle_param_object`, including
-  class-typed `define_static_object`, continue to follow Clang 19/22)
-  rather than sharing `.str` storage with string literals: by `[meta.reflection.array]` and `[temp.param]/8`, equal
+  top-level and nested inside class/array/union members, NUL-terminated or not,
+  `const`-qualified or not — WP-4355, WP-4398, WP-4417) therefore emit their own
+  COMDAT `@_ZTA` global (with unsigned-byte literals using the element's
+  qualified type — `LS_<u8>E` when `const`-qualified, `La<u8>E`/`Lc<u8>E`/
+  `Lh<u8>E`/`LDu<u8>E` when unqualified — on both `-fsigned-char` and
+  `-funsigned-char`, emitting GCC's inner `tl <array-type> ... E` wrapper for
+  non-empty top-level non-NUL-terminated char arrays and non-empty direct union
+  member char arrays, and narrowing bit-field literals whose width is strictly
+  smaller than their declared type's width to the narrowest standard integer
+  type of the same signedness — e.g. `int:3` → `a`, `unsigned:5` → `h`,
+  WP-4417 — to match GCC 16.1 byte-for-byte, while scalar `signed char`/`char`
+  members keep signed `Lan1E`/`Lcn1E` and C++20 class-NTTP
+  `TemplateParamObject`s via `mangle_param_object` continue to follow Clang
+  19/22) rather than sharing `.str` storage with string literals: by `[meta.reflection.array]` and `[temp.param]/8`, equal
   template parameter objects across translation units denote the same object
   and must compare equal at both compile time and run time (`[expr.eq]/3`,
   `[expr.const]`), whereas string literals are potentially non-unique

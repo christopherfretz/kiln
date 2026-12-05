@@ -8,6 +8,35 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4418, WP-4417)
+
+- GCC 16.1 ABI compatibility for frozen constant object (`_ZTA`) and pointer
+  NTTP mangling (`crates/kiln_abi/src/mangle.rs`):
+  - **WP-4418:** pointer and reference NTTPs to P3491R3 frozen constant objects
+    (`define_static_string`, `define_static_array`, `reflect_constant_array`)
+    now mangle in GCC 16.1's length-prefixed source-name form
+    (`XadL_Z<len>_ZTA...EE` built in a fresh substitution table via
+    `mangle_const_object`, omitting `so` for array-to-pointer decay at offset 0
+    and using `dt`/`ix` for named member/index subobjects) rather than inline
+    `XadsoKcL_ZTA...` with signed literals, so templates like
+    `X<std::define_static_string("ab")>` and `X<std::define_static_array(...).data()>`
+    link cleanly between kiln and `g++-16` in both directions.
+  - **WP-4417:** inside standalone `_ZTA` frozen constant objects
+    (`mangle_const_object`), emit GCC 16.1's inner `tl <array-type> ... E`
+    wrapper for non-empty direct union member char arrays (even when
+    NUL-terminated) and non-empty top-level non-NUL-terminated char arrays, and
+    type bit-field literals narrower than their declared type by the narrowest
+    standard integer type holding the bit-field width (`int:3` -> `Lan1E`,
+    `unsigned:5` -> `Lh31E`, `int:9` -> `Lsn200E`, `long long:33` -> `Ll...E`),
+    while leaving non-reflection C++20 class-type NTTPs (`mangle_param_object`)
+    100% aligned with Clang 19 and Clang 22.
+  - Added bidirectional `kiln` <-> `g++-16` cross-link run tests for WP-4418
+    (`gcc_pointer_nttp_define_static_link_both_directions`) and symbol-exact
+    checks against `g++-16` for WP-4417
+    (`gcc_zta_union_char_array_and_bitfield_symbols`), including top-level
+    non-NUL char arrays and typedef'd element types. No PCH or BMI format
+    change.
+
 ### Fixed (WP-4384)
 
 - ABI mangling of qualified names and types through a class with a dependent

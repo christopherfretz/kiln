@@ -804,6 +804,361 @@ fn gcc_constant_array_and_string_link() {
     }
 }
 
+const POINTER_NTTP_DEFINE_STATIC_GCC_LINK: &str = r#"#include <array>
+#include <meta>
+
+struct Pair {
+  int a;
+  char b;
+};
+
+struct WrapPtr {
+  const char* p;
+};
+
+constexpr std::array<int, 3> arr_i = {1, -2, 300};
+constexpr std::array<Pair, 2> arr_p = {Pair{1, 'a'}, Pair{-5, 'z'}};
+constexpr int a2d[2][2] = {{1, 2}, {3, 4}};
+
+template <const char* S>
+struct XC {
+  static int check();
+};
+template <const int* P>
+struct XI {
+  static int check();
+};
+template <const Pair* P>
+struct XP {
+  static int check();
+};
+template <const int (*P)[2]>
+struct X2D {
+  static int check();
+};
+template <WrapPtr W>
+struct XW {
+  static int check();
+};
+
+#ifdef DEF_TU
+template <const char* S>
+int XC<S>::check() {
+  return S[0] == '\0' ? 0 : (unsigned char)S[0] + (unsigned char)S[1];
+}
+template <const int* P>
+int XI<P>::check() {
+  return P[0] + P[1] + P[2];
+}
+template <const Pair* P>
+int XP<P>::check() {
+  return P[0].a + P[0].b + P[1].a + P[1].b;
+}
+template <const int (*P)[2]>
+int X2D<P>::check() {
+  return P[0][0] + P[0][1] + P[1][0] + P[1][1];
+}
+template <WrapPtr W>
+int XW<W>::check() {
+  return (unsigned char)W.p[0] + (unsigned char)W.p[1];
+}
+
+template struct XC<std::define_static_string("ab")>;
+template struct XC<std::define_static_string("")>;
+template struct XC<std::define_static_string("\xff\x80")>;
+template struct XI<std::define_static_array(arr_i).data()>;
+template struct XP<std::define_static_array(arr_p).data()>;
+template struct X2D<std::define_static_array(a2d).data()>;
+template struct XW<WrapPtr{std::define_static_string("ab")}>;
+#else
+extern template struct XC<std::define_static_string("ab")>;
+extern template struct XC<std::define_static_string("")>;
+extern template struct XC<std::define_static_string("\xff\x80")>;
+extern template struct XI<std::define_static_array(arr_i).data()>;
+extern template struct XP<std::define_static_array(arr_p).data()>;
+extern template struct X2D<std::define_static_array(a2d).data()>;
+extern template struct XW<WrapPtr{std::define_static_string("ab")}>;
+
+int main() {
+  if (XC<std::define_static_string("ab")>::check() != ('a' + 'b')) return 1;
+  if (XC<std::define_static_string("")>::check() != 0) return 2;
+  if (XC<std::define_static_string("\xff\x80")>::check() != (0xff + 0x80)) return 3;
+  if (XI<std::define_static_array(arr_i).data()>::check() != (1 - 2 + 300)) return 4;
+  if (XP<std::define_static_array(arr_p).data()>::check() != (1 + 'a' - 5 + 'z')) return 5;
+  if (X2D<std::define_static_array(a2d).data()>::check() != 10) return 6;
+  if (XW<WrapPtr{std::define_static_string("ab")}>::check() != ('a' + 'b')) return 7;
+  return 0;
+}
+#endif
+"#;
+
+/// WP-4418: pointer NTTPs to `define_static_string` and `define_static_array`
+/// objects (char strings, int arrays, class arrays, 2D arrays, and pointers
+/// wrapped in class NTTPs) match g++-16 symbol-for-symbol and cross-link+run
+/// in both directions (`kiln` defines / `g++-16` calls, and `g++-16` defines /
+/// `kiln` calls) under default, `-fsigned-char`, and `-funsigned-char`.
+#[test]
+fn gcc_pointer_nttp_define_static_link_both_directions() {
+    let Some(gcc) = std::env::var_os("KILN_GCC").filter(|g| !g.is_empty()) else {
+        eprintln!("skipping: KILN_GCC is not set");
+        return;
+    };
+    if !have("nm") {
+        eprintln!("skipping: nm not found");
+        return;
+    }
+    let Some(toolchain) = gcc_toolchain_of(Path::new(&gcc)) else {
+        eprintln!("skipping: cannot derive --gcc-toolchain from KILN_GCC={gcc:?}");
+        return;
+    };
+    let tc_arg = format!("--gcc-toolchain={}", toolchain.display());
+    for (tag, extra) in [
+        ("default", &[][..]),
+        ("signed-char", &["-fsigned-char"][..]),
+        ("unsigned-char", &["-funsigned-char"][..]),
+    ] {
+        let d = scratch(&format!("ptr-nttp-gcc-{tag}"));
+        std::fs::write(d.join("t.cpp"), POINTER_NTTP_DEFINE_STATIC_GCC_LINK).unwrap();
+        let kiln_cmd = || {
+            let mut c = Command::new(kilnpp());
+            c.args(["-std=c++26", "-freflection", &tc_arg]).args(extra).current_dir(&d);
+            c
+        };
+        let gcc_cmd = || {
+            let mut c = Command::new(&gcc);
+            c.args(["-std=c++26", "-freflection"]).args(extra).current_dir(&d);
+            c
+        };
+
+        run(kiln_cmd().args(["-DDEF_TU", "-c", "t.cpp", "-o", "k_def.o"]));
+        run(gcc_cmd().args(["-DDEF_TU", "-c", "t.cpp", "-o", "g_def.o"]));
+        run(kiln_cmd().args(["-c", "t.cpp", "-o", "k_call.o"]));
+        run(gcc_cmd().args(["-c", "t.cpp", "-o", "g_call.o"]));
+
+        // Exact symbol equality on every defined specialization (`XC`, `XI`, `XP`, `X2D`, `XW`).
+        let defs = |obj| -> BTreeSet<String> {
+            nm(&d, obj)
+                .into_iter()
+                .filter(|(n, kind)| kind == "W" && n.starts_with("_ZN") && n.ends_with("5checkEv"))
+                .map(|(n, _)| n)
+                .collect()
+        };
+        let (k, g) = (defs("k_def.o"), defs("g_def.o"));
+        assert_eq!(k.len(), 7, "{tag}: expected 7 check() specializations: {k:?}");
+        assert_eq!(k, g, "{tag}: WP-4418 pointer-NTTP symbol mismatch vs g++-16");
+
+        // Direction 1: kiln defines, g++-16 calls.
+        run(gcc_cmd().args(["g_call.o", "k_def.o", "-o", "dir1.out"]));
+        let st1 = Command::new(d.join("dir1.out")).status().unwrap();
+        assert!(st1.success(), "{tag}: dir1 (kiln def + gcc call) failed: {st1:?}");
+
+        // Direction 2: g++-16 defines, kiln calls.
+        run(gcc_cmd().args(["k_call.o", "g_def.o", "-o", "dir2.out"]));
+        let st2 = Command::new(d.join("dir2.out")).status().unwrap();
+        assert!(st2.success(), "{tag}: dir2 (gcc def + kiln call) failed: {st2:?}");
+
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}
+
+const ZTA_UNION_BITFIELD_GCC_COMPAT: &str = r"#include <meta>
+
+using MyChar = char;
+typedef int MyInt;
+enum E : int { EA = 1, EB = 2 };
+enum class EC : unsigned short { X = 3 };
+
+union U4 { char s[4]; int x; };
+union U4_2 { int x; char s[4]; };
+union USC { int x; signed char s[2]; };
+union UUC { int x; unsigned char s[2]; };
+union UC8 { int x; char8_t s[2]; };
+union UTd { int x; MyChar s[2]; };
+struct Inner { char s[4]; };
+union UWrap { int x; Inner in; };
+struct WrapU4 { U4 u; };
+
+struct BF1 {
+  int i1 : 1;
+  int i3 : 3;
+  int i8 : 8;
+  int i9 : 9;
+  int i16 : 16;
+  int i17 : 17;
+  int i32 : 32;
+};
+struct BF2 {
+  unsigned u1 : 1;
+  unsigned u5 : 5;
+  unsigned u8 : 8;
+  unsigned u9 : 9;
+  unsigned u16 : 16;
+  unsigned u17 : 17;
+  unsigned u32 : 32;
+};
+struct BF3 {
+  long l3 : 3;
+  long l32 : 32;
+  long l33 : 33;
+  long l64 : 64;
+  long long ll3 : 3;
+  long long ll33 : 33;
+  long long ll64 : 64;
+  unsigned long long ull33 : 33;
+  unsigned long long ull64 : 64;
+};
+struct BF4 {
+  signed char sc3 : 3;
+  unsigned char uc5 : 5;
+  char c3 : 3;
+  char c8 : 8;
+  short s3 : 3;
+  short s9 : 9;
+  unsigned short us5 : 5;
+  unsigned short us9 : 9;
+  bool b1 : 1;
+  bool b4 : 4;
+  E e3 : 3;
+  E e32 : 32;
+  EC ec3 : 3;
+  EC ec16 : 16;
+  MyInt mi3 : 3;
+};
+
+// Top-level non-NUL char arrays & typedef'd element types.
+constexpr char top_nonul[2] = {'a', 'b'};
+constexpr char top_mid_nul[3] = {'a', 0, 'b'};
+constexpr char top_neg_nonul[2] = {(char)-1, (char)-2};
+constexpr signed char top_sc_nonul[2] = {-1, -2};
+constexpr unsigned char top_uc_nonul[2] = {200, 201};
+constexpr char8_t top_c8_nonul[2] = {u8'a', u8'b'};
+constexpr MyChar top_td_nul[3] = {'x', 'y', 0};
+constexpr MyChar top_td_nonul[2] = {'a', 'b'};
+
+// Union member char arrays (NUL-terminated, non-NUL, all-zero, wrapped).
+constexpr U4 u4_brace_nul[1] = {{.s = {'a', 'b', 0, 0}}};
+constexpr U4 u4_brace_nonul[1] = {{.s = {'a', 'b', 'c', 'd'}}};
+constexpr U4_2 u4_2_zero[1] = {{.s = {}}};
+constexpr USC usc_nul[1] = {{.s = {-1, 0}}};
+constexpr USC usc_nonul[1] = {{.s = {-1, -2}}};
+constexpr UUC uuc_nonul[1] = {{.s = {200, 201}}};
+constexpr UC8 uc8_nonul[1] = {{.s = {u8'a', u8'b'}}};
+constexpr UTd utd_nul[1] = {{.s = {'a', 0}}};
+constexpr UTd utd_nonul[1] = {{.s = {'a', 'b'}}};
+constexpr UWrap uwrap_brace[1] = {{.in = {{'a', 'b', 0, 0}}}};
+constexpr WrapU4 wrap_u4_nul[1] = {{U4{.s = {'a', 'b', 0, 0}}}};
+
+// Bit-field structs.
+constexpr BF1 bf1_arr[1] = {{-1, -1, -2, -200, -300, -50000, -1}};
+constexpr BF2 bf2_arr[1] = {{1, 31, 200, 300, 50000, 70000, 1}};
+constexpr BF3 bf3_arr[1] = {{-1, -1, -1, -1, -1, -1, -1, 5000000000ULL, 1}};
+constexpr BF4 bf4_arr[1] = {{-1, 31, 1, 1, -1, -200, 31, 300, true, true, EB, EB, EC::X, EC::X, -1}};
+
+template <std::meta::info R>
+int fi() {
+  return 1;
+}
+
+template <const auto* P>
+const void* fp() {
+  return P;
+}
+
+int trigger_all() {
+  int r = fi<std::meta::reflect_constant_array(top_nonul)>()
+        + fi<std::meta::reflect_constant_array(top_mid_nul)>()
+        + fi<std::meta::reflect_constant_array(top_neg_nonul)>()
+        + fi<std::meta::reflect_constant_array(top_sc_nonul)>()
+        + fi<std::meta::reflect_constant_array(top_uc_nonul)>()
+        + fi<std::meta::reflect_constant_array(top_c8_nonul)>()
+        + fi<std::meta::reflect_constant_array(top_td_nul)>()
+        + fi<std::meta::reflect_constant_array(top_td_nonul)>()
+        + fi<std::meta::reflect_constant_array(u4_brace_nul)>()
+        + fi<std::meta::reflect_constant_array(u4_brace_nonul)>()
+        + fi<std::meta::reflect_constant_array(u4_2_zero)>()
+        + fi<std::meta::reflect_constant_array(usc_nul)>()
+        + fi<std::meta::reflect_constant_array(usc_nonul)>()
+        + fi<std::meta::reflect_constant_array(uuc_nonul)>()
+        + fi<std::meta::reflect_constant_array(uc8_nonul)>()
+        + fi<std::meta::reflect_constant_array(utd_nul)>()
+        + fi<std::meta::reflect_constant_array(utd_nonul)>()
+        + fi<std::meta::reflect_constant_array(uwrap_brace)>()
+        + fi<std::meta::reflect_constant_array(wrap_u4_nul)>()
+        + fi<std::meta::reflect_constant_array(bf1_arr)>()
+        + fi<std::meta::reflect_constant_array(bf2_arr)>()
+        + fi<std::meta::reflect_constant_array(bf3_arr)>()
+        + fi<std::meta::reflect_constant_array(bf4_arr)>();
+  const void* ps[] = {
+      fp<std::define_static_array(top_nonul).data()>(),
+      fp<std::define_static_array(top_td_nul).data()>(),
+      fp<std::define_static_array(top_td_nonul).data()>(),
+      fp<std::define_static_array(u4_brace_nul).data()>(),
+      fp<std::define_static_array(bf1_arr).data()>(),
+      fp<std::define_static_array(bf2_arr).data()>(),
+  };
+  return r + (ps[0] != nullptr);
+}
+";
+
+/// WP-4417: symbol-exact checks against g++-16 for `_ZTA` frozen constant
+/// objects covering (1) union member char arrays (NUL-terminated and non-NUL,
+/// with GCC's inner `tl` wrapper), (2) narrowed bit-field literal types
+/// (`int:3` -> `Lan1E`, `unsigned:5` -> `Lh31E`, etc.), (3) top-level char
+/// arrays not ending in NUL, and (4) typedef'd element types, under default,
+/// `-fsigned-char`, and `-funsigned-char`.
+#[test]
+fn gcc_zta_union_char_array_and_bitfield_symbols() {
+    let Some(gcc) = std::env::var_os("KILN_GCC").filter(|g| !g.is_empty()) else {
+        eprintln!("skipping: KILN_GCC is not set");
+        return;
+    };
+    if !have("nm") {
+        eprintln!("skipping: nm not found");
+        return;
+    }
+    let Some(toolchain) = gcc_toolchain_of(Path::new(&gcc)) else {
+        eprintln!("skipping: cannot derive --gcc-toolchain from KILN_GCC={gcc:?}");
+        return;
+    };
+    let tc_arg = format!("--gcc-toolchain={}", toolchain.display());
+    for (tag, extra) in [
+        ("default", &[][..]),
+        ("signed-char", &["-fsigned-char"][..]),
+        ("unsigned-char", &["-funsigned-char"][..]),
+    ] {
+        let d = scratch(&format!("zta-4417-gcc-{tag}"));
+        std::fs::write(d.join("t.cpp"), ZTA_UNION_BITFIELD_GCC_COMPAT).unwrap();
+        run(Command::new(kilnpp())
+            .args(["-std=c++26", "-freflection", &tc_arg])
+            .args(extra)
+            .args(["-c", "t.cpp", "-o", "k.o"])
+            .current_dir(&d));
+        run(Command::new(&gcc)
+            .args(["-std=c++26", "-freflection"])
+            .args(extra)
+            .args(["-c", "t.cpp", "-o", "g.o"])
+            .current_dir(&d));
+        let syms = |obj| -> BTreeSet<String> {
+            nm(&d, obj)
+                .into_iter()
+                .filter(|(n, kind)| {
+                    (kind == "W" || kind == "V")
+                        && (n.starts_with("_Z2fiILDm")
+                            || n.starts_with("_Z2fpITnPKDaX")
+                            || n.starts_with("_ZTA"))
+                })
+                .map(|(n, _)| n)
+                .collect()
+        };
+        let (k, g) = (syms("k.o"), syms("g.o"));
+        // 22 distinct fi<> + 5 distinct fp<> + 5 distinct _ZTA globals
+        // (`top_nonul` and `top_td_nonul` share one symbol).
+        assert_eq!(k.len(), 32, "{tag}: expected 22 fi<> + 5 fp<> + 5 _ZTA globals: {k:?}");
+        assert_eq!(k, g, "{tag}: WP-4417 symbol mismatch vs g++-16");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}
+
 /// Derives `--gcc-toolchain=` from `gcc -print-search-dirs` (matching
 /// `xtask::oracle::gcc_toolchain_of`, handling wrapper scripts).
 fn gcc_toolchain_of(gcc: &Path) -> Option<PathBuf> {

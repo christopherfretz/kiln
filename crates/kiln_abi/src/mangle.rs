@@ -4022,23 +4022,21 @@ impl<'a, 'b> Mangler<'a, 'b> {
         self.encoding(d, Structor::Complete);
     }
 
-    /// `_ZTA <value>` for a mangleable frozen constant object (`PtrBase::Const`,
-    /// e.g. a `reflect_constant_array` / `define_static_array` /
-    /// `define_static_string` object, P3491R3), matching Itanium C++ ABI
-    /// template-parameter-object mangling and sharing this symbol's
-    /// substitutions (WP-4293). Unmangleable or over-cap objects receive a
-    /// distinct TU-local synthetic entity name (`_Z<len>__kiln_const_<n>`) so
-    /// distinct internal specializations never collide within a TU.
+    /// `_Z <len> _ZTA <value>` for a mangleable frozen constant object
+    /// (`PtrBase::Const`, e.g. a `reflect_constant_array` /
+    /// `define_static_array` / `define_static_string` / `define_static_object`
+    /// object, P3491R3), matching GCC 16.1's source-name spelling of template
+    /// parameter objects in pointer/reference NTTPs (`L_Z<len>_ZTA...E`, built
+    /// in a fresh substitution table with GCC char-array/bit-field rules;
+    /// WP-4293, WP-4418). Unmangleable or over-cap objects receive a distinct
+    /// TU-local synthetic entity name (`_Z<len>__kiln_const_<n>`) so distinct
+    /// internal specializations never collide within a TU.
     fn const_entity(&mut self, c: ConstValueId) {
+        use std::fmt::Write as _;
         if self.in_mangleable_const || const_object_is_mangleable(self.ast, c) {
-            let prev = self.in_mangleable_const;
-            self.in_mangleable_const = true;
-            self.out.push_str("_ZTA");
-            let ty = const_object_type(self.ast, self.ast.consts.ty(c));
-            self.value_in_arg(ty, c, true);
-            self.in_mangleable_const = prev;
+            let s = mangle_const_object(self.ast, self.anon, c);
+            let _ = write!(self.out, "_Z{}{s}", s.len());
         } else {
-            use std::fmt::Write as _;
             debug_assert!(
                 !const_object_externally_visible(self.ast, c)
                     && self.root_decl.is_none_or(|d| is_internal_symbol(self.ast, d)),
@@ -4048,6 +4046,66 @@ impl<'a, 'b> Mangler<'a, 'b> {
             let tag = format!("__kiln_const_{n}");
             let _ = write!(self.out, "_Z{}{tag}", tag.len());
         }
+    }
+
+    /// Attempts to emit GCC 16.1's `dt`/`ix` member/index expression chain
+    /// around `L <const_entity(c)> E` for a subobject pointer into a frozen
+    /// constant object (`&define_static_object(p)->b`,
+    /// `&define_static_array(a2d)[0][0]`, WP-4418). Returns `false` when the
+    /// path contains a base, unnamed field, or opaque step so the caller falls
+    /// back to `so`.
+    fn emit_const_subobject_expr(
+        &mut self,
+        c: ConstValueId,
+        obj_ty: Option<QualType>,
+        (offset, past): (u64, bool),
+        pointee: Option<QualType>,
+        sel: &[DeclId],
+    ) -> bool {
+        use kiln_ast::consts::Step;
+        use std::fmt::Write as _;
+        let Some(obj) = obj_ty else { return false };
+        let w = kiln_ast::consts::designate(self.ast, obj, offset, pointee, past, sel, false);
+        if w.steps.is_empty() || w.past {
+            return false;
+        }
+        let mut names = Vec::with_capacity(w.steps.len());
+        for s in &w.steps {
+            match *s {
+                Step::Field { field, .. } => {
+                    let n = decl_name(self.ast, field);
+                    if n.is_empty() {
+                        return false;
+                    }
+                    names.push(Some(n));
+                }
+                Step::Index(_) => names.push(None),
+                Step::Base { .. } | Step::Opaque => return false,
+            }
+        }
+        for s in w.steps.iter().rev() {
+            match *s {
+                Step::Field { .. } => self.out.push_str("dt"),
+                Step::Index(_) => self.out.push_str("ix"),
+                Step::Base { .. } | Step::Opaque => unreachable!(),
+            }
+        }
+        self.out.push('L');
+        self.const_entity(c);
+        self.out.push('E');
+        let ptrdiff = QualType::unqual(self.ast.types.target().ptrdiff_t);
+        for (s, name) in w.steps.iter().zip(&names) {
+            match (*s, name) {
+                (Step::Field { .. }, Some(n)) => self.source_name(n),
+                (Step::Index(i), None) => {
+                    self.out.push('L');
+                    self.ty(ptrdiff);
+                    let _ = write!(self.out, "{i}E");
+                }
+                _ => unreachable!(),
+            }
+        }
+        true
     }
 
     /// Whether `obj` (a `PtrBase::Const` object's cv-unqualified stored
@@ -4072,6 +4130,42 @@ impl<'a, 'b> Mangler<'a, 'b> {
                 }
             }
         }
+    }
+
+    /// Whether a pointer to `PtrBase::Const` is a zero-offset array-to-pointer
+    /// decay (`define_static_string("ab")`, `define_static_array(a).data()`),
+    /// which GCC 16.1 mangles as `[X]adL_Z<len>_ZTA...E[E]` without `so`
+    /// (WP-4418).
+    fn is_const_array_decay(
+        ast: &Ast,
+        ty: QualType,
+        (offset, past): (u64, bool),
+        sel: &[DeclId],
+        obj_ty: Option<QualType>,
+    ) -> bool {
+        offset == 0
+            && !past
+            && sel.is_empty()
+            && !matches!(
+                ast.types.canonical_view(ty),
+                TypeView::LValueRef(_) | TypeView::RValueRef(_)
+            )
+            && obj_ty.zip(ast.types.pointee(ty)).is_some_and(|(dt, pt)| {
+                matches!(
+                    ast.types.canonical_view(dt),
+                    TypeView::ConstantArray(a) if Self::same_const_object_type(ast, a.elem, pt)
+                )
+            })
+    }
+
+    fn emit_ptr_entity(&mut self, ent: Option<DeclId>, const_val: Option<ConstValueId>) {
+        self.out.push('L');
+        if let Some(d) = ent {
+            self.entity(d);
+        } else if let Some(c) = const_val {
+            self.const_entity(c);
+        }
+        self.out.push('E');
     }
 
     /// A pointer or reference value (clang's `APValue::LValue` case):
@@ -4145,14 +4239,18 @@ impl<'a, 'b> Mangler<'a, 'b> {
             }
             _ => LvaluePath::default(),
         };
+        let const_array_decay = matches!(base, PtrBase::Const(_))
+            && designated.is_none()
+            && Self::is_const_array_decay(ast, ty, (offset, past), sel, obj_ty);
         // A whole object whose type is not the parameter's pointee (a
         // qualification or function-pointer conversion: `const int *`
         // to `int g`) is converted to the parameter type, as clang's
         // `mangleValueInTemplateArg` does when the designated type is
         // not the same type; a subobject's `so` names its type instead.
         // Inside a class value the member's type is known: no conversion.
-        let whole = !path.nonempty && !path.past_end;
+        let whole = const_array_decay || (!path.nonempty && !path.past_end);
         let converted = whole
+            && !const_array_decay
             && designated.is_none()
             && match (obj_ty, ast.types.pointee(ty)) {
                 (Some(dt), Some(pt)) if matches!(base, PtrBase::Const(_)) => {
@@ -4173,28 +4271,26 @@ impl<'a, 'b> Mangler<'a, 'b> {
         if !is_ref {
             self.out.push_str("ad");
         }
-        if path.nonempty || path.past_end {
+        let (decl_ent, const_ent) = match ent {
+            PtrEntity::Decl(d) => (Some(d), None),
+            PtrEntity::Const(c) => (None, Some(c)),
+        };
+        if whole {
+            self.emit_ptr_entity(decl_ent, const_ent);
+        } else if let Some(c) = const_ent
+            && !path.past_end
+            && self.emit_const_subobject_expr(c, obj_ty, (offset, past), pointee, sel)
+        {
+        } else {
             self.out.push_str("so");
             self.ty(pointee.unwrap_or(ty));
-            self.out.push('L');
-            match ent {
-                PtrEntity::Decl(d) => self.entity(d),
-                PtrEntity::Const(c) => self.const_entity(c),
-            }
-            self.out.push('E');
+            self.emit_ptr_entity(decl_ent, const_ent);
             if offset != 0 {
                 self.out.push_str(&offset.to_string());
             }
             self.out.push_str(&path.selectors);
             if path.past_end {
                 self.out.push('p');
-            }
-            self.out.push('E');
-        } else {
-            self.out.push('L');
-            match ent {
-                PtrEntity::Decl(d) => self.entity(d),
-                PtrEntity::Const(c) => self.const_entity(c),
             }
             self.out.push('E');
         }
@@ -4245,6 +4341,17 @@ impl<'a, 'b> Mangler<'a, 'b> {
     /// (clang's `Struct`, `Union` and `Array` cases; trailing
     /// zero-initialized elements are dropped).
     fn image_value(&mut self, img: &ByteImage<'_>, ty: QualType, at: u64, top: bool) {
+        self.image_value_inner(img, ty, at, top, false);
+    }
+
+    fn image_value_inner(
+        &mut self,
+        img: &ByteImage<'_>,
+        ty: QualType,
+        at: u64,
+        top: bool,
+        in_union: bool,
+    ) {
         let ty = self.value_type(ty);
         let shape = self.ast.shape(ty);
         let scalar =
@@ -4281,10 +4388,10 @@ impl<'a, 'b> Mangler<'a, 'b> {
                 self.out.push('E');
             }
             Shape::Array { elem, stride, len } => {
-                self.array_or_vector_value(img, ty, at, elem, stride, len, true, top);
+                self.array_or_vector_value(img, ty, at, elem, stride, len, true, top, in_union);
             }
             Shape::Vector { elem, stride, len, bit_packed: false } => {
-                self.array_or_vector_value(img, ty, at, elem, stride, len, false, top);
+                self.array_or_vector_value(img, ty, at, elem, stride, len, false, top, false);
             }
             Shape::Vector { len, bit_packed: true, .. } => {
                 self.bool_vector_value(img, ty, at, len, top);
@@ -4310,7 +4417,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
                 }
                 for m in fields {
                     if !unnamed_bf(m) {
-                        self.member_value(img, m, at);
+                        self.member_value(img, m, at, false);
                     }
                 }
                 self.out.push_str(if top { "EE" } else { "E" });
@@ -4330,7 +4437,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
                     if let Some(n) = m.field.and_then(|f| self.union_init_name(f)) {
                         self.source_name(&n);
                     }
-                    self.member_value(img, m, at);
+                    self.member_value(img, m, at, true);
                 }
                 self.out.push_str(if top { "EE" } else { "E" });
             }
@@ -4342,16 +4449,19 @@ impl<'a, 'b> Mangler<'a, 'b> {
     ///
     /// - Inside `_ZTA` frozen constant objects (`self.const_char_lits` or
     ///   `self.in_mangleable_const`, all reflection-mangling modes,
-    ///   WP-4293 / WP-4355 / WP-4398): keeps array element cv-qualifiers
-    ///   (`A<N>_K<T>`), and for standalone `@_ZTA` / `LDmvr` objects (when
-    ///   `self.const_char_lits` is set) emits unsigned-byte literals using the
-    ///   element's qualified type (`LS_<u8>E` when `const`-qualified,
-    ///   `La<u8>E`/`Lc<u8>E`/`Lh<u8>E`/`LDu<u8>E` when unqualified) for every
-    ///   1-byte character array (`char`, `signed char`, `unsigned char`,
-    ///   `char8_t`) — top-level or nested inside class/array members,
-    ///   NUL-terminated or not — matching GCC 16.1 `STRING_CST` mangling on
-    ///   both `-fsigned-char` and `-funsigned-char`. Scalar `signed char` /
-    ///   `char` members do not enter this path and keep signed `Lan1E`/`Lcn1E`.
+    ///   WP-4293 / WP-4355 / WP-4398 / WP-4417): keeps array element
+    ///   cv-qualifiers (`A<N>_K<T>`), and for standalone `@_ZTA` / `LDmvr`
+    ///   objects (when `self.const_char_lits` is set) emits unsigned-byte
+    ///   literals using the element's qualified type (`LS_<u8>E` when
+    ///   `const`-qualified, `La<u8>E`/`Lc<u8>E`/`Lh<u8>E`/`LDu<u8>E` when
+    ///   unqualified) for every 1-byte character array (`char`, `signed char`,
+    ///   `unsigned char`, `char8_t`) — top-level or nested inside class/array
+    ///   members, NUL-terminated or not — matching GCC 16.1 `STRING_CST`
+    ///   mangling on both `-fsigned-char` and `-funsigned-char`. For a
+    ///   non-empty top-level non-NUL-terminated char array or a non-empty
+    ///   direct union member char array, emits GCC's inner `tl <type> ... E`
+    ///   wrapper (WP-4417). Scalar `signed char` / `char` members do not enter
+    ///   this path and keep signed `Lan1E`/`Lcn1E`.
     /// - Otherwise (C++20 class NTTP arrays and `TemplateParamObject`s,
     ///   WP-4356): recursively drops cv-qualifiers from array element types
     ///   (`A<N>_<T>`) and writes signed character literals, matching Clang 19
@@ -4367,6 +4477,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
         len: u64,
         is_array: bool,
         top: bool,
+        in_union: bool,
     ) {
         let elem_c = self.ast.types.canonical(elem);
         let elem_q = QualType::new(elem_c.ty(), elem_c.quals_bits() | ty.quals_bits());
@@ -4384,6 +4495,11 @@ impl<'a, 'b> Mangler<'a, 'b> {
                         | BuiltinType::Char8
                 )
             );
+        let mut n = len;
+        while n > 0 && self.image_zero(img, elem, at + (n - 1) * stride) {
+            n -= 1;
+        }
+        let extra_tl = gcc_char_lits && n > 0 && ((top && n == len) || in_union);
         self.out.push_str(if top { "Xtl" } else { "tl" });
         if is_array
             && !self.const_char_lits
@@ -4394,9 +4510,9 @@ impl<'a, 'b> Mangler<'a, 'b> {
         } else {
             self.ty(ty);
         }
-        let mut n = len;
-        while n > 0 && self.image_zero(img, elem, at + (n - 1) * stride) {
-            n -= 1;
+        if extra_tl {
+            self.out.push_str("tl");
+            self.ty(ty);
         }
         for i in 0..n {
             if gcc_char_lits {
@@ -4413,6 +4529,9 @@ impl<'a, 'b> Mangler<'a, 'b> {
             } else {
                 self.image_value(img, elem_q, at + i * stride, false);
             }
+        }
+        if extra_tl {
+            self.out.push('E');
         }
         self.out.push_str(if top { "EE" } else { "E" });
     }
@@ -4443,20 +4562,80 @@ impl<'a, 'b> Mangler<'a, 'b> {
         self.out.push_str(if top { "EE" } else { "E" });
     }
 
+    /// The literal type GCC 16.1 writes for a bit-field of width `width`
+    /// inside a standalone `_ZTA` frozen constant object (WP-4417): when
+    /// `width < ty_width`, GCC narrows the literal to the smallest standard
+    /// integer type of the same signedness holding `width` bits (`int:3` ->
+    /// `signed char` `a`, `unsigned:5` -> `unsigned char` `h`, `int:9` ->
+    /// `short` `s`, `long long:33` -> `long` `l` on LP64). Full-width and
+    /// over-width bit-fields keep `ty`. Outside `_ZTA` frozen constant objects
+    /// (clang-compat C++20 class NTTPs), always returns `ty`.
+    fn gcc_bitfield_literal_type(
+        &self,
+        ty: QualType,
+        ty_width: u32,
+        width: u32,
+        signed: bool,
+    ) -> QualType {
+        if !self.const_char_lits || width >= ty_width {
+            return ty;
+        }
+        let target = self.ast.types.target();
+        let candidates: [BuiltinType; 6] = if signed {
+            [
+                BuiltinType::SChar,
+                BuiltinType::Short,
+                BuiltinType::Int,
+                BuiltinType::Long,
+                BuiltinType::LongLong,
+                BuiltinType::Int128,
+            ]
+        } else {
+            [
+                BuiltinType::UChar,
+                BuiltinType::UShort,
+                BuiltinType::UInt,
+                BuiltinType::ULong,
+                BuiltinType::ULongLong,
+                BuiltinType::UInt128,
+            ]
+        };
+        for bt in candidates {
+            let bits = u32::from(target.size_align[bt as usize].0) * 8;
+            if bits > 0 && width <= bits {
+                return bt.qual_type();
+            }
+        }
+        ty
+    }
+
     /// Member `m` of the record at byte `at` of `img`.
-    fn member_value(&mut self, img: &ByteImage<'_>, m: &Member, at: u64) {
+    fn member_value(&mut self, img: &ByteImage<'_>, m: &Member, at: u64, in_union: bool) {
         match m.bit_width {
             Some(width) if width > 0 => {
                 let ty = self.value_type(m.ty);
                 let w = read_bits(img.bytes, at * 8 + m.offset_bits, width);
-                if matches!(self.ast.shape(ty), Shape::Bool) {
-                    self.out.push('L');
-                    self.ty(ty);
-                    self.out.push_str(if w[0] != 0 { "1E" } else { "0E" });
-                } else {
-                    let signed = matches!(self.ast.shape(ty), Shape::Int { signed: true, .. });
-                    if let Some(bits) = kiln_ast::consts::IntBits::from_words(width, &w) {
-                        self.int_literal(ty, signed, &bits);
+                match self.ast.shape(ty) {
+                    Shape::Bool => {
+                        let lit_ty = if self.const_char_lits && width > 1 {
+                            self.gcc_bitfield_literal_type(ty, u32::MAX, width, false)
+                        } else {
+                            ty
+                        };
+                        self.out.push('L');
+                        self.ty(lit_ty);
+                        self.out.push_str(if w[0] != 0 { "1E" } else { "0E" });
+                    }
+                    Shape::Int { width: ty_width, signed, .. } => {
+                        let lit_ty = self.gcc_bitfield_literal_type(ty, ty_width, width, signed);
+                        if let Some(bits) = kiln_ast::consts::IntBits::from_words(width, &w) {
+                            self.int_literal(lit_ty, signed, &bits);
+                        }
+                    }
+                    _ => {
+                        if let Some(bits) = kiln_ast::consts::IntBits::from_words(width, &w) {
+                            self.int_literal(ty, false, &bits);
+                        }
                     }
                 }
             }
@@ -4465,7 +4644,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
                 self.ty(m.ty);
                 self.out.push_str("0E");
             }
-            None => self.image_value(img, m.ty, at + m.offset_bits / 8, false),
+            None => self.image_value_inner(img, m.ty, at + m.offset_bits / 8, false, in_union),
         }
     }
 
