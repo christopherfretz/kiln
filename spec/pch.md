@@ -329,6 +329,7 @@ correct compile either way (`tests/pch_snapshot.rs` `cross_version`):
 | another or missing written type pattern policy | warning `-Wpch-snapshot-unused` (`written type patterns differ`), replay even with `-fno-validate-pch` |
 | another or missing declaration use policy | warning `-Wpch-snapshot-unused` (`declaration use marking differs`), replay even with `-fno-validate-pch` |
 | another or missing dependent alias parameter conversion policy | warning `-Wpch-snapshot-unused` (`dependent alias parameter conversions differ`), replay even with `-fno-validate-pch` |
+| another or missing alias non-type parameter type accounting policy | warning `-Wpch-snapshot-unused` (`alias NTTP type accounting differs`), replay even with `-fno-validate-pch` |
 | `KILNPCH 1` | `error: PCH file '<p>' uses an older format that is no longer supported` |
 
 ## Identity
@@ -351,6 +352,7 @@ same state agree (`tests/pch_snapshot.rs` `identity_components`;
 | written type patterns | `member-pointer class types` since WP-4282 | whether the producer links a dependent member-pointer class type to its written qualifier (spec/ast.md §18.9.4) |
 | declaration use marking | `2` since WP-4516 | the `DeclFlags::USED` marking policy in the stored AST (spec/sema.md §5.2), including when the producer lacks a commit ID |
 | dependent alias parameter conversions | `3` since WP-4589 | conversions and profiles needed by alias template bodies already substituted into the stored AST (spec/sema-templates.md §3.2) |
+| alias NTTP type accounting | `1` since WP-4556 | whether caller keys report misses for dependent alias parameter type lookups during argument conversion (spec/ast.md §18.14) |
 | kiln build | `kiln <version> <commit>` | the build that wrote it |
 | working directory | the current directory; not compared when the prefix does not depend on it (below) | relative paths: the header, `-I`, `__FILE__` |
 | language | the resolved standard (`LangStd`: C or C++, the standard, GNU or not; a C header's snapshot is refused by a C++ consumer and by another C standard) | `-std=`, `-ansi`, `-x`, the driver mode's default |

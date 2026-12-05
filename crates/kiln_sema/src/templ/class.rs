@@ -554,14 +554,20 @@ impl Sema<'_, '_> {
         check_availability: bool,
     ) -> Result<QualType, ()> {
         let tmpl = self.ast.first(tmpl);
-        let conv = self.check_template_args(tmpl, written, arg_locs, loc)?;
+        let caller = self.key_scope_mark();
+        let conv = self.check_template_args(tmpl, written, arg_locs, loc);
         // [temp.names]/9: a non-dependent alias template-id requires the
         // alias's associated constraints satisfied (clang's
         // `CheckTemplateIdType`; a SFINAE failure in an immediate context,
         // so `requires { typename std::projected<int, F>; }` is false).
-        let dependent = (self.ast.types.arg_list_flags(conv.sugared)
-            | self.ast.types.template_name_flags(name))
-        .intersects(TypeFlags::DEPENDENT_INSTANTIATION);
+        let dependent = conv.as_ref().is_ok_and(|conv| {
+            (self.ast.types.arg_list_flags(conv.sugared) | self.ast.types.template_name_flags(name))
+                .intersects(TypeFlags::DEPENDENT_INSTANTIATION)
+        });
+        if !dependent && let Some(caller) = caller {
+            self.note_alias_nttp_type_scope_miss(tmpl, caller);
+        }
+        let conv = conv?;
         let deleg = (!dependent && self.ast.written_refs.subst_keys_on()).then_some(
             kiln_ast::written_refs::SubstDelegation {
                 kind: kiln_ast::written_refs::SubstKind::Alias,

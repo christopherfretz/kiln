@@ -22,10 +22,10 @@
 //! committed with the rows.
 
 use kiln_ast::written_refs::{
-    OuterBoundEntry, PatternNode, QualLink, REF_DEPENDENT, REF_UNRESOLVED, RootSlot, SPEC_BUILTIN,
-    SPEC_DEAD, SUBST_DEPENDENT, SUBST_EXPANDED, SUBST_NO_ACCOUNT, SUBST_UNACCOUNTED_MAX, ScopeRef,
-    SpecMiss, SpecUnkeyedKind, SubstAccountCommit, SubstDelegation, SubstKeyId, SubstKind,
-    SubstOutcome, SubstRef, WrittenRefId, WrittenRefs,
+    OuterBoundEntry, PatternNode, QualLink, REF_DEPENDENT, REF_UNRESOLVED, RegionPart, RootSlot,
+    SPEC_BUILTIN, SPEC_DEAD, SUBST_DEPENDENT, SUBST_EXPANDED, SUBST_NO_ACCOUNT,
+    SUBST_UNACCOUNTED_MAX, ScopeRef, SpecMiss, SpecUnkeyedKind, SubstAccountCommit,
+    SubstDelegation, SubstKeyId, SubstKind, SubstOutcome, SubstRef, WrittenRefId, WrittenRefs,
 };
 use kiln_ast::{ArgListId, DeclId, ExprId, RawId};
 use kiln_source::fx::FxHashMap;
@@ -711,6 +711,26 @@ impl Sema<'_, '_> {
             .written_refs
             .subst_key_of(scope.kind, scope.template, scope.args, scope.extra)
             .map(|_| scope.kind)
+    }
+
+    /// Argument conversion runs before the alias RHS has its own key.
+    /// Dependent NTTP type lookups can therefore be unkeyed, including
+    /// ones made while checking an omitted default. Charge the caller
+    /// when that conversion did not already account for a miss.
+    pub(crate) fn note_alias_nttp_type_scope_miss(&mut self, alias: DeclId, before: KeyScopeMark) {
+        let Some(after) = self.key_scope_mark() else { return };
+        if (before.index, before.serial, before.misses) != (after.index, after.serial, after.misses)
+        {
+            return;
+        }
+        let refs = &self.ast.written_refs;
+        let pattern = WrittenRefs::subst_written_decl(&self.ast, alias);
+        if refs
+            .subst_region_for(pattern, SubstKind::Alias)
+            .any(|(_, part, _)| part == RegionPart::NttpType)
+        {
+            let _ = self.note_key_scope_miss();
+        }
     }
 
     /// Records an explicit delegation `(kind, template, args, extra)` on the
