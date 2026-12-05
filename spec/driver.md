@@ -1805,14 +1805,21 @@ included). `FrontEnd`, `FrontEndError`, `JobConfig` are
 AST after any end-of-unit instantiations and yields the first
 declarations of functions and variables, including member functions and
 static data members, that have `DeclFlags::USED` and have no definition
-in that unit (WP-4517). Each entity appears once, in declaration-arena
-order. A function body, defaulted or deleted definition, or GNU alias
-or ifunc definition counts. Variable definitions follow spec/ast.md
-§29.1, including C tentative definitions. Definitions from textual
-includes or a restored PCH belong to the compiling unit. A definition
-owned by a separately imported module or header unit belongs to that
-unit. The query uses semantic definitions independently of code
-generation and linkage decisions.
+available in that unit (WP-4517). Each entity appears once, in
+declaration-arena order. Compiler builtins and declarations recognized
+as library builtins are excluded.
+
+A function body, defaulted or deleted definition, or GNU alias or ifunc
+definition counts. Variable definitions follow spec/ast.md §29.1,
+including C tentative definitions. Definitions from textual includes
+and restored PCHs count. A loaded header unit can supply definitions,
+including inline functions, instantiated templates and implicit members.
+A loaded named module can supply usable inline and implicitly
+instantiated definitions. An explicit instantiation declaration can
+leave the definition needed from elsewhere, and a named module's
+non-inline definitions belong to its own object file.
+Declarations without a usable definition remain in the inventory.
+The query reads the final AST without running code generation.
 
 The flag `-fkiln-dump-used-but-undefined` prints the same rows as
 `used-but-undefined <DeclKind> "<declaration key>"`, followed by
