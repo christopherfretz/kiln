@@ -198,10 +198,10 @@ pub struct DeducedArgs {
     pub nttp_types: bool,
     /// See `nttp_types`.
     pub nttp_mismatch: Option<(QualType, QualType)>,
-    /// Template-id argument types kept until function-template deduction
-    /// substitutes the corresponding parameter types. None when that
-    /// phase will not run. Only the resulting diagnostic can outlive the
-    /// deduction, so the pending checks are omitted from snapshots.
+    /// Template-id argument types kept until deduction substitutes the
+    /// corresponding parameter types. None when that phase will not run.
+    /// Only the resulting diagnostic can outlive the deduction, so the
+    /// pending checks are omitted from snapshots.
     #[snap(skip)]
     pub(crate) deferred_nttp_types: Option<Vec<DeferredNttpType>>,
     /// Deducing a function template: the first array bound deduced for a
@@ -966,6 +966,22 @@ impl Sema<'_, '_> {
         }
         let (cp, ca) = (t.canonical(pt), t.canonical(at));
         (!t.same_unqualified(cp, ca)).then_some((at, pt))
+    }
+
+    /// [temp.deduct.type]/20 after substituting a dependent constant
+    /// parameter's type. An argument or parameter that is still dependent
+    /// cannot yet yield a mismatch.
+    pub(crate) fn substituted_nttp_type_matches(&mut self, pty: QualType, aty: QualType) -> bool {
+        if self.is_dependent_type(aty) {
+            return true;
+        }
+        if self.nttp_type_has_placeholder(pty) {
+            let aty = self.ast.types.canonical(crate::conv::strip_cv(self, aty));
+            return self.nttp_placeholder_matches(pty, aty);
+        }
+        self.is_error_type(pty)
+            || self.is_dependent_type(pty)
+            || self.nttp_types_equivalent(pty, aty)
     }
 
     /// Whether `q` contains a placeholder, deduced as dependent or not: the
