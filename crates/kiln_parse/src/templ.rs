@@ -490,15 +490,10 @@ impl Parser<'_, '_> {
                 && end > i
                 && self.ident_of(self.tok_at(end - 1)).is_some()
                 && self.tok_at(end).kind == TokKind::Punct(Punct::Less)
-                && !qual.is_some_and(|q| {
-                    self.s
-                        .ambiguous_qualified_specialization_candidate(
-                            q,
-                            name,
-                            DeclKind::ClassTemplate,
-                        )
-                        .is_some()
-                });
+                && self
+                    .s
+                    .specialization_recovery_candidate(qual, name, DeclKind::ClassTemplate)
+                    .is_none();
         }
         // A qualifier naming nothing (`template<> struct NS::Z<int>`):
         // `[::] identifier (:: identifier)* <`.

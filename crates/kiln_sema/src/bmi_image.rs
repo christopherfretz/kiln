@@ -122,7 +122,9 @@ use locs::{FileRec, LocTable, SlocRec};
 /// specialization check.
 /// Version 146 (WP-4587) also requires the qualified explicit instantiation
 /// lookup check, including deduced function arguments.
-pub(crate) const IMAGE_VERSION: u32 = 146;
+/// Version 147 (WP-4615) requires the unqualified explicit template declaration
+/// lookup check.
+pub(crate) const IMAGE_VERSION: u32 = 147;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

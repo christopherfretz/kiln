@@ -1026,6 +1026,15 @@ All of these are built by sema actions, which compute dependence as in
 ### 2.5 Member templates, specialization and instantiation syntax
 
 **Explicit specialization.**
+- An unqualified class, function, or variable template name in an explicit
+  specialization is looked up in the declaring namespace and its inline
+  namespace set ([temp.expl.spec], [namespace.memdef],
+  [namespace.def.general], [dcl.meaning.general]/3, P1787). Ambiguous
+  mixed-kind lookup is diagnosed before template argument matching.
+  This includes a function declarator with deduced template arguments.
+  Clang 19 and 22 accept the deduced mixed-kind specialization and the
+  template-id form when a non-template variable competes. GCC 16.1 rejects
+  those specializations (WP-4615).
 - `template<> class-head` whose class-head-name is a template-id, as in
   `template<> struct A<int> { … }`.
 - For members: `template<> void A<int>::f() {}`, and nested forms such as
@@ -1094,6 +1103,10 @@ class-head-name (or variable declarator-id) is a template-id:
   `template void f(int);` (the args are deduced),
   `template int A<int>::s;`.
 - A declaration: `extern template …`.
+- The same inline-namespace lookup applies to unqualified explicit
+  instantiations ([temp.explicit], WP-4615). Ambiguous lookup gives one
+  diagnostic with candidate notes. A function overload set proceeds to
+  signature deduction and partial ordering.
 - A namespace-qualified function or variable template name must have
   unambiguous lookup in the namespace and its inline set. This includes
   a function name whose arguments are deduced without a template-id.

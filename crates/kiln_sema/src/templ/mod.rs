@@ -2718,7 +2718,7 @@ impl Sema<'_, '_> {
             .or_else(|| self.inherited_defaults.get(&p).copied())
     }
 
-    /// The template to use to parse a qualified specialization when
+    /// The template to use to parse a specialization when
     /// ordinary classification recovered with a candidate of another kind.
     pub fn ambiguous_specialization_candidate(
         &self,
@@ -2726,21 +2726,24 @@ impl Sema<'_, '_> {
         qualifier: Option<DeclId>,
         kind: DeclKind,
     ) -> Option<DeclId> {
-        let q = qualifier?;
-        if self.has_explicit_inst_head()
-            || !(self.has_pending_head() || self.has_explicit_spec_head())
-        {
+        let eligible = if qualifier.is_none() {
+            self.at_explicit_head()
+        } else {
+            !self.has_explicit_inst_head()
+                && (self.has_pending_head() || self.has_explicit_spec_head())
+        };
+        if !eligible {
             return None;
         }
-        self.ambiguous_qualified_specialization_candidate(q, name, kind)
+        self.specialization_recovery_candidate(qualifier, name, kind)
     }
 
-    /// A candidate of the requested kind in an ambiguous qualified lookup.
+    /// A candidate of the requested kind in an ambiguous namespace lookup.
     /// An explicit-specialization lookahead can query this before it starts
     /// the specialization head.
-    pub fn ambiguous_qualified_specialization_candidate(
+    pub fn specialization_recovery_candidate(
         &self,
-        qualifier: DeclId,
+        qualifier: Option<DeclId>,
         name: Symbol,
         kind: DeclKind,
     ) -> Option<DeclId> {
@@ -2749,7 +2752,7 @@ impl Sema<'_, '_> {
             .find(|&d| self.kind_of(d) == kind)
     }
 
-    /// Competing declarations for a qualified template declarator.
+    /// Competing declarations for a template declarator.
     /// Explicit instantiations and variable template specializations need
     /// unambiguous name lookup. Function overload sets proceed to signature
     /// matching. An explicit function specialization also diagnoses a class
@@ -2762,10 +2765,10 @@ impl Sema<'_, '_> {
         qualifier: Option<DeclId>,
     ) -> Option<(Vec<DeclId>, bool)> {
         let inst = self.has_explicit_inst_head();
-        if inst && !self.at_explicit_head() {
+        if (inst || qualifier.is_none()) && !self.at_explicit_head() {
             return None;
         }
-        let found = self.ambiguous_specialization_lookup(qualifier?, name)?;
+        let found = self.ambiguous_specialization_lookup(qualifier, name)?;
         let variable = found.iter().any(|&d| self.kind_of(d) == DeclKind::VarTemplate);
         let function = found.iter().any(|&d| self.kind_of(d) == DeclKind::FunctionTemplate);
         if inst {
@@ -2776,7 +2779,8 @@ impl Sema<'_, '_> {
             && found.iter().any(|&d| {
                 matches!(self.kind_of(d), DeclKind::ClassTemplate | DeclKind::TypeAliasTemplate)
             });
-        (variable || recover).then_some((found, recover && !variable))
+        let reject = variable || recover || qualifier.is_none() && function;
+        reject.then_some((found, recover && !variable))
     }
 
     /// Diagnose the ambiguous declarator before matching a specialization.
@@ -2785,15 +2789,16 @@ impl Sema<'_, '_> {
         name: Symbol,
         candidates: &[DeclId],
         recover_function: bool,
+        unqualified: bool,
         loc: Loc,
     ) {
         let name = DeclName::ident(name);
-        if recover_function {
+        if recover_function && !unqualified {
             self.diagnose_ambiguous_reference_at(name, candidates, false, loc, |d| {
                 self.conflict_loc(d)
             });
         } else {
-            self.diagnose_ambiguous_reference(name, candidates, false, loc);
+            self.diagnose_ambiguous_reference(name, candidates, unqualified, loc);
         }
         self.templ.arg_locs.clear();
         self.discard_spec_headers();
