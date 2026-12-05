@@ -10498,17 +10498,26 @@ Over-reporting is acceptable; under-reporting is a defect.
     `check_concept` / `check_constraints`, and `partial_constraints_ok`) record
     explicit `SubstDelegation` records persisted on the key
     (`WrittenRefs::subst_delegations(K)`), joined by record rather than
-    inference. Each delegation is linked when a committed key with its
-    identity exists or when its target's recorded region is provably trivial
+    inference. `WrittenRefs::subst_delegation_key(d)` finds the committed
+    target. A delegation with a committed target key is linked when that key
+    has a numeric account. With no target key, a delegation is
+    linked when its target's recorded region is provably trivial
     (`linked-trivial`, e.g. `void_t`, `type_identity_t`, `__void_t`,
-    `concept = true`); otherwise it counts as unaccounted. Non-trivial
+    `concept = true`). An unlinked delegation counts as unaccounted.
+    A consumer certifying completeness must follow the delegation records
+    recursively, requiring `unaccounted() == Some(0)` on every reached key.
+    It can accept a missing target key only when
+    `WrittenRefs::is_delegation_trivial` proves the target trivial. Use the
+    key identity to avoid revisiting a key. A parent's numeric zero accounts
+    for its own lookups and links, so a delegated key can still have missing
+    rows (WP-4476). Non-trivial
     alias substitutions commit their own key (§18.14.1), which also
     satisfies any parent delegation.
     A non-trivial dependent default commits a `SubstKind::DefaultArg`
     key after successful substitution and argument checking (§18.14.1).
     An active parent key records its delegation to that default.
-    Inherited defaults account for the region of the parameter that wrote
-    the default.
+    Inherited defaults and instantiated member-template defaults account
+    for the original parameter that wrote the default.
   - **Explicit outer-bound records for member partials.** When an enclosing
     class specialization creates member partial `M`, live qualifying `specs()`
     rows for entries in the written partial's region are captured as explicit

@@ -361,7 +361,8 @@ impl WrittenRefs {
                     written
                 } else {
                     // Inherited default from an earlier redeclaration's parameter.
-                    let Some(pat) = ast.template_info(d.template).and_then(|i| i.pattern) else {
+                    let template = Self::subst_written_decl(ast, d.template);
+                    let Some(pat) = ast.template_info(template).and_then(|i| i.pattern) else {
                         return false;
                     };
                     let Some(pos) = ast.template_parm(p).map(|i| i.index as usize) else {
@@ -437,11 +438,19 @@ impl WrittenRefs {
         saw_part
     }
 
-    /// True when delegation `d` is satisfied: either a committed key with its
-    /// identity exists, or it is `linked-trivial`.
+    /// The committed target of `d`, even when the target has no account.
+    pub fn subst_delegation_key(&self, d: SubstDelegation) -> Option<SubstKeyId> {
+        self.subst_key_of(d.kind, d.template, d.args, d.extra)
+    }
+
+    /// True when `d` has a committed target with an account, or when no
+    /// target key exists and the target pattern is provably trivial. A
+    /// reader must still check the accounts of the linked keys it follows.
     pub fn is_delegation_linked(&self, ast: &crate::Ast, d: SubstDelegation) -> bool {
-        self.subst_key_of(d.kind, d.template, d.args, d.extra).is_some()
-            || self.is_delegation_trivial(ast, d)
+        match self.subst_delegation_key(d) {
+            Some(id) => self.subst_key(id).unaccounted().is_some(),
+            None => self.is_delegation_trivial(ast, d),
+        }
     }
 
     /// Every committed key, in commit order (not part of the contract:

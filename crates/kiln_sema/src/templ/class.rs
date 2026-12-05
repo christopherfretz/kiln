@@ -563,7 +563,8 @@ impl Sema<'_, '_> {
         );
         let need_alias_key = if let Some(d) = deleg {
             self.key_scope_delegate(d.kind, d.template, d.args, d.extra);
-            !self.ast.written_refs.is_delegation_linked(&self.ast, d)
+            self.ast.written_refs.subst_delegation_key(d).is_none()
+                && !self.ast.written_refs.is_delegation_trivial(&self.ast, d)
         } else {
             false
         };
