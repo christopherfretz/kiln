@@ -322,7 +322,11 @@ anonymous class (`$_N`). See abi.md §8.9.
 
 When a function template specialization instantiates its
 *noexcept-specifier*, it numbers the closures in the function's own
-context before its body. A lambda's own *noexcept-specifier* shares
+context before its body. At Clang compatibility 22 a closure rebuilt
+while checking a requires-expression's requirement has no mangling
+number; it leaves the enclosing function or lambda's sequence for its
+other closures (WP-4503). Clang compatibility 19 numbers the requirement
+closures in their semantic context. A lambda's own *noexcept-specifier* shares
 the call operator's numbers with the same rule. Until the call operator
 is declared, nested lambdas take provisional numbers in the outer
 closure's context. Sema transfers them to the call operator before the

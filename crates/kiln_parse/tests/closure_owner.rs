@@ -360,13 +360,15 @@ fn dependent_noexcept_instantiation_holders() {
         "[] { return requires { [] { return rf(T{}); }; }; }()",
         "noexcept([] { return requires { [] { return rf(T{}); }; }; }())",
     ] {
-        for written_ref_keys in [false, true] {
-            assert_noexcept_instantiation_holders(operand, written_ref_keys);
+        for clang_compat in [19, 22] {
+            for written_ref_keys in [false, true] {
+                assert_noexcept_instantiation_holders(operand, clang_compat, written_ref_keys);
+            }
         }
     }
 }
 
-fn assert_noexcept_instantiation_holders(operand: &str, written_ref_keys: bool) {
+fn assert_noexcept_instantiation_holders(operand: &str, clang_compat: u32, written_ref_keys: bool) {
     let src = format!(
         "template <class T> requires ([] {{ return true; }}()) constexpr int rf(T) {{ return 3; }}
 template <class T> int nr(T) noexcept({operand}) {{ return 3; }}
@@ -376,9 +378,11 @@ int main() {{ return nr(0) == 3 ? 0 : 1; }}"
     let file = sm.add_virtual("t.cpp", src).expect("location space");
     let interner = Arc::new(Interner::new());
     let sink = MemorySink::new();
-    let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+    let diag = DiagOptions { clang_compat, ..DiagOptions::default() };
+    let engine = DiagEngine::new(&sm, &diag, sink.clone());
     let opts = ParseOptions {
         std: kiln_lex::Std::Cxx20,
+        clang_compat,
         written_refs: true,
         decl_extents: true,
         written_ref_keys,
@@ -426,8 +430,13 @@ int main() {{ return nr(0) == 3 ? 0 : 1; }}"
         let direct = ctx == Some(*nr);
         numbered += usize::from(direct);
         if direct || ctx.is_some_and(|d| held.contains(&d)) {
-            assert_eq!(lambda.mangling.number, 1, "noexcept({operand}) numbering");
-            if !held.contains(&op) {
+            let trial = !held.contains(&op);
+            let expected = u32::from(clang_compat < 22 || !trial);
+            assert_eq!(
+                lambda.mangling.number, expected,
+                "compat={clang_compat} noexcept({operand}) numbering"
+            );
+            if trial {
                 let body = ast.decls.lexical_ctx(lambda.closure).unwrap();
                 assert_eq!(ast.decls.get(body).kind(), DeclKind::RequiresExprBody);
                 assert!(ast.decls.members(body).any(|d| d == lambda.closure));
