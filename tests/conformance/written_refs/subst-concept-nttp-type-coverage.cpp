@@ -35,10 +35,16 @@ template<class T> concept ClassCheck = Class<T, 0>::width == sizeof(int);
 template<class T> concept FnCheck = sizeof(Fn<T, 0>()) == sizeof(int);
 template<class T> concept FnAgain = sizeof(Fn<T, 0>()) == sizeof(int);
 
+namespace detail {
+template<class T, decltype(g(mk<T>())) N = 0, class U = typename T::missing>
+concept DefaultBeforeHole = sizeof(N) == sizeof(int) || sizeof(U) == 0;
+}
+template<class T> concept DefaultHole = detail::DefaultBeforeHole<T>;
+
 #ifdef RENAME
-static_assert(!Full<n::A> && !Hole<n::A> && !BeforeHole<n::A>);
+static_assert(!Full<n::A> && !Hole<n::A> && !BeforeHole<n::A> && !DefaultHole<n::A>);
 static_assert(!ClassCheck<n::A> && !FnCheck<n::A> && !FnAgain<n::A>);
 #else
-static_assert(Full<n::A> && Hole<n::A> && BeforeHole<n::A>);
+static_assert(Full<n::A> && Hole<n::A> && BeforeHole<n::A> && DefaultHole<n::A>);
 static_assert(ClassCheck<n::A> && FnCheck<n::A> && FnAgain<n::A>);
 #endif

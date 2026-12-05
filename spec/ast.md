@@ -9978,12 +9978,17 @@ type with a full set of prior arguments, the calling key records that
 type's dependent lookups as foreign rows (WP-4540). The argument
 conversion checks coverage against the parameter's written type span
 and charges an unaccounted miss if a required row or the span is
-unavailable. Substituting a dependent type in a replayed partial
-concept-id mapping charges a miss on the mapping key. Function template
-deduction charges a conservative miss when a candidate's dependent
-non-type parameter type may look up names. Its speculative conversion
-records ordinary specialization evidence through the existing deduction
-path.
+unavailable. Checking an omitted argument uses its DefaultArg key when
+one exists and otherwise uses its caller's key for type substitution.
+Alias template argument checking preserves the ordinary `nttp-type`
+marks for the alias's independent region account and charges a caller
+miss if the type has uncovered references. Substituting a dependent type
+in a replayed partial concept-id mapping charges a miss on the mapping
+key, including when a later slot fails after an omitted argument.
+Function template deduction charges a conservative miss when a candidate's
+dependent non-type parameter type may look up names. Its speculative
+conversion records ordinary specialization evidence through the existing
+deduction path.
 With no owning key, an ordinary template-id conversion records its
 specialization rows and their `nttp-type` marks.
 For a non-trivial check, an unavailable target or target account makes

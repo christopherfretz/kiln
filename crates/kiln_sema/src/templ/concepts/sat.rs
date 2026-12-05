@@ -1143,6 +1143,15 @@ impl Sema<'_, '_> {
                     // frame, outside the caller's lookup scope. Keep the
                     // caller incomplete until that substitution has a key.
                     self.note_key_scope_miss();
+                } else if self.kind_of(p) == DeclKind::NonTypeTemplateParm {
+                    // If a later slot fails, this replay supplies the result
+                    // without an ordinary check of the full concept-id.
+                    unkeyed_nttp_type |= self
+                        .ast
+                        .decls
+                        .get(p)
+                        .ty()
+                        .is_some_and(|ty| self.is_instantiation_dependent_type(ty));
                 }
                 let prior = args.clone();
                 self.in_sfinae(FrameKind::ConstraintSubstitution, c, None, at, |s| {

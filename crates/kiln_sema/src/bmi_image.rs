@@ -119,7 +119,8 @@ use locs::{FileRec, LocTable, SlocRec};
 /// and the lookup counts of short-circuited constraint slots.
 /// Version 141 (WP-4540) requires the NTTP type coverage policy and its
 /// written parameter spans in the refs section.
-pub(crate) const IMAGE_VERSION: u32 = 141;
+/// Version 142 extends that policy to omitted defaults, with the same layout.
+pub(crate) const IMAGE_VERSION: u32 = 142;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

@@ -1393,7 +1393,7 @@ impl Sema<'_, '_> {
             elem.unwrap_or_else(|| self.ast.decls.get(p).ty().unwrap_or(QualType::ERROR));
         let substituted = elem.is_none() && self.is_instantiation_dependent_type(declared);
         let key = if substituted {
-            self.nttp_type_key().filter(|_| !prior.contains(&TemplateArg::NULL))
+            self.nttp_type_key(p).filter(|_| !prior.contains(&TemplateArg::NULL))
         } else {
             None
         };
@@ -1404,7 +1404,12 @@ impl Sema<'_, '_> {
             }
             let l = self.ast.types.arg_list(prior);
             self.set_frame_args(l);
-            self.borrow_nttp_type_key(key.map(|(owner, _)| owner));
+            // The alias's separate substitution key still needs the
+            // ordinary evidence for uncovered names in its parameter head.
+            // Audit (and charge a miss to) the caller without borrowing it.
+            if self.kind_of(tmpl) != DeclKind::TypeAliasTemplate {
+                self.borrow_nttp_type_key(key.map(|(owner, _)| owner));
+            }
         }
         let r = elem.map_or_else(|| self.nttp_type(tmpl, depth, p, prior, at), Ok).and_then(|t| {
             if substituted && !self.is_error_type(t) && !self.ast.types.is_dependent(t) {

@@ -782,9 +782,13 @@ impl Sema<'_, '_> {
     }
 
     /// The current NTTP type caller, with an audit mark if it records.
-    /// A skipped caller still recognizes its already-covered ordinary rows.
-    pub(crate) fn nttp_type_key(&self) -> Option<(KeyScopeId, Option<KeyScopeMark>)> {
-        let id = self.written_key_owner()?;
+    /// When the default's own scope is absent, the frame checking that
+    /// parameter lets just its type substitution reach the caller.
+    pub(crate) fn nttp_type_key(
+        &self,
+        param: DeclId,
+    ) -> Option<(KeyScopeId, Option<KeyScopeMark>)> {
+        let id = self.written_key_owner_for(Some(param))?;
         let mark = self.key_scope_records(id).then(|| self.key_scope_mark_for(id));
         Some((id, mark))
     }
@@ -1248,6 +1252,10 @@ impl Sema<'_, '_> {
     /// check of the same entity. Any other frame gives none. `None` after one
     /// bool test when keys are off or no scope is open.
     fn written_key_owner(&self) -> Option<KeyScopeId> {
+        self.written_key_owner_for(None)
+    }
+
+    fn written_key_owner_for(&self, nttp_param: Option<DeclId>) -> Option<KeyScopeId> {
         if self.key_scopes.scopes.is_empty() || self.in_written_current_instantiation_rebuild() {
             return None;
         }
@@ -1268,6 +1276,10 @@ impl Sema<'_, '_> {
                 | FrameKind::BindingInit
                 | FrameKind::RequirementInstantiation
                 | FrameKind::PartialOrderingTtp => {}
+                // The SFINAE checking frame used by arg_equals_default
+                // only compares an already converted argument for printing.
+                FrameKind::DefaultTemplateArg | FrameKind::DefaultArgChecking
+                    if Some(f.entity) == nttp_param && f.sfinae != Some(true) => {}
                 k if k.is_constraint_substitution()
                     && self.kind_of(f.entity) == kiln_ast::decl::DeclKind::RequiresExprBody => {}
                 k if k.is_constraint_substitution() && sat_of.is_none() => sat_of = Some(f.entity),
