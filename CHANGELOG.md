@@ -8,6 +8,13 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4607)
+
+- Match Clang 22 when partial ordering leaves function template overloads
+  with fixed vector lengths or `_BitInt` widths ambiguous. PCH snapshot and
+  module capsule replay recompute earlier results. Declaration images require
+  the updated ordering.
+
 ### Fixed (WP-4584)
 
 - Match Clang 22 when a fixed array bound leaves function template

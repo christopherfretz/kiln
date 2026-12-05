@@ -1831,7 +1831,7 @@ impl Sema<'_, '_> {
         if d.nttp_mismatch.is_some() || d.nttp_narrowed.is_some() {
             ok = false;
         }
-        if ok && !self.ordering_array_bounds_match(&params, &mut d) {
+        if ok && !self.ordering_fixed_bounds_match(&params, &mut d) {
             ok = false;
         }
         if ok && d.first_undeduced().is_some() && !self.undeduced_params_unused(b, &d, pb) {
@@ -1844,12 +1844,11 @@ impl Sema<'_, '_> {
         ok && !failed
     }
 
-    /// A fixed array bound provides the type of a directly typed NTTP
-    /// only if its type parameter has no other deduction. Clang 22
-    /// finishes deduction before testing the ordering. A bound converted
-    /// to the other template's still-dependent type cannot reproduce the
-    /// fixed array; Clang 19 accepts the deduction without that check.
-    fn ordering_array_bounds_match(&self, params: &[DeclId], d: &mut DeducedArgs) -> bool {
+    /// A fixed array bound, vector length, or `_BitInt` width supplies the
+    /// type of a directly typed NTTP if its type parameter has no other
+    /// deduction. Clang 22 checks that conversion can reproduce the fixed
+    /// bound after deduction. Clang 19 accepts the deduction without that check.
+    fn ordering_fixed_bounds_match(&self, params: &[DeclId], d: &mut DeducedArgs) -> bool {
         let types = &self.ast.types;
         for bound in d.deferred_nttp_bounds.as_deref().unwrap_or_default() {
             let Some(index) = params

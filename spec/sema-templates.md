@@ -7396,8 +7396,10 @@ guides.
    ordering also checks whether the deduced type can give the fixed bound
    after substitution. A synthesized type parameter from the other
    template stays dependent, so the comparison fails in that direction
-   (WP-4584). Level 19 accepts this deduction. Candidate notes at level 22
-   print the bound with the deduced parameter type from the ordinary call.
+   (WP-4584). The same ordering check applies to fixed GNU and extended
+   vector lengths and to fixed `_BitInt` widths (WP-4607). Level 19 accepts
+   these deductions without the check. Candidate notes at level 22 print
+   the bound with the deduced parameter type from the ordinary call.
    Packs follow /8–11. A template argument pack expansion in the `A`
    types (`L<I...>`, of the argument template's own pack) is deduced as a
    whole by a `P` pack expansion (`DeducedArgs::expansions`, as for
