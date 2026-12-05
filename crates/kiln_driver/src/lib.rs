@@ -61,6 +61,8 @@ pub mod templ_opts;
 pub mod time;
 pub mod time_trace;
 pub mod toolchain;
+mod used_undefined;
+pub use used_undefined::used_but_undefined;
 pub mod version;
 pub mod x86_features;
 pub mod x86_targets;

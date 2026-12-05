@@ -126,6 +126,7 @@ linker prints its version; Meson's linker probe, WP-920), and `-c
 | `-fpermissive` | GCC's; its effects: `C::C` used as a type names the class with no diagnostic (GCC's permerror, clang's error by default; [class.qual]/2, WP-1539), and in C++26 the arithmetic between different enumeration types, or an enumeration and a floating type (P2864, an error), is diagnosed with the C++20/23 deprecation warning and its group (`-Wdeprecated-enum-enum-conversion`, ...) instead. GCC 16.1 makes it a pedwarn (a warning even without the flag); kiln keeps clang's error by default |
 | `-frange-for-ext-temps`, `-fno-range-for-ext-temps` | GCC's (the last wins): the temporaries of a range-based `for`'s for-range-initializer persist until the end of the loop (P2718R0, [class.temporary]/7) in every standard, or, with `-fno-`, only the one bound to `__range` even from C++23. Default: from C++23. `__cpp_range_based_for` follows the flag from C++17 on, as GCC 16.1's does: `202211L` with the extension, `201603L` without; C++11/14 keep `200907L` |
 | `-fkiln-dump-cfg` | with `-fsyntax-only` (to the output) or codegen (to standard output, before the IR; WP-1745); `-E` has no CFG: the control-flow graph of every function body sema analyzes (spec/sema.md §7.5.1), in clang's `DumpCFG` layout, to the output (after the diagnostics, before an AST dump) |
+| `-fkiln-dump-used-but-undefined` | with `-fsyntax-only` (to the output) or codegen (to standard output, before the IR): prints the final translation unit's used-but-undefined inventory (WP-4517). A PCH producer with it takes two passes. |
 | `-fkiln-dump-written-refs` | with `-fsyntax-only` (to the output, after a CFG dump) or codegen (to standard output, before the IR): records the written-reference table (spec/ast.md §18; off otherwise) and prints one line per entry in the §18.6 layout; a PCH producer with it takes two passes; sets `-fkiln-written-refs`; checks every entry's range first (an error per fault, spec/ast.md §18.2.1; `KILN_VERIFY_WRITTEN_REFS=1` does the same without the dump) |
 | `-fkiln-written-refs` | records the written-reference table (spec/ast.md §18) without printing it, for a tooling client of the library API and for PCH and module-file producers: a snapshot or declaration image made with it carries the table to consumers that record (spec/ast.md §18.10); part of neither identity |
 | `-fkiln-written-ref-keys` | records the written-reference table's substitution keys too (spec/ast.md §18.14) and sets `-fkiln-written-refs`; a snapshot or declaration image made with it carries the keys to consumers that record them, and one made without lists the gap (§18.14.5); outside the PCH identity, part of an implicit module's cache key |
@@ -1947,6 +1948,37 @@ token table, consulted paths, lookup log) once the AST is final and before anyth
 is dropped, whenever a parse happened (errors or not, a fatal error
 included). `FrontEnd`, `FrontEndError`, `JobConfig` are
 `#[non_exhaustive]`.
+
+`kiln_driver::used_but_undefined(ast)` takes a finished translation unit's
+AST after any end-of-unit instantiations and yields the first
+declarations of functions and variables, including member functions and
+static data members, that have `DeclFlags::USED` and have no definition
+available in that unit (WP-4517). Each entity appears once, in
+declaration-arena order. Compiler builtins and declarations recognized
+as library builtins are excluded.
+
+A function body, defaulted or deleted definition, or GNU alias or ifunc
+definition counts. Variable definitions follow spec/ast.md §29.1,
+including C tentative definitions. Definitions from textual includes
+and restored PCHs count. A loaded header unit can supply definitions,
+including inline functions, instantiated templates and implicit members.
+A loaded named module can supply usable inline and implicitly
+instantiated definitions. An explicit instantiation declaration can
+leave the definition needed from elsewhere, and a named module's
+non-inline definitions belong to its own object file.
+Declarations without a usable definition remain in the inventory.
+The query reads the final AST without running code generation.
+For a module interface, the list is provisional. An importing
+translation unit can instantiate additional definitions and record
+additional uses. Query the finished importer for its final list.
+
+The flag `-fkiln-dump-used-but-undefined` prints the same rows as
+`used-but-undefined <DeclKind> "<declaration key>"`, followed by
+` at "<file>":<line>:<column>` when the first declaration has a physical
+source location. The declaration key follows spec/types.md §12.1 and
+includes the canonical arguments of variable template specializations.
+The flag changes neither PCH identity nor the
+cache key of an implicit module build.
 
 One code path with the executable. The command line goes through the
 same argument parser and the same stages as `kiln -fsyntax-only`, the

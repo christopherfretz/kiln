@@ -361,6 +361,7 @@ fn excluded(args: &Args) -> Args {
         dump_record_layouts: d.dump_record_layouts,
         dump_vtable_layouts: d.dump_vtable_layouts,
         dump_cfg: d.dump_cfg,
+        dump_used_but_undefined: d.dump_used_but_undefined,
         dump_written_refs: d.dump_written_refs,
         dump_written_ref_census: d.dump_written_ref_census,
         // The written-reference table is carried when the producer
@@ -505,6 +506,10 @@ const CLOSURE_NUMBERING_POLICY: &str = "6";
 const WRITTEN_TYPE_PATTERNS: &str = "written type patterns";
 const WRITTEN_TYPE_PATTERNS_POLICY: &str = "member-pointer class types";
 
+/// The producer's policy for the USED bits already stored in the AST.
+const USED_MARKING: &str = "declaration use marking";
+const USED_MARKING_POLICY: &str = "2";
+
 /// [`identity`] and the search list it describes.
 fn identity_and_list(
     args: &Args,
@@ -518,6 +523,7 @@ fn identity_and_list(
     // Two builds without a commit in their identity can share the same version.
     add(CLOSURE_NUMBERING, CLOSURE_NUMBERING_POLICY.to_owned());
     add(WRITTEN_TYPE_PATTERNS, WRITTEN_TYPE_PATTERNS_POLICY.to_owned());
+    add(USED_MARKING, USED_MARKING_POLICY.to_owned());
     add("kiln build", format!("kiln {} {}", bmi::KILN_VERSION, bmi::kiln_sha()));
     // The job's working directory (spec/driver.md "Working directory").
     add(WORKING_DIRECTORY, args.work_dir.current().unwrap_or_default().display().to_string());
@@ -1039,6 +1045,9 @@ fn snapshot_head(
     if component(&id, WRITTEN_TYPE_PATTERNS) != Some(WRITTEN_TYPE_PATTERNS_POLICY) {
         return Err((Refusal::configuration("written type patterns differ"), false));
     }
+    if component(&id, USED_MARKING) != Some(USED_MARKING_POLICY) {
+        return Err((Refusal::configuration("declaration use marking differs"), false));
+    }
     let lookups: kiln_pp::LookupLog = r.get().map_err(decode)?;
     // WP-1396: a damaged log is a section that cannot be read (`-v`
     // only, as a decoding error), not a configuration refusal.
@@ -1486,6 +1495,7 @@ pub(crate) fn single_pass_blocker(
         (args.dump_record_layouts, "-fdump-record-layouts"),
         (args.dump_vtable_layouts, "-fdump-vtable-layouts"),
         (args.dump_cfg, "-fkiln-dump-cfg"),
+        (args.dump_used_but_undefined, "-fkiln-dump-used-but-undefined"),
         (args.dump_written_refs, "-fkiln-dump-written-refs"),
         (args.dump_written_ref_census, "-fkiln-dump-written-ref-census"),
         (args.dump_decl_extents, "-fkiln-dump-decl-extents"),
