@@ -2392,6 +2392,7 @@ unit tests/conformance/temp.dep.type/p8-out-of-line-nondependent-alias-arg.cpp 9
 unit tests/conformance/temp.dep.type/pattern-typedef-debuginfo-run.cpp b36337360bf0cea4 CXXConstructExpr=1/1 ImplicitValueInitExpr=1/1
 unit tests/conformance/temp.dep.type/template-template-member-class-nested.cpp 35844c8358350a50 CXXConstructExpr=2/2
 unit tests/conformance/temp.dep.type/typedef-current-instantiation-qualifier.cpp d064e2d1b5209bf3 CXXConstructExpr=1/1
+unit tests/conformance/temp.dep/cwg1558-partial-spec-head-pack.cpp 9b14ffee3e28339e
 unit tests/conformance/temp.dep/dependent-base-member-template-default-args-run.cpp d40551a5ed9598d8 CXXConstructExpr=7/7 CXXThisExpr=3/9
 unit tests/conformance/temp.dep/local-class-dependent-patterns-run.cpp 2bb832005d1dee7a CXXThisExpr=7/11 ImplicitCastExpr=3/22
 unit tests/conformance/temp.dep/overloaded-operator-arrow-chain.cpp 5079059229343906 CXXDefaultInitExpr=1/1 CXXThisExpr=14/14 DeclRefExpr=19/57 ImplicitCastExpr=19/56
