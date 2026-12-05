@@ -8,6 +8,14 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4599)
+
+- A qualified class or class template definition can complete the class
+  introduced by a non-local friend declaration in the nominated namespace
+  or its inline namespace set. Ordinary lookup finds the name after the
+  definition. Older PCH snapshots and BMI constant results are recomputed,
+  and native BMI images require the corrected definition lookup.
+
 ### Fixed (WP-4555)
 
 - Diagnose a namespace-qualified class or enum definition when a

@@ -120,7 +120,9 @@ use locs::{FileRec, LocTable, SlocRec};
 /// Version 142 (WP-4516) requires the updated declaration use marks.
 /// Version 144 (WP-4555) requires nominable targets for class and enum
 /// definitions reached through using-declarations.
-pub(crate) const IMAGE_VERSION: u32 = 144;
+/// Version 145 (WP-4599) requires qualified class definitions to consider
+/// classes and class templates introduced by hidden friends.
+pub(crate) const IMAGE_VERSION: u32 = 145;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

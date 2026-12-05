@@ -11891,10 +11891,60 @@ impl Sema<'_, '_> {
         .any(|ns| ns == q)
     }
 
+    /// [class.pre]/3, [basic.scope.scope]/7: a friend can introduce a
+    /// class or class template nominable in its target namespace, even
+    /// while ordinary lookup does not see it. Return the direct and
+    /// inline-namespace candidates if one is such a friend.
+    fn tag_definition_hidden_candidates(
+        &self,
+        q: DeclId,
+        n: Symbol,
+        templ: bool,
+    ) -> Option<Vec<DeclId>> {
+        if !matches!(self.kind_of(q), DeclKind::Namespace | DeclKind::TranslationUnit) {
+            return None;
+        }
+        let local = self.ast.lookup_local(q, DeclName::ident(n));
+        let friend_kind = if templ { DeclKind::ClassTemplate } else { DeclKind::CXXRecord };
+        if !local.iter_with_flags().any(|(d, flags)| {
+            flags.contains(LookupFlags::ADL_ONLY) && self.kind_of(d) == friend_kind
+        }) {
+            return None;
+        }
+        let kind = if templ { LookupKind::All } else { LookupKind::Tag };
+        let found = self.ast.filter_lookup(
+            local.iter(),
+            kind,
+            &mut |d| {
+                (if templ { self.kind_of(d) == friend_kind } else { is_tag_kind(self.kind_of(d)) })
+                    && !self.is_invalid_decl(d)
+                    && self.tag_nominable_in_namespace(d, q)
+            },
+            &mut |d| self.module_visible_redecl_in(q, d),
+        );
+        if !found.decls.iter().any(|&d| {
+            self.kind_of(d) == friend_kind
+                && self.ast.decls.get(d).misc().friend() == FriendKind::Undeclared
+        }) {
+            return None;
+        }
+        if templ {
+            Some(
+                found
+                    .decls
+                    .into_iter()
+                    .filter_map(|d| self.pattern_of(d).map(|p| self.ast.latest(p)))
+                    .collect(),
+            )
+        } else {
+            Some(found.decls)
+        }
+    }
+
     /// The declarations a tag named `n` may refer to or redeclare
     /// ([dcl.type.elab]/2-3); `templ` when it has a template head
     /// ([temp.class]: it redeclares the template's latest pattern).
-    /// `None` means a tag declaration through a using-declaration was rejected.
+    /// `None` means the qualified tag declaration has no eligible target.
     fn tag_redecl_lookup(
         &mut self,
         n: Symbol,
@@ -11919,6 +11969,16 @@ impl Sema<'_, '_> {
         {
             let kind = if templ { LookupKind::All } else { LookupKind::Tag };
             self.note_qualified_redecl_walk(q, DeclName::ident(n), kind, nloc);
+            if use_ == TagUse::Definition
+                && keyword != TagKeyword::Enum
+                && let Some(candidates) = self.tag_definition_hidden_candidates(q, n, templ)
+            {
+                if self.ast.is_ambiguous_ordinary_lookup(&candidates) {
+                    self.diagnose_ambiguous_reference(DeclName::ident(n), &candidates, false, nloc);
+                    return None;
+                }
+                return Some(candidates);
+            }
             if (use_ == TagUse::Definition || opaque_enum && use_ == TagUse::Declaration)
                 && let Some(candidates) = self.tag_definition_using_candidates(q, n, templ)
             {
@@ -12502,8 +12562,8 @@ impl Sema<'_, '_> {
                     (nloc, friend_via),
                 )
             };
-            let rejected_using = found.is_none();
-            conflict |= rejected_using;
+            let rejected_target = found.is_none();
+            conflict |= rejected_target;
             let found = found.unwrap_or_default();
             if found.is_empty() && qualifier.is_none() && !self.c_in_proto_tag_scope() {
                 conflict = self.diagnose_tag_kind_conflict(
@@ -12650,7 +12710,7 @@ impl Sema<'_, '_> {
                     }
                 }
             } else if let Some(q) = qualifier
-                && !rejected_using
+                && !rejected_target
             {
                 let o = match use_ {
                     TagUse::Reference => self.lookup_qualified(q, n, LookupKind::Nested).decls,
@@ -12671,9 +12731,19 @@ impl Sema<'_, '_> {
                 self.module_check_export_member(q, &s, nloc);
             }
         }
-        let ctx = qualifier.unwrap_or_else(|| {
+        let ctx = if let Some(q) = qualifier {
+            // A class definition takes the target scope of its corresponding
+            // declaration ([class.pre]/3), including an inline namespace
+            // whose hidden friend the qualifier nominates.
+            prev.filter(|&p| {
+                use_ == TagUse::Definition
+                    && self.ast.decls.get(p).misc().friend() == FriendKind::Undeclared
+            })
+            .and_then(|p| self.ast.decls.get(p).ctx())
+            .unwrap_or(q)
+        } else {
             self.tag_home(self.tag_decl_context(use_, name.is_some() || is_enum))
-        });
+        };
         // The parameter hid the lookup: the tag the reference declares is
         // the home context's own, if it has one (clang's redeclaration
         // lookup in the injection scope).

@@ -946,6 +946,18 @@ translation unit that fails costs about what it costs clang:
   redeclaration chain. Ordinary qualified references can still use the
   name, and a definition can target an original declaration in the inline
   namespace set.
+- **Qualified definitions of friend-introduced classes** (WP-4599).
+  A class or class template first declared as a non-local friend is
+  nominable in its namespace and in namespaces whose inline set contains
+  it ([basic.scope.scope]/7). A qualified definition considers these
+  declarations alongside the visible class candidates in the same set
+  ([class.pre]/3). The definition joins the selected declaration's chain
+  and takes its target scope, including an inline namespace nominated
+  through its enclosing namespace. Competing entities are ambiguous.
+  Ordinary lookup still omits the friend-introduced name until a visible
+  redeclaration. Clang 19 and 22 accept the direct case but put a definition
+  written with the enclosing qualifier in the outer namespace. GCC 16.1
+  rejects the direct case.
 - **Lookup kinds:** `Ordinary` (non-tags hide tags,
   [basic.scope.hiding]/2), `Tag`, `Nested` (the name before `::`:
   namespaces, namespace aliases and types) and `All` (a
