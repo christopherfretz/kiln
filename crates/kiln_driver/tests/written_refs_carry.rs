@@ -722,9 +722,9 @@ fn a_member_default_from_a_keys_off_prefix_is_unlinked() {
         "{dump}"
     );
     assert!(
-        dump.lines()
-            .any(|l| l.starts_with("census kind=partial rows=2 complete=0 no_account=0 unaccounted=1 ")
-                && l.contains(" unlinked_default=1 ")),
+        dump.lines().any(|l| l
+            .starts_with("census kind=partial rows=2 complete=0 no_account=0 unaccounted=1 ")
+            && l.contains(" unlinked_default=1 ")),
         "{dump}"
     );
 }
