@@ -1490,7 +1490,12 @@ is `AplT0_Li1E_T_`; WP-686, `tests/mangle/dependent_array.cpp`), never
 the vendor placeholder, which would merge overloads on the element type. The arguments of
 a dependent specialization of a known template group those of its
 parameter pack into one `J ... E` (clang's converted list:
-`NS_3tupIJDpT_EE`). A function parameter named in a `decltype` of the
+`NS_3tupIJDpT_EE`). When instantiation-dependent alias sugar retains
+the written specialization of a non-dependent class, clang instead
+mangles the written list directly. Thus an alias whose expansion
+produces `W<>` can mangle it as `1WIE`, while a canonical `W<>` is
+`1WIJEE` (WP-4574). GCC 16.1 uses the grouped form for both.
+A function parameter named in a `decltype` of the
 signature is `fp [cv] [n-1] _` / `fL <L-1> p [cv] [n-1] _` (WP-298):
 `Mangler::fn_depth` is clang's `FunctionTypeDepth`, one level for the
 encoded function's bare function type and one per nested function type,

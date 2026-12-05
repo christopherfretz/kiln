@@ -1279,6 +1279,11 @@ fn mangling_matches_both_oracles(name: &str, min_symbols: usize) {
 }
 
 #[test]
+fn dependent_alias_nttp_packs_match_both_oracles() {
+    mangling_matches_both_oracles("dependent_alias_nttp_packs.cpp", 9);
+}
+
+#[test]
 fn wp4350_wp4351_match_clang22_on_both_arches() {
     let dir = corpus_dir();
     let files = [

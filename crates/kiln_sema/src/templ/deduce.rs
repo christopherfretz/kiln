@@ -669,9 +669,23 @@ impl Sema<'_, '_> {
             return Tdk::Inconsistent;
         };
         let ArgView::Pack(al) = a.view() else { return Tdk::Inconsistent };
-        let (pv, av) = (self.ast.types.args(pl).to_vec(), self.ast.types.args(al).to_vec());
+        let (pv, mut av) = (self.ast.types.args(pl).to_vec(), self.ast.types.args(al).to_vec());
         if pv.len() <= av.len() && pv.iter().zip(&av).all(|(&x, &y)| self.same_deduced(x, y)) {
-            d.args[i] = a;
+            // A match through an alias can have converted an explicit
+            // value to the alias's parameter type. Keep the argument
+            // already converted to the function's own parameter type.
+            let mut preserved = false;
+            if let Some(ArgView::Pack(l)) =
+                d.call_seed.as_deref().and_then(|seed| seed.get(i)).map(TemplateArg::view)
+            {
+                for (&given, matched) in self.ast.types.args(l).iter().zip(&mut av) {
+                    if matches!(given.view(), ArgView::Value { .. }) && given != *matched {
+                        *matched = given;
+                        preserved = true;
+                    }
+                }
+            }
+            d.args[i] = if preserved { TemplateArg::pack(self.ast.types.arg_list(&av)) } else { a };
             return Tdk::Success;
         }
         if d.aggregate

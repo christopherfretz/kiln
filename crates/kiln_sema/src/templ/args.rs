@@ -4,6 +4,7 @@
 //! argument lists the substituter consults (§5.1).
 
 use kiln_ast::decl::DeclKind;
+use kiln_ast::expr::{CastKind, ValueCategory};
 use kiln_ast::ids::{ArgListId, TemplateNameId};
 use kiln_ast::types::{ArgView, TemplateArg, TemplateName, TypeFlags, TypeView};
 use kiln_ast::written_refs::{RootSlot, SubstDelegation, SubstKind};
@@ -1560,7 +1561,18 @@ impl Sema<'_, '_> {
         let mut pty = self.nttp_arg_param_type(tmpl, depth, p, at, prior)?;
         if self.ast.types.is_dependent(pty) {
             // `template<class T, T V>` with a dependent `T`: converted
-            // when substituted.
+            // when substituted. An alias checks later parameter types
+            // immediately. Keep V's type dependent while substituting
+            // into such a type, even when its written argument is a literal.
+            let e = if self.kind_of(tmpl) == DeclKind::TypeAliasTemplate
+                && self.placeholder_keyword(pty).is_none()
+                && self.ast.types.canonical(pty)
+                    != self.ast.types.canonical(self.ast.exprs.get(e).ty())
+            {
+                self.builder().implicit_cast(CastKind::Dependent, e, pty, ValueCategory::PRValue)
+            } else {
+                e
+            };
             return Ok(self.builder().template_arg_expr(e));
         }
         if let Some(arg) = self.substituted_int_nttp_arg(e, pty) {

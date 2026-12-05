@@ -5478,8 +5478,12 @@ impl<'a, 'b> Mangler<'a, 'b> {
             // by the spelling that created the canonical type (clang keeps
             // that spelling's expressions in its canonical node, spec/abi.md
             // §8.15): the origin list in place of the canonical profiles.
-            TypeView::TemplateSpecialization { name, args, .. } => {
-                self.dependent_tst(name, ast.types.arg_origin(q.ty()).unwrap_or(args));
+            TypeView::TemplateSpecialization { name, args, underlying, alias } => {
+                // An instantiation-dependent alias can keep a written
+                // non-dependent specialization. Clang mangles its raw
+                // arguments instead of the record's grouped packs.
+                let written = underlying.is_some() && !alias;
+                self.dependent_tst(name, ast.types.arg_origin(q.ty()).unwrap_or(args), written);
             }
             TypeView::DependentName { keyword, nns, name } => {
                 self.dependent_name(keyword, nns, name);
