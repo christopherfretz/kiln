@@ -1031,6 +1031,9 @@ points, thunks and method indices are clang's.
   A requires-expression's body is transparent to the mangler. An anonymous
   closure used in a requirement in a signature uses its enclosing scope and
   anonymous number (`rqXL3$_0EE` at namespace scope, WP-4515).
+  At compatibility 22, a numbered requirement closure in a generic lambda's
+  constraint uses a nested name with the function's unqualified name in the
+  prefix (`N1A1fUlvE_E`, WP-4624, spec/sema-lambda.md §3.5).
   Eager constexpr instantiations also reserve their internal names when
   their completed definitions reach codegen, including the names of
   closures in default arguments (WP-3984).

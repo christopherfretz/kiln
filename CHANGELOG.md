@@ -8,6 +8,13 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4623, WP-4624)
+
+- Match Clang's closure names in generic lambda constraints. Clang 19
+  compatibility uses the class's numbering in static member initializers
+  of class templates. Clang 22 compatibility numbers requirements in
+  leading and trailing lambda clauses inside inline and templated functions.
+
 ### Fixed (WP-4622)
 
 - Clang compatibility 19 now reserves the closure numbering slots consumed
