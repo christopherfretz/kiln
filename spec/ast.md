@@ -12455,6 +12455,13 @@ promise that comes with them.
   Normalizing the operands consumes the bit. A checked attribute whose
   operands have been converted to parameter indices has the bit clear
   (WP-4550).
+  With the bit set, `malloc` stores the deallocator and optional index
+  as expression words in `a` and `b`. Its checked operands are both
+  zero. `format` stores the two written index expression words in a
+  list in `b`, then packs the checked one-based indices as
+  `F | A << 16`. A missing expression in a written operand is encoded
+  as zero. Rejected nodes may retain their written operands in the
+  attribute arena (WP-4558).
 - The module-image writer and reader derive their per-attribute word
   checks from `ATTR_ROLES` (`bmi_image::attrs::op_of`), so the image and
   the table cannot drift; a golden copy of the earlier hand-written
