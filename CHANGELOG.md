@@ -11,8 +11,9 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 ### Fixed (WP-4527)
 
 - Refuse namespace qualifier edits that name an inline parent on a
-  primary variable template definition or a friend function template
-  declaration, where GCC can reject the declaration or change friendship.
+  primary function or variable template redeclaration or a friend
+  function template declaration, where GCC can reject the declaration,
+  introduce another template, or change friendship.
 
 ### Fixed (WP-4504)
 

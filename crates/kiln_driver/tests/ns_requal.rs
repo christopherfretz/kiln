@@ -2626,6 +2626,98 @@ fn qualified_variable_template_definition_requires_its_own_namespace() {
     }
 }
 
+fn check_template_redeclaration(src: &str, name: &str) {
+    parse(src, |fe, _, _| {
+        let ast = fe.ast;
+        let session =
+            RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+        let id = row(fe, src.find(&format!("I::{name}")).unwrap() + 3, RefRole::Redecl);
+        for rooted in [false, true] {
+            assert_eq!(
+                respell_admissible(&session, id, 1, NsRef::Real(ns(ast, &["N"])), rooted),
+                Err(RequalReason::GccPortability),
+                "{src}, rooted={rooted}",
+            );
+            assert_eq!(
+                respell_admissible(&session, id, 1, NsRef::Real(ns(ast, &["N", "I"])), rooted),
+                Ok(["N", "I"].map(|p| ast.symbols().intern(p)).to_vec()),
+                "{src}, rooted={rooted}",
+            );
+        }
+    });
+}
+
+#[test]
+fn variable_template_redeclarations_require_their_own_namespace() {
+    for src in [
+        "namespace N { inline namespace I { template<class T> extern int vt; } \
+         template<class T> extern int I::vt; }",
+        "namespace N { inline namespace I { template<class T> extern const int vt; } \
+         template<class T> extern const int I::vt; \
+         template<class T> constexpr int I::vt = 3; int use() { return N::vt<int>; } }",
+        "namespace N { inline namespace I {} } \
+         namespace N::I { template<class T> extern int vt; } \
+         namespace N { template<class T> extern int I::vt; } \
+         namespace N::I { template<class T> int vt = 3; } \
+         int use() { return N::vt<int>; }",
+    ] {
+        check_template_redeclaration(src, "vt");
+    }
+}
+
+#[test]
+fn function_template_redeclarations_require_their_own_namespace() {
+    check_template_redeclaration(
+        "namespace N { inline namespace I { template<class T> int g(T); } \
+         template<class T> int I::g(T); template<class T> int I::g(T) { return 3; } \
+         int use() { return g(0); } }",
+        "g",
+    );
+}
+
+#[test]
+fn gcc_portability_distinguishes_template_redeclarations() {
+    for (src, site, portable) in [
+        (
+            "namespace N { inline namespace I { extern int v; } \
+             extern int I::v; int I::v = 3; int use() { return v; } }",
+            "I::v;",
+            true,
+        ),
+        (
+            "namespace N { template<class T> int g(T); template<class T> int N::g(T); \
+             template<class T> int g(T) { return 3; } int use() { return g(0); } }",
+            "N::g(T);",
+            true,
+        ),
+        (
+            "namespace N { template<class T> extern int vt; template<class T> extern int N::vt; \
+             template<class T> int vt = 3; int use() { return vt<int>; } }",
+            "N::vt;",
+            false,
+        ),
+    ] {
+        parse(src, |fe, _, _| {
+            let ast = fe.ast;
+            let session =
+                RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+            let id = row(fe, src.find(site).unwrap() + 3, RefRole::Redecl);
+            let expected = if portable {
+                Ok(vec![ast.symbols().intern("N")])
+            } else {
+                Err(RequalReason::GccPortability)
+            };
+            for rooted in [false, true] {
+                assert_eq!(
+                    respell_admissible(&session, id, 1, NsRef::Real(ns(ast, &["N"])), rooted),
+                    expected,
+                    "{src}, rooted={rooted}",
+                );
+            }
+        });
+    }
+}
+
 #[test]
 fn friend_function_template_requires_its_own_namespace() {
     for (src, written, owner, first_parent) in [

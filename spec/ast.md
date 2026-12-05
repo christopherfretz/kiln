@@ -2700,14 +2700,14 @@ cannot acquire a qualifier. An ordinary function definition in its own
 namespace gives `GccPortability` for a qualified declarator-id. A
 non-template function definition may name the enclosing namespace of its
 inline namespace from that enclosing namespace. A primary function or
-variable template definition and a friend function template declaration
-give `GccPortability` when qualified through an inline parent. Their
-qualifier must name the namespace that directly owns the template.
+variable template redeclaration, including a definition, and a friend
+function template declaration give `GccPortability` when qualified
+through an inline parent. Their qualifier must name the namespace that
+directly owns the template.
 GCC can treat an inline parent's spelling as a separate template or fail
-to grant friendship to the template in the inline namespace. Variable
-template definitions include definitions without an initializer
-([basic.def]/2). A primary variable template definition qualified in
-its own namespace also gives `GccPortability`. Ordinary friends and
+to grant friendship to the template in the inline namespace. A qualified
+primary variable template redeclaration in its own namespace also gives
+`GccPortability`, including an `extern` redeclaration. Ordinary friends and
 friends naming a function template specialization can still name an
 inline parent when the lookup and ownership checks pass. An explicit
 function specialization can qualify its
@@ -2781,7 +2781,7 @@ An explicit class instantiation through that parent still gives `QualifierUnstab
 These checks apply to both direct ownership and ownership through inline
 namespaces (WP-4404).
 For a qualifier component of a template directive, a primary function or
-variable template definition, or a friend function template declaration,
+variable template redeclaration, or a friend function template declaration,
 the query also checks the complete proposed name for the same portability
 refusals (WP-4427, WP-4504, WP-4527).
 

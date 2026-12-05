@@ -581,17 +581,10 @@ fn written_definition_kind(
         return None;
     }
     let declared = refs.declared(terminal)?;
-    let kind = ast.decls.get(declared).kind();
-    let defines_variable_template = row.role == RefRole::Redecl
-        && kind == DeclKind::Var
-        && ast.described_template(declared).is_some()
-        && ast.is_var_definition(declared);
     ast.decl_extents
         .rows_of(declared)
-        .any(|extent| {
-            extent.name.lo == row.range.lo && (extent.body.is_valid() || defines_variable_template)
-        })
-        .then_some(if defines_variable_template { DeclKind::VarTemplate } else { kind })
+        .any(|extent| extent.name.lo == row.range.lo && extent.body.is_valid())
+        .then(|| ast.decls.get(declared).kind())
 }
 
 fn is_tag_definition_kind(kind: DeclKind) -> bool {
@@ -618,6 +611,17 @@ fn declarative_spelling(
             DeclarativeSpelling::FriendFunctionTemplate
         } else {
             DeclarativeSpelling::Friend
+        };
+    }
+    if row.role == RefRole::Redecl {
+        let template_kind = ast
+            .written_refs
+            .declared(id)
+            .map(|d| ast.decls.get(ast.described_template(d).unwrap_or(d)).kind());
+        return match template_kind {
+            Some(DeclKind::FunctionTemplate) => DeclarativeSpelling::FunctionTemplateRedeclaration,
+            Some(DeclKind::VarTemplate) => DeclarativeSpelling::VariableTemplateRedeclaration,
+            _ => DeclarativeSpelling::Ordinary,
         };
     }
     if row.role != RefRole::SpecTarget {
@@ -669,14 +673,12 @@ fn check_declarative_ownership(
     use DeclarativeSpelling::{QualifiedInstantiation, QualifiedSpecialization};
     use RequalReason as R;
     let entity_kind = ast.decls.get(ast.first(ast.strip_shadow(entity))).kind();
-    let ordinary_function_definition =
-        spelling == DeclarativeSpelling::Ordinary && definition.is_some_and(is_function_name);
-    let variable_template_definition =
-        spelling == DeclarativeSpelling::Ordinary && definition == Some(DeclKind::VarTemplate);
+    let ordinary_function_definition = matches!(
+        spelling,
+        DeclarativeSpelling::Ordinary | DeclarativeSpelling::FunctionTemplateRedeclaration
+    ) && definition.is_some_and(is_function_name);
     let spelling = if ordinary_function_definition {
         DeclarativeSpelling::OrdinaryFunctionDefinition
-    } else if variable_template_definition {
-        DeclarativeSpelling::VariableTemplateDefinition
     } else {
         spelling
     };
@@ -699,9 +701,10 @@ fn check_declarative_ownership(
     let template_directive =
         matches!(spelling, QualifiedSpecialization { .. } | QualifiedInstantiation);
     if let Some(namespace) = namespace {
-        // GCC rejects qualification on these definitions in the entity's own namespace.
+        // GCC rejects qualification on these forms in the entity's own namespace.
         // Unqualified ownership tests direct membership in the edited view.
-        if (ordinary_function_definition || variable_template_definition)
+        if (ordinary_function_definition
+            || spelling == DeclarativeSpelling::VariableTemplateRedeclaration)
             && lookup
                 .owns_at(at, enclosing, None, entity, kind, spelling)
                 .map_err(|_| R::NoEvidence)?
