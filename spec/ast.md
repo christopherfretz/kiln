@@ -12998,6 +12998,7 @@ the baseline, not this table, is the gate.
 | `CXXFunctionalCastExpr`, `CXXUnresolvedConstructExpr`, `CXXStaticCastExpr`, `CXXNoexceptExpr`, `CXXThrowExpr`, `LambdaExpr`, `OffsetOfExpr`, `TypeTraitExpr`, `UnaryExprOrTypeTraitExpr`, `CompoundAssignOperator` | 2492/5382, 94/496, 105/624, 29/171, 16/229, 45/970, 12/85, 68/1760, 141/1855, 256/1150 | M (`CXXStaticCastExpr`: one in an implicit member's body) |
 | `CXXMemberCallExpr`, `CallExpr`, `MemberExpr`, `DeclRefExpr` | 2710/4809, 1472/12766, 4351/12292, 6272/45728 | M; the calls and names a coroutine, a range-`for`, a structured binding or a defaulted function makes (promise, awaiter, `begin`/`end`, `get`); the `operator()` a lambda call names; a conversion function's implicit call |
 | `CXXOperatorCallExpr` | 73/1197 | M; a range-`for`'s `++__begin`/`*__begin` and a defaulted comparison's operations on class iterators and members |
+| `CXXRewrittenBinaryOperator` | 1/142 | a range-`for`'s synthesized comparison of `__begin` and `__end` |
 | `CXXStdInitializerListExpr` | 2/71 | W (a list sema builds) |
 | `CXXThisExpr` | 2517/2921 | an implicit `this`; M |
 | `CoawaitExpr` | 48/58 | an implicit `co_await` (an initial or final suspend point) |
@@ -14014,11 +14015,12 @@ All 26 `StmtKind`s of §6 are covered:
     `return_on_alloc_failure`, `param_moves`) and any implicit `CoreturnStmt`
     (`coreturn_is_implicit`) return `None`; the written body and written
     `co_return` statements keep their extents.
-  - The outer `CompoundStmt` of a defaulted special-member function is
-    anchored at the function's declaration location for an implicit
-    member, the last byte of the `default` keyword for an in-class
-    definition, or the final declarator token for an out-of-line
-    definition. The fallback to the instantiated pattern preserves
+  - The outer `CompoundStmt` of a defaulted special member or comparison
+    uses the last byte of the `default` keyword for an in-class definition
+    and the final declarator token for an out-of-line definition. An
+    implicit special member uses its declaration location. An implicit
+    `operator==` uses the body anchor of the `operator<=>` that generated
+    it (WP-4566). The fallback to the instantiated pattern preserves
     the anchor on specializations. The byte range measures the token
     at the anchor, so an in-class `default` contributes only its final
     `t`. The one-file rule still applies inside macros. Generated child
@@ -14048,7 +14050,7 @@ in §21.3):
 | Kind | `None` | Reasons |
 |---|---|---|
 | `CaseStmt`, `GotoStmt`, `LabelStmt` | 134/671, 130/177, 68/140 | M |
-| `CompoundStmt` | 705/19948 | M; synthesized bodies without an anchor and compounds of expansion statements |
+| `CompoundStmt` | 642/19948 | M; synthesized bodies without an anchor and compounds of expansion statements |
 | `CoreturnStmt` | 23/41 | implicit `co_return;` (`on_fallthrough`) synthesized at coroutine fallthrough |
 | `CoroutineBodyStmt` | 26/26 | nothing written: compiler-synthesized coroutine body wrapper |
 | `DeclStmt` | 167/7598 | M; coroutine `promise_stmt` and `param_moves` |
@@ -14064,10 +14066,10 @@ end token of statements that need one is stored in a sparse, strictly
 ascending `StmtArena::end_locs: Vec<(StmtId, Loc)>` (8 bytes per entry,
 O(1) append in monotonic parse order, binary search on lookup; memory row
 `stmts.end_locs`). Compound and enclosing statements store no entry.
-The tree view derives defaulted special-member anchors from the
-declaration location or the recorded declarator end. PCH already stores
-those locations. The declaration image carries the explicit ends in
-`declocs` (spec/modules.md §11.11).
+The tree view derives defaulted function anchors from the declaration
+location, recorded declarator end, or synthesized comparison body location.
+PCH stores these locations. The declaration image carries the explicit
+ends in `declocs` (spec/modules.md §11.11).
 
 - **Why stored rather than lexed**: `kiln_ast::stmt_extent::StmtExtents::get`
   operates on `&Ast` alone (no `SourceManager`/`Lexer`), `DeclStmt` has no
