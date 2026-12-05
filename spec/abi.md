@@ -1913,6 +1913,19 @@ clang 19's mangling of C++20 constraints (cxx-abi #24, #47), checked by
   arguments. Template-ids use the arguments and qualifier as written.
   Semantic lookup and overload resolution still use the non-dependent
   bases found by standard lookup.
+  `kiln_abi::call_spelling_uses_dependent_lookup` (WP-4544) exposes
+  the mangler's decision for `CallExpr::DEPENDENT_CALLEE_LOOKUP`. The
+  bit contributes to the spelling when it is set, the callee after
+  transparent wrappers is a `DeclRefExpr`, and an argument other than a
+  default argument is type-dependent through a dependent base. Pass the
+  function pattern or specialization being encoded as the owner and use
+  the target Clang compatibility. The owner supplies the current
+  instantiation for partial specializations. An unknown owner (`None`)
+  conservatively returns true for a flagged call with a `DeclRefExpr`
+  callee after transparent wrappers. Verifiers hash this evidence for
+  the conditional ABI bit (spec/ast.md §20.1). Calls with the same
+  ordinary binding encode `f()` and `::f()` identically when the
+  encoding uses the resolved callee in both forms.
 - **Constrained placeholders** `Dk`/`DK <type-constraint>` (`C auto`,
   `C decltype(auto)`); never substitution candidates.
 - **Member-like constrained friends** (a non-template friend with a

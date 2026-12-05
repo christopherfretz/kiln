@@ -7,7 +7,8 @@
 //! `mangleTemplatePrefix(TemplateName)`, `mangleUnresolvedPrefix`,
 //! `mangleExpression`).
 
-use super::{Mangler, Structor, Sub};
+use super::{AnonIds, Mangler, Structor, Sub};
+use kiln_ast::Ast;
 use kiln_ast::decl::{DeclFlags, DeclKind};
 use kiln_ast::expr::{BinaryOp, CastKind, ExprDeps, ExprFlags, ExprKind, TraitKind, UnaryOp};
 use kiln_ast::ids::{
@@ -76,6 +77,42 @@ pub(super) enum DepBaseSub {
     Nns(NnsId, Vec<DepBaseStep>),
     DepTemplate(NnsId, Vec<DepBaseStep>, Symbol),
     Type(DepBaseTypeKey),
+}
+
+struct CallSpelling {
+    name: ExprId,
+    dependent_base_arguments: bool,
+    dependent_lookup: bool,
+}
+
+/// Whether to preserve the Itanium call spelling evidence carried by
+/// [`ExprFlags::DEPENDENT_CALLEE_LOOKUP`].
+///
+/// Pass the function pattern or specialization whose signature is being
+/// encoded as `owner`. Its scope identifies the current instantiation
+/// of a partial specialization and gives the mangler's exact decision.
+/// With an unknown owner (`None`), a flagged call with a
+/// `DeclRefExpr` callee after transparent wrappers conservatively
+/// returns `true`. A non-call expression returns `false`.
+#[must_use]
+pub fn call_spelling_uses_dependent_lookup(
+    ast: &Ast,
+    call: ExprId,
+    owner: Option<DeclId>,
+    clang_compat: u32,
+) -> bool {
+    let node = ast.exprs.get(call);
+    if node.kind() != ExprKind::CallExpr || !node.has(ExprFlags::DEPENDENT_CALLEE_LOOKUP) {
+        return false;
+    }
+    let mut anon = AnonIds::new().with_clang_compat(clang_compat);
+    let mut mangler = Mangler::new_unsuppressed(ast, &mut anon, "");
+    let Some(owner) = owner else {
+        let callee = mangler.skip_transparent(ast.exprs.callee(call));
+        return ast.exprs.get(callee).kind() == ExprKind::DeclRefExpr;
+    };
+    mangler.class_scope = mangler.class_scope_of(owner);
+    mangler.call_spelling(call).dependent_lookup
 }
 
 impl Mangler<'_, '_> {
@@ -1296,6 +1333,22 @@ impl Mangler<'_, '_> {
         true
     }
 
+    /// Determine the spelling before the encoder strips default arguments
+    /// and implicit conversions. The public flag query uses this same decision.
+    fn call_spelling(&self, call: ExprId) -> CallSpelling {
+        let ast = self.ast;
+        let name = self.skip_transparent(ast.exprs.callee(call));
+        let dependent_base_arguments =
+            ast.lists.iter::<ExprId>(ast.exprs.call_args(call)).any(|arg| {
+                ast.exprs.get(arg).kind() != ExprKind::CXXDefaultArgExpr
+                    && self.dep_base_expr(arg, true, 0)
+            });
+        let dependent_lookup = dependent_base_arguments
+            && ast.exprs.get(call).has(ExprFlags::DEPENDENT_CALLEE_LOOKUP)
+            && ast.exprs.get(name).kind() == ExprKind::DeclRefExpr;
+        CallSpelling { name, dependent_base_arguments, dependent_lookup }
+    }
+
     /// clang `CallExprClass`: `cl <callee> <arg>* E`; the callee's
     /// operator name takes the argument count as its arity (unknown with
     /// a pack expansion).
@@ -1304,16 +1357,10 @@ impl Mangler<'_, '_> {
         self.out.push_str("cl");
         let mut args: Vec<ExprId> = ast.lists.iter::<ExprId>(ast.exprs.call_args(expr)).collect();
         let callee = ast.exprs.callee(expr);
-        let name = self.skip_transparent(callee);
-        let dep_base_args = args.iter().any(|&arg| {
-            ast.exprs.get(arg).kind() != ExprKind::CXXDefaultArgExpr
-                && self.dep_base_expr(arg, true, 0)
-        });
-        let unresolved = dep_base_args
-            && ast.exprs.get(expr).has(ExprFlags::DEPENDENT_CALLEE_LOOKUP)
-            && ast.exprs.get(name).kind() == ExprKind::DeclRefExpr;
+        let CallSpelling { name, dependent_base_arguments, dependent_lookup } =
+            self.call_spelling(expr);
         // A dependent call has neither default arguments nor implicit argument conversions.
-        if dep_base_args
+        if dependent_base_arguments
             || (ast.exprs.get(name).kind() == ExprKind::DeclRefExpr
                 && self.unresolved_decl_ref(name))
         {
@@ -1321,7 +1368,7 @@ impl Mangler<'_, '_> {
         }
         let packs = args.iter().any(|&a| ast.exprs.get(a).kind() == ExprKind::PackExpansionExpr);
         let arity = if packs { UNKNOWN_ARITY } else { args.len() };
-        let ok = if unresolved {
+        let ok = if dependent_lookup {
             self.unresolved_decl_ref_expression(name, arity)
         } else {
             self.expression_arity(callee, arity)
@@ -1330,7 +1377,7 @@ impl Mangler<'_, '_> {
             return false;
         }
         for arg in args {
-            let arg = if dep_base_args { self.call_arg_as_written(arg) } else { arg };
+            let arg = if dependent_base_arguments { self.call_arg_as_written(arg) } else { arg };
             if !self.expression(arg) {
                 return false;
             }

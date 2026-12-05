@@ -22,6 +22,13 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   earlier argument failed. The census reports dependent names in skipped
   constraint arms.
 
+### Added (WP-4544)
+
+- Expose `kiln_abi::call_spelling_uses_dependent_lookup` and classify the
+  expression-header flags by semantics, spelling, and conditional ABI use.
+  Verifiers can preserve mangling evidence when a dependent-base argument
+  requires it.
+
 ### Added (WP-4516, WP-4517)
 
 - The driver exposes `used_but_undefined` and

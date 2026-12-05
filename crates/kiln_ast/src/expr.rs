@@ -292,8 +292,8 @@ impl ExprFlags {
     pub const CANNOT_OVERFLOW: ExprFlags = ExprFlags(1 << 4);
     /// `IntegerLiteral`: wider than 64 bits; `a` is a `ConstValueId`.
     pub const WIDE: ExprFlags = ExprFlags(1 << 4);
-    /// `UnaryExprOrTypeTraitExpr`, `CXXTypeidExpr`: the operand is a type
-    /// (`a` = raw `QualType`).
+    /// `UnaryExprOrTypeTraitExpr`, `CXXTypeidExpr`, `GenericSelectionExpr`:
+    /// the operand is a type.
     pub const ARG_IS_TYPE: ExprFlags = ExprFlags(1 << 4);
     /// `DeclRefExpr`: refers to an enclosing variable or capture.
     pub const REFERS_TO_ENCLOSING: ExprFlags = ExprFlags(1 << 5);
