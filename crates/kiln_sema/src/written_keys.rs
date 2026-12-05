@@ -24,8 +24,8 @@
 use kiln_ast::written_refs::{
     OuterBoundEntry, PatternNode, QualLink, REF_DEPENDENT, REF_UNRESOLVED, RootSlot, SPEC_BUILTIN,
     SPEC_DEAD, SUBST_DEPENDENT, SUBST_EXPANDED, SUBST_NO_ACCOUNT, SUBST_UNACCOUNTED_MAX, ScopeRef,
-    SpecMiss, SubstAccountCommit, SubstDelegation, SubstKeyId, SubstKind, SubstOutcome, SubstRef,
-    WrittenRefId, WrittenRefs,
+    SpecMiss, SpecUnkeyedKind, SubstAccountCommit, SubstDelegation, SubstKeyId, SubstKind,
+    SubstOutcome, SubstRef, WrittenRefId, WrittenRefs,
 };
 use kiln_ast::{ArgListId, DeclId, ExprId, RawId};
 use kiln_source::fx::FxHashMap;
@@ -150,6 +150,9 @@ pub(crate) struct KeyScopes {
     /// records re-run is the unit's own, whose key the image carries, so
     /// a scope opened meanwhile commits nothing.
     pub(crate) image_builds: u32,
+    /// Successful concrete alias substitutions observed by the verifier.
+    /// Absent unless written-reference verification was requested.
+    pub(crate) completed_aliases: Option<kiln_source::fx::FxHashSet<SubstDelegation>>,
     /// The next scope's serial.
     serial: u32,
     /// Cleared buffers for the next scopes.
@@ -217,11 +220,11 @@ impl KeyScopes {
         self.recording(r)?.rows.get(index as usize).copied()
     }
 
-    /// The declaration context the scope `r` names was opened in, while
-    /// it is open.
-    pub(crate) fn home_ctx(&self, r: ScopeRef) -> Option<DeclId> {
-        let s = self.scopes.get(r.index as usize)?;
-        (s.serial == r.serial).then_some(s.home_ctx)
+    /// A scope can resolve names in the context where it opened, even
+    /// when it is dependent. An alias also records its ordinary rows.
+    pub(crate) fn records_in_home_ctx(&self, r: ScopeRef, ctx: DeclId, has_spec: bool) -> bool {
+        self.recording(r)
+            .is_some_and(|s| s.home_ctx == ctx && (!has_spec || s.kind == SubstKind::Alias))
     }
 }
 
@@ -241,9 +244,15 @@ pub(crate) struct RowKeys {
     pub(crate) spec: Option<DeclId>,
     pub(crate) key: Option<ScopeRef>,
     pub(crate) miss: Option<DeclId>,
+    pub(crate) template_kind: Option<SpecUnkeyedKind>,
 }
 
 impl Sema<'_, '_> {
+    /// Collect the semantic alias outcomes for the independent key verifier.
+    pub fn set_verify_written_alias_keys(&mut self, verify: bool) {
+        self.key_scopes.completed_aliases = verify.then(Default::default);
+    }
+
     /// Opens a key scope for the substitution of `template`'s pattern with
     /// the canonical arguments `args` (§18.14.3), owned by the innermost
     /// instantiation frame. `extra` is a `DefaultArg`'s parameter (0 for
@@ -1011,11 +1020,9 @@ impl Sema<'_, '_> {
         let expanded = node.is_some_and(|n| self.ast.written_refs.is_expanded_node(n))
             && !(s.kind == SubstKind::Alias
                 && self.ast.written_refs.get(w).enclosing.is_some_and(|e| {
-                    self.ast.first(e) == s.template
-                        || self
-                            .ast
-                            .described_template(e)
-                            .is_some_and(|t| self.ast.first(t) == s.template)
+                    let t = self.ast.described_template(e).unwrap_or(e);
+                    let written = WrittenRefs::subst_written_decl(&self.ast, s.template);
+                    self.ast.first(t) == self.ast.first(written)
                 }));
         let flags = if expanded { SUBST_EXPANDED } else { 0 };
         ScopeRef { index: id.0, serial: s.serial, flags }
@@ -1079,7 +1086,7 @@ impl Sema<'_, '_> {
         None
     }
 
-    pub(crate) fn has_committed_written_row(
+    pub(crate) fn has_covered_written_row(
         &self,
         entry: WrittenRefId,
         entity: Option<DeclId>,
@@ -1088,16 +1095,22 @@ impl Sema<'_, '_> {
     ) -> bool {
         let Some(owner) = self.written_key_owner() else { return false };
         let s = &self.key_scopes.scopes[owner.0 as usize];
-        let t = &self.ast.written_refs;
-        let Some(key) = t.subst_key_of(s.kind, s.template, s.args, s.extra) else {
-            return false;
-        };
-        t.subst_rows(key).iter().any(|r| {
+        let matches = |r: &SubstRef| {
             r.entry == entry
                 && r.entity == entity
                 && r.found == found
                 && (r.flags & SPEC_BUILTIN != 0) == builtin
-        })
+        };
+        // A one-candidate call can finish its keyed row before its
+        // ordinary row is restored from the conversion check.
+        if self.key_scope_records(owner) && s.rows.iter().any(matches) {
+            return true;
+        }
+        let t = &self.ast.written_refs;
+        let Some(key) = t.subst_key_of(s.kind, s.template, s.args, s.extra) else {
+            return false;
+        };
+        t.subst_rows(key).iter().any(matches)
     }
 
     /// The row targets of a name resolved now: [`Self::written_spec_key`]
@@ -1113,10 +1126,11 @@ impl Sema<'_, '_> {
         w: WrittenRefId,
         node: Option<PatternNode>,
     ) -> RowKeys {
-        let spec = self.written_spec_key();
-        let key = if self.key_scopes.scopes.is_empty() {
-            None
-        } else if let Some(owner) = self.written_key_owner() {
+        let owner = self.written_key_owner();
+        let (spec, template_kind) = self.written_spec_row().map_or((None, None), |(spec, kind)| {
+            (Some(spec), kind.filter(|_| self.ast.written_refs.subst_keys_on()))
+        });
+        let key = if let Some(owner) = owner {
             if self.key_scope_records(owner) {
                 self.key_scopes.scopes[owner.0 as usize].events.push(ScopeEvent::Reach(w));
                 Some(self.key_scope_ref(owner, w, node))
@@ -1129,7 +1143,7 @@ impl Sema<'_, '_> {
         } else {
             None
         };
-        RowKeys { spec, key, miss: None }
+        RowKeys { spec, key, miss: None, template_kind }
     }
 
     /// `keys` for a row of entry `w` made from pattern node `node` (the
@@ -1139,6 +1153,7 @@ impl Sema<'_, '_> {
             spec: keys.spec,
             key: keys.key.map(|k| self.key_scope_ref(KeyScopeId(k.index), w, Some(node))),
             miss: keys.miss,
+            template_kind: keys.template_kind,
         }
     }
 

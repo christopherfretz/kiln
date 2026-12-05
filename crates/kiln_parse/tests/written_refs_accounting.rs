@@ -1336,6 +1336,7 @@ fn definition_sets(name: &str, src: &str) -> Option<SetReport> {
             naming_class: r.naming_class,
             flags: r.flags,
             how: r.how,
+            unkeyed: 0,
         })
     });
     let rows: Vec<SpecRef> = refs.specs().map(|(_, r)| *r).chain(keyed).collect();

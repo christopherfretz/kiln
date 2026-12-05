@@ -9812,8 +9812,21 @@ under the table: `-fkiln-written-ref-keys` (driver),
 `ParseOptions::written_ref_keys`, `FrontEndOptions::written_ref_keys`;
 it implies `-fkiln-written-refs`.
 
-`specs()`, its rows, their ids and their dump lines are not changed by
-the keyed table, with the sub-switch on or off.
+The keyed table preserves the resolutions, row identities and dump lines
+of `specs()`. With keys on, `SpecRef::was_unkeyed(kind)` marks an
+alias, default-argument, constraint or non-type template parameter type
+row recorded at least once without an owning key scope (WP-4480).
+`SpecUnkeyedKind` names the four marks. The alias mark only applies to
+concrete arguments. Deduplication preserves the union of marks. When a
+provisional template key is replaced by a concrete specialization, the
+mark is removed.
+A reader may use a mark as conservative evidence
+that the keyed table does not cover all occurrences of that row.
+Completed alias substitutions are covered by Alias keys (WP-4479).
+If an incomplete key leaves a corresponding template-keyed alias row
+outside that coverage, the verifier requires a mark for that substitution
+kind at the occurrence. The census reports marked rows per kind, including
+`nttp-type`.
 
 Stage 0 (WP-3540) built the table, its key scopes, its carriage and its
 dump. Stage 1 (WP-3541) opens the scopes of the first kind,
@@ -9864,8 +9877,17 @@ specialization's canonical arguments, `extra` the deduced argument list.
 A member partial specialization of a class template specialization
 (the partial specialization instantiated with its enclosing class) is
 keyed by that member of the specialization, as the match gets it.
-Stage 1 opens `PartialMatch` scopes only; the other kinds' rows below
-arrive with their stages.
+
+For `Alias`, every completed substitution of a non-trivial alias
+template's type-id with concrete arguments has a committed `Alias` key
+(WP-4479). This includes aliases first expanded under a suspended
+trial and then reused from the cache, member aliases of class template
+specializations, aliases reached by a real instantiation, and nested
+aliases. A cache entry without a key does not stand in for a key. An
+alias is trivial for this purpose when its recorded region proves it
+requires neither a dependent lookup nor a nested substitution
+(§18.14.11). The differential verifier checks completed semantic alias
+substitutions against the committed keys or the trivial region proof.
 
 Read side: `subst_key(id)`, `subst_key_len()`, `subst_key_of(kind,
 template, args, extra)` (the identity index), `subst_rows(id)` (the run,
@@ -10331,7 +10353,7 @@ of its slots is fixed by the key's pattern:
 | kind | slots |
 |---|---|
 | `PartialMatch` | one `Args` slot per written argument of the partial specialization, in order: a written pack group element by element; a pack expansion's slot holds its elements in order, possibly none; a bare non-type template parameter's slot holds the deduced value; any other argument's slot holds the argument as substituted |
-| `Alias` | one `Type` slot holding the substituted aliased type (WP-4432: committed when a non-trivial alias template sub-substitution is delegated from an active recording key scope) |
+| `Alias` | one `Type` slot holding the substituted aliased type (§18.14.1) |
 | `DefaultArg` | one `Args` slot holding the substituted and converted argument (WP-4465) |
 | `Satisfaction` | arrives with its key |
 
@@ -10395,11 +10417,9 @@ Over-reporting is acceptable; under-reporting is a defect.
     inference. Each delegation is linked when a committed key with its
     identity exists or when its target's recorded region is provably trivial
     (`linked-trivial`, e.g. `void_t`, `type_identity_t`, `__void_t`,
-    `concept = true`); otherwise it counts as unaccounted. When a non-trivial
-    alias template is delegated from an active recording key scope
-    (`act_on_alias_template_specialization`, WP-4432), it opens and commits a
-    `SubstKind::Alias` key (bypassing `alias_cache` once when previously cached
-    without a key) so the parent delegation links cleanly.
+    `concept = true`); otherwise it counts as unaccounted. Non-trivial
+    alias substitutions commit their own key (§18.14.1), which also
+    satisfies any parent delegation.
     A delegated dependent default similarly commits a `SubstKind::DefaultArg`
     key after successful substitution and argument checking (WP-4465).
     Inherited defaults account for the region of the parameter that wrote
