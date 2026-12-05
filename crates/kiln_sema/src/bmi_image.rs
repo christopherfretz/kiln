@@ -131,7 +131,8 @@ use locs::{FileRec, LocTable, SlocRec};
 /// Version 150 (WP-4562) also requires them for deduced array bounds.
 /// Version 151 (WP-4549) requires validation of decltype operands.
 /// Version 152 (WP-4548) carries explicitly defaulted declarator ends.
-pub(crate) const IMAGE_VERSION: u32 = 152;
+/// Version 154 (WP-4642) carries explicit instantiations of member class templates.
+pub(crate) const IMAGE_VERSION: u32 = 154;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
@@ -5866,14 +5867,19 @@ impl Writer<'_, '_, '_> {
         let mt = &ast.modules;
         let sm = s.diags.sm();
         let n = ast.decls.get(d);
+        let o = mt.owner(d);
         let in_skipped = |c: Option<DeclId>| c.is_some_and(|c| st.skipped.contains(&c));
         if in_skipped(n.ctx())
             || (n.has(DeclFlags::HAS_LEXICAL_CTX) && in_skipped(ast.decls.lexical_ctx(d)))
         {
+            if o.unit == 0 && o.purview && self.is_explicit_class_inst(d) {
+                // A written directive can explicitly instantiate a member
+                // class template of a skipped outer specialization.
+                st.explinsts.push(d);
+            }
             let _ = st.skipped.insert(d);
             return Ok(());
         }
-        let o = mt.owner(d);
         if o.unit != 0 {
             // Imported, or replayed for an import of the preamble.
             return Ok(());

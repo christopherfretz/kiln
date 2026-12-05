@@ -7,10 +7,10 @@
 //! definition, its members' definitions, [temp.explicit]/10) and marks
 //! its kind. The writer skips the specialization and its instantiated
 //! members, as it skips an implicit instantiation, and lists each
-//! explicit instantiation in a section of its own: the template record,
-//! the arguments as written, the directive's location, its lexical
-//! scope and whether it is a definition. The reader runs each one,
-//! in order, through `act_on_explicit_class_inst`, the parser's action,
+//! explicit instantiation in a section of its own. Each entry carries the
+//! template or member reference, the arguments as written, the directive's
+//! location and lexical scope, and whether it is a definition. The reader
+//! runs each one in order through `act_on_explicit_class_inst`, the parser's action,
 //! once every record and body is built (an instantiation needs the
 //! pattern's bodies) and before the specializations the unit used are
 //! marked used, so an importer's uses see the same specialization kinds
@@ -36,7 +36,8 @@ use crate::Sema;
 /// One explicit instantiation.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(super) struct ExplInst {
-    /// The class template's record.
+    /// The class template's record, or a member reference naming the
+    /// template in an instantiated class.
     template: u32,
     /// The arguments as written.
     args: Vec<ArgRec>,
@@ -111,17 +112,25 @@ impl Writer<'_, '_, '_> {
         } else {
             Vec::new()
         };
-        // Instantiated from the primary template's own pattern (not a
-        // partial specialization or a member template).
+        // Instantiate the template's own pattern. An instantiated member
+        // template has a member reference that recovers its outer arguments.
+        let described = ast.described_template(si.from).map(|t| ast.first(t));
         let from_template = ast.template_info(si.from).is_some()
-            || ast.described_template(si.from).map(|t| ast.first(t)) == Some(si.template);
+            || described == Some(ast.first(si.template))
+            || ast
+                .templates
+                .instantiated_from_map(si.template)
+                .is_some_and(|origin| described == Some(ast.first(origin)));
         if si.from_args.is_some() || !from_template {
             return Err("an explicit instantiation of a partial specialization");
         }
         if self.constrained_template(si.template) {
             return Err("a specialization of a constrained template");
         }
-        let template = self.template_rec(si.template, 1)?;
+        let template = match self.template_rec(si.template, 1) {
+            Ok(record) => record,
+            Err(why) => self.member_rec(si.template)?.ok_or(why)?,
+        };
         let written = ast.templates.args_as_written(d).ok_or("a malformed specialization")?;
         let written: Vec<TemplateArg> = ast.types.args(written).to_vec();
         let converted: Vec<TemplateArg> = ast.types.args(si.args).to_vec();
@@ -283,12 +292,16 @@ pub(super) fn explicit_inst_locs(img: &Image, offs: &mut Vec<u32>) {
     }
 }
 
-/// Checks the section: each entry names a class template record, a
-/// namespace record or the translation unit, and valid arguments
-/// (`qref_ok`: a type reference of the image).
+/// Checks the section: each entry names a class template, directly or
+/// through a member reference, a namespace or the translation unit,
+/// and valid arguments (`qref_ok`: a type reference of the image).
 pub(super) fn validate_explicit_insts(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<()> {
+    let payload = |record: u32| img.decls.get(record as usize).map(|r| &r.payload);
     for x in &img.explinsts.insts {
-        let tmpl = img.decls.get(x.template as usize).map(|t| &t.payload);
+        let tmpl = match payload(x.template) {
+            Some(Payload::Member { pattern, .. }) => payload(*pattern),
+            other => other,
+        };
         let lex_ok = x.lexical == NONE
             || img
                 .decls

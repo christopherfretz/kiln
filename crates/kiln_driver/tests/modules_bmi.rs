@@ -969,6 +969,95 @@ fn kind2_declaration_image_class_specs() {
     assert_eq!(errs[0], errs[1], "diagnostics differ between the image and the replay");
 }
 
+/// [temp.explicit] and spec/modules.md §11.11: an explicit instantiation
+/// of a member class template governs emission of its members in the
+/// importer, including an extern instantiation with no provider.
+#[test]
+fn kind2_member_class_explicit_instantiation_status() {
+    const DEF: &str = "@_ZNW1m1OIiE1IIcE1gEv";
+    const EXTERN: &str = "@_ZNW1m1OIlE1IIsE1gEv";
+    const IMPLICIT: &str = "@_ZNW1m1OIfE1IIbE1gEv";
+    let d = scratch("image-member-class-explicit");
+    std::fs::write(
+        d.join("m.cppm"),
+        "export module m;\n\
+         export template<class T> struct O { template<class U> struct I { void g() {} }; };\n\
+         template struct O<int>::I<char>;\n\
+         extern template struct O<long>::I<short>;\n",
+    )
+    .unwrap();
+    std::fs::write(
+        d.join("u.cpp"),
+        "import m;\nvoid use() { O<int>::I<char>().g(); O<long>::I<short>().g(); \
+         O<float>::I<bool>().g(); }\n",
+    )
+    .unwrap();
+
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let o =
+            kiln(&d, &[compat, "-v", "-fkiln-bmi-image", "--precompile", "m.cppm", "-o", "m.pcm"]);
+        assert_eq!(o.code, 0, "{}", o.stderr);
+        assert!(o.stderr.contains("with a declaration image of "), "{}", o.stderr);
+        blank_source(&d, "m.pcm", "blank.pcm");
+        ok(&d, &[compat, "-S", "-emit-llvm", "m.pcm", "-o", "m.ll"]);
+        let producer = std::fs::read_to_string(d.join("m.ll")).unwrap();
+        assert!(
+            producer.lines().any(|l| l.starts_with("define weak_odr") && l.contains(DEF)),
+            "{producer}"
+        );
+        assert!(!producer.contains(EXTERN) && !producer.contains(IMPLICIT), "{producer}");
+
+        let mut ir = Vec::new();
+        for (flag, m) in [
+            ("-fkiln-bmi-image", "-fmodule-file=m=blank.pcm"),
+            ("-fno-kiln-bmi-image", "-fmodule-file=m=m.pcm"),
+        ] {
+            let o = kiln(&d, &[compat, flag, "-v", m, "-S", "-emit-llvm", "u.cpp", "-o", "u.ll"]);
+            assert_eq!(o.code, 0, "{}", o.stderr);
+            assert_eq!(
+                o.stderr.contains("imported 'm' from its declaration image"),
+                flag == "-fkiln-bmi-image",
+                "{}",
+                o.stderr
+            );
+            let importer = std::fs::read_to_string(d.join("u.ll")).unwrap();
+            for symbol in [DEF, EXTERN] {
+                assert!(
+                    importer.lines().any(|l| l.starts_with("declare ") && l.contains(symbol)),
+                    "{importer}"
+                );
+                assert!(
+                    !importer.lines().any(|l| l.starts_with("define ") && l.contains(symbol)),
+                    "{importer}"
+                );
+            }
+            assert!(
+                importer
+                    .lines()
+                    .any(|l| l.starts_with("define linkonce_odr") && l.contains(IMPLICIT)),
+                "{importer}"
+            );
+            ir.push(importer);
+            let dump = Command::new(kilnpp())
+                .args(["-std=c++20", compat, flag, m, "-fdump-ast=locs,all-files", "u.cpp"])
+                .current_dir(&d)
+                .output()
+                .unwrap();
+            assert!(dump.status.success(), "{}", String::from_utf8_lossy(&dump.stderr));
+            let dump = String::from_utf8(dump.stdout).unwrap();
+            for kind in ["explicit_instantiation_definition", "explicit_instantiation_declaration"]
+            {
+                assert!(
+                    dump.lines()
+                        .any(|line| line.contains("struct I definition") && line.ends_with(kind)),
+                    "{dump}"
+                );
+            }
+        }
+        assert_eq!(ir[0], ir[1]);
+    }
+}
+
 const IMGMT: &str =
     include_str!("../../../tests/conformance/module.interface/Inputs/img-membertempl.cppm");
 const IMGMT_RUN: &str =
