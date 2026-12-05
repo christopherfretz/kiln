@@ -436,11 +436,11 @@ impl Sema<'_, '_> {
     }
 
     /// Whether `q` is an rvalue reference to an unqualified undeduced
-    /// `auto`, which can collapse when deduction supplies a reference.
+    /// `auto` or `__auto_type`, which can collapse when deduction supplies a reference.
     pub(crate) fn is_auto_forwarding_reference(&self, q: QualType) -> bool {
         let t = &self.ast.types;
         let TypeView::RValueRef(p) = t.canonical_view(q) else { return false };
-        self.undeduced_keyword(p) == Some(AutoKeyword::Auto)
+        matches!(self.undeduced_keyword(p), Some(AutoKeyword::Auto | AutoKeyword::GnuAutoType))
             && t.canonical(p).quals().is_empty()
             && t.addr_space(p) == kiln_ast::types::AddrSpace::DEFAULT
     }

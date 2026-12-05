@@ -11,7 +11,8 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 ### Fixed (WP-4609)
 
 - An lvalue argument to a non-type template parameter declared `auto&&`
-  deduces an lvalue reference to the original object or function.
+  or `__auto_type&&` deduces an lvalue reference to the original object or
+  function.
 
 ### Added (WP-3872)
 
