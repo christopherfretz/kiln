@@ -47,7 +47,7 @@ fn corpus_dir() -> PathBuf {
 
 /// Kiln's names for every function and variable declared in `src`.
 fn kiln_names(src: &str, arch: Arch) -> Result<BTreeSet<String>, String> {
-    kiln_names_with_opts(src, arch, &ParseOptions::default(), 19)
+    kiln_names_compat(src, arch, 19)
 }
 
 fn kiln_names_compat(src: &str, arch: Arch, compat: u32) -> Result<BTreeSet<String>, String> {

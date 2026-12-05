@@ -2567,30 +2567,55 @@ impl<'a, 'b> Mangler<'a, 'b> {
 
     /// The `CXXRecord`s enclosing `d` (their first declarations), along with
     /// any template pattern each enclosing specialization or member class was
-    /// instantiated from.
+    /// instantiated from. Includes the lexical enclosing class of a friend
+    /// function (or friend function template specialization) whose semantic
+    /// parent is a namespace, because clang's `computeDeclContext` sees the
+    /// enclosing class while parsing the friend's constraints (WP-4303,
+    /// WP-4351).
     fn enclosing_records_of(&self, d: DeclId) -> Vec<DeclId> {
         let ast = self.ast;
         let mut out = Vec::new();
-        let mut cur = self.parent(d);
-        while let Some(c) = cur {
-            if ast.decls.get(c).kind() == DeclKind::CXXRecord {
-                let mut r = ast.first(c);
-                loop {
-                    if !out.contains(&r) {
-                        out.push(r);
+        let mut push_chain = |start: Option<DeclId>| {
+            let mut cur = start;
+            while let Some(c) = cur {
+                if ast.decls.get(c).kind() == DeclKind::CXXRecord {
+                    let mut r = ast.first(c);
+                    loop {
+                        if !out.contains(&r) {
+                            out.push(r);
+                        }
+                        let next = ast.instantiated_from(r).or_else(|| {
+                            self.spec_of(r)
+                                .and_then(|(t, _)| ast.template_info(ast.first(t)))
+                                .and_then(|i| i.pattern)
+                        });
+                        let Some(p) = next.map(|x| ast.first(x)).filter(|&x| x != r) else {
+                            break;
+                        };
+                        r = p;
                     }
-                    let next = ast.instantiated_from(r).or_else(|| {
-                        self.spec_of(r)
-                            .and_then(|(t, _)| ast.template_info(ast.first(t)))
-                            .and_then(|i| i.pattern)
-                    });
-                    let Some(p) = next.map(|x| ast.first(x)).filter(|&x| x != r) else {
-                        break;
-                    };
-                    r = p;
                 }
+                cur = self.parent(c);
             }
-            cur = self.parent(c);
+        };
+        push_chain(self.parent(d));
+        let friend_lex = |decl: DeclId| {
+            ast.decls.lexical_ctx(decl).filter(|&l| ast.decls.get(l).kind() == DeclKind::CXXRecord)
+        };
+        let lex = friend_lex(d).or_else(|| ast.definition(d).and_then(friend_lex)).or_else(|| {
+            let (t, _) = self.spec_of(d)?;
+            let pat = ast.template_info(t).and_then(|i| i.pattern);
+            pat.and_then(|p| {
+                let def = ast
+                    .definition(p)
+                    .filter(|&x| ast.decls.get(x).misc().is_definition())
+                    .unwrap_or_else(|| ast.latest(p));
+                friend_lex(def).or_else(|| friend_lex(p))
+            })
+            .or_else(|| friend_lex(t))
+        });
+        if lex.is_some() {
+            push_chain(lex);
         }
         out
     }
