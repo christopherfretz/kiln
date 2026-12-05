@@ -12323,13 +12323,13 @@ impl Sema<'_, '_> {
             let standalone =
                 use_ == TagUse::Declaration && self.check_standalone_tag_qualifier(keyword, q.loc);
             let template =
-                (keyword != TagKeyword::Enum && !self.nested_tag && self.has_open_template_head())
-                    .then_some(DeclKind::ClassTemplate);
+                keyword != TagKeyword::Enum && !self.nested_tag && self.has_open_template_head();
             if !(use_ == TagUse::Declaration
                 && self.at_explicit_head()
                 && self.has_explicit_inst_head())
                 && let Some((n, at)) = name
-                && let Some(found) = self.ambiguous_namespace_redecl(q.ctx, n, template)
+                && let Some(found) =
+                    self.ambiguous_tag_redecl(q.ctx, n, template, use_ == TagUse::Definition)
             {
                 if !standalone {
                     self.diagnose_ambiguous_reference(DeclName::ident(n), &found, false, at);
@@ -17972,37 +17972,51 @@ impl Sema<'_, '_> {
         self.emit(msg);
     }
 
-    /// A qualified redeclaration must identify a target in the namespace or
-    /// its inline namespace set ([basic.scope.scope]/7, [class.pre]/3,
-    /// [dcl.enum]/4). `template` narrows lookup to class or variable
-    /// templates. Otherwise this is tag lookup.
-    pub(crate) fn diagnose_ambiguous_namespace_redecl(
+    /// A qualified redeclaration must identify a target in the namespace
+    /// or its inline namespace set ([basic.scope.scope]/7).
+    fn namespace_redecl_candidates(
         &self,
         qualifier: DeclId,
         name: Symbol,
-        template: Option<DeclKind>,
-        loc: Loc,
-    ) -> bool {
-        let Some(found) = self.ambiguous_namespace_redecl(qualifier, name, template) else {
-            return false;
-        };
-        self.diagnose_ambiguous_reference(DeclName::ident(name), &found, false, loc);
-        true
+        lookup: LookupKind,
+    ) -> Vec<DeclId> {
+        if !matches!(self.kind_of(qualifier), DeclKind::Namespace | DeclKind::TranslationUnit) {
+            return Vec::new();
+        }
+        let mut found = self.lookup_in(qualifier, name, lookup).decls;
+        found.retain(|&d| !self.is_invalid_decl(d));
+        found
     }
 
-    fn ambiguous_namespace_redecl(
+    /// A tag or primary class template redeclaration ([class.pre]/3,
+    /// [dcl.enum]/4). Definitions of class templates must distinguish a
+    /// plain class of the same name in another inline namespace.
+    fn ambiguous_tag_redecl(
         &self,
         qualifier: DeclId,
         name: Symbol,
-        template: Option<DeclKind>,
+        template: bool,
+        definition: bool,
     ) -> Option<Vec<DeclId>> {
-        if !matches!(self.kind_of(qualifier), DeclKind::Namespace | DeclKind::TranslationUnit) {
-            return None;
+        let lookup = if template { LookupKind::All } else { LookupKind::Tag };
+        let mut found = self.namespace_redecl_candidates(qualifier, name, lookup);
+        if template {
+            found.retain(|&d| {
+                let kind = self.kind_of(d);
+                kind == DeclKind::ClassTemplate || (definition && kind == DeclKind::CXXRecord)
+            });
         }
-        let lookup = if template.is_some() { LookupKind::All } else { LookupKind::Tag };
-        let mut found = self.lookup_in(qualifier, name, lookup).decls;
-        found
-            .retain(|&d| !self.is_invalid_decl(d) && template.is_none_or(|k| self.kind_of(d) == k));
+        self.ast.is_ambiguous_ordinary_lookup(&found).then_some(found)
+    }
+
+    /// A specialization's template-id first looks up the whole name
+    /// [temp.names], including candidates of a different kind.
+    pub(crate) fn ambiguous_specialization_lookup(
+        &self,
+        qualifier: DeclId,
+        name: Symbol,
+    ) -> Option<Vec<DeclId>> {
+        let found = self.namespace_redecl_candidates(qualifier, name, LookupKind::Ordinary);
         self.ast.is_ambiguous_ordinary_lookup(&found).then_some(found)
     }
 

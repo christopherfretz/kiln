@@ -8,6 +8,13 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4569)
+
+- Diagnose ambiguous namespace-qualified class and variable template
+  specializations when a candidate has a different declaration kind.
+  A primary class template definition also diagnoses a competing plain
+  class in the inline namespace set.
+
 ### Fixed (WP-4543)
 
 - Diagnose ambiguous namespace-qualified variable template redeclarations
