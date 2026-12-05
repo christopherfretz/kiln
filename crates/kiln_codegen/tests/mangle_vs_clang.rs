@@ -1189,6 +1189,41 @@ fn local_enum_lambda_and_function_lambda_have_distinct_names() {
     }
 }
 
+/// WP-4405, [expr.prim.lambda.closure]: each generic call operator
+/// specialization owns its enum's closure even in Clang 19 compatibility.
+#[test]
+fn generic_lambda_enum_closures_have_distinct_specialization_names() {
+    let src = r"
+int init();
+template<class T> struct Reg { static int x; };
+template<class T> int Reg<T>::x = init();
+
+template<class T> int outer(T) {
+  auto generic = [](auto x) {
+    enum { e = (&Reg<decltype([] {})>::x != nullptr) };
+    return e + sizeof(x);
+  };
+  return generic(1) + generic('a');
+}
+template int outer(int);
+";
+    for &(_, arch) in TRIPLES {
+        for compat in [19, 22] {
+            let symbols = kiln_emitted_names(src, arch, compat).expect("kiln compile");
+            let specializations =
+                symbols.iter().map(String::as_str).filter(|s| s.starts_with("_ZN3Reg"));
+            assert_eq!(
+                specializations.collect::<BTreeSet<_>>(),
+                BTreeSet::from([
+                    "_ZN3RegIZZ5outerIiEiT_ENKUlS1_E_clIcEEDaS1_EUlvE_E1xE",
+                    "_ZN3RegIZZ5outerIiEiT_ENKUlS1_E_clIiEEDaS1_EUlvE_E1xE",
+                ]),
+                "{arch:?} compat {compat}"
+            );
+        }
+    }
+}
+
 fn mangling_matches_both_oracles(name: &str, min_symbols: usize) {
     let file = corpus_dir().join(name);
     let src = std::fs::read_to_string(&file).expect("read mangling fixture");

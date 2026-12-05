@@ -338,8 +338,11 @@ declarator context. See `tests/codegen/noexcept_lambda_numbering.cpp` and
 An enumerator initializer's closure ordinarily uses the enum's enclosing
 context and numbering stream. At Clang compatibility level 22 and later,
 a scoped enum in a class template outside a function owns its closures and
-numbering stream. The scoped enum of a local class uses that class's
-context, including when the enclosing function is instantiated.
+numbering stream. The scoped enum of a local class inside a templated
+function uses that class's context.
+Kiln intentionally differs from Clang 19 by giving an enum's closures
+distinct symbols for each specialization of an enclosing generic or
+templated lambda in a templated context.
 A local enum in a non-template inline function shares the function's
 stream at every compatibility level. This intentionally differs from
 Clang 22, which can give a closure in an unscoped local enum and the first

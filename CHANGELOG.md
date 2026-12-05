@@ -12,7 +12,10 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 - Match Clang's lambda numbering in class-template enumerator initializers,
   including a separate stream for scoped enums outside functions at compatibility
-  level 22. Scoped enums in local classes use their class's closure context.
+  level 22. Scoped enums in local classes inside templated functions use
+  their class's closure context. In a templated context, Kiln keeps distinct
+  symbols for a generic lambda's local enum closures in each call operator
+  specialization, intentionally differing from Clang 19.
   Local enums in non-template inline functions share the function's stream
   at both compatibility levels. This intentionally differs from Clang 22 to
   avoid closure symbol collisions.
