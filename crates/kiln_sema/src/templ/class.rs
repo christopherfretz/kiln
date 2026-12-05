@@ -572,6 +572,10 @@ impl Sema<'_, '_> {
             self.discard_resolved_nttp_exprs(written);
             return Err(());
         }
+        let Some(pattern) = self.ast.template_info(tmpl).and_then(|i| i.pattern) else {
+            return Err(());
+        };
+        self.warn_alias_template_availability(tmpl, pattern, loc);
         let list = self.resolved_written_arg_list(written);
         // clang 22 substitutes the arguments as written (`'Ptr<I>':'I *'`,
         // `'Ptr<Ptr<T>>':'Ptr<T> *'`), so the cache is per written list.
@@ -583,9 +587,6 @@ impl Sema<'_, '_> {
             }
             return Ok(self.alias_spec_type(name, list, u, conv, dependent));
         }
-        let Some(pattern) = self.ast.template_info(tmpl).and_then(|i| i.pattern) else {
-            return Err(());
-        };
         let Some(u) = self.ast.decls.typedef(pattern).map(|t| t.underlying) else { return Err(()) };
         let depth = self.template_param_depth(tmpl);
         let mut args = Self::outer_levels(tmpl, depth);

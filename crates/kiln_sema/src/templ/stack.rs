@@ -810,6 +810,8 @@ impl Sema<'_, '_> {
                 }
                 s
             }
+            // Clang streams the TypeAliasTemplateDecl's unqualified name.
+            FrameKind::AliasTemplate => self.decl_name(f.template),
             FrameKind::PartialSpecDeduction => self.partial_spec_desc(f.entity, f.args),
             FrameKind::PriorArgSubstitution => {
                 // clang: `%select{non-type|template}0 template

@@ -3316,8 +3316,11 @@ instantiation unless stated.
   at the declaration that wrote the effective attribute. The verdict
   feeds the `deprecated`/`unavailable` machinery (`deprecated.rs`):
   context suppression, the typedef-to-tag and enumerator-to-enum
-  fallbacks. A namespace's latest opening counts. A variable or
-  function introduced later than the target's version (not `strict`) is a
+  fallbacks. An alias template-id checks the availability of the alias
+  declaration, including cached substitutions and instantiated member
+  aliases (WP-4486). While parsing an alias template's own type-id, uses of
+  another alias template are diagnosed when substitution revisits them.
+  A namespace's latest opening counts. A variable or function introduced later than the target's version (not `strict`) is a
   weak import (clang `Decl::isWeakImported`, the NDK's weak-symbol mode;
   `Ast::is_weak_imported`): a declaration the unit does not define (a
   function without a body, a variable no declaration of which defines it)
