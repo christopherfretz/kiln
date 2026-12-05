@@ -33,6 +33,7 @@ fn designator_failures_preserve_finished_unit() {
             (
                 ast.decls.len(),
                 ast.written_refs.len(),
+                ast.symbols().len(),
                 fe.sm.file_count(),
                 fe.diags.error_count(),
                 fe.diags.warning_count(),
@@ -49,11 +50,9 @@ fn designator_failures_preserve_finished_unit() {
         let template = ast.spec_info(specialization).expect("existing specialization").1.template;
         assert_eq!(ast.decls.get(template).kind(), DeclKind::FunctionTemplate);
         assert!(lookup("api::f").unwrap().contains(&ast.first(template)));
-        assert!(matches!(lookup("api::f<long>(long)"), Err(DesignatorError::NotFound { .. })));
-        assert!(matches!(
-            lookup("api::g(int) trailing"),
-            Err(DesignatorError::InvalidDesignator { .. })
-        ));
+        assert_eq!(lookup("api::f<long>(long)"), Err(DesignatorError::NotFound));
+        assert_eq!(lookup("api::g(int) trailing"), Err(DesignatorError::InvalidDesignator));
+        assert_eq!(lookup("api::missing_query_symbol"), Err(DesignatorError::NotFound));
         assert_eq!(lookup("::api::g(int)").unwrap(), vec![definition]);
         assert_eq!(state(), before);
     })

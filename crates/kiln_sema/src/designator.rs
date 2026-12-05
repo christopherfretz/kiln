@@ -5,9 +5,11 @@ use kiln_ast::ids::{DeclId, QualType};
 use kiln_ast::lookup::LookupFlags;
 use kiln_ast::names::DeclName;
 use kiln_ast::types::{ArgView, TemplateArg};
+use kiln_diag::DiagEngine;
 
 use crate::Sema;
 use crate::declspec::{Chunk, Declarator, SpecialName};
+use crate::target::Target;
 
 /// Options for an end-of-translation-unit designator lookup.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -39,7 +41,42 @@ pub enum DesignatorError {
     ScratchSetup,
 }
 
-impl Sema<'_, '_> {
+impl<'a, 'sm> Sema<'a, 'sm> {
+    /// Starts a private designator query over a copy of a finished AST.
+    /// Its implicit declarations are already present.
+    pub fn for_designator(ast: kiln_ast::Ast, diags: &'a DiagEngine<'sm>, abi: Target) -> Self {
+        let names = [
+            "__int128_t",
+            "__uint128_t",
+            "__builtin_va_list",
+            "__size_t",
+            "__signed_size_t",
+            "__ptrdiff_t",
+        ];
+        let names = names.map(|name| ast.symbols().get(name).map(DeclName::ident));
+        let mut builtin_types = [None; 6];
+        for d in ast.decls.ids() {
+            let decl = ast.decls.get(d);
+            if decl.ctx() == Some(ast.tu)
+                && decl.has(DeclFlags::IMPLICIT)
+                && !decl.loc().is_valid()
+                && let Some(i) = names.iter().position(|&name| name == Some(decl.name()))
+            {
+                builtin_types[i] = decl.ty();
+            }
+        }
+        let [i, u, va_list, size, signed_size, ptrdiff] = builtin_types;
+        let types = abi.types.clone();
+        let mut s = Self::with_abi(ast, diags, abi, types);
+        s.int128_typedefs = [i, u];
+        s.va_list_type = va_list;
+        s.size_t_sugar = size.unwrap_or(s.size_t_sugar);
+        s.signed_size_t_sugar = signed_size.unwrap_or(s.signed_size_t_sugar);
+        s.ptrdiff_t_sugar = ptrdiff.unwrap_or(s.ptrdiff_t_sugar);
+        s.restore_module_lookup();
+        s
+    }
+
     /// Matches the parsed `d` in the nominated scope's redeclaration
     /// table. Declarations added while parsing the fragment do not
     /// participate in the result.
@@ -69,6 +106,9 @@ impl Sema<'_, '_> {
             let Some(entry) = self.module_visible_redecl_in(scope, entry) else { continue };
             let shadow = self.kind_of(entry) == DeclKind::UsingShadow;
             let target = self.ast.strip_shadow(entry);
+            if self.ast.is_block_scope_extern(target) {
+                continue;
+            }
             for matched in self.match_designator(target, d, arguments, original_len) {
                 if shadow {
                     if entry.index() as usize <= original_len && !shadows.contains(&entry) {
@@ -114,9 +154,12 @@ impl Sema<'_, '_> {
                 let ty = self.ast.types.canonical(ty);
                 Ok(self.ast.names.conversion(ty))
             }
-            Some(s @ (SpecialName::Constructor(_) | SpecialName::Destructor(_))) => {
+            Some(s @ (SpecialName::Constructor(name) | SpecialName::Destructor(name))) => {
                 if !kiln_ast::assoc::is_class_kind(self.kind_of(scope)) {
                     return Err(DesignatorError::InvalidQualifier);
+                }
+                if self.ast.decls.get(scope).name().as_ident() != Some(name) {
+                    return Err(DesignatorError::InvalidDesignator);
                 }
                 let ty = self.ast.types.record_type(self.ast.first(scope));
                 let name = match s {
@@ -148,19 +191,11 @@ impl Sema<'_, '_> {
         }
         let clause = !d.chunks.is_empty();
         let Some(arguments) = arguments else {
-            if !clause || self.designator_signature_matches(target, d) {
+            if !clause
+                || kind != DeclKind::FunctionTemplate
+                    && self.designator_signature_matches(target, d)
+            {
                 return vec![target];
-            }
-            if kind == DeclKind::FunctionTemplate {
-                return self
-                    .ast
-                    .templates
-                    .specs_of(target)
-                    .iter()
-                    .copied()
-                    .filter(|&spec| existing(spec) && self.designator_signature_matches(spec, d))
-                    .map(|spec| self.ast.first(spec))
-                    .collect();
             }
             return Vec::new();
         };

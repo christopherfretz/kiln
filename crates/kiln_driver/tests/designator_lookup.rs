@@ -57,7 +57,9 @@ fn member_and_operator_declarator_ids() {
            void m(I) &&;
            int operator()(I) const;
            explicit operator I() const;
+           void object(this S&, int);
          };
+         using Alias = S;
          int operator+(S, S);
          int operator\"\"_size(unsigned long long);
          }",
@@ -72,6 +74,7 @@ fn member_and_operator_declarator_ids() {
                 ("n::S::m(I) &&", DeclKind::CXXMethod),
                 ("n::S::operator()(I) const", DeclKind::CXXMethod),
                 ("n::S::operator I() const", DeclKind::CXXConversion),
+                ("n::S::object(this S&, int)", DeclKind::CXXMethod),
                 ("n::operator+(S, S)", DeclKind::Function),
                 ("n::operator\"\"_size(unsigned long long)", DeclKind::Function),
             ] {
@@ -79,8 +82,135 @@ fn member_and_operator_declarator_ids() {
                 assert_eq!(decls.len(), 1, "{name}");
                 assert_eq!(tu.ast.decls.get(decls[0]).kind(), kind, "{name}");
             }
+            assert_eq!(lookup("n::Alias::S(int)").unwrap(), constructors[1..]);
+            assert_eq!(lookup("n::Alias::~S()").unwrap(), lookup("n::S::~S()").unwrap());
+            assert!(lookup("n::Alias::Alias()").is_err());
+            assert_eq!(lookup("n::S::~Wrong()"), Err(DesignatorError::InvalidDesignator));
+            assert_eq!(lookup("n::Alias::~Alias()"), Err(DesignatorError::InvalidDesignator));
+            assert_eq!(lookup("n::S::object(S&, int)"), Err(DesignatorError::NotFound));
         },
     );
+}
+
+#[test]
+fn terminal_template_ids_select_existing_specializations() {
+    parse(
+        "namespace n {
+           template<class T> int only(T);
+           template<> int only<int>(int);
+           int mixed(int);
+           template<class T> int mixed(T);
+           template<> int mixed<int>(int);
+           template<class T> int same(int);
+           template<class T = int> struct Box;
+           template<> struct Box<int> { void member(int); };
+           template<class T> struct Box<T*> { void pointer_member(); };
+           Box<long*> object;
+           template<class T = int> inline int var = 0;
+           template<> inline int var<int> = 1;
+         }",
+        |tu| {
+            let lookup = |name| designator_lookup(tu, name, DesignatorOptions::default());
+            let only = lookup("n::only<int>").unwrap();
+            assert_eq!(only.len(), 1);
+            for spelling in ["n::only<int>(int)", "n::only<>(int)", "n::template only<int>"] {
+                assert_eq!(lookup(spelling).unwrap(), only, "{spelling}");
+            }
+            for spelling in ["n::only(int)", "n::same(int)", "n::only<long>"] {
+                assert_eq!(lookup(spelling), Err(DesignatorError::NotFound), "{spelling}");
+            }
+            assert_eq!(lookup("n::mixed(int)").unwrap().len(), 1);
+            assert_ne!(lookup("n::mixed(int)").unwrap(), lookup("n::mixed<int>(int)").unwrap());
+            for (spelling, kind) in [
+                ("n::Box", DeclKind::ClassTemplate),
+                ("n::Box<int>::member(int)", DeclKind::CXXMethod),
+                ("n::Box<long*>::pointer_member()", DeclKind::CXXMethod),
+                ("n::var", DeclKind::VarTemplate),
+            ] {
+                let ids = lookup(spelling).unwrap_or_else(|e| panic!("{spelling}: {e:?}"));
+                assert_eq!(ids.len(), 1, "{spelling}");
+                assert_eq!(tu.ast.decls.get(ids[0]).kind(), kind, "{spelling}");
+            }
+            for (spelling, primary) in
+                [("n::Box<int>", "n::Box"), ("n::Box<long*>", "n::Box"), ("n::var<int>", "n::var")]
+            {
+                let ids = lookup(spelling).unwrap_or_else(|e| panic!("{spelling}: {e:?}"));
+                assert_eq!(ids.len(), 1, "{spelling}");
+                let (_, spec) = tu.ast.spec_info(ids[0]).expect("registered specialization");
+                assert_eq!(lookup(primary).unwrap(), vec![tu.ast.first(spec.template)]);
+            }
+            assert_eq!(lookup("n::Box<>").unwrap(), lookup("n::Box<int>").unwrap());
+            assert_eq!(lookup("n::var<>").unwrap(), lookup("n::var<int>").unwrap());
+            for spelling in ["n::Box<short>", "n::var<short>", "n::Box<char*>::pointer_member()"] {
+                assert_eq!(lookup(spelling), Err(DesignatorError::NotFound), "{spelling}");
+            }
+        },
+    );
+}
+
+#[test]
+fn declaration_types_reuse_builtins_and_preserve_nested_noexcept() {
+    parse(
+        "namespace n {
+           void va(__builtin_va_list);
+           void integer(__type_pack_element<1, short, __int128_t>);
+           void callback(void (*)());
+           void callback(void (*)() noexcept);
+         }",
+        |tu| {
+            let lookup = |name| designator_lookup(tu, name, DesignatorOptions::default());
+            for (bare, typed) in [
+                ("n::va", "n::va(__builtin_va_list)"),
+                ("n::integer", "n::integer(__type_pack_element<1, short, __int128_t>)"),
+            ] {
+                assert_eq!(lookup(typed).unwrap(), lookup(bare).unwrap(), "{typed}");
+            }
+            let callbacks = lookup("n::callback").unwrap();
+            assert_eq!(callbacks.len(), 2);
+            assert_eq!(lookup("n::callback(void (*)())").unwrap(), callbacks[..1]);
+            assert_eq!(lookup("n::callback(void (*)() noexcept)").unwrap(), callbacks[1..]);
+        },
+    );
+}
+
+#[test]
+fn query_uses_the_importing_units_module_visibility() {
+    use std::path::Path;
+    use std::process::Command;
+
+    let dir = scratch::scratch("designator-module");
+    std::fs::write(
+        dir.join("m.cppm"),
+        "export module m;
+         export namespace n { struct S {}; int available(S); }
+         namespace n { int available(int); int hidden(); }",
+    )
+    .unwrap();
+    let kiln = Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++");
+    let output = Command::new(kiln)
+        .current_dir(&dir)
+        .args(["-std=c++20", "--precompile", "m.cppm", "-o", "m.pcm"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let input = dir.join("use.cpp");
+    std::fs::write(&input, "import m;").unwrap();
+    let args = [
+        "-std=c++20".to_owned(),
+        "-fsyntax-only".to_owned(),
+        format!("-fmodule-file=m={}", dir.join("m.pcm").display()),
+        input.display().to_string(),
+    ];
+    let report = run_front_end("kiln++", &args, FrontEndOptions::default(), |tu| {
+        let lookup = |name| designator_lookup(tu, name, DesignatorOptions::default());
+        let bare = lookup("n::available").unwrap();
+        assert_eq!(bare.len(), 1);
+        assert_eq!(lookup("n::available(S)").unwrap(), bare);
+        assert_eq!(lookup("n::available(int)"), Err(DesignatorError::NotFound));
+        assert_eq!(lookup("n::hidden()"), Err(DesignatorError::NotFound));
+    })
+    .unwrap();
+    assert_eq!((report.errors, report.value), (0, Some(())), "{:?}", report.first_error);
 }
 
 #[test]
@@ -106,6 +236,32 @@ fn inline_sibling_ambiguity_and_hidden_friend_policy() {
             assert_eq!(lookup("n::visible(S)").unwrap().len(), 1);
             let include = DesignatorOptions { include_hidden_friends: true };
             assert_eq!(designator_lookup(tu, "n::hidden(S)", include).unwrap().len(), 1);
+        },
+    );
+}
+
+#[test]
+fn terminal_lookup_requires_a_declaration_in_the_nominated_scope() {
+    parse(
+        "int global(int);
+         namespace a { int f(int); struct Base { static void inherited(); }; }
+         namespace b {
+           using namespace a;
+           struct Derived : a::Base {};
+           void block() { extern int local(int); }
+         }",
+        |tu| {
+            let lookup = |name| designator_lookup(tu, name, DesignatorOptions::default());
+            assert_eq!(lookup("::global(int)").unwrap(), lookup("::global").unwrap());
+            assert_eq!(lookup("global(int)"), Err(DesignatorError::InvalidDesignator));
+            assert!(lookup("a::f(int)").is_ok());
+            assert_eq!(lookup("b::f(int)"), Err(DesignatorError::NotFound));
+            assert_eq!(lookup("b::Derived::inherited()"), Err(DesignatorError::NotFound));
+            let include = DesignatorOptions { include_hidden_friends: true };
+            assert_eq!(
+                designator_lookup(tu, "b::local(int)", include),
+                Err(DesignatorError::NotFound)
+            );
         },
     );
 }

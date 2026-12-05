@@ -49,14 +49,18 @@ pub fn designator_lookup(
     let file = sm
         .add_virtual("<designator>", format!("{text}\n"))
         .map_err(|_| DesignatorError::ScratchSetup)?;
-    let diags = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+    let diag_options =
+        DiagOptions { clang_compat: parse_options.clang_compat, ..Default::default() };
+    let diags = DiagEngine::new(&sm, &diag_options, MemorySink::new());
     let mut pp_options = PpOptions::new(parse_options.std);
     pp_options.char8 = parse_options.char8;
+    pp_options.gnu = parse_options.gnu;
+    pp_options.clang19_escapes = parse_options.clang_compat < 22;
     pp_options.reflection = parse_options.reflection;
     let pp = Preprocessor::new(&sm, &diags, &symbols, pp_options);
     let src =
         TokenSource::from_fragment(pp, &diags, file).ok_or(DesignatorError::InvalidDesignator)?;
-    let mut sema = Sema::for_target(ast, &diags, target.clone());
+    let mut sema = Sema::for_designator(ast, &diags, target.clone());
     let opts = ParseOptions {
         written_refs: false,
         written_ref_keys: false,
@@ -81,7 +85,6 @@ impl Parser<'_, '_> {
         &mut self,
     ) -> Result<(Declarator, Option<Vec<TemplateArg>>), DesignatorError> {
         let mut d = Declarator::new(DeclaratorContext::File, self.loc());
-        let last = self.last_qualifier_name();
         let saved = self.s.set_entering_context(true);
         let qualifier = self.parse_nested_name_nns();
         self.s.set_entering_context(saved);
@@ -91,6 +94,10 @@ impl Parser<'_, '_> {
         d.qualifier = Some(q.ctx);
         d.qualifier_nns = Some(q.nns);
 
+        if self.at_kw(crate::keywords::Kw::Template) {
+            self.bump();
+            d.template_kw = true;
+        }
         let special = self.at(Punct::Tilde) || self.at_kw(crate::keywords::Kw::Operator);
         let mut entered = 0;
         if special {
@@ -99,8 +106,7 @@ impl Parser<'_, '_> {
         } else if let Some(name) = self.ident() {
             let loc = self.bump().span.lo;
             let class = self.s.ast.decls.get(q.ctx);
-            if kiln_ast::assoc::is_class_kind(class.kind())
-                && (class.name().as_ident() == Some(name) || last == Some(name))
+            if kiln_ast::assoc::is_class_kind(class.kind()) && class.name().as_ident() == Some(name)
             {
                 d.special = Some((SpecialName::Constructor(name), loc));
             } else {
@@ -127,6 +133,9 @@ impl Parser<'_, '_> {
             let (args, _, _) =
                 self.parse_template_arg_list().ok_or(DesignatorError::InvalidDesignator)?;
             arguments = Some(args);
+        }
+        if d.template_kw && arguments.is_none() {
+            return Err(DesignatorError::InvalidDesignator);
         }
         if !special {
             *entered = self.s.act_on_enter_declarator_suffix_scope(d);

@@ -1630,7 +1630,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
     /// `long double` format, [`target::target_for_types`]).
     pub fn new(ast: Ast, diags: &'a DiagEngine<'sm>, target: TargetTypes) -> Self {
         let abi = target::target_for_types(&target);
-        Self::with_abi(ast, diags, abi, target)
+        Self::with_fresh_ast(ast, diags, abi, target)
     }
 
     /// The translation unit is C ([`Sema::c`] is set).
@@ -1646,24 +1646,33 @@ impl<'a, 'sm> Sema<'a, 'sm> {
     /// A `Sema` over `ast` reporting to `diags` for `abi`.
     pub fn for_target(ast: Ast, diags: &'a DiagEngine<'sm>, abi: Target) -> Self {
         let types = abi.types.clone();
-        Self::with_abi(ast, diags, abi, types)
+        Self::with_fresh_ast(ast, diags, abi, types)
     }
 
-    // One line per `Sema` field; the struct literal grows with every WP and
-    // is not control flow (follow-up: derive `Default` for the state groups).
-    #[allow(clippy::too_many_lines)]
-    fn with_abi(
+    fn with_fresh_ast(
         mut ast: Ast,
         diags: &'a DiagEngine<'sm>,
         abi: Target,
         target: TargetTypes,
     ) -> Self {
-        let tu = ast.tu;
         templ::builtins::declare_builtin_templates(&mut ast);
         let int128_typedefs = builtins::declare_int128_typedefs(&mut ast, &target);
+        let mut s = Self::with_abi(ast, diags, abi, target);
+        s.int128_typedefs = int128_typedefs;
+        s.declare_size_t_sugar();
+        s.declare_builtin_va_list();
+        s.declare_sve_typedefs();
+        s
+    }
+
+    // One line per `Sema` field; the struct literal grows with every WP and
+    // is not control flow (follow-up: derive `Default` for the state groups).
+    #[allow(clippy::too_many_lines)]
+    fn with_abi(ast: Ast, diags: &'a DiagEngine<'sm>, abi: Target, target: TargetTypes) -> Self {
+        let tu = ast.tu;
         let size_t = QualType::unqual(target.size_t);
         let ptrdiff_t = QualType::unqual(target.ptrdiff_t);
-        let mut s = Sema {
+        Sema {
             ast,
             diags,
             target,
@@ -1832,7 +1841,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             pending_alias_vla: None,
             reverse_using_shadows: false,
             va_list_type: None,
-            int128_typedefs,
+            int128_typedefs: [None; 2],
             ext_vector_typedefs: Vec::new(),
             splice_fast: 0,
             typeid_operands: Vec::new(),
@@ -1988,11 +1997,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             modules: modules::ModSema::default(),
             bmi: bmi_ast::BmiState::default(),
             declspec_nulls: Vec::new(),
-        };
-        s.declare_size_t_sugar();
-        s.declare_builtin_va_list();
-        s.declare_sve_typedefs();
-        s
+        }
     }
 
     /// The AST, mutably.

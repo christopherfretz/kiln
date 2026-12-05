@@ -1963,18 +1963,26 @@ available only to ADL, and defaults to false.
 
 A bare name may designate an overload set. A parameter clause matches
 adjusted canonical parameter types, with top-level cv removed, and also
-matches variadic status and member cv/ref qualifiers. It identifies one
-declaration, with ambiguity reported as an error. Results that are not
+matches variadic status, explicit object parameters and member cv/ref
+qualifiers. It identifies one declaration, with ambiguity reported as an
+error. Results that are not
 an overload set are ambiguous without a clause as well, including same
 signatures in distinct inline namespaces. A bare template name can
-designate its template declaration. A terminal template-id designates an
-existing specialization. A specialization made only while answering a
-query cannot appear in the result.
+designate its template declaration. A name with a parameter clause and
+no template argument list selects a non-template function. To select an
+existing function template specialization with a clause, use a terminal
+template-id, such as `n::f<int>(int)` or `n::f<>(int)`. Without a clause,
+the supplied arguments and template defaults must identify the
+specialization. Class and variable template-ids can also designate
+existing specializations. A specialization made only while answering
+a query cannot appear in the result.
 
 The query returns `DesignatorError` for malformed input, a qualifier
 that cannot resolve, no matching declaration, a using-only result,
 ambiguity, or failure to construct the private parsing context. The
 original TU's AST, source manager and diagnostics are unchanged.
+Lookup uses the finished unit's module visibility, including names
+made visible through imports.
 The parser uses a snapshot copy of the AST and source manager per
 query, with time and temporary memory proportional to the copied state.
 

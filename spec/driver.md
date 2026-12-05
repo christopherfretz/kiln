@@ -1800,6 +1800,11 @@ is dropped, whenever a parse happened (errors or not, a fatal error
 included). `FrontEnd`, `FrontEndError`, `JobConfig` are
 `#[non_exhaustive]`.
 
+`kiln_driver::designator_lookup(frontend, text, options)` queries a C++
+qualified declarator-id in a finished `FrontEnd` and returns canonical
+declaration IDs (spec/ast.md §4.3.1, "Designator lookup on the finished
+unit").
+
 One code path with the executable. The command line goes through the
 same argument parser and the same stages as `kiln -fsyntax-only`, the
 functions `run_as` / `run_jobs` call (`lib.rs`): `command_line_checks`,
