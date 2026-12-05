@@ -318,7 +318,9 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// (reflection-carried aligned-typedef layout on spliced types and injected
 /// fields) and `MetaState::info_values` (transient scratch for encoded
 /// `info` vector results).
-pub(crate) const FORMAT_VERSION: u32 = 251;
+/// version 252 (WP-4501) adds `PpRecord::image_by_file`, rebuilt on
+/// restore from the declaration image records.
+pub(crate) const FORMAT_VERSION: u32 = 252;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
