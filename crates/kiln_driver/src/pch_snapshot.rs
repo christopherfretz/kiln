@@ -495,6 +495,10 @@ pub(crate) const WORKING_DIRECTORY: &str = "working directory";
 const CLOSURE_NUMBERING: &str = "Itanium closure numbering";
 const CLOSURE_NUMBERING_POLICY: &str = "6";
 
+/// The producer recorded member-pointer class type patterns (WP-4282).
+const WRITTEN_TYPE_PATTERNS: &str = "written type patterns";
+const WRITTEN_TYPE_PATTERNS_POLICY: &str = "member-pointer class types";
+
 /// [`identity`] and the search list it describes.
 fn identity_and_list(
     args: &Args,
@@ -507,6 +511,7 @@ fn identity_and_list(
     // WP-4050 and WP-4107 change stored numbers without changing the AST schema.
     // Two builds without a commit in their identity can share the same version.
     add(CLOSURE_NUMBERING, CLOSURE_NUMBERING_POLICY.to_owned());
+    add(WRITTEN_TYPE_PATTERNS, WRITTEN_TYPE_PATTERNS_POLICY.to_owned());
     add("kiln build", format!("kiln {} {}", bmi::KILN_VERSION, bmi::kiln_sha()));
     // The job's working directory (spec/driver.md "Working directory").
     add(WORKING_DIRECTORY, args.work_dir.current().unwrap_or_default().display().to_string());
@@ -1024,6 +1029,9 @@ fn snapshot_head(
     let id: Vec<(String, String)> = r.get().map_err(decode)?;
     if component(&id, CLOSURE_NUMBERING) != Some(CLOSURE_NUMBERING_POLICY) {
         return Err((Refusal::configuration("Itanium closure numbering differs"), false));
+    }
+    if component(&id, WRITTEN_TYPE_PATTERNS) != Some(WRITTEN_TYPE_PATTERNS_POLICY) {
+        return Err((Refusal::configuration("written type patterns differ"), false));
     }
     let lookups: kiln_pp::LookupLog = r.get().map_err(decode)?;
     // WP-1396: a damaged log is a section that cannot be read (`-v`

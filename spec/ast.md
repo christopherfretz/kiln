@@ -7450,7 +7450,11 @@ in the keyed table, under its `PartialMatch` key (§18.14).
   with the substituted nested-name-specifier's components, and each
   gets a row naming its class or namespace (`T::inner::value`: `inner`
   names `A::inner`). A component still dependent is left to a later
-  instantiation.
+  instantiation. A pointer-to-member declarator's class type
+  (`int T::X::*`) uses its terminal qualifier's written location and
+  links that qualifier's `Nns` entry to the class type's pattern node.
+  Substitution of the class type records the lookup through that entry,
+  including in a key scope or as a miss under the ordinary failure rules.
 - **Types.** `Substituter::ty_node`'s `DependentName` branch (a
   `typename T::x`, a dependent class template name used as a
   placeholder) and its `DependentTemplateSpecialization` branch

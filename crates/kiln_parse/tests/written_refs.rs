@@ -7193,6 +7193,83 @@ template<class T> P<typename T::Z, typename T::Z, typename T::Z> f() { return {}
     }
 }
 
+/// A lost link for a member-pointer class type fails closed at the
+/// qualifier, even when the same type has another written occurrence.
+#[test]
+fn member_pointer_qualifier_reports_missing_link() {
+    use kiln_ast::written_refs::PatternNode;
+    use kiln_lex::Std;
+    use kiln_parse::{continue_preprocessed, parse_prefix};
+    use kiln_pp::{PpOptions, Preprocessor};
+
+    let pattern = "\
+template<class A, class B> struct P {};
+struct S { struct X {}; };
+template<class T> P<int T::X::*, int T::X::*> f() { return {}; }
+";
+    let pp_opts = |header| {
+        let mut opts = PpOptions::new(Std::Cxx20);
+        opts.parser_pragmas = true;
+        opts.main_is_header = header;
+        opts
+    };
+    for keys in [false, true] {
+        let sm = SourceManager::new();
+        let interner = Arc::new(Interner::new());
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let target = Target::for_arch(Arch::X86_64);
+        let opts =
+            ParseOptions { written_refs: true, written_ref_keys: keys, ..ParseOptions::default() };
+        let file = sm.add_virtual("def.h", pattern.to_owned()).expect("location space");
+        let mut pp = Preprocessor::new(&sm, &engine, &interner, pp_opts(true));
+        pp.enter_main_file(file);
+        let mut prefix = parse_prefix(
+            pp,
+            Arc::clone(&interner),
+            &engine,
+            target.clone(),
+            &opts,
+            ConstexprLimits::default(),
+        );
+        prefix.ready.expect("prefix at rest");
+        let at = (3, 28);
+        let refs = &mut prefix.sema.ast.written_refs;
+        let missing = entry_at(refs, &sm, at);
+        let (node, _) = refs
+            .pattern_nodes()
+            .find(|(node, entry)| matches!(node, PatternNode::Type(..)) && *entry == missing)
+            .expect("the member-pointer class type link");
+        refs.forget_pattern_node(node, missing);
+
+        let file = sm
+            .add_virtual("inst.cpp", "auto value = f<S>();\n".to_owned())
+            .expect("location space");
+        let mut pp = Preprocessor::new(&sm, &engine, &interner, pp_opts(false));
+        pp.enter_main_file(file);
+        let (tu, _) = continue_preprocessed(prefix.sema, pp, &target, &opts);
+        assert_eq!(engine.error_count(), 0);
+        let ast = &tu.ast;
+        let refs = &ast.written_refs;
+        assert!(refs.specs_of(missing).next().is_none());
+        let surviving = entry_at(refs, &sm, (3, 41));
+        let rows: Vec<_> = refs.specs_of(surviving).map(|(_, row)| row).collect();
+        let [row] = rows.as_slice() else { panic!("expected one surviving row, got {rows:?}") };
+        let entity = row.entity.expect("the resolved S::X");
+        assert_eq!(line_col(&sm, ast.decls.get(entity).loc()), (2, 19));
+        let (_, spec) = ast.spec_info(row.spec).expect("the formed specialization");
+        let mut owners: Vec<_> = refs
+            .spec_misses()
+            .iter()
+            .map(|miss| {
+                assert_eq!(line_col(&sm, miss.at), at);
+                miss.spec
+            })
+            .collect();
+        owners.sort_unstable();
+        assert_eq!(owners, [spec.template, row.spec]);
+    }
+}
+
 /// Overload resolution in the rebuild resolves the free-function name
 /// on the written pattern as well as its current-instantiation arguments.
 #[test]
@@ -8627,6 +8704,14 @@ fn parse_written_refs_keys_parity(name: &str, src: &str) -> (kiln_ast::Ast, Sour
         "{name}: specs() differed between keys off and keys on:\nOFF:\n{dump_off}\nON:\n{dump_on}"
     );
     (ast_on, sm_on, dump_on)
+}
+
+#[test]
+fn member_pointer_qualifier_specs_have_keys_parity() {
+    parse_written_refs_keys_parity(
+        "subst-member-pointer-qualifiers.cpp",
+        include_str!("../../../tests/conformance/written_refs/subst-member-pointer-qualifiers.cpp"),
+    );
 }
 
 /// WP-4146 (origin WP-3920, also fixes WP-3964): a lambda's constrained

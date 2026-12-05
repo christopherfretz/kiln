@@ -8,6 +8,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4282)
+
+- Written references record dependent class lookups in pointers to members
+  such as `int T::X::*`, including during alias substitution, partial
+  specialization matching, default arguments, and constraints.
+
 ### Fixed (WP-4479, WP-4480)
 
 - Written-reference keys capture the dependent lookups of concrete alias
