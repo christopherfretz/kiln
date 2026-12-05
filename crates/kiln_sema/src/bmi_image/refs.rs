@@ -946,7 +946,9 @@ impl Writer<'_, '_, '_> {
                     delegations.push(DelegRec {
                         kind: d.kind as u8,
                         template: self.ref_word(d.template)?,
-                        args: self.spec_arg_recs(d.args).ok()?,
+                        args: self
+                            .spec_arg_recs_with_holes(d.args, d.kind == SubstKind::Satisfaction)
+                            .ok()?,
                         extra: dextra,
                     });
                 }
@@ -978,7 +980,9 @@ impl Writer<'_, '_, '_> {
                     misses: t.subst_misses(id),
                     template: self.ref_word(k.template)?,
                     region_decl,
-                    args: self.spec_arg_recs(k.args).ok()?,
+                    args: self
+                        .spec_arg_recs_with_holes(k.args, k.kind == SubstKind::Satisfaction)
+                        .ok()?,
                     extra,
                     deduced,
                     rows: u32::try_from(recs.len()).ok()?,
@@ -1806,7 +1810,7 @@ fn decode_keys(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
         let (kind, outcome) = (r.u8()?, r.u8()?);
         let (unaccounted, foreign, misses) = (r.u16()?, r.u16()?, r.u16()?);
         let (template, region_decl) = (r.u32()?, r.u32()?);
-        let args = r.args()?;
+        let args = r.args_with_holes(kind == SubstKind::Satisfaction as u8)?;
         let extra = r.u32()?;
         let deduced = match r.u8()? {
             0 => None,
@@ -1829,7 +1833,7 @@ fn decode_keys(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
         for _ in 0..r.count(DELEG_BYTES)? {
             let dk = r.u8()?;
             let dt = r.u32()?;
-            let da = r.args()?;
+            let da = r.args_with_holes(dk == SubstKind::Satisfaction as u8)?;
             let de = r.u32()?;
             delegations.push(DelegRec { kind: dk, template: dt, args: da, extra: de });
         }
@@ -2265,17 +2269,18 @@ fn keys_ok(
         ArgRec::Template(d, 0) => (d as usize) < img.decls.len() && super::tttp::tname_rec(img, d),
         _ => false,
     };
-    let list_ok = |l: &[ArgRec]| {
+    let list_ok = |l: &[ArgRec], allow_holes: bool| {
         let mut k = 0;
         while k < l.len() {
             match l[k] {
                 ArgRec::Pack(n) => {
-                    let Some(elems) = l.get(k + 1..k + 1 + n as usize) else { return false };
+                    let Some(elems) = l[k + 1..].get(..n as usize) else { return false };
                     if !elems.iter().all(one_ok) {
                         return false;
                     }
                     k += 1 + n as usize;
                 }
+                ArgRec::Hole if allow_holes => k += 1,
                 ref a if one_ok(a) => k += 1,
                 _ => return false,
             }
@@ -2309,10 +2314,10 @@ fn keys_ok(
             }
             && word_ok(k.template)
             && (k.region_decl == NONE || word_ok(k.region_decl))
-            && list_ok(&k.args)
+            && list_ok(&k.args, kind == Some(SubstKind::Satisfaction))
             && if kind == Some(SubstKind::DefaultArg) { word_ok(k.extra) } else { k.extra == 0 }
             && match &k.deduced {
-                Some(l) => kind == Some(SubstKind::PartialMatch) && list_ok(l),
+                Some(l) => kind == Some(SubstKind::PartialMatch) && list_ok(l, false),
                 None => true,
             }
             && k.delegations.iter().all(|d| {
@@ -2321,7 +2326,7 @@ fn keys_ok(
                     dk,
                     Some(SubstKind::Alias | SubstKind::DefaultArg | SubstKind::Satisfaction)
                 ) && word_ok(d.template)
-                    && list_ok(&d.args)
+                    && list_ok(&d.args, dk == Some(SubstKind::Satisfaction))
                     && if dk == Some(SubstKind::DefaultArg) {
                         word_ok(d.extra)
                     } else {
@@ -2910,11 +2915,17 @@ impl Sema<'_, '_> {
                 let template = self.ast.first(dec(k.template)?);
                 let region_decl =
                     if k.region_decl == NONE { None } else { Some(dec(k.region_decl)?) };
-                let args = self.image_key_args(img, tys, cx.ids, &k.args)?;
+                let args = self.image_key_args(
+                    img,
+                    tys,
+                    cx.ids,
+                    &k.args,
+                    kind == SubstKind::Satisfaction,
+                )?;
                 let extra = match (kind, &k.deduced) {
                     (SubstKind::DefaultArg, _) => dec(k.extra)?.raw(),
                     (SubstKind::PartialMatch, Some(l)) => {
-                        self.image_key_args(img, tys, cx.ids, l)?.raw()
+                        self.image_key_args(img, tys, cx.ids, l, false)?.raw()
                     }
                     _ => 0,
                 };
@@ -2926,7 +2937,13 @@ impl Sema<'_, '_> {
                 for d in &k.delegations {
                     let dk = SubstKind::from_u8(d.kind)?;
                     let dt = self.ast.first(dec(d.template)?);
-                    let da = self.image_key_args(img, tys, cx.ids, &d.args)?;
+                    let da = self.image_key_args(
+                        img,
+                        tys,
+                        cx.ids,
+                        &d.args,
+                        dk == SubstKind::Satisfaction,
+                    )?;
                     let de = if dk == SubstKind::DefaultArg { dec(d.extra)?.raw() } else { 0 };
                     delegations.push(SubstDelegation {
                         kind: dk,
@@ -3000,19 +3017,20 @@ impl Sema<'_, '_> {
 
     /// The canonical argument list of image arguments `recs` (a pack's
     /// elements one pack); `None` for an argument the importer cannot
-    /// build.
+    /// build. An explicit hole in a Satisfaction identity is preserved.
     fn image_key_args(
         &mut self,
         img: &Image,
         tys: &mut Vec<QualType>,
         ids: &[DeclId],
         recs: &[ArgRec],
+        allow_holes: bool,
     ) -> Option<ArgListId> {
         let mut list = Vec::with_capacity(recs.len());
         let mut k = 0;
         while k < recs.len() {
             if let ArgRec::Pack(n) = recs[k] {
-                let elems = recs.get(k + 1..k + 1 + n as usize)?;
+                let elems = recs[k + 1..].get(..n as usize)?;
                 let mut v = Vec::with_capacity(elems.len());
                 for a in elems {
                     let ty = self.image_ty(img, tys, ids, a.q());
@@ -3023,6 +3041,14 @@ impl Sema<'_, '_> {
                 }
                 list.push(TemplateArg::pack(self.ast.types.arg_list(&v)));
                 k += 1 + n as usize;
+                continue;
+            }
+            if recs[k] == ArgRec::Hole {
+                if !allow_holes {
+                    return None;
+                }
+                list.push(TemplateArg::NULL);
+                k += 1;
                 continue;
             }
             let ty = self.image_ty(img, tys, ids, recs[k].q());
@@ -3409,6 +3435,111 @@ mod tests {
     }
 
     #[test]
+    fn partial_satisfaction_keys_and_delegations_round_trip() {
+        let mut img = with_table();
+        let table = table(&mut img);
+        let int = table.keys[0].args[0];
+        let kind = SubstKind::Satisfaction as u8;
+        let args = vec![int, ArgRec::Hole, ArgRec::Pack(1), int, ArgRec::Hole];
+        table.keys[0].kind = kind;
+        table.keys[0].args = args.clone();
+        let mut second = table.keys[0].clone();
+        second.args.swap(0, 1);
+        second.outcome = SubstOutcome::Unsatisfied as u8;
+        second.rows = 0;
+        table.keys.push(second);
+        table.keys[2].delegations[0] = DelegRec { kind, template: 7, args, extra: 0 };
+        assert_eq!(decode(&encode(&img)).as_ref(), Ok(&img));
+    }
+
+    #[test]
+    fn partial_satisfaction_identities_survive_ast_import() {
+        use kiln_abi::Target;
+        use kiln_ast::{Ast, types::TypeContext};
+        use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
+        use kiln_source::{SourceManager, symbol::Interner};
+        use std::sync::Arc;
+
+        let sm = SourceManager::new();
+        let main = sm.add_virtual("satisfaction.cppm", " ".into()).unwrap();
+        let diag = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let sema = || {
+            let target = Target::from_triple("x86_64-unknown-linux-gnu").unwrap();
+            let mut ast =
+                Ast::new(Arc::new(Interner::new()), TypeContext::new(target.types.clone()));
+            ast.written_refs.set_on(true);
+            ast.written_refs.set_keys_on(true);
+            Sema::for_target(ast, &diag, target)
+        };
+        let mut producer = sema();
+        let tu = producer.ast.tu;
+        let kind = SubstKind::Satisfaction;
+        let int = TemplateArg::ty(QualType::INT);
+        let hole = TemplateArg::NULL;
+        let partial = producer.ast.types.arg_list(&[int, hole, int]);
+        let full = producer.ast.types.arg_list(&[int, int, int]);
+        let delegation = SubstDelegation { kind, template: tu, args: partial, extra: 0 };
+        let t = &mut producer.ast.written_refs;
+        assert!(
+            t.commit_subst(kind, SubstOutcome::Unsatisfied, tu, partial, 0, &[], &[]).is_some()
+        );
+        assert!(
+            t.commit_subst_with_account(
+                kind,
+                SubstOutcome::Substituted,
+                tu,
+                full,
+                0,
+                &[],
+                &[],
+                SubstAccountCommit { delegations: &[delegation], ..SubstAccountCommit::default() }
+            )
+            .is_some()
+        );
+
+        let mut writer = Writer::new(&producer, main, false).unwrap();
+        assert_eq!(writer.spec_arg_recs(partial), Err(super::super::spec::ARG));
+        let mut refs = RefsRec::default();
+        writer.ref_keys(&[], &mut RefMemos::default(), &mut refs);
+        assert_eq!(refs.keys_left_out, [0, 0]);
+        writer.img.refs = Refs::Table(Box::new(refs));
+        (writer.img.files, writer.img.slocs) = writer.lt.into_inner().finish();
+
+        let mut consumer = sema();
+        consumer.load_module_image(
+            "satisfaction.pcm",
+            &encode(&writer.img),
+            &[main],
+            sm.loc(main, 0),
+            false,
+        );
+        assert_eq!(diag.error_count(), 0);
+        let tu = consumer.ast.tu;
+        let partial = consumer.ast.types.arg_list(&[int, hole, int]);
+        let full = consumer.ast.types.arg_list(&[int, int, int]);
+        let t = &consumer.ast.written_refs;
+        assert_eq!(t.subst_key_len(), 2);
+        let partial_id = t.subst_key_of(kind, tu, partial, 0).unwrap();
+        let full_id = t.subst_key_of(kind, tu, full, 0).unwrap();
+        assert_ne!(partial_id, full_id);
+        assert_eq!(
+            t.subst_delegations(full_id),
+            &[SubstDelegation { args: partial, ..delegation }]
+        );
+        assert_eq!(t.subst_delegation_key(t.subst_delegations(full_id)[0]), Some(partial_id));
+    }
+
+    #[test]
+    fn satisfaction_hole_tag_is_reserved_to_its_argument_lists() {
+        let bytes = [1, 0, 0, 0, 6, 0, 0, 0, 0];
+        assert_eq!(Rd(&bytes).args_with_holes(true), Ok(vec![ArgRec::Hole]));
+        assert!(Rd(&bytes).args().is_err());
+        let mut malformed = bytes;
+        malformed[5] = 1;
+        assert!(Rd(&malformed).args_with_holes(true).is_err());
+    }
+
+    #[test]
     fn declared_links_round_trip_and_validate() {
         let mut img = with_table();
         let t = table(&mut img);
@@ -3517,7 +3648,7 @@ mod tests {
     #[allow(clippy::too_many_lines, reason = "table of 63 corruption cases")]
     fn written_refs_section_is_validated() {
         type Corrupt = (&'static str, fn(&mut RefsRec));
-        let corrupt: [Corrupt; 73] = [
+        let corrupt: &[Corrupt] = &[
             ("qualifier after its entry", |t| t.entries[0].words[5] = 0),
             ("unknown role", |t| t.entries[0].role = 99),
             ("unknown lookup", |t| t.entries[1].how = 99),
@@ -3577,6 +3708,15 @@ mod tests {
                 t.keys[0].args[0] = ArgRec::Type(QRef { ty: 999_999, quals: 0 });
             }),
             ("key pack past its elements", |t| t.keys[1].args.truncate(2)),
+            ("a hole on an alias key", |t| t.keys[0].args[0] = ArgRec::Hole),
+            ("a hole inside a satisfaction key pack", |t| {
+                t.keys[1].kind = SubstKind::Satisfaction as u8;
+                t.keys[1].extra = 0;
+                t.keys[1].args[1] = ArgRec::Hole;
+            }),
+            ("a hole in the deduced arguments", |t| {
+                t.keys[2].deduced = Some(vec![ArgRec::Hole]);
+            }),
             ("default-argument parameter past the records", |t| t.keys[1].extra = 1000),
             ("parameter on an alias key", |t| t.keys[0].extra = 1),
             ("deduced list on an alias key", |t| t.keys[0].deduced = Some(Vec::new())),
@@ -3602,6 +3742,10 @@ mod tests {
             ("root expression argument past the sections", |t| {
                 t.keys[2].root[0] = SlotRec::Args(vec![ArgRec::Expr(0, false)]);
             }),
+            ("a hole in the root of a satisfaction key", |t| {
+                t.keys[0].kind = SubstKind::Satisfaction as u8;
+                t.keys[0].root[0] = SlotRec::Args(vec![ArgRec::Hole]);
+            }),
             // Account, regions, outer_bound and delegations (WP-4245).
             ("delegation of partial match kind", |t| {
                 t.keys[2].delegations[0].kind = SubstKind::PartialMatch as u8;
@@ -3611,6 +3755,19 @@ mod tests {
             }),
             ("delegation extra on alias", |t| {
                 t.keys[2].delegations[0].extra = 1;
+            }),
+            ("a hole in an alias delegation", |t| {
+                t.keys[2].delegations[0].args[0] = ArgRec::Hole;
+            }),
+            ("a parameter on a satisfaction key with a hole", |t| {
+                t.keys[0].kind = SubstKind::Satisfaction as u8;
+                t.keys[0].args = vec![ArgRec::Hole];
+                t.keys[0].extra = 1;
+            }),
+            ("a hole inside a satisfaction delegation pack", |t| {
+                let d = &mut t.keys[2].delegations[0];
+                d.kind = SubstKind::Satisfaction as u8;
+                d.args = vec![ArgRec::Pack(1), ArgRec::Hole];
             }),
             ("not_reached entry out of range", |t| {
                 t.keys[2].not_reached[0] = 99;

@@ -96,6 +96,16 @@ impl Writer<'_, '_, '_> {
     /// `list`: an argument pack as [`ArgRec::Pack`] followed by its
     /// elements (WP-1344, `_List<unsigned char, ...>`).
     pub(super) fn spec_arg_recs(&mut self, list: kiln_ast::ArgListId) -> W<Vec<ArgRec>> {
+        self.spec_arg_recs_with_holes(list, false)
+    }
+
+    /// Converted arguments, allowing a failed top-level parameter slot
+    /// only in Satisfaction key and delegation identities.
+    pub(super) fn spec_arg_recs_with_holes(
+        &mut self,
+        list: kiln_ast::ArgListId,
+        allow_holes: bool,
+    ) -> W<Vec<ArgRec>> {
         let args: Vec<TemplateArg> = self.s.ast.types.args(list).to_vec();
         let mut out = Vec::with_capacity(args.len());
         for a in args {
@@ -105,6 +115,8 @@ impl Writer<'_, '_, '_> {
                 for x in elems {
                     out.push(self.arg_rec(x)?);
                 }
+            } else if allow_holes && a == TemplateArg::NULL {
+                out.push(ArgRec::Hole);
             } else {
                 out.push(self.arg_rec(a)?);
             }
@@ -660,8 +672,10 @@ impl Sema<'_, '_> {
                 TemplateArg::value(ty, c)
             }
             ArgRec::Expr(i, p) => self.image_expr_arg(i, p),
-            // Built by `image_targ`, which has the records.
-            ArgRec::Template(..) | ArgRec::DepTemplate(..) | ArgRec::Pack(_) => TemplateArg::NULL,
+            // Templates and packs are built by callers with context.
+            ArgRec::Template(..) | ArgRec::DepTemplate(..) | ArgRec::Pack(_) | ArgRec::Hole => {
+                TemplateArg::NULL
+            }
         }
     }
 

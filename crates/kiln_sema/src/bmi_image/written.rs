@@ -375,7 +375,7 @@ pub(super) fn written_arg_rec_ok(img: &Image, a: &ArgRec, qref_ok: &dyn Fn(QRef)
         ArgRec::DepTemplate(t, _) => {
             qref_ok(QRef { ty: t, quals: 0 }) && super::tttp::dep_tname_ty(img, t)
         }
-        ArgRec::Pack(_) => false,
+        ArgRec::Pack(_) | ArgRec::Hole => false,
     }
 }
 
