@@ -1643,8 +1643,12 @@ subexpression of a dependent operand mangles as the expression it stands
 for (`h()` is `clL_Z1hiELi3EE` for `int h(int = 3)`). A braced list
 mangles its elements as written (clang `mangleInitListElements` on the
 syntactic form): the value- and default-member-initialized members the
-semantic form fills in are dropped, `A{}` is `tl1AE`. A new-expression
-with any initializer is `pi` (`il` when braced) with a constructor
+semantic form fills in are dropped, `A{}` is `tl1AE`. A designated
+initializer in a template expression uses the preserved syntactic list.
+It encodes each field (`di`), index (`dx`), or range (`dX`) in order
+before the initializer. Written braces have their own `il … E` encoding,
+so `.a.y = 3` and `.a = {.y = 3}` encode differently (WP-4552).
+A new-expression with any initializer is `pi` (`il` when braced) with a constructor
 call's arguments inlined, default arguments included, so a
 default-initialized class with its implicit constructor call is `new B`
 `nw_1BpiLi1ELi2EE` for `B(int = 1, int = 2)` and `new Q` `nw_1QpiE` for

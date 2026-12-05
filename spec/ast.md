@@ -12561,7 +12561,7 @@ kind. Unassigned per-kind bits are reserved. The masks classify these flags.
 | `CallExpr` | `ASSUME_IGNORED` | `MEMBER_SYNTAX`, `ADL` | `DEPENDENT_CALLEE_LOOKUP` |
 | `CXXOperatorCallExpr` | | `ADL` | |
 | `ImplicitCastExpr` | `PART_OF_EXPLICIT_CAST` | | |
-| `InitListExpr` | | `DESIGNATED` | |
+| `InitListExpr` | | | `DESIGNATED` |
 | `CXXConstructExpr`, `CXXTemporaryObjectExpr` | | `HAD_MULTIPLE_CANDIDATES` | |
 | `CXXNewExpr` | `GLOBAL`, `ARRAY_FORM`, `PASS_ALIGN` | | |
 | `CXXDeleteExpr` | `GLOBAL`, `ARRAY_FORM`, `ARRAY_AS_WRITTEN` | | |
@@ -12574,8 +12574,12 @@ incorporates conditional ABI evidence through the corresponding ABI accessor.
 For `DEPENDENT_CALLEE_LOOKUP`, use
 `kiln_abi::call_spelling_uses_dependent_lookup` with the encoding owner and
 Clang compatibility (spec/abi.md §8.16). An unknown owner keeps potentially
-significant spelling evidence. The operand roles for `a`, `b` and
-`aux` continue to describe how to read those fields.
+significant spelling evidence. `DESIGNATED` marks a semantic sublist
+opened by a designator without braces. When encoding a dependent
+expression, the ABI traversal takes the designators and explicit braces
+from the associated syntactic list (spec/abi.md §8.15, WP-4552).
+The operand roles for `a`, `b` and `aux` continue to describe how to
+read those fields.
 
 ### 20.2 Descriptors of the borrowed views
 

@@ -635,7 +635,7 @@ pub static EXPR_ROLES: [ExprRoles; ExprKind::IntegerPackExpr as usize + 1] = {
             EL,
             Role::Side("init_lists: expr::InitListExtra"),
             Z,
-            expr_flags!("DESIGNATED", 4, spelling_only),
+            expr_flags!("DESIGNATED", 4, conditional_abi),
         ),
         ex(X::ImplicitValueInitExpr, Z, Z, Z, &[]),
         ex(X::DesignatedInitExpr, E, Z, Z, &[]),
@@ -1364,6 +1364,10 @@ mod tests {
         assert_eq!(call.semantic, 0x4f);
         assert_eq!(call.spelling_only, 0x30);
         assert_eq!(call.conditional_abi, 0x80);
+        let init_list = expr_roles(ExprKind::InitListExpr).flag_roles;
+        assert_eq!(init_list.semantic, 0x0f);
+        assert_eq!(init_list.spelling_only, 0);
+        assert_eq!(init_list.conditional_abi, 0x10);
     }
 
     #[test]
