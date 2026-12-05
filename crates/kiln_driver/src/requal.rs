@@ -29,7 +29,9 @@ use kiln_source::{FileId, Loc, SourceManager, Span};
 use crate::placement::{is_live, placement_admissible, precedes_line_splice, source_instances};
 
 mod position;
+mod signature;
 use position::{Positions, contains};
+use signature::SignaturePositions;
 
 /// The finished unit and proposed namespace edits for exact-site spelling
 /// queries. All declaration, reference and location IDs belong to this unit.
@@ -44,6 +46,7 @@ pub struct RequalSession<'a, 'c> {
     qualifier_successors: OnceCell<Vec<Option<WrittenRefId>>>,
     qualified_declarator_ids: OnceCell<Positions<DeclId>>,
     qualified_friend_suffixes: OnceCell<Positions<FriendSuffix>>,
+    mangled_signature_positions: OnceCell<SignaturePositions>,
     boundary_tokens: RefCell<HashMap<Loc, Vec<Token>>>,
 }
 
@@ -76,6 +79,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             qualifier_successors: OnceCell::new(),
             qualified_declarator_ids: OnceCell::new(),
             qualified_friend_suffixes: OnceCell::new(),
+            mangled_signature_positions: OnceCell::new(),
             boundary_tokens: RefCell::new(HashMap::new()),
         }
     }
@@ -215,7 +219,8 @@ pub enum RequalReason {
     NoNameToken,
     /// The written name is part of a macro invocation.
     InsideMacroInvocation,
-    /// The name's lookup depends on template substitution.
+    /// Lookup depends on substitution or the edit can change the
+    /// mangling of a signature expression.
     DependentName,
     /// The name denotes an injected class name.
     InjectedClassName,
@@ -299,12 +304,28 @@ fn check_spelling(
 ) -> Result<Vec<Symbol>, RequalReason> {
     let path = check_row_spelling(session, id, replaced, target, rooted, declarative)?;
     let refs = &session.ast.written_refs;
-    if refs.get(id).role == RefRole::Nns {
+    let row = refs.get(id);
+    let terminal = session.written_terminal(id);
+    let head = refs.get(terminal);
+    if (replaced != 0 || rooted || !path.is_empty())
+        && !qualified_function_symbol_is_stable(session.ast, terminal, head)
+        && session
+            .mangled_signature_positions
+            .get_or_init(|| SignaturePositions::new(session.ast, session.sm))
+            .contains(session.sm, session.sm.expansion_loc(head.range.lo))
+    {
+        let written = written_name(session, id, row)?;
+        if rooted != written.rooted
+            || path.iter().chain(&written.qualifier[usize::from(replaced)..]).ne(&written.qualifier)
+        {
+            return Err(RequalReason::DependentName);
+        }
+    }
+    if row.role == RefRole::Nns {
         // A qualifier edit can keep its own binding and still spell a
         // template directive in a form GCC rejects. Apply the directive's
         // portability rule using the complete name and the same edit.
-        let terminal = session.written_terminal(id);
-        if refs.get(terminal).role == RefRole::SpecTarget
+        if head.role == RefRole::SpecTarget
             && matches!(
                 check_row_spelling(session, terminal, replaced, target, rooted, true),
                 Err(RequalReason::GccPortability)
@@ -314,6 +335,22 @@ fn check_spelling(
         }
     }
     Ok(path)
+}
+
+fn qualified_function_symbol_is_stable(ast: &Ast, id: WrittenRefId, row: &WrittenRef) -> bool {
+    // A resolved qualified reference to one ordinary function mangles
+    // by declaration. This proof does not apply to overloads, explicit
+    // template arguments or unqualified calls that can use ADL.
+    row.role == RefRole::Expr
+        && row.how == RefLookup::Qualified
+        && row.flags & (REF_DEPENDENT | REF_UNRESOLVED | REF_INEXACT) == 0
+        && row.extra_flags & REF_WOULD_BE_DEPENDENT == 0
+        && ast.written_refs.template_args(id).is_none()
+        && ast.written_refs.route_state(id) == RouteState::Complete
+        && ast.written_refs.routes(id).len() == 1
+        && row
+            .entity
+            .is_some_and(|d| ast.decls.get(d).kind().is_function() && ast.spec_info(d).is_none())
 }
 
 fn check_row_spelling(

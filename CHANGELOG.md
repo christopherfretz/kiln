@@ -96,6 +96,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   - Extended written-refs unit, PCH/BMI carriage, and conformance coverage. No
     PCH, BMI capsule, or BMI image format change.
 
+### Fixed (WP-4445)
+
+- Refuse qualifier edits that change the written spelling of a
+  dependent name in a signature. Its Itanium mangling can encode the
+  qualifier even when the edited lookup finds the same declaration.
+
 ### Fixed (WP-4447)
 
 - Use the written scope for qualifier edits in declared template
