@@ -8477,6 +8477,33 @@ impl Sema<'_, '_> {
         Some(CastKind::AddressSpaceConversion)
     }
 
+    /// Qualifier loss under similar levels is ill-formed. For incoherent
+    /// levels Clang builds the extension and lets the diagnostic's SFINAE
+    /// response reject a substitution. Reference casts supply the written
+    /// types here after computing the loss on their equivalent pointers.
+    fn check_reinterpret_qualifiers(
+        &mut self,
+        loss: conv::CastAway,
+        from: QualType,
+        to: QualType,
+        loc: Loc,
+    ) -> Result<(), ()> {
+        let id = match loss {
+            conv::CastAway::None => return Ok(()),
+            conv::CastAway::Similar | conv::CastAway::SimilarKind => {
+                DiagId::sema_bad_cast_qualifiers_away
+            }
+            conv::CastAway::Incoherent => DiagId::ext_bad_cxx_cast_qualifiers_away_incoherent,
+        };
+        self.emit(
+            self.diag(id, loc)
+                .arg(CastStyle::Reinterpret.select())
+                .arg(self.ty_arg(from))
+                .arg(self.ty_arg(to)),
+        );
+        if loss == conv::CastAway::Incoherent { Ok(()) } else { Err(()) }
+    }
+
     /// The `reinterpret_cast` part of cast `style` from `from` to `to`
     /// ([expr.reinterpret.cast]; clang `TryReinterpretCast`): the cast
     /// kind, `Ok(None)` when it does not apply (the caller reports the
@@ -8526,23 +8553,11 @@ impl Sema<'_, '_> {
             let Some(kind) = self.reinterpret_space(from, to, style) else {
                 return Ok(None);
             };
-            // [expr.reinterpret.cast]/2, [expr.const.cast]/8: not casting
-            // away constness at any level (clang `CastsAwayConstness`;
-            // between levels of different kinds clang only warns, an
-            // extension kiln accepts silently).
-            if style == CastStyle::Reinterpret
-                && matches!(
-                    conv::casts_away_constness(self, from, to),
-                    conv::CastAway::Similar | conv::CastAway::SimilarKind
-                )
-            {
-                let msg = self
-                    .diag(DiagId::sema_bad_cast_qualifiers_away, loc)
-                    .arg(style.select())
-                    .arg(self.ty_arg(from))
-                    .arg(self.ty_arg(to));
-                self.emit(msg);
-                return Err(());
+            // [expr.reinterpret.cast]/2, [expr.const.cast]/8. A C-style
+            // cast already permits a const_cast after reinterpretation.
+            if style == CastStyle::Reinterpret {
+                let loss = conv::casts_away_constness(self, from, to);
+                self.check_reinterpret_qualifiers(loss, from, to, loc)?;
             }
             return Ok(Some(kind));
         }
@@ -8558,19 +8573,9 @@ impl Sema<'_, '_> {
             if ff != tf {
                 return Ok(None);
             }
-            if style == CastStyle::Reinterpret
-                && matches!(
-                    conv::casts_away_constness(self, from, to),
-                    conv::CastAway::Similar | conv::CastAway::SimilarKind
-                )
-            {
-                let msg = self
-                    .diag(DiagId::sema_bad_cast_qualifiers_away, loc)
-                    .arg(style.select())
-                    .arg(self.ty_arg(from))
-                    .arg(self.ty_arg(to));
-                self.emit(msg);
-                return Err(());
+            if style == CastStyle::Reinterpret {
+                let loss = conv::casts_away_constness(self, from, to);
+                self.check_reinterpret_qualifiers(loss, from, to, loc)?;
             }
             return Ok(Some(CastKind::ReinterpretMemberPointer));
         }

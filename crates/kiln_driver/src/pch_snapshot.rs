@@ -310,7 +310,10 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// and captured source spellings for header-unit file ranges (WP-4194);
 /// `InstState::anon_window` (`AnonWindowGraph`: order-independent request
 /// graph for unnamed local class linkage-name suppression, WP-4263).
-pub(crate) const FORMAT_VERSION: u32 = 249;
+/// version 250 (batch51 on top of 249): diagnostics for pre-C++20
+/// pointer-to-member calls and casts that drop qualifiers through unrelated
+/// levels (WP-4112).
+pub(crate) const FORMAT_VERSION: u32 = 250;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

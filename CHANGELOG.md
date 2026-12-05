@@ -13,6 +13,14 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 - **WP-4439:** Local classes and their member functions inside an explicitly instantiated exported function template (or explicitly instantiated class template member function) are no longer treated as non-discardable strong definitions owned by the module unit (`Emit::enclosing_is_implicit_instantiation` now stops at enclosing functions, matching `governing_explicit_inst_compat` and `class_instantiation_kind`, and `Emit::is_implicit_instantiation` / `class_is_templated_or_instantiated` recognize instantiated local classes). Importers now emit local class member functions and vtables `linkonce_odr` on use so module + importer link cleanly across BMI kind-1, kind-2 replay, and kind-2 declaration images.
 - **WP-4440:** `Sema::match_function_spec_noted` and `Sema::match_function_spec_quiet` (`crates/kiln_sema/src/templ/funcs.rs`) now compare against `declared_fn_type(s)` instead of `ast.decls.get(s).ty()`, so `template auto rec<int>();` (and other deduced return placeholders) after prior implicit instantiation and return-type deduction matches the declared placeholder type (`auto ()`) instead of failing with `"could not match 'L ()' against 'auto ()'"`. No PCH or BMI format change.
 
+### Fixed (WP-4112)
+
+- Substitution rejects pre-C++20 pointer-to-member calls on rvalues
+  through `const &` and reinterpret casts that strip qualifiers through
+  unrelated levels, regardless of the warning mapping. Direct uses follow
+  Clang's extension diagnostics.
+- Bumps PCH snapshot `FORMAT_VERSION` to 250 (the new diagnostic ids); the
+  BMI capsule and BMI image formats are unchanged.
 ### Fixed (WP-4384)
 
 - ABI mangling of qualified names and types through a class with a dependent

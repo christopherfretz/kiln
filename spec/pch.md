@@ -128,7 +128,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 249)
+u32 FORMAT_VERSION                      little-endian (now 250)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -223,6 +223,10 @@ spellings on header-unit file ranges, and (WP-4263 Stage 2)
 tag sets, and deferred vtable requesters) so tag propagation continues
 identically across PCH boundaries
 (`reproducible::anon_window_tags_round_trip`).
+
+Version 250 (batch51) carries (WP-4112) the diagnostics for pre-C++20
+pointer-to-member calls on rvalues through `const &` and for casts that
+drop qualifiers through unrelated levels.
 
 ### SCHEMA_HASH and SHAPE_HASH
 
