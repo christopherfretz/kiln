@@ -3133,6 +3133,12 @@ instantiation unless stated.
   declaration of 'f' follows non-inline definition" at the name with a
   note at the definition; also for friends, function templates, qualified
   and block-scope redeclarations. Tests: dcl.fct.spec/inline-after-definition*.cpp.
+  The first inline declaration of a variable after its definition gets
+  the same error and note (WP-4559). The merge checks earlier declarations
+  for an inline specifier and notes the actual definition, including across
+  intervening `extern` declarations. A second definition also gets the
+  redefinition error. See `dcl.inline/inline-variable-after-definition.cpp`
+  and `dcl.inline/inline-variable-redeclaration.cpp`.
 - **`constinit` added after initialization** ([dcl.constinit]/1,
   `Sema::constinit_added_too_late`, WP-1834): a variable redeclaration
   (namespace or block scope, `extern` or not, a static data member's

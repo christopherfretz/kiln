@@ -291,17 +291,20 @@ impl Sema<'_, '_> {
                     let prev_def = prev_def.filter(|_| !redundant);
                     // The errors follow the attributes' warnings when the
                     // attributes are still checked (WP-1848).
-                    let mut tls = crate::subst_failed::Stash::default();
+                    let mut redecl_diags = crate::subst_failed::Stash::default();
                     if compatible {
                         // [dcl.stc]/4: one thread storage kind.
                         let n = sym_str(self, name);
-                        tls = self
+                        redecl_diags = self
                             .capturing(|s| {
+                                if spec.is_inline() && !explicit_member_spec {
+                                    s.diagnose_inline_var_after_definition(p, &n, loc);
+                                }
                                 s.check_tls_redecl(p, spec.tls(), prev_def.is_some(), loc, &n);
                             })
                             .1;
                         if prev_def.is_none() || spec_decl {
-                            self.hold_after_def(std::mem::take(&mut tls), false);
+                            self.hold_after_def(std::mem::take(&mut redecl_diags), false);
                         }
                     }
                     if compatible {
@@ -320,8 +323,8 @@ impl Sema<'_, '_> {
                                     .diag(DiagId::sema_redefinition, loc)
                                     .arg(sym_str(self, name));
                                 let msg = self.note_prev(msg, def, true);
-                                tls.push(msg);
-                                self.hold_after_def(std::mem::take(&mut tls), true);
+                                redecl_diags.push(msg);
+                                self.hold_after_def(std::mem::take(&mut redecl_diags), true);
                                 invalid = true;
                                 attr_prev = Some(p);
                             } else {
