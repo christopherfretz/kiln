@@ -976,6 +976,20 @@ impl Sema<'_, '_> {
             self.ast.exprs.lambdas.get_mut(id).mangling = m;
             return;
         }
+        // A requirement checked in a deferred noexcept-specifier has
+        // its own lexical body (WP-4478). Clang 22 leaves its closures
+        // unnumbered, so they consume no slot in the semantic parent's
+        // stream (WP-4503).
+        if self.clang_compat >= 22
+            && self.ast.decls.get(closure).has(DeclFlags::HAS_LEXICAL_CTX)
+            && self
+                .ast
+                .decls
+                .lexical_ctx(closure)
+                .is_some_and(|ctx| self.kind_of(ctx) == DeclKind::RequiresExprBody)
+        {
+            return;
+        }
         let n = self.lambdas.len();
         if n >= self.lambda_base + 2 {
             let outer = &mut self.lambdas[n - 2];
