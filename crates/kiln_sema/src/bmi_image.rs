@@ -123,7 +123,8 @@ use locs::{FileRec, LocTable, SlocRec};
 /// Version 145 (WP-4591) requires the converted array-bound template arguments.
 /// Version 146 (WP-4631) also requires converted vector bounds, `_BitInt`
 /// widths and address-space arguments.
-pub(crate) const IMAGE_VERSION: u32 = 146;
+/// Version 147 (WP-4632) requires vector-specific bound deduction types.
+pub(crate) const IMAGE_VERSION: u32 = 147;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

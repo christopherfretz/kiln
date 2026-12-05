@@ -1234,6 +1234,15 @@ fn dependent_extension_bounds_match_clang_19_and_22() {
     );
 }
 
+/// WP-4632: the bound alone supplies the NTTP type for each vector form.
+#[test]
+fn vector_bound_argument_types_match_clang_19_and_22() {
+    mangling_matches_both_oracles(
+        "../conformance/temp.deduct.type/vector-bound-argument-types-run.cpp",
+        14,
+    );
+}
+
 fn mangling_matches_both_oracles(name: &str, min_symbols: usize) {
     let file = corpus_dir().join(name);
     let src = std::fs::read_to_string(&file).expect("read mangling fixture");

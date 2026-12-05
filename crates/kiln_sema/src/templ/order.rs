@@ -165,8 +165,8 @@ impl Sema<'_, '_> {
         }
         let params: Vec<DeclId> =
             if ok { self.ast.lists.iter::<DeclId>(list.params).collect() } else { Vec::new() };
-        if ok && d.first_undeduced().is_some() && self.std >= kiln_lex::Std::Cxx17 {
-            self.deduce_partial_array_bound_types(&params, &mut d);
+        if ok && d.first_undeduced().is_some() {
+            ok = self.deduce_bound_types(&params, &mut d) == Tdk::Success;
         }
         ok &= d.first_undeduced().is_none();
         if ok {
@@ -303,24 +303,6 @@ impl Sema<'_, '_> {
             }
         }
         Some(deduced)
-    }
-
-    /// An otherwise undeduced type parameter can take `size_t` from a
-    /// non-type parameter's array bound ([temp.deduct.type]/14).
-    fn deduce_partial_array_bound_types(&self, params: &[DeclId], d: &mut DeducedArgs) {
-        let bounds = d.deferred_nttp_bounds.as_deref().unwrap_or_default();
-        for bound in bounds.iter().filter(|bound| bound.array) {
-            let Some(&param) = params.get(usize::from(bound.param)) else { continue };
-            let Some(ty) = self.ast.decls.get(param).ty() else { continue };
-            if let TypeView::CanonTemplateTypeParm { depth, index, pack: false } =
-                self.ast.types.canonical_view(ty)
-                && depth == u32::from(d.depth)
-                && let Some(arg) = d.args.get_mut(index as usize)
-                && matches!(arg.view(), ArgView::Null)
-            {
-                *arg = TemplateArg::ty(bound.ty);
-            }
-        }
     }
 
     /// [temp.spec.partial.match]/2, [temp.deduct.type]/17, /20, CWG 1558

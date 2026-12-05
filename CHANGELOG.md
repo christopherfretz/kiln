@@ -8,6 +8,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4632)
+
+- Deduce `unsigned int` from GNU vector bounds and `int` from extended
+  vector bounds when the bound supplies the type of a non-type template
+  parameter.
+
 ### Fixed (WP-4631)
 
 - Store deduced vector bounds, `_BitInt` widths and address-space

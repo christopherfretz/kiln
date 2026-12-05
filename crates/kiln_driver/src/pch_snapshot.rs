@@ -519,7 +519,7 @@ const PARTIAL_NTTP_TYPES_POLICY: &str = "1";
 /// The policy for deduced bound argument types. The identity key
 /// keeps the name used when the policy covered array bounds alone.
 const ARRAY_BOUND_ARGUMENT_TYPES: &str = "array bound argument types";
-const ARRAY_BOUND_ARGUMENT_TYPES_POLICY: &str = "2";
+const ARRAY_BOUND_ARGUMENT_TYPES_POLICY: &str = "3";
 
 /// [`identity`] and the search list it describes.
 fn identity_and_list(

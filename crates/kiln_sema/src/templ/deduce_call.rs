@@ -1275,6 +1275,10 @@ impl Sema<'_, '_> {
             f.diag = Some(diag);
             return Err(f);
         }
+        let r = self.deduce_bound_types(params, &mut d);
+        if r != Tdk::Success {
+            return Err(DeductionFailure::new(r, d));
+        }
         stat_step!("defaults");
         // §6.1 step 3: defaults, then completeness.
         let mut defaulted = false;
@@ -2803,18 +2807,9 @@ impl Sema<'_, '_> {
         OverloadArg::Set(OverloadSetArg { ule: e, addr, member_form })
     }
 
-    /// The type of the value deduced for a non-type parameter whose type
-    /// is the still undeduced type parameter `params[j]`: only an array
-    /// bound deduces such a value, and its type is `std::size_t`
-    /// ([temp.deduct.type]/20, its example `template<class T, T i> void
-    /// f(int (&)[i])`). Taken after every argument, so a deduction of `T`
-    /// from another argument wins (clang `DeducedFromArrayBound`). An
-    /// array bound gives the value `std::size_t` while `T` is undeduced
-    /// ([`Sema::deduce_array_bound`]); a value of another type came from a
-    /// template-id's argument (`A<N>` given `A<0>`), which before C++17
-    /// does not deduce `T` (from C++17 `deduce_nttp_type` has already
-    /// deduced it from that argument's type). A template-id argument of
-    /// type `std::size_t` is not told apart from a bound.
+    /// The legacy `size_t` fallback for an array bound. C++17 and later
+    /// also infer types from recorded bound deductions before processing
+    /// defaults ([`Self::deduce_bound_types`]).
     fn bound_value_type(
         &self,
         params: &[DeclId],

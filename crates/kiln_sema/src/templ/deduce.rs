@@ -9,6 +9,7 @@ use kiln_ast::expr::ExprKind;
 use kiln_ast::ids::{ArgListId, ListId};
 use kiln_ast::types::{
     ArgView, ExcSpec, ExprOperand, NoexceptValue, TemplateArg, TypeFlags, TypeKind, TypeView,
+    VectorKind,
 };
 use kiln_ast::{DeclId, ExprId, QualType};
 use kiln_diag::{Diag, DiagId};
@@ -139,14 +140,20 @@ pub(crate) struct DeferredNttpBound {
     pub(crate) element: Option<u32>,
     pub(crate) value: u64,
     pub(crate) ty: QualType,
-    pub(super) array: bool,
+    kind: BoundKind,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum BoundKind {
     Array,
-    Vector,
+    Vector(VectorKind),
     Int,
+}
+
+impl BoundKind {
+    fn deduces_type(self) -> bool {
+        matches!(self, Self::Array | Self::Vector(_))
+    }
 }
 
 /// The arguments deduced so far for the parameters of one template
@@ -1765,7 +1772,7 @@ impl Sema<'_, '_> {
                 if r != Tdk::Success {
                     return r;
                 }
-                self.deduce_bound(size, asize, d, BoundKind::Vector)
+                self.deduce_bound(size, asize, d, BoundKind::Vector(pk))
             }
             // A pack substituted earlier into a partially substituted
             // pattern (§7.2): its element for the element being deduced
@@ -1842,7 +1849,8 @@ impl Sema<'_, '_> {
     }
 
     /// [`Self::deduce_array_bound`]; an undeduced parameter type takes
-    /// `int` for `_BitInt` widths and address spaces, or `size_t` otherwise.
+    /// the type of its bound. Clang uses the array-bound deduction rules
+    /// for vectors with a type specific to each vector extension.
     fn deduce_bound(
         &mut self,
         size: ExprOperand,
@@ -1868,8 +1876,10 @@ impl Sema<'_, '_> {
                     .filter(|&t| {
                         !self.ast.types.is_dependent(t) && !self.contains_undeduced_auto(t)
                     })
-                    .unwrap_or_else(|| {
-                        if kind == BoundKind::Int { QualType::INT } else { self.size_type() }
+                    .unwrap_or_else(|| match kind {
+                        BoundKind::Array => self.size_type(),
+                        BoundKind::Vector(VectorKind::Ext) | BoundKind::Int => QualType::INT,
+                        BoundKind::Vector(_) => QualType::UINT,
                     });
                 if let Some(bounds) = &mut d.deferred_nttp_bounds
                     && declared.is_some_and(|t| {
@@ -1886,7 +1896,7 @@ impl Sema<'_, '_> {
                         element,
                         value: n,
                         ty,
-                        array: kind == BoundKind::Array,
+                        kind,
                     });
                 }
                 if d.nttp_types
@@ -1905,7 +1915,7 @@ impl Sema<'_, '_> {
         };
         let result = self.record_deduction(parm.index, parm.pack, a, d);
         if result == Tdk::Success
-            && kind == BoundKind::Array
+            && kind.deduces_type()
             && d.self_deduce
             && matches!(asize, Some(Err(_)))
         {
@@ -1915,6 +1925,50 @@ impl Sema<'_, '_> {
             return self.deduce_nttp_type(e, a, d);
         }
         result
+    }
+
+    /// Deduce still-unknown types from their array or vector bounds
+    /// ([temp.deduct.type]/14). A type deduced independently wins over
+    /// all its bounds, which are checked after substitution.
+    pub(super) fn deduce_bound_types(&self, params: &[DeclId], d: &mut DeducedArgs) -> Tdk {
+        let Some(bounds) = &d.deferred_nttp_bounds else { return Tdk::Success };
+        if bounds.is_empty() || self.std < kiln_lex::Std::Cxx17 || d.first_undeduced().is_none() {
+            return Tdk::Success;
+        }
+        let mut types = vec![None; params.len()];
+        for bound in bounds.iter().filter(|b| b.element.is_none()) {
+            let Some(&param) = params.get(usize::from(bound.param)) else { continue };
+            let Some(ty) = self.ast.decls.get(param).ty() else { continue };
+            let TypeView::CanonTemplateTypeParm { depth, index, pack: false } =
+                self.ast.types.canonical_view(ty)
+            else {
+                continue;
+            };
+            let i = index as usize;
+            if depth != u32::from(d.depth)
+                || !d.args.get(i).is_some_and(|a| matches!(a.view(), ArgView::Null))
+            {
+                continue;
+            }
+            // An int-backed width can disagree with an array or GNU
+            // vector bound. Retain its inference at the normal finish.
+            match &mut types[i] {
+                Some((prior, _)) if *prior != bound.ty => {
+                    d.info.param = u16::try_from(index).ok();
+                    d.info.first = Some(TemplateArg::ty(*prior));
+                    d.info.second = Some(TemplateArg::ty(bound.ty));
+                    return Tdk::Inconsistent;
+                }
+                Some((_, deduces)) => *deduces |= bound.kind.deduces_type(),
+                entry @ None => *entry = Some((bound.ty, bound.kind.deduces_type())),
+            }
+        }
+        for (arg, ty) in d.args.iter_mut().zip(types) {
+            if let Some((ty, true)) = ty {
+                *arg = TemplateArg::ty(ty);
+            }
+        }
+        Tdk::Success
     }
 
     /// `noexcept(b)` of a function type `P` ([temp.deduct.type]/8).
