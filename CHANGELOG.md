@@ -11,9 +11,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 ### Fixed (WP-4543)
 
 - Diagnose ambiguous namespace-qualified variable template redeclarations
-  that find competing declarations through inline namespaces. Discard
-  ambiguous qualified non-template tag definitions and their bodies,
-  matching Clang.
+  and class and variable template specializations that find competing
+  declarations through inline namespaces.
+- Reject ambiguous namespace-qualified tag declarations and definitions in
+  both Clang compatibility modes, following the C++ standard and GCC.
+  Clang can silently discard those definitions. Kiln diagnoses the
+  ambiguity and skips the rejected body.
 
 ### Fixed (WP-4483)
 

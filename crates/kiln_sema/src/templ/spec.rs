@@ -316,6 +316,18 @@ impl Sema<'_, '_> {
             self.emit(d);
             TagForm::ExplicitSpec
         };
+        if matches!(form, TagForm::Partial | TagForm::ExplicitSpec)
+            && let (Some(q), Some(name)) = (qualifier, self.ast.decls.get(tmpl).name().as_ident())
+            && self.diagnose_ambiguous_namespace_redecl(
+                q,
+                name,
+                Some(DeclKind::ClassTemplate),
+                name_loc,
+            )
+        {
+            self.templ.cur = None;
+            return Err(());
+        }
         let name = self.template_name_for(tmpl);
         // [dcl.type.elab]/3: a specialization's class-key agrees with the
         // primary's (clang `ActOnClassTemplateSpecialization`), and so does

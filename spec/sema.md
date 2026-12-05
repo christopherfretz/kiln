@@ -1071,6 +1071,10 @@ translation unit that fails costs about what it costs clang:
   ordinary redeclaration lookup, including ambiguity between a variable
   template and a declaration of another kind. The note points to the
   first-declared entity (WP-4543, both Clang compatibility modes).
+  Full and partial variable template specializations report
+  "reference to 'X' is ambiguous" with candidate notes when the
+  namespace and its inline namespace set contain competing primary
+  templates. Class template specializations do the same.
   Redeclaration lookup leaves out using-shadows
   (`current_scope_shadows` returns those, for §4.8's conflict checks). If the current scope is the outermost block of a
   control statement (a Block directly above a Control scope), it also
@@ -2725,12 +2729,16 @@ argument deduction not allowed in function prototype"); the ids
   - `struct N::X;` (or an opaque `enum N::E : int;`) outside an
     explicit specialization or instantiation is "forward declaration
     of struct cannot have a nested name specifier" at the qualifier
-    ([dcl.type.elab]/1, [dcl.enum]/1), reported before the lookup.
-  - A namespace-qualified non-template tag redeclaration searches the
-    nominated namespace and its inline namespace set. If lookup finds
-    distinct tags, both Clang compatibility modes discard the redeclaration
-    and skip its body if present (WP-4543). An elaborated-type reference
-    to the same ambiguous name still gets the ordinary ambiguity diagnostic.
+    ([dcl.type.elab]/1, [dcl.enum]/1) when the name is unambiguous.
+  - A namespace-qualified tag definition or declaration, including a
+    class template or opaque enum declaration, must identify one target
+    in the nominated namespace and its inline namespace set
+    ([class.pre]/3, [dcl.enum]/4, [basic.scope.scope]/7). When multiple
+    entities match, both Clang compatibility modes report "reference to
+    'X' is ambiguous" at the name with a note at each candidate.
+    Kiln rejects the redeclaration and skips any body (WP-4543).
+    This follows the standard and GCC 16.1 where Clang 19 and 22 can
+    silently discard the definition.
   - A declaration redeclares the tag in the current scope. A class
     redeclaration `struct N; struct N;` ([class.name]/2) is a new
     CXXRecordDecl in N's chain (clang `ActOnTag`; the dump's `prev`), as
