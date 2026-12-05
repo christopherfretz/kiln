@@ -6684,6 +6684,11 @@ the bound and checks it after substituting the preceding arguments.
 A substituted type that is non-integral also fails deduction. For a pack,
 each element is checked against its own substituted type (WP-4562,
 `tests/conformance/temp.deduct.type/dependent-array-bound-narrowing.cpp`).
+A representable array bound is converted to that type before using the
+argument in constraints, the specialization's signature or its body.
+When a C++17 or later partial specialization deduces an otherwise
+undeduced type parameter from an array bound alone, the type is
+`std::size_t` ([temp.deduct.type]/14, WP-4591).
 Function template partial ordering (§8, `fn_at_least_as_specialized`)
 applies the fixed-type checks. A synthesized argument of a
 placeholder-typed parameter has a unique type (the reference to `auto E`

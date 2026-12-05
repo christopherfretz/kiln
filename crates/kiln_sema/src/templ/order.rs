@@ -157,14 +157,18 @@ impl Sema<'_, '_> {
         // `template<int> A` (GCC; clang 19 and 22 match; §6.2).
         d.nttp_types = true;
         d.deferred_nttp_types = Some(Vec::new());
+        d.deferred_nttp_bounds = Some(Vec::new());
         let mut ok = self.deduce_args(&ps, as_, true, &mut d, poi) == Tdk::Success;
         ok &= d.nttp_mismatch.is_none();
         if ok && p.has_pack {
             self.empty_undeduced_packs(list.params, &mut d);
         }
-        ok &= d.first_undeduced().is_none();
         let params: Vec<DeclId> =
             if ok { self.ast.lists.iter::<DeclId>(list.params).collect() } else { Vec::new() };
+        if ok && d.first_undeduced().is_some() && self.std >= kiln_lex::Std::Cxx17 {
+            self.deduce_partial_array_bound_types(&params, &mut d);
+        }
+        ok &= d.first_undeduced().is_none();
         if ok {
             // [temp.deduct.type]/17, /20, [temp.arg.nontype]/1: a deduced
             // value must have its parameter's type, an integral one
@@ -299,6 +303,24 @@ impl Sema<'_, '_> {
             }
         }
         Some(deduced)
+    }
+
+    /// An otherwise undeduced type parameter can take `size_t` from a
+    /// non-type parameter's array bound ([temp.deduct.type]/14).
+    fn deduce_partial_array_bound_types(&self, params: &[DeclId], d: &mut DeducedArgs) {
+        let bounds = d.deferred_nttp_bounds.as_deref().unwrap_or_default();
+        for bound in bounds.iter().filter(|bound| bound.array) {
+            let Some(&param) = params.get(usize::from(bound.param)) else { continue };
+            let Some(ty) = self.ast.decls.get(param).ty() else { continue };
+            if let TypeView::CanonTemplateTypeParm { depth, index, pack: false } =
+                self.ast.types.canonical_view(ty)
+                && depth == u32::from(d.depth)
+                && let Some(arg) = d.args.get_mut(index as usize)
+                && matches!(arg.view(), ArgView::Null)
+            {
+                *arg = TemplateArg::ty(bound.ty);
+            }
+        }
     }
 
     /// [temp.spec.partial.match]/2, [temp.deduct.type]/17, /20, CWG 1558
