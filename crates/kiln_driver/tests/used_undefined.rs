@@ -151,6 +151,24 @@ fn inventory_treats_restored_pch_definitions_as_current_unit() {
 }
 
 #[test]
+fn dump_distinguishes_variable_template_specializations() {
+    let dir = scratch::scratch("used-undefined-variable-template");
+    std::fs::write(
+        dir.join("main.cc"),
+        "namespace n {\n\
+         template<class T> extern int external;\n\
+         template<class T> int defined = 1;\n\
+         int use() { return external<int> + external<long> + defined<int>; }\n}\n",
+    )
+    .unwrap();
+    let out = kiln(&dir, &["-std=c++20", "-fsyntax-only", FLAG, "main.cc"]);
+    assert_eq!(
+        dump_names(&out),
+        keys(&[("Var", "n::external<int>"), ("Var", "n::external<long>")])
+    );
+}
+
+#[test]
 fn inventory_leaves_imported_module_definitions_in_their_own_unit() {
     let dir = scratch::scratch("used-undefined-module");
     std::fs::write(

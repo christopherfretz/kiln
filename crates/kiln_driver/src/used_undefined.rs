@@ -3,9 +3,10 @@
 use std::fmt::Write as _;
 
 use kiln_ast::attr::{AttrKind, AttrNode};
-use kiln_ast::decl::{DeclFlags, DeclKind, Defaulted};
+use kiln_ast::decl::{DeclFlags, DeclKind, Defaulted, PayloadClass};
 use kiln_ast::dump::AstNames;
 use kiln_ast::ids::AttrId;
+use kiln_ast::types::write_arg_list_scoped_of;
 use kiln_ast::{Ast, DeclId};
 use kiln_source::SourceManager;
 
@@ -21,7 +22,8 @@ pub fn used_but_undefined(ast: &Ast) -> impl Iterator<Item = DeclId> + '_ {
         let decl = ast.decls.get(d);
         let kind = decl.kind();
         decl.has(DeclFlags::USED)
-            && (kind == DeclKind::Var || kind.is_function() && kind != DeclKind::CXXDeductionGuide)
+            && (kind.payload() == PayloadClass::Var
+                || kind.is_function() && kind != DeclKind::CXXDeductionGuide)
             && ast.first(d) == d
             && !defined_in_unit(ast, d)
     })
@@ -45,7 +47,13 @@ pub(crate) fn dump(ast: &Ast, sm: &SourceManager, out: &mut String) {
     let names = AstNames::for_keys(ast, sm);
     for d in used_but_undefined(ast) {
         let decl = ast.decls.get(d);
-        let key = names.decl_key(d);
+        let mut key = names.decl_key(d);
+        if decl.kind().payload() == PayloadClass::Var
+            && let Some((_, spec)) = ast.spec_info(d)
+        {
+            let args = ast.types.canonical_args(spec.args);
+            write_arg_list_scoped_of(&ast.types, &names, d, args, &mut key);
+        }
         let _ = write!(out, "used-but-undefined {} {key:?}", decl.kind().name());
         if let Some(at) = sm.line_col(decl.loc()) {
             let path = sm.file_name(at.file);

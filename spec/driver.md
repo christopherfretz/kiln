@@ -1817,8 +1817,9 @@ generation and linkage decisions.
 The flag `-fkiln-dump-used-but-undefined` prints the same rows as
 `used-but-undefined <DeclKind> "<declaration key>"`, followed by
 ` at "<file>":<line>:<column>` when the first declaration has a physical
-source location. The declaration key is the qualified key of
-spec/types.md §12.1. The flag changes neither PCH identity nor the
+source location. The declaration key follows spec/types.md §12.1 and
+includes the canonical arguments of variable template specializations.
+The flag changes neither PCH identity nor the
 cache key of an implicit module build.
 
 One code path with the executable. The command line goes through the
