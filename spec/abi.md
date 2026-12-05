@@ -1028,6 +1028,9 @@ points, thunks and method indices are clang's.
   take their names at first reference. The Clang 19 comparison
   `tests/codegen/lambda_internal_emission_number.cpp` covers both target
   triples (WP-3954).
+  A requires-expression's body is transparent to the mangler. An anonymous
+  closure used in a requirement in a signature uses its enclosing scope and
+  anonymous number (`rqXL3$_0EE` at namespace scope, WP-4515).
   Eager constexpr instantiations also reserve their internal names when
   their completed definitions reach codegen, including the names of
   closures in default arguments (WP-3984).

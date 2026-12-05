@@ -2545,6 +2545,43 @@ int main() { printf(\"%d\\n\", carried()()); }
     assert!(invoke.is_some_and(|l| l.contains("linkonce_odr") && l.contains("UlvE_")), "{ir}");
 }
 
+/// WP-4513–4515: a requires-expression folded into a constant array bound
+/// still affects the next closure's number at compatibility 19. The image
+/// must carry that number when the evaluated requirement is gone.
+#[test]
+fn requirement_lambda_numbering_survives_declaration_image() {
+    let d = scratch("image-requirement-lambda-numbering");
+    std::fs::write(
+        d.join("m.cppm"),
+        "export module m;\n\
+         export inline int carried() {\n\
+           int a[requires { [] { return 1; }; } ? 1 : 2];\n\
+           return [] { return 3; }() + sizeof(a);\n\
+         }\n",
+    )
+    .unwrap();
+    std::fs::write(d.join("u.cpp"), "import m;\nint entry() { return carried(); }\n").unwrap();
+    for (compat, ordinal) in [("-fclang-compat=19", "0"), ("-fclang-compat=22", "")] {
+        let base = ["-std=c++20", compat];
+        let produce = &["-fkiln-bmi-image", "--precompile", "m.cppm", "-o", "m.pcm"];
+        ok(&d, &[base.as_slice(), produce].concat());
+        blank_source(&d, "m.pcm", "blank.pcm");
+        let emit = &["-S", "-emit-llvm", "u.cpp", "-o"];
+        let image_flags = &["-v", "-fkiln-bmi-image", "-fmodule-file=m=blank.pcm"];
+        let image = kiln(&d, &[base.as_slice(), image_flags, emit, &["image.ll"]].concat());
+        assert_eq!(image.code, 0, "{compat}: {}", image.stderr);
+        assert!(image.stderr.contains("note: imported 'm' from its declaration image"));
+        let replay_flags = &["-fno-kiln-bmi-image", "-fmodule-file=m=m.pcm"];
+        ok(&d, &[base.as_slice(), replay_flags, emit, &["replay.ll"]].concat());
+        let symbols = ir_defined_symbols(&std::fs::read_to_string(d.join("image.ll")).unwrap());
+        let replay_symbols =
+            ir_defined_symbols(&std::fs::read_to_string(d.join("replay.ll")).unwrap());
+        assert_eq!(symbols, replay_symbols);
+        let symbol = format!("_ZZW1m7carriedvENKUlvE{ordinal}_clEv");
+        assert!(symbols.iter().any(|(_, name)| *name == symbol), "{compat}: {symbols:?}");
+    }
+}
+
 /// WP-1350: designated initializers in templates, vectors of a dependent
 /// count, a member typedef named in a member alias template and default
 /// argument uses of a specialization's parameters come from the image; a

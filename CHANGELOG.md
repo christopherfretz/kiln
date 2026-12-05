@@ -178,6 +178,16 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   later closures match Clang 22 symbols. Clang 19 compatibility is
   unchanged.
 
+### Fixed (WP-4513, WP-4514, WP-4515)
+
+- Match Clang 19 and 22 lambda numbering in requires-expressions in bodies,
+  associated constraints, and exception specifications. Comparing a template's
+  exception specification leaves the numbering of its first explicit
+  specialization's body independent.
+- Mangle anonymous requirement closures in function signatures without a
+  synthetic scope name. Older PCH snapshots replay and older declaration
+  images are rejected so stored closure numbers cannot be reused.
+
 ### Fixed (WP-4405)
 
 - Match Clang's lambda numbering in class-template enumerator initializers,
