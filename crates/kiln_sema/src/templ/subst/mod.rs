@@ -869,16 +869,21 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         };
         let prev = self.written_used.borrow().used.get(&key).map(|cursor| cursor.at);
         let found = if let Some(p) = prev {
-            let next = crate::templ::written::WrittenScope { bound: p.with_offset(1), ..sc };
-            let l = self.sema.written_loc_in(key, loc, Some(next));
-            if self.in_partial_head
-                && sc.limit.is_valid()
-                && remember
-                && (l < next.bound || l > sc.limit)
-            {
-                self.written_guessed.borrow_mut().insert(loc);
-                return loc;
-            }
+            let l = if sc.side == WrittenSide::Alignment {
+                self.sema.written_loc_after_alignment(key, loc, p, sc.limit)
+            } else {
+                let next = crate::templ::written::WrittenScope { bound: p.with_offset(1), ..sc };
+                let l = self.sema.written_loc_in(key, loc, Some(next));
+                if self.in_partial_head
+                    && sc.limit.is_valid()
+                    && remember
+                    && (l < next.bound || l > sc.limit)
+                {
+                    self.written_guessed.borrow_mut().insert(loc);
+                    return loc;
+                }
+                l
+            };
             // None after the previous one: it stays.
             let advances = if sc.side == WrittenSide::Alignment { l != loc } else { l > p };
             let l = if advances { l } else { p };

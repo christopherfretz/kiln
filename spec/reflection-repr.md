@@ -23,16 +23,46 @@ Tests: `tests/conformance/expr.reflect/`,
 `ReflectionTable` (spec/ast.md §10) interns `ReflectionId -> Reflectee`.
 Every variant is at most 12 bytes (a compile-time assertion), and an id is
 a dense 1-based index. The low word of the Oven's 8-byte `info` value
-holds `index - 1`. The high word is zero, or the alignment in bytes of a
-GNU aligned typedef read by the reflected type (WP-4171). Zero
-initialization gives the null reflection (id 1, always present). The
-alignment word survives evaluation, copying, freezing and `dealias`.
-Equality, template argument keys and mangling use the reflected entity.
-The converted template argument retains its alignment for substitution.
-A scalar `reflect_constant` of type `info` keeps the same alignment word
-on the constant reflection and restores it on extraction. For a class
-value, equivalent values share the first template parameter object and
-its member data.
+holds `index - 1`. The high word (`ReflAlign`, WP-4171, WP-4401, WP-4402)
+is zero, a plain power-of-two byte alignment (bit 31 clear) when only the
+top-level type carries a GNU aligned-typedef alignment, or a bit-31 tagged
+shift register (bit 30 clear) packing six 5-bit alignment exponents (`0` =
+default, `1..=31` = `1 << (e - 1)` bytes), one per indirection level,
+across pointer and reference layers (`^^A8*`, `^^A8**`, `^^A8&`,
+`^^APtrA8`, `^^APtrA8*`, `^^A8*[2]`). Levels 0..5 are carried; deeper
+levels fall back to the natural alignment; see WP-4453. Single-level
+alignments always normalize to the untagged power-of-two form. Zero initialization gives
+the null reflection (id 1, always present).
+
+**Alignment propagation across metafunctions.**
+- *Produced by:* `^^type-id` (keeping written layout sugar on the
+  `CXXReflectExpr` operand when `Ast::layout_attributed_anywhere` holds),
+  `type_of` (of variables, objects, data members, parameters, and data
+  member descriptions), `return_type_of`, and `data_member_spec`.
+- *Preserved by:* evaluation, copying, freezing, `dealias`,
+  `reflect_constant` / `extract<info>`, `template_arguments_of` /
+  `substitute` (through `MetaOut::InfoValues` and converted `info`
+  template arguments), and type splices `typename [: r :]` (which attach
+  `TypeAttrKind::Aligned` sugar at each non-zero level via
+  `Sema::apply_reflection_alignment`).
+- *Type transforms:* `add_const` / `add_volatile` / `add_cv` /
+  `remove_const` / `remove_volatile` / `remove_cv` keep the encoded word
+  unchanged; `add_pointer` / `add_lvalue_reference` /
+  `add_rvalue_reference` shift levels down by one indirection (with
+  reference stripping for `add_pointer(T&)` and reference collapsing for
+  `add_*_reference(T&)`); `remove_pointer` / `remove_reference` /
+  `remove_cvref` shift levels up when peeling a pointer or reference
+  (identity otherwise); `remove_extent` / `remove_all_extents` preserve
+  element alignment while dropping outer alignment of an aligned array
+  typedef (`typedef int Arr[2] __attribute__((aligned(32)))`); `decay`
+  strips any reference, shifts array element alignment down by one
+  indirection into the decayed pointer, and drops alignment on functions;
+  `make_signed` / `make_unsigned` keep the word only when the canonical
+  type is unchanged.
+- *Identity:* equality, template argument keys, and mangling use only the
+  reflected entity (low word); the converted template argument retains
+  the alignment word for substitution. For a class value, equivalent
+  values share the first template parameter object and its member data.
 
 | Variant | Designates | Key (what makes two equal) | Dump tag |
 |---|---|---|---|

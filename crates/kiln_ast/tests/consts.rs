@@ -502,6 +502,32 @@ fn reflected_alignment_roundtrips_and_has_a_separate_template_key() {
     assert_eq!(store.reflection_arg_key(aligned), Ok(natural));
     assert_eq!(ReflectionId::decode_value(id.bits_with_alignment(16).into()), Some((id, 16)));
     assert_eq!(ReflectionId::decode_value(id.bits_with_alignment(3).into()), None);
+    let nested = kiln_ast::reflect::ReflAlign::encode_levels(&[32, 16, 0, 0, 0, 0]);
+    assert!(kiln_ast::reflect::ReflAlign::is_valid_nonzero(nested));
+    assert_eq!(kiln_ast::reflect::ReflAlign::outer(nested), 32);
+    assert_eq!(kiln_ast::reflect::ReflAlign::pop_indirection(nested), 16);
+    assert_eq!(
+        kiln_ast::reflect::ReflAlign::pop_indirection(
+            kiln_ast::reflect::ReflAlign::push_indirection(nested)
+        ),
+        nested
+    );
+    assert_eq!(
+        ReflectionId::decode_value(id.bits_with_alignment(nested).into()),
+        Some((id, nested))
+    );
+    assert_eq!(
+        ReflectionId::decode_value(id.bits_with_alignment(1 << 31).into()),
+        None,
+        "tagged zero inner levels is non-canonical"
+    );
+    assert_eq!(
+        ReflectionId::decode_value(id.bits_with_alignment((1 << 31) | (1 << 30) | (5 << 5)).into()),
+        None,
+        "reserved bit 30 must be clear"
+    );
+    let nested_val = roundtrip(&mut store, Scalar::Reflection { ty, id, alignment: nested });
+    assert_eq!(store.reflection_arg_key(nested_val), Ok(natural));
     assert!(store.push_scalar(Scalar::Reflection { ty, id, alignment: 3 }).is_err());
     assert!(
         store

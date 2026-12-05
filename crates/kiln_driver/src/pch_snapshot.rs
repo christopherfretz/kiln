@@ -314,7 +314,11 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// pointer-to-member calls and casts that drop qualifiers through unrelated
 /// levels (WP-4112); diagnostic IDs for a use of an unparsed template
 /// default (WP-4059).
-pub(crate) const FORMAT_VERSION: u32 = 250;
+/// version 251 (WP-4401 + WP-4402 on top of 250): `TypeAttrKind::Aligned`
+/// (reflection-carried aligned-typedef layout on spliced types and injected
+/// fields) and `MetaState::info_values` (transient scratch for encoded
+/// `info` vector results).
+pub(crate) const FORMAT_VERSION: u32 = 251;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

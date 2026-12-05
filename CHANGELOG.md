@@ -8,6 +8,72 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4401, WP-4402)
+
+- Reflection layout and alignment propagation for GNU `__attribute__((aligned(N)))`
+  typedefs (`typedef int A8 __attribute__((aligned(16)));`):
+  - Added `TypeAttrKind::Aligned` (`TypeContext::attributed_aligned` /
+    `attributed_alignment`) so reflection-produced types (splices and
+    `define_aggregate`-injected data members) carry aligned-typedef alignment
+    into `kiln_abi` layout, `kiln_oven` `alignof`, and `kiln_codegen` without
+    introducing a synthetic type alias.
+  - `data_member_spec` now validates explicit `.alignment` against the
+    reflected aligned-typedef alignment (throwing `std::meta::exception` when
+    smaller), preserves reflection-carried alignment on the returned
+    data-member description while keeping canonical `Dms` equality, and
+    `define_aggregate` applies that alignment to injected fields (`sizeof 16 /
+    alignof 16`, and `char` + `A8` `sizeof 32 / alignof 16 / offsetof 16`,
+    matching GCC 16.1).
+  - Propagated GNU aligned-typedef alignment (including multi-level pointer and
+    reference alignments via packed `ReflAlign` encoding) through `type_of`
+    (variables, objects, members, parameters, data-member descriptions),
+    `return_type_of`, `dealias`, unary type transforms (`remove_cv`/`const`/
+    `volatile`, `add_const`/`volatile`/`cv`, `remove_pointer`/`add_pointer`,
+    `remove_reference`/`cvref`, `add_lvalue_reference`/`add_rvalue_reference`,
+    `remove_extent`/`all_extents`, `decay`, and identity `make_signed`/
+    `make_unsigned`), type splices (`typename [: ^^const A8 :]`,
+    `[: remove_pointer(^^A8*) :]`, `[: ^^A8& :]`, transformed reflections),
+    `template_arguments_of`, and `substitute`.
+  - Extended kind-2 BMI carried-constants (`bmi_ast::VERSION` 6 -> 7) so
+    `TAG_ALIGNED_REFLECTION` accepts `DataMemberSpec` reflectees and packed
+    `ReflAlign` words, preventing kind-2 `.pcm` corruption on exported
+    aligned `data_member_spec` constants.
+  - Fixed `alignof(T&)` in `kiln_oven` to preserve referent layout sugar via
+    `Ast::layout_ref_pointee`.
+  - Added GCC 16.1 differential conformance coverage
+    (`tests/conformance/meta.reflection.layout/aligned-typedef-propagation.cpp`),
+    kind-1/kind-2 module conformance coverage
+    (`tests/conformance/module.interface/carried-aligned-dms-run.cpp`),
+    cross-TU `kiln` + `g++-16` ABI and module link-and-run tests
+    (`gcc_define_aggregate_aligned_typedef_link`,
+    `gcc_module_carried_aligned_dms_kind1_and_kind2`), and PCH snapshot restore
+    coverage. PCH snapshot `FORMAT_VERSION` bumped to 251;
+    BMI carried-constants `VERSION` bumped to 7; BMI image format unchanged.
+
+### Fixed (WP-4432, WP-4433)
+
+- Written-reference substitution keys for partial-specialization NTTP types:
+  - Committed `SubstKind::Alias` keys (with `RootSlot::ty(u)`) in
+    `act_on_alias_template_specialization` when a non-trivial alias template
+    sub-substitution is delegated from an active recording key scope (bypassing
+    `alias_cache` once if the alias was previously cached without a key), so
+    alias delegations inside partial-specialization NTTP types such as
+    `EI_t<true, void_t<typename T::X>> *P` link cleanly (`unaccounted == 0`).
+  - Replaced raw `Loc` ordering in NTTP-type `WrittenScope` (`nttp_written_scope`)
+    with expansion-site ordering (`WrittenSide::Alignment` plus
+    `written_loc_after_alignment`) so every macro-written NTTP-type occurrence
+    (including repeated `void_t<MX(typename T::X)> *Q, void_t<MX(typename T::X)> *R`
+    and repeated occurrences within one NTTP) maps to its own written-reference
+    entry and receives its partial-specialization key.
+  - Extended written-refs unit, PCH/BMI carriage, and conformance coverage. No
+    PCH, BMI capsule, or BMI image format change.
+
+### Fixed (WP-4435)
+
+- Check qualifier edits in the written scope of declarations, including
+  leading types and explicit instantiations after specialization. Accept a
+  namespace alias in a shortened qualifier when it names the same namespace.
+
 ### Fixed (WP-4439, WP-4440)
 
 - **WP-4439:** Local classes and their member functions inside an explicitly instantiated exported function template (or explicitly instantiated class template member function) are no longer treated as non-discardable strong definitions owned by the module unit (`Emit::enclosing_is_implicit_instantiation` now stops at enclosing functions, matching `governing_explicit_inst_compat` and `class_instantiation_kind`, and `Emit::is_implicit_instantiation` / `class_is_templated_or_instantiated` recognize instantiated local classes). Importers now emit local class member functions and vtables `linkonce_odr` on use so module + importer link cleanly across BMI kind-1, kind-2 replay, and kind-2 declaration images.

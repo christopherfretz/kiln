@@ -263,6 +263,260 @@ fn a_later_using_redeclaration_does_not_erase_the_earlier_shadow() {
 }
 
 #[test]
+fn declaration_qualifiers_use_the_written_scope() {
+    for (preamble, short_name, declaration, role) in [
+        (
+            "namespace N { namespace I { namespace J { template<class> int v = 0; } } }",
+            "I::J",
+            "template<> int ::N::I::J::v<int> = 1;",
+            RefRole::SpecTarget,
+        ),
+        ("namespace P { namespace N { struct C; } }", "N", "struct P::N::C {};", RefRole::Redecl),
+        (
+            "namespace app { namespace core { int run(); } }",
+            "core",
+            "int app::core::run() { return 1; }",
+            RefRole::Redecl,
+        ),
+    ] {
+        let src = format!("{preamble}\n{declaration}");
+        parse(&src, |fe, _, _| {
+            let ast = fe.ast;
+            let session =
+                RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+            let prefix =
+                src.rfind(short_name).unwrap() + short_name.rfind("::").map_or(0, |i| i + 2);
+            let tu = NsRef::Real(ast.tu);
+            let terminal = src.rfind("::").unwrap() + 2;
+            for r in [row(fe, prefix, RefRole::Nns), row(fe, terminal, role)] {
+                assert_eq!(
+                    respell_admissible(&session, r, 0, tu, false),
+                    Ok(vec![]),
+                    "{declaration}"
+                );
+                assert_eq!(
+                    respell_admissible(&session, r, 1, tu, false),
+                    Err(RequalReason::QualifierUnstable),
+                    "{declaration}",
+                );
+            }
+        });
+    }
+}
+
+#[test]
+fn declaration_qualifier_can_shorten_when_written_scope_has_the_same_namespace() {
+    for definition in [
+        "using namespace app; int app::core::run() { return 1; }",
+        "namespace app { int app::core::run() { return 1; } }",
+    ] {
+        let src = format!("namespace app {{ namespace core {{ int run(); }} }}\n{definition}");
+        parse(&src, |fe, _, _| {
+            let ast = fe.ast;
+            let session =
+                RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+            let r = row(fe, src.rfind("core::").unwrap(), RefRole::Nns);
+            assert_eq!(respell_admissible(&session, r, 1, NsRef::Real(ast.tu), false), Ok(vec![]));
+        });
+    }
+}
+
+#[test]
+fn explicit_instantiation_uses_its_own_scope_after_specialization() {
+    let src = concat!(
+        "namespace N { namespace M { template<class> struct C {}; ",
+        "template<> struct C<int> {}; } }\n",
+        "extern template struct N::M::C<int>;\n",
+        "namespace N { template struct N::M::C<int>; }\n",
+        "namespace N { template<class> struct D {}; template<> struct D<int> {}; }\n",
+        "template struct N::D<int>;\n",
+    );
+    parse(src, |fe, _, _| {
+        let session =
+            RequalSession::new(fe.ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+        let tu = NsRef::Real(fe.ast.tu);
+        for (start, expected) in [
+            (src.find("N::M::C<int>").unwrap(), Err(RequalReason::QualifierUnstable)),
+            (src.rfind("N::M::C<int>").unwrap(), Ok(vec![])),
+        ] {
+            let target = row(fe, start + 6, RefRole::SpecTarget);
+            let owner = fe.ast.written_refs.declared(target).unwrap();
+            for id in [row(fe, start + 3, RefRole::Nns), target] {
+                assert_eq!(fe.ast.written_refs.get(id).enclosing, Some(owner));
+                assert_eq!(respell_admissible(&session, id, 0, tu, false), Ok(vec![]));
+                assert_eq!(respell_admissible(&session, id, 1, tu, false), expected);
+            }
+        }
+        let id = row(fe, src.rfind("D<int>").unwrap(), RefRole::SpecTarget);
+        assert_eq!(respell_admissible(&session, id, 0, tu, false), Ok(vec![]));
+        assert_eq!(
+            respell_admissible(&session, id, 1, tu, false),
+            Err(RequalReason::QualifierUnstable),
+        );
+    });
+}
+
+#[test]
+fn explicit_instantiation_scope_includes_its_surrounding_namespace() {
+    for closes_namespace in [false, true] {
+        let scratch = Scratch::new();
+        let inst = "template struct N::M::C<int>;\n";
+        let header = if closes_namespace { format!("}}\n{inst}") } else { inst.to_owned() };
+        scratch.write("inst.h", &header);
+        let src = concat!(
+            "namespace N::M { template<class> struct C {}; template<> struct C<int> {}; }\n",
+            "namespace N {\n",
+            "#include \"inst.h\"\n",
+        );
+        let src = if closes_namespace { src.to_owned() } else { format!("{src}}}\n") };
+        let path = scratch.write("test.cpp", &src);
+        parse_at(&path, &src, |fe, _, _| {
+            let session =
+                RequalSession::new(fe.ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+            let offset = u32::try_from(header.find("C<int>").unwrap()).unwrap();
+            let (id, r) =
+                fe.ast
+                    .written_refs
+                    .iter()
+                    .find(|(_, r)| {
+                        r.role == RefRole::SpecTarget
+                            && fe.sm.offset_of(r.range.lo).is_some_and(|(file, at)| {
+                                Some(file) != fe.main_file && at == offset
+                            })
+                    })
+                    .unwrap();
+            assert_eq!(r.enclosing, fe.ast.written_refs.declared(id));
+            let expected =
+                if closes_namespace { Err(RequalReason::QualifierUnstable) } else { Ok(vec![]) };
+            assert_eq!(
+                respell_admissible(&session, id, 1, NsRef::Real(fe.ast.tu), false),
+                expected
+            );
+        });
+    }
+}
+
+#[test]
+fn declaration_type_names_use_scope_on_their_side_of_the_declarator_id() {
+    let src = concat!(
+        "namespace N { namespace Y { using X = int; }\n",
+        "  Y::X f(Y::X); auto g() -> Y::X; extern Y::X x;\n",
+        "  inline namespace I { Y::X h(); }\n",
+        "  template<class> struct A { struct B; }; }\n",
+        "N::Y::X N::f(N::Y::X x) { return x; }\n",
+        "auto N::g() -> N::Y::X { return 1; }\n",
+        "N::Y::X N::x = 0;\n",
+        "N::Y::X N::I::h() { return 1; }\n",
+        "template<> struct N::A<N::Y::X>::B {};\n",
+    );
+    parse(src, |fe, _, _| {
+        let session =
+            RequalSession::new(fe.ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+        let tu = NsRef::Real(fe.ast.tu);
+        for (marker, after_id) in [
+            ("N::Y::X N::f", false),
+            ("N::Y::X x)", true),
+            ("N::Y::X {", true),
+            ("N::Y::X N::x", false),
+            ("N::Y::X N::I::h", false),
+            ("N::Y::X>::B", false),
+        ] {
+            let at = src.find(marker).unwrap();
+            for (offset, role) in [(3, RefRole::Nns), (6, RefRole::Type)] {
+                let id = row(fe, at + offset, role);
+                assert_eq!(
+                    respell_admissible(&session, id, 0, tu, false),
+                    Ok(vec![]),
+                    "{marker} {role:?}"
+                );
+                let expected =
+                    if after_id { Ok(vec![]) } else { Err(RequalReason::QualifierUnstable) };
+                assert_eq!(
+                    respell_admissible(&session, id, 1, tu, false),
+                    expected,
+                    "{marker} {role:?}"
+                );
+            }
+        }
+    });
+}
+
+#[test]
+fn leading_type_can_be_written_in_an_include() {
+    let scratch = Scratch::new();
+    scratch.write("leading.h", "N::Y::X\n");
+    let src = concat!(
+        "namespace N { namespace Y { using X = int; } Y::X f(); }\n",
+        "#include \"leading.h\"\n",
+        "N::f() { return 0; }\n",
+    );
+    let path = scratch.write("test.cpp", src);
+    parse_at(&path, src, |fe, _, _| {
+        let session =
+            RequalSession::new(fe.ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+        let tu = NsRef::Real(fe.ast.tu);
+        for (at, role) in [(3, RefRole::Nns), (6, RefRole::Type)] {
+            let (id, _) = fe
+                .ast
+                .written_refs
+                .iter()
+                .find(|(_, r)| {
+                    r.role == role
+                        && fe.sm.offset_of(r.range.lo).is_some_and(|(file, offset)| {
+                            Some(file) != fe.main_file && offset == at
+                        })
+                })
+                .unwrap();
+            assert_eq!(respell_admissible(&session, id, 0, tu, false), Ok(vec![]));
+            assert_eq!(
+                respell_admissible(&session, id, 1, tu, false),
+                Err(RequalReason::QualifierUnstable)
+            );
+        }
+    });
+}
+
+#[test]
+fn destructor_qualifier_uses_the_written_scope() {
+    let src = "namespace N { struct D { ~D(); }; }\nN::D::~D() {}";
+    parse(src, |fe, _, _| {
+        let session =
+            RequalSession::new(fe.ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+        let id = row(fe, src.find("D::~D").unwrap(), RefRole::Nns);
+        let tu = NsRef::Real(fe.ast.tu);
+        assert_eq!(respell_admissible(&session, id, 0, tu, false), Ok(vec![]));
+        assert_eq!(
+            respell_admissible(&session, id, 1, tu, false),
+            Err(RequalReason::QualifierUnstable)
+        );
+    });
+}
+
+#[test]
+fn alias_of_the_same_namespace_preserves_the_declaration_qualifier() {
+    for (target, expected) in
+        [("app::core", Ok(vec![])), ("elsewhere", Err(RequalReason::QualifierUnstable))]
+    {
+        let src = format!(
+            "namespace app::core {{ int run(); }} namespace elsewhere {{ int run(); }}\n             namespace core = {target}; int app::core::run() {{ return 1; }}"
+        );
+        parse(&src, |fe, _, _| {
+            let session =
+                RequalSession::new(fe.ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+            let at = src.rfind("core::run").unwrap();
+            let tu = NsRef::Real(fe.ast.tu);
+            for (offset, role) in [(0, RefRole::Nns), (6, RefRole::Redecl)] {
+                assert_eq!(
+                    respell_admissible(&session, row(fe, at + offset, role), 1, tu, false),
+                    expected,
+                    "{target} {role:?}"
+                );
+            }
+        });
+    }
+}
+
+#[test]
 fn replacing_a_prefix_keeps_the_suffix_and_checks_local_shadowing() {
     let src = concat!(
         "namespace library::a { int f(); }\n",

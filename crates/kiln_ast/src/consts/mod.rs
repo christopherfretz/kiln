@@ -753,7 +753,10 @@ impl Pools {
             }
             Scalar::Int { .. } | Scalar::Bool { .. } | Scalar::Null { .. } => {}
             Scalar::Reflection { id, alignment, .. } => {
-                if alignment != 0 && (id == ReflectionId::NULL || !alignment.is_power_of_two()) {
+                if alignment != 0
+                    && (id == ReflectionId::NULL
+                        || !crate::reflect::ReflAlign::is_valid_nonzero(alignment))
+                {
                     return Err(ConstError::Malformed("invalid reflection alignment"));
                 }
             }

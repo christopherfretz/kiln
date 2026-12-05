@@ -2671,11 +2671,20 @@ does not compare macro state across possible paste positions.
 
 Lookup of the proposed spelling uses the namespace world after the
 supplied edits and only declarations visible at the site. Relative
-paths start in the written lookup context. Using-directives, aliases and
-inline namespaces participate in the lookup. The terminal must find the
-same unambiguous set of declarations as the original spelling, including
-overload candidates, as tested before overload resolution. A change gives
-`QualifierUnstable`. For a qualified redeclaration, specialization,
+paths start in the written lookup context for both the original and
+edited lookup. For a qualified declaration, its name and every name
+written before the declarator-id use the declaration's lexical context
+(WP-4435). This covers names in its leading type and template arguments
+inside its qualifier. Names in parameter types and trailing return types
+are looked up after entering the declarator's scope. An explicit
+instantiation uses the context of the instantiation as written, found
+from the occurrence's source opening when it reuses a specialization.
+Using-directives, aliases and inline namespaces participate in the
+lookup. When comparing a namespace qualifier, the namespace and an alias
+that names it denote the same scope. The terminal must find the same
+unambiguous set of declarations as the original spelling, including
+overload candidates, as tested before overload resolution. A change
+gives `QualifierUnstable`. For a qualified redeclaration, specialization,
 friend function or class-template friend, the named namespace must
 contain the entity in its own declarations or its inline namespace
 set. A using-directive can make a name visible without making it
@@ -5706,7 +5715,9 @@ after the mark whose current `enclosing` was created before the mark,
 so a declaration nested inside (a lambda, a local class, a parameter)
 keeps its own entries: the innermost claim wins. The declarators of
 stage 1 also claim their `redecl`, `spec-target` and `elaborated`
-entries. A template head's mark is taken at `template`; when the
+entries. An explicit class instantiation's specialization claims its
+qualifier and name, including later occurrences that reuse the
+specialization. A template head's mark is taken at `template`; when the
 templated declaration is parsed, `claim_template_head(mark, parsed)`
 gives the head's remaining entries to the templated declaration (the
 pattern of the template whose parameter list the head is, else
@@ -10319,7 +10330,8 @@ of its slots is fixed by the key's pattern:
 | kind | slots |
 |---|---|
 | `PartialMatch` | one `Args` slot per written argument of the partial specialization, in order: a written pack group element by element; a pack expansion's slot holds its elements in order, possibly none; a bare non-type template parameter's slot holds the deduced value; any other argument's slot holds the argument as substituted |
-| `Satisfaction`, `DefaultArg`, `Alias` | arrive with their keys |
+| `Alias` | one `Type` slot holding the substituted aliased type (WP-4432: committed when a non-trivial alias template sub-substitution is delegated from an active recording key scope) |
+| `Satisfaction`, `DefaultArg` | arrive with their keys |
 
 What a reader may rely on: a root's nodes are built by the same builders
 as an instantiated body's; the names and calls in them are resolved (no
@@ -10381,7 +10393,11 @@ Over-reporting is acceptable; under-reporting is a defect.
     inference. Each delegation is linked when a committed key with its
     identity exists or when its target's recorded region is provably trivial
     (`linked-trivial`, e.g. `void_t`, `type_identity_t`, `__void_t`,
-    `concept = true`); otherwise it counts as unaccounted.
+    `concept = true`); otherwise it counts as unaccounted. When a non-trivial
+    alias template is delegated from an active recording key scope
+    (`act_on_alias_template_specialization`, WP-4432), it opens and commits a
+    `SubstKind::Alias` key (bypassing `alias_cache` once when previously cached
+    without a key) so the parent delegation links cleanly.
   - **Explicit outer-bound records for member partials.** When an enclosing
     class specialization creates member partial `M`, live qualifying `specs()`
     rows for entries in the written partial's region are captured as explicit

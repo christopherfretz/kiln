@@ -128,7 +128,12 @@ constexpr auto wrapped = std::meta::reflect_constant(saved);
 template<decltype(saved) R> struct Hold {
   static constexpr auto align = std::meta::alignment_of(R);
 };
+struct SplicedAligned {
+  char c;
+  typename [: saved :] a = 0;
+};
 static_assert(Hold<saved>::align == 16);
+static_assert(sizeof(SplicedAligned) == 32 && alignof(SplicedAligned) == 16);
 ",
         )
         .unwrap();
@@ -141,6 +146,9 @@ static_assert(wrapped == std::meta::reflect_constant(^^const int));
 static_assert(std::meta::alignment_of(std::meta::extract<std::meta::info>(wrapped)) == 16);
 static_assert(Hold<saved>::align == 16);
 static_assert(__is_same(Hold<saved>, Hold<^^const int>));
+static_assert(sizeof(SplicedAligned) == 32 && alignof(SplicedAligned) == 16);
+static_assert(__builtin_offsetof(SplicedAligned, a) == 16);
+static_assert(alignof(typename [: saved :]) == 16);
 ",
         )
         .unwrap();

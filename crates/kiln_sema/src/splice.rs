@@ -41,8 +41,9 @@ use crate::templ::actions::TemplateIdRef;
 pub(crate) enum Spliced {
     /// The operand is value- or type-dependent: resolved at substitution.
     Dependent,
-    /// The entity the operand's reflection designates.
-    Entity(Reflectee),
+    /// The entity the operand's reflection designates, and any alignment
+    /// carried on the `std::meta::info` scalar value.
+    Entity(Reflectee, u32),
     /// The operand is invalid (diagnosed).
     Error,
 }
@@ -78,9 +79,9 @@ impl Sema<'_, '_> {
             return Spliced::Error;
         }
         self.splice_operand_not_odr_used(e);
-        if let Some(id) = self.splice_frozen_id(e) {
+        if let Some((id, alignment)) = self.splice_frozen_value(e) {
             self.splice_fast += 1;
-            return Spliced::Entity(self.ast.reflections.get(id));
+            return Spliced::Entity(self.ast.reflections.get(id), alignment);
         }
         let e = crate::conv::decay(self, e);
         let v = match self.eval_const(e, EvalContext::new(EvalKind::Other, at)) {
@@ -93,17 +94,19 @@ impl Sema<'_, '_> {
             }
         };
         match self.ast.consts.scalar(v) {
-            Some(Scalar::Reflection { id, .. }) => Spliced::Entity(self.ast.reflections.get(id)),
-            _ => Spliced::Entity(Reflectee::Null),
+            Some(Scalar::Reflection { id, alignment, .. }) => {
+                Spliced::Entity(self.ast.reflections.get(id), alignment)
+            }
+            _ => Spliced::Entity(Reflectee::Null, 0),
         }
     }
 
-    /// The reflection a frozen splice operand holds, read without an Oven
-    /// run: a `^^operand` (also as the replacement of a substituted
-    /// `info` template parameter), a constant expression whose value is
-    /// recorded, or a `constexpr` variable of type `std::meta::info`
+    /// The reflection and carried alignment a frozen splice operand holds,
+    /// read without an Oven run: a `^^operand` (also as the replacement of a
+    /// substituted `info` template parameter), a constant expression whose
+    /// value is recorded, or a `constexpr` variable of type `std::meta::info`
     /// whose initializer is already evaluated.
-    fn splice_frozen_id(&self, e: ExprId) -> Option<ReflectionId> {
+    fn splice_frozen_value(&self, e: ExprId) -> Option<(ReflectionId, u32)> {
         let mut e = e;
         for _ in 0..64 {
             match self.ast.exprs.get(e).kind() {
@@ -113,7 +116,14 @@ impl Sema<'_, '_> {
                     Some(v) => return self.scalar_reflection(v),
                     None => e = self.ast.exprs.operand(e),
                 },
-                ExprKind::CXXReflectExpr => return self.ast.exprs.reflect_value(e),
+                ExprKind::CXXReflectExpr => {
+                    let id = self.ast.exprs.reflect_value(e)?;
+                    let alignment = match self.ast.exprs.reflect_operand(e) {
+                        Reflectee::Type(q) => self.reflection_type_alignment(q),
+                        _ => 0,
+                    };
+                    return Some((id, alignment));
+                }
                 ExprKind::DeclRefExpr => {
                     let d = self.ast.exprs.decl(e);
                     let v = self.ast.decls.var(d)?;
@@ -133,9 +143,9 @@ impl Sema<'_, '_> {
         None
     }
 
-    fn scalar_reflection(&self, v: kiln_ast::ConstValueId) -> Option<ReflectionId> {
+    fn scalar_reflection(&self, v: kiln_ast::ConstValueId) -> Option<(ReflectionId, u32)> {
         match self.ast.consts.scalar(v)? {
-            Scalar::Reflection { id, .. } => Some(id),
+            Scalar::Reflection { id, alignment, .. } => Some((id, alignment)),
             _ => None,
         }
     }
@@ -170,7 +180,7 @@ impl Sema<'_, '_> {
                 return self.builder().template_splice_expr(e, None, open, close);
             }
             Spliced::Dependent => return self.builder().splice_expr(e, None, open, close),
-            Spliced::Entity(r) => r,
+            Spliced::Entity(r, _) => r,
         };
         let at = self.begin_loc(e);
         if !self.splice_template_kw_fits(r, template_kw, at) {
@@ -321,7 +331,8 @@ impl Sema<'_, '_> {
         if self.expr_has_error(e) {
             return false;
         }
-        self.splice_frozen_id(e)
+        self.splice_frozen_value(e)
+            .map(|(id, _)| id)
             .is_some_and(|id| matches!(self.ast.reflections.get(id), Reflectee::Template(_)))
     }
 
@@ -344,7 +355,7 @@ impl Sema<'_, '_> {
                 let profile = Some(self.dependent_profile(e));
                 Some(self.ast.types.template_name(TemplateName::Splice { expr: e, profile }))
             }
-            Spliced::Entity(Reflectee::Template(n)) => {
+            Spliced::Entity(Reflectee::Template(n), _) => {
                 let fits = !want_type
                     || self.ast.types.template_decl(n).is_none_or(|d| {
                         matches!(
@@ -361,7 +372,7 @@ impl Sema<'_, '_> {
                 }
                 Some(n)
             }
-            Spliced::Entity(_) => {
+            Spliced::Entity(_, _) => {
                 self.error(DiagId::sema_splice_not_template, self.begin_loc(e));
                 None
             }
@@ -429,7 +440,7 @@ impl Sema<'_, '_> {
         if self.is_dependent_type(ety) || self.expr_is_value_dependent(e) {
             return Spliced::Dependent;
         }
-        Spliced::Entity(Reflectee::Null)
+        Spliced::Entity(Reflectee::Null, 0)
     }
 
     /// [expr.prim.splice]/2: a splice-expression designating a
@@ -574,7 +585,7 @@ impl Sema<'_, '_> {
             Spliced::Dependent => {
                 return self.builder().splice_expr(e, Some((base, arrow)), open, close);
             }
-            Spliced::Entity(r) => r,
+            Spliced::Entity(r, _) => r,
         };
         if self.expr_is_type_dependent(base) {
             return self.builder().splice_expr(e, Some((base, arrow)), open, close);
@@ -687,7 +698,7 @@ impl Sema<'_, '_> {
         let n = match self.splice_entity(e) {
             Spliced::Error => return self.recover_err(&[base, e], open),
             Spliced::Dependent => unreachable!("peeked"),
-            Spliced::Entity(Reflectee::Template(n))
+            Spliced::Entity(Reflectee::Template(n), _)
                 if args.is_some()
                     || self
                         .ast
@@ -697,7 +708,7 @@ impl Sema<'_, '_> {
             {
                 n
             }
-            Spliced::Entity(_) => {
+            Spliced::Entity(_, _) => {
                 let id = if args.is_some() {
                     DiagId::sema_splice_not_template
                 } else {
@@ -768,7 +779,7 @@ impl Sema<'_, '_> {
                 let n = self.ast.types.nns(Nns::Splice(e));
                 return Some((self.decltype_scope_marker(), n));
             }
-            Spliced::Entity(r) => r,
+            Spliced::Entity(r, _) => r,
         };
         match r {
             Reflectee::Namespace(ns) => {
@@ -815,12 +826,12 @@ impl Sema<'_, '_> {
                 self.emit(d);
                 None
             }
-            Spliced::Entity(Reflectee::Namespace(ns)) => self.splice_nominated(e, ns, what),
-            Spliced::Entity(Reflectee::NamespaceAlias(a)) => {
+            Spliced::Entity(Reflectee::Namespace(ns), _) => self.splice_nominated(e, ns, what),
+            Spliced::Entity(Reflectee::NamespaceAlias(a), _) => {
                 let ns = self.ast.resolve_alias(a);
                 self.splice_nominated(e, ns, what)
             }
-            Spliced::Entity(_) => {
+            Spliced::Entity(_, _) => {
                 let at = self.begin_loc(e);
                 self.error(DiagId::sema_splice_not_namespace, at);
                 None

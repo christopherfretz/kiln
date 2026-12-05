@@ -553,14 +553,21 @@ impl Sema<'_, '_> {
         let dependent = (self.ast.types.arg_list_flags(conv.sugared)
             | self.ast.types.template_name_flags(name))
         .intersects(TypeFlags::DEPENDENT_INSTANTIATION);
-        if !dependent {
-            self.key_scope_delegate(
-                kiln_ast::written_refs::SubstKind::Alias,
-                tmpl,
-                conv.canonical,
-                0,
-            );
-        }
+        let deleg = (!dependent).then_some(kiln_ast::written_refs::SubstDelegation {
+            kind: kiln_ast::written_refs::SubstKind::Alias,
+            template: tmpl,
+            args: conv.canonical,
+            extra: 0,
+        });
+        let need_alias_key = if let Some(d) = deleg {
+            let active = self.written_key_scope().is_some();
+            if active {
+                self.key_scope_delegate(d.kind, d.template, d.args, d.extra);
+            }
+            active && !self.ast.written_refs.is_delegation_linked(&self.ast, d)
+        } else {
+            false
+        };
         if !dependent && self.ensure_template_constraints(tmpl, conv.sugared, 3, loc).is_err() {
             self.discard_resolved_nttp_exprs(written);
             return Err(());
@@ -570,7 +577,7 @@ impl Sema<'_, '_> {
         // `'Ptr<Ptr<T>>':'Ptr<T> *'`), so the cache is per written list.
         let sugared = self.clang_compat >= 22;
         let key = (tmpl, if sugared { conv.sugared } else { conv.canonical });
-        if let Some(&u) = self.inst.alias_cache.get(&key) {
+        if !need_alias_key && let Some(&u) = self.inst.alias_cache.get(&key) {
             if let Some(facts) = self.written_memos.rhs.get(&key).cloned() {
                 self.replay_alias_written_memo(&facts, tmpl);
             }
@@ -594,6 +601,20 @@ impl Sema<'_, '_> {
         if !self.push_inst_frame(FrameKind::AliasTemplate, pattern, tmpl, loc) {
             return Err(());
         }
+        // WP-4432: commit a `SubstKind::Alias` key when delegated from an
+        // active recording key scope so the parent delegation links cleanly.
+        let alias_key = if need_alias_key {
+            self.key_scope_open_with_region(
+                kiln_ast::written_refs::SubstKind::Alias,
+                tmpl,
+                tmpl,
+                conv.canonical,
+                0,
+                None,
+            )
+        } else {
+            None
+        };
         // Names in the aliased type are looked up from the alias's own
         // context, not from the use ([temp.res.general]/1): `f<int>(t)`
         // in a member alias finds the class's `f` when the alias is used
@@ -666,6 +687,12 @@ impl Sema<'_, '_> {
         });
         let facts = self.finish_alias_written_memo(memo);
         self.templ.dependent_subst_frame = saved_dep;
+        if let Some(k) = alias_key {
+            if let Ok(u) = r {
+                self.key_scope_set_root(k, &[kiln_ast::written_refs::RootSlot::ty(u)]);
+            }
+            let _ = self.key_scope_close(k, r.is_ok());
+        }
         self.pop_inst_frame();
         let Ok(u) = r else {
             self.enable_if_alias_failure(tmpl, written.first().copied());
