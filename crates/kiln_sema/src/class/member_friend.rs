@@ -252,13 +252,14 @@ impl Sema<'_, '_> {
         if !inner_head {
             heads.truncate(1);
         }
+        let inner_list = heads.get(1).copied();
+        self.check_friend_template_defaults(inner_list);
         self.take_open_heads();
         let fd =
             self.builder().friend(record, loc, FriendTarget::Type { ty: base, owned_tag: None });
         self.record_friend_binding(fd, FriendBindingRule::Qualified, None, false);
         let name = DeclName::ident(name);
         let at = ds.dependent_tag_name.unwrap_or(loc);
-        let inner_list = heads.get(1).copied();
         let mut row = FriendForm::new(FriendFormKind::Class, name, at);
         row.qualifier = Some(nns);
         row.qualifier_loc = loc;
@@ -470,10 +471,12 @@ impl Sema<'_, '_> {
         let TypeView::DependentName { nns, .. } = self.ast.types.view(base.ty()) else {
             return false;
         };
-        if let Some((_, args, _)) = self.member_friend_shape(nns)
-            && self.member_friend_head(&args).is_some()
-        {
-            return false;
+        if let Some((_, args, _)) = self.member_friend_shape(nns) {
+            if self.member_friend_head(&args).is_some() {
+                return false;
+            }
+            let head = self.open_written_head_lists().last().copied();
+            self.check_friend_template_defaults(head);
         }
         self.take_open_heads();
         self.templ.cur = None;

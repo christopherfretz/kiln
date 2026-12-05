@@ -317,8 +317,8 @@ P<int*> p;
     assert!(p.errors.is_empty(), "{:?}", p.errors);
 }
 
-/// Defaulted and constrained parameters: `template<V v = V{}> requires C<V>`,
-/// type-constrained `template<Same<V> U>`, and default inherited from `Y`.
+/// Constrained parameters and a default inherited from the namespace
+/// declaration of the friend class template.
 #[test]
 fn defaulted_and_constrained_parameters() {
     let src = "\
@@ -326,10 +326,10 @@ namespace N {
 template<class T> concept C = sizeof(T) > 0;
 template<class T, class U> concept Same = __is_same(T, U);
 
+template<int v = 0> requires C<int> struct Y {};
 template<class V> struct S {
-  template<V v = V{}> requires C<V> friend struct Y;
+  template<V v> requires C<V> friend struct Y;
 };
-template<int v> requires C<int> struct Y {};
 S<int> s;
 Y<> y_defaulted;
 
@@ -360,10 +360,7 @@ S3<int> s3;
         let list = ast.templates.param_list(info.params);
         assert!(list.requires.is_some(), "substituted requires-clause must be present");
         let p0 = ast.lists.iter::<DeclId>(list.params).next().unwrap();
-        assert!(
-            ast.templates.defaults.get(p0).is_some(),
-            "substituted default V{{}} -> int{{}} must be on instantiated parameter"
-        );
+        assert!(ast.templates.inherited_defaults.get(p0).is_some());
 
         let ny2 = find_ns_class_template(ast, ns, "Y2");
         let (con_spec, con_decl) = spec_friends(ast, "S2")[0];
@@ -573,7 +570,8 @@ S<int> s;
 }
 
 /// Qualified friend class template: matching `S<int>` is accepted; mismatched
-/// `S<long>` diagnoses with clang 19's wording; redefined default diagnoses.
+/// `S<long>` diagnoses with clang 19's wording. A written default is
+/// diagnosed at the friend declaration under [temp.param]/12.
 #[test]
 fn qualified_friend_class_template_head_checked_at_instantiation() {
     let qual_ok = "\
@@ -612,11 +610,7 @@ S<int> s;
 }
 ";
     let (pq_def, ()) = parse_with(qual_def, false, |_, _| {});
-    assert!(
-        pq_def.errors.iter().any(|e| e.contains("template parameter redefines default argument")),
-        "qualified default redef expected diag: {:?}",
-        pq_def.diags
-    );
+    assert_eq!(pq_def.errors, ["default template argument not permitted on a friend template"]);
 }
 
 /// Using-declaration interactions at instantiation vs definition (WP-3781):

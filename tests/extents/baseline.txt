@@ -2391,7 +2391,7 @@ unit tests/conformance/temp.param/default-argument-lookup-context.cpp 2624b37426
 unit tests/conformance/temp.param/default-argument-pending-odr-use.cpp 4ea5270b2757ae64 DeclRefExpr=1/11 ImplicitCastExpr=1/18
 unit tests/conformance/temp.param/float-nttp-cxx20.cpp e784b031a56c79e5 CXXConstructExpr=3/3
 unit tests/conformance/temp.param/friend-template-default-arg-redeclared-ok.cpp 9282bcf360deec6a CXXConstructExpr=3/6
-unit tests/conformance/temp.param/friend-template-default-arg-valid.cpp b3ba93a162400c94 CXXConstructExpr=2/2 CXXDefaultArgExpr=2/2
+unit tests/conformance/temp.param/friend-template-default-arg-valid.cpp e6ecdd67f6f1fae2 CXXConstructExpr=2/2 CXXDefaultArgExpr=2/2
 unit tests/conformance/temp.param/inherited-default-ast.cpp 5b44b56610c2ecc5 CXXConstructExpr=2/2
 unit tests/conformance/temp.param/inherited-defaults.cpp 33561acf8e401a5d CXXConstructExpr=2/3
 unit tests/conformance/temp.param/lambda-local-class-in-parameter-type.cpp ff994ab8b74879e7 CXXConstructExpr=1/1

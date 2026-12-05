@@ -3103,10 +3103,14 @@ instantiation unless stated.
   a function template definition is "default template argument not
   permitted on a friend template" at each defaulted parameter (its name,
   or the `=` when unnamed); the default no longer counts for the
-  redeclaration rules. A friend class template in a dependent context is
-  not checked (clang's `CheckClassTemplate`). A class template's friend
-  function template definition with a default is checked again when the
-  class is instantiated (`templ/member.rs`,
+  redeclaration rules. The class template check applies in dependent
+  contexts in both compatibility modes (WP-4577). For an unqualified
+  friend of a class template, Clang 19 and 22 accept the default and GCC
+  16.1 diagnoses it.
+  The check covers the friend template's own parameters and leaves any
+  default in a template-template parameter's inner list available.
+  A class template's friend function template definition with a default
+  is checked again when the class is instantiated (`templ/member.rs`,
   `friend_template_redeclared_defaults`; WP-2363): when the template was
   declared before the instantiation (the friend redeclares it), the same
   error at each defaulted parameter, with the instantiation's notes

@@ -165,18 +165,6 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// [`Sema::check_friend_template_defaults`] for `template<...> friend
-    /// class X;`: not in a dependent context, where clang's
-    /// `CheckClassTemplate` does not check the head of a friend.
-    pub(crate) fn check_friend_class_template_defaults(
-        &mut self,
-        head: Option<TemplateParamListId>,
-    ) {
-        if head.is_some_and(|l| self.ast.templates.param_list(l).depth == 0) {
-            self.check_friend_template_defaults(head);
-        }
-    }
-
     /// [dcl.fct.default]/4: a friend declaration `f` that specifies a
     /// default argument is a definition and the only declaration of its
     /// function (clang `ActOnFriendFunctionDecl`; a later redeclaration

@@ -8,6 +8,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4577)
+
+- Diagnose default template arguments on friend class templates inside class
+  templates in both Clang compatibility modes. Older PCH snapshots replay to
+  check the source, and module declaration images require the new policy.
+
 ### Added (WP-4516, WP-4517)
 
 - The driver exposes `used_but_undefined` and
