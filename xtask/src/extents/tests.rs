@@ -152,6 +152,24 @@ fn baseline_round_trips() {
 }
 
 #[test]
+fn a_unit_without_a_baseline_row_has_no_none_budget() {
+    let b = Baseline::parse("unit tests/tracked.cpp 9 CallExpr=2/10\n").unwrap();
+    let counts = |none, total| BTreeMap::from([(s("CallExpr"), (none, total))]);
+
+    assert_eq!(
+        b.regressions("tests/new.cpp", 7, &counts(1, 10)).unwrap(),
+        ["none-grew tests/new.cpp CallExpr: 1/10 (baseline 0/10, no row)"]
+    );
+    assert!(b.regressions("tests/new.cpp", 7, &BTreeMap::new()).unwrap().is_empty());
+    assert!(b.regressions("tests/tracked.cpp", 9, &counts(3, 15)).unwrap().is_empty());
+    assert_eq!(
+        b.regressions("tests/tracked.cpp", 9, &counts(3, 10)).unwrap(),
+        ["none-grew tests/tracked.cpp CallExpr: 3/10 (baseline 2/10)"]
+    );
+    assert!(b.regressions("tests/tracked.cpp", 7, &counts(3, 10)).is_none());
+}
+
+#[test]
 fn compdb_commands() {
     assert_eq!(
         split_command(r#"/usr/bin/c++ -DX="a b" -I'x y' a\ b -c f.cpp"#),
