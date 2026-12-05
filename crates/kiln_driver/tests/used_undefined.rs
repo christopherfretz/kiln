@@ -169,22 +169,166 @@ fn dump_distinguishes_variable_template_specializations() {
 }
 
 #[test]
-fn inventory_leaves_imported_module_definitions_in_their_own_unit() {
-    let dir = scratch::scratch("used-undefined-module");
+fn inventory_keys_qualify_special_members_once() {
+    let dir = scratch::scratch("used-undefined-special-members");
     std::fs::write(
-        dir.join("m.cppm"),
-        "export module m;\nexport int imported() { return 1; }\n\
-         export template<class T> int local_instantiation(T) { return 2; }\n\
-         export template<class T> int local_variable = 3;\n",
+        dir.join("main.cc"),
+        r#"namespace r {
+struct It { It(); ~It(); };
+void f() { It it; }
+}
+namespace c {
+struct Task { struct promise_type { promise_type(); ~promise_type(); }; };
+template<class T> struct Box { Box(); ~Box(); };
+void f() { Task::promise_type p; Box<int> box; }
+}
+"#,
+    )
+    .unwrap();
+    let out = kiln(&dir, &["-std=c++20", "-fsyntax-only", FLAG, "main.cc"]);
+    assert_eq!(
+        dump_names(&out),
+        keys(&[
+            ("CXXConstructor", "r::It::It()"),
+            ("CXXDestructor", "r::It::~It()"),
+            ("CXXConstructor", "c::Task::promise_type::promise_type()"),
+            ("CXXDestructor", "c::Task::promise_type::~promise_type()"),
+            ("CXXConstructor", "c::Box<int>::Box()"),
+            ("CXXDestructor", "c::Box<int>::~Box()"),
+        ])
+    );
+}
+
+#[test]
+fn inventory_excludes_compiler_and_recognized_library_builtins() {
+    let dir = scratch::scratch("used-undefined-builtins");
+    std::fs::write(
+        dir.join("main.cc"),
+        r#"extern "C" __SIZE_TYPE__ strlen(const char *);
+extern "C" int strcmp(const char *, const char *);
+namespace client { int strcmp(int, int); }
+int user_dependency();
+int use(const char *s, const char *t) {
+    __builtin_coro_id(32, nullptr, nullptr, nullptr);
+    __builtin_coro_begin(nullptr);
+    return __builtin_coro_done(__builtin_coro_frame()) +
+        static_cast<int>(strlen(s)) + strcmp(s, t) +
+        client::strcmp(1, 2) + user_dependency();
+}
+"#,
+    )
+    .unwrap();
+    let args = ["-std=c++20", "-fsyntax-only", FLAG, "main.cc"];
+    let expected =
+        keys(&[("Function", "client::strcmp(int, int)"), ("Function", "user_dependency()")]);
+    assert_eq!(dump_names(&kiln(&dir, &args)), expected);
+    let no_builtin = [&["-fno-builtin"][..], &args].concat();
+    let mut expected_without_lib_builtins = keys(&[
+        ("Function", "strlen(const char *)"),
+        ("Function", "strcmp(const char *, const char *)"),
+    ]);
+    expected_without_lib_builtins.extend(expected);
+    assert_eq!(dump_names(&kiln(&dir, &no_builtin)), expected_without_lib_builtins);
+}
+
+#[test]
+fn inventory_sees_usable_header_unit_definitions() {
+    let dir = scratch::scratch("used-undefined-header-unit");
+    std::fs::write(
+        dir.join("hu.hpp"),
+        r#"inline int header_inline() { return 1; }
+inline int header_value = 2;
+template<class T> T header_instantiation(T x) { return x; }
+struct Member { Member() {} ~Member() {} };
+struct Implicit { Member member; };
+inline int materialize() { Implicit obj; return header_instantiation(3); }
+int header_external_fn();
+extern int header_external_var;
+template<class T> T held(T x) { return x; }
+extern template int held(int);
+"#,
     )
     .unwrap();
     std::fs::write(
         dir.join("main.cc"),
-        "import m;\nint use() { return imported() + local_instantiation(0) + local_variable<int>; }\n",
+        r#"import "hu.hpp";
+int use() {
+    Implicit obj;
+    return header_inline() + header_value + materialize() + header_instantiation(0) +
+        header_external_fn() + header_external_var + held(0);
+}
+"#,
     )
     .unwrap();
-    kiln(&dir, &["-std=c++20", "--precompile", "m.cppm", "-o", "m.pcm"]);
-    let out =
-        kiln(&dir, &["-std=c++20", "-fsyntax-only", "-fmodule-file=m=m.pcm", FLAG, "main.cc"]);
-    assert_eq!(dump_names(&out), keys(&[("Function", "imported()")]));
+    kiln(&dir, &["-std=c++20", "-fmodule-header=user", "hu.hpp", "-o", "hu.pcm"]);
+    let out = kiln(&dir, &["-std=c++20", "-fsyntax-only", "-fmodule-file=hu.pcm", FLAG, "main.cc"]);
+    assert_eq!(
+        dump_names(&out),
+        keys(&[
+            ("Function", "header_external_fn()"),
+            ("Var", "header_external_var"),
+            ("Function", "held<int>(int)"),
+        ])
+    );
+}
+
+#[test]
+fn inventory_sees_usable_named_module_definitions() {
+    let dir = scratch::scratch("used-undefined-module");
+    std::fs::write(
+        dir.join("m.cppm"),
+        r#"export module m;
+export int imported_noninline() { return 1; }
+export inline int imported_inline() { return 2; }
+export inline int imported_value = 3;
+export int imported_external();
+export extern int imported_external_var;
+export template<class T> T local_instantiation(T x) { return x; }
+export template<class T> int local_variable = 4;
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("main.cc"),
+        r#"import m;
+int use() {
+    return imported_noninline() + imported_inline() + imported_value +
+        imported_external() + imported_external_var + local_instantiation(0) + local_variable<int>;
+}
+"#,
+    )
+    .unwrap();
+    kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fkiln-bmi-kind=2",
+            "-fkiln-bmi-image",
+            "--precompile",
+            "m.cppm",
+            "-o",
+            "m.pcm",
+        ],
+    );
+    for image in ["-fno-kiln-bmi-image", "-fkiln-bmi-image"] {
+        let out = kiln(
+            &dir,
+            &["-std=c++20", image, "-v", "-fsyntax-only", "-fmodule-file=m=m.pcm", FLAG, "main.cc"],
+        );
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(
+            stderr.contains("imported 'm' from its declaration image"),
+            image == "-fkiln-bmi-image",
+            "{stderr}"
+        );
+        assert_eq!(
+            dump_names(&out),
+            keys(&[
+                ("Function", "imported_noninline()"),
+                ("Function", "imported_external()"),
+                ("Var", "imported_external_var"),
+            ]),
+            "{image}"
+        );
+    }
 }
