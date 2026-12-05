@@ -36,8 +36,17 @@ pub enum DeclarativeSpelling {
     /// An ordinary function definition. A qualified function template
     /// definition must name the namespace that directly owns the template.
     OrdinaryFunctionDefinition,
+    /// A primary function template redeclaration. Its qualifier must
+    /// name its template's own namespace.
+    FunctionTemplateRedeclaration,
+    /// A primary variable template redeclaration, including a definition.
+    /// Its qualifier must name its template's own namespace.
+    VariableTemplateRedeclaration,
     /// A friend declaration.
     Friend,
+    /// A friend function template declaration. Its qualifier must name
+    /// its template's own namespace.
+    FriendFunctionTemplate,
     /// Keep an unqualified specialization or explicit instantiation as written.
     KeepUnqualifiedSpecialization,
     /// A full or partial specialization with a proposed namespace qualifier.
@@ -64,9 +73,9 @@ pub enum DeclarativeOwnership {
     /// Lookup and the lexical namespace both support the declaration.
     Owned,
     /// A qualified template name belongs to the named namespace's inline
-    /// set. The lexical namespace encloses the template's own namespace,
-    /// and either the lexical namespace fails to enclose the qualifier's
-    /// namespace or a function template definition names an inline parent.
+    /// set. The spelling requires direct ownership, or the lexical
+    /// namespace encloses the template's own namespace but fails to
+    /// enclose the qualifier's namespace.
     SemanticNamespaceOnly,
     /// The declaration would not be owned here.
     Unowned,
@@ -485,8 +494,8 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
             .map(|ownership| ownership == DeclarativeOwnership::Owned)
     }
 
-    /// Classifies ownership of a declarative spelling, including the direct
-    /// ownership required by a qualified function template definition.
+    /// Classifies ownership of a declarative spelling, including the
+    /// direct ownership required by some qualified template declarations.
     ///
     /// # Errors
     /// The site, namespace or ownership of the entity is uncertain.
@@ -509,8 +518,10 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
             Some(ns) => view.check_ns(ns)?,
             None => scope,
         };
-        let enclosed =
-            spelling == DeclarativeSpelling::Friend || view.encloses_in_view(scope, owner);
+        let enclosed = matches!(
+            spelling,
+            DeclarativeSpelling::Friend | DeclarativeSpelling::FriendFunctionTemplate
+        ) || view.encloses_in_view(scope, owner);
         if !enclosed
             && !matches!(
                 spelling,
@@ -559,8 +570,15 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
                 }
             },
         );
-        let requires_direct = spelling == DeclarativeSpelling::OrdinaryFunctionDefinition
-            && (ast.decls.get(entity).kind() == DeclKind::FunctionTemplate || template.is_some());
+        let requires_direct = match spelling {
+            DeclarativeSpelling::OrdinaryFunctionDefinition => {
+                ast.decls.get(entity).kind() == DeclKind::FunctionTemplate || template.is_some()
+            }
+            DeclarativeSpelling::FunctionTemplateRedeclaration
+            | DeclarativeSpelling::VariableTemplateRedeclaration
+            | DeclarativeSpelling::FriendFunctionTemplate => true,
+            _ => false,
+        };
         view.finish(if !owns {
             Unowned
         } else if enclosed && (direct || !requires_direct) {

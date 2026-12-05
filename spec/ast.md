@@ -2699,11 +2699,18 @@ its function for a block-scope declaration. Block-scope declarator-ids
 cannot acquire a qualifier. An ordinary function definition in its own
 namespace gives `GccPortability` for a qualified declarator-id. A
 non-template function definition may name the enclosing namespace of its
-inline namespace from that enclosing namespace. A function template
-definition gives `GccPortability` whenever its qualifier names a
-namespace other than the one that directly owns the template. GCC can
-treat a definition qualified through an inline parent as a separate
-template. An explicit function specialization can qualify its
+inline namespace from that enclosing namespace. A primary function or
+variable template redeclaration, including a definition, and a friend
+function template declaration give `GccPortability` when qualified
+through an inline parent. Their qualifier must name the namespace that
+directly owns the template.
+GCC can treat an inline parent's spelling as a separate template or fail
+to grant friendship to the template in the inline namespace. A qualified
+primary variable template redeclaration in its own namespace also gives
+`GccPortability`, including an `extern` redeclaration. Ordinary friends and
+friends naming a function template specialization can still name an
+inline parent when the lookup and ownership checks pass. An explicit
+function specialization can qualify its
 template-id in its own namespace, including in a nested namespace opening
 such as `namespace N::M { ... }`. Every
 using-declarator requires a nested-name-specifier, including later
@@ -2762,8 +2769,8 @@ The query returns `GccPortability` for a rooted class-head or enum-head
 name in a definition, including a template definition or specialization
 and a query on a prefix of a nested head. A class specialization
 definition also refuses a qualifier that names the lexical namespace.
-A declaration without a body can retain either qualification when its
-lookup and ownership checks pass. A qualified
+A class or enum declaration without a body can retain either
+qualification when its lookup and ownership checks pass. A qualified
 variable-template specialization or instantiation that names the lexical
 namespace gives the same reason. When a qualified specialization or
 function or variable instantiation names an enclosing inline parent, the query reports
@@ -2773,9 +2780,10 @@ GCC 16.1 checks enclosure against the namespace written in the qualifier.
 An explicit class instantiation through that parent still gives `QualifierUnstable`.
 These checks apply to both direct ownership and ownership through inline
 namespaces (WP-4404).
-For a qualifier component of a template directive or function template
-definition, the query also checks the complete proposed name for the same
-portability refusals (WP-4427, WP-4504).
+For a qualifier component of a template directive, a primary function or
+variable template redeclaration, or a friend function template declaration,
+the query also checks the complete proposed name for the same portability
+refusals (WP-4427, WP-4504, WP-4527).
 
 Dependent names, class-member paths, and source forms without sufficient lookup
 evidence are refused. A recorded associated set can affect a call even
