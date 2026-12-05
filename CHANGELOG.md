@@ -8,6 +8,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Added (WP-4267)
+
+- `FrontEndReport::thread_cpu` reports the front-end worker's CPU
+  nanoseconds on Linux, through compiler teardown. It also records CPU
+  for driver refusals that return a report without calling the callback.
+
 ### Fixed (WP-4401, WP-4402)
 
 - Reflection layout and alignment propagation for GNU `__attribute__((aligned(N)))`

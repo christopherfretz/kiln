@@ -1541,6 +1541,7 @@ pub fn run_exact_path<R: Send>(
         driver_errors: raw.driver_errors,
         first_error: raw.first_error,
         overlay_failures: raw.overlay_failures,
+        thread_cpu: raw.thread_cpu,
     };
     let unattributed_referent_count =
         decl_map.as_ref().map_or(0, DeclMap::unattributed_referent_count);

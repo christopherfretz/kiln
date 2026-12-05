@@ -1874,6 +1874,20 @@ sequence; the evaluation session (spec/eval-session.md §2) uses it too.
   payload's text) with `own_thread` (a scoped thread of
   `-fkiln-stack-size=`, stack guard installed) or without (caught on
   the caller's thread); the panic hook is not touched.
+- `FrontEndReport::thread_cpu` (WP-4267) is the CPU nanoseconds charged
+  to the `kiln-front-end` worker since creation. On Linux the worker
+  reads the first field of `/proc/thread-self/schedstat` after `run_here`
+  returns and drops its compiler state, before returning the report to
+  the joining thread. The sample includes the callback, if called, and
+  compiler teardown, even on a reported refusal before parsing. It
+  excludes other threads, time spent waiting, caller-side setup and the
+  Rust and OS thread-exit work after the sample. A `run_front_end` call
+  with `own_thread` off or a `std_config` call reports zero. A missing,
+  unreadable or invalid counter, or a non-Linux build, also reports
+  zero. An `Err` still has no report. Report equality compares the
+  compile outcome and excludes timing. An exact-path edited re-run
+  passes through the measurement from its `run_front_end` call.
+  [Linux scheduler statistics](https://docs.kernel.org/scheduler/sched-stats.html#proc-pid-schedstat)
 - The language options are the command line's, the driver's defaults
   included. `kiln_parse::parse_tu` is not this entry: it preprocesses
   with no predefined macros (`__SIZE_TYPE__` undefined) and parses with
