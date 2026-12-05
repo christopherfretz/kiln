@@ -8,6 +8,11 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4545)
+
+- Substitute dependent non-type parameter types before using their
+  defaults in an alias template body.
+
 ### Added (WP-4516, WP-4517)
 
 - The driver exposes `used_but_undefined` and

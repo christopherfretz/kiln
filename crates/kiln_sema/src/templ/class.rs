@@ -606,7 +606,7 @@ impl Sema<'_, '_> {
         // aliased type of `Ptr<I>` is `int *`, not `I *`.
         let subst_args = if sugared { conv.sugared } else { self.alias_subst_args(conv.sugared) };
         let subst_args = if dependent {
-            self.convert_dependent_class_nttp_args(tmpl, subst_args, loc)
+            self.convert_dependent_alias_nttp_args(tmpl, subst_args, loc)?
         } else {
             subst_args
         };
@@ -843,45 +843,61 @@ impl Sema<'_, '_> {
     /// converted to the parameter's type (`const n`, clang's
     /// `CheckTemplateArgument` performing the initialization), so `N.i` in
     /// `template <n N> using A = decltype(N.i)` names a member of `n` for
-    /// `A<X>` with `int X` (WP-1497). O(1) unless an argument is such an
-    /// expression.
-    fn convert_dependent_class_nttp_args(
+    /// `A<X>` with `int X` (WP-1497). A dependent parameter type also
+    /// needs substitution before the alias body uses the expression's
+    /// type, even when the default is an integer literal (WP-4545).
+    fn convert_dependent_alias_nttp_args(
         &mut self,
         tmpl: DeclId,
         list: ArgListId,
         loc: Loc,
-    ) -> ArgListId {
+    ) -> Result<ArgListId, ()> {
+        use kiln_ast::expr::{CastKind, ValueCategory};
+
         let n = self.ast.types.args(list).len();
         let mut out: Option<Vec<TemplateArg>> = None;
         let head = self.head_template(tmpl);
+        let depth = self.template_param_depth(head);
         for i in 0..n {
             let a = self.ast.types.args(list)[i];
             let ArgView::Expr { expr, .. } = a.view() else { continue };
             let Some(info) = self.ast.template_info(head).copied() else { break };
             let pl = self.ast.templates.param_list(info.params).params;
             let Some(p) = self.ast.lists.iter::<DeclId>(pl).nth(i) else { break };
-            if self.kind_of(p) != DeclKind::NonTypeTemplateParm {
+            if self.kind_of(p) != DeclKind::NonTypeTemplateParm || self.is_err_expr(expr) {
                 continue;
             }
-            let pty = self.ast.decls.get(p).ty().unwrap_or(QualType::ERROR);
+            let declared = self.ast.decls.get(p).ty().unwrap_or(QualType::ERROR);
+            let dependent = self.is_instantiation_dependent_type(declared);
+            let pty = if dependent {
+                let prior =
+                    out.as_deref().unwrap_or_else(|| self.ast.types.args(list))[..i].to_vec();
+                self.nttp_type(tmpl, depth, p, &prior, loc)?
+            } else {
+                declared
+            };
             let ety = self.ast.exprs.get(expr).ty();
             let t = &self.ast.types;
-            if t.is_dependent(pty)
-                || t.as_record(pty).is_none()
-                || t.is_dependent(ety)
-                || self.is_err_expr(expr)
+            let c = if dependent
+                && t.is_dependent(pty)
+                && t.canonical(pty) != t.canonical(ety)
+                && self.placeholder_keyword(pty).is_none()
             {
+                self.builder().implicit_cast(CastKind::Dependent, expr, pty, ValueCategory::PRValue)
+            } else if !t.is_dependent(pty) && t.as_record(pty).is_some() && !t.is_dependent(ety) {
+                // Checked by `check_template_args`: no new diagnostic.
+                let Ok(c) = self.convert_dependent_class_nttp_arg(pty, expr, loc) else { continue };
+                c
+            } else {
                 continue;
-            }
-            // Checked by `check_template_args`: no new diagnostic.
-            let Ok(c) = self.convert_dependent_class_nttp_arg(pty, expr, loc) else { continue };
+            };
             if c == expr {
                 continue;
             }
             let v = TemplateArg::expr(c, Some(self.ast.profile_expr(c)));
             out.get_or_insert_with(|| self.ast.types.args(list).to_vec())[i] = v;
         }
-        out.map_or(list, |v| self.ast.types.arg_list(&v))
+        Ok(out.map_or(list, |v| self.ast.types.arg_list(&v)))
     }
 
     /// The arguments an alias template is substituted with: canonical,

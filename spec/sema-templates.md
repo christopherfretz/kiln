@@ -10023,12 +10023,17 @@ ambiguity errors.
   initialized from the argument at once (`convert_dependent_class_nttp_arg`,
   "no viable conversion from 'const q' to 'n'" at the argument), and an
   alias template substituted with dependent arguments
-  (`alias_template_type`, `convert_dependent_class_nttp_args`) substitutes
+  (`alias_template_type`, `convert_dependent_alias_nttp_args`) substitutes
   that conversion, so `template<int X> using j = i_type<X>;` with
   `template<n N> using i_type = decltype(N.i);` names `n::i`
   (tests/conformance/temp.arg.nontype/class-nttp-converted-in-alias.cpp,
   class-nttp-lambda-member-and-alias.cpp,
-  class-nttp-alias-not-convertible.cpp; WP-1497). Narrowing waits for the
+  class-nttp-alias-not-convertible.cpp; WP-1497). Before substituting the
+  alias body, a dependent non-type parameter's type is substituted using
+  the converted prior arguments. A conversion that still depends on those
+  arguments carries the substituted type so `sizeof(N)` in the alias body
+  stays dependent even when the written default is an integer literal
+  (WP-4545). Narrowing waits for the
   value, and a parameter of placeholder type, a parameter pack's type, a
   type that names dependent prior arguments, and an explicit argument
   of a function template-id (`f<i>()`) wait for substitution
