@@ -1019,11 +1019,12 @@ impl Sema<'_, '_> {
             return false;
         }
         let name = self.decl_name(c.member);
+        let class = self.class_context_str(t.declaring);
         let msg = self
             .diag(DiagId::sema_access_member, c.loc)
             .arg(name)
             .arg(u8::from(unpriv == Access::Protected))
-            .arg(self.ty_arg(self.tag_type(t.declaring)));
+            .arg(class);
         let msg = self.access_path_notes(msg, &ec, &t, naming);
         self.emit(if c.repeat { msg.allow_duplicate() } else { msg });
         false
@@ -1072,11 +1073,12 @@ impl Sema<'_, '_> {
             return true;
         }
         let name = self.decl_name(first);
+        let class = self.class_context_str(t.declaring);
         let msg = self
             .diag(DiagId::sema_access_friend_function, loc)
             .arg(name)
             .arg(u8::from(unpriv == Access::Protected))
-            .arg(self.ty_arg(self.tag_type(t.declaring)));
+            .arg(class);
         let msg = match note_at {
             Some(at) if decl_access == Access::Private => {
                 self.direct_access_notes_at(msg, &ec, &t, first, naming, Some(at))
@@ -1096,7 +1098,7 @@ impl Sema<'_, '_> {
         &mut self,
         m: DeclId,
         naming: DeclId,
-        mk: impl FnOnce(&Self, bool) -> Diag,
+        mk: impl FnOnce(&mut Self, bool) -> Diag,
     ) -> Option<Diag> {
         self.special_member_access_on(m, naming, naming, mk)
     }
@@ -1110,7 +1112,7 @@ impl Sema<'_, '_> {
         m: DeclId,
         naming: DeclId,
         object: DeclId,
-        mk: impl FnOnce(&Self, bool) -> Diag,
+        mk: impl FnOnce(&mut Self, bool) -> Diag,
     ) -> Option<Diag> {
         let naming = self.ast.definition(naming).unwrap_or(naming);
         let object = self.ast.definition(object).unwrap_or(object);
@@ -1367,7 +1369,7 @@ impl Sema<'_, '_> {
     /// clang `DiagnoseAccessPath`: the notes explaining why `t` is
     /// inaccessible as a member of `naming`.
     fn access_path_notes(
-        &self,
+        &mut self,
         msg: Diag,
         ec: &EffectiveContext,
         t: &Target,
@@ -1437,7 +1439,7 @@ impl Sema<'_, '_> {
     /// clang `diagnoseBadDirectAccess`: `declared private here` (or the
     /// [class.protected] explanation).
     fn direct_access_notes(
-        &self,
+        &mut self,
         msg: Diag,
         ec: &EffectiveContext,
         t: &Target,
@@ -1449,7 +1451,7 @@ impl Sema<'_, '_> {
 
     /// [`Sema::direct_access_notes`], the note at `at` when given.
     fn direct_access_notes_at(
-        &self,
+        &mut self,
         msg: Diag,
         ec: &EffectiveContext,
         t: &Target,
@@ -1504,7 +1506,7 @@ impl Sema<'_, '_> {
 
     /// clang `TryDiagnoseProtectedAccess`.
     fn protected_note(
-        &self,
+        &mut self,
         ec: &EffectiveContext,
         t: &Target,
         naming: DeclId,
@@ -1522,10 +1524,8 @@ impl Sema<'_, '_> {
                     if same_class(self, naming, r) {
                         continue;
                     }
-                    return Some(
-                        self.diag(DiagId::note_access_protected_noobject, loc)
-                            .arg(self.ty_arg(self.tag_type(r))),
-                    );
+                    let class = self.class_context_str(r);
+                    return Some(self.diag(DiagId::note_access_protected_noobject, loc).arg(class));
                 }
                 Some(ic) => {
                     if self.derived_inclusive(ic, r) {
@@ -1546,10 +1546,8 @@ impl Sema<'_, '_> {
                                 .arg(u8::from(dtor)),
                         );
                     }
-                    return Some(
-                        self.diag(DiagId::note_access_protected_object, loc)
-                            .arg(self.ty_arg(self.tag_type(r))),
-                    );
+                    let class = self.class_context_str(r);
+                    return Some(self.diag(DiagId::note_access_protected_object, loc).arg(class));
                 }
             }
         }

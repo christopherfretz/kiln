@@ -11,9 +11,9 @@
 //@ diag: 25:37 error "reference to 'peek' is ambiguous"
 //@ diag: 20:59 note "candidate found by name lookup is 'N::I1::peek'"
 //@ diag: 21:59 note "candidate found by name lookup is 'N::I2::peek'"
-//@ diag: 27:48 error "'secret' is a private member of 'S'"
+//@ diag: 27:48 error "'secret' is a private member of 'N::S'"
 //@ diag: 23:26 note "implicitly declared private here"
-//@ diag: 28:48 error "'secret' is a private member of 'S'"
+//@ diag: 28:48 error "'secret' is a private member of 'N::S'"
 //@ diag: 23:26 note "implicitly declared private here"
 
 namespace N {
