@@ -3555,15 +3555,13 @@ needed later). Values of non-constant-context folding (`try_fold`) are
   wrapped in its `ConstantExpr`, a value-dependent one is kept as
   written) or the GNU `Range { first, last, loc, ellipsis }` (WP-193;
   both bounds as for `Index`, dumped `[first ... last]`). `.m = e...` is a `PackExpansionExpr` of the
-  `DesignatedInitExpr`, as in clang. A non-dependent designated list in
-  a template pattern is analyzed at once, and its written form (the same
-  `void` list) is kept in the cold map `syntactic_list: ExprId -> ExprId`
-  of the semantic list. Instantiation rebuilds from that written form,
-  as clang's `TransformInitListExpr` does from the syntactic form.
-  Written forms are shared: the written form of a list nested in a
-  designated list is the very node of the inner list's own written form
-  (sema keeps the written forms of the lists of one outermost designated
-  list by their braces while it is analyzed), so a list nested N deep
+  `DesignatedInitExpr`, as in clang. An aggregate list analyzed in a
+  template pattern also keeps its written form (the same `void` list)
+  in the cold map `syntactic_list: ExprId -> ExprId` of the semantic
+  list (WP-4564). Instantiation rebuilds from this form, and dependent
+  expression profiles and mangling use its original clauses and braces.
+  Sema shares nested written forms by brace locations while checking
+  the outermost aggregate list, so a list nested N deep
   has N + 1 written lists, not one copy of every inner level per level,
   (N + 1)(N + 2)/2 (WP-2478, a quadratic AST before; test
   `crates/kiln_parse/tests/parse_scaling.rs`, `nested_designated_lists`,

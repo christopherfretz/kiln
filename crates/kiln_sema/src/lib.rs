@@ -1094,10 +1094,11 @@ pub struct Sema<'a, 'sm> {
     /// The warnings of the list being checked in a template definition,
     /// collected for `designator_rewarn`.
     pub(crate) designator_pending: Option<Vec<Diag>>,
-    /// The designated lists open in a template definition (the outermost
-    /// clears [`Sema::written_lists`] when it ends).
+    /// The aggregate lists whose written forms are being recorded (the
+    /// outermost clears [`Sema::written_lists`]). The snapshot schema uses
+    /// the original field name from designated-list capture.
     pub(crate) designated_depth: u32,
-    /// The written form recorded for each designated list of the
+    /// The written form recorded for each aggregate list of the
     /// outermost one being checked, by its braces: an enclosing list's
     /// written form reuses its nested lists' instead of building them
     /// again, so a nest of N lists records O(N) nodes, not O(N^2)

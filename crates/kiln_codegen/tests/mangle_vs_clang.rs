@@ -1162,6 +1162,13 @@ fn dependent_base_lookup_matches_clang_19_and_22() {
     mangling_matches_both_oracles("dependent_base_lookup.cpp", 100);
 }
 
+/// WP-4564: brace elision affects initialization without adding braces to
+/// the expression's ABI encoding.
+#[test]
+fn aggregate_list_spelling_matches_clang_19_and_22() {
+    mangling_matches_both_oracles("aggregate_list_spelling.cpp", 5);
+}
+
 /// WP-4405: scoped enum numbering and concept-ids with an injected class name.
 #[test]
 fn enum_lambda_and_injected_class_match_clang_19_and_22() {

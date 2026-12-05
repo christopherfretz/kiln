@@ -2050,8 +2050,8 @@ impl Mangler<'_, '_> {
     /// syntactic form (`mangleInitListElements`), without the value- and
     /// default-member-initialized members the semantic form fills in
     /// (`A{}` is `tl1AE` whatever `A`'s members; WP-1214). A template's
-    /// semantic designated list retains its written form, where each
-    /// designator is still attached to its initializer (WP-4552).
+    /// semantic aggregate list retains the original designators and braces
+    /// in its written form (WP-4552, WP-4564).
     fn written_inits(&self, list: ExprId) -> Vec<ExprId> {
         let ex = &self.ast.exprs;
         let list = ex.syntactic_list(list).unwrap_or(list);

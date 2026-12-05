@@ -3242,8 +3242,8 @@ impl ExprArena {
         })
     }
 
-    /// The written form of a semantic `InitListExpr` built in a template
-    /// pattern from a list with designators (§5.6).
+    /// The written form of a semantic aggregate `InitListExpr` built in
+    /// a template pattern (§5.6).
     pub fn syntactic_list(&self, e: ExprId) -> Option<ExprId> {
         self.cold.syntactic_list.get(e).copied()
     }

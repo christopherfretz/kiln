@@ -581,9 +581,9 @@ impl Ast {
                 self.push_list(written, stack);
             }
             K::InitListExpr if let Some(written) = x.syntactic_list(e) => {
-                // A semantic list can give nested designators and written
-                // subobject braces the same tree. Profile their written
-                // clauses so a dependent type retains the right expression.
+                // Aggregate initialization can produce the same semantic
+                // tree from different designators or brace nesting. Profile
+                // the written clauses so a dependent type retains its form.
                 stack.push(Work::Expr(written));
             }
             K::BinaryConditionalOperator | K::ParenListExpr | K::InitListExpr => {
