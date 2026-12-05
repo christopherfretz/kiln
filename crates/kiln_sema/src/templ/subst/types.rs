@@ -8,7 +8,7 @@ use kiln_ast::decl::DeclKind;
 use kiln_ast::types::{
     ArgView, ExcSpec, ExprOperand, TemplateArg, TemplateName, TypeFlags, TypeOfOperand, TypeView,
 };
-use kiln_ast::{ArgListId, DeclId, ExprId, QualType};
+use kiln_ast::{ArgListId, DeclId, ExprId, NnsId, QualType};
 use kiln_diag::DiagId;
 use kiln_source::Loc;
 
@@ -19,6 +19,12 @@ use crate::lookup::LookupKind;
 use crate::templ::actions::TemplateIdRef;
 use crate::templ::args::{ArgLookup, LevelMode};
 use crate::templ::written::{NestedParam, WrittenKey};
+
+#[derive(Clone, Copy)]
+enum TypeUse {
+    Type,
+    Qualifier { rebuilt_prefix: Option<NnsId> },
+}
 
 impl Substituter<'_, '_, '_> {
     fn placeholder_args(
@@ -130,6 +136,22 @@ impl Substituter<'_, '_, '_> {
     /// Substitutes into type `q` (its qualifiers kept, collapsing as the
     /// constructors do).
     pub fn ty(&mut self, q: QualType, loc: Loc) -> SubstResult<QualType> {
+        self.ty_with_use(q, loc, TypeUse::Type)
+    }
+
+    /// Substitutes a `T::template X<args>::` qualifier component. When its
+    /// embedded qualifier is the same as the component's outer prefix, both
+    /// represent one written occurrence and use the same rebuilt qualifier.
+    pub(super) fn nns_template_ty(
+        &mut self,
+        q: QualType,
+        loc: Loc,
+        rebuilt_prefix: Option<NnsId>,
+    ) -> SubstResult<QualType> {
+        self.ty_with_use(q, loc, TypeUse::Qualifier { rebuilt_prefix })
+    }
+
+    fn ty_with_use(&mut self, q: QualType, loc: Loc, use_: TypeUse) -> SubstResult<QualType> {
         if let Some(qual) = self.ci_rebuild {
             // Rebuilt in the current instantiation, not substituted.
             let r = self.sema.rebuild_ci_type(q, qual, loc, 0);
@@ -142,7 +164,7 @@ impl Substituter<'_, '_, '_> {
             return Ok(q);
         }
         self.check_stack(|_| loc)?;
-        let inner = self.ty_node(q.without_quals(), loc)?;
+        let inner = self.ty_node(q.without_quals(), loc, use_)?;
         if self.sema.is_error_type(inner) {
             return Err(SubstFail);
         }
@@ -344,7 +366,7 @@ impl Substituter<'_, '_, '_> {
     }
 
     #[allow(clippy::too_many_lines, reason = "one arm per type kind, as clang's TreeTransform")]
-    fn ty_node(&mut self, q: QualType, loc: Loc) -> SubstResult<QualType> {
+    fn ty_node(&mut self, q: QualType, loc: Loc, use_: TypeUse) -> SubstResult<QualType> {
         let view = self.sema.ast.types.view(q.ty());
         match view {
             TypeView::TemplateTypeParm(d) => {
@@ -1200,9 +1222,12 @@ impl Substituter<'_, '_, '_> {
             TypeView::DependentTemplateSpecialization { keyword, nns, name, args } => {
                 // Not for a template-id among the arguments (WP-1192).
                 let no_kw = std::mem::take(&mut self.dtor_template_name);
-                let as_nns = std::mem::take(&mut self.nns_template_id);
+                let (as_nns, rebuilt_prefix) = match use_ {
+                    TypeUse::Type => (false, None),
+                    TypeUse::Qualifier { rebuilt_prefix } => (true, rebuilt_prefix),
+                };
                 let saved_nns = if as_nns { None } else { self.take_failed_nns() };
-                let n = match self.nns(nns, loc) {
+                let n = match rebuilt_prefix.map_or_else(|| self.nns(nns, loc), Ok) {
                     Ok(n) => {
                         if !as_nns {
                             self.failed_nns = saved_nns;
@@ -1483,7 +1508,7 @@ impl Substituter<'_, '_, '_> {
     /// there is none or it is not a template.
     pub(crate) fn member_template_named(
         &mut self,
-        n: kiln_ast::ids::NnsId,
+        n: NnsId,
         name: kiln_source::symbol::Symbol,
         loc: Loc,
     ) -> SubstResult<DeclId> {
@@ -1494,7 +1519,7 @@ impl Substituter<'_, '_, '_> {
     /// operator-<double>` names an operator function template.
     pub(crate) fn member_template_named_dn(
         &mut self,
-        n: kiln_ast::ids::NnsId,
+        n: NnsId,
         name: kiln_ast::names::DeclName,
         loc: Loc,
     ) -> SubstResult<DeclId> {
@@ -1558,7 +1583,7 @@ impl Substituter<'_, '_, '_> {
     /// requires-expression is not satisfied for `L = mapping<E>`).
     fn ctor_name_despite_keyword(
         &mut self,
-        n: kiln_ast::ids::NnsId,
+        n: NnsId,
         name: kiln_source::symbol::Symbol,
         template: bool,
         loc: Loc,
@@ -1590,8 +1615,8 @@ impl Substituter<'_, '_, '_> {
     /// as written (spec/sema-templates.md §5.7.1).
     fn enable_if_failure(
         &mut self,
-        written: kiln_ast::ids::NnsId,
-        n: kiln_ast::ids::NnsId,
+        written: NnsId,
+        n: NnsId,
         name: kiln_source::symbol::Symbol,
         ctx: DeclId,
     ) -> Option<kiln_diag::Diag> {
@@ -1652,7 +1677,7 @@ impl Substituter<'_, '_, '_> {
         &mut self,
         q: QualType,
         keyword: kiln_ast::types::TagKeyword,
-        (nns, name): (kiln_ast::NnsId, kiln_source::symbol::Symbol),
+        (nns, name): (NnsId, kiln_source::symbol::Symbol),
         ctx: DeclId,
         loc: Loc,
     ) -> SubstResult<QualType> {

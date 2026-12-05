@@ -426,6 +426,7 @@ impl StdCache {
         a.dump_record_layouts = false;
         a.dump_vtable_layouts = false;
         a.dump_cfg = false;
+        a.dump_used_but_undefined = false;
         a.dump_written_refs = false;
         a.dump_written_ref_census = false;
         // A module file carries no function-name spans (stage A).

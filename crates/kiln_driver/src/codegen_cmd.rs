@@ -600,6 +600,9 @@ impl CodegenJob<'_> {
         // prints the layouts as Sema completes each class, before the
         // object.
         out.dumps.push_str(&tu.cfg_dump);
+        if a.dump_used_but_undefined {
+            crate::used_undefined::dump(&tu.ast, sm, &mut out.dumps);
+        }
         if a.dump_written_refs {
             tu.ast.written_refs.set_raw_dump(crate::env::wref_raw(&a.env));
             out.dumps.push_str(&tu.ast.written_refs.dump(&tu.ast, sm, main_id));
@@ -1323,6 +1326,9 @@ fn plan_asm<'a>(
 /// `-Wa,` / `-Xassembler` options, as clang's `cc1as` job receives them.
 fn assembler(args: &Args, tc: &Toolchain, source: &str, out: String) -> Command {
     let mut cmd = Command::new(tc, Tool::Assembler);
+    if args.clang_config.disabled {
+        cmd.arg("--no-default-config");
+    }
     cmd.arg(format!("--target={}", tc.target.triple));
     if let Some(m) = &args.march {
         cmd.arg(format!("-march={m}"));
@@ -1929,6 +1935,9 @@ fn llc(args: &Args, tc: &Toolchain, phase: Phase, out: String, input: &str) -> C
 /// (also passed with the `-print-*` probes it answers, WP-920).
 pub(crate) fn toolchain_link_args(args: &Args, tc: &Toolchain) -> Vec<String> {
     let mut v = Vec::new();
+    if args.clang_config.disabled {
+        v.push("--no-default-config".to_owned());
+    }
     if args.target.is_some() {
         v.push(format!("--target={}", tc.target.triple));
     }
@@ -2945,6 +2954,16 @@ mod tests {
         let cxx = Args::parse_as("kiln", &["--driver-mode=g++".to_owned(), "a.o".to_owned()]);
         let cmd = link_command(&cxx, &tc, &[(0, "a.o".to_owned())]);
         assert_eq!(cmd.args, ["a.o", "-o", "a.out"]);
+    }
+
+    #[test]
+    fn clang_config_opt_out_reaches_the_assembler_and_linker() {
+        let a = args(&["--no-default-config"]);
+        let tc = searched_toolchain();
+        let asm = assembler(&a, &tc, "a.s", "a.o".to_owned());
+        assert_eq!(asm.args[0], "--no-default-config");
+        let link = link_command(&a, &tc, &[(0, "a.o".to_owned())]);
+        assert_eq!(link.args[0], "--no-default-config");
     }
 
     #[test]

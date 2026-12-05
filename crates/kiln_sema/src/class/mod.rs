@@ -790,6 +790,15 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Ends a failed default member initializer. Later constructor and
+    /// aggregate recovery can distinguish it from a pending initializer.
+    pub fn act_on_failed_field_init(&mut self, field: DeclId) {
+        if self.nsdmi_this.last().is_some_and(|&(f, _)| f == field) {
+            self.nsdmi_this.pop();
+        }
+        self.invalidate(field);
+    }
+
     /// Before the replayed default member initializer of `field` is
     /// parsed (spec/sema-class.md §2.7): `this` has type `C*`
     /// ([expr.prim.this]/2).

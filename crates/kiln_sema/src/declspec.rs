@@ -753,6 +753,10 @@ pub enum Chunk {
         /// after an error in it was reported (the declarator's type is
         /// then the error type).
         qual: Option<crate::using::Qualifier>,
+        /// The start of the qualifier's last component.
+        class_loc: Loc,
+        /// The written qualifier's last component, if references are recorded.
+        class_ref: Option<kiln_ast::written_refs::WrittenRefId>,
         /// The cv-qualifiers after the `*`.
         quals: Quals,
         /// Where the nested-name-specifier starts.

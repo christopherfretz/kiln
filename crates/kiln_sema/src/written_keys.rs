@@ -386,6 +386,13 @@ impl Sema<'_, '_> {
         root.extend_from_slice(slots);
     }
 
+    /// Adds the non-type parameter type slots after a partial match's arguments.
+    pub(crate) fn key_scope_append_root(&mut self, id: KeyScopeId, slots: &[RootSlot]) {
+        if self.key_scope_records(id) {
+            self.key_scopes.scopes[id.0 as usize].root.extend_from_slice(slots);
+        }
+    }
+
     /// Closes scope `id` (scopes close in stack order), the substitution
     /// having completed (`ok`) or failed (§18.14.3). It commits the key
     /// with its rows (possibly none) when it completed, recorded, was not
@@ -687,13 +694,23 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// Records a concrete resolution miss against the active recording key
-    /// scope, if any (WP-4245 §2.4).
-    pub(crate) fn note_key_scope_miss(&mut self) {
-        if let Some(id) = self.written_key_scope() {
-            let m = &mut self.key_scopes.scopes[id.0 as usize].misses;
-            *m = m.saturating_add(1);
+    /// Accounts for a concrete resolution miss and returns the owning key kind.
+    /// A recording scope stages the miss for commit. An already committed key
+    /// keeps the account from its first completed run (§18.14.3).
+    pub(crate) fn note_key_scope_miss(&mut self) -> Option<SubstKind> {
+        let id = self.written_key_owner()?;
+        if id.0 < self.key_scopes.silenced() {
+            return None;
         }
+        let scope = &mut self.key_scopes.scopes[id.0 as usize];
+        if scope.mode == KeyMode::Record {
+            scope.misses = scope.misses.saturating_add(1);
+            return Some(scope.kind);
+        }
+        self.ast
+            .written_refs
+            .subst_key_of(scope.kind, scope.template, scope.args, scope.extra)
+            .map(|_| scope.kind)
     }
 
     /// Records an explicit delegation `(kind, template, args, extra)` on the
@@ -1656,7 +1673,7 @@ mod tests {
             let mark = s.key_scope_mark();
             let k0 = s.written_row_keys(e0, None).key.unwrap();
             let _ = s.key_scope_push(k0, row(e0, t));
-            s.note_key_scope_miss();
+            assert_eq!(s.note_key_scope_miss(), Some(SubstKind::PartialMatch));
             s.key_scope_delegate(SubstKind::Alias, t, a0, 0);
             s.key_scope_truncate(mark);
             // After truncation, sweep_empty marks e0, e2, e3; e1 is outer -> unaccounted=0, rows=0!
@@ -1745,7 +1762,7 @@ mod tests {
             s.key_scope_delegate(SubstKind::Alias, t, a1, 0); // unlinked!
             s.key_scope_delegate(SubstKind::Alias, t, a0, 0); // repeated!
             s.key_scope_delegate(SubstKind::Alias, t, a1, 0);
-            s.note_key_scope_miss(); // +1 miss
+            assert_eq!(s.note_key_scope_miss(), Some(SubstKind::PartialMatch)); // +1 miss
             let k = s.key_scope_close(id, true).unwrap();
             s.pop_inst_frame();
             assert_eq!(
