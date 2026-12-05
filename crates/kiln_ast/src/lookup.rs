@@ -676,6 +676,18 @@ impl Ast {
         accept: &mut impl FnMut(DeclId) -> bool,
         visible: &mut impl FnMut(DeclId) -> Option<DeclId>,
     ) -> FilteredLookup {
+        self.filter_lookup_with_scope(v, kind, accept, visible, |d| scope_for_hiding(self, d))
+    }
+
+    #[inline]
+    pub(crate) fn filter_lookup_with_scope<S: Eq>(
+        &self,
+        v: impl IntoIterator<Item = DeclId>,
+        kind: LookupKind,
+        accept: &mut impl FnMut(DeclId) -> bool,
+        visible: &mut impl FnMut(DeclId) -> Option<DeclId>,
+        scope: impl Fn(DeclId) -> S,
+    ) -> FilteredLookup {
         let mut out = FilteredLookup::default();
         // The `first` of each kept result, by index (WP-655): one `first`
         // per result instead of one per pair. Inline for the usual few.
@@ -747,7 +759,7 @@ impl Ast {
             }
             let hide = if !multiple_tags && let Some(t) = unique_tag {
                 let other = if t == 0 { out.decls.len() - 1 } else { 0 };
-                scope_for_hiding(self, out.found[t]) == scope_for_hiding(self, out.found[other])
+                scope(out.found[t]) == scope(out.found[other])
             } else {
                 false
             };
@@ -965,6 +977,15 @@ impl Ast {
         filtered: &FilteredLookup,
         kind: LookupKind,
     ) -> NsLookupResult {
+        self.classify_ns_lookup_with_scope(filtered, kind, |d| scope_for_hiding(self, d))
+    }
+
+    pub(crate) fn classify_ns_lookup_with_scope<S: Eq>(
+        &self,
+        filtered: &FilteredLookup,
+        kind: LookupKind,
+        scope: impl Fn(DeclId) -> S,
+    ) -> NsLookupResult {
         let entries: Vec<NsLookupEntry> = filtered
             .decls
             .iter()
@@ -994,11 +1015,9 @@ impl Ast {
                         } else if !self.is_ambiguous_ordinary_lookup(&filtered.decls) {
                             false
                         } else {
-                            let first_scope = scope_for_hiding(self, filtered.found[0]);
-                            let same_scope = filtered
-                                .found
-                                .iter()
-                                .all(|&f| scope_for_hiding(self, f) == first_scope);
+                            let first_scope = scope(filtered.found[0]);
+                            let same_scope =
+                                filtered.found.iter().all(|&f| scope(f) == first_scope);
                             let tags: Vec<DeclId> = filtered
                                 .decls
                                 .iter()

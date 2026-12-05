@@ -893,11 +893,13 @@ declarations asks what lookup would find after the move; kiln applies the
 hiding, the closure and the using-declarations, the client does not):
 
 ```rust
-pub enum NsRef { Real(DeclId), New(u32 /* index into cf.new_ns */) }
+pub enum NsRef { Real(DeclId), New(u32 /* explicit or implied namespace index */) }
 pub struct NewNs { pub parent: NsRef, pub name: Symbol, pub inline: bool }
+pub type NsPath<'a> = &'a [Symbol];
 pub struct NsCounterfactual<'a> {
     pub new_ns: &'a [NewNs],
     pub rehome_ns: &'a [(DeclId /*namespace*/, NsRef /*new parent*/)],
+    pub rename_ns: &'a [(DeclId /*root namespace*/, NsPath<'a>)],
     pub add: &'a [(NsRef /*namespace*/, DeclId)],
     pub remove: &'a [(NsRef /*namespace*/, DeclId)],
 }                                   // Default / NsCounterfactual::NONE: the unit
@@ -917,6 +919,8 @@ pub struct NsUsing { pub using_decl: Option<DeclId>, pub shadow: Option<DeclId>,
 pub enum NsUsingSet { Unit, Recomputed, NotRecomputed }
 pub enum NsViewError { NoSuchDecl(DeclId), NoSuchNewNs(u32), NotANamespace(DeclId),
                        RehomeNotNamespace(DeclId), NamespaceInAddRemove(DeclId),
+                       InvalidRename(DeclId), OverlappingRename(DeclId),
+                       MacroNamespaceName { decl: DeclId, at: Loc },
                        NotAMember { ns: NsRef, decl: DeclId }, ParentCycle(NsRef),
                        NotPlainText(DeclId), MacroStateDiffers(Symbol),
                        PositionBuiltin, MacroStateUnknown, Unanswerable(DeclId),
@@ -1941,6 +1945,74 @@ pub enum MacroState { Undefined, Defined(u32) }
   cycles included; `resolve_ns_path`; `ns_closure`; every plain query
   also under an unrelated view, which must give the same answer), each
   plain case cross-checked with clang++-19 on the equivalent `N::name`.
+
+##### In-place namespace rename (WP-4534)
+
+`NsCounterfactual::rename_ns` replaces the absolute path of every
+opening of a named namespace. Paths are nonempty lists of interned
+namespace names, starting at the translation unit. Renaming `llvm` to
+`[mason]` changes its name. Renaming it to `[mason, llvm]` wraps each
+opening. A nested rename root must retain its lexical parent as a
+path prefix or the view returns `InvalidRename`. For example,
+`llvm::yaml` can become `llvm::mason::yaml` by wrapping it under
+`llvm`. A `rehome_ns` on a descendant can override that descendant's
+parent.
+Duplicate or nested rename roots and re-homing a rename root or its
+ancestor yield `OverlappingRename`.
+
+Missing parents are implied. The view assigns them `NsRef::New` indices
+after the explicit `new_ns` entries, in path order. An existing
+namespace at the target path gains the renamed openings and becomes
+the representative of the merged scope. The same rule applies to
+descendant paths, including `mason::yaml` and `llvm::yaml` when `llvm`
+is renamed to `mason`. Lookup through either original namespace ID
+uses that scope. A plain opening can extend an inline namespace when
+the inline namespace's first opening precedes it, including when the
+plain opening is an implied wrapper. The layout name checks still reject
+conflicts between namespace openings and incompatible declarations.
+Namespace additions and re-homes that do not participate in the rename
+retain their existing layout checks.
+
+The edit preserves the source position of each opening and declaration.
+A macro-origin namespace-name token in a renamed opening is a
+`MacroNamespaceName` error at that token. The in-place edit has no cut
+or paste, so PP1, PP2 and PP3 do not examine the rest of its body.
+Those checks still apply to composed cut and paste edits.
+`NamespaceLookupAt` follows renamed paths, merges declarations visible
+at the queried position and keeps the relative order of physical
+openings. The end-of-unit queries see the complete merged scope.
+`NamespaceLookupAt::lookup_in_namespace`, `resolve_ns_path`, `ns_closure`
+and `rename_report` reuse the namespace layout built for that session.
+Path queries index namespace children by name and visit only the inline
+children needed for lookup.
+
+`analyze_ns_rename(ast, sm, cf)` returns the merged scopes,
+cross-opening declaration findings, and the original written lookups
+whose candidate sets change at their source positions. The report retains both original declaration IDs in a
+collision, including ordinary functions with equal parameter lists and
+distinct return types.
+Compatible declarations are marked `CompatibleRedeclaration`. A pair
+whose signature relationship cannot be determined is `Unverified`.
+Collision checks include block-scope functions and `extern` variables
+that target a merged namespace. Function redeclarations are compared in
+source order, including first-declaration and definition restrictions.
+Distinct overloads have no collision entry. Function template signatures
+include the return type, template head and constraints ([temp.over.link]).
+Ordinary lookup still exposes the members from both openings so callers
+can inspect the merged scope. A lookup whose spelling or source
+evidence cannot be replayed is reported in `unverified_lookups`. The
+analysis requires the written-reference table. Calls are reported as
+unverified when an associated namespace or entity is affected or a
+dependent call could acquire candidates from a renamed namespace. This
+uses direct, specialization and keyed-substitution ADL evidence, including
+calls whose selected function came from ordinary lookup. The
+`unverified_token_less` list retains affected implicit selections
+(§18.15), including range-for, structured bindings and defaulted
+comparisons. The report checks
+namespace qualifier components separately from class and local bindings.
+It reports candidate sets at using-declarations and at names found through
+using-declarations or using-directives. Overload resolution requires its
+own proof.
 
 #### 4.3.2 Unified namespace-qualified lookup core (WP-3994)
 `kiln_ast::lookup` owns the **single** core implementation of

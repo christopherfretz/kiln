@@ -8,6 +8,13 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Added (WP-4534)
+
+- Use `NsCounterfactual::rename_ns` to rename or wrap namespace openings in
+  place and query the resulting namespace layout. Reports identify merged
+  scopes, declaration conflicts, changed written lookups and explicit or
+  implicit calls whose argument-dependent lookup may change.
+
 ### Fixed (WP-4483)
 
 - Written-reference keys retain constrained lookup results for each concrete

@@ -26,6 +26,8 @@ use kiln_sema::target::{Arch, Target};
 use kiln_source::SourceManager;
 use kiln_source::symbol::Interner;
 
+#[path = "ns_qual_lookup/rename.rs"]
+mod rename;
 #[path = "ns_qual_lookup/tag_layout.rs"]
 mod tag_layout;
 
@@ -65,12 +67,21 @@ fn parse_checked_with_headers(
     written: bool,
     headers: &[(&str, &str)],
 ) -> Result<Unit, Vec<String>> {
+    parse_checked_at(src, written, headers, Arch::X86_64)
+}
+
+fn parse_checked_at(
+    src: &str,
+    written: bool,
+    headers: &[(&str, &str)],
+    arch: Arch,
+) -> Result<Unit, Vec<String>> {
     let i = Arc::new(Interner::new());
     let sm = SourceManager::new();
     let file = sm.add_virtual("t.cpp", src.to_owned()).expect("location space");
     let sink = MemorySink::new();
     let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
-    let target = Target::for_arch(Arch::X86_64);
+    let target = Target::for_arch(arch);
     let opts = ParseOptions { written_refs: written, decl_extents: written, ..Default::default() };
     let ast = if headers.is_empty() {
         parse_file(&sm, &i, file, &engine, target, &opts)
@@ -1152,6 +1163,7 @@ fn counterfactual_new_destination_namespace() {
         rehome_ns: &[(a, NsRef::New(0))],
         add: &[(NsRef::New(0), f)],
         remove: &[(NsRef::Real(u.ns("legacy")), f)],
+        ..Default::default()
     };
     assert_eq!(u.resolve("legacy::a", &NsCounterfactual::NONE), "a");
     assert_eq!(u.resolve("acme", &NsCounterfactual::NONE), "none");
