@@ -2727,6 +2727,15 @@ argument deduction not allowed in function prototype"); the ids
     a class template redeclaration is, and a later definition joins
     that chain. An enumeration redeclaration creates no decl. Test:
     class.name/redeclaration-ast.cpp.
+  - A namespace-qualified primary class template definition searches the
+    nominated namespace and its inline namespace set for a declaration
+    ([class.pre]/3, [basic.scope.scope]/7). Using-directives still make the
+    name available to qualified references. A declaration found only through
+    a directive cannot be the definition's target, so both Clang compatibility
+    modes report "out-of-line definition of 'X' does not match any declaration
+    in namespace 'N'" at the class name (WP-4554). GCC 16.1 accepts the
+    definition when the directive nominates a nested namespace that owns
+    the template.
   - A reference that declares a new class ([basic.scope.pdecl]/7.2:
     "if the *elaborated-type-specifier* is used in the *decl-specifier-seq*
     or *type-specifier-seq* of a *parameter-declaration* or *type-id* ...
