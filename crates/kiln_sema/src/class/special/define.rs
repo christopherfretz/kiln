@@ -1944,6 +1944,20 @@ impl Sema<'_, '_> {
 
     // -- destructors -------------------------------------------------------
 
+    /// A trivial default constructor still potentially invokes the
+    /// destructors of its subobjects ([class.base.init]/12).
+    pub(crate) fn reference_trivial_default_ctor_dtors(&mut self, ctor: DeclId, loc: Loc) {
+        let node = *self.ast.decls.get(ctor);
+        let Some(class) = node.ctx() else { return };
+        if node.has(DeclFlags::USED) || self.defn_bits(class).contains(DefinitionBits::TRIVIAL_DTOR)
+        {
+            return;
+        }
+        let saved = self.push_synth(ctor, SynthKind::Special(SpecialKind::DefaultCtor), loc);
+        self.mark_base_and_member_dtors_referenced(node.loc(), class);
+        self.pop_synth(saved);
+    }
+
     /// clang `MarkBaseAndMemberDestructorsReferenced` ([class.base.init]/12,
     /// [class.dtor]/13): the destructors of the potentially constructed
     /// subobjects of `class` are odr-used at `loc`, and must be

@@ -171,6 +171,9 @@ struct DeclNode {        // 28 bytes
     data: u32,           // index into the kind's payload arena (0 = none)
 }
 ```
+- `DeclFlags::USED` records the completed translation unit's odr-use
+  on the entity's first declaration (spec/sema.md §5.2, "The
+  `DeclFlags::USED` contract").
 - `misc.first`/`misc.definition` are query caches the arena owns
   (WP-655): set, `Ast::first(d) == d` / `Ast::definition(d) == Some(d)`;
   clear means "ask the redeclaration group" (§4.4). `DeclArena::push`

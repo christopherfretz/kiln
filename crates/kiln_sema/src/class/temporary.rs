@@ -232,7 +232,11 @@ impl Sema<'_, '_> {
                 // destructor.
                 match kind {
                     SpecialKind::Dtor if spec.is_trivial() => return,
-                    SpecialKind::DefaultCtor if spec.is_trivial() => {}
+                    SpecialKind::DefaultCtor if spec.is_trivial() => {
+                        if !discarded {
+                            self.reference_trivial_default_ctor_dtors(first, loc);
+                        }
+                    }
                     _ => self.define_implicit_special(first, kind, loc),
                 }
             }

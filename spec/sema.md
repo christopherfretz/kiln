@@ -7480,6 +7480,49 @@ the initializer, or after default initialization, and before the
 Names there are not odr-used.
 
 ### 5.2 Odr-use
+
+#### The `DeclFlags::USED` contract (WP-4516)
+
+After end-of-translation-unit instantiation, a function or variable
+odr-used by the translation unit has `DeclFlags::USED` on its first
+declaration. Query `Ast::first` for any redeclaration. The flag is
+monotone and represents the whole translation unit, including uses in
+headers and uses made available by PCH or module imports. The final
+answer is available after the importing translation unit finishes.
+The bit records no use locations or attribution to individual files.
+Linkage and emission have separate rules (spec/abi.md, "Emission query").
+
+A reference to a known declaration in an uninstantiated dependent
+pattern can set `REFERENCED`. Instantiation can then record an odr-use
+from that reference.
+An unresolved dependent member access marks neither bit on a candidate
+declaration. Ordinary references in unevaluated operands or discarded
+`if constexpr` branches do not set `USED`. A default argument can carry
+uses to the call that consumes it. This includes Clang's replay of a
+consumed default in an unevaluated operand. A call discarded by
+`if constexpr` does not consume the default for `USED`, including at
+Clang compatibility level 19. Clang 19 can mark the default's callee
+used there, although neither compiler emits its body for that use.
+At compatibility level 19, a written variable initializer has its own
+potentially evaluated context, including inside a discarded statement.
+
+Implicit odr-uses include selected constructors and potentially invoked
+nontrivial destructors, including those of potentially constructed
+subobjects of a trivial default constructor, array elements, and
+by-value arguments destroyed by the caller under the Itanium ABI.
+An array allocation potentially invokes its element destructor even
+in a nondependent expression reused at instantiation. The uses also
+include functions selected for inherited and defaulted members,
+range-based for and coroutine operations, and the deallocation function
+selected by a virtual destructor.
+
+Calls name the member declarations of an `extern template` specialization.
+An inline member's instantiated body can add uses in the calling
+translation unit. Uses in a suppressed out-of-class definition are
+accounted for in the translation unit that instantiates the definition.
+
+#### Recording references
+
 - A DeclRefExpr to a variable is a *potential* odr-use, queued in
   `pending_odr`.
 - `act_on_full_expr` resolves the queue at the end of each
