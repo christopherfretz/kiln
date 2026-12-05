@@ -8,6 +8,14 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4590)
+
+- Deduce value types for bare `auto` and preserve reference types for
+  `decltype(auto)` when matching non-type template arguments. Prefer the
+  `auto` template when both forms match a value. Older PCH snapshots and
+  module capsule constants are recomputed, and declaration images require
+  the updated deduction rules.
+
 ### Fixed (WP-4563)
 
 - Partial specialization matching checks the substituted type of a

@@ -119,7 +119,8 @@ use locs::{FileRec, LocTable, SlocRec};
 /// Version 141 (WP-4282) requires written member-pointer class type patterns.
 /// Version 142 (WP-4516) requires the updated declaration use marks.
 /// Version 143 (WP-4563) requires substituted NTTP type checks in partial matches.
-pub(crate) const IMAGE_VERSION: u32 = 143;
+/// Version 144 (WP-4590) requires distinct deduction of `auto` and `decltype(auto)` NTTPs.
+pub(crate) const IMAGE_VERSION: u32 = 144;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

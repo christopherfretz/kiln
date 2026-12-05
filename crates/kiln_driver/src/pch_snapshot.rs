@@ -515,6 +515,10 @@ const USED_MARKING_POLICY: &str = "2";
 const PARTIAL_NTTP_TYPES: &str = "partial specialization parameter types";
 const PARTIAL_NTTP_TYPES_POLICY: &str = "1";
 
+/// Whether placeholder deduction distinguishes reference and value arguments.
+const PLACEHOLDER_NTTP_DEDUCTION: &str = "placeholder non-type template argument deduction";
+const PLACEHOLDER_NTTP_DEDUCTION_POLICY: &str = "1";
+
 /// [`identity`] and the search list it describes.
 fn identity_and_list(
     args: &Args,
@@ -530,6 +534,7 @@ fn identity_and_list(
     add(WRITTEN_TYPE_PATTERNS, WRITTEN_TYPE_PATTERNS_POLICY.to_owned());
     add(USED_MARKING, USED_MARKING_POLICY.to_owned());
     add(PARTIAL_NTTP_TYPES, PARTIAL_NTTP_TYPES_POLICY.to_owned());
+    add(PLACEHOLDER_NTTP_DEDUCTION, PLACEHOLDER_NTTP_DEDUCTION_POLICY.to_owned());
     add("kiln build", format!("kiln {} {}", bmi::KILN_VERSION, bmi::kiln_sha()));
     // The job's working directory (spec/driver.md "Working directory").
     add(WORKING_DIRECTORY, args.work_dir.current().unwrap_or_default().display().to_string());
@@ -1057,6 +1062,12 @@ fn snapshot_head(
     if component(&id, PARTIAL_NTTP_TYPES) != Some(PARTIAL_NTTP_TYPES_POLICY) {
         return Err((
             Refusal::configuration("partial specialization parameter types differ"),
+            false,
+        ));
+    }
+    if component(&id, PLACEHOLDER_NTTP_DEDUCTION) != Some(PLACEHOLDER_NTTP_DEDUCTION_POLICY) {
+        return Err((
+            Refusal::configuration("placeholder non-type template argument deduction differs"),
             false,
         ));
     }

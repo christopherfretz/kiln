@@ -497,14 +497,33 @@ impl Sema<'_, '_> {
     /// Whether the type `pt` of a non-type template parameter, which
     /// contains a placeholder, deduces from argument type `at`
     /// ([temp.deduct.type]/20 with the placeholder as an invented type
-    /// parameter, [dcl.type.auto.deduct]/4): `auto` matches any type, `auto
-    /// *` a pointer, `auto (*)(int)` a matching function pointer, `auto Q::*`
-    /// a pointer to member of `Q` (`deduce_match`). A synthesized `auto`
+    /// parameter, [dcl.type.auto.deduct]/4): `auto *` matches a pointer,
+    /// `auto (*)(int)` a matching function pointer, and `auto Q::*` a
+    /// pointer to member of `Q` (`deduce_match`). A synthesized `auto`
     /// ([temp.func.order]/3) is a unique type, so only a bare placeholder
     /// matches it.
     pub(crate) fn nttp_placeholder_matches(&mut self, pt: QualType, at: QualType) -> bool {
         let pt = crate::conv::strip_cv(self, pt);
         if self.contains_undeduced_auto(pt) {
+            use kiln_ast::types::AutoKeyword::{Auto, DecltypeAuto};
+
+            let types = &self.ast.types;
+            let bare_auto = matches!(
+                types.view(types.desugar_top(pt).ty()),
+                TypeView::Auto { keyword: Auto, .. }
+            );
+            // Bare auto deduces a value type from the id-expression naming
+            // the argument's parameter. It cannot reproduce a reference
+            // type, which a synthesized decltype(auto) can also represent.
+            if bare_auto
+                && (types.is_reference(at)
+                    || matches!(
+                        types.canonical_view(at),
+                        TypeView::Auto { keyword: DecltypeAuto, .. }
+                    ))
+            {
+                return false;
+            }
             let Some(deduced) = self.deduce_match_exact_exc(pt, at) else { return false };
             // A bare `C auto` parameter has its immediately-declared constraint
             // attached by `attach_nttp_type_constraint` and checked by
@@ -512,10 +531,6 @@ impl Sema<'_, '_> {
             // (`C auto (*)(int)`, `C auto *`, `C auto &`, `C decltype(auto)`)
             // checks its type-constraint against the deduced placeholder here
             // ([dcl.type.auto.deduct]/4).
-            let bare_auto = matches!(
-                self.ast.types.view(self.ast.types.desugar_top(pt).ty()),
-                TypeView::Auto { keyword: kiln_ast::types::AutoKeyword::Auto, .. }
-            );
             if !bare_auto && !self.placeholder_constraint_satisfied(pt, deduced) {
                 return false;
             }

@@ -6672,7 +6672,23 @@ each argument deduced from a template-id and compares it after substituting
 the parameter type with the prior arguments (WP-4546). A pack whose type
 expands a prior pack substitutes the type of each deduced element. A
 mismatch drops the candidate with the same substitution-failure note.
-Bare `auto` and `decltype(auto)` still deduce their type from the argument.
+For a bare `auto` or `decltype(auto)` non-type parameter in a template-id,
+the argument to placeholder deduction is an id-expression naming the
+corresponding parameter in the matched specialization
+([temp.deduct.type]/20, [dcl.type.auto.deduct]). Bare `auto` deduces a
+value type, so its deduction fails when the corresponding parameter has
+reference type. `decltype(auto)` preserves the reference. In partial
+ordering, `auto` also fails against a synthesized `decltype(auto)`, which
+can represent a reference. The inverse deduction succeeds. Thus the
+reference argument `G<(j)>` in the draft's example only matches
+`decltype(auto)`, and for the value argument `G<j>` the `auto` template
+is more specialized (WP-4590). Kiln applies this rule to functions and
+class or variable partial specializations at both compatibility levels.
+Clang 19 and 22 reject the reference deduction for `auto` in E and G,
+accept F's reference deduction for `decltype(auto)`, and report ambiguity
+for G's value argument. GCC 16.1 accepts F's reference deduction, accepts
+bare `auto` against the references in E and G when it is the only
+candidate, and selects `decltype(auto)` for G's value argument.
 An array bound deduces a value of the parameter's type; one that type cannot
 represent is recorded (`DeducedArgs::nttp_narrowed`) and fails the same
 way, as clang's conversion of the `std::size_t` bound narrows: "non-type
