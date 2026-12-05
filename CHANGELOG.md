@@ -50,6 +50,17 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
     coverage. PCH snapshot `FORMAT_VERSION` bumped to 251;
     BMI carried-constants `VERSION` bumped to 7; BMI image format unchanged.
 
+### Fixed (WP-4465)
+
+- Partial-specialization accounts link dependent default template arguments
+  to their own substitution keys. Written-reference dumps identify
+  unaccounted occurrences and delegation targets.
+
+### Fixed (WP-4456)
+
+- Partial-specialization substitution records dependent names supplied by
+  macros, including repeated uses of the same argument, in expansion order.
+
 ### Fixed (WP-4432, WP-4433)
 
 - Written-reference substitution keys for partial-specialization NTTP types:
@@ -103,6 +114,41 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 - Lambdas in delayed member exception specifications, instantiated
   exception specifications and lambda declarators reserve their numbers
   before the surrounding function's body lambdas.
+
+### Fixed (WP-4418, WP-4417)
+
+- GCC 16.1 ABI compatibility for frozen constant object (`_ZTA`) and pointer
+  NTTP mangling (`crates/kiln_abi/src/mangle.rs`):
+  - **WP-4418:** pointer and reference NTTPs to P3491R3 frozen constant objects
+    (`define_static_string`, `define_static_array`, `reflect_constant_array`)
+    now mangle in GCC 16.1's length-prefixed source-name form
+    (`XadL_Z<len>_ZTA...EE` built in a fresh substitution table via
+    `mangle_const_object`, omitting `so` for array-to-pointer decay at offset 0
+    and using `dt`/`ix` for member/index subobjects, including inherited
+    members and anonymous aggregates). Templates such as
+    `X<std::define_static_string("ab")>` and
+    `X<std::define_static_array(...).data()>` cross-link with `g++-16` in
+    both directions. A whole-array address uses `so` when the argument's
+    type is deduced or reflected. A fixed pointer parameter or field keeps
+    GCC's spelling. A reflected `void*` retains the cast and typed subobject
+    path, and repeated bases keep the cast that selects their branch.
+  - **WP-4417:** inside standalone `_ZTA` frozen constant objects
+    (`mangle_const_object`), emit GCC 16.1's inner `tl <array-type> ... E`
+    wrapper for non-empty direct union member char arrays (even when
+    NUL-terminated) and non-empty top-level non-NUL-terminated char arrays, and
+    type bit-field literals narrower than their declared type by the narrowest
+    standard integer type holding the bit-field width (`int:3` -> `Lan1E`,
+    `unsigned:5` -> `Lh31E`, `int:9` -> `Lsn200E`, `long long:33` -> `Ll...E`)
+    and use `Lh` for padded `bool` bit-fields,
+    while leaving non-reflection C++20 class-type NTTPs (`mangle_param_object`)
+    100% aligned with Clang 19 and Clang 22.
+  - Added bidirectional `kiln` <-> `g++-16` cross-link run tests for WP-4418
+    (`gcc_pointer_nttp_define_static_link_both_directions`) and symbol-exact
+    checks against `g++-16` for WP-4417
+    (`gcc_zta_union_char_array_and_bitfield_symbols`), including top-level
+    non-NUL char arrays and typedef'd element types. No PCH or BMI format
+    change.
+
 ### Fixed (WP-4384)
 
 - ABI mangling of qualified names and types through a class with a dependent

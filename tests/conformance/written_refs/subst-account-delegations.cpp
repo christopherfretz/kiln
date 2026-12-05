@@ -1,7 +1,7 @@
 // WP-4245 §4, D1a, D9 & WP-4432: delegations to non-trivial alias templates
 // (including nested aliases) commit linked `SubstKind::Alias` keys
-// (`unaccounted=0`); concepts and default template arguments remain persisted
-// on the key as unaccounted until their own key stages land; trivial targets
+// (`unaccounted=0`), as do dependent default template arguments (WP-4465).
+// Non-trivial concept delegations remain unaccounted; trivial targets
 // (`void_t`, `type_identity_t`, `concept = true`, trivial defaults) are
 // `linked-trivial` (`unaccounted=0`).
 //@ written-refs: subst-account-delegations.refs

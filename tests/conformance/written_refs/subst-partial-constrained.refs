@@ -15,4 +15,5 @@
 keys  key=partial:K@19:8<int, void> rows=1 unaccounted=1
 keys  key=partial:K@19:8<int, void> root[0]=int
 keys  key=partial:K@19:8<int, void> root[1]=decltype(void(make<int>()))
+keys  key=partial:K@19:8<int, void> unaccounted-delegation=sat:K@19:8<int>
 token-less  12:49  builtin-conversion -> (builtin) in=Small@12:28 how=builtin

@@ -437,41 +437,44 @@ int use() {
 "#;
 
 /// [meta.define.static] (P3491R3), [temp.arg.nontype], [basic.link]/15
-/// (WP-4293): constant-object pointers (`PtrBase::Const`, from
-/// `reflect_constant_array` / `reflect_constant_string`) mangle as Itanium
-/// `_ZTA <value>` template parameter objects (with `const` element types and
-/// `so` subobject paths) and never collide on `XLi0EE`; equal-content arrays
-/// and strings emit one `linkonce_odr` COMDAT `@_ZTA...` global (no
-/// `unnamed_addr`) and share one `linkonce_odr` specialization unless the
-/// object's type or an embedded value is TU-local (`internal`); reflection
-/// literals in `Gcc` mode match g++ 16.1's `LDmvr<len>_ZTA...E`; and every
-/// `_ZTA` / `so` symbol demangles cleanly with `llvm-cxxfilt`.
+/// (WP-4293, WP-4418): constant-object pointers (`PtrBase::Const`, from
+/// `reflect_constant_array` / `reflect_constant_string`) mangle in GCC 16.1's
+/// length-prefixed source-name form (`L_Z<len>_ZTA...E`, built in a fresh
+/// substitution table with GCC char-array rules; array-to-pointer decay at
+/// offset 0 omits `so`, whole-array addresses keep it, and named member/index
+/// subobjects use `dt`/`ix`) and never collide on `XLi0EE`; equal-content
+/// arrays and strings emit one
+/// `linkonce_odr` COMDAT `@_ZTA...` global (no `unnamed_addr`) and share one
+/// `linkonce_odr` specialization unless the object's type or an embedded value
+/// is TU-local (`internal`); reflection literals in `Gcc` mode match g++ 16.1's
+/// `LDmvr<len>_ZTA...E`; and every symbol demangles cleanly with
+/// `llvm-cxxfilt`.
 const EXPECTED_CONST_OBJ_FNS: &[(&str, &str)] = &[
-    ("_Z5f_intIXadsoKiL_ZTAXtlA2_S0_Li10ELi20EEEEEEEiv", "linkonce_odr"),
-    ("_Z5f_intIXadsoKiL_ZTAXtlA2_S0_Li10ELi21EEEEEEEiv", "linkonce_odr"),
-    ("_Z5f_intIXadsoKiL_ZTAXtlA2_S0_Li10ELi20EEEE4EEEiv", "linkonce_odr"),
-    ("_Z5f_endIXadsoKiL_ZTAXtlA2_S0_Li10ELi20EEEE8pEEEiv", "linkonce_odr"),
-    ("_Z5f_intIXadsoKiL_ZTAXtlA2_K1StlS1_Li1ELi2EEtlS1_Li3ELi4EEEEE12EEEiv", "linkonce_odr"),
-    ("_Z5f_strIXadsoKcL_ZTAXtlA6_S0_Lc97ELc108ELc112ELc104ELc97EEEEEEEiv", "linkonce_odr"),
-    ("_Z5f_strIXadsoKcL_ZTAXtlA5_S0_Lc98ELc101ELc116ELc97EEEEEEEiv", "linkonce_odr"),
-    ("_Z5f_strIXadsoKcL_ZTAXtlA1_S0_EEEEEEiv", "linkonce_odr"),
-    ("_Z7f_scharIXadsoKaL_ZTAXtlA2_S0_La97EEEEEEEiv", "linkonce_odr"),
-    ("_Z7f_scharIXadsoKaL_ZTAXtlA2_S0_Lan1EEEEEEEiv", "linkonce_odr"),
-    ("_Z7f_ucharIXadsoKhL_ZTAXtlA2_S0_Lh200EEEEEEEiv", "linkonce_odr"),
-    ("_Z9f_arr_ptrIXadL_ZTAXtlA2_KiLi10ELi20EEEEEEiv", "linkonce_odr"),
-    ("_Z9f_arr_refIL_ZTAXtlA2_KiLi10ELi20EEEEEiv", "linkonce_odr"),
+    ("_Z5f_intIXadL_Z24_ZTAXtlA2_KiLi10ELi20EEEEEEiv", "linkonce_odr"),
+    ("_Z5f_intIXadL_Z24_ZTAXtlA2_KiLi10ELi21EEEEEEiv", "linkonce_odr"),
+    ("_Z5f_intIXadixL_Z24_ZTAXtlA2_KiLi10ELi20EEEELl1EEEiv", "linkonce_odr"),
+    ("_Z5f_endIXadsoKiL_Z24_ZTAXtlA2_KiLi10ELi20EEEE8pEEEiv", "linkonce_odr"),
+    ("_Z5f_intIXaddtixL_Z41_ZTAXtlA2_K1StlS_Li1ELi2EEtlS_Li3ELi4EEEEELl1E1yEEiv", "linkonce_odr"),
+    ("_Z5f_strIXadL_Z47_ZTAXtlA6_KcLS_97ELS_108ELS_112ELS_104ELS_97EEEEEEiv", "linkonce_odr"),
+    ("_Z5f_strIXadL_Z40_ZTAXtlA5_KcLS_98ELS_101ELS_116ELS_97EEEEEEiv", "linkonce_odr"),
+    ("_Z5f_strIXadL_Z14_ZTAXtlA1_KcEEEEEiv", "linkonce_odr"),
+    ("_Z7f_scharIXadL_Z20_ZTAXtlA2_KaLS_97EEEEEEiv", "linkonce_odr"),
+    ("_Z7f_scharIXadL_Z21_ZTAXtlA2_KaLS_255EEEEEEiv", "linkonce_odr"),
+    ("_Z7f_ucharIXadL_Z21_ZTAXtlA2_KhLS_200EEEEEEiv", "linkonce_odr"),
+    ("_Z9f_arr_ptrIXadL_Z24_ZTAXtlA2_KiLi10ELi20EEEEEEiv", "linkonce_odr"),
+    ("_Z9f_arr_refIL_Z24_ZTAXtlA2_KiLi10ELi20EEEEEiv", "linkonce_odr"),
     (
-        "_Z8f_nestedIXadsoKPKiL_ZTAXtlA2_S2_adsoS0_L_ZTAXtlA2_S0_Li10ELi20EEEEEadsoS0_L_ZTAXtlS4_Li10ELi20EEEEEEEEEEEiv",
+        "_Z8f_nestedIXadL_Z80_ZTAXtlA2_KPKiadL_Z24_ZTAXtlA2_KiLi10ELi20EEEEadL_Z24_ZTAXtlA2_KiLi10ELi20EEEEEEEEEiv",
         "linkonce_odr",
     ),
     (
-        "_Z8f_nestedIXadsoKPKiL_ZTAXtlA2_S2_adsoS0_L_ZTAXtlA2_S0_Li10ELi20EEEEEadsoS0_L_ZTAXtlS4_Li10ELi21EEEEEEEEEEEiv",
+        "_Z8f_nestedIXadL_Z80_ZTAXtlA2_KPKiadL_Z24_ZTAXtlA2_KiLi10ELi20EEEEadL_Z24_ZTAXtlA2_KiLi10ELi21EEEEEEEEEiv",
         "linkonce_odr",
     ),
-    ("_Z6f_wrapIXtl4WrapadsoKiL_ZTAXtlA2_S1_Li10ELi20EEEEEEEEiv", "linkonce_odr"),
-    ("_Z6f_wrapIXtl4WrapadsoKiL_ZTAXtlA2_S1_Li10ELi21EEEEEEEEiv", "linkonce_odr"),
-    ("_Z7f_localIXadsoKN12_GLOBAL__N_15LocalEL_ZTAXtlA1_S2_tlS1_Li77EEEEEEEEiv", "internal"),
-    ("_Z15f_internal_elemIXadsoKPKiL_ZTAXtlA1_S2_adL_ZL12internal_varEEEEEEEiv", "internal"),
+    ("_Z6f_wrapIXtl4WrapadL_Z24_ZTAXtlA2_KiLi10ELi20EEEEEEEiv", "linkonce_odr"),
+    ("_Z6f_wrapIXtl4WrapadL_Z24_ZTAXtlA2_KiLi10ELi21EEEEEEEiv", "linkonce_odr"),
+    ("_Z7f_localIXadL_Z46_ZTAXtlA1_KN12_GLOBAL__N_15LocalEtlS0_Li77EEEEEEEiv", "internal"),
+    ("_Z15f_internal_elemIXadL_Z37_ZTAXtlA1_KPKiadL_ZL12internal_varEEEEEEiv", "internal"),
     ("_Z6f_infoILDmvr24_ZTAXtlA2_KiLi10ELi20EEEEEiv", "linkonce_odr"),
     ("_Z6f_infoILDmvr24_ZTAXtlA2_KiLi10ELi21EEEEEiv", "linkonce_odr"),
     ("_Z6f_infoILDmvr47_ZTAXtlA6_KcLS_97ELS_108ELS_112ELS_104ELS_97EEEEEiv", "linkonce_odr"),
@@ -488,12 +491,12 @@ const EXPECTED_CONST_OBJ_GLOBALS: &[(&str, &str, bool)] = &[
     ("_ZTAXtlA2_KaLS_255EEE", "linkonce_odr", true),
     ("_ZTAXtlA2_KhLS_200EEE", "linkonce_odr", true),
     (
-        "_ZTAXtlA2_KPKiadsoS_L_ZTAXtlA2_S_Li10ELi20EEEEEadsoS_L_ZTAXtlS3_Li10ELi20EEEEEEE",
+        "_ZTAXtlA2_KPKiadL_Z24_ZTAXtlA2_KiLi10ELi20EEEEadL_Z24_ZTAXtlA2_KiLi10ELi20EEEEEE",
         "linkonce_odr",
         true,
     ),
     (
-        "_ZTAXtlA2_KPKiadsoS_L_ZTAXtlA2_S_Li10ELi20EEEEEadsoS_L_ZTAXtlS3_Li10ELi21EEEEEEE",
+        "_ZTAXtlA2_KPKiadL_Z24_ZTAXtlA2_KiLi10ELi20EEEEadL_Z24_ZTAXtlA2_KiLi10ELi21EEEEEE",
         "linkonce_odr",
         true,
     ),
@@ -545,9 +548,11 @@ fn constant_object_pointer_nttp_mangling() {
         }
     }
 
-    // Demangle every _ZTA / `so` mangled symbol (excluding C++26 `LDm`
+    // Demangle every _ZTA / pointer NTTP symbol (excluding C++26 `LDm`
     // reflection literals, which llvm-cxxfilt-22 does not decode yet) and
-    // verify no raw mangled output remains.
+    // verify the outer symbol demangles cleanly (GCC's length-prefixed
+    // `L_Z<len>_ZTA...E` source-name spelling intentionally prints the
+    // embedded `_ZTA...` identifier verbatim inside `llvm-cxxfilt`).
     let to_demangle: Vec<&str> = EXPECTED_CONST_OBJ_FNS
         .iter()
         .map(|(s, _)| *s)
@@ -558,10 +563,12 @@ fn constant_object_pointer_nttp_mangling() {
         assert_eq!(demangled.len(), to_demangle.len(), "{tool} output length mismatch");
         for (raw, out) in to_demangle.iter().zip(&demangled) {
             assert_ne!(out, raw, "{tool} failed to demangle {raw}");
-            assert!(
-                !out.contains("_ZTA") && !out.contains("_Z"),
-                "{tool} left raw mangled fragment in {raw} -> {out}"
-            );
+            if !raw.contains("L_Z") {
+                assert!(
+                    !out.contains("_ZTA") && !out.contains("_Z"),
+                    "{tool} left raw mangled fragment in {raw} -> {out}"
+                );
+            }
         }
     }
 }
