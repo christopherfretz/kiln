@@ -819,6 +819,13 @@ struct WrapPtr {
 constexpr std::array<int, 3> arr_i = {1, -2, 300};
 constexpr std::array<Pair, 2> arr_p = {Pair{1, 'a'}, Pair{-5, 'z'}};
 constexpr int a2d[2][2] = {{1, 2}, {3, 4}};
+struct Base { int x; };
+struct Derived : Base { int y; };
+struct WithUnion { union { int u; long v; }; };
+struct WithStruct { struct { int s1; int s2; }; };
+constexpr Derived derived[] = {{1, 2}, {3, 4}};
+constexpr WithUnion unions[] = {{.u = 5}, {.v = 6}};
+constexpr WithStruct structs[] = {{7, 8}, {9, 10}};
 
 template <const char* S>
 struct XC {
@@ -838,6 +845,10 @@ struct X2D {
 };
 template <WrapPtr W>
 struct XW {
+  static int check();
+};
+template <auto P>
+struct XM {
   static int check();
 };
 
@@ -862,6 +873,10 @@ template <WrapPtr W>
 int XW<W>::check() {
   return (unsigned char)W.p[0] + (unsigned char)W.p[1];
 }
+template <auto P>
+int XM<P>::check() {
+  return *P;
+}
 
 template struct XC<std::define_static_string("ab")>;
 template struct XC<std::define_static_string("")>;
@@ -870,6 +885,10 @@ template struct XI<std::define_static_array(arr_i).data()>;
 template struct XP<std::define_static_array(arr_p).data()>;
 template struct X2D<std::define_static_array(a2d).data()>;
 template struct XW<WrapPtr{std::define_static_string("ab")}>;
+template struct XM<&std::define_static_array(derived)[1].x>;
+template struct XM<&std::define_static_array(unions)[0].u>;
+template struct XM<&std::define_static_array(unions)[1].v>;
+template struct XM<&std::define_static_array(structs)[1].s2>;
 #else
 extern template struct XC<std::define_static_string("ab")>;
 extern template struct XC<std::define_static_string("")>;
@@ -878,6 +897,10 @@ extern template struct XI<std::define_static_array(arr_i).data()>;
 extern template struct XP<std::define_static_array(arr_p).data()>;
 extern template struct X2D<std::define_static_array(a2d).data()>;
 extern template struct XW<WrapPtr{std::define_static_string("ab")}>;
+extern template struct XM<&std::define_static_array(derived)[1].x>;
+extern template struct XM<&std::define_static_array(unions)[0].u>;
+extern template struct XM<&std::define_static_array(unions)[1].v>;
+extern template struct XM<&std::define_static_array(structs)[1].s2>;
 
 int main() {
   if (XC<std::define_static_string("ab")>::check() != ('a' + 'b')) return 1;
@@ -887,6 +910,10 @@ int main() {
   if (XP<std::define_static_array(arr_p).data()>::check() != (1 + 'a' - 5 + 'z')) return 5;
   if (X2D<std::define_static_array(a2d).data()>::check() != 10) return 6;
   if (XW<WrapPtr{std::define_static_string("ab")}>::check() != ('a' + 'b')) return 7;
+  if (XM<&std::define_static_array(derived)[1].x>::check() != 3) return 8;
+  if (XM<&std::define_static_array(unions)[0].u>::check() != 5) return 9;
+  if (XM<&std::define_static_array(unions)[1].v>::check() != 6) return 10;
+  if (XM<&std::define_static_array(structs)[1].s2>::check() != 10) return 11;
   return 0;
 }
 #endif
@@ -894,7 +921,8 @@ int main() {
 
 /// WP-4418: pointer NTTPs to `define_static_string` and `define_static_array`
 /// objects (char strings, int arrays, class arrays, 2D arrays, and pointers
-/// wrapped in class NTTPs) match g++-16 symbol-for-symbol and cross-link+run
+/// wrapped in class NTTPs), including inherited and anonymous aggregate
+/// members, match g++-16 symbol-for-symbol and cross-link+run
 /// in both directions (`kiln` defines / `g++-16` calls, and `g++-16` defines /
 /// `kiln` calls) under default, `-fsigned-char`, and `-funsigned-char`.
 #[test]
@@ -935,7 +963,7 @@ fn gcc_pointer_nttp_define_static_link_both_directions() {
         run(kiln_cmd().args(["-c", "t.cpp", "-o", "k_call.o"]));
         run(gcc_cmd().args(["-c", "t.cpp", "-o", "g_call.o"]));
 
-        // Exact symbol equality on every defined specialization (`XC`, `XI`, `XP`, `X2D`, `XW`).
+        // Exact symbol equality on every defined specialization.
         let defs = |obj| -> BTreeSet<String> {
             nm(&d, obj)
                 .into_iter()
@@ -944,7 +972,7 @@ fn gcc_pointer_nttp_define_static_link_both_directions() {
                 .collect()
         };
         let (k, g) = (defs("k_def.o"), defs("g_def.o"));
-        assert_eq!(k.len(), 7, "{tag}: expected 7 check() specializations: {k:?}");
+        assert_eq!(k.len(), 11, "{tag}: expected 11 check() specializations: {k:?}");
         assert_eq!(k, g, "{tag}: WP-4418 pointer-NTTP symbol mismatch vs g++-16");
 
         // Direction 1: kiln defines, g++-16 calls.
@@ -959,6 +987,47 @@ fn gcc_pointer_nttp_define_static_link_both_directions() {
 
         let _ = std::fs::remove_dir_all(&d);
     }
+}
+
+/// The whole-array address and array decay share storage. Their pointer
+/// types select different specializations, as do two inherited fields of
+/// the same name in different base subobjects.
+#[test]
+fn frozen_pointer_nttps_keep_distinct_specializations() {
+    let d = scratch("frozen-pointer-identity");
+    std::fs::write(
+        d.join("t.cpp"),
+        r#"#include "kiln_meta.h"
+constexpr int values[] = {7, 8};
+constexpr auto element = std::define_static_array(values).data();
+constexpr auto array = &[:std::meta::reflect_constant_array(values):];
+constexpr auto object = std::define_static_object(values);
+static_assert(array == object);
+static_assert(static_cast<const void*>(element) == static_cast<const void*>(array));
+template<auto P> int size() { return sizeof(*P); }
+
+struct Left { int x; };
+struct Right { int x; };
+struct Both : Left, Right {};
+constexpr Both members[] = {{{3}, {5}}};
+constexpr auto frozen = std::define_static_array(members).data();
+template<auto P> int read() { return *P; }
+
+int main() {
+  if (size<element>() != sizeof(int)) return 1;
+  if (size<array>() != sizeof(values) || size<object>() != sizeof(values)) return 2;
+  if (read<&frozen->Left::x>() != 3) return 3;
+  if (read<&frozen->Right::x>() != 5) return 4;
+}
+"#,
+    )
+    .unwrap();
+    for mode in ["gcc", "kiln"] {
+        let flag = format!("-fkiln-reflection-mangling={mode}");
+        kiln(&d, &[&flag, "t.cpp", "-o", "t.out"]);
+        run(&mut Command::new(d.join("t.out")));
+    }
+    let _ = std::fs::remove_dir_all(&d);
 }
 
 const ZTA_UNION_BITFIELD_GCC_COMPAT: &str = r"#include <meta>
@@ -1023,6 +1092,7 @@ struct BF4 {
   EC ec3 : 3;
   EC ec16 : 16;
   MyInt mi3 : 3;
+  bool b9 : 9;
 };
 
 // Top-level non-NUL char arrays & typedef'd element types.
@@ -1052,7 +1122,7 @@ constexpr WrapU4 wrap_u4_nul[1] = {{U4{.s = {'a', 'b', 0, 0}}}};
 constexpr BF1 bf1_arr[1] = {{-1, -1, -2, -200, -300, -50000, -1}};
 constexpr BF2 bf2_arr[1] = {{1, 31, 200, 300, 50000, 70000, 1}};
 constexpr BF3 bf3_arr[1] = {{-1, -1, -1, -1, -1, -1, -1, 5000000000ULL, 1}};
-constexpr BF4 bf4_arr[1] = {{-1, 31, 1, 1, -1, -200, 31, 300, true, true, EB, EB, EC::X, EC::X, -1}};
+constexpr BF4 bf4_arr[1] = {{-1, 31, 1, 1, -1, -200, 31, 300, true, true, EB, EB, EC::X, EC::X, -1, true}};
 
 template <std::meta::info R>
 int fi() {

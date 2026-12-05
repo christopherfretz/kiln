@@ -441,8 +441,9 @@ int use() {
 /// `reflect_constant_array` / `reflect_constant_string`) mangle in GCC 16.1's
 /// length-prefixed source-name form (`L_Z<len>_ZTA...E`, built in a fresh
 /// substitution table with GCC char-array rules; array-to-pointer decay at
-/// offset 0 omits `so`, named member/index subobjects use `dt`/`ix`) and never
-/// collide on `XLi0EE`; equal-content arrays and strings emit one
+/// offset 0 omits `so`, whole-array addresses keep it, and named member/index
+/// subobjects use `dt`/`ix`) and never collide on `XLi0EE`; equal-content
+/// arrays and strings emit one
 /// `linkonce_odr` COMDAT `@_ZTA...` global (no `unnamed_addr`) and share one
 /// `linkonce_odr` specialization unless the object's type or an embedded value
 /// is TU-local (`internal`); reflection literals in `Gcc` mode match g++ 16.1's
@@ -460,7 +461,7 @@ const EXPECTED_CONST_OBJ_FNS: &[(&str, &str)] = &[
     ("_Z7f_scharIXadL_Z20_ZTAXtlA2_KaLS_97EEEEEEiv", "linkonce_odr"),
     ("_Z7f_scharIXadL_Z21_ZTAXtlA2_KaLS_255EEEEEEiv", "linkonce_odr"),
     ("_Z7f_ucharIXadL_Z21_ZTAXtlA2_KhLS_200EEEEEEiv", "linkonce_odr"),
-    ("_Z9f_arr_ptrIXadL_Z24_ZTAXtlA2_KiLi10ELi20EEEEEEiv", "linkonce_odr"),
+    ("_Z9f_arr_ptrIXadsoA2_KiL_Z24_ZTAXtlA2_KiLi10ELi20EEEEEEEiv", "linkonce_odr"),
     ("_Z9f_arr_refIL_Z24_ZTAXtlA2_KiLi10ELi20EEEEEiv", "linkonce_odr"),
     (
         "_Z8f_nestedIXadL_Z80_ZTAXtlA2_KPKiadL_Z24_ZTAXtlA2_KiLi10ELi20EEEEadL_Z24_ZTAXtlA2_KiLi10ELi20EEEEEEEEEiv",

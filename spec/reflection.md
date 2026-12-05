@@ -1734,9 +1734,13 @@ built without the flag matches a consumer built without it.
   `char` members keep signed literals `Lan1E`/`Lcn1E`, WP-4355, WP-4398,
   WP-4417); pointer NTTPs to frozen constant objects (`define_static_string`,
   `define_static_array`, WP-4418) write GCC 16.1's `XadL_Z<len>_ZTA...EE` form;
-  standalone class-type `reflect_constant` / `define_static_object` template
-  parameter objects (`mangle_param_object`) continue to follow Clang 19/22's
-  C++20 class-NTTP ABI (spec/abi.md). In kiln mode an alias-template
+  whole-array pointers keep `so` with the array type to avoid GCC 16.1's
+  collision with the decayed element pointer. Kiln writes code units for
+  `u`, `U` and `L` string literals. GCC 16.1 writes raw bytes for those
+  literals, so their symbols differ. Standalone class-type `reflect_constant`
+  and `define_static_object` template parameter objects (`mangle_param_object`)
+  follow Clang 19/22's C++20 class-NTTP ABI (spec/abi.md). Pointer NTTPs to
+  those objects do not link with GCC 16.1. In kiln mode an alias-template
   specialization writes the alias's own arguments. In gcc mode it writes
   the arguments of the underlying class specialization, as g++-16 does,
   when those determine the alias's (every alias parameter appears

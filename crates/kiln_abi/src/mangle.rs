@@ -574,7 +574,7 @@ fn var_spec_pattern_has_internal_attr(ast: &Ast, from: DeclId) -> bool {
 }
 
 /// Whether frozen constant object `c` (`PtrBase::Const`, e.g. P3491R3
-/// `define_static_array` / `define_static_string` / `define_static_object`)
+/// `define_static_array` or `define_static_string`)
 /// is externally visible: it is structurally mangleable and its type and
 /// embedded values are externally visible (matching `Vis::param_object`,
 /// WP-4293).
@@ -1653,8 +1653,8 @@ pub fn mangle_param_object(ast: &Ast, anon: &mut AnonIds, d: DeclId) -> String {
 }
 
 /// The linkage name of frozen constant object `c` (`PtrBase::Const`, e.g.
-/// P3491R3 `define_static_array` / `define_static_string` /
-/// `define_static_object`, [meta.reflection.array], [temp.param]/8, WP-4293):
+/// P3491R3 `define_static_array` or `define_static_string`,
+/// [meta.reflection.array], [temp.param]/8, WP-4293):
 /// `_ZTA` and its value as a template argument in a fresh substitution table.
 /// Constant arrays carry `const` on their element type (`A<N>_K<T>`), and
 /// 1-byte character arrays (`char`, `signed char`, `unsigned char`, `char8_t`)
@@ -4023,14 +4023,16 @@ impl<'a, 'b> Mangler<'a, 'b> {
     }
 
     /// `_Z <len> _ZTA <value>` for a mangleable frozen constant object
-    /// (`PtrBase::Const`, e.g. a `reflect_constant_array` /
-    /// `define_static_array` / `define_static_string` / `define_static_object`
-    /// object, P3491R3), matching GCC 16.1's source-name spelling of template
+    /// (`PtrBase::Const`, e.g. a `reflect_constant_array`,
+    /// `define_static_array` or `define_static_string` object, P3491R3),
+    /// matching GCC 16.1's source-name spelling of template
     /// parameter objects in pointer/reference NTTPs (`L_Z<len>_ZTA...E`, built
     /// in a fresh substitution table with GCC char-array/bit-field rules;
     /// WP-4293, WP-4418). Unmangleable or over-cap objects receive a distinct
     /// TU-local synthetic entity name (`_Z<len>__kiln_const_<n>`) so distinct
-    /// internal specializations never collide within a TU.
+    /// internal specializations never collide within a TU. Class-type
+    /// `define_static_object` uses `entity` and keeps Clang's spelling, so
+    /// those pointer specializations do not link with GCC 16.1.
     fn const_entity(&mut self, c: ConstValueId) {
         use std::fmt::Write as _;
         if self.in_mangleable_const || const_object_is_mangleable(self.ast, c) {
@@ -4050,10 +4052,10 @@ impl<'a, 'b> Mangler<'a, 'b> {
 
     /// Attempts to emit GCC 16.1's `dt`/`ix` member/index expression chain
     /// around `L <const_entity(c)> E` for a subobject pointer into a frozen
-    /// constant object (`&define_static_object(p)->b`,
-    /// `&define_static_array(a2d)[0][0]`, WP-4418). Returns `false` when the
-    /// path contains a base, unnamed field, or opaque step so the caller falls
-    /// back to `so`.
+    /// constant object (`&define_static_array(a)[1].member`, WP-4418).
+    /// Anonymous aggregate steps spell their first named field. A base step
+    /// can be omitted when the following field uniquely identifies its
+    /// subobject. Other paths fall back to `so`.
     fn emit_const_subobject_expr(
         &mut self,
         c: ConstValueId,
@@ -4064,48 +4066,93 @@ impl<'a, 'b> Mangler<'a, 'b> {
     ) -> bool {
         use kiln_ast::consts::Step;
         use std::fmt::Write as _;
+        enum Component {
+            Field(String),
+            Index(u64),
+        }
         let Some(obj) = obj_ty else { return false };
         let w = kiln_ast::consts::designate(self.ast, obj, offset, pointee, past, sel, false);
         if w.steps.is_empty() || w.past {
             return false;
         }
-        let mut names = Vec::with_capacity(w.steps.len());
+        let mut components = Vec::with_capacity(w.steps.len());
+        let mut current = Some(obj);
+        let mut derived = None;
         for s in &w.steps {
             match *s {
                 Step::Field { field, .. } => {
-                    let n = decl_name(self.ast, field);
-                    if n.is_empty() {
+                    let Some(name) = self.field_designator_name(field) else { return false };
+                    if derived.take().is_some_and(|ty| !self.unique_member_designator(ty, &name)) {
                         return false;
                     }
-                    names.push(Some(n));
+                    components.push(Component::Field(name));
+                    current = self.ast.decls.get(field).ty();
                 }
-                Step::Index(_) => names.push(None),
+                Step::Index(i) => {
+                    components.push(Component::Index(i));
+                    current = current.and_then(|ty| match self.ast.types.canonical_view(ty) {
+                        TypeView::ConstantArray(a) => Some(a.elem),
+                        _ => None,
+                    });
+                }
+                Step::Base { class, is_virtual: false } => {
+                    let Some(ty) = current else { return false };
+                    derived.get_or_insert(ty);
+                    current = self.ast.decls.get(class).ty();
+                }
                 Step::Base { .. } | Step::Opaque => return false,
             }
         }
-        for s in w.steps.iter().rev() {
-            match *s {
-                Step::Field { .. } => self.out.push_str("dt"),
-                Step::Index(_) => self.out.push_str("ix"),
-                Step::Base { .. } | Step::Opaque => unreachable!(),
+        if derived.is_some() {
+            return false;
+        }
+        for component in components.iter().rev() {
+            match component {
+                Component::Field(_) => self.out.push_str("dt"),
+                Component::Index(_) => self.out.push_str("ix"),
             }
         }
         self.out.push('L');
         self.const_entity(c);
         self.out.push('E');
         let ptrdiff = QualType::unqual(self.ast.types.target().ptrdiff_t);
-        for (s, name) in w.steps.iter().zip(&names) {
-            match (*s, name) {
-                (Step::Field { .. }, Some(n)) => self.source_name(n),
-                (Step::Index(i), None) => {
+        for component in &components {
+            match component {
+                Component::Field(n) => self.source_name(n),
+                Component::Index(i) => {
                     self.out.push('L');
                     self.ty(ptrdiff);
                     let _ = write!(self.out, "{i}E");
                 }
-                _ => unreachable!(),
             }
         }
         true
+    }
+
+    /// The name left by omitting base steps must identify just one physical
+    /// field. GCC can collide for qualified accesses to hidden or duplicated
+    /// base members, including two subobjects of the same base type.
+    fn unique_member_designator(&self, ty: QualType, name: &str) -> bool {
+        let mut classes = vec![ty];
+        let mut found = false;
+        while let Some(ty) = classes.pop() {
+            let Shape::Record { members, .. } = self.ast.shape(ty) else { return false };
+            for member in members {
+                if member.base_class.is_some() && !member.is_virtual {
+                    classes.push(member.ty);
+                } else if let Some(field) = member.field
+                    && (member.name == name
+                        || (member.name.is_empty()
+                            && self.field_designator_name(field).as_deref() == Some(name)))
+                {
+                    if found {
+                        return false;
+                    }
+                    found = true;
+                }
+            }
+        }
+        found
     }
 
     /// Whether `obj` (a `PtrBase::Const` object's cv-unqualified stored
@@ -4249,6 +4296,15 @@ impl<'a, 'b> Mangler<'a, 'b> {
         // not the same type; a subobject's `so` names its type instead.
         // Inside a class value the member's type is known: no conversion.
         let whole = const_array_decay || (!path.nonempty && !path.past_end);
+        // GCC gives the whole-array address the same symbol as the array's
+        // decayed pointer. Keep the array referent in the `so` encoding.
+        let whole_array_address = whole
+            && !const_array_decay
+            && !is_ref
+            && matches!(base, PtrBase::Const(_))
+            && obj_ty.is_some_and(|ty| {
+                matches!(ast.types.canonical_view(ty), TypeView::ConstantArray(_))
+            });
         let converted = whole
             && !const_array_decay
             && designated.is_none()
@@ -4275,7 +4331,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
             PtrEntity::Decl(d) => (Some(d), None),
             PtrEntity::Const(c) => (None, Some(c)),
         };
-        if whole {
+        if whole && !whole_array_address {
             self.emit_ptr_entity(decl_ent, const_ent);
         } else if let Some(c) = const_ent
             && !path.past_end
@@ -4434,7 +4490,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
                 if !self.union_zero(img, &members, at) {
                     // <braced-expression> ::= di <field source-name> <expr>
                     self.out.push_str("di");
-                    if let Some(n) = m.field.and_then(|f| self.union_init_name(f)) {
+                    if let Some(n) = m.field.and_then(|f| self.field_designator_name(f)) {
                         self.source_name(&n);
                     }
                     self.member_value(img, m, at, true);
@@ -4618,7 +4674,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
                 match self.ast.shape(ty) {
                     Shape::Bool => {
                         let lit_ty = if self.const_char_lits && width > 1 {
-                            self.gcc_bitfield_literal_type(ty, u32::MAX, width, false)
+                            BuiltinType::UChar.qual_type()
                         } else {
                             ty
                         };
@@ -4660,10 +4716,10 @@ impl<'a, 'b> Mangler<'a, 'b> {
             .find_map(|u| members.iter().find(|m| m.field == Some(u.field)))
     }
 
-    /// The name a union initializer designates (clang `getUnionInitName`):
-    /// the field's, or for an anonymous member the first named field of
-    /// a depth-first walk.
-    fn union_init_name(&self, f: DeclId) -> Option<String> {
+    /// The name of a field in a Clang union initializer or GCC member
+    /// designator. An anonymous aggregate uses its first named field in
+    /// depth-first order.
+    fn field_designator_name(&self, f: DeclId) -> Option<String> {
         let ast = self.ast;
         let n = decl_name(ast, f);
         if !n.is_empty() {
@@ -4677,7 +4733,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
         let def = ast.definition(rd)?;
         ast.members(def)
             .filter(|&x| ast.decls.get(x).kind() == DeclKind::Field)
-            .find_map(|x| self.union_init_name(x))
+            .find_map(|x| self.field_designator_name(x))
     }
 
     /// clang `isZeroInitialized` for the object of type `ty` at byte `at`.

@@ -17,17 +17,20 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
     now mangle in GCC 16.1's length-prefixed source-name form
     (`XadL_Z<len>_ZTA...EE` built in a fresh substitution table via
     `mangle_const_object`, omitting `so` for array-to-pointer decay at offset 0
-    and using `dt`/`ix` for named member/index subobjects) rather than inline
-    `XadsoKcL_ZTA...` with signed literals, so templates like
-    `X<std::define_static_string("ab")>` and `X<std::define_static_array(...).data()>`
-    link cleanly between kiln and `g++-16` in both directions.
+    and using `dt`/`ix` for member/index subobjects, including inherited
+    members and anonymous aggregates). Templates such as
+    `X<std::define_static_string("ab")>` and
+    `X<std::define_static_array(...).data()>` cross-link with `g++-16` in
+    both directions. Whole-array pointer arguments keep a distinct `so`
+    encoding so they cannot select the decayed pointer's specialization.
   - **WP-4417:** inside standalone `_ZTA` frozen constant objects
     (`mangle_const_object`), emit GCC 16.1's inner `tl <array-type> ... E`
     wrapper for non-empty direct union member char arrays (even when
     NUL-terminated) and non-empty top-level non-NUL-terminated char arrays, and
     type bit-field literals narrower than their declared type by the narrowest
     standard integer type holding the bit-field width (`int:3` -> `Lan1E`,
-    `unsigned:5` -> `Lh31E`, `int:9` -> `Lsn200E`, `long long:33` -> `Ll...E`),
+    `unsigned:5` -> `Lh31E`, `int:9` -> `Lsn200E`, `long long:33` -> `Ll...E`)
+    and use `Lh` for padded `bool` bit-fields,
     while leaving non-reflection C++20 class-type NTTPs (`mangle_param_object`)
     100% aligned with Clang 19 and Clang 22.
   - Added bidirectional `kiln` <-> `g++-16` cross-link run tests for WP-4418

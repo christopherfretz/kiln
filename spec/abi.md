@@ -1232,15 +1232,20 @@ unadjusted alignment, as the classification does (WP-583).
   `L _Z <len> _ZTA <value> E` (built in a fresh substitution table via
   `mangle_const_object`, WP-4293, WP-4418): array-to-pointer decay at offset 0
   (`define_static_string("ab")`, `define_static_array(a).data()`) omits `so`
-  and writes `[X]adL_Z<len>_ZTA...E[E]`, named member/index subobjects use
-  `dt`/`ix` around `L_Z<len>_ZTA...E`, and past-the-end or base subobjects fall
-  back to `so`. Inside `mangle_const_object`, arrays keep `const` element
+  and writes `[X]adL_Z<len>_ZTA...E[E]`. Whole-array addresses retain `so`
+  with the array referent type, giving them distinct symbols from decayed
+  pointers. Named member and index subobjects use `dt`/`ix` around
+  `L_Z<len>_ZTA...E`. An anonymous aggregate step uses its first named
+  field, and a base step is omitted when the following field name uniquely
+  identifies its subobject. Past-the-end pointers, pointers to a base itself
+  and inherited-member paths with competing field names use `so`.
+  Inside `mangle_const_object`, arrays keep `const` element
   qualification (`const T[N]` → `A<N>_K<T>`, matching `[dcl.array]` and GCC
   16.1; non-array objects such as empty `reflect_constant_array`'s
   `std::array<T, 0>` drop top-level `const` as for `TemplateParamObject`).
   Codegen emits
-  every mangleable `PtrBase::Const` object — including `define_static_array`,
-  `define_static_string`, and `define_static_object` — as a `@_ZTA<value>`
+  every mangleable `PtrBase::Const` object, including `define_static_array`
+  and `define_static_string` storage, as a `@_ZTA<value>`
   template parameter object (`linkonce_odr` in its own comdat when externally
   visible, `internal` when TU-local via `Ast::const_object_linkage` and
   `mangle::const_object_externally_visible`, and never `unnamed_addr`,
@@ -1257,9 +1262,10 @@ unadjusted alignment, as the classification does (WP-583).
   non-empty top-level non-NUL-terminated char arrays and non-empty direct union
   member char arrays, and narrowing bit-field literals whose width is strictly
   smaller than their declared type's width to the narrowest standard integer
-  type of the same signedness — e.g. `int:3` → `a`, `unsigned:5` → `h`,
-  WP-4417 — to match GCC 16.1 byte-for-byte, while scalar `signed char`/`char`
-  members keep signed `Lan1E`/`Lcn1E` and C++20 class-NTTP
+  type of the same signedness. For example, `int:3` uses `a` and
+  `unsigned:5` uses `h`. `bool` uses `b` at width one and `h` at wider
+  widths, including padding (WP-4417). Scalar `signed char`/`char`
+  members keep signed `Lan1E`/`Lcn1E`, and C++20 class-NTTP
   `TemplateParamObject`s via `mangle_param_object` continue to follow Clang
   19/22) rather than sharing `.str` storage with string literals: by `[meta.reflection.array]` and `[temp.param]/8`, equal
   template parameter objects across translation units denote the same object
