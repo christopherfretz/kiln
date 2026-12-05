@@ -54,6 +54,38 @@ fn inline_designation_and_exact_parameter_selection() {
 }
 
 #[test]
+fn trailing_parameter_comma_is_an_invalid_designator() {
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        parse_with_args(
+            "namespace n { void ov(int); void ov(int, ...); }",
+            &["-std=c++20", compat],
+            |tu| {
+                let options = DesignatorOptions::default();
+                let ordinary = designator_lookup(tu, "n::ov(int)", options).unwrap();
+                let variadic = designator_lookup(tu, "n::ov(int, ...)", options).unwrap();
+                assert_eq!(ordinary.len(), 1);
+                assert_eq!(variadic.len(), 1);
+                assert_ne!(ordinary, variadic);
+                assert_eq!(
+                    designator_lookup(tu, "n::ov(int,)", options),
+                    Err(DesignatorError::InvalidDesignator)
+                );
+                with_designator_session(tu, |session| {
+                    assert_eq!(session.lookup("n::ov(int)", options).unwrap(), ordinary);
+                    assert_eq!(
+                        session.lookup("n::ov(int,)", options),
+                        Err(DesignatorError::InvalidDesignator)
+                    );
+                    assert_eq!(session.lookup("n::ov(int...)", options).unwrap(), variadic);
+                    assert_eq!(session.lookup("n::ov(int, ...)", options).unwrap(), variadic);
+                })
+                .unwrap();
+            },
+        );
+    }
+}
+
+#[test]
 fn member_and_operator_declarator_ids() {
     parse(
         "namespace n {

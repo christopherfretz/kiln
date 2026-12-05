@@ -5278,6 +5278,11 @@ impl Parser<'_, '_> {
             if self.eat(Punct::Comma).is_none() {
                 break;
             }
+            if self.at(Punct::RParen) {
+                let e = self.s.diag(DiagId::parse_expected, self.loc()).arg("parameter declarator");
+                self.emit(e);
+                break;
+            }
         }
         (params, variadic)
     }
