@@ -1812,9 +1812,10 @@ choose this rule. Through LLVM 18 the driver looks up a bare invocation
 name again for `SetInstallDir`, skipping empty PATH components. If this
 lookup finds no executable, the launch directory is used. LLVM 19 removed
 that call and leaves the directory to the `Driver` constructor. The last
-prefix flag wins. A final `-no-canonical-prefixes`
-gives `NonCanonicalPrefixes`, and `-ccc-install-dir` or an unexpanded
-response file leaves the installed directory unknown with its own reason.
+prefix flag wins. A final `-no-canonical-prefixes` gives
+`NonCanonicalPrefixes`. An explicit `-ccc-install-dir` or an unexpanded
+response file gives its own reason. The prefix state still governs mode
+inference when an installed-directory override is present.
 
 For Clang, the last explicit `--driver-mode=` in the original arguments
 wins. Clang scans those tokens before parsing options, including operands
@@ -1825,7 +1826,10 @@ component in that order. A suffix that supplies no mode flag falls back to
 the executable's basename, using the resolved path with canonical prefixes.
 The query represents `g++` and `gcc` modes. Other explicit values and suffix
 modes give `UnsupportedDriverMode`. An unexpanded response file leaves
-driver mode unknown. A set `CCC_OVERRIDE_OPTIONS`, including an empty
+driver mode unknown. Callers with expanded arguments can use
+`Args::parse_expanded_as`. The driver, library and dependency scanner
+preserve surviving `@word` arguments as literals after expansion.
+A set `CCC_OVERRIDE_OPTIONS`, including an empty
 value, leaves both `driver_mode` and `installed_dir` unknown with reason
 `ClangOverrideOptions`. For GCC, the resolved basename establishes the mode
 independently of the invocation symlink. GCC preprocessor names give
@@ -1895,13 +1899,22 @@ refuses a proven Clang command with `CCC_OVERRIDE_OPTIONS` set, including
 an empty value, or with nonempty `CL` or `_CL_` in `clang-cl` mode. These
 variables can inject configuration flags.
 
+The executable, library front end and dependency scanner treat surviving
+`@word` operands as literals after response-file expansion. With raw
+`Args::parse_as` input that still has an unexpanded response file, the
+effective configuration search of a proven Clang 16 or newer or
+version-unknown Clang is uncertain. Kiln conservatively refuses if any
+`*.cfg` entry exists in the resolved driver's directory.
+
 `Args::clang_config_assessment(identity)` reports the result for
 an already identified compiler. `DriverDirectoryOnly` records the
 directory searched and the optional candidate. Clang's build-time
 system and user configuration directories are outside the check.
 `NotApplicable` identifies a known compiler outside the check.
 `Unknown` records why the executable or search is unproven, including
-wrapped or missing executables and unexpanded response files.
+wrapped or missing executables and unexpanded response files when no
+candidate was found. The executable, library front end and dependency
+scanner proceed with their normal checks on this result.
 
 ### Front-end library entry (WP-2120 for tooling clients)
 

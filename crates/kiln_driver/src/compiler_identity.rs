@@ -84,8 +84,8 @@ pub enum ClangDriverModeOption {
 }
 
 impl ClangDriverModeOption {
-    pub(crate) fn from_args(args: &[String]) -> Option<Self> {
-        if args.iter().any(|arg| arg.starts_with('@')) {
+    pub(crate) fn from_args(args: &[String], unexpanded_response_file: bool) -> Option<Self> {
+        if unexpanded_response_file {
             return Some(Self::UnexpandedResponseFile);
         }
         // Clang chooses the mode before its option parser runs. It scans
@@ -101,26 +101,17 @@ impl ClangDriverModeOption {
 /// to the filesystem-only identity query.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ClangInstallDirOption {
-    NonCanonicalPrefixes,
     Override,
     UnexpandedResponseFile,
 }
 
 impl ClangInstallDirOption {
-    pub(crate) fn from_args(args: &[String]) -> Option<Self> {
+    pub(crate) fn from_args(args: &[String], unexpanded_response_file: bool) -> Option<Self> {
         if args.iter().any(|arg| arg == "-ccc-install-dir" || arg.starts_with("-ccc-install-dir="))
         {
             return Some(Self::Override);
         }
-        if args.iter().any(|arg| arg.starts_with('@')) {
-            return Some(Self::UnexpandedResponseFile);
-        }
-        let last = args
-            .iter()
-            .rev()
-            .find(|arg| matches!(arg.as_str(), "-canonical-prefixes" | "-no-canonical-prefixes"));
-        (last.is_some_and(|arg| arg == "-no-canonical-prefixes"))
-            .then_some(Self::NonCanonicalPrefixes)
+        unexpanded_response_file.then_some(Self::UnexpandedResponseFile)
     }
 }
 
@@ -212,12 +203,13 @@ impl Args {
         }
         if let Some(option) = self.clang_install_dir_option {
             identity.installed_dir = Fact::Unknown(match option {
-                ClangInstallDirOption::NonCanonicalPrefixes => UnknownReason::NonCanonicalPrefixes,
                 ClangInstallDirOption::Override => UnknownReason::InstallDirectoryOverride,
                 ClangInstallDirOption::UnexpandedResponseFile => {
                     UnknownReason::UnexpandedResponseFile
                 }
             });
+        } else if self.clang_no_canonical_prefixes {
+            identity.installed_dir = Fact::Unknown(UnknownReason::NonCanonicalPrefixes);
         }
         match &self.clang_driver_mode_option {
             Some(ClangDriverModeOption::Explicit(mode)) => {
@@ -226,9 +218,7 @@ impl Args {
             Some(ClangDriverModeOption::UnexpandedResponseFile) => {
                 identity.driver_mode = Fact::Unknown(UnknownReason::UnexpandedResponseFile);
             }
-            None if self.clang_install_dir_option
-                == Some(ClangInstallDirOption::NonCanonicalPrefixes) =>
-            {
+            None if self.clang_no_canonical_prefixes => {
                 let (mode, evidence) =
                     clang_program_mode(&self.argv0, None, identity.major.value().copied());
                 identity.driver_mode = clang_mode_fact(mode, evidence);

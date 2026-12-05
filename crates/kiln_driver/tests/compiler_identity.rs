@@ -325,6 +325,67 @@ fn clang_driver_mode_matches_the_name_and_last_original_override() {
 }
 
 #[test]
+fn clang_prefix_mode_is_independent_of_the_install_override_and_literal_at_words() {
+    let scratch = Scratch::new();
+    let cwd = WorkDir::at(&scratch.0).unwrap();
+    let env = Environment::fixed([("PATH", ".")]);
+    let real = scratch.0.join("clang++");
+    let farm = scratch.0.join("foo");
+    symlink("clang++", farm).unwrap();
+
+    for major in [19, 22] {
+        executable(&real, &clang_elf(major));
+        let query = |flags: &[&str], expanded| {
+            let flags = flags.iter().map(|arg| (*arg).to_owned()).collect::<Vec<_>>();
+            let mut args = if expanded {
+                Args::parse_expanded_as("foo", &flags)
+            } else {
+                Args::parse_as("foo", &flags)
+            };
+            args.env = env.clone();
+            args.compiler_identity(&cwd, None)
+        };
+
+        let both = query(&["-no-canonical-prefixes", "-ccc-install-dir", "dir"], false);
+        assert_eq!(both.installed_dir, Fact::Unknown(UnknownReason::InstallDirectoryOverride));
+        assert_eq!(both.driver_mode.value(), Some(&DriverMode::Gcc));
+        let restored = query(
+            &["-no-canonical-prefixes", "-ccc-install-dir=dir", "-canonical-prefixes"],
+            false,
+        );
+        assert_eq!(restored.installed_dir, Fact::Unknown(UnknownReason::InstallDirectoryOverride));
+        assert_eq!(restored.driver_mode.value(), Some(&DriverMode::Gxx));
+
+        let flags = ["-Xlinker", "@missing.rsp", "-no-canonical-prefixes"];
+        let raw = query(&flags, false);
+        assert_eq!(raw.driver_mode, Fact::Unknown(UnknownReason::UnexpandedResponseFile));
+        let literal = query(&flags, true);
+        assert_eq!(literal.installed_dir, Fact::Unknown(UnknownReason::NonCanonicalPrefixes));
+        assert_eq!(literal.driver_mode.value(), Some(&DriverMode::Gcc));
+        let output = query(&["-o", "@out"], true);
+        assert_eq!(output.driver_mode.value(), Some(&DriverMode::Gxx));
+        assert_eq!(output.installed_dir.value(), Some(&scratch.0));
+    }
+}
+
+#[test]
+fn renamed_clang_uses_elf_evidence_and_rejects_a_conflicting_resource_major() {
+    let scratch = Scratch::new();
+    let cwd = WorkDir::at(&scratch.0).unwrap();
+    let env = Environment::fixed([] as [(&str, &str); 0]);
+    let bin = scratch.0.join("bin");
+    fs::create_dir(&bin).unwrap();
+    executable(&bin.join("renamed"), &clang_elf(22));
+    let alias = || identify_compiler("bin/renamed", &cwd, &env, None);
+    assert_eq!(alias().major, Fact::Known { value: 22, evidence: Evidence::ClangLibrary });
+    let resource = scratch.0.join("lib/clang/19/include");
+    fs::create_dir_all(&resource).unwrap();
+    fs::write(resource.join("stddef.h"), b"").unwrap();
+    assert_eq!(alias().major, Fact::Unknown(UnknownReason::ConflictingVersions));
+    assert_eq!(alias().llvm_major.value(), Some(&22));
+}
+
+#[test]
 fn gcc_driver_mode_uses_the_resolved_binary_name() {
     let scratch = Scratch::new();
     let cwd = WorkDir::at(&scratch.0).unwrap();
@@ -572,6 +633,48 @@ fn clang_config_searches_a_proven_clang_without_a_version() {
 }
 
 #[test]
+fn clang_config_searches_any_cfg_for_unexpanded_response_files() {
+    let scratch = Scratch::new();
+    let installed = scratch.0.join("bin");
+    let farm = scratch.0.join("farm");
+    fs::create_dir(&installed).unwrap();
+    fs::create_dir(&farm).unwrap();
+    symlink("../bin/clang", farm.join("clang++")).unwrap();
+    fs::write(farm.join("clang++.cfg"), b"-DINVOCATION_ONLY").unwrap();
+    let cwd = WorkDir::at(&scratch.0).unwrap();
+    let candidate = installed.join("aarch64-unknown-linux-gnu-clang-cl.cfg");
+    for major in [Some(15), Some(16), Some(22), None] {
+        executable(&installed.join("clang"), &clang_elf_with_major(major));
+        let mut args =
+            Args::parse_as("farm/clang++", &words(&["--target=x86_64-linux-gnu", "@command.rsp"]));
+        args.env = Environment::fixed([] as [(&str, &str); 0]);
+        let identity = args.compiler_identity(&cwd, None);
+        assert_eq!(identity.family.value(), Some(&CompilerFamily::Clang));
+        assert_eq!(identity.major.value().copied(), major);
+        let assess = || args.clang_config_assessment(&identity).unwrap();
+        if major == Some(15) {
+            fs::write(&candidate, b"-DOTHER_MODE").unwrap();
+            assert_eq!(assess(), ClangConfigAssessment::NotApplicable);
+        } else {
+            assert_eq!(identity.driver_mode, Fact::Unknown(UnknownReason::UnexpandedResponseFile));
+            assert_eq!(
+                assess(),
+                ClangConfigAssessment::Unknown(UnknownReason::UnexpandedResponseFile)
+            );
+            fs::write(&candidate, b"-DOTHER_MODE").unwrap();
+            assert_eq!(
+                assess(),
+                ClangConfigAssessment::DriverDirectoryOnly {
+                    directory: installed.clone(),
+                    candidate: Some(candidate.clone()),
+                }
+            );
+        }
+        fs::remove_file(&candidate).unwrap();
+    }
+}
+
+#[test]
 fn clang_config_records_why_the_compiler_is_unknown() {
     let scratch = Scratch::new();
     let cwd = WorkDir::at(&scratch.0).unwrap();
@@ -674,4 +777,53 @@ fn clang_config_refusal_precedes_compilation_on_the_library_and_cli_paths() {
     assert_eq!(run_as("kiln-scan-deps", &scan, cli()), 1);
     scan.push("--no-default-config".to_owned());
     assert_eq!(run_as("kiln-scan-deps", &scan, cli()), 0);
+}
+
+#[test]
+fn clang_config_refuses_after_expansion_leaves_literal_at_operands() {
+    let scratch = Scratch::new();
+    let clang = scratch.0.join("clang++");
+    executable(&clang, &clang_elf(22));
+    let config = scratch.0.join("clang++.cfg");
+    fs::write(&config, b"-DFROM_CONFIG").unwrap();
+    fs::write(scratch.0.join("main.cc"), b"int main() { return 0; }").unwrap();
+    let disable = scratch.0.join("disable.rsp");
+    fs::write(&disable, b"--no-default-config").unwrap();
+    let disable = format!("@{}", disable.display());
+    let clang = clang.to_str().unwrap();
+    let run = |args: &[&str]| {
+        let path = ["-fsyntax-only", "main.cc"];
+        let command =
+            path.into_iter().chain(args.iter().copied()).map(str::to_owned).collect::<Vec<_>>();
+        let mut opts = FrontEndOptions::default();
+        opts.working_directory = Some(scratch.0.clone());
+        opts.environment = Environment::fixed([] as [(&str, &str); 0]);
+        opts.own_thread = false;
+        run_front_end(clang, &command, opts, |_| ()).unwrap()
+    };
+    let cli = || Io {
+        stdout: Box::new(std::io::sink()),
+        stderr: SharedWriter::new(std::io::sink()),
+        stdin: Box::new(std::io::empty()),
+    };
+    for [option, operand] in [["-Xlinker", "missing.rsp"], ["-o", "out"], ["-MF", "x.d"]] {
+        let operand = format!("@{}", scratch.0.join(operand).display());
+        let refused = run(&[option, &operand]);
+        assert_eq!(refused.value, None);
+        assert_eq!(refused.driver_errors, 1);
+        let error = refused.first_error.unwrap();
+        assert_eq!(error.id, Some(DiagId::drv_clang_default_config));
+        assert_eq!(error.args, [config.to_str().unwrap()]);
+        assert_eq!(run_as(clang, &words(&["--help", option, &operand]), cli()), 1);
+        assert_eq!(run(&[option, &operand, &disable]).value, Some(()));
+        assert_eq!(run_as(clang, &words(&["--help", option, &operand, &disable]), cli()), 0);
+    }
+    let refused =
+        run(&["-Xlinker", "@missing.rsp", "-canonical-prefixes", "-no-canonical-prefixes"]);
+    let error = refused.first_error.unwrap();
+    assert_eq!(error.id, Some(DiagId::drv_clang_config_option));
+    assert_eq!(error.args, ["-no-canonical-prefixes"]);
+    let source = scratch.0.join("main.cc");
+    let scan = ["--", clang, "-c", source.to_str().unwrap(), "-o", "@out"];
+    assert_eq!(run_as("kiln-scan-deps", &words(&scan), cli()), 1);
 }

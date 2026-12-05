@@ -338,7 +338,10 @@ fn scan_command(
         Some((compiler, rest)) => (compiler.as_str(), rest),
         None => ("", &[][..]),
     };
-    let mut args = Args::parse_as(compiler, &crate::rsp::expand(cargs));
+    let mut args = match crate::rsp::expand_checked(cargs, &kiln_source::WorkDir::process()) {
+        Ok(expanded) => Args::parse_expanded_as(compiler, &expanded.words),
+        Err(_) => Args::parse_as(compiler, cargs),
+    };
     args.scan_deps = true;
     // The make and full formats list every header whatever the command
     // asks.

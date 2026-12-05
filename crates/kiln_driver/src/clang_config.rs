@@ -46,8 +46,8 @@ pub enum ClangConfigAssessment {
     /// and system directories were not examined.
     DriverDirectoryOnly {
         directory: PathBuf,
-        /// A file Clang can read. A target that cannot be established from the
-        /// command admits a conservative match in the driver directory.
+        /// A candidate found by the search, or a conservative match when
+        /// the effective target or response-file arguments are unavailable.
         candidate: Option<PathBuf>,
     },
 }
@@ -111,8 +111,26 @@ impl Args {
         {
             return Err(ClangConfigError::Environment("CCC_OVERRIDE_OPTIONS"));
         }
-        if self.clang_driver_mode_option == Some(ClangDriverModeOption::UnexpandedResponseFile) {
-            return Ok(ClangConfigAssessment::Unknown(UnknownReason::UnexpandedResponseFile));
+        let unexpanded = UnknownReason::UnexpandedResponseFile;
+        if self.clang_driver_mode_option == Some(ClangDriverModeOption::UnexpandedResponseFile)
+            || identity.driver_mode == Fact::Unknown(unexpanded)
+            || identity.installed_dir == Fact::Unknown(unexpanded)
+        {
+            let Some(directory) = identity.driver_real.value().and_then(|path| path.parent())
+            else {
+                return Ok(ClangConfigAssessment::Unknown(unexpanded));
+            };
+            let candidate = find_directory_match(directory, |path| {
+                Ok(path.as_os_str().as_encoded_bytes().ends_with(b".cfg"))
+            })?;
+            return Ok(if candidate.is_some() {
+                ClangConfigAssessment::DriverDirectoryOnly {
+                    directory: directory.to_owned(),
+                    candidate,
+                }
+            } else {
+                ClangConfigAssessment::Unknown(unexpanded)
+            });
         }
         let name = driver_name(&self.argv0, major);
         let mode = match &self.clang_driver_mode_option {
@@ -264,19 +282,30 @@ fn find_config(
     // The installed Clang's compiled-in target and target registry are
     // unavailable from identity. A remaining basename could be its triple
     // alone or its triple with either of the chosen driver suffixes.
+    find_directory_match(directory, |path| {
+        if let Some(stem) = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .and_then(|name| name.strip_suffix(".cfg"))
+            && (name.prefix == Some(stem) || possible_target_file(stem, mode, suffix))
+        {
+            config_file(path)
+        } else {
+            Ok(false)
+        }
+    })
+}
+
+fn find_directory_match(
+    directory: &Path,
+    mut matches: impl FnMut(&Path) -> Result<bool, ClangConfigError>,
+) -> Result<Option<PathBuf>, ClangConfigError> {
     let entries = fs::read_dir(directory).map_err(|source| io_error(directory, source))?;
     let mut candidate = None;
     for entry in entries {
-        let entry = entry.map_err(|source| io_error(directory, source))?;
-        let file_name = entry.file_name();
-        if let Some(stem) = file_name.to_str().and_then(|name| name.strip_suffix(".cfg"))
-            && (name.prefix == Some(stem) || possible_target_file(stem, mode, suffix))
-            && config_file(&entry.path())?
-        {
-            let path = entry.path();
-            if candidate.as_ref().is_none_or(|previous| &path < previous) {
-                candidate = Some(path);
-            }
+        let path = entry.map_err(|source| io_error(directory, source))?.path();
+        if matches(&path)? && candidate.as_ref().is_none_or(|previous| &path < previous) {
+            candidate = Some(path);
         }
     }
     Ok(candidate)
