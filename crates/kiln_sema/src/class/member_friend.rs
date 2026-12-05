@@ -204,11 +204,15 @@ impl Sema<'_, '_> {
     fn member_friend_head(&self, args: &[TemplateArg]) -> Option<(u16, u16, bool)> {
         let heads = self.open_written_heads();
         let &(depth, n) = heads.first()?;
+        self.friend_arguments_use_head(args, (depth, n)).then_some((depth, n, heads.len() > 1))
+    }
+
+    fn friend_arguments_use_head(&self, args: &[TemplateArg], (depth, n): (u16, u16)) -> bool {
         let mut used = vec![false; usize::from(n)];
         for &a in args {
             self.mark_used_arg(a, u32::from(depth), &mut used, 0);
         }
-        used.contains(&true).then_some((depth, n, heads.len() > 1))
+        used.contains(&true)
     }
 
     /// `template<class U> friend int B<T>::g(U);` in a class template:
@@ -467,31 +471,108 @@ impl Sema<'_, '_> {
         &mut self,
         ds: &DeclSpec,
         base: QualType,
+        record: DeclId,
         loc: Loc,
     ) -> bool {
         if !self.has_pending_head() || !self.inst.stack.is_empty() {
             return false;
         }
-        let TypeView::DependentName { nns, .. } = self.ast.types.view(base.ty()) else {
+        let TypeView::DependentName { nns, name, .. } = self.ast.types.view(base.ty()) else {
             return false;
         };
-        if let Some((_, args, _)) = self.member_friend_shape(nns) {
-            if self.member_friend_head(&args).is_some() {
-                return false;
-            }
-            let head = self.open_written_head_lists().last().copied();
-            self.check_friend_template_defaults(head);
+        let shape = self.member_friend_shape(nns);
+        if shape.as_ref().is_some_and(|(_, args, _)| self.member_friend_head(args).is_some()) {
+            return false;
         }
+        let member_heads = self.nested_friend_class_heads(nns);
+        let heads = self.open_written_head_lists();
+        let class_friend = member_heads != 0 && member_heads == heads.len();
+        for (i, head) in heads.into_iter().enumerate() {
+            if i < member_heads {
+                self.reject_member_template_defaults(head);
+            } else {
+                self.check_friend_template_defaults(Some(head));
+            }
+        }
+        let known_member = member_heads == 0
+            && shape.is_some_and(|(template, _, path)| {
+                self.known_dependent_friend_template(nns, template, &path, DeclName::ident(name))
+            });
         self.take_open_heads();
         self.templ.cur = None;
+        if known_member {
+            return true;
+        }
         let mut spec = self.nns_str(nns);
         if self.clang_compat >= 22 && spec.ends_with("::") {
             spec.truncate(spec.len() - 2);
+        } else if member_heads != 0
+            && let Nns::Type { prefix: Some(prefix), template_kw: true, .. } =
+                self.ast.types.nns_view(nns)
+        {
+            // Clang 19 prints the qualifier's written and type keywords.
+            let prefix_len = self.nns_str(prefix).len();
+            if spec.get(prefix_len..).is_some_and(|rest| rest.starts_with("template ")) {
+                spec.insert_str(prefix_len, "template ");
+            }
         }
         let at = ds.dependent_tag_name.unwrap_or(loc);
-        let e = self.diag(DiagId::sema_unsupported_friend_template, at).arg(spec);
+        let e = if class_friend {
+            self.diag(DiagId::sema_unsupported_friend, at).arg(spec).arg(self.decl_name(record))
+        } else {
+            self.diag(DiagId::sema_unsupported_friend_template, at).arg(spec)
+        };
         self.emit(e);
         true
+    }
+
+    /// In `Host<T>::template Mid<U>::In`, the qualifier can consume more
+    /// than one template head. Match them in the qualifier's written order.
+    /// A remaining head belongs to the friend template itself.
+    fn nested_friend_class_heads(&self, mut nns: NnsId) -> usize {
+        let mut components = Vec::new();
+        for _ in 0..64 {
+            let Nns::Type { prefix, .. } = self.ast.types.nns_view(nns) else { break };
+            if let Some((_, args, path)) = self.member_friend_shape(nns)
+                && path.is_empty()
+            {
+                components.push(args);
+            }
+            let Some(prefix) = prefix else { break };
+            nns = prefix;
+        }
+        if components.len() < 2 {
+            return 0;
+        }
+        let mut heads = self.open_written_heads().into_iter().peekable();
+        let mut consumed = 0;
+        for args in components.iter().rev() {
+            if heads.peek().is_some_and(|&head| self.friend_arguments_use_head(args, head)) {
+                heads.next();
+                consumed += 1;
+            }
+        }
+        consumed
+    }
+
+    /// A qualified friend whose qualifier is the primary's injected
+    /// specialization has a known declaration context, as in clang
+    /// `computeDeclContext`: e.g. `Host<T>::Member` where the enclosing
+    /// class supplies `T`. Warn for unresolved qualifiers such as
+    /// `Host<T *>::`, which are not that injected specialization.
+    fn known_dependent_friend_template(
+        &mut self,
+        nns: NnsId,
+        template: DeclId,
+        path: &[Symbol],
+        name: DeclName,
+    ) -> bool {
+        let Nns::Type { ty, .. } = self.ast.types.nns_view(nns) else { return false };
+        self.injected_type_of(template)
+            .is_some_and(|injected| self.ast.types.same_type(ty, injected))
+            && self.friend_primary_pattern_lookup(template, path, name).is_some_and(|found| {
+                found.iter().any(|&d| self.kind_of(d) == DeclKind::ClassTemplate)
+            })
     }
 
     /// `template<class T> friend void A<T>::f();` in class `record`:
