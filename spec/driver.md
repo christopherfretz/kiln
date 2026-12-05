@@ -1802,22 +1802,44 @@ wrapper, or discovery tool.
 A name containing a slash resolves directly against the launch directory.
 For a bare name the query reads `PATH` from the command's environment and
 chooses the first executable regular file. Relative and empty PATH components
-resolve against the launch directory. `driver_real` is the canonical path after
-following symbolic links. For Clang, `installed_dir` is the directory
-containing that file. A link in a symlink farm therefore reports the Clang
-installation's directory. The driver mode comes from the original name
-and uses the same name rule as `Args::parse_as`.
+resolve against the launch directory. An unset PATH gives `PathUnset`.
+`driver_real` follows every symbolic link.
 
-The query reads Linux ELF64 executables. A defined Clang driver entry
-point establishes the family. The Clang or LLVM shared-library
-dependencies in the executable establish their respective major versions
-when present. A single Clang resource major beside a proven Clang driver
-can establish its compiler major. Conflicting evidence leaves the major
-unknown. GCC is identified by its driver data, and its version is reported
-when those data establish it. The query returns an unknown family for
-scripts, wrappers, missing programs, and executables it cannot identify.
-Each field is a `Fact::Known` with its evidence or a `Fact::Unknown`
-with its reason.
+With canonical prefixes, Clang 19 and newer take `installed_dir` from the
+resolved executable. Clang 18 and older use the invocation directory made
+absolute, preserving symlinks. The query requires a proven Clang major to
+choose this rule. Through LLVM 18 the driver sets this directory with
+`SetInstallDir`. LLVM 19 removed that call and leaves it to the `Driver`
+constructor. The last prefix flag wins. A final `-no-canonical-prefixes`
+gives `NonCanonicalPrefixes`, and `-ccc-install-dir` or an unexpanded
+response file leaves the installed directory unknown with its own reason.
+
+The driver mode comes from the original program name. The query represents
+C++ and GCC-style driver modes. Clang's CL, preprocessor, DXC and Flang names
+and GCC's preprocessor names give `UnsupportedDriverMode`.
+
+The query reads Linux ELF64 executables. A defined Clang driver entry point
+establishes the family for an ordinary executable. A resolved `llvm-driver`
+multicall executable also requires an invocation name with a recognized
+Clang driver suffix. The Clang or LLVM shared-library dependencies in the
+executable establish their respective major versions when present. For a
+proven static Clang driver the query trusts a single resource installation
+in `<prefix>/lib/clang/N` beside it, verified by its `include/stddef.h`.
+Conflicting evidence leaves the major unknown. A stripped static driver
+without an entry-point symbol the query recognizes leaves its family
+unknown. GCC is identified by its driver data. Its version requires both
+the version adjacent to the banner format and a matching major suffix on
+the resolved GCC executable. Scripts, wrappers, missing programs and other
+unrecognized executables give an unknown family. Each field is a
+`Fact::Known` with its evidence or a `Fact::Unknown` with its reason.
+
+The ELF section table is limited to 65,535 entries of 64 bytes, and each
+section read to 64 MiB. The lookup tries the dynamic symbol table first and
+can inspect the full symbol table, the dynamic section, their linked string
+tables, and the read-only data section. A symbol table over the cap cannot
+prove the driver family. On a Linux AArch64 development build, 21 warm
+calls took a median of 46 ms on a 29 MiB unrecognized `lto-dump` ELF and
+1.03 s on a synthetic ELF with a 64 MiB read-only data section.
 
 When the caller supplies an already selected `LlvmInstall`, the query
 compares the Clang executable with that installation's resolved

@@ -49,15 +49,15 @@ fn u64_at(out: &mut [u8], at: usize, value: u64) {
 
 /// A synthetic ELF section table with the evidence contained in Debian's
 /// Clang executable. It deliberately has no code to run.
-fn clang_elf() -> Vec<u8> {
+fn clang_elf(major: u32) -> Vec<u8> {
     const NAMES: &[u8] = b"\0.shstrtab\0.dynstr\0.dynsym\0.dynamic\0";
     let mut strings = vec![0];
     let symbol = strings.len() as u32;
     strings.extend_from_slice(b"_Z10clang_mainiPPcRKN4llvm11ToolContextE\0");
     let clang_lib = strings.len() as u64;
-    strings.extend_from_slice(b"libclang-cpp.so.19.1\0");
+    strings.extend_from_slice(format!("libclang-cpp.so.{major}.1\0").as_bytes());
     let llvm_lib = strings.len() as u64;
-    strings.extend_from_slice(b"libLLVM.so.19.1\0");
+    strings.extend_from_slice(format!("libLLVM.so.{major}.1\0").as_bytes());
     let mut symbols = [0; 24];
     u32_at(&mut symbols, 0, symbol);
     symbols[4] = 0x12;
@@ -108,7 +108,7 @@ fn debian_symlinks_and_a_symlink_farm_resolve_to_the_same_installation() {
     fs::create_dir_all(&installed).unwrap();
     fs::create_dir(scratch.0.join("usr/bin")).unwrap();
     fs::create_dir(scratch.0.join("farm")).unwrap();
-    executable(&installed.join("clang"), &clang_elf());
+    executable(&installed.join("clang"), &clang_elf(19));
     symlink("clang", installed.join("clang++")).unwrap();
     symlink("../lib/llvm-19/bin/clang++", scratch.0.join("usr/bin/clang++-19")).unwrap();
     symlink("../usr/lib/llvm-19/bin/clang++", scratch.0.join("farm/clang++")).unwrap();
@@ -134,6 +134,79 @@ fn debian_symlinks_and_a_symlink_farm_resolve_to_the_same_installation() {
 }
 
 #[test]
+fn installed_directory_uses_the_clang_version_and_original_command_options() {
+    let scratch = Scratch::new();
+    let cwd = WorkDir::at(&scratch.0).unwrap();
+    fs::create_dir(scratch.0.join("farm")).unwrap();
+    for major in [18, 19] {
+        let file = format!("bin/clang-{major}");
+        fs::create_dir_all(scratch.0.join("bin")).unwrap();
+        executable(&scratch.0.join(&file), &clang_elf(major));
+        let invoked = format!("farm/clang++-{major}");
+        symlink(format!("../{file}"), scratch.0.join(&invoked)).unwrap();
+        let identity = Args::parse_as(&invoked, &[]).compiler_identity(&cwd, None);
+        let (dir, evidence) = if major == 18 {
+            ("farm", Evidence::InvocationDirectory)
+        } else {
+            ("bin", Evidence::DriverDirectory)
+        };
+        assert_eq!(identity.driver_real.value(), Some(&scratch.0.join(&file)));
+        assert_eq!(identity.installed_dir, Fact::Known { value: scratch.0.join(dir), evidence });
+
+        let query = |args: &[&str]| {
+            Args::parse_as(&invoked, &args.iter().map(|arg| (*arg).to_owned()).collect::<Vec<_>>())
+                .compiler_identity(&cwd, None)
+        };
+        for args in [
+            &["-no-canonical-prefixes"][..],
+            &["-canonical-prefixes", "-no-canonical-prefixes"],
+            &["-no-canonical-prefixes", "-Wp,-canonical-prefixes"],
+        ] {
+            let without = query(args);
+            assert_eq!(without.driver_real, identity.driver_real);
+            assert_eq!(without.installed_dir, Fact::Unknown(UnknownReason::NonCanonicalPrefixes));
+        }
+        let restored = query(&["-no-canonical-prefixes", "-canonical-prefixes"]);
+        assert_eq!(restored.installed_dir, identity.installed_dir);
+        assert_eq!(
+            query(&["-ccc-install-dir", "another"]).installed_dir,
+            Fact::Unknown(UnknownReason::InstallDirectoryOverride)
+        );
+        assert_eq!(
+            query(&["-ccc-install-dir=another"]).installed_dir,
+            Fact::Unknown(UnknownReason::InstallDirectoryOverride)
+        );
+        assert_eq!(
+            query(&["@options.rsp"]).installed_dir,
+            Fact::Unknown(UnknownReason::UnexpandedResponseFile)
+        );
+    }
+}
+
+#[test]
+fn only_supported_modes_are_reported_and_llvm_multicall_needs_a_clang_name() {
+    let scratch = Scratch::new();
+    let cwd = WorkDir::at(&scratch.0).unwrap();
+    let env = Environment::fixed([("PATH", ".")]);
+    executable(&scratch.0.join("clang"), &clang_elf(19));
+    executable(&scratch.0.join("llvm-driver"), &clang_elf(19));
+    for name in ["clang-cl-19", "clang-cpp", "clang-dxc", "flang", "flang-new-19"] {
+        symlink("clang", scratch.0.join(name)).unwrap();
+        let identity = identify_compiler(name, &cwd, &env, None);
+        assert_eq!(identity.compat_for_command(), Some(19), "{name}");
+        assert_eq!(identity.driver_mode, Fact::Unknown(UnknownReason::UnsupportedDriverMode));
+    }
+    symlink("llvm-driver", scratch.0.join("llvm-ar")).unwrap();
+    let ar = identify_compiler("llvm-ar", &cwd, &env, None);
+    assert_eq!(ar.family, Fact::Unknown(UnknownReason::UnrecognizedDriver));
+    assert_eq!(ar.driver_real.value(), Some(&scratch.0.join("llvm-driver")));
+    symlink("llvm-driver", scratch.0.join("clang-c++-19")).unwrap();
+    let clang = identify_compiler("clang-c++-19", &cwd, &env, None);
+    assert_eq!(clang.compat_for_command(), Some(19));
+    assert_eq!(clang.driver_mode.value(), Some(&DriverMode::Gxx));
+}
+
+#[test]
 fn wrappers_and_missing_or_non_executable_paths_have_no_proven_family() {
     let scratch = Scratch::new();
     let cwd = WorkDir::at(&scratch.0).unwrap();
@@ -142,7 +215,7 @@ fn wrappers_and_missing_or_non_executable_paths_have_no_proven_family() {
         &scratch.0.join("clang++-99"),
         b"#!/bin/sh\necho should-not-run > ran\necho clang version 99.0.0\n",
     );
-    executable(&scratch.0.join("ccache"), &clang_elf());
+    executable(&scratch.0.join("ccache"), &clang_elf(19));
     symlink("ccache", scratch.0.join("clang")).unwrap();
     for name in ["clang++-99", "clang"] {
         let identity = identify_compiler(name, &cwd, &env, None);
@@ -153,7 +226,7 @@ fn wrappers_and_missing_or_non_executable_paths_have_no_proven_family() {
     assert!(!scratch.0.join("ran").exists());
     let missing = identify_compiler("clang++-19", &cwd, &env, None);
     assert_eq!(missing.family, Fact::Unknown(UnknownReason::NotFound));
-    fs::write(scratch.0.join("g++"), clang_elf()).unwrap();
+    fs::write(scratch.0.join("g++"), clang_elf(19)).unwrap();
     let no_exec = identify_compiler("g++", &cwd, &env, None);
     assert_eq!(no_exec.family, Fact::Unknown(UnknownReason::NotExecutable));
 }
@@ -176,5 +249,10 @@ fn system_clang_and_gcc_are_read_without_running_them() {
         assert_eq!(identity.family.value(), Some(&CompilerFamily::Gcc));
         assert_eq!(identity.major.value(), Some(&14));
         assert_eq!(identity.compat_for_command(), None);
+    }
+    if Path::new("/usr/bin/cpp-14").is_file() {
+        let identity = identify_compiler("/usr/bin/cpp-14", &cwd, &env, None);
+        assert_eq!(identity.family.value(), Some(&CompilerFamily::Gcc));
+        assert_eq!(identity.driver_mode, Fact::Unknown(UnknownReason::UnsupportedDriverMode));
     }
 }

@@ -45,28 +45,37 @@ pub(super) fn inspect(path: &Path) -> Result<Driver, UnknownReason> {
         .named_section(b".rodata")
         .and_then(|section| elf.read(section))
         .ok_or(UnknownReason::UnrecognizedDriver)?;
-    let strings = data.split(|&byte| byte == 0);
-    if strings.clone().any(|s| s == b"COLLECT_GCC=")
-        && strings.clone().any(|s| s == b"COLLECT_GCC_OPTIONS=")
-        && strings.clone().any(|s| s == b"gcc version %s %s\n")
-    {
-        let expected = path
-            .file_name()
-            .and_then(|s| s.to_str())
-            .and_then(|s| s.rsplit_once('-'))
-            .and_then(|(_, n)| decimal(n.as_bytes()));
-        // Some GCC builds place the version string immediately after their
-        // version-banner format, with zero padding for alignment. The
-        // binary may contain unrelated dotted numbers elsewhere.
-        let version = strings
-            .skip_while(|s| *s != b"%s %s%s\n")
-            .skip(1)
-            .find(|s| !s.is_empty())
-            .and_then(version_triplet)
-            .filter(|&(major, _, _)| expected.is_none_or(|n| major == n));
-        return Ok(Driver::Gcc(version));
+    let expected = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .and_then(|s| s.rsplit_once('-'))
+        .and_then(|(_, n)| decimal(n.as_bytes()));
+    gcc_driver_data(&data, expected).ok_or(UnknownReason::UnrecognizedDriver)
+}
+
+fn gcc_driver_data(data: &[u8], expected: Option<u32>) -> Option<Driver> {
+    let mut collect_gcc = false;
+    let mut collect_options = false;
+    let mut version_banner = false;
+    let mut read_version_next = false;
+    let mut version = None;
+    for string in data.split(|&byte| byte == 0).filter(|s| !s.is_empty()) {
+        if read_version_next {
+            version =
+                Some(version_triplet(string).filter(|&(major, _, _)| expected == Some(major)));
+            read_version_next = false;
+        }
+        match string {
+            b"COLLECT_GCC=" => collect_gcc = true,
+            b"COLLECT_GCC_OPTIONS=" => collect_options = true,
+            b"gcc version %s %s\n" => version_banner = true,
+            // GCC builds can place the version immediately after this
+            // banner format, with zero padding for alignment.
+            b"%s %s%s\n" if version.is_none() && expected.is_some() => read_version_next = true,
+            _ => {}
+        }
     }
-    Err(UnknownReason::UnrecognizedDriver)
+    (collect_gcc && collect_options && version_banner).then_some(Driver::Gcc(version.flatten()))
 }
 
 /// The little-endian ELF64 section information for a Linux executable.
@@ -260,4 +269,18 @@ fn long(bytes: &[u8], at: usize) -> Option<u32> {
 
 fn quad(bytes: &[u8], at: usize) -> Option<u64> {
     Some(u64::from_le_bytes(bytes.get(at..at + 8)?.try_into().ok()?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gcc_version_requires_a_matching_resolved_file_suffix() {
+        let data =
+            b"COLLECT_GCC=\0gcc version %s %s\n\0%s %s%s\n\0\0\x0014.2.0\0COLLECT_GCC_OPTIONS=\0";
+        assert!(matches!(gcc_driver_data(data, Some(14)), Some(Driver::Gcc(Some((14, 2, 0))))));
+        assert!(matches!(gcc_driver_data(data, Some(13)), Some(Driver::Gcc(None))));
+        assert!(matches!(gcc_driver_data(data, None), Some(Driver::Gcc(None))));
+    }
 }
