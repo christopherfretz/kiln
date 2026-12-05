@@ -243,6 +243,10 @@ image records.
 Version 254 (WP-4489) classifies the transient `PpRecord::read_count`
 field. The accessor audit starts at zero when the record decodes.
 
+Version 255 (WP-4537) carries class member lookup routes for
+written references qualified by type-valued specifiers and the flag
+identifying a pack-index qualifier's pack name (spec/ast.md §18.16.4).
+
 ### SCHEMA_HASH and SHAPE_HASH
 
 `Snap::SCHEMA_HASH` is a compile-time constant per type (spec/snap.md

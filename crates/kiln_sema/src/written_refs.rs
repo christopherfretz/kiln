@@ -254,6 +254,11 @@ impl Sema<'_, '_> {
         };
         let id = self.push_written_ref_row(range, entity, found, role, q, flags)?;
         self.note_qualified_expr_routes(id, e, entity.is_some() || pending.is_some());
+        if let Some(x) = pending
+            && self.ast.exprs.get(x).kind() == ExprKind::UnresolvedLookupExpr
+        {
+            self.note_specifier_member_routes(id, q, Some(self.ast.unresolved_name(x)));
+        }
         if entity.is_some() {
             let r = *self.ast.written_refs.get(id);
             let udir = e.and_then(|x| self.take_qualified_written_udir(&r, x));
@@ -319,6 +324,13 @@ impl Sema<'_, '_> {
         if let Some(e) = expr {
             self.maybe_mark_would_be_dependent(id, e);
             self.finish_written_name_lookup(id, e);
+            if let Some(class) =
+                self.written_expr_qualifier(e).and_then(|q| self.written_nns_class(q))
+                && let Some(routes) =
+                    self.specifier_member_pattern_routes(&r, class, Some(entity), found)
+            {
+                self.ast.written_refs.set_routes(id, routes);
+            }
         } else {
             self.fill_written_provenance(id);
         }
@@ -2861,18 +2873,7 @@ impl Sema<'_, '_> {
         if name == DeclName::EMPTY {
             return None;
         }
-        let kind = match r.role {
-            RefRole::Nns => crate::lookup::LookupKind::Nested,
-            RefRole::Type | RefRole::Base => crate::lookup::LookupKind::Type,
-            RefRole::UsingDirective | RefRole::NamespaceAlias => {
-                crate::lookup::LookupKind::Namespace
-            }
-            RefRole::UsingDecl => crate::lookup::LookupKind::All,
-            RefRole::Elaborated if crate::lookup::is_tag_kind(self.kind_of(key)) => {
-                crate::lookup::LookupKind::Tag
-            }
-            _ => crate::lookup::LookupKind::Ordinary,
-        };
+        let kind = Self::written_lookup_kind(r.role, Some(self.kind_of(key)));
         let specifier = r.qualifier.link() == QualLink::Specifier;
         let (found, p) = if specifier {
             if r.role == RefRole::Redecl || self.ast.written_refs.routes_complete(id) {
@@ -2921,6 +2922,113 @@ impl Sema<'_, '_> {
                 _ => false,
             };
         Some((injected, self.written_udir_from_walk(key, target, name, &p)))
+    }
+
+    fn written_lookup_kind(role: RefRole, target: Option<DeclKind>) -> crate::lookup::LookupKind {
+        match role {
+            RefRole::Nns => crate::lookup::LookupKind::Nested,
+            RefRole::Type | RefRole::Base => crate::lookup::LookupKind::Type,
+            RefRole::UsingDirective | RefRole::NamespaceAlias => {
+                crate::lookup::LookupKind::Namespace
+            }
+            RefRole::UsingDecl => crate::lookup::LookupKind::All,
+            RefRole::Elaborated if target.is_some_and(crate::lookup::is_tag_kind) => {
+                crate::lookup::LookupKind::Tag
+            }
+            _ => crate::lookup::LookupKind::Ordinary,
+        }
+    }
+
+    /// A type-valued specifier has no component entry from which to recover
+    /// its class. Use the class established when the parser formed the
+    /// specifier. The class's own lookup supplies the raw declarations.
+    fn note_specifier_member_routes(
+        &mut self,
+        id: WrittenRefId,
+        link: RefQualifier,
+        name: Option<DeclName>,
+    ) {
+        let Some(class) = self.ast.written_refs.specifier_class(link) else { return };
+        let row = *self.ast.written_refs.get(id);
+        let name = name.or_else(|| {
+            if row.flags & REF_INEXACT != 0 {
+                return None;
+            }
+            let spelling = self.diags.sm().span_text(row.range)?;
+            Some(DeclName::ident(self.ast.symbols().get(spelling)?))
+        });
+        if let Some(routes) =
+            self.specifier_member_routes(class, row.role, row.entity, row.found, name)
+        {
+            self.ast.written_refs.set_routes(id, routes);
+        }
+    }
+
+    /// A dependent type-valued specifier's actual naming class is known
+    /// once substitution resolves the name. A pack-index-specifier keeps
+    /// the pack's own written entry as its qualifier link.
+    pub(crate) fn specifier_member_pattern_routes(
+        &mut self,
+        row: &WrittenRef,
+        class: DeclId,
+        entity: Option<DeclId>,
+        found: Option<DeclId>,
+    ) -> Option<RouteSetId> {
+        match row.qualifier.link() {
+            QualLink::Specifier => {}
+            QualLink::Entry(q) if self.ast.written_refs.get(q).is_pack_index_qualifier() => {}
+            _ => return None,
+        }
+        self.specifier_member_routes(class, row.role, Some(entity?), found, None)
+    }
+
+    fn specifier_member_routes(
+        &mut self,
+        class: DeclId,
+        role: RefRole,
+        entity: Option<DeclId>,
+        raw: Option<DeclId>,
+        spelling: Option<DeclName>,
+    ) -> Option<RouteSetId> {
+        let class = self.ast.first(class);
+        if !kiln_ast::assoc::is_class_kind(self.kind_of(class)) {
+            return None;
+        }
+        let target = raw.or(entity);
+        let name = target.map(|d| self.ast.decls.get(d).name()).or(spelling)?;
+        if name == DeclName::EMPTY {
+            return None;
+        }
+        let kind =
+            Self::written_lookup_kind(role, target.map(|d| self.kind_of(self.ast.strip_shadow(d))));
+        self.lmarks.suspend(true);
+        let found = self.lookup_in_class_dn(class, name, kind);
+        self.lmarks.suspend(false);
+        let selected = entity.is_none_or(|d| {
+            let key = self.qualified_route_key(d);
+            if let Some(raw) = raw
+                && self.kind_of(raw) == DeclKind::UsingShadow
+            {
+                found.found.contains(&raw)
+            } else {
+                found.decls.iter().any(|&f| self.qualified_route_key(f) == key)
+            }
+        });
+        let complete = selected && self.member_lookup_final(class, &found.decls, &found.found);
+        let mut routes = Vec::new();
+        if complete {
+            let mut seen = FxHashSet::default();
+            routes.extend(found.found.into_iter().filter_map(|raw| {
+                let found = self.unwrap_indirect_field(raw);
+                seen.insert(found).then_some(Route { found, kind: RouteKind::Member { class } })
+            }));
+        }
+        let flags = if complete {
+            ROUTES_COMPLETE | if found.ambiguity.is_some() { ROUTES_AMBIGUOUS } else { 0 }
+        } else {
+            0
+        };
+        Some(self.ast.written_refs.intern_routes(&[name], &routes, flags))
     }
 
     /// The lookup of entry `r`'s name `name` re-run in its provenance
@@ -3721,6 +3829,7 @@ impl Sema<'_, '_> {
             // (spec/ast.md §18.11.1).
             self.ast.written_refs.set_expr_lo(id, written_lo);
         }
+        self.note_specifier_member_routes(id, qualifier, None);
         Some(id)
     }
 

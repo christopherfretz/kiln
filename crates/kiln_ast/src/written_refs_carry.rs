@@ -464,6 +464,9 @@ impl WrittenRefs {
             if r.extra_flags & !REF_EXTRA_MASK != 0 {
                 return Err("a written-reference entry with unknown extra flags");
             }
+            if r.is_pack_index_qualifier() && (r.role != RefRole::Nns || r.entity.is_none()) {
+                return Err("a pack-index qualifier flag without a named pack component");
+            }
             if r.extra_flags & REF_WOULD_BE_DEPENDENT != 0
                 && (r.flags & REF_DEPENDENT != 0 || r.entity.is_none())
             {
@@ -989,6 +992,14 @@ impl Ast {
                 && self.decls.get(ns).kind() != DeclKind::Namespace
             {
                 return Err("a qualified lookup route that does not start at a namespace");
+            }
+            if let RouteKind::Member { class } = route.kind
+                && (!crate::assoc::is_class_kind(self.decls.get(class).kind())
+                    || self.first(class) != class)
+            {
+                return Err(
+                    "a member lookup route that does not start at a class's first declaration",
+                );
             }
         }
         Ok(())

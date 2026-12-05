@@ -1451,8 +1451,10 @@ impl Sema<'_, '_> {
         let r = *self.ast.written_refs.get(w);
         // An object-dependent qualifier can name a namespace in the
         // pattern but resolve to a class in this instantiation.
-        let routes =
-            if naming_class.is_none() { self.qualified_pattern_routes(w, entity) } else { None };
+        let routes = match naming_class {
+            Some(class) => self.specifier_member_pattern_routes(&r, class, entity, found),
+            None => self.qualified_pattern_routes(w, entity),
+        };
         let routes = routes.or_else(|| {
             entity.and_then(|d| {
                 self.unqualified_function_name(&r, d).map(|name| {
@@ -1654,7 +1656,7 @@ impl Sema<'_, '_> {
     }
 
     /// The class named by `nns` when it is a type specifier naming a class.
-    fn written_nns_class(&self, nns: NnsId) -> Option<DeclId> {
+    pub(crate) fn written_nns_class(&self, nns: NnsId) -> Option<DeclId> {
         match self.ast.types.nns_view(nns) {
             Nns::Type { ty, .. } => self.ast.types.as_record(ty),
             _ => None,

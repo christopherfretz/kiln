@@ -8353,14 +8353,15 @@ the identifier accounting of §18.8 and every client's "one entry per
 written name" would have to except), the component after it records the
 specifier in two places: its `qualifier` is `SPECIFIER`, so a client
 sees that the name is qualified (before WP-2828 it was `NONE`, and its
-lookup provenance re-ran an unqualified walk; a `SPECIFIER` entry has
-none, as the scope is not kept), and its row's `spec` is the
+lookup provenance re-ran an unqualified walk), and its row's `spec` is the
 specifier's first token, so `qualified_lo` reaches it. The parser takes
 the link from `WrittenRefs::specifier_link(first)` where it parses the
 specifier ahead (`Parser::annotate_decltype_scope`,
 `set_decltype_scope`), through the scratch list of the leading `::`
 (bit 30 of the in-flight link marks a specifier). A pack-index-specifier
 needs neither: its pack's name is a component entry already.
+A member lookup through a type-valued specifier records the class
+searched in a `Member` route (§18.16.4, WP-4537).
 
 The locations are kiln token locations, as `range`'s are: a `::`
 spelled by a macro (`#define G ::`, `G a::f()`) is the macro's token,
@@ -10857,6 +10858,8 @@ Scope: every `WrittenRef`, `SpecRef`, `SubstRef`, and existing
 - a namespace-qualified name, including intermediate qualifier components
   and the terminal name, also when a splice names the namespace
   ([namespace.qual]/2, WP-4142);
+- a class member name qualified by a type-valued specifier such as
+  `decltype(e)::`, a type splice, or a pack-index-specifier (WP-4537);
 - an operator (`[over.match.oper]`);
 - a literal operator (`RefRole::UdSuffix`);
 - an existing token-less unqualified/ADL/operator lookup (`RangeBegin`,
@@ -10895,10 +10898,11 @@ recorded a failure. Other rows have no set. `route_state(id) -> RouteState`
 and the `Ast::token_less_route_state` forwarder) answers
 
 - `NotInScope`: no route set for a lookup outside the scope above,
-  such as a class-qualified name or a non-call member access;
+  such as a name qualified by an ordinary class name or a non-call
+  member access;
 - `Complete`: the set carries `ROUTES_COMPLETE` (C5); its routes are all
-  of them (empty for a member or built-in winner, or for a namespace
-  lookup that found no declaration, C1);
+  of them (empty for an unqualified member or built-in winner, or
+  for a qualified lookup that found no declaration, C1);
 - `Incomplete`: the set is present but fail-closed (C5); a client treats
   its routes as unknown and refuses.
 
@@ -10955,7 +10959,9 @@ and `RouteKind` is:
 - `AdlNamespace { ns: DeclId }`;
 - `AdlFriend { class: DeclId }`;
 - `Qualified { ns: DeclId, path: QualPath }` for namespace lookup
-  under [namespace.qual]/2.
+  under [namespace.qual]/2;
+- `Member { class: DeclId }` for class member lookup through a
+  type-valued specifier ([class.member.lookup], WP-4537).
 
 **Namespace steps (WP-4142, WP-4290).** `WrittenRefs::qual_steps(&Route)` and
 `Ast::qual_steps(&Route)` resolve the route's interned `QualPath` as an
@@ -10996,6 +11002,19 @@ For a dependent name with a known namespace qualifier, the pattern has
 one route per declaration in its definition-time found set. A selected
 specialization or substitution retains those routes when the selected
 declaration is from that set.
+
+A `Member` route starts at the first declaration of the class named by
+the type-valued qualifier. It can point to a declaration in a base
+class or to a using-shadow. The qualifier link and source location
+still describe what was written. A type splice therefore keeps
+`q=specifier` and has a `Member` route, while a namespace splice has a
+`Qualified` route. Pack indexing keeps the link to the written pack
+name and marks that entry with `REF_PACK_INDEX_QUALIFIER`. An ordinary
+pack expansion such as `Ts::member...` keeps its ordinary class-name
+qualification. The class qualifier's candidates are verified in the lookup
+context. If substitution is needed to resolve the class, the
+per-specialization and keyed rows record its member routes when the
+result becomes known.
 
 `WrittenRefs::route_selected(id, &Route)` is true when the route names
 a declaration selected by the row. Because a using-declarator introduces
@@ -11218,19 +11237,20 @@ PCH/BMI round-trip tests in `written_refs.rs`
 `written_refs_carry.rs`
 (`found_decl_redecl_round_trips_through_pch_and_module_image`).
 
-- **C1:** a complete set for qualified namespace lookup or for
-  unqualified lookup of a namespace or alias is non-empty when lookup
-  found a declaration, and empty for a miss.
-  For the other route sets, `routes` is
-  non-empty iff a non-member function was selected.
-  A member function/operator or a built-in candidate gives empty `routes`
-  with `ROUTES_COMPLETE` set.
-- **C2:** a qualified route set records one verified path to each raw
-  declaration that lookup retained. When lookup coalesces declarations
+- **C1:** a complete set for qualified namespace lookup, class lookup
+  through a type-valued specifier, or unqualified lookup of a namespace or
+  alias is non-empty when lookup found a declaration and empty for a miss.
+  For the other route sets, `routes` is non-empty iff a non-member
+  function was selected. A member function or operator found by those
+  lookups, or a built-in candidate, gives empty `routes` with
+  `ROUTES_COMPLETE` set.
+- **C2:** a qualified namespace route set records one verified path to each
+  raw declaration that lookup retained. When lookup coalesces declarations
   of the same entity from several nominated namespaces, it keeps the
   declaration contributed by the last such directive in its walk.
   The path is conservative: it certifies that declaration and makes
-  no claim about discarded paths. An ordinary or ADL route set
+  no claim about discarded paths. A member route set records each raw
+  declaration the class lookup retained. An ordinary or ADL route set
   lists every distinct route. The same
   function found in multiple associated namespaces, or by both ordinary
   lookup and ADL, or through multiple using-directives / friend classes
@@ -11253,7 +11273,9 @@ PCH/BMI round-trip tests in `written_refs.rs`
   `scope` is the namespace/translation unit enclosing `found` (up to
   inline namespaces) or the function lexically owning block-local
   `found`. A `Qualified { ns, path }` follows the path from `ns` to the
-  actual namespace lookup table that contains `found`.
+  actual namespace lookup table that contains `found`. For
+  `Member { class }`, `found` is a member of that class or one of its
+  bases.
 - **C5:** each interned route set carries `ROUTES_COMPLETE` (`u8 = 1`),
   queried via `routes_complete(id)`, `spec_routes_complete(row)`,
   `subst_routes_complete(row)`, and `token_less_routes_complete(row)`.
@@ -11263,8 +11285,9 @@ PCH/BMI round-trip tests in `written_refs.rs`
   one namespace): a dependent token-less selection whose
   definition-context ordinary walk provenance was not stored (some
   `operator co_await` and defaulted-comparison rows),
-  an ordinary lookup that stopped in a class scope, a directive path step
-  that maps to no directive declaration, and directive paths past
+  an ordinary lookup that stopped in a class scope, a member lookup
+  whose candidates cannot be verified in the class, a directive path
+  step that maps to no directive declaration, and directive paths past
   `MAX_UDIR_PATH_STEPS` ("Directive paths" above).
   `route_state` (and its `spec_`/`subst_`/`token_less_` variants) reads
   this three-valued (WP-3959): `Complete` when the flag is set,
@@ -11272,7 +11295,7 @@ PCH/BMI round-trip tests in `written_refs.rs`
   the row has no set, which by §18.16.1 is never a hole. Because every
   in-scope row has a set, C1–C4 apply to every complete in-scope row
   rather than to whichever rows happened to get one.
-  `ROUTES_AMBIGUOUS` (`u8 = 2`) records an ambiguous namespace lookup.
+  `ROUTES_AMBIGUOUS` (`u8 = 2`) records an ambiguous qualified lookup.
   A complete ambiguous set records the candidates reached by lookup
   and gives no selected route.
 - **C6:** a rewritten or reversed comparison carries the routes of the
@@ -11338,7 +11361,9 @@ specializations.
   `route_strings`, `route_sets`, `spec_ord_routes`, and per-row `routes`
   indices (`IMAGE_VERSION` 120; since WP-3961, 123, `route_chains` after
   `route_strings` and route tag 3 for an `Ordinary` route through a
-  chain, `b` its index).
+  chain, `b` its index). WP-4537 carries `Member` in PCH format 255
+  and as image format 140 route tag 5. Both validate the class
+  declaration used by the route.
 - **Cost.** Measured on `#include <bits/stdc++.h>` (`-fsyntax-only
   -std=c++26`, harness profile) against the pre-WP-3885 baseline
   (`06efadd70`):

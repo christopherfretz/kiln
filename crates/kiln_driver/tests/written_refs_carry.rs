@@ -4667,3 +4667,99 @@ static_assert(WMac<S, (void *)0, (void *)0>::v == 2);
         );
     }
 }
+
+#[test]
+fn member_specifier_routes_round_trip_through_pch_and_module_image() {
+    let dir = scratch("member-specifier-routes");
+    let source = "struct Base { static constexpr int value = 3; };\n\
+                  struct Scope : Base {};\n\
+                  inline constexpr int read = decltype(Scope{})::value;\n";
+    std::fs::write(dir.join("h.h"), format!("#pragma once\n{source}")).unwrap();
+    std::fs::write(dir.join("main.cpp"), "#include \"h.h\"\n").unwrap();
+    let plain =
+        kiln(&dir, &["-std=c++20", "-fsyntax-only", "-fkiln-dump-written-refs", "main.cpp"]);
+    assert_eq!(plain.code, 0, "{}", plain.stderr);
+    let built = kiln(
+        &dir,
+        &["-std=c++20", "-x", "c++-header", "-fkiln-written-refs", "h.h", "-o", "h.h.pch"],
+    );
+    assert_eq!(built.code, 0, "{}", built.stderr);
+    let restored = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-v",
+            "-include-pch",
+            "h.h.pch",
+            "-fkiln-dump-written-refs",
+            "main.cpp",
+        ],
+    );
+    assert_eq!(restored.code, 0, "{}", restored.stderr);
+    assert!(restored.stderr.contains("snapshot matches; restoring it"), "{}", restored.stderr);
+    assert_eq!(restored.stdout, plain.stdout);
+    let route = restored
+        .stdout
+        .lines()
+        .find(|line| line.contains("'value' ->") && line.contains("q=specifier"))
+        .unwrap_or_else(|| panic!("{}", restored.stdout));
+    assert!(route.contains("routes=member(Scope@") && route.contains("->Base::value@"), "{route}");
+
+    std::fs::write(
+        dir.join("member_routes.cppm"),
+        format!("export module member_routes;\nexport {{\n{source}}}\n"),
+    )
+    .unwrap();
+    std::fs::write(dir.join("consumer.cpp"), "import member_routes;\nstatic_assert(read == 3);\n")
+        .unwrap();
+    let built = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fkiln-bmi-image",
+            "--precompile",
+            "-fkiln-written-refs",
+            "member_routes.cppm",
+            "-o",
+            "member_routes.pcm",
+        ],
+    );
+    assert_eq!(built.code, 0, "{}", built.stderr);
+    let args = [
+        "-std=c++20".to_owned(),
+        "-fsyntax-only".to_owned(),
+        "-v".to_owned(),
+        "-fkiln-bmi-image".to_owned(),
+        "-fkiln-written-refs".to_owned(),
+        format!("-fmodule-file=member_routes={}", dir.join("member_routes.pcm").display()),
+        dir.join("consumer.cpp").display().to_string(),
+    ];
+    let imported = kiln(&dir, &args.iter().map(String::as_str).collect::<Vec<_>>());
+    assert_eq!(imported.code, 0, "{}", imported.stderr);
+    assert!(
+        imported.stderr.contains("imported 'member_routes' from its declaration image"),
+        "{}",
+        imported.stderr
+    );
+    let checked = run_front_end("kiln++", &args, FrontEndOptions::default(), |fe| {
+        let ast = fe.ast;
+        let refs = &ast.written_refs;
+        let (id, row) = refs
+            .iter()
+            .find(|(_, r)| {
+                r.qualifier.link() == QualLink::Specifier
+                    && fe.sm.span_text(r.range) == Some("value")
+            })
+            .unwrap();
+        assert_eq!(refs.route_state(id), RouteState::Complete);
+        let [route] = refs.routes(id) else { panic!("{:?}", refs.routes(id)) };
+        let RouteKind::Member { class } = route.kind else { panic!("{route:?}") };
+        assert_eq!(ast.symbols().as_str(ast.decls.get(class).name().as_ident().unwrap()), "Scope");
+        assert_eq!(row.entity, Some(ast.first(route.found)));
+        assert!(refs.route_selected(id, route));
+    })
+    .unwrap();
+    assert_eq!(checked.errors, 0, "{:?}", checked.first_error);
+    assert!(checked.value.is_some());
+}
