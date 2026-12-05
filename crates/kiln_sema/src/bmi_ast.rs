@@ -739,9 +739,11 @@ const VERSIONED: u32 = u32::MAX;
 /// flag 4, WP-2200), 6 a reflection with a typedef alignment (WP-4171),
 /// 7 aligned data member specification reflectees and packed
 /// multi-level pointer/reference reflection alignments (WP-4401, WP-4402).
-/// Version 8 requires the updated NTTP deduction checks (WP-4562, WP-4563).
-const VERSION: u32 = 8;
-const NTTP_DEDUCTION_VERSION: u32 = 8;
+/// Version 8 requires the substituted NTTP type check for partial
+/// specialization matching (WP-4563). Version 9 also requires the
+/// substituted type check for deduced array bounds (WP-4562).
+const VERSION: u32 = 9;
+const NTTP_DEDUCTION_VERSION: u32 = 9;
 
 fn put_u32(out: &mut Vec<u8>, v: u32) {
     out.extend_from_slice(&v.to_le_bytes());
