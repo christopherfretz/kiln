@@ -1916,6 +1916,7 @@ the rows that must be MERGED first; rows with the same needs run in parallel.
 | WP-4432 | written refs: alias template inside a partial-specialization NTTP type (`EI_t<true, void_t<typename T::X>> *P`) yields an unlinked delegation; commit an alias key or linked delegation for the alias sub-substitution (request from downstream refactoring tooling, low) | WP-4404 | open |
 | WP-4433 | written refs: second macro-written NTTP-type occurrence (`void_t<MX(typename T::X)> *R`) gets only the dependent row, no partial-specialization key; first occurrence is keyed (defect, low) | WP-4404 | open |
 | WP-4435 | ns_requal: an Nns prefix row in a qualified declaration looks up the edited qualifier from the declared entity's scope; dropping leading components (::N::I::J::v → I::J::v, P::N::C → N::C, app::core::run → core::run) certifies Ok though all compilers reject (78 queries in a review census; pre-existing) | WP-4404 | done (#1223) |
+| WP-4447 | ns_requal: use written lookup scope for template arguments and enum bases, and account for both compiler lookup scopes in qualified friend parameters | WP-4435 | done |
 | WP-4445 | ns_requal: refuse qualifier spelling changes to dependent signature names that may change mangling | WP-4435 | done |
 | WP-4069 | Namespace-view qualifier queries take a namespace and return written components | WP-4032 | done (#1198) |
 | WP-4309 | Namespace-view qualifier queries refuse comments and line splices inside the written name | WP-4032 | done (#1198) |

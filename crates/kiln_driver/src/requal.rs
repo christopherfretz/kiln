@@ -4,10 +4,10 @@ use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
 use std::fmt;
 
-use kiln_ast::decl::{DeclFlags, DeclKind};
+use kiln_ast::decl::{DeclFlags, DeclKind, FriendKind};
 use kiln_ast::exact_map::is_before_in_tu;
 use kiln_ast::lookup::{LookupKind, NsLookupResult};
-use kiln_ast::names::DeclName;
+use kiln_ast::names::{DeclName, DeclNameKind};
 use kiln_ast::ns_lookup::{
     DeclarativeOwnership, DeclarativeSpelling, NamespaceLookupAt, NsCounterfactual, NsRef,
     NsViewError, RequalTag,
@@ -207,7 +207,8 @@ pub enum RequalReason {
     NoNameToken,
     /// The written name is part of a macro invocation.
     InsideMacroInvocation,
-    /// The name's lookup depends on template substitution.
+    /// Lookup depends on substitution, or the edit changes the written
+    /// qualification of a dependent name in a signature.
     DependentName,
     /// The name denotes an injected class name.
     InjectedClassName,
@@ -431,35 +432,27 @@ fn check_row_spelling(
         .lookup(original.start, enclosing, &qualifier, rooted, name, kind)
         .map_err(|_| R::NoEvidence)?
         .ok_or(R::QualifierUnstable)?;
-    if !path.is_empty() || rooted && suffix.is_empty() {
-        let expected = lookup.namespace(target).map_err(|_| R::NoEvidence)?;
-        if suffix.is_empty() {
-            if after.namespace != Some(expected) {
-                return Err(R::QualifierUnstable);
-            }
-        } else if let Some((&last, prefix)) = path.split_last() {
-            let resolved = lookup
-                .lookup(
-                    original.start,
-                    enclosing,
-                    prefix,
-                    rooted,
-                    DeclName::ident(last),
-                    LookupKind::Nested,
-                )
-                .map_err(|_| R::NoEvidence)?
-                .ok_or(R::QualifierUnstable)?;
-            let NsLookupResult::Found(entries) = resolved.found else {
-                return Err(R::QualifierUnstable);
-            };
-            if !entries.iter().all(|e| lookup.namespace(NsRef::Real(e.decl)) == Ok(expected)) {
-                return Err(R::QualifierUnstable);
-            }
-        }
-    }
+    check_target_namespace(
+        lookup,
+        (original.start, enclosing),
+        &path,
+        suffix.is_empty(),
+        target,
+        rooted,
+        after.namespace,
+    )?;
     if found_set(session.ast, lookup, kind, &after.found).as_ref() != Some(&original_set) {
         return Err(R::QualifierUnstable);
     }
+    check_friend_parameter(
+        session,
+        lookup,
+        row,
+        &original,
+        (&qualifier, rooted),
+        kind,
+        &original_set,
+    )?;
     if needs_ownership {
         let entity = row.entity.ok_or(R::DeclaratorId)?;
         let spelling = declarative_spelling(session.ast, id, row, unchanged, rooted, &qualifier);
@@ -474,6 +467,78 @@ fn check_row_spelling(
         )?;
     }
     Ok(path)
+}
+
+fn check_target_namespace(
+    lookup: &NamespaceLookupAt<'_, '_>,
+    (at, enclosing): (Loc, DeclId),
+    path: &[Symbol],
+    no_suffix: bool,
+    target: NsRef,
+    rooted: bool,
+    found: Option<NsRef>,
+) -> Result<(), RequalReason> {
+    use RequalReason as R;
+    if !path.is_empty() || rooted && no_suffix {
+        let expected = lookup.namespace(target).map_err(|_| R::NoEvidence)?;
+        if no_suffix {
+            if found != Some(expected) {
+                return Err(R::QualifierUnstable);
+            }
+        } else if let Some((&last, prefix)) = path.split_last() {
+            let resolved = lookup
+                .lookup(at, enclosing, prefix, rooted, DeclName::ident(last), LookupKind::Nested)
+                .map_err(|_| R::NoEvidence)?
+                .ok_or(R::QualifierUnstable)?;
+            let NsLookupResult::Found(entries) = resolved.found else {
+                return Err(R::QualifierUnstable);
+            };
+            if !entries.iter().all(|e| lookup.namespace(NsRef::Real(e.decl)) == Ok(expected)) {
+                return Err(R::QualifierUnstable);
+            }
+        }
+    }
+    Ok(())
+}
+
+fn check_friend_parameter(
+    session: &RequalSession<'_, '_>,
+    edited: &NamespaceLookupAt<'_, '_>,
+    row: &WrittenRef,
+    original: &WrittenName,
+    (qualifier, rooted): (&[Symbol], bool),
+    kind: LookupKind,
+    expected: &[(DeclId, DeclId)],
+) -> Result<(), RequalReason> {
+    let ast = session.ast;
+    let Some(param) = row.enclosing.filter(|&d| ast.decls.get(d).kind() == DeclKind::ParmVar)
+    else {
+        return Ok(());
+    };
+    let Some(function) = ast.decls.get(param).ctx() else { return Ok(()) };
+    if ast.decls.get(function).misc().friend() == FriendKind::None
+        || !ast.decl_extents.rows_of(function).any(|extent| extent.qual.is_valid())
+    {
+        return Ok(());
+    }
+    // GCC checks these names in the nominated scope, while Clang can
+    // resolve them in the befriending class. Require the written binding
+    // in both contexts before and after the edit.
+    let lexical = ast.decls.lexical_ctx(function).ok_or(RequalReason::NoEvidence)?;
+    let name = DeclName::ident(original.terminal);
+    for (lookup, parts, root) in [
+        (session.original_lookup()?, original.qualifier.as_slice(), original.rooted),
+        (edited, qualifier, rooted),
+    ] {
+        let result = lookup
+            .lookup(original.start, lexical, parts, root, name, kind)
+            .map_err(|_| RequalReason::NoEvidence)?
+            .and_then(|found| found_set(ast, lookup, kind, &found.found));
+        if result.as_deref() != Some(expected) {
+            return Err(RequalReason::QualifierUnstable);
+        }
+    }
+    Ok(())
 }
 
 fn is_tag_definition_head(
@@ -679,21 +744,33 @@ fn written_context(
 ) -> DeclId {
     let ast = session.ast;
     let enclosing = row.enclosing.unwrap_or(ast.tu);
-    // Relative lookup enters a qualified declaration's semantic scope at
-    // the declarator-id. The leading type and names inside the qualifier
-    // are still read in the lexical scope of this occurrence.
+    let decl = ast.decls.get(enclosing);
+    let kind = decl.kind();
     let declared_name = matches!(row.role, RefRole::SpecTarget | RefRole::Redecl)
         && ast.written_refs.declared(id) == Some(enclosing);
-    let before_id = || {
-        ast.decls.get(enclosing).kind() != DeclKind::Namespace
+    let in_lexical_prefix = || {
+        kind != DeclKind::Namespace
             && ast.decl_extents.rows_of(enclosing).any(|extent| {
-                extent.qual.is_valid()
-                    && (session.sm.expansion_loc(extent.full.lo) == start
+                if !extent.qual.is_valid()
+                    || !(session.sm.expansion_loc(extent.full.lo) == start
                         || is_before_in_tu(session.sm, extent.full.lo, start))
-                    && is_before_in_tu(session.sm, start, extent.name.lo)
+                {
+                    return false;
+                }
+                // The enum-base is part of the head. A named template-id
+                // stays in lexical scope through its argument list.
+                let boundary = if kind == DeclKind::Enum {
+                    if extent.body.is_valid() { extent.body.lo } else { extent.own.hi }
+                } else if decl.name().kind() == DeclNameKind::Conversion {
+                    // The type that follows `operator` is already in declarator scope.
+                    extent.name.lo
+                } else {
+                    extent.name.hi
+                };
+                is_before_in_tu(session.sm, start, boundary)
             })
     };
-    if declared_name || before_id() {
+    if declared_name || in_lexical_prefix() {
         return ast.decls.lexical_ctx(enclosing).unwrap_or(enclosing);
     }
     enclosing

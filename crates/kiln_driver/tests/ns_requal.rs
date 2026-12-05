@@ -326,13 +326,13 @@ fn dependent_signature_qualifiers_keep_their_written_spelling() {
     let src = concat!(
         "template<class T> struct Pred {\n",
         "  static constexpr bool value = true, other = true;\n",
-        "  static constexpr int n = 3; };\n",
+        "  static constexpr int n = 3, m = 4; };\n",
         "constexpr bool take(bool b) { return b; }\n",
         "template<class T> requires (take(Pred<T>::value && Pred<T>::other)) void f() {}\n",
         "template void f<int>();\n",
         "template<class T> auto ret() -> decltype(Pred<T>::n) { return 0; }\n",
         "template auto ret<int>() -> const int;\n",
-        "template<class T> void parm(decltype(Pred<T>::n)) {}\n",
+        "template<class T> void parm(decltype(Pred<T>::m)) {}\n",
         "template void parm<int>(const int);\n",
         "template<class T> void ex(void(*)() noexcept(Pred<T>::value)) {}\n",
         "template void ex<int>(void(*)() noexcept);\n",
@@ -464,6 +464,95 @@ fn declaration_type_names_use_scope_on_their_side_of_the_declarator_id() {
             }
         }
     });
+}
+
+#[test]
+fn declared_template_arguments_use_the_written_scope() {
+    let src = concat!(
+        "namespace Y { using X = long; }\n",
+        "namespace N { namespace Y { using X = int; }\n",
+        "  template<class> int v = 0; template<class> void g() {} }\n",
+        "template<> int N::v<N::Y::X> = 1;\n",
+        "template<> void N::g<N::Y::X>() {}\n",
+        "namespace M { namespace B { using X = int; }\n",
+        "  template<class> struct A; template<class> void f(B::X); }\n",
+        "template<> struct M::A<M::B::X> {};\n",
+        "template<> void M::f<M::B::X>(M::B::X) {}\n",
+    );
+    parse(src, |fe, _, _| {
+        let session =
+            RequalSession::new(fe.ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+        let tu = NsRef::Real(fe.ast.tu);
+        for marker in ["N::Y::X> = 1", "N::Y::X>()", "M::B::X> {}", "M::B::X>("] {
+            let at = src.find(marker).unwrap();
+            for (offset, role) in [(3, RefRole::Nns), (6, RefRole::Type)] {
+                let id = row(fe, at + offset, role);
+                assert_eq!(respell_admissible(&session, id, 0, tu, false), Ok(vec![]));
+                assert_eq!(
+                    respell_admissible(&session, id, 1, tu, false),
+                    Err(RequalReason::QualifierUnstable),
+                    "{marker} {role:?}",
+                );
+            }
+        }
+    });
+    let control = "namespace N { namespace Y { using X = int; } template<class> void f(Y::X); }
+                   template<> void N::f<N::Y::X>(N::Y::X) {}";
+    parse(control, |fe, _, _| {
+        let session =
+            RequalSession::new(fe.ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+        let id = row(fe, control.rfind("N::Y::X").unwrap() + 6, RefRole::Type);
+        assert_eq!(respell_admissible(&session, id, 1, NsRef::Real(fe.ast.tu), false), Ok(vec![]));
+    });
+}
+
+#[test]
+fn enum_base_uses_the_written_scope() {
+    let src = concat!(
+        "namespace N { namespace Y { using T = int; constexpr T k = 1; } ",
+        "enum class E : Y::T; }\n",
+        "enum class N::E : N::Y::T { one = N::Y::k };\n",
+    );
+    parse(src, |fe, _, _| {
+        let session =
+            RequalSession::new(fe.ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+        let tu = NsRef::Real(fe.ast.tu);
+        let at = src.find("N::Y::T").unwrap();
+        for (offset, role) in [(3, RefRole::Nns), (6, RefRole::Type)] {
+            let id = row(fe, at + offset, role);
+            assert_eq!(respell_admissible(&session, id, 0, tu, false), Ok(vec![]));
+            assert_eq!(
+                respell_admissible(&session, id, 1, tu, false),
+                Err(RequalReason::QualifierUnstable),
+            );
+        }
+        let id = row(fe, src.find("N::Y::k").unwrap() + 6, RefRole::Expr);
+        assert_eq!(respell_admissible(&session, id, 1, tu, false), Ok(vec![]));
+    });
+}
+
+#[test]
+fn friend_parameters_must_bind_in_both_scopes() {
+    for (preamble, expected) in [
+        ("namespace M::Y { using X = long; }", Err(RequalReason::QualifierUnstable)),
+        ("", Err(RequalReason::QualifierUnstable)),
+        ("namespace M { namespace Y = ::N::Y; }", Ok(vec![])),
+    ] {
+        let src = format!(
+            "namespace N {{ namespace Y {{ using X = int; }} void g(Y::X); }}\n             {preamble}\nnamespace M {{ struct C {{ friend void N::g(N::Y::X); }}; }}"
+        );
+        parse(&src, |fe, _, _| {
+            let session =
+                RequalSession::new(fe.ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+            let tu = NsRef::Real(fe.ast.tu);
+            let at = src.rfind("N::Y::X").unwrap();
+            for (offset, role) in [(3, RefRole::Nns), (6, RefRole::Type)] {
+                let id = row(fe, at + offset, role);
+                assert_eq!(respell_admissible(&session, id, 0, tu, false), Ok(vec![]));
+                assert_eq!(respell_admissible(&session, id, 1, tu, false), expected, "{preamble}");
+            }
+        });
+    }
 }
 
 #[test]
