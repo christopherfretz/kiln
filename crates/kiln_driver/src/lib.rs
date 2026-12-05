@@ -236,6 +236,16 @@ pub(crate) fn emit_arg_error(e: &ArgError, engine: &DiagEngine<'_>) {
         ArgError::UnsupportedValue(o, v) => {
             Diag::new(DiagId::drv_unsupported_option_argument, Span::INVALID).arg(o).arg(v)
         }
+        ArgError::ClangClMode { explicit: true } => {
+            Diag::new(DiagId::drv_unsupported_option_argument, Span::INVALID)
+                .arg("--driver-mode=")
+                .arg("cl")
+        }
+        ArgError::ClangClMode { explicit: false } => {
+            Diag::new(DiagId::drv_unsupported_flag, Span::INVALID).arg("clang-cl driver mode")
+        }
+        ArgError::WindowsResponseFiles => Diag::new(DiagId::drv_unsupported_flag, Span::INVALID)
+            .arg("Windows-quoted response files"),
         ArgError::ClangConfigOption(option) => {
             Diag::new(DiagId::drv_clang_config_option, Span::INVALID).arg(option)
         }
@@ -976,6 +986,23 @@ pub(crate) fn command_line_checks(args: &Args, drv: &DiagEngine<'_>) {
     }
 }
 
+pub(crate) fn unsupported_clang_command(args: &Args) -> Option<&ArgError> {
+    args.errors
+        .iter()
+        .find(|e| matches!(e, ArgError::ClangClMode { .. } | ArgError::WindowsResponseFiles))
+}
+
+pub(crate) fn refuse_clang_command(args: &Args, drv: &DiagEngine<'_>) -> bool {
+    if clang_config::refuse(args, drv) {
+        return true;
+    }
+    if let Some(error) = unsupported_clang_command(args) {
+        emit_arg_error(error, drv);
+        return true;
+    }
+    false
+}
+
 /// The driver's checks of the command line against the toolchain `tc`
 /// (target features, sanitizers), reported to `drv`.
 pub(crate) fn toolchain_checks(args: &Args, tc: &Toolchain, drv: &DiagEngine<'_>) {
@@ -1065,12 +1092,21 @@ pub fn run(command_line: &[String], io: Io) -> i32 {
 /// `argv0`, whose basename is the driver diagnostics' prefix and whose
 /// name picks the driver mode (`kiln` or `kiln++`; spec/driver.md "Driver
 /// modes"). Returns the exit code as [`run`].
+pub fn run_as(argv0: &str, command_line: &[String], io: Io) -> i32 {
+    let prepared = rsp::expand_cli_args(argv0, command_line, &kiln_source::WorkDir::process());
+    run_prepared_as(argv0, prepared, io)
+}
+
 #[allow(clippy::too_many_lines, reason = "the driver's phases in order, one dispatch per action")]
-pub fn run_as(argv0: &str, command_line: &[String], mut io: Io) -> i32 {
+pub(crate) fn run_prepared_as(
+    argv0: &str,
+    prepared: Result<rsp::DriverArgs, rsp::RspError>,
+    mut io: Io,
+) -> i32 {
     // clang prints an `@file` that exists but cannot be read (or that
     // names itself) bare, and stops (spec/driver.md "Response files").
-    let command_line = match rsp::expand_checked(command_line, &kiln_source::WorkDir::process()) {
-        Ok(e) => e.words,
+    let rsp::DriverArgs { words: command_line, expanded } = match prepared {
+        Ok(prepared) => prepared,
         Err(e) => {
             let _ = writeln!(io.stderr, "{e}");
             let _ = io.stderr.flush();
@@ -1082,14 +1118,18 @@ pub fn run_as(argv0: &str, command_line: &[String], mut io: Io) -> i32 {
     if scan_deps::is_scanner_name(args::program_basename(argv0)) {
         return scan_deps::run(argv0, &command_line, io);
     }
-    let args = Args::parse_expanded_as(argv0, &command_line);
+    let args = if expanded {
+        Args::parse_expanded_as(argv0, &command_line)
+    } else {
+        Args::parse_as(argv0, &command_line)
+    };
     pch_snapshot::phase("arguments");
     crash_for_testing(&args);
     let diag_opts = diag_options(&args);
     let dsm = SourceManager::new();
     let drv =
         make_engine(&dsm, &driver_options(&diag_opts), io.stderr.clone(), Some(&args.program));
-    if clang_config::refuse(&args, &drv) {
+    if refuse_clang_command(&args, &drv) {
         drv.flush();
         return 1;
     }

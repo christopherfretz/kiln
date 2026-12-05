@@ -57,7 +57,7 @@ pub struct FrontEndOptions {
     /// to it becomes `-include-pch`, which the entry refuses. `false`:
     /// no probe, the header is included as written.
     pub pch_probe: bool,
-    /// Expand `@file` response files in the command line, as the `kiln`
+    /// Expand GNU `@file` response files in the command line, as the `kiln`
     /// executable does (spec/driver.md "Response files"). `false`: the
     /// words are taken as given, an `@x` word is an ordinary word (an
     /// input named `@x`), so every option that reaches the driver is one
@@ -425,9 +425,9 @@ pub enum FrontEndError {
     NotOneInput,
     /// The command line's action is not `-fsyntax-only`.
     NotSyntaxOnly,
-    /// An `@file` of the command line exists but cannot be read, or names
-    /// itself (`FrontEndOptions::response_files`; the driver prints this
-    /// text and exits with 1, as clang's).
+    /// An `@file` of the command line failed to expand
+    /// (`FrontEndOptions::response_files`; the driver prints this text
+    /// and exits with 1).
     ResponseFile(crate::rsp::RspError),
     /// [`FrontEndOptions::working_directory`] could not be resolved or is
     /// not an existing directory (WP-3693).
@@ -465,7 +465,7 @@ impl std::error::Error for FrontEndError {
 }
 
 /// Parses the one input of `command_line` (the arguments after the
-/// program name, `@file`s expanded unless `options.response_files` is
+/// program name, GNU `@file`s expanded unless `options.response_files` is
 /// off) as `kiln -fsyntax-only` would and
 /// calls `f` when the AST is final. `argv0` picks the driver mode as the
 /// executable's name does (`kiln++` is C++).
@@ -487,14 +487,15 @@ impl std::error::Error for FrontEndError {
 pub fn run_front_end<R: Send>(
     argv0: &str,
     command_line: &[String],
-    options: FrontEndOptions,
+    mut options: FrontEndOptions,
     f: impl FnOnce(&FrontEnd<'_, '_>) -> R + Send,
 ) -> Result<FrontEndReport<R>, FrontEndError> {
     let base = options.base_work_dir()?;
     let expanded;
     let command_line = if options.response_files {
-        expanded =
-            crate::rsp::expand_checked(command_line, &base).map_err(FrontEndError::ResponseFile)?;
+        expanded = crate::rsp::expand_driver_args(argv0, command_line, &base)
+            .map_err(FrontEndError::ResponseFile)?;
+        options.response_files = expanded.expanded;
         &expanded.words
     } else {
         command_line
@@ -928,7 +929,9 @@ fn run_here<R>(
     args.static_init_facts |= options.static_init_facts;
     args.fn_names |= options.fn_names;
     args.builtin_literals |= options.builtin_literals;
-    structural_checks(&args)?;
+    if crate::unsupported_clang_command(&args).is_none() {
+        structural_checks(&args)?;
+    }
     crate::crash_for_testing(&args);
     let host = Host::new(options.stderr.clone());
     let mut f = Some(f);
@@ -1001,7 +1004,7 @@ pub(crate) fn prepare<R>(
     let diag_opts = crate::diag_options(args);
     let dsm = SourceManager::new();
     let drv = engines.make(&dsm, &crate::driver_options(&diag_opts), Some(&args.program));
-    if crate::clang_config::refuse(args, &drv) {
+    if crate::refuse_clang_command(args, &drv) {
         drv.flush();
         engines.done(&drv);
         return None;

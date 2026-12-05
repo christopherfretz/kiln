@@ -260,11 +260,12 @@ part of the PCH compatibility key (spec/pch.md).
 ### Response files (WP-799)
 
 An argument `@file` is replaced by the arguments read from `file`
-before anything else is parsed (`rsp::expand`, both in `main` and in
-`run_as`; in the front-end library entry unless its `response_files`
-option is off, and never in an evaluation session's command line,
-WP-2411), as clang's driver (`ExpansionContext::expandResponseFiles`,
-GNU tokenizer, `RelativeNames` off): space, tab, carriage return and line
+before parsing a GNU driver command. The executable uses these same words
+to size the compiler thread and start the compilation. The front-end
+library expands them unless its `response_files` option is off. An
+evaluation session uses the words as supplied (WP-2411). With the GNU
+tokenizer from clang's `ExpansionContext::expandResponseFiles` and
+`RelativeNames` off, space, tab, carriage return and line
 feed separate arguments. Single and double quotes protect their contents,
 and a backslash takes the next character literally, also inside quotes.
 An empty token is discarded, and a final backslash is literal. A token
@@ -277,6 +278,16 @@ files that cannot be decoded as UTF-8 or marked UTF-16. A nested
 the file naming it). An `@` alone names the working directory and fails
 with `Is a directory`. CMake's Makefile generator links through
 `@CMakeFiles/<target>.dir/objects1.rsp` when a target has many objects.
+
+The compiler entry points choose quoting from the original arguments,
+including option operands and words after `--`. The last
+`--rsp-quoting=posix` or `--rsp-quoting=windows` wins. Without one,
+Clang selects Windows quoting for CL mode, from the last raw
+`--driver-mode=` or the invocation name. Kiln leaves response files
+unexpanded for Windows quoting and refuses the command. It also refuses
+Clang's MSVC-compatible driver mode, including a `clang-cl` invocation,
+even with POSIX quoting. The Linux dependency scanner expands its
+command line and database commands using the GNU tokenizer.
 
 What a file that cannot be read does is clang's (19 and 22 agree):
 
@@ -292,8 +303,8 @@ What a file that cannot be read does is clang's (19 and 22 agree):
 - one that names itself, directly or through other files, stops the
   driver the same way with `recursive expansion of: '<path>'`, the path
   of the `@file` that would be read again. Files are compared by path
-  (with `.` components dropped; clang compares file identities), and a
-  chain 512 files deep counts as recursive.
+  (with `.` components dropped; clang compares file identities);
+- a chain exceeding 512 files gets a nesting-limit diagnostic.
 
 The library API (WP-2826): `rsp::expand_with(argv, dir, read)` asks the
 hook `read` for each response file, its name joined onto `dir` (an
@@ -302,13 +313,14 @@ empty `dir` joins nothing); the hook answers `RspFile::Bytes`,
 (the error above). It returns an `Expansion`: the words, and the
 response files read, in the order read (a nested one after the file
 naming it), as the paths the hook was asked for, or an `RspError` for a
-failed read, cycle or decoding error. `rsp::expand_checked(argv, work_dir)`
+failed read, cycle, nesting limit or decoding error. `rsp::expand_checked(argv, work_dir)`
 uses the host's file system and an absolute working directory.
 `run_as` prints its error and exits with 1, and the front-end library entry returns
 `FrontEndError::ResponseFile`. `rsp::expand` and `rsp::expand_in` are
-the lenient wrappers (an error gives back the words unexpanded), for
-callers that report nothing (the crash reproducer, the scanner's
-compile commands, `main`'s stack-size probe, which `run_as` follows). A
+lenient wrappers that return the original words on an error. The
+compilation-database scanner also retains the raw words after an
+expansion error. With no adjacent config candidate, its normal checks
+continue without the unread response-file contents. A
 caller that supplies the files (an edited tree) expands with the hook
 and turns the library entry's `response_files` off.
 
@@ -1911,7 +1923,9 @@ session parse raw arguments without reading response files. With raw
 `Args::parse_as` input that has an unexpanded response file, the
 effective configuration search of a proven Clang 16 or newer or
 version-unknown Clang is uncertain. Kiln conservatively refuses if any
-`*.cfg` entry exists in the resolved driver's directory.
+`*.cfg` entry exists in the resolved driver's directory. A command
+whose response file was left unread because it selects Windows quoting
+or CL mode takes this path before the unsupported-command diagnostic.
 
 `Args::clang_config_assessment(identity)` reports the result for
 an already identified compiler. `DriverDirectoryOnly` records the

@@ -338,9 +338,16 @@ fn scan_command(
         Some((compiler, rest)) => (compiler.as_str(), rest),
         None => ("", &[][..]),
     };
-    let mut args = match crate::rsp::expand_checked(cargs, &kiln_source::WorkDir::process()) {
-        Ok(expanded) => Args::parse_expanded_as(compiler, &expanded.words),
-        Err(_) => Args::parse_as(compiler, cargs),
+    let mut args = if let Ok(expanded) =
+        crate::rsp::expand_checked(cargs, &kiln_source::WorkDir::process())
+    {
+        Args::parse_expanded_as(compiler, &expanded.words)
+    } else {
+        let mut args = Args::parse_as(compiler, cargs);
+        // A failed GNU expansion leaves the config evidence uncertain.
+        // The Linux scanner's quoting is still GNU.
+        args.errors.retain(|error| !matches!(error, crate::args::ArgError::WindowsResponseFiles));
+        args
     };
     args.scan_deps = true;
     // The make and full formats list every header whatever the command
@@ -519,7 +526,7 @@ fn scan(args: &Args, cmd: &[String], diags: SharedWriter) -> Option<Scanned> {
     diag_opts.show_carets = false;
     let dsm = SourceManager::new();
     let drv = make_engine(&dsm, &diag_opts, diags.clone(), None);
-    if crate::clang_config::refuse(args, &drv) {
+    if crate::refuse_clang_command(args, &drv) {
         drv.flush();
         return None;
     }

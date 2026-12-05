@@ -10,9 +10,8 @@ use std::borrow::Cow;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-/// A nesting depth no chain of distinct files reaches: past it, the
-/// expansion is reported as recursive (a hook that answers each read with
-/// new names would otherwise never end; clang has no such bound).
+/// Bound expansion even for read hooks that return ever-new paths.
+/// Clang has no such bound.
 const MAX_DEPTH: usize = 512;
 
 /// What a read hook answers for one response file.
@@ -40,7 +39,7 @@ pub struct Expansion {
     pub files: Vec<PathBuf>,
 }
 
-/// Why an expansion stopped (clang prints the text and exits with 1).
+/// Why an expansion stopped. The executable prints the error and exits with 1.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RspError {
     /// A response file exists but could not be read.
@@ -53,6 +52,11 @@ pub enum RspError {
     /// A response file names itself, directly or through other ones.
     Recursive {
         /// The path of the `@file` that would be read again.
+        path: PathBuf,
+    },
+    /// A chain of distinct response files exceeded the nesting limit.
+    NestingLimit {
+        /// The path of the first response file beyond the limit.
         path: PathBuf,
     },
     /// A response file with a UTF-16 byte-order mark did not decode.
@@ -76,6 +80,9 @@ impl fmt::Display for RspError {
             }
             RspError::Recursive { path } => {
                 write!(f, "recursive expansion of: '{}'", path.display())
+            }
+            RspError::NestingLimit { path } => {
+                write!(f, "response file nesting exceeds {MAX_DEPTH} files at '{}'", path.display())
             }
             RspError::InvalidUtf16 { .. } => f.write_str("Could not convert UTF16 to UTF8"),
             RspError::InvalidUtf8 { path } => {
@@ -119,6 +126,68 @@ pub fn expand_checked(
     expand_with(argv, &dir, &mut |p: &Path| read_host(work_dir, p))
 }
 
+/// The command words and whether GNU expansion established their provenance.
+pub(crate) struct DriverArgs {
+    pub(crate) words: Vec<String>,
+    pub(crate) expanded: bool,
+}
+
+/// Response preparation for a compiler command, including library callers
+/// that can supply the name of a renamed Clang executable.
+pub(crate) fn expand_driver_args(
+    argv0: &str,
+    argv: &[String],
+    work_dir: &kiln_source::WorkDir,
+) -> Result<DriverArgs, RspError> {
+    // Even an explicit POSIX override leaves CL-mode line markers and
+    // environment injection that the GCC-compatible driver cannot replay.
+    if has_response_file(argv) && (windows_quoting(argv0, argv) || clang_cl_mode(argv0, argv)) {
+        return Ok(DriverArgs { words: argv.to_vec(), expanded: false });
+    }
+    expand_gnu_args(argv, work_dir)
+}
+
+/// Response preparation for the executable's command dispatch. The Linux
+/// scanner expands its command line with GNU quoting.
+pub(crate) fn expand_cli_args(
+    argv0: &str,
+    argv: &[String],
+    work_dir: &kiln_source::WorkDir,
+) -> Result<DriverArgs, RspError> {
+    if crate::scan_deps::is_scanner_name(crate::args::program_basename(argv0)) {
+        expand_gnu_args(argv, work_dir)
+    } else {
+        expand_driver_args(argv0, argv, work_dir)
+    }
+}
+
+fn expand_gnu_args(
+    argv: &[String],
+    work_dir: &kiln_source::WorkDir,
+) -> Result<DriverArgs, RspError> {
+    Ok(DriverArgs { words: expand_checked(argv, work_dir)?.words, expanded: true })
+}
+
+pub(crate) fn clang_cl_mode(argv0: &str, argv: &[String]) -> bool {
+    use crate::compiler_identity::{clang_driver_name, raw_driver_mode};
+    raw_driver_mode(argv).or_else(|| clang_driver_name(argv0, None).and_then(|name| name.mode))
+        == Some("cl")
+}
+
+/// Clang's tokenizer selection scans the original words before option parsing.
+pub(crate) fn windows_quoting(argv0: &str, argv: &[String]) -> bool {
+    argv.iter()
+        .rev()
+        .map(String::as_str)
+        .chain(std::iter::once(argv0))
+        .find_map(|arg| match arg {
+            "--rsp-quoting=windows" => Some(true),
+            "--rsp-quoting=posix" => Some(false),
+            _ => None,
+        })
+        .unwrap_or_else(|| clang_cl_mode(argv0, argv))
+}
+
 /// Whether some argument of `argv` is an `@file`.
 #[must_use]
 pub fn has_response_file(argv: &[String]) -> bool {
@@ -156,7 +225,8 @@ fn strerror(e: &std::io::Error) -> String {
 /// # Errors
 /// The first file `read` answers [`RspFile::Unreadable`] for, or a file
 /// that names itself, directly or through others (compared by path, `.`
-/// components aside), or a file that cannot be decoded.
+/// components aside), a chain beyond the nesting limit, or a file that
+/// cannot be decoded.
 pub fn expand_with(
     argv: &[String],
     dir: &Path,
@@ -192,8 +262,11 @@ impl Expander<'_> {
                 self.dir.join(name)
             };
             let key: PathBuf = path.components().collect();
-            if self.stack.contains(&key) || self.stack.len() >= MAX_DEPTH {
+            if self.stack.contains(&key) {
                 return Err(RspError::Recursive { path });
+            }
+            if self.stack.len() >= MAX_DEPTH {
+                return Err(RspError::NestingLimit { path });
             }
             match (self.read)(&path) {
                 RspFile::Missing => self.out.words.push(a.clone()),
@@ -306,6 +379,37 @@ mod tests {
         assert_eq!(tokenize_gnu("terminal\\"), ["terminal\\"]);
         assert_eq!(tokenize_gnu("-o\0out '\0x y' --flag\0value"), ["-o", "", "--flag"]);
         assert!(tokenize_gnu("  \n").is_empty());
+    }
+
+    #[test]
+    fn driver_quoting_uses_raw_words_and_last_recognized_selectors() {
+        assert!(windows_quoting("/bin/x86_64-linux-gnu-clang-cl-22", &[]));
+        assert!(windows_quoting("cl.exe", &[]));
+        assert!(windows_quoting("--rsp-quoting=windows", &[]));
+        assert!(!windows_quoting("clang-cl", &words(&["-o", "--driver-mode=gcc"])));
+        assert!(!windows_quoting("clang-cl", &words(&["--rsp-quoting=posix"])));
+        assert!(windows_quoting("clang++", &words(&["-o", "--driver-mode=cl"])));
+        assert!(windows_quoting(
+            "clang++",
+            &words(&["--rsp-quoting=posix", "-o", "--rsp-quoting=windows", "--rsp-quoting=bad"])
+        ));
+        assert!(!windows_quoting(
+            "clang++",
+            &words(&["-o", "--rsp-quoting=windows", "--", "--rsp-quoting=posix"])
+        ));
+    }
+
+    #[test]
+    fn nesting_limit_is_not_a_cycle() {
+        let mut next = 0;
+        let error = expand_with(&words(&["@0"]), Path::new("/w"), &mut |_| {
+            next += 1;
+            RspFile::Bytes(format!("@{next}").into_bytes())
+        })
+        .unwrap_err();
+        assert_eq!(next, MAX_DEPTH);
+        assert_eq!(error, RspError::NestingLimit { path: Path::new("/w").join(next.to_string()) });
+        assert!(error.to_string().contains("response file nesting exceeds"));
     }
 
     #[test]

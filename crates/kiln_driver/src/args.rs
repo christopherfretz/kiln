@@ -618,6 +618,13 @@ pub enum ArgError {
     /// An option whose value kiln does not support: `(option, value)`
     /// ("unsupported argument '{v}' to option '{opt}'"; `--driver-mode=`).
     UnsupportedValue(String, String),
+    /// The Clang MSVC-compatible driver mode was selected.
+    ClangClMode {
+        /// The command line selected the mode explicitly.
+        explicit: bool,
+    },
+    /// The command may read a response file with Windows quoting.
+    WindowsResponseFiles,
     /// An option that changes Clang's configuration files or search path.
     ClangConfigOption(String),
     /// An option the target does not support: `(option, triple)`
@@ -1652,7 +1659,12 @@ impl Args {
     #[allow(clippy::too_many_lines, reason = "one pass over argv, in clang's order")]
     fn parse_as_impl(argv0: &str, argv: &[String], response_files_expanded: bool) -> Args {
         let unexpanded_response_file =
-            !response_files_expanded && argv.iter().any(|arg| arg.starts_with('@'));
+            !response_files_expanded && crate::rsp::has_response_file(argv);
+        let clang_cl_error =
+            crate::rsp::clang_cl_mode(argv0, argv).then(|| ArgError::ClangClMode {
+                explicit: crate::compiler_identity::raw_driver_mode(argv) == Some("cl"),
+            });
+        let windows_response = unexpanded_response_file && crate::rsp::windows_quoting(argv0, argv);
         let clang_install_dir_option = crate::compiler_identity::ClangInstallDirOption::from_args(
             argv,
             unexpanded_response_file,
@@ -1682,6 +1694,11 @@ impl Args {
             predef: PredefArgs { clang_compat: DEFAULT_CLANG_COMPAT, ..PredefArgs::default() },
             ..Args::default()
         };
+        if let Some(error) = clang_cl_error {
+            a.errors.push(error);
+        } else if windows_response {
+            a.errors.push(ArgError::WindowsResponseFiles);
+        }
         if clang_no_canonical_prefixes {
             a.errors.push(ArgError::ClangConfigOption("-no-canonical-prefixes".to_owned()));
         }
@@ -1719,7 +1736,10 @@ impl Args {
                         i += usize::from(i < argv.len());
                         continue;
                     }
-                    "-canonical-prefixes" | "-no-canonical-prefixes" => continue,
+                    "-canonical-prefixes"
+                    | "-no-canonical-prefixes"
+                    | "--rsp-quoting=posix"
+                    | "--rsp-quoting=windows" => continue,
                     _ if [
                         "--config=",
                         "--config-user-dir=",
@@ -2578,6 +2598,8 @@ impl Args {
                 } else if let Some(v) = arg.strip_prefix("--driver-mode=") {
                     match DriverMode::from_flag(v) {
                         Some(m) => self.mode = m,
+                        None if v == "cl"
+                            && self.errors.contains(&ArgError::ClangClMode { explicit: true }) => {}
                         None => self.errors.push(ArgError::UnsupportedValue(
                             "--driver-mode=".to_owned(),
                             v.to_owned(),
@@ -4124,7 +4146,7 @@ mod tests {
         let a = p(&["--driver-mode=g++", "a.c", "--driver-mode=gcc"]);
         assert_eq!((a.mode, a.errors), (DriverMode::Gcc, vec![]));
         let a = p(&["--driver-mode=cl", "a.c"]);
-        assert_eq!(a.errors, [ArgError::UnsupportedValue("--driver-mode=".into(), "cl".into())]);
+        assert_eq!(a.errors, [ArgError::ClangClMode { explicit: true }]);
         assert_eq!(parse("a.c").mode, DriverMode::Gxx);
     }
 

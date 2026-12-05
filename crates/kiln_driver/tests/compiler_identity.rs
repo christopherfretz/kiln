@@ -1,5 +1,6 @@
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -11,6 +12,9 @@ use kiln_driver::compiler_identity::{
     CompilerFamily, Evidence, Fact, UnknownReason, identify_compiler,
 };
 use kiln_driver::env::Environment;
+use kiln_driver::exact_path::{
+    ExactPathConfig, ExactPathEdit, ExactPathError, InvalidMoveReason, run_exact_path,
+};
 use kiln_driver::front_end::{FrontEndError, FrontEndOptions, run_front_end};
 use kiln_driver::llvm::{LlvmInstall, Origin};
 use kiln_driver::rsp::RspError;
@@ -839,6 +843,133 @@ fn capturing_io(stderr: &SharedBuffer) -> Io {
     }
 }
 
+fn config_test_options() -> FrontEndOptions {
+    let mut options = FrontEndOptions::default();
+    options.environment = Environment::fixed([] as [(&str, &str); 0]);
+    options.own_thread = false;
+    options.decl_extents = true;
+    options.record_lookups = true;
+    options
+}
+
+fn exact_path_config_refusal(program: &str, original: &[&str], command: &[String]) -> String {
+    let error = run_front_end("kiln++", &words(original), config_test_options(), |fe| {
+        let config = ExactPathConfig::from_front_end(fe);
+        run_exact_path(
+            fe.ast,
+            fe.sm,
+            &config,
+            program,
+            command,
+            config_test_options(),
+            &ExactPathEdit::default(),
+            |_| (),
+        )
+    })
+    .unwrap()
+    .value
+    .unwrap()
+    .unwrap_err();
+    let ExactPathError::InvalidMove {
+        reason: InvalidMoveReason::DiagnosticErrorMismatch,
+        detail,
+        ..
+    } = error
+    else {
+        panic!("{error:?}");
+    };
+    detail
+}
+
+#[test]
+fn windows_quoted_responses_keep_config_evidence_unexpanded() {
+    let scratch = Scratch::new();
+    let clang = scratch.0.join("clang++");
+    let clang_cl = scratch.0.join("clang-cl");
+    executable(&clang, &clang_elf(22));
+    symlink(&clang, &clang_cl).unwrap();
+    let clang = clang.to_str().unwrap();
+    let clang_cl = clang_cl.to_str().unwrap();
+    let config = scratch.0.join("clang++.cfg");
+    fs::write(&config, b"-DFROM_CONFIG").unwrap();
+    let source = scratch.0.join("main.cc");
+    fs::write(&source, b"namespace proof {}").unwrap();
+    let base_command = ["-fsyntax-only", source.to_str().unwrap()];
+    let rsp = scratch.0.join("flags.rsp");
+    fs::write(&rsp, "-I'\"' --no-default-config -I'\"'").unwrap();
+    let rsp_word = format!("@{}", rsp.display());
+    let windows = "--rsp-quoting=windows";
+    let cl_mode = "--driver-mode=cl";
+    let binary = |program: &str, command: &[String]| {
+        Command::new(env!("CARGO_BIN_EXE_kiln")).arg0(program).args(command).output().unwrap()
+    };
+    for (program, operands) in [
+        (clang, &["-Xlinker", windows][..]),
+        (clang, &["-o", windows]),
+        (clang, &["-MF", windows]),
+        (clang, &["-o", cl_mode]),
+        (clang, &["-Xlinker", cl_mode]),
+        (clang, &["--no-default-config", "-Xlinker", windows]),
+        (clang_cl, &[]),
+    ] {
+        let command = [words(&base_command), words(operands), words(&[&rsp_word])].concat();
+        let report = run_front_end(program, &command, config_test_options(), |_| ()).unwrap();
+        assert_eq!(report.driver_errors, 1, "{program} {operands:?}: {report:?}");
+        let error = report.first_error.unwrap();
+        assert_eq!(error.id, Some(DiagId::drv_clang_default_config));
+        assert_eq!(error.args, [config.to_str().unwrap()]);
+
+        let err = SharedBuffer::new();
+        assert_eq!(run_as(program, &command, capturing_io(&err)), 1);
+        assert!(err.contents().contains(config.to_str().unwrap()), "{}", err.contents());
+        let output = binary(program, &command);
+        let text = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{program} {operands:?}: {text}");
+        assert!(text.contains(config.to_str().unwrap()), "{program} {operands:?}: {text}");
+    }
+
+    let late = scratch.0.join("late.rsp");
+    let missing_word = format!("@{}", scratch.0.join("missing.rsp").display());
+    fs::write(&late, format!("{windows} --no-default-config -Xlinker {missing_word}")).unwrap();
+    let late_word = format!("@{}", late.display());
+    for operands in [&["-Xlinker", windows, "--rsp-quoting=posix", &rsp_word][..], &[&late_word]] {
+        let command = [words(&base_command), words(operands)].concat();
+        let output = binary(clang, &command);
+        assert!(
+            output.status.success(),
+            "{operands:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    let command = [words(&base_command), words(&["-Xlinker", windows, &rsp_word])].concat();
+    let detail = exact_path_config_refusal(clang, &base_command, &command);
+    assert!(detail.contains(config.to_str().unwrap()), "{detail}");
+
+    // The Linux scanner expands the command with GNU quoting.
+    let scanner = words(&["--", clang, "-c", base_command[1], "-Xlinker", windows, &rsp_word]);
+    let err = SharedBuffer::new();
+    assert_eq!(run_as("kiln-scan-deps", &scanner, capturing_io(&err)), 0, "{}", err.contents());
+
+    // A Clang driver renamed to a scanner name is still a compiler command
+    // when passed to the front-end library.
+    let renamed = scratch.0.join("clang-scan-deps");
+    symlink(clang, &renamed).unwrap();
+    let report =
+        run_front_end(renamed.to_str().unwrap(), &command, config_test_options(), |_| ()).unwrap();
+    assert_eq!(report.first_error.unwrap().id, Some(DiagId::drv_clang_default_config));
+
+    fs::remove_file(&config).unwrap();
+    for (program, command, expected) in [
+        (clang, command, "Windows-quoted response files"),
+        (clang_cl, words(&base_command), "clang-cl driver mode"),
+    ] {
+        let err = SharedBuffer::new();
+        assert_eq!(run_as(program, &command, capturing_io(&err)), 1);
+        assert!(err.contents().contains(expected), "{}", err.contents());
+    }
+}
+
 #[test]
 fn clang_config_uses_clangs_response_file_words() {
     let scratch = Scratch::new();
@@ -966,7 +1097,8 @@ fn clang_config_cannot_use_undecodable_response_files_as_evidence() {
     fs::write(
         scratch.0.join("db.json"),
         r#"[{"directory": ".", "file": "main.cc",
-              "arguments": ["./clang++", "-c", "main.cc", "-Xlinker", "@bad.rsp"]}]"#,
+              "arguments": ["./clang++", "-c", "main.cc", "-Xlinker",
+                            "--rsp-quoting=windows", "-Xlinker", "@bad.rsp"]}]"#,
     )
     .unwrap();
     let scanner = Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln-scan-deps");
