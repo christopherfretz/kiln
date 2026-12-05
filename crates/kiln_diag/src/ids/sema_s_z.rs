@@ -223,6 +223,7 @@ sema_template_kw_refers_to_type_template = Error (2) "'{0}' is expected to be a 
 sema_template_nontype_parm_different_type = Error (2) "template non-type parameter has a different type {0} in template {1:|template parameter }redeclaration";
 sema_template_outside_namespace_or_class = Error (0) "templates can only be declared in namespace or class scope";
 sema_template_param_default_friend_template = Error (0) "default template argument not permitted on a friend template";
+sema_template_param_default_friend_template_redecl = Error (0) "friend function template with a default template argument must be the only declaration";
 sema_template_param_default_redefined = Error (0) "template parameter redefines default argument";
 // ----- WP-1500 (clang `err_template_parameter_default_template_member`)
 sema_template_param_default_template_member = Error (0) "cannot add a default template argument to the definition of a member of a class template";

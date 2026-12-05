@@ -121,7 +121,8 @@ use locs::{FileRec, LocTable, SlocRec};
 /// Version 143 (WP-4509) carries holes in Satisfaction key argument lists
 /// and the lookup counts of short-circuited constraint slots.
 /// Version 144 (WP-4577) requires checked friend class template defaults.
-pub(crate) const IMAGE_VERSION: u32 = 144;
+/// Version 145 (WP-4602) requires the friend function template default redeclaration check.
+pub(crate) const IMAGE_VERSION: u32 = 145;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

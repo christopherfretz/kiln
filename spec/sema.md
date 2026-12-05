@@ -3113,16 +3113,21 @@ instantiation unless stated.
   "cannot add a default template argument to the definition of a member
   of a class template", as in Clang 19 and 22. These checks leave defaults
   in a template-template parameter's inner list available.
-  A class template's friend function template definition with a default
-  is checked again when the class is instantiated (`templ/member.rs`,
-  `friend_template_redeclared_defaults`; WP-2363): when the template was
-  declared before the instantiation (the friend redeclares it), the same
-  error at each defaulted parameter, with the instantiation's notes
-  (clang's `VisitFunctionDecl` checks the head against the previous
-  declaration as a friend template that is not a definition, the body
-  not yet being instantiated). A redeclaration after the instantiation,
-  or of a non-template class's friend, is not reported (as clang 19 and
-  22; GCC 16 reports neither).
+  A friend function template definition specifying a default template
+  argument must be the sole reachable declaration of its template
+  ([temp.param]/17 in the current draft, WP-4602). The redeclaration chain
+  identifies the same template, and only defaults written on the friend
+  definition count. A conflicting declaration is diagnosed at the new
+  function declaration with a note at the previous declaration. Clang
+  19, Clang 22 and GCC 16.1 accept simple redeclarations of a non-template
+  class's friend definition and namespace redeclarations that follow
+  class template instantiation. Kiln follows the standard. Diagnostics
+  for redefined defaults still take precedence.
+  The class template's own friend definition is also checked when it is
+  instantiated after an earlier declaration (`templ/member.rs`,
+  `friend_template_redeclared_defaults`; WP-2363). Clang 19 and 22 report
+  each default at its parameter with the instantiation notes. GCC 16.1
+  accepts that instantiation.
 - **Template declaration scope** ([temp.pre]/2, [temp.mem]/2; WP-1063,
   WP-1041): `template<...> enum E` is "enumeration cannot be a template"
   after the name and enum-base, with "declaration does not declare

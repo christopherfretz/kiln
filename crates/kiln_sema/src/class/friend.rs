@@ -165,6 +165,64 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// [temp.param]/17: a friend function template definition with a
+    /// default in its own head is the only reachable declaration of that
+    /// template. The redeclaration chain already distinguishes overloads.
+    /// Instantiating a friend against an earlier declaration is checked
+    /// in `Substituter::friend_template_redeclared_defaults`.
+    pub(crate) fn check_friend_definition_template_redecl(
+        &self,
+        pattern: DeclId,
+        head: TemplateParamListId,
+        previous: DeclId,
+    ) {
+        if self.kind_of(pattern) != DeclKind::Function || self.is_invalid_decl(pattern) {
+            return;
+        }
+        let instantiating = !self.inst.stack.is_empty();
+        if instantiating
+            && (!self.instantiating_friend_template || self.head_has_written_default(head))
+        {
+            return;
+        }
+        let current_friend_definition = !instantiating
+            && self.templ.fn_def_next
+            && self.ast.decls.get(pattern).misc().friend() != kiln_ast::decl::FriendKind::None;
+        let conflict = if current_friend_definition && self.head_has_written_default(head) {
+            self.pattern_of(previous)
+        } else {
+            self.ast.self_and_prev(previous).find_map(|t| self.friend_definition_with_default(t))
+        };
+        if let Some(previous) = conflict {
+            let msg = self.diag(
+                DiagId::sema_template_param_default_friend_template_redecl,
+                self.ast.decls.get(pattern).loc(),
+            );
+            self.emit(self.note_prev(msg, previous, false));
+        }
+    }
+
+    fn friend_definition_with_default(&self, t: DeclId) -> Option<DeclId> {
+        // An instantiated friend carries its source template even before
+        // any specialization needs the body.
+        let written = self.ast.templates.instantiated_from_map(t).unwrap_or(t);
+        let info = self.ast.template_info(written)?;
+        let pattern = info.pattern?;
+        let node = self.ast.decls.get(pattern);
+        (node.misc().friend() != kiln_ast::decl::FriendKind::None
+            && self.is_previous_member_definition(pattern)
+            && self.head_has_written_default(info.params))
+        .then_some(pattern)
+    }
+
+    fn head_has_written_default(&self, head: TemplateParamListId) -> bool {
+        let head = self.ast.templates.param_list(head);
+        self.ast
+            .lists
+            .iter::<DeclId>(head.params)
+            .any(|p| self.ast.templates.defaults.get(p).is_some())
+    }
+
     /// [dcl.fct.default]/4: a friend declaration `f` that specifies a
     /// default argument is a definition and the only declaration of its
     /// function (clang `ActOnFriendFunctionDecl`; a later redeclaration
