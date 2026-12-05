@@ -9,11 +9,23 @@ use super::context::{ExprOperand, TypeContext, TypeOfOperand, TypeView};
 use super::func::{ExcSpec, FuncProto};
 use super::names::TemplateName;
 use super::nns::Nns;
-use crate::ids::{ArgListId, DeclId, ExprId, NnsId, QualType, TemplateNameId, TemplateParamListId};
+use crate::ids::{ArgListId, DeclId, ExprId, NnsId, QualType, TemplateNameId, TemplateParamListId, TypeId};
+use kiln_source::fx::FxHashSet;
 
 /// How deep [`TypeContext::written_exprs`] descends (a written type is
 /// never this deep; the bound keeps a malformed one finite).
 const MAX_DEPTH: u32 = 512;
+
+struct ExprRoots<'a> {
+    exprs: &'a mut Vec<ExprId>,
+    signature_types: Option<&'a mut FxHashSet<TypeId>>,
+}
+
+impl<'a> ExprRoots<'a> {
+    fn written(exprs: &'a mut Vec<ExprId>) -> Self {
+        Self { exprs, signature_types: None }
+    }
+}
 
 impl TypeContext {
     /// Appends to `out` the root of every expression written in type `q`
@@ -34,14 +46,28 @@ impl TypeContext {
     /// another declaration. An expression's own subexpressions are
     /// `ExprArena::children`'s.
     pub fn written_exprs(&self, q: QualType, out: &mut Vec<ExprId>) {
-        self.written_exprs_in(q, out, 0);
+        self.written_exprs_in(q, &mut ExprRoots::written(out), 0);
+    }
+
+    /// Adds the expression roots in a type used in a mangled signature.
+    /// Alias specializations contribute the types they expand to, and
+    /// exception specifications contribute only when part of the type.
+    /// Pass the return and parameter types of a function separately. Share
+    /// `seen` across a walk of this type context to follow each type once.
+    pub fn signature_type_exprs(
+        &self,
+        q: QualType,
+        out: &mut Vec<ExprId>,
+        seen: &mut FxHashSet<TypeId>,
+    ) {
+        self.written_exprs_in(q, &mut ExprRoots { exprs: out, signature_types: Some(seen) }, 0);
     }
 
     /// True if [`Self::written_exprs`] appends at least one expression for
     /// `q`. Allocates nothing when `q` contains no written expression.
     pub fn has_written_exprs(&self, q: QualType) -> bool {
         let mut out = Vec::new();
-        self.written_exprs_in(q, &mut out, 0);
+        self.written_exprs(q, &mut out);
         !out.is_empty()
     }
 
@@ -164,14 +190,16 @@ impl TypeContext {
         }
     }
 
-    fn written_exprs_in(&self, q: QualType, out: &mut Vec<ExprId>, depth: u32) {
-        if depth > MAX_DEPTH {
+    fn written_exprs_in(&self, q: QualType, out: &mut ExprRoots<'_>, depth: u32) {
+        if depth > MAX_DEPTH
+            || out.signature_types.as_mut().is_some_and(|seen| !seen.insert(q.ty()))
+        {
             return;
         }
         let d = depth + 1;
-        let operand = |o: ExprOperand, out: &mut Vec<ExprId>| {
+        let operand = |o: ExprOperand, out: &mut ExprRoots<'_>| {
             if let ExprOperand::Expr(e) = o {
-                out.push(e);
+                out.exprs.push(e);
             }
         };
         match self.view(q.ty()) {
@@ -188,10 +216,10 @@ impl TypeContext {
             | TypeView::PackExpansion { pattern: x, .. }
             | TypeView::UnaryTransform { base: x, .. } => self.written_exprs_in(x, out, d),
             TypeView::BitInt { width_expr, .. } => {
-                out.extend(width_expr);
+                out.exprs.extend(width_expr);
             }
             TypeView::Vector { elem, size_expr, .. } => {
-                out.extend(size_expr);
+                out.exprs.extend(size_expr);
                 self.written_exprs_in(elem, out, d);
             }
             TypeView::QualifiedArray { base, .. } => {
@@ -202,13 +230,13 @@ impl TypeContext {
                 self.written_exprs_in(QualType::unqual(class), out, d);
             }
             TypeView::ConstantArray(a) => {
-                out.extend(a.size_expr);
+                out.exprs.extend(a.size_expr);
                 self.written_exprs_in(a.elem, out, d);
             }
             TypeView::VariableArray { elem, size } => {
                 // `[*]`'s shared bound is no expression written there.
                 if self.vla_star_bound != Some(size) {
-                    out.push(size);
+                    out.exprs.push(size);
                 }
                 self.written_exprs_in(elem, out, d);
             }
@@ -234,16 +262,27 @@ impl TypeContext {
                 self.written_nns_exprs_in(nns, out, d);
                 self.written_args_in(args, out, d);
             }
-            TypeView::TemplateSpecialization { args, .. }
-            | TypeView::Auto { args: Some(args), .. } => {
+            TypeView::TemplateSpecialization { args, alias, underlying, .. } => {
                 self.written_args_in(args, out, d);
+                if out.signature_types.is_some()
+                    && alias
+                    && let Some(underlying) = underlying
+                {
+                    self.written_exprs_in(underlying, out, d);
+                }
+            }
+            TypeView::Auto { args: Some(args), .. } => self.written_args_in(args, out, d),
+            TypeView::Typedef { underlying, .. } | TypeView::Using { underlying, .. }
+                if out.signature_types.is_some() =>
+            {
+                self.written_exprs_in(underlying, out, d);
             }
             TypeView::PackIndexing { pattern, index, .. } => {
                 self.written_exprs_in(pattern, out, d);
                 operand(index, out);
             }
-            TypeView::Decltype { expr, .. } => out.push(expr),
-            TypeView::TypeOf { operand: TypeOfOperand::Expr(e), .. } => out.push(e),
+            TypeView::Decltype { expr, .. } => out.exprs.push(expr),
+            TypeView::TypeOf { operand: TypeOfOperand::Expr(e), .. } => out.exprs.push(e),
             TypeView::TypeOf { operand: TypeOfOperand::Type(t), .. } => {
                 self.written_exprs_in(t, out, d);
             }
@@ -258,17 +297,17 @@ impl TypeContext {
     /// as written of a specialization
     /// ([`crate::templates::TemplateTables::args_as_written`]).
     pub fn written_arg_exprs(&self, args: ArgListId, out: &mut Vec<ExprId>) {
-        self.written_args_in(args, out, 0);
+        self.written_args_in(args, &mut ExprRoots::written(out), 0);
     }
 
     /// Appends to `out` the expressions written in a single template argument
     /// `a` (type, expression, pack, or a qualified/dependent template template
     /// argument's nested-name-specifier).
     pub fn written_arg_expr(&self, a: TemplateArg, out: &mut Vec<ExprId>) {
-        self.written_arg_in(a, out, 0);
+        self.written_arg_in(a, &mut ExprRoots::written(out), 0);
     }
 
-    fn written_args_in(&self, args: ArgListId, out: &mut Vec<ExprId>, depth: u32) {
+    fn written_args_in(&self, args: ArgListId, out: &mut ExprRoots<'_>, depth: u32) {
         if depth > MAX_DEPTH {
             return;
         }
@@ -277,13 +316,13 @@ impl TypeContext {
         }
     }
 
-    fn written_arg_in(&self, a: TemplateArg, out: &mut Vec<ExprId>, depth: u32) {
+    fn written_arg_in(&self, a: TemplateArg, out: &mut ExprRoots<'_>, depth: u32) {
         if depth > MAX_DEPTH {
             return;
         }
         match a.view() {
             ArgView::Type(t) => self.written_exprs_in(t, out, depth + 1),
-            ArgView::Expr { expr, .. } => out.push(expr),
+            ArgView::Expr { expr, .. } => out.exprs.push(expr),
             ArgView::Pack(l) => self.written_args_in(l, out, depth + 1),
             ArgView::Template(n) | ArgView::TemplateExpansion { name: n, .. } => {
                 self.written_template_name_exprs(n, out, depth + 1);
@@ -292,7 +331,7 @@ impl TypeContext {
         }
     }
 
-    fn written_template_name_exprs(&self, n: TemplateNameId, out: &mut Vec<ExprId>, depth: u32) {
+    fn written_template_name_exprs(&self, n: TemplateNameId, out: &mut ExprRoots<'_>, depth: u32) {
         if depth > MAX_DEPTH {
             return;
         }
@@ -318,10 +357,10 @@ impl TypeContext {
     /// `Nns::Splice` operand, outermost prefix first (spec/types.md §8.4,
     /// WP-3784).
     pub fn written_nns_exprs(&self, n: NnsId, out: &mut Vec<ExprId>) {
-        self.written_nns_exprs_in(n, out, 0);
+        self.written_nns_exprs_in(n, &mut ExprRoots::written(out), 0);
     }
 
-    fn written_nns_exprs_in(&self, n: NnsId, out: &mut Vec<ExprId>, depth: u32) {
+    fn written_nns_exprs_in(&self, n: NnsId, out: &mut ExprRoots<'_>, depth: u32) {
         if depth > MAX_DEPTH {
             return;
         }
@@ -337,7 +376,7 @@ impl TypeContext {
             | Nns::Identifier { prefix: Some(p), .. } => {
                 self.written_nns_exprs_in(p, out, depth + 1);
             }
-            Nns::Splice(e) => out.push(e),
+            Nns::Splice(e) => out.exprs.push(e),
             _ => {}
         }
     }
@@ -359,12 +398,14 @@ impl TypeContext {
         false
     }
 
-    fn written_fn_params_exc(&self, p: &FuncProto, out: &mut Vec<ExprId>, depth: u32) {
+    fn written_fn_params_exc(&self, p: &FuncProto, out: &mut ExprRoots<'_>, depth: u32) {
         for &t in self.params(p) {
             self.written_exprs_in(t, out, depth);
         }
-        if let ExcSpec::NoexceptExpr { expr, .. } = self.exc_spec(p) {
-            out.push(expr);
+        if (out.signature_types.is_none() || self.options().noexcept_in_type)
+            && let ExcSpec::NoexceptExpr { expr, .. } = self.exc_spec(p)
+        {
+            out.exprs.push(expr);
         }
     }
 
@@ -380,7 +421,7 @@ impl TypeContext {
                 | TypeView::Paren(x)
                 | TypeView::ExtQual { base: x, .. } => q = x,
                 TypeView::Function(p) => {
-                    self.written_fn_params_exc(&p, out, depth + 1);
+                    self.written_fn_params_exc(&p, &mut ExprRoots::written(out), depth + 1);
                     return;
                 }
                 _ => return,
@@ -399,7 +440,7 @@ impl TypeContext {
                 | TypeView::Paren(x)
                 | TypeView::ExtQual { base: x, .. } => q = x,
                 TypeView::Function(p) => {
-                    self.written_exprs_in(p.ret(), out, depth + 1);
+                    self.written_exprs_in(p.ret(), &mut ExprRoots::written(out), depth + 1);
                     return;
                 }
                 _ => return,

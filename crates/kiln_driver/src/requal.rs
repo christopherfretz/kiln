@@ -27,6 +27,10 @@ use kiln_source::{FileId, Loc, SourceManager, Span};
 
 use crate::placement::{is_live, placement_admissible, precedes_line_splice, source_instances};
 
+mod position;
+mod signature;
+use signature::SignaturePositions;
+
 /// The finished unit and proposed namespace edits for exact-site spelling
 /// queries. All declaration, reference and location IDs belong to this unit.
 pub struct RequalSession<'a, 'c> {
@@ -38,6 +42,7 @@ pub struct RequalSession<'a, 'c> {
     original: OnceCell<Result<NamespaceLookupAt<'a, 'static>, NsViewError>>,
     edited: OnceCell<Result<NamespaceLookupAt<'a, 'c>, NsViewError>>,
     qualifier_successors: OnceCell<Vec<Option<WrittenRefId>>>,
+    mangled_signature_positions: OnceCell<SignaturePositions>,
     boundary_tokens: RefCell<HashMap<Loc, Vec<Token>>>,
 }
 
@@ -68,6 +73,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             original: OnceCell::new(),
             edited: OnceCell::new(),
             qualifier_successors: OnceCell::new(),
+            mangled_signature_positions: OnceCell::new(),
             boundary_tokens: RefCell::new(HashMap::new()),
         }
     }
@@ -293,18 +299,22 @@ fn check_spelling(
     let path = check_row_spelling(session, id, replaced, target, rooted, declarative)?;
     let refs = &session.ast.written_refs;
     let row = refs.get(id);
-    if row.role == RefRole::Nns {
-        let terminal = session.written_terminal(id);
-        let head = refs.get(terminal);
-        if (replaced != 0 || rooted || !path.is_empty())
-            && has_dependent_signature_spelling(session, head)
+    let terminal = session.written_terminal(id);
+    let head = refs.get(terminal);
+    if (replaced != 0 || rooted || !path.is_empty())
+        && session
+            .mangled_signature_positions
+            .get_or_init(|| SignaturePositions::new(session.ast, session.sm))
+            .contains(session.sm, session.sm.expansion_loc(head.range.lo))
+    {
+        let written = written_name(session, id, row)?;
+        if rooted != written.rooted
+            || path.iter().chain(&written.qualifier[usize::from(replaced)..]).ne(&written.qualifier)
         {
-            let written = written_name(session, id, row)?;
-            let suffix = &written.qualifier[usize::from(replaced)..];
-            if rooted != written.rooted || path.iter().chain(suffix).ne(&written.qualifier) {
-                return Err(RequalReason::DependentName);
-            }
+            return Err(RequalReason::DependentName);
         }
+    }
+    if row.role == RefRole::Nns {
         // A qualifier edit can keep its own binding and still spell a
         // template directive in a form GCC rejects. Apply the directive's
         // portability rule using the complete name and the same edit.
@@ -318,55 +328,6 @@ fn check_spelling(
         }
     }
     Ok(path)
-}
-
-fn has_dependent_signature_spelling(session: &RequalSession<'_, '_>, row: &WrittenRef) -> bool {
-    if row.flags & REF_DEPENDENT == 0 && row.extra_flags & REF_WOULD_BE_DEPENDENT == 0 {
-        return false;
-    }
-    let ast = session.ast;
-    let sm = session.sm;
-    let at = row.range.lo;
-    let mut enclosing = row.enclosing;
-    while let Some(d) = enclosing {
-        let decl = ast.decls.get(d);
-        let kind = decl.kind();
-        let variable_template = matches!(
-            kind,
-            DeclKind::VarTemplate
-                | DeclKind::VarTemplateSpecialization
-                | DeclKind::VarTemplatePartialSpecialization
-        ) || kind == DeclKind::Var
-            && (ast.spec_info(d).is_some() || ast.described_template(d).is_some());
-        if variable_template
-            || kind.is_function()
-            || matches!(
-                kind,
-                DeclKind::FunctionTemplate
-                    | DeclKind::Friend
-                    | DeclKind::CXXRecord
-                    | DeclKind::ClassTemplate
-                    | DeclKind::ClassTemplateSpecialization
-                    | DeclKind::ClassTemplatePartialSpecialization
-            )
-        {
-            let mut extents = ast.decl_extents.rows_of(d).peekable();
-            return extents.peek().is_none()
-                || extents.any(|extent| {
-                    let end = if variable_template {
-                        extent.name.hi
-                    } else if extent.body.is_valid() {
-                        extent.body.lo
-                    } else {
-                        extent.full.hi
-                    };
-                    (extent.full.lo == at || is_before_in_tu(sm, extent.full.lo, at))
-                        && is_before_in_tu(sm, at, end)
-                });
-        }
-        enclosing = decl.ctx();
-    }
-    false
 }
 
 fn check_row_spelling(

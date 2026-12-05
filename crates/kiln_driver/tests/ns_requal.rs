@@ -389,6 +389,70 @@ fn dependent_signature_also_refuses_relative_qualifier_changes() {
 }
 
 #[test]
+fn signatures_protect_concept_and_variable_template_ids_and_used_aliases() {
+    let src = concat!(
+        "namespace N::Y { template<class> concept C = true; ",
+        "template<class> constexpr bool v = true; template<class> constexpr int n = 2; ",
+        "bool f(int); bool unused(int); }\n",
+        "template<class T> requires (N::Y::C<T>) void concept_id() {}\n",
+        "template<class T> requires (N::Y::v<T>) void var_id() {}\n",
+        "template<class T> void bound(int (&)[N::Y::n<T>]) {}\n",
+        "template<int> struct Num {};\n",
+        "template<class T> void nttp(Num<N::Y::n<T>>) {}\n",
+        "template<class T> auto result() -> decltype(N::Y::n<T>) { return 2; }\n",
+        "template<class T> using Alias = decltype(N::Y::f(T{}));\n",
+        "template<class T> using Unused = decltype(N::Y::unused(T{}));\n",
+        "template<class T> void takes_alias(Alias<T>) {}\n",
+        "template void takes_alias<int>(bool);\n",
+    );
+    parse(src, |fe, _, _| {
+        let session =
+            RequalSession::new(fe.ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+        let tu = NsRef::Real(fe.ast.tu);
+        for (at, _) in src.match_indices("N::Y::") {
+            let unused = src[at..].starts_with("N::Y::unused");
+            let id = row(fe, at + 3, RefRole::Nns);
+            let expected = if unused { Ok(vec![]) } else { Err(RequalReason::DependentName) };
+            assert_eq!(respell_admissible(&session, id, 0, tu, true), expected, "byte {at}");
+            if !unused {
+                let role =
+                    if src[at..].starts_with("N::Y::C") { RefRole::Concept } else { RefRole::Expr };
+                let terminal = row(fe, at + 6, role);
+                assert_eq!(
+                    respell_admissible(&session, terminal, 0, tu, true),
+                    expected,
+                    "terminal at byte {at}"
+                );
+            }
+        }
+    });
+}
+
+#[test]
+fn defaults_bodies_and_type_only_names_keep_ordinary_qualifier_checks() {
+    let src = concat!(
+        "template<class T> struct Pred { using Type = int; ",
+        "static constexpr int n = 2; static constexpr bool v = true; };\n",
+        "template<class T> void defaults(int = Pred<T>::n) noexcept(Pred<T>::v) {}\n",
+        "template<class T, int = Pred<T>::n> void template_default() {}\n",
+        "template<class T> auto type_only(typename Pred<T>::Type) -> typename Pred<T>::Type;\n",
+        "template<class T> void body() { static_assert(Pred<T>::v); ",
+        "  [] { return Pred<T>::n; }(); }\n",
+        "template<class T, int> struct Partial;\n",
+        "template<class T> struct Partial<T, Pred<T>::n> {};\n",
+    );
+    parse(src, |fe, _, _| {
+        let session =
+            RequalSession::new(fe.ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+        let tu = NsRef::Real(fe.ast.tu);
+        for (at, _) in src.match_indices("Pred<T>::") {
+            let id = row(fe, at, RefRole::Nns);
+            assert_eq!(respell_admissible(&session, id, 0, tu, true), Ok(vec![]), "byte {at}");
+        }
+    });
+}
+
+#[test]
 fn explicit_instantiation_uses_its_own_scope_after_specialization() {
     let src = concat!(
         "namespace N { namespace M { template<class> struct C {}; ",
