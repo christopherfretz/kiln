@@ -13,6 +13,8 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 - Build multidimensional array declarators in time proportional to their
   number of constant dimensions. Size and alignment checks preserve each
   written bound and the array's element type.
+- Check the element qualifiers of namespace-scope array variables in one
+  pass through their dimensions.
 
 ### Added (WP-4516, WP-4517)
 
