@@ -2,7 +2,7 @@
 
 use kiln_ast::Ast;
 use kiln_ast::decl::DeclKind;
-use kiln_ast::expr::ExprDeps;
+use kiln_ast::expr::{ExprDeps, ExprKind};
 use kiln_ast::ids::{ExprId, TemplateParamListId, TypeId};
 use kiln_source::fx::{FxHashMap, FxHashSet};
 use kiln_source::{Loc, SourceManager, Span};
@@ -95,7 +95,17 @@ fn head_expressions(
     constraints.extend(params.requires);
     for p in ast.lists.iter::<kiln_ast::DeclId>(params.params) {
         if let Some(info) = ast.template_parm(p) {
-            constraints.extend(info.constraint);
+            if let Some(mut constraint) = info.constraint {
+                let node = ast.exprs.get(constraint);
+                if node.kind() == ExprKind::CXXFoldExpr
+                    && let Some(pattern) = ExprId::try_new(node.a())
+                {
+                    constraint = pattern;
+                }
+                // A type-constraint names its concept by declaration.
+                // Its explicit arguments can still carry expressions.
+                ast.expr_written_exprs(constraint, operands);
+            }
             if let Some(inner) = info.params {
                 head_expressions(ast, inner, seen, operands, constraints);
             }

@@ -9,7 +9,9 @@ use super::context::{ExprOperand, TypeContext, TypeOfOperand, TypeView};
 use super::func::{ExcSpec, FuncProto};
 use super::names::TemplateName;
 use super::nns::Nns;
-use crate::ids::{ArgListId, DeclId, ExprId, NnsId, QualType, TemplateNameId, TemplateParamListId, TypeId};
+use crate::ids::{
+    ArgListId, DeclId, ExprId, NnsId, QualType, TemplateNameId, TemplateParamListId, TypeId,
+};
 use kiln_source::fx::FxHashSet;
 
 /// How deep [`TypeContext::written_exprs`] descends (a written type is
@@ -564,7 +566,7 @@ impl crate::Ast {
             if matches!(
                 ci.kind,
                 crate::decl::CtorInitKind::Base | crate::decl::CtorInitKind::VirtualBase
-            ) && let Some(t) = crate::ids::TypeId::try_new(ci.target)
+            ) && let Some(t) = TypeId::try_new(ci.target)
             {
                 self.types.written_exprs(QualType::unqual(t), out);
             }

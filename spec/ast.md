@@ -2711,7 +2711,10 @@ namespace lookup finds the same declaration. This applies to queries on
 the terminal as well as its prefix. The index uses the written operands
 of template-head and trailing constraints, return and parameter types,
 nested function types, array bounds and non-type template arguments. It
-also follows alias targets reached from those signature types. Function
+also follows alias targets reached from those signature types. A
+qualified reference to a single resolved ordinary function can be
+edited when lookup still proves the binding. Its mangling names the
+function by declaration. Function
 bodies, default arguments, default template arguments and the enclosing
 function's own exception specification use the ordinary lookup checks.
 

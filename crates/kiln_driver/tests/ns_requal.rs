@@ -393,7 +393,7 @@ fn signatures_protect_concept_and_variable_template_ids_and_used_aliases() {
     let src = concat!(
         "namespace N::Y { template<class> concept C = true; ",
         "template<class> constexpr bool v = true; template<class> constexpr int n = 2; ",
-        "bool f(int); bool unused(int); }\n",
+        "bool f(int); bool f(long); bool unused(int); }\n",
         "template<class T> requires (N::Y::C<T>) void concept_id() {}\n",
         "template<class T> requires (N::Y::v<T>) void var_id() {}\n",
         "template<class T> void bound(int (&)[N::Y::n<T>]) {}\n",
@@ -425,6 +425,35 @@ fn signatures_protect_concept_and_variable_template_ids_and_used_aliases() {
                 );
             }
         }
+    });
+}
+
+#[test]
+fn a_qualified_resolved_function_keeps_its_symbol_with_an_adl_capable_argument() {
+    let src = concat!(
+        "namespace N::Y { bool f(int); }\n",
+        "namespace Other { struct Arg { operator int() const; }; bool f(Arg); }\n",
+        "using namespace N::Y;\n",
+        "template<class T> using Qualified = decltype(N::Y::f(T{}));\n",
+        "template<class T> using Unqualified = decltype(f(T{}));\n",
+        "template<class T> void qualified(Qualified<T>) {}\n",
+        "template<class T> void unqualified(Unqualified<T>) {}\n",
+        "template void qualified<Other::Arg>(bool);\n",
+        "template void unqualified<Other::Arg>(bool);\n",
+    );
+    parse(src, |fe, _, _| {
+        let session =
+            RequalSession::new(fe.ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+        let tu = NsRef::Real(fe.ast.tu);
+        let qualified = src.find("N::Y::f(T{})").unwrap();
+        for (offset, role) in [(3, RefRole::Nns), (6, RefRole::Expr)] {
+            let id = row(fe, qualified + offset, role);
+            assert_eq!(respell_admissible(&session, id, 0, tu, true), Ok(vec![]));
+        }
+        let pos = src.find("decltype(f(T{})").unwrap() + "decltype(".len();
+        let id = row(fe, pos, RefRole::Expr);
+        let target = NsRef::Real(ns(fe.ast, &["N", "Y"]));
+        assert!(requal_admissible(&session, id, target, true).is_err());
     });
 }
 

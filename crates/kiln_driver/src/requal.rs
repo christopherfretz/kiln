@@ -218,8 +218,8 @@ pub enum RequalReason {
     NoNameToken,
     /// The written name is part of a macro invocation.
     InsideMacroInvocation,
-    /// Lookup depends on substitution, or the edit changes the written
-    /// qualification of a dependent name in a signature.
+    /// Lookup depends on substitution or the edit can change the
+    /// mangling of a signature expression.
     DependentName,
     /// The name denotes an injected class name.
     InjectedClassName,
@@ -307,6 +307,7 @@ fn check_spelling(
     let terminal = session.written_terminal(id);
     let head = refs.get(terminal);
     if (replaced != 0 || rooted || !path.is_empty())
+        && !qualified_function_symbol_is_stable(session.ast, terminal, head)
         && session
             .mangled_signature_positions
             .get_or_init(|| SignaturePositions::new(session.ast, session.sm))
@@ -333,6 +334,22 @@ fn check_spelling(
         }
     }
     Ok(path)
+}
+
+fn qualified_function_symbol_is_stable(ast: &Ast, id: WrittenRefId, row: &WrittenRef) -> bool {
+    // A resolved qualified reference to one ordinary function mangles
+    // by declaration. This proof does not apply to overloads, explicit
+    // template arguments or unqualified calls that can use ADL.
+    row.role == RefRole::Expr
+        && row.how == RefLookup::Qualified
+        && row.flags & (REF_DEPENDENT | REF_UNRESOLVED | REF_INEXACT) == 0
+        && row.extra_flags & REF_WOULD_BE_DEPENDENT == 0
+        && ast.written_refs.template_args(id).is_none()
+        && ast.written_refs.route_state(id) == RouteState::Complete
+        && ast.written_refs.routes(id).len() == 1
+        && row
+            .entity
+            .is_some_and(|d| ast.decls.get(d).kind().is_function() && ast.spec_info(d).is_none())
 }
 
 fn check_row_spelling(
