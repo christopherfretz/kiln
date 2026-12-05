@@ -416,6 +416,21 @@ static_assert(alignof(typename [: saved :]) == 16);
         assert!(replay.stderr.contains("[-Wpch-snapshot-unused]"), "{}", replay.stderr);
     }
 
+    /// WP-4604: a snapshot with the same schema can still contain a
+    /// partial match that stored its bound with the previous type policy.
+    #[test]
+    fn old_partial_array_bound_types_replay() {
+        let d = built("old-partial-array-bound-types", &[]);
+        let pch = std::fs::read(d.join("h.pch")).unwrap();
+        let old = with_identity_policy(&pch, "partial specialization array bound types", None);
+        let args = consume(&["-Xclang", "-fno-validate-pch"]);
+        assert_eq!(note(&ok(&d, &args)), USED);
+        std::fs::write(d.join("h.pch"), old).unwrap();
+        let replay = ok(&d, &args);
+        assert_eq!(note(&replay), "not used: partial specialization array bound types differ");
+        assert!(replay.stderr.contains("[-Wpch-snapshot-unused]"), "{}", replay.stderr);
+    }
+
     /// WP-4107: a delayed member exception spec and a lambda declarator's
     /// exception spec share the corresponding body's numbering stream.
     #[test]

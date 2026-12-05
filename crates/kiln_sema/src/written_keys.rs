@@ -386,6 +386,13 @@ impl Sema<'_, '_> {
         root.extend_from_slice(slots);
     }
 
+    /// Sets a partial match's deduced arguments after its parameter-type checks.
+    pub(crate) fn key_scope_set_partial_deduced(&mut self, id: KeyScopeId, args: ArgListId) {
+        let scope = &mut self.key_scopes.scopes[id.0 as usize];
+        debug_assert_eq!(scope.kind, SubstKind::PartialMatch);
+        scope.payload = Some(args);
+    }
+
     /// Adds the non-type parameter type slots after a partial match's arguments.
     pub(crate) fn key_scope_append_root(&mut self, id: KeyScopeId, slots: &[RootSlot]) {
         if self.key_scope_records(id) {
