@@ -845,74 +845,157 @@ impl Sema<'_, '_> {
     /// `template <n N> using A = decltype(N.i)` names a member of `n` for
     /// `A<X>` with `int X` (WP-1497). A dependent parameter type also
     /// needs substitution before the alias body uses the expression's
-    /// type, even when the default is an integer literal (WP-4545).
+    /// type, even for a literal default (WP-4545) or elements of the
+    /// parameter's pack (WP-4557).
     fn convert_dependent_alias_nttp_args(
         &mut self,
         tmpl: DeclId,
         list: ArgListId,
         loc: Loc,
     ) -> Result<ArgListId, ()> {
-        use kiln_ast::expr::{CastKind, ValueCategory};
-
         let n = self.ast.types.args(list).len();
         let mut out: Option<Vec<TemplateArg>> = None;
         let head = self.head_template(tmpl);
         let depth = self.template_param_depth(head);
+        let Some(info) = self.ast.template_info(head).copied() else { return Ok(list) };
+        let pl = self.ast.templates.param_list(info.params).params;
+        let pending = |s: &Self, arg: TemplateArg| {
+            let ArgView::Expr { expr, .. } = arg.view() else { return false };
+            !s.is_err_expr(expr)
+        };
         for i in 0..n {
             let a = self.ast.types.args(list)[i];
-            let ArgView::Expr { expr, .. } = a.view() else { continue };
-            let Some(info) = self.ast.template_info(head).copied() else { break };
-            let pl = self.ast.templates.param_list(info.params).params;
+            let pack = match a.view() {
+                ArgView::Expr { .. } if pending(self, a) => None,
+                ArgView::Pack(l)
+                    if self.ast.types.args(l).iter().any(|&arg| pending(self, arg)) =>
+                {
+                    Some(l)
+                }
+                _ => continue,
+            };
             let Some(p) = self.ast.lists.iter::<DeclId>(pl).nth(i) else { break };
-            if self.kind_of(p) != DeclKind::NonTypeTemplateParm || self.is_err_expr(expr) {
+            if self.kind_of(p) != DeclKind::NonTypeTemplateParm {
                 continue;
             }
-            let declared = self.ast.decls.get(p).ty().unwrap_or(QualType::ERROR);
-            let dependent = self.is_instantiation_dependent_type(declared);
-            let pty = if dependent {
-                let prior =
-                    out.as_deref().unwrap_or_else(|| self.ast.types.args(list))[..i].to_vec();
-                self.nttp_type(tmpl, depth, p, &prior, loc)?
+            let expanded = pack.and_then(|l| self.expanded_pack_types(p).map(|tys| (l, tys)));
+            let v = if let Some((l, tys)) = expanded {
+                // Match `check_expanded_pack_arg`: positions after an
+                // unexpanded argument are known only on instantiation.
+                self.convert_alias_nttp_pack(l, loc, |s, i, arg| {
+                    if s.is_pack_expansion_arg(arg) { None } else { tys.get(i).copied() }
+                })
             } else {
-                declared
-            };
-            let ety = self.ast.exprs.get(expr).ty();
-            let t = &self.ast.types;
-            let c = if dependent
-                && t.is_dependent(pty)
-                && t.canonical(pty) != t.canonical(ety)
-                && self.placeholder_keyword(pty).is_none()
-            {
-                self.builder().implicit_cast(CastKind::Dependent, expr, pty, ValueCategory::PRValue)
-            } else if t.is_integral(pty)
-                && (t.is_integral(ety) || t.as_enum(ety).is_some())
-                && !t.same_type(pty, ety)
-            {
-                // The argument can stay value-dependent after its type
-                // is known. The alias body uses the converted type.
-                let Ok(c) = crate::conv::implicit_convert(
-                    self,
-                    expr,
-                    pty,
-                    crate::conv::ConvCtx::Initialization,
-                ) else {
+                let declared = self.ast.decls.get(p).ty().unwrap_or(QualType::ERROR);
+                if pack.is_some()
+                    && self.ast.types.qflags(declared).contains(TypeFlags::UNEXPANDED_PACK)
+                {
                     continue;
+                }
+                let dependent = self.is_instantiation_dependent_type(declared);
+                let pty = if dependent {
+                    let prior =
+                        out.as_deref().unwrap_or_else(|| self.ast.types.args(list))[..i].to_vec();
+                    self.nttp_type(tmpl, depth, p, &prior, loc)?
+                } else {
+                    declared
                 };
-                c
-            } else if !t.is_dependent(pty) && t.as_record(pty).is_some() && !t.is_dependent(ety) {
-                // Checked by `check_template_args`: no new diagnostic.
-                let Ok(c) = self.convert_dependent_class_nttp_arg(pty, expr, loc) else { continue };
-                c
-            } else {
-                continue;
+                if let Some(l) = pack {
+                    self.convert_alias_nttp_pack(l, loc, |_, _, _| Some(pty))
+                } else {
+                    let carry_type = dependent && self.ast.types.is_dependent(pty);
+                    self.convert_alias_nttp_expr(a, carry_type, pty, loc)
+                }
             };
-            if c == expr {
-                continue;
+            if v != a {
+                out.get_or_insert_with(|| self.ast.types.args(list).to_vec())[i] = v;
             }
-            let v = TemplateArg::expr(c, Some(self.ast.profile_expr(c)));
-            out.get_or_insert_with(|| self.ast.types.args(list).to_vec())[i] = v;
         }
         Ok(out.map_or(list, |v| self.ast.types.arg_list(&v)))
+    }
+
+    /// Retype each expression in a grouped pack without touching its
+    /// checked arguments outside this alias substitution. An unknown
+    /// element type leaves the rest of the pack for instantiation.
+    fn convert_alias_nttp_pack(
+        &mut self,
+        pack: ArgListId,
+        loc: Loc,
+        mut element_type: impl FnMut(&Self, usize, TemplateArg) -> Option<QualType>,
+    ) -> TemplateArg {
+        let mut elems = self.ast.types.args(pack).to_vec();
+        let mut changed = false;
+        for (i, arg) in elems.iter_mut().enumerate() {
+            let Some(pty) = element_type(self, i, *arg) else { break };
+            // A value-dependent argument still needs the parameter's
+            // type in the alias body after that type becomes concrete.
+            let t = &self.ast.types;
+            let carry_type = t.is_dependent(pty)
+                || (!self.is_error_type(pty) && !t.is_reference(pty) && t.as_record(pty).is_none());
+            let converted = self.convert_alias_nttp_expr(*arg, carry_type, pty, loc);
+            changed |= *arg != converted;
+            *arg = converted;
+        }
+        TemplateArg::pack(if changed { self.ast.types.arg_list(&elems) } else { pack })
+    }
+
+    fn convert_alias_nttp_expr(
+        &mut self,
+        a: TemplateArg,
+        carry_type: bool,
+        pty: QualType,
+        loc: Loc,
+    ) -> TemplateArg {
+        use kiln_ast::expr::{CastKind, ValueCategory};
+
+        let ArgView::Expr { expr, .. } = a.view() else { return a };
+        if self.is_err_expr(expr) {
+            return a;
+        }
+        let expansion = self.ast.exprs.get(expr).kind() == ExprKind::PackExpansionExpr;
+        // Keep the expansion visible to substitution and convert its
+        // pattern just like a single written element.
+        let operand = if expansion { self.ast.exprs.operand(expr) } else { expr };
+        let ety = self.ast.exprs.get(operand).ty();
+        let t = &self.ast.types;
+        let c = if t.is_integral(pty)
+            && (t.is_integral(ety) || t.as_enum(ety).is_some())
+            && !t.same_type(pty, ety)
+        {
+            // A value-dependent operand still has the converted type
+            // when the alias body uses it.
+            let Ok(c) = crate::conv::implicit_convert(
+                self,
+                operand,
+                pty,
+                crate::conv::ConvCtx::Initialization,
+            ) else {
+                return a;
+            };
+            c
+        } else if carry_type
+            && t.canonical(pty) != t.canonical(ety)
+            && self.placeholder_keyword(pty).is_none()
+        {
+            self.builder().implicit_cast(CastKind::Dependent, operand, pty, ValueCategory::PRValue)
+        } else if !t.is_dependent(pty) && t.as_record(pty).is_some() && !t.is_dependent(ety) {
+            // Checked by `check_template_args`: no new diagnostic.
+            let Ok(c) = self.convert_dependent_class_nttp_arg(pty, operand, loc) else { return a };
+            c
+        } else {
+            return a;
+        };
+        if c == operand {
+            return a;
+        }
+        let c = if expansion {
+            let ellipsis = self.eloc(expr);
+            let keep_ty = self.clang_compat >= 22;
+            self.builder().pack_expansion_expr(c, ellipsis, keep_ty)
+        } else {
+            c
+        };
+        TemplateArg::expr(c, Some(self.ast.profile_expr(c)))
     }
 
     /// The arguments an alias template is substituted with: canonical,

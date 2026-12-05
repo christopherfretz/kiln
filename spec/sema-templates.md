@@ -10039,8 +10039,12 @@ ambiguity errors.
   `int` even though the argument is value-dependent. A dependent alias
   conversion's profile includes its destination type so it cannot share
   a profile with the same operand converted to a known type (WP-4589).
-  Narrowing waits for the value, and a parameter of placeholder type, a parameter pack's type, a
-  type that names dependent prior arguments, and an explicit argument
+  Each element of a non-type alias parameter pack also carries the
+  substituted parameter type. A pack expansion retains its expansion
+  around the converted pattern. An expanded parameter pack uses the
+  individual types of its known elements (WP-4557).
+  Narrowing waits for the value, and a parameter of placeholder type,
+  a type that names dependent prior arguments, and an explicit argument
   of a function template-id (`f<i>()`) wait for substitution
   (`nttp_type_pending`). A missing argument needs a default, which is
   substituted with the (dependent) prior arguments and checked as at a

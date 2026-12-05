@@ -8,6 +8,11 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4557)
+
+- Substitute the converted parameter type for every element of a
+  dependent non-type parameter pack before substituting an alias body.
+
 ### Fixed (WP-4545, WP-4589)
 
 - Substitute dependent non-type parameter types before using their
