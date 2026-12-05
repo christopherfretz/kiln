@@ -8,6 +8,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4458)
+
+- Qualifier certification derives lookup scopes from each written
+  declaration occurrence and proves that the original and edited
+  spellings agree in the scopes used by Clang and GCC.
+
 ### Fixed (WP-4445)
 
 - Refuse qualifier edits that change the written spelling of a

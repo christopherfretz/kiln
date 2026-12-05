@@ -1,0 +1,1872 @@
+// case lead_ret/n_only/global clang19,clang22,gcc16 ::N::Y::
+
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { ::N::Y::X r(); }
+/* qualifier */ ::N::Y::X N::r() { return {}; }
+// case lead_ret/n_only/enclosing clang19,clang22,gcc16 ::O::N::Y::
+namespace O {
+
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { ::O::N::Y::X r(); }
+/* qualifier */ ::O::N::Y::X N::r() { return {}; }
+}
+// case lead_ret/lexical/enclosing stable ::O::Y::
+namespace O {
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { ::O::Y::X r(); }
+/* qualifier */ ::O::Y::X N::r() { return {}; }
+}
+// case lead_ret/nominated/global clang19,clang22,gcc16 ::N::Y::
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { ::N::Y::X r(); }
+/* qualifier */ ::N::Y::X N::r() { return {}; }
+// case lead_ret/nominated/enclosing clang19,clang22,gcc16 ::O::N::Y::
+namespace O {
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { ::O::N::Y::X r(); }
+/* qualifier */ ::O::N::Y::X N::r() { return {}; }
+}
+// case lead_ret/same/global stable ::N::Y::
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace Y = N::Y;namespace N { ::N::Y::X r(); }
+/* qualifier */ ::N::Y::X N::r() { return {}; }
+// case lead_ret/same/enclosing stable ::O::N::Y::
+namespace O {
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace Y = N::Y;namespace N { ::O::N::Y::X r(); }
+/* qualifier */ ::O::N::Y::X N::r() { return {}; }
+}
+// case lead_var/n_only/global clang19,clang22,gcc16 ::N::Y::
+
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { extern ::N::Y::X v; }
+/* qualifier */ ::N::Y::X N::v{};
+// case lead_var/n_only/enclosing clang19,clang22,gcc16 ::O::N::Y::
+namespace O {
+
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { extern ::O::N::Y::X v; }
+/* qualifier */ ::O::N::Y::X N::v{};
+}
+// case lead_var/lexical/enclosing stable ::O::Y::
+namespace O {
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { extern ::O::Y::X v; }
+/* qualifier */ ::O::Y::X N::v{};
+}
+// case lead_var/nominated/global clang19,clang22,gcc16 ::N::Y::
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { extern ::N::Y::X v; }
+/* qualifier */ ::N::Y::X N::v{};
+// case lead_var/nominated/enclosing clang19,clang22,gcc16 ::O::N::Y::
+namespace O {
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { extern ::O::N::Y::X v; }
+/* qualifier */ ::O::N::Y::X N::v{};
+}
+// case lead_var/same/global stable ::N::Y::
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace Y = N::Y;namespace N { extern ::N::Y::X v; }
+/* qualifier */ ::N::Y::X N::v{};
+// case lead_var/same/enclosing stable ::O::N::Y::
+namespace O {
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace Y = N::Y;namespace N { extern ::O::N::Y::X v; }
+/* qualifier */ ::O::N::Y::X N::v{};
+}
+// case lead_decltype/n_only/global clang19,clang22,gcc16 ::N::Y::
+
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { decltype(::N::Y::X{}) dl(); }
+decltype(/* qualifier */ ::N::Y::X{}) N::dl() { return {}; }
+// case lead_decltype/n_only/enclosing clang19,clang22,gcc16 ::O::N::Y::
+namespace O {
+
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { decltype(::O::N::Y::X{}) dl(); }
+decltype(/* qualifier */ ::O::N::Y::X{}) N::dl() { return {}; }
+}
+// case lead_decltype/lexical/enclosing stable ::O::Y::
+namespace O {
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { decltype(::O::Y::X{}) dl(); }
+decltype(/* qualifier */ ::O::Y::X{}) N::dl() { return {}; }
+}
+// case lead_decltype/nominated/global clang19,clang22,gcc16 ::N::Y::
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { decltype(::N::Y::X{}) dl(); }
+decltype(/* qualifier */ ::N::Y::X{}) N::dl() { return {}; }
+// case lead_decltype/nominated/enclosing clang19,clang22,gcc16 ::O::N::Y::
+namespace O {
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { decltype(::O::N::Y::X{}) dl(); }
+decltype(/* qualifier */ ::O::N::Y::X{}) N::dl() { return {}; }
+}
+// case lead_decltype/same/global stable ::N::Y::
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace Y = N::Y;namespace N { decltype(::N::Y::X{}) dl(); }
+decltype(/* qualifier */ ::N::Y::X{}) N::dl() { return {}; }
+// case lead_decltype/same/enclosing stable ::O::N::Y::
+namespace O {
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace Y = N::Y;namespace N { decltype(::O::N::Y::X{}) dl(); }
+decltype(/* qualifier */ ::O::N::Y::X{}) N::dl() { return {}; }
+}
+// case head_requires/n_only/global clang19,clang22,gcc16 ::N::Y::
+
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { template<class T> requires ::N::Y::K<T> void rh(T); }
+template<class T> requires /* qualifier */ ::N::Y::K<T> void N::rh(T) {} void u() { N::rh(1); }
+// case head_requires/n_only/enclosing clang19,clang22,gcc16 ::O::N::Y::
+namespace O {
+
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { template<class T> requires ::O::N::Y::K<T> void rh(T); }
+template<class T> requires /* qualifier */ ::O::N::Y::K<T> void N::rh(T) {} void u() { N::rh(1); }
+}
+// case head_requires/lexical/enclosing clang19,clang22 ::O::Y::
+namespace O {
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { template<class T> requires ::O::Y::K<T> void rh(T); }
+template<class T> requires /* qualifier */ ::O::Y::K<T> void N::rh(T) {} void u() { N::rh(1); }
+}
+// case head_requires/nominated/global clang19,clang22,gcc16 ::N::Y::
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { template<class T> requires ::N::Y::K<T> void rh(T); }
+template<class T> requires /* qualifier */ ::N::Y::K<T> void N::rh(T) {} void u() { N::rh(1); }
+// case head_requires/nominated/enclosing clang19,clang22,gcc16 ::O::N::Y::
+namespace O {
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { template<class T> requires ::O::N::Y::K<T> void rh(T); }
+template<class T> requires /* qualifier */ ::O::N::Y::K<T> void N::rh(T) {} void u() { N::rh(1); }
+}
+// case head_requires/same/global clang19,clang22 ::N::Y::
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace Y = N::Y;namespace N { template<class T> requires ::N::Y::K<T> void rh(T); }
+template<class T> requires /* qualifier */ ::N::Y::K<T> void N::rh(T) {} void u() { N::rh(1); }
+// case head_requires/same/enclosing clang19,clang22 ::O::N::Y::
+namespace O {
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace Y = N::Y;namespace N { template<class T> requires ::O::N::Y::K<T> void rh(T); }
+template<class T> requires /* qualifier */ ::O::N::Y::K<T> void N::rh(T) {} void u() { N::rh(1); }
+}
+// case head_nttp_type/n_only/global clang19,clang22,gcc16 ::N::Y::
+
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { template<::N::Y::T V> void tp(); }
+template</* qualifier */ ::N::Y::T V> void N::tp() {} void u() { N::tp<1>(); }
+// case head_nttp_type/n_only/enclosing clang19,clang22,gcc16 ::O::N::Y::
+namespace O {
+
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { template<::O::N::Y::T V> void tp(); }
+template</* qualifier */ ::O::N::Y::T V> void N::tp() {} void u() { N::tp<1>(); }
+}
+// case head_nttp_type/lexical/enclosing stable ::O::Y::
+namespace O {
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { template<::O::Y::T V> void tp(); }
+template</* qualifier */ ::O::Y::T V> void N::tp() {} void u() { N::tp<1>(); }
+}
+// case head_nttp_type/nominated/global clang19,clang22,gcc16 ::N::Y::
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { template<::N::Y::T V> void tp(); }
+template</* qualifier */ ::N::Y::T V> void N::tp() {} void u() { N::tp<1>(); }
+// case head_nttp_type/nominated/enclosing clang19,clang22,gcc16 ::O::N::Y::
+namespace O {
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { template<::O::N::Y::T V> void tp(); }
+template</* qualifier */ ::O::N::Y::T V> void N::tp() {} void u() { N::tp<1>(); }
+}
+// case head_nttp_type/same/global stable ::N::Y::
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace Y = N::Y;namespace N { template<::N::Y::T V> void tp(); }
+template</* qualifier */ ::N::Y::T V> void N::tp() {} void u() { N::tp<1>(); }
+// case head_nttp_type/same/enclosing stable ::O::N::Y::
+namespace O {
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace Y = N::Y;namespace N { template<::O::N::Y::T V> void tp(); }
+template</* qualifier */ ::O::N::Y::T V> void N::tp() {} void u() { N::tp<1>(); }
+}
+// case head_type_constraint/n_only/global clang19,clang22,gcc16 ::N::Y::
+
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { template<::N::Y::K T> void tc(T); }
+template</* qualifier */ ::N::Y::K T> void N::tc(T) {} void u() { N::tc(1); }
+// case head_type_constraint/n_only/enclosing clang19,clang22,gcc16 ::O::N::Y::
+namespace O {
+
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { template<::O::N::Y::K T> void tc(T); }
+template</* qualifier */ ::O::N::Y::K T> void N::tc(T) {} void u() { N::tc(1); }
+}
+// case head_type_constraint/lexical/enclosing stable ::O::Y::
+namespace O {
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { template<::O::Y::K T> void tc(T); }
+template</* qualifier */ ::O::Y::K T> void N::tc(T) {} void u() { N::tc(1); }
+}
+// case head_type_constraint/nominated/global clang19,clang22,gcc16 ::N::Y::
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { template<::N::Y::K T> void tc(T); }
+template</* qualifier */ ::N::Y::K T> void N::tc(T) {} void u() { N::tc(1); }
+// case head_type_constraint/nominated/enclosing clang19,clang22,gcc16 ::O::N::Y::
+namespace O {
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { template<::O::N::Y::K T> void tc(T); }
+template</* qualifier */ ::O::N::Y::K T> void N::tc(T) {} void u() { N::tc(1); }
+}
+// case head_type_constraint/same/global stable ::N::Y::
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace Y = N::Y;namespace N { template<::N::Y::K T> void tc(T); }
+template</* qualifier */ ::N::Y::K T> void N::tc(T) {} void u() { N::tc(1); }
+// case head_type_constraint/same/enclosing stable ::O::N::Y::
+namespace O {
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace Y = N::Y;namespace N { template<::O::N::Y::K T> void tc(T); }
+template</* qualifier */ ::O::N::Y::K T> void N::tc(T) {} void u() { N::tc(1); }
+}
+// case head_default_targ/n_only/global clang19,clang22,gcc16 ::N::Y::
+
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { template<class T, int V> constexpr int dt(); }
+template<class T, int V = /* qualifier */ ::N::Y::n> constexpr int N::dt() { return V; } static_assert(N::dt<int>() == 2);
+// case head_default_targ/n_only/enclosing clang19,clang22,gcc16 ::O::N::Y::
+namespace O {
+
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { template<class T, int V> constexpr int dt(); }
+template<class T, int V = /* qualifier */ ::O::N::Y::n> constexpr int N::dt() { return V; } static_assert(N::dt<int>() == 2);
+}
+// case head_default_targ/lexical/enclosing stable ::O::Y::
+namespace O {
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { template<class T, int V> constexpr int dt(); }
+template<class T, int V = /* qualifier */ ::O::Y::n> constexpr int N::dt() { return V; } static_assert(N::dt<int>() == 3);
+}
+// case head_default_targ/nominated/global clang19,clang22,gcc16 ::N::Y::
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { template<class T, int V> constexpr int dt(); }
+template<class T, int V = /* qualifier */ ::N::Y::n> constexpr int N::dt() { return V; } static_assert(N::dt<int>() == 2);
+// case head_default_targ/nominated/enclosing clang19,clang22,gcc16 ::O::N::Y::
+namespace O {
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { template<class T, int V> constexpr int dt(); }
+template<class T, int V = /* qualifier */ ::O::N::Y::n> constexpr int N::dt() { return V; } static_assert(N::dt<int>() == 2);
+}
+// case head_default_targ/same/global stable ::N::Y::
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace Y = N::Y;namespace N { template<class T, int V> constexpr int dt(); }
+template<class T, int V = /* qualifier */ ::N::Y::n> constexpr int N::dt() { return V; } static_assert(N::dt<int>() == 2);
+// case head_default_targ/same/enclosing stable ::O::N::Y::
+namespace O {
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace Y = N::Y;namespace N { template<class T, int V> constexpr int dt(); }
+template<class T, int V = /* qualifier */ ::O::N::Y::n> constexpr int N::dt() { return V; } static_assert(N::dt<int>() == 2);
+}
+// case nns_targ/lexical/enclosing stable ::O::Y::
+namespace O {
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { template<class> struct A { void m(); }; template<> void A<::O::N::Y::X>::m() {} }
+template<> void N::A</* qualifier */ ::O::Y::X>::m() {}
+}
+// case nns_targ/nominated/global clang19,clang22,gcc16 ::N::Y::
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { template<class> struct A { void m(); }; template<> void A<::Y::X>::m() {} }
+template<> void N::A</* qualifier */ ::N::Y::X>::m() {}
+// case nns_targ/nominated/enclosing clang19,clang22,gcc16 ::O::N::Y::
+namespace O {
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { template<class> struct A { void m(); }; template<> void A<::O::Y::X>::m() {} }
+template<> void N::A</* qualifier */ ::O::N::Y::X>::m() {}
+}
+// case declid_targ_fn/lexical/enclosing stable ::O::Y::
+namespace O {
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { template<class T> void h() {} template<> void h<::O::N::Y::X>() {} }
+template<> void N::h</* qualifier */ ::O::Y::X>() {}
+}
+// case declid_targ_fn/nominated/global clang19,clang22,gcc16 ::N::Y::
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { template<class T> void h() {} template<> void h<::Y::X>() {} }
+template<> void N::h</* qualifier */ ::N::Y::X>() {}
+// case declid_targ_fn/nominated/enclosing clang19,clang22,gcc16 ::O::N::Y::
+namespace O {
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { template<class T> void h() {} template<> void h<::O::Y::X>() {} }
+template<> void N::h</* qualifier */ ::O::N::Y::X>() {}
+}
+// case declid_targ_var/lexical/enclosing stable ::O::Y::
+namespace O {
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { template<class T> int vt = 0; template<> int vt<::O::N::Y::X> = 1; }
+template<> int N::vt</* qualifier */ ::O::Y::X> = 2;
+}
+// case declid_targ_var/nominated/global clang19,clang22,gcc16 ::N::Y::
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { template<class T> int vt = 0; template<> int vt<::Y::X> = 1; }
+template<> int N::vt</* qualifier */ ::N::Y::X> = 2;
+// case declid_targ_var/nominated/enclosing clang19,clang22,gcc16 ::O::N::Y::
+namespace O {
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { template<class T> int vt = 0; template<> int vt<::O::Y::X> = 1; }
+template<> int N::vt</* qualifier */ ::O::N::Y::X> = 2;
+}
+// case declid_targ_cls/lexical/enclosing stable ::O::Y::
+namespace O {
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { template<class T> struct CT {}; template<> struct CT<::O::N::Y::X> {}; }
+template<> struct N::CT</* qualifier */ ::O::Y::X> {};
+}
+// case declid_targ_cls/nominated/global clang19,clang22,gcc16 ::N::Y::
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { template<class T> struct CT {}; template<> struct CT<::Y::X> {}; }
+template<> struct N::CT</* qualifier */ ::N::Y::X> {};
+// case declid_targ_cls/nominated/enclosing clang19,clang22,gcc16 ::O::N::Y::
+namespace O {
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { template<class T> struct CT {}; template<> struct CT<::O::Y::X> {}; }
+template<> struct N::CT</* qualifier */ ::O::N::Y::X> {};
+}
+// case declid_targ_partial/lexical/enclosing stable ::O::Y::
+namespace O {
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { template<class T, class U> struct PS {}; template<class T> struct PS<T, ::O::N::Y::X> {}; }
+template<class T> struct N::PS<T, /* qualifier */ ::O::Y::X> {};
+}
+// case declid_targ_partial/nominated/global clang19,clang22,gcc16 ::N::Y::
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { template<class T, class U> struct PS {}; template<class T> struct PS<T, ::Y::X> {}; }
+template<class T> struct N::PS<T, /* qualifier */ ::N::Y::X> {};
+// case declid_targ_partial/nominated/enclosing clang19,clang22,gcc16 ::O::N::Y::
+namespace O {
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { template<class T, class U> struct PS {}; template<class T> struct PS<T, ::O::Y::X> {}; }
+template<class T> struct N::PS<T, /* qualifier */ ::O::N::Y::X> {};
+}
+// case declid_targ_mem_named/lexical/enclosing stable ::O::Y::
+namespace O {
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { struct S { template<class T> void f() {} }; template<> void S::f<::O::N::Y::X>() {} }
+template<> void N::S::f</* qualifier */ ::O::Y::X>() {}
+}
+// case declid_targ_mem_named/nominated/global clang19,clang22,gcc16 ::N::Y::
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { struct S { template<class T> void f() {} }; template<> void S::f<::Y::X>() {} }
+template<> void N::S::f</* qualifier */ ::N::Y::X>() {}
+// case declid_targ_mem_named/nominated/enclosing clang19,clang22,gcc16 ::O::N::Y::
+namespace O {
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { struct S { template<class T> void f() {} }; template<> void S::f<::O::Y::X>() {} }
+template<> void N::S::f</* qualifier */ ::O::N::Y::X>() {}
+}
+// case declid_targ_mem_named_ct/lexical/enclosing stable ::O::Y::
+namespace O {
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { template<class U> struct C { template<class T> void f() {} }; template<> template<> void C<int>::f<::O::N::Y::X>() {} }
+template<> template<> void N::C<int>::f</* qualifier */ ::O::Y::X>() {}
+}
+// case declid_targ_mem_named_ct/nominated/global clang19,clang22,gcc16 ::N::Y::
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { template<class U> struct C { template<class T> void f() {} }; template<> template<> void C<int>::f<::Y::X>() {} }
+template<> template<> void N::C<int>::f</* qualifier */ ::N::Y::X>() {}
+// case declid_targ_mem_named_ct/nominated/enclosing clang19,clang22,gcc16 ::O::N::Y::
+namespace O {
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { template<class U> struct C { template<class T> void f() {} }; template<> template<> void C<int>::f<::O::Y::X>() {} }
+template<> template<> void N::C<int>::f</* qualifier */ ::O::N::Y::X>() {}
+}
+// case op_targ_free/lexical/enclosing clang19,clang22 ::O::Y::
+namespace O {
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { struct S2 {}; template<class T> bool operator<(S2, int) { return 1; } template<> bool operator< <::O::N::Y::X>(S2, int) { return 0; } }
+template<> bool N::operator< </* qualifier */ ::O::Y::X>(N::S2, int) { return 1; }
+}
+// case op_targ_free/nominated/global gcc16 ::N::Y::
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { struct S2 {}; template<class T> bool operator<(S2, int) { return 1; } template<> bool operator< <::Y::X>(S2, int) { return 0; } }
+template<> bool N::operator< </* qualifier */ ::N::Y::X>(N::S2, int) { return 1; }
+// case op_targ_free/nominated/enclosing gcc16 ::O::N::Y::
+namespace O {
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { struct S2 {}; template<class T> bool operator<(S2, int) { return 1; } template<> bool operator< <::O::Y::X>(S2, int) { return 0; } }
+template<> bool N::operator< </* qualifier */ ::O::N::Y::X>(N::S2, int) { return 1; }
+}
+// case op_targ_mem/lexical/enclosing clang19,clang22 ::O::Y::
+namespace O {
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { struct S { template<class T> bool operator()(int) { return 1; } }; template<> bool S::operator()<::O::N::Y::X>(int) { return 0; } }
+template<> bool N::S::operator()</* qualifier */ ::O::Y::X>(int) { return 1; }
+}
+// case op_targ_mem/nominated/global gcc16 ::N::Y::
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { struct S { template<class T> bool operator()(int) { return 1; } }; template<> bool S::operator()<::Y::X>(int) { return 0; } }
+template<> bool N::S::operator()</* qualifier */ ::N::Y::X>(int) { return 1; }
+// case op_targ_mem/nominated/enclosing gcc16 ::O::N::Y::
+namespace O {
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { struct S { template<class T> bool operator()(int) { return 1; } }; template<> bool S::operator()<::O::Y::X>(int) { return 0; } }
+template<> bool N::S::operator()</* qualifier */ ::O::N::Y::X>(int) { return 1; }
+}
+// case op_targ_mem_ct/lexical/enclosing clang19,clang22 ::O::Y::
+namespace O {
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { template<class U> struct C { template<class T> bool operator<(int) { return 1; } }; template<> template<> bool C<int>::operator< <::O::N::Y::X>(int) { return 0; } }
+template<> template<> bool N::C<int>::operator< </* qualifier */ ::O::Y::X>(int) { return 1; }
+}
+// case op_targ_mem_ct/nominated/global gcc16 ::N::Y::
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { template<class U> struct C { template<class T> bool operator<(int) { return 1; } }; template<> template<> bool C<int>::operator< <::Y::X>(int) { return 0; } }
+template<> template<> bool N::C<int>::operator< </* qualifier */ ::N::Y::X>(int) { return 1; }
+// case op_targ_mem_ct/nominated/enclosing gcc16 ::O::N::Y::
+namespace O {
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { template<class U> struct C { template<class T> bool operator<(int) { return 1; } }; template<> template<> bool C<int>::operator< <::O::Y::X>(int) { return 0; } }
+template<> template<> bool N::C<int>::operator< </* qualifier */ ::O::N::Y::X>(int) { return 1; }
+}
+// case conv_type/n_only/global stable ::N::Y::
+
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { struct S3 { operator ::N::Y::X(); }; }
+N::S3::operator /* qualifier */ ::N::Y::X() { return {}; }
+// case conv_type/n_only/enclosing stable ::O::N::Y::
+namespace O {
+
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { struct S3 { operator ::O::N::Y::X(); }; }
+N::S3::operator /* qualifier */ ::O::N::Y::X() { return {}; }
+}
+// case conv_type/lexical/enclosing clang19,clang22,gcc16 ::O::Y::
+namespace O {
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { struct S3 { operator ::O::Y::X(); }; }
+N::S3::operator /* qualifier */ ::O::Y::X() { return {}; }
+}
+// case conv_type/nominated/global stable ::N::Y::
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { struct S3 { operator ::N::Y::X(); }; }
+N::S3::operator /* qualifier */ ::N::Y::X() { return {}; }
+// case conv_type/nominated/enclosing stable ::O::N::Y::
+namespace O {
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { struct S3 { operator ::O::N::Y::X(); }; }
+N::S3::operator /* qualifier */ ::O::N::Y::X() { return {}; }
+}
+// case conv_type/same/global stable ::N::Y::
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace Y = N::Y;namespace N { struct S3 { operator ::N::Y::X(); }; }
+N::S3::operator /* qualifier */ ::N::Y::X() { return {}; }
+// case conv_type/same/enclosing stable ::O::N::Y::
+namespace O {
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace Y = N::Y;namespace N { struct S3 { operator ::O::N::Y::X(); }; }
+N::S3::operator /* qualifier */ ::O::N::Y::X() { return {}; }
+}
+// case enum_base/n_only/global clang19,clang22,gcc16 ::N::Y::
+
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { enum class E : ::N::Y::T; }
+enum class N::E : /* qualifier */ ::N::Y::T { a };
+// case enum_base/n_only/enclosing clang19,clang22,gcc16 ::O::N::Y::
+namespace O {
+
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { enum class E : ::O::N::Y::T; }
+enum class N::E : /* qualifier */ ::O::N::Y::T { a };
+}
+// case enum_base/lexical/enclosing stable ::O::Y::
+namespace O {
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { enum class E : ::O::Y::T; }
+enum class N::E : /* qualifier */ ::O::Y::T { a };
+}
+// case enum_base/nominated/global clang19,clang22,gcc16 ::N::Y::
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { enum class E : ::N::Y::T; }
+enum class N::E : /* qualifier */ ::N::Y::T { a };
+// case enum_base/nominated/enclosing clang19,clang22,gcc16 ::O::N::Y::
+namespace O {
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { enum class E : ::O::N::Y::T; }
+enum class N::E : /* qualifier */ ::O::N::Y::T { a };
+}
+// case enum_base/same/global stable ::N::Y::
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace Y = N::Y;namespace N { enum class E : ::N::Y::T; }
+enum class N::E : /* qualifier */ ::N::Y::T { a };
+// case enum_base/same/enclosing stable ::O::N::Y::
+namespace O {
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace Y = N::Y;namespace N { enum class E : ::O::N::Y::T; }
+enum class N::E : /* qualifier */ ::O::N::Y::T { a };
+}
+// case enum_base_member/n_only/global clang19,clang22,gcc16 ::N::Y::
+
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { struct S4 { enum class E : ::N::Y::T; }; }
+enum class N::S4::E : /* qualifier */ ::N::Y::T { a };
+// case enum_base_member/n_only/enclosing clang19,clang22,gcc16 ::O::N::Y::
+namespace O {
+
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { struct S4 { enum class E : ::O::N::Y::T; }; }
+enum class N::S4::E : /* qualifier */ ::O::N::Y::T { a };
+}
+// case enum_base_member/lexical/enclosing stable ::O::Y::
+namespace O {
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { struct S4 { enum class E : ::O::Y::T; }; }
+enum class N::S4::E : /* qualifier */ ::O::Y::T { a };
+}
+// case enum_base_member/nominated/global clang19,clang22,gcc16 ::N::Y::
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { struct S4 { enum class E : ::N::Y::T; }; }
+enum class N::S4::E : /* qualifier */ ::N::Y::T { a };
+// case enum_base_member/nominated/enclosing clang19,clang22,gcc16 ::O::N::Y::
+namespace O {
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { struct S4 { enum class E : ::O::N::Y::T; }; }
+enum class N::S4::E : /* qualifier */ ::O::N::Y::T { a };
+}
+// case enum_base_member/same/global stable ::N::Y::
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace Y = N::Y;namespace N { struct S4 { enum class E : ::N::Y::T; }; }
+enum class N::S4::E : /* qualifier */ ::N::Y::T { a };
+// case enum_base_member/same/enclosing stable ::O::N::Y::
+namespace O {
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace Y = N::Y;namespace N { struct S4 { enum class E : ::O::N::Y::T; }; }
+enum class N::S4::E : /* qualifier */ ::O::N::Y::T { a };
+}
+// case enum_enumerator/n_only/global stable ::N::Y::
+
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { enum class E2 : int; }
+enum class N::E2 : int { a = /* qualifier */ ::N::Y::n }; static_assert(int(N::E2::a) == 2);
+// case enum_enumerator/n_only/enclosing stable ::O::N::Y::
+namespace O {
+
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { enum class E2 : int; }
+enum class N::E2 : int { a = /* qualifier */ ::O::N::Y::n }; static_assert(int(N::E2::a) == 2);
+}
+// case enum_enumerator/lexical/enclosing clang19,clang22,gcc16 ::O::Y::
+namespace O {
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { enum class E2 : int; }
+enum class N::E2 : int { a = /* qualifier */ ::O::Y::n }; static_assert(int(N::E2::a) == 3);
+}
+// case enum_enumerator/nominated/global stable ::N::Y::
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { enum class E2 : int; }
+enum class N::E2 : int { a = /* qualifier */ ::N::Y::n }; static_assert(int(N::E2::a) == 2);
+// case enum_enumerator/nominated/enclosing stable ::O::N::Y::
+namespace O {
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { enum class E2 : int; }
+enum class N::E2 : int { a = /* qualifier */ ::O::N::Y::n }; static_assert(int(N::E2::a) == 2);
+}
+// case enum_enumerator/same/global stable ::N::Y::
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace Y = N::Y;namespace N { enum class E2 : int; }
+enum class N::E2 : int { a = /* qualifier */ ::N::Y::n }; static_assert(int(N::E2::a) == 2);
+// case enum_enumerator/same/enclosing stable ::O::N::Y::
+namespace O {
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace Y = N::Y;namespace N { enum class E2 : int; }
+enum class N::E2 : int { a = /* qualifier */ ::O::N::Y::n }; static_assert(int(N::E2::a) == 2);
+}
+// case base_clause/n_only/global stable ::N::Y::
+
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { struct D; }
+struct N::D : /* qualifier */ ::N::Y::X {}; static_assert(__is_base_of(::N::Y::X, N::D));
+// case base_clause/n_only/enclosing stable ::O::N::Y::
+namespace O {
+
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { struct D; }
+struct N::D : /* qualifier */ ::O::N::Y::X {}; static_assert(__is_base_of(::O::N::Y::X, N::D));
+}
+// case base_clause/lexical/enclosing clang19,clang22,gcc16 ::O::Y::
+namespace O {
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { struct D; }
+struct N::D : /* qualifier */ ::O::Y::X {}; static_assert(__is_base_of(::O::Y::X, N::D));
+}
+// case base_clause/nominated/global stable ::N::Y::
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { struct D; }
+struct N::D : /* qualifier */ ::N::Y::X {}; static_assert(__is_base_of(::N::Y::X, N::D));
+// case base_clause/nominated/enclosing stable ::O::N::Y::
+namespace O {
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { struct D; }
+struct N::D : /* qualifier */ ::O::N::Y::X {}; static_assert(__is_base_of(::O::N::Y::X, N::D));
+}
+// case base_clause/same/global stable ::N::Y::
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace Y = N::Y;namespace N { struct D; }
+struct N::D : /* qualifier */ ::N::Y::X {}; static_assert(__is_base_of(::N::Y::X, N::D));
+// case base_clause/same/enclosing stable ::O::N::Y::
+namespace O {
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace Y = N::Y;namespace N { struct D; }
+struct N::D : /* qualifier */ ::O::N::Y::X {}; static_assert(__is_base_of(::O::N::Y::X, N::D));
+}
+// case class_body/n_only/global stable ::N::Y::
+
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { struct D2; }
+struct N::D2 { /* qualifier */ ::N::Y::X x; }; static_assert(__is_same(decltype(N::D2::x), ::N::Y::X));
+// case class_body/n_only/enclosing stable ::O::N::Y::
+namespace O {
+
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { struct D2; }
+struct N::D2 { /* qualifier */ ::O::N::Y::X x; }; static_assert(__is_same(decltype(N::D2::x), ::O::N::Y::X));
+}
+// case class_body/lexical/enclosing clang19,clang22,gcc16 ::O::Y::
+namespace O {
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { struct D2; }
+struct N::D2 { /* qualifier */ ::O::Y::X x; }; static_assert(__is_same(decltype(N::D2::x), ::O::Y::X));
+}
+// case class_body/nominated/global stable ::N::Y::
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { struct D2; }
+struct N::D2 { /* qualifier */ ::N::Y::X x; }; static_assert(__is_same(decltype(N::D2::x), ::N::Y::X));
+// case class_body/nominated/enclosing stable ::O::N::Y::
+namespace O {
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { struct D2; }
+struct N::D2 { /* qualifier */ ::O::N::Y::X x; }; static_assert(__is_same(decltype(N::D2::x), ::O::N::Y::X));
+}
+// case class_body/same/global stable ::N::Y::
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace Y = N::Y;namespace N { struct D2; }
+struct N::D2 { /* qualifier */ ::N::Y::X x; }; static_assert(__is_same(decltype(N::D2::x), ::N::Y::X));
+// case class_body/same/enclosing stable ::O::N::Y::
+namespace O {
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace Y = N::Y;namespace N { struct D2; }
+struct N::D2 { /* qualifier */ ::O::N::Y::X x; }; static_assert(__is_same(decltype(N::D2::x), ::O::N::Y::X));
+}
+// case param/n_only/global stable ::N::Y::
+
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { void p(::N::Y::X); }
+void N::p(/* qualifier */ ::N::Y::X) {}
+// case param/n_only/enclosing stable ::O::N::Y::
+namespace O {
+
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { void p(::O::N::Y::X); }
+void N::p(/* qualifier */ ::O::N::Y::X) {}
+}
+// case param/lexical/enclosing clang19,clang22,gcc16 ::O::Y::
+namespace O {
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { void p(::O::Y::X); }
+void N::p(/* qualifier */ ::O::Y::X) {}
+}
+// case param/nominated/global stable ::N::Y::
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { void p(::N::Y::X); }
+void N::p(/* qualifier */ ::N::Y::X) {}
+// case param/nominated/enclosing stable ::O::N::Y::
+namespace O {
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { void p(::O::N::Y::X); }
+void N::p(/* qualifier */ ::O::N::Y::X) {}
+}
+// case param/same/global stable ::N::Y::
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace Y = N::Y;namespace N { void p(::N::Y::X); }
+void N::p(/* qualifier */ ::N::Y::X) {}
+// case param/same/enclosing stable ::O::N::Y::
+namespace O {
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace Y = N::Y;namespace N { void p(::O::N::Y::X); }
+void N::p(/* qualifier */ ::O::N::Y::X) {}
+}
+// case param_default/n_only/global stable ::N::Y::
+
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { constexpr int pd(int); }
+constexpr int N::pd(int i = /* qualifier */ ::N::Y::n) { return i; } static_assert(N::pd() == 2);
+// case param_default/n_only/enclosing stable ::O::N::Y::
+namespace O {
+
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { constexpr int pd(int); }
+constexpr int N::pd(int i = /* qualifier */ ::O::N::Y::n) { return i; } static_assert(N::pd() == 2);
+}
+// case param_default/lexical/enclosing clang19,clang22,gcc16 ::O::Y::
+namespace O {
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { constexpr int pd(int); }
+constexpr int N::pd(int i = /* qualifier */ ::O::Y::n) { return i; } static_assert(N::pd() == 3);
+}
+// case param_default/nominated/global stable ::N::Y::
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { constexpr int pd(int); }
+constexpr int N::pd(int i = /* qualifier */ ::N::Y::n) { return i; } static_assert(N::pd() == 2);
+// case param_default/nominated/enclosing stable ::O::N::Y::
+namespace O {
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { constexpr int pd(int); }
+constexpr int N::pd(int i = /* qualifier */ ::O::N::Y::n) { return i; } static_assert(N::pd() == 2);
+}
+// case param_default/same/global stable ::N::Y::
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace Y = N::Y;namespace N { constexpr int pd(int); }
+constexpr int N::pd(int i = /* qualifier */ ::N::Y::n) { return i; } static_assert(N::pd() == 2);
+// case param_default/same/enclosing stable ::O::N::Y::
+namespace O {
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace Y = N::Y;namespace N { constexpr int pd(int); }
+constexpr int N::pd(int i = /* qualifier */ ::O::N::Y::n) { return i; } static_assert(N::pd() == 2);
+}
+// case trail_ret/n_only/global stable ::N::Y::
+
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { auto t() -> ::N::Y::X; }
+auto N::t() -> /* qualifier */ ::N::Y::X { return {}; }
+// case trail_ret/n_only/enclosing stable ::O::N::Y::
+namespace O {
+
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { auto t() -> ::O::N::Y::X; }
+auto N::t() -> /* qualifier */ ::O::N::Y::X { return {}; }
+}
+// case trail_ret/lexical/enclosing clang19,clang22,gcc16 ::O::Y::
+namespace O {
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { auto t() -> ::O::Y::X; }
+auto N::t() -> /* qualifier */ ::O::Y::X { return {}; }
+}
+// case trail_ret/nominated/global stable ::N::Y::
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { auto t() -> ::N::Y::X; }
+auto N::t() -> /* qualifier */ ::N::Y::X { return {}; }
+// case trail_ret/nominated/enclosing stable ::O::N::Y::
+namespace O {
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { auto t() -> ::O::N::Y::X; }
+auto N::t() -> /* qualifier */ ::O::N::Y::X { return {}; }
+}
+// case trail_ret/same/global stable ::N::Y::
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace Y = N::Y;namespace N { auto t() -> ::N::Y::X; }
+auto N::t() -> /* qualifier */ ::N::Y::X { return {}; }
+// case trail_ret/same/enclosing stable ::O::N::Y::
+namespace O {
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace Y = N::Y;namespace N { auto t() -> ::O::N::Y::X; }
+auto N::t() -> /* qualifier */ ::O::N::Y::X { return {}; }
+}
+// case noexcept/n_only/global stable ::N::Y::
+
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { void q() noexcept(::N::Y::b); }
+void N::q() noexcept(/* qualifier */ ::N::Y::b) {}
+// case noexcept/n_only/enclosing stable ::O::N::Y::
+namespace O {
+
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { void q() noexcept(::O::N::Y::b); }
+void N::q() noexcept(/* qualifier */ ::O::N::Y::b) {}
+}
+// case noexcept/lexical/enclosing clang19,clang22,gcc16 ::O::Y::
+namespace O {
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { void q() noexcept(::O::Y::b); }
+void N::q() noexcept(/* qualifier */ ::O::Y::b) {}
+}
+// case noexcept/nominated/global stable ::N::Y::
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { void q() noexcept(::N::Y::b); }
+void N::q() noexcept(/* qualifier */ ::N::Y::b) {}
+// case noexcept/nominated/enclosing stable ::O::N::Y::
+namespace O {
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { void q() noexcept(::O::N::Y::b); }
+void N::q() noexcept(/* qualifier */ ::O::N::Y::b) {}
+}
+// case noexcept/same/global stable ::N::Y::
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace Y = N::Y;namespace N { void q() noexcept(::N::Y::b); }
+void N::q() noexcept(/* qualifier */ ::N::Y::b) {}
+// case noexcept/same/enclosing stable ::O::N::Y::
+namespace O {
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace Y = N::Y;namespace N { void q() noexcept(::O::N::Y::b); }
+void N::q() noexcept(/* qualifier */ ::O::N::Y::b) {}
+}
+// case trail_requires/n_only/global clang19,clang22 ::N::Y::
+
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { template<class T> void rq(T) requires ::N::Y::K<T>; }
+template<class T> void N::rq(T) requires /* qualifier */ ::N::Y::K<T> {} void u() { N::rq(1); }
+// case trail_requires/n_only/enclosing clang19,clang22 ::O::N::Y::
+namespace O {
+
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { template<class T> void rq(T) requires ::O::N::Y::K<T>; }
+template<class T> void N::rq(T) requires /* qualifier */ ::O::N::Y::K<T> {} void u() { N::rq(1); }
+}
+// case trail_requires/lexical/enclosing clang19,clang22,gcc16 ::O::Y::
+namespace O {
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { template<class T> void rq(T) requires ::O::Y::K<T>; }
+template<class T> void N::rq(T) requires /* qualifier */ ::O::Y::K<T> {} void u() { N::rq(1); }
+}
+// case trail_requires/nominated/global clang19,clang22 ::N::Y::
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { template<class T> void rq(T) requires ::N::Y::K<T>; }
+template<class T> void N::rq(T) requires /* qualifier */ ::N::Y::K<T> {} void u() { N::rq(1); }
+// case trail_requires/nominated/enclosing clang19,clang22 ::O::N::Y::
+namespace O {
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { template<class T> void rq(T) requires ::O::N::Y::K<T>; }
+template<class T> void N::rq(T) requires /* qualifier */ ::O::N::Y::K<T> {} void u() { N::rq(1); }
+}
+// case trail_requires/same/global clang19,clang22 ::N::Y::
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace Y = N::Y;namespace N { template<class T> void rq(T) requires ::N::Y::K<T>; }
+template<class T> void N::rq(T) requires /* qualifier */ ::N::Y::K<T> {} void u() { N::rq(1); }
+// case trail_requires/same/enclosing clang19,clang22 ::O::N::Y::
+namespace O {
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace Y = N::Y;namespace N { template<class T> void rq(T) requires ::O::N::Y::K<T>; }
+template<class T> void N::rq(T) requires /* qualifier */ ::O::N::Y::K<T> {} void u() { N::rq(1); }
+}
+// case array_bound/n_only/global stable ::N::Y::
+
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { extern int arr[::N::Y::n]; }
+int N::arr[/* qualifier */ ::N::Y::n];
+// case array_bound/n_only/enclosing stable ::O::N::Y::
+namespace O {
+
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { extern int arr[::O::N::Y::n]; }
+int N::arr[/* qualifier */ ::O::N::Y::n];
+}
+// case array_bound/lexical/enclosing clang19,clang22,gcc16 ::O::Y::
+namespace O {
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { extern int arr[::O::Y::n]; }
+int N::arr[/* qualifier */ ::O::Y::n];
+}
+// case array_bound/nominated/global stable ::N::Y::
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { extern int arr[::N::Y::n]; }
+int N::arr[/* qualifier */ ::N::Y::n];
+// case array_bound/nominated/enclosing stable ::O::N::Y::
+namespace O {
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { extern int arr[::O::N::Y::n]; }
+int N::arr[/* qualifier */ ::O::N::Y::n];
+}
+// case array_bound/same/global stable ::N::Y::
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace Y = N::Y;namespace N { extern int arr[::N::Y::n]; }
+int N::arr[/* qualifier */ ::N::Y::n];
+// case array_bound/same/enclosing stable ::O::N::Y::
+namespace O {
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace Y = N::Y;namespace N { extern int arr[::O::N::Y::n]; }
+int N::arr[/* qualifier */ ::O::N::Y::n];
+}
+// case var_init/n_only/global stable ::N::Y::
+
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { extern const int vi; }
+constexpr int N::vi = /* qualifier */ ::N::Y::n; static_assert(N::vi == 2);
+// case var_init/n_only/enclosing stable ::O::N::Y::
+namespace O {
+
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { extern const int vi; }
+constexpr int N::vi = /* qualifier */ ::O::N::Y::n; static_assert(N::vi == 2);
+}
+// case var_init/lexical/enclosing clang19,clang22,gcc16 ::O::Y::
+namespace O {
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { extern const int vi; }
+constexpr int N::vi = /* qualifier */ ::O::Y::n; static_assert(N::vi == 3);
+}
+// case var_init/nominated/global stable ::N::Y::
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { extern const int vi; }
+constexpr int N::vi = /* qualifier */ ::N::Y::n; static_assert(N::vi == 2);
+// case var_init/nominated/enclosing stable ::O::N::Y::
+namespace O {
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { extern const int vi; }
+constexpr int N::vi = /* qualifier */ ::O::N::Y::n; static_assert(N::vi == 2);
+}
+// case var_init/same/global stable ::N::Y::
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace Y = N::Y;namespace N { extern const int vi; }
+constexpr int N::vi = /* qualifier */ ::N::Y::n; static_assert(N::vi == 2);
+// case var_init/same/enclosing stable ::O::N::Y::
+namespace O {
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace Y = N::Y;namespace N { extern const int vi; }
+constexpr int N::vi = /* qualifier */ ::O::N::Y::n; static_assert(N::vi == 2);
+}
+// case static_member_init/n_only/global stable ::N::Y::
+
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { struct S5 { static const int k; }; }
+constexpr int N::S5::k = /* qualifier */ ::N::Y::n; static_assert(N::S5::k == 2);
+// case static_member_init/n_only/enclosing stable ::O::N::Y::
+namespace O {
+
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { struct S5 { static const int k; }; }
+constexpr int N::S5::k = /* qualifier */ ::O::N::Y::n; static_assert(N::S5::k == 2);
+}
+// case static_member_init/lexical/enclosing clang19,clang22,gcc16 ::O::Y::
+namespace O {
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { struct S5 { static const int k; }; }
+constexpr int N::S5::k = /* qualifier */ ::O::Y::n; static_assert(N::S5::k == 3);
+}
+// case static_member_init/nominated/global stable ::N::Y::
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { struct S5 { static const int k; }; }
+constexpr int N::S5::k = /* qualifier */ ::N::Y::n; static_assert(N::S5::k == 2);
+// case static_member_init/nominated/enclosing stable ::O::N::Y::
+namespace O {
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { struct S5 { static const int k; }; }
+constexpr int N::S5::k = /* qualifier */ ::O::N::Y::n; static_assert(N::S5::k == 2);
+}
+// case static_member_init/same/global stable ::N::Y::
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace Y = N::Y;namespace N { struct S5 { static const int k; }; }
+constexpr int N::S5::k = /* qualifier */ ::N::Y::n; static_assert(N::S5::k == 2);
+// case static_member_init/same/enclosing stable ::O::N::Y::
+namespace O {
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace Y = N::Y;namespace N { struct S5 { static const int k; }; }
+constexpr int N::S5::k = /* qualifier */ ::O::N::Y::n; static_assert(N::S5::k == 2);
+}
+// case fn_body/n_only/global stable ::N::Y::
+
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { int fb(); }
+int N::fb() { static_assert(/* qualifier */ ::N::Y::n == 2); return 0; }
+// case fn_body/n_only/enclosing stable ::O::N::Y::
+namespace O {
+
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { int fb(); }
+int N::fb() { static_assert(/* qualifier */ ::O::N::Y::n == 2); return 0; }
+}
+// case fn_body/lexical/enclosing clang19,clang22,gcc16 ::O::Y::
+namespace O {
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { int fb(); }
+int N::fb() { static_assert(/* qualifier */ ::O::Y::n == 3); return 0; }
+}
+// case fn_body/nominated/global stable ::N::Y::
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { int fb(); }
+int N::fb() { static_assert(/* qualifier */ ::N::Y::n == 2); return 0; }
+// case fn_body/nominated/enclosing stable ::O::N::Y::
+namespace O {
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { int fb(); }
+int N::fb() { static_assert(/* qualifier */ ::O::N::Y::n == 2); return 0; }
+}
+// case fn_body/same/global stable ::N::Y::
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace Y = N::Y;namespace N { int fb(); }
+int N::fb() { static_assert(/* qualifier */ ::N::Y::n == 2); return 0; }
+// case fn_body/same/enclosing stable ::O::N::Y::
+namespace O {
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace Y = N::Y;namespace N { int fb(); }
+int N::fb() { static_assert(/* qualifier */ ::O::N::Y::n == 2); return 0; }
+}
+// case ctor_init/n_only/global stable ::N::Y::
+
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { struct S6 { int i; S6(); }; }
+N::S6::S6() : i((static_cast<void>(sizeof(char[/* qualifier */ ::N::Y::n == 2 ? 1 : -1])), 0)) {}
+// case ctor_init/n_only/enclosing stable ::O::N::Y::
+namespace O {
+
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { struct S6 { int i; S6(); }; }
+N::S6::S6() : i((static_cast<void>(sizeof(char[/* qualifier */ ::O::N::Y::n == 2 ? 1 : -1])), 0)) {}
+}
+// case ctor_init/lexical/enclosing clang19,clang22,gcc16 ::O::Y::
+namespace O {
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { struct S6 { int i; S6(); }; }
+N::S6::S6() : i((static_cast<void>(sizeof(char[/* qualifier */ ::O::Y::n == 3 ? 1 : -1])), 0)) {}
+}
+// case ctor_init/nominated/global stable ::N::Y::
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { struct S6 { int i; S6(); }; }
+N::S6::S6() : i((static_cast<void>(sizeof(char[/* qualifier */ ::N::Y::n == 2 ? 1 : -1])), 0)) {}
+// case ctor_init/nominated/enclosing stable ::O::N::Y::
+namespace O {
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { struct S6 { int i; S6(); }; }
+N::S6::S6() : i((static_cast<void>(sizeof(char[/* qualifier */ ::O::N::Y::n == 2 ? 1 : -1])), 0)) {}
+}
+// case ctor_init/same/global stable ::N::Y::
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace Y = N::Y;namespace N { struct S6 { int i; S6(); }; }
+N::S6::S6() : i((static_cast<void>(sizeof(char[/* qualifier */ ::N::Y::n == 2 ? 1 : -1])), 0)) {}
+// case ctor_init/same/enclosing stable ::O::N::Y::
+namespace O {
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace Y = N::Y;namespace N { struct S6 { int i; S6(); }; }
+N::S6::S6() : i((static_cast<void>(sizeof(char[/* qualifier */ ::O::N::Y::n == 2 ? 1 : -1])), 0)) {}
+}
+// case cm_lead/n_only/global clang19,clang22,gcc16 ::N::Y::
+
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { struct S7 { ::N::Y::X r(); }; }
+/* qualifier */ ::N::Y::X N::S7::r() { return {}; }
+// case cm_lead/n_only/enclosing clang19,clang22,gcc16 ::O::N::Y::
+namespace O {
+
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { struct S7 { ::O::N::Y::X r(); }; }
+/* qualifier */ ::O::N::Y::X N::S7::r() { return {}; }
+}
+// case cm_lead/lexical/enclosing stable ::O::Y::
+namespace O {
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { struct S7 { ::O::Y::X r(); }; }
+/* qualifier */ ::O::Y::X N::S7::r() { return {}; }
+}
+// case cm_lead/nominated/global clang19,clang22,gcc16 ::N::Y::
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { struct S7 { ::N::Y::X r(); }; }
+/* qualifier */ ::N::Y::X N::S7::r() { return {}; }
+// case cm_lead/nominated/enclosing clang19,clang22,gcc16 ::O::N::Y::
+namespace O {
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { struct S7 { ::O::N::Y::X r(); }; }
+/* qualifier */ ::O::N::Y::X N::S7::r() { return {}; }
+}
+// case cm_lead/same/global stable ::N::Y::
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace Y = N::Y;namespace N { struct S7 { ::N::Y::X r(); }; }
+/* qualifier */ ::N::Y::X N::S7::r() { return {}; }
+// case cm_lead/same/enclosing stable ::O::N::Y::
+namespace O {
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace Y = N::Y;namespace N { struct S7 { ::O::N::Y::X r(); }; }
+/* qualifier */ ::O::N::Y::X N::S7::r() { return {}; }
+}
+// case cm_param/n_only/global stable ::N::Y::
+
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { struct S7 { void m(::N::Y::X); }; }
+void N::S7::m(/* qualifier */ ::N::Y::X) {}
+// case cm_param/n_only/enclosing stable ::O::N::Y::
+namespace O {
+
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { struct S7 { void m(::O::N::Y::X); }; }
+void N::S7::m(/* qualifier */ ::O::N::Y::X) {}
+}
+// case cm_param/lexical/enclosing clang19,clang22,gcc16 ::O::Y::
+namespace O {
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { struct S7 { void m(::O::Y::X); }; }
+void N::S7::m(/* qualifier */ ::O::Y::X) {}
+}
+// case cm_param/nominated/global stable ::N::Y::
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { struct S7 { void m(::N::Y::X); }; }
+void N::S7::m(/* qualifier */ ::N::Y::X) {}
+// case cm_param/nominated/enclosing stable ::O::N::Y::
+namespace O {
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { struct S7 { void m(::O::N::Y::X); }; }
+void N::S7::m(/* qualifier */ ::O::N::Y::X) {}
+}
+// case cm_param/same/global stable ::N::Y::
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace Y = N::Y;namespace N { struct S7 { void m(::N::Y::X); }; }
+void N::S7::m(/* qualifier */ ::N::Y::X) {}
+// case cm_param/same/enclosing stable ::O::N::Y::
+namespace O {
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace Y = N::Y;namespace N { struct S7 { void m(::O::N::Y::X); }; }
+void N::S7::m(/* qualifier */ ::O::N::Y::X) {}
+}
+// case cm_noexcept/n_only/global stable ::N::Y::
+
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { struct S7 { void q() noexcept(::N::Y::b); }; }
+void N::S7::q() noexcept(/* qualifier */ ::N::Y::b) {}
+// case cm_noexcept/n_only/enclosing stable ::O::N::Y::
+namespace O {
+
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { struct S7 { void q() noexcept(::O::N::Y::b); }; }
+void N::S7::q() noexcept(/* qualifier */ ::O::N::Y::b) {}
+}
+// case cm_noexcept/lexical/enclosing clang19,clang22,gcc16 ::O::Y::
+namespace O {
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { struct S7 { void q() noexcept(::O::Y::b); }; }
+void N::S7::q() noexcept(/* qualifier */ ::O::Y::b) {}
+}
+// case cm_noexcept/nominated/global stable ::N::Y::
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { struct S7 { void q() noexcept(::N::Y::b); }; }
+void N::S7::q() noexcept(/* qualifier */ ::N::Y::b) {}
+// case cm_noexcept/nominated/enclosing stable ::O::N::Y::
+namespace O {
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { struct S7 { void q() noexcept(::O::N::Y::b); }; }
+void N::S7::q() noexcept(/* qualifier */ ::O::N::Y::b) {}
+}
+// case cm_noexcept/same/global stable ::N::Y::
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace Y = N::Y;namespace N { struct S7 { void q() noexcept(::N::Y::b); }; }
+void N::S7::q() noexcept(/* qualifier */ ::N::Y::b) {}
+// case cm_noexcept/same/enclosing stable ::O::N::Y::
+namespace O {
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace Y = N::Y;namespace N { struct S7 { void q() noexcept(::O::N::Y::b); }; }
+void N::S7::q() noexcept(/* qualifier */ ::O::N::Y::b) {}
+}
+// case cm_trail/n_only/global stable ::N::Y::
+
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { struct S7 { auto t() -> ::N::Y::X; }; }
+auto N::S7::t() -> /* qualifier */ ::N::Y::X { return {}; }
+// case cm_trail/n_only/enclosing stable ::O::N::Y::
+namespace O {
+
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { struct S7 { auto t() -> ::O::N::Y::X; }; }
+auto N::S7::t() -> /* qualifier */ ::O::N::Y::X { return {}; }
+}
+// case cm_trail/lexical/enclosing clang19,clang22,gcc16 ::O::Y::
+namespace O {
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { struct S7 { auto t() -> ::O::Y::X; }; }
+auto N::S7::t() -> /* qualifier */ ::O::Y::X { return {}; }
+}
+// case cm_trail/nominated/global stable ::N::Y::
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { struct S7 { auto t() -> ::N::Y::X; }; }
+auto N::S7::t() -> /* qualifier */ ::N::Y::X { return {}; }
+// case cm_trail/nominated/enclosing stable ::O::N::Y::
+namespace O {
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { struct S7 { auto t() -> ::O::N::Y::X; }; }
+auto N::S7::t() -> /* qualifier */ ::O::N::Y::X { return {}; }
+}
+// case cm_trail/same/global stable ::N::Y::
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace Y = N::Y;namespace N { struct S7 { auto t() -> ::N::Y::X; }; }
+auto N::S7::t() -> /* qualifier */ ::N::Y::X { return {}; }
+// case cm_trail/same/enclosing stable ::O::N::Y::
+namespace O {
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace Y = N::Y;namespace N { struct S7 { auto t() -> ::O::N::Y::X; }; }
+auto N::S7::t() -> /* qualifier */ ::O::N::Y::X { return {}; }
+}
+// case ei_cls/lexical/enclosing stable ::O::Y::
+namespace O {
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { template<class T> struct EI { void m() {} }; }
+template struct N::EI</* qualifier */ ::O::Y::X>; template struct N::EI<::O::N::Y::X>;
+}
+// case ei_cls/nominated/global clang19,clang22,gcc16 ::N::Y::
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { template<class T> struct EI { void m() {} }; }
+template struct N::EI</* qualifier */ ::N::Y::X>; template struct N::EI<::Y::X>;
+// case ei_cls/nominated/enclosing clang19,clang22,gcc16 ::O::N::Y::
+namespace O {
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { template<class T> struct EI { void m() {} }; }
+template struct N::EI</* qualifier */ ::O::N::Y::X>; template struct N::EI<::O::Y::X>;
+}
+// case ei_fn/lexical/enclosing stable ::O::Y::
+namespace O {
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { template<class T> void ef() {} }
+template void N::ef</* qualifier */ ::O::Y::X>(); template void N::ef<::O::N::Y::X>();
+}
+// case ei_fn/nominated/global clang19,clang22,gcc16 ::N::Y::
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { template<class T> void ef() {} }
+template void N::ef</* qualifier */ ::N::Y::X>(); template void N::ef<::Y::X>();
+// case ei_fn/nominated/enclosing clang19,clang22,gcc16 ::O::N::Y::
+namespace O {
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { template<class T> void ef() {} }
+template void N::ef</* qualifier */ ::O::N::Y::X>(); template void N::ef<::O::Y::X>();
+}
+// case ei_op/lexical/enclosing clang19,clang22 ::O::Y::
+namespace O {
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { struct S8 {}; template<class T> bool operator>(S8, int) { return 1; } }
+template bool N::operator> </* qualifier */ ::O::Y::X>(N::S8, int); template bool N::operator> <::O::N::Y::X>(N::S8, int);
+}
+// case ei_op/nominated/global gcc16 ::N::Y::
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { struct S8 {}; template<class T> bool operator>(S8, int) { return 1; } }
+template bool N::operator> </* qualifier */ ::N::Y::X>(N::S8, int); template bool N::operator> <::Y::X>(N::S8, int);
+// case ei_op/nominated/enclosing gcc16 ::O::N::Y::
+namespace O {
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { struct S8 {}; template<class T> bool operator>(S8, int) { return 1; } }
+template bool N::operator> </* qualifier */ ::O::N::Y::X>(N::S8, int); template bool N::operator> <::O::Y::X>(N::S8, int);
+}
+// case ei_op_mem/lexical/enclosing clang19,clang22 ::O::Y::
+namespace O {
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { struct S9 { template<class T> bool operator()(int) { return 1; } }; }
+template bool N::S9::operator()</* qualifier */ ::O::Y::X>(int); template bool N::S9::operator()<::O::N::Y::X>(int);
+}
+// case ei_op_mem/nominated/global gcc16 ::N::Y::
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { struct S9 { template<class T> bool operator()(int) { return 1; } }; }
+template bool N::S9::operator()</* qualifier */ ::N::Y::X>(int); template bool N::S9::operator()<::Y::X>(int);
+// case ei_op_mem/nominated/enclosing gcc16 ::O::N::Y::
+namespace O {
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { struct S9 { template<class T> bool operator()(int) { return 1; } }; }
+template bool N::S9::operator()</* qualifier */ ::O::N::Y::X>(int); template bool N::S9::operator()<::O::Y::X>(int);
+}
+// case ei_named_mem/lexical/enclosing stable ::O::Y::
+namespace O {
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { struct S9 { template<class T> bool f(int) { return 1; } }; }
+template bool N::S9::f</* qualifier */ ::O::Y::X>(int); template bool N::S9::f<::O::N::Y::X>(int);
+}
+// case ei_named_mem/nominated/global clang19,clang22,gcc16 ::N::Y::
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { struct S9 { template<class T> bool f(int) { return 1; } }; }
+template bool N::S9::f</* qualifier */ ::N::Y::X>(int); template bool N::S9::f<::Y::X>(int);
+// case ei_named_mem/nominated/enclosing clang19,clang22,gcc16 ::O::N::Y::
+namespace O {
+namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 3; using T = long; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; }
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { struct S9 { template<class T> bool f(int) { return 1; } }; }
+template bool N::S9::f</* qualifier */ ::O::N::Y::X>(int); template bool N::S9::f<::O::Y::X>(int);
+}
+// case f_lead/n_only/friend clang19,clang22,gcc16 ::N::Y::
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace M {  }
+namespace N { ::N::Y::X fl(); }
+namespace M { class C { static bool p() { return true; } public: friend /* qualifier */ ::N::Y::X N::fl(); }; }
+
+// case f_lead/l_only/friend stable ::M::Y::
+namespace N {  }
+namespace M { namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 4; using T = short; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { ::M::Y::X fl(); }
+namespace M { class C { static bool p() { return true; } public: friend /* qualifier */ ::M::Y::X N::fl(); }; }
+
+// case f_lead/lexical/friend stable ::M::Y::
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace M { namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 4; using T = short; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { ::M::Y::X fl(); }
+namespace M { class C { static bool p() { return true; } public: friend /* qualifier */ ::M::Y::X N::fl(); }; }
+
+// case f_lead/nominated/friend clang19,clang22,gcc16 ::N::Y::
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace M { namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 4; using T = short; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { ::N::Y::X fl(); }
+namespace M { class C { static bool p() { return true; } public: friend /* qualifier */ ::N::Y::X N::fl(); }; }
+
+// case f_lead/same/friend stable ::N::Y::
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace M { namespace Y = ::N::Y; }
+namespace N { ::N::Y::X fl(); }
+namespace M { class C { static bool p() { return true; } public: friend /* qualifier */ ::N::Y::X N::fl(); }; }
+
+// case f_head_nttp/n_only/friend clang19,clang22,gcc16 ::N::Y::
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace M {  }
+namespace N { template<::N::Y::T V> void ftp(); }
+namespace M { class C { static bool p() { return true; } public: template</* qualifier */ ::N::Y::T V> friend void N::ftp(); }; }
+template<::N::Y::T V> void N::ftp() { M::C::p(); } void u() { N::ftp<1>(); }
+// case f_head_nttp/l_only/friend stable ::M::Y::
+namespace N {  }
+namespace M { namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 4; using T = short; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { template<::M::Y::T V> void ftp(); }
+namespace M { class C { static bool p() { return true; } public: template</* qualifier */ ::M::Y::T V> friend void N::ftp(); }; }
+template<::M::Y::T V> void N::ftp() { M::C::p(); } void u() { N::ftp<1>(); }
+// case f_head_nttp/lexical/friend stable ::M::Y::
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace M { namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 4; using T = short; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { template<::M::Y::T V> void ftp(); }
+namespace M { class C { static bool p() { return true; } public: template</* qualifier */ ::M::Y::T V> friend void N::ftp(); }; }
+template<::M::Y::T V> void N::ftp() { M::C::p(); } void u() { N::ftp<1>(); }
+// case f_head_nttp/nominated/friend clang19,clang22,gcc16 ::N::Y::
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace M { namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 4; using T = short; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { template<::N::Y::T V> void ftp(); }
+namespace M { class C { static bool p() { return true; } public: template</* qualifier */ ::N::Y::T V> friend void N::ftp(); }; }
+template<::N::Y::T V> void N::ftp() { M::C::p(); } void u() { N::ftp<1>(); }
+// case f_head_nttp/same/friend stable ::N::Y::
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace M { namespace Y = ::N::Y; }
+namespace N { template<::N::Y::T V> void ftp(); }
+namespace M { class C { static bool p() { return true; } public: template</* qualifier */ ::N::Y::T V> friend void N::ftp(); }; }
+template<::N::Y::T V> void N::ftp() { M::C::p(); } void u() { N::ftp<1>(); }
+// case f_param/n_only/friend clang19,clang22 ::N::Y::
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace M {  }
+namespace N { void g(::N::Y::X); }
+namespace M { class C { static bool p() { return true; } public: friend void N::g(/* qualifier */ ::N::Y::X); }; }
+
+// case f_param/l_only/friend gcc16 ::M::Y::
+namespace N {  }
+namespace M { namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 4; using T = short; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { void g(::M::Y::X); }
+namespace M { class C { static bool p() { return true; } public: friend void N::g(/* qualifier */ ::M::Y::X); }; }
+
+// case f_param/lexical/friend gcc16 ::M::Y::
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace M { namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 4; using T = short; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { void g(::M::Y::X); }
+namespace M { class C { static bool p() { return true; } public: friend void N::g(/* qualifier */ ::M::Y::X); }; }
+
+// case f_param/nominated/friend clang19,clang22 ::N::Y::
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace M { namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 4; using T = short; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { void g(::N::Y::X); }
+namespace M { class C { static bool p() { return true; } public: friend void N::g(/* qualifier */ ::N::Y::X); }; }
+
+// case f_param/same/friend stable ::N::Y::
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace M { namespace Y = ::N::Y; }
+namespace N { void g(::N::Y::X); }
+namespace M { class C { static bool p() { return true; } public: friend void N::g(/* qualifier */ ::N::Y::X); }; }
+
+// case f_trail/n_only/friend clang19,clang22 ::N::Y::
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace M {  }
+namespace N { auto ft() -> ::N::Y::X; }
+namespace M { class C { static bool p() { return true; } public: friend auto N::ft() -> /* qualifier */ ::N::Y::X; }; }
+
+// case f_trail/l_only/friend gcc16 ::M::Y::
+namespace N {  }
+namespace M { namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 4; using T = short; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { auto ft() -> ::M::Y::X; }
+namespace M { class C { static bool p() { return true; } public: friend auto N::ft() -> /* qualifier */ ::M::Y::X; }; }
+
+// case f_trail/lexical/friend gcc16 ::M::Y::
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace M { namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 4; using T = short; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { auto ft() -> ::M::Y::X; }
+namespace M { class C { static bool p() { return true; } public: friend auto N::ft() -> /* qualifier */ ::M::Y::X; }; }
+
+// case f_trail/nominated/friend clang19,clang22 ::N::Y::
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace M { namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 4; using T = short; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { auto ft() -> ::N::Y::X; }
+namespace M { class C { static bool p() { return true; } public: friend auto N::ft() -> /* qualifier */ ::N::Y::X; }; }
+
+// case f_trail/same/friend stable ::N::Y::
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace M { namespace Y = ::N::Y; }
+namespace N { auto ft() -> ::N::Y::X; }
+namespace M { class C { static bool p() { return true; } public: friend auto N::ft() -> /* qualifier */ ::N::Y::X; }; }
+
+// case f_noexcept/n_only/friend clang19,clang22 ::N::Y::
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace M {  }
+namespace N { void fq() noexcept(::N::Y::b); }
+namespace M { class C { static bool p() { return true; } public: friend void N::fq() noexcept(/* qualifier */ ::N::Y::b); }; }
+
+// case f_noexcept/l_only/friend gcc16 ::M::Y::
+namespace N {  }
+namespace M { namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 4; using T = short; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { void fq() noexcept(::M::Y::b); }
+namespace M { class C { static bool p() { return true; } public: friend void N::fq() noexcept(/* qualifier */ ::M::Y::b); }; }
+
+// case f_noexcept/lexical/friend gcc16 ::M::Y::
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace M { namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 4; using T = short; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { void fq() noexcept(::M::Y::b); }
+namespace M { class C { static bool p() { return true; } public: friend void N::fq() noexcept(/* qualifier */ ::M::Y::b); }; }
+
+// case f_noexcept/nominated/friend clang19,clang22 ::N::Y::
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace M { namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 4; using T = short; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { void fq() noexcept(::N::Y::b); }
+namespace M { class C { static bool p() { return true; } public: friend void N::fq() noexcept(/* qualifier */ ::N::Y::b); }; }
+
+// case f_noexcept/same/friend stable ::N::Y::
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace M { namespace Y = ::N::Y; }
+namespace N { void fq() noexcept(::N::Y::b); }
+namespace M { class C { static bool p() { return true; } public: friend void N::fq() noexcept(/* qualifier */ ::N::Y::b); }; }
+
+// case f_requires/n_only/friend clang19,clang22 ::N::Y::
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace M {  }
+namespace N { template<class T> void fr(T) requires ::N::Y::K<T>; }
+namespace M { class C { static bool p() { return true; } public: template<class T> friend void N::fr(T) requires /* qualifier */ ::N::Y::K<T>; }; }
+template<class T> void N::fr(T) requires ::N::Y::K<T> { M::C::p(); } void u() { N::fr(1); }
+// case f_requires/l_only/friend gcc16 ::M::Y::
+namespace N {  }
+namespace M { namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 4; using T = short; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { template<class T> void fr(T) requires ::M::Y::K<T>; }
+namespace M { class C { static bool p() { return true; } public: template<class T> friend void N::fr(T) requires /* qualifier */ ::M::Y::K<T>; }; }
+template<class T> void N::fr(T) requires ::M::Y::K<T> { M::C::p(); } void u() { N::fr(1); }
+// case f_requires/lexical/friend gcc16 ::M::Y::
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace M { namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 4; using T = short; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { template<class T> void fr(T) requires ::M::Y::K<T>; }
+namespace M { class C { static bool p() { return true; } public: template<class T> friend void N::fr(T) requires /* qualifier */ ::M::Y::K<T>; }; }
+template<class T> void N::fr(T) requires ::M::Y::K<T> { M::C::p(); } void u() { N::fr(1); }
+// case f_requires/nominated/friend clang19,clang22 ::N::Y::
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace M { namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 4; using T = short; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { template<class T> void fr(T) requires ::N::Y::K<T>; }
+namespace M { class C { static bool p() { return true; } public: template<class T> friend void N::fr(T) requires /* qualifier */ ::N::Y::K<T>; }; }
+template<class T> void N::fr(T) requires ::N::Y::K<T> { M::C::p(); } void u() { N::fr(1); }
+// case f_requires/same/friend stable ::N::Y::
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace M { namespace Y = ::N::Y; }
+namespace N { template<class T> void fr(T) requires ::N::Y::K<T>; }
+namespace M { class C { static bool p() { return true; } public: template<class T> friend void N::fr(T) requires /* qualifier */ ::N::Y::K<T>; }; }
+template<class T> void N::fr(T) requires ::N::Y::K<T> { M::C::p(); } void u() { N::fr(1); }
+// case f_targ/n_only/friend clang19,clang22,gcc16 ::N::Y::
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace M {  }
+namespace N { template<class T> void fh(T); }
+namespace M { class C { static bool p() { return true; } public: friend void N::fh</* qualifier */ ::N::Y::X>(::N::Y::X); }; }
+
+// case f_targ/l_only/friend stable ::M::Y::
+namespace N {  }
+namespace M { namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 4; using T = short; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { template<class T> void fh(T); }
+namespace M { class C { static bool p() { return true; } public: friend void N::fh</* qualifier */ ::M::Y::X>(::M::Y::X); }; }
+
+// case f_targ/lexical/friend stable ::M::Y::
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace M { namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 4; using T = short; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { template<class T> void fh(T); }
+namespace M { class C { static bool p() { return true; } public: friend void N::fh</* qualifier */ ::M::Y::X>(::M::Y::X); }; }
+
+// case f_targ/nominated/friend clang19,clang22,gcc16 ::N::Y::
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace M { namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 4; using T = short; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { template<class T> void fh(T); }
+namespace M { class C { static bool p() { return true; } public: friend void N::fh</* qualifier */ ::N::Y::X>(::N::Y::X); }; }
+
+// case f_targ/same/friend stable ::N::Y::
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace M { namespace Y = ::N::Y; }
+namespace N { template<class T> void fh(T); }
+namespace M { class C { static bool p() { return true; } public: friend void N::fh</* qualifier */ ::N::Y::X>(::N::Y::X); }; }
+
+// case f_op_targ/n_only/friend clang19,clang22,gcc16 ::N::Y::
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace M {  }
+namespace N { struct S8 {}; template<class T> bool operator<=(S8, int); }
+namespace M { class C { static bool p() { return true; } public: friend bool N::operator<= </* qualifier */ ::N::Y::X>(N::S8, int); }; }
+template<class T> bool N::operator<=(S8, int) { return M::C::p(); } template bool N::operator<= <::N::Y::X>(N::S8, int);
+// case f_op_targ/l_only/friend stable ::M::Y::
+namespace N {  }
+namespace M { namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 4; using T = short; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { struct S8 {}; template<class T> bool operator<=(S8, int); }
+namespace M { class C { static bool p() { return true; } public: friend bool N::operator<= </* qualifier */ ::M::Y::X>(N::S8, int); }; }
+template<class T> bool N::operator<=(S8, int) { return M::C::p(); } template bool N::operator<= <::M::Y::X>(N::S8, int);
+// case f_op_targ/lexical/friend stable ::M::Y::
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace M { namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 4; using T = short; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { struct S8 {}; template<class T> bool operator<=(S8, int); }
+namespace M { class C { static bool p() { return true; } public: friend bool N::operator<= </* qualifier */ ::M::Y::X>(N::S8, int); }; }
+template<class T> bool N::operator<=(S8, int) { return M::C::p(); } template bool N::operator<= <::M::Y::X>(N::S8, int);
+// case f_op_targ/nominated/friend clang19,clang22,gcc16 ::N::Y::
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace M { namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 4; using T = short; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { struct S8 {}; template<class T> bool operator<=(S8, int); }
+namespace M { class C { static bool p() { return true; } public: friend bool N::operator<= </* qualifier */ ::N::Y::X>(N::S8, int); }; }
+template<class T> bool N::operator<=(S8, int) { return M::C::p(); } template bool N::operator<= <::N::Y::X>(N::S8, int);
+// case f_op_targ/same/friend stable ::N::Y::
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace M { namespace Y = ::N::Y; }
+namespace N { struct S8 {}; template<class T> bool operator<=(S8, int); }
+namespace M { class C { static bool p() { return true; } public: friend bool N::operator<= </* qualifier */ ::N::Y::X>(N::S8, int); }; }
+template<class T> bool N::operator<=(S8, int) { return M::C::p(); } template bool N::operator<= <::N::Y::X>(N::S8, int);
+// case fc_param/n_only/friend stable ::N::Y::
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace M {  }
+namespace N { struct S9 { void m(::N::Y::X); }; }
+namespace M { class C { static bool p() { return true; } public: friend void N::S9::m(/* qualifier */ ::N::Y::X); }; }
+
+// case fc_param/l_only/friend gcc16 ::M::Y::
+namespace N {  }
+namespace M { namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 4; using T = short; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { struct S9 { void m(::M::Y::X); }; }
+namespace M { class C { static bool p() { return true; } public: friend void N::S9::m(/* qualifier */ ::M::Y::X); }; }
+
+// case fc_param/lexical/friend clang19,clang22,gcc16 ::M::Y::
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace M { namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 4; using T = short; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { struct S9 { void m(::M::Y::X); }; }
+namespace M { class C { static bool p() { return true; } public: friend void N::S9::m(/* qualifier */ ::M::Y::X); }; }
+
+// case fc_param/nominated/friend stable ::N::Y::
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace M { namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 4; using T = short; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { struct S9 { void m(::N::Y::X); }; }
+namespace M { class C { static bool p() { return true; } public: friend void N::S9::m(/* qualifier */ ::N::Y::X); }; }
+
+// case fc_param/same/friend stable ::N::Y::
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace M { namespace Y = ::N::Y; }
+namespace N { struct S9 { void m(::N::Y::X); }; }
+namespace M { class C { static bool p() { return true; } public: friend void N::S9::m(/* qualifier */ ::N::Y::X); }; }
+
+// case fc_trail/n_only/friend stable ::N::Y::
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace M {  }
+namespace N { struct S9 { auto t() -> ::N::Y::X; }; }
+namespace M { class C { static bool p() { return true; } public: friend auto N::S9::t() -> /* qualifier */ ::N::Y::X; }; }
+
+// case fc_trail/l_only/friend gcc16 ::M::Y::
+namespace N {  }
+namespace M { namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 4; using T = short; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { struct S9 { auto t() -> ::M::Y::X; }; }
+namespace M { class C { static bool p() { return true; } public: friend auto N::S9::t() -> /* qualifier */ ::M::Y::X; }; }
+
+// case fc_trail/lexical/friend clang19,clang22,gcc16 ::M::Y::
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace M { namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 4; using T = short; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { struct S9 { auto t() -> ::M::Y::X; }; }
+namespace M { class C { static bool p() { return true; } public: friend auto N::S9::t() -> /* qualifier */ ::M::Y::X; }; }
+
+// case fc_trail/nominated/friend stable ::N::Y::
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace M { namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 4; using T = short; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { struct S9 { auto t() -> ::N::Y::X; }; }
+namespace M { class C { static bool p() { return true; } public: friend auto N::S9::t() -> /* qualifier */ ::N::Y::X; }; }
+
+// case fc_trail/same/friend stable ::N::Y::
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace M { namespace Y = ::N::Y; }
+namespace N { struct S9 { auto t() -> ::N::Y::X; }; }
+namespace M { class C { static bool p() { return true; } public: friend auto N::S9::t() -> /* qualifier */ ::N::Y::X; }; }
+
+// case fc_noexcept/n_only/friend clang19,clang22 ::N::Y::
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace M {  }
+namespace N { struct S9 { void q() noexcept(::N::Y::b); }; }
+namespace M { class C { static bool p() { return true; } public: friend void N::S9::q() noexcept(/* qualifier */ ::N::Y::b); }; }
+void N::S9::q() noexcept(::N::Y::b) { M::C::p(); }
+// case fc_noexcept/l_only/friend gcc16 ::M::Y::
+namespace N {  }
+namespace M { namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 4; using T = short; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { struct S9 { void q() noexcept(::M::Y::b); }; }
+namespace M { class C { static bool p() { return true; } public: friend void N::S9::q() noexcept(/* qualifier */ ::M::Y::b); }; }
+void N::S9::q() noexcept(::M::Y::b) { M::C::p(); }
+// case fc_noexcept/lexical/friend stable ::M::Y::
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace M { namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 4; using T = short; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { struct S9 { void q() noexcept(::M::Y::b); }; }
+namespace M { class C { static bool p() { return true; } public: friend void N::S9::q() noexcept(/* qualifier */ ::M::Y::b); }; }
+void N::S9::q() noexcept(::M::Y::b) { M::C::p(); }
+// case fc_noexcept/nominated/friend clang19,clang22 ::N::Y::
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace M { namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 4; using T = short; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { struct S9 { void q() noexcept(::N::Y::b); }; }
+namespace M { class C { static bool p() { return true; } public: friend void N::S9::q() noexcept(/* qualifier */ ::N::Y::b); }; }
+void N::S9::q() noexcept(::N::Y::b) { M::C::p(); }
+// case fc_noexcept/same/friend stable ::N::Y::
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace M { namespace Y = ::N::Y; }
+namespace N { struct S9 { void q() noexcept(::N::Y::b); }; }
+namespace M { class C { static bool p() { return true; } public: friend void N::S9::q() noexcept(/* qualifier */ ::N::Y::b); }; }
+void N::S9::q() noexcept(::N::Y::b) { M::C::p(); }
+// case fc_conv/n_only/friend stable ::N::Y::
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace M {  }
+namespace N { struct S9 { operator ::N::Y::X(); }; }
+namespace M { class C { static bool p() { return true; } public: friend N::S9::operator /* qualifier */ ::N::Y::X(); }; }
+N::S9::operator ::N::Y::X() { M::C::p(); return {}; }
+// case fc_conv/l_only/friend gcc16 ::M::Y::
+namespace N {  }
+namespace M { namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 4; using T = short; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { struct S9 { operator ::M::Y::X(); }; }
+namespace M { class C { static bool p() { return true; } public: friend N::S9::operator /* qualifier */ ::M::Y::X(); }; }
+N::S9::operator ::M::Y::X() { M::C::p(); return {}; }
+// case fc_conv/lexical/friend clang19,clang22,gcc16 ::M::Y::
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace M { namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 4; using T = short; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { struct S9 { operator ::M::Y::X(); }; }
+namespace M { class C { static bool p() { return true; } public: friend N::S9::operator /* qualifier */ ::M::Y::X(); }; }
+N::S9::operator ::M::Y::X() { M::C::p(); return {}; }
+// case fc_conv/nominated/friend stable ::N::Y::
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace M { namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 4; using T = short; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { struct S9 { operator ::N::Y::X(); }; }
+namespace M { class C { static bool p() { return true; } public: friend N::S9::operator /* qualifier */ ::N::Y::X(); }; }
+N::S9::operator ::N::Y::X() { M::C::p(); return {}; }
+// case fc_conv/same/friend stable ::N::Y::
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace M { namespace Y = ::N::Y; }
+namespace N { struct S9 { operator ::N::Y::X(); }; }
+namespace M { class C { static bool p() { return true; } public: friend N::S9::operator /* qualifier */ ::N::Y::X(); }; }
+N::S9::operator ::N::Y::X() { M::C::p(); return {}; }
+// case fc_lead/n_only/friend clang19,clang22,gcc16 ::N::Y::
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace M {  }
+namespace N { struct S9 { ::N::Y::X r(); }; }
+namespace M { class C { static bool p() { return true; } public: friend /* qualifier */ ::N::Y::X N::S9::r(); }; }
+
+// case fc_lead/l_only/friend stable ::M::Y::
+namespace N {  }
+namespace M { namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 4; using T = short; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { struct S9 { ::M::Y::X r(); }; }
+namespace M { class C { static bool p() { return true; } public: friend /* qualifier */ ::M::Y::X N::S9::r(); }; }
+
+// case fc_lead/lexical/friend stable ::M::Y::
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace M { namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 4; using T = short; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { struct S9 { ::M::Y::X r(); }; }
+namespace M { class C { static bool p() { return true; } public: friend /* qualifier */ ::M::Y::X N::S9::r(); }; }
+
+// case fc_lead/nominated/friend clang19,clang22,gcc16 ::N::Y::
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace M { namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 4; using T = short; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { struct S9 { ::N::Y::X r(); }; }
+namespace M { class C { static bool p() { return true; } public: friend /* qualifier */ ::N::Y::X N::S9::r(); }; }
+
+// case fc_lead/same/friend stable ::N::Y::
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace M { namespace Y = ::N::Y; }
+namespace N { struct S9 { ::N::Y::X r(); }; }
+namespace M { class C { static bool p() { return true; } public: friend /* qualifier */ ::N::Y::X N::S9::r(); }; }
+
+// case fc_requires/n_only/friend stable ::N::Y::
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace M {  }
+namespace N { struct S9 { template<class T> void r(T) requires ::N::Y::K<T>; }; }
+namespace M { class C { static bool p() { return true; } public: template<class T> friend void N::S9::r(T) requires /* qualifier */ ::N::Y::K<T>; }; }
+template<class T> void N::S9::r(T) requires ::N::Y::K<T> { M::C::p(); } void u() { N::S9().r(1); }
+// case fc_requires/l_only/friend gcc16 ::M::Y::
+namespace N {  }
+namespace M { namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 4; using T = short; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { struct S9 { template<class T> void r(T) requires ::M::Y::K<T>; }; }
+namespace M { class C { static bool p() { return true; } public: template<class T> friend void N::S9::r(T) requires /* qualifier */ ::M::Y::K<T>; }; }
+template<class T> void N::S9::r(T) requires ::M::Y::K<T> { M::C::p(); } void u() { N::S9().r(1); }
+// case fc_requires/lexical/friend clang19,clang22,gcc16 ::M::Y::
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace M { namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 4; using T = short; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { struct S9 { template<class T> void r(T) requires ::M::Y::K<T>; }; }
+namespace M { class C { static bool p() { return true; } public: template<class T> friend void N::S9::r(T) requires /* qualifier */ ::M::Y::K<T>; }; }
+template<class T> void N::S9::r(T) requires ::M::Y::K<T> { M::C::p(); } void u() { N::S9().r(1); }
+// case fc_requires/nominated/friend stable ::N::Y::
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace M { namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 4; using T = short; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { struct S9 { template<class T> void r(T) requires ::N::Y::K<T>; }; }
+namespace M { class C { static bool p() { return true; } public: template<class T> friend void N::S9::r(T) requires /* qualifier */ ::N::Y::K<T>; }; }
+template<class T> void N::S9::r(T) requires ::N::Y::K<T> { M::C::p(); } void u() { N::S9().r(1); }
+// case fc_requires/same/friend stable ::N::Y::
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace M { namespace Y = ::N::Y; }
+namespace N { struct S9 { template<class T> void r(T) requires ::N::Y::K<T>; }; }
+namespace M { class C { static bool p() { return true; } public: template<class T> friend void N::S9::r(T) requires /* qualifier */ ::N::Y::K<T>; }; }
+template<class T> void N::S9::r(T) requires ::N::Y::K<T> { M::C::p(); } void u() { N::S9().r(1); }
+// case fc_targ/n_only/friend clang19,clang22,gcc16 ::N::Y::
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace M {  }
+namespace N { struct S9 { template<class T> void h(T); }; }
+namespace M { class C { static bool p() { return true; } public: friend void N::S9::h</* qualifier */ ::N::Y::X>(::N::Y::X); }; }
+
+// case fc_targ/l_only/friend stable ::M::Y::
+namespace N {  }
+namespace M { namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 4; using T = short; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { struct S9 { template<class T> void h(T); }; }
+namespace M { class C { static bool p() { return true; } public: friend void N::S9::h</* qualifier */ ::M::Y::X>(::M::Y::X); }; }
+
+// case fc_targ/lexical/friend stable ::M::Y::
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace M { namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 4; using T = short; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { struct S9 { template<class T> void h(T); }; }
+namespace M { class C { static bool p() { return true; } public: friend void N::S9::h</* qualifier */ ::M::Y::X>(::M::Y::X); }; }
+
+// case fc_targ/nominated/friend clang19,clang22,gcc16 ::N::Y::
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace M { namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 4; using T = short; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { struct S9 { template<class T> void h(T); }; }
+namespace M { class C { static bool p() { return true; } public: friend void N::S9::h</* qualifier */ ::N::Y::X>(::N::Y::X); }; }
+
+// case fc_targ/same/friend stable ::N::Y::
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace M { namespace Y = ::N::Y; }
+namespace N { struct S9 { template<class T> void h(T); }; }
+namespace M { class C { static bool p() { return true; } public: friend void N::S9::h</* qualifier */ ::N::Y::X>(::N::Y::X); }; }
+
+// case fc_op_targ/n_only/friend gcc16 ::N::Y::
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace M {  }
+namespace N { struct S9 { template<class T> bool operator()(int); }; }
+namespace M { class C { static bool p() { return true; } public: friend bool N::S9::operator()</* qualifier */ ::N::Y::X>(int); }; }
+template<class T> bool N::S9::operator()(int) { return M::C::p(); } template bool N::S9::operator()<::N::Y::X>(int);
+// case fc_op_targ/l_only/friend stable ::M::Y::
+namespace N {  }
+namespace M { namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 4; using T = short; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { struct S9 { template<class T> bool operator()(int); }; }
+namespace M { class C { static bool p() { return true; } public: friend bool N::S9::operator()</* qualifier */ ::M::Y::X>(int); }; }
+template<class T> bool N::S9::operator()(int) { return M::C::p(); } template bool N::S9::operator()<::M::Y::X>(int);
+// case fc_op_targ/lexical/friend clang19,clang22 ::M::Y::
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace M { namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 4; using T = short; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { struct S9 { template<class T> bool operator()(int); }; }
+namespace M { class C { static bool p() { return true; } public: friend bool N::S9::operator()</* qualifier */ ::M::Y::X>(int); }; }
+template<class T> bool N::S9::operator()(int) { return M::C::p(); } template bool N::S9::operator()<::M::Y::X>(int);
+// case fc_op_targ/nominated/friend gcc16 ::N::Y::
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace M { namespace Y { struct X {}; constexpr bool b = false; constexpr int n = 4; using T = short; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace N { struct S9 { template<class T> bool operator()(int); }; }
+namespace M { class C { static bool p() { return true; } public: friend bool N::S9::operator()</* qualifier */ ::N::Y::X>(int); }; }
+template<class T> bool N::S9::operator()(int) { return M::C::p(); } template bool N::S9::operator()<::N::Y::X>(int);
+// case fc_op_targ/same/friend stable ::N::Y::
+namespace N { namespace Y { struct X {}; constexpr bool b = true; constexpr int n = 2; using T = int; template<class> struct W {}; template<class U> concept K = sizeof(U) > 0; } }
+namespace M { namespace Y = ::N::Y; }
+namespace N { struct S9 { template<class T> bool operator()(int); }; }
+namespace M { class C { static bool p() { return true; } public: friend bool N::S9::operator()</* qualifier */ ::N::Y::X>(int); }; }
+template<class T> bool N::S9::operator()(int) { return M::C::p(); } template bool N::S9::operator()<::N::Y::X>(int);

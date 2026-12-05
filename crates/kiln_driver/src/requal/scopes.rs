@@ -1,0 +1,326 @@
+//! Lookup scopes of one written declaration occurrence (spec/ast.md §4.3.1).
+
+use std::collections::HashMap;
+
+use kiln_ast::decl::{DeclKind, FriendKind, FriendTarget};
+use kiln_ast::decl_extents::DeclExtent;
+use kiln_ast::decl_order::tu_cmp;
+use kiln_ast::exact_map::is_before_in_tu;
+use kiln_ast::names::{DeclName, DeclNameKind};
+use kiln_ast::types::{ExcSpec, Nns};
+use kiln_ast::written_refs::{QualLink, REF_DEPENDENT, WrittenRef};
+use kiln_ast::{Ast, DeclId};
+use kiln_source::symbol::Symbol;
+use kiln_source::{Loc, SourceManager, Span};
+
+use super::position::{Positions, contains};
+use super::{RequalReason, RequalSession, lexical_opening};
+
+/// Lookup of an unrooted spelling must agree in all applicable scopes.
+pub(super) struct ScopeSet {
+    pub(super) first: DeclId,
+    second: Option<DeclId>,
+}
+
+impl ScopeSet {
+    pub(super) fn iter(&self) -> impl Iterator<Item = DeclId> {
+        std::iter::once(self.first).chain(self.second)
+    }
+
+    fn one(first: DeclId) -> Self {
+        Self { first, second: None }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Frame {
+    owner: DeclId,
+    extent: DeclExtent,
+    friend: bool,
+    has_declarative_row: bool,
+    declarator: DeclId,
+    nominated: Option<DeclId>,
+    exception: Option<Span>,
+}
+
+#[derive(Clone, Copy)]
+enum ScopeRule {
+    Lexical,
+    Nominated,
+    Both,
+}
+
+impl Frame {
+    fn new(
+        ast: &Ast,
+        sm: &SourceManager,
+        owner: DeclId,
+        extent: DeclExtent,
+        qualifier: Option<QualLink>,
+    ) -> Self {
+        let decl = ast.decls.get(owner);
+        let friend = decl.kind() == DeclKind::Friend || decl.misc().friend() != FriendKind::None;
+        let declarator = if decl.kind() == DeclKind::Friend {
+            match ast.decls.friend_target(owner) {
+                FriendTarget::Decl(d) => d,
+                FriendTarget::Type { .. } => owner,
+            }
+        } else {
+            owner
+        };
+        let nominated = decl_scope(ast, sm, owner, extent, qualifier);
+        let exception = (friend && nominated.is_some_and(|d| is_class(ast, d)))
+            .then(|| exception_operand(ast, sm, owner, declarator, extent))
+            .flatten();
+        Self {
+            owner,
+            extent,
+            friend,
+            has_declarative_row: qualifier.is_some(),
+            declarator,
+            nominated,
+            exception,
+        }
+    }
+
+    fn lookup_rule(self, ast: &Ast, sm: &SourceManager, at: Loc) -> ScopeRule {
+        let name = self.extent.name;
+        if is_before_in_tu(sm, at, name.lo) {
+            return ScopeRule::Lexical;
+        }
+        let class = self.nominated.is_some_and(|d| is_class(ast, d));
+        let namespace = self.nominated.is_some() && !class;
+        if contains(sm, name, at) {
+            return match ast.decls.get(self.declarator).name().kind() {
+                DeclNameKind::Conversion => ScopeRule::Nominated,
+                DeclNameKind::Operator if self.friend && namespace => ScopeRule::Lexical,
+                DeclNameKind::Operator => ScopeRule::Both,
+                _ => ScopeRule::Lexical,
+            };
+        }
+        if ast.decls.get(self.owner).kind() == DeclKind::Enum {
+            return ScopeRule::Lexical;
+        }
+        if !self.friend {
+            return ScopeRule::Nominated;
+        }
+        if class && !self.exception.is_some_and(|span| contains(sm, span, at)) {
+            ScopeRule::Nominated
+        } else {
+            ScopeRule::Both
+        }
+    }
+}
+
+/// The end of the written declarator qualifier, with aliases resolved and
+/// concrete class template-ids kept as their specialization. An explicit
+/// instantiation can have a different qualifier from the entity it names.
+fn decl_scope(
+    ast: &Ast,
+    sm: &SourceManager,
+    d: DeclId,
+    extent: DeclExtent,
+    written: Option<QualLink>,
+) -> Option<DeclId> {
+    let prefix = Span::new(extent.full.lo, extent.name.lo);
+    let qualifier = ast
+        .explicit_inst_qualifiers(d)
+        .find(|&(at, _)| contains(sm, prefix, sm.expansion_loc(at)))
+        .map_or_else(|| ast.decl_qualifier(d), |(_, nns)| nns);
+    if let Some(qualifier) = qualifier {
+        return match ast.types.nns_view(qualifier) {
+            Nns::Global => Some(ast.tu),
+            Nns::Namespace { ns, .. } | Nns::NamespaceAlias { ns, .. } => Some(ns),
+            Nns::Type { ty, .. } => ast.types.as_record(ty),
+            Nns::Identifier { .. } | Nns::Splice(_) => None,
+        };
+    }
+    // Some dependent friends carry only the written qualifier row. A
+    // template-id needs its actual type above, because its Nns row can
+    // name the primary even when its written arguments select a specialization.
+    match written? {
+        QualLink::Global => Some(ast.tu),
+        QualLink::Entry(id) => {
+            let refs = &ast.written_refs;
+            let row = refs.get(id);
+            if row.flags & REF_DEPENDENT != 0 || refs.template_args(id).is_some() {
+                return None;
+            }
+            let entity = ast.resolve_alias(row.entity?);
+            let node = ast.decls.get(entity);
+            match node.kind() {
+                DeclKind::Namespace => Some(entity),
+                _ => ast.types.as_record(node.ty()?),
+            }
+        }
+        QualLink::None | QualLink::Specifier => None,
+    }
+}
+
+fn is_class(ast: &Ast, d: DeclId) -> bool {
+    ast.decls.record(d).is_some()
+}
+
+fn exception_operand(
+    ast: &Ast,
+    sm: &SourceManager,
+    owner: DeclId,
+    target: DeclId,
+    extent: DeclExtent,
+) -> Option<Span> {
+    let target = ast.template_info(target).and_then(|info| info.pattern).unwrap_or(target);
+    ast.decls
+        .written_decl_type(owner)
+        .into_iter()
+        .chain(ast.decls.get(target).ty())
+        .filter_map(|ty| ast.types.proto_of(ast.types.desugar_top(ty).ty()))
+        .find_map(|proto| {
+            let ExcSpec::NoexceptExpr { expr, .. } = ast.types.exc_spec(proto) else { return None };
+            let end = sm.expansion_loc(ast.end_loc(expr));
+            contains(sm, Span::new(extent.name.hi, extent.own.hi), end)
+                .then(|| Span::new(ast.begin_loc(expr), end.with_offset(1)))
+        })
+}
+
+/// The innermost qualified frame applies only to its own header.
+/// Its body retains the context recorded by its name's parser.
+pub(super) fn scope_set(
+    session: &RequalSession<'_, '_>,
+    row: &WrittenRef,
+    declared_head: Option<DeclId>,
+    at: Loc,
+    both_rooted: bool,
+    unrooted_leaders: &[Option<Symbol>],
+) -> Result<ScopeSet, RequalReason> {
+    use RequalReason as R;
+    let ast = session.ast;
+    let sm = session.sm;
+    let enclosing = row.enclosing.unwrap_or(ast.tu);
+    let frames = session.qualified_frames.get_or_init(|| {
+        let refs = &ast.written_refs;
+        let qualifiers: HashMap<_, _> = refs
+            .iter()
+            .filter_map(|(id, row)| {
+                let qualifier = row.qualifier.link();
+                (qualifier != QualLink::None)
+                    .then(|| refs.declared(id).map(|d| ((d, row.range.lo), qualifier)))
+                    .flatten()
+            })
+            .collect();
+        Positions::new(
+            sm,
+            ast.decl_extents.iter().filter(|(_, e)| e.qual.is_valid()).map(|(d, e)| {
+                let qualifier = qualifiers.get(&(d, e.name.lo)).copied();
+                (e.full, Frame::new(ast, sm, d, *e, qualifier))
+            }),
+        )
+    });
+    let frame = frames
+        .at(sm, at)
+        .filter(|&(_, f)| {
+            !f.extent.specs_end.is_valid()
+                || is_before_in_tu(sm, at, f.extent.specs_end)
+                || contains(sm, f.extent.own, at)
+        })
+        .max_by(|(a, left), (b, right)| {
+            tu_cmp(sm, a.lo, b.lo)
+                .then_with(|| tu_cmp(sm, b.hi, a.hi))
+                // A friend specialization can give both the Friend node
+                // and its target the same extent. Its declarative row
+                // marks the node for this written occurrence.
+                .then_with(|| left.has_declarative_row.cmp(&right.has_declarative_row))
+        });
+    let Some((_, frame)) = frame else {
+        if let Some(owner) = declared_head {
+            let extent =
+                ast.decl_extents.rows_of(owner).find(|e| contains(sm, e.name, row.range.lo));
+            return extent
+                .map_or_else(
+                    || ast.decls.lexical_ctx(owner).ok_or(R::NoEvidence),
+                    |e| lexical_opening(session, sm.expansion_loc(e.full.lo)),
+                )
+                .map(ScopeSet::one);
+        }
+        return Ok(ScopeSet::one(enclosing));
+    };
+    let extent = frame.extent;
+    if extent.body.is_valid() && contains(sm, extent.body, at) {
+        return Ok(ScopeSet::one(enclosing));
+    }
+    if !extent.name.is_valid() {
+        return Err(R::NoEvidence);
+    }
+    let lexical = || {
+        // The written opening does not include the function template's
+        // parameters. They can still shadow a name in the declarator.
+        if has_parameter_shadow(ast, frame.declarator, unrooted_leaders, false) {
+            return Err(R::NoEvidence);
+        }
+        if frame.friend {
+            return ast.decls.lexical_ctx(frame.owner).ok_or(R::NoEvidence);
+        }
+        lexical_opening(session, sm.expansion_loc(extent.full.lo))
+    };
+    // Rooted lookup does not need a nominated class scope. Still use
+    // the written scope when checking ownership of a declarative head.
+    if both_rooted {
+        return if declared_head.is_some() {
+            lexical().map(ScopeSet::one)
+        } else {
+            Ok(ScopeSet::one(enclosing))
+        };
+    }
+    let nominated = || {
+        let target = frame.nominated.ok_or(R::NoEvidence)?;
+        if scope_reaches(ast, enclosing, target) {
+            return Ok(enclosing);
+        }
+        if has_parameter_shadow(ast, frame.declarator, unrooted_leaders, true) {
+            return Err(R::NoEvidence);
+        }
+        Ok(target)
+    };
+    match frame.lookup_rule(ast, sm, at) {
+        ScopeRule::Lexical => Ok(ScopeSet::one(lexical()?)),
+        ScopeRule::Nominated => Ok(ScopeSet::one(nominated()?)),
+        ScopeRule::Both => {
+            let first = lexical()?;
+            let second = nominated()?;
+            Ok(ScopeSet { first, second: (second != first).then_some(second) })
+        }
+    }
+}
+
+fn scope_reaches(ast: &Ast, mut context: DeclId, target: DeclId) -> bool {
+    let target = ast.first(target);
+    for _ in 0..64 {
+        if ast.first(context) == target {
+            return true;
+        }
+        let Some(parent) = ast.decls.get(context).ctx() else { return false };
+        context = parent;
+    }
+    false
+}
+
+fn has_parameter_shadow(
+    ast: &Ast,
+    decl: DeclId,
+    leaders: &[Option<Symbol>],
+    include_function_params: bool,
+) -> bool {
+    let matches = |d: DeclId| {
+        leaders.iter().flatten().any(|&s| ast.decls.get(d).name() == DeclName::ident(s))
+    };
+    let template = ast.described_template(decl).unwrap_or(decl);
+    if let Some(info) = ast.template_info(template)
+        && ast.lists.iter::<DeclId>(ast.templates.param_list(info.params).params).any(matches)
+    {
+        return true;
+    }
+    if !include_function_params {
+        return false;
+    }
+    let function = ast.template_info(decl).and_then(|info| info.pattern).unwrap_or(decl);
+    ast.decls.function(function).is_some_and(|f| ast.lists.iter::<DeclId>(f.params).any(matches))
+}

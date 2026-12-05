@@ -57,21 +57,24 @@ fn options() -> FrontEndOptions {
     opts
 }
 
-fn parse(src: &str, check: impl FnOnce(&FrontEnd<'_, '_>, &Path, &[String]) + Send) {
+fn parse<T: Send>(
+    src: &str,
+    check: impl FnOnce(&FrontEnd<'_, '_>, &Path, &[String]) -> T + Send,
+) -> T {
     let scratch = Scratch::new();
     let path = scratch.write("test.cpp", src);
-    parse_at(&path, src, check);
+    parse_at(&path, src, check)
 }
 
-fn parse_at(
+fn parse_at<T: Send>(
     path: &Path,
     src: &str,
-    check: impl FnOnce(&FrontEnd<'_, '_>, &Path, &[String]) + Send,
-) {
+    check: impl FnOnce(&FrontEnd<'_, '_>, &Path, &[String]) -> T + Send,
+) -> T {
     let args = ["-std=c++20", "-fsyntax-only", path.to_str().unwrap()].map(str::to_owned);
     let report = run_front_end("kiln++", &args, options(), |fe| check(fe, path, &args)).unwrap();
     assert_eq!(report.errors, 0, "{:?}\n{src}", report.first_error);
-    assert!(report.value.is_some(), "no translation unit");
+    report.value.expect("no translation unit")
 }
 
 fn assert_rejected(src: &str) {
@@ -2180,5 +2183,141 @@ fn the_lexical_namespace_must_enclose_the_qualified_declaration_target() {
             respell_admissible(&session, r, 2, target, true),
             Err(RequalReason::QualifierUnstable)
         );
+    });
+}
+
+/// The matrix starts from a spelling accepted by Clang 19, Clang 22 and
+/// GCC 16. The generated expectations compare the shortened spelling's
+/// compilation and defined symbols with its original on each compiler.
+#[test]
+fn generated_declarator_scope_matrix() {
+    let cases = include_str!("ns_requal/scope-matrix.txt");
+    let mut accepted = 0;
+    let mut conservative = std::collections::BTreeMap::new();
+    let mut unsound = Vec::new();
+    let mut disagreed = Vec::new();
+    for case in cases.split("// case ").skip(1) {
+        let (info, src) = case.split_once('\n').unwrap();
+        let mut parts = info.split_whitespace();
+        let label = parts.next().unwrap();
+        let verdict = parts.next().unwrap();
+        let qualifier = parts.next().unwrap();
+        let marker = "/* qualifier */ ";
+        let first = src.find(marker).unwrap() + marker.len();
+        assert!(src[first..].starts_with(qualifier), "{label}");
+        let prefix = first + qualifier.find("Y::").unwrap();
+        let terminal = first + qualifier.len();
+        let removed = qualifier.trim_start_matches("::").matches("::").count() - 1;
+        let edited = parse(src, |fe, _, _| {
+            let session =
+                RequalSession::new(fe.ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+            let tu = NsRef::Real(fe.ast.tu);
+            [prefix, terminal].map(|offset| {
+                let loc = fe.sm.loc(fe.main_file.unwrap(), u32::try_from(offset).unwrap());
+                let id = fe
+                    .ast
+                    .written_refs
+                    .iter()
+                    .find_map(|(id, r)| (r.range.lo == loc).then_some(id))
+                    .unwrap_or_else(|| panic!("missing row in {label} at {offset}\n{src}"));
+                respell_admissible(&session, id, u8::try_from(removed).unwrap(), tu, false)
+            })
+        });
+        if edited[0].is_ok() != edited[1].is_ok() {
+            disagreed.push((label, edited.clone()));
+        }
+        for result in edited {
+            if verdict == "stable" {
+                match result {
+                    Ok(parts) => {
+                        assert!(parts.is_empty(), "{label}: expected only a shortening");
+                        accepted += 1;
+                    }
+                    Err(r) => *conservative.entry(format!("{r:?}")).or_insert(0) += 1,
+                }
+            } else if result.is_ok() {
+                unsound.push((label, verdict));
+            }
+        }
+    }
+    eprintln!("{accepted} stable queries, conservative refusals {conservative:?}");
+    assert!(unsound.is_empty(), "unsound certifications: {unsound:#?}");
+    assert!(accepted >= 318, "only {accepted} valid edits certified");
+    assert!(disagreed.is_empty(), "prefix and terminal disagreed: {disagreed:#?}");
+}
+
+#[test]
+fn rooting_must_not_hide_disagreement_about_the_original_friend() {
+    let src = concat!(
+        "namespace N { namespace Y { using X = int; } void f(int); void f(long); }\n",
+        "namespace M { namespace Y { using X = long; }\n",
+        "  struct Friend { friend void N::f(Y::X); }; }\n",
+    );
+    parse(src, |fe, _, _| {
+        let ast = fe.ast;
+        let session =
+            RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+        let at = src.rfind("Y::X").unwrap();
+        let prefix = row(fe, at, RefRole::Nns);
+        let terminal = row(fe, at + 3, RefRole::Type);
+        for target in [&["N"][..], &["M"][..]] {
+            assert_eq!(
+                respell_admissible(&session, prefix, 0, NsRef::Real(ns(ast, target)), true),
+                Err(RequalReason::QualifierUnstable)
+            );
+        }
+        for target in [&["N", "Y"][..], &["M", "Y"][..]] {
+            assert_eq!(
+                respell_admissible(&session, terminal, 1, NsRef::Real(ns(ast, target)), true),
+                Err(RequalReason::QualifierUnstable)
+            );
+        }
+    });
+}
+
+#[test]
+fn qualified_friend_template_uses_the_class_named_as_written() {
+    let src = concat!(
+        "namespace N { namespace Y { using X = int; }\n",
+        "  struct Owner { template<class U> void f(U, Y::X); }; }\n",
+        "namespace M { namespace Y { using X = long; }\n",
+        "  template<class T> struct Friend {\n",
+        "    template<class U> friend void N::Owner::f(U, ::N::Y::X); }; }\n",
+        "template struct M::Friend<int>;\n",
+    );
+    parse(src, |fe, _, _| {
+        let ast = fe.ast;
+        let session =
+            RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+        let at = src.rfind("::N::Y::X").unwrap();
+        for (offset, role) in [(5, RefRole::Nns), (8, RefRole::Type)] {
+            let id = row(fe, at + offset, role);
+            assert_eq!(respell_admissible(&session, id, 1, NsRef::Real(ast.tu), false), Ok(vec![]));
+        }
+    });
+}
+
+#[test]
+fn template_parameter_can_shadow_the_lexical_qualifier() {
+    let src = concat!(
+        "namespace N { namespace Y { struct X {}; }\n",
+        "  template<class Y> ::N::Y::X f(); }\n",
+        "namespace Y = ::N::Y;\n",
+        "template<class Y> ::N::Y::X N::f() { return {}; }\n",
+    );
+    // The template parameter has no member X for this use. Without the
+    // guard, a shorter spelling gets certified through the global alias.
+    parse(src, |fe, _, _| {
+        let ast = fe.ast;
+        let session =
+            RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+        let at = src.rfind("::N::Y::X").unwrap();
+        for (offset, role) in [(5, RefRole::Nns), (8, RefRole::Type)] {
+            let id = row(fe, at + offset, role);
+            assert_eq!(
+                respell_admissible(&session, id, 1, NsRef::Real(ast.tu), false),
+                Err(RequalReason::NoEvidence)
+            );
+        }
     });
 }
