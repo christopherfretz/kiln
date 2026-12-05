@@ -365,7 +365,7 @@ pub(super) struct OuterBoundRec {
 /// an expression's section, a type.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(super) enum SlotRec {
-    NotReached,
+    NotReached(u32),
     Failed,
     Expr(u32),
     Type(QRef),
@@ -935,6 +935,9 @@ impl Writer<'_, '_, '_> {
                 };
                 let mut root = Vec::with_capacity(t.subst_root(id).len());
                 for slot in t.subst_root(id) {
+                    if k.kind != SubstKind::Satisfaction && slot.short_circuited_lookups() != 0 {
+                        return None;
+                    }
                     root.push(self.slot_rec(slot)?);
                 }
                 let mut delegations = Vec::with_capacity(t.subst_delegations(id).len());
@@ -1075,7 +1078,7 @@ impl Writer<'_, '_, '_> {
     /// the image cannot carry what it holds (its key is then left out).
     fn slot_rec(&mut self, x: &RootSlot) -> Option<SlotRec> {
         Some(match x.tag {
-            RootTag::NotReached => SlotRec::NotReached,
+            RootTag::NotReached => SlotRec::NotReached(x.short_circuited_lookups()),
             RootTag::Failed => SlotRec::Failed,
             RootTag::Expr => SlotRec::Expr(self.texpr(x.as_expr()?).ok()?),
             RootTag::Type => SlotRec::Type(self.qref(x.as_type()?).ok()?),
@@ -1550,7 +1553,10 @@ fn encode_keys(b: &mut Wr, t: &RefsRec) {
         b.len(k.root.len());
         for x in &k.root {
             match x {
-                SlotRec::NotReached => b.u8(0),
+                SlotRec::NotReached(lookups) => {
+                    b.u8(0);
+                    b.u32(*lookups);
+                }
                 SlotRec::Failed => b.u8(1),
                 SlotRec::Expr(e) => {
                     b.u8(2);
@@ -1821,7 +1827,7 @@ fn decode_keys(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
         let mut root = Vec::new();
         for _ in 0..r.count(1)? {
             root.push(match r.u8()? {
-                0 => SlotRec::NotReached,
+                0 => SlotRec::NotReached(r.u32()?),
                 1 => SlotRec::Failed,
                 2 => SlotRec::Expr(r.u32()?),
                 3 => SlotRec::Type(r.q()?),
@@ -2298,7 +2304,8 @@ fn keys_ok(
         k.root.iter().all(|x| match x {
             SlotRec::Args(l) => l.iter().all(slot_arg_ok),
             _ if kind == Some(SubstKind::PartialMatch) => false,
-            SlotRec::NotReached | SlotRec::Failed => true,
+            SlotRec::NotReached(lookups) => *lookups == 0 || kind == Some(SubstKind::Satisfaction),
+            SlotRec::Failed => true,
             SlotRec::Expr(e) => *e < nt,
             SlotRec::Type(q) => qref_ok(*q),
         })
@@ -3075,7 +3082,7 @@ impl Sema<'_, '_> {
     ) -> Option<RootSlot> {
         let error = TemplateArg::ty(QualType::ERROR);
         Some(match x {
-            SlotRec::NotReached => RootSlot::NOT_REACHED,
+            SlotRec::NotReached(lookups) => RootSlot::short_circuited(*lookups),
             SlotRec::Failed => RootSlot::FAILED,
             SlotRec::Expr(e) => RootSlot::expr(self.image_texpr(*e)?),
             SlotRec::Type(q) => {
@@ -3276,7 +3283,7 @@ mod tests {
                 extra: 0,
                 deduced: None,
                 rows: 2,
-                root: vec![SlotRec::Type(int), SlotRec::NotReached, SlotRec::Failed],
+                root: vec![SlotRec::Type(int), SlotRec::NotReached(0), SlotRec::Failed],
                 delegations: Vec::new(),
                 not_reached: Vec::new(),
                 reach_short: Vec::new(),
@@ -3443,6 +3450,7 @@ mod tests {
         let args = vec![int, ArgRec::Hole, ArgRec::Pack(1), int, ArgRec::Hole];
         table.keys[0].kind = kind;
         table.keys[0].args = args.clone();
+        table.keys[0].root[1] = SlotRec::NotReached(3);
         let mut second = table.keys[0].clone();
         second.args.swap(0, 1);
         second.outcome = SubstOutcome::Unsatisfied as u8;
@@ -3480,8 +3488,9 @@ mod tests {
         let full = producer.ast.types.arg_list(&[int, int, int]);
         let delegation = SubstDelegation { kind, template: tu, args: partial, extra: 0 };
         let t = &mut producer.ast.written_refs;
+        let root = [RootSlot::short_circuited(3), RootSlot::NOT_REACHED];
         assert!(
-            t.commit_subst(kind, SubstOutcome::Unsatisfied, tu, partial, 0, &[], &[]).is_some()
+            t.commit_subst(kind, SubstOutcome::Unsatisfied, tu, partial, 0, &[], &root).is_some()
         );
         assert!(
             t.commit_subst_with_account(
@@ -3522,6 +3531,7 @@ mod tests {
         let partial_id = t.subst_key_of(kind, tu, partial, 0).unwrap();
         let full_id = t.subst_key_of(kind, tu, full, 0).unwrap();
         assert_ne!(partial_id, full_id);
+        assert_eq!(t.subst_root(partial_id), &root);
         assert_eq!(
             t.subst_delegations(full_id),
             &[SubstDelegation { args: partial, ..delegation }]
@@ -3729,7 +3739,10 @@ mod tests {
             ("keys from a unit that did not record them", |t| t.keys_on = false),
             // Roots (spec/ast.md §18.14.10, WP-3541).
             ("a partial-match root slot that is no argument list", |t| {
-                t.keys[2].root[0] = SlotRec::NotReached;
+                t.keys[2].root[0] = SlotRec::NotReached(0);
+            }),
+            ("a short-circuit lookup count on an alias key", |t| {
+                t.keys[0].root[1] = SlotRec::NotReached(3);
             }),
             ("root type of no type", |t| {
                 t.keys[0].root[0] = SlotRec::Type(QRef { ty: 999_999, quals: 0 });

@@ -115,7 +115,8 @@ use locs::{FileRec, LocTable, SlocRec};
 /// Version 137 (WP-4306) carries `availability` attributes (`Op::Avail`).
 /// Version 138 (WP-4231) carries ordered leading return type locations.
 /// Version 139 (WP-4480) carries the unkeyed marks of specialization rows.
-/// Version 140 (WP-4509) carries holes in Satisfaction key argument lists.
+/// Version 140 (WP-4509) carries holes in Satisfaction key argument lists
+/// and the lookup counts of short-circuited constraint slots.
 pub(crate) const IMAGE_VERSION: u32 = 140;
 
 /// "None" in an index or offset field.
