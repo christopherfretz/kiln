@@ -3780,6 +3780,9 @@ impl Sema<'_, '_> {
             let t = self.ety(e);
             return self.builder().unary(op, e, t, loc, ExprFlags::CANNOT_OVERFLOW);
         }
+        if op != UnaryOp::AddrOf && self.reject_objectless_method(e) {
+            return self.recover_err(&[e], loc);
+        }
         let e = if op == UnaryOp::AddrOf {
             self.undo_dependent_implicit_member(e)
         } else {
@@ -4310,10 +4313,9 @@ impl Sema<'_, '_> {
 
     /// A binary operator ([expr.mul] .. [expr.comma]).
     pub fn act_on_binary(&mut self, op: BinaryOp, l: ExprId, r: ExprId, loc: Loc) -> ExprId {
-        // In an unevaluated operand the member-function diagnostic precedes
-        // any operator conversions. An objectless data member is permitted.
-        let invalid_member = self.unevaluated > 0
-            && (self.reject_objectless_method(l) | self.reject_objectless_method(r));
+        // Named member functions without an object must be diagnosed before
+        // trying to convert the operands.
+        let invalid_member = self.reject_objectless_method(l) | self.reject_objectless_method(r);
         if invalid_member || self.is_err_expr(l) || self.is_err_expr(r) {
             return self.recover_err(&[l, r], loc);
         }
@@ -6227,7 +6229,11 @@ impl Sema<'_, '_> {
         // types are known, [dcl.init.list]/1).
         let mut braced: Vec<Option<InitList>> =
             args.iter().map(|&a| self.take_braced_arg(a)).collect();
-        if self.is_err_expr(callee) || args.iter().any(|&a| self.is_err_expr(a)) {
+        let mut invalid_member = false;
+        for &arg in args {
+            invalid_member |= self.reject_objectless_method(arg);
+        }
+        if invalid_member || self.is_err_expr(callee) || args.iter().any(|&a| self.is_err_expr(a)) {
             return self.recover_err(&kids, loc);
         }
         // [temp.dep.expr]/3: a braced-init-list argument with a
@@ -7615,7 +7621,7 @@ impl Sema<'_, '_> {
             return self.recover_err(&[e], loc);
         }
         let e = self.resolve_single_overload_candidate(e);
-        if self.check_overload_use(e) || self.reject_objectless_method(e) {
+        if self.reject_objectless_method(e) || self.check_overload_use(e) {
             return self.recover_err(&[e], loc);
         }
         self.check_unevaluated_side_effects(e);

@@ -860,6 +860,10 @@ translation unit that fails costs about what it costs clang:
     (`reject_objectless_method_init`) and recovered as erroneous, so no
     conversion or deduction of it is diagnosed (WP-888,
     `dcl.spec.auto/member-template-id-in-template-body.cpp`).
+    Unary and binary operators and function arguments also report a
+    missing object before operand conversion. In these uses and in
+    `decltype` and `sizeof`, a bare overload set containing only
+    non-static member functions gets the same diagnostic (WP-4572).
   - An ambiguous *type* name (`S s;` with `S` in the namespace and in
     one of its inline namespaces) is diagnosed by the parser through
     `diagnose_ambiguous_name` (spec/parse.md); Sema's recovery

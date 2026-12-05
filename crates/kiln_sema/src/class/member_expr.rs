@@ -3486,16 +3486,26 @@ impl Sema<'_, '_> {
     /// before other checks can diagnose its function type.
     pub(crate) fn reject_objectless_method(&mut self, e: ExprId) -> bool {
         let x = self.ignore_parens(e);
-        if self
+        let pending = self
             .member_refs
             .get(&x)
-            .is_some_and(|r| r.error && self.kind_of(r.decl) == DeclKind::CXXMethod)
-        {
+            .is_some_and(|r| r.error && self.kind_of(r.decl) == DeclKind::CXXMethod);
+        if pending {
             self.member_refs.remove(&x);
-            self.error(DiagId::sema_member_call_without_object, self.eloc(x));
-            return true;
+        } else if let Some((overload, false)) = self.overload_operand(e) {
+            let candidates = self.ule_candidates(overload);
+            if candidates.is_empty()
+                || candidates
+                    .iter()
+                    .any(|&(d, _)| !self.is_instance_member(self.templated_or_self(d)))
+            {
+                return false;
+            }
+        } else {
+            return false;
         }
-        false
+        self.error(DiagId::sema_member_call_without_object, self.eloc(x));
+        true
     }
 
     /// A bound member function (or member overload set) `e` used other
