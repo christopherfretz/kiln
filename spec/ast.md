@@ -2688,7 +2688,8 @@ preserve the binding in both the nominated scope and the befriending
 class's lexical scope to account for GCC and Clang's different lookup.
 A rooted spelling starts at the global namespace. When the friend's
 target scope is dependent, a relative spelling requires evidence of
-that scope. An explicit instantiation uses the context where it is written.
+that scope. An explicit instantiation uses the context of its source opening even
+when it reuses a specialization.
 Using-directives, aliases and inline namespaces participate in the
 lookup. When comparing a namespace qualifier, the namespace and an alias
 that names it denote the same scope. The terminal must find the same
@@ -5725,10 +5726,9 @@ after the mark whose current `enclosing` was created before the mark,
 so a declaration nested inside (a lambda, a local class, a parameter)
 keeps its own entries: the innermost claim wins. The declarators of
 stage 1 also claim their `redecl`, `spec-target` and `elaborated`
-entries. When a class explicit instantiation reuses a declaration made
-in another lexical context, its surrounding context holds the names.
-`declared(id)` still names the specialization. A template head's mark
-is taken at `template`; when the
+entries. An explicit class instantiation's specialization claims its
+qualifier and name, including later occurrences that reuse the
+specialization. A template head's mark is taken at `template`; when the
 templated declaration is parsed, `claim_template_head(mark, parsed)`
 gives the head's remaining entries to the templated declaration (the
 pattern of the template whose parameter list the head is, else

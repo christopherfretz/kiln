@@ -676,6 +676,33 @@ fn original_found_set(
     }
 }
 
+fn instantiation_context(
+    session: &RequalSession<'_, '_>,
+    row: &WrittenRef,
+    at: Loc,
+) -> Result<Option<DeclId>, RequalReason> {
+    let ast = session.ast;
+    let Some(decl) = row.enclosing else { return Ok(None) };
+    if ast.explicit_inst_qualifiers(decl).next().is_none() {
+        return Ok(None);
+    }
+    let sm = session.sm;
+    let occurrence = ast.decl_extents.rows_of(decl).find(|extent| {
+        contains(sm, Span::new(extent.full.lo, extent.name.hi), at)
+    });
+    let Some(extent) = occurrence else { return Ok(None) };
+    let is_instantiation = ast.explicit_inst_qualifiers(decl).any(|(directive, _)| {
+        contains(sm, Span::new(extent.full.lo, extent.name.lo), sm.expansion_loc(directive))
+    });
+    if !is_instantiation {
+        return Ok(None);
+    }
+    // Written references on a class instantiation belong to the named
+    // declaration, which can be reused by directives in different
+    // namespaces. The source opening supplies the occurrence's scope.
+    Ok(Some(session.source_index()?.lexical_opening_at(at).unwrap_or(ast.tu)))
+}
+
 fn written_context(
     session: &RequalSession<'_, '_>,
     id: WrittenRefId,
@@ -683,6 +710,9 @@ fn written_context(
     start: Loc,
     both_rooted: bool,
 ) -> Result<(DeclId, Option<DeclId>), RequalReason> {
+    if let Some(scope) = instantiation_context(session, row, start)? {
+        return Ok((scope, None));
+    }
     let ast = session.ast;
     let enclosing = row.enclosing.unwrap_or(ast.tu);
     let decl = ast.decls.get(enclosing);
