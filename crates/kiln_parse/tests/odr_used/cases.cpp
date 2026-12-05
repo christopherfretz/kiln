@@ -1,6 +1,9 @@
 // The comments check the named entity: + USED, - no USED,
 // r REFERENCED only, n neither bit, d Clang 19's discarded-default difference,
-// m Kiln's early marking of a default member initializer's callee.
+// m Kiln's early marking of a default member initializer's callee,
+// o Clang marks an unused out-of-class defaulted member used,
+// c Clang marks a defaulted comparison used even in a template pattern,
+// s Kiln marks a static data member initializer's callee used in a pattern.
 
 void free_call();                       // + free_call
 void redeclared_call();                // + redeclared_call
@@ -259,6 +262,41 @@ void copy_and_assign(Defaulted& obj) {
     Defaulted copy(obj);
     obj = copy;
 }
+
+struct OutOfClassDefault { OutOfClassDefault(); };
+OutOfClassDefault::OutOfClassDefault() = default; // o OutOfClassDefault::OutOfClassDefault
+template<class T> struct ExplicitDefault { ExplicitDefault(); };
+template<class T> ExplicitDefault<T>::ExplicitDefault() = default;
+template struct ExplicitDefault<int>;  // o ExplicitDefault
+
+namespace std {
+struct strong_ordering {
+    int value;
+    constexpr operator int() const { return value; }
+    static const strong_ordering less, equal, greater;
+};
+constexpr strong_ordering strong_ordering::less{-1};
+constexpr strong_ordering strong_ordering::equal{0};
+constexpr strong_ordering strong_ordering::greater{1};
+}
+struct PatternEquality {
+    int value;
+    bool operator==(const PatternEquality&) const = default; // c PatternEquality::operator==
+};
+struct PatternSpaceship {
+    int value;
+    auto operator<=>(const PatternSpaceship&) const = default; // c PatternSpaceship::operator<=>
+};
+template<class T> void unused_comparisons(PatternEquality eq, PatternSpaceship cmp) {
+    (void)(eq == eq);
+    (void)(cmp <=> cmp);
+}
+
+int static_pattern_initializer();       // s static_pattern_initializer
+template<class T> struct StaticPattern { static int value; };
+template<class T> int StaticPattern<T>::value = static_pattern_initializer();
+template<class T> int unused_static_pattern() { return StaticPattern<int>::value; }
+
 struct VirtualDelete {
     virtual ~VirtualDelete();           // + ~VirtualDelete
     static void operator delete(void*); // + VirtualDelete::operator delete

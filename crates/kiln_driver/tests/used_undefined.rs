@@ -169,6 +169,40 @@ fn dump_distinguishes_variable_template_specializations() {
 }
 
 #[test]
+fn inventory_includes_uses_from_reflection_in_an_uninstantiated_template() {
+    let dir = scratch::scratch("used-undefined-reflection");
+    std::fs::write(
+        dir.join("main.cc"),
+        r"namespace std::meta {
+using info = decltype(^^int);
+template<class T> consteval T extract(info);
+}
+int extract_missing();
+int extract_body_callee();
+template<int I> int extract_body() { return extract_body_callee() + I; }
+template<class T> void unused_extract() {
+    constexpr auto direct = std::meta::extract<int (*)()>(^^extract_missing);
+    constexpr auto body = std::meta::extract<int (*)()>(^^extract_body<0>);
+}
+int main() {}
+",
+    )
+    .unwrap();
+    let expected =
+        keys(&[("Function", "extract_missing()"), ("Function", "extract_body_callee()")]);
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let out = kiln(&dir, &["-std=c++26", compat, "-fsyntax-only", FLAG, "main.cc"]);
+        assert_eq!(dump_names(&out), expected, "{compat}");
+        let ast = kiln(
+            &dir,
+            &["-std=c++26", compat, "-fdump-ast", "-fdump-ast-filter=extract_body", "main.cc"],
+        );
+        let dump = String::from_utf8(ast.stdout).unwrap();
+        assert!(dump.contains("FunctionDecl used extract_body 'int ()'"), "{compat}: {dump}");
+    }
+}
+
+#[test]
 fn inventory_keys_qualify_special_members_once() {
     let dir = scratch::scratch("used-undefined-special-members");
     std::fs::write(

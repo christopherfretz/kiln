@@ -131,7 +131,7 @@ fn used_on_first_decl_matches_clang() {
             }
             let (flag, name) = marker.split_once(' ')?;
             match flag {
-                "+" | "-" | "r" | "n" | "d" | "m" => Some((name, flag)),
+                "+" | "-" | "r" | "n" | "d" | "m" | "o" | "c" | "s" => Some((name, flag)),
                 _ => None,
             }
         })
@@ -173,10 +173,12 @@ fn used_on_first_decl_matches_clang() {
                 let used = rows.iter().any(|r| r.split_whitespace().any(|w| w == "used"));
                 let referenced =
                     rows.iter().any(|r| r.split_whitespace().any(|w| w == "referenced"));
-                let clang_used = expected || flag == "d" && version == 19;
+                let clang_used =
+                    expected || matches!(flag, "o" | "c") || flag == "d" && version == 19;
                 if rows.is_empty()
                     || used != clang_used
-                    || (matches!(flag, "r" | "m") || flag == "d" && version == 22) && !referenced
+                    || (matches!(flag, "r" | "m" | "s") || flag == "d" && version == 22)
+                        && !referenced
                     || flag == "n" && referenced
                 {
                     mismatches
@@ -185,12 +187,12 @@ fn used_on_first_decl_matches_clang() {
             }
             let matching = decls.get(selector).map_or(&[][..], Vec::as_slice);
             let used = matching.iter().any(|&d| ast.decls.get(ast.first(d)).has(DeclFlags::USED));
-            let kiln_used = expected || flag == "m";
+            let kiln_used = expected || matches!(flag, "m" | "s");
             if matching.is_empty() || used != kiln_used {
                 mismatches.push(format!("Kiln {version} {selector}: expected {kiln_used}, got {used} with {} declarations", matching.len()));
             }
             let referenced = matching.iter().any(|&d| ast.decls.get(d).has(DeclFlags::REFERENCED));
-            if matches!(flag, "r" | "d") && !referenced || flag == "n" && referenced {
+            if matches!(flag, "r" | "d" | "c") && !referenced || flag == "n" && referenced {
                 mismatches.push(format!(
                     "Kiln {version} {selector}: expected {flag}, got referenced={referenced}"
                 ));

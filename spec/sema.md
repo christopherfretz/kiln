@@ -7543,6 +7543,48 @@ An inline member's instantiated body can add uses in the calling
 translation unit. Uses in a suppressed out-of-class definition are
 accounted for in the translation unit that instantiates the definition.
 
+#### Exceptions pinned for declaration-use tracking (WP-4538, WP-4539)
+
+- **Out-of-class defaulting (WP-4538).** Clang marks an out-of-class
+  defaulted special member `used` at its definition, including a member
+  defined by explicit instantiation. Kiln marks it `USED` on use.
+- **Defaulted comparisons in template patterns (WP-4538).** A call to a
+  defaulted `operator==` or `operator<=>` solely in a never-instantiated
+  template leaves the operator `REFERENCED` in Kiln. Clang marks it
+  `used`.
+- **Reflection in template patterns (WP-4539).** A nondependent
+  `std::meta::extract` of a function pointer in a never-instantiated
+  template marks the extracted function `USED`. If extraction
+  instantiates a function body, that body's callees can also become
+  `USED`. The inventory lists the extracted function and its callees
+  when their definitions are unavailable. GCC 16.1 can link the pinned
+  example without those definitions.
+- **Static data member initialization in template patterns (WP-4539).**
+  Naming a concrete specialization's static data member, such as
+  `SD<int>::s`, in a never-instantiated template can instantiate the
+  member's initializer in Kiln. Its callee is marked `USED` and is
+  listed if undefined. Clang leaves the callee `referenced` in the
+  pinned case.
+- **Library builtin exclusion (WP-4539).** The inventory excludes a
+  first declaration that carries a compiler builtin ID or a recorded
+  library builtin ID. Kiln records the latter when sema recognizes a
+  namespace-scope C-linkage function whose name and type match an enabled
+  library builtin table entry (ignoring its exception specification)
+  and finds its `__builtin_` twin at the selected compatibility level.
+  The dialect, `-fno-builtin`, and `-fno-builtin-<name>` govern which
+  entries are enabled. For the usual C declarations with builtins enabled,
+  the inventory excludes `strlen` and `printf` and includes a used,
+  undefined `atoi`.
+- **Anonymous union copy (WP-4539).** Kiln can mark an anonymous union's
+  implicit copy constructor `USED` when its only use is in a
+  never-instantiated template.
+
+The `o`, `c`, and `s` markers in
+`crates/kiln_parse/tests/odr_used/cases.cpp` pin out-of-class defaulting,
+defaulted comparisons, and static data member initialization,
+respectively. The reflection case is pinned in
+`crates/kiln_driver/tests/used_undefined.rs`.
+
 #### Recording references
 
 - A DeclRefExpr to a variable is a *potential* odr-use, queued in

@@ -1820,6 +1820,9 @@ leave the definition needed from elsewhere, and a named module's
 non-inline definitions belong to its own object file.
 Declarations without a usable definition remain in the inventory.
 The query reads the final AST without running code generation.
+For a module interface, the list is provisional. An importing
+translation unit can instantiate additional definitions and record
+additional uses. Query the finished importer for its final list.
 
 The flag `-fkiln-dump-used-but-undefined` prints the same rows as
 `used-but-undefined <DeclKind> "<declaration key>"`, followed by
