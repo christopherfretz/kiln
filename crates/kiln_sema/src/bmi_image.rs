@@ -118,7 +118,9 @@ use locs::{FileRec, LocTable, SlocRec};
 /// Version 140 (WP-4246) requires non-type parameter type slots in partial match roots.
 /// Version 141 (WP-4282) requires written member-pointer class type patterns.
 /// Version 142 (WP-4516) requires the updated declaration use marks.
-pub(crate) const IMAGE_VERSION: u32 = 142;
+/// Version 145 (WP-4593) requires the mixed-kind function template
+/// specialization check.
+pub(crate) const IMAGE_VERSION: u32 = 145;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
