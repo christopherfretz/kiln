@@ -348,6 +348,27 @@ impl<'a> Reader<'a> {
         T::get(self)
     }
 
+    /// Reads from the current position without consuming a slice reader's
+    /// bytes, shared objects, or ID maxima. References to objects read
+    /// before this call still resolve to the same allocations.
+    ///
+    /// # Errors
+    /// Returns an error for a streaming reader or when `read` fails.
+    pub fn replay<T>(
+        &mut self,
+        read: impl FnOnce(&mut Self) -> Result<T, SnapError>,
+    ) -> Result<T, SnapError> {
+        if self.streaming {
+            return Err(self.invalid::<Self>("cannot replay a streaming snapshot"));
+        }
+        let (pos, shared, ids) = (self.pos, self.shared.len(), self.ids);
+        let result = read(self);
+        self.pos = pos;
+        self.shared.truncate(shared);
+        self.ids = ids;
+        result
+    }
+
     /// Fails unless every byte was read.
     pub fn finish(self) -> Result<(), SnapError> {
         match self.remaining() {

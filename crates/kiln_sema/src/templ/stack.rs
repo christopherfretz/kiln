@@ -607,6 +607,7 @@ impl Sema<'_, '_> {
         let start_bytes = self.ast.node_live_bytes();
         let start_nodes = self.ast.node_count();
         self.ast.begin_instantiation();
+        crate::designator::note_designator_expansion(kind);
         self.inst.stack.push(InstFrame {
             kind,
             entity,

@@ -1945,6 +1945,72 @@ pub enum MacroState { Undefined, Defined(u32) }
   also under an unrelated view, which must give the same answer), each
   plain case cross-checked with clang++-19 on the equivalent `N::name`.
 
+##### Designator lookup on the finished unit (WP-3872)
+
+`kiln_driver::designator_lookup(&FrontEnd, &str, DesignatorOptions)`
+accepts a C++ qualified declarator-id, including a leading `::`, with an
+optional parameter-declaration-clause and member cv/ref qualifiers. It
+returns the first declaration of each designated entity as a `DeclId` in
+the original AST, ordered by creation. The C++ parser resolves the
+qualifier and reads types in the nominated scope. A `decltype`-specifier
+is invalid as a declarator qualifier. The fragment takes no
+return type, default argument, exception specification or trailing return
+type. It uses C++ tokens without macro expansion.
+
+For the terminal name, the query performs the redeclaration lookup of
+[dcl.meaning]/1 in the nominated context and its inline namespace set.
+It follows neither using-directives nor class bases for that name. A
+using-declaration can resolve an intermediate qualifier, and a terminal
+using-declaration is an error when no actual declaration matches.
+`DesignatorOptions::include_hidden_friends` enables declarations otherwise
+available only to ADL, and defaults to false.
+Uninstantiated dependent friend patterns and implicitly declared special
+members are excluded. Members of an uninstantiated class template
+pattern and conversion function templates are outside this query.
+
+A bare name may designate an overload set. A parameter clause matches
+adjusted canonical parameter types, with top-level cv removed, and also
+matches variadic status, explicit object parameters and member cv/ref
+qualifiers. It identifies one declaration, with ambiguity reported as an
+error. Results that are not
+an overload set are ambiguous without a clause as well, including same
+signatures in distinct inline namespaces. A bare template name can
+designate its template declaration. A name with a parameter clause and
+no template argument list selects a non-template function. To select an
+existing function template specialization with a clause, use a terminal
+template-id, such as `n::f<int>(int)` or `n::f<>(int)`. Without a clause,
+the supplied arguments and template defaults must identify the
+specialization. Class and variable template-ids can also designate
+existing specializations. A specialization made only while answering
+a query cannot appear in the result.
+
+The query returns `DesignatorError` for malformed input, a qualifier
+that cannot resolve, no matching declaration, a using-only result or
+ambiguity. `ScratchSetup` means the unit did not end at rest, for
+example after a fatal diagnostic, or the private parsing context could
+not be constructed. The original TU's AST, source manager and diagnostics
+are unchanged.
+Lookup uses the finished unit's module visibility, including names
+made visible through imports.
+The front end retains the semantic side tables used by the PCH snapshot
+path, including inherited defaults, module visibility, and template
+instantiation state. `kiln_driver::with_designator_session(frontend, f)`
+restores one private copy of those tables, the AST, the evaluator, and
+the source manager. The closure can make multiple queries through
+`DesignatorSession::lookup`. The one-shot function runs a single lookup
+in such a session. A pending member-reference error from forming the
+qualifier yields `InvalidQualifier`. Pending errors from the terminal
+name or its parameters yield `InvalidDesignator` when lookup would
+otherwise succeed or report `NotFound`. The query discards its scratch
+state after a parse or semantic
+error, when the semantic context has unfinished expression work, when the
+fragment can declare a type or local name, or when lookup changes the
+declaration tables or expands a template beyond forming its defaults. The
+next query pays the full cost of restoring this translation unit's finished
+state, including when the previous query diagnosed a miss. A fatal diagnostic
+requires an independent restore for each remaining query. Other lookups reuse their
+scratch state, and allocations can accumulate until the session ends.
+
 #### 4.3.2 Unified namespace-qualified lookup core (WP-3994)
 `kiln_ast::lookup` owns the **single** core implementation of
 namespace-qualified lookup (`[namespace.qual]`), scope filtering, and
