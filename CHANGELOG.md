@@ -15,7 +15,9 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   inventory includes used functions and variables without a definition in
   the unit, including members.
 - The language specification documents the final `DeclFlags::USED` bit
-  and its coverage for explicit and implicit uses.
+  and its coverage for explicit and implicit uses. Older PCH snapshots
+  replay to recompute the flags, and declaration images require the new
+  marking policy.
 
 ### Fixed (WP-4479, WP-4480)
 
