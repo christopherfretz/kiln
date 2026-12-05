@@ -1039,9 +1039,11 @@ impl Sema<'_, '_> {
         }
         let parent_union = self.ast.decls.get(field).ctx().is_some_and(|p| self.is_union(p));
         if !parent_union {
+            // [dcl.init.general]/7.1 makes const meta::info
+            // default-initializable to the null reflection.
             let what = if self.ast.types.is_reference(fty) {
                 Some(0u8)
-            } else if self.ast.types.effective_quals(elem).is_const() {
+            } else if self.ast.types.effective_quals(elem).is_const() && !self.is_meta_info(elem) {
                 Some(1)
             } else {
                 None
