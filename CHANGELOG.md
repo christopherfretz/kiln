@@ -13,6 +13,13 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 - Qualifier certification derives lookup scopes from each written
   declaration occurrence and proves that the original and edited
   spellings agree in the scopes used by Clang and GCC.
+- Refuse qualifiers on block-scope declarations and removal of the
+  last qualifier on any using-declarator. Enclosing template parameters
+  can shadow a proposed qualifier on an out-of-line declaration.
+- Use the semantic class for dependent out-of-line member suffixes.
+  Friend and operator template arguments retain their written lookup
+  checks, including checks on the original relative spelling before
+  rooting it.
 
 ### Fixed (WP-4445)
 

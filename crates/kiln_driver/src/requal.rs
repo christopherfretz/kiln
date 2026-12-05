@@ -306,6 +306,14 @@ fn check_spelling(
     let row = refs.get(id);
     let terminal = session.written_terminal(id);
     let head = refs.get(terminal);
+    if head.role == RefRole::UsingDecl
+        && !rooted
+        && path.is_empty()
+        && replaced != 0
+        && usize::from(replaced) == written_name(session, terminal, head)?.qualifier.len()
+    {
+        return Err(RequalReason::UnsupportedForm);
+    }
     if (replaced != 0 || rooted || !path.is_empty())
         && !qualified_function_symbol_is_stable(session.ast, terminal, head)
         && session
@@ -409,8 +417,9 @@ fn check_row_spelling(
             Ok((entity, spelling))
         })
         .transpose()?;
+    let recorded_scope = scopes.is_only(row.enclosing.unwrap_or(session.ast.tu));
     for (i, enclosing) in scopes.iter().enumerate() {
-        if i == 0 || !original.rooted {
+        if !recorded_scope && (i == 0 || !original.rooted) {
             let before = original_lookup
                 .lookup(original.start, enclosing, &original.qualifier, original.rooted, name, kind)
                 .map_err(|_| R::NoEvidence)?
@@ -484,6 +493,12 @@ fn check_edit_site(
         original.rooted && rooted,
         &leaders,
     )?;
+    if declared_head.is_some()
+        && (rooted || !qualifier.is_empty())
+        && session.ast.decls.get(scopes.first).kind().is_function()
+    {
+        return Err(R::DeclaratorId);
+    }
     let edit_at = session
         .edited_lookup()?
         .edit_site(original.start, scopes.first)

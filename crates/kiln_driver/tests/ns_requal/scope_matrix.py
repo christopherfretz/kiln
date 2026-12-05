@@ -3,7 +3,7 @@
 
 Run this script with the output path as its argument. GCC16 selects the
 GCC compiler. Each baseline must compile under all three compilers. The
-shortening then has to compile and keep its defined symbols with each.
+edit then has to compile and keep its defined symbols with each.
 The recipes use static assertions, specificity or incompatible declarations
 to expose lookup differences that would otherwise produce no symbol.
 """
@@ -157,9 +157,37 @@ def compile_and_symbols(path, compiler):
     nm = subprocess.check_output(["nm", "--defined-only", "-P", str(output)], text=True)
     return {line.split()[0] for line in nm.splitlines() if line.startswith("_Z")}
 
+def explicit(label, template, before, after):
+    return label, template.replace("{site}", SITE + before) + "\n", before, after
+
+
+EDIT_CASES = [
+    explicit("root/block-function", "void f(int); template<class T> void use(T) { void {site}f(int); }", "", "::"),
+    explicit("root/block-namespace-function", "namespace N { void f(int); void use() { void {site}f(int); } }", "", "::N::"),
+    explicit("root/block-variable", "extern int vv; void use() { extern int {site}vv; }", "", "::"),
+    explicit("remove/second-using", "namespace lib { struct W {}; int count; } using lib::W, {site}count;", "lib::", ""),
+    explicit("remove/third-using", "namespace lib { struct W {}; int count, other; } namespace Z { using lib::W, lib::count, {site}other; }", "lib::", ""),
+    explicit("remove/block-using", "namespace source { int exact; } template<class T> void use() { using {site}exact; }", "source::", ""),
+    explicit("shadow/member-head", "namespace N { namespace Y { struct X {}; } namespace I { template<class Y> struct A { N::Y::X g(); }; } template<class Y> {site}X I::A<Y>::g() { return {}; } }", "N::Y::", "Y::"),
+    explicit("shadow/member-template-head", "namespace N { namespace Y { struct X {}; } namespace I { template<class Y> struct A { template<class U> N::Y::X g(U); }; } template<class Y> template<class U> {site}X I::A<Y>::g(U) { return {}; } }", "N::Y::", "Y::"),
+    explicit("shadow/partial-head", "namespace N { namespace Y { struct X {}; } namespace I { template<class Y, class T> struct PS; } template<class Y> struct I::PS<Y, {site}X> {}; }", "N::Y::", "Y::"),
+    explicit("root/base", "namespace N { struct S {}; } struct D : {site}S {};", "N::", "::N::"),
+    explicit("root/member-with-base", "namespace N { struct M {}; } struct Base {}; struct D : Base { {site}M m; };", "N::", "::N::"),
+    explicit("root/function-body", "namespace N { int n; } int use() { using namespace N; return {site}n; }", "N::", "::N::"),
+    explicit("lengthen/member-template-suffix", "namespace N { namespace Y { struct X {}; } template<class T> struct A { void f(Y::X); }; } template<class T> void N::A<T>::f({site}X) {}", "Y::", "::N::Y::"),
+    explicit("unroot/nested-member-suffix", "namespace N { namespace Y { struct X {}; } template<class T> struct A { template<class U> struct B { template<class V> void f(V, Y::X); }; }; } template<class T> template<class U> template<class V> void N::A<T>::B<U>::f(V, {site}X) {}", "::N::Y::", "N::Y::"),
+    explicit("shorten/friend-in-class-template", "namespace N { namespace Y { using X = int; } struct A { void f(Y::X); }; } template<class T> struct B { friend void N::A::f({site}X); }; template struct B<int>;", "::N::Y::", "Y::"),
+    explicit("root/redeclaration", "namespace N { int f(); int f(); } int use() { return {site}f(); }", "N::", "::N::"),
+    explicit("root/after-explicit-specialization", "namespace N { template<class T> int f(); template<> int f<int>() { return 1; } } int use() { return {site}f<int>(); }", "N::", "::N::"),
+    explicit("root/inline-child", "namespace N { inline namespace I { int f(); } } int use() { return {site}f(); }", "N::", "::N::"),
+    explicit("lengthen/alias", "namespace N { namespace A { int f(); } namespace Alias = A; int use() { return {site}f(); } }", "Alias::", "::N::A::"),
+]
+
+
 def evaluate(case):
-    label, source, qualifier = case
-    edited = source.replace(SITE + qualifier, SITE + "Y::", 1)
+    label, source, qualifier, *replacement = case
+    replacement = replacement[0] if replacement else "Y::"
+    edited = source.replace(SITE + qualifier, SITE + replacement, 1)
     divergences = []
     with tempfile.TemporaryDirectory(prefix="kiln-scope-") as d:
         original_file = Path(d) / "before.cpp"
@@ -169,11 +197,11 @@ def evaluate(case):
         for compiler, command in COMP.items():
             baseline = compile_and_symbols(original_file, command)
             if baseline is None:
-                return label, "skip", source, qualifier
+                return label, "skip", source, qualifier, replacement
             actual = compile_and_symbols(edited_file, command)
             if actual != baseline:
                 divergences.append(compiler)
-    return label, ",".join(divergences) or "stable", source, qualifier
+    return label, ",".join(divergences) or "stable", source, qualifier, replacement
 
 def main(path):
     cases = [
@@ -181,11 +209,17 @@ def main(path):
           for case in NF for world in ("n_only", "lexical", "nominated", "same") for outer in (False, True)),
         *(friend(case, world)
           for case in FR for world in ("n_only", "l_only", "lexical", "nominated", "same")),
+        *EDIT_CASES,
     ]
+    skipped = 0
     with ThreadPoolExecutor(3) as pool, Path(path).open("w") as output:
-        for label, verdict, source, qualifier in pool.map(evaluate, filter(None, cases)):
-            if verdict != "skip":
-                output.write(f"// case {label} {verdict} {qualifier}\n{source}")
+        for label, verdict, source, before, after in pool.map(evaluate, filter(None, cases)):
+            if verdict == "skip":
+                skipped += 1
+                continue
+            edit = f" {after or '-'}" if after != "Y::" else ""
+            output.write(f"// case {label} {verdict} {before or '-'}{edit}\n{source}")
+    print(f"Skipped {skipped} baselines rejected by at least one compiler")
 
 if __name__ == "__main__":
     main(sys.argv[1])

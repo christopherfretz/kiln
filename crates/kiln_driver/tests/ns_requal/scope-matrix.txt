@@ -1870,3 +1870,41 @@ namespace M { namespace Y = ::N::Y; }
 namespace N { struct S9 { template<class T> bool operator()(int); }; }
 namespace M { class C { static bool p() { return true; } public: friend bool N::S9::operator()</* qualifier */ ::N::Y::X>(int); }; }
 template<class T> bool N::S9::operator()(int) { return M::C::p(); } template bool N::S9::operator()<::N::Y::X>(int);
+// case root/block-function clang19,clang22,gcc16 - ::
+void f(int); template<class T> void use(T) { void /* qualifier */ f(int); }
+// case root/block-namespace-function clang19,clang22,gcc16 - ::N::
+namespace N { void f(int); void use() { void /* qualifier */ f(int); } }
+// case root/block-variable clang19,clang22,gcc16 - ::
+extern int vv; void use() { extern int /* qualifier */ vv; }
+// case remove/second-using clang19,clang22,gcc16 lib:: -
+namespace lib { struct W {}; int count; } using lib::W, /* qualifier */ lib::count;
+// case remove/third-using clang19,clang22,gcc16 lib:: -
+namespace lib { struct W {}; int count, other; } namespace Z { using lib::W, lib::count, /* qualifier */ lib::other; }
+// case remove/block-using clang19,clang22,gcc16 source:: -
+namespace source { int exact; } template<class T> void use() { using /* qualifier */ source::exact; }
+// case shadow/member-head clang19,clang22,gcc16 N::Y::
+namespace N { namespace Y { struct X {}; } namespace I { template<class Y> struct A { N::Y::X g(); }; } template<class Y> /* qualifier */ N::Y::X I::A<Y>::g() { return {}; } }
+// case shadow/member-template-head clang19,clang22,gcc16 N::Y::
+namespace N { namespace Y { struct X {}; } namespace I { template<class Y> struct A { template<class U> N::Y::X g(U); }; } template<class Y> template<class U> /* qualifier */ N::Y::X I::A<Y>::g(U) { return {}; } }
+// case shadow/partial-head clang19,clang22,gcc16 N::Y::
+namespace N { namespace Y { struct X {}; } namespace I { template<class Y, class T> struct PS; } template<class Y> struct I::PS<Y, /* qualifier */ N::Y::X> {}; }
+// case root/base stable N:: ::N::
+namespace N { struct S {}; } struct D : /* qualifier */ N::S {};
+// case root/member-with-base stable N:: ::N::
+namespace N { struct M {}; } struct Base {}; struct D : Base { /* qualifier */ N::M m; };
+// case root/function-body stable N:: ::N::
+namespace N { int n; } int use() { using namespace N; return /* qualifier */ N::n; }
+// case lengthen/member-template-suffix stable Y:: ::N::Y::
+namespace N { namespace Y { struct X {}; } template<class T> struct A { void f(Y::X); }; } template<class T> void N::A<T>::f(/* qualifier */ Y::X) {}
+// case unroot/nested-member-suffix stable ::N::Y:: N::Y::
+namespace N { namespace Y { struct X {}; } template<class T> struct A { template<class U> struct B { template<class V> void f(V, Y::X); }; }; } template<class T> template<class U> template<class V> void N::A<T>::B<U>::f(V, /* qualifier */ ::N::Y::X) {}
+// case shorten/friend-in-class-template stable ::N::Y::
+namespace N { namespace Y { using X = int; } struct A { void f(Y::X); }; } template<class T> struct B { friend void N::A::f(/* qualifier */ ::N::Y::X); }; template struct B<int>;
+// case root/redeclaration stable N:: ::N::
+namespace N { int f(); int f(); } int use() { return /* qualifier */ N::f(); }
+// case root/after-explicit-specialization stable N:: ::N::
+namespace N { template<class T> int f(); template<> int f<int>() { return 1; } } int use() { return /* qualifier */ N::f<int>(); }
+// case root/inline-child stable N:: ::N::
+namespace N { inline namespace I { int f(); } } int use() { return /* qualifier */ N::f(); }
+// case lengthen/alias stable Alias:: ::N::A::
+namespace N { namespace A { int f(); } namespace Alias = A; int use() { return /* qualifier */ Alias::f(); } }

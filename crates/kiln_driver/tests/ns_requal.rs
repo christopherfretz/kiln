@@ -2201,36 +2201,69 @@ fn generated_declarator_scope_matrix() {
         let mut parts = info.split_whitespace();
         let label = parts.next().unwrap();
         let verdict = parts.next().unwrap();
-        let qualifier = parts.next().unwrap();
+        let before = parts.next().unwrap();
+        let after = parts.next().unwrap_or("Y::");
+        let before = if before == "-" { "" } else { before };
+        let after = if after == "-" { "" } else { after };
+        let components = |q: &str| {
+            q.split("::").filter(|s| !s.is_empty()).map(str::to_owned).collect::<Vec<_>>()
+        };
+        let old = components(before);
+        let new = components(after);
+        let rooted = after.starts_with("::");
+        let mut shared = old.iter().rev().zip(new.iter().rev()).take_while(|(a, b)| a == b).count();
+        if before.starts_with("::") && !rooted && shared == old.len() && shared == new.len() {
+            // A zero-component replacement is identity and preserves a
+            // written root, so re-spell the first named component.
+            shared = shared.saturating_sub(1);
+        }
+        let removed = old.len() - shared;
+        let added: Vec<_> = new[..new.len() - shared].iter().map(String::as_str).collect();
         let marker = "/* qualifier */ ";
         let first = src.find(marker).unwrap() + marker.len();
-        assert!(src[first..].starts_with(qualifier), "{label}");
-        let prefix = first + qualifier.find("Y::").unwrap();
-        let terminal = first + qualifier.len();
-        let removed = qualifier.trim_start_matches("::").matches("::").count() - 1;
+        assert!(src[first..].starts_with(before), "{label}");
+        let terminal = first + before.len();
+        let prefix = (shared != 0).then(|| {
+            let leading_root = usize::from(before.starts_with("::")) * 2;
+            first + leading_root + old[..removed].iter().map(|s| s.len() + 2).sum::<usize>()
+        });
         let edited = parse(src, |fe, _, _| {
             let session =
                 RequalSession::new(fe.ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
-            let tu = NsRef::Real(fe.ast.tu);
-            [prefix, terminal].map(|offset| {
-                let loc = fe.sm.loc(fe.main_file.unwrap(), u32::try_from(offset).unwrap());
-                let id = fe
-                    .ast
-                    .written_refs
-                    .iter()
-                    .find_map(|(id, r)| (r.range.lo == loc).then_some(id))
-                    .unwrap_or_else(|| panic!("missing row in {label} at {offset}\n{src}"));
-                respell_admissible(&session, id, u8::try_from(removed).unwrap(), tu, false)
-            })
+            let target = if added.is_empty() { fe.ast.tu } else { ns(fe.ast, &added) };
+            prefix
+                .into_iter()
+                .chain([terminal])
+                .map(|offset| {
+                    let loc = fe.sm.loc(fe.main_file.unwrap(), u32::try_from(offset).unwrap());
+                    let id = fe
+                        .ast
+                        .written_refs
+                        .iter()
+                        .find_map(|(id, r)| (r.range.lo == loc).then_some(id))
+                        .unwrap_or_else(|| panic!("missing row in {label} at {offset}\n{src}"));
+                    respell_admissible(
+                        &session,
+                        id,
+                        u8::try_from(removed).unwrap(),
+                        NsRef::Real(target),
+                        rooted,
+                    )
+                })
+                .collect::<Vec<_>>()
         });
-        if edited[0].is_ok() != edited[1].is_ok() {
+        if edited.len() == 2 && edited[0].is_ok() != edited[1].is_ok() {
             disagreed.push((label, edited.clone()));
         }
         for result in edited {
             if verdict == "stable" {
                 match result {
                     Ok(parts) => {
-                        assert!(parts.is_empty(), "{label}: expected only a shortening");
+                        assert_eq!(
+                            parts.len(),
+                            added.len(),
+                            "{label}: incorrect replacement length"
+                        );
                         accepted += 1;
                     }
                     Err(r) => *conservative.entry(format!("{r:?}")).or_insert(0) += 1,
@@ -2244,6 +2277,105 @@ fn generated_declarator_scope_matrix() {
     assert!(unsound.is_empty(), "unsound certifications: {unsound:#?}");
     assert!(accepted >= 318, "only {accepted} valid edits certified");
     assert!(disagreed.is_empty(), "prefix and terminal disagreed: {disagreed:#?}");
+}
+
+#[test]
+fn block_scope_declarator_ids_cannot_gain_qualifiers() {
+    let src = concat!(
+        "void f(int);\n",
+        "template<class T> void block(T) { void f(int); }\n",
+        "int local(double);\n",
+        "extern int vv;\n",
+        "void other() { int local(double); extern int vv; }\n",
+        "namespace N { void f(int); void use2() { void f(int); } }\n",
+    );
+    parse(src, |fe, _, _| {
+        let ast = fe.ast;
+        let session =
+            RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+        let tu = NsRef::Real(ast.tu);
+        let offsets = [
+            src.find("{ void f").unwrap() + "{ void ".len(),
+            src.find("{ int local").unwrap() + "{ int ".len(),
+            src.find("vv; }").unwrap(),
+            src.rfind("{ void f").unwrap() + "{ void ".len(),
+        ];
+        for at in offsets {
+            let id = row(fe, at, RefRole::Redecl);
+            assert_eq!(
+                respell_admissible(&session, id, 0, tu, true),
+                Err(RequalReason::DeclaratorId)
+            );
+        }
+    });
+}
+
+#[test]
+fn member_template_suffix_uses_its_dependent_class_owner() {
+    let src = concat!(
+        "namespace N { namespace Y { struct X {}; }\n",
+        "template<class T> struct A { template<class U> void f(U, Y::X); }; }\n",
+        "template<class T> template<class U> void N::A<T>::f(U, Y::X) {}\n",
+    );
+    parse(src, |fe, _, _| {
+        let ast = fe.ast;
+        let session =
+            RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+        let at = src.rfind("Y::X").unwrap();
+        let target = NsRef::Real(ns(ast, &["N"]));
+        for id in [row(fe, at, RefRole::Nns), row(fe, at + 3, RefRole::Type)] {
+            assert_eq!(
+                respell_admissible(&session, id, 0, target, true),
+                Ok(vec![ast.symbols().intern("N")])
+            );
+        }
+    });
+}
+
+#[test]
+fn every_using_declarator_requires_a_nested_name_specifier() {
+    let src = concat!(
+        "namespace lib { struct Widget {}; int count; int other; }\n",
+        "using lib::Widget, lib::count;\n",
+        "namespace Z { using lib::Widget, lib::count, lib::other; }\n",
+        "template<class T> void use(T) { using lib::other; }\n",
+    );
+    parse(src, |fe, _, _| {
+        let ast = fe.ast;
+        let session =
+            RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+        for (at, _) in src.match_indices("lib::") {
+            let id = row(fe, at + "lib::".len(), RefRole::UsingDecl);
+            assert!(respell_admissible(&session, id, 1, NsRef::Real(ast.tu), false).is_err());
+        }
+    });
+}
+
+#[test]
+fn template_heads_shadow_qualifiers_at_out_of_line_declarations() {
+    let src = concat!(
+        "namespace N { namespace Y { struct X {}; } namespace I {\n",
+        "template<class Y> struct A { N::Y::X g(); template<class U> N::Y::X h(U); };\n",
+        "template<class Y, class T> struct PS; }\n",
+        "template<class Y> N::Y::X I::A<Y>::g() { return {}; }\n",
+        "template<class Y> template<class U> N::Y::X I::A<Y>::h(U) { return {}; }\n",
+        "template<class Y> struct I::PS<Y, N::Y::X> {}; }\n",
+    );
+    parse(src, |fe, _, _| {
+        let ast = fe.ast;
+        let session =
+            RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+        for (at, _) in src.match_indices("N::Y::X").skip(2) {
+            let prefix = row(fe, at + 3, RefRole::Nns);
+            let terminal = row(fe, at + 6, RefRole::Type);
+            for id in [prefix, terminal] {
+                assert_eq!(
+                    respell_admissible(&session, id, 1, NsRef::Real(ast.tu), false),
+                    Err(RequalReason::NoEvidence)
+                );
+            }
+        }
+    });
 }
 
 #[test]

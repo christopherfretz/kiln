@@ -1,4 +1,5 @@
-//! Lookup scopes of one written declaration occurrence (spec/ast.md §4.3.1).
+//! Lookup scopes of one written declaration occurrence
+//! (spec/ast.md, "Namespace qualifier edits at a written site").
 
 use std::collections::HashMap;
 
@@ -25,6 +26,10 @@ pub(super) struct ScopeSet {
 impl ScopeSet {
     pub(super) fn iter(&self) -> impl Iterator<Item = DeclId> {
         std::iter::once(self.first).chain(self.second)
+    }
+
+    pub(super) fn is_only(&self, scope: DeclId) -> bool {
+        self.first == scope && self.second.is_none()
     }
 
     fn one(first: DeclId) -> Self {
@@ -68,7 +73,7 @@ impl Frame {
         } else {
             owner
         };
-        let nominated = decl_scope(ast, sm, owner, extent, qualifier);
+        let nominated = decl_scope(ast, sm, owner, extent, qualifier, !friend);
         let exception = (friend && nominated.is_some_and(|d| is_class(ast, d)))
             .then(|| exception_operand(ast, sm, owner, declarator, extent))
             .flatten();
@@ -121,6 +126,7 @@ fn decl_scope(
     d: DeclId,
     extent: DeclExtent,
     written: Option<QualLink>,
+    use_semantic_owner: bool,
 ) -> Option<DeclId> {
     let prefix = Span::new(extent.full.lo, extent.name.lo);
     let qualifier = ast
@@ -131,7 +137,13 @@ fn decl_scope(
         return match ast.types.nns_view(qualifier) {
             Nns::Global => Some(ast.tu),
             Nns::Namespace { ns, .. } | Nns::NamespaceAlias { ns, .. } => Some(ns),
-            Nns::Type { ty, .. } => ast.types.as_record(ty),
+            Nns::Type { ty, .. } => ast.types.as_record(ty).or_else(|| {
+                // A dependent template-id has no record type to query.
+                // The linked member still records its semantic owner.
+                use_semantic_owner
+                    .then(|| ast.decls.get(d).ctx().filter(|&ctx| is_class(ast, ctx)))
+                    .flatten()
+            }),
             Nns::Identifier { .. } | Nns::Splice(_) => None,
         };
     }
@@ -232,6 +244,14 @@ pub(super) fn scope_set(
         });
     let Some((_, frame)) = frame else {
         if let Some(owner) = declared_head {
+            if ast.decls.get(enclosing).kind().is_function() {
+                return Ok(ScopeSet::one(enclosing));
+            }
+            if let Some(lexical) = ast.decls.lexical_ctx(owner)
+                && ast.decls.get(lexical).kind().is_function()
+            {
+                return Ok(ScopeSet::one(lexical));
+            }
             let extent =
                 ast.decl_extents.rows_of(owner).find(|e| contains(sm, e.name, row.range.lo));
             return extent
@@ -272,13 +292,10 @@ pub(super) fn scope_set(
     }
     let nominated = || {
         let target = frame.nominated.ok_or(R::NoEvidence)?;
-        if scope_reaches(ast, enclosing, target) {
-            return Ok(enclosing);
-        }
         if has_parameter_shadow(ast, frame.declarator, unrooted_leaders, true) {
             return Err(R::NoEvidence);
         }
-        Ok(target)
+        Ok(if scope_reaches(ast, enclosing, target) { enclosing } else { target })
     };
     match frame.lookup_rule(ast, sm, at) {
         ScopeRule::Lexical => Ok(ScopeSet::one(lexical()?)),
@@ -312,11 +329,18 @@ fn has_parameter_shadow(
     let matches = |d: DeclId| {
         leaders.iter().flatten().any(|&s| ast.decls.get(d).name() == DeclName::ident(s))
     };
-    let template = ast.described_template(decl).unwrap_or(decl);
-    if let Some(info) = ast.template_info(template)
-        && ast.lists.iter::<DeclId>(ast.templates.param_list(info.params).params).any(matches)
-    {
-        return true;
+    let mut scope = Some(decl);
+    for _ in 0..64 {
+        let Some(d) = scope else { break };
+        let template = ast.described_template(d).unwrap_or(d);
+        let params = ast
+            .partial_spec_info(d)
+            .map(|(_, info)| info.params)
+            .or_else(|| ast.template_info(template).map(|info| info.params));
+        if params.is_some_and(|p| ast.lists.iter(ast.templates.param_list(p).params).any(matches)) {
+            return true;
+        }
+        scope = ast.decls.get(d).ctx();
     }
     if !include_function_params {
         return false;

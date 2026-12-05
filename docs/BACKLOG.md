@@ -1918,7 +1918,7 @@ the rows that must be MERGED first; rows with the same needs run in parallel.
 | WP-4435 | ns_requal: an Nns prefix row in a qualified declaration looks up the edited qualifier from the declared entity's scope; dropping leading components (::N::I::J::v → I::J::v, P::N::C → N::C, app::core::run → core::run) certifies Ok though all compilers reject (78 queries in a review census; pre-existing) | WP-4404 | done (#1223) |
 | WP-4447 | ns_requal: use written lookup scope for template arguments and enum bases, and account for both compiler lookup scopes in qualified friend parameters | WP-4435 | done (#1227) |
 | WP-4445 | ns_requal: refuse qualifier spelling changes to dependent signature names that may change mangling | WP-4435 | done (#1228) |
-| WP-4458 | ns_requal: certify relative lookup in every scope of a written declaration occurrence | WP-4447 | done |
+| WP-4458 | ns_requal: certify relative lookup in every scope of a written declaration occurrence | WP-4447 | done (#1235) |
 | WP-4069 | Namespace-view qualifier queries take a namespace and return written components | WP-4032 | done (#1198) |
 | WP-4309 | Namespace-view qualifier queries refuse comments and line splices inside the written name | WP-4032 | done (#1198) |
 | WP-4076 | ns view: wire or remove the paste floor parameter of the tally harness (after WP-4065 P1-P3) | WP-4045 | open |

@@ -2676,7 +2676,8 @@ including a distinct extent for each explicit instantiation (WP-4458).
 `L` is the declaration's lexical opening in the source, or the
 befriending class. `N` is the scope named by the written declarator
 qualifier, with aliases resolved and class template-ids designating
-the named specializations. The declaration an instantiation reuses
+the named specializations. A dependent qualifier on an out-of-line
+member uses the member's recorded semantic class owner. The declaration an instantiation reuses
 does not determine the directive's lexical scope.
 
 | Written position | Lookup scopes |
@@ -2693,16 +2694,25 @@ does not determine the directive's lexical scope.
 | Operator-function-id template arguments of a qualified friend | `L` for a namespace member, both for a class member |
 | Body, including ctor-initializers and enumerators, or a use outside a qualified declaration header | The written reference's enclosing context |
 
-An unqualified declarative head uses its own written opening. For an
-unrooted spelling, lookup must find the original declaration set in
-every listed scope. The query checks this for both the original and
-edited spellings, since Clang and GCC can start lookup in different
+An unqualified declarative head uses its own written opening, including
+its function for a block-scope declaration. Block-scope declarator-ids
+cannot acquire a qualifier. Every using-declarator requires a
+nested-name-specifier, including later entries in a list. For an unrooted
+spelling, lookup must find the original declaration set in every listed
+scope. Template parameters in every enclosing head can shadow the
+first qualifier component, including a partial specialization's head.
+The original declaration set comes from the recorded lookup when
+there is a single matching context. For alternate contexts the query
+replays both spellings, since Clang and GCC can start lookup in different
 scopes. A rooted spelling starts at the global namespace and is checked
 once. Its ownership check still uses the written opening. A qualifier
 whose nominated scope cannot be established gives `NoEvidence` when
 that scope is needed for relative lookup. Replaying lookup for the
 original spelling can conservatively refuse a class definition written
 through an enclosing inline-namespace path (WP-4412).
+The operator-function-id rule uses the name's extent as interpreted by
+`Frame::lookup_rule`. The extent adjustment stays with that consumer
+until the written spelling recorder supplies it.
 
 Using-directives, aliases and inline namespaces participate in the
 lookup. When comparing a namespace qualifier, a namespace and an alias
