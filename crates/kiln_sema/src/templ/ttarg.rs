@@ -22,6 +22,7 @@
 
 use kiln_ast::decl::DeclKind;
 use kiln_ast::types::{ArgView, TemplateArg};
+use kiln_ast::written_refs::{SpecKeyOverride, SpecUnkeyedKind};
 use kiln_ast::{DeclId, QualType, TemplateParamListId};
 use kiln_diag::{Diag, DiagId};
 use kiln_source::Loc;
@@ -132,7 +133,11 @@ impl Sema<'_, '_> {
 
     /// The type of non-type parameter `d`, with `subst` applied when it
     /// is dependent (unchanged if substitution fails).
-    fn ttp_nttp_type(&mut self, d: DeclId, subst: Option<&MultiLevelArgs>) -> Option<QualType> {
+    pub(super) fn ttp_nttp_type(
+        &mut self,
+        d: DeclId,
+        subst: Option<&MultiLevelArgs>,
+    ) -> Option<QualType> {
         let ty = self.ast.decls.get(d).ty()?;
         let Some(m) = subst.filter(|m| m.substituted() > 0) else { return Some(ty) };
         if !self.is_instantiation_dependent_type(ty) {
@@ -148,8 +153,12 @@ impl Sema<'_, '_> {
         let in_own_partial = assoc.is_some_and(|a| self.is_active_partial_deduction(a));
         let wkey = (self.records_written_refs() && !in_own_partial).then(|| {
             let depth = self.inst.stack.len() as u32;
-            let key = assoc.map(|a| self.prior_arg_spec_key(d, a));
-            self.ast.written_refs.set_spec_key(key.map(|k| (depth, k)))
+            let owner = assoc.map(|a| SpecKeyOverride {
+                depth,
+                spec: self.prior_arg_spec_key(d, a),
+                unkeyed: Some(SpecUnkeyedKind::NttpType),
+            });
+            self.ast.written_refs.set_spec_key(owner)
         });
         let scope = crate::templ::written::WrittenScope {
             side: crate::templ::written::WrittenSide::Before,

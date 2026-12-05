@@ -1428,10 +1428,9 @@ pub struct WrittenRefs {
     /// own resolutions overwrite `spec_last` and the keyed `last` (§18.9.4,
     /// WP-3959). Transient, as `spec_last`.
     spec_watch: Vec<SpecWatch>,
-    /// The specialization the frames below depth `.0` stand for while a
-    /// function template specialization's signature is substituted
-    /// (§18.9.2): its declaration exists before its frame's entity says.
-    spec_key: Option<(u32, DeclId)>,
+    /// The specialization the frames below a depth stand for during
+    /// signature or template-template parameter substitution (§18.9.2).
+    spec_key: Option<SpecKeyOverride>,
     /// The naming class ([class.access.base]/5) of the most recent
     /// non-overloaded member or qualified-member expression built while
     /// pattern nodes are recorded, keyed by the built expression
@@ -1805,8 +1804,20 @@ pub enum SpecUnkeyedKind {
     DefaultArg = 1 << (SubstKind::DefaultArg as u8),
     /// An associated constraint.
     Satisfaction = 1 << (SubstKind::Satisfaction as u8),
-    /// A non-type template parameter's type.
+    /// A non-type template parameter's type, including in a
+    /// template-template parameter's head.
     NttpType = 1 << 5,
+}
+
+/// The ordinary specialization owner below an instantiation frame depth.
+#[derive(Clone, Copy, Debug)]
+pub struct SpecKeyOverride {
+    /// The first frame that can supply its own specialization.
+    pub depth: u32,
+    /// The declaration that owns the ordinary rows.
+    pub spec: DeclId,
+    /// The kind to mark on a row without key credit.
+    pub unkeyed: Option<SpecUnkeyedKind>,
 }
 
 impl SpecUnkeyedKind {
@@ -3683,13 +3694,13 @@ impl WrittenRefs {
 
     /// Sets (or clears, returning the previous one) the specialization
     /// the instantiation frames below depth `depth` stand for (§18.9.2).
-    pub fn set_spec_key(&mut self, k: Option<(u32, DeclId)>) -> Option<(u32, DeclId)> {
+    pub fn set_spec_key(&mut self, k: Option<SpecKeyOverride>) -> Option<SpecKeyOverride> {
         std::mem::replace(&mut self.spec_key, k)
     }
 
     /// The specialization set by [`set_spec_key`](Self::set_spec_key).
     #[inline]
-    pub fn spec_key(&self) -> Option<(u32, DeclId)> {
+    pub fn spec_key(&self) -> Option<SpecKeyOverride> {
         self.spec_key
     }
 

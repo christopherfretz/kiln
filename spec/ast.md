@@ -7763,14 +7763,14 @@ in the keyed table, under its `PartialMatch` key (§18.14).
   non-type template parameter type substituted under
   `PriorArgSubstitution` (`nttp_arg_param_type`), a template-template
   parameter head's dependent non-type parameter type substituted during
-  template-template argument matching (`ttp22_nttp_type`,
-  `ttp_nttp_type`), and a function or deduction-guide template's
+  template-template argument matching (`ttp_nttp_type`), and a
+  function or deduction-guide template's
   deferred `explicit(expr)` (`finish_function_spec_explicit`) route
   through `Substituter::ty` / `Substituter::expr` as anywhere, keyed by
   `written_spec_key` / `set_spec_key` per §18.9.2 (WP-3743), except that
   for an active `PartialSpecDeduction`'s own template-template parameter
-  head (`is_active_partial_deduction`), `ttp22_nttp_type` and
-  `ttp_nttp_type` do not override `spec_key` and instead route rows into
+  head (`is_active_partial_deduction`), `ttp_nttp_type` leaves
+  `spec_key` unset and routes rows into
   the owning `PartialMatch` key scope (§18.14.3, WP-4255).
 - **Dependent field designators** (WP-4256). Dependent `RefRole::Designator`
   entries are looked up by their written identifier location via
@@ -9987,8 +9987,9 @@ coverage already committed for its identity. A semantic cache hit can
 require a separate recording run if that coverage is missing.
 If an incomplete key leaves a corresponding template-keyed alias row
 outside that coverage, the verifier requires a mark for that substitution
-kind at the occurrence. The census reports marked rows per kind, including
-`nttp-type`.
+kind at the occurrence. The `nttp-type` mark covers types in both the
+template's own parameter list and a template-template parameter's head
+(WP-4600). The census reports marked rows per kind.
 
 Stage 0 (WP-3540) built the table, its key scopes, its carriage and its
 dump. Stage 1 (WP-3541) opens the scopes of the first kind,
@@ -10249,8 +10250,7 @@ suspended and records nothing. A repeated match of one (partial
 specialization, arguments) opens `Skip`.
 
 **Template-template parameter heads** (WP-4255). When
-`ttp_nttp_type` (`templ/ttarg.rs`) or `ttp22_nttp_type`
-(`templ/ttarg22.rs`) substitutes a dependent non-type parameter type of
+`ttp_nttp_type` (`templ/ttarg.rs`) substitutes a dependent non-type parameter type of
 a template-template parameter, it finds `assoc` (the innermost
 `LevelMode::Substitute` level's associated declaration) and checks
 `is_active_partial_deduction(assoc)` (true when the innermost
@@ -10269,13 +10269,12 @@ non-`PartialOrderingTtp` frame is `FrameKind::PartialSpecDeduction` for
   into the owning `PartialMatch` key scope.
 - For a foreign template's template-template parameter head
   (`!in_own_partial`, e.g. `Foo<T, IntHolder>` inside another partial
-  specialization's argument list), it installs
-  `set_spec_key(Some((depth, prior_arg_spec_key(d, assoc))))` at the
-  current stack depth `depth` and substitutes under
-  `WrittenScope::Before` bounded at `at`; the `i < d` cut-off in
-  `written_key_owner` keeps those rows isolated from any enclosing
-  `PartialMatch` key scope so they stay attributed to the foreign
-  template (`spec=Foo`).
+  specialization's argument list), it installs a `SpecKeyOverride` at
+  the current stack depth with the owner from `prior_arg_spec_key`.
+  Substitution uses `WrittenScope::Before` bounded at `at`.
+  The depth cut-off in `written_key_owner` keeps the rows attributed
+  to the foreign template (`spec=Foo`). Rows without key credit receive
+  the `nttp-type` mark.
 
 Class and variable partial specializations substitute their written
 argument list with an occurrence scope bounded by the template-id

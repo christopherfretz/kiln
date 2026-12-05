@@ -1190,7 +1190,7 @@ impl Sema<'_, '_> {
         if self.key_scopes.scopes.is_empty() || self.in_written_current_instantiation_rebuild() {
             return None;
         }
-        let over = self.ast.written_refs.spec_key().map(|(d, _)| d as usize);
+        let over = self.ast.written_refs.spec_key().map(|over| over.depth as usize);
         let mut sat_of: Option<DeclId> = None;
         for (i, f) in self.inst.stack.frames.iter().enumerate().rev() {
             if over.is_some_and(|d| i < d) {

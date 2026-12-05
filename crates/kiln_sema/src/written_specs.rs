@@ -265,10 +265,10 @@ impl Sema<'_, '_> {
             {
                 return Some(Rows(scope.owner, None));
             }
-            if let Some((depth, s)) = over
-                && i < depth as usize
+            if let Some(over) = over
+                && i < over.depth as usize
             {
-                return Some(Rows(s, None));
+                return Some(Rows(over.spec, over.unkeyed));
             }
             match f.kind {
                 // Parts of the instantiation around them; a
@@ -318,7 +318,9 @@ impl Sema<'_, '_> {
                 _ => return None,
             }
         }
-        guide.map(|scope| Rows(scope.owner, None)).or_else(|| over.map(|(_, s)| Rows(s, None)))
+        guide
+            .map(|scope| Rows(scope.owner, None))
+            .or_else(|| over.map(|over| Rows(over.spec, over.unkeyed)))
     }
 
     /// A cached alias lookup has the same write-time owner it would have

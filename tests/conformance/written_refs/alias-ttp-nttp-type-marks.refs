@@ -1,0 +1,25 @@
+6:19-6:20  type  'T' -> T@6:16 in=make@6:21
+10:37-10:43  expr  'choose' -> (dependent) in=Alias@11:7 def=1+adl
+10:37-10:43  expr  'choose' def=choose@7:6
+10:37-10:43  expr  'choose' -> choose@7:6 spec=Alias@11:7 adl-ns= routes=ord(::->choose@7:6)
+10:49-10:50  type  'T' -> T@10:16 in=Alias@11:7
+10:44-10:48  expr  'make' -> (dependent) in=Alias@11:7 def=1+adl
+10:44-10:48  expr  'make' def=make@6:21
+10:44-10:48  expr  'make' -> make<int>@6:21 found=make@6:21 spec=Alias@11:7 adl-ns= routes=ord(::->make@6:21)
+10:68-10:74  template  'Target' -> Target@8:24 in=Alias@11:7
+11:15-11:16  type  'T' -> T@10:16 in=Alias@11:7
+12:65-12:66  type  'T' -> T@12:16 in=Defaulted@12:27
+12:59-12:64  template  'Alias' -> Alias@11:7 in=Defaulted@12:27
+13:64-13:65  type  'T' -> T@13:16 in=Explicit@13:27
+13:67-13:73  template  'Target' -> Target@8:24 in=Explicit@13:27
+13:58-13:63  template  'Alias' -> Alias@11:7 in=Explicit@13:27
+14:15-14:24  concept  'Defaulted' -> Defaulted@12:27 in=static_assert@14:1
+14:33-14:41  concept  'Explicit' -> Explicit@13:27 in=static_assert@14:1
+keys  key=alias:Alias@11:7<int, Target> rows=0 unaccounted=2
+keys  key=alias:Alias@11:7<int, Target> root[0]=int
+keys  key=alias:Alias@11:7<int, Target> unaccounted-silent=10:37 expr 'choose'
+keys  key=alias:Alias@11:7<int, Target> unaccounted-silent=10:44 expr 'make'
+keys  key=sat:Defaulted@12:27<int> rows=0 unaccounted=0
+keys  key=sat:Defaulted@12:27<int> root[0]=requires { }
+keys  key=sat:Explicit@13:27<int> rows=0 unaccounted=0
+keys  key=sat:Explicit@13:27<int> root[0]=requires { }
