@@ -14,6 +14,14 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   type. An overload with `T N` can win over one with `unsigned long N`
   when both can represent the bound.
 
+### Fixed (WP-4584)
+
+- Match Clang 22 when a fixed array bound leaves function template
+  overloads ambiguous after partial ordering. Candidate notes show the
+  bound in the deduced parameter type. Older PCH snapshots and module
+  capsule constants are recomputed, and declaration images require the
+  ordering update.
+
 ### Fixed (WP-4563)
 
 - Partial specialization matching checks the substituted type of a

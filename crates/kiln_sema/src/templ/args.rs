@@ -1253,6 +1253,18 @@ impl Sema<'_, '_> {
         self.nttp_type_at_element(tmpl, depth, p, prior, at, None)
     }
 
+    /// The index of the type parameter in a direct declaration `T N`
+    /// (including an alias of `T`) in this template parameter list.
+    pub(crate) fn direct_nttp_type_param(&self, p: DeclId, depth: u16) -> Option<usize> {
+        let ty = self.ast.decls.get(p).ty()?;
+        let TypeView::CanonTemplateTypeParm { depth: level, index, pack: false } =
+            self.ast.types.canonical_view(ty)
+        else {
+            return None;
+        };
+        (level == u32::from(depth)).then_some(index as usize)
+    }
+
     /// Substitute the parameter type of one element of a deduced pack.
     /// The prior arguments include the packs expanded by its type.
     pub(super) fn nttp_type_at_element(

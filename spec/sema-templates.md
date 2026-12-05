@@ -7399,6 +7399,13 @@ guides.
    `unsigned long N` (WP-4583). Clang 19 mode deduces the bound's type
    in C++17 and later. Clang 22 mode also does so in earlier standards
    during partial ordering. Concrete array bound viability follows §6.2.
+   For `template<class T, T N>`, a fixed array bound supplies `size_t` if
+   no other parameter deduces `T`. At Clang compatibility level 22,
+   ordering also checks whether the deduced type can give the fixed bound
+   after substitution. A synthesized type parameter from the other
+   template stays dependent, so the comparison fails in that direction
+   (WP-4584). Level 19 accepts this deduction. Candidate notes at level 22
+   print the bound with the deduced parameter type from the ordinary call.
    Packs follow /8–11. A template argument pack expansion in the `A`
    types (`L<I...>`, of the argument template's own pack) is deduced as a
    whole by a `P` pack expansion (`DeducedArgs::expansions`, as for
