@@ -190,11 +190,19 @@ impl Sema<'_, '_> {
     }
 
     /// The parameter that supplies the default, including defaults inherited
-    /// from an earlier redeclaration. Its written `=` bounds occurrences.
+    /// from an earlier redeclaration. Its written `=` bounds occurrences,
+    /// and its region describes the default of an instantiated member.
     fn written_default_param(&self, tmpl: DeclId, p: DeclId) -> DeclId {
-        if self.templ.default_locs.contains_key(&p) || !self.ast.written_refs.has_pattern_nodes() {
+        use kiln_ast::written_refs::WrittenRefs;
+
+        if !self.ast.written_refs.has_pattern_nodes() {
             return p;
         }
+        let p = WrittenRefs::subst_written_decl(&self.ast, p);
+        if self.templ.default_locs.contains_key(&p) {
+            return p;
+        }
+        let tmpl = WrittenRefs::subst_written_decl(&self.ast, tmpl);
         let Some(pat) = self.pattern_of(tmpl) else { return p };
         let lists: Vec<Vec<DeclId>> = self
             .ast
@@ -2433,7 +2441,9 @@ impl Sema<'_, '_> {
                     extra: p.raw(),
                 };
                 self.key_scope_delegate(d.kind, d.template, d.args, d.extra);
-                (!self.ast.written_refs.is_delegation_linked(&self.ast, d)).then_some(d)
+                (self.ast.written_refs.subst_delegation_key(d).is_none()
+                    && !self.ast.written_refs.is_delegation_trivial(&self.ast, d))
+                .then_some(d)
             } else {
                 None
             };

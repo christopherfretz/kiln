@@ -1670,7 +1670,10 @@ impl Sema<'_, '_> {
             let unlinked = wr
                 .subst_delegations(id)
                 .iter()
-                .filter(|&&d| !wr.is_delegation_linked(&self.ast, d))
+                .filter(|&&d| match wr.subst_delegation_key(d) {
+                    Some(target) => wr.subst_key(target).unaccounted().is_none(),
+                    None => !wr.is_delegation_trivial(&self.ast, d),
+                })
                 .count();
             let misses = usize::from(wr.subst_misses(id));
             let recomputed =

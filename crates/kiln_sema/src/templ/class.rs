@@ -564,7 +564,9 @@ impl Sema<'_, '_> {
             if active {
                 self.key_scope_delegate(d.kind, d.template, d.args, d.extra);
             }
-            active && !self.ast.written_refs.is_delegation_linked(&self.ast, d)
+            active
+                && self.ast.written_refs.subst_delegation_key(d).is_none()
+                && !self.ast.written_refs.is_delegation_trivial(&self.ast, d)
         } else {
             false
         };

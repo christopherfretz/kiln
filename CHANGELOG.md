@@ -8,6 +8,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4476)
+
+- Written-reference delegations to keys with unknown accounts now count as
+  unaccounted. A member-template default uses the region of the parameter
+  that wrote it.
+
 ### Fixed (WP-4401, WP-4402)
 
 - Reflection layout and alignment propagation for GNU `__attribute__((aligned(N)))`
