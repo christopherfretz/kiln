@@ -3,6 +3,26 @@
 //@ expect: compile-fail
 //@ args: --target=aarch64-linux-android30
 //@ strict-diags
+//@ diag: 32:41 error "'a' is unavailable: not available on Android"
+//@ diag: 28:41 note "'a' has been explicitly marked unavailable here"
+//@ diag: 48:58 error "'a' is unavailable: not available on Android"
+//@ diag: 35:47 note "'a' has been explicitly marked unavailable here"
+//@ diag: 49:52 error "'b' is unavailable: not available on Android"
+//@ diag: 35:56 note "'b' has been explicitly marked unavailable here"
+//@ diag: 50:52 error "'c' is unavailable: introduced in Android 31 android"
+//@ diag: 35:65 note "'c' has been explicitly marked unavailable here"
+//@ diag: 51:55 error "'d' is unavailable: obsoleted in Android 29"
+//@ diag: 35:74 note "'d' has been explicitly marked unavailable here"
+//@ diag: 52:56 error "'e' is unavailable: not available on Android"
+//@ diag: 35:83 note "'e' has been explicitly marked unavailable here"
+//@ diag: 58:44 error "'a' is unavailable: not available on Android"
+//@ diag: 55:44 note "'a' has been explicitly marked unavailable here"
+//@ diag: 63:58 error "'a' is unavailable: not available on Android"
+//@ diag: 60:65 note "'a' has been explicitly marked unavailable here"
+//@ diag: 63:58 error "'a<int>' is unavailable: not available on Android"
+//@ diag: 60:65 note "'a<int>' has been explicitly marked unavailable here"
+//@ diag: 70:52 error "'a' is unavailable: not available on Android"
+//@ diag: 66:49 note "'a' has been explicitly marked unavailable here"
 
 namespace acme {
 template<class T> struct X { static int a(); };
