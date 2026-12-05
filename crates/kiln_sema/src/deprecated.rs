@@ -299,6 +299,14 @@ impl Sema<'_, '_> {
         note_at: Option<Loc>,
         loc: Loc,
     ) {
+        // An alias's type-id can reference an unavailable entity in a
+        // context that suppresses the diagnostic. Check again at each use,
+        // including when this substitution is nested in another alias.
+        for frame in &mut self.inst.stack.frames {
+            if frame.kind == crate::templ::stack::FrameKind::AliasTemplate {
+                frame.availability_checked = true;
+            }
+        }
         let unavail = v.result == AvailResult::Unavailable;
         let name = self.name_for_diagnostic(d);
         let text = v.text;

@@ -705,18 +705,21 @@ impl Sema<'_, '_> {
             }
             let _ = self.key_scope_close(k, r.is_ok());
         }
+        let availability_checked =
+            self.inst.stack.frames.last().is_some_and(|f| f.availability_checked);
         self.pop_inst_frame();
         let Ok(u) = r else {
             self.enable_if_alias_failure(tmpl, written.first().copied());
             return Err(());
         };
-        // A substitution that checked access depends on the context it
-        // was used from: redone at every use, as clang does. One whose
+        // A substitution that checked access or availability depends on
+        // the context of the use, so redo it on each use, as clang does. One whose
         // error a SFINAE context captured (a narrowing list element in a
         // `decltype`) is redone too, so every use fails
         // ([temp.deduct.general]/8). One that created a lambda produces a
         // fresh closure type at each use ([expr.prim.lambda.closure]/1).
         if self.access_checks == checks
+            && !availability_checked
             && self.sfinae_errors() == trapped
             && self.ast.exprs.lambdas.len() == lambdas
         {
