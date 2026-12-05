@@ -2,9 +2,9 @@
 # A stand-in for kiln that can exhaust memory, for the harness's
 # memory-limit self-tests (`xtask/src/test/tests.rs`, `xtask/fixtures/memory`).
 # It identifies as kiln (so the harness adds kiln's stack reservation to its
-# cap). When the source file has a line `// fake-hog-mib: N` it allocates N
-# MiB with python3 and exits with python's status (a `MemoryError` under the
-# cap); otherwise it compiles with clang++-19.
+# cap). When the source file has a line `// fake-hog-mib: N` it reserves N
+# MiB of virtual address space. A reservation over the cap reports
+# `MemoryError`; after a successful reservation it compiles with clang++-19.
 if [ "$1" = "--version" ]; then
   echo "kiln version 0.0.0-fake-hog (xtask fixture)"
   exit 0
@@ -16,6 +16,19 @@ for a in "$@"; do
 done
 mib=$(sed -n 's|^// fake-hog-mib: *\([0-9][0-9]*\).*|\1|p' "$src" 2>/dev/null)
 if [ -n "$mib" ]; then
-  python3 -c "import sys; b = bytearray($mib << 20); sys.exit(0)" || exit
+  python3 - "$mib" <<'PY' || exit
+import errno
+import mmap
+import sys
+
+try:
+    # RLIMIT_AS counts the mapping even though no pages are touched.
+    with mmap.mmap(-1, int(sys.argv[1]) << 20, access=mmap.ACCESS_READ):
+        pass
+except OSError as error:
+    if error.errno != errno.ENOMEM:
+        raise
+    raise MemoryError("cannot reserve the requested address space") from None
+PY
 fi
 exec clang++-19 "$@"
