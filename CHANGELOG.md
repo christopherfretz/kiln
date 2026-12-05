@@ -70,6 +70,18 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 - Refuse adding a qualifier to the leading name or result template-id of a
   deduction guide.
 
+### Fixed (WP-4543)
+
+- Diagnose ambiguous namespace-qualified variable template redeclarations
+  and class and variable template specializations that find competing
+  declarations through inline namespaces.
+- Reject ambiguous namespace-qualified tag declarations and definitions in
+  both Clang compatibility modes, following the C++ standard and GCC.
+  Clang can silently discard those definitions. Kiln skips rejected tag
+  definitions without a template-id and continues to diagnose errors
+  inside ambiguous class template specialization bodies. Standalone
+  qualified declarations retain Clang's qualifier diagnostic.
+
 ### Added (WP-4516, WP-4517)
 
 - The driver exposes `used_but_undefined` and

@@ -3249,9 +3249,6 @@ impl Parser<'_, '_> {
             let _ = ds.set_base(TypeSpecKind::Named, Some(QualType::ERROR), kw_loc);
             return;
         }
-        if use_ == TagUse::Declaration && qualifier.is_some() {
-            self.s.check_standalone_tag_qualifier(keyword, qual_loc);
-        }
         // A reference or friend is not entering the qualifier's scope
         // (clang `ActOnTag`: `computeDeclContext(SS, false)`): a class
         // template pattern reached only because the qualifier was parsed
@@ -3299,7 +3296,16 @@ impl Parser<'_, '_> {
         let explicit_inst = !nested && self.s.has_explicit_inst_head();
         let wmark = self.s.written_ref_mark().filter(|_| self.s.records_written_refs());
         let explicit_instantiation = self.s.has_explicit_inst_head() && use_ == TagUse::Declaration;
-        let d = self.s.act_on_tag_qual(keyword, name, qual, use_, scoped, fixed, kw_loc);
+        let Some(d) = self.s.act_on_tag_qual(keyword, name, qual, use_, scoped, fixed, kw_loc)
+        else {
+            if use_ == TagUse::Definition {
+                self.skip_redefined_tag_body(ds, keyword, kw_loc);
+            } else {
+                ds.invalid = true;
+                let _ = ds.set_base(TypeSpecKind::Named, Some(QualType::ERROR), kw_loc);
+            }
+            return;
+        };
         let instantiation =
             explicit_instantiation.then(|| self.s.take_explicit_inst_named()).flatten();
         if let Some((_, at)) = name {
@@ -3745,9 +3751,8 @@ impl Parser<'_, '_> {
         }
     }
 
-    /// A redefinition, diagnosed by sema: its body is skipped and the
-    /// declarators it heads get an error type (clang's invalid anonymous
-    /// tag; spec/sema.md §4.4).
+    /// A discarded tag definition. Its body is skipped and the declarators
+    /// it heads get an error type (spec/sema.md §4.4).
     fn skip_redefined_tag_body(&mut self, ds: &mut DeclSpec, keyword: TagKeyword, kw_loc: Loc) {
         self.skip_class_body();
         ds.invalid = true;
@@ -4776,6 +4781,15 @@ impl Parser<'_, '_> {
             d.invalid = true;
             return;
         };
+        // A template-id declarator-id takes no direct-initializer (clang
+        // `Declarator::mayBeFollowedByCXXDirectInit` is false for a
+        // non-identifier name): `template int v<char>(1);` is a function
+        // declarator with a bad parameter clause, as in clang.
+        d.direct_init = false;
+        if self.s.reject_ambiguous_variable_template_specialization(t, d.qualifier, loc) {
+            d.dropped = true;
+            return;
+        }
         let arg_hi = self.s.written_ref_len();
         if self.s.records_written_refs() {
             // The template an explicit specialization or instantiation
@@ -4795,11 +4809,6 @@ impl Parser<'_, '_> {
                 self.s.ast.written_refs.set_args(id, l, r);
             }
         }
-        // A template-id declarator-id takes no direct-initializer (clang
-        // `Declarator::mayBeFollowedByCXXDirectInit` is false for a
-        // non-identifier name): `template int v<char>(1);` is a function
-        // declarator with a bad parameter clause, as in clang.
-        d.direct_init = false;
         d.spec_langle = l;
         d.spec_id = self.s.act_on_specialization_declarator_id(t, &args, loc, r);
         if let Some(sid) = d.spec_id.as_mut() {
