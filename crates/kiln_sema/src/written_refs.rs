@@ -1463,24 +1463,48 @@ impl Sema<'_, '_> {
         self.report_declarative_ref_faults();
         if self.ast.written_refs.subst_keys_on() {
             self.verify_written_subst_accounts();
-            self.verify_completed_written_aliases();
+            self.verify_completed_written_substitutions();
         }
     }
 
-    fn verify_completed_written_aliases(&self) {
+    fn verify_completed_written_substitutions(&self) {
         use kiln_ast::written_refs::SubstKind;
 
-        let Some(completed) = &self.key_scopes.completed_aliases else { return };
+        let Some(completed) = &self.key_scopes.completed_substitutions else { return };
         let refs = &self.ast.written_refs;
-        for &alias in completed {
-            if let Some(id) = refs.subst_key_of(SubstKind::Alias, alias.template, alias.args, 0) {
-                self.verify_unaccounted_alias_rows(id);
-            } else if !refs.is_delegation_trivial(&self.ast, alias) {
-                let at = self.ast.decls.get(alias.template).loc();
-                let name = self.decl_name(alias.template);
-                let msg = format!("completed substitution of alias '{name}' has no Alias key");
-                self.diag(DiagId::drv_verify_written_refs, at).arg(msg).emit(self.diags);
+        for &d in completed {
+            let key = refs.subst_key_of(d.kind, d.template, d.args, d.extra);
+            if let Some(id) = key {
+                if d.kind == SubstKind::Alias {
+                    self.verify_unaccounted_alias_rows(id);
+                }
+                if d.kind == SubstKind::DefaultArg
+                    && !matches!(refs.subst_root(id), [root] if root.as_args().is_some_and(|a| self.ast.types.args(a).len() == 1))
+                {
+                    let at = self.ast.decls.get(d.parameter().unwrap_or(d.template)).loc();
+                    let msg = "completed DefaultArg key does not hold one converted argument";
+                    self.diag(DiagId::drv_verify_written_refs, at).arg(msg).emit(self.diags);
+                }
+                continue;
             }
+            if refs.is_delegation_trivial(&self.ast, d) {
+                continue;
+            }
+            let name = self.decl_name(d.template);
+            let (decl, msg) = if d.kind == SubstKind::DefaultArg
+                && let Some(p) = d.parameter()
+            {
+                (
+                    p,
+                    format!(
+                        "completed substitution of a default argument of '{name}' has no DefaultArg key"
+                    ),
+                )
+            } else {
+                (d.template, format!("completed substitution of alias '{name}' has no Alias key"))
+            };
+            let at = self.ast.decls.get(decl).loc();
+            self.diag(DiagId::drv_verify_written_refs, at).arg(msg).emit(self.diags);
         }
     }
 

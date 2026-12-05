@@ -9877,7 +9877,9 @@ provisional template key is replaced by a concrete specialization, the
 mark is removed.
 A reader may use a mark as conservative evidence
 that the keyed table does not cover all occurrences of that row.
-Completed alias substitutions are covered by Alias keys (WP-4479).
+Completed alias substitutions and completed concrete defaults of class,
+variable and alias templates are covered by their own keys (WP-4479,
+WP-4481). A repeat of a keyed default reuses that key's coverage.
 If an incomplete key leaves a corresponding template-keyed alias row
 outside that coverage, the verifier requires a mark for that substitution
 kind at the occurrence. The census reports marked rows per kind, including
@@ -9943,6 +9945,19 @@ alias is trivial for this purpose when its recorded region proves it
 requires neither a dependent lookup nor a nested substitution
 (§18.14.11). The differential verifier checks completed semantic alias
 substitutions against the committed keys or the trivial region proof.
+
+For `DefaultArg`, every completed substitution of a non-trivial
+dependent default template argument of a class, variable or alias
+template with concrete prior arguments has a committed key (WP-4481).
+Both substitution and checking the resulting template argument must
+succeed. The identity uses the canonical prior arguments and the
+defaulted parameter, and the root contains the converted argument.
+A region can establish that a default is trivial by the same proof used
+for linked-trivial delegations (§18.14.11). Function template defaults
+keep their specialization rows under §18.9.2. Existing key-to-key
+delegation handling still applies (WP-4465). The differential verifier
+checks successful concrete substitutions against their keys or the
+trivial region proof.
 
 Read side: `subst_key(id)`, `subst_key_len()`, `subst_key_of(kind,
 template, args, extra)` (the identity index), `subst_rows(id)` (the run,
@@ -10155,7 +10170,7 @@ Where each kind's scope opens and closes:
 |---|---|---|
 | `PartialMatch` | after the deduced arguments are set in `deduce_partial` (`templ/order.rs`), before `check_deduced_template_template_args`, `check_deduced_partial_nttp_types`, and `partial_args_match` | the deduced template-template parameter checks, non-type parameter type checks, and substituted arguments match the specialization's with no substitution failure, and the partial's constraints are satisfied |
 | `Satisfaction` | after the check's arguments are set in `satisfy` (`templ/concepts/sat.rs`), not for dependent levels, a partly failed parameter mapping or a translation-unit entity | the check produced an answer, satisfied or not |
-| `DefaultArg` | in `default_template_arg_in` (`templ/args.rs`), when an active key delegates a non-trivial dependent default with concrete prior arguments | substituted and converted |
+| `DefaultArg` | in `default_template_arg_in` (`templ/args.rs`), for a non-trivial dependent default with concrete prior arguments in a class, variable or alias template, or for an existing delegation | substituted and converted |
 | `Alias` | after the alias template's frame is pushed in `alias_template_type` (`templ/class.rs`), arguments not dependent | the type-id substituted |
 
 #### 18.14.4 Row order
@@ -10475,8 +10490,9 @@ Over-reporting is acceptable; under-reporting is a defect.
     `concept = true`); otherwise it counts as unaccounted. Non-trivial
     alias substitutions commit their own key (§18.14.1), which also
     satisfies any parent delegation.
-    A delegated dependent default similarly commits a `SubstKind::DefaultArg`
-    key after successful substitution and argument checking (WP-4465).
+    A non-trivial dependent default commits a `SubstKind::DefaultArg`
+    key after successful substitution and argument checking (§18.14.1).
+    An active parent key records its delegation to that default.
     Inherited defaults account for the region of the parameter that wrote
     the default.
   - **Explicit outer-bound records for member partials.** When an enclosing

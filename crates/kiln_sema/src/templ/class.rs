@@ -580,7 +580,7 @@ impl Sema<'_, '_> {
             if let Some(facts) = self.written_memos.rhs.get(&key).cloned() {
                 self.replay_alias_written_memo(&facts, tmpl);
             }
-            self.note_completed_written_alias(deleg);
+            self.note_completed_written_substitution(deleg);
             return Ok(self.alias_spec_type(name, list, u, conv, dependent));
         }
         let Some(pattern) = self.ast.template_info(tmpl).and_then(|i| i.pattern) else {
@@ -702,7 +702,7 @@ impl Sema<'_, '_> {
             self.enable_if_alias_failure(tmpl, written.first().copied());
             return Err(());
         };
-        self.note_completed_written_alias(deleg);
+        self.note_completed_written_substitution(deleg);
         // A substitution that checked access depends on the context it
         // was used from: redone at every use, as clang does. One whose
         // error a SFINAE context captured (a narrowing list element in a
@@ -719,17 +719,6 @@ impl Sema<'_, '_> {
             }
         }
         Ok(self.alias_spec_type(name, list, u, conv, dependent))
-    }
-
-    fn note_completed_written_alias(
-        &mut self,
-        alias: Option<kiln_ast::written_refs::SubstDelegation>,
-    ) {
-        if self.key_scopes.image_builds == 0
-            && let (Some(completed), Some(alias)) = (&mut self.key_scopes.completed_aliases, alias)
-        {
-            completed.insert(alias);
-        }
     }
 
     /// The sugar type `name<written>` over aliased type `u`. It keeps the

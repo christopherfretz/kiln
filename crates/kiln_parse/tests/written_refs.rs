@@ -1527,11 +1527,59 @@ Nttp<n1::A, 0> argument;
         );
     }
     assert!(refs.specs().all(|(_, row)| !row.was_unkeyed(SpecUnkeyedKind::Alias)), "{dump}");
-    for kind in
-        [SpecUnkeyedKind::DefaultArg, SpecUnkeyedKind::Satisfaction, SpecUnkeyedKind::NttpType]
-    {
+    assert!(refs.specs().all(|(_, row)| !row.was_unkeyed(SpecUnkeyedKind::DefaultArg)), "{dump}");
+    for kind in [SpecUnkeyedKind::Satisfaction, SpecUnkeyedKind::NttpType] {
         assert!(refs.specs().any(|(_, row)| row.was_unkeyed(kind)), "{kind:?}: {dump}");
     }
+}
+
+/// WP-4481 ([temp.arg.general]/9): ordinary class, variable and alias
+/// templates key each concrete default. A repeat reuses its key, and an
+/// explicit argument, a trivial dependent default and a function template's
+/// default add no keys.
+#[test]
+fn concrete_default_args_keep_distinct_adl_keys() {
+    use kiln_ast::written_refs::{RootTag, SpecUnkeyedKind, SubstKind};
+
+    let src = include_str!("../../../tests/conformance/written_refs/subst-concrete-defaults.cpp");
+    let (ast, _, dump) = parse_written_refs_keys_parity("subst-concrete-defaults.cpp", src);
+    let refs = &ast.written_refs;
+    let keys: Vec<_> = refs.subst_keys().filter(|(_, k)| k.kind == SubstKind::DefaultArg).collect();
+    assert_eq!(keys.len(), 6, "{dump}");
+    for (id, key) in keys {
+        assert_eq!(key.unaccounted(), Some(0), "{dump}");
+        assert_eq!(refs.subst_root(id).len(), 1, "{dump}");
+        assert_eq!(refs.subst_root(id)[0].tag, RootTag::Args, "{dump}");
+    }
+    for (tmpl, arg, ns) in [
+        ("DD", "n1::A", "n1"),
+        ("DD", "n1::D", "n1"),
+        ("DD", "n2::C", "n2"),
+        ("Variable", "n2::C", "n2"),
+        ("Alias", "n1::A", "n1"),
+    ] {
+        assert!(
+            dump.lines().any(|line| {
+                line.contains(&format!("'f' -> {ns}::f"))
+                    && line.contains(&format!(" key=default:{tmpl}@"))
+                    && line.contains(&format!("<{arg}>"))
+            }),
+            "{tmpl}<{arg}>: {dump}"
+        );
+    }
+    assert!(
+        dump.lines().any(|line| line.starts_with("keys  key=default:Value@")
+            && line.contains("<Constant>#1 root[0]=2")),
+        "converted default: {dump}"
+    );
+    assert!(
+        !dump
+            .lines()
+            .any(|line| line.starts_with("keys  key=default:Value@")
+                && line.contains("<NonConstant>")),
+        "conversion failure: {dump}"
+    );
+    assert!(refs.specs().all(|(_, row)| !row.was_unkeyed(SpecUnkeyedKind::DefaultArg)), "{dump}");
 }
 
 /// Concrete aliases first reached during function constraint substitution
@@ -9432,10 +9480,15 @@ Agg use_dep = dep_fn<Agg>(2);
 /// with keys on and keys off.
 #[test]
 fn dependent_designator_keyed_and_keys_parity() {
+    use kiln_ast::written_refs::SubstKind;
+
     let (ast_on, sm_on, dump_on) = parse_written_refs_keys_parity("wp4256.cpp", WP4256_DESIG_SRC);
     let t = &ast_on.written_refs;
     let keys: Vec<_> = t.subst_keys().collect();
-    assert_eq!(keys.len(), 7, "expected 7 PartialMatch keys\n{dump_on}");
+    assert_eq!(keys.iter().filter(|(_, k)| k.kind == SubstKind::PartialMatch).count(), 7);
+    let defaults: Vec<_> = keys.iter().filter(|(_, k)| k.kind == SubstKind::DefaultArg).collect();
+    assert_eq!(defaults.len(), 1, "expected a PReq default key\n{dump_on}");
+    assert_eq!(t.subst_rows(defaults[0].0).len(), 2, "PReq default bindings\n{dump_on}");
     for (kid, k) in &keys {
         assert_eq!(
             k.unaccounted(),
