@@ -8,6 +8,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4435)
+
+- Check qualifier edits in the written scope of declarations, including
+  leading types and explicit instantiations after specialization. Accept a
+  namespace alias in a shortened qualifier when it names the same namespace.
+
 ### Fixed (WP-4439, WP-4440)
 
 - **WP-4439:** Local classes and their member functions inside an explicitly instantiated exported function template (or explicitly instantiated class template member function) are no longer treated as non-discardable strong definitions owned by the module unit (`Emit::enclosing_is_implicit_instantiation` now stops at enclosing functions, matching `governing_explicit_inst_compat` and `class_instantiation_kind`, and `Emit::is_implicit_instantiation` / `class_is_templated_or_instantiated` recognize instantiated local classes). Importers now emit local class member functions and vtables `linkonce_odr` on use so module + importer link cleanly across BMI kind-1, kind-2 replay, and kind-2 declaration images.
