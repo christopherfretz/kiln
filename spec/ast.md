@@ -10630,7 +10630,16 @@ Over-reporting is acceptable; under-reporting is a defect.
   For example, a row resolving `Trait<T>::value` records its binding
   while evaluating that variable's initializer can perform dependent
   lookup outside the key's region. The rule applies when the variable's
-  initializer was already instantiated.
+  initializer was already instantiated. A resolved enumerator follows
+  the same rule, including an implicit value that counts up from an
+  earlier dependent initializer. An inherited declaration contributes a
+  miss when the naming class has a dependent base in its instantiation
+  pattern. During constant evaluation, a call can contribute a miss when
+  substituting its constexpr function's pattern body can need dependent
+  lookup, or when the instantiated body has no pattern body to check.
+  This includes evaluation of nested requirements and template
+  arguments. The account counts one miss per affected lookup row or
+  potentially evaluated call expression (WP-4635).
   A variable template-id with a definition-time binding can have no
   dependent row, as in `flag<T>` in a constraint. Its initializer's
   evidence is a separate accounting gap (WP-4629).

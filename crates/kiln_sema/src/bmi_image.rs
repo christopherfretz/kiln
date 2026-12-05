@@ -124,7 +124,9 @@ use locs::{FileRec, LocTable, SlocRec};
 /// entries that would have been dependent with unknown enclosing arguments.
 /// Version 145 (WP-4618) requires Satisfaction accounts to track resolved
 /// variable rows with value-dependent initializers.
-pub(crate) const IMAGE_VERSION: u32 = 145;
+/// Version 146 (WP-4635) also accounts for dependent enumerator values,
+/// constexpr bodies, and inherited names reached through dependent bases.
+pub(crate) const IMAGE_VERSION: u32 = 146;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

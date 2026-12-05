@@ -8,6 +8,11 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4635)
+
+- Count constraint completeness misses for dependent enumerator values,
+  constexpr bodies, and inherited names selected through dependent bases.
+
 ### Fixed (WP-4618)
 
 - Count a completeness miss when a constraint resolves a variable
