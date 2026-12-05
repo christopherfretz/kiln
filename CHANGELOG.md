@@ -8,6 +8,14 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4481)
+
+- Record written-reference keys and converted arguments for concrete
+  dependent template defaults in class, variable and alias templates,
+  including defaults used outside another key. Keep separate default
+  lookups for different prior arguments even when the resulting
+  argument is the same.
+
 ### Fixed (WP-4479, WP-4480)
 
 - Written-reference keys capture the dependent lookups of concrete alias

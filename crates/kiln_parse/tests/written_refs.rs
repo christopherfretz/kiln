@@ -1472,7 +1472,7 @@ fn keys_off_allocate_nothing_and_keys_on_preserve_unkeyed_dump() {
 
 /// [temp.alias]/2, [temp.param]/10 and [temp.constr.atomic]/3.
 /// WP-4479 and WP-4480 preserve the old rows while recording each concrete
-/// alias substitution and marking the defaults and constraints without keys.
+/// alias substitution and marking template rows without keys.
 #[test]
 fn alias_keys_record_adl_bindings_and_template_rows_report_unkeyed_origins() {
     use kiln_ast::written_refs::{RootTag, SubstKind};
@@ -1525,9 +1525,57 @@ static_assert(Test<n1::A>);
         );
     }
     assert!(refs.specs().all(|(_, row)| !row.was_unkeyed(SubstKind::Alias)), "{dump}");
-    for kind in [SubstKind::DefaultArg, SubstKind::Satisfaction] {
-        assert!(refs.specs().any(|(_, row)| row.was_unkeyed(kind)), "{kind:?}: {dump}");
+    assert!(refs.specs().all(|(_, row)| !row.was_unkeyed(SubstKind::DefaultArg)), "{dump}");
+    assert!(refs.specs().any(|(_, row)| row.was_unkeyed(SubstKind::Satisfaction)), "{dump}");
+}
+
+/// WP-4481 ([temp.arg.general]/9): ordinary class, variable and alias
+/// templates key each concrete default. A repeat reuses its key, and an
+/// explicit argument, a trivial dependent default and a function template's
+/// default add no keys.
+#[test]
+fn concrete_default_args_keep_distinct_adl_keys() {
+    use kiln_ast::written_refs::{RootTag, SubstKind};
+
+    let src = include_str!("../../../tests/conformance/written_refs/subst-concrete-defaults.cpp");
+    let (ast, _, dump) = parse_written_refs_keys_parity("subst-concrete-defaults.cpp", src);
+    let refs = &ast.written_refs;
+    let keys: Vec<_> = refs.subst_keys().filter(|(_, k)| k.kind == SubstKind::DefaultArg).collect();
+    assert_eq!(keys.len(), 6, "{dump}");
+    for (id, key) in keys {
+        assert_eq!(key.unaccounted(), Some(0), "{dump}");
+        assert_eq!(refs.subst_root(id).len(), 1, "{dump}");
+        assert_eq!(refs.subst_root(id)[0].tag, RootTag::Args, "{dump}");
     }
+    for (tmpl, arg, ns) in [
+        ("DD", "n1::A", "n1"),
+        ("DD", "n1::D", "n1"),
+        ("DD", "n2::C", "n2"),
+        ("Variable", "n2::C", "n2"),
+        ("Alias", "n1::A", "n1"),
+    ] {
+        assert!(
+            dump.lines().any(|line| {
+                line.contains(&format!("'f' -> {ns}::f"))
+                    && line.contains(&format!(" key=default:{tmpl}@"))
+                    && line.contains(&format!("<{arg}>"))
+            }),
+            "{tmpl}<{arg}>: {dump}"
+        );
+    }
+    assert!(
+        dump.lines().any(|line| line.starts_with("keys  key=default:Value@")
+            && line.contains("<Constant>#1 root[0]=2")),
+        "converted default: {dump}"
+    );
+    assert!(
+        !dump
+            .lines()
+            .any(|line| line.starts_with("keys  key=default:Value@")
+                && line.contains("<NonConstant>")),
+        "conversion failure: {dump}"
+    );
+    assert!(refs.specs().all(|(_, row)| !row.was_unkeyed(SubstKind::DefaultArg)), "{dump}");
 }
 
 /// WP-4245 D1a, D7 & WP-4432: end-to-end API check for `subst_region`,
@@ -9391,10 +9439,15 @@ Agg use_dep = dep_fn<Agg>(2);
 /// with keys on and keys off.
 #[test]
 fn dependent_designator_keyed_and_keys_parity() {
+    use kiln_ast::written_refs::SubstKind;
+
     let (ast_on, sm_on, dump_on) = parse_written_refs_keys_parity("wp4256.cpp", WP4256_DESIG_SRC);
     let t = &ast_on.written_refs;
     let keys: Vec<_> = t.subst_keys().collect();
-    assert_eq!(keys.len(), 7, "expected 7 PartialMatch keys\n{dump_on}");
+    assert_eq!(keys.iter().filter(|(_, k)| k.kind == SubstKind::PartialMatch).count(), 7);
+    let defaults: Vec<_> = keys.iter().filter(|(_, k)| k.kind == SubstKind::DefaultArg).collect();
+    assert_eq!(defaults.len(), 1, "expected a PReq default key\n{dump_on}");
+    assert_eq!(t.subst_rows(defaults[0].0).len(), 2, "PReq default bindings\n{dump_on}");
     for (kid, k) in &keys {
         assert_eq!(
             k.unaccounted(),

@@ -150,9 +150,9 @@ pub(crate) struct KeyScopes {
     /// records re-run is the unit's own, whose key the image carries, so
     /// a scope opened meanwhile commits nothing.
     pub(crate) image_builds: u32,
-    /// Successful concrete alias substitutions observed by the verifier.
+    /// Successful concrete alias and default substitutions observed by the verifier.
     /// Absent unless written-reference verification was requested.
-    pub(crate) completed_aliases: Option<kiln_source::fx::FxHashSet<SubstDelegation>>,
+    pub(crate) completed_substitutions: Option<kiln_source::fx::FxHashSet<SubstDelegation>>,
     /// The next scope's serial.
     serial: u32,
     /// Cleared buffers for the next scopes.
@@ -248,9 +248,18 @@ pub(crate) struct RowKeys {
 }
 
 impl Sema<'_, '_> {
-    /// Collect the semantic alias outcomes for the independent key verifier.
-    pub fn set_verify_written_alias_keys(&mut self, verify: bool) {
-        self.key_scopes.completed_aliases = verify.then(Default::default);
+    /// Collect the semantic outcomes for the independent key verifier.
+    pub fn set_verify_written_substitutions(&mut self, verify: bool) {
+        self.key_scopes.completed_substitutions = verify.then(Default::default);
+    }
+
+    /// Record a completed substitution independently of its key scope.
+    pub(crate) fn note_completed_written_substitution(&mut self, d: Option<SubstDelegation>) {
+        if self.key_scopes.image_builds == 0
+            && let (Some(completed), Some(d)) = (&mut self.key_scopes.completed_substitutions, d)
+        {
+            completed.insert(d);
+        }
     }
 
     /// Opens a key scope for the substitution of `template`'s pattern with
