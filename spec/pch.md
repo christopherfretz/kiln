@@ -128,7 +128,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 260)
+u32 FORMAT_VERSION                      little-endian (now 262)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -262,6 +262,14 @@ flags (spec/ast.md §19.4).
 
 Version 260 (WP-4560) records whether a friend binding awaits instantiation.
 
+Version 261 (WP-4546) describes the transient argument type checks used
+during non-type template parameter deduction. Snapshots omit those checks
+and retain any resulting diagnostic.
+
+Version 262 (WP-4562) adds the transient array bounds checked against
+substituted non-type template parameter types. The bounds are also
+omitted from snapshots.
+
 ### SCHEMA_HASH and SHAPE_HASH
 
 `Snap::SCHEMA_HASH` is a compile-time constant per type (spec/snap.md
@@ -338,6 +346,9 @@ correct compile either way (`tests/pch_snapshot.rs` `cross_version`):
 | another or missing closure numbering policy | warning `-Wpch-snapshot-unused` (`Itanium closure numbering differs`), replay even with `-fno-validate-pch` |
 | another or missing written type pattern policy | warning `-Wpch-snapshot-unused` (`written type patterns differ`), replay even with `-fno-validate-pch` |
 | another or missing declaration use policy | warning `-Wpch-snapshot-unused` (`declaration use marking differs`), replay even with `-fno-validate-pch` |
+| another or missing member-like constrained friend policy in clang 22 compatibility | warning `-Wpch-snapshot-unused` (`member-like constrained friends differ`), replay even with `-fno-validate-pch` |
+| another or missing decltype member validation policy | warning `-Wpch-snapshot-unused` (`decltype member validation differs`), replay even with `-fno-validate-pch` |
+| another or missing defaulted member macro location policy | warning `-Wpch-snapshot-unused` (`defaulted member macro locations differ`), replay even with `-fno-validate-pch` |
 | another or missing designated initializer profiles policy | warning `-Wpch-snapshot-unused` (`designated initializer profiles differ`), replay even with `-fno-validate-pch` |
 | another or missing attribute parameter index policy | warning `-Wpch-snapshot-unused`, replay even with `-fno-validate-pch` |
 | `KILNPCH 1` | `error: PCH file '<p>' uses an older format that is no longer supported` |
@@ -361,7 +372,11 @@ same state agree (`tests/pch_snapshot.rs` `identity_components`;
 | Itanium closure numbering | `6` since WP-4107's delayed-member update (`5` in its first revision, `4` since WP-4050, which adds this component) | the numbering policy of closures already present in the stored AST (spec/abi.md §8.9), including when the producer lacks a commit ID |
 | written type patterns | `member-pointer class types` since WP-4282 | whether the producer links a dependent member-pointer class type to its written qualifier (spec/ast.md §18.9.4) |
 | declaration use marking | `2` since WP-4516 | the `DeclFlags::USED` marking policy in the stored AST (spec/sema.md §5.2), including when the producer lacks a commit ID |
-| written-reference satisfaction keys | `3` since WP-4509 | the coverage policy for partial concept-id mappings and their unkeyed defaults already checked in the prefix (spec/ast.md §18.14), including when the producer lacks a commit ID |
+| written-reference satisfaction keys | `5` since WP-4540 (`4` in its first revision, `3` since WP-4509) | the coverage policy for partial concept-id mappings and for dependent non-type template parameter types already checked in the prefix, including omitted defaults (spec/ast.md §18.14), even when the producer lacks a commit ID |
+| partial specialization parameter types | `1` since WP-4563 | the dependent non-type parameter type check that selected partial specializations in the stored AST (spec/sema-templates.md §6.2) |
+| member-like constrained friends | `2` since WP-4553 covers inherited type aliases, present at clang compatibility 22 and later | classification of already-instantiated friend templates (spec/abi.md), including when the producer lacks a commit ID |
+| decltype member validation | `1` since WP-4549 | the producer checked each decltype operand for uses of non-static member functions without an object (spec/sema-class.md §2.5) |
+| defaulted member macro locations | `1` since WP-4548 | the recorded end of a member defaulted in its class through a macro (spec/ast.md §26.2) |
 | designated initializer profiles | `1` since WP-4552 | the written designators and braces in stored dependent expression profiles (spec/types.md §7.2) |
 | attribute parameter indices | `1` since WP-4550 | the flag state of normalized parameter indices in stored attributes (spec/ast.md §20.1), including when the producer lacks a commit ID |
 | kiln build | `kiln <version> <commit>` | the build that wrote it |

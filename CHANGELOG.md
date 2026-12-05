@@ -14,6 +14,13 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   Use `with_designator_session` to reuse private semantic state across
   multiple lookups.
 
+### Fixed (WP-4540)
+
+- Record dependent lookups in non-type template parameter types on the
+  key that converted their explicit or defaulted arguments. Report a
+  coverage gap when partial concept mapping, alias conversion, or
+  function deduction cannot carry that evidence to the caller.
+
 ### Fixed (WP-4509)
 
 - Keep delegated written-reference evidence when only part of a concept-id
@@ -21,6 +28,56 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   check and reports a coverage gap when a default is substituted after an
   earlier argument failed. The census reports dependent names in skipped
   constraint arms.
+
+### Fixed (WP-4563)
+
+- Partial specialization matching checks the substituted type of a
+  dependent non-type template parameter against the type of the
+  template-id argument that deduced it. Previously, some mismatched
+  arguments selected the partial specialization.
+
+### Fixed (WP-4562)
+
+- Reject deduced array bounds whose substituted non-type parameter type
+  is non-integral or cannot represent the bound, including each element
+  of a parameter pack. Older PCH snapshots and capsules replay to
+  recompute overload selection.
+
+### Fixed (WP-4546)
+
+- Check a deduced non-type template argument against the function template's
+  parameter type after substitution, including dependent packs. Reject
+  mismatches when the argument is deduced from a template-id.
+
+### Fixed (WP-4553)
+
+- Classify constrained friends that name inherited members through a class
+  with a dependent base like Clang 22. Inherited type aliases in the
+  constraint now keep separate friends for each class instantiation,
+  preventing false redefinition errors and preserving their mangled names.
+
+### Fixed (WP-4572)
+
+- Diagnose a non-static member function named without an object before
+  checking operator operands or function arguments. Bare overload sets
+  of non-static members get the same diagnostic.
+
+### Fixed (WP-4549)
+
+- Diagnose non-static member functions used without an object in
+  `decltype` operands, including during template argument substitution.
+  Older PCH snapshots replay, and module declaration images require
+  this validation policy.
+
+### Fixed (WP-4548)
+
+- Report Clang-compatible compound statement extents for defaulted
+  special-member bodies.
+
+### Fixed (WP-4579)
+
+- Report an inline declaration after definition when an out-of-class
+  `constexpr` redeclaration first makes a static data member inline.
 
 ### Added (WP-4544)
 

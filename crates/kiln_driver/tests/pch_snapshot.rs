@@ -401,6 +401,29 @@ static_assert(alignof(typename [: saved :]) == 16);
         }
     }
 
+    /// WP-4553: an instantiated friend in the old snapshot can carry a
+    /// different classification even when the layout and build ID agree.
+    #[test]
+    fn old_member_like_constrained_friend_policy_replays() {
+        let compat = "-fclang-compat=22";
+        let d = built("old-member-like-constrained-friends", &[compat]);
+        let path = d.join("h.pch");
+        let pch = std::fs::read(&path).unwrap();
+        let old_versions = [None, Some("1")]
+            .map(|policy| with_identity_component(&pch, "member-like constrained friends", policy));
+        for flags in [[compat].as_slice(), &[compat, "-Xclang", "-fno-validate-pch"]] {
+            let args = consume(flags);
+            std::fs::write(&path, &pch).unwrap();
+            assert_eq!(note(&ok(&d, &args)), USED);
+            for old in &old_versions {
+                std::fs::write(&path, old).unwrap();
+                let replay = ok(&d, &args);
+                assert_eq!(note(&replay), "not used: member-like constrained friends differ");
+                assert!(replay.stderr.contains("[-Wpch-snapshot-unused]"), "{}", replay.stderr);
+            }
+        }
+    }
+
     /// WP-4558: the attribute policy is required even when the snapshot
     /// schema and the producer record match.
     #[test]

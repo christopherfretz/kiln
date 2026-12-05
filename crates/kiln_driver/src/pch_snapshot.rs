@@ -328,7 +328,9 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// Version 258 (WP-4537) adds `RouteKind::Member` to written references.
 /// Version 259 (WP-4533) adds the post-name namespace attribute diagnostic.
 /// Version 260 (WP-4560) records whether a friend binding awaits instantiation.
-pub(crate) const FORMAT_VERSION: u32 = 260;
+/// Version 261 (WP-4546) adds the transient deduced argument type checks.
+/// Version 262 (WP-4562) adds the transient deduced array-bound checks.
+pub(crate) const FORMAT_VERSION: u32 = 262;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
@@ -515,7 +517,23 @@ const USED_MARKING_POLICY: &str = "2";
 
 /// The producer's policy for the Satisfaction coverage stored in the AST.
 const SATISFACTION_KEYS: &str = "written-reference satisfaction keys";
-const SATISFACTION_KEY_POLICY: &str = "3";
+const SATISFACTION_KEY_POLICY: &str = "5";
+
+/// Whether partial matching checks the substituted types of deduced NTTPs.
+const PARTIAL_NTTP_TYPES: &str = "partial specialization parameter types";
+const PARTIAL_NTTP_TYPES_POLICY: &str = "1";
+
+/// The producer's classification of already-instantiated constrained friends.
+const MEMBER_LIKE_FRIENDS: &str = "member-like constrained friends";
+const MEMBER_LIKE_FRIEND_POLICY: &str = "2";
+
+/// The producer validated objectless member function uses in decltype operands.
+const DECLTYPE_MEMBER_VALIDATION: &str = "decltype member validation";
+const DECLTYPE_MEMBER_POLICY: &str = "1";
+
+/// The producer kept macro-expansion locations of defaulted declarator ends.
+const DEFAULTED_MEMBER_LOCATIONS: &str = "defaulted member macro locations";
+const DEFAULTED_MEMBER_LOCATIONS_POLICY: &str = "1";
 
 /// The producer's policy for designated initializers in stored type profiles.
 const DESIGNATED_INIT_PROFILES: &str = "designated initializer profiles";
@@ -540,6 +558,12 @@ fn identity_and_list(
     add(WRITTEN_TYPE_PATTERNS, WRITTEN_TYPE_PATTERNS_POLICY.to_owned());
     add(USED_MARKING, USED_MARKING_POLICY.to_owned());
     add(SATISFACTION_KEYS, SATISFACTION_KEY_POLICY.to_owned());
+    add(PARTIAL_NTTP_TYPES, PARTIAL_NTTP_TYPES_POLICY.to_owned());
+    if args.predef.clang_compat.major() >= 22 {
+        add(MEMBER_LIKE_FRIENDS, MEMBER_LIKE_FRIEND_POLICY.to_owned());
+    }
+    add(DECLTYPE_MEMBER_VALIDATION, DECLTYPE_MEMBER_POLICY.to_owned());
+    add(DEFAULTED_MEMBER_LOCATIONS, DEFAULTED_MEMBER_LOCATIONS_POLICY.to_owned());
     add(DESIGNATED_INIT_PROFILES, DESIGNATED_INIT_PROFILES_POLICY.to_owned());
     add(ATTRIBUTE_PARAMETER_INDICES, ATTRIBUTE_PARAMETER_INDEX_POLICY.to_owned());
     add("kiln build", format!("kiln {} {}", bmi::KILN_VERSION, bmi::kiln_sha()));
@@ -1065,6 +1089,23 @@ fn snapshot_head(
     }
     if component(&id, USED_MARKING) != Some(USED_MARKING_POLICY) {
         return Err((Refusal::configuration("declaration use marking differs"), false));
+    }
+    if component(&id, PARTIAL_NTTP_TYPES) != Some(PARTIAL_NTTP_TYPES_POLICY) {
+        return Err((
+            Refusal::configuration("partial specialization parameter types differ"),
+            false,
+        ));
+    }
+    if args.predef.clang_compat.major() >= 22
+        && component(&id, MEMBER_LIKE_FRIENDS) != Some(MEMBER_LIKE_FRIEND_POLICY)
+    {
+        return Err((Refusal::configuration("member-like constrained friends differ"), false));
+    }
+    if component(&id, DECLTYPE_MEMBER_VALIDATION) != Some(DECLTYPE_MEMBER_POLICY) {
+        return Err((Refusal::configuration("decltype member validation differs"), false));
+    }
+    if component(&id, DEFAULTED_MEMBER_LOCATIONS) != Some(DEFAULTED_MEMBER_LOCATIONS_POLICY) {
+        return Err((Refusal::configuration("defaulted member macro locations differ"), false));
     }
     if component(&id, DESIGNATED_INIT_PROFILES) != Some(DESIGNATED_INIT_PROFILES_POLICY) {
         return Err((Refusal::configuration("designated initializer profiles differ"), false));

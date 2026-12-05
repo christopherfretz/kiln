@@ -123,6 +123,24 @@ pub struct DeductionInfo {
     pub second_from_decl: bool,
 }
 
+/// A template-id argument whose type must be checked after substituting
+/// the dependent type of the non-type parameter it deduced.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct DeferredNttpType {
+    pub(crate) param: u16,
+    pub(crate) element: Option<u32>,
+    pub(crate) ty: QualType,
+}
+
+/// A bound to check for narrowing once its parameter's type is known.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct DeferredNttpBound {
+    pub(crate) param: u16,
+    pub(crate) element: Option<u32>,
+    pub(crate) value: u64,
+    pub(crate) ty: QualType,
+}
+
 /// The arguments deduced so far for the parameters of one template
 /// (one depth, §6.2). An undeduced parameter holds [`TemplateArg::NULL`].
 #[derive(Clone, Debug, PartialEq, Eq, kiln_snap::Snap)]
@@ -189,6 +207,16 @@ pub struct DeducedArgs {
     pub nttp_types: bool,
     /// See `nttp_types`.
     pub nttp_mismatch: Option<(QualType, QualType)>,
+    /// Template-id argument types kept until deduction substitutes the
+    /// corresponding parameter types. None when that phase will not run.
+    /// Only the resulting diagnostic can outlive the deduction, so the
+    /// pending checks are omitted from snapshots.
+    #[snap(skip)]
+    pub(crate) deferred_nttp_types: Option<Vec<DeferredNttpType>>,
+    /// Bounds deduced for dependent non-type parameters during function
+    /// template deduction, also only used before it finishes.
+    #[snap(skip)]
+    pub(crate) deferred_nttp_bounds: Option<Vec<DeferredNttpBound>>,
     /// Deducing a function template: the first array bound deduced for a
     /// non-type parameter whose type cannot represent it (`template
     /// <unsigned char N> void f(int (&)[N])` from `int[300]`), with that
@@ -243,6 +271,8 @@ impl DeducedArgs {
             aggregate: false,
             class_params: 0,
             nttp_mismatch: None,
+            deferred_nttp_types: None,
+            deferred_nttp_bounds: None,
             nttp_narrowed: None,
             loc: Loc::INVALID,
             call_seed: None,
@@ -809,7 +839,7 @@ impl Sema<'_, '_> {
             ArgView::Value { .. } | ArgView::Expr { .. } | ArgView::Profile(_) => {
                 let r = self.record_deduction(parm.index, parm.pack, a, d);
                 if r == Tdk::Success && d.nttp_types && d.nttp_mismatch.is_none() {
-                    d.nttp_mismatch = self.fixed_nttp_type_mismatch(e, a, d);
+                    d.nttp_mismatch = self.template_id_nttp_type_mismatch(e, a, d);
                 }
                 if r != Tdk::Success || parm.pack {
                     return r;
@@ -874,11 +904,13 @@ impl Sema<'_, '_> {
     /// `a`'s type ([`Sema::nttp_placeholder_matches`]), while a fixed
     /// parameter requires the same unqualified type (and never matches a
     /// synthesized placeholder-typed parameter in partial ordering).
-    fn fixed_nttp_type_mismatch(
+    /// For a dependent type, function-template deduction defers the type
+    /// comparison until the parameter type has been substituted.
+    fn template_id_nttp_type_mismatch(
         &mut self,
         e: Option<ExprId>,
         a: TemplateArg,
-        d: &DeducedArgs,
+        d: &mut DeducedArgs,
     ) -> Option<(QualType, QualType)> {
         let decl = self.deduced_nttp_decl(self.nttp_decl_of_expr(e?)?, d);
         let pt = self.ast.decls.get(decl).ty()?;
@@ -886,7 +918,8 @@ impl Sema<'_, '_> {
             TypeView::PackExpansion { pattern, .. } => pattern,
             _ => pt,
         };
-        if pt == QualType::ERROR || self.ast.types.is_dependent(pt) {
+        let dependent = self.ast.types.is_dependent(pt);
+        if pt == QualType::ERROR || (dependent && d.deferred_nttp_types.is_none()) {
             return None;
         }
         let a = self.arg_expansion_pattern(a).unwrap_or(a);
@@ -914,6 +947,16 @@ impl Sema<'_, '_> {
         if at == QualType::ERROR {
             return None;
         }
+        if dependent {
+            let parm = self.ast.template_parm(decl)?;
+            let element = if parm.pack { Some(u32::try_from(d.pack_elem?).ok()?) } else { None };
+            d.deferred_nttp_types.as_mut()?.push(DeferredNttpType {
+                param: parm.index,
+                element,
+                ty: at,
+            });
+            return None;
+        }
         if self.nttp_type_has_placeholder(pt) {
             if !d.ordering
                 && self.ast.types.is_dependent(at)
@@ -937,6 +980,22 @@ impl Sema<'_, '_> {
         }
         let (cp, ca) = (t.canonical(pt), t.canonical(at));
         (!t.same_unqualified(cp, ca)).then_some((at, pt))
+    }
+
+    /// [temp.deduct.type]/20 after substituting a dependent constant
+    /// parameter's type. An argument or parameter that is still dependent
+    /// cannot yet yield a mismatch.
+    pub(crate) fn substituted_nttp_type_matches(&mut self, pty: QualType, aty: QualType) -> bool {
+        if self.is_dependent_type(aty) {
+            return true;
+        }
+        if self.nttp_type_has_placeholder(pty) {
+            let aty = self.ast.types.canonical(crate::conv::strip_cv(self, aty));
+            return self.nttp_placeholder_matches(pty, aty);
+        }
+        self.is_error_type(pty)
+            || self.is_dependent_type(pty)
+            || self.nttp_types_equivalent(pty, aty)
     }
 
     /// Whether `q` contains a placeholder, deduced as dependent or not: the
@@ -1787,17 +1846,33 @@ impl Sema<'_, '_> {
             ExprOperand::Expr(e) => Some(e),
             ExprOperand::Profile(p) => self.ast.types.profile_expr(p),
         };
-        let Some(parm) = e.and_then(|e| self.nttp_of_expr(e)) else { return Tdk::Success };
+        let Some(decl) = e.and_then(|e| self.nttp_decl_of_expr(e)) else { return Tdk::Success };
+        let Some(parm) = self.ast.template_parm(decl).copied() else { return Tdk::Success };
         if parm.depth != d.depth {
             return Tdk::Success;
         }
         let a = match asize {
             Some(Ok(n)) => {
                 // The value has the parameter's type ([temp.deduct.type]/17);
-                // an undeduced type uses `size_t`.
-                let ty = self
-                    .nttp_param_type(e)
+                // an undeduced or placeholder type uses the bound's type.
+                let declared = self.ast.decls.get(decl).ty();
+                let ty = declared
+                    .filter(|&t| {
+                        !self.ast.types.is_dependent(t) && !self.contains_undeduced_auto(t)
+                    })
                     .unwrap_or_else(|| if int_bound { QualType::INT } else { self.size_type() });
+                if let Some(bounds) = &mut d.deferred_nttp_bounds
+                    && declared.is_some_and(|t| {
+                        self.ast.types.is_dependent(t) && !self.contains_undeduced_auto(t)
+                    })
+                    && let Some(element) = if parm.pack {
+                        d.pack_elem.and_then(|i| u32::try_from(i).ok()).map(Some)
+                    } else {
+                        Some(None)
+                    }
+                {
+                    bounds.push(DeferredNttpBound { param: parm.index, element, value: n, ty });
+                }
                 if d.nttp_types
                     && d.nttp_narrowed.is_none()
                     && self.ast.types.is_integral(ty)
@@ -1813,27 +1888,6 @@ impl Sema<'_, '_> {
             None => return Tdk::Success,
         };
         self.record_deduction(parm.index, parm.pack, a, d)
-    }
-
-    /// The declared type of the non-type parameter `e` names, when it is
-    /// not dependent.
-    fn nttp_param_type(&self, e: Option<ExprId>) -> Option<QualType> {
-        let mut e = e?;
-        let ex = &self.ast.exprs;
-        loop {
-            match ex.get(e).kind() {
-                ExprKind::ImplicitCastExpr | ExprKind::ParenExpr | ExprKind::ConstantExpr => {
-                    e = ex.operand(e);
-                }
-                ExprKind::SubstNonTypeTemplateParmExpr => e = ex.subst_replacement(e),
-                _ => break,
-            }
-        }
-        let ty = self.ast.decls.get(ex.decl(e)).ty()?;
-        // A placeholder parameter (`template <auto N>`) takes the bound's
-        // own type: `std::size_t` for an array bound, `int` for a
-        // `_BitInt` width ([temp.deduct.type]/20).
-        (!self.ast.types.is_dependent(ty) && !self.contains_undeduced_auto(ty)).then_some(ty)
     }
 
     /// `noexcept(b)` of a function type `P` ([temp.deduct.type]/8).

@@ -330,6 +330,37 @@ fn kind2_falls_back_to_kind1() {
     assert_eq!(o.code, 1, "{}", o.stderr);
 }
 
+/// WP-4563: decoding older constants still validates the capsule, but the
+/// importer re-evaluates its source instead of trusting their results.
+#[test]
+fn old_nttp_deduction_policies_recompute_capsule_constants() {
+    use kiln_pp::bmi;
+
+    let d = scratch("old-nttp-deduction-constants");
+    std::fs::write(d.join("m.cppm"), "export module m;\nexport constexpr int value = 1;\n")
+        .unwrap();
+    std::fs::write(d.join("u.cpp"), "import m;\nstatic_assert(value == 0);\n").unwrap();
+    ok(&d, &["--precompile", "m.cppm", "-o", "m.pcm"]);
+    let mut capsule = bmi::read_file(&d.join("m.pcm")).unwrap();
+    let source = capsule.files.iter_mut().find(|f| f.path == "m.cppm").unwrap();
+    // Keep source offsets unchanged while making its value differ from
+    // the carried result.
+    source.text = source.text.replace("value = 1", "value = 0");
+    std::fs::write(d.join("m.pcm"), bmi::write(&capsule)).unwrap();
+    let args = &["-fsyntax-only", "-fmodule-file=m=m.pcm", "u.cpp"];
+    let fresh = kiln(&d, args);
+    assert_eq!(fresh.code, 1, "the importer should use the cached value: {}", fresh.stderr);
+    assert!(fresh.stderr.contains("static assertion failed"), "{}", fresh.stderr);
+
+    for version in [7u32, 8] {
+        let constants = capsule.sections.iter_mut().find(|s| s.tag == bmi::SECTION_CONSTS).unwrap();
+        assert_eq!(&constants.bytes[..4], &u32::MAX.to_le_bytes());
+        constants.bytes[4..8].copy_from_slice(&version.to_le_bytes());
+        std::fs::write(d.join("m.pcm"), bmi::write(&capsule)).unwrap();
+        ok(&d, args);
+    }
+}
+
 /// A damaged kind-2 file is a diagnostic, never a crash: truncations and
 /// flips (caught by the checksum), and a damaged carried-constants
 /// section behind a valid checksum (caught by its own reader).

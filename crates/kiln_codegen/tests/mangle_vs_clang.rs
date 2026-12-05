@@ -1162,6 +1162,25 @@ fn dependent_base_lookup_matches_clang_19_and_22() {
     mangling_matches_both_oracles("dependent_base_lookup.cpp", 100);
 }
 
+/// WP-4553: a resolved inherited reference can make a friend member-like.
+#[test]
+fn inherited_friend_constraints_match_clang_19_and_22() {
+    mangling_matches_both_oracles("inherited_friend_constraints.cpp", 7);
+}
+
+/// WP-4553: inherited type aliases can also make a friend member-like.
+#[test]
+fn inherited_friend_alias_constraints_match_clang_19_and_22() {
+    mangling_matches_both_oracles("inherited_friend_alias_constraints.cpp", 5);
+}
+
+/// WP-4561: emitted constraint manglings retain the partial specialization's
+/// written qualifier for inherited references through a dependent base.
+#[test]
+fn partial_friend_constraints_match_clang_19_and_22() {
+    mangling_matches_both_oracles("partial_friend_constraints.cpp", 4);
+}
+
 /// WP-4405: scoped enum numbering and concept-ids with an injected class name.
 #[test]
 fn enum_lambda_and_injected_class_match_clang_19_and_22() {

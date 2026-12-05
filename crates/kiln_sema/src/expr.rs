@@ -3780,6 +3780,9 @@ impl Sema<'_, '_> {
             let t = self.ety(e);
             return self.builder().unary(op, e, t, loc, ExprFlags::CANNOT_OVERFLOW);
         }
+        if op != UnaryOp::AddrOf && self.reject_objectless_method(e) {
+            return self.recover_err(&[e], loc);
+        }
         let e = if op == UnaryOp::AddrOf {
             self.undo_dependent_implicit_member(e)
         } else {
@@ -4310,7 +4313,10 @@ impl Sema<'_, '_> {
 
     /// A binary operator ([expr.mul] .. [expr.comma]).
     pub fn act_on_binary(&mut self, op: BinaryOp, l: ExprId, r: ExprId, loc: Loc) -> ExprId {
-        if self.is_err_expr(l) || self.is_err_expr(r) {
+        // Named member functions without an object must be diagnosed before
+        // trying to convert the operands.
+        let invalid_member = self.reject_objectless_method(l) | self.reject_objectless_method(r);
+        if invalid_member || self.is_err_expr(l) || self.is_err_expr(r) {
             return self.recover_err(&[l, r], loc);
         }
         if self.expr_is_type_dependent(l) || self.expr_is_type_dependent(r) {
@@ -5396,7 +5402,11 @@ impl Sema<'_, '_> {
 
     /// `c ? t : f` ([expr.cond]).
     pub fn act_on_conditional(&mut self, c: ExprId, t: ExprId, f: ExprId, loc: Loc) -> ExprId {
-        if self.is_err_expr(c) || self.is_err_expr(t) || self.is_err_expr(f) {
+        let invalid_member = self.unevaluated > 0
+            && (self.reject_objectless_method(c)
+                | self.reject_objectless_method(t)
+                | self.reject_objectless_method(f));
+        if invalid_member || self.is_err_expr(c) || self.is_err_expr(t) || self.is_err_expr(f) {
             return self.recover_err(&[c, t, f], loc);
         }
         // clang's `CheckConditionalOperands`: `CheckPlaceholderExpr` on
@@ -6219,7 +6229,11 @@ impl Sema<'_, '_> {
         // types are known, [dcl.init.list]/1).
         let mut braced: Vec<Option<InitList>> =
             args.iter().map(|&a| self.take_braced_arg(a)).collect();
-        if self.is_err_expr(callee) || args.iter().any(|&a| self.is_err_expr(a)) {
+        let mut invalid_member = false;
+        for &arg in args {
+            invalid_member |= self.reject_objectless_method(arg);
+        }
+        if invalid_member || self.is_err_expr(callee) || args.iter().any(|&a| self.is_err_expr(a)) {
             return self.recover_err(&kids, loc);
         }
         // [temp.dep.expr]/3: a braced-init-list argument with a
@@ -7607,7 +7621,7 @@ impl Sema<'_, '_> {
             return self.recover_err(&[e], loc);
         }
         let e = self.resolve_single_overload_candidate(e);
-        if self.check_overload_use(e) {
+        if self.reject_objectless_method(e) || self.check_overload_use(e) {
             return self.recover_err(&[e], loc);
         }
         self.check_unevaluated_side_effects(e);

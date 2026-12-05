@@ -1915,6 +1915,11 @@ clang 19's mangling of C++20 constraints (cxx-abi #24, #47), checked by
   qualified singleton stays resolved. In either case, the call encodes
   the written arguments, omitting implicit conversions and default
   arguments. Template-ids use the arguments and qualifier as written.
+  The qualifier of an inherited reference in a friend constraint can
+  name the lexically enclosing partial specialization, as in
+  `D<T*>::n` inside a friend of `D<T*>`. In both compatibility modes,
+  this uses the written template-id in the unresolved `sr` encoding
+  when the partial specialization has a dependent base (WP-4561).
   Semantic lookup and overload resolution still use the non-dependent
   bases found by standard lookup.
   `kiln_abi::call_spelling_uses_dependent_lookup` (WP-4544) exposes
@@ -1943,6 +1948,12 @@ clang 19's mangling of C++20 constraints (cxx-abi #24, #47), checked by
     (`<unqualified-name> ::= F <source-name>`). From clang 20 on its
     template prefix is that class's (`_ZN1AIiEF2g2IiEEiT_PS0_Q1CIS2_E`);
     at `-fclang-compat=19` it has none (`_ZNF2g2IiEEiT_P1AIiEQ1CIS0_E`).
+    Clang 22 also counts a qualified inherited member in the constraint
+    when lookup crosses an enclosing class with a dependent base (WP-4553).
+    This includes a type alias reached via the injected-class-name or a
+    `Self` alias to the enclosing class.
+    A direct member or a member introduced by a using-declaration retains
+    its resolved lookup.
     Constrained only in its template-head, its specializations stay
     unscoped: `_ZF2g3IiQ1CIT_EEiS0_P1AIiE` under both.
   - A specialization instantiated from a friend declaration with a

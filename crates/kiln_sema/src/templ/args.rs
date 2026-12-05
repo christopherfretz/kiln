@@ -1250,7 +1250,26 @@ impl Sema<'_, '_> {
         prior: &[TemplateArg],
         at: Loc,
     ) -> Result<QualType, ()> {
-        let ty = self.ast.decls.get(p).ty().unwrap_or(QualType::ERROR);
+        self.nttp_type_at_element(tmpl, depth, p, prior, at, None)
+    }
+
+    /// Substitute the parameter type of one element of a deduced pack.
+    /// The prior arguments include the packs expanded by its type.
+    pub(super) fn nttp_type_at_element(
+        &mut self,
+        tmpl: DeclId,
+        depth: u16,
+        p: DeclId,
+        prior: &[TemplateArg],
+        at: Loc,
+        element: Option<u32>,
+    ) -> Result<QualType, ()> {
+        let mut ty = self.ast.decls.get(p).ty().unwrap_or(QualType::ERROR);
+        if element.is_some()
+            && let Some(pattern) = crate::templ::pack::type_pattern(self, ty)
+        {
+            ty = pattern;
+        }
         if !self.is_instantiation_dependent_type(ty) {
             return Ok(ty);
         }
@@ -1259,6 +1278,7 @@ impl Sema<'_, '_> {
         self.in_template_context(tmpl, |s| {
             let mut s = Substituter::new(s, &args);
             s.final_subst = true;
+            s.pack_index = element;
             // Its type starts at its decl-specifiers when known (so a
             // declarator like `auto (*P)(typename T::X)` finds names written
             // after `P`; spec/sema-templates.md §5.8).
@@ -1392,6 +1412,11 @@ impl Sema<'_, '_> {
         let declared =
             elem.unwrap_or_else(|| self.ast.decls.get(p).ty().unwrap_or(QualType::ERROR));
         let substituted = elem.is_none() && self.is_instantiation_dependent_type(declared);
+        let key = if substituted {
+            self.nttp_type_key(p).filter(|_| !prior.contains(&TemplateArg::NULL))
+        } else {
+            None
+        };
         if substituted {
             let poi = self.inst.template_id_loc.unwrap_or(at);
             if !self.push_inst_frame(FrameKind::PriorArgSubstitution, p, tmpl, poi) {
@@ -1399,6 +1424,12 @@ impl Sema<'_, '_> {
             }
             let l = self.ast.types.arg_list(prior);
             self.set_frame_args(l);
+            // The alias's separate substitution key still needs the
+            // ordinary evidence for uncovered names in its parameter head.
+            // Audit (and charge a miss to) the caller without borrowing it.
+            if self.kind_of(tmpl) != DeclKind::TypeAliasTemplate {
+                self.borrow_nttp_type_key(key.map(|(owner, _)| owner));
+            }
         }
         let r = elem.map_or_else(|| self.nttp_type(tmpl, depth, p, prior, at), Ok).and_then(|t| {
             if substituted && !self.is_error_type(t) && !self.ast.types.is_dependent(t) {
@@ -1412,6 +1443,7 @@ impl Sema<'_, '_> {
         });
         if substituted {
             self.pop_inst_frame();
+            self.account_nttp_type_key(key.and_then(|(_, mark)| mark), p);
         }
         let pty = r?;
         if self.is_error_type(pty) {

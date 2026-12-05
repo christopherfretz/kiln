@@ -9160,6 +9160,30 @@ impl Sema<'_, '_> {
         true
     }
 
+    /// [dcl.inline]/6: diagnoses the first inline declaration of a variable
+    /// when it follows the definition. Clang checks this during merging
+    /// and continues checking the redeclaration.
+    pub(crate) fn diagnose_inline_var_after_definition(&self, p: DeclId, n: &str, at: Loc) -> bool {
+        if self.is_c() {
+            return false;
+        }
+        let mut definition = None;
+        for r in self.ast.redecls_of(p) {
+            if self.ast.decls.var(r).is_some_and(|v| v.spec.is_inline()) {
+                return false;
+            }
+            if definition.is_none()
+                && (self.ast.is_var_definition(r) || self.own_alias_attr(r).is_some())
+            {
+                definition = Some(r);
+            }
+        }
+        let Some(def) = definition else { return false };
+        let msg = self.diag(DiagId::sema_inline_decl_follows_def, at).arg(n);
+        self.emit(self.note_prev(msg, def, true));
+        true
+    }
+
     /// The previous declaration a variable redeclares when lookup finds
     /// `p`: an invalid variable declaration (a redefinition, another
     /// type, no type at all: `R::v;`) is not linked to the entity
@@ -9427,6 +9451,9 @@ impl Sema<'_, '_> {
                     let n = sym_str(self, name);
                     let (conflict, stash) = self.capturing(|s| {
                         s.diagnose_var_storage_redecl(p, spec.storage(), &n, d.name_loc()) || {
+                            if spec.is_inline() {
+                                s.diagnose_inline_var_after_definition(p, &n, d.name_loc());
+                            }
                             s.check_tls_redecl(p, spec.tls(), prev_def, d.name_loc(), &n);
                             s.diagnose_var_redecl_conflict(
                                 prev_def_decl.unwrap_or(p),

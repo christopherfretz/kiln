@@ -125,7 +125,13 @@ use locs::{FileRec, LocTable, SlocRec};
 /// pack-index qualifier entries.
 /// Version 146 (WP-4533) records attribute placement in namespace headers.
 /// Version 147 (WP-4560) carries the friend binding deferral flag.
-pub(crate) const IMAGE_VERSION: u32 = 147;
+/// Version 148 (WP-4540) requires the NTTP type coverage policy, including
+/// omitted defaults, and its written parameter spans in the refs section.
+/// Version 149 (WP-4563) requires substituted NTTP checks in partial matches.
+/// Version 150 (WP-4562) also requires them for deduced array bounds.
+/// Version 151 (WP-4549) requires validation of decltype operands.
+/// Version 152 (WP-4548) carries explicitly defaulted declarator ends.
+pub(crate) const IMAGE_VERSION: u32 = 152;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

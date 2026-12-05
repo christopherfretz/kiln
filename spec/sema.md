@@ -860,6 +860,10 @@ translation unit that fails costs about what it costs clang:
     (`reject_objectless_method_init`) and recovered as erroneous, so no
     conversion or deduction of it is diagnosed (WP-888,
     `dcl.spec.auto/member-template-id-in-template-body.cpp`).
+    Unary and binary operators and function arguments also report a
+    missing object before operand conversion. In these uses and in
+    `decltype` and `sizeof`, a bare overload set containing only
+    non-static member functions gets the same diagnostic (WP-4572).
   - An ambiguous *type* name (`S s;` with `S` in the namespace and in
     one of its inline namespaces) is diagnosed by the parser through
     `diagnose_ambiguous_name` (spec/parse.md); Sema's recovery
@@ -3154,6 +3158,14 @@ instantiation unless stated.
   declaration of 'f' follows non-inline definition" at the name with a
   note at the definition; also for friends, function templates, qualified
   and block-scope redeclarations. Tests: dcl.fct.spec/inline-after-definition*.cpp.
+  The first inline declaration of a variable after its definition gets
+  the same error and note (WP-4559). The merge checks earlier declarations
+  for an inline specifier and notes the actual definition, including across
+  intervening `extern` declarations. A second definition also gets the
+  redefinition error. In C++17 and later, a redeclaration of a static
+  data member that first makes it inline through `constexpr` gets the
+  inline diagnostic after a non-inline definition (WP-4579). The merge
+  also checks thread storage in that case. Tests: `dcl.inline/`.
 - **`constinit` added after initialization** ([dcl.constinit]/1,
   `Sema::constinit_added_too_late`, WP-1834): a variable redeclaration
   (namespace or block scope, `extern` or not, a static data member's

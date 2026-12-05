@@ -7,9 +7,10 @@
 use std::sync::Arc;
 
 use kiln_ast::Ast;
-use kiln_ast::decl::DeclKind;
+use kiln_ast::decl::{DeclKind, Defaulted};
 use kiln_ast::dump::written_stmts;
 use kiln_ast::ids::StmtId;
+use kiln_ast::names::{DeclNameView, OverloadedOperator};
 use kiln_ast::stmt::StmtKind;
 use kiln_ast::stmt_extent::StmtExtents as TreeStmtExtents;
 use kiln_diag::{DiagEngine, DiagOptions, Level, MemorySink};
@@ -27,12 +28,17 @@ struct Parsed {
 }
 
 fn parse_with(src: &str, std: Std, allow_errors: bool) -> Parsed {
+    parse_with_compat(src, std, allow_errors, 22)
+}
+
+fn parse_with_compat(src: &str, std: Std, allow_errors: bool, clang_compat: u32) -> Parsed {
     let sm = SourceManager::new();
     let file = sm.add_virtual("t.cpp", src.to_owned()).expect("location space");
     let interner = Arc::new(Interner::new());
     let sink = MemorySink::new();
-    let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
-    let opts = ParseOptions { std, ..ParseOptions::default() };
+    let engine =
+        DiagEngine::new(&sm, &DiagOptions { clang_compat, ..DiagOptions::default() }, sink.clone());
+    let opts = ParseOptions { std, clang_compat, ..ParseOptions::default() };
     let target = Target::for_arch(Arch::X86_64);
     let tu = parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
     if !allow_errors {
@@ -535,7 +541,7 @@ fn error_recovery_null_stmt_is_none() {
 }
 
 #[test]
-fn defaulted_member_bodies_are_none_and_for_init_decltype_starts_at_decltype() {
+fn for_init_decltype_starts_at_decltype() {
     let src = r"
 struct S {
   using type = int;
@@ -551,18 +557,316 @@ int f(S s) {
 }
 ";
     let p = parse_with(src, Std::Cxx20, false);
-    let tree = TreeStmtExtents::new(&p.tu.ast);
     let texts = stmt_texts(&p);
     // `for (decltype(s)::type i = 0; ...)` DeclStmt starts at `decltype`, not `::`.
     assert!(has_stmt(&texts, StmtKind::DeclStmt, "decltype(s)::type i = 0;"), "{texts:#?}");
-    // Defaulted special members' synthesized CompoundStmt bodies have no written extent.
-    for i in 1..=p.tu.ast.decls.len() {
-        let d = kiln_ast::DeclId::new(i as u32);
-        if let Some(f) = p.tu.ast.decls.function(d)
-            && f.spec.defaulted() != kiln_ast::decl::Defaulted::No
-            && let Some(body) = f.body
-        {
-            assert_eq!(tree.get(body), None, "defaulted body {body:?} must be None");
+}
+
+const SPECIAL_BODIES: &str = r"
+struct Member { ~Member() {} };
+struct In {
+  Member m;
+  int i = 1;
+  In() = default;
+  In(const In&) = default;
+  In(In&&) = default;
+  In& operator=(const In&) = default;
+  In& operator=(In&&) = default;
+  ~In() = default;
+};
+struct Out {
+  Member m;
+  int i = 1;
+  Out();
+  Out(const Out&);
+  Out(Out&&);
+  Out& operator=(const Out&);
+  Out& operator=(Out&&);
+  ~Out() noexcept;
+};
+Out::Out() = default;
+Out::Out(const Out&) = default;
+Out::Out(Out&&) = default;
+Out& Out::operator=(const Out&) = default;
+Out& Out::operator=(Out&&) = default;
+Out::~Out() noexcept = default;
+struct Implicit { Member m; int i = 1; };
+template<class T> void use() {
+  T a, b(a), c(static_cast<T&&>(b));
+  a = b;
+  a = static_cast<T&&>(c);
+}
+template void use<In>();
+template void use<Out>();
+template void use<Implicit>();
+";
+
+#[test]
+fn defaulted_special_body_anchors_match_clang() {
+    let source = SPECIAL_BODIES;
+    let in_class = source.split("struct Out").next().unwrap();
+    let out_start = source.find("Out::Out").unwrap();
+    let out_of_line = &source[out_start..];
+    let explicit: Vec<_> = in_class.match_indices("default").map(|(at, _)| (at + 6, 1)).collect();
+    let out: Vec<_> = out_of_line
+        .match_indices(" = default")
+        .map(|(at, _)| {
+            let (anchor, len) = if out_of_line[..at].ends_with("noexcept") {
+                (at - "noexcept".len(), "noexcept".len())
+            } else {
+                (at - 1, 1)
+            };
+            (out_start + anchor, len)
+        })
+        .collect();
+    let implicit = [(source.find("Implicit").unwrap(), "Implicit".len()); 6];
+
+    for compat in [19, 22] {
+        let p = parse_with_compat(source, Std::Cxx20, false, compat);
+        let ast = &p.tu.ast;
+        let tree = TreeStmtExtents::new(ast);
+        let extents = StmtExtents::new(ast, &p.sm, &p.interner, LexOptions::new(p.std));
+        for (name, expected) in [
+            ("In", explicit.as_slice()),
+            ("Out", out.as_slice()),
+            ("Implicit", implicit.as_slice()),
+        ] {
+            assert_eq!(expected.len(), 6);
+            let class = ast.symbols().intern(name);
+            let mut actual = Vec::new();
+            for d in ast.decls.ids() {
+                let Some(f) = ast.decls.function(d) else { continue };
+                let Some(body) = f.body else { continue };
+                let owner = ast.decls.get(d).ctx().and_then(|c| ast.decls.get(c).name().as_ident());
+                if f.spec.defaulted() == Defaulted::No || owner != Some(class) {
+                    continue;
+                }
+                assert_eq!(ast.stmts.get(body).kind(), StmtKind::CompoundStmt);
+                let (_, start, end) = extents.written_range(body).expect("defaulted body extent");
+                actual.push((start as usize, (end - start) as usize));
+                for child in ast.lists.iter::<StmtId>(ast.stmts.compound_body(body)) {
+                    assert_eq!(tree.get(child), None, "synthesized child {child:?}");
+                }
+            }
+            actual.sort_unstable();
+            assert_eq!(actual, expected, "{name} at compat {compat}");
         }
+    }
+}
+
+#[test]
+fn defaulted_body_keeps_macro_spelling_anchor() {
+    let source = "#define DEF default\nstruct A { int i = 1; A() = DEF; };\nA a;\n";
+    let p = parse_with(source, Std::Cxx20, false);
+    let ast = &p.tu.ast;
+    let body = ast
+        .decls
+        .ids()
+        .find_map(|d| {
+            let f = ast.decls.function(d)?;
+            (f.spec.defaulted() == Defaulted::Explicit).then_some(f.body).flatten()
+        })
+        .expect("explicitly defaulted body");
+    let (first, last) = TreeStmtExtents::new(ast).get(body).expect("macro anchor");
+    assert_eq!(first, last);
+    assert!(first.is_macro());
+    assert_eq!(
+        p.sm.offset_of(p.sm.spelling_loc(first)).unwrap().1,
+        source.find("default").unwrap() as u32 + 6
+    );
+    assert_eq!(
+        p.sm.offset_of(p.sm.expansion_loc(first)).unwrap().1,
+        source.rfind("DEF").unwrap() as u32
+    );
+}
+
+#[test]
+fn instantiated_defaulted_bodies_use_the_pattern_definition_range() {
+    let source = r"
+template<class T> struct A {
+  T i = 1;
+  A() = default;
+  A(A&&);
+};
+template<class T> A<T>::A(A&&) = default;
+void use() { A<int> a, b(static_cast<A<int>&&>(a)); }
+";
+    for compat in [19, 22] {
+        let p = parse_with_compat(source, Std::Cxx20, false, compat);
+        let ast = &p.tu.ast;
+        let extents = StmtExtents::new(ast, &p.sm, &p.interner, LexOptions::new(p.std));
+        let mut actual: Vec<_> = ast
+            .decls
+            .ids()
+            .filter_map(|d| {
+                if ast.decls.get(d).kind() != DeclKind::CXXConstructor
+                    || ast.instantiated_from(d).is_none()
+                {
+                    return None;
+                }
+                let body = ast.decls.function(d)?.body?;
+                let (_, start, end) =
+                    extents.written_range(body).expect("instantiated defaulted body");
+                assert_eq!(end, start + 1);
+                Some(start as usize)
+            })
+            .collect();
+        actual.sort_unstable();
+        assert_eq!(
+            actual,
+            [source.find("default").unwrap() + 6, source.find(") = default;\nvoid").unwrap()]
+        );
+    }
+}
+
+const DEFAULTED_COMPARISONS: &str = r"
+namespace std {
+struct strong_ordering {
+  int v;
+  constexpr strong_ordering(int x) : v(x) {}
+  constexpr operator int() const { return v; }
+  static const strong_ordering less, equal, equivalent, greater;
+};
+inline constexpr strong_ordering strong_ordering::less = -1;
+inline constexpr strong_ordering strong_ordering::equal = 0;
+inline constexpr strong_ordering strong_ordering::equivalent = 0;
+inline constexpr strong_ordering strong_ordering::greater = 1;
+}
+
+struct Equal {
+  int n;
+  bool operator==(const Equal&) const = default;
+  bool operator!=(const Equal&) const = default;
+};
+
+struct ThreeWay {
+  int n;
+  auto operator<=>(const ThreeWay&) const = default;
+};
+
+struct FriendEqual {
+  int n;
+  friend bool operator==(const FriendEqual&, const FriendEqual&) = default;
+};
+
+struct FriendThreeWay {
+  int n;
+  friend auto operator<=>(const FriendThreeWay&, const FriendThreeWay&) = default;
+};
+
+struct Out {
+  int n;
+  std::strong_ordering operator<=>(const Out&) const;
+  bool operator==(const Out&) const;
+};
+std::strong_ordering Out::operator<=>(const Out&) const = default;
+bool Out::operator==(const Out&) const = default;
+
+struct OutFriend {
+  int n;
+  friend std::strong_ordering operator<=>(const OutFriend&, const OutFriend&);
+  friend bool operator==(const OutFriend&, const OutFriend&);
+};
+std::strong_ordering operator<=>(const OutFriend&, const OutFriend&) = default;
+bool operator==(const OutFriend&, const OutFriend&) = default;
+
+template<class T> struct Inst {
+  T n;
+  auto operator<=>(const Inst&) const = default;
+};
+template<class T> struct OutInst {
+  T n;
+  bool operator==(const OutInst&) const;
+};
+template<class T> bool OutInst<T>::operator==(const OutInst&) const = default;
+
+#define DEFAULT default
+struct Macro {
+  int n;
+  auto operator<=>(const Macro&) const = DEFAULT;
+};
+
+bool use() {
+  return Equal{} == Equal{} && Equal{} != Equal{} &&
+         ThreeWay{} == ThreeWay{} && (ThreeWay{} <=> ThreeWay{}) == 0 &&
+         FriendEqual{} == FriendEqual{} && FriendThreeWay{} == FriendThreeWay{} &&
+         (FriendThreeWay{} <=> FriendThreeWay{}) == 0 &&
+         Out{} == Out{} && (Out{} <=> Out{}) == 0 &&
+         OutFriend{} == OutFriend{} && (OutFriend{} <=> OutFriend{}) == 0 &&
+         Inst<int>{} == Inst<int>{} && (Inst<int>{} <=> Inst<int>{}) == 0 &&
+         OutInst<int>{} == OutInst<int>{} && Macro{} == Macro{} &&
+         (Macro{} <=> Macro{}) == 0;
+}
+";
+
+#[test]
+fn defaulted_comparison_body_anchors_match_clang() {
+    let source = DEFAULTED_COMPARISONS;
+    let mut expected = Vec::new();
+    for (written, anchor_len, count) in [
+        ("operator==(const Equal&) const = default", 1, 1),
+        ("operator!=(const Equal&) const = default", 1, 1),
+        ("operator<=>(const ThreeWay&) const = default", 1, 2),
+        ("operator==(const FriendEqual&, const FriendEqual&) = default", 1, 1),
+        ("operator<=>(const FriendThreeWay&, const FriendThreeWay&) = default", 1, 2),
+        ("Out::operator<=>(const Out&) const", 5, 1),
+        ("Out::operator==(const Out&) const", 5, 1),
+        ("operator<=>(const Inst&) const = default", 1, 2),
+        ("OutInst<T>::operator==(const OutInst&) const", 5, 1),
+    ] {
+        let end = source.find(written).unwrap() + written.len();
+        expected.extend(std::iter::repeat_n((end - anchor_len, anchor_len), count));
+    }
+    for written in [
+        "operator<=>(const OutFriend&, const OutFriend&) = default",
+        "operator==(const OutFriend&, const OutFriend&) = default",
+    ] {
+        expected.push((source.find(written).unwrap() + written.find(')').unwrap(), 1));
+    }
+    expected.sort_unstable();
+    let macro_spelling =
+        source.find("#define DEFAULT default").unwrap() + "#define DEFAULT default".len() - 1;
+    let macro_expansion = source.rfind("= DEFAULT").unwrap() + 2;
+
+    for compat in [19, 22] {
+        let p = parse_with_compat(source, Std::Cxx20, false, compat);
+        let ast = &p.tu.ast;
+        let tree = TreeStmtExtents::new(ast);
+        let bytes = StmtExtents::new(ast, &p.sm, &p.interner, LexOptions::new(p.std));
+        let mut actual = Vec::new();
+        let mut macro_anchors = 0;
+        for d in ast.decls.ids() {
+            let name = ast.names.view(ast.decls.get(d).name());
+            if !matches!(
+                name,
+                DeclNameView::Operator(
+                    OverloadedOperator::EqualEqual
+                        | OverloadedOperator::ExclaimEqual
+                        | OverloadedOperator::Spaceship
+                )
+            ) {
+                continue;
+            }
+            let Some(body) = ast.decls.function(d).and_then(|f| f.body) else { continue };
+            assert_eq!(ast.stmts.get(body).kind(), StmtKind::CompoundStmt);
+            let (first, last) = tree.get(body).expect("defaulted comparison body extent");
+            assert_eq!(first, last);
+            if first.is_macro() {
+                let spelling = p.sm.offset_of(p.sm.spelling_loc(first)).unwrap().1;
+                let expansion = p.sm.offset_of(p.sm.expansion_loc(first)).unwrap().1;
+                assert_eq!(spelling as usize, macro_spelling);
+                assert_eq!(expansion as usize, macro_expansion);
+                macro_anchors += 1;
+            } else {
+                let (_, start, end) = bytes.written_range(body).expect("defaulted body bytes");
+                actual.push((start as usize, (end - start) as usize));
+            }
+            for child in ast.lists.iter::<StmtId>(ast.stmts.compound_body(body)) {
+                assert_eq!(tree.get(child), None, "synthesized child {child:?}");
+            }
+        }
+        actual.sort_unstable();
+        assert_eq!(actual, expected, "compat {compat}");
+        assert_eq!(macro_anchors, 2, "compat {compat}");
     }
 }
