@@ -91,6 +91,8 @@ pub struct LambdaSpecifiers {
     pub static_: Option<Loc>,
     /// A parenthesized parameter list was written.
     pub explicit_params: bool,
+    /// The dependent class of the requires-clause holding the written lambda.
+    pub class_constraint_context: Option<DeclId>,
     /// The attributes appertaining to the function call operator or its
     /// type.
     pub attrs: Vec<AttrId>,
@@ -810,7 +812,7 @@ impl Sema<'_, '_> {
             let at = p.name.map_or(p.loc, |(_, l)| l);
             self.check_lambda_explicit_object_type(f, at);
         }
-        self.number_lambda(id, closure, f);
+        self.number_lambda(id, closure, f, specs.class_constraint_context);
         self.begin_lambda_body(f, specs.constexpr.is_some() || specs.consteval.is_some());
     }
 
@@ -991,6 +993,16 @@ impl Sema<'_, '_> {
         m.signature = saved.signature;
     }
 
+    /// The class whose written requires-clause can number its requirement
+    /// lambdas with the Clang 22 ABI. The parser passes it only for lambdas
+    /// written in the clause, including a member template's leading clause.
+    pub fn class_constraint_context(&self) -> Option<DeclId> {
+        (self.clang_compat >= 22
+            && kiln_ast::assoc::is_class_kind(self.kind_of(self.ctx))
+            && self.is_dependent_decl_context(self.ctx))
+        .then_some(self.ctx)
+    }
+
     /// Gives closure type `closure` of lambda `id` with call operator `f`
     /// its mangling number and context (clang `handleLambdaNumbering`):
     /// lambdas in the body of an inline or templated function (one in a
@@ -1000,7 +1012,13 @@ impl Sema<'_, '_> {
     /// variable are numbered per context and
     /// <lambda-sig>; any other has internal linkage and
     /// no number.
-    fn number_lambda(&mut self, id: LambdaId, closure: DeclId, f: DeclId) {
+    fn number_lambda(
+        &mut self,
+        id: LambdaId,
+        closure: DeclId,
+        f: DeclId,
+        class_constraint_context: Option<DeclId>,
+    ) {
         self.bind_lambda_exception_numbers(closure, f);
         if let Some(m) = self.lambda_mangle.inherited.take() {
             self.ast.exprs.lambdas.get_mut(id).mangling = m;
@@ -1019,14 +1037,18 @@ impl Sema<'_, '_> {
                     && self.kind_of(frame.entity) == DeclKind::RequiresExprBody
             });
         if in_requirement {
-            // Clang 22 keeps requirement closures out of the enclosing
-            // numbering stream. Clang 19 climbs out of their scope.
-            if self.clang_compat >= 22 {
-                return;
-            }
+            let requirement = ctx;
             while self.kind_of(ctx) == DeclKind::RequiresExprBody {
                 let Some(parent) = self.ast.decls.get(ctx).ctx() else { return };
                 ctx = parent;
+            }
+            if self.clang_compat >= 22 {
+                // Each written class-clause requirement has its own stream.
+                // Mangling still looks through the requirement to the class.
+                if requirement != ctx && class_constraint_context == Some(ctx) {
+                    self.record_lambda_number(id, f, requirement, None);
+                }
+                return;
             }
             // Clang 19 substitutes associated constraints after forming
             // the function specialization. Their requirement closures

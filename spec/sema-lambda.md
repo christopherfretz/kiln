@@ -320,12 +320,20 @@ name. `LambdaData.mangling` records both. Any other closure has no
 number and no linkage: its members are internal and it mangles as an
 anonymous class (`$_N`). See abi.md §8.9.
 
-At Clang compatibility 22, a lambda directly in a requires-expression's
-requirement has no mangling number. This includes requirements rebuilt in
-function and member template bodies, `if constexpr` conditions, deferred
-*noexcept-specifiers*, and the exception specifications of lambdas in
-instantiated bodies and variable initializers. The requirement uses none
-of the enclosing function's or lambda's sequence (WP-4503, WP-4513).
+At Clang compatibility 22, a requires-expression written in the
+leading or trailing requires-clause of a dependent class's function
+owns a numbering sequence for its requirement lambdas (WP-4613). This
+includes member templates and hidden friends. The lambda mangles under
+the class as `UlvE_`, `UlvE0_`, and so on. A second requires-expression
+starts its own sequence. These lambdas use no anonymous ordinal.
+
+A requirement lambda in a namespace-scope function's signature has no
+number and uses the anonymous `$_N` sequence. Requirement lambdas
+rebuilt in function and member template bodies, `if constexpr`
+conditions, deferred *noexcept-specifiers*, and the exception
+specifications of lambdas in instantiated bodies and variable
+initializers use no number in the enclosing function or lambda's
+sequence (WP-4503, WP-4513).
 
 Clang compatibility 19 numbers requirement lambdas in their enclosing
 context. A function template's associated constraints use the formed

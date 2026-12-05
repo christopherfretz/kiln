@@ -126,7 +126,10 @@ impl Parser<'_, '_> {
             }
             self.parse_lambda_template_head();
         }
-        let mut specs = LambdaSpecifiers::default();
+        let mut specs = LambdaSpecifiers {
+            class_constraint_context: self.class_constraint_context,
+            ..Default::default()
+        };
         // [expr.prim.lambda.general]/1: only an attribute-specifier-seq
         // precedes the parameter list (clang `ParseLambdaExpression
         // AfterIntroducer`); a GNU attribute here belongs to the

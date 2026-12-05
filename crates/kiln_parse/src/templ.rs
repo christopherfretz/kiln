@@ -2547,13 +2547,21 @@ impl Parser<'_, '_> {
     /// `requires` ([temp.pre]/1, [temp.pre]/9): primary expressions
     /// joined by `&&` and `||`.
     pub(crate) fn parse_requires_clause(&mut self) -> Option<ExprId> {
-        let mut lhs = self.parse_constraint_and()?;
-        while self.at(Punct::PipePipe) {
-            let l = self.bump().span.lo;
-            let rhs = self.parse_constraint_and()?;
-            lhs = self.s.act_on_constraint_binary(BinaryOp::LOr, lhs, rhs, l);
+        let saved = std::mem::replace(
+            &mut self.class_constraint_context,
+            self.s.class_constraint_context(),
+        );
+        let mut lhs = self.parse_constraint_and();
+        while let Some(left) = lhs
+            && self.at(Punct::PipePipe)
+        {
+            let loc = self.bump().span.lo;
+            lhs = self
+                .parse_constraint_and()
+                .map(|right| self.s.act_on_constraint_binary(BinaryOp::LOr, left, right, loc));
         }
-        self.s.act_on_requires_clause(lhs)
+        self.class_constraint_context = saved;
+        self.s.act_on_requires_clause(lhs?)
     }
 
     fn parse_constraint_and(&mut self) -> Option<ExprId> {

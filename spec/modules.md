@@ -4297,6 +4297,10 @@ New tags and kinds come from the end of each enumeration.
   name when it is first mangled, as in replay. The importer does not
   restore `ManglingState.numbers`: every carried closure has its number,
   and a unit's own lambdas number in their own contexts.
+  A closure declared directly in a requires-expression body uses capsule
+  replay. That body has a requires-expression record and cannot be the
+  declaration record that the lambda image needs for its context
+  (WP-4613, spec/sema-lambda.md §3.5).
 - *Designated initializers* ([dcl.init.aggr]). `DesignatedInitExpr`
   (template patterns only) is expression kind 70, slot the initializer;
   its designators are cold bit 32768 `COLD_DESIG` (`F::Desig`: a
