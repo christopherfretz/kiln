@@ -55,6 +55,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 - An unavailable member template called through an object is diagnosed by
   its template name and by its specialization name, as in Clang.
 
+### Changed (WP-4501)
+
+- Preprocessing-record inclusion queries use a file index for declaration
+  images, including after PCH restore. Looking up a file in the index is
+  logarithmic in the number of distinct image files.
+
 ### Fixed (WP-4401, WP-4402)
 
 - Reflection layout and alignment propagation for GNU `__attribute__((aligned(N)))`

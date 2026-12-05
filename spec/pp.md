@@ -1525,8 +1525,12 @@ record, a scratch buffer). A macro location is resolved
 through `expansion_loc`, so an expansion's tokens are in the context of
 their outermost invocation; the caller does not have to. A definition
 is asked by its name, an expansion by its name, a conditional or an
-inclusion by its `#` (a binary search over the instances' bases;
-nothing is stored per stage-1 row). `context(i)` walks `parent()` out to
+inclusion by its `#`. After resolving the source location, a binary
+search over entered instances' bases costs `O(log I)`. The image
+fallback looks up the file in a tree of `F` distinct image files
+in `O(log F)` (WP-4501). The last declaration image that lists the
+file wins. The tree is maintained during import and rebuilt on
+snapshot restore. `context(i)` walks `parent()` out to
 the root; `instances_of(file)` lists a file's instances (a scan).
 `FileId` is "this file", `IncIx` "this instance of this file":
 `inc(i).file` gives the first from the second.
@@ -1986,9 +1990,9 @@ conditional structure tables: `conds` (with stage-3 `enclosing` and
 on-demand `cond_at`), `incs` (with `name_exp() == None` and
 `IncOutcome::SkippedGuard { def: None }`), `inc_bases`, `onces`,
 `resources`, `main_file`, `skipped_inclusions` (WP-3728), and `images`
-(kept because `inclusion_of` needs `images` to answer
-`IncContext::Imported { image }` for locations in a declaration-image
-module's files; costs 0 bytes when no declaration image is imported). It
+and its file index (`inclusion_of` uses them to identify locations
+in declaration-image modules' files). Neither allocates heap storage when
+the record has no declaration images. It
 does not store `defs`, `exps`, `args`, `arg_toks`, `params`, `entries`,
 `undefs`, `aliases`, `by_ptr`, or stage-3 made-token operands (`made`,
 `ops`), directive reads (`reads`, `dir_reads`), query rows (`queries`,
@@ -2107,7 +2111,9 @@ and 8 more once `cond_at` is called, per query 32 plus its operand text,
 per stack event 24, plus one reused `Left`-only scratch buffer (`Vec<(u32, Read)>`,
 20 bytes per entry, capped at 8,192 total reads per outermost expansion). Stage 4 adds 16 per header-unit export (the alias
 and its index entry), per image import 24 plus its module name and 4 per
-file, and per `#embed` resource 24 plus its path. Measured at
+file, and per `#embed` resource 24 plus its path. The image lookup
+index adds one `(FileId, usize)` entry per distinct imported file to
+the byte estimate. Measured at
 WP-2110 (release build, median of 5): `<bits/stdc++.h>` makes 38,780
 expansions and a 5.0 MB record (about 130 bytes per expansion, all
 tables and spare capacity included), peak RSS +3.9 MiB, `-E` time
