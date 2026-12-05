@@ -8,6 +8,15 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Added (WP-4516, WP-4517)
+
+- The driver exposes `used_but_undefined` and
+  `-fkiln-dump-used-but-undefined` for the final translation unit. The
+  inventory includes used functions and variables without a definition in
+  the unit, including members.
+- The language specification documents the final `DeclFlags::USED` bit
+  and its coverage for explicit and implicit uses.
+
 ### Fixed (WP-4479, WP-4480)
 
 - Written-reference keys capture the dependent lookups of concrete alias
