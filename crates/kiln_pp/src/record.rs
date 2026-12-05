@@ -2212,6 +2212,7 @@ impl PpRecord {
                     size_of::<ImageUnit>() + m.module.len() + m.files.len() * size_of::<FileId>()
                 })
                 .sum::<usize>()
+            + self.image_by_file.len() * size_of::<(FileId, usize)>()
             + self.inc_bases.capacity() * size_of::<(Loc, u32)>()
             + self.onces.capacity() * size_of::<Loc>()
             + self.s3.bytes()

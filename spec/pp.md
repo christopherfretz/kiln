@@ -2111,7 +2111,9 @@ and 8 more once `cond_at` is called, per query 32 plus its operand text,
 per stack event 24, plus one reused `Left`-only scratch buffer (`Vec<(u32, Read)>`,
 20 bytes per entry, capped at 8,192 total reads per outermost expansion). Stage 4 adds 16 per header-unit export (the alias
 and its index entry), per image import 24 plus its module name and 4 per
-file, and per `#embed` resource 24 plus its path. Measured at
+file, and per `#embed` resource 24 plus its path. The image lookup
+index adds one `(FileId, usize)` entry per distinct imported file to
+the byte estimate. Measured at
 WP-2110 (release build, median of 5): `<bits/stdc++.h>` makes 38,780
 expansions and a 5.0 MB record (about 130 bytes per expansion, all
 tables and spare capacity included), peak RSS +3.9 MiB, `-E` time
