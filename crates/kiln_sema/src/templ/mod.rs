@@ -2745,6 +2745,7 @@ impl Sema<'_, '_> {
         kind: DeclKind,
     ) -> Option<DeclId> {
         self.ambiguous_specialization_lookup(qualifier, name)?
+            .decls
             .into_iter()
             .find(|&d| self.kind_of(d) == kind)
     }
@@ -2760,9 +2761,9 @@ impl Sema<'_, '_> {
         if !self.has_explicit_inst_head()
             && let Some(q) = qualifier
             && let Some(found) = self.ambiguous_specialization_lookup(q, name)
-            && found.iter().any(|&d| self.kind_of(d) == DeclKind::VarTemplate)
+            && found.decls.iter().any(|&d| self.kind_of(d) == DeclKind::VarTemplate)
         {
-            self.diagnose_ambiguous_reference(DeclName::ident(name), &found, false, loc);
+            self.diagnose_qualified_template_ambiguity(DeclName::ident(name), &found, loc);
             self.templ.arg_locs.clear();
             self.discard_spec_headers();
             return true;
