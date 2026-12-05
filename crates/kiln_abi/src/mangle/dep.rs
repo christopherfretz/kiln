@@ -2402,6 +2402,16 @@ impl Mangler<'_, '_> {
                 ast.types.template_name_view(ast.types.canonical_template_name(name))
         {
             let t = ast.first(t);
+            // A namespace-scope friend is lexically inside the partial
+            // specialization even when its mangled parent is the namespace.
+            let canonical_args = ast.types.canonical_args(args);
+            if let Some(partial) = self.enclosing_records.iter().copied().find(|&r| {
+                ast.partial_spec_info(r).is_some_and(|(_, p)| {
+                    ast.first(p.template) == t && p.canonical == canonical_args
+                })
+            }) {
+                return Some(partial);
+            }
             let info = ast.template_info(t)?;
             let params: Vec<DeclId> =
                 ast.lists.iter::<DeclId>(ast.templates.param_list(info.params).params).collect();
