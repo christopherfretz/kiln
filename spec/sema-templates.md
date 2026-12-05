@@ -2861,6 +2861,11 @@ Out-of-class partial specializations of a member template (WP-150):
   when the function type omits the exception specification. A missing
   non-throwing specification is diagnosed with its instantiated spelling,
   a fix-it where possible, and a note at the previous declaration.
+- Constructor, destructor, and conversion function specializations also
+  resolve the selected member's pending exception specification before
+  checking the redeclaration (WP-4620). A destructor with an unwritten
+  specification uses its implicit one for the comparison. A mismatch
+  leaves the member's specialization state uncommitted.
 
 **Allowed `SpecKind` transitions** (clang's `CheckSpecializationInstantiationRedecl`):
 

@@ -681,14 +681,31 @@ impl Sema<'_, '_> {
                     return None;
                 }
                 Some(p) => {
-                    if !(self.at_explicit_head() && self.templ.explicit_inst.is_some()) {
-                        if !self.mark_member_explicit_spec(p, d, shape == Shape::Dtor, sloc) {
-                            return None;
-                        }
-                        if let Some((id, sel)) = self.defaulted_member_definition(p) {
-                            self.emit(self.diag(id, sloc).arg(sel));
-                            return None;
-                        }
+                    let explicit_spec =
+                        if self.at_explicit_head() && self.templ.explicit_inst.is_some() {
+                            false
+                        } else {
+                            let explicit = self.check_special_member_explicit_spec(
+                                p,
+                                d,
+                                shape == Shape::Dtor,
+                                sloc,
+                            )?;
+                            if let Some((id, sel)) = self.defaulted_member_definition(p) {
+                                self.emit(self.diag(id, sloc).arg(sel));
+                                return None;
+                            }
+                            explicit
+                        };
+                    // Resolve only the selected member's dependent
+                    // specification. The redeclaration check also computes
+                    // an unwritten destructor specification.
+                    let check_spec_exc = explicit_spec && !*invalid && shape != Shape::Assign;
+                    if check_spec_exc
+                        && !self.in_template()
+                        && self.uninstantiated_exc.contains_key(&self.ast.first(p))
+                    {
+                        self.resolve_exception_spec(p, sloc);
                     }
                     prev_ok = Some(p);
                     let pty = self.ast.decls.get(p).ty().unwrap_or(QualType::ERROR);
@@ -702,13 +719,18 @@ impl Sema<'_, '_> {
                         // inherited.
                         let fname = self.decl_name_str(name);
                         let fix_at = crate::except::missing_exc_spec_fixit_loc(d);
-                        ty = self
-                            .check_special_redecl_exc(
-                                (p, pty, ty),
-                                shape == Shape::Dtor,
-                                (sloc, &fname, fix_at),
-                            )
-                            .0;
+                        let (checked_ty, exc_error) = self.check_special_redecl_exc(
+                            (p, pty, ty),
+                            shape == Shape::Dtor,
+                            (sloc, &fname, fix_at),
+                        );
+                        if check_spec_exc && exc_error {
+                            return None;
+                        }
+                        ty = checked_ty;
+                    }
+                    if explicit_spec {
+                        self.mark_member_explicit_spec(p);
                     }
                     // The declared target is the earlier declaration's
                     // when its exception specification is inherited: the
