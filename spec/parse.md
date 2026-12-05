@@ -2502,6 +2502,12 @@ post-name `[[` gets `an attribute list cannot appear here` under
 levels accept the spelling by default, following clang 19's acceptance.
 GNU attribute specifiers keep their existing placement rules. The
 opening records the attribute placement (spec/ast.md §19.4).
+A post-name `alignas` retains the hard placement error in clang 22
+compatibility and the namespace subject diagnostic in clang 19 compatibility.
+On an alias, post-name `[[...]]` gets a hard error at the specifier in both
+modes. Clang 19 compatibility uses `attributes cannot be specified on namespace
+alias`, and clang 22 compatibility uses `an attribute list cannot appear here`.
+The parser consumes the attributes and still parses the alias target.
 
 - **Syntax:** `[[ ]]` (with `using ns:`), `alignas(…)`, and GNU
   `__attribute__((…))` are all collected as scope, name and arguments.

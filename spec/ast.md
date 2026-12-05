@@ -11926,14 +11926,14 @@ inline`, `#define NS namespace foo {`) is a macro location whose
 and a multi-file namespace (e.g. `namespace` in `b.h`, `other {` in `n1.h`,
 `}` in `b.h`) keeps each token's exact raw `Loc` without ever repairing a
 location into another file. The parser records the openings of a definition
-together, before its body, reads the flags by looking ahead from the
-header's first token to its `{` (no token is consumed, no event fires
-early), and records `rbrace` when closing the body.
+together, before its body. It obtains `HAS_ATTRS` and `NOT_SPELLED` by looking
+ahead from the header's first token to its `{` without consuming a token or
+firing an event early. It records `rbrace` when closing the body.
 
 WP-4533 also records `ATTRS_BEFORE_NAME` and `ATTRS_AFTER_NAME` in the
-header flags. The parser sets these when consuming a specifier before
-the first name or after the last name, respectively. An unnamed
-namespace's specifiers count as before the name. Both flags imply
+header flags. `ATTRS_BEFORE_NAME` records specifiers before the first name,
+including on an unnamed namespace. `ATTRS_AFTER_NAME` records any tokens
+consumed between the last name and the opening `{`. Both flags imply
 `HAS_ATTRS`, including for empty specifiers or attributes that sema
 drops. Clause extents, when enabled, give each parsed specifier's
 raw token locations and declaration target (§27).
@@ -12001,8 +12001,9 @@ dump (§19.7) appends ` ns=<L:C>` (` ns-exp=<L:C>` from a macro),
 ` inline=<L:C>` (` inline-exp=<L:C>` from a macro), ` rbrace=<L:C|none>`
 (` rbrace-exp=<L:C>` from a macro), ` nested=<i>/<n>`
 (when `component_count > 1`), ` parent=LinkageSpec|Export` (when lexically
-inside a transparent `LinkageSpec` or `Export`), ` header-attrs` and
-` header-unspelled` to a namespace's row.
+inside a transparent `LinkageSpec` or `Export`), ` header-attrs`,
+` attrs-before-name`, ` attrs-after-name` and ` header-unspelled` to a
+namespace's row when their flags are set.
 
 ### 19.5 Declarator groups
 
@@ -12101,7 +12102,7 @@ row (`iter()`): by declaration in `DeclId` order, a declaration written
 more than once under one `DeclId` (§19.1) once per row in source order:
 
 ```
-<Kind> '<name>'  full=<L:C>-<L:C> <;|}|-> [own=..] [name=<L:C>-<L:C> '<text>'] [qual=<L:C>] [body=..] [specs-end=<L:C>] [exp=<L:C>] [ns=<L:C> [ns-exp=<L:C>] [inline=<L:C> [inline-exp=<L:C>]] rbrace=<L:C|none> [rbrace-exp=<L:C>] [nested=<i>/<n>] [parent=LinkageSpec|Export] [header-attrs] [header-unspelled]]
+<Kind> '<name>'  full=<L:C>-<L:C> <;|}|-> [own=..] [name=<L:C>-<L:C> '<text>'] [qual=<L:C>] [body=..] [specs-end=<L:C>] [exp=<L:C>] [ns=<L:C> [ns-exp=<L:C>] [inline=<L:C> [inline-exp=<L:C>]] rbrace=<L:C|none> [rbrace-exp=<L:C>] [nested=<i>/<n>] [parent=LinkageSpec|Export] [header-attrs] [attrs-before-name] [attrs-after-name] [header-unspelled]]
 ```
 
 Positions are spelling locations, prefixed with the file's base name and

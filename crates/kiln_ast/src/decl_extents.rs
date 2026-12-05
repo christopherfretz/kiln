@@ -1140,7 +1140,7 @@ impl DeclExtents {
     /// ` ns=` (and ` ns-exp=`), ` inline=` (and ` inline-exp=`),
     /// ` rbrace=` (and ` rbrace-exp=`, or ` rbrace=none`),
     /// ` nested=<i>/<n>`, ` parent=<Kind>`, ` header-attrs`,
-    /// ` header-unspelled`.
+    /// ` attrs-before-name`, ` attrs-after-name`, ` header-unspelled`.
     fn dump_head(
         &self,
         ast: &crate::Ast,
@@ -1178,6 +1178,12 @@ impl DeclExtents {
         }
         if def.has_attrs {
             out.push_str(" header-attrs");
+        }
+        if def.attrs_before_name {
+            out.push_str(" attrs-before-name");
+        }
+        if def.attrs_after_name {
+            out.push_str(" attrs-after-name");
         }
         if def.not_spelled {
             out.push_str(" header-unspelled");

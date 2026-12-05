@@ -8,6 +8,15 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4533)
+
+- Accept `[[...]]` after the name in a single-component namespace definition.
+  Apply the attributes to the opening and warn about the placement only under
+  `-Wpedantic`. Declaration extents record whether attributes appeared before
+  or after the name.
+- Diagnose attributes after a namespace alias name using the active Clang
+  compatibility mode and recover by parsing the alias target.
+
 ### Fixed (WP-4483)
 
 - Written-reference keys retain constrained lookup results for each concrete

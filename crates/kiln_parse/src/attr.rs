@@ -732,17 +732,92 @@ impl Parser<'_, '_> {
     /// `__attribute__((...))`) into `out`.
     pub(crate) fn parse_attributes(&mut self, out: &mut Vec<AttrId>) {
         let held = self.s.hold_unknown_attrs();
-        self.parse_attributes_held(out, true, false);
+        while self.parse_attribute(out, true) {}
         self.s.release_unknown_attrs(held);
     }
 
-    /// Attributes after a single namespace name ([namespace.def.general]/1).
-    /// GNU attributes already belong there. Diagnose the first `[[...]]`
-    /// under `-Wpedantic` and keep it for the usual namespace subject checks.
+    /// Attributes after a single namespace definition's name. Keep `[[...]]`
+    /// for the namespace subject checks, with a pedantic placement warning.
+    /// Alignas keeps clang 22's hard placement error.
     pub(crate) fn parse_namespace_tail_attrs(&mut self, out: &mut Vec<AttrId>) {
         let held = self.s.hold_unknown_attrs();
-        self.parse_attributes_held(out, true, true);
+        let mut standard_loc = None;
+        loop {
+            if self.at_cxx11_attr() {
+                standard_loc.get_or_insert(self.loc());
+            }
+            if self.s.clang_compat >= 22 && self.at_kw(Kw::Alignas) {
+                let at = self.loc();
+                let mut dropped = Vec::new();
+                while self.at_kw(Kw::Alignas) {
+                    self.parse_alignas(&mut dropped);
+                }
+                self.s.error(DiagId::parse_attributes_not_allowed, at);
+            } else if !self.parse_attribute(out, true) {
+                break;
+            }
+        }
+        if self.at(Punct::LBrace)
+            && let Some(at) = standard_loc
+        {
+            self.s.error(DiagId::parse_ext_namespace_post_name_attributes, at);
+        }
         self.s.release_unknown_attrs(held);
+    }
+
+    /// Whether `=` follows a namespace name at the given token index,
+    /// skipping attribute-specifiers for error recovery.
+    pub(crate) fn namespace_alias_follows(&self, name: usize) -> bool {
+        let mut i = name + 1;
+        loop {
+            let token = self.tok_at(i);
+            let punct = Self::punct_of(token);
+            if punct == Some(Punct::Equal) {
+                return true;
+            }
+            let opening = if punct == Some(Punct::LSquare)
+                && Self::punct_of(self.tok_at(i + 1)) == Some(Punct::LSquare)
+            {
+                i
+            } else if matches!(self.kw_of(token), Some(Kw::Alignas | Kw::Attribute))
+                && Self::punct_of(self.tok_at(i + 1)) == Some(Punct::LParen)
+            {
+                i + 1
+            } else {
+                return false;
+            };
+            let Some(end) = self.skip_balanced(opening) else { return false };
+            i = end;
+        }
+    }
+
+    /// Drop an alias's attributes before its `=`. Clang 22 diagnoses runs
+    /// of C++11 specifiers as misplaced, then diagnoses any GNU or prefix
+    /// specifiers on the alias. Clang 19 uses the alias diagnostic for all
+    /// specifiers, at the start of the last run if one follows the name.
+    pub(crate) fn parse_namespace_alias_attrs(&mut self, mut alias_attr: Option<Loc>) {
+        let held = self.s.hold_unknown_attrs();
+        let mut dropped = Vec::new();
+        loop {
+            let at = self.loc();
+            if self.at_cxx11_attr() || self.at_kw(Kw::Alignas) {
+                self.parse_cxx11_attr_seq_held(&mut dropped);
+                if self.s.clang_compat >= 22 {
+                    self.s.error(DiagId::parse_attributes_not_allowed, at);
+                } else {
+                    alias_attr = Some(at);
+                }
+            } else if self.at_kw(Kw::Attribute) {
+                self.parse_gnu_attr_seq(&mut dropped);
+                alias_attr = Some(at);
+            } else {
+                break;
+            }
+        }
+        drop(self.s.take_held_attr_diags(held));
+        if let Some(at) = alias_attr {
+            self.s.error(DiagId::parse_attributes_on_namespace_alias, at);
+        }
     }
 
     /// Parses a sequence of tag-key attribute-specifiers (after `struct`,
@@ -750,55 +825,44 @@ impl Parser<'_, '_> {
     /// are declaration specifiers rather than tag attributes (C11/C23 6.7.5).
     pub(crate) fn parse_tag_attributes(&mut self, out: &mut Vec<AttrId>) {
         let held = self.s.hold_unknown_attrs();
-        self.parse_attributes_held(out, false, false);
+        while self.parse_attribute(out, false) {}
         self.s.release_unknown_attrs(held);
     }
 
-    fn parse_attributes_held(
-        &mut self,
-        out: &mut Vec<AttrId>,
-        allow_c_alignas: bool,
-        mut warn_namespace_tail: bool,
-    ) {
-        loop {
-            if self.at_cxx11_attr() {
-                if warn_namespace_tail {
-                    self.s.error(DiagId::parse_ext_namespace_post_name_attributes, self.loc());
-                    warn_namespace_tail = false;
-                }
-                self.parse_cxx11_attributes(out);
-            } else if self.at_kw(Kw::Alignas)
-                && (allow_c_alignas
-                    || (!self.s.is_c() && self.spelling_of(&self.tok()) == "alignas"))
-            {
-                self.parse_alignas(out);
-            } else if self.at_kw(Kw::Attribute) {
-                self.parse_gnu_attributes(out);
-            } else if self.at_kw(Kw::Declspec) {
-                // Microsoft `__declspec(...)` is an extension clang enables
-                // only with `-fdeclspec` / `-fms-extensions`, which kiln
-                // does not offer (no Microsoft target): clang's
-                // `err_ms_attributes_not_enabled` at the keyword, and the
-                // parenthesized list is skipped.
-                let first = self.loc();
-                self.error_here(DiagId::parse_ms_attributes_not_enabled);
-                self.bump();
-                if self.eat(Punct::LParen).is_some() {
-                    self.skip_until(&[Punct::RParen], false, true);
-                }
-                if self.s.ast.clause_extents.is_on() {
-                    self.s.ast.clause_extents.record_attr_specifier(
-                        kiln_ast::clause_extents::AttrSpecifierSyntax::Declspec,
-                        first,
-                        self.prev_lo(),
-                        kiln_ast::clause_extents::AttrTarget::Unknown,
-                        Vec::new(),
-                    );
-                }
-            } else {
-                return;
+    fn parse_attribute(&mut self, out: &mut Vec<AttrId>, allow_c_alignas: bool) -> bool {
+        if self.at_cxx11_attr() {
+            self.parse_cxx11_attributes(out);
+        } else if self.at_kw(Kw::Alignas)
+            && (allow_c_alignas || (!self.s.is_c() && self.spelling_of(&self.tok()) == "alignas"))
+        {
+            self.parse_alignas(out);
+        } else if self.at_kw(Kw::Attribute) {
+            self.parse_gnu_attributes(out);
+        } else if self.at_kw(Kw::Declspec) {
+            // Microsoft `__declspec(...)` is an extension clang enables
+            // only with `-fdeclspec` / `-fms-extensions`, which kiln
+            // does not offer (no Microsoft target): clang's
+            // `err_ms_attributes_not_enabled` at the keyword, and the
+            // parenthesized list is skipped.
+            let first = self.loc();
+            self.error_here(DiagId::parse_ms_attributes_not_enabled);
+            self.bump();
+            if self.eat(Punct::LParen).is_some() {
+                self.skip_until(&[Punct::RParen], false, true);
             }
+            if self.s.ast.clause_extents.is_on() {
+                self.s.ast.clause_extents.record_attr_specifier(
+                    kiln_ast::clause_extents::AttrSpecifierSyntax::Declspec,
+                    first,
+                    self.prev_lo(),
+                    kiln_ast::clause_extents::AttrTarget::Unknown,
+                    Vec::new(),
+                );
+            }
+        } else {
+            return false;
         }
+        true
     }
 
     /// `[[...]]` where no attribute-specifier may appear, such as after

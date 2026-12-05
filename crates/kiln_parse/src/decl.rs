@@ -451,7 +451,7 @@ impl Parser<'_, '_> {
     /// `[inline] namespace [A::B::]N { ... }` ([namespace.def]).
     fn parse_namespace(&mut self) {
         let begin = self.ext_begin();
-        // The header's flags, scanned ahead to its `{` (spec/ast.md §19.4).
+        // The header's attribute presence and spelling, scanned to its `{`.
         let head_flags = self.ext_namespace_scan();
         let inline_loc = self.eat_kw(Kw::Inline);
         let ns_loc = self.bump().span.lo;
@@ -465,22 +465,14 @@ impl Parser<'_, '_> {
         // ill-formed ([namespace.def.general]/1).
         let pre_name_spec = self.loc() != attrs_start;
         if let Some(name) = self.ident()
-            && self.peek_is(1, Punct::Equal)
+            && self.namespace_alias_follows(self.pos())
         {
             self.s.reject_annotations_in(&attrs, Some("a namespace alias"));
-            if attrs.iter().any(|&a| self.s.ast.attrs.get(a).kind != AttrKind::ANNOTATION) {
-                self.s.error(DiagId::parse_attributes_on_namespace_alias, attrs_start);
-            }
-            let nl = self.bump().span.lo;
-            let name_hi = self.prev_end();
-            self.bump();
-            let d = self.parse_namespace_alias(name, nl);
-            if let Some(d) = d
-                && let Some(e) = self.ext_row(d)
-            {
-                e.name = Span::new(nl, name_hi);
-            }
-            self.ext_finish_one(d, begin);
+            let prefix_attr = attrs
+                .iter()
+                .any(|&a| self.s.ast.attrs.get(a).kind != AttrKind::ANNOTATION)
+                .then_some(attrs_start);
+            self.parse_namespace_alias_definition(name, prefix_attr, begin);
             return;
         }
         let Some((names, name_spans)) = self.parse_namespace_names(inline_loc) else {
@@ -560,6 +552,28 @@ impl Parser<'_, '_> {
         for ns in opened.into_iter().rev() {
             self.s.act_on_finish_namespace(ns);
         }
+    }
+
+    /// Parse a namespace alias after recognizing its name and the following
+    /// `=`. Attributes between them are consumed for diagnostic recovery.
+    fn parse_namespace_alias_definition(
+        &mut self,
+        name: Symbol,
+        prefix_attr: Option<Loc>,
+        begin: Loc,
+    ) {
+        let nl = self.bump().span.lo;
+        let name_span = Span::new(nl, self.prev_end());
+        self.parse_namespace_alias_attrs(prefix_attr);
+        if self.expect(Punct::Equal).is_none() {
+            self.skip_unsupported_declaration();
+            return;
+        }
+        let d = self.parse_namespace_alias(name, nl);
+        if let Some(d) = d {
+            self.ext_name_span(d, Loc::INVALID, name_span);
+        }
+        self.ext_finish_one(d, begin);
     }
 
     /// The names of a namespace definition after `namespace` and its
