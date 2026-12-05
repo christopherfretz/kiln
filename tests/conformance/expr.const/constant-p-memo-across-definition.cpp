@@ -309,7 +309,7 @@ static_assert(f2());
 } // namespace p27
 
 // 20. Ordinary failing trials inside variable initializers and after touching
-// non-const globals (r4 M1; exact memo-hit assertions at N=32/30 live in
+// non-const globals (r4 M1; exact memo-hit assertions at N=22 live in
 // `crates/kiln_driver/tests/oven_eval_mode.rs`).
 namespace m1_memo {
 int rt();

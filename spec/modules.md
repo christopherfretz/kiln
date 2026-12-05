@@ -821,8 +821,12 @@ only declares them, as clang 22 and 19 do. A local class of a non-inline
 function is internal and its members are emitted where used. A local
 class of a function template, or of a member of a class template, is
 instantiated by the unit that instantiates the function, which emits its
-members `linkonce_odr` like any implicit instantiation; a member declared
-`inline` or `constexpr` is emitted `linkonce_odr` where it is used,
+members `linkonce_odr` like any implicit instantiation. This also holds
+when the interface explicitly instantiates the function template or the
+class template member function ([temp.explicit]/10: an explicit
+instantiation does not instantiate its local classes), so an importer
+emits their members and vtables `linkonce_odr` on use (WP-4439). A
+member declared `inline` or `constexpr` is emitted `linkonce_odr` where it is used,
 importers included. The vtable of a dynamic local class of an inline
 function is the owning unit's (strong) even when nothing in that unit
 uses it, as for a namespace-scope class below (`module_dynamic_classes`
@@ -830,7 +834,8 @@ lists the local classes too): clang 22 and 19 define it only where the
 module unit uses it (in a constructor or key function it emits), so an
 importer that constructs such an object fails to link with them; kiln's
 importer declares it `external` as theirs do (deviation 13). Tests:
-`module.interface/local-class-members-{link,virtual,nested,lambda,template,owners}-run.cpp`.
+`module.interface/local-class-members-{link,virtual,nested,lambda,template,owners}-run.cpp`,
+`module.interface/explicit-inst-local-class-run.cpp`.
 **Vtables** (clang `ActOnTagFinishDefinition`, `isVTableExternal`): a
 dynamic class completed in the purview of an interface or partition unit
 has its vtable used there even when nothing uses it (`kiln_sema`
