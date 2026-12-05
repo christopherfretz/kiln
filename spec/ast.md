@@ -10600,8 +10600,11 @@ Over-reporting is acceptable; under-reporting is a defect.
   `[lo, hi)` per written template pattern (`Args`, `NttpType`, `TtpParams`,
   `AliasType`, `DefaultArg`, `Constraint`). Primary templates retain their
   written type-constraints and requires-clause spans for satisfaction.
-  Off, nothing is recorded or
-  allocated (`subst_mem() == (0, 0)`). Read APIs: `WrittenRefs::subst_region`
+  A non-template function of a templated class, including a friend or a
+  constructor, owns the span of its trailing requires-clause (WP-4529).
+  Its instantiated satisfaction keys use the written function's region.
+  Off, nothing is recorded or allocated (`subst_mem() == (0, 0)`). Read APIs:
+  `WrittenRefs::subst_region`
   (resolving member partials to their written pattern) and
   `WrittenRefs::subst_region_spans`. `WrittenRefs::truncate` drops regions,
   `outer_bound` records, and keys (including zero-row keys) whose region lost
@@ -10655,8 +10658,10 @@ Over-reporting is acceptable; under-reporting is a defect.
     `WrittenRefs::is_delegation_trivial` proves the target trivial. Use the
     key identity to avoid revisiting a key. A parent's numeric zero accounts
     for its own lookups and links, so a delegated key can still have missing
-    rows (WP-4476). Non-trivial
-    alias substitutions commit their own key (§18.14.1), which also
+    rows (WP-4476). The satisfaction cache replays a cached answer to
+    establish a missing non-trivial key. An existing key keeps its account
+    when the cache reuses the answer.
+    Non-trivial alias substitutions commit their own key (§18.14.1), which also
     satisfies any parent delegation.
     A non-trivial dependent default commits a `SubstKind::DefaultArg`
     key after successful substitution and argument checking (§18.14.1).
@@ -10690,7 +10695,9 @@ Over-reporting is acceptable; under-reporting is a defect.
   A count with no recorded occurrence is shown as misses or other.
   The census also counts short-circuited dependent lookups whose written
   ranges are inside skipped atoms. This diagnostic count leaves the
-  completeness account unchanged.
+  completeness account unchanged. In libstdc++, for example, callers of
+  `__unicode::operator==` link to four keys whose accounts include the
+  skipped `!=` in the right-hand requirement (WP-4529).
   The census compares counts against tracked
   baselines in `tests/written_refs_census/` (after WP-4255 and WP-4256,
   `tests/written_refs_census/conformance-written-refs.txt` records
