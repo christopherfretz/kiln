@@ -42,6 +42,13 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   PCH snapshot refusal names the attribute parameter index policy when
   it differs.
 
+### Fixed (WP-4536)
+
+- Written references to types and values found through using-directives record
+  the visible declaration and each verified ordinary lookup path. This includes
+  functional-cast types, type names used as qualifiers, and unscoped enumerators.
+  Distinct declarations of the same canonical type retain their own routes.
+
 ### Added (WP-4516, WP-4517)
 
 - The driver exposes `used_but_undefined` and

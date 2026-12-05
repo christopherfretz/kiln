@@ -2347,6 +2347,15 @@ impl Sema<'_, '_> {
         name: DeclName,
         p: &WalkProvenance,
     ) -> (Vec<Route>, bool) {
+        self.collect_matching_ordinary_routes(name, p, |key| key == winner_key)
+    }
+
+    fn collect_matching_ordinary_routes(
+        &mut self,
+        name: DeclName,
+        p: &WalkProvenance,
+        matches: impl Fn(DeclId) -> bool,
+    ) -> (Vec<Route>, bool) {
         if p.in_class {
             return (Vec::new(), false);
         }
@@ -2358,9 +2367,7 @@ impl Sema<'_, '_> {
         let mut ok = true;
         if p.in_block {
             for &raw in &p.block_raws {
-                if self.ast.first(self.unwrap_indirect_field(self.ast.strip_shadow(raw)))
-                    == winner_key
-                {
+                if matches(self.ast.first(self.unwrap_indirect_field(self.ast.strip_shadow(raw)))) {
                     let found = self.unwrap_indirect_field(raw);
                     let rt = Route {
                         found,
@@ -2376,8 +2383,7 @@ impl Sema<'_, '_> {
                 if self.ast.decls.hidden_shadow(raw).is_some() {
                     continue;
                 }
-                if self.ast.first(self.unwrap_indirect_field(self.ast.strip_shadow(raw)))
-                    != winner_key
+                if !matches(self.ast.first(self.unwrap_indirect_field(self.ast.strip_shadow(raw))))
                 {
                     continue;
                 }
@@ -2393,7 +2399,7 @@ impl Sema<'_, '_> {
             }
         }
         ok &= self.record_ordinary_inline_paths(scope, p.in_block, &mut routes);
-        self.collect_ordinary_udir_routes(scope, p, &mut routes, &mut ok, |key| key == winner_key);
+        self.collect_ordinary_udir_routes(scope, p, &mut routes, &mut ok, matches);
         (routes, ok)
     }
 
@@ -2679,7 +2685,7 @@ impl Sema<'_, '_> {
         self.ast.written_refs.intern_routes(names, &[], ROUTES_COMPLETE)
     }
 
-    /// Builds and interns the route set for a selected non-member function,
+    /// Builds and interns the route set for a selected non-member name,
     /// enforcing C1, C3 and fail-closed `ROUTES_COMPLETE` (spec/ast.md §18.16).
     pub(crate) fn intern_nonmember_routes(
         &mut self,
@@ -2893,7 +2899,58 @@ impl Sema<'_, '_> {
                 }
                 _ => false,
             };
-        Some((injected, self.written_udir_from_walk(key, target, name, &p)))
+        let udir = self.written_udir_from_walk(key, target, name, &p);
+        if r.qualifier.link() == QualLink::None
+            && (udir.path != RefUdirPath::Absent || (found.decls.len() > 1 && !p.udirs.is_empty()))
+            && !self.kind_of(key).is_function()
+            && self.kind_of(key) != DeclKind::FunctionTemplate
+            && self.ast.written_refs.route_set_id(id).is_none()
+        {
+            // The selected declaration can be direct when another
+            // declaration of the same type was found by a directive.
+            self.record_ordinary_nonfunction_routes(id, name, key, &found, &p);
+        }
+        Some((injected, udir))
+    }
+
+    /// A typedef or alias of a type found by the same lookup is another
+    /// valid route even though its declaration has a distinct lookup key.
+    fn record_ordinary_nonfunction_routes(
+        &mut self,
+        id: WrittenRefId,
+        name: DeclName,
+        key: DeclId,
+        found: &crate::lookup::Found,
+        p: &WalkProvenance,
+    ) {
+        let mut equivalents = Vec::new();
+        if found.decls.len() > 1
+            && let Some(ty) = self.designated_type(key)
+        {
+            equivalents.extend(
+                found
+                    .decls
+                    .iter()
+                    .copied()
+                    .filter(|&d| self.designated_type(d) == Some(ty))
+                    .map(|d| self.ast.first(d)),
+            );
+        }
+        let (routes, complete) = self
+            .collect_matching_ordinary_routes(name, p, |d| d == key || equivalents.contains(&d));
+        let complete = complete
+            && !self.is_ambiguous_lookup(found)
+            && found.found.iter().all(|&raw| {
+                routes.iter().any(|route| route.found == self.unwrap_indirect_field(raw))
+            });
+        let set = self.intern_nonmember_routes(
+            RefLookup::Unqualified,
+            &[name],
+            routes,
+            complete,
+            Vec::new(),
+        );
+        self.ast.written_refs.set_routes(id, set);
     }
 
     /// The lookup of entry `r`'s name `name` re-run in its provenance

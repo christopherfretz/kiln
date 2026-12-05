@@ -4,10 +4,10 @@
 28:24-28:28  using-directive  'deep' -> outer::deep@23:11 q=28:17 in=using-directive@28:1 routes=qual(outer@22:11->outer::deep@23:11)
 29:19-29:25  using-directive  'legacy' -> legacy@11:11 q=::29:17 in=using-directive@29:1 routes=qual(::->legacy@11:11)
 32:19-32:24  using-directive  'outer' -> outer@22:11 in=using-directive@32:3 routes=ord(::->outer@22:11)
-33:10-33:15  expr  'value' -> outer::deep::value@24:5 in=read@31:5 udir=outer::deep@28:1
+33:10-33:15  expr  'value' -> outer::deep::value@24:5 in=read@31:5 udir=outer::deep@28:1 routes=ord(::,udir=outer::deep@28:1->outer::deep::value@24:5)
 33:18-33:22  nns  'deep' -> outer::deep@23:11 in=read@31:5 udir=outer@32:3 routes=ord(::,udir=outer@32:3->outer::deep@23:11)
 33:24-33:29  expr  'value' -> outer::deep::value@24:5 q=33:18 in=read@31:5 routes=qual(outer::deep@23:11->outer::deep::value@24:5)
 36:34-36:39  nns  'outer' -> outer@22:11 in=using-directive@36:18 exp=38:3 routes=ord(::->outer@22:11)
 36:41-36:45  using-directive  'deep' -> outer::deep@23:11 q=36:34 in=using-directive@36:18 exp=38:3 routes=qual(outer@22:11->outer::deep@23:11)
-39:3-39:4  type  'I' -> legacy::inner::I@13:8 in=i@39:5 udir=legacy::inner@17:3
+39:3-39:4  type  'I' -> legacy::inner::I@13:8 in=i@39:5 udir=legacy::inner@17:3 routes=ord(::,udir=legacy@29:1>legacy::inner@17:3->legacy::inner::I@13:8)
 40:9-40:10  expr  'i' -> i@39:5 in=block@37:6

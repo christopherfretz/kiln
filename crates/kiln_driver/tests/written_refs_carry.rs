@@ -2869,9 +2869,9 @@ int run() { Plain pl{}; Box<Item> b{}; return pl.f() + b.f(Item{}) + b.mt(1) + b
     );
 }
 
-/// WP-4004, spec/ast.md §18.16: the independent path of a type name
-/// survives declaration-image import, as does the definition-time path
-/// of the candidate selected in a newly instantiated dependent call.
+/// WP-4004 and WP-4536, spec/ast.md §18.16: a type name's first directive
+/// path and its ordinary route survive declaration-image import, as
+/// does the definition-time path of a dependent call candidate.
 #[test]
 fn written_directive_paths_round_trip_through_module_image() {
     let dir = scratch("reference-directive-paths-bmi");
@@ -2934,8 +2934,12 @@ export namespace api {
                 .collect::<Vec<_>>()
         };
         let word = name(RefRole::Type, "Word");
-        assert_eq!(refs.route_state(word), RouteState::NotInScope);
+        assert_eq!(refs.route_state(word), RouteState::Complete);
         assert_eq!(lines(fe.ast.udir_path(word)), [5, 4]);
+        let [route] = refs.routes(word) else { panic!("Word routes: {:?}", refs.routes(word)) };
+        assert!(matches!(route.kind, RouteKind::Ordinary { .. }));
+        assert_eq!(lines(refs.route_udirs(route)), [5, 4]);
+        assert_eq!(Some(route.found), refs.get(word).entity);
         let call = name(RefRole::Expr, "select");
         let ((_, target), path) =
             refs.pattern_udir_paths().find(|((id, _), _)| *id == call).unwrap();
