@@ -1744,9 +1744,10 @@ pub enum PendingSpec {
     Miss(DeclId),
 }
 
-/// A per-specialization row a recording site could not place
-/// (spec/ast.md §18.9.4 "Misses"): an instantiation keyed by `spec`
-/// resolved a dependent name at `at` that could not be recorded as a row.
+/// A gap in substitution lookup evidence
+/// (spec/ast.md §18.9.4 "Misses"): a substitution keyed by `spec`
+/// reached a dependent name at `at` without retaining a row for it.
+/// Rejected partial matches and function deductions use the written owner.
 /// The rows of `spec` (and so of the entries of its template) are
 /// incomplete: a client reads an entry with no rows as "never substituted"
 /// only while this list is empty.

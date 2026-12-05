@@ -1,5 +1,5 @@
 // P's match gives the head a keyed row and the body a specialization row.
-// F's failed match discards the head lookup and never instantiates the body.
+// F's failed match reports a head lookup miss and never instantiates the body.
 //@ std: c++20
 //@ args: -fkiln-written-ref-keys
 //@ written-refs: spec-partial-missing-occurrence.refs

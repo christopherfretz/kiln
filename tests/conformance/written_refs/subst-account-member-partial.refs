@@ -1,3 +1,5 @@
+spec-miss  25:69 spec=Outer::PP@25:29
+spec-miss  31:59 spec=vt@31:34
 25:32-25:33  type  'T' -> T@25:19 in=Outer::PP@25:29
 25:51-25:52  nns  'U' -> U@21:17 in=Outer::PP@25:29
 25:54-25:55  type  'X' -> (dependent) q=25:51 in=Outer::PP@25:29

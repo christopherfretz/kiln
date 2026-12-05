@@ -2,8 +2,8 @@
 // program with the written-reference table on and the keys off. The
 // partial specialization still matches `can_swap<n::S>`
 // ([temp.spec.partial.match]/2) and its call `swap` is still looked up
-// at the substitution ([temp.dep.candidate]/1), but nothing of the match
-// is recorded: no `key=` line and no `keys` line.
+// at substitution ([temp.dep.candidate]/1). The failed match reports
+// a lookup miss, and neither match has a keyed row.
 //@ written-refs: subst-partial-off.refs
 //@ args: -fkiln-written-refs
 //@ std: c++26

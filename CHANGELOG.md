@@ -8,6 +8,13 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4530)
+
+- Failed partial-specialization matches and rejected function-template
+  deductions report a written-reference miss when they reached a dependent
+  lookup. PCH replay and the native BMI version gate prevent older artifacts
+  from hiding these misses.
+
 ### Added (WP-3872)
 
 - Query C++ qualified declarator-ids in a finished `kiln_driver::FrontEnd`.

@@ -7069,13 +7069,11 @@ a separate table: the main table keeps one entry per written name.
   covered entry, no rows (`specs_of(entry)` empty) means no
   instantiation of this translation unit substituted it, as long as
   `spec_misses()` is empty and `unrecorded()` names no source of the
-  entry (§18.10.3). The exceptions, by design: a substitution failure, a
-  check that is not an instantiation (§18.9.2's last paragraph) and an
-  alias specialization reused (§18.9.3) ordinarily record nothing.
-  The first is benign, since a resolution dropped with a failed substitution cannot
-  change that failure (the specialization is not formed), and the
-  last records nothing new (the reused specialization's rows are
-  already there, keyed by the alias template). A partial specialization
+  entry (§18.10.3). Some checks are not instantiations (§18.9.2's last
+  paragraph), and an alias specialization reused (§18.9.3) already has
+  its rows keyed by the alias template. Failed partial matches and
+  function deductions report lookups whose evidence they discard
+  (§18.9.3). A partial specialization
   match is a check: its resolutions are covered only with keyed
   written refs on (`-fkiln-written-ref-keys`, §18.14), as rows under its
   `PartialMatch` key (`key=partial:...` in the dump); without keys a
@@ -7144,7 +7142,8 @@ a separate table: the main table keeps one entry per written name.
   written owner. A repeated resolution can reuse its existing row.
   These are the exemptions:
 
-  - A failed substitution (SFINAE or a hard error).
+  - A failed substitution (SFINAE or a hard error). Rejected partial
+    matches and function deductions can still report a miss (§18.9.3).
   - A discarded partial-ordering or pack-sweep trial. A distinct
     instantiation started during a trial still records its resolutions.
   - Temporarily, partial-specialization deduction with substitution
@@ -7487,8 +7486,8 @@ in the keyed table, under its `PartialMatch` key (§18.14).
 
 #### 18.9.3 Failures
 
-- **Substitution failure** ([temp.deduct.general]/8) is not an
-  instantiation and records nothing. When the SFINAE frame of a function
+- **Substitution failure** ([temp.deduct.general]/8) produces no
+  specialization rows. When the SFINAE frame of a function
   template `ft`'s deduction ends (`in_sfinae_held`), the rows it
   recorded keyed by `ft` itself are dropped, and when it failed also
   those keyed by the specializations of `ft` it formed; a lookup that
@@ -7513,7 +7512,14 @@ in the keyed table, under its `PartialMatch` key (§18.14).
   real instantiations nested in the deduction recorded stays (a class
   template specialization instantiated while the signature was
   substituted is instantiated, [temp.inst]/2), as do an alias
-  template's rows (§18.9.2). A constraint's substitution
+  template's rows (§18.9.2). A partial match or function deduction that
+  reaches a dependent written lookup and then fails records a `SpecMiss`
+  (WP-4530). The miss names the written partial or function template and
+  points to a reached occurrence, including a lookup in a delegated
+  substitution. A lookup can change the result of the rejected attempt,
+  even when it originally resolves to nothing. When deduction rejects a
+  candidate before it reaches a lookup, it produces no such miss.
+  A constraint's substitution
   (`ConstraintSubstitution`, `RequirementInstantiation`) is a SFINAE
   context too, but its frame drops nothing: what the satisfaction check
   resolved is recorded for the constraint's declaration whether or not
@@ -7902,11 +7908,7 @@ in the keyed table, under its `PartialMatch` key (§18.14).
   lines, carried in a PCH snapshot as by an include).
   A miss is the fail-closed backstop of §18.9.1's completeness: a
   silent drop would let a client read "no rows" as "never substituted".
-  Apart from that macro case (and `written_refs/pch-off.cpp`, which
-  deliberately compiles a PCH with recording off and therefore notes
-  misses for the prefix's unrecorded templates alongside its
-  `unrecorded` line) the corpus has none: no other recorded
-  `written_refs` test's dump has a `spec-miss` line. A table restored
+  Rejected deductions can also report these gaps (§18.9.3). A table restored
   from an unrecorded prefix
   (§18.10.3) may note misses for the prefix's templates, which the
   `unrecorded` line already flags. Misses are carried with the rows
