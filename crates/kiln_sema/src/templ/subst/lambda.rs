@@ -37,9 +37,10 @@ impl Substituter<'_, '_, '_> {
     }
 
     /// The lexical context of a closure built while checking a requirement
-    /// in a deferred noexcept-specifier. Its semantic context is the
-    /// instantiated function for ABI numbering. The requirement body holds
-    /// its source, even when checking leaves only a satisfaction value.
+    /// in a deferred noexcept-specifier, including through enclosing
+    /// lambda bodies. The semantic contexts still determine ABI numbering.
+    /// The requirement body holds the source when checking leaves only a
+    /// satisfaction value.
     fn exception_requirement_context(&self) -> Option<kiln_ast::DeclId> {
         let mut frames = self.sema.inst.stack.frames.iter().rev();
         let body = frames.next()?;
@@ -48,9 +49,26 @@ impl Substituter<'_, '_, '_> {
         {
             return None;
         }
-        let exception = frames.find(|f| !f.kind.is_constraint_substitution())?;
-        (exception.kind == FrameKind::ExceptionSpec && exception.entity == self.sema.ctx)
-            .then_some(body.entity)
+        let exception = frames.find(|f| {
+            !f.kind.is_constraint_substitution() && f.kind != FrameKind::LambdaSubstitution
+        })?;
+        if exception.kind != FrameKind::ExceptionSpec {
+            return None;
+        }
+
+        // A lambda body changes the current context to its call operator.
+        // Follow only such bodies back to this exception specification.
+        let ast = &self.sema.ast;
+        let mut ctx = self.sema.ctx;
+        while ctx != exception.entity {
+            let closure = ast.decls.get(ctx).ctx()?;
+            let lambda = ast.closure_lambda(closure)?;
+            if ast.exprs.lambdas.get(lambda).call_op != Some(ctx) {
+                return None;
+            }
+            ctx = ast.decls.get(closure).ctx()?;
+        }
+        Some(body.entity)
     }
 
     /// The lambda-expression `e` of the pattern.
