@@ -682,6 +682,11 @@ impl TemplateTables {
         &self.param_lists[l.index() as usize]
     }
 
+    /// The template parameter lists, in construction order.
+    pub fn param_lists(&self) -> impl Iterator<Item = &TemplateParamList> {
+        self.param_lists.iter().skip(1)
+    }
+
     /// Template info `i` (a [`TemplLink::Pattern`] index or a template
     /// decl's payload).
     pub fn info(&self, i: u32) -> Option<&TemplateInfo> {

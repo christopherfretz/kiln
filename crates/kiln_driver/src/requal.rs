@@ -46,6 +46,7 @@ pub struct RequalSession<'a, 'c> {
     edited: OnceCell<Result<NamespaceLookupAt<'a, 'c>, NsViewError>>,
     qualifier_successors: OnceCell<Vec<Option<WrittenRefId>>>,
     qualified_frames: OnceCell<Positions<Frame>>,
+    written_template_scopes: OnceCell<Positions<Symbol>>,
     mangled_signature_positions: OnceCell<SignaturePositions>,
     boundary_tokens: RefCell<HashMap<Loc, Vec<Token>>>,
 }
@@ -78,6 +79,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             edited: OnceCell::new(),
             qualifier_successors: OnceCell::new(),
             qualified_frames: OnceCell::new(),
+            written_template_scopes: OnceCell::new(),
             mangled_signature_positions: OnceCell::new(),
             boundary_tokens: RefCell::new(HashMap::new()),
         }
@@ -307,10 +309,11 @@ fn check_spelling(
     let terminal = session.written_terminal(id);
     let head = refs.get(terminal);
     if head.role == RefRole::UsingDecl
+        && !head.enclosing.is_some_and(|d| session.ast.decls.get(d).kind() == DeclKind::UsingEnum)
         && !rooted
         && path.is_empty()
         && replaced != 0
-        && usize::from(replaced) == written_name(session, terminal, head)?.qualifier.len()
+        && !using_qualifier_remains(session.ast, head, replaced)
     {
         return Err(RequalReason::UnsupportedForm);
     }
@@ -332,7 +335,7 @@ fn check_spelling(
         // A qualifier edit can keep its own binding and still spell a
         // template directive in a form GCC rejects. Apply the directive's
         // portability rule using the complete name and the same edit.
-        if head.role == RefRole::SpecTarget
+        if matches!(head.role, RefRole::SpecTarget | RefRole::Redecl)
             && matches!(
                 check_row_spelling(session, terminal, replaced, target, rooted, true),
                 Err(RequalReason::GccPortability)
@@ -342,6 +345,18 @@ fn check_spelling(
         }
     }
     Ok(path)
+}
+
+/// The using-declarator's qualification comes from its linked components,
+/// including template-ids in the suffix outside the edited namespace prefix.
+fn using_qualifier_remains(ast: &Ast, head: &WrittenRef, replaced: u8) -> bool {
+    let refs = &ast.written_refs;
+    let mut qualifier = head.qualifier.link();
+    for _ in 0..replaced {
+        let QualLink::Entry(id) = qualifier else { break };
+        qualifier = refs.get(id).qualifier.link();
+    }
+    matches!(qualifier, QualLink::Entry(_) | QualLink::Specifier)
 }
 
 fn qualified_function_symbol_is_stable(ast: &Ast, id: WrittenRefId, row: &WrittenRef) -> bool {
@@ -394,8 +409,9 @@ fn check_row_spelling(
     let path = lookup.path(target).map_err(|_| R::NoEvidence)?.ok_or(R::UnsupportedForm)?;
     let unchanged = replaced == 0 && path.is_empty() && !rooted;
     let rooted = rooted || (unchanged && original.rooted);
-    let tag_definition = (rooted || needs_ownership) && is_tag_definition_head(session, id, row);
-    if rooted && tag_definition {
+    let definition =
+        if rooted || needs_ownership { written_definition_kind(session, id, row) } else { None };
+    if rooted && definition.is_some_and(is_tag_definition_kind) {
         return Err(R::GccPortability);
     }
     if !unchanged && let Some(reason) = tag_hazard(lookup, row.range.lo)? {
@@ -457,7 +473,7 @@ fn check_row_spelling(
                 after.namespace,
                 entity,
                 kind,
-                (spelling, tag_definition),
+                (spelling, definition),
             )?;
         }
     }
@@ -551,31 +567,34 @@ fn check_target_namespace(
     Ok(())
 }
 
-fn is_tag_definition_head(
+fn written_definition_kind(
     session: &RequalSession<'_, '_>,
     id: WrittenRefId,
     row: &WrittenRef,
-) -> bool {
+) -> Option<DeclKind> {
     let ast = session.ast;
     let refs = &ast.written_refs;
     let terminal = if row.role == RefRole::Nns { session.written_terminal(id) } else { id };
     let row = refs.get(terminal);
     if !matches!(row.role, RefRole::Redecl | RefRole::SpecTarget) {
-        return false;
+        return None;
     }
-    let Some(declared) = refs.declared(terminal) else { return false };
-    let d = ast.decls.get(declared);
+    let declared = refs.declared(terminal)?;
+    ast.decl_extents
+        .rows_of(declared)
+        .any(|extent| extent.name.lo == row.range.lo && extent.body.is_valid())
+        .then(|| ast.decls.get(declared).kind())
+}
+
+fn is_tag_definition_kind(kind: DeclKind) -> bool {
     matches!(
-        d.kind(),
+        kind,
         DeclKind::Enum
             | DeclKind::CXXRecord
             | DeclKind::ClassTemplate
             | DeclKind::ClassTemplateSpecialization
             | DeclKind::ClassTemplatePartialSpecialization
-    ) && ast
-        .decl_extents
-        .rows_of(declared)
-        .any(|extent| extent.name.lo == row.range.lo && extent.body.is_valid())
+    )
 }
 
 fn declarative_spelling(
@@ -623,7 +642,7 @@ fn check_declarative_ownership(
     namespace: Option<NsRef>,
     entity: DeclId,
     kind: LookupKind,
-    (spelling, tag_definition): (DeclarativeSpelling, bool),
+    (spelling, definition): (DeclarativeSpelling, Option<DeclKind>),
 ) -> Result<(), RequalReason> {
     use DeclarativeSpelling::{QualifiedInstantiation, QualifiedSpecialization};
     use RequalReason as R;
@@ -644,16 +663,24 @@ fn check_declarative_ownership(
         DeclarativeOwnership::SemanticNamespaceOnly => return Err(R::GccPortability),
         DeclarativeOwnership::Unowned => return Err(R::QualifierUnstable),
     }
-    if matches!(spelling, QualifiedSpecialization { .. } | QualifiedInstantiation)
+    let template_directive =
+        matches!(spelling, QualifiedSpecialization { .. } | QualifiedInstantiation);
+    let ordinary_function_definition =
+        spelling == DeclarativeSpelling::Ordinary && definition.is_some_and(is_function_name);
+    if (template_directive || ordinary_function_definition)
         && let Some(namespace) = namespace
     {
         let scope = lookup.edit_namespace(at, enclosing).map_err(|_| R::NoEvidence)?;
-        if gcc_rejects_template_qualification(
-            entity_kind,
-            spelling,
-            tag_definition,
-            scope == namespace,
-        ) {
+        let local = scope == namespace;
+        if ordinary_function_definition && local
+            || template_directive
+                && gcc_rejects_template_qualification(
+                    entity_kind,
+                    spelling,
+                    definition.is_some_and(is_tag_definition_kind),
+                    local,
+                )
+        {
             return Err(R::GccPortability);
         }
     }

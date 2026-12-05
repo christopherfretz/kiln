@@ -2696,11 +2696,17 @@ does not determine the directive's lexical scope.
 
 An unqualified declarative head uses its own written opening, including
 its function for a block-scope declaration. Block-scope declarator-ids
-cannot acquire a qualifier. Every using-declarator requires a
-nested-name-specifier, including later entries in a list. For an unrooted
-spelling, lookup must find the original declaration set in every listed
-scope. Template parameters in every enclosing head can shadow the
-first qualifier component, including a partial specialization's head.
+cannot acquire a qualifier. An ordinary function definition in its own
+namespace gives `GccPortability` for added qualification. An explicit
+function specialization can qualify its template-id there. Every
+using-declarator requires a nested-name-specifier, including later
+entries in a list. A retained class template-id counts as a qualifier.
+A using-enum declaration may use an unqualified enum name.
+For an unrooted spelling, lookup must find the original declaration
+set in every listed scope. The first qualifier component can be
+shadowed by the parameters as written in every enclosing template head.
+This includes renewed outer heads of out-of-line members and heads of
+unqualified partial specializations. A shadow gives `QualifierUnstable`.
 The original declaration set comes from the recorded lookup when
 there is a single matching context. For alternate contexts the query
 replays both spellings, since Clang and GCC can start lookup in different

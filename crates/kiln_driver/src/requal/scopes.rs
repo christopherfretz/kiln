@@ -7,7 +7,7 @@ use kiln_ast::decl::{DeclKind, FriendKind, FriendTarget};
 use kiln_ast::decl_extents::DeclExtent;
 use kiln_ast::decl_order::tu_cmp;
 use kiln_ast::exact_map::is_before_in_tu;
-use kiln_ast::names::{DeclName, DeclNameKind};
+use kiln_ast::names::DeclNameKind;
 use kiln_ast::types::{ExcSpec, Nns};
 use kiln_ast::written_refs::{QualLink, REF_DEPENDENT, WrittenRef};
 use kiln_ast::{Ast, DeclId};
@@ -208,6 +208,9 @@ pub(super) fn scope_set(
     let ast = session.ast;
     let sm = session.sm;
     let enclosing = row.enclosing.unwrap_or(ast.tu);
+    if written_parameter_shadow(session, at, unrooted_leaders) {
+        return Err(R::QualifierUnstable);
+    }
     let frames = session.qualified_frames.get_or_init(|| {
         let refs = &ast.written_refs;
         let qualifiers: HashMap<_, _> = refs
@@ -244,9 +247,6 @@ pub(super) fn scope_set(
         });
     let Some((_, frame)) = frame else {
         if let Some(owner) = declared_head {
-            if ast.decls.get(enclosing).kind().is_function() {
-                return Ok(ScopeSet::one(enclosing));
-            }
             if let Some(lexical) = ast.decls.lexical_ctx(owner)
                 && ast.decls.get(lexical).kind().is_function()
             {
@@ -271,11 +271,6 @@ pub(super) fn scope_set(
         return Err(R::NoEvidence);
     }
     let lexical = || {
-        // The written opening does not include the function template's
-        // parameters. They can still shadow a name in the declarator.
-        if has_parameter_shadow(ast, frame.declarator, unrooted_leaders, false) {
-            return Err(R::NoEvidence);
-        }
         if frame.friend {
             return ast.decls.lexical_ctx(frame.owner).ok_or(R::NoEvidence);
         }
@@ -292,8 +287,8 @@ pub(super) fn scope_set(
     }
     let nominated = || {
         let target = frame.nominated.ok_or(R::NoEvidence)?;
-        if has_parameter_shadow(ast, frame.declarator, unrooted_leaders, true) {
-            return Err(R::NoEvidence);
+        if function_parameter_shadow(ast, frame.declarator, unrooted_leaders) {
+            return Err(R::QualifierUnstable);
         }
         Ok(if scope_reaches(ast, enclosing, target) { enclosing } else { target })
     };
@@ -320,31 +315,47 @@ fn scope_reaches(ast: &Ast, mut context: DeclId, target: DeclId) -> bool {
     false
 }
 
-fn has_parameter_shadow(
-    ast: &Ast,
-    decl: DeclId,
+/// Index each written parameter from its declaration locus to the end of
+/// the declaration bearing its head. This includes the distinct names of
+/// outer heads on an out-of-line redeclaration.
+fn written_parameter_shadow(
+    session: &RequalSession<'_, '_>,
+    at: Loc,
     leaders: &[Option<Symbol>],
-    include_function_params: bool,
 ) -> bool {
-    let matches = |d: DeclId| {
-        leaders.iter().flatten().any(|&s| ast.decls.get(d).name() == DeclName::ident(s))
-    };
-    let mut scope = Some(decl);
-    for _ in 0..64 {
-        let Some(d) = scope else { break };
-        let template = ast.described_template(d).unwrap_or(d);
-        let params = ast
-            .partial_spec_info(d)
-            .map(|(_, info)| info.params)
-            .or_else(|| ast.template_info(template).map(|info| info.params));
-        if params.is_some_and(|p| ast.lists.iter(ast.templates.param_list(p).params).any(matches)) {
-            return true;
-        }
-        scope = ast.decls.get(d).ctx();
-    }
-    if !include_function_params {
+    if leaders.iter().all(Option::is_none) {
         return false;
     }
+    let ast = session.ast;
+    let sm = session.sm;
+    let scopes = session.written_template_scopes.get_or_init(|| {
+        let declarations = Positions::new(sm, ast.decl_extents.iter().map(|(_, e)| (e.full, *e)));
+        let mut scopes = Vec::new();
+        for head in ast.templates.param_lists() {
+            let at = sm.expansion_loc(head.template_loc);
+            let Some((_, owner)) = declarations.at(sm, at).min_by(|(a, _), (b, _)| {
+                tu_cmp(sm, b.lo, a.lo).then_with(|| tu_cmp(sm, a.hi, b.hi))
+            }) else {
+                continue;
+            };
+            for param in ast.lists.iter::<DeclId>(head.params) {
+                let Some(name) = ast.decls.get(param).name().as_ident() else { continue };
+                let Some(extent) = ast.decl_extent(param) else { continue };
+                if contains(sm, owner.full, sm.expansion_loc(extent.full.lo)) {
+                    scopes.push((Span::new(extent.full.hi, owner.full.hi), name));
+                }
+            }
+        }
+        Positions::new(sm, scopes)
+    });
+    scopes.at(sm, at).any(|(_, name)| leaders.contains(&Some(name)))
+}
+
+fn function_parameter_shadow(ast: &Ast, decl: DeclId, leaders: &[Option<Symbol>]) -> bool {
     let function = ast.template_info(decl).and_then(|info| info.pattern).unwrap_or(decl);
-    ast.decls.function(function).is_some_and(|f| ast.lists.iter::<DeclId>(f.params).any(matches))
+    ast.decls.function(function).is_some_and(|f| {
+        ast.lists.iter::<DeclId>(f.params).any(|d| {
+            ast.decls.get(d).name().as_ident().is_some_and(|name| leaders.contains(&Some(name)))
+        })
+    })
 }

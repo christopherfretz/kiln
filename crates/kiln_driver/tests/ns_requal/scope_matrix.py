@@ -168,9 +168,19 @@ EDIT_CASES = [
     explicit("remove/second-using", "namespace lib { struct W {}; int count; } using lib::W, {site}count;", "lib::", ""),
     explicit("remove/third-using", "namespace lib { struct W {}; int count, other; } namespace Z { using lib::W, lib::count, {site}other; }", "lib::", ""),
     explicit("remove/block-using", "namespace source { int exact; } template<class T> void use() { using {site}exact; }", "source::", ""),
-    explicit("shadow/member-head", "namespace N { namespace Y { struct X {}; } namespace I { template<class Y> struct A { N::Y::X g(); }; } template<class Y> {site}X I::A<Y>::g() { return {}; } }", "N::Y::", "Y::"),
-    explicit("shadow/member-template-head", "namespace N { namespace Y { struct X {}; } namespace I { template<class Y> struct A { template<class U> N::Y::X g(U); }; } template<class Y> template<class U> {site}X I::A<Y>::g(U) { return {}; } }", "N::Y::", "Y::"),
+    explicit("shadow/member-head", "namespace N { namespace Y { struct X {}; } namespace I { template<class Q> struct A { N::Y::X g(); }; } template<class Y> {site}X I::A<Y>::g() { return {}; } }", "N::Y::", "Y::"),
+    explicit("shadow/member-template-head", "namespace N { namespace Y { struct X {}; } namespace I { template<class Q> struct A { template<class R> N::Y::X g(R); }; } template<class Y> template<class U> {site}X I::A<Y>::g(U) { return {}; } }", "N::Y::", "Y::"),
     explicit("shadow/partial-head", "namespace N { namespace Y { struct X {}; } namespace I { template<class Y, class T> struct PS; } template<class Y> struct I::PS<Y, {site}X> {}; }", "N::Y::", "Y::"),
+    explicit("shadow/renamed-suffix", "namespace N { namespace Y { struct X {}; } namespace I { template<class Q> struct A { void g(N::Y::X); }; } template<class Y> void I::A<Y>::g({site}X) {} }", "N::Y::", "Y::"),
+    explicit("shadow/three-renamed-heads", "namespace N { namespace Y { struct X {}; } namespace I { template<class Q> struct A { template<class R> struct B { template<class S> void g(S, N::Y::X); }; }; } template<class Y> template<class U> template<class V> void I::A<Y>::B<U>::g(V, {site}X) {} }", "N::Y::", "Y::"),
+    explicit("shadow/member-initializer", "namespace N { namespace Y { constexpr int n = 1; } namespace I { template<class Q> struct A { static const int c; }; } template<class Y> const int I::A<Y>::c = {site}n; static_assert(I::A<int>::c == 1); }", "N::Y::", "Y::"),
+    explicit("shadow/unqualified-class-partial", "namespace N { namespace Y { struct X {}; } template<class T, class U> struct PS { static constexpr int v = 0; }; template<class Y> struct PS<Y, {site}X> { static constexpr int v = 1; }; static_assert(PS<int, Y::X>::v == 1); }", "N::Y::", "Y::"),
+    explicit("shadow/in-class-partial", "namespace N { namespace Y { struct X {}; } struct C { template<class T, class U> struct PS { static constexpr int v = 0; }; template<class Y> struct PS<Y, {site}X> { static constexpr int v = 1; }; }; static_assert(C::PS<int, Y::X>::v == 1); }", "N::Y::", "Y::"),
+    explicit("shadow/unqualified-variable-partial", "namespace N { namespace Y { struct X {}; } template<class T, class U> constexpr int v = 0; template<class Y> constexpr int v<Y, {site}X> = 1; static_assert(v<int, Y::X> == 1); }", "N::Y::", "Y::"),
+    explicit("root/specialization-definition", "namespace N { template<class T> int f(T); template<> int {site}f<int>(int) { return 1; } }", "", "::N::"),
+    explicit("lengthen/specialization-definition", "namespace N { template<class T> int f(T); template<> int {site}f<int>(int) { return 1; } }", "", "N::"),
+    explicit("root/plain-definition", "namespace N { int f(int); int {site}f(int) { return 1; } }", "", "::N::"),
+    explicit("remove/using-enum", "namespace N { enum E { a }; using enum {site}E; }", "N::", ""),
     explicit("root/base", "namespace N { struct S {}; } struct D : {site}S {};", "N::", "::N::"),
     explicit("root/member-with-base", "namespace N { struct M {}; } struct Base {}; struct D : Base { {site}M m; };", "N::", "::N::"),
     explicit("root/function-body", "namespace N { int n; } int use() { using namespace N; return {site}n; }", "N::", "::N::"),
@@ -219,6 +229,8 @@ def main(path):
                 continue
             edit = f" {after or '-'}" if after != "Y::" else ""
             output.write(f"// case {label} {verdict} {before or '-'}{edit}\n{source}")
+    if skipped != 40:
+        raise RuntimeError(f"Expected 40 rejected baselines, got {skipped}")
     print(f"Skipped {skipped} baselines rejected by at least one compiler")
 
 if __name__ == "__main__":
