@@ -519,6 +519,10 @@ const USED_MARKING_POLICY: &str = "2";
 const SATISFACTION_KEYS: &str = "written-reference satisfaction keys";
 const SATISFACTION_KEY_POLICY: &str = "5";
 
+/// The producer keyed inherited defaults by the parameter that wrote them.
+const DEFAULT_ARGUMENT_KEY_ORIGINS: &str = "default argument key origins";
+const DEFAULT_ARGUMENT_KEY_ORIGINS_POLICY: &str = "1";
+
 /// Whether partial matching checks the substituted types of deduced NTTPs.
 const PARTIAL_NTTP_TYPES: &str = "partial specialization parameter types";
 const PARTIAL_NTTP_TYPES_POLICY: &str = "1";
@@ -570,6 +574,9 @@ fn identity_and_list(
     // The job's working directory (spec/driver.md "Working directory").
     add(WORKING_DIRECTORY, args.work_dir.current().unwrap_or_default().display().to_string());
     add("language", format!("{std:?}"));
+    if std.cplusplus {
+        add(DEFAULT_ARGUMENT_KEY_ORIGINS, DEFAULT_ARGUMENT_KEY_ORIGINS_POLICY.to_owned());
+    }
     let (features, _) = crate::features::resolve(args, &tc.target);
     add("target", format!("{}\n{features:?}", tc.target.triple));
     let rest = excluded(args);
@@ -1112,6 +1119,12 @@ fn snapshot_head(
     }
     if component(&id, ATTRIBUTE_PARAMETER_INDICES) != Some(ATTRIBUTE_PARAMETER_INDEX_POLICY) {
         return Err((Refusal::configuration("attribute parameter indices differ"), false));
+    }
+    if std.cplusplus
+        && component(&id, DEFAULT_ARGUMENT_KEY_ORIGINS) != Some(DEFAULT_ARGUMENT_KEY_ORIGINS_POLICY)
+        && component(&id, "language").is_some_and(|producer| producer == format!("{std:?}"))
+    {
+        return Err((Refusal::configuration("default argument key origins differ"), false));
     }
     let lookups: kiln_pp::LookupLog = r.get().map_err(decode)?;
     // WP-1396: a damaged log is a section that cannot be read (`-v`

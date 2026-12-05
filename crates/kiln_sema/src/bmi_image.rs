@@ -131,7 +131,8 @@ use locs::{FileRec, LocTable, SlocRec};
 /// Version 150 (WP-4562) also requires them for deduced array bounds.
 /// Version 151 (WP-4549) requires validation of decltype operands.
 /// Version 152 (WP-4548) carries explicitly defaulted declarator ends.
-pub(crate) const IMAGE_VERSION: u32 = 152;
+/// Version 156 (WP-4651) keys inherited template defaults by their written parameter.
+pub(crate) const IMAGE_VERSION: u32 = 156;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
