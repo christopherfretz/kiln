@@ -19,8 +19,8 @@ kind=partial keys=1395 complete=1395 no-account=0 rows=34 unkeyed=0
   unaccounted by reason: silent 0  miss 0  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0
   foreign: 0  expanded: 0
-kind=sat keys=2923 complete=2529 no-account=117 rows=2098 unkeyed=0
-  unaccounted by role:   expr 178  member 5  operator 252  type 126
-  unaccounted by reason: silent 561  miss 0  delegation:alias 2  delegation:sat 9  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
-  not-reached by reason: empty-expansion 0  short-circuit 519
+kind=sat keys=2923 complete=2631 no-account=6 rows=2098 unkeyed=0
+  unaccounted by role:   expr 194  member 5  operator 256  type 126
+  unaccounted by reason: silent 581  miss 0  delegation:alias 2  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
+  not-reached by reason: empty-expansion 0  short-circuit 531
   foreign: 0  expanded: 0
