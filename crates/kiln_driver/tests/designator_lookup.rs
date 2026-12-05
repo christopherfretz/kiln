@@ -326,6 +326,54 @@ fn failed_member_designators_leave_the_next_query_at_rest() {
 }
 
 #[test]
+fn designators_report_pending_member_errors_in_nested_decltype_operands() {
+    parse(
+        "namespace n {
+           struct P { int pf(); int field; };
+           template<class T> struct Tm { int tm(); };
+           template<class T, class U = decltype(T::pf, 0)> struct DT {};
+           template<int N> struct A { void m(); };
+           A<1> a;
+           void g(int);
+           void g(DT<P, int>*);
+         }",
+        |tu| {
+            let options = DesignatorOptions::default();
+            let invalid = [
+                "n::missing(decltype(n::P::pf, 0))",
+                "n::g(decltype(n::P::pf, 0))",
+                "n::g(decltype(n::Tm<int>::tm, 0))",
+                "n::g(n::DT<n::P>*)",
+                "n::g(decltype(true ? 0 : (n::P::pf, 0)))",
+            ];
+            let valid = "n::A<1>::m";
+            let member = designator_lookup(tu, valid, options).unwrap();
+            let overload = designator_lookup(tu, "n::g(int)", options).unwrap();
+            with_designator_session(tu, |session| {
+                for text in invalid {
+                    assert_eq!(
+                        session.lookup(text, options),
+                        Err(DesignatorError::InvalidDesignator),
+                        "{text}"
+                    );
+                    assert_eq!(session.lookup(valid, options).unwrap(), member, "after {text}");
+                    assert_eq!(
+                        designator_lookup(tu, text, options),
+                        Err(DesignatorError::InvalidDesignator),
+                        "{text}"
+                    );
+                }
+                for text in ["n::g(decltype(n::P::field, 0))", "n::g(decltype(&n::P::pf, 0))"] {
+                    assert_eq!(session.lookup(text, options).unwrap(), overload, "{text}");
+                    assert_eq!(session.lookup(valid, options).unwrap(), member, "after {text}");
+                }
+            })
+            .unwrap();
+        },
+    );
+}
+
+#[test]
 fn session_rejects_declarative_splice_qualifiers() {
     parse_with_args(
         "namespace n { struct C { C(); static void sdm(); }; void ov(int); }",

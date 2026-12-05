@@ -88,15 +88,20 @@ impl<'a, 'sm> DesignatorSession<'a, 'sm> {
             None => self.restore()?,
         };
         let lookup_generation = sema.ast.lookup.generation();
+        let first_expr = sema.ast.exprs.len() + 1;
         let mut parser = Parser::new(sema, src, literal_options(self.opts, self.target));
         self.diags.hold();
         let (result, expanded) = track_designator_expansion(|| {
-            parser.parse_designator().and_then(|(d, args)| {
+            let result = parser.parse_designator().and_then(|(d, args)| {
                 if self.diags.error_count() != 0 {
                     return Err(DesignatorError::InvalidDesignator);
                 }
                 parser.s.resolve_designator(&d, args.as_deref(), self.original_len, options)
-            })
+            });
+            if parser.s.diagnose_designator_members(first_expr) {
+                return Err(DesignatorError::InvalidDesignator);
+            }
+            result
         });
         // A parse or semantic error can leave deferred diagnostics in
         // Sema, for example a non-static member reference in a failed
@@ -117,6 +122,7 @@ impl<'a, 'sm> DesignatorSession<'a, 'sm> {
             && !expanded
             && parser.s.ast.lookup.generation() == lookup_generation
             && !self.diags.has_fatal()
+            && parser.s.designator_at_rest()
         {
             self.sema = Some(parser.s);
         }

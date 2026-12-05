@@ -75,6 +75,23 @@ pub(crate) fn note_designator_expansion(kind: crate::templ::stack::FrameKind) {
 }
 
 impl Sema<'_, '_> {
+    /// Reports pending non-static member reference errors from this fragment.
+    /// `first_expr` is the first expression ID the fragment could allocate.
+    pub fn diagnose_designator_members(&mut self, first_expr: usize) -> bool {
+        self.flush_member_refs_since(first_expr)
+    }
+
+    /// Whether another fragment can use this scratch state. Check the
+    /// snapshot boundary and the queues completed by full expressions.
+    pub fn designator_at_rest(&self) -> bool {
+        self.member_refs.is_empty()
+            && !self.special.has_pending()
+            && self.braced_args.is_empty()
+            && self.constant_outer_cleanups.is_empty()
+            && !self.pending_cond_typo.is_valid()
+            && self.snapshot_ready().is_ok()
+    }
+
     /// Matches the parsed `d` in the nominated scope's redeclaration
     /// table. Declarations added while parsing the fragment do not
     /// participate in the result.

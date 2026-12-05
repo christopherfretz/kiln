@@ -25,8 +25,9 @@ pub fn designator_lookup(
 }
 
 /// Runs `f` with a reusable private query session. Queries that produce
-/// errors or can change declaration lookup discard their scratch state.
-/// The next query restores the complete finished state. A fatal diagnostic
+/// errors, leave pending semantic work, or can change declaration lookup
+/// discard their scratch state. The next query restores the complete
+/// finished state, even after a diagnosed miss. A fatal diagnostic
 /// requires an independent restore for every remaining query. Allocations
 /// from ordinary queries can accumulate until the session ends.
 ///
