@@ -1219,15 +1219,15 @@ impl Sema<'_, '_> {
                 let aclass = bc.and_then(|b| self.ast.decls.get(b).ctx()).unwrap_or(class);
                 let mk = self.special_kind_of(m).filter(|x| x.is_ctor() && bc.is_none());
                 let sel = mk.map_or(3, SpecialKind::index);
-                let class_ty = self.ast.types.canonical(self.class_type(aclass));
                 let msg = match entity {
                     // The object of an inheriting constructor's access
                     // is the derived class it constructs.
                     InitEntity::Var => {
                         self.special_member_access_on(am, aclass, class, |s, prot| {
+                            let class = s.class_context_str(aclass);
                             s.diag(DiagId::sema_access_ctor, sites.access)
                                 .arg(u8::from(prot))
-                                .arg(s.ty_arg(class_ty))
+                                .arg(class)
                         })
                     }
                     InitEntity::Base { inherited_virtual } => {

@@ -386,6 +386,17 @@ namespace; the body's scope chain is class scope (and its bases) then the
 namespace of the definition.
 
 ### 2.4 Access control ([class.access])
+
+Member and friend-function access errors, direct constructor access
+errors and the protected-access explanations use Clang's class-context
+spelling (WP-4578). It includes namespace and enclosing class names,
+including an enclosing specialization's arguments. Redundant inline
+namespace qualifiers are omitted, and local classes print without
+their enclosing function scope. For an injected-class-name of a
+template pattern, Clang 19 suppresses scope and prints a partial
+pattern's canonical arguments. Clang 22 qualifies the injected name
+and prints the written partial-pattern arguments.
+
 **Data.** `DeclNode.misc.access` on every member; `BaseSpec.access` (`None` =
 `private` for `class`, else `public`); cold map `friends: record → ListId`
 (befriended functions' first decls and classes), built at `}`, used only by

@@ -19760,10 +19760,6 @@ pub(crate) const fn operator_uses(op: OverloadedOperator) -> (bool, bool, bool) 
 }
 
 impl Sema<'_, '_> {
-    /// Class `c` as clang prints a class declaration context in a
-    /// diagnostic (`ak_declcontext`: the class's type): the
-    /// injected-class-name `A<T>` of a pattern, else the class with its
-    /// scope (`N::A<long>::C`).
     /// clang 22 follows `err_member_decl_does_not_match` naming a class
     /// with `note_defined_here` at the class (spec/sema.md §1.1); clang 19
     /// gives no note.
@@ -19784,12 +19780,18 @@ impl Sema<'_, '_> {
         d.with_note(note)
     }
 
+    /// Class `c` as clang prints a class declaration context in a
+    /// diagnostic (`ak_declcontext`: the class's type): the
+    /// injected-class-name `A<T>` of a pattern, else the class with its
+    /// scope (`N::A<long>::C`).
     pub(crate) fn class_context_str(&mut self, c: DeclId) -> String {
         let t = self.this_class_type(c);
         let injected = t != self.tag_type(c);
         let names = crate::names::sema_names(self);
         let opts = kiln_ast::types::PrintOptions {
-            // clang 22 scopes the injected class name too (`'N::A<T>'`).
+            // Clang 19 prints a partial pattern's canonical arguments,
+            // e.g. `A<type-parameter-0-0 *>`; Clang 22 prints `N::A<T *>`.
+            canonical: self.clang_compat < 22 && self.ast.partial_spec_info(c).is_some(),
             full_scope: !injected || self.clang_compat >= 22,
             ..kiln_ast::types::PrintOptions::SUGARED
         };
