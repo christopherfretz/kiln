@@ -1528,8 +1528,7 @@ Nttp<n1::A, 0> argument;
     }
     assert!(refs.specs().all(|(_, row)| !row.was_unkeyed(SpecUnkeyedKind::Alias)), "{dump}");
     assert!(refs.specs().all(|(_, row)| !row.was_unkeyed(SpecUnkeyedKind::DefaultArg)), "{dump}");
-    for kind in [SpecUnkeyedKind::Satisfaction, SpecUnkeyedKind::NttpType]
-    {
+    for kind in [SpecUnkeyedKind::Satisfaction, SpecUnkeyedKind::NttpType] {
         assert!(refs.specs().any(|(_, row)| row.was_unkeyed(kind)), "{kind:?}: {dump}");
     }
 }
@@ -9481,10 +9480,15 @@ Agg use_dep = dep_fn<Agg>(2);
 /// with keys on and keys off.
 #[test]
 fn dependent_designator_keyed_and_keys_parity() {
+    use kiln_ast::written_refs::SubstKind;
+
     let (ast_on, sm_on, dump_on) = parse_written_refs_keys_parity("wp4256.cpp", WP4256_DESIG_SRC);
     let t = &ast_on.written_refs;
     let keys: Vec<_> = t.subst_keys().collect();
-    assert_eq!(keys.len(), 7, "expected 7 PartialMatch keys\n{dump_on}");
+    assert_eq!(keys.iter().filter(|(_, k)| k.kind == SubstKind::PartialMatch).count(), 7);
+    let defaults: Vec<_> = keys.iter().filter(|(_, k)| k.kind == SubstKind::DefaultArg).collect();
+    assert_eq!(defaults.len(), 1, "expected a PReq default key\n{dump_on}");
+    assert_eq!(t.subst_rows(defaults[0].0).len(), 2, "PReq default bindings\n{dump_on}");
     for (kid, k) in &keys {
         assert_eq!(
             k.unaccounted(),
