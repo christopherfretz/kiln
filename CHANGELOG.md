@@ -147,6 +147,20 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 ### Fixed (WP-4263 Stage 2)
 
 - **WP-4263 (Stage 2):** Template instantiations of unnamed local classes with a `typedef` name for linkage now compute suppressed linkage-name tags (`Ut_` / `$_N` vs `1L`) via an order-independent Sema request graph (`InstState::anon_window`), matching clang 19 and 22 across local member functions (including `constexpr` methods instantiated on use before `local_methods`), transitive function/class/variable template specializations, vtable-reached virtuals, generic lambdas, and libstdc++ STL instantiations while remaining ODR-safe across TU instantiation-order permutations, late definitions, and PCH snapshots. Hardens nested partial `Mangler` construction (`sub_mangler`) against dropping `suppressed` and verifies `C5`/`D5` structor comdat names against clang 19 and 22. Bumps PCH snapshot `FORMAT_VERSION` to `249` (no BMI capsule or BMI image format change).
+### Fixed (WP-4374)
+
+- Constant-expression caching across points of definition (`WP-4374`):
+  - Calling a `constexpr` or `consteval` function that tests
+    `__builtin_constant_p` on a forward-declared `extern const` variable,
+    forward-declared `constexpr` object, reference, array, or function, or a
+    variable mid-initialization no longer caches a stale `false` result once
+    the later definition appears (covering direct reads, pointers, direct
+    references, class NTTPs, virtual calls, `dynamic_cast`, `typeid`, address
+    comparisons, pointer arithmetic on unknown-bound arrays, and objects under
+    construction).
+  - Functions that only take the address of an initializer-less `extern`
+    variable without reading its value remain cached, and `consteval`
+    escalation diagnostics are unaffected. No PCH/BMI format change.
 
 ### Fixed (WP-4392)
 
