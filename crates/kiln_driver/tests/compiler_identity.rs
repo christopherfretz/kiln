@@ -72,23 +72,38 @@ fn clang_elf(major: u32) -> Vec<u8> {
     u64_at(&mut dynamic, 16, 1);
     u64_at(&mut dynamic, 24, llvm_lib);
 
+    elf_with_sections(&[
+        (1, 3, 0, 0, NAMES),
+        (11, 3, 0, 0, strings.as_slice()),
+        (19, 11, 2, 24, &symbols),
+        (27, 6, 2, 16, &dynamic),
+    ])
+}
+
+fn gcc_elf() -> Vec<u8> {
+    elf_with_sections(&[
+        (1, 3, 0, 0, b"\0.shstrtab\0.rodata\0"),
+        (
+            11,
+            1,
+            0,
+            0,
+            b"COLLECT_GCC=\0gcc version %s %s\n\0%s %s%s\n\0\0\x0014.2.0\0COLLECT_GCC_OPTIONS=\0",
+        ),
+    ])
+}
+
+fn elf_with_sections(entries: &[(u32, u32, u32, u64, &[u8])]) -> Vec<u8> {
+    let count = entries.len() + 1;
     let mut elf = vec![0; 64];
     elf[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
     u16_at(&mut elf, 16, 3);
     u64_at(&mut elf, 24, 1);
     u16_at(&mut elf, 58, 64);
-    u16_at(&mut elf, 60, 5);
+    u16_at(&mut elf, 60, count as u16);
     u16_at(&mut elf, 62, 1);
-    let mut sections = [0; 5 * 64];
-    for (index, (name, kind, link, entry_size, contents)) in [
-        (1, 3, 0, 0, NAMES),
-        (11, 3, 0, 0, strings.as_slice()),
-        (19, 11, 2, 24, &symbols),
-        (27, 6, 2, 16, &dynamic),
-    ]
-    .into_iter()
-    .enumerate()
-    {
+    let mut sections = vec![0; count * 64];
+    for (index, &(name, kind, link, entry_size, contents)) in entries.iter().enumerate() {
         let at = (index + 1) * 64;
         u32_at(&mut sections, at, name);
         u32_at(&mut sections, at + 4, kind);
@@ -102,6 +117,27 @@ fn clang_elf(major: u32) -> Vec<u8> {
     u64_at(&mut elf, 40, section_offset);
     elf.extend(sections);
     elf
+}
+
+#[test]
+fn legacy_installed_dir_skips_empty_path_entries_without_changing_driver_real() {
+    let scratch = Scratch::new();
+    let cwd = WorkDir::at(&scratch.0).unwrap();
+    let alternate = scratch.0.join("alternate");
+    fs::create_dir(&alternate).unwrap();
+    executable(&alternate.join("clang"), &clang_elf(18));
+    let env = Environment::fixed([("PATH", ":alternate")]);
+    for major in [18, 19] {
+        executable(&scratch.0.join("clang"), &clang_elf(major));
+        let identity = identify_compiler("clang", &cwd, &env, None);
+        assert_eq!(identity.driver_real.value(), Some(&scratch.0.join("clang")));
+        let expected = if major == 18 { &alternate } else { &scratch.0 };
+        assert_eq!(identity.installed_dir.value(), Some(expected));
+    }
+    executable(&scratch.0.join("clang"), &clang_elf(18));
+    let env = Environment::fixed([("PATH", ":")]);
+    let no_other = identify_compiler("clang", &cwd, &env, None);
+    assert_eq!(no_other.installed_dir.value(), Some(&scratch.0));
 }
 
 #[test]
@@ -194,7 +230,8 @@ fn only_supported_modes_are_reported_and_llvm_multicall_needs_a_clang_name() {
     let env = Environment::fixed([("PATH", ".")]);
     executable(&scratch.0.join("clang"), &clang_elf(19));
     executable(&scratch.0.join("llvm-driver"), &clang_elf(19));
-    for name in ["clang-cl-19", "clang-cpp", "clang-dxc", "flang", "flang-new-19"] {
+    executable(&scratch.0.join("llvm"), &clang_elf(22));
+    for name in ["clang-cl-19", "clang-cpp", "clang-dxc", "flang", "flang-new"] {
         symlink("clang", scratch.0.join(name)).unwrap();
         let identity = identify_compiler(name, &cwd, &env, None);
         assert_eq!(identity.compat_for_command(), Some(19), "{name}");
@@ -208,6 +245,118 @@ fn only_supported_modes_are_reported_and_llvm_multicall_needs_a_clang_name() {
     let clang = identify_compiler("clang-c++-19", &cwd, &env, None);
     assert_eq!(clang.compat_for_command(), Some(19));
     assert_eq!(clang.driver_mode.value(), Some(&DriverMode::Gxx));
+    symlink("llvm", scratch.0.join("llvm-strip")).unwrap();
+    let strip = identify_compiler("llvm-strip", &cwd, &env, None);
+    assert_eq!(strip.family, Fact::Unknown(UnknownReason::UnrecognizedDriver));
+    assert_eq!(strip.driver_real.value(), Some(&scratch.0.join("llvm")));
+    symlink("llvm", scratch.0.join("clang++-tot")).unwrap();
+    let tagged = identify_compiler("clang++-tot", &cwd, &env, None);
+    assert_eq!(tagged.compat_for_command(), Some(22));
+    assert_eq!(tagged.driver_mode.value(), Some(&DriverMode::Gxx));
+}
+
+#[test]
+fn clang_driver_mode_matches_the_name_and_last_original_override() {
+    let scratch = Scratch::new();
+    let cwd = WorkDir::at(&scratch.0).unwrap();
+    let fixed_env = Environment::fixed([("PATH", ".")]);
+    let query = |name: &str, flags: &[&str]| {
+        let mut args =
+            Args::parse_as(name, &flags.iter().map(|arg| (*arg).to_owned()).collect::<Vec<_>>());
+        args.env = fixed_env.clone();
+        args.compiler_identity(&cwd, None).driver_mode
+    };
+    executable(&scratch.0.join("clang"), &clang_elf(19));
+    executable(&scratch.0.join("clang-22"), &clang_elf(22));
+    for (name, target, mode) in [
+        ("clang++-tot", "clang", Some(DriverMode::Gxx)),
+        ("clang++3.5.exe", "clang", Some(DriverMode::Gxx)),
+        ("vendor-clang-c++-tot-19", "clang", Some(DriverMode::Gcc)),
+        ("vendor-clang-g++-tot", "clang", Some(DriverMode::Gxx)),
+        ("clang-cl-tot", "clang", None),
+        ("clang-cpp-tot", "clang", None),
+        ("clang-dxc-tot", "clang", None),
+        ("flang-new-19", "clang", Some(DriverMode::Gcc)),
+        ("flang-new-22", "clang-22", None),
+        ("c++-19", "clang", Some(DriverMode::Gxx)),
+    ] {
+        symlink(target, scratch.0.join(name)).unwrap();
+        let found = query(name, &[]);
+        assert_eq!(found.value().copied(), mode, "{name}");
+        if mode.is_none() {
+            assert_eq!(found, Fact::Unknown(UnknownReason::UnsupportedDriverMode));
+        }
+    }
+    for (name, flags, value) in [
+        ("clang", &["--driver-mode=cl", "--driver-mode=g++"][..], DriverMode::Gxx),
+        ("clang++-tot", &["--driver-mode=g++", "--driver-mode=gcc"], DriverMode::Gcc),
+        ("clang-cpp-tot", &["--driver-mode=gcc"], DriverMode::Gcc),
+        ("clang", &["-o", "--driver-mode=g++"], DriverMode::Gxx),
+        ("clang", &["--", "--driver-mode=g++"], DriverMode::Gxx),
+    ] {
+        assert_eq!(query(name, flags), Fact::Known { value, evidence: Evidence::DriverModeOption });
+    }
+    for unsupported in ["", "cl", "cpp", "dxc", "flang", "unknown"] {
+        let flag = format!("--driver-mode={unsupported}");
+        assert_eq!(
+            query("clang++-tot", &["--driver-mode=g++", &flag]),
+            Fact::Unknown(UnknownReason::UnsupportedDriverMode)
+        );
+    }
+    assert_eq!(query("clang", &["-Wp,--driver-mode=g++"]).value(), Some(&DriverMode::Gcc));
+    assert_eq!(
+        query("clang", &["--driver-mode=g++", "@args.rsp"]),
+        Fact::Unknown(UnknownReason::UnexpandedResponseFile)
+    );
+
+    executable(&scratch.0.join("clang++"), &clang_elf(22));
+    symlink("clang++", scratch.0.join("cc")).unwrap();
+    assert_eq!(
+        query("cc", &[]),
+        Fact::Known { value: DriverMode::Gxx, evidence: Evidence::CanonicalProgramName }
+    );
+    assert_eq!(query("cc", &["-no-canonical-prefixes"]).value(), Some(&DriverMode::Gcc));
+}
+
+#[test]
+fn gcc_driver_mode_uses_the_resolved_binary_name() {
+    let scratch = Scratch::new();
+    let cwd = WorkDir::at(&scratch.0).unwrap();
+    let env = Environment::fixed([("PATH", ".")]);
+    for (invocation, real, expected) in [
+        ("g++", "x86_64-linux-gnu-gcc-14", Some(DriverMode::Gcc)),
+        ("gcc", "x86_64-linux-gnu-g++-14", Some(DriverMode::Gxx)),
+        ("cc", "x86_64-linux-gnu-cpp-14", None),
+    ] {
+        executable(&scratch.0.join(real), &gcc_elf());
+        symlink(real, scratch.0.join(invocation)).unwrap();
+        let identity = identify_compiler(invocation, &cwd, &env, None);
+        assert_eq!(identity.family.value(), Some(&CompilerFamily::Gcc));
+        assert_eq!(identity.major.value(), Some(&14));
+        let fact = expected.map_or(Fact::Unknown(UnknownReason::UnsupportedDriverMode), |value| {
+            Fact::Known { value, evidence: Evidence::CanonicalProgramName }
+        });
+        assert_eq!(identity.driver_mode, fact);
+    }
+}
+
+#[test]
+fn clang_override_environment_invalidates_only_command_dependent_facts() {
+    let scratch = Scratch::new();
+    let cwd = WorkDir::at(&scratch.0).unwrap();
+    executable(&scratch.0.join("clang"), &clang_elf(22));
+    for override_options in ["", "+--driver-mode=cl +-ccc-install-dir=/other"] {
+        let mut args = Args::parse_as("clang", &["--driver-mode=g++".to_owned()]);
+        args.env = Environment::fixed([("PATH", "."), ("CCC_OVERRIDE_OPTIONS", override_options)]);
+        for identity in
+            [args.compiler_identity(&cwd, None), identify_compiler("clang", &cwd, &args.env, None)]
+        {
+            assert_eq!(identity.compat_for_command(), Some(22));
+            assert_eq!(identity.driver_real.value(), Some(&scratch.0.join("clang")));
+            assert_eq!(identity.driver_mode, Fact::Unknown(UnknownReason::ClangOverrideOptions));
+            assert_eq!(identity.installed_dir, Fact::Unknown(UnknownReason::ClangOverrideOptions));
+        }
+    }
 }
 
 #[test]
@@ -274,10 +423,10 @@ fn clang_config_search_follows_target_mode_and_invoked_suffix() {
         let installed = scratch.0.join("bin");
         fs::create_dir(&installed).unwrap();
         executable(&installed.join("clang"), &clang_elf(major));
-        symlink("clang", installed.join("clang-g++-19")).unwrap();
+        symlink("clang", installed.join("clang-g++-tot")).unwrap();
         let cwd = WorkDir::at(&scratch.0).unwrap();
         let args = |flags: &[&str]| {
-            let mut args = Args::parse_as("bin/clang-g++-19", &words(flags));
+            let mut args = Args::parse_as("bin/clang-g++-tot", &words(flags));
             args.env = Environment::fixed([] as [(&str, &str); 0]);
             args
         };
@@ -314,6 +463,10 @@ fn clang_config_search_follows_target_mode_and_invoked_suffix() {
         let by_gcc_mode = "x86_64-unknown-linux-gnu-clang.cfg";
         fs::write(installed.join(by_gcc_mode), b"-DCOMBINED_GCC=1").unwrap();
         assert_candidate(&gcc_mode, Some(by_gcc_mode));
+        let last = args(&["--target=x86_64-linux-gnu", "--driver-mode=gcc", "--driver-mode=g++"]);
+        assert_candidate(&last, Some(by_mode));
+        let forwarded = args(&["--target=x86_64-linux-gnu", "-Wp,--driver-mode=gcc"]);
+        assert_candidate(&forwarded, Some(by_mode));
         assert_eq!(assess(&args(&["--no-default-config"])), ClangConfigAssessment::Disabled);
         let mut env_disabled = args(&[]);
         env_disabled.env = Environment::fixed([("CLANG_NO_DEFAULT_CONFIG", "1")]);
@@ -368,11 +521,15 @@ fn clang_config_unknown_target_and_earlier_compilers() {
         },
     );
     let mut injected = args;
-    injected.env = Environment::fixed([("CCC_OVERRIDE_OPTIONS", "+--config=example.cfg")]);
-    assert!(matches!(
-        injected.clang_config_assessment(&injected.compiler_identity(&cwd, None)),
-        Err(ClangConfigError::Environment("CCC_OVERRIDE_OPTIONS")),
-    ));
+    for value in ["", "+--config=example.cfg"] {
+        injected.env = Environment::fixed([("CCC_OVERRIDE_OPTIONS", value)]);
+        let identity = injected.compiler_identity(&cwd, None);
+        assert_eq!(identity.installed_dir, Fact::Unknown(UnknownReason::ClangOverrideOptions));
+        assert!(matches!(
+            injected.clang_config_assessment(&identity),
+            Err(ClangConfigError::Environment("CCC_OVERRIDE_OPTIONS")),
+        ));
+    }
 }
 
 #[test]
@@ -412,6 +569,12 @@ fn clang_config_refusal_precedes_compilation_on_the_library_and_cli_paths() {
         assert_eq!(error.args, [config.to_str().unwrap()]);
     }
     assert_eq!(run(&["--no-default-config"]).value, Some(()));
+    let mut overridden = opts();
+    overridden.environment = Environment::fixed([("PATH", "farm"), ("CCC_OVERRIDE_OPTIONS", "")]);
+    let refused =
+        run_front_end("clang++", &command(&["--no-default-config"]), overridden, |_| ()).unwrap();
+    assert_eq!(refused.value, None);
+    assert_eq!(refused.first_error.unwrap().id, Some(DiagId::drv_clang_config_environment));
     fs::write(scratch.0.join("disable.rsp"), b"--no-default-config").unwrap();
     assert_eq!(run(&["@disable.rsp"]).value, Some(()));
 

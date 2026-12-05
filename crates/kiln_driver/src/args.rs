@@ -757,6 +757,8 @@ pub struct Args {
     /// Whether Clang's installed directory needs facts outside the
     /// canonical executable and invocation paths.
     pub clang_install_dir_option: Option<crate::compiler_identity::ClangInstallDirOption>,
+    /// Clang's driver mode option from the original, unspliced command.
+    pub clang_driver_mode_option: Option<crate::compiler_identity::ClangDriverModeOption>,
     /// The directory the command was launched in, before `-working-directory`.
     pub command_directory: kiln_source::WorkDir,
     /// Driver options that select Clang's configuration files.
@@ -1639,6 +1641,8 @@ impl Args {
     pub fn parse_as(argv0: &str, argv: &[String]) -> Args {
         let clang_install_dir_option =
             crate::compiler_identity::ClangInstallDirOption::from_args(argv);
+        let clang_driver_mode_option =
+            crate::compiler_identity::ClangDriverModeOption::from_args(argv);
         let clang_config = crate::clang_config::ConfigOptions::from_driver_argv(argv);
         let no_canonical_prefixes = argv.iter().any(|arg| arg == "-no-canonical-prefixes");
         let (spliced, forwarded) =
@@ -1648,6 +1652,7 @@ impl Args {
             argv: argv.to_vec(),
             argv0: argv0.to_owned(),
             clang_install_dir_option,
+            clang_driver_mode_option,
             clang_config,
             program: program_basename(argv0).to_owned(),
             mode: DriverMode::from_program_name(argv0),

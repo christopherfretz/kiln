@@ -7,40 +7,29 @@ use std::path::{Path, PathBuf};
 use kiln_diag::{Diag, DiagEngine, DiagId};
 use kiln_source::Span;
 
-use crate::args::{ArgError, Args, program_basename};
-use crate::compiler_identity::{CompilerIdentity, resolve_executable};
+use crate::args::{ArgError, Args};
+use crate::compiler_identity::{
+    CLANG_DRIVER_SUFFIXES, ClangDriverModeOption, CompilerIdentity, Fact, UnknownReason,
+    clang_driver_name, clang_program_mode, resolve_executable,
+};
 
 /// The driver arguments relevant to Clang's configuration search.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ConfigOptions {
     pub(crate) disabled: bool,
     pub(crate) target: Option<String>,
-    mode: Option<&'static str>,
     target_variant: bool,
 }
 
 impl ConfigOptions {
     pub(crate) fn from_driver_argv(argv: &[String]) -> Self {
-        let mode = argv.iter().rev().find_map(|arg| arg.strip_prefix("--driver-mode="));
         let target_variant = argv.iter().any(|arg| {
             matches!(
                 arg.as_str(),
                 "-m16" | "-m32" | "-mx32" | "-mlittle-endian" | "-mbig-endian" | "-EL" | "-EB"
             )
         });
-        Self {
-            mode: mode.and_then(|value| match value {
-                "gcc" => Some("clang"),
-                "g++" => Some("clang++"),
-                "cpp" => Some("clang-cpp"),
-                "cl" => Some("clang-cl"),
-                "flang" => Some("flang"),
-                "dxc" => Some("clang-dxc"),
-                _ => None,
-            }),
-            target_variant,
-            ..Self::default()
-        }
+        Self { target_variant, ..Self::default() }
     }
 }
 
@@ -106,19 +95,31 @@ impl Args {
         if let Some(option) = explicit_option(self) {
             return Err(ClangConfigError::Option(option.to_owned()));
         }
-        if identity.compat_for_command().is_none_or(|major| major < 16) {
+        let Some(major) = identity.compat_for_command().filter(|&major| major >= 16) else {
             return Ok(ClangConfigAssessment::NotApplicable);
+        };
+        if self.env.var_os("CCC_OVERRIDE_OPTIONS").is_some()
+            || identity.installed_dir == Fact::Unknown(UnknownReason::ClangOverrideOptions)
+        {
+            return Err(ClangConfigError::Environment("CCC_OVERRIDE_OPTIONS"));
         }
-        let name = driver_name(program_basename(&self.argv0));
-        let mode = self.clang_config.mode.or(name.mode).or_else(|| {
-            let actual = identity.driver_real.value()?.file_name()?.to_str()?;
-            driver_name(actual).mode
-        });
-        let mode = mode.unwrap_or("clang");
-        if let Some(name) = ["CCC_OVERRIDE_OPTIONS", "CL", "_CL_"].into_iter().find(|name| {
-            (*name == "CCC_OVERRIDE_OPTIONS" || mode == "clang-cl")
-                && self.env.var_os(name).is_some_and(|value| !value.is_empty())
-        }) {
+        let name = driver_name(&self.argv0, major);
+        let mode = match &self.clang_driver_mode_option {
+            Some(ClangDriverModeOption::Explicit(value)) => value.as_str(),
+            _ => {
+                clang_program_mode(
+                    &self.argv0,
+                    identity.driver_real.value().map(PathBuf::as_path),
+                    Some(major),
+                )
+                .0
+            }
+        };
+        if mode == "cl"
+            && let Some(name) = ["CL", "_CL_"]
+                .into_iter()
+                .find(|name| self.env.var_os(name).is_some_and(|value| !value.is_empty()))
+        {
             return Err(ClangConfigError::Environment(name));
         }
         if self.clang_config.disabled
@@ -128,6 +129,14 @@ impl Args {
         }
         let Some(directory) = identity.installed_dir.value() else {
             return Ok(ClangConfigAssessment::NotApplicable);
+        };
+        let mode = match mode {
+            "g++" => "clang++",
+            "cpp" => "clang-cpp",
+            "cl" => "clang-cl",
+            "flang" => "flang",
+            "dxc" => "clang-dxc",
+            _ => "clang",
         };
         let target = (!self.clang_config.target_variant)
             .then(|| linux_target(self.clang_config.target.as_deref()?))
@@ -181,51 +190,21 @@ pub(crate) fn refuse(args: &Args, drv: &DiagEngine<'_>) -> bool {
     true
 }
 
-// In Clang's matching order. GCC-mode suffixes supply no explicit mode
-// override. The canonical executable name can still determine that mode.
-const DRIVER_SUFFIXES: &[(&str, Option<&str>)] = &[
-    ("clang", None),
-    ("clang++", Some("clang++")),
-    ("clang-c++", Some("clang++")),
-    ("clang-cc", None),
-    ("clang-cpp", Some("clang-cpp")),
-    ("clang-g++", Some("clang++")),
-    ("clang-gcc", None),
-    ("clang-cl", Some("clang-cl")),
-    ("cc", None),
-    ("cpp", Some("clang-cpp")),
-    ("cl", Some("clang-cl")),
-    ("++", Some("clang++")),
-    ("flang", Some("flang")),
-    ("flang-new", Some("flang")),
-    ("clang-dxc", Some("clang-dxc")),
-];
-
 #[derive(Default)]
 struct DriverName<'a> {
     prefix: Option<&'a str>,
     suffix: Option<&'a str>,
-    mode: Option<&'static str>,
 }
 
-fn driver_name(name: &str) -> DriverName<'_> {
-    let bare = name.strip_suffix(".exe").unwrap_or(name);
-    let unversioned = bare.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.');
-    let untagged = unversioned.rsplit_once('-').map_or(unversioned, |(base, _)| base);
-    for spelling in [name, bare, unversioned, untagged] {
-        for &(suffix, mode) in DRIVER_SUFFIXES {
-            if let Some(prefix) = spelling.strip_suffix(suffix) {
-                let separator = prefix.rfind('-');
-                let start = separator.map_or(0, |pos| pos + 1);
-                return DriverName {
-                    prefix: separator.map(|pos| &spelling[..pos]).filter(|s| !s.is_empty()),
-                    suffix: Some(&spelling[start..]),
-                    mode,
-                };
-            }
-        }
+fn driver_name(name: &str, major: u32) -> DriverName<'_> {
+    let Some(name) = clang_driver_name(name, Some(major)) else { return DriverName::default() };
+    let prefix_len = name.spelling.len() - name.suffix.len();
+    let separator = name.spelling[..prefix_len].rfind('-');
+    let start = separator.map_or(0, |pos| pos + 1);
+    DriverName {
+        prefix: separator.map(|pos| &name.spelling[..pos]).filter(|s| !s.is_empty()),
+        suffix: Some(&name.spelling[start..]),
     }
-    DriverName::default()
 }
 
 // LLVM keeps the written architecture and vendor spellings for these
@@ -289,7 +268,7 @@ fn possible_target_file(stem: &str, mode: &str, suffix: Option<&str>) -> bool {
     if [Some(mode), suffix].into_iter().flatten().any(|name| ends_in_mode(stem, name)) {
         return true;
     }
-    !DRIVER_SUFFIXES.iter().any(|&(name, _)| ends_in_mode(stem, name))
+    !CLANG_DRIVER_SUFFIXES.iter().any(|&(name, _)| ends_in_mode(stem, name))
 }
 
 fn ends_in_mode(name: &str, mode: &str) -> bool {

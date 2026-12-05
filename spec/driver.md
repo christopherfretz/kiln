@@ -1808,19 +1808,32 @@ resolve against the launch directory. An unset PATH gives `PathUnset`.
 With canonical prefixes, Clang 19 and newer take `installed_dir` from the
 resolved executable. Clang 18 and older use the invocation directory made
 absolute, preserving symlinks. The query requires a proven Clang major to
-choose this rule. Through LLVM 18 the driver sets this directory with
-`SetInstallDir`. LLVM 19 removed that call and leaves it to the `Driver`
-constructor. The last prefix flag wins. A final `-no-canonical-prefixes`
+choose this rule. Through LLVM 18 the driver looks up a bare invocation
+name again for `SetInstallDir`, skipping empty PATH components. If this
+lookup finds no executable, the launch directory is used. LLVM 19 removed
+that call and leaves the directory to the `Driver` constructor. The last
+prefix flag wins. A final `-no-canonical-prefixes`
 gives `NonCanonicalPrefixes`, and `-ccc-install-dir` or an unexpanded
 response file leaves the installed directory unknown with its own reason.
 
-The driver mode comes from the original program name. The query represents
-C++ and GCC-style driver modes. Clang's CL, preprocessor, DXC and Flang names
-and GCC's preprocessor names give `UnsupportedDriverMode`.
+For Clang, the last explicit `--driver-mode=` in the original arguments
+wins. Clang scans those tokens before parsing options, including operands
+and tokens after `--`. Without an explicit option, Clang tries its ordered
+driver suffixes against the invocation basename, then retries after
+removing `.exe`, a trailing numeric version, and a final dash-delimited
+component in that order. A suffix that supplies no mode flag falls back to
+the executable's basename, using the resolved path with canonical prefixes.
+The query represents `g++` and `gcc` modes. Other explicit values and suffix
+modes give `UnsupportedDriverMode`. An unexpanded response file leaves
+driver mode unknown. A set `CCC_OVERRIDE_OPTIONS`, including an empty
+value, leaves both `driver_mode` and `installed_dir` unknown with reason
+`ClangOverrideOptions`. For GCC, the resolved basename establishes the mode
+independently of the invocation symlink. GCC preprocessor names give
+`UnsupportedDriverMode`.
 
 The query reads Linux ELF64 executables. A defined Clang driver entry point
-establishes the family for an ordinary executable. A resolved `llvm-driver`
-multicall executable also requires an invocation name with a recognized
+establishes the family for an ordinary executable. A resolved `llvm` or
+`llvm-driver` multicall executable also requires an invocation name with a recognized
 Clang driver suffix. The Clang or LLVM shared-library dependencies in the
 executable establish their respective major versions when present. For a
 proven static Clang driver the query trusts a single resource installation
@@ -1874,8 +1887,9 @@ Clang assembler, linker and probe commands. `--config=<file>`, `--config <file>`
 `--config-user-dir=`, `--config-system-dir=`, `-no-canonical-prefixes`
 and `-ccc-install-dir` are refused with `drv_clang_config_option`,
 including with defaults disabled. `drv_clang_config_environment`
-refuses a proven Clang command with nonempty `CCC_OVERRIDE_OPTIONS`
-or, in `clang-cl` mode, `CL` or `_CL_`, which can inject configuration
+refuses a proven Clang command with `CCC_OVERRIDE_OPTIONS` set, including
+an empty value, or with nonempty `CL` or `_CL_` in `clang-cl` mode. These
+variables can inject configuration
 flags.
 
 `Args::clang_config_assessment(identity)` reports the result for
