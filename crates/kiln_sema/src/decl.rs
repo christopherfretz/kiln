@@ -5960,6 +5960,17 @@ impl Sema<'_, '_> {
                 continue;
             }
             if n.kind() == DeclKind::CXXRecord && self.ast.closure_lambda(m).is_some() {
+                // Clang 22's scan cannot see a lambda declared in an enum
+                // body. Use the written owner when mangling places its
+                // closure in the enum's enclosing class.
+                if self.clang_compat >= 22
+                    && self
+                        .ast
+                        .closure_owner(m)
+                        .is_some_and(|owner| self.kind_of(owner) == DeclKind::Enum)
+                {
+                    continue;
+                }
                 return Some((4, n.loc()));
             }
             if n.has(DeclFlags::IMPLICIT) {

@@ -22,6 +22,9 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   Type constraints and concept-ids accept injected class names as template
   template arguments and preserve their written type for mangling.
   Unresolved injected names retain their ABI tags.
+- At Clang compatibility level 22, enumerator-initializer lambdas do not
+  trigger the anonymous type's linkage warning. Later class members can
+  still determine the warning and its note.
 
 ### Fixed (WP-4401, WP-4402)
 
