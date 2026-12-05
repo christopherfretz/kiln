@@ -8,6 +8,13 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4246)
+
+- Partial specialization match roots retain substituted non-type template
+  parameter types, including dependent `decltype` operands. The type slots
+  follow the existing written argument slots. Declaration images use format
+  139 so earlier images cannot supply a match root without its type slots.
+
 ### Fixed (WP-4470)
 
 - Written-reference substitutions reuse the qualifier of a dependent

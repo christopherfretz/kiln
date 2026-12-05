@@ -2170,9 +2170,8 @@ pub const SUBST_DEPENDENT: u8 = 1;
 pub const SUBST_EXPANDED: u8 = 64;
 
 /// What one slot of a key's root holds (spec/ast.md §18.14.10).
-/// `PartialMatch` keys write `Args` only; the other tags arrive with
-/// their kinds' keys, and a later tag may be added (hence
-/// `non_exhaustive`).
+/// A partial match's argument slots precede its non-type template parameter
+/// type slots. More tags may be added for other kinds of keys.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, kiln_snap::Snap)]
 #[repr(u8)]
