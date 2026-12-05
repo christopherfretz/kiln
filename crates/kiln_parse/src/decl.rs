@@ -3261,7 +3261,7 @@ impl Parser<'_, '_> {
         let Some(d) = self.s.act_on_tag_qual(keyword, name, qual, use_, scoped, fixed, kw_loc)
         else {
             if use_ == TagUse::Definition {
-                self.skip_redefined_tag_body(ds, keyword, kw_loc);
+                self.skip_rejected_tag_body(ds, keyword, kw_loc);
             } else {
                 ds.invalid = true;
                 let _ = ds.set_base(TypeSpecKind::Named, Some(QualType::ERROR), kw_loc);
@@ -3368,7 +3368,7 @@ impl Parser<'_, '_> {
             );
         }
         if use_ == TagUse::Definition && self.s.tag_body_skipped(d) {
-            self.skip_redefined_tag_body(ds, keyword, kw_loc);
+            self.skip_rejected_tag_body(ds, keyword, kw_loc);
             return;
         }
         let heads = (nested && use_ == TagUse::Definition).then(|| self.s.hide_open_heads());
@@ -3715,7 +3715,7 @@ impl Parser<'_, '_> {
 
     /// A discarded tag definition. Its body is skipped and the declarators
     /// it heads get an error type (spec/sema.md §4.4).
-    fn skip_redefined_tag_body(&mut self, ds: &mut DeclSpec, keyword: TagKeyword, kw_loc: Loc) {
+    fn skip_rejected_tag_body(&mut self, ds: &mut DeclSpec, keyword: TagKeyword, kw_loc: Loc) {
         self.skip_class_body();
         ds.invalid = true;
         let _ = ds.set_base(TypeSpecKind::Named, Some(QualType::ERROR), kw_loc);
