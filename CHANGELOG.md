@@ -8,6 +8,11 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4618)
+
+- Count a completeness miss when a constraint resolves a variable
+  instantiated from a value-dependent initializer.
+
 ### Fixed (WP-4529)
 
 - Written-reference satisfaction keys account for trailing requires-clauses

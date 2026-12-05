@@ -122,7 +122,9 @@ use locs::{FileRec, LocTable, SlocRec};
 /// and the lookup counts of short-circuited constraint slots.
 /// Version 144 (WP-4529) requires Satisfaction accounts to include constraint
 /// entries that would have been dependent with unknown enclosing arguments.
-pub(crate) const IMAGE_VERSION: u32 = 144;
+/// Version 145 (WP-4618) requires Satisfaction accounts to track resolved
+/// variable rows with value-dependent initializers.
+pub(crate) const IMAGE_VERSION: u32 = 145;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

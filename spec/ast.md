@@ -10620,10 +10620,20 @@ Over-reporting is acceptable; under-reporting is a defect.
   (`SUBST_NO_ACCOUNT`, `unaccounted=?`) when no region table exists for the
   pattern (e.g. imported from a keys-off prefix or a module image whose span
   was non-contiguous). In a `Constraint` region, both `REF_DEPENDENT`
-  and `REF_WOULD_BE_DEPENDENT` entries need an account (WP-4529). For example,
-  `requires (ok)` can read a static member whose initializer asks a dependent
-  concept. The member reference has a definition-time binding, but that binding
-  alone does not account for the lookup that can alter satisfaction.
+  and `REF_WOULD_BE_DEPENDENT` entries need an account (WP-4529).
+  A definition-time binding for a would-be-dependent name, such as
+  `ok` in `requires (ok)` on a member of the current instantiation, is
+  unaccounted when the constraint has no qualifying row for it.
+  A Satisfaction key also counts a miss for a resolved variable row
+  when the variable was instantiated from a value-dependent
+  initializer (WP-4618).
+  For example, a row resolving `Trait<T>::value` records its binding
+  while evaluating that variable's initializer can perform dependent
+  lookup outside the key's region. The rule applies when the variable's
+  initializer was already instantiated.
+  A variable template-id with a definition-time binding can have no
+  dependent row, as in `flag<T>` in a constraint. Its initializer's
+  evidence is a separate accounting gap (WP-4629).
   - **Reach counting (multi-reach).** An entry reached once uses the per-entry
     qualifying-row rule (§18.14.2: `entity.is_some()` or
     `SPEC_BUILTIN | SUBST_DEPENDENT | REF_UNRESOLVED`); an entry reached more
