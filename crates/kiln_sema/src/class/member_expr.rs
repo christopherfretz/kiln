@@ -2424,6 +2424,9 @@ impl Sema<'_, '_> {
                 if kind != DeclKind::CXXMethod || self.is_static_method(m) =>
             {
                 self.ast.decls.set_flags(m, DeclFlags::REFERENCED);
+                let declared = self.ast.decls.get(m).ty().unwrap_or(QualType::ERROR);
+                let ref_init_missing =
+                    kind == DeclKind::Var && self.odr_ref_initializer_missing(m, declared);
                 if kind == DeclKind::Var {
                     self.note_var_referenced(m, loc);
                 }
@@ -2440,14 +2443,14 @@ impl Sema<'_, '_> {
                         return self.recover_err(&[b], loc);
                     }
                 }
-                let ty = self.non_reference(self.ast.decls.get(m).ty().unwrap_or(QualType::ERROR));
+                let ty = self.non_reference(self.ast.decls.get(m).ty().unwrap_or(declared));
                 let e = self.build_member_expr(b, m, ty, arrow, loc, extra);
                 if self.unevaluated == 0 && kind == DeclKind::CXXMethod {
                     self.mark_function_referenced(m, loc);
                 } else if kind == DeclKind::CXXMethod {
                     self.exc_spec_needed(m, loc);
-                } else if self.unevaluated == 0 && kind != DeclKind::EnumConstant {
-                    self.mark_used_at(m, loc);
+                } else if self.unevaluated == 0 && !self.in_template() && kind == DeclKind::Var {
+                    self.queue_var_odr_use(e, m, ref_init_missing);
                 }
                 e
             }

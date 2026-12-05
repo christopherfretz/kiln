@@ -35,6 +35,23 @@ const F_PACK: u16 = 8;
 /// The positions that must be string literals, a mask from this bit.
 const F_STRINGS_SHIFT: u16 = 4;
 
+/// Whether a table-parsed attribute keeps its operands until the
+/// declaration's parameter indices can be checked (WP-4467).
+pub fn retains_index_operands(name: &str) -> bool {
+    matches!(
+        kiln_ast::attr::normalize_attr_name(name),
+        "argument_with_type_tag"
+            | "pointer_with_type_tag"
+            | "format_arg"
+            | "format_matches"
+            | "malloc"
+            | "ownership_holds"
+            | "ownership_returns"
+            | "ownership_takes"
+            | "swift_async"
+    )
+}
+
 /// One generated row: attribute `name` (its `__` affixes removed) takes
 /// `min..=max` arguments under the configurations of `mask` (bit
 /// `spelling * 4 + config`; spellings `__attribute__`, `gnu::`,

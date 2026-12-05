@@ -2283,16 +2283,23 @@ fn keys_ok(
         true
     };
     // A root slot's argument list may hold an expression argument as
-    // written (§18.14.10); a `PartialMatch` root holds argument lists only.
+    // written (§18.14.10). Partial match roots end with NTTP type slots.
     let nt = img.texprs.len() as u32;
     let slot_arg_ok = |a: &ArgRec| match *a {
         ArgRec::Expr(e, _) => e < nt,
         ref a => one_ok(a),
     };
     let root_ok = |k: &KeyRec, kind: Option<SubstKind>| {
+        if kind == Some(SubstKind::PartialMatch)
+            && k.root
+                .iter()
+                .skip_while(|x| matches!(x, SlotRec::Args(_)))
+                .any(|x| !matches!(x, SlotRec::Type(_) | SlotRec::NotReached))
+        {
+            return false;
+        }
         k.root.iter().all(|x| match x {
             SlotRec::Args(l) => l.iter().all(slot_arg_ok),
-            _ if kind == Some(SubstKind::PartialMatch) => false,
             SlotRec::NotReached | SlotRec::Failed => true,
             SlotRec::Expr(e) => *e < nt,
             SlotRec::Type(q) => qref_ok(*q),
@@ -3284,7 +3291,11 @@ mod tests {
                 extra: 0,
                 deduced: Some(vec![ArgRec::Type(int)]),
                 rows: 0,
-                root: vec![SlotRec::Args(vec![ArgRec::Type(int)])],
+                root: vec![
+                    SlotRec::Args(vec![ArgRec::Type(int)]),
+                    SlotRec::Type(int),
+                    SlotRec::NotReached,
+                ],
                 delegations: vec![DelegRec {
                     kind: SubstKind::Alias as u8,
                     template: 7,
@@ -3517,7 +3528,7 @@ mod tests {
     #[allow(clippy::too_many_lines, reason = "table of 63 corruption cases")]
     fn written_refs_section_is_validated() {
         type Corrupt = (&'static str, fn(&mut RefsRec));
-        let corrupt: [Corrupt; 73] = [
+        let corrupt: [Corrupt; 74] = [
             ("qualifier after its entry", |t| t.entries[0].words[5] = 0),
             ("unknown role", |t| t.entries[0].role = 99),
             ("unknown lookup", |t| t.entries[1].how = 99),
@@ -3588,8 +3599,11 @@ mod tests {
             ("keyed row of an unknown lookup", |t| t.key_rows[1].how = 99),
             ("keys from a unit that did not record them", |t| t.keys_on = false),
             // Roots (spec/ast.md §18.14.10, WP-3541).
-            ("a partial-match root slot that is no argument list", |t| {
-                t.keys[2].root[0] = SlotRec::NotReached;
+            ("a failed slot on a partial-match root", |t| {
+                t.keys[2].root[1] = SlotRec::Failed;
+            }),
+            ("a partial-match argument slot after a parameter type slot", |t| {
+                t.keys[2].root.swap(0, 1);
             }),
             ("root type of no type", |t| {
                 t.keys[0].root[0] = SlotRec::Type(QRef { ty: 999_999, quals: 0 });

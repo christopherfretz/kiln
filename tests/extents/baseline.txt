@@ -175,7 +175,7 @@ unit tests/conformance/basic.indet/ir-default-fill-elided.cpp 0aa3dd6bf4ab2f8d C
 unit tests/conformance/basic.indet/run-alloca-pattern.cpp 017d0777e683ba16
 unit tests/conformance/basic.indet/run-alloca-zero.cpp bdd0b675e04f94f7
 unit tests/conformance/basic.indet/run-consteval-guard-zero.cpp eca85c584e674a21 CXXConstructExpr=1/1 CXXThisExpr=2/3
-unit tests/conformance/basic.indet/uninit-const-ref.cpp 902bf08104ef917c CXXConstructExpr=1/1
+unit tests/conformance/basic.indet/uninit-const-ref.cpp 902bf08104ef917c CXXConstructExpr=1/1 CompoundStmt=1/6
 unit tests/conformance/basic.indet/uninit-flow.cpp 3179b3e39d0a4dd2 BinaryOperator=1/31 DeclRefExpr=4/93 ImplicitCastExpr=4/93 UnaryOperator=2/8
 unit tests/conformance/basic.indet/uninit-groups-no-sometimes.cpp 8b00295986057501
 unit tests/conformance/basic.indet/uninit-groups-no-uninit.cpp 69026802dd19a5bb
@@ -271,7 +271,7 @@ unit tests/conformance/class.access/address-operand-nested-instantiation.cpp 833
 unit tests/conformance/class.access/local-template-explicit-args-access.cpp 108606861eee385f CXXConstructExpr=3/3 CXXDefaultInitExpr=1/1 CXXThisExpr=2/3 CompoundStmt=2/11 DeclRefExpr=4/22 ImplicitCastExpr=2/18 ReturnStmt=1/6
 unit tests/conformance/class.access/no-access-control.cpp 7219969242855e07 CXXConstructExpr=3/4 CXXDefaultInitExpr=2/2 CompoundStmt=1/6
 unit tests/conformance/class.access/paren-overloaded-member-callee-template.cpp e397544ba4610e29
-unit tests/conformance/class.access/vararg-and-protected-address-ok.cpp fa5c2205a2f9d16a CXXConstructExpr=1/1 CXXThisExpr=1/1 ImplicitCastExpr=1/2
+unit tests/conformance/class.access/vararg-and-protected-address-ok.cpp fa5c2205a2f9d16a CXXConstructExpr=1/1 CXXThisExpr=1/1 CompoundStmt=1/3 ImplicitCastExpr=1/2
 unit tests/conformance/class.base.init/decltype-initializer.cpp edc7c55738a676f5 CXXConstructExpr=1/13
 unit tests/conformance/class.base.init/injected-class-name-initializer.cpp 0076769c72a8d45b
 unit tests/conformance/class.base.init/n1986-probe.cpp 031d0c19561a12b0 CXXConstructExpr=1/6 CXXThisExpr=4/4
@@ -337,7 +337,7 @@ unit tests/conformance/class.copy.elision/elidable-copy-counts-cxx98-no-elide-ru
 unit tests/conformance/class.copy.elision/elidable-copy-counts-cxx98-run.cpp b62255af1e3e916e CXXConstructExpr=1/20
 unit tests/conformance/class.copy.elision/elidable-ctor-ok-cxx14.cpp efd629662cde29e1 CompoundStmt=1/3
 unit tests/conformance/class.copy.elision/implicit-move-through-generic-selection-ast.cpp 5b08fe0cbcb615a1 CompoundStmt=1/7
-unit tests/conformance/class.copy.elision/implicit-move-through-generic-selection.cpp e07bf5768d025c86 CXXConstructExpr=3/6 CompoundStmt=1/6
+unit tests/conformance/class.copy.elision/implicit-move-through-generic-selection.cpp e07bf5768d025c86 CXXConstructExpr=3/6 CompoundStmt=2/7
 unit tests/conformance/class.copy.elision/no-elide-constructors-run.cpp 611bfcd1bb897e18 CXXConstructExpr=2/7
 unit tests/conformance/class.copy.elision/p1825-probe.cpp 8893138fd4784126 CXXConstructExpr=4/8
 unit tests/conformance/class.copy.elision/temp-copy-second-step-cxx11-no-elide-run.cpp 4fbcb2dde83f8016 MemberExpr=4/6
@@ -349,7 +349,7 @@ unit tests/conformance/class.ctor/cwg2237-template-id-cdtor-cxx20.cpp faeeae429b
 unit tests/conformance/class.ctor/out-of-line-param-enclosing-class.cpp 83f41945edb1067a
 unit tests/conformance/class.ctor/paren-declarator-id-members-run.cpp 4074ce40eca791d9 CXXDefaultInitExpr=8/8
 unit tests/conformance/class.default.ctor/constexpr-ctor-template.cpp 837619b002b2d38c CXXDefaultArgExpr=1/1 CXXDefaultInitExpr=1/1
-unit tests/conformance/class.default.ctor/inherited-default-ctor-trivial.cpp 555d758630dc5518 CXXConstructExpr=1/1
+unit tests/conformance/class.default.ctor/inherited-default-ctor-trivial.cpp 555d758630dc5518 CXXConstructExpr=1/1 CompoundStmt=1/2
 unit tests/conformance/class.default.ctor/refconst-never-initialized.cpp a293427440fde757
 unit tests/conformance/class.default.ctor/variadic-and-default-arg-not-trivial.cpp 53a88d7e5a7bf26a
 unit tests/conformance/class.derived/derived-to-base.cpp cc6877cd7a214cfc CXXConstructExpr=1/1 CXXThisExpr=4/4 ImplicitCastExpr=2/19
@@ -894,7 +894,7 @@ unit tests/conformance/dcl.constexpr/potential-constant-consteval-operator-templ
 unit tests/conformance/dcl.constexpr/potential-constant-system-header-cxx20.cpp 942a05dced3c5ef6
 unit tests/conformance/dcl.constexpr/potential-constant-unsupported-node-cxx17.cpp a214bca17f3eda10
 unit tests/conformance/dcl.constexpr/trivial-default-ctor-accepted-cxx17.cpp b1e5ad94cddecbc8 CXXConstructExpr=10/12 ImplicitValueInitExpr=2/2
-unit tests/conformance/dcl.constexpr/trivial-default-ctor-cxx20.cpp 87196767c28a7ca6 CXXConstructExpr=8/8
+unit tests/conformance/dcl.constexpr/trivial-default-ctor-cxx20.cpp 87196767c28a7ca6 CXXConstructExpr=8/8 CompoundStmt=1/9
 unit tests/conformance/dcl.constexpr/uninit-var-cxx20.cpp 17d43d1ff66d69b6 CXXThisExpr=1/1 DeclRefExpr=1/29 ImplicitCastExpr=1/26
 unit tests/conformance/dcl.constinit/static-member-template-definition.cpp 5c0ad84c034ca9b0
 unit tests/conformance/dcl.dcl/macro-generated-declarations.cpp ab1d224ec109fa8c BinaryOperator=3/11 CompoundStmt=2/2 DeclRefExpr=3/10 InitListExpr=1/1 MemberExpr=3/6 ParenExpr=3/3 ReturnStmt=2/2 UnaryExprOrTypeTraitExpr=6/6
@@ -1127,8 +1127,8 @@ unit tests/conformance/depr.comma.subscript/comma-index-cxx17.cpp 555263daeaea7c
 unit tests/conformance/depr.comma.subscript/comma-index-cxx20.cpp 4cd1f71b3f0b7ac2 DeclRefExpr=2/8 ImplicitCastExpr=2/11
 unit tests/conformance/depr.comma.subscript/comma-index-cxx23.cpp 14e1f488f97bfc5b DeclRefExpr=2/7 ImplicitCastExpr=2/8
 unit tests/conformance/depr.impldec/deprecated-copy-dtor.cpp 4570a8740661fbcc CXXConstructExpr=1/3 DeclRefExpr=1/5 ImplicitCastExpr=1/4
-unit tests/conformance/depr.impldec/deprecated-copy-wno.cpp 10865d2bfe1d7cb2 CXXConstructExpr=4/4 DeclRefExpr=2/6 ImplicitCastExpr=2/4
-unit tests/conformance/depr.impldec/deprecated-copy.cpp 647674d4b674f10e CXXConstructExpr=7/11 DeclRefExpr=3/13 ImplicitCastExpr=3/10
+unit tests/conformance/depr.impldec/deprecated-copy-wno.cpp 10865d2bfe1d7cb2 CXXConstructExpr=4/4 CompoundStmt=1/4 DeclRefExpr=2/6 ImplicitCastExpr=2/4
+unit tests/conformance/depr.impldec/deprecated-copy.cpp 647674d4b674f10e CXXConstructExpr=7/11 CompoundStmt=1/6 DeclRefExpr=3/13 ImplicitCastExpr=3/10
 unit tests/conformance/depr.static.constexpr/redundant-redecl-warning.cpp 5d05faefea2c07ea
 unit tests/conformance/depr.string/string-literal-to-char-ptr-cxx11.cpp b6762120615fa3f3
 unit tests/conformance/depr.string/string-literal-to-char-ptr-cxx98.cpp ca1c46146c652c9a
@@ -1897,19 +1897,19 @@ unit tests/conformance/over.match.conv/select.cpp 3cefb136bb1827cf MemberExpr=11
 unit tests/conformance/over.match.copy/direct-init-explicit-conversion-to-copy-ctor.cpp 90759f1ba73a4e6f CXXConstructExpr=1/8 MemberExpr=7/16
 unit tests/conformance/over.match.copy/explicit-copy-ctor-contexts-run.cpp d68c9d75e8b7f15b ArrayInitIndexExpr=2/2 ArrayInitLoopExpr=2/2 ArraySubscriptExpr=6/6 CXXConstructExpr=7/18 CXXThisExpr=1/1 DeclRefExpr=4/44 ImplicitCastExpr=5/52 OpaqueValueExpr=3/3
 unit tests/conformance/over.match.copy/explicit-ctor-template-not-deduced.cpp 83b56e80e6d5cd6b
-unit tests/conformance/over.match.ctor/conversion-ambiguous-cxx17.cpp 88d659a4a7acb3aa CXXConstructExpr=2/4 CXXThisExpr=2/2 CompoundStmt=1/5 MemberExpr=1/3
+unit tests/conformance/over.match.ctor/conversion-ambiguous-cxx17.cpp 88d659a4a7acb3aa CXXConstructExpr=2/4 CXXThisExpr=2/2 CompoundStmt=2/6 MemberExpr=1/3
 unit tests/conformance/over.match.ctor/conversion-function-beside-better-lvalue-cxx17-run.cpp a91d25f342ac6cc9 CXXConstructExpr=6/6 MemberExpr=6/6
 unit tests/conformance/over.match.ctor/conversion-function-beside-better-lvalue-rivals-ok.cpp 92b41b079458684a MemberExpr=2/2
 unit tests/conformance/over.match.ctor/conversion-function-derived-result-ok.cpp 83cdeb66446ebf2a
 unit tests/conformance/over.match.ctor/conversion-function-elision-ok-cxx17.cpp 0ab19f66aae58cdd MemberExpr=5/5
-unit tests/conformance/over.match.ctor/ctor-templates.cpp d63aa651dd0e4a91 CXXConstructExpr=4/19 CompoundStmt=1/17 DeclRefExpr=2/26 ImplicitCastExpr=2/18 IntegerLiteral=1/12
+unit tests/conformance/over.match.ctor/ctor-templates.cpp d63aa651dd0e4a91 CXXConstructExpr=4/19 CompoundStmt=2/18 DeclRefExpr=2/26 ImplicitCastExpr=2/18 IntegerLiteral=1/12
 unit tests/conformance/over.match.ctor/ellipsis-ctor-direct-init-not-copy-run.cpp 7bf68e3359592232
 unit tests/conformance/over.match.ctor/explicit-ctor-template-not-deduced-derived-run.cpp 198b1c3d4d81cf05 CXXConstructExpr=1/5
 unit tests/conformance/over.match.ctor/same-class-conversion-template-cxx20-run.cpp a81138890cecb419 CXXConstructExpr=3/11 CXXDefaultInitExpr=2/2 CompoundStmt=2/12
 unit tests/conformance/over.match.ctor/same-class-conversion-template-run.cpp d7384245f5c8d82a CXXConstructExpr=3/11 CXXDefaultInitExpr=2/2 CompoundStmt=2/12
 unit tests/conformance/over.match.ctor/same-class-copy-init-user-conversion-run.cpp 6275b40b440fe6ff CXXConstructExpr=2/5 MemberExpr=2/2
 unit tests/conformance/over.match.ctor/select.cpp 5e5087deb335b4db CXXConstructExpr=1/11 CXXDefaultArgExpr=2/2 ImplicitCastExpr=1/5
-unit tests/conformance/over.match.ctor/template-bodies-not-instantiated.cpp abb1ff2b0a8ab541 CXXConstructExpr=2/10 CompoundStmt=1/12
+unit tests/conformance/over.match.ctor/template-bodies-not-instantiated.cpp abb1ff2b0a8ab541 CXXConstructExpr=2/10 CompoundStmt=2/13
 unit tests/conformance/over.match.ctor/unrelated-class-uses-conversion-template-run.cpp 4421914f5b8c7a95 CXXConstructExpr=2/2 CXXThisExpr=1/1 MemberExpr=5/12
 unit tests/conformance/over.match.funcs/object.cpp 2b7e06c3030d3f73
 unit tests/conformance/over.match.funcs/template-id-implicit-object-const-only.cpp 07dd00140c4af230 CXXThisExpr=2/2 ImplicitCastExpr=2/2
@@ -2917,7 +2917,7 @@ unit tests/conformance/written_refs/inst-this-base.cpp 20d0835bd8faf3b1 CXXThisE
 unit tests/conformance/written_refs/inst-two-entities.cpp c2de8ebeff514451
 unit tests/conformance/written_refs/inst-typename.cpp ec154fa09ea66c59
 unit tests/conformance/written_refs/inst-udir.cpp 90614148280120c0
-unit tests/conformance/written_refs/inst-using.cpp 2777051ea1389003 DeclRefExpr=1/4 ImplicitCastExpr=1/10 InitListExpr=2/4
+unit tests/conformance/written_refs/inst-using.cpp 2777051ea1389003 CompoundStmt=1/10 DeclRefExpr=1/4 ImplicitCastExpr=1/10 InitListExpr=2/4
 unit tests/conformance/written_refs/inst-var-template.cpp eca356b86c5de033
 unit tests/conformance/written_refs/join.cpp dd9d93f81b3e31b0 CXXThisExpr=2/3 CompoundStmt=1/11 ReturnStmt=1/8
 unit tests/conformance/written_refs/macros.cpp c5d916ac6ca31344 BinaryOperator=2/4 DeclRefExpr=3/12 ImplicitCastExpr=3/10

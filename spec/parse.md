@@ -2552,8 +2552,9 @@ for `^^`, §5 for splices).
     checks the table against kiln's triage.
     - The clause is clang's `ParseAttributeArgumentList`: an
       identifier argument first when the rule says so, then
-      assignment-expressions or braced lists, as an unevaluated operand
-      (the arguments are not kept). A non-string at a string position is
+      assignment-expressions or braced lists, as an unevaluated operand.
+      The parser keeps operands that sema checks against function
+      parameters (WP-4467). A non-string at a string position is
       `expected string literal as argument of 'x' attribute` (positions
       counted from the first argument at clang 22, from the first after
       an identifier at clang 19); a pack expansion where none is allowed

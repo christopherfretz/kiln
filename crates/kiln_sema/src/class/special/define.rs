@@ -1039,9 +1039,11 @@ impl Sema<'_, '_> {
         }
         let parent_union = self.ast.decls.get(field).ctx().is_some_and(|p| self.is_union(p));
         if !parent_union {
+            // [dcl.init.general]/7.1 makes const meta::info
+            // default-initializable to the null reflection.
             let what = if self.ast.types.is_reference(fty) {
                 Some(0u8)
-            } else if self.ast.types.effective_quals(elem).is_const() {
+            } else if self.ast.types.effective_quals(elem).is_const() && !self.is_meta_info(elem) {
                 Some(1)
             } else {
                 None
@@ -1253,7 +1255,8 @@ impl Sema<'_, '_> {
                 if bc.is_none() {
                     self.warn_deprecated_use(m, if call.udc { sites.access } else { loc });
                 }
-                self.mark_function_referenced(m, loc);
+                let zeroing = call.info.zeroing || call.value_init && !self.is_user_provided(m);
+                self.mark_constructor_referenced(m, loc, zeroing);
                 let explicit_first = call.direct
                     && bc.is_none()
                     && call.args.len() == 1
@@ -1261,7 +1264,6 @@ impl Sema<'_, '_> {
                     && self.copy_or_move_ctor_param(m, class);
                 let args = self.ctor_args(am, call.args, call.narrowing, explicit_first, loc)?;
                 self.check_diagnose_if_call(am, &args, loc);
-                let zeroing = call.info.zeroing || call.value_init && !self.is_user_provided(m);
                 let info = ConstructInfo { zeroing, ..call.info };
                 let e = match call.temp_end {
                     Some(end) => self.builder().temporary_object(

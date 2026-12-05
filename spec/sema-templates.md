@@ -3470,6 +3470,10 @@ reports a dropped statement, part or declaration lookup.
   the injected type there (libc++ `__split_buffer:160`
   `__split_buffer_pointer_layout<__split_buffer<…>, …>`, WP-398). Test:
   `tests/conformance/temp.local/injected-class-name-template-template-arg.cpp`.
+  Type-constraints make the same conversion after accounting for the
+  concept-id's implicit first argument. Concept-ids separately retain the
+  type spelling for mangling, including when other arguments are
+  substituted in a signature (WP-4405).
   An argument that does not name a template for a template template
   parameter — `H<Y<T>>` (a specialization), `H<T>`, `H<N>`,
   `H<T::X>` without `template` — is rejected when the enclosing template

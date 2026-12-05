@@ -539,7 +539,7 @@ impl Sema<'_, '_> {
         let kind = self.ast.decls.get(spec).kind();
         rest.retain(|&a| {
             let node = *self.ast.attrs.get(a);
-            self.check_decl_attr(spec, kind, node)
+            self.check_decl_attr(spec, kind, a, node)
         });
         self.ast.attrs.mark_checked(&rest);
         let old: Vec<AttrId> = self.ast.lists.iter(self.ast.attrs.of_decl(spec)).collect();
@@ -616,7 +616,7 @@ impl Sema<'_, '_> {
             if node.kind.is_class_b() {
                 return self.check_class_b_attr(d, kind, a, node);
             }
-            self.check_decl_attr(d, kind, node)
+            self.check_decl_attr(d, kind, a, node)
         });
         self.add_x86_interrupt_used(attrs);
         self.check_class_b_exclusions(d, attrs);
@@ -801,7 +801,7 @@ impl Sema<'_, '_> {
             AttrKind::NONNULL => self.check_nonnull_attr(ns, kind, a, node),
             AttrKind::INDETERMINATE => self.check_indeterminate_subject(ns, kind, node),
             k if k.is_class_b() => self.check_class_b_attr(ns, kind, a, node),
-            _ => self.check_decl_attr(ns, kind, node),
+            _ => self.check_decl_attr(ns, kind, a, node),
         }
     }
 
@@ -954,7 +954,7 @@ impl Sema<'_, '_> {
     /// One attribute of [`Sema::check_decl_attrs`]; false drops it.
     // One flat match arm per attribute kind's subject rule.
     #[allow(clippy::too_many_lines)]
-    fn check_decl_attr(&mut self, d: DeclId, kind: DeclKind, node: AttrNode) -> bool {
+    fn check_decl_attr(&mut self, d: DeclId, kind: DeclKind, a: AttrId, node: AttrNode) -> bool {
         let wrong = |s: &mut Self, id: DiagId, name: &str, what: &str| {
             let shown = s.attr_shown(&node, name);
             let msg = s.diag(id, node.loc).arg(format!("'{shown}'")).arg(what.to_owned());
@@ -1162,10 +1162,10 @@ impl Sema<'_, '_> {
                 wrong(self, DiagId::sema_attribute_wrong_decl_type, name, "non-K&R-style functions")
             }
             AttrKind::MALLOC | AttrKind::ALLOC_SIZE | AttrKind::ALLOC_ALIGN => {
-                self.check_alloc_attr(d, node)
+                self.check_alloc_attr(d, a, node)
             }
             AttrKind::RETURNS_NONNULL => self.check_returns_nonnull_attr(d, kind, node),
-            AttrKind::FORMAT => self.check_format_decl_attr(d, kind, node),
+            AttrKind::FORMAT => self.check_format_decl_attr(d, kind, a, node),
             AttrKind::NOTHROW if node.flags & 1 == 0 => self.check_gnu_nothrow(d, kind, node),
             AttrKind::FLAG_ENUM | AttrKind::ENUM_EXTENSIBILITY if kind != DeclKind::Enum => {
                 let name = attr_name(&node).unwrap_or_default();

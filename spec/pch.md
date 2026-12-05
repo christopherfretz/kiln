@@ -128,7 +128,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 251)
+u32 FORMAT_VERSION                      little-endian (now 257)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -236,12 +236,21 @@ Version 251 (WP-4401, WP-4402) adds `TypeAttrKind::Aligned` (storing
 creating a synthetic type alias) and the transient `MetaState::info_values`
 scratch buffer in `kiln_oven`.
 
+Version 252 (WP-4480) carries the unkeyed marks of specialization rows.
+
 Version 253 (WP-4501) classifies the transient `PpRecord::image_by_file`
 index. Snapshot restore builds the index from the carried declaration
 image records.
 
 Version 254 (WP-4489) classifies the transient `PpRecord::read_count`
 field. The accessor audit starts at zero when the record decodes.
+
+Version 255 (WP-4467) adds function attribute index diagnostics.
+
+Version 256 (WP-4246) requires non-type parameter type slots in partial
+match roots.
+
+Version 257 (WP-4488) adds the Clang configuration diagnostics.
 
 ### SCHEMA_HASH and SHAPE_HASH
 
@@ -317,6 +326,8 @@ correct compile either way (`tests/pch_snapshot.rs` `cross_version`):
 | another `kiln` line in the record | `error: PCH file built from a different branch (<theirs>) than the compiler (<ours>)`; with `-fno-validate-pch` the record is not checked, and the snapshot is judged by its own identity |
 | another kiln build in the snapshot's identity (same schema) | warning `-Wpch-snapshot-unused` (`kiln build differs`), replay |
 | another or missing closure numbering policy | warning `-Wpch-snapshot-unused` (`Itanium closure numbering differs`), replay even with `-fno-validate-pch` |
+| another or missing written type pattern policy | warning `-Wpch-snapshot-unused` (`written type patterns differ`), replay even with `-fno-validate-pch` |
+| another or missing declaration use policy | warning `-Wpch-snapshot-unused` (`declaration use marking differs`), replay even with `-fno-validate-pch` |
 | `KILNPCH 1` | `error: PCH file '<p>' uses an older format that is no longer supported` |
 
 ## Identity
@@ -336,6 +347,8 @@ same state agree (`tests/pch_snapshot.rs` `identity_components`;
 |---|---|---|
 | (schema hash) | checked first, before the identity is decoded | the layout of every root and of the lookup log |
 | Itanium closure numbering | `6` since WP-4107's delayed-member update (`5` in its first revision, `4` since WP-4050, which adds this component) | the numbering policy of closures already present in the stored AST (spec/abi.md §8.9), including when the producer lacks a commit ID |
+| written type patterns | `member-pointer class types` since WP-4282 | whether the producer links a dependent member-pointer class type to its written qualifier (spec/ast.md §18.9.4) |
+| declaration use marking | `2` since WP-4516 | the `DeclFlags::USED` marking policy in the stored AST (spec/sema.md §5.2), including when the producer lacks a commit ID |
 | kiln build | `kiln <version> <commit>` | the build that wrote it |
 | working directory | the current directory; not compared when the prefix does not depend on it (below) | relative paths: the header, `-I`, `__FILE__` |
 | language | the resolved standard (`LangStd`: C or C++, the standard, GNU or not; a C header's snapshot is refused by a C++ consumer and by another C standard) | `-std=`, `-ansi`, `-x`, the driver mode's default |
