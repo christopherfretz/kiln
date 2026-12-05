@@ -92,6 +92,11 @@ impl Sema<'_, '_> {
         self.used_in_stmt(body, &mut Used::default(), 0).is_none()
     }
 
+    /// Whether substituting an initializer can need dependent lookup.
+    pub(crate) fn initializer_may_need_dependent_lookup(&self, init: ExprId) -> bool {
+        self.used_in_expr(init, &mut Used::default(), 0).is_none()
+    }
+
     fn used_decl(&self, d: DeclId, u: &mut Used) -> Option<()> {
         match self.ast.template_parm(d) {
             Some(i) => u.mark(u32::from(i.depth), u32::from(i.index)),
