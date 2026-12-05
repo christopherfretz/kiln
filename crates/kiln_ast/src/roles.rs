@@ -778,8 +778,13 @@ pub static STMT_ROLES: [StmtRoles; StmtKind::ContractAssertStmt as usize + 1] = 
 };
 
 /// The flag bits every attribute kind has.
-pub const ATTR_FLAGS: &[Field] =
-    &[bit("IMPLICIT", 0), bit("inherited", 1), bit("GNU_SCOPED", 3), bit("CHECKED", 6)];
+pub const ATTR_FLAGS: &[Field] = &[
+    bit("IMPLICIT", 0),
+    bit("inherited", 1),
+    bit("GNU_SCOPED", 3),
+    bit("CHECKED", 6),
+    bit("FROM_SPEC_MATCH", 7),
+];
 
 const CHECKED: When = When::Flag(AttrNode::CHECKED);
 /// Before the checks: the raw `ExprId` of the first argument as written
@@ -851,8 +856,13 @@ pub static ATTR_ROLES: &[AttrRoles] = {
         at(K::TRIVIAL_ABI, Z, Z),
         at(K::PREFERRED_NAME, Z, T),
         at(K::EXCLUDE_FROM_EXPLICIT_INSTANTIATION, Z, Z),
-        // The sorted, `,`-joined tags.
-        at(K::ABI_TAG, Role::Symbol, Z),
+        // The sorted, `,`-joined tags. An unchecked node with omitted
+        // arguments has `b` 1 pending the namespace/subject check.
+        at(
+            K::ABI_TAG,
+            Role::Symbol,
+            Role::Cond { when: CHECKED, then: &Z, otherwise: &en("1: omitted arguments", 1) },
+        ),
         at(K::INTERNAL_LINKAGE, Z, Z),
         atf(
             K::LIFETIMEBOUND,

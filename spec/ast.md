@@ -12450,6 +12450,16 @@ promise that comes with them.
   attribute shares) and `COLD_MAPS` (every side map keyed by a node id:
   its owner, name, key and value). The lookups are `type_roles`,
   `expr_roles`, `stmt_roles` and `attr_roles`.
+- The shared attribute flag `FROM_SPEC_MATCH` (bit 7) identifies copies
+  from a function template's match when a written explicit specialization
+  inherits declaration or parameter attributes. The declaration-image
+  reader recreates those copies from the match (WP-4575).
+- `ABI_TAG.a` holds the symbol for the sorted, comma-separated tags.
+  Before the subject check, `b` is 1 for an attribute written without
+  arguments or 0 for explicit tags. An inline named namespace supplies
+  its name when arguments are omitted, and its checked attribute has
+  `b` 0. Other subjects do not attach an omitted-argument node. The
+  declaration image carries only the checked form (WP-4576).
 - The module-image writer and reader derive their per-attribute word
   checks from `ATTR_ROLES` (`bmi_image::attrs::op_of`), so the image and
   the table cannot drift; a golden copy of the earlier hand-written

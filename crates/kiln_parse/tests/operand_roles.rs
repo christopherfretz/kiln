@@ -12,9 +12,11 @@
 
 use std::sync::Arc;
 
+use kiln_ast::attr::{AttrKind, AttrNode};
 use kiln_ast::roles::{
     ATTR_FLAGS, Field, Role, Words, attr_roles, expr_roles, stmt_roles, type_roles,
 };
+use kiln_ast::templates::SpecKind;
 use kiln_ast::{Ast, AttrId, ExprId, ListId, QualType, StmtId, TypeId};
 use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
 use kiln_parse::{ConstexprLimits, ParseOptions, parse_tu};
@@ -104,12 +106,16 @@ out:
 "#;
 
 fn parse(src: &str) -> Ast {
+    parse_compat(src, ParseOptions::default().clang_compat)
+}
+
+fn parse_compat(src: &str, clang_compat: u32) -> Ast {
     let sm = SourceManager::new();
     let file = sm.add_virtual("t.cpp", src.to_owned()).expect("location space");
     let interner = Arc::new(Interner::new());
     let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
     let target = Target::for_arch(Arch::X86_64);
-    let opts = ParseOptions::default();
+    let opts = ParseOptions { clang_compat, ..ParseOptions::default() };
     parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default()).ast
 }
 
@@ -236,6 +242,74 @@ fn every_word_fits_its_role() {
     let c = check(&ast);
     assert!(c.seen > 2000, "the source builds many nodes ({} words)", c.seen);
     assert!(c.bad.is_empty(), "{} words outside their roles:\n{}", c.bad.len(), c.bad.join("\n"));
+}
+
+#[test]
+fn explicit_specialization_attribute_copies_fit_the_shared_flags() {
+    let src = r"
+        template<class T> [[nodiscard]] bool observed(T* p __attribute__((nonnull))) {
+          return !!p;
+        }
+        template<> bool observed<int>(int* p) { return !!p; }
+    ";
+    for compat in [19, 22] {
+        let ast = parse_compat(src, compat);
+        let spec = ast
+            .decls
+            .ids()
+            .find(|&d| {
+                ast.spec_info(d)
+                    .is_some_and(|(_, info)| info.kind == SpecKind::ExplicitSpecialization)
+            })
+            .expect("written explicit specialization");
+        let param = ast.lists.iter(ast.decls.function(spec).unwrap().params).next().unwrap();
+        for (owner, kind) in [(spec, AttrKind::NODISCARD), (param, AttrKind::NONNULL)] {
+            let node = ast
+                .lists
+                .iter(ast.attrs.of_decl(owner))
+                .map(|a| ast.attrs.get(a))
+                .find(|n| n.kind == kind)
+                .expect("inherited match attribute");
+            assert_ne!(node.flags & AttrNode::FROM_SPEC_MATCH, 0, "compat {compat}, {kind:?}");
+            assert!(node.is_checked(), "compat {compat}, {kind:?}");
+        }
+        let c = check(&ast);
+        assert!(c.bad.is_empty(), "compat {compat}: {}", c.bad.join("\n"));
+    }
+}
+
+#[test]
+fn abi_tag_roles_describe_pending_and_checked_arguments() {
+    let src = concat!(
+        include_str!(
+            "../../../tests/conformance/dcl.attr.grammar/abi-tag-no-arguments-subject.cpp"
+        ),
+        "\n[[gnu::abi_tag(\"zeta\", \"alpha\", \"alpha\")]] void explicit_tags();\n",
+    );
+    for compat in [19, 22] {
+        let ast = parse_compat(src, compat);
+        let omitted: Vec<_> = (1..=ast.attrs.len())
+            .map(|i| ast.attrs.get(AttrId::new(u32::try_from(i).unwrap())))
+            .filter(|n| n.kind == AttrKind::ABI_TAG && n.b == 1)
+            .collect();
+        assert_eq!(omitted.len(), 5, "compat {compat}");
+        assert!(omitted.iter().all(|n| !n.is_checked()), "compat {compat}");
+        let mut tags = Vec::new();
+        for d in ast.decls.ids() {
+            for a in ast.lists.iter(ast.attrs.of_decl(d)) {
+                let n = ast.attrs.get(a);
+                if n.kind == AttrKind::ABI_TAG {
+                    assert!(n.is_checked(), "compat {compat}");
+                    assert_eq!(n.b, 0, "compat {compat}");
+                    tags.push(ast.symbols().as_str(kiln_source::symbol::Symbol::from_index(n.a)));
+                }
+            }
+        }
+        tags.sort_unstable();
+        assert_eq!(tags, ["N", "alpha,zeta"], "compat {compat}");
+        let c = check(&ast);
+        assert!(c.bad.is_empty(), "compat {compat}: {}", c.bad.join("\n"));
+    }
 }
 
 /// The same check over the `.cpp` files of `KILN_ROLES_DIR`.
