@@ -1641,14 +1641,37 @@ impl<'a, 'sm> Sema<'a, 'sm> {
     /// The AST and the evaluator, at the end of the translation unit (the
     /// evaluator's [`Oven::stats`] are its `-fconstexpr-report=`).
     pub fn into_parts(mut self) -> (Ast, Oven) {
+        let oven = self.finalize_parts();
+        (self.ast, oven)
+    }
+
+    /// Separates the finished TU's roots and retains its semantic side
+    /// tables for lazy query snapshots when the state is at rest.
+    pub fn into_parts_with_state(mut self) -> (Ast, Oven, Option<crate::FinishedSema<'a, 'sm>>) {
+        // The end-of-unit drain can substitute closures after the last
+        // top-level declaration has closed. No parser claim remains open.
+        self.end_top_level_closures();
+        // Queries run as ordinary lookups after the end-of-unit drain.
+        self.inst.at_end_of_tu = false;
+        let ready = self.snapshot_ready().is_ok();
+        let oven = self.finalize_parts();
+        if !ready {
+            return (self.ast, oven, None);
+        }
+        let empty = Ast::new(self.ast.symbols_arc(), kiln_ast::types::TypeContext::default());
+        let ast = std::mem::replace(&mut self.ast, empty);
+        (ast, oven, Some(crate::FinishedSema(self)))
+    }
+
+    fn finalize_parts(&mut self) -> Oven {
         self.flush_subst_failed();
-        let Some(mut oven) = self.oven else {
+        let Some(mut oven) = self.oven.take() else {
             unreachable!("the Oven is out during an evaluation")
         };
         // The splice fast path's count goes to the Oven's report: the
         // evaluations it saved (spec/reflection.md §5).
         oven.note_splice_fast(self.splice_fast);
         self.ast.build_route_selection_keys();
-        (self.ast, *oven)
+        *oven
     }
 }

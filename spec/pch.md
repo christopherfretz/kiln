@@ -351,6 +351,7 @@ same state agree (`tests/pch_snapshot.rs` `identity_components`;
 | written type patterns | `member-pointer class types` since WP-4282 | whether the producer links a dependent member-pointer class type to its written qualifier (spec/ast.md §18.9.4) |
 | declaration use marking | `2` since WP-4516 | the `DeclFlags::USED` marking policy in the stored AST (spec/sema.md §5.2), including when the producer lacks a commit ID |
 | friend class template defaults | `1` since WP-4577 | rejection of defaults on friend class templates in dependent contexts ([temp.param]/12) |
+| written-reference satisfaction keys | `3` since WP-4509 | the coverage policy for partial concept-id mappings and their unkeyed defaults already checked in the prefix (spec/ast.md §18.14), including when the producer lacks a commit ID |
 | kiln build | `kiln <version> <commit>` | the build that wrote it |
 | working directory | the current directory; not compared when the prefix does not depend on it (below) | relative paths: the header, `-I`, `__FILE__` |
 | language | the resolved standard (`LangStd`: C or C++, the standard, GNU or not; a C header's snapshot is refused by a C++ consumer and by another C standard) | `-std=`, `-ansi`, `-x`, the driver mode's default |

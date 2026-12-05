@@ -301,9 +301,11 @@ pub(super) fn validate_explicit_insts(img: &Image, qref_ok: &dyn Fn(QRef) -> boo
             ArgRec::Template(d, 0) => super::tttp::tname_rec(img, d),
             // The writer lists converted arguments, never expressions
             // or dependent names.
-            ArgRec::Expr(..) | ArgRec::Template(..) | ArgRec::DepTemplate(..) | ArgRec::Pack(_) => {
-                false
-            }
+            ArgRec::Expr(..)
+            | ArgRec::Template(..)
+            | ArgRec::DepTemplate(..)
+            | ArgRec::Pack(_)
+            | ArgRec::Hole => false,
         });
         let quals_ok = x.qualifiers.iter().all(|(_, steps)| {
             steps.is_empty()

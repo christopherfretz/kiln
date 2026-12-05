@@ -14,6 +14,20 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   templates in both Clang compatibility modes. Older PCH snapshots replay to
   check the source, and module declaration images require the new policy.
 
+### Added (WP-3872)
+
+- Query C++ qualified declarator-ids in a finished `kiln_driver::FrontEnd`.
+  Use `with_designator_session` to reuse private semantic state across
+  multiple lookups.
+
+### Fixed (WP-4509)
+
+- Keep delegated written-reference evidence when only part of a concept-id
+  argument mapping fails. The caller records the result of the delegated
+  check and reports a coverage gap when a default is substituted after an
+  earlier argument failed. The census reports dependent names in skipped
+  constraint arms.
+
 ### Added (WP-4516, WP-4517)
 
 - The driver exposes `used_but_undefined` and

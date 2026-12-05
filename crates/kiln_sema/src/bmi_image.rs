@@ -118,8 +118,10 @@ use locs::{FileRec, LocTable, SlocRec};
 /// Version 140 (WP-4246) requires non-type parameter type slots in partial match roots.
 /// Version 141 (WP-4282) requires written member-pointer class type patterns.
 /// Version 142 (WP-4516) requires the updated declaration use marks.
-/// Version 143 (WP-4577) requires checked friend class template defaults.
-pub(crate) const IMAGE_VERSION: u32 = 143;
+/// Version 143 (WP-4509) carries holes in Satisfaction key argument lists
+/// and the lookup counts of short-circuited constraint slots.
+/// Version 144 (WP-4577) requires checked friend class template defaults.
+pub(crate) const IMAGE_VERSION: u32 = 144;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
@@ -376,6 +378,8 @@ enum ArgRec {
     /// arguments (WP-1344, [`spec`]): the next `n` arguments are its
     /// elements. Only at the top level of a `Payload::Spec` list.
     Pack(u32),
+    /// A failed parameter slot of a Satisfaction key or delegation.
+    Hole,
 }
 
 impl ArgRec {
@@ -384,7 +388,9 @@ impl ArgRec {
     fn q(self) -> QRef {
         match self {
             ArgRec::Type(q) | ArgRec::Value(q, _) => q,
-            ArgRec::Expr(..) | ArgRec::Template(..) | ArgRec::Pack(_) => exprs::EXPR_ARG_TY,
+            ArgRec::Expr(..) | ArgRec::Template(..) | ArgRec::Pack(_) | ArgRec::Hole => {
+                exprs::EXPR_ARG_TY
+            }
             ArgRec::DepTemplate(ty, _) => QRef { ty, quals: 0 },
         }
     }
@@ -1253,6 +1259,10 @@ impl Wr {
                     self.u8(5);
                     self.u32(n);
                 }
+                ArgRec::Hole => {
+                    self.u8(6);
+                    self.u32(0);
+                }
             }
         }
     }
@@ -1896,6 +1906,12 @@ impl<'a> Rd<'a> {
         Ok(QRef { ty, quals })
     }
     fn args(&mut self) -> Res<Vec<ArgRec>> {
+        self.args_with_holes(false)
+    }
+
+    /// A hole has a reserved zero word so all arguments still occupy at
+    /// least five bytes, as required by the count check below.
+    fn args_with_holes(&mut self, allow_holes: bool) -> Res<Vec<ArgRec>> {
         let n = self.count(5)?;
         let mut v = Vec::with_capacity(n);
         for _ in 0..n {
@@ -1912,6 +1928,7 @@ impl<'a> Rd<'a> {
                 3 => ArgRec::Template(self.u32()?, self.u32()?),
                 4 => ArgRec::DepTemplate(self.u32()?, self.u32()?),
                 5 => ArgRec::Pack(self.u32()?),
+                6 if allow_holes && self.u32()? == 0 => ArgRec::Hole,
                 _ => return bad("bad template argument"),
             });
         }

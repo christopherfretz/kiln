@@ -4285,7 +4285,7 @@ impl Parser<'_, '_> {
     /// [dcl.meaning]/1, [expr.prim.id.qual]/3: a splice-scope-specifier
     /// never begins a declarative nested-name-specifier. The declaration
     /// is dropped; the name after the qualifier is parsed for recovery.
-    fn reject_declarative_splice_scope(&mut self, d: &mut Declarator) {
+    pub(crate) fn reject_declarative_splice_scope(&mut self, d: &mut Declarator) {
         if d.ctx != DeclaratorContext::TypeName
             && self.at_splice()
             && let Some(cc) = self.decltype_scope_end(self.pos())
@@ -4832,7 +4832,7 @@ impl Parser<'_, '_> {
     /// `( parameter-declaration-clause )` ([dcl.fct]) and what may follow it.
     /// `ambiguous`: the parentheses could also have been a direct
     /// initializer ([dcl.ambig.res]/1).
-    fn parse_function_suffix(&mut self, d: &mut Declarator, ambiguous: bool) {
+    pub(crate) fn parse_function_suffix(&mut self, d: &mut Declarator, ambiguous: bool) {
         // Only a member declarator whose function suffix applies to the
         // name directly saves its default arguments and noexcept.
         let delayable = d.ctx == DeclaratorContext::Member && d.chunks.is_empty();
