@@ -28,6 +28,7 @@ use kiln_ast::written_refs::{
     SubstOutcome, SubstRef, WrittenRefId, WrittenRefs,
 };
 use kiln_ast::{ArgListId, DeclId, ExprId, RawId};
+use kiln_source::Span;
 use kiln_source::fx::FxHashMap;
 
 use crate::Sema;
@@ -267,6 +268,39 @@ pub(crate) struct RowKeys {
 }
 
 impl Sema<'_, '_> {
+    fn written_key_pattern_region(&self, decl: DeclId) -> Option<DeclId> {
+        let written = WrittenRefs::subst_written_decl(&self.ast, decl);
+        let refs = &self.ast.written_refs;
+        if refs.has_subst_region(written) {
+            Some(written)
+        } else {
+            let first = self.ast.first(written);
+            refs.has_subst_region(first).then_some(first)
+        }
+    }
+
+    /// Counts dependent written lookups in a skipped atom for the census.
+    /// Count only a direct, single-buffer range, so an expansion's source
+    /// spelling cannot turn an unrelated entry into a short-circuited one.
+    pub(crate) fn short_circuited_constraint_lookups(&self, range: Span) -> u32 {
+        let Some(owner) = self.written_key_scope() else { return 0 };
+        let s = &self.key_scopes.scopes[owner.0 as usize];
+        let Some(region) = self.written_key_pattern_region(s.region_decl) else { return 0 };
+        if !range.lo.is_file() || !range.hi.is_file() || self.diags.sm().span_text(range).is_none()
+        {
+            return 0;
+        }
+        let refs = &self.ast.written_refs;
+        let count = refs
+            .subst_region_for(region, SubstKind::Satisfaction)
+            .filter(|(entry, _, _)| {
+                let r = refs.get(*entry).range;
+                range.lo <= r.lo && r.lo <= r.hi && r.hi <= range.hi
+            })
+            .count();
+        u32::try_from(count).unwrap_or(u32::MAX)
+    }
+
     /// Collect the semantic outcomes for the independent key verifier.
     pub fn set_verify_written_substitutions(&mut self, verify: bool) {
         self.key_scopes.completed_substitutions = verify.then(Default::default);
@@ -479,16 +513,8 @@ impl Sema<'_, '_> {
         s: &KeyScope,
         pending_left: usize,
     ) -> (u16, u16, Vec<WrittenRefId>, Vec<WrittenRefId>) {
-        let written = WrittenRefs::subst_written_decl(&self.ast, s.region_decl);
-        let region_key = if self.ast.written_refs.has_subst_region(written) {
-            written
-        } else {
-            let first = self.ast.first(written);
-            if self.ast.written_refs.has_subst_region(first) {
-                first
-            } else {
-                return (SUBST_NO_ACCOUNT, 0, Vec::new(), Vec::new());
-            }
+        let Some(region_key) = self.written_key_pattern_region(s.region_decl) else {
+            return (SUBST_NO_ACCOUNT, 0, Vec::new(), Vec::new());
         };
         // Lazily memoize sorted `R` per `(region_key, kind)`.
         let region_entries =
@@ -1322,6 +1348,10 @@ mod tests {
     use kiln_source::{Loc, Span};
 
     fn with_sema(f: impl FnOnce(&mut Sema<'_, '_>)) {
+        with_diagnostics(|s, _| f(s));
+    }
+
+    fn with_diagnostics(f: impl FnOnce(&mut Sema<'_, '_>, &kiln_diag::MemorySink)) {
         use kiln_ast::Ast;
         use kiln_ast::types::TypeContext;
         use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
@@ -1330,13 +1360,57 @@ mod tests {
 
         use crate::target::{Arch, Target};
         let sm = kiln_source::SourceManager::new();
-        let diags = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let sink = MemorySink::new();
+        let diags = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
         let target = Target::for_arch(Arch::X86_64);
         let ast = Ast::new(Arc::new(Interner::new()), TypeContext::new(target.types.clone()));
         let mut sema = Sema::for_target(ast, &diags, target);
         sema.ast.written_refs.set_on(true);
         sema.ast.written_refs.set_keys_on(true);
-        f(&mut sema);
+        f(&mut sema, &sink);
+    }
+
+    /// WP-4509: semantic completion without a key, or with an invalid root,
+    /// must trigger the independent Satisfaction verification diagnostics.
+    #[test]
+    fn verifies_missing_satisfaction_keys_and_atomic_roots() {
+        use kiln_ast::written_refs::{RootSlot, SubstAccountCommit, SubstDelegation, SubstOutcome};
+        use kiln_diag::DiagId;
+
+        with_diagnostics(|s, sink| {
+            let unit = s.ast.tu;
+            let args = ArgListId::EMPTY;
+            let kind = SubstKind::Satisfaction;
+            s.set_verify_written_substitutions(true);
+            s.note_completed_written_substitution(Some(SubstDelegation {
+                kind,
+                template: unit,
+                args,
+                extra: 0,
+            }));
+            s.report_written_ref_faults();
+            let diagnostics = sink.take();
+            assert_eq!(diagnostics.len(), 1);
+            assert_eq!(diagnostics[0].id, Some(DiagId::drv_verify_written_refs));
+            assert!(diagnostics[0].message.contains("has no Satisfaction key"));
+
+            let key = s.ast.written_refs.commit_subst_with_account(
+                kind,
+                SubstOutcome::Substituted,
+                unit,
+                args,
+                0,
+                &[],
+                &[RootSlot::ty(kiln_ast::QualType::BOOL)],
+                SubstAccountCommit::default(),
+            );
+            assert!(key.is_some());
+            s.report_written_ref_faults();
+            let diagnostics = sink.take();
+            assert_eq!(diagnostics.len(), 1);
+            assert_eq!(diagnostics[0].id, Some(DiagId::drv_verify_written_refs));
+            assert!(diagnostics[0].message.contains("lacks atomic constraint roots"));
+        });
     }
 
     fn entry(sema: &mut Sema<'_, '_>) -> WrittenRefId {

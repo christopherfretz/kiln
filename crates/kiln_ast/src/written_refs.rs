@@ -2259,7 +2259,8 @@ pub struct RootSlot {
     pub tag: RootTag,
     /// The handle's raw id (0 for `NotReached` and `Failed`).
     a: u32,
-    /// Reserved (0).
+    /// For `NotReached`, a count of dependent lookups in a short-circuited
+    /// constraint atom. Zero in the other slots.
     b: u32,
 }
 
@@ -2268,6 +2269,17 @@ impl RootSlot {
     pub const NOT_REACHED: RootSlot = RootSlot { tag: RootTag::NotReached, a: 0, b: 0 };
     /// A slot whose substitution failed.
     pub const FAILED: RootSlot = RootSlot { tag: RootTag::Failed, a: 0, b: 0 };
+
+    /// An atom skipped by constraint short-circuiting, with the number of
+    /// its dependent written lookups whose source ranges can be identified.
+    pub fn short_circuited(lookup_count: u32) -> RootSlot {
+        RootSlot { tag: RootTag::NotReached, a: 0, b: lookup_count }
+    }
+
+    /// A census count for a skipped constraint atom, not a completeness exemption.
+    pub fn short_circuited_lookups(&self) -> u32 {
+        if self.tag == RootTag::NotReached { self.b } else { 0 }
+    }
 
     /// A slot holding argument list `l`.
     pub fn args(l: ArgListId) -> RootSlot {
@@ -2310,7 +2322,7 @@ impl RootSlot {
         RootSlot { tag, a, b: 0 }
     }
 
-    /// The reserved word (0 in every slot kiln writes).
+    /// The raw auxiliary word, zero except for short-circuit census counts.
     pub fn reserved(&self) -> u32 {
         self.b
     }

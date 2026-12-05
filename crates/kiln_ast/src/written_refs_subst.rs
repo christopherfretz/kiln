@@ -1153,6 +1153,11 @@ impl WrittenRefs {
             let foreign = self.subst_foreign(id);
             let misses = self.subst_misses(id);
             let nr = self.subst_not_reached(id);
+            let short_circuited: u64 = self
+                .subst_root(id)
+                .iter()
+                .map(|slot| u64::from(slot.short_circuited_lookups()))
+                .sum();
             let reach_short = self.subst_reach_short(id);
             let rows = self.subst_rows(id);
             let expanded = rows.iter().filter(|r| r.flags & SUBST_EXPANDED != 0).count();
@@ -1198,7 +1203,7 @@ impl WrittenRefs {
             };
             let _ = writeln!(
                 out,
-                "census kind={} rows={} complete={} no_account={} unaccounted={} foreign={} expanded={} not_reached={} misses={} reach_short={} unlinked_alias={} unlinked_sat={} unlinked_default={} silent={} ttp_head={} nttp_type={} reach_short_roles={}",
+                "census kind={} rows={} complete={} no_account={} unaccounted={} foreign={} expanded={} not_reached={} short_circuited={short_circuited} misses={} reach_short={} unlinked_alias={} unlinked_sat={} unlinked_default={} silent={} ttp_head={} nttp_type={} reach_short_roles={}",
                 k.kind.spelling(),
                 rows.len(),
                 u8::from(complete),

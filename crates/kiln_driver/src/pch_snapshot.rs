@@ -498,6 +498,10 @@ pub(crate) const WORKING_DIRECTORY: &str = "working directory";
 const CLOSURE_NUMBERING: &str = "Itanium closure numbering";
 const CLOSURE_NUMBERING_POLICY: &str = "6";
 
+/// The producer's policy for the Satisfaction coverage stored in the AST.
+const SATISFACTION_KEYS: &str = "written-reference satisfaction keys";
+const SATISFACTION_KEY_POLICY: &str = "2";
+
 /// [`identity`] and the search list it describes.
 fn identity_and_list(
     args: &Args,
@@ -510,6 +514,7 @@ fn identity_and_list(
     // WP-4050 and WP-4107 change stored numbers without changing the AST schema.
     // Two builds without a commit in their identity can share the same version.
     add(CLOSURE_NUMBERING, CLOSURE_NUMBERING_POLICY.to_owned());
+    add(SATISFACTION_KEYS, SATISFACTION_KEY_POLICY.to_owned());
     add("kiln build", format!("kiln {} {}", bmi::KILN_VERSION, bmi::kiln_sha()));
     // The job's working directory (spec/driver.md "Working directory").
     add(WORKING_DIRECTORY, args.work_dir.current().unwrap_or_default().display().to_string());

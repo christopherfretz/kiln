@@ -512,7 +512,7 @@ impl Sema<'_, '_> {
     }
 
     fn satisfaction_key(
-        &mut self,
+        &self,
         entity: DeclId,
         levels: &MultiLevelArgs,
         shown: ArgListId,
@@ -524,7 +524,6 @@ impl Sema<'_, '_> {
                 self.kind_of(entity),
                 DeclKind::TranslationUnit | DeclKind::RequiresExprBody
             )
-            || self.inst.concepts.poisoned.iter().any(|&(c, _)| c == entity)
             || self.levels_dependent(levels)
             || self.ast.types.arg_list_flags(shown).contains(TypeFlags::UNEXPANDED_PACK)
         {
@@ -625,7 +624,8 @@ impl Sema<'_, '_> {
                 _ => {}
             }
         }
-        saved.push(RootSlot::NOT_REACHED);
+        let lookups = self.short_circuited_constraint_lookups(self.expr_range(e));
+        saved.push(RootSlot::short_circuited(lookups));
     }
 
     /// Whether atomic constraint `e` is satisfied
@@ -656,13 +656,25 @@ impl Sema<'_, '_> {
             // this: naming a failed parameter, it is not satisfied, rather
             // than substituted with the failed argument (which left it
             // value-dependent; WP-1571).
-            if self.is_concept_id_atom(e)
-                && let Some(ok) = self.sat_concept_id_partial(entity, e, levels, None, recs)
-            {
+            let mut root = RootSlot::FAILED;
+            if let Some(ok) = self.sat_concept_id_partial(
+                entity,
+                e,
+                levels,
+                None,
+                recs,
+                roots.is_some().then_some(&mut root),
+            ) {
+                if let Some(roots) = roots {
+                    roots.push(root);
+                }
                 return ok;
             }
             let level = self.template_param_depth(c);
             if self.used_template_params(e, level).is_none_or(|u| u & mask != 0) {
+                if let Some(roots) = roots {
+                    roots.push(root);
+                }
                 return false;
             }
         }
@@ -709,7 +721,13 @@ impl Sema<'_, '_> {
         let memo = alias_rows && key.is_some() && self.begin_alias_written_memo(entity);
         let mark = (roots.is_some() && key.is_some()).then(|| self.key_scope_mark()).flatten();
         let mut root = RootSlot::FAILED;
-        let ok = self.sat_atom_uncached(entity, e, levels, &mut mine, &mut root);
+        let ok = self.sat_atom_uncached(
+            entity,
+            e,
+            levels,
+            &mut mine,
+            roots.is_some().then_some(&mut root),
+        );
         if let Some(roots) = roots.as_mut() {
             roots.push(root);
         }
@@ -888,7 +906,7 @@ impl Sema<'_, '_> {
         e: ExprId,
         levels: &MultiLevelArgs,
         recs: &mut Vec<SatRecord>,
-        root: &mut RootSlot,
+        root: Option<&mut RootSlot>,
     ) -> bool {
         // An atom diagnosed where it was written (a non-`bool` atom in a
         // requires-clause) is not satisfied, silently.
@@ -915,7 +933,9 @@ impl Sema<'_, '_> {
                     self.emit(d.clone());
                     return false;
                 }
-                if let Some(ok) = self.sat_concept_id_partial(entity, e, levels, Some(loc), recs) {
+                if let Some(ok) =
+                    self.sat_concept_id_partial(entity, e, levels, Some(loc), recs, root)
+                {
                     return ok;
                 }
                 let at = first.as_ref().map_or(loc, Diag::loc);
@@ -965,7 +985,9 @@ impl Sema<'_, '_> {
             return false;
         }
         let c = crate::conv::contextually_convert_to_bool(self, x).unwrap_or(x);
-        *root = RootSlot::expr(c);
+        if let Some(root) = root {
+            *root = RootSlot::expr(c);
+        }
         match self.eval_const(c, EvalContext::new(EvalKind::Constraint, loc)) {
             Ok(v) if self.const_truth(v) == Some(true) => true,
             Ok(_) => {
@@ -1059,6 +1081,7 @@ impl Sema<'_, '_> {
         levels: &MultiLevelArgs,
         loc: Option<Loc>,
         recs: &mut Vec<SatRecord>,
+        root: Option<&mut RootSlot>,
     ) -> Option<bool> {
         use kiln_ast::decl::DeclKind;
         if !self.is_concept_id_atom(e) {
@@ -1146,9 +1169,21 @@ impl Sema<'_, '_> {
         }
         let c_levels = self.prior_levels(c, depth, &args);
         let shown = self.ast.types.arg_list(&args);
+        if let Some(d) = self.satisfaction_key(c, &c_levels, shown) {
+            // Null argument slots identify the failed parameters and cannot
+            // collide with a fully converted mapping's key.
+            self.key_scope_delegate(d.kind, d.template, d.args, d.extra);
+        } else {
+            self.note_key_scope_miss();
+        }
         self.inst.concepts.poisoned.push((c, mask));
         let s = self.satisfy(c, &[ce], &c_levels, shown, at, None);
         self.inst.concepts.poisoned.pop();
+        if let Some(root) = root {
+            // The concept-id did not rebuild as an expression. The
+            // delegated key holds the atoms whose result this node records.
+            *root = RootSlot::expr(self.builder().bool_literal(QualType::BOOL, s.ok, at));
+        }
         if s.ok {
             return Some(true);
         }

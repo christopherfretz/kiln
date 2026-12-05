@@ -4062,6 +4062,97 @@ fn assert_anon_union_module_routes(check_args: &[String]) {
     assert!(result.value.is_some());
 }
 
+/// WP-4509: a partly failed mapping's evidence stays reachable from the
+/// calling key after PCH snapshot restore and declaration-image import.
+#[test]
+fn partial_satisfaction_delegations_survive_pch_and_bmi() {
+    use kiln_ast::names::DeclName;
+    use kiln_ast::types::TemplateArg;
+    use kiln_ast::written_refs::{SubstKind, SubstOutcome};
+    use kiln_driver::front_end::FrontEnd;
+
+    let dir = scratch("wp4509-partial-satisfaction");
+    let body = concat!(
+        include_str!("../../../tests/conformance/written_refs/subst-partial-satisfaction.cpp"),
+        "\ntemplate<class T> concept Short = false && requires { f(mk<T>()); };\n",
+        "static_assert(!Short<n1::A>);\n"
+    );
+    std::fs::write(dir.join("h.h"), body).unwrap();
+    std::fs::write(dir.join("use.cpp"), "").unwrap();
+    std::fs::write(dir.join("m.cppm"), format!("export module M;\nexport {{\n{body}\n}}"))
+        .unwrap();
+    std::fs::write(dir.join("import.cpp"), "import M;\n").unwrap();
+
+    let flags = ["-std=c++20", "-fkiln-written-ref-keys"];
+    let pch = ["-fkiln-pch-snapshot=write", "-x", "c++-header", "h.h", "-o", "h.pch"];
+    let bmi = ["-fkiln-bmi-image", "--precompile", "-x", "c++-module", "m.cppm", "-o", "m.pcm"];
+    for producer in [pch.as_slice(), bmi.as_slice()] {
+        let args = [flags.as_slice(), producer].concat();
+        let out = kiln(&dir, &args);
+        assert_eq!(out.code, 0, "{}", out.stderr);
+    }
+
+    let check = |fe: &FrontEnd<'_, '_>| {
+        let ast = fe.ast;
+        let refs = &ast.written_refs;
+        let named = |decl, name| {
+            ast.decls.get(decl).name() == DeclName::ident(fe.interner.intern(name))
+        };
+        let mut checked = 0;
+        for (key, sat) in refs.subst_keys().filter(|(_, k)| named(k.template, "Mapped")) {
+            assert_eq!(sat.kind, SubstKind::Satisfaction);
+            let satisfied = sat.outcome == SubstOutcome::Substituted;
+            let [root] = refs.subst_root(key) else { panic!("one concept-id slot") };
+            assert_eq!(ast.exprs.bool_value(root.as_expr().unwrap()), satisfied);
+            let mut held = key;
+            for name in ["Bridge", "CP2"] {
+                let [delegation] = refs.subst_delegations(held) else {
+                    panic!("one delegation to {name}");
+                };
+                assert!(named(delegation.template, name));
+                assert!(refs.is_delegation_linked(ast, *delegation));
+                held = refs.subst_delegation_key(*delegation).unwrap();
+                let target = refs.subst_key(held);
+                assert_eq!(target.unaccounted(), Some(0));
+                assert_eq!(ast.types.args(target.args).last(), Some(&TemplateArg::NULL));
+            }
+            let row = refs.subst_rows(held).iter().find(|row| {
+                fe.sm.span_text(refs.get(row.entry).range) == Some("f")
+            });
+            let binding = row.and_then(|row| row.entity).expect("mapped ADL call");
+            let ctx = ast.decls.get(binding).ctx().unwrap();
+            assert!(named(ctx, if satisfied { "n1" } else { "n2" }));
+            checked += 1;
+        }
+        assert_eq!(checked, 2);
+        let (short, _) = refs.subst_keys().find(|(_, k)| named(k.template, "Short")).unwrap();
+        assert_eq!(refs.subst_root(short)[1].short_circuited_lookups(), 2);
+    };
+
+    for (consumer, note) in [
+        (
+            vec!["-fkiln-pch-snapshot=load".to_owned(), "-include-pch".to_owned(),
+                 dir.join("h.pch").display().to_string(), dir.join("use.cpp").display().to_string()],
+            "snapshot matches; restoring it",
+        ),
+        (
+            vec!["-fkiln-bmi-image".to_owned(), format!("-fmodule-file=M={}", dir.join("m.pcm").display()),
+                 dir.join("import.cpp").display().to_string()],
+            "imported 'M' from its declaration image",
+        ),
+    ] {
+        let working_dir = format!("-working-directory={}", dir.display());
+        let args: Vec<String> = flags.into_iter().chain(["-fsyntax-only", "-v", &working_dir])
+            .map(str::to_owned).chain(consumer).collect();
+        let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
+        let out = kiln(&dir, &arg_refs);
+        assert_eq!(out.code, 0, "{}", out.stderr);
+        assert!(out.stderr.contains(note), "{}", out.stderr);
+        let report = run_front_end("kiln++", &args, FrontEndOptions::default(), check).unwrap();
+        assert_eq!((report.errors, report.value), (0, Some(())));
+    }
+}
+
 /// WP-4290: namespace-scope anonymous unions and their `QualStep::AnonRecord`
 /// routes carry identically through BMI declaration images and BMI replay.
 #[test]

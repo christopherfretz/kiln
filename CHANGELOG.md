@@ -8,6 +8,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4509)
+
+- Keep delegated written-reference evidence when only part of a concept-id
+  argument mapping fails. The caller records the result of the delegated
+  check, and the census reports dependent names in skipped constraint arms.
+
 ### Fixed (WP-4483)
 
 - Written-reference keys retain constrained lookup results for each concrete
