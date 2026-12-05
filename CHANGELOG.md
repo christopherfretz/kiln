@@ -8,6 +8,11 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4575, WP-4576)
+
+- Describe attribute copies from explicit specialization matches and the
+  pending no-argument `abi_tag` form in the AST operand-role table.
+
 ### Added (WP-4516, WP-4517)
 
 - The driver exposes `used_but_undefined` and
