@@ -200,7 +200,7 @@ impl Mangler<'_, '_> {
         // is canonical `InjectedClassNameType` in clang, which hits the
         // `default: mangleType(T)` arm of `manglePrefix(QualType)` — emitting
         // `N ... E` for nested names (`NNS0_IT_EE2NTE`) and recording the
-        // `Sub::Injected` candidate (WP-4384).
+        // injected type's substitution candidate (WP-4384).
         if self.injected_template(ty).is_some() {
             self.ty(ty);
             return;
@@ -2180,6 +2180,7 @@ impl Mangler<'_, '_> {
                     return None;
                 };
                 self.symbol(s);
+                self.write_abi_tags(pattern);
                 return Some(false);
             }
             TypeView::Using { .. } => {

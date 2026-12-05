@@ -78,6 +78,24 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   exception specification with their lexical requires-expression body,
   including inside nested lambdas. Preserve Itanium lambda numbering.
 
+### Fixed (WP-4405)
+
+- Match Clang's lambda numbering in class-template enumerator initializers,
+  including a separate stream for scoped enums outside functions at compatibility
+  level 22. Scoped enums in local classes inside templated functions use
+  their class's closure context. In a templated context, Kiln keeps distinct
+  symbols for a generic lambda's local enum closures in each call operator
+  specialization, intentionally differing from Clang 19.
+  Local enums in non-template inline functions share the function's stream
+  at both compatibility levels. This intentionally differs from Clang 22 to
+  avoid closure symbol collisions.
+  Type constraints and concept-ids accept injected class names as template
+  template arguments and preserve their written type for mangling.
+  Unresolved injected names retain their ABI tags.
+- At Clang compatibility level 22, enumerator-initializer lambdas do not
+  trigger the anonymous type's linkage warning. Later class members can
+  still determine the warning and its note.
+
 ### Fixed (WP-4401, WP-4402)
 
 - Reflection layout and alignment propagation for GNU `__attribute__((aligned(N)))`

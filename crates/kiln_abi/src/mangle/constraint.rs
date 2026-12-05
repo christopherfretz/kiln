@@ -12,12 +12,12 @@
 //! they mangle with it: `TL0__` for the first parameter at depth 1, as
 //! clang's `mangleTemplateParameter`.
 
-use super::{Mangler, Structor};
+use super::{Mangler, Structor, Sub};
 use kiln_ast::decl::DeclKind;
 use kiln_ast::expr::{BinaryOp, ExprDeps, ExprKind};
-use kiln_ast::ids::{ArgListId, DeclId, ExprId, TemplateParamListId};
+use kiln_ast::ids::{ArgListId, DeclId, ExprId, QualType, TemplateParamListId};
 use kiln_ast::templates::Requirement;
-use kiln_ast::types::{ArgView, TemplateArg, TemplateName};
+use kiln_ast::types::{ArgView, TemplateArg, TemplateName, TypeView};
 
 impl Mangler<'_, '_> {
     /// The concept and written arguments of type parameter `p`'s
@@ -35,7 +35,12 @@ impl Mangler<'_, '_> {
             return None;
         }
         let concept = DeclId::try_new(x.a())?;
-        let args = ArgListId::try_new(x.b())
+        let args = ast
+            .templates
+            .expr_targs
+            .get(c)
+            .copied()
+            .or_else(|| ArgListId::try_new(x.b()))
             .map(|l| ast.types.args(l).iter().skip(1).map(TemplateArg::view).collect())
             .unwrap_or_default();
         Some((concept, args))
@@ -217,7 +222,10 @@ impl Mangler<'_, '_> {
         }
         let name = super::decl_name(ast, concept);
         self.source_name(&name);
-        let Some(l) = ArgListId::try_new(x.b()) else { return true };
+        let written = ast.templates.expr_targs.get(e).copied();
+        let Some(l) = written.or_else(|| ArgListId::try_new(x.b())) else {
+            return true;
+        };
         let mut flat = Vec::new();
         for a in ast.types.args(l) {
             match a.view() {
@@ -225,8 +233,52 @@ impl Mangler<'_, '_> {
                 v => flat.push(v),
             }
         }
-        self.arg_views(&flat);
+        self.out.push('I');
+        for arg in flat {
+            if let ArgView::Type(ty) = arg
+                && written.is_some()
+                && self.injected_concept_type(ty)
+            {
+                continue;
+            }
+            self.template_arg(arg);
+        }
+        self.out.push('E');
         true
+    }
+
+    /// An injected name written for a template template parameter retains
+    /// its type spelling. In a dependent return type the enclosing class
+    /// may already have been instantiated. In a constraint Clang 22 shares
+    /// the injected type's substitution with a nested name's class prefix.
+    fn injected_concept_type(&mut self, mut ty: QualType) -> bool {
+        let ast = self.ast;
+        let pattern = loop {
+            match ast.types.view(ty.ty()) {
+                TypeView::InjectedClassName { pattern, .. } => break ast.first(pattern),
+                TypeView::Elaborated { .. } | TypeView::Paren(_) => {
+                    ty = ast.types.desugar_once(ty);
+                }
+                _ => return false,
+            }
+        };
+        if self.real_depth {
+            return !self.anon.compat19 && self.try_sub(Sub::Decl(pattern));
+        }
+        let Some(template) = ast.described_template(pattern).map(|t| ast.first(t)) else {
+            return false;
+        };
+        let mut scope = self.encoding_stack.last().copied();
+        while let Some(d) = scope {
+            if self.spec_of(d).is_some_and(|(t, _)| ast.first(t) == template)
+                && let Some(ty) = ast.decls.get(d).ty()
+            {
+                self.ty(ty);
+                return true;
+            }
+            scope = self.parent(d);
+        }
+        false
     }
 
     /// A fold-expression: `fl`/`fr` (unary) or `fL`/`fR` (binary), the
@@ -267,7 +319,7 @@ impl Mangler<'_, '_> {
             self.out.push_str("rQ");
             self.fn_depth = (saved_fn.0 + 1, false);
             for p in params {
-                let q = ast.decls.get(p).ty().unwrap_or(kiln_ast::ids::QualType::INT);
+                let q = ast.decls.get(p).ty().unwrap_or(QualType::INT);
                 self.ty(self.param_type(q));
             }
             self.out.push('_');

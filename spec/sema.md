@@ -2908,8 +2908,10 @@ argument deduction not allowed in function prototype"); the ids
     member initializer, member declaration, friend declaration, or lambda
     expression (closure `CXXRecord`s are checked despite `DeclFlags::IMPLICIT`;
     under `-fclang-compat=19`, member `Enum` definitions are also walked for
-    closures in enumerator initializers, matching clang 19's `DeclContext`
-    placement, whereas clang 22 leaves them inside `EnumDecl` and is silent).
+    closures in enumerator initializers). At Clang compatibility level 22,
+    the scan skips closures whose written owner is the enumeration, even when
+    the closure uses the enclosing class as its mangling context. Lambdas
+    in an enum's underlying type remain visible to the scan.
     Reports `anonymous non-C-compatible type given name for linkage purposes
     by {typedef|alias} declaration; add a tag name here` with an insertion
     fix-it after the class-key, followed by `type is not C-compatible due to
