@@ -1636,6 +1636,81 @@ fn satisfaction_keys_hold_concrete_bindings_and_outcomes() {
     assert!(refs.specs().all(|(_, row)| !row.was_unkeyed(SpecUnkeyedKind::Satisfaction)), "{dump}");
 }
 
+/// [temp.alias]/2, WP-4482. The keyed root keeps the alias's own
+/// decltype expression and resolves it with canonical arguments.
+#[test]
+fn alias_key_root_uses_canonical_arguments_and_keeps_pattern_sugar() {
+    use kiln_ast::types::{PrintOptions, TypeView, print_type};
+    use kiln_ast::written_refs::SubstKind;
+
+    for compat in [19, 22] {
+        for arguments in ["R<Sugar> spelled; R<int> plain;", "R<int> plain; R<Sugar> spelled;"] {
+            let src = format!(
+                "typedef int Sugar; int f(int*); \
+                 template<class T> using R = T (*)(decltype(f(static_cast<T*>(nullptr)))); {arguments}"
+            );
+            with_keys_in_compat(&src, compat, |ast, _sm| {
+                let refs = &ast.written_refs;
+                let mut aliases = refs.subst_keys().filter(|(_, k)| k.kind == SubstKind::Alias);
+                let (id, key) = aliases.next().expect("one Alias key");
+                assert!(aliases.next().is_none());
+                assert_eq!(key.unaccounted(), Some(0));
+                let ty_string = |ty| print_type(&ast.types, ast, ty, PrintOptions::default());
+                let replacement = |ty: kiln_ast::QualType| {
+                    let TypeView::Pointer(inner) = ast.types.view(ty.ty()) else {
+                        panic!("a function pointer: {}", ty_string(ty));
+                    };
+                    let raw_function = ast.types.desugar_top(inner);
+                    let proto = ast.types.proto_of(raw_function.ty()).expect("the prototype");
+                    let TypeView::SubstTemplateTypeParm { replacement, .. } =
+                        ast.types.view(proto.ret().ty())
+                    else {
+                        panic!("a substituted return type: {}", ty_string(ty));
+                    };
+                    replacement
+                };
+                let [slot] = refs.subst_root(id) else { panic!("one Alias root slot") };
+                let root = slot.as_type().expect("a Type root");
+                let spelling = ty_string(root);
+                assert!(spelling.contains("decltype"), "the pattern's decltype: {spelling}");
+                assert!(spelling.contains("int"), "compat={compat} {arguments}: {spelling}");
+                assert_eq!(
+                    replacement(root),
+                    kiln_ast::QualType::unqual(kiln_ast::TypeId::INT),
+                    "canonical root argument: compat={compat} {arguments}"
+                );
+
+                let spelled = ast
+                    .decls
+                    .ids()
+                    .find(|&d| {
+                        ast.decls
+                            .get(d)
+                            .name()
+                            .as_ident()
+                            .is_some_and(|name| ast.symbols().as_str(name) == "spelled")
+                    })
+                    .expect("declared variable");
+                let use_ty = ast.decls.get(spelled).ty().unwrap();
+                let TypeView::TemplateSpecialization { underlying: Some(underlying), .. } =
+                    ast.types.view(use_ty.ty())
+                else {
+                    panic!("ordinary alias type: {}", ty_string(use_ty));
+                };
+                assert!(ty_string(use_ty).contains("Sugar"), "the written template argument");
+                assert_eq!(
+                    matches!(
+                        ast.types.view(replacement(underlying).ty()),
+                        TypeView::Typedef { .. }
+                    ),
+                    compat >= 22,
+                    "ordinary alias argument: compat={compat} {arguments}"
+                );
+            });
+        }
+    }
+}
+
 /// Concrete aliases first reached during function constraint substitution
 /// record their own lookups, including in a dependent function context.
 #[test]
@@ -1757,12 +1832,25 @@ static_assert(PA<S1>::v == 1);\n";
 /// Parses `src` with the table and the substitution keys on (the source
 /// compiles) and hands the AST and the source manager to `check`.
 fn with_keys(src: &str, check: impl FnOnce(&kiln_ast::Ast, &SourceManager)) {
+    with_keys_in_compat(src, ParseOptions::default().clang_compat, check);
+}
+
+fn with_keys_in_compat(
+    src: &str,
+    clang_compat: u32,
+    check: impl FnOnce(&kiln_ast::Ast, &SourceManager),
+) {
     let sm = SourceManager::new();
     let file = sm.add_virtual("t.cpp", src.to_owned()).expect("location space");
     let interner = Arc::new(Interner::new());
-    let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
-    let opts =
-        ParseOptions { written_refs: true, written_ref_keys: true, ..ParseOptions::default() };
+    let diag = DiagOptions { clang_compat, ..DiagOptions::default() };
+    let engine = DiagEngine::new(&sm, &diag, MemorySink::new());
+    let opts = ParseOptions {
+        written_refs: true,
+        written_ref_keys: true,
+        clang_compat,
+        ..ParseOptions::default()
+    };
     let target = Target::for_arch(Arch::X86_64);
     let tu = parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
     assert_eq!(engine.error_count(), 0, "the source compiles");

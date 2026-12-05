@@ -10435,7 +10435,7 @@ of its slots is fixed by the key's pattern:
 | kind | slots |
 |---|---|
 | `PartialMatch` | one `Args` slot per written argument of the partial specialization, in order: a written pack group element by element; a pack expansion's slot holds its elements in order, possibly none; a bare non-type template parameter's slot holds the deduced value; any other argument's slot holds the argument as substituted |
-| `Alias` | one `Type` slot holding the substituted aliased type (§18.14.1) |
+| `Alias` | one `Type` slot holding the aliased type substituted with canonical arguments in every Clang compatibility mode (§18.14.1, WP-4482) |
 | `DefaultArg` | one `Args` slot holding the substituted and converted argument (WP-4465) |
 | `Satisfaction` | one `Expr` slot per atomic constraint in checking order, `Failed` when its substitution fails, or `NotReached` when short-circuited |
 
@@ -10449,6 +10449,9 @@ a valid declaration, reachable from the root. A root is built from the
 canonical deduced arguments, so it holds nothing of how any use spelled
 its arguments; it keeps the partial specialization's own sugar (an alias
 template-id with its written arguments, a `decltype` with its operand).
+An alias root likewise keeps types and expressions written in the alias's
+type-id. The ordinary alias specialization retains the argument sugar of
+its compatibility mode.
 The root of a key is that of its first completed run (§18.14.3).
 
 #### 18.14.11 Completeness account (WP-4245)
@@ -10497,8 +10500,12 @@ Over-reporting is acceptable; under-reporting is a defect.
     specialization identity (`alias_template_type`, `default_template_arg_in`,
     `check_concept` / `check_constraints`, and `partial_constraints_ok`) record
     explicit `SubstDelegation` records persisted on the key
-    (`WrittenRefs::subst_delegations(K)`), joined by record rather than
-    inference. `WrittenRefs::subst_delegation_key(d)` finds the committed
+    (`WrittenRefs::subst_delegations(K)`). A live recording scope keeps
+    the first encounter of each identity. PCH and BMI preserve that record
+    order. The order depends on the substitution's traversal, so readers
+    use identities for the join. BMI import can remap distinct records to
+    the same identity, so an identity can repeat in an imported key (WP-4482).
+    `WrittenRefs::subst_delegation_key(d)` finds the committed
     target. A delegation with a committed target key is linked when that key
     has a numeric account. With no target key, a delegation is
     linked when its target's recorded region is provably trivial

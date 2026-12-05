@@ -301,6 +301,9 @@ impl WrittenRefs {
     }
 
     /// The explicit delegation records persisted on key `id` (WP-4245 D1a).
+    /// Live records keep the first encounter of each identity in the
+    /// substitution's traversal order. BMI remapping can make distinct
+    /// records identify the same target (§18.14.11).
     pub fn subst_delegations(&self, id: SubstKeyId) -> &[SubstDelegation] {
         let (start, len) = self.subst.delegation_spans[id.index()];
         let lo = start as usize;
