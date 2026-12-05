@@ -10123,7 +10123,8 @@ list, expression or type in range and its unused payload 0). There is
 no "keys without roots" state: a key is carried with its rows and its
 root, or not at all. A consumer without keys drops what was carried;
 a consumer with keys continues the prefix's keys (their ids kept, the
-main file's appended).
+main file's appended). WP-4246 advances the snapshot format so a prefix
+with earlier partial match roots is replayed with the NTTP type slots.
 
 **Module images.** The `refs` section (spec/modules.md §11.11) carries
 `keys_on`, the keys (kind, outcome, template record, arguments,
