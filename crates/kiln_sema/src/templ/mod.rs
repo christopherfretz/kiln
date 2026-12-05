@@ -2708,6 +2708,26 @@ impl Sema<'_, '_> {
         let _ = self.ast.templates.trailing_requires.insert(f, r);
     }
 
+    /// A function of a class template can have a trailing constraint
+    /// without introducing its own template head. In that case the function
+    /// owns the constraint region used by its instantiated satisfaction keys.
+    pub(crate) fn act_on_written_trailing_requires(&mut self, f: DeclId, d: &crate::Declarator) {
+        use kiln_ast::written_refs::{RegionPart, RegionSpan};
+
+        let Some(r) = d.trailing_requires else { return };
+        self.act_on_trailing_requires(f, r);
+        if self.templ.cur.is_none()
+            && self.inst.stack.is_empty()
+            && self.ast.decls.function(f).is_some()
+            && let Some((lo, hi)) = d.trailing_requires_refs
+        {
+            self.ast.written_refs.set_subst_region(
+                f,
+                &[RegionSpan { lo, hi, part: RegionPart::Constraint, index: 0 }],
+            );
+        }
+    }
+
     /// The default argument recorded for template parameter `p`.
     pub fn template_default(&self, p: DeclId) -> Option<TemplateArg> {
         self.ast

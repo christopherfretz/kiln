@@ -8,6 +8,15 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4529)
+
+- Written-reference satisfaction keys account for trailing requires-clauses
+  on non-template functions of class templates, including constrained
+  constructors and hidden friends.
+- Constraint completeness checks now require evidence for would-be-dependent
+  references such as `ok` in `requires (ok)`. A definition-time binding can
+  still depend on lookup during instantiation.
+
 ### Added (WP-3872)
 
 - Query C++ qualified declarator-ids in a finished `kiln_driver::FrontEnd`.

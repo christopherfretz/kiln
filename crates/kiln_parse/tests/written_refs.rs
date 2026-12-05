@@ -1636,6 +1636,84 @@ fn satisfaction_keys_hold_concrete_bindings_and_outcomes() {
     assert!(refs.specs().all(|(_, row)| !row.was_unkeyed(SpecUnkeyedKind::Satisfaction)), "{dump}");
 }
 
+#[test]
+fn non_template_constraints_have_satisfaction_regions() {
+    use kiln_ast::written_refs::{RegionPart, SubstKind, SubstOutcome};
+
+    let src =
+        include_str!("../../../tests/conformance/written_refs/non-template-constraint-regions.cpp");
+    let (ast, sm, dump) = parse_written_refs_keys_parity("non-template-constraints.cpp", src);
+    let refs = &ast.written_refs;
+    let mut outcomes = [0; 3];
+    let mut callers = 0;
+    for (id, key) in refs.subst_keys().filter(|(_, key)| key.kind == SubstKind::Satisfaction) {
+        if ast.decls.function(key.template).is_some() {
+            let written = refs.subst_region_decl(&ast, id);
+            let clause_line = line_col(&sm, ast.decls.get(written).loc()).0;
+            assert!((7..=9).contains(&clause_line), "{dump}");
+            let [(entry, part, _)] = refs.subst_region(&ast, id).collect::<Vec<_>>()[..] else {
+                panic!("missing or non-local function constraint region: {dump}");
+            };
+            assert_eq!(part, RegionPart::Constraint);
+            assert_eq!(sm.span_text(refs.get(entry).range), Some("Q"));
+            assert_eq!(line_col(&sm, refs.get(entry).range.lo).0, clause_line);
+            assert_eq!(refs.subst_rows(id)[0].entry, entry);
+            match (key.outcome, key.unaccounted()) {
+                (SubstOutcome::Substituted, Some(0)) => outcomes[0] += 1,
+                (SubstOutcome::Unsatisfied, Some(0)) => outcomes[1] += 1,
+                (SubstOutcome::Unsatisfied, Some(1)) => outcomes[2] += 1,
+                other => panic!("unexpected function constraint account {other:?}: {dump}"),
+            }
+        } else if let [edge] = refs.subst_delegations(id) {
+            let target = refs.subst_delegation_key(*edge).expect("function constraint key");
+            assert!(ast.decls.function(refs.subst_key(target).template).is_some(), "{dump}");
+            assert!(refs.is_delegation_linked(&ast, *edge), "{dump}");
+            assert_eq!(key.unaccounted(), Some(0), "{dump}");
+            callers += 1;
+        }
+    }
+    assert_eq!(outcomes, [3, 3, 3], "{dump}");
+    assert_eq!(callers, 6, "{dump}");
+}
+
+#[test]
+fn indirect_member_constraints_keep_their_missing_lookup_on_linked_keys() {
+    use kiln_ast::written_refs::{RegionPart, SubstKind, SubstOutcome};
+
+    let pattern = include_str!(
+        "../../../tests/conformance/written_refs/Inputs/non-template-constraint-indirect.h"
+    );
+    for (prefix, outcome) in
+        [("", SubstOutcome::Unsatisfied), ("#define PROOF\n", SubstOutcome::Substituted)]
+    {
+        let src = format!("{prefix}{pattern}");
+        let (ast, sm, dump) =
+            parse_written_refs_keys_parity("indirect-member-constraints.cpp", &src);
+        let refs = &ast.written_refs;
+        let mut checked = 0;
+        for (id, key) in refs.subst_keys().filter(|(_, key)| key.kind == SubstKind::Satisfaction) {
+            for &edge in refs.subst_delegations(id) {
+                let Some(target) = refs.subst_delegation_key(edge) else { continue };
+                for (entry, part, _) in refs.subst_region(&ast, target) {
+                    let written = refs.get(entry);
+                    if !written.would_be_dependent() {
+                        continue;
+                    }
+                    assert_eq!(part, RegionPart::Constraint, "{dump}");
+                    assert_eq!(sm.span_text(written.range), Some("ok"), "{dump}");
+                    assert!(refs.is_delegation_linked(&ast, edge), "{dump}");
+                    assert!(!refs.is_delegation_trivial(&ast, edge), "{dump}");
+                    assert_eq!(key.unaccounted(), Some(0), "{dump}");
+                    assert_eq!(refs.subst_key(target).unaccounted(), Some(1), "{dump}");
+                    assert_eq!(refs.subst_key(target).outcome, outcome, "{dump}");
+                    checked += 1;
+                }
+            }
+        }
+        assert_eq!(checked, 4, "{dump}");
+    }
+}
+
 /// [temp.alias]/2, WP-4482. The keyed root keeps the alias's own
 /// decltype expression and resolves it with canonical arguments.
 #[test]
