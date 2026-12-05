@@ -1850,7 +1850,10 @@ fn accepted_dependent_values_keep_partial_and_default_misses() {
                             continue;
                         };
                         match (key.kind, ast.symbols().as_str(name)) {
-                            (SubstKind::PartialMatch, "P") => {
+                            (
+                                SubstKind::PartialMatch,
+                                "P" | "Member" | "TypeSource" | "ValueSource",
+                            ) => {
                                 assert!(accepted);
                                 assert_eq!(key.unaccounted(), Some(1));
                                 assert_eq!(refs.subst_misses(id), 1);
@@ -1864,7 +1867,8 @@ fn accepted_dependent_values_keep_partial_and_default_misses() {
                             }
                             (
                                 SubstKind::Satisfaction,
-                                "Partial" | "DeducedDefault" | "EvaluatedDefault",
+                                "Partial" | "DeducedDefault" | "EvaluatedDefault" | "MemberPartial"
+                                | "TypeFromPartial" | "ValueFromPartial",
                             ) => {
                                 assert_eq!(key.outcome, outcome, "{name:?}");
                                 if accepted {
@@ -1885,7 +1889,7 @@ fn accepted_dependent_values_keep_partial_and_default_misses() {
                                 assert_eq!(refs.subst_misses(default), 1);
                                 caller_checks += 1;
                             }
-                            (SubstKind::Satisfaction, "Explicit" | "Stable") => {
+                            (SubstKind::Satisfaction, "Explicit" | "Stable" | "StableMember") => {
                                 assert_eq!(key.outcome, SubstOutcome::Substituted);
                                 assert_eq!(key.unaccounted(), Some(0), "{name:?}");
                                 assert_eq!(refs.subst_misses(id), 0, "{name:?}");
@@ -1894,17 +1898,14 @@ fn accepted_dependent_values_keep_partial_and_default_misses() {
                             _ => {}
                         }
                     }
-                    assert_eq!(accepted_matches, usize::from(accepted));
+                    assert_eq!(accepted_matches, 4 * usize::from(accepted));
                     assert_eq!(dependent_defaults, 1);
-                    assert_eq!(caller_checks, 6);
+                    assert_eq!(caller_checks, 10);
                 });
             }
         }
     }
 }
-
-/// [temp.alias]/2, WP-4482. The keyed root keeps the alias's own
-/// decltype expression and resolves it with canonical arguments.
 
 #[test]
 fn dependent_construction_misses_are_reachable_from_callers() {

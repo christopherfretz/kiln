@@ -28,7 +28,7 @@ use kiln_ast::written_refs::{
     OuterBoundEntry, PatternNode, QualLink, REF_DEPENDENT, REF_UNRESOLVED, RootSlot, SPEC_BUILTIN,
     SPEC_DEAD, SUBST_DEPENDENT, SUBST_EXPANDED, SUBST_NO_ACCOUNT, SUBST_UNACCOUNTED_MAX, ScopeRef,
     SpecMiss, SpecUnkeyedKind, SubstAccountCommit, SubstDelegation, SubstKeyId, SubstKind,
-    SubstOutcome, SubstRef, Unrecorded, WrittenRefId, WrittenRefs,
+    SubstOutcome, SubstRef, WrittenRefId, WrittenRefs,
 };
 use kiln_ast::{ArgListId, DeclId, ExprId, RawId};
 use kiln_source::Span;
@@ -510,7 +510,11 @@ impl Sema<'_, '_> {
                     }
                 }
                 if s.misses == 0
-                    && s.rows.iter().any(|row| self.binding_uses_incomplete_partial(row))
+                    && s.rows.iter().any(|row| {
+                        row.entity.is_some_and(|d| {
+                            self.binding_uses_incomplete_partial(d, row.naming_class)
+                        })
+                    })
                 {
                     s.misses = 1;
                 }
@@ -563,49 +567,53 @@ impl Sema<'_, '_> {
             || naming_class.is_some_and(|class| self.lookup_may_need_dependent_base(class, entity))
     }
 
-    fn binding_uses_incomplete_partial(&self, row: &SubstRef) -> bool {
-        row.entity.is_some_and(|entity| {
-            self.accepted_partial_has_miss(entity)
-                || self
-                    .decl_class_owner(entity)
-                    .is_some_and(|owner| self.accepted_partial_has_miss(owner))
-                || row.naming_class.is_some_and(|class| self.accepted_partial_has_miss(class))
-        })
+    fn binding_uses_incomplete_partial(
+        &self,
+        entity: DeclId,
+        naming_class: Option<DeclId>,
+    ) -> bool {
+        self.accepted_partial_has_miss(entity)
+            || self
+                .decl_class_owner(entity)
+                .is_some_and(|owner| self.accepted_partial_has_miss(owner))
+            || naming_class.is_some_and(|class| self.accepted_partial_has_miss(class))
     }
 
     /// Reads the account of the exact selected partial, including when the
     /// specialization was formed before the caller started recording.
     fn accepted_partial_has_miss(&self, spec: DeclId) -> bool {
-        let Some((_, info)) = self.ast.spec_info(spec) else { return false };
+        let ast = &self.ast;
+        let Some((_, info)) = ast.spec_info(spec) else { return false };
         if info.from_args.is_none() {
             return false;
         }
-        let refs = &self.ast.written_refs;
-        if let Some(key) = refs.subst_key_of(
-            SubstKind::PartialMatch,
-            self.ast.first(info.from),
-            self.ast.types.canonical_args(info.args),
-            0,
-        ) {
-            return refs.subst_misses(key) != 0;
-        }
-        let at = if info.point_of_instantiation.is_valid() {
-            info.point_of_instantiation
+        let from = ast.first(info.from);
+        let template = ast.first(info.template);
+        let matched = if ast
+            .partial_spec_info(from)
+            .is_some_and(|(_, partial)| ast.first(partial.template) == template)
+        {
+            Some(from)
         } else {
-            self.ast.decls.get(spec).loc()
-        };
-        let sm = self.diags.sm();
-        sm.offset_of(sm.expansion_loc(at)).is_some_and(|(file, _)| {
-            refs.unrecorded().iter().any(|source| match source {
-                Unrecorded::Prefix { files } | Unrecorded::PrefixKeys { files } => {
-                    file.index() < *files as usize
-                }
-                Unrecorded::Module { files, .. } | Unrecorded::ModuleKeys { files, .. } => {
-                    files.contains(&file)
-                }
-                Unrecorded::ModuleKeysLeftOut { .. } => false,
+            // Class instantiation stores the written pattern's definition
+            // for its body substitution. Partial matching opens its key on
+            // the partial belonging to the instantiated member template.
+            ast.templates.partials_of(template).iter().find_map(|&candidate| {
+                let partial = ast.first(ast.templates.partial(candidate)?.partial);
+                let pattern = ast.templates.instantiated_from_map(partial)?;
+                (ast.first(pattern) == from).then_some(partial)
             })
-        })
+        };
+        let refs = &ast.written_refs;
+        let key = matched.and_then(|partial| {
+            refs.subst_key_of(
+                SubstKind::PartialMatch,
+                partial,
+                ast.types.canonical_args(info.args),
+                0,
+            )
+        });
+        key.is_none_or(|key| refs.subst_misses(key) != 0)
     }
 
     pub(crate) fn begin_deduced_default_attempt(&mut self) -> bool {
@@ -670,9 +678,10 @@ impl Sema<'_, '_> {
         if self.ast.written_refs.specs_raw_since(mark as usize).iter().any(|row| {
             row.flags & SPEC_DEAD == 0
                 && self.ast.first(row.spec) == template
-                && row
-                    .entity
-                    .is_some_and(|d| self.binding_may_need_other_lookup(d, row.naming_class))
+                && row.entity.is_some_and(|d| {
+                    self.binding_may_need_other_lookup(d, row.naming_class)
+                        || self.binding_uses_incomplete_partial(d, row.naming_class)
+                })
         }) {
             self.key_scopes.scopes[index].misses = 1;
         }

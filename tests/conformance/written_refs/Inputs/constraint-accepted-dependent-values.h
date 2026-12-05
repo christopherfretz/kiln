@@ -43,3 +43,37 @@ static_assert(!Partial<N::X> && !DeducedDefault<N::X>);
 static_assert(!EvaluatedDefault<N::X> && !ClassDefault<N::X>);
 #endif
 static_assert(Explicit<N::X> && Stable<N::X>);
+
+template<class A> struct Owner {
+  template<class T, class = Bv<true>> struct Member { static constexpr bool value = false; };
+  template<class T> struct Member<T, Bv<Tr<T>::value>> { static constexpr bool value = true; };
+  template<class T, class = Bv<true>> struct FixedMember;
+  template<class T> struct FixedMember<T, Bv<true>> { static constexpr bool value = true; };
+};
+template<class T, class = Bv<true>> struct TypeSource {};
+template<class T> struct TypeSource<T, Bv<Tr<T>::value>> { using type = void; };
+template<class T, class = Bv<true>> struct ValueSource { static constexpr bool value = false; };
+template<class T> struct ValueSource<T, Bv<Tr<T>::value>> { static constexpr bool value = true; };
+template<class T, class = typename TypeSource<T>::type> int from_type(T);
+template<class T, class = typename en<ValueSource<T>::value>::type> int from_value(T);
+
+#ifdef WARM
+constexpr bool earlier_member = Owner<int>::Member<N::X>::value;
+constexpr bool earlier_fixed_member = Owner<int>::FixedMember<N::X>::value;
+#ifdef PROOF
+using EarlierType = decltype(from_type(N::X{}));
+using EarlierValue = decltype(from_value(N::X{}));
+#endif
+#endif
+
+template<class U> concept MemberPartial = Owner<int>::template Member<U>::value;
+template<class U> concept TypeFromPartial = requires(U u) { from_type(u); };
+template<class U> concept ValueFromPartial = requires(U u) { from_value(u); };
+template<class U> concept StableMember = Owner<int>::template FixedMember<U>::value;
+
+#ifdef PROOF
+static_assert(MemberPartial<N::X> && TypeFromPartial<N::X> && ValueFromPartial<N::X>);
+#else
+static_assert(!MemberPartial<N::X> && !TypeFromPartial<N::X> && !ValueFromPartial<N::X>);
+#endif
+static_assert(StableMember<N::X>);

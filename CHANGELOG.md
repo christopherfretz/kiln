@@ -12,7 +12,9 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 - Include dependent value lookups in accepted partial matches and defaults.
   Carry misses from accepted matches and deduction defaults into the
-  caller's completeness account.
+  caller's completeness account, including when a function default reads
+  a type or value from an accepted partial and when that partial is a
+  member template.
 
 ### Fixed (WP-4635)
 

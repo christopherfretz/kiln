@@ -10648,13 +10648,17 @@ Over-reporting is acceptable; under-reporting is a defect.
   outside this check (WP-4641).
   A committed PartialMatch or DefaultArg key also accounts for these
   dependent value uses. A key that binds a name supplied by an accepted
-  partial with a miss records a miss of its own. It consults the selected
-  specialization's arguments and pattern even when the specialization
-  was already formed. A selected partial from an unrecorded prefix or
-  module also leaves a miss when its match key is unavailable. An
-  accepted deduced default can read a value outside the caller's key.
-  Its recorded bindings, missed occurrences and evaluated calls can
-  contribute a miss to the caller when deduction succeeds (WP-4636).
+  partial with a miss records a miss of its own. It looks up the actual
+  matched partial and the specialization's canonical arguments, including
+  the partial substituted into an instantiated member template. The same
+  check applies when the specialization was formed earlier. An unavailable
+  match key contributes a miss. When a deduced default is accepted, its
+  recorded bindings to these partials, other dependent value bindings,
+  missed occurrences and evaluated calls can contribute a miss to the
+  caller before the default's rows are rekeyed (WP-4636).
+  Accepted-side evidence through a substituted function return type, an
+  alias-template key or a typedef that depends on a partial's value is
+  covered separately by WP-4649.
   A variable template-id with a definition-time binding can have no
   dependent row, as in `flag<T>` in a constraint. Its initializer's
   evidence is a separate accounting gap (WP-4629).

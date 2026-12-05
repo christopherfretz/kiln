@@ -97,16 +97,108 @@ constraint-accepted-dependent-values.h:45:15-45:23  concept  'Explicit' -> Expli
 constraint-accepted-dependent-values.h:45:40-45:41  nns  'N' -> N@constraint-accepted-dependent-values.h:1:11 in=static_assert@constraint-accepted-dependent-values.h:45:1 routes=ord(::->N@constraint-accepted-dependent-values.h:16:11)
 constraint-accepted-dependent-values.h:45:43-45:44  type  'X' -> N::X@constraint-accepted-dependent-values.h:1:22 q=constraint-accepted-dependent-values.h:45:40 in=static_assert@constraint-accepted-dependent-values.h:45:1 routes=qual(N@constraint-accepted-dependent-values.h:1:11->N::X@constraint-accepted-dependent-values.h:1:22)
 constraint-accepted-dependent-values.h:45:33-45:39  concept  'Stable' -> Stable@constraint-accepted-dependent-values.h:36:27 in=static_assert@constraint-accepted-dependent-values.h:45:1
+constraint-accepted-dependent-values.h:48:29-48:31  template  'Bv' -> Bv@constraint-accepted-dependent-values.h:5:25 in=Owner::Member@constraint-accepted-dependent-values.h:48:46
+constraint-accepted-dependent-values.h:49:35-49:36  type  'T' -> T@constraint-accepted-dependent-values.h:49:18 in=Owner::Member@constraint-accepted-dependent-values.h:49:28
+constraint-accepted-dependent-values.h:49:44-49:45  type  'T' -> T@constraint-accepted-dependent-values.h:49:18 in=Owner::Member@constraint-accepted-dependent-values.h:49:28
+constraint-accepted-dependent-values.h:49:41-49:43  nns  'Tr' -> Tr@constraint-accepted-dependent-values.h:3:26 in=Owner::Member@constraint-accepted-dependent-values.h:49:28
+constraint-accepted-dependent-values.h:49:48-49:53  expr  'value' -> (dependent) q=constraint-accepted-dependent-values.h:49:41 in=Owner::Member@constraint-accepted-dependent-values.h:49:28
+constraint-accepted-dependent-values.h:49:48-49:53  expr  'value' -> Tr<N::X>::value@constraint-accepted-dependent-values.h:3:53 key=partial:Owner<int>::Member@constraint-accepted-dependent-values.h:49:28<N::X, Bv<true>>
+constraint-accepted-dependent-values.h:49:38-49:40  template  'Bv' -> Bv@constraint-accepted-dependent-values.h:5:25 in=Owner::Member@constraint-accepted-dependent-values.h:49:28
+constraint-accepted-dependent-values.h:49:28-49:34  spec-target  'Member' -> Owner::Member@constraint-accepted-dependent-values.h:48:46 in=Owner::Member@constraint-accepted-dependent-values.h:49:28
+constraint-accepted-dependent-values.h:50:29-50:31  template  'Bv' -> Bv@constraint-accepted-dependent-values.h:5:25 in=Owner::FixedMember@constraint-accepted-dependent-values.h:50:46
+constraint-accepted-dependent-values.h:51:40-51:41  type  'T' -> T@constraint-accepted-dependent-values.h:51:18 in=Owner::FixedMember@constraint-accepted-dependent-values.h:51:28
+constraint-accepted-dependent-values.h:51:43-51:45  template  'Bv' -> Bv@constraint-accepted-dependent-values.h:5:25 in=Owner::FixedMember@constraint-accepted-dependent-values.h:51:28
+constraint-accepted-dependent-values.h:51:28-51:39  spec-target  'FixedMember' -> Owner::FixedMember@constraint-accepted-dependent-values.h:50:46 in=Owner::FixedMember@constraint-accepted-dependent-values.h:51:28
+constraint-accepted-dependent-values.h:53:27-53:29  template  'Bv' -> Bv@constraint-accepted-dependent-values.h:5:25 in=TypeSource@constraint-accepted-dependent-values.h:53:44
+constraint-accepted-dependent-values.h:54:37-54:38  type  'T' -> T@constraint-accepted-dependent-values.h:54:16 in=TypeSource@constraint-accepted-dependent-values.h:54:26
+constraint-accepted-dependent-values.h:54:46-54:47  type  'T' -> T@constraint-accepted-dependent-values.h:54:16 in=TypeSource@constraint-accepted-dependent-values.h:54:26
+constraint-accepted-dependent-values.h:54:43-54:45  nns  'Tr' -> Tr@constraint-accepted-dependent-values.h:3:26 in=TypeSource@constraint-accepted-dependent-values.h:54:26
+constraint-accepted-dependent-values.h:54:50-54:55  expr  'value' -> (dependent) q=constraint-accepted-dependent-values.h:54:43 in=TypeSource@constraint-accepted-dependent-values.h:54:26
+constraint-accepted-dependent-values.h:54:50-54:55  expr  'value' -> Tr<N::X>::value@constraint-accepted-dependent-values.h:3:53 key=partial:TypeSource@constraint-accepted-dependent-values.h:54:26<N::X, Bv<true>>
+constraint-accepted-dependent-values.h:54:40-54:42  template  'Bv' -> Bv@constraint-accepted-dependent-values.h:5:25 in=TypeSource@constraint-accepted-dependent-values.h:54:26
+constraint-accepted-dependent-values.h:54:26-54:36  spec-target  'TypeSource' -> TypeSource@constraint-accepted-dependent-values.h:53:44 in=TypeSource@constraint-accepted-dependent-values.h:54:26
+constraint-accepted-dependent-values.h:55:27-55:29  template  'Bv' -> Bv@constraint-accepted-dependent-values.h:5:25 in=ValueSource@constraint-accepted-dependent-values.h:55:44
+constraint-accepted-dependent-values.h:56:38-56:39  type  'T' -> T@constraint-accepted-dependent-values.h:56:16 in=ValueSource@constraint-accepted-dependent-values.h:56:26
+constraint-accepted-dependent-values.h:56:47-56:48  type  'T' -> T@constraint-accepted-dependent-values.h:56:16 in=ValueSource@constraint-accepted-dependent-values.h:56:26
+constraint-accepted-dependent-values.h:56:44-56:46  nns  'Tr' -> Tr@constraint-accepted-dependent-values.h:3:26 in=ValueSource@constraint-accepted-dependent-values.h:56:26
+constraint-accepted-dependent-values.h:56:51-56:56  expr  'value' -> (dependent) q=constraint-accepted-dependent-values.h:56:44 in=ValueSource@constraint-accepted-dependent-values.h:56:26
+constraint-accepted-dependent-values.h:56:51-56:56  expr  'value' -> Tr<N::X>::value@constraint-accepted-dependent-values.h:3:53 key=partial:ValueSource@constraint-accepted-dependent-values.h:56:26<N::X, Bv<true>>
+constraint-accepted-dependent-values.h:56:41-56:43  template  'Bv' -> Bv@constraint-accepted-dependent-values.h:5:25 in=ValueSource@constraint-accepted-dependent-values.h:56:26
+constraint-accepted-dependent-values.h:56:26-56:37  spec-target  'ValueSource' -> ValueSource@constraint-accepted-dependent-values.h:55:44 in=ValueSource@constraint-accepted-dependent-values.h:56:26
+constraint-accepted-dependent-values.h:57:47-57:48  type  'T' -> T@constraint-accepted-dependent-values.h:57:16 in=from_type@constraint-accepted-dependent-values.h:57:61
+constraint-accepted-dependent-values.h:57:36-57:46  nns  'TypeSource' -> TypeSource@constraint-accepted-dependent-values.h:53:44 in=from_type@constraint-accepted-dependent-values.h:57:61
+constraint-accepted-dependent-values.h:57:51-57:55  type  'type' -> (dependent) q=constraint-accepted-dependent-values.h:57:36 in=from_type@constraint-accepted-dependent-values.h:57:61
+constraint-accepted-dependent-values.h:57:51-57:55  type  'type' -> TypeSource<N::X>::type@constraint-accepted-dependent-values.h:54:66 spec=from_type<N::X, void>@constraint-accepted-dependent-values.h:57:61
+constraint-accepted-dependent-values.h:57:71-57:72  type  'T' -> T@constraint-accepted-dependent-values.h:57:16 in=(anonymous)@constraint-accepted-dependent-values.h:57:72
+constraint-accepted-dependent-values.h:58:51-58:52  type  'T' -> T@constraint-accepted-dependent-values.h:58:16 in=from_value@constraint-accepted-dependent-values.h:58:73
+constraint-accepted-dependent-values.h:58:39-58:50  nns  'ValueSource' -> ValueSource@constraint-accepted-dependent-values.h:55:44 in=from_value@constraint-accepted-dependent-values.h:58:73
+constraint-accepted-dependent-values.h:58:55-58:60  expr  'value' -> (dependent) q=constraint-accepted-dependent-values.h:58:39 in=from_value@constraint-accepted-dependent-values.h:58:73
+constraint-accepted-dependent-values.h:58:55-58:60  expr  'value' -> ValueSource<N::X>::value@constraint-accepted-dependent-values.h:56:83 spec=from_value<N::X, void>@constraint-accepted-dependent-values.h:58:73
+constraint-accepted-dependent-values.h:58:36-58:38  nns  'en' -> en@constraint-accepted-dependent-values.h:9:41 in=from_value@constraint-accepted-dependent-values.h:58:73
+constraint-accepted-dependent-values.h:58:63-58:67  type  'type' -> (dependent) q=constraint-accepted-dependent-values.h:58:36 in=from_value@constraint-accepted-dependent-values.h:58:73
+constraint-accepted-dependent-values.h:58:63-58:67  type  'type' -> en<true>::type@constraint-accepted-dependent-values.h:10:46 spec=from_value<N::X, void>@constraint-accepted-dependent-values.h:58:73
+constraint-accepted-dependent-values.h:58:84-58:85  type  'T' -> T@constraint-accepted-dependent-values.h:58:16 in=(anonymous)@constraint-accepted-dependent-values.h:58:85
+constraint-accepted-dependent-values.h:69:43-69:48  nns  'Owner' -> Owner@constraint-accepted-dependent-values.h:47:26 in=MemberPartial@constraint-accepted-dependent-values.h:69:27
+constraint-accepted-dependent-values.h:69:71-69:72  type  'U' -> U@constraint-accepted-dependent-values.h:69:16 in=MemberPartial@constraint-accepted-dependent-values.h:69:27
+constraint-accepted-dependent-values.h:69:64-69:70  nns  'Member' -> Owner<int>::Member@constraint-accepted-dependent-values.h:48:46 q=constraint-accepted-dependent-values.h:69:43 in=MemberPartial@constraint-accepted-dependent-values.h:69:27
+constraint-accepted-dependent-values.h:69:75-69:80  expr  'value' -> (dependent) q=constraint-accepted-dependent-values.h:69:64 in=MemberPartial@constraint-accepted-dependent-values.h:69:27
+constraint-accepted-dependent-values.h:69:75-69:80  expr  'value' -> Owner<int>::Member<N::X>::value@constraint-accepted-dependent-values.h:49:80 spec=MemberPartial@constraint-accepted-dependent-values.h:69:27
+constraint-accepted-dependent-values.h:69:75-69:80  expr  'value' -> Owner<int>::Member<N::X>::value@constraint-accepted-dependent-values.h:49:80 key=sat:MemberPartial@constraint-accepted-dependent-values.h:69:27<N::X>
+constraint-accepted-dependent-values.h:70:54-70:55  type  'U' -> U@constraint-accepted-dependent-values.h:70:16 in=TypeFromPartial@constraint-accepted-dependent-values.h:70:27
+constraint-accepted-dependent-values.h:70:61-70:70  expr  'from_type' -> (dependent) in=TypeFromPartial@constraint-accepted-dependent-values.h:70:27 def=1+adl
+constraint-accepted-dependent-values.h:70:61-70:70  expr  'from_type' def=from_type@constraint-accepted-dependent-values.h:57:61
+constraint-accepted-dependent-values.h:70:61-70:70  expr  'from_type' -> from_type<N::X, void>@constraint-accepted-dependent-values.h:57:61 found=from_type@constraint-accepted-dependent-values.h:57:61 spec=TypeFromPartial@constraint-accepted-dependent-values.h:70:27 adl-ns=N@constraint-accepted-dependent-values.h:1:11 adl-cls=N::X@constraint-accepted-dependent-values.h:1:22 adl-bring=N@constraint-accepted-dependent-values.h:1:11<-N::X@constraint-accepted-dependent-values.h:1:22 routes=ord(::->from_type@constraint-accepted-dependent-values.h:57:61)
+constraint-accepted-dependent-values.h:70:61-70:70  expr  'from_type' -> from_type<N::X, void>@constraint-accepted-dependent-values.h:57:61 found=from_type@constraint-accepted-dependent-values.h:57:61 key=sat:TypeFromPartial@constraint-accepted-dependent-values.h:70:27<N::X> adl-ns=N@constraint-accepted-dependent-values.h:1:11 adl-cls=N::X@constraint-accepted-dependent-values.h:1:22 adl-bring=N@constraint-accepted-dependent-values.h:1:11<-N::X@constraint-accepted-dependent-values.h:1:22 routes=ord(::->from_type@constraint-accepted-dependent-values.h:57:61)
+constraint-accepted-dependent-values.h:70:71-70:72  expr  'u' -> u@constraint-accepted-dependent-values.h:70:56 in=TypeFromPartial@constraint-accepted-dependent-values.h:70:27
+constraint-accepted-dependent-values.h:71:55-71:56  type  'U' -> U@constraint-accepted-dependent-values.h:71:16 in=ValueFromPartial@constraint-accepted-dependent-values.h:71:27
+constraint-accepted-dependent-values.h:71:62-71:72  expr  'from_value' -> (dependent) in=ValueFromPartial@constraint-accepted-dependent-values.h:71:27 def=1+adl
+constraint-accepted-dependent-values.h:71:62-71:72  expr  'from_value' def=from_value@constraint-accepted-dependent-values.h:58:73
+constraint-accepted-dependent-values.h:71:62-71:72  expr  'from_value' -> from_value<N::X, void>@constraint-accepted-dependent-values.h:58:73 found=from_value@constraint-accepted-dependent-values.h:58:73 spec=ValueFromPartial@constraint-accepted-dependent-values.h:71:27 adl-ns=N@constraint-accepted-dependent-values.h:1:11 adl-cls=N::X@constraint-accepted-dependent-values.h:1:22 adl-bring=N@constraint-accepted-dependent-values.h:1:11<-N::X@constraint-accepted-dependent-values.h:1:22 routes=ord(::->from_value@constraint-accepted-dependent-values.h:58:73)
+constraint-accepted-dependent-values.h:71:62-71:72  expr  'from_value' -> from_value<N::X, void>@constraint-accepted-dependent-values.h:58:73 found=from_value@constraint-accepted-dependent-values.h:58:73 key=sat:ValueFromPartial@constraint-accepted-dependent-values.h:71:27<N::X> adl-ns=N@constraint-accepted-dependent-values.h:1:11 adl-cls=N::X@constraint-accepted-dependent-values.h:1:22 adl-bring=N@constraint-accepted-dependent-values.h:1:11<-N::X@constraint-accepted-dependent-values.h:1:22 routes=ord(::->from_value@constraint-accepted-dependent-values.h:58:73)
+constraint-accepted-dependent-values.h:71:73-71:74  expr  'u' -> u@constraint-accepted-dependent-values.h:71:57 in=ValueFromPartial@constraint-accepted-dependent-values.h:71:27
+constraint-accepted-dependent-values.h:72:42-72:47  nns  'Owner' -> Owner@constraint-accepted-dependent-values.h:47:26 in=StableMember@constraint-accepted-dependent-values.h:72:27
+constraint-accepted-dependent-values.h:72:75-72:76  type  'U' -> U@constraint-accepted-dependent-values.h:72:16 in=StableMember@constraint-accepted-dependent-values.h:72:27
+constraint-accepted-dependent-values.h:72:63-72:74  nns  'FixedMember' -> Owner<int>::FixedMember@constraint-accepted-dependent-values.h:50:46 q=constraint-accepted-dependent-values.h:72:42 in=StableMember@constraint-accepted-dependent-values.h:72:27
+constraint-accepted-dependent-values.h:72:79-72:84  expr  'value' -> (dependent) q=constraint-accepted-dependent-values.h:72:63 in=StableMember@constraint-accepted-dependent-values.h:72:27
+constraint-accepted-dependent-values.h:72:79-72:84  expr  'value' -> Owner<int>::FixedMember<N::X>::value@constraint-accepted-dependent-values.h:51:77 spec=StableMember@constraint-accepted-dependent-values.h:72:27
+constraint-accepted-dependent-values.h:72:79-72:84  expr  'value' -> Owner<int>::FixedMember<N::X>::value@constraint-accepted-dependent-values.h:51:77 key=sat:StableMember@constraint-accepted-dependent-values.h:72:27<N::X>
+constraint-accepted-dependent-values.h:75:29-75:30  nns  'N' -> N@constraint-accepted-dependent-values.h:1:11 in=static_assert@constraint-accepted-dependent-values.h:75:1 routes=ord(::->N@constraint-accepted-dependent-values.h:16:11)
+constraint-accepted-dependent-values.h:75:32-75:33  type  'X' -> N::X@constraint-accepted-dependent-values.h:1:22 q=constraint-accepted-dependent-values.h:75:29 in=static_assert@constraint-accepted-dependent-values.h:75:1 routes=qual(N@constraint-accepted-dependent-values.h:1:11->N::X@constraint-accepted-dependent-values.h:1:22)
+constraint-accepted-dependent-values.h:75:15-75:28  concept  'MemberPartial' -> MemberPartial@constraint-accepted-dependent-values.h:69:27 in=static_assert@constraint-accepted-dependent-values.h:75:1
+constraint-accepted-dependent-values.h:75:54-75:55  nns  'N' -> N@constraint-accepted-dependent-values.h:1:11 in=static_assert@constraint-accepted-dependent-values.h:75:1 routes=ord(::->N@constraint-accepted-dependent-values.h:16:11)
+constraint-accepted-dependent-values.h:75:57-75:58  type  'X' -> N::X@constraint-accepted-dependent-values.h:1:22 q=constraint-accepted-dependent-values.h:75:54 in=static_assert@constraint-accepted-dependent-values.h:75:1 routes=qual(N@constraint-accepted-dependent-values.h:1:11->N::X@constraint-accepted-dependent-values.h:1:22)
+constraint-accepted-dependent-values.h:75:38-75:53  concept  'TypeFromPartial' -> TypeFromPartial@constraint-accepted-dependent-values.h:70:27 in=static_assert@constraint-accepted-dependent-values.h:75:1
+constraint-accepted-dependent-values.h:75:80-75:81  nns  'N' -> N@constraint-accepted-dependent-values.h:1:11 in=static_assert@constraint-accepted-dependent-values.h:75:1 routes=ord(::->N@constraint-accepted-dependent-values.h:16:11)
+constraint-accepted-dependent-values.h:75:83-75:84  type  'X' -> N::X@constraint-accepted-dependent-values.h:1:22 q=constraint-accepted-dependent-values.h:75:80 in=static_assert@constraint-accepted-dependent-values.h:75:1 routes=qual(N@constraint-accepted-dependent-values.h:1:11->N::X@constraint-accepted-dependent-values.h:1:22)
+constraint-accepted-dependent-values.h:75:63-75:79  concept  'ValueFromPartial' -> ValueFromPartial@constraint-accepted-dependent-values.h:71:27 in=static_assert@constraint-accepted-dependent-values.h:75:1
+constraint-accepted-dependent-values.h:79:28-79:29  nns  'N' -> N@constraint-accepted-dependent-values.h:1:11 in=static_assert@constraint-accepted-dependent-values.h:79:1 routes=ord(::->N@constraint-accepted-dependent-values.h:16:11)
+constraint-accepted-dependent-values.h:79:31-79:32  type  'X' -> N::X@constraint-accepted-dependent-values.h:1:22 q=constraint-accepted-dependent-values.h:79:28 in=static_assert@constraint-accepted-dependent-values.h:79:1 routes=qual(N@constraint-accepted-dependent-values.h:1:11->N::X@constraint-accepted-dependent-values.h:1:22)
+constraint-accepted-dependent-values.h:79:15-79:27  concept  'StableMember' -> StableMember@constraint-accepted-dependent-values.h:72:27 in=static_assert@constraint-accepted-dependent-values.h:79:1
 keys  key=default:Direct@constraint-accepted-dependent-values.h:31:52<N::X>#1 rows=1 unaccounted=1
 keys  key=default:Direct@constraint-accepted-dependent-values.h:31:52<N::X>#1 root[0]=Bv<Tr<N::X>::value>
 keys  key=default:Direct@constraint-accepted-dependent-values.h:31:52<N::X>#1 unaccounted-misses=1
 keys  key=partial:Fixed@constraint-accepted-dependent-values.h:35:26<N::X, Bv<true>> rows=0 unaccounted=0
 keys  key=partial:Fixed@constraint-accepted-dependent-values.h:35:26<N::X, Bv<true>> root[0]=N::X
 keys  key=partial:Fixed@constraint-accepted-dependent-values.h:35:26<N::X, Bv<true>> root[1]=Bv<true>
+keys  key=partial:Owner<int>::FixedMember@constraint-accepted-dependent-values.h:51:28<N::X, Bv<true>> rows=0 unaccounted=0
+keys  key=partial:Owner<int>::FixedMember@constraint-accepted-dependent-values.h:51:28<N::X, Bv<true>> root[0]=N::X
+keys  key=partial:Owner<int>::FixedMember@constraint-accepted-dependent-values.h:51:28<N::X, Bv<true>> root[1]=Bv<true>
+keys  key=partial:Owner<int>::Member@constraint-accepted-dependent-values.h:49:28<N::X, Bv<true>> rows=1 unaccounted=1
+keys  key=partial:Owner<int>::Member@constraint-accepted-dependent-values.h:49:28<N::X, Bv<true>> root[0]=N::X
+keys  key=partial:Owner<int>::Member@constraint-accepted-dependent-values.h:49:28<N::X, Bv<true>> root[1]=Bv<Tr<N::X>::value>
+keys  key=partial:Owner<int>::Member@constraint-accepted-dependent-values.h:49:28<N::X, Bv<true>> unaccounted-misses=1
 keys  key=partial:P@constraint-accepted-dependent-values.h:7:26<N::X, Bv<true>> rows=1 unaccounted=1
 keys  key=partial:P@constraint-accepted-dependent-values.h:7:26<N::X, Bv<true>> root[0]=N::X
 keys  key=partial:P@constraint-accepted-dependent-values.h:7:26<N::X, Bv<true>> root[1]=Bv<Tr<N::X>::value>
 keys  key=partial:P@constraint-accepted-dependent-values.h:7:26<N::X, Bv<true>> unaccounted-misses=1
+keys  key=partial:TypeSource@constraint-accepted-dependent-values.h:54:26<N::X, Bv<true>> rows=1 unaccounted=1
+keys  key=partial:TypeSource@constraint-accepted-dependent-values.h:54:26<N::X, Bv<true>> root[0]=N::X
+keys  key=partial:TypeSource@constraint-accepted-dependent-values.h:54:26<N::X, Bv<true>> root[1]=Bv<Tr<N::X>::value>
+keys  key=partial:TypeSource@constraint-accepted-dependent-values.h:54:26<N::X, Bv<true>> unaccounted-misses=1
+keys  key=partial:ValueSource@constraint-accepted-dependent-values.h:56:26<N::X, Bv<true>> rows=1 unaccounted=1
+keys  key=partial:ValueSource@constraint-accepted-dependent-values.h:56:26<N::X, Bv<true>> root[0]=N::X
+keys  key=partial:ValueSource@constraint-accepted-dependent-values.h:56:26<N::X, Bv<true>> root[1]=Bv<Tr<N::X>::value>
+keys  key=partial:ValueSource@constraint-accepted-dependent-values.h:56:26<N::X, Bv<true>> unaccounted-misses=1
 keys  key=partial:en@constraint-accepted-dependent-values.h:10:26<true, void> rows=0 unaccounted=0
 keys  key=partial:en@constraint-accepted-dependent-values.h:10:26<true, void> root[0]=true
 keys  key=partial:en@constraint-accepted-dependent-values.h:10:26<true, void> root[1]=void
@@ -122,8 +214,19 @@ keys  key=sat:Explicit@constraint-accepted-dependent-values.h:29:27<N::X> rows=1
 keys  key=sat:Explicit@constraint-accepted-dependent-values.h:29:27<N::X> root[0]=requires (N::X u) { }
 keys  key=sat:HasBar@constraint-accepted-dependent-values.h:2:27<N::X> rows=1 unaccounted=0
 keys  key=sat:HasBar@constraint-accepted-dependent-values.h:2:27<N::X> root[0]=requires (N::X t) { }
+keys  key=sat:MemberPartial@constraint-accepted-dependent-values.h:69:27<N::X> rows=1 unaccounted=1
+keys  key=sat:MemberPartial@constraint-accepted-dependent-values.h:69:27<N::X> root[0]=Owner<int>::template Member<N::X>::value
+keys  key=sat:MemberPartial@constraint-accepted-dependent-values.h:69:27<N::X> unaccounted-misses=1
 keys  key=sat:Partial@constraint-accepted-dependent-values.h:26:27<N::X> rows=1 unaccounted=1
 keys  key=sat:Partial@constraint-accepted-dependent-values.h:26:27<N::X> root[0]=P<N::X>::value
 keys  key=sat:Partial@constraint-accepted-dependent-values.h:26:27<N::X> unaccounted-misses=1
 keys  key=sat:Stable@constraint-accepted-dependent-values.h:36:27<N::X> rows=1 unaccounted=0
 keys  key=sat:Stable@constraint-accepted-dependent-values.h:36:27<N::X> root[0]=Fixed<N::X>::value
+keys  key=sat:StableMember@constraint-accepted-dependent-values.h:72:27<N::X> rows=1 unaccounted=0
+keys  key=sat:StableMember@constraint-accepted-dependent-values.h:72:27<N::X> root[0]=Owner<int>::template FixedMember<N::X>::value
+keys  key=sat:TypeFromPartial@constraint-accepted-dependent-values.h:70:27<N::X> rows=1 unaccounted=1
+keys  key=sat:TypeFromPartial@constraint-accepted-dependent-values.h:70:27<N::X> root[0]=requires (N::X u) { }
+keys  key=sat:TypeFromPartial@constraint-accepted-dependent-values.h:70:27<N::X> unaccounted-misses=1
+keys  key=sat:ValueFromPartial@constraint-accepted-dependent-values.h:71:27<N::X> rows=1 unaccounted=1
+keys  key=sat:ValueFromPartial@constraint-accepted-dependent-values.h:71:27<N::X> root[0]=requires (N::X u) { }
+keys  key=sat:ValueFromPartial@constraint-accepted-dependent-values.h:71:27<N::X> unaccounted-misses=1

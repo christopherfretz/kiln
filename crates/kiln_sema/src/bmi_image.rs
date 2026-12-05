@@ -130,7 +130,9 @@ use locs::{FileRec, LocTable, SlocRec};
 /// initializers read during constraint evaluation.
 /// Version 148 (WP-4636) requires accounts for dependent value lookups
 /// in accepted partial matches and defaults, including in their callers.
-pub(crate) const IMAGE_VERSION: u32 = 148;
+/// Version 149 also requires those accounts for accepted member partials
+/// and function defaults that depend on a selected partial.
+pub(crate) const IMAGE_VERSION: u32 = 149;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
