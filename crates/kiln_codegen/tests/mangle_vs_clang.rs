@@ -1243,6 +1243,16 @@ fn vector_bound_argument_types_match_clang_19_and_22() {
     );
 }
 
+/// WP-4639: partial specializations use the converted NTTP for
+/// deduced extension bounds, including when naming another template.
+#[test]
+fn partial_extension_bound_types_match_clang_19_and_22() {
+    mangling_matches_both_oracles(
+        "../conformance/temp.spec.partial.match/dependent-extension-bound-types-run.cpp",
+        12,
+    );
+}
+
 fn mangling_matches_both_oracles(name: &str, min_symbols: usize) {
     let file = corpus_dir().join(name);
     let src = std::fs::read_to_string(&file).expect("read mangling fixture");
