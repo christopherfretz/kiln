@@ -2749,25 +2749,48 @@ impl Sema<'_, '_> {
             .find(|&d| self.kind_of(d) == kind)
     }
 
-    /// Discard a variable template specialization when its namespace
-    /// qualification finds competing declarations.
-    pub fn reject_ambiguous_variable_template_specialization(
-        &mut self,
+    /// Competing declarations for a qualified template-id declarator.
+    /// A variable template specialization needs unambiguous lookup. An
+    /// explicit function template specialization also diagnoses a class
+    /// or alias template in the same lookup before matching the signature.
+    /// The flag requests function recovery so a definition can check its
+    /// body without specializing any candidate.
+    pub fn ambiguous_template_declarator_candidates(
+        &self,
         name: Symbol,
         qualifier: Option<DeclId>,
-        loc: Loc,
-    ) -> bool {
-        if !self.has_explicit_inst_head()
-            && let Some(q) = qualifier
-            && let Some(found) = self.ambiguous_specialization_lookup(q, name)
-            && found.iter().any(|&d| self.kind_of(d) == DeclKind::VarTemplate)
-        {
-            self.diagnose_ambiguous_reference(DeclName::ident(name), &found, false, loc);
-            self.templ.arg_locs.clear();
-            self.discard_spec_headers();
-            return true;
+    ) -> Option<(Vec<DeclId>, bool)> {
+        if self.has_explicit_inst_head() {
+            return None;
         }
-        false
+        let found = self.ambiguous_specialization_lookup(qualifier?, name)?;
+        let variable = found.iter().any(|&d| self.kind_of(d) == DeclKind::VarTemplate);
+        let function = self.has_explicit_spec_head()
+            && found.iter().any(|&d| self.kind_of(d) == DeclKind::FunctionTemplate)
+            && found.iter().any(|&d| {
+                matches!(self.kind_of(d), DeclKind::ClassTemplate | DeclKind::TypeAliasTemplate)
+            });
+        (variable || function).then_some((found, function && !variable))
+    }
+
+    /// Diagnose the ambiguous declarator after parsing its arguments.
+    pub fn reject_ambiguous_template_declarator(
+        &mut self,
+        name: Symbol,
+        candidates: &[DeclId],
+        recover_function: bool,
+        loc: Loc,
+    ) {
+        let name = DeclName::ident(name);
+        if recover_function {
+            self.diagnose_ambiguous_reference_at(name, candidates, false, loc, |d| {
+                self.conflict_loc(d)
+            });
+        } else {
+            self.diagnose_ambiguous_reference(name, candidates, false, loc);
+        }
+        self.templ.arg_locs.clear();
+        self.discard_spec_headers();
     }
 
     /// A declarator-id that is a template-id `tmpl<args>` naming the

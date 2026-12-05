@@ -7078,7 +7078,10 @@ impl Sema<'_, '_> {
             let msg = self.note_prev(msg.arg(fname.clone()), o, true);
             self.emit(msg);
             invalid_redecl = true;
-        } else if !friend_diag_emitted
+        } else if !(friend_diag_emitted
+            // An invalid template-id without a selected specialization
+            // already diagnosed its lookup. Keep checking the body.
+            || d.invalid && d.spec_langle.is_valid() && d.spec_id.is_none())
             && (method && !in_class && !matches_member && !deferred_method_friend
                 || !method && !friend && d.qualifier.is_some() && prev.is_none())
         {
@@ -18053,6 +18056,19 @@ impl Sema<'_, '_> {
         unqualified: bool,
         loc: Loc,
     ) {
+        self.diagnose_ambiguous_reference_at(name, decls, unqualified, loc, |d| {
+            self.ast.decls.get(d).loc()
+        });
+    }
+
+    pub(crate) fn diagnose_ambiguous_reference_at(
+        &self,
+        name: DeclName,
+        decls: &[DeclId],
+        unqualified: bool,
+        loc: Loc,
+        candidate_loc: impl Fn(DeclId) -> Loc,
+    ) {
         let text = self.decl_name_str(name);
         if self.placeholder_ambiguity(decls) {
             // [basic.scope.scope]/5 (P2169), latest first (clang).
@@ -18062,7 +18078,7 @@ impl Sema<'_, '_> {
         let mut msg = self.diag(DiagId::sema_ambiguous_reference, loc).arg(text);
         for c in self.ambiguity_order(decls, unqualified) {
             let n = self
-                .diag(DiagId::note_ambiguous_candidate, self.ast.decls.get(c).loc())
+                .diag(DiagId::note_ambiguous_candidate, candidate_loc(c))
                 .arg(self.qualified_decl_name(c));
             msg = msg.with_note(n);
         }

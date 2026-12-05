@@ -4769,29 +4769,41 @@ impl Parser<'_, '_> {
     /// arguments are parsed and recorded on the declarator, or it is
     /// dropped ([`Sema::act_on_specialization_declarator_id`]).
     fn parse_specialization_declarator_id(&mut self, d: &mut Declarator, name: Symbol, loc: Loc) {
-        let t = match self.s.classify_name(name, d.qualifier) {
-            NameClass::FunctionTemplate(t) | NameClass::VarTemplate(t) => t,
-            // `friend void f<>(int);` with no function template `f`
-            // ([temp.friend]/1.3, [temp.names]/3.3).
-            NameClass::Value(_) | NameClass::Undeclared if d.friend => {
-                if self.parse_template_arg_list().is_none() {
-                    d.invalid = true;
+        let target = if !d.friend
+            && let Some(candidates) =
+                self.s.ambiguous_template_declarator_candidates(name, d.qualifier)
+        {
+            Err(candidates)
+        } else {
+            Ok(match self.s.classify_name(name, d.qualifier) {
+                NameClass::FunctionTemplate(t) | NameClass::VarTemplate(t) => t,
+                // `friend void f<>(int);` with no function template `f`
+                // ([temp.friend]/1.3, [temp.names]/3.3).
+                NameClass::Value(_) | NameClass::Undeclared if d.friend => {
+                    if self.parse_template_arg_list().is_none() {
+                        d.invalid = true;
+                        return;
+                    }
+                    self.s.act_on_friend_spec_without_template(
+                        DeclName::ident(name),
+                        d.qualifier,
+                        loc,
+                    );
+                    d.dropped = true;
                     return;
                 }
-                self.s.act_on_friend_spec_without_template(DeclName::ident(name), d.qualifier, loc);
-                d.dropped = true;
-                return;
-            }
-            _ => {
-                let Some(t) = self.s.ambiguous_specialization_candidate(
-                    name,
-                    d.qualifier,
-                    kiln_ast::decl::DeclKind::VarTemplate,
-                ) else {
-                    return;
-                };
-                t
-            }
+                _ if d.friend => {
+                    let Some(t) = self.s.ambiguous_specialization_candidate(
+                        name,
+                        d.qualifier,
+                        kiln_ast::decl::DeclKind::VarTemplate,
+                    ) else {
+                        return;
+                    };
+                    t
+                }
+                _ => return,
+            })
         };
         let arg_lo = self.s.written_ref_len();
         let Some((args, l, r)) = self.parse_template_arg_list() else {
@@ -4803,12 +4815,25 @@ impl Parser<'_, '_> {
         // non-identifier name): `template int v<char>(1);` is a function
         // declarator with a bad parameter clause, as in clang.
         d.direct_init = false;
-        if !d.friend
-            && self.s.reject_ambiguous_variable_template_specialization(name, d.qualifier, loc)
-        {
-            d.dropped = true;
-            return;
-        }
+        let t = match target {
+            Ok(t) => t,
+            Err((candidates, recover_function)) => {
+                self.s.reject_ambiguous_template_declarator(
+                    name,
+                    &candidates,
+                    recover_function,
+                    loc,
+                );
+                if recover_function {
+                    self.s.act_explicit_spec_end();
+                    d.spec_langle = l;
+                    d.invalid = true;
+                } else {
+                    d.dropped = true;
+                }
+                return;
+            }
+        };
         let arg_hi = self.s.written_ref_len();
         if self.s.records_written_refs() {
             // The template an explicit specialization or instantiation

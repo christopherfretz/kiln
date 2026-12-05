@@ -8,6 +8,11 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4593)
+
+- Diagnose a class or alias template that makes a qualified function
+  template-id ambiguous during explicit specialization.
+
 ### Fixed (WP-4569)
 
 - Diagnose ambiguous namespace-qualified class and variable template
