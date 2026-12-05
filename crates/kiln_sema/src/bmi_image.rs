@@ -120,7 +120,7 @@ use locs::{FileRec, LocTable, SlocRec};
 /// Version 142 (WP-4516) requires the updated declaration use marks.
 /// Version 143 (WP-4563) requires substituted NTTP checks in partial matches.
 /// Version 144 (WP-4562) also requires them for deduced array bounds.
-/// Version 145 requires deduction from `_BitInt` widths (WP-4585).
+/// Version 145 (WP-4591) requires the converted array-bound template arguments.
 pub(crate) const IMAGE_VERSION: u32 = 145;
 
 /// "None" in an index or offset field.

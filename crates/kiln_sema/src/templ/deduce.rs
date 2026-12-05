@@ -139,6 +139,7 @@ pub(crate) struct DeferredNttpBound {
     pub(crate) element: Option<u32>,
     pub(crate) value: u64,
     pub(crate) ty: QualType,
+    pub(super) array: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -221,8 +222,8 @@ pub struct DeducedArgs {
     /// pending checks are omitted from snapshots.
     #[snap(skip)]
     pub(crate) deferred_nttp_types: Option<Vec<DeferredNttpType>>,
-    /// Bounds deduced for dependent non-type parameters during function
-    /// template deduction, also only used before it finishes.
+    /// Bounds deduced for dependent non-type parameters, kept only until
+    /// the deduction finishes.
     #[snap(skip)]
     pub(crate) deferred_nttp_bounds: Option<Vec<DeferredNttpBound>>,
     /// Deducing a function template: the first array bound deduced for a
@@ -1891,7 +1892,13 @@ impl Sema<'_, '_> {
                         Some(None)
                     }
                 {
-                    bounds.push(DeferredNttpBound { param: parm.index, element, value: n, ty });
+                    bounds.push(DeferredNttpBound {
+                        param: parm.index,
+                        element,
+                        value: n,
+                        ty,
+                        array: kind == BoundKind::Array,
+                    });
                 }
                 if d.nttp_types
                     && d.nttp_narrowed.is_none()
@@ -1909,10 +1916,11 @@ impl Sema<'_, '_> {
         };
         let result = self.record_deduction(parm.index, parm.pack, a, d);
         if result == Tdk::Success
-            && d.ordering
-            && (matches!(kind, BoundKind::Array | BoundKind::Vector)
-                || kind == BoundKind::AddressSpace)
             && matches!(asize, Some(Err(_)))
+            && (d.ordering
+                && (matches!(kind, BoundKind::Array | BoundKind::Vector)
+                    || kind == BoundKind::AddressSpace)
+                || d.self_deduce && kind == BoundKind::Array)
         {
             return self.deduce_nttp_type(e, a, d);
         }

@@ -28,6 +28,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   its value comes from a `_BitInt` width. Older PCH snapshots and module
   capsules replay to recompute overload selection.
 
+### Fixed (WP-4591)
+
+- Convert a deduced function template array bound to the non-type
+  parameter's substituted type before forming the specialization. Partial
+  specializations can deduce `std::size_t` from an array bound alone.
+
 ### Fixed (WP-4563)
 
 - Partial specialization matching checks the substituted type of a

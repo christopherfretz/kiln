@@ -742,7 +742,7 @@ const VERSIONED: u32 = u32::MAX;
 /// Version 8 requires the substituted NTTP type check for partial
 /// specialization matching (WP-4563). Version 9 also requires the
 /// substituted type check for deduced array bounds (WP-4562).
-/// Version 10 requires deduction from `_BitInt` widths (WP-4585).
+/// Version 10 requires conversion of array-bound template arguments (WP-4591).
 const VERSION: u32 = 10;
 const NTTP_DEDUCTION_VERSION: u32 = 10;
 

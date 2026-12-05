@@ -6694,6 +6694,11 @@ supply the type of an otherwise undeduced bound parameter. A symbolic
 address space supplies a typed expression for deduction. When both
 `_BitInt` widths are symbolic, the comparison checks signedness and
 leaves the width undeduced (WP-4585).
+A representable array bound is converted to that type before using the
+argument in constraints, the specialization's signature or its body.
+When a C++17 or later partial specialization deduces an otherwise
+undeduced type parameter from an array bound alone, the type is
+`std::size_t` ([temp.deduct.type]/14, WP-4591).
 Function template partial ordering (§8, `fn_at_least_as_specialized`)
 applies the fixed-type checks. A synthesized argument of a
 placeholder-typed parameter has a unique type (the reference to `auto E`
