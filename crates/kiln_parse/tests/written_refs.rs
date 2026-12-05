@@ -1640,23 +1640,8 @@ fn satisfaction_keys_hold_concrete_bindings_and_outcomes() {
 fn non_template_constraints_have_satisfaction_regions() {
     use kiln_ast::written_refs::{RegionPart, SubstKind, SubstOutcome};
 
-    let src = "\
-template<class T> concept HasValue = requires { T::value; };
-template<class T> struct S {
-  S() requires HasValue<typename T::Q> = default;
-  int begin() const requires HasValue<typename T::Q> { return 0; }
-  friend bool operator==(S, S) requires HasValue<typename T::Q> { return true; }
-};
-struct Has { using Q = Has; static constexpr bool value = true; };
-struct Lacks { using Q = Lacks; };
-struct Missing {};
-template<class T> concept Defaulted = requires { T{}; };
-template<class T> concept Begins = requires(T a) { a.begin(); };
-template<class T> concept Compares = requires(T a) { a == a; };
-static_assert(Defaulted<S<Has>> && Begins<S<Has>> && Compares<S<Has>>);
-static_assert(!Defaulted<S<Lacks>> && !Begins<S<Lacks>> && !Compares<S<Lacks>>);
-static_assert(!Defaulted<S<Missing>> && !Begins<S<Missing>> && !Compares<S<Missing>>);
-";
+    let src =
+        include_str!("../../../tests/conformance/written_refs/non-template-constraint-regions.cpp");
     let (ast, sm, dump) = parse_written_refs_keys_parity("non-template-constraints.cpp", src);
     let refs = &ast.written_refs;
     let mut outcomes = [0; 3];
@@ -1665,7 +1650,7 @@ static_assert(!Defaulted<S<Missing>> && !Begins<S<Missing>> && !Compares<S<Missi
         if ast.decls.function(key.template).is_some() {
             let written = refs.subst_region_decl(&ast, id);
             let clause_line = line_col(&sm, ast.decls.get(written).loc()).0;
-            assert!((3..=5).contains(&clause_line), "{dump}");
+            assert!((7..=9).contains(&clause_line), "{dump}");
             let [(entry, part, _)] = refs.subst_region(&ast, id).collect::<Vec<_>>()[..] else {
                 panic!("missing or non-local function constraint region: {dump}");
             };
@@ -1689,6 +1674,44 @@ static_assert(!Defaulted<S<Missing>> && !Begins<S<Missing>> && !Compares<S<Missi
     }
     assert_eq!(outcomes, [3, 3, 3], "{dump}");
     assert_eq!(callers, 6, "{dump}");
+}
+
+#[test]
+fn indirect_member_constraints_keep_their_missing_lookup_on_linked_keys() {
+    use kiln_ast::written_refs::{RegionPart, SubstKind, SubstOutcome};
+
+    let pattern = include_str!(
+        "../../../tests/conformance/written_refs/Inputs/non-template-constraint-indirect.h"
+    );
+    for (prefix, outcome) in
+        [("", SubstOutcome::Unsatisfied), ("#define PROOF\n", SubstOutcome::Substituted)]
+    {
+        let src = format!("{prefix}{pattern}");
+        let (ast, sm, dump) =
+            parse_written_refs_keys_parity("indirect-member-constraints.cpp", &src);
+        let refs = &ast.written_refs;
+        let mut checked = 0;
+        for (id, key) in refs.subst_keys().filter(|(_, key)| key.kind == SubstKind::Satisfaction) {
+            for &edge in refs.subst_delegations(id) {
+                let Some(target) = refs.subst_delegation_key(edge) else { continue };
+                for (entry, part, _) in refs.subst_region(&ast, target) {
+                    let written = refs.get(entry);
+                    if !written.would_be_dependent() {
+                        continue;
+                    }
+                    assert_eq!(part, RegionPart::Constraint, "{dump}");
+                    assert_eq!(sm.span_text(written.range), Some("ok"), "{dump}");
+                    assert!(refs.is_delegation_linked(&ast, edge), "{dump}");
+                    assert!(!refs.is_delegation_trivial(&ast, edge), "{dump}");
+                    assert_eq!(key.unaccounted(), Some(0), "{dump}");
+                    assert_eq!(refs.subst_key(target).unaccounted(), Some(1), "{dump}");
+                    assert_eq!(refs.subst_key(target).outcome, outcome, "{dump}");
+                    checked += 1;
+                }
+            }
+        }
+        assert_eq!(checked, 4, "{dump}");
+    }
 }
 
 /// [temp.alias]/2, WP-4482. The keyed root keeps the alias's own
