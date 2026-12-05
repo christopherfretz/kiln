@@ -6689,6 +6689,11 @@ uses `int` for a `_BitInt` width or an address space and `std::size_t` for an
 array bound (`bound_value_type`, WP-4585). A type deduced from another
 argument takes precedence and each bound must fit it. Conflicting types
 from bounds alone fail deduction. See `dependent-bit-int-width-run.cpp`.
+During function partial ordering a fixed address space or width can
+supply the type of an otherwise undeduced bound parameter. A symbolic
+address space supplies a typed expression for deduction. When both
+`_BitInt` widths are symbolic, the comparison checks signedness and
+leaves the width undeduced (WP-4585).
 Function template partial ordering (§8, `fn_at_least_as_specialized`)
 applies the fixed-type checks. A synthesized argument of a
 placeholder-typed parameter has a unique type (the reference to `auto E`

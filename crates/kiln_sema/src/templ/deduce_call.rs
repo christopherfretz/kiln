@@ -2796,7 +2796,7 @@ impl Sema<'_, '_> {
     /// address space contributes `int`, an array bound `std::size_t`.
     /// Taken after every argument so a deduction of the type from another
     /// source wins (clang `DeducedFromArrayBound`).
-    fn bound_value_type(
+    pub(super) fn bound_value_type(
         &self,
         params: &[DeclId],
         j: usize,
