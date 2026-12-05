@@ -325,7 +325,7 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// Version 255 (WP-4467) adds function attribute index diagnostics.
 /// Version 256 (WP-4246) requires non-type parameter type slots in partial match roots.
 /// Version 257 (WP-4488) adds the Clang configuration diagnostics.
-pub(crate) const FORMAT_VERSION: u32 = 257;
+pub(crate) const FORMAT_VERSION: u32 = 258;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

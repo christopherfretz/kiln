@@ -433,6 +433,34 @@ static_assert(alignof(typename [: saved :]) == 16);
         }
     }
 
+    /// WP-4513–4515: a requirement lambda in the restored prefix changes
+    /// the link name of a body closure only at Clang compatibility 19.
+    #[test]
+    fn requirement_lambda_numbering_survives_snapshot() {
+        let d = scratch("requirement-lambda-numbering");
+        std::fs::write(
+            d.join("h.h"),
+            "inline auto make = []() noexcept(requires { [] { return 1; }; }) {\n\
+                 return [] { return 3; };\n\
+             };\n\
+             inline int consume(decltype(make()) c) { return c(); }\n",
+        )
+        .unwrap();
+        std::fs::write(d.join("t.cpp"), "int entry() { return consume(make()); }\n").unwrap();
+        for (compat, ordinal) in [("-fclang-compat=19", "0"), ("-fclang-compat=22", "")] {
+            let base = ["-std=c++20", compat];
+            let produce = [base.as_slice(), &["-x", "c++-header", "-v", "h.h", "-o", "h.pch"]];
+            assert_eq!(note(&ok(&d, &produce.concat())), "written");
+            let emit = &["-include-pch", "h.pch", "-S", "-emit-llvm", "-v", "t.cpp", "-o", "-"];
+            let restored = ok(&d, &[base.as_slice(), emit].concat());
+            assert_eq!(note(&restored), USED);
+            let replay = ok(&d, &[base.as_slice(), &["-fno-kiln-pch-snapshot"], emit].concat());
+            assert_eq!(restored.stdout, replay.stdout);
+            let symbol = format!("@_Z7consumeZNK4makeMUlvE_clEvEUlvE{ordinal}_(");
+            assert!(restored.stdout.contains(&symbol), "{compat}: {}", restored.stdout);
+        }
+    }
+
     /// WP-4050: the specialization's body takes a number in the prefix,
     /// and its inherited default takes the next one after restore.
     #[test]

@@ -20,12 +20,14 @@ use kiln_ast::types::{AutoKeyword, ExcSpec, FuncInfo, Quals, RefQual, TypeView};
 use kiln_ast::{DeclHead, DeclId, QualType};
 use kiln_diag::DiagId;
 use kiln_source::Loc;
+use kiln_source::fx::FxHashMap;
 use kiln_source::symbol::Symbol;
 
 use crate::Sema;
 use crate::decl::MergedDefault;
 use crate::declspec::{Chunk, Declarator, DefaultArg, ParamInfo};
 use crate::scope::{Scope, ScopeKind};
+use crate::templ::stack::FrameKind;
 
 mod capture;
 mod generic;
@@ -132,7 +134,7 @@ pub(crate) struct ManglingState {
     /// variable, data member or parameter whose initializer holds the
     /// lambda) and <lambda-sig> (the explicit template parameters, the
     /// template-head's requires-clause and the parameter types).
-    numbers: kiln_source::fx::FxHashMap<(DeclId, String), u32>,
+    numbers: FxHashMap<DeclId, FxHashMap<String, u32>>,
     /// The numbers given while a pack expansion's pattern is probed for
     /// its packs (`templ::pack`): the probe's lambdas are discarded when
     /// it found a pack, and their numbers with them, as clang never
@@ -153,10 +155,9 @@ impl ManglingState {
     pub(crate) fn end_probe(&mut self, outer: Option<Vec<(DeclId, String)>>, discard: bool) {
         let mine = std::mem::replace(&mut self.journal, outer).unwrap_or_default();
         if discard {
-            for k in mine {
-                if let Some(n) = self.numbers.get_mut(&k) {
-                    *n = n.saturating_sub(1);
-                }
+            for key in mine {
+                let n = self.number_of(&key);
+                self.set_number(&key, n.saturating_sub(1));
             }
         } else if let Some(j) = self.journal.as_mut() {
             j.extend(mine);
@@ -182,17 +183,27 @@ impl ManglingState {
 
     /// The last number given in numbering context and <lambda-sig> `key`.
     pub(crate) fn number_of(&self, key: &(DeclId, String)) -> u32 {
-        self.numbers.get(key).copied().unwrap_or(0)
+        self.numbers.get(&key.0).and_then(|numbers| numbers.get(&key.1)).copied().unwrap_or(0)
     }
 
     /// Sets the last number given in `key`: the next closure numbered
     /// there takes `n + 1` (spec/sema-lambda.md §3.5, the re-resolution
     /// of a function template-id, WP-1170).
     pub(crate) fn set_number(&mut self, key: &(DeclId, String), n: u32) {
-        if let Some(x) = self.numbers.get_mut(key) {
+        if let Some(x) = self.numbers.get_mut(&key.0).and_then(|numbers| numbers.get_mut(&key.1)) {
             *x = n;
         } else if n > 0 {
-            let _ = self.numbers.insert(key.clone(), n);
+            self.numbers.entry(key.0).or_default().insert(key.1.clone(), n);
+        }
+    }
+
+    /// The implicit function used to match a first explicit specialization
+    /// can have numbered closures in its substituted exception specification.
+    /// The written declaration has a fresh numbering stream.
+    pub(crate) fn reset_numbers(&mut self, ctx: DeclId) {
+        self.numbers.remove(&ctx);
+        if let Some(journal) = &mut self.journal {
+            journal.retain(|(owner, _)| *owner != ctx);
         }
     }
 }
@@ -995,33 +1006,54 @@ impl Sema<'_, '_> {
             self.ast.exprs.lambdas.get_mut(id).mangling = m;
             return;
         }
-        // A requirement checked in a deferred noexcept-specifier has
-        // its own lexical body (WP-4478). Clang 22 leaves its closures
-        // unnumbered, so they consume no slot in the semantic parent's
-        // stream (WP-4503).
-        if self.clang_compat >= 22
-            && self.ast.decls.get(closure).has(DeclFlags::HAS_LEXICAL_CTX)
-            && self
+        let Some(mut ctx) = self.ast.decls.get(closure).ctx() else { return };
+        let frames = &self.inst.stack.frames;
+        let in_requirement = self.kind_of(ctx) == DeclKind::RequiresExprBody
+            || self
                 .ast
                 .decls
                 .lexical_ctx(closure)
-                .is_some_and(|ctx| self.kind_of(ctx) == DeclKind::RequiresExprBody)
-        {
-            return;
+                .is_some_and(|lex| self.kind_of(lex) == DeclKind::RequiresExprBody)
+            || frames.last().is_some_and(|frame| {
+                frame.kind.is_constraint_substitution()
+                    && self.kind_of(frame.entity) == DeclKind::RequiresExprBody
+            });
+        if in_requirement {
+            // Clang 22 keeps requirement closures out of the enclosing
+            // numbering stream. Clang 19 climbs out of their scope.
+            if self.clang_compat >= 22 {
+                return;
+            }
+            while self.kind_of(ctx) == DeclKind::RequiresExprBody {
+                let Some(parent) = self.ast.decls.get(ctx).ctx() else { return };
+                ctx = parent;
+            }
+            // Clang 19 substitutes associated constraints after forming
+            // the function specialization. Their requirement closures
+            // consume slots in that function, including its later body.
+            if let Some(frame) = frames.iter().rev().find(|f| !f.kind.is_constraint_substitution())
+                && frame.kind == FrameKind::ConstraintsCheck
+                && self.kind_of(frame.entity) == DeclKind::FunctionTemplate
+                && let Some(args) = frame.args
+                && let Some(spec) = self
+                    .ast
+                    .templates
+                    .find_spec(self.ast.first(frame.entity), self.ast.types.canonical_args(args))
+            {
+                self.record_lambda_number(id, f, self.ast.first(spec), Some(spec));
+                return;
+            }
         }
         let n = self.lambdas.len();
         if n >= self.lambda_base + 2 {
             let outer = &mut self.lambdas[n - 2];
-            if outer.exception_spec_open
-                && self.ast.decls.get(closure).ctx() == Some(outer.saved_ctx)
-            {
+            if outer.exception_spec_open && ctx == outer.saved_ctx {
                 let ctx = outer.closure;
                 outer.exception_lambdas.push(id);
                 self.record_lambda_number(id, f, ctx, None);
                 return;
             }
         }
-        let Some(ctx) = self.ast.decls.get(closure).ctx() else { return };
         let numbering = if self.kind_of(ctx) == DeclKind::Enum {
             Some((ctx, None))
         } else {
@@ -1045,7 +1077,7 @@ impl Sema<'_, '_> {
         if let Some(j) = self.lambda_mangle.journal.as_mut() {
             j.push((key, sig.clone()));
         }
-        let n = self.lambda_mangle.numbers.entry((key, sig)).or_insert(0);
+        let n = self.lambda_mangle.numbers.entry(key).or_default().entry(sig).or_default();
         *n += 1;
         let number = *n;
         let m = &mut self.ast.exprs.lambdas.get_mut(id).mangling;
@@ -1064,14 +1096,10 @@ impl Sema<'_, '_> {
         }
         let m = &mut self.lambda_mangle;
         for id in children {
-            let Some(op) = self.ast.exprs.lambdas.get(id).call_op else { continue };
-            let sig = kiln_abi::mangle::lambda_sig(&self.ast, op);
             self.ast.exprs.lambdas.get_mut(id).mangling.context = Some(f);
-            let mut key = (closure, sig);
-            if let Some(n) = m.numbers.remove(&key) {
-                key.0 = f;
-                m.numbers.insert(key, n);
-            }
+        }
+        if let Some(numbers) = m.numbers.remove(&closure) {
+            m.numbers.entry(f).or_default().extend(numbers);
         }
         if let Some(journal) = &mut m.journal {
             for (ctx, _) in journal {

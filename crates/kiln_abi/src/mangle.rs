@@ -306,14 +306,21 @@ fn effective_ctx(ast: &Ast, d: DeclId) -> Option<DeclId> {
     // out-of-line definition's semantic context. Note that `ast.definition(d)`
     // returns `Some(d)` when `d` has no redeclaration group (reducing to `d`'s
     // own context) and `None` when a redeclaration group has no definition.
-    if matches!(ast.decls.get(d).kind(), DeclKind::CXXRecord | DeclKind::Enum)
+    let d = if matches!(ast.decls.get(d).kind(), DeclKind::CXXRecord | DeclKind::Enum)
         && ast.described_template(d).is_none()
         && ast.spec_info(d).is_none()
-        && let Some(def) = ast.definition(d)
     {
-        return ast.decls.get(def).ctx();
+        ast.definition(d).unwrap_or(d)
+    } else {
+        d
+    };
+    // A requires-expression's body scopes its declarations for lookup, but
+    // Clang does not give the body an ABI name.
+    let mut ctx = ast.decls.get(d).ctx();
+    while let Some(c) = ctx.filter(|&c| ast.decls.get(c).kind() == DeclKind::RequiresExprBody) {
+        ctx = ast.decls.get(c).ctx();
     }
-    ast.decls.get(d).ctx()
+    ctx
 }
 
 /// The class of a member-like constrained friend ([temp.friend]/9,

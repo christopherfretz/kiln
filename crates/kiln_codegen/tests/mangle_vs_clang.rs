@@ -137,13 +137,19 @@ fn kiln_emitted_names(src: &str, arch: Arch, compat: u32) -> Result<BTreeSet<Str
     let opts =
         CodegenOptions { clang_compat: compat, exceptions: false, ..CodegenOptions::default() };
     let module = emit(&mut tu.ast, &mut tu.oven, &target, &opts).map_err(|e| e.to_string())?;
-    Ok(extract_z_symbols(&module.to_string()))
+    Ok(extract_z_symbols(&module.to_string(), true))
 }
 
-fn extract_z_symbols(ir: &str) -> BTreeSet<String> {
+// Anonymous ordinals depend on emission order. Include LLVM-quoted
+// names in emission comparisons, where both sides follow that order.
+fn extract_z_symbols(ir: &str, quoted: bool) -> BTreeSet<String> {
     let mut names = BTreeSet::new();
-    for (i, _) in ir.match_indices("@_Z") {
+    for (i, _) in ir.match_indices('@') {
         let rest = &ir[i + 1..];
+        let rest = if quoted { rest.strip_prefix('"').unwrap_or(rest) } else { rest };
+        if !rest.starts_with("_Z") {
+            continue;
+        }
         let end = rest
             .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '.' || c == '$'))
             .unwrap_or(rest.len());
@@ -157,13 +163,14 @@ fn extract_z_symbols(ir: &str) -> BTreeSet<String> {
 
 /// The `_Z` symbols clang's IR for `file` names.
 fn clang_names(file: &Path, triple: &str) -> Option<Result<BTreeSet<String>, String>> {
-    clang_names_with("clang++-19", file, triple)
+    clang_names_with("clang++-19", file, triple, false)
 }
 
 fn clang_names_with(
     tool: &str,
     file: &Path,
     triple: &str,
+    quoted: bool,
 ) -> Option<Result<BTreeSet<String>, String>> {
     let out = Command::new(tool)
         .args(["-S", "-emit-llvm", "-O0", "-std=c++26", "-fno-exceptions"])
@@ -174,7 +181,7 @@ fn clang_names_with(
     if !out.status.success() {
         return Some(Err(String::from_utf8_lossy(&out.stderr).into_owned()));
     }
-    Some(Ok(extract_z_symbols(&String::from_utf8_lossy(&out.stdout))))
+    Some(Ok(extract_z_symbols(&String::from_utf8_lossy(&out.stdout), quoted)))
 }
 
 /// The `_Z` symbols `compiler`'s IR for in-memory C++ `src` names; `None`
@@ -200,7 +207,7 @@ fn clang_names_src(
     if !out.status.success() {
         return Some(Err(String::from_utf8_lossy(&out.stderr).into_owned()));
     }
-    Some(Ok(extract_z_symbols(&String::from_utf8_lossy(&out.stdout))))
+    Some(Ok(extract_z_symbols(&String::from_utf8_lossy(&out.stdout), false)))
 }
 
 #[test]
@@ -1224,13 +1231,30 @@ template int outer(int);
     }
 }
 
+/// WP-4513–4515: requirement lambdas in bodies and exception specifiers
+/// affect the enclosing numbering stream differently in the two ABIs.
+/// The signatures must also use Clang's unqualified anonymous closures.
+#[test]
+fn requires_lambda_numbering_and_signatures_match_both_oracles() {
+    for (file, count) in [
+        ("requires_lambda_explicit_specialization.cpp", 9),
+        ("requires_lambda_prior_noexcept.cpp", 5),
+        ("requires_lambda_signatures.cpp", 11),
+        ("requires_lambda_function_bodies.cpp", 13),
+        ("requires_lambda_templated_noexcept.cpp", 10),
+        ("requires_lambda_nontemplate_noexcept.cpp", 7),
+    ] {
+        mangling_matches_both_oracles(file, count);
+    }
+}
+
 fn mangling_matches_both_oracles(name: &str, min_symbols: usize) {
     let file = corpus_dir().join(name);
     let src = std::fs::read_to_string(&file).expect("read mangling fixture");
     let mut failures = Vec::new();
     for &(tool, compat) in &[("clang++-19", 19u32), ("clang++-22", 22u32)] {
         for &(triple, arch) in TRIPLES {
-            let Some(c) = clang_names_with(tool, &file, triple) else {
+            let Some(c) = clang_names_with(tool, &file, triple, true) else {
                 assert!(
                     std::env::var("KILN_REQUIRE_LLVM").as_deref() != Ok("1"),
                     "{tool} not found and KILN_REQUIRE_LLVM=1"
@@ -1288,7 +1312,7 @@ fn wp4350_wp4351_match_clang22_on_both_arches() {
     for file in &files {
         let src = std::fs::read_to_string(file).expect("read mangle test");
         for &(triple, arch) in TRIPLES {
-            let Some(clang_syms) = clang_names_with("clang++-22", file, triple) else {
+            let Some(clang_syms) = clang_names_with("clang++-22", file, triple, false) else {
                 continue;
             };
             let clang_syms = clang_syms.expect("clang++-22 compile");

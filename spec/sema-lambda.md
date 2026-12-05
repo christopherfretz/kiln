@@ -320,24 +320,32 @@ name. `LambdaData.mangling` records both. Any other closure has no
 number and no linkage: its members are internal and it mangles as an
 anonymous class (`$_N`). See abi.md §8.9.
 
-When a function template specialization instantiates its
-*noexcept-specifier*, it numbers the closures in the function's own
-context before its body. At Clang compatibility 22 a closure rebuilt
-while checking a requires-expression's requirement in a deferred
-noexcept-specifier has no mangling number; it leaves the enclosing function or lambda's sequence for its
-other closures (WP-4503). Clang compatibility 19 numbers the requirement
-closures in their semantic context. A lambda's own *noexcept-specifier* shares
-the call operator's numbers with the same rule. Until the call operator
-is declared, nested lambdas take provisional numbers in the outer
-closure's context. Sema transfers them to the call operator before the
-body opens. Replaying an inline member's or a hidden friend's delayed
-*noexcept-specifier* enters the function's declaration context for the
-same numbering rule. The complete-class and parameter scopes remain
-available for lookup, along with `this` for members. A non-template free
-function's specifier parsed in place uses its enclosing scope. A specifier
-nested in a parameter's function type likewise uses the surrounding
-declarator context. See `tests/codegen/noexcept_lambda_numbering.cpp` and
-`tests/codegen/inline_member_noexcept_lambda_numbering.cpp`.
+At Clang compatibility 22, a lambda directly in a requires-expression's
+requirement has no mangling number. This includes requirements rebuilt in
+function and member template bodies, `if constexpr` conditions, deferred
+*noexcept-specifiers*, and the exception specifications of lambdas in
+instantiated bodies and variable initializers. The requirement uses none
+of the enclosing function's or lambda's sequence (WP-4503, WP-4513).
+
+Clang compatibility 19 numbers requirement lambdas in their enclosing
+context. A function template's associated constraints use the formed
+specialization's numbering stream. A first explicit specialization
+starts its own stream. This discards any slots taken in the template's
+exception specification, including when an earlier `noexcept` expression
+already instantiated it (WP-4514). A non-template free function's
+exception specification parsed in place uses its enclosing scope, as does
+an exception specification nested in a parameter's function type.
+
+A lambda's own *noexcept-specifier* shares the call operator's sequence.
+Until the call operator is declared, nested lambdas take provisional
+numbers in the outer closure's context. Sema transfers them to the call
+operator before the body opens. Replaying an inline member's or hidden
+friend's delayed *noexcept-specifier* enters the function's declaration
+context. The complete-class and parameter scopes remain available for
+lookup, along with `this` for members. See
+`tests/codegen/noexcept_lambda_numbering.cpp`,
+`tests/codegen/inline_member_noexcept_lambda_numbering.cpp`, and the
+`tests/mangle/requires_lambda_*.cpp` cases.
 
 An enumerator initializer's closure ordinarily uses the enum's enclosing
 context and numbering stream. At Clang compatibility level 22 and later,

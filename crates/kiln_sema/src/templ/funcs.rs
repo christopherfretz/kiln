@@ -1697,6 +1697,7 @@ impl Sema<'_, '_> {
     ) -> ListId {
         let params = self.ast.decls.function(spec).map_or(ListId::EMPTY, |f| f.params);
         self.uninstantiated_exc.remove(&spec);
+        self.lambda_mangle.reset_numbers(self.ast.first(spec));
         self.drop_pattern_annotations(spec);
         self.builder().declare_first_function_spec(spec, lexical, loc, ty, fspec);
         params
