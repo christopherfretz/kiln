@@ -1657,11 +1657,6 @@ impl Args {
         if no_canonical_prefixes {
             a.errors.push(ArgError::ClangConfigOption("-no-canonical-prefixes".to_owned()));
         }
-        if clang_install_dir_option
-            == Some(crate::compiler_identity::ClangInstallDirOption::Override)
-        {
-            a.errors.push(ArgError::ClangConfigOption("-ccc-install-dir".to_owned()));
-        }
         let mut x: Option<XType> = None;
         let mut verify = VerifyRaw::default();
         let mut i = 0;
@@ -1691,15 +1686,20 @@ impl Args {
                         a.clang_config.disabled = true;
                         continue;
                     }
-                    "--config" => {
+                    "--config" | "-ccc-install-dir" => {
                         a.errors.push(ArgError::ClangConfigOption(arg.to_owned()));
                         i += usize::from(i < argv.len());
                         continue;
                     }
                     "-no-canonical-prefixes" => continue,
-                    _ if ["--config=", "--config-user-dir=", "--config-system-dir="]
-                        .iter()
-                        .any(|prefix| arg.starts_with(prefix)) =>
+                    _ if [
+                        "--config=",
+                        "--config-user-dir=",
+                        "--config-system-dir=",
+                        "-ccc-install-dir=",
+                    ]
+                    .iter()
+                    .any(|prefix| arg.starts_with(prefix)) =>
                     {
                         a.errors.push(ArgError::ClangConfigOption(arg.to_owned()));
                         continue;
