@@ -1942,6 +1942,42 @@ pub enum MacroState { Undefined, Defined(u32) }
   also under an unrelated view, which must give the same answer), each
   plain case cross-checked with clang++-19 on the equivalent `N::name`.
 
+##### Designator lookup on the finished unit (WP-3872)
+
+`kiln_driver::designator_lookup(&FrontEnd, &str, DesignatorOptions)`
+accepts a C++ qualified declarator-id, including a leading `::`, with an
+optional parameter-declaration-clause and member cv/ref qualifiers. It
+returns the first declaration of each designated entity as a `DeclId` in
+the original AST, ordered by declaration. The C++ parser resolves the
+qualifier and reads types in the nominated scope. The fragment takes no
+return type, default argument, exception specification or trailing return
+type. It uses C++ tokens without macro expansion.
+
+For the terminal name, the query performs the redeclaration lookup of
+[dcl.meaning]/1 in the nominated context and its inline namespace set.
+It follows neither using-directives nor class bases for that name. A
+using-declaration can resolve an intermediate qualifier, and a terminal
+using-declaration is an error when no actual declaration matches.
+`DesignatorOptions::include_hidden_friends` enables declarations otherwise
+available only to ADL, and defaults to false.
+
+A bare name may designate an overload set. A parameter clause matches
+adjusted canonical parameter types, with top-level cv removed, and also
+matches variadic status and member cv/ref qualifiers. It identifies one
+declaration, with ambiguity reported as an error. Results that are not
+an overload set are ambiguous without a clause as well, including same
+signatures in distinct inline namespaces. A bare template name can
+designate its template declaration. A terminal template-id designates an
+existing specialization. A specialization made only while answering a
+query cannot appear in the result.
+
+The query returns `DesignatorError` for malformed input, a qualifier
+that cannot resolve, no matching declaration, a using-only result,
+ambiguity, or failure to construct the private parsing context. The
+original TU's AST, source manager and diagnostics are unchanged.
+The parser uses a snapshot copy of the AST and source manager per
+query, with time and temporary memory proportional to the copied state.
+
 #### 4.3.2 Unified namespace-qualified lookup core (WP-3994)
 `kiln_ast::lookup` owns the **single** core implementation of
 namespace-qualified lookup (`[namespace.qual]`), scope filtering, and

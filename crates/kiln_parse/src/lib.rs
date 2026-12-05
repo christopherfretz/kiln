@@ -15,6 +15,7 @@ pub mod clause_extent;
 mod consteval_block;
 mod contracts;
 mod decl;
+mod designator;
 mod expr;
 mod expr_extents;
 mod extents;
@@ -50,6 +51,7 @@ use kiln_source::activity::{self, Phase};
 use kiln_source::symbol::Interner;
 use kiln_source::{FileId, Loc, SourceManager};
 
+pub use designator::{DesignatorError, DesignatorOptions, designator_lookup};
 pub use expr_extents::ExprExtents;
 pub use kiln_ast::assoc::{AssocSet, associated_entities};
 pub use kiln_ast::side_effects::has_side_effects;

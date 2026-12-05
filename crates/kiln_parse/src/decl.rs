@@ -4824,7 +4824,7 @@ impl Parser<'_, '_> {
     /// `( parameter-declaration-clause )` ([dcl.fct]) and what may follow it.
     /// `ambiguous`: the parentheses could also have been a direct
     /// initializer ([dcl.ambig.res]/1).
-    fn parse_function_suffix(&mut self, d: &mut Declarator, ambiguous: bool) {
+    pub(crate) fn parse_function_suffix(&mut self, d: &mut Declarator, ambiguous: bool) {
         // Only a member declarator whose function suffix applies to the
         // name directly saves its default arguments and noexcept.
         let delayable = d.ctx == DeclaratorContext::Member && d.chunks.is_empty();

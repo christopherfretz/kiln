@@ -59,6 +59,7 @@ mod decl_attrs;
 pub mod declspec;
 mod deduce;
 mod deprecated;
+pub mod designator;
 mod diagnose_if;
 mod empty_body;
 mod enable_if;

@@ -23,7 +23,7 @@ use kiln_diag::DiagEngine;
 use kiln_lex::{LexOptions, Punct, TokKind, Token};
 use kiln_pp::{Marker, PpItem, Preprocessor};
 use kiln_source::symbol::Symbol;
-use kiln_source::{Loc, Span};
+use kiln_source::{FileId, Loc, Span};
 
 use crate::keywords::ALTERNATIVE_TOKENS;
 use crate::pragma::{PragmaCx, classify};
@@ -363,6 +363,40 @@ impl<'a, 'sm> TokenSource<'a, 'sm> {
             keep_all: false,
             rows: None,
             pch_replay_end_offsets,
+        }
+    }
+
+    /// A single C++ fragment lexed without a macro table or directives.
+    pub(crate) fn from_fragment(
+        pp: Preprocessor<'sm, 'a>,
+        diags: &'a DiagEngine<'sm>,
+        file: FileId,
+    ) -> Option<Self> {
+        let mut src = Self::new(pp, diags);
+        let sm = diags.sm();
+        let mut lexer =
+            kiln_lex::Lexer::new(sm, src.pp.interner(), file, sm.loc(file, 0), src.lex_options());
+        loop {
+            let mut token = lexer.next();
+            if !lexer.diagnostics().is_empty() {
+                return None;
+            }
+            match token.kind {
+                TokKind::Eof => {
+                    src.eof = Some(src.toks.len());
+                    src.toks.push(token);
+                    return Some(src);
+                }
+                TokKind::Comment => continue,
+                TokKind::Punct(Punct::Hash | Punct::HashHash) | TokKind::Unknown => return None,
+                TokKind::Identifier(symbol) => {
+                    if let Some(&(_, punct)) = src.alternatives.iter().find(|(s, _)| *s == symbol) {
+                        token.kind = TokKind::Punct(punct);
+                    }
+                }
+                _ => {}
+            }
+            src.toks.push(token);
         }
     }
 
