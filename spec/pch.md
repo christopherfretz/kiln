@@ -337,6 +337,7 @@ correct compile either way (`tests/pch_snapshot.rs` `cross_version`):
 | another or missing written type pattern policy | warning `-Wpch-snapshot-unused` (`written type patterns differ`), replay even with `-fno-validate-pch` |
 | another or missing declaration use policy | warning `-Wpch-snapshot-unused` (`declaration use marking differs`), replay even with `-fno-validate-pch` |
 | another or missing member-like constrained friend policy in clang 22 compatibility | warning `-Wpch-snapshot-unused` (`member-like constrained friends differ`), replay even with `-fno-validate-pch` |
+| another or missing decltype member validation policy | warning `-Wpch-snapshot-unused` (`decltype member validation differs`), replay even with `-fno-validate-pch` |
 | `KILNPCH 1` | `error: PCH file '<p>' uses an older format that is no longer supported` |
 
 ## Identity
@@ -361,6 +362,7 @@ same state agree (`tests/pch_snapshot.rs` `identity_components`;
 | written-reference satisfaction keys | `5` since WP-4540 (`4` in its first revision, `3` since WP-4509) | the coverage policy for partial concept-id mappings and for dependent non-type template parameter types already checked in the prefix, including omitted defaults (spec/ast.md §18.14), even when the producer lacks a commit ID |
 | partial specialization parameter types | `1` since WP-4563 | the dependent non-type parameter type check that selected partial specializations in the stored AST (spec/sema-templates.md §6.2) |
 | member-like constrained friends | `2` since WP-4553 covers inherited type aliases, present at clang compatibility 22 and later | classification of already-instantiated friend templates (spec/abi.md), including when the producer lacks a commit ID |
+| decltype member validation | `1` since WP-4549 | the producer checked each decltype operand for uses of non-static member functions without an object (spec/sema-class.md §2.5) |
 | kiln build | `kiln <version> <commit>` | the build that wrote it |
 | working directory | the current directory; not compared when the prefix does not depend on it (below) | relative paths: the header, `-I`, `__FILE__` |
 | language | the resolved standard (`LangStd`: C or C++, the standard, GNU or not; a C header's snapshot is refused by a C++ consumer and by another C standard) | `-std=`, `-ansi`, `-x`, the driver mode's default |

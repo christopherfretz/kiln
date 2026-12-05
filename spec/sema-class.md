@@ -626,14 +626,18 @@ SFINAE contexts: substitution failure (S3T). No result cache in M3 (Q6).
   object argument`. They are reported at the end of the full-expression
   (`flush_member_refs`); a constant expression (a non-type template
   argument) whose flush reported one is erroneous, with no "not a
-  constant expression" after it (clang's `ExprError`). The operand of
-  `decltype` is a full-expression ([intro.execution]/5): `decltype(C::f)`
-  of a non-static member function is the "without an object" error there,
-  so in a SFINAE context it is a substitution failure (libc++'s
-  `tuple_size<const T>`; tests
-  `temp.deduct.general/decltype-nonstatic-member-function.cpp`,
-  `dcl.type.decltype/nonstatic-member-function-error.cpp`,
-  `temp.arg.nontype/nonstatic-member-without-object.cpp`).
+  constant expression" after it (clang's `ExprError`). A `decltype`
+  operand is also a full-expression ([intro.execution]/5). It diagnoses
+  an objectless member function in `decltype(C::f)` and within a larger
+  operand such as `decltype(C::f, 0)`. Closing the operand reports
+  pending references formed by that operand and leaves earlier
+  references pending. This happens during substitution, so an invalid
+  operand in a SFINAE context causes a substitution failure. Non-static
+  data members can still appear without an object in unevaluated
+  expressions such as `decltype(C::x, 0)` and `sizeof(C::x)`.
+  Tests include `dcl.type.decltype/member-function-without-object.cpp`,
+  `temp.deduct.general/decltype-nonstatic-member-function.cpp`, and
+  `temp.arg.nontype/nonstatic-member-without-object.cpp`.
 - **Through a dependent base** ([temp.dep.type]): in a member of a class
   template with a dependent base, a qualified name `B::m` that names a
   non-static member of a class that is not (yet) a base is kept as a

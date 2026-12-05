@@ -524,6 +524,10 @@ const PARTIAL_NTTP_TYPES_POLICY: &str = "1";
 const MEMBER_LIKE_FRIENDS: &str = "member-like constrained friends";
 const MEMBER_LIKE_FRIEND_POLICY: &str = "2";
 
+/// The producer validated objectless member function uses in decltype operands.
+const DECLTYPE_MEMBER_VALIDATION: &str = "decltype member validation";
+const DECLTYPE_MEMBER_POLICY: &str = "1";
+
 /// [`identity`] and the search list it describes.
 fn identity_and_list(
     args: &Args,
@@ -543,6 +547,7 @@ fn identity_and_list(
     if args.predef.clang_compat.major() >= 22 {
         add(MEMBER_LIKE_FRIENDS, MEMBER_LIKE_FRIEND_POLICY.to_owned());
     }
+    add(DECLTYPE_MEMBER_VALIDATION, DECLTYPE_MEMBER_POLICY.to_owned());
     add("kiln build", format!("kiln {} {}", bmi::KILN_VERSION, bmi::kiln_sha()));
     // The job's working directory (spec/driver.md "Working directory").
     add(WORKING_DIRECTORY, args.work_dir.current().unwrap_or_default().display().to_string());
@@ -1077,6 +1082,9 @@ fn snapshot_head(
         && component(&id, MEMBER_LIKE_FRIENDS) != Some(MEMBER_LIKE_FRIEND_POLICY)
     {
         return Err((Refusal::configuration("member-like constrained friends differ"), false));
+    }
+    if component(&id, DECLTYPE_MEMBER_VALIDATION) != Some(DECLTYPE_MEMBER_POLICY) {
+        return Err((Refusal::configuration("decltype member validation differs"), false));
     }
     let lookups: kiln_pp::LookupLog = r.get().map_err(decode)?;
     // WP-1396: a damaged log is a section that cannot be read (`-v`
