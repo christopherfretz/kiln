@@ -83,7 +83,7 @@ impl Mangler<'_, '_> {
     /// TemplateSpecializationType *)`): the unscoped template name at
     /// namespace scope or directly in `std`, else a nested name; a
     /// template template parameter is `T_` (a template substitution).
-    pub(super) fn dependent_tst(&mut self, name: TemplateNameId, args: ArgListId) {
+    pub(super) fn dependent_tst(&mut self, name: TemplateNameId, args: ArgListId, written: bool) {
         let ast = self.ast;
         let n = ast.types.canonical_template_name(name);
         match ast.types.template_name_view(n) {
@@ -94,11 +94,16 @@ impl Mangler<'_, '_> {
                 let std = parent.is_some_and(|p| self.is_std(p));
                 if top || std {
                     self.unscoped_template(t, std);
-                    self.converted_args(t, args);
                 } else {
                     self.out.push('N');
                     self.template_prefix(t, None, Structor::Complete);
+                }
+                if written {
+                    self.template_args(args);
+                } else {
                     self.converted_args(t, args);
+                }
+                if !top && !std {
                     self.out.push('E');
                 }
             }

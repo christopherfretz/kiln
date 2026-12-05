@@ -2250,6 +2250,11 @@ takes the converted list that check gives ([temp.type]/1; clang's
   `template<class U, U... vs>`, are two types until `T` is substituted, as
   in clang; once `U` is concrete, `WD<int, N, 1>` and `WD<int, N, 1u>`
   convert to one type);
+- While checking an alias template-id, a non-dependent expression for a
+  still-dependent non-type parameter carries that parameter's type. A
+  later parameter type such as `decltype(H + 0ULL)` therefore remains
+  dependent when the type of `H` is dependent, even when `H`'s argument
+  is a literal. Instantiation completes the conversions (WP-4574).
 - with a pack expansion argument or a parameter pack (WP-3689, matching
   clang's `CheckTemplateArgumentList`):
   - non-expansion arguments for non-pack parameters before the first pack
@@ -6732,6 +6737,11 @@ temp.spec.partial.order/typed-nttp-more-specialized-than-auto-run.cpp
 equal. For NTTPs, the values must be equal after conversion to the
 parameter's type ([temp.deduct.type]/17). A mismatch gives
 `Inconsistent` with both values.
+When a deduced pack agrees with an explicitly supplied prefix, the
+explicit non-type arguments keep their values and types after conversion
+to the function template's parameters. For example, a match of
+`k<short, 1, 2>` through an alias that converts the elements to `long`
+still stores `short` arguments for `k` (WP-4574).
 
 `deduce_args(Ps, As)` applies this to template argument lists, with pack
 handling as in §7.2. It is shared by partial-spec matching (§4.4),

@@ -8,6 +8,13 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4574)
+
+- Match Clang's symbols for dependent non-type packs passed through alias
+  templates. Preserve the written pack spelling and the types of explicit
+  function template arguments through deduction. Older PCH snapshots replay,
+  and native declaration images require the new argument representation.
+
 ### Added (WP-4516, WP-4517)
 
 - The driver exposes `used_but_undefined` and
