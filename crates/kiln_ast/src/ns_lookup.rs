@@ -51,7 +51,10 @@ use exact::{ExactPositions, LookupLimit};
 #[path = "ns_rename.rs"]
 mod rename;
 use rename::RenameLayout;
-pub use rename::{NsLookupChange, NsMerge, NsMergeConflict, NsRenameReport, analyze_ns_rename};
+pub use rename::{
+    NsLookupChange, NsMerge, NsMergeConflict, NsMergeConflictKind, NsRenameReport,
+    analyze_ns_rename,
+};
 
 /// The bound on every walk up a chain of enclosing namespaces (a
 /// counterfactual re-homing can make a cycle).
@@ -815,7 +818,15 @@ pub fn lookup_in_namespace(
     name: DeclName,
     cf: &NsCounterfactual<'_>,
 ) -> Result<NsLookup, NsViewError> {
-    let v = View::new(ast, cf)?;
+    lookup_complete(&View::new(ast, cf)?, ns, name)
+}
+
+pub(super) fn lookup_complete(
+    v: &View<'_, '_>,
+    ns: NsRef,
+    name: DeclName,
+) -> Result<NsLookup, NsViewError> {
+    v.take_fail();
     let n = v.check_ns(ns)?;
     let r = v.lookup(n, name, &|_| true, None, true);
     v.moved_block_externs(name);
@@ -838,7 +849,16 @@ pub fn resolve_ns_path(
     from: NsRef,
     path: &[Symbol],
 ) -> Result<Option<NsRef>, NsViewError> {
-    let v = View::new(ast, cf)?;
+    resolve_complete(&View::new(ast, cf)?, from, path)
+}
+
+pub(super) fn resolve_complete(
+    v: &View<'_, '_>,
+    from: NsRef,
+    path: &[Symbol],
+) -> Result<Option<NsRef>, NsViewError> {
+    v.take_fail();
+    let ast = v.ast;
     let mut cur = v.check_ns(from)?;
     for &sym in path {
         let r = v.lookup(cur, DeclName::ident(sym), &|item| v.nested_name_kind(item), None, false);
@@ -882,7 +902,14 @@ pub fn ns_closure(
     ns: NsRef,
     cf: &NsCounterfactual<'_>,
 ) -> Result<Vec<(NsRef, Vec<NsRef>)>, NsViewError> {
-    let v = View::new(ast, cf)?;
+    closure_complete(&View::new(ast, cf)?, ns)
+}
+
+pub(super) fn closure_complete(
+    v: &View<'_, '_>,
+    ns: NsRef,
+) -> Result<Vec<(NsRef, Vec<NsRef>)>, NsViewError> {
+    v.take_fail();
     let n = v.check_ns(ns)?;
     // Each namespace's path extends its parent's (visited before it).
     let mut out: Vec<(NsRef, Vec<NsRef>)> = Vec::new();
@@ -890,7 +917,7 @@ pub fn ns_closure(
     // Route uniqueness (spec/ast.md §4.3.1): a namespace reached by two
     // or more routes, one through an added directive, has the path the
     // paste decides.
-    let check = !cf.is_empty();
+    let check = !v.cf.is_empty();
     let mut graph: Vec<(NsRef, NsRef, Option<DeclId>)> = Vec::new();
     walk_closure(
         n,
@@ -7323,7 +7350,9 @@ impl<'a, 'c> View<'a, 'c> {
         match w {
             Written::Unknown => self.touches_nested_names(),
             Written::Known { names, global, aliases, comps } => {
-                if *global && aliases.is_empty() && self.rooted_namespace_path_survives(comps, at) {
+                if aliases.is_empty()
+                    && self.direct_namespace_path_survives(comps, *global, at, depth)
+                {
                     return false;
                 }
                 self.touches_names(names, *global, at)

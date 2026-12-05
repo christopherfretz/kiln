@@ -297,6 +297,48 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         })
     }
 
+    /// Looks up `name` in `ns` with every opening visible.
+    ///
+    /// # Errors
+    /// The namespace is invalid or the lookup is unanswerable in the view.
+    pub fn lookup_in_namespace(
+        &self,
+        ns: NsRef,
+        name: DeclName,
+    ) -> Result<super::NsLookup, NsViewError> {
+        super::lookup_complete(&self.view, ns, name)
+    }
+
+    /// Resolves the components of `path` from `from` at the end of the unit.
+    ///
+    /// # Errors
+    /// The starting namespace is invalid or the path is unanswerable in the view.
+    pub fn resolve_ns_path(
+        &self,
+        from: NsRef,
+        path: &[Symbol],
+    ) -> Result<Option<NsRef>, NsViewError> {
+        super::resolve_complete(&self.view, from, path)
+    }
+
+    /// Returns the end-of-unit using-directive closure of `ns` and its paths.
+    ///
+    /// # Errors
+    /// The namespace is invalid or the closure is unanswerable in the view.
+    pub fn ns_closure(&self, ns: NsRef) -> Result<Vec<(NsRef, Vec<NsRef>)>, NsViewError> {
+        super::closure_complete(&self.view, ns)
+    }
+
+    /// Reports namespace merges, conflicts and affected written lookups
+    /// using the layout built for this session.
+    ///
+    /// # Errors
+    /// The rename requires written-reference evidence that the unit lacks.
+    pub fn rename_report(&self) -> Result<super::NsRenameReport, NsViewError> {
+        let sm = self.view.exact.as_ref().expect("exact source positions").sm;
+        super::rename::rename_report(self, sm)
+    }
+
     /// The canonical namespace of `target`, resolving namespace aliases.
     ///
     /// # Errors

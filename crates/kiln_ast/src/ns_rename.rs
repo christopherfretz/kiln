@@ -1,18 +1,19 @@
 //! In-place namespace renames and the resulting namespace openings.
 
 use super::{
-    CHAIN_BOUND, ConflictClass, LookupLimit, NamespaceLookupAt, NsCounterfactual, NsHeld, NsRef,
-    NsViewError, PositionedLookup, View, rule, semantic_namespace, tally,
+    ALIAS_DEPTH_BOUND, CHAIN_BOUND, ConflictClass, LookupLimit, NamespaceLookupAt,
+    NsCounterfactual, NsHeld, NsRef, NsViewError, PositionedLookup, View, rule, semantic_namespace,
+    tally,
 };
 use crate::Ast;
-use crate::decl::{DeclFlags, DeclKind};
+use crate::decl::{DeclFlags, DeclKind, TagKind};
 use crate::ids::DeclId;
 use crate::lookup::LookupFlags;
 use crate::lookup::{LookupKind, NsLookupResult};
 use crate::names::DeclName;
 use crate::written_refs::{
-    QualLink, REF_BUILTIN, REF_DEPENDENT, REF_INEXACT, REF_MEMBER, REF_UNRESOLVED, RefRole,
-    WrittenRefId,
+    AdlSet, QualLink, REF_BUILTIN, REF_DEPENDENT, REF_INEXACT, REF_MEMBER, REF_UNRESOLVED,
+    RefLookup, RefRole, WrittenRef, WrittenRefId,
 };
 use kiln_source::SourceManager;
 use kiln_source::symbol::Symbol;
@@ -94,7 +95,14 @@ impl RenameLayout {
         let mut wrappers = HashMap::<Path, Vec<DeclId>>::new();
         for (&r, path) in &roots {
             let NsRef::Real(d) = r else { unreachable!() };
+            let old = &before[&r];
+            if old.len() > 1 && old[..old.len() - 1] != path[..path.len() - 1] {
+                return Err(NsViewError::InvalidRename(d));
+            }
             for len in 1..path.len() {
+                if len < old.len() && old[..len] == path[..len] {
+                    continue;
+                }
                 let prefix = path[..len].to_vec();
                 by_path.entry(prefix.clone()).or_default();
                 wrappers.entry(prefix).or_default().push(d);
@@ -128,9 +136,7 @@ impl RenameLayout {
             let parent = path.len().checked_sub(1).map(|len| at_path[&path[..len]]);
             let name = path.last().copied().unwrap_or(DeclName::EMPTY);
             let inline = members.iter().any(|r| openings[r].inline);
-            // A later 'inline' on an existing non-inline namespace is
-            // ill-formed, and a wrapper introduces a non-inline opening.
-            if inline && (members.iter().any(|r| !openings[r].inline) || !made.is_empty()) {
+            if inline && !inline_openings_valid(&members, &made, &openings, &rehomed) {
                 return Err(NsViewError::Unanswerable(real_blame(representative, ast.tu)));
             }
             let placed = affected
@@ -184,6 +190,31 @@ impl RenameLayout {
     fn children_of(&self, parent: NsRef) -> &[NsRef] {
         self.children.get(&parent).map_or(&[], Vec::as_slice)
     }
+}
+
+/// A plain opening can extend an inline namespace. A written inline
+/// opening has to precede every plain one if both forms occur.
+fn inline_openings_valid(
+    members: &[NsRef],
+    wrappers: &[DeclId],
+    openings: &HashMap<NsRef, Opening>,
+    rehomed: &HashMap<DeclId, NsRef>,
+) -> bool {
+    if wrappers.is_empty() && members.iter().all(|r| openings[r].inline) {
+        return true;
+    }
+    // The paste point of a new or re-homed opening is not known.
+    if members.iter().any(|r| match r {
+        NsRef::Real(d) => rehomed.contains_key(d),
+        NsRef::New(_) => true,
+    }) {
+        return false;
+    }
+    let first = members.iter().copied().min().and_then(|r| match r {
+        NsRef::Real(d) => Some((d, openings[&r].inline)),
+        NsRef::New(_) => None,
+    });
+    first.is_some_and(|(d, inline)| inline && wrappers.iter().all(|&wrapper| d < wrapper))
 }
 
 fn real_blame(ns: NsRef, fallback: DeclId) -> DeclId {
@@ -411,12 +442,18 @@ impl View<'_, '_> {
         })
     }
 
-    /// A rooted name with only direct namespace components can be checked
-    /// at its declaration without following a using-directive back into
-    /// the lookup that is testing it.
-    pub(super) fn rooted_namespace_path_survives(&self, comps: &[DeclId], at: DeclId) -> bool {
-        let Some(layout) = &self.rename_layout else { return false };
-        if !self.cf.new_ns.is_empty()
+    /// Proves that a written namespace path still denotes the same scope
+    /// without recursively evaluating the directive or declaration using it.
+    pub(super) fn direct_namespace_path_survives(
+        &self,
+        comps: &[DeclId],
+        global: bool,
+        at: DeclId,
+        depth: usize,
+    ) -> bool {
+        if depth >= ALIAS_DEPTH_BOUND
+            || self.rename_layout.is_none()
+            || !self.cf.new_ns.is_empty()
             || !self.cf.rehome_ns.is_empty()
             || !self.cf.add.is_empty()
             || !self.cf.remove.is_empty()
@@ -426,43 +463,120 @@ impl View<'_, '_> {
         let ast = self.ast;
         let mut parent = NsRef::Real(ast.tu);
         let limit = Some(LookupLimit::Decl(at));
-        for &d in comps.iter().rev() {
+        if !global {
+            let Some(ctx) = ast.decls.get(at).ctx() else { return false };
+            if !matches!(ast.decls.get(ctx).kind(), DeclKind::Namespace | DeclKind::TranslationUnit)
+            {
+                return false;
+            }
+            parent = self.norm(NsRef::Real(ctx));
+        }
+        for (i, &d) in comps.iter().rev().enumerate() {
             if ast.decls.get(d).kind() != DeclKind::Namespace {
                 return false;
             }
             let name = ast.decls.get(d).name();
             let wanted = self.norm(NsRef::Real(d));
-            let mut found = false;
-            for holder in std::iter::once(parent).chain(self.inline_set(parent)) {
-                for &child in layout.children_of(holder) {
-                    if layout.groups[&child].name == name
-                        && self.renamed_namespace_before(child, limit)
-                    {
-                        if child != wanted {
-                            return false;
-                        }
-                        found = true;
-                    }
+            let lexical = i == 0 && !global;
+            loop {
+                if lexical && self.directives_may_supply(parent, wanted, name, limit, depth) {
+                    return false;
                 }
-                for physical in self.physical_namespaces(holder) {
-                    if ast.lookup.lookup_local(physical, name).iter_with_flags().any(
-                        |(candidate, flags)| {
-                            !flags.contains(LookupFlags::VIA_INLINE)
-                                && ast.decls.get(candidate).kind() != DeclKind::Namespace
-                                && self.nested_name_kind(NsRef::Real(ast.strip_shadow(candidate)))
-                                && self.visible(candidate, limit)
-                        },
-                    ) {
-                        return false;
+                match self.direct_namespace_component(parent, wanted, name, limit) {
+                    Some(true) => break,
+                    Some(false) if lexical => {
+                        let Some(outer) = self.parent(parent) else { return false };
+                        parent = outer;
                     }
+                    Some(false) | None => return false,
                 }
-            }
-            if !found {
-                return false;
             }
             parent = wanted;
         }
         !comps.is_empty()
+    }
+
+    /// `None` means another candidate prevents a direct check.
+    /// `Some(false)` allows a lexical search to continue.
+    fn direct_namespace_component(
+        &self,
+        parent: NsRef,
+        wanted: NsRef,
+        name: DeclName,
+        limit: Option<LookupLimit>,
+    ) -> Option<bool> {
+        let layout = self.rename_layout.as_ref()?;
+        let ast = self.ast;
+        let mut found = false;
+        for holder in std::iter::once(parent).chain(self.inline_set(parent)) {
+            for &child in layout.children_of(holder) {
+                if layout.groups[&child].name == name && self.renamed_namespace_before(child, limit)
+                {
+                    if child != wanted {
+                        return None;
+                    }
+                    found = true;
+                }
+            }
+            for physical in self.physical_namespaces(holder) {
+                if ast.lookup.lookup_local(physical, name).iter_with_flags().any(
+                    |(candidate, flags)| {
+                        !flags.contains(LookupFlags::VIA_INLINE)
+                            && ast.decls.get(candidate).kind() != DeclKind::Namespace
+                            && self.nested_name_kind(NsRef::Real(ast.strip_shadow(candidate)))
+                            && self.visible(candidate, limit)
+                    },
+                ) {
+                    return None;
+                }
+            }
+        }
+        Some(found)
+    }
+
+    /// Earlier directives may introduce another candidate during a lexical
+    /// search. Check their targets before relying on direct lookup.
+    fn directives_may_supply(
+        &self,
+        parent: NsRef,
+        wanted: NsRef,
+        name: DeclName,
+        limit: Option<LookupLimit>,
+        depth: usize,
+    ) -> bool {
+        let mut pending = vec![parent];
+        let mut seen = HashSet::from([parent]);
+        let mut directives = Vec::new();
+        while let Some(scope) = pending.pop() {
+            for holder in std::iter::once(scope).chain(self.inline_set(scope)) {
+                for physical in self.physical_namespaces(holder) {
+                    self.directive_decls_of(physical, &mut directives);
+                }
+            }
+            for d in directives.drain(..).filter(|&d| self.visible(d, limit)) {
+                let unsafe_path = self.written_cache.borrow().get(&d).copied();
+                match unsafe_path {
+                    Some(true) => return true,
+                    Some(false) => {}
+                    None => {
+                        if self.path_unsafe(&self.directive_written(d), d, depth + 1) {
+                            return true;
+                        }
+                        // A positive proof is valid even with a reduced depth budget.
+                        self.written_cache.borrow_mut().insert(d, false);
+                    }
+                }
+                let Some(target) = self.ast.using_target(d) else { return true };
+                let target = self.norm(NsRef::Real(target));
+                if self.direct_namespace_component(target, wanted, name, limit) != Some(false) {
+                    return true;
+                }
+                if seen.insert(target) {
+                    pending.push(target);
+                }
+            }
+        }
+        false
     }
 
     fn inside_rename(&self, at: DeclId) -> bool {
@@ -573,7 +687,16 @@ pub struct NsMerge {
     pub wrapper_roots: Vec<DeclId>,
 }
 
-/// Declarations that may conflict or become redeclarations after a merge.
+/// How declarations of the same name from distinct openings interact.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NsMergeConflictKind {
+    /// The declarations conflict or compatibility cannot be proved.
+    Conflict,
+    /// The declarations are compatible redeclarations of one entity.
+    CompatibleRedeclaration,
+}
+
+/// Declarations that conflict or become redeclarations after a merge.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NsMergeConflict {
     /// The merged namespace in which both declarations appear.
@@ -582,6 +705,8 @@ pub struct NsMergeConflict {
     pub name: DeclName,
     /// The original declarations, in declaration order.
     pub declarations: [DeclId; 2],
+    /// Whether the pair can redeclare a single entity.
+    pub kind: NsMergeConflictKind,
 }
 
 /// A written lookup whose namespace or candidate set changes.
@@ -600,7 +725,7 @@ pub struct NsLookupChange {
 pub struct NsRenameReport {
     /// Merged namespace scopes, including descendant scopes.
     pub merges: Vec<NsMerge>,
-    /// Cross-opening declaration collisions, including possible redeclarations.
+    /// Cross-opening declaration conflicts and compatible redeclarations.
     pub collisions: Vec<NsMergeConflict>,
     /// Originally written lookups whose candidate sets changed.
     pub changed_lookups: Vec<NsLookupChange>,
@@ -618,8 +743,15 @@ pub fn analyze_ns_rename(
     sm: &SourceManager,
     cf: &NsCounterfactual<'_>,
 ) -> Result<NsRenameReport, NsViewError> {
-    let renamed = NamespaceLookupAt::new(ast, sm, cf)?;
+    NamespaceLookupAt::new(ast, sm, cf)?.rename_report()
+}
+
+pub(super) fn rename_report(
+    renamed: &NamespaceLookupAt<'_, '_>,
+    sm: &SourceManager,
+) -> Result<NsRenameReport, NsViewError> {
     let view = &renamed.view;
+    let ast = view.ast;
     let Some(layout) = &view.rename_layout else { return Ok(NsRenameReport::default()) };
     if !ast.written_refs.is_on() || !ast.written_refs.unrecorded().is_empty() {
         return Err(NsViewError::Unanswerable(ast.tu));
@@ -628,9 +760,30 @@ pub fn analyze_ns_rename(
     let (merges, collisions, watch_names) = merge_evidence(view, layout);
     let mut report = NsRenameReport { merges, collisions, ..Default::default() };
     let refs = &ast.written_refs;
+    let mut adl = RenameAdl { view, plain: &plain.view, touched: HashMap::new() };
+    let mut instantiated_adl = HashSet::new();
+    for (_, spec) in refs.specs() {
+        if adl.touches(refs.spec_adl_set(spec), spec.how) {
+            instantiated_adl.insert(spec.entry);
+        }
+    }
+    for (key, _) in refs.subst_keys() {
+        for row in refs.subst_rows(key) {
+            if adl.touches(refs.subst_adl_set(row), row.how) {
+                instantiated_adl.insert(row.entry);
+            }
+        }
+    }
     for (id, row) in refs.iter() {
-        if matches!(row.role, RefRole::Label | RefRole::Designator) || row.flags & REF_BUILTIN != 0
-        {
+        if instantiated_adl.contains(&id) || adl.touches(refs.adl_set(id), row.how) {
+            report.unverified_lookups.push(id);
+            continue;
+        }
+        if outside_namespace_lookup(ast, row) {
+            continue;
+        }
+        if dependent_adl_call(ast, sm, id, row) {
+            report.unverified_lookups.push(id);
             continue;
         }
         let written = written_query(ast, sm, id);
@@ -656,12 +809,12 @@ pub fn analyze_ns_rename(
         let get = |lookup: &NamespaceLookupAt<'_, '_>| {
             lookup.lookup(row.range.lo, enclosing, &q.qualifier, q.rooted, q.name, q.kind)
         };
-        let (Ok(Some(before)), Ok(after)) = (get(&plain), get(&renamed)) else {
+        let (Ok(Some(before)), Ok(after)) = (get(&plain), get(renamed)) else {
             report.unverified_lookups.push(id);
             continue;
         };
         // Reject cases where a namespace-only query already failed to
-        // reproduce the recorded reference, e.g. ADL or class members.
+        // reproduce the recorded reference.
         if let Some(entity) = row.entity
             && !before.found.entries().iter().any(|e| {
                 ast.first(ast.strip_shadow(e.decl)) == ast.first(ast.strip_shadow(entity))
@@ -674,6 +827,89 @@ pub fn analyze_ns_rename(
         }
     }
     Ok(report)
+}
+
+struct RenameAdl<'v, 'a, 'c, 'p> {
+    view: &'v View<'a, 'c>,
+    plain: &'v View<'a, 'p>,
+    touched: HashMap<DeclId, bool>,
+}
+
+impl RenameAdl<'_, '_, '_, '_> {
+    fn touches(&mut self, set: Option<&AdlSet>, how: RefLookup) -> bool {
+        let Some(set) = set else { return matches!(how, RefLookup::Adl | RefLookup::Both) };
+        let view = self.view;
+        set.namespaces().iter().any(|&d| {
+            *self.touched.entry(d).or_insert_with(|| {
+                let original = NsRef::Real(d);
+                view.inside_rename(d)
+                    || self.plain.inline_set(original) != view.inline_set(view.norm(original))
+            })
+        }) || set
+            .classes()
+            .iter()
+            .chain(set.enums())
+            .chain(set.bringers_raw())
+            .any(|&d| view.inside_rename(d))
+    }
+}
+
+fn dependent_adl_call(ast: &Ast, sm: &SourceManager, id: WrittenRefId, row: &WrittenRef) -> bool {
+    if row.flags & REF_DEPENDENT == 0 && !row.would_be_dependent() {
+        return false;
+    }
+    if row.role == RefRole::Operator {
+        return true;
+    }
+    if row.role != RefRole::Expr
+        || !matches!(row.qualifier.link(), QualLink::None)
+        || row.flags & REF_MEMBER != 0
+    {
+        return false;
+    }
+    let refs = &ast.written_refs;
+    if refs.found_set_id(id).is_some_and(|set| refs.found_set(set).adl()) {
+        return true;
+    }
+    // With no recorded candidate set, a dependent unqualified call may
+    // still acquire candidates from any renamed namespace on instantiation.
+    let end = refs.template_args(id).map_or(row.range.hi, |(_, hi)| hi);
+    let Some((file, offset)) = sm.offset_of(end) else { return true };
+    let Some(mut tail) = sm.text(file).get(offset as usize..) else { return true };
+    loop {
+        tail = tail.trim_start();
+        if let Some(comment) = tail.strip_prefix("/*") {
+            let Some((_, rest)) = comment.split_once("*/") else { return true };
+            tail = rest;
+        } else if let Some(comment) = tail.strip_prefix("//") {
+            let Some((_, rest)) = comment.split_once('\n') else { return false };
+            tail = rest;
+        } else {
+            return tail.starts_with(['(', '<', '>']);
+        }
+    }
+}
+
+fn outside_namespace_lookup(ast: &Ast, row: &WrittenRef) -> bool {
+    match row.role {
+        RefRole::UsingDecl | RefRole::UsingDirective | RefRole::NamespaceAlias => return false,
+        RefRole::Label | RefRole::Designator | RefRole::Member | RefRole::MemInit => return true,
+        _ => {}
+    }
+    if row.flags & (REF_BUILTIN | REF_MEMBER) != 0 || row.how == RefLookup::Injected {
+        return true;
+    }
+    row.entity.is_some_and(|d| {
+        let decl = ast.decls.get(d);
+        matches!(
+            decl.kind(),
+            DeclKind::ParmVar
+                | DeclKind::TemplateTypeParm
+                | DeclKind::NonTypeTemplateParm
+                | DeclKind::TemplateTemplateParm
+        ) || ast.is_function_local(d)
+            || decl.ctx().is_some_and(|ctx| crate::assoc::is_class_kind(ast.decls.get(ctx).kind()))
+    })
 }
 
 struct WrittenQuery {
@@ -698,7 +934,7 @@ fn written_query(ast: &Ast, sm: &SourceManager, id: WrittenRefId) -> Option<Writ
         RefRole::Redecl | RefRole::SpecTarget => LookupKind::Ordinary,
         _ => return None,
     };
-    let symbol = |r: &crate::written_refs::WrittenRef| {
+    let symbol = |r: &WrittenRef| {
         if !r.range.lo.is_file()
             || !r.range.hi.is_file()
             || r.flags & (REF_DEPENDENT | REF_INEXACT | REF_MEMBER | REF_UNRESOLVED) != 0
@@ -817,11 +1053,14 @@ fn merge_evidence(
             rows.sort_unstable_by_key(|&(_, d)| d);
             for (i, &(home, left)) in rows.iter().enumerate() {
                 for &(right_home, right) in &rows[i + 1..] {
-                    if home != right_home && merge_conflict(view, left, right) {
+                    if home != right_home
+                        && let Some(kind) = merge_conflict(view, left, right)
+                    {
                         collisions.push(NsMergeConflict {
                             namespace,
                             name,
                             declarations: [left, right],
+                            kind,
                         });
                     }
                 }
@@ -832,8 +1071,10 @@ fn merge_evidence(
     (merges, collisions, watched)
 }
 
-fn merge_conflict(view: &View<'_, '_>, left: DeclId, right: DeclId) -> bool {
+fn merge_conflict(view: &View<'_, '_>, left: DeclId, right: DeclId) -> Option<NsMergeConflictKind> {
+    use NsMergeConflictKind::{CompatibleRedeclaration, Conflict};
     let ast = view.ast;
+    let direct = ast.strip_shadow(left) == left && ast.strip_shadow(right) == right;
     let left = ast.strip_shadow(left);
     let right = ast.strip_shadow(right);
     if ast.first(left) == ast.first(right)
@@ -843,12 +1084,59 @@ fn merge_conflict(view: &View<'_, '_>, left: DeclId, right: DeclId) -> bool {
         || (view.plain_tag(left) && view.hides_tags(right))
         || (view.plain_tag(right) && view.hides_tags(left))
     {
-        return false;
+        return None;
+    }
+    let kind = |d| ast.decls.get(d).kind();
+    let defined = |d| ast.redecls_of(d).any(|r| ast.decls.get(r).misc().is_definition());
+    let same_type = || match (ast.decls.get(left).ty(), ast.decls.get(right).ty()) {
+        (Some(l), Some(r)) => ast.types.same_type(l, r),
+        _ => false,
+    };
+    let same_linkage = || {
+        ast.linkage(left) == ast.linkage(right)
+            && ast.module_attachment(left) == ast.module_attachment(right)
+            && ast.is_extern_c(left) == ast.is_extern_c(right)
+    };
+    let classify =
+        |compatible| Some(if direct && compatible { CompatibleRedeclaration } else { Conflict });
+    match (kind(left), kind(right)) {
+        (DeclKind::CXXRecord, DeclKind::CXXRecord)
+            if view.plain_tag(left) && view.plain_tag(right) =>
+        {
+            let union = |d| ast.decls.record(d).is_some_and(|r| r.tag == TagKind::Union);
+            return classify(
+                union(left) == union(right) && same_linkage() && !(defined(left) && defined(right)),
+            );
+        }
+        (DeclKind::TypeAlias | DeclKind::Typedef, DeclKind::TypeAlias | DeclKind::Typedef) => {
+            return classify(same_type() && same_linkage());
+        }
+        (DeclKind::Var, DeclKind::Var) => {
+            let tls = |d| ast.decls.var(d).map(|v| v.spec.tls());
+            let var_def = |d| ast.redecls_of(d).any(|r| ast.is_var_definition(r));
+            return classify(
+                same_type()
+                    && same_linkage()
+                    && tls(left) == tls(right)
+                    && !(var_def(left) && var_def(right)),
+            );
+        }
+        (DeclKind::FunctionTemplate, DeclKind::FunctionTemplate) => {
+            let fn_key = |d| ast.template_info(d)?.pattern.and_then(|f| view.fn_key(f));
+            return (!matches!((fn_key(left), fn_key(right)), (Some(l), Some(r)) if l != r))
+                .then_some(Conflict);
+        }
+        _ => {}
     }
     match (view.conflict_class(left, false, false), view.conflict_class(right, false, false)) {
-        (ConflictClass::Plain(lv, lp), ConflictClass::Plain(rv, rp)) => lv == rv && lp == rp,
+        (ConflictClass::Plain(lv, lp), ConflictClass::Plain(rv, rp)) => {
+            if lv != rv || lp != rp {
+                return None;
+            }
+            classify(same_type() && same_linkage() && !(defined(left) && defined(right)))
+        }
         (ConflictClass::Template, ConflictClass::Plain(..))
-        | (ConflictClass::Plain(..), ConflictClass::Template) => false,
-        _ => true,
+        | (ConflictClass::Plain(..), ConflictClass::Template) => None,
+        _ => Some(Conflict),
     }
 }

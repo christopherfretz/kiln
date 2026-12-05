@@ -279,3 +279,204 @@ fn merged_scope_keeps_rooted_directives_and_hides_same_scope_tags() {
     assert_eq!(query(LookupKind::Ordinary).found.single(), Some(u.decl("llvm", "Name")));
     assert_eq!(query(LookupKind::Tag).found.single(), Some(u.decl("mason", "Name")));
 }
+
+#[test]
+fn reports_adl_calls_with_ordinary_winners_and_dependent_candidates() {
+    let u = parse(
+        "namespace mason { struct S {}; }
+         constexpr int k(...) { return 1; }
+         constexpr int operator+(mason::S, long) { return 1; }
+         constexpr int guide(...) { return 1; }
+         namespace llvm {
+           constexpr int k(mason::S) { return 2; }
+           constexpr int operator+(mason::S, int) { return 2; }
+           template<class T> constexpr int guide(T) { return 2; }
+         }
+         namespace unaffected { struct S {}; }
+         template<class T> constexpr int dep(T s) { return k(s); }
+         template<class T> constexpr int unknown(T s) { return adl_only(s); }
+         static_assert(k(mason::S{}) == 1);
+         static_assert(mason::S{} + 0 == 1);
+         static_assert(guide(mason::S{}) == 1);
+         static_assert(dep(mason::S{}) == 1);
+         static_assert(k(unaffected::S{}) == 1);",
+    );
+    let path = [u.sym("mason")];
+    let cf = NsCounterfactual { rename_ns: &[(u.ns("llvm"), &path)], ..Default::default() };
+    let report = analyze_ns_rename(&u.ast, &u.sm, &cf).unwrap();
+    let spellings: Vec<_> = report
+        .unverified_lookups
+        .iter()
+        .map(|&id| u.sm.span_text(u.ast.written_refs.get(id).range).unwrap())
+        .collect();
+    for s in ["+", "guide", "adl_only"] {
+        assert!(spellings.contains(&s), "{spellings:?}");
+    }
+    assert_eq!(spellings.iter().filter(|&&s| s == "k").count(), 2, "{spellings:?}");
+    assert!(!spellings.contains(&"s"), "{spellings:?}");
+}
+
+#[test]
+fn reports_directive_and_using_changes_without_local_lookup_noise() {
+    let u = parse(
+        "namespace base { int own(int); int overloaded(int); }
+         namespace elsewhere { int value; }
+         namespace mason { using namespace base; using base::overloaded; int choose(int); }
+         namespace llvm {
+           long own(long);
+           long overloaded(long);
+           long choose(long);
+           int value;
+           struct S { static int member; };
+           template<int T> int probe(int arg) {
+             int local = T + arg;
+             return local + S::member + ::llvm::S::member;
+           }
+         }
+         auto a = mason::own(0);
+         auto b = mason::overloaded(0);
+         namespace client {
+           using namespace mason;
+           using namespace ::elsewhere;
+           using ::mason::choose;
+           auto c = choose(0);
+           auto d = value;
+         }",
+    );
+    let path = [u.sym("mason")];
+    let cf = NsCounterfactual { rename_ns: &[(u.ns("llvm"), &path)], ..Default::default() };
+    let report = analyze_ns_rename(&u.ast, &u.sm, &cf).unwrap();
+    let refs = &u.ast.written_refs;
+    let changed = |holder, spelling| {
+        report
+            .changed_lookups
+            .iter()
+            .find(|change| {
+                let r = refs.get(change.entry);
+                r.enclosing == Some(holder) && u.sm.span_text(r.range) == Some(spelling)
+            })
+            .unwrap_or_else(|| panic!("missing change for {spelling}: {report:?}"))
+    };
+    assert_eq!(
+        changed(u.decl("", "a"), "own").after.as_ref().unwrap().found.single(),
+        Some(u.decl("llvm", "own"))
+    );
+    assert_eq!(
+        changed(u.decl("", "b"), "overloaded").after.as_ref().unwrap().found.entries().len(),
+        2
+    );
+    assert!(changed(u.decl("client", "d"), "value").after.as_ref().unwrap().found.is_ambiguous());
+    assert!(
+        report.changed_lookups.iter().any(|change| {
+            let r = refs.get(change.entry);
+            r.role == kiln_ast::written_refs::RefRole::UsingDecl
+                && u.sm.span_text(r.range) == Some("choose")
+        }),
+        "{report:?}"
+    );
+    assert!(
+        report.changed_lookups.iter().any(|change| {
+            let row = refs.get(change.entry);
+            row.role == kiln_ast::written_refs::RefRole::Nns
+                && u.sm.span_text(row.range) == Some("llvm")
+                && change.after.as_ref().is_some_and(|result| result.found.is_not_found())
+        }),
+        "{report:?}"
+    );
+    for &id in &report.unverified_lookups {
+        let r = refs.get(id);
+        assert!(
+            !matches!(u.sm.span_text(r.range), Some("T" | "arg" | "local" | "member")),
+            "{r:?}"
+        );
+    }
+}
+
+#[test]
+fn classifies_compatible_redeclarations_and_omits_distinct_template_overloads() {
+    use kiln_ast::NsMergeConflictKind::{CompatibleRedeclaration, Conflict};
+
+    let u = parse(
+        "namespace mason {
+           class Node; using Alias = int; extern int variable; int plain(int);
+           template<class T> int h(T);
+           int return_only(int); int double_def() { return 0; }
+         }
+         namespace llvm {
+           struct Node; typedef int Alias; extern int variable; int plain(int);
+           template<class U> int h(U*);
+           long return_only(int); int double_def() { return 0; }
+         }",
+    );
+    let path = [u.sym("mason")];
+    let cf = NsCounterfactual { rename_ns: &[(u.ns("llvm"), &path)], ..Default::default() };
+    let report = analyze_ns_rename(&u.ast, &u.sm, &cf).unwrap();
+    let kinds = |kind| {
+        report.collisions.iter().filter(|c| c.kind == kind).map(|c| c.name).collect::<Vec<_>>()
+    };
+    assert_eq!(kinds(Conflict), [u.id("return_only"), u.id("double_def")], "{report:?}");
+    let compatible = kinds(CompatibleRedeclaration);
+    assert_eq!(compatible.len(), 4, "{report:?}");
+    for name in ["Node", "Alias", "variable", "plain"] {
+        assert!(compatible.contains(&u.id(name)), "{report:?}");
+    }
+}
+
+#[test]
+fn nested_rename_keeps_its_lexical_parent() {
+    let u = parse("namespace llvm::yaml { int member; } namespace other {}");
+    let yaml = u.ns("llvm::yaml");
+    for target in [[u.sym("other"), u.sym("yaml")], [u.sym("yaml"), u.sym("leaf")]] {
+        let cf = NsCounterfactual { rename_ns: &[(yaml, &target)], ..Default::default() };
+        assert_eq!(
+            resolve_ns_path(&u.ast, &cf, NsRef::Real(u.ast.tu), &target),
+            Err(NsViewError::InvalidRename(yaml))
+        );
+    }
+    let target = [u.sym("llvm"), u.sym("leaf")];
+    let cf = NsCounterfactual { rename_ns: &[(yaml, &target)], ..Default::default() };
+    assert_eq!(
+        resolve_ns_path(&u.ast, &cf, NsRef::Real(u.ast.tu), &target),
+        Ok(Some(NsRef::Real(yaml)))
+    );
+    assert!(analyze_ns_rename(&u.ast, &u.sm, &cf).unwrap().merges.is_empty());
+}
+
+#[test]
+fn inline_opening_must_precede_plain_wrappers_and_reopenings() {
+    for (src, valid) in [
+        ("inline namespace mason {} namespace llvm { int x; }", true),
+        ("namespace llvm { int x; } inline namespace mason {}", false),
+    ] {
+        let u = parse(src);
+        let llvm = u.ns("llvm");
+        let target = [u.sym("mason"), u.sym("llvm")];
+        let cf = NsCounterfactual { rename_ns: &[(llvm, &target)], ..Default::default() };
+        let result = resolve_ns_path(&u.ast, &cf, NsRef::Real(u.ast.tu), &target);
+        if valid {
+            assert_eq!(result, Ok(Some(NsRef::Real(llvm))));
+        } else {
+            assert!(matches!(result, Err(NsViewError::Unanswerable(_))), "{result:?}");
+        }
+    }
+    let bad = parse("namespace llvm { int x; } inline namespace mason {}");
+    let target = [bad.sym("mason")];
+    let cf = NsCounterfactual { rename_ns: &[(bad.ns("llvm"), &target)], ..Default::default() };
+    assert!(matches!(
+        resolve_ns_path(&bad.ast, &cf, NsRef::Real(bad.ast.tu), &target),
+        Err(NsViewError::Unanswerable(_))
+    ));
+    let u = parse("inline namespace mason {} namespace llvm { int x; }");
+    let target = [u.sym("mason")];
+    let cf = NsCounterfactual { rename_ns: &[(u.ns("llvm"), &target)], ..Default::default() };
+    let view = NamespaceLookupAt::new(&u.ast, &u.sm, &cf).unwrap();
+    let root = NsRef::Real(u.ast.tu);
+    assert_eq!(view.resolve_ns_path(root, &target).unwrap(), Some(NsRef::Real(u.ns("mason"))));
+    assert_eq!(
+        view.lookup_in_namespace(root, u.id("x")).unwrap().decls().collect::<Vec<_>>(),
+        [u.decl("llvm", "x")]
+    );
+    assert!(view.ns_closure(root).unwrap().is_empty());
+    assert_eq!(view.rename_report().unwrap().merges.len(), 1);
+    assert_eq!(view.resolve_ns_path(root, &[u.sym("llvm")]).unwrap(), None);
+}
