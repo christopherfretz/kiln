@@ -8955,8 +8955,9 @@ impl Sema<'_, '_> {
     /// The first declaration in an ambiguous namespace-qualified variable
     /// redeclaration lookup ([namespace.def.general]/7, [dcl.meaning]/3).
     /// A primary variable template uses the ordinary ambiguity test across
-    /// kinds. An ordinary variable retains the variable/function test
-    /// (WP-235, WP-4543).
+    /// kinds and rejects a function overload set as its prior declaration.
+    /// An ordinary variable retains the variable/function test (WP-235,
+    /// WP-4543, WP-4571).
     fn ambiguous_qualified_prev(&self, name: Symbol, qualifier: Option<DeclId>) -> Option<DeclId> {
         let q = qualifier?;
         if !matches!(self.kind_of(q), DeclKind::Namespace | DeclKind::TranslationUnit) {
@@ -8967,7 +8968,12 @@ impl Sema<'_, '_> {
         // contribute to the ambiguity (WP-411).
         found.retain(|&d| !self.is_invalid_decl(d));
         if self.primary_template_head() {
-            if !self.ast.is_ambiguous_ordinary_lookup(&found) {
+            let overloads = found.len() > 1
+                && found.iter().all(|&d| {
+                    let kind = self.kind_of(d);
+                    kind.is_function() || kind == DeclKind::FunctionTemplate
+                });
+            if !overloads && !self.ast.is_ambiguous_ordinary_lookup(&found) {
                 return None;
             }
         } else {
@@ -11896,9 +11902,16 @@ impl Sema<'_, '_> {
                 let found =
                     self.lookup_qualified_written(q, DeclName::ident(n), LookupKind::Tag, nloc);
                 if self.is_ambiguous_lookup(&found) {
-                    // clang lists these candidates latest-nominated first.
-                    let rev: Vec<DeclId> = found.decls.iter().rev().copied().collect();
-                    self.diagnose_ambiguous_reference(DeclName::ident(n), &rev, false, nloc);
+                    let direct_namespace =
+                        matches!(self.kind_of(q), DeclKind::Namespace | DeclKind::TranslationUnit)
+                            && !self.lookup_in(q, n, LookupKind::Tag).decls.is_empty();
+                    let mut notes = found.decls.clone();
+                    // Clang lists direct and inline namespace members in
+                    // lookup order and using-directive results latest-nominated first.
+                    if !direct_namespace {
+                        notes.reverse();
+                    }
+                    self.diagnose_ambiguous_reference(DeclName::ident(n), &notes, false, nloc);
                 }
                 if let Some(via) = friend_via {
                     *via = found.found.last().and_then(|&d| self.ast.shadow_using(d));
@@ -12006,7 +12019,12 @@ impl Sema<'_, '_> {
             let found = if !templated
                 && matches!(self.kind_of(q), DeclKind::Namespace | DeclKind::TranslationUnit)
             {
-                self.lookup_in(q, n, LookupKind::All)
+                // For a qualified class definition Clang diagnoses a
+                // competing type declaration, but treats a value name
+                // as a missing tag.
+                let lookup =
+                    if keyword == TagKeyword::Enum { LookupKind::All } else { LookupKind::Type };
+                self.lookup_in(q, n, lookup)
             } else {
                 self.lookup_qualified(q, n, LookupKind::All)
             };
@@ -12426,7 +12444,7 @@ impl Sema<'_, '_> {
         // declaration's (below).
         let mut keyword = keyword;
         let mut prev = None;
-        let mut redefined = false;
+        let mut discard_definition = false;
         let mut merged_dup = false;
         // A name of another kind (`kind_conflict`): the tag is declared
         // anyway, invalid and hidden from lookup (clang's recovery as an
@@ -12573,10 +12591,10 @@ impl Sema<'_, '_> {
                         {
                             // Silent (spec/modules.md §6): the body is
                             // skipped like a redefinition's.
-                            redefined = true;
+                            discard_definition = true;
                             merged_dup = true;
                         } else if !respecialized {
-                            redefined = self.diag_tag_redefinition(p, n, nloc);
+                            discard_definition = self.diag_tag_redefinition(p, n, nloc);
                         }
                         prev = None;
                     }
@@ -12619,6 +12637,18 @@ impl Sema<'_, '_> {
                     _ => Vec::new(),
                 };
                 if !self.diagnose_tag_reference_non_tag(keyword, n, &o, nloc) {
+                    // A namespace-qualified class definition must find a
+                    // tag in that namespace or its inline namespace set.
+                    // On a miss Clang rejects the whole definition, even
+                    // if the name finds a non-tag or a nominated namespace's tag.
+                    discard_definition = use_ == TagUse::Definition
+                        && !is_enum
+                        && head.is_none()
+                        && found.is_empty()
+                        && matches!(
+                            self.kind_of(q),
+                            DeclKind::Namespace | DeclKind::TranslationUnit
+                        );
                     self.diag_qualified_tag_not_found(keyword, n, nloc, q, use_, head.is_some());
                 }
                 // The recovery tag of a reference is invalid and hidden, so
@@ -12667,7 +12697,7 @@ impl Sema<'_, '_> {
         }
         let dname = name.map_or(DeclName::EMPTY, |n| DeclName::ident(n.0));
         let mut h = DeclHead::new(ctx, dname, name.map_or(loc, |n| n.1));
-        if redefined || unnamed_template {
+        if discard_definition || unnamed_template {
             h = h.flags(DeclFlags::INVALID); // ledger: born invalid
         }
         h.lexical = Some(if qualifier.is_some() || self.is_c() { self.ctx } else { ctx });
@@ -12679,7 +12709,7 @@ impl Sema<'_, '_> {
             && fixed.is_none()
             && use_ != TagUse::Definition
             && !conflict
-            && !redefined
+            && !discard_definition
             && let Some((_, nloc)) = name
         {
             self.check_forward_ref_enum(prev, nloc);
@@ -12705,7 +12735,7 @@ impl Sema<'_, '_> {
         if let Some(nns) = qual_nns
             && matches!(use_, TagUse::Definition | TagUse::Declaration)
             && !conflict
-            && !redefined
+            && !discard_definition
         {
             self.builder().set_decl_qualifier(d, nns);
         }
@@ -12746,8 +12776,8 @@ impl Sema<'_, '_> {
                 self.specialize_member_template(t);
             }
         }
-        if redefined {
-            // Not visible to later lookups (`diag_tag_redefinition`).
+        if discard_definition {
+            // A discarded definition cannot introduce a declaration.
             self.builder().unregister_name(t.unwrap_or(d));
             return d;
         }
@@ -12947,9 +12977,8 @@ impl Sema<'_, '_> {
     }
 
     /// True if `d`, just returned by [`Sema::act_on_tag`] for a
-    /// definition, is a redefinition whose body the parser skips
-    /// (spec/sema.md §4.4; clang neither checks its members nor declares
-    /// its enumerators).
+    /// definition, is a rejected definition whose body the parser skips
+    /// (spec/sema.md §4.4; clang discards its members and enumerators).
     pub fn tag_body_skipped(&self, d: DeclId) -> bool {
         self.ast.decls.get(d).has(DeclFlags::INVALID)
     }

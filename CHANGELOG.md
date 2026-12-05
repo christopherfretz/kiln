@@ -8,6 +8,13 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4571)
+
+- Match Clang's candidate note order and wording for ambiguous
+  namespace-qualified tag references and template declarations.
+- Discard a namespace-qualified class definition when lookup finds no
+  target tag, suppressing follow-on diagnostics from the rejected body.
+
 ### Fixed (WP-4543)
 
 - Diagnose ambiguous namespace-qualified variable template redeclarations

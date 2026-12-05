@@ -1071,7 +1071,9 @@ translation unit that fails costs about what it costs clang:
   ordinary redeclaration lookup, including ambiguity between a variable
   template and a declaration of another kind. The note points to the
   first-declared entity, at the `using` keyword for an alias template
-  (WP-4543, both Clang compatibility modes).
+  (WP-4543, both Clang compatibility modes). A qualified primary variable
+  template that finds a function overload set uses the same diagnostic
+  and first-declaration note (WP-4571).
   Full and partial variable template specializations report
   "reference to 'X' is ambiguous" with candidate notes when the
   namespace and its inline namespace set contain competing primary
@@ -2729,6 +2731,10 @@ argument deduction not allowed in function prototype"); the ids
     and its parent's, [namespace.def.general]/7) is "reference to 'X'
     is ambiguous" with candidate notes, recovering with the last tag;
     the parser reports a class template-id `X<int>` the same way.
+    In a qualified tag reference, including a qualified class-key friend,
+    candidates from the nominated namespace and its inline namespace set
+    are noted in lookup order. When using-directives supply the candidates,
+    Clang notes the latest-nominated candidate first (WP-4571).
   - `struct N::X;` (or an opaque `enum N::E : int;`) outside an
     explicit specialization or instantiation is "forward declaration
     of struct cannot have a nested name specifier" (or "of enum") at
@@ -2742,6 +2748,13 @@ argument deduction not allowed in function prototype"); the ids
     body of a tag definition without a template-id (WP-4543).
     This follows the standard and GCC 16.1 where Clang 19 and 22 can
     silently discard the definition.
+  - A non-template class definition qualified by a namespace requires a
+    tag in that namespace or its inline namespace set. On a miss it reports
+    "no struct named 'X' in namespace 'N'" (or the corresponding class-key)
+    and the parser discards the body. Value declarations and tags found
+    only through using-directives fall under this lookup miss. A
+    competing class template gives the different-kind diagnostic and
+    the parser discards the body (WP-4571).
   - A declaration redeclares the tag in the current scope. A class
     redeclaration `struct N; struct N;` ([class.name]/2) is a new
     CXXRecordDecl in N's chain (clang `ActOnTag`; the dump's `prev`), as

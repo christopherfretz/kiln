@@ -558,6 +558,13 @@ pub(crate) struct SpecMatch {
     pub(crate) template: DeclId,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SpecNotes {
+    Default,
+    QualifiedNamespace,
+    SuppressFailures,
+}
+
 impl Sema<'_, '_> {
     fn loc_of(&self, d: DeclId) -> Loc {
         self.ast.decls.get(d).loc()
@@ -761,7 +768,11 @@ impl Sema<'_, '_> {
         let Some((ext, template_loc)) = self.templ.explicit_inst.take() else { return };
         let inst_loc = ext.unwrap_or(template_loc);
         self.templ.cur = None;
-        let notes = !matches!(name.kind(), DeclNameKind::Conversion);
+        let notes = if matches!(name.kind(), DeclNameKind::Conversion) {
+            SpecNotes::SuppressFailures
+        } else {
+            SpecNotes::Default
+        };
         let Some(m) = self.match_function_spec_noted(templates, None, name, ty, true, loc, notes)
         else {
             return;
@@ -815,7 +826,11 @@ impl Sema<'_, '_> {
         }
         self.templ.cur = None;
         self.warn_explicit_spec_storage(ds, d);
-        let notes = !matches!(name.kind(), DeclNameKind::Conversion) || d.qualifier.is_none();
+        let notes = if matches!(name.kind(), DeclNameKind::Conversion) && d.qualifier.is_some() {
+            SpecNotes::SuppressFailures
+        } else {
+            SpecNotes::Default
+        };
         let explicit = d
             .spec_id
             .as_ref()
@@ -847,7 +862,14 @@ impl Sema<'_, '_> {
             Some(_) => self.prev_candidates_dn(name, d.qualifier),
         };
         let templates = self.function_templates_in(&found);
-        self.match_function_spec_in(&templates, explicit, name, ty, inst, loc)
+        let notes = if d.qualifier.is_some_and(|q| {
+            matches!(self.kind_of(q), DeclKind::Namespace | DeclKind::TranslationUnit)
+        }) {
+            SpecNotes::QualifiedNamespace
+        } else {
+            SpecNotes::Default
+        };
+        self.match_function_spec_noted(&templates, explicit, name, ty, inst, loc, notes)
     }
 
     /// The function templates among `found` (first declarations, once
@@ -876,7 +898,7 @@ impl Sema<'_, '_> {
         inst: bool,
         loc: Loc,
     ) -> Option<SpecMatch> {
-        self.match_function_spec_noted(templates, explicit, name, ty, inst, loc, true)
+        self.match_function_spec_noted(templates, explicit, name, ty, inst, loc, SpecNotes::Default)
     }
 
     /// [`Self::match_function_spec_in`] without explicit template
@@ -918,11 +940,36 @@ impl Sema<'_, '_> {
         if conv { self.qualified_decl_name(spec) } else { self.fn_spec_decl_name(tmpl, args) }
     }
 
-    /// [`Self::match_function_spec_in`]; `notes` false lists no
+    /// Add the matched function templates' notes in their supplied order.
+    fn note_function_spec_matches(
+        &self,
+        mut msg: kiln_diag::Diag,
+        matches: &[SpecMatch],
+        conv: bool,
+        inst: bool,
+    ) -> kiln_diag::Diag {
+        let id = if inst {
+            DiagId::note_explicit_instantiation_candidate
+        } else {
+            DiagId::note_fn_template_spec_matched
+        };
+        for m in matches {
+            let Some((_, info)) = self.ast.spec_info(m.spec) else { continue };
+            let decl = if inst { self.ast.latest(m.template) } else { m.template };
+            let note = self
+                .diag(id, self.loc_of(decl))
+                .arg(self.spec_name_noted(conv, m.spec, info.template, info.print_args))
+                .arg(self.template_args_desc(info.template, info.args));
+            msg = msg.with_note(note);
+        }
+        msg
+    }
+
+    /// [`Self::match_function_spec_in`]; `SuppressFailures` lists no
     /// candidate that failed deduction (a conversion function template
     /// that does not deduce is not found by lookup, [temp.mem]/6, so
     /// clang notes none).
-    #[allow(clippy::too_many_arguments, reason = "the matcher's inputs plus the note switch")]
+    #[allow(clippy::too_many_arguments, reason = "the matcher's inputs plus its diagnostic mode")]
     fn match_function_spec_noted(
         &mut self,
         templates: &[DeclId],
@@ -931,8 +978,9 @@ impl Sema<'_, '_> {
         ty: QualType,
         inst: bool,
         loc: Loc,
-        notes: bool,
+        notes: SpecNotes,
     ) -> Option<SpecMatch> {
+        let note_failures = notes != SpecNotes::SuppressFailures;
         let mut matches: Vec<SpecMatch> = Vec::new();
         let mut failures = Vec::new();
         // [temp.deduct.decl]: the exception specifications take no part
@@ -952,7 +1000,7 @@ impl Sema<'_, '_> {
                     let sty = self.declared_fn_type(s).unwrap_or(QualType::ERROR);
                     if self.same_ignoring_exc_spec(sty, ty) {
                         matches.push(SpecMatch { spec: s, template: ft });
-                    } else if notes {
+                    } else if note_failures {
                         let n = self
                             .diag(DiagId::note_deduction_non_deduced_mismatch, at)
                             .diff_args(self, sty, ty);
@@ -962,7 +1010,7 @@ impl Sema<'_, '_> {
                 // An invalid template is not noted (clang
                 // `TemplateDeductionResult::Invalid`).
                 Err(f) if f.tdk == crate::templ::deduce::Tdk::Invalid => {}
-                Err(f) if notes => failures.push(self.deduction_note(ft, &f, at)),
+                Err(f) if note_failures => failures.push(self.deduction_note(ft, &f, at)),
                 Err(_) => {}
             }
         }
@@ -1015,40 +1063,22 @@ impl Sema<'_, '_> {
                 // `err_explicit_instantiation_ambiguous`, the candidates
                 // first-declared first, each at the declaration its
                 // specialization is instantiated from.
-                let mut e = self.diag(DiagId::sema_explicit_inst_ambiguous, loc).arg(fname);
-                for m in &matches {
-                    let Some((_, info)) = self.ast.spec_info(m.spec).map(|(i, s)| (i, *s)) else {
-                        continue;
-                    };
-                    let at = self.loc_of(self.ast.latest(m.template));
-                    let note = self
-                        .diag(DiagId::note_explicit_instantiation_candidate, at)
-                        .arg(self.spec_name_noted(conv, m.spec, info.template, info.print_args))
-                        .arg(self.template_args_desc(info.template, info.args));
-                    e = e.with_note(note);
-                }
-                self.emit(e);
+                let e = self.diag(DiagId::sema_explicit_inst_ambiguous, loc).arg(fname);
+                self.emit(self.note_function_spec_matches(e, &matches, conv, true));
                 self.discard_explicit_nttp_resolutions(explicit);
                 return None;
             }
-            // clang lists the candidates last-declared first, except
-            // conversion function templates: its `LookupDirect` walks the
-            // class's conversions in declaration order.
-            let mut e = self.diag(DiagId::sema_fn_template_spec_ambiguous, loc).arg(fname);
-            if !conv {
+            // Qualified namespace lookup and a class's conversion lookup
+            // list matches in declaration order. Other lookups list the
+            // candidates last-declared first.
+            let e = self
+                .diag(DiagId::sema_fn_template_spec_ambiguous, loc)
+                .arg(fname)
+                .arg(u8::from(explicit.is_some()));
+            if !conv && notes != SpecNotes::QualifiedNamespace {
                 matches.reverse();
             }
-            for m in &matches {
-                let Some((_, info)) = self.ast.spec_info(m.spec).map(|(i, s)| (i, *s)) else {
-                    continue;
-                };
-                let note = self
-                    .diag(DiagId::note_fn_template_spec_matched, self.loc_of(m.template))
-                    .arg(self.spec_name_noted(conv, m.spec, info.template, info.print_args))
-                    .arg(self.template_args_desc(info.template, info.args));
-                e = e.with_note(note);
-            }
-            self.emit(e);
+            self.emit(self.note_function_spec_matches(e, &matches, conv, false));
             self.discard_explicit_nttp_resolutions(explicit);
             return None;
         }

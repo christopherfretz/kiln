@@ -7544,7 +7544,10 @@ For `template<> R f<args>(params)` or `template<> R f(params)`, and for
 4. If none or several remain, the errors are clang's: "no function
    template matches function template specialization 'f'" and
    "function template specialization 'f' ambiguously refers to more than
-   one function template".
+   one function template". The latter asks for "additional template
+   arguments" when the declarator writes an argument list, including
+   `<>`. For a namespace-qualified specialization the matching
+   candidates' notes follow lookup order (WP-4571).
 5. When nothing named `f` is visible (an unqualified declarator-id
    without template arguments), clang declares a plain, invalid function
    after the error, and so does kiln (`act_on_function_spec_declarator`
