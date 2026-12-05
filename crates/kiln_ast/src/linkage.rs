@@ -330,7 +330,7 @@ impl Ast {
     /// Whether canonical type `q` is const-qualified and not volatile
     /// ([basic.link]/3.2), the qualifiers of an array being those of its
     /// element type ([basic.type.qualifier]/3).
-    fn const_non_volatile(&self, q: QualType) -> bool {
+    pub(crate) fn const_non_volatile(&self, q: QualType) -> bool {
         let mut q = q;
         let mut quals = self.types.effective_quals(q);
         while let Some(e) = self.types.element(q) {

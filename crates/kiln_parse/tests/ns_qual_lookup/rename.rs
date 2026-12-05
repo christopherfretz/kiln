@@ -726,3 +726,284 @@ fn warm_path_lookup_ignores_unrelated_namespace_children() {
     assert!(small > 0);
     assert_eq!(work(4_000), small);
 }
+
+#[test]
+fn reports_ordinary_lookup_changes_in_a_defaulted_comparison() {
+    use kiln_ast::names::OverloadedOperator;
+    use kiln_ast::written_refs::{RefLookup, TokenLessRole};
+
+    let u = parse(
+        r"
+        namespace fallback {
+        struct Member {};
+        constexpr bool operator==(const Member&, const Member&) { return true; }
+        }
+        namespace mason {
+        bool operator==(const fallback::Member&, const fallback::Member&) = delete;
+        }
+        namespace llvm {
+        struct W {
+          fallback::Member m;
+          constexpr bool operator==(const W&) const = default;
+        };
+        static_assert(W{}.operator==(W{}));
+        }
+    ",
+    );
+    let path = [u.sym("mason")];
+    let cf = NsCounterfactual { rename_ns: &[(u.ns("llvm"), &path)], ..Default::default() };
+    let report = analyze_ns_rename(&u.ast, &u.sm, &cf).unwrap();
+    let [change] = report.changed_token_less_lookups.as_slice() else { panic!("{report:?}") };
+    assert_eq!(change.selection.role, TokenLessRole::DefaultedCmpMember);
+    assert_eq!(change.selection.how, RefLookup::Adl);
+    assert_eq!(change.selection.index, 0);
+    assert_eq!(change.name, DeclName::operator(OverloadedOperator::EqualEqual));
+    assert!(change.before.found.is_not_found());
+    assert_eq!(change.after.found.entries().len(), 1);
+    assert_eq!(u.ast.decls.get(change.after.found.single().unwrap()).name(), change.name);
+    assert!(report.unverified_token_less.is_empty());
+}
+
+#[test]
+fn reports_new_ordinary_co_await_candidates_at_implicit_suspend_sites() {
+    use kiln_ast::names::OverloadedOperator;
+    use kiln_ast::written_refs::{RefLookup, TokenLessRole};
+
+    let u = parse(
+        r"
+        namespace std {
+        template<class R, class... A> struct coroutine_traits { using promise_type = typename R::promise_type; };
+        template<class P = void> struct coroutine_handle;
+        template<> struct coroutine_handle<void> {
+          static coroutine_handle from_address(void*) noexcept { return {}; }
+          void* address() const noexcept { return nullptr; }
+        };
+        template<class P> struct coroutine_handle : coroutine_handle<> {
+          static coroutine_handle from_address(void*) noexcept { return {}; }
+          static coroutine_handle from_promise(P&) noexcept { return {}; }
+        };
+        }
+        struct Never {
+          bool await_ready() const noexcept;
+          void await_suspend(std::coroutine_handle<>) const noexcept;
+          void await_resume() const noexcept;
+        };
+        struct Awaitable {
+          constexpr bool await_ready() const noexcept { return true; }
+          constexpr void await_suspend(std::coroutine_handle<>) const noexcept {}
+          constexpr void await_resume() const noexcept {}
+        };
+        namespace mason { int operator co_await(Awaitable); }
+        namespace llvm {
+        struct Task {
+          struct promise_type {
+            Task get_return_object() { return {}; }
+            Awaitable initial_suspend() noexcept { return {}; }
+            Never final_suspend() noexcept { return {}; }
+            void return_void() noexcept {}
+            void unhandled_exception() {}
+          };
+        };
+        Task probe() { co_return; }
+        }
+    ",
+    );
+    let path = [u.sym("mason")];
+    let cf = NsCounterfactual { rename_ns: &[(u.ns("llvm"), &path)], ..Default::default() };
+    let report = analyze_ns_rename(&u.ast, &u.sm, &cf).unwrap();
+    assert_eq!(report.changed_token_less_lookups.len(), 2, "{report:?}");
+    for change in report.changed_token_less_lookups {
+        assert_eq!(change.selection.role, TokenLessRole::OperatorCoAwait);
+        assert_eq!(change.selection.how, RefLookup::Builtin);
+        assert_eq!(change.selection.holder, Some(u.decl("llvm", "probe")));
+        assert!(change.selection.entity.is_none());
+        assert_eq!(change.name, DeclName::operator(OverloadedOperator::Coawait));
+        assert!(change.before.found.is_not_found());
+        assert_eq!(change.after.found.entries().len(), 1);
+        assert_eq!(u.ast.decls.get(change.after.found.single().unwrap()).name(), change.name);
+    }
+    assert!(report.unverified_token_less.is_empty());
+}
+
+#[test]
+fn rejects_conflicting_variable_redeclarations_and_flags_unproved_initialization() {
+    use kiln_ast::NsMergeConflictKind::{Conflict, Unverified};
+
+    let u = parse(
+        r"
+        namespace mason {
+          alignas(16) extern int aligned;
+          int initialized = 1;
+          extern thread_local int tls;
+          int inline_late = 1;
+          extern int different_bound[2];
+          extern int static_late;
+          extern int const_late;
+        }
+        namespace llvm {
+          int aligned;
+          constinit extern int initialized;
+          int tls;
+          inline extern int inline_late;
+          int different_bound[3];
+          static int static_late;
+          extern constexpr int const_late = 1;
+        }
+        int runtime();
+        namespace mason {
+          constinit extern int dynamic;
+          alignas(16) extern int mismatched_align;
+          int late_align;
+        }
+        namespace llvm {
+          int dynamic = runtime();
+          alignas(32) extern int mismatched_align;
+          alignas(16) extern int late_align;
+        }
+    ",
+    );
+    let path = [u.sym("mason")];
+    let cf = NsCounterfactual { rename_ns: &[(u.ns("llvm"), &path)], ..Default::default() };
+    let report = analyze_ns_rename(&u.ast, &u.sm, &cf).unwrap();
+    let findings = report.collisions.iter().map(|c| (c.name, c.kind)).collect::<Vec<_>>();
+    assert_eq!(
+        findings,
+        [
+            (u.id("aligned"), Conflict),
+            (u.id("initialized"), Conflict),
+            (u.id("tls"), Conflict),
+            (u.id("inline_late"), Conflict),
+            (u.id("different_bound"), Conflict),
+            (u.id("static_late"), Conflict),
+            (u.id("const_late"), Conflict),
+            (u.id("dynamic"), Unverified),
+            (u.id("mismatched_align"), Conflict),
+            (u.id("late_align"), Conflict),
+        ],
+        "{report:?}"
+    );
+}
+
+#[test]
+fn distinguishes_structural_overloads_and_compatible_variable_and_tag_declarations() {
+    use kiln_ast::NsMergeConflictKind::CompatibleRedeclaration;
+
+    let u = parse(
+        r"
+        struct Host {
+          int a;
+          long b;
+        };
+        template<class T> struct V {};
+        template<class T> using Ref = V<T>;
+        template<int N> struct Number {};
+        namespace mason {
+          void vector(V<int>);
+          void alias(Ref<int>);
+          template<class T> void dependent(V<T>);
+          void array(const int (&)[2]);
+          void member(int Host::*);
+          template<class T> struct Forward;
+          template<class T> struct Defined;
+          enum class Opaque : int;
+          extern int delayed_align;
+          extern constinit int before;
+          extern int incomplete[];
+          extern const int still_const;
+        }
+        namespace llvm {
+          void vector(V<long>);
+          void alias(Ref<char>);
+          template<class T> void dependent(V<T*>);
+          void array(const int (&)[3]);
+          void member(long Host::*);
+          template<class U> struct Forward;
+          template<class U> struct Defined { int value; };
+          enum class Opaque : int;
+          alignas(16) int delayed_align;
+          int before = 1;
+          int incomplete[3];
+          extern constexpr int still_const = 1;
+        }
+        namespace mason {
+          enum class DefinedEnum : int;
+          extern thread_local int tls_valid;
+          inline extern int inline_before;
+          int inline_before;
+          alignas(32) extern int same_align;
+          static int earlier_static = 1;
+          extern const int earlier_external;
+          void numeric(Number<1>);
+        }
+        namespace llvm {
+          enum class DefinedEnum : int { E };
+          thread_local int tls_valid;
+          extern int inline_before;
+          alignas(32) int same_align;
+          extern int earlier_static;
+          constexpr int earlier_external = 1;
+          void numeric(Number<2>);
+        }
+    ",
+    );
+    let path = [u.sym("mason")];
+    let cf = NsCounterfactual { rename_ns: &[(u.ns("llvm"), &path)], ..Default::default() };
+    let report = analyze_ns_rename(&u.ast, &u.sm, &cf).unwrap();
+    let findings = report.collisions.iter().map(|c| (c.name, c.kind)).collect::<Vec<_>>();
+    let names = [
+        "Forward",
+        "Defined",
+        "Opaque",
+        "delayed_align",
+        "before",
+        "incomplete",
+        "still_const",
+        "DefinedEnum",
+        "tls_valid",
+        "inline_before",
+        "same_align",
+        "earlier_static",
+        "earlier_external",
+    ];
+    assert_eq!(findings, names.map(|n| (u.id(n), CompatibleRedeclaration)), "{report:?}");
+}
+
+#[test]
+fn flags_conflicting_template_defaults_and_unverified_specializations() {
+    use kiln_ast::NsMergeConflictKind::{Conflict, Unverified};
+
+    let u = parse(
+        r"
+        namespace mason {
+          template<class T = int> struct Repeated;
+          template<class T> struct Special;
+          template<> struct Special<int> {};
+          template<class T> struct Partial;
+          template<class T> struct Partial<T*> {};
+          enum class EnumBase : int;
+        }
+        namespace llvm {
+          template<class U = long> struct Repeated;
+          template<class U> struct Special;
+          template<> struct Special<int> {};
+          template<class U> struct Partial;
+          template<class U> struct Partial<U*> {};
+          enum class EnumBase : unsigned;
+        }
+    ",
+    );
+    let path = [u.sym("mason")];
+    let cf = NsCounterfactual { rename_ns: &[(u.ns("llvm"), &path)], ..Default::default() };
+    let report = analyze_ns_rename(&u.ast, &u.sm, &cf).unwrap();
+    let findings = report.collisions.iter().map(|c| (c.name, c.kind)).collect::<Vec<_>>();
+    assert_eq!(
+        findings,
+        [
+            (u.id("Repeated"), Conflict),
+            (u.id("Special"), Unverified),
+            (u.id("Partial"), Unverified),
+            (u.id("EnumBase"), Conflict),
+        ],
+        "{report:?}"
+    );
+}

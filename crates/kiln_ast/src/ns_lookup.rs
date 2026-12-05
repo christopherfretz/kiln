@@ -53,7 +53,7 @@ mod rename;
 use rename::RenameLayout;
 pub use rename::{
     NsLookupChange, NsMerge, NsMergeConflict, NsMergeConflictKind, NsRenameReport,
-    analyze_ns_rename,
+    NsTokenLessLookupChange, analyze_ns_rename,
 };
 
 /// The bound on every walk up a chain of enclosing namespaces (a

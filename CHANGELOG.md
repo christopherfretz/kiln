@@ -12,8 +12,8 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 - Use `NsCounterfactual::rename_ns` to rename or wrap namespace openings in
   place and query the resulting namespace layout. Reports identify merged
-  scopes, declaration conflicts, changed written lookups and explicit or
-  implicit calls whose argument-dependent lookup may change.
+  scopes, declaration conflicts and lookup changes. They cover ordinary
+  and argument-dependent lookup for explicit and implicit calls.
 
 ### Fixed (WP-4483)
 

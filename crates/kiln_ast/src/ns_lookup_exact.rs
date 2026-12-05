@@ -471,7 +471,7 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
             let found = if let Some(ns) = current {
                 self.qualified(ns, part, LookupKind::Nested, limit)
             } else {
-                self.prove_no_local_shadow(enclosing, at, part, LookupKind::Nested)?;
+                self.prove_no_local_shadow(enclosing, at, part, LookupKind::Nested, false)?;
                 self.unqualified(scope, part, LookupKind::Nested, limit)
             };
             let found = view.finish(found)?;
@@ -483,7 +483,7 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         let found = if let Some(ns) = current {
             self.qualified(ns, name, kind, limit)
         } else {
-            self.prove_no_local_shadow(enclosing, at, name, kind)?;
+            self.prove_no_local_shadow(enclosing, at, name, kind, false)?;
             self.unqualified(scope, name, kind, limit)
         };
         view.moved_block_externs(name);
@@ -492,6 +492,29 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
             .new
             .is_empty()
             .then_some(PositionedLookup { namespace: current, found: found.found }))
+    }
+
+    /// Ordinary nonmember operator lookup skips class scopes
+    /// ([over.match.oper]/3.2). Lookup through potential block bindings
+    /// still needs the same source evidence as an ordinary written name.
+    pub(super) fn implicit_operator_lookup(
+        &self,
+        at: Loc,
+        holder: DeclId,
+        name: DeclName,
+    ) -> Result<PositionedLookup, NsViewError> {
+        let view = &self.view;
+        view.take_fail();
+        let (scope, site) = self.edit_scope(at, holder)?;
+        let kind = LookupKind::Ordinary;
+        self.prove_no_local_shadow(holder, at, name, kind, true)?;
+        let found = self.unqualified(scope, name, kind, LookupLimit::Site(site));
+        view.moved_block_externs(name);
+        let found = view.finish(found)?;
+        if !found.new.is_empty() {
+            return Err(NsViewError::Unanswerable(holder));
+        }
+        Ok(PositionedLookup { namespace: None, found: found.found })
     }
 
     /// Whether this declarative spelling's namespace owns `entity` at the
@@ -777,6 +800,7 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         at: Loc,
         name: DeclName,
         kind: LookupKind,
+        skip_classes: bool,
     ) -> Result<(), NsViewError> {
         let view = &self.view;
         let ast = view.ast;
@@ -786,7 +810,10 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         for lexical in [true, false] {
             let mut cur = enclosing;
             for _ in 0..CHAIN_BOUND {
-                if visited.insert(cur) && !self.local_scope_clear(cur, at, name, kind) {
+                if visited.insert(cur)
+                    && !(skip_classes && crate::assoc::is_class_kind(ast.decls.get(cur).kind()))
+                    && !self.local_scope_clear(cur, at, name, kind)
+                {
                     return Err(NsViewError::Unanswerable(cur));
                 }
                 if matches!(

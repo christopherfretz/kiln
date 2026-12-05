@@ -6,15 +6,23 @@ use super::{
 };
 use crate::Ast;
 use crate::attr::{AttrKind, AttrSyntax};
-use crate::decl::{DeclFlags, DeclKind, ParamData, TagKind};
-use crate::ids::{AttrId, DeclId, ExprId, QualType, TemplateParamListId};
+use crate::consts::{ConstValue, Scalar};
+use crate::decl::{DeclFlags, DeclKind, ParamData, TagKind, VarStorage};
+use crate::expr::ExprKind;
+use crate::ids::{
+    ArgListId, AttrId, DeclId, ExprId, QualType, RawId, TemplateNameId, TemplateParamListId,
+};
+use crate::linkage::Linkage;
 use crate::lookup::LookupFlags;
 use crate::lookup::{LookupKind, NsLookupResult};
-use crate::names::DeclName;
-use crate::types::{FuncProto, TypeView};
+use crate::names::{DeclName, OverloadedOperator};
+use crate::static_init::StaticInit;
+use crate::templates::SpecKind;
+use crate::types::{ArgView, FuncProto, TemplateName, TypeView};
 use crate::written_refs::{
     AdlSet, QualLink, REF_BUILTIN, REF_DEPENDENT, REF_INEXACT, REF_MEMBER, REF_UNRESOLVED,
-    RefLookup, RefRole, TokenLessSelection, WrittenRef, WrittenRefId,
+    RefLookup, RefRole, TokenLessCause, TokenLessRole, TokenLessSelection, WrittenRef,
+    WrittenRefId,
 };
 use kiln_source::SourceManager;
 use kiln_source::symbol::Symbol;
@@ -719,6 +727,19 @@ pub struct NsLookupChange {
     pub after: Option<PositionedLookup>,
 }
 
+/// An ordinary lookup performed for a compiler-initiated selection.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NsTokenLessLookupChange {
+    /// The original implicit selection, including its location and holder.
+    pub selection: TokenLessSelection,
+    /// The operator name whose ordinary candidate set changed.
+    pub name: DeclName,
+    /// The original candidate set. This can be empty.
+    pub before: PositionedLookup,
+    /// The candidate set at the same site under the rename view.
+    pub after: PositionedLookup,
+}
+
 /// The evidence a caller needs before applying an in-place namespace edit.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct NsRenameReport {
@@ -731,7 +752,9 @@ pub struct NsRenameReport {
     pub changed_lookups: Vec<NsLookupChange>,
     /// Potentially affected written names whose lookup could not be proved.
     pub unverified_lookups: Vec<WrittenRefId>,
-    /// Compiler-initiated selections whose argument-dependent lookup may change.
+    /// Compiler-initiated selections whose ordinary lookup changed.
+    pub changed_token_less_lookups: Vec<NsTokenLessLookupChange>,
+    /// Compiler-initiated selections whose lookup could not be proved.
     pub unverified_token_less: Vec<TokenLessSelection>,
 }
 
@@ -763,11 +786,19 @@ pub(super) fn rename_report(
     let mut report = NsRenameReport { merges, collisions, ..Default::default() };
     let refs = &ast.written_refs;
     let mut adl = RenameAdl { view, plain: &plain.view, touched: HashMap::new() };
-    report.unverified_token_less.extend(
-        refs.token_less_selections()
-            .filter(|row| adl.touches(refs.token_less_adl_set(row), row.how))
-            .copied(),
-    );
+    for row in refs.token_less_selections() {
+        let adl_set = refs.token_less_adl_set(row);
+        let ordinary_unverified = token_less_ordinary_changes(
+            &plain,
+            renamed,
+            row,
+            &watch_names,
+            &mut report.changed_token_less_lookups,
+        );
+        if adl.touches(adl_set, row.how) || ordinary_unverified {
+            report.unverified_token_less.push(*row);
+        }
+    }
     let mut instantiated_adl = HashSet::new();
     for (_, spec) in refs.specs() {
         if adl.touches(refs.spec_adl_set(spec), spec.how) {
@@ -834,6 +865,62 @@ pub(super) fn rename_report(
         }
     }
     Ok(report)
+}
+
+/// Reports ordinary operator lookup independently of ADL and overload
+/// resolution. Optional searches still count when their original set was
+/// empty, such as an implicit await using its operand as the awaiter.
+fn token_less_ordinary_changes(
+    plain: &NamespaceLookupAt<'_, '_>,
+    renamed: &NamespaceLookupAt<'_, '_>,
+    row: &TokenLessSelection,
+    watch_names: &HashSet<DeclName>,
+    changes: &mut Vec<NsTokenLessLookupChange>,
+) -> bool {
+    use OverloadedOperator as Op;
+    use TokenLessRole::{DefaultedCmpMember, OperatorCoAwait, RangeDeref, RangeInc, RangeNe};
+
+    let view = &renamed.view;
+    let ast = view.ast;
+    let fallback = match row.role {
+        OperatorCoAwait => DeclName::operator(Op::Coawait),
+        RangeDeref => DeclName::operator(Op::Star),
+        RangeInc => DeclName::operator(Op::PlusPlus),
+        RangeNe => DeclName::operator(Op::ExclaimEqual),
+        DefaultedCmpMember => match row.cause {
+            TokenLessCause::Decl(d) => ast.decls.get(d).name(),
+            _ => DeclName::EMPTY,
+        },
+        _ => return false,
+    };
+    let refs = &ast.written_refs;
+    if row.how == RefLookup::Builtin && refs.token_less_adl_set(row).is_none() {
+        return false;
+    }
+    let names = match refs.token_less_lookup_names(row) {
+        [] if fallback.is_empty() => return row.holder.is_none_or(|d| view.inside_rename(d)),
+        [] => std::slice::from_ref(&fallback),
+        names => names,
+    };
+    let inside = row.holder.is_some_and(|d| view.inside_rename(d));
+    let mut unverified = false;
+    for &name in names {
+        if !inside && !watch_names.contains(&name) {
+            continue;
+        }
+        let Some(holder) = row.holder else { return true };
+        let (Ok(before), Ok(after)) = (
+            plain.implicit_operator_lookup(row.loc, holder, name),
+            renamed.implicit_operator_lookup(row.loc, holder, name),
+        ) else {
+            unverified = true;
+            continue;
+        };
+        if !same_lookup(view, &before, &after) {
+            changes.push(NsTokenLessLookupChange { selection: *row, name, before, after });
+        }
+    }
+    unverified
 }
 
 struct RenameAdl<'v, 'a, 'c, 'p> {
@@ -1131,13 +1218,24 @@ fn merge_conflict(view: &View<'_, '_>, left: DeclId, right: DeclId) -> Option<Ns
             return classify(same_type() && same_linkage());
         }
         (DeclKind::Var, DeclKind::Var) => {
-            let tls = |d| ast.decls.var(d).map(|v| v.spec.tls());
-            let var_def = |d| ast.redecls_of(d).any(|r| ast.is_var_definition(r));
+            return Some(if direct {
+                variable_merge(view, left, right, same_linkage())
+            } else {
+                Conflict
+            });
+        }
+        (DeclKind::ClassTemplate, DeclKind::ClassTemplate) => {
+            return Some(if direct && same_linkage() {
+                class_template_merge(view, left, right)
+            } else {
+                Conflict
+            });
+        }
+        (DeclKind::Enum, DeclKind::Enum) => {
             return classify(
-                same_type()
+                opaque_enums_match(ast, left, right)
                     && same_linkage()
-                    && tls(left) == tls(right)
-                    && !(var_def(left) && var_def(right)),
+                    && !(defined(left) && defined(right)),
             );
         }
         (DeclKind::FunctionTemplate, DeclKind::FunctionTemplate) => {
@@ -1151,6 +1249,249 @@ fn merge_conflict(view: &View<'_, '_>, left: DeclId, right: DeclId) -> Option<Ns
         _ => {}
     }
     Some(Conflict)
+}
+
+fn opaque_enums_match(ast: &Ast, left: DeclId, right: DeclId) -> bool {
+    let (Some(left), Some(right)) = (ast.decls.enumeration(left), ast.decls.enumeration(right))
+    else {
+        return false;
+    };
+    left.is_scoped() == right.is_scoped()
+        && left.is_fixed()
+        && right.is_fixed()
+        && left.int_type.zip(right.int_type).is_some_and(|(l, r)| ast.types.same_type(l, r))
+}
+
+fn class_template_merge(view: &View<'_, '_>, left: DeclId, right: DeclId) -> NsMergeConflictKind {
+    let ast = view.ast;
+    let template = |d| {
+        let info = ast.template_info(d)?;
+        let pattern = info.pattern?;
+        let union = ast.decls.record(pattern)?.tag == TagKind::Union;
+        let defined = ast.redecls_of(pattern).any(|d| ast.decls.get(d).misc().is_definition());
+        Some((info.params, union, defined))
+    };
+    let (
+        Some((left_head, left_union, left_defined)),
+        Some((right_head, right_union, right_defined)),
+    ) = (template(left), template(right))
+    else {
+        return NsMergeConflictKind::Unverified;
+    };
+    if left_union != right_union
+        || left_defined && right_defined
+        || template_defaults_overlap(ast, left, right)
+    {
+        return NsMergeConflictKind::Conflict;
+    }
+    let heads = compare_template_heads(view, left_head, right_head, 0);
+    let specializations = |d| {
+        ast.templates.specs_of(ast.first(d)).iter().filter_map(|&s| {
+            let (_, spec) = ast.spec_info(s)?;
+            (spec.kind == SpecKind::ExplicitSpecialization).then_some(spec.args)
+        })
+    };
+    let partials = |d| !ast.templates.partials_of(ast.first(d)).is_empty();
+    let partial_overlap = partials(left)
+        && (partials(right) || specializations(right).next().is_some())
+        || partials(right) && specializations(left).next().is_some();
+    let explicit_overlap = specializations(left).any(|l| {
+        specializations(right).any(|r| compare_template_args(view, l, r, 0) != TypeMatch::Different)
+    });
+    if partial_overlap || explicit_overlap {
+        heads.and(TypeMatch::Unknown).into_redeclaration()
+    } else {
+        heads.into_redeclaration()
+    }
+}
+
+fn variable_merge(
+    view: &View<'_, '_>,
+    left: DeclId,
+    right: DeclId,
+    same_linkage: bool,
+) -> NsMergeConflictKind {
+    use TypeMatch::{Same, Unknown};
+    let ast = view.ast;
+    let var = |d| ast.decls.var(d).expect("namespace variable");
+    let first_left = ast.first(left);
+    let first_right = ast.first(right);
+    let (early, late) = (first_left.min(first_right), first_left.max(first_right));
+    if var(early).spec.tls() != var(late).spec.tls() {
+        return NsMergeConflictKind::Conflict;
+    }
+    let types = match (ast.decls.get(left).ty(), ast.decls.get(right).ty()) {
+        (Some(l), Some(r)) => compare_variable_types(view, l, r),
+        _ => Unknown,
+    };
+    let linkage = if same_linkage { Same } else { compare_variable_linkage(ast, early, late) };
+    let mut decls = ast.redecls_of(left).chain(ast.redecls_of(right)).collect::<Vec<_>>();
+    decls.sort_unstable();
+    let mut definitions = decls.iter().copied().filter(|&d| ast.is_var_definition(d));
+    let definition = definitions.next();
+    if definitions.next().is_some() {
+        return NsMergeConflictKind::Conflict;
+    }
+    let inline = decls.iter().copied().find(|&d| var(d).spec.is_inline());
+    let late_inline =
+        !ast.lang_c && inline.zip(definition).is_some_and(|(inline, def)| def < inline);
+    if late_inline {
+        return NsMergeConflictKind::Conflict;
+    }
+    types
+        .and(linkage)
+        .and(variable_alignment(ast, &decls, definition))
+        .and(variable_constinit(ast, &decls, definition))
+        .into_redeclaration()
+}
+
+fn compare_variable_linkage(ast: &Ast, early: DeclId, late: DeclId) -> TypeMatch {
+    use TypeMatch::{Different, Same, Unknown};
+    let storage = |d| ast.decls.var(d).expect("namespace variable").spec.storage();
+    if ast.module_attachment(early) != ast.module_attachment(late)
+        || ast.is_extern_c(early) != ast.is_extern_c(late)
+    {
+        return Unknown;
+    }
+    if storage(late) == VarStorage::Static {
+        return Different;
+    }
+    if storage(early) == VarStorage::Static && storage(late) == VarStorage::Extern {
+        return Same;
+    }
+    // A non-volatile const variable inherits the linkage of an earlier
+    // external declaration ([basic.link]/3.2).
+    if ast.formal_linkage(early) == Linkage::External
+        && ast.formal_linkage(late) == Linkage::Internal
+        && !ast.in_anonymous_namespace(late)
+        && !ast.has_internal_linkage_attr(late)
+        && ast
+            .decls
+            .get(late)
+            .ty()
+            .is_some_and(|ty| ast.const_non_volatile(ast.types.canonical(ty)))
+    {
+        return Same;
+    }
+    Unknown
+}
+
+fn compare_variable_types(view: &View<'_, '_>, left: QualType, right: QualType) -> TypeMatch {
+    let types = &view.ast.types;
+    match (types.canonical_view(left), types.canonical_view(right)) {
+        (TypeView::IncompleteArray(elem), TypeView::ConstantArray(array))
+        | (TypeView::ConstantArray(array), TypeView::IncompleteArray(elem)) => {
+            compare_types(view, elem, array.elem, 0)
+        }
+        _ => compare_types(view, left, right, 0),
+    }
+}
+
+/// Checks declaration-order requirements on keyword alignments. Exact
+/// numeric requests can be compared using the finished AST; dependent or
+/// unevaluated requests remain unverified.
+fn variable_alignment(ast: &Ast, decls: &[DeclId], definition: Option<DeclId>) -> TypeMatch {
+    use TypeMatch::{Different, Same, Unknown};
+    let own_aligned = |d| {
+        ast.lists
+            .iter::<AttrId>(ast.attrs.of_decl(d))
+            .map(|a| ast.attrs.get(a))
+            .filter(|a| a.kind == AttrKind::ALIGNED)
+    };
+    let keyword = |d| own_aligned(d).any(|a| a.syntax == AttrSyntax::Keyword);
+    if !decls.iter().copied().any(keyword) {
+        return Same;
+    }
+    if let Some(def) = definition.filter(|&def| !keyword(def)) {
+        if own_aligned(def).next().is_none() || decls.iter().copied().any(|d| d < def && keyword(d))
+        {
+            return Different;
+        }
+        return Unknown;
+    }
+    let mut alignment = None;
+    let mut verdict = Same;
+    for d in decls.iter().copied().filter(|&d| keyword(d)) {
+        let max = own_aligned(d)
+            .map(|a| ExprId::from_raw(a.a).and_then(|e| alignment_literal(ast, e)))
+            .try_fold(0, |max, n| Some(max.max(n?)));
+        if let Some(prior) = alignment {
+            verdict = verdict.and(match (prior, max) {
+                (Some(l), Some(r)) if l == r => Same,
+                (Some(l), Some(r)) if l != 0 && r != 0 => Different,
+                _ => Unknown,
+            });
+        }
+        alignment = Some(max);
+    }
+    verdict
+}
+
+fn alignment_literal(ast: &Ast, mut e: ExprId) -> Option<u64> {
+    for _ in 0..64 {
+        match ast.exprs.get(e).kind() {
+            ExprKind::IntegerLiteral => return ast.exprs.int_value(e),
+            ExprKind::ConstantExpr => {
+                if let Some(value) = ast.exprs.constant_value(e) {
+                    let ConstValue::Scalar(Scalar::Int { bits, .. }) = ast.consts.get(value) else {
+                        return None;
+                    };
+                    return bits.to_u128().and_then(|n| u64::try_from(n).ok());
+                }
+            }
+            ExprKind::ParenExpr | ExprKind::ImplicitCastExpr => {}
+            _ => return None,
+        }
+        e = ast.exprs.first_child(e, &ast.lists)?;
+    }
+    None
+}
+
+fn variable_constinit(ast: &Ast, decls: &[DeclId], definition: Option<DeclId>) -> TypeMatch {
+    use TypeMatch::{Different, Same, Unknown};
+    let requires_constinit = |d| {
+        ast.decls.var(d).is_some_and(|v| v.spec.is_constinit())
+            || ast
+                .lists
+                .iter::<AttrId>(ast.attrs.of_decl(d))
+                .any(|a| ast.attrs.get(a).kind == AttrKind::REQUIRE_CONSTANT_INIT)
+    };
+    let Some(first) = decls.iter().copied().find(|&d| requires_constinit(d)) else { return Same };
+    let Some(def) = definition else { return Same };
+    if def < first {
+        return Different;
+    }
+    // The original declaration chain already required constant initialization.
+    if ast.redecls_of(def).any(|d| d <= def && requires_constinit(d)) {
+        return Same;
+    }
+    match ast.static_init_fact(def).map(|fact| fact.init) {
+        Some(StaticInit::Constant) => Same,
+        Some(StaticInit::EarlyStatic | StaticInit::Dynamic) => Different,
+        _ => match ast.decls.var(def).and_then(|v| v.init) {
+            None => Same,
+            Some(e) if simple_constant_initializer(ast, e) => Same,
+            Some(_) => Unknown,
+        },
+    }
+}
+
+fn simple_constant_initializer(ast: &Ast, mut e: ExprId) -> bool {
+    for _ in 0..64 {
+        match ast.exprs.get(e).kind() {
+            ExprKind::IntegerLiteral
+            | ExprKind::CharacterLiteral
+            | ExprKind::FloatingLiteral
+            | ExprKind::CXXBoolLiteralExpr
+            | ExprKind::CXXNullPtrLiteralExpr => return true,
+            ExprKind::ConstantExpr if ast.exprs.constant_value(e).is_some() => return true,
+            ExprKind::ConstantExpr | ExprKind::ParenExpr => {}
+            _ => return false,
+        }
+        let Some(inner) = ast.exprs.first_child(e, &ast.lists) else { return false };
+        e = inner;
+    }
+    false
 }
 
 fn function_merge(
@@ -1229,6 +1570,14 @@ enum TypeMatch {
 }
 
 impl TypeMatch {
+    fn into_redeclaration(self) -> NsMergeConflictKind {
+        match self {
+            Self::Same => NsMergeConflictKind::CompatibleRedeclaration,
+            Self::Different => NsMergeConflictKind::Conflict,
+            Self::Unknown => NsMergeConflictKind::Unverified,
+        }
+    }
+
     fn and(self, other: Self) -> Self {
         match (self, other) {
             (Self::Different, _) | (_, Self::Different) => Self::Different,
@@ -1268,6 +1617,10 @@ fn compare_types(view: &View<'_, '_>, a: QualType, b: QualType, depth: u32) -> T
     let recurse = |a, b| compare_types(view, a, b, depth + 1);
     match (types.view(a.ty()), types.view(b.ty())) {
         (TypeView::Record(l), TypeView::Record(r)) | (TypeView::Enum(l), TypeView::Enum(r)) => {
+            if let (Some((_, l)), Some((_, r))) = (ast.spec_info(l), ast.spec_info(r)) {
+                return compare_template_decls(view, l.template, r.template)
+                    .and(compare_template_args(view, l.args, r.args, depth + 1));
+            }
             let (ld, rd) = (ast.decls.get(l), ast.decls.get(r));
             let (lh, rh) = (view.member_home(l), view.member_home(r));
             if ld.name() != rd.name() || view.norm(NsRef::Real(lh)) != view.norm(NsRef::Real(rh)) {
@@ -1301,6 +1654,33 @@ fn compare_types(view: &View<'_, '_>, a: QualType, b: QualType, depth: u32) -> T
         | (TypeView::Complex(a), TypeView::Complex(b))
         | (TypeView::Atomic(a), TypeView::Atomic(b))
         | (TypeView::IncompleteArray(a), TypeView::IncompleteArray(b)) => recurse(a, b),
+        (TypeView::ConstantArray(a), TypeView::ConstantArray(b)) => {
+            if a.size == b.size {
+                recurse(a.elem, b.elem)
+            } else {
+                Different
+            }
+        }
+        (
+            TypeView::MemberPointer { pointee: l, class: lc },
+            TypeView::MemberPointer { pointee: r, class: rc },
+        ) => recurse(l, r).and(recurse(QualType::new(lc, 0), QualType::new(rc, 0))),
+        (
+            TypeView::TemplateSpecialization { name: l, args: la, .. },
+            TypeView::TemplateSpecialization { name: r, args: ra, .. },
+        ) => compare_template_names(view, l, r).and(compare_template_args(view, la, ra, depth + 1)),
+        (
+            TypeView::DependentTemplateSpecialization { nns: l, name: ln, args: la, .. },
+            TypeView::DependentTemplateSpecialization { nns: r, name: rn, args: ra, .. },
+        ) => {
+            if ln != rn {
+                Different
+            } else if types.canonical_nns(l) == types.canonical_nns(r) {
+                compare_template_args(view, la, ra, depth + 1)
+            } else {
+                Unknown
+            }
+        }
         (TypeView::Function(a), TypeView::Function(b)) => {
             if a.info() != b.info() || types.exc_spec(&a) != types.exc_spec(&b) {
                 Different
@@ -1316,6 +1696,103 @@ fn compare_types(view: &View<'_, '_>, a: QualType, b: QualType, depth: u32) -> T
         }
         _ => Unknown,
     }
+}
+
+fn compare_template_decls(view: &View<'_, '_>, left: DeclId, right: DeclId) -> TypeMatch {
+    let ast = view.ast;
+    if ast.first(left) == ast.first(right) {
+        return TypeMatch::Same;
+    }
+    let home = |d| view.norm(NsRef::Real(view.member_home(d)));
+    if ast.decls.get(left).name() != ast.decls.get(right).name() || home(left) != home(right) {
+        TypeMatch::Different
+    } else {
+        // These template names may become one entity in the merged scope.
+        TypeMatch::Unknown
+    }
+}
+
+fn compare_template_names(
+    view: &View<'_, '_>,
+    left: TemplateNameId,
+    right: TemplateNameId,
+) -> TypeMatch {
+    let types = &view.ast.types;
+    let left = types.canonical_template_name(left);
+    let right = types.canonical_template_name(right);
+    if left == right {
+        return TypeMatch::Same;
+    }
+    match (types.template_name_view(left), types.template_name_view(right)) {
+        (TemplateName::Template(l), TemplateName::Template(r)) => {
+            compare_template_decls(view, l, r)
+        }
+        (
+            TemplateName::DependentIdentifier { name: l, .. },
+            TemplateName::DependentIdentifier { name: r, .. },
+        ) if l != r => TypeMatch::Different,
+        (
+            TemplateName::CanonTemplateTemplateParm { .. },
+            TemplateName::CanonTemplateTemplateParm { .. },
+        ) => TypeMatch::Different,
+        _ => TypeMatch::Unknown,
+    }
+}
+
+fn compare_template_args(
+    view: &View<'_, '_>,
+    left: ArgListId,
+    right: ArgListId,
+    depth: u32,
+) -> TypeMatch {
+    use TypeMatch::{Different, Same, Unknown};
+    if depth >= 64 {
+        return Unknown;
+    }
+    let ast = view.ast;
+    let (left, right) = (ast.types.args(left), ast.types.args(right));
+    if left.len() != right.len() {
+        return Different;
+    }
+    let compare_arg = |&l, &r| {
+        let l = ast.types.canonical_arg(l);
+        let r = ast.types.canonical_arg(r);
+        if l == r {
+            return Same;
+        }
+        match (l.view(), r.view()) {
+            (ArgView::Type(l), ArgView::Type(r)) => compare_types(view, l, r, depth + 1),
+            (ArgView::Template(l), ArgView::Template(r)) => compare_template_names(view, l, r),
+            (ArgView::Pack(l), ArgView::Pack(r)) => compare_template_args(view, l, r, depth + 1),
+            (ArgView::Profile(_), ArgView::Profile(_)) => Different,
+            (ArgView::Value { ty: lt, value: l }, ArgView::Value { ty: rt, value: r }) => {
+                compare_types(view, lt, rt, depth + 1)
+                    .and(compare_template_values(ast.consts.get(l), ast.consts.get(r)))
+            }
+            _ => Unknown,
+        }
+    };
+    left.iter().zip(right).fold(Same, |rel, (l, r)| rel.and(compare_arg(l, r)))
+}
+
+fn compare_template_values(left: ConstValue<'_>, right: ConstValue<'_>) -> TypeMatch {
+    use ConstValue::Scalar as Value;
+    let equal = match (left, right) {
+        (
+            Value(Scalar::Int { signed: ls, bits: lb, .. }),
+            Value(Scalar::Int { signed: rs, bits: rb, .. }),
+        ) => ls == rs && lb == rb,
+        (Value(Scalar::Bool { value: l, .. }), Value(Scalar::Bool { value: r, .. })) => l == r,
+        (
+            Value(Scalar::Float { kind: lk, bits: lb, .. }),
+            Value(Scalar::Float { kind: rk, bits: rb, .. }),
+        ) => lk == rk && lb == rb,
+        (Value(Scalar::Null { kind: l, .. }), Value(Scalar::Null { kind: r, .. })) => l == r,
+        // Pointers and aggregates can contain references to declarations
+        // that will denote one entity after the merge.
+        _ => return TypeMatch::Unknown,
+    };
+    if equal { TypeMatch::Same } else { TypeMatch::Different }
 }
 
 fn equivalent_expressions(ast: &Ast, a: Option<ExprId>, b: Option<ExprId>) -> bool {

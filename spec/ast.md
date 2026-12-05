@@ -1981,21 +1981,25 @@ Those checks still apply to composed cut and paste edits.
 `NamespaceLookupAt` follows renamed paths, merges declarations visible
 at the queried position and keeps the relative order of physical
 openings. The end-of-unit queries see the complete merged scope.
-`NamespaceLookupAt::lookup_in_namespace`, `resolve_ns_path`, `ns_closure`
-and `rename_report` reuse the namespace layout built for that session.
-Path queries index namespace children by name and visit only the inline
+`NamespaceLookupAt::new(ast, sm, cf)` builds the namespace layout once.
+Use its `lookup_in_namespace`, `resolve_ns_path`, `ns_closure` and
+`rename_report` methods for repeated queries on the same edits. Path
+queries index namespace children by name and visit only the inline
 children needed for lookup.
 
 `analyze_ns_rename(ast, sm, cf)` returns the merged scopes,
 cross-opening declaration findings, and the original written lookups
-whose candidate sets change at their source positions. The report retains both original declaration IDs in a
-collision, including ordinary functions with equal parameter lists and
-distinct return types.
+whose candidate sets change at their source positions. Each collision
+retains both original declaration IDs, including collisions between
+ordinary functions with equal parameter lists and distinct return types.
 Compatible declarations are marked `CompatibleRedeclaration`. A pair
 whose signature relationship cannot be determined is `Unverified`.
 Collision checks include block-scope functions and `extern` variables
 that target a merged namespace. Function redeclarations are compared in
 source order, including first-declaration and definition restrictions.
+Variable redeclarations account for alignment, constant initialization,
+storage duration, inline declarations, linkage and array bounds.
+Compatible class-template and opaque enumeration declarations can merge.
 Distinct overloads have no collision entry. Function template signatures
 include the return type, template head and constraints ([temp.over.link]).
 Ordinary lookup still exposes the members from both openings so callers
@@ -2008,8 +2012,11 @@ uses direct, specialization and keyed-substitution ADL evidence, including
 calls whose selected function came from ordinary lookup. The
 `unverified_token_less` list retains affected implicit selections
 (§18.15), including range-for, structured bindings and defaulted
-comparisons. The report checks
-namespace qualifier components separately from class and local bindings.
+comparisons. `changed_token_less_lookups` reports ordinary nonmember
+operator candidate changes at the original site. This includes
+defaulted comparisons and implicit coroutine suspend points whose
+original lookup had no candidates. The report checks namespace qualifier
+components separately from class and local bindings.
 It reports candidate sets at using-declarations and at names found through
 using-declarations or using-directives. Overload resolution requires its
 own proof.
