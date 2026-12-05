@@ -5115,3 +5115,84 @@ fn dependent_type_member_pattern_in_module() {
         );
     }
 }
+
+/// WP-4637: the origin edge in the semantic declaration of an instantiated
+/// member-template default is independent of written-reference recording.
+#[test]
+fn member_template_default_origin_is_independent_of_recording() {
+    use kiln_ast::decl::DeclKind;
+    use kiln_ast::types::ArgView;
+    use kiln_ast::{DeclId, QualType};
+
+    let dir = scratch("member-template-default-origin");
+    let path = dir.join("m.cpp");
+    std::fs::write(
+        &path,
+        "template<class T> struct S { template<class U, class = U> void f(U) {} };\n\
+         extern template struct S<int>;\n",
+    )
+    .unwrap();
+
+    for compat in [19, 22] {
+        let observe = |record| {
+            let mut args = vec![
+                "-fsyntax-only".to_owned(),
+                "-std=c++20".to_owned(),
+                "-fkiln-decl-extents".to_owned(),
+                format!("-fclang-compat={compat}"),
+                path.to_str().unwrap().to_owned(),
+            ];
+            if record {
+                args.push("-fkiln-written-refs".to_owned());
+            }
+            let r = run_front_end("kiln++", &args, FrontEndOptions::default(), |fe| {
+                let ast = fe.ast;
+                assert_eq!(ast.written_refs.is_on(), record);
+                assert!(!ast.written_refs.subst_keys_on());
+                let templates: Vec<_> = ast
+                    .decls
+                    .ids()
+                    .filter(|&d| {
+                        let n = ast.decls.get(d);
+                        n.kind() == DeclKind::FunctionTemplate
+                            && n.name().as_ident().is_some_and(|s| ast.symbols().as_str(s) == "f")
+                    })
+                    .collect();
+                assert_eq!(templates.len(), 2);
+                let member = templates
+                    .iter()
+                    .copied()
+                    .find(|&d| {
+                        ast.decls.get(d).ctx().is_some_and(|c| {
+                            ast.spec_info(c).is_some_and(|(_, s)| {
+                                matches!(
+                                    ast.types.args(s.args),
+                                    [arg] if matches!(arg.view(), ArgView::Type(t) if t == QualType::INT)
+                                )
+                            })
+                        })
+                    })
+                    .expect("the member template of S<int>");
+                let pattern = templates.into_iter().find(|&d| d != member).unwrap();
+                let default_param = |t| {
+                    let info = ast.template_info(t).unwrap();
+                    let list = ast.templates.param_list(info.params);
+                    ast.lists.iter::<DeclId>(list.params).nth(1).unwrap()
+                };
+                let param = default_param(member);
+                (
+                    *ast.decls.get(member),
+                    *ast.templates.defaults.get(param).unwrap(),
+                    ast.instantiated_from(param),
+                    default_param(pattern),
+                )
+            })
+            .unwrap();
+            assert_eq!(r.errors, 0, "{:?}", r.first_error);
+            r.value.unwrap()
+        };
+        let plain = observe(false);
+        assert_eq!(plain, observe(true), "S<int>::f under compat {compat}");
+        assert_eq!(plain.2, Some(plain.3), "origin of S<int>::f's defaulted parameter");
+    }
+}
