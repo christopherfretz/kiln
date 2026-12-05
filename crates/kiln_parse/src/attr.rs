@@ -618,11 +618,11 @@ impl Parser<'_, '_> {
         }
         let Some(j) = self.after_cxx11_attrs() else { return };
         let next = self.kw_of(self.tok_at(j));
+        let discard_unknown = self.namespace_decl_starts_at(j) || next == Some(Kw::StaticAssert);
         let bad = match next {
-            Some(Kw::Namespace | Kw::StaticAssert | Kw::Template | Kw::Export) => true,
+            Some(Kw::Template | Kw::Export) => true,
             // CWG2262: an asm-declaration takes them (`parse_asm_decl_attrs`).
             Some(Kw::Asm) => self.s.is_c(),
-            Some(Kw::Inline) => self.kw_of(self.tok_at(j + 1)) == Some(Kw::Namespace),
             Some(Kw::Extern) => {
                 (!self.s.is_c()
                     && matches!(
@@ -634,13 +634,18 @@ impl Parser<'_, '_> {
             // `[[x]] __attribute__((y)) extern "C" ...`: clang's
             // `ProhibitAttributes` after the GNU decl-specifiers.
             Some(Kw::Attribute) => self.at_gnu_attrs_before_linkage_spec(j - self.pos()),
-            _ => false,
+            _ => discard_unknown,
         };
         if bad {
             let at = self.loc();
-            let mut attrs = Vec::new();
-            self.parse_attributes(&mut attrs);
-            self.s.error(DiagId::parse_attributes_not_allowed, at);
+            let held = discard_unknown && self.s.hold_unknown_attrs();
+            let mark = self.s.held_attr_diag_mark();
+            self.parse_attributes(&mut Vec::new());
+            if discard_unknown {
+                self.s.discard_held_attr_diags_from(mark);
+            }
+            self.s.release_unknown_attrs(held);
+            self.prohibit_attrs_at(Some(at));
         }
     }
 

@@ -8,6 +8,14 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4567, WP-4568)
+
+- Diagnose leading empty and unknown attribute specifiers on namespace aliases
+  and `static_assert` at namespace and block scope. Suppress unknown-attribute
+  warnings from the rejected specifiers.
+- Diagnose `inline namespace` on aliases at both scopes and recover the alias
+  target.
+
 ### Fixed (WP-4551)
 
 - Diagnose empty or unknown attribute specifiers before a namespace alias

@@ -173,6 +173,7 @@ parse_gnu_indirect_goto = Extension [GnuLabelAsValue] (0) "use of GNU indirect-g
 parse_gnu_old_style_field_designator = ExtWarn [GnuDesignator] (0) "use of GNU old-style field designator extension";
 parse_incomplete_array_member_init = Error (0) "array bound cannot be deduced from a default member initializer";
 parse_init_list_bin_op = Error (2) "initializer list cannot be used on the {0:left|right} hand side of operator '{1}'";
+parse_inline_namespace_alias = Error (0) "namespace alias cannot be inline";
 parse_invalid_decl_spec_combination = Error (1) "cannot combine with previous '{0}' declaration specifier";
 // clang `ext_keyword_as_ident`: a revertible trait keyword reverted to an
 // identifier (spec/parse.md §1; WP-1505)

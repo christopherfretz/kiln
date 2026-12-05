@@ -2514,8 +2514,19 @@ diagnose `attributes cannot be specified on namespace alias` at the start of
 the attribute sequence (WP-4551). An empty sequence such as `[[]]` or one
 containing unknown attributes also gets this error. The parser drops the
 alias attributes, suppresses their unknown-attribute warnings, and parses
-the alias target at namespace or block scope. Namespace definitions still
-report unknown attributes.
+the alias target at namespace or block scope. On namespace definitions,
+unknown attributes after the `namespace` keyword still warn.
+
+A leading attribute-specifier-seq before a namespace alias or
+`static_assert` gets `an attribute list cannot appear here` at its first
+token at namespace or block scope (WP-4567). Empty sequences and those
+containing only unknown attributes still get the error. The parser
+discards unknown-attribute warnings from the rejected sequence and
+continues parsing the declaration.
+
+`inline namespace A = B;` gets `namespace alias cannot be inline` at
+`inline` in both compatibility modes and scopes (WP-4568). The parser
+recovers by declaring the alias when its target is valid.
 
 - **Syntax:** `[[ ]]` (with `using ns:`), `alignas(…)`, and GNU
   `__attribute__((…))` are all collected as scope, name and arguments.

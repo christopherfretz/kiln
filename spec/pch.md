@@ -128,7 +128,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 251)
+u32 FORMAT_VERSION                      little-endian (now 256)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -246,6 +246,8 @@ field. The accessor audit starts at zero when the record decodes.
 Version 255 (WP-4533) adds the post-name namespace attribute diagnostic.
 The existing namespace header byte also carries the attribute placement
 flags (spec/ast.md §19.4).
+
+Version 256 (WP-4568) adds the inline namespace-alias diagnostic.
 
 ### SCHEMA_HASH and SHAPE_HASH
 
