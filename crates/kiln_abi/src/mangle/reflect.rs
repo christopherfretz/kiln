@@ -27,9 +27,9 @@ use kiln_ast::types::{
 };
 
 use super::{
-    Mangler, Structor, StructorSpelling, Vis, const_object_is_mangleable, enclosing_function,
-    in_anon_ns, is_anon_ns, is_function_kind, mangle_const_object, mangle_param_object,
-    template_pattern_is_internal,
+    Mangler, Structor, StructorSpelling, ValueContext, Vis, const_object_is_mangleable,
+    enclosing_function, in_anon_ns, is_anon_ns, is_function_kind, mangle_const_object,
+    mangle_param_object, template_pattern_is_internal,
 };
 
 /// How a `std::meta::info` value mangles (`-fkiln-reflection-mangling=`,
@@ -610,7 +610,7 @@ impl Mangler<'_, '_> {
                     {
                         self.out.push_str("LDnE");
                     }
-                    _ => self.value_in_arg(ty, v, false),
+                    _ => self.value_in_arg(ty, v, ValueContext::Reflection),
                 }
             }
             Reflectee::Object(v) => {
@@ -839,7 +839,7 @@ impl Mangler<'_, '_> {
         let ConstValue::Scalar(Scalar::Pointer { base, offset, designated, unions, past, .. }) =
             ast.consts.get(v)
         else {
-            self.value_in_arg(ty, v, false);
+            self.value_in_arg(ty, v, ValueContext::Reflection);
             return;
         };
         let is_ref =
@@ -876,7 +876,7 @@ impl Mangler<'_, '_> {
             (offset, past),
             designated,
             ast.consts.union_path(unions),
-            false,
+            if addr { ValueContext::Reflection } else { ValueContext::Subvalue },
         );
         if !addr && !is_ref && self.out[at..].starts_with("ad") {
             self.out.replace_range(at..at + 2, "");

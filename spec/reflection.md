@@ -1720,22 +1720,32 @@ built without the flag matches a consumer built without it.
   constructor writes `C4` and a destructor `D4`, the unified structor of
   GCC, whatever variant is being emitted. A whole frozen constant object
   (`reflect_constant_array`, including empty `std::array<T, 0>`, and
-  `reflect_constant_string`, WP-4293) writes `vr <len> _ZTA...`, matching
-  GCC 16.1 byte-for-byte for non-empty and empty arrays, nested arrays,
-  scalar/enum/pointer/class arrays, and 1-byte character arrays (`char`,
-  `signed char`, `unsigned char`, `char8_t` — both top-level and nested inside
-  class/array members, NUL-terminated or not, `const`-qualified or not —
-  emitting unsigned-byte literals `LS_<u8>E` when `const`-qualified and
-  `La<u8>E`/`Lc<u8>E`/`Lh<u8>E`/`LDu<u8>E` when unqualified, matching GCC
-  16.1's `STRING_CST` mangling on both `-fsigned-char` and `-funsigned-char`,
-  while scalar `signed char`/`char` members keep signed literals `Lan1E`/`Lcn1E`,
-  WP-4355, WP-4398); standalone class-type `reflect_constant` /
-  `define_static_object` template parameter objects (`mangle_param_object`)
-  continue to follow Clang 19/22's C++20 class-NTTP ABI (spec/abi.md);
-  kiln intentionally does not replicate three GCC 16.1 bugs (dumping raw
-  UTF-16/UTF-32 bytes for `u`/`U`/`L` strings, double-wrapping `tlS0_` on
-  non-NUL-terminated 1-byte character arrays, and colliding
-  `reflect_constant(p_elem)` with `reflect_constant(p_arr)` by omitting `so`). In kiln mode an alias-template
+  `reflect_constant_string`, WP-4293, WP-4417) writes `vr <len> _ZTA...`,
+  matching GCC 16.1 byte-for-byte for non-empty and empty arrays, nested
+  arrays, scalar/enum/pointer/class/union/bit-field arrays, and 1-byte
+  character arrays (`char`, `signed char`, `unsigned char`, `char8_t` —
+  top-level, nested inside class/array/union members, NUL-terminated or not,
+  typedef'd or not, `const`-qualified or not — emitting unsigned-byte literals
+  `LS_<u8>E` when `const`-qualified and `La<u8>E`/`Lc<u8>E`/`Lh<u8>E`/
+  `LDu<u8>E` when unqualified on both `-fsigned-char` and `-funsigned-char`,
+  GCC's inner `tl <array-type> ... E` wrapper on non-empty top-level non-NUL
+  and direct union-member char arrays, and GCC's narrowed integer literal types
+  on bit-fields narrower than their declared type, while scalar `signed char`/
+  `char` members keep signed literals `Lan1E`/`Lcn1E`, WP-4355, WP-4398,
+  WP-4417); pointer NTTPs to frozen constant objects (`define_static_string`,
+  `define_static_array`, WP-4418) write GCC 16.1's `XadL_Z<len>_ZTA...EE` form;
+  whole-array pointers keep `so` with the array type in pointer reflections
+  and deduced template arguments to avoid GCC 16.1's collision with the
+  decayed element pointer. Explicitly typed arguments and fields use GCC's
+  spelling. Reflected pointers and deduced pointer arguments retain their
+  cast and subobject type when converted to `void*` or to a differently
+  cv-qualified pointee.
+  Kiln writes code units for
+  `u`, `U` and `L` string literals. GCC 16.1 writes raw bytes for those
+  literals, so their symbols differ. Standalone class-type `reflect_constant`
+  and `define_static_object` template parameter objects (`mangle_param_object`)
+  follow Clang 19/22's C++20 class-NTTP ABI (spec/abi.md). Pointer NTTPs to
+  those objects do not link with GCC 16.1. In kiln mode an alias-template
   specialization writes the alias's own arguments. In gcc mode it writes
   the arguments of the underlying class specialization, as g++-16 does,
   when those determine the alias's (every alias parameter appears
