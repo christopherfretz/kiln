@@ -333,10 +333,10 @@ fn kind2_falls_back_to_kind1() {
 /// WP-4563: decoding older constants still validates the capsule, but the
 /// importer re-evaluates its source instead of trusting their results.
 #[test]
-fn old_partial_match_policy_recomputes_capsule_constants() {
+fn old_nttp_deduction_policies_recompute_capsule_constants() {
     use kiln_pp::bmi;
 
-    let d = scratch("old-partial-match-constants");
+    let d = scratch("old-nttp-deduction-constants");
     std::fs::write(d.join("m.cppm"), "export module m;\nexport constexpr int value = 1;\n")
         .unwrap();
     std::fs::write(d.join("u.cpp"), "import m;\nstatic_assert(value == 0);\n").unwrap();
@@ -352,11 +352,13 @@ fn old_partial_match_policy_recomputes_capsule_constants() {
     assert_eq!(fresh.code, 1, "the importer should use the cached value: {}", fresh.stderr);
     assert!(fresh.stderr.contains("static assertion failed"), "{}", fresh.stderr);
 
-    let constants = capsule.sections.iter_mut().find(|s| s.tag == bmi::SECTION_CONSTS).unwrap();
-    assert_eq!(&constants.bytes[..4], &u32::MAX.to_le_bytes());
-    constants.bytes[4..8].copy_from_slice(&7u32.to_le_bytes());
-    std::fs::write(d.join("m.pcm"), bmi::write(&capsule)).unwrap();
-    ok(&d, args);
+    for version in [7u32, 8] {
+        let constants = capsule.sections.iter_mut().find(|s| s.tag == bmi::SECTION_CONSTS).unwrap();
+        assert_eq!(&constants.bytes[..4], &u32::MAX.to_le_bytes());
+        constants.bytes[4..8].copy_from_slice(&version.to_le_bytes());
+        std::fs::write(d.join("m.pcm"), bmi::write(&capsule)).unwrap();
+        ok(&d, args);
+    }
 }
 
 /// A damaged kind-2 file is a diagnostic, never a crash: truncations and

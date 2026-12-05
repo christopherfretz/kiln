@@ -128,7 +128,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 258)
+u32 FORMAT_VERSION                      little-endian (now 259)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -255,6 +255,10 @@ Version 257 (WP-4488) adds the Clang configuration diagnostics.
 Version 258 (WP-4546) describes the transient argument type checks used
 during non-type template parameter deduction. Snapshots omit those checks
 and retain any resulting diagnostic.
+
+Version 259 (WP-4562) adds the transient array bounds checked against
+substituted non-type template parameter types. The bounds are also
+omitted from snapshots.
 
 ### SCHEMA_HASH and SHAPE_HASH
 

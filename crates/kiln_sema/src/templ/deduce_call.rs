@@ -17,7 +17,7 @@ use kiln_source::Loc;
 use crate::Sema;
 use crate::overload::{ArgInfo, CandidateKind, IcsOptions, OverloadCandidateSet, Rewrite};
 use crate::templ::args::ConvertedArgs;
-use crate::templ::deduce::{DeducedArgs, DeferredNttpType, TdfFlags, Tdk};
+use crate::templ::deduce::{DeducedArgs, TdfFlags, Tdk};
 use crate::templ::order::ObjectParam;
 use crate::templ::stack::FrameKind;
 use crate::templ::subst::Substituter;
@@ -61,6 +61,7 @@ enum DeduceTarget {
 impl DeductionFailure {
     fn new(tdk: Tdk, mut deduced: DeducedArgs) -> Box<DeductionFailure> {
         deduced.deferred_nttp_types = None;
+        deduced.deferred_nttp_bounds = None;
         Box::new(DeductionFailure { tdk, deduced, args: None, diag: None, sat: None, bad: None })
     }
 }
@@ -697,6 +698,7 @@ impl Sema<'_, '_> {
             self.ast.template_info(ft).map(|i| self.ast.templates.param_list(i.params).params);
         d.nttp_types = true;
         d.deferred_nttp_types = Some(Vec::new());
+        d.deferred_nttp_bounds = Some(Vec::new());
         d.aggregate = self.templ.ctad_origin.get(&ft) == Some(&super::ctad::GuideOrigin::Aggregate);
         d.class_params = self.templ.ctad_class_params.get(&ft).copied().unwrap_or(0);
         let name_loc = self.ast.decls.get(templated).loc();
@@ -1269,11 +1271,7 @@ impl Sema<'_, '_> {
             return Err(f);
         }
         if let Some((n, ty)) = d.nttp_narrowed {
-            let diag = self
-                .diag(DiagId::sema_cce_narrowing_value, loc)
-                .arg("non-type template argument")
-                .arg(n.to_string())
-                .arg(self.ty_arg(ty));
+            let diag = self.deduced_bound_narrowing_diag(n, ty, loc);
             let mut f = DeductionFailure::new(Tdk::SubstitutionFailure, d);
             f.diag = Some(diag);
             return Err(f);
@@ -1333,8 +1331,10 @@ impl Sema<'_, '_> {
                 // 1558, WP-1471, WP-4191) has its parameter type
                 // substituted once prior arguments are known (clang
                 // `ConvertDeducedTemplateArgument`). A template-id argument
-                // must then have the substituted type ([temp.deduct.type]/20).
+                // must then have the substituted type ([temp.deduct.type]/20),
+                // and a bound must fit it.
                 let deferred = d.deferred_nttp_types.as_deref().unwrap_or_default();
+                let bounds = d.deferred_nttp_bounds.as_deref().unwrap_or_default();
                 if (defaulted || j >= explicit_checked)
                     && self.kind_of(p) == DeclKind::NonTypeTemplateParm
                     && let Some(t) = self.ast.decls.get(p).ty()
@@ -1344,7 +1344,8 @@ impl Sema<'_, '_> {
                         TypeView::Auto { .. }
                     )
                     && (!self.ast.types.qflags(t).contains(TypeFlags::UNEXPANDED_PACK)
-                        || deferred.iter().any(|x| usize::from(x.param) == j))
+                        || deferred.iter().any(|x| usize::from(x.param) == j)
+                        || bounds.iter().any(|x| usize::from(x.param) == j))
                 {
                     let prior: Vec<TemplateArg> = d.args[..j].to_vec();
                     let shown = self.ast.types.arg_list(&prior);
@@ -1355,7 +1356,7 @@ impl Sema<'_, '_> {
                         loc,
                         &mut held,
                         true,
-                        |s| s.check_dependent_nttp_deduction(ft, depth, p, &prior, deferred, loc),
+                        |s| s.check_dependent_nttp_deduction(ft, depth, p, &prior, &d, loc),
                     );
                     match r {
                         None => return Err(DeductionFailure::new(Tdk::InstantiationDepth, d)),
@@ -1703,26 +1704,34 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// Substitute a deduced parameter's type and compare the types of the
-    /// template-id arguments that deduced it. Array bounds and noexcept
-    /// operands use their own deduction rules and supply no such check.
+    /// Check the arguments against a deduced parameter's substituted type.
+    /// Template-id arguments must have that type, and bounds must fit it.
     fn check_dependent_nttp_deduction(
         &mut self,
         ft: DeclId,
         depth: u16,
         p: DeclId,
         prior: &[TemplateArg],
-        deferred: &[DeferredNttpType],
+        d: &DeducedArgs,
         loc: Loc,
     ) -> Result<(), ()> {
         let declared = self.ast.decls.get(p).ty().unwrap_or(QualType::ERROR);
-        let checks = deferred.iter().filter(|x| usize::from(x.param) == prior.len());
-        let expands = checks.clone().next().is_some_and(|x| x.element.is_some())
-            && (self.ast.types.qflags(declared).contains(TypeFlags::UNEXPANDED_PACK)
-                || matches!(
-                    self.ast.types.canonical_view(declared),
-                    TypeView::PackExpansion { .. }
-                ));
+        let checks = d
+            .deferred_nttp_types
+            .as_deref()
+            .unwrap_or_default()
+            .iter()
+            .filter(|x| usize::from(x.param) == prior.len());
+        let bounds = d
+            .deferred_nttp_bounds
+            .as_deref()
+            .unwrap_or_default()
+            .iter()
+            .filter(|x| usize::from(x.param) == prior.len());
+        let expands = (self.ast.types.qflags(declared).contains(TypeFlags::UNEXPANDED_PACK)
+            || matches!(self.ast.types.canonical_view(declared), TypeView::PackExpansion { .. }))
+            && (checks.clone().any(|x| x.element.is_some())
+                || bounds.clone().any(|x| x.element.is_some()));
         let common = if expands { None } else { Some(self.nttp_type(ft, depth, p, prior, loc)?) };
         for check in checks {
             let aty = check.ty;
@@ -1743,7 +1752,41 @@ impl Sema<'_, '_> {
                 return Err(());
             }
         }
+        for bound in bounds {
+            let pty = if let Some(t) = common {
+                t
+            } else if bound.element.is_some() {
+                self.nttp_type_at_element(ft, depth, p, prior, loc, bound.element)?
+            } else {
+                continue;
+            };
+            if self.is_dependent_type(pty) || self.is_error_type(pty) {
+                continue;
+            }
+            if !self.ast.types.is_integral(pty) {
+                let id = if self.ast.types.is_floating(pty) {
+                    DiagId::sema_cce_conversion_not_allowed
+                } else {
+                    DiagId::sema_cce_not_implicitly_convertible
+                };
+                let diag = self.diag(id, loc).arg(self.ty_arg(bound.ty)).arg(self.ty_arg(pty));
+                self.emit(diag);
+                return Err(());
+            }
+            if !self.int_fits(pty, i128::from(bound.value)) {
+                let diag = self.deduced_bound_narrowing_diag(bound.value, pty, loc);
+                self.emit(diag);
+                return Err(());
+            }
+        }
         Ok(())
+    }
+
+    fn deduced_bound_narrowing_diag(&self, bound: u64, ty: QualType, loc: Loc) -> Diag {
+        self.diag(DiagId::sema_cce_narrowing_value, loc)
+            .arg("non-type template argument")
+            .arg(bound.to_string())
+            .arg(self.ty_arg(ty))
     }
 
     /// clang 22 compares the deduced function type of a declaration's or
