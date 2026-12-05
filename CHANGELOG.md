@@ -96,6 +96,21 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   - Extended written-refs unit, PCH/BMI carriage, and conformance coverage. No
     PCH, BMI capsule, or BMI image format change.
 
+### Fixed (WP-4458)
+
+- Qualifier certification derives lookup scopes from each written
+  declaration occurrence and proves that the original and edited
+  spellings agree in the scopes used by Clang and GCC.
+- Refuse qualifiers on block-scope declarations and removal of the
+  last qualifier on any using-declarator. Allow unqualified using-enum
+  operands and qualified explicit function specialization definitions
+  when lookup agrees. Check template parameter names as written in
+  out-of-line declarations and partial specializations.
+- Use the semantic class for dependent out-of-line member suffixes.
+  Friend and operator template arguments retain their written lookup
+  checks, including checks on the original relative spelling before
+  rooting it.
+
 ### Fixed (WP-4445)
 
 - Refuse qualifier edits that change the written spelling of a

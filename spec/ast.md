@@ -2670,28 +2670,58 @@ The query requires exact-site evidence and can give `NoEvidence`. It
 does not compare macro state across possible paste positions.
 
 Lookup of the proposed spelling uses the namespace world after the
-supplied edits and only declarations visible at the site. Relative
-paths start in the written lookup context for both the original and
-edited lookup. For a qualified declaration, names in the leading type
-and qualifier are looked up in the declaration's lexical context
-(WP-4435). This context also covers the declarator-id's written template
-arguments and the enum-base of a qualified enum head (WP-4447).
-The qualified declarator's written name span also identifies its
-template arguments when their rows have the surrounding class as holder.
-The suffix of a qualified friend declaration runs from the end of the
-declarator-id through its parameters, exception specification, trailing
-return type and trailing requires-clause. A friend that names a class
-member uses the nominated class's scope in its parameters, trailing
-return and trailing requires-clause. For an exception operand or a
-namespace-qualified friend's suffix, an unrooted spelling must
-preserve the binding in both the nominated scope and the befriending
-class's lexical scope to account for GCC and Clang's different lookup.
-A rooted spelling starts at the global namespace. When the friend's
-target scope is dependent, a relative spelling requires evidence of
-that scope. An explicit instantiation uses the context of its source opening even
-when it reuses a specialization.
+supplied edits and only declarations visible at the site. The site uses
+the innermost written qualified declaration extent containing the name,
+including a distinct extent for each explicit instantiation (WP-4458).
+`L` is the declaration's lexical opening in the source, or the
+befriending class. `N` is the scope named by the written declarator
+qualifier, with aliases resolved and class template-ids designating
+the named specializations. A dependent qualifier on an out-of-line
+member uses the member's recorded semantic class owner. The declaration an instantiation reuses
+does not determine the directive's lexical scope.
+
+| Written position | Lookup scopes |
+|---|---|
+| Leading type or expression, template head, and arguments within the declarator's qualifier | `L` |
+| Template arguments of a named declarator-id, including specialization and instantiation | `L` |
+| Operator-function-id template arguments for a specialization or instantiation | `L` and `N` |
+| Conversion-type-id | `N` |
+| Enum-base | `L` |
+| Non-friend suffix, including parameters, defaults, exception specification, trailing return and requires-clause, array bounds, base-clause and initializer | `N` |
+| Friend suffix naming a namespace member | `L` and `N` |
+| Friend suffix naming a class member, including trailing return and requires-clause | `N`, with a result required in that scope |
+| Exception operand of a friend naming a class member | `L` and `N` |
+| Operator-function-id template arguments of a qualified friend | `L` for a namespace member, both for a class member |
+| Body, including ctor-initializers and enumerators, or a use outside a qualified declaration header | The written reference's enclosing context |
+
+An unqualified declarative head uses its own written opening, including
+its function for a block-scope declaration. Block-scope declarator-ids
+cannot acquire a qualifier. An ordinary function definition in its own
+namespace gives `GccPortability` for added qualification. An explicit
+function specialization can qualify its template-id there. Every
+using-declarator requires a nested-name-specifier, including later
+entries in a list. A retained class template-id counts as a qualifier.
+A using-enum declaration may use an unqualified enum name.
+For an unrooted spelling, lookup must find the original declaration
+set in every listed scope. The first qualifier component can be
+shadowed by the parameters as written in every enclosing template head.
+This includes renewed outer heads of out-of-line members and heads of
+unqualified partial specializations. A shadow gives `QualifierUnstable`.
+The original declaration set comes from the recorded lookup when
+there is a single matching context. For alternate contexts the query
+replays both spellings, since Clang and GCC can start lookup in different
+scopes. A rooted spelling starts at the global namespace and is checked
+once. Its ownership check still uses the written opening. A qualifier
+whose nominated scope cannot be established gives `NoEvidence` when
+that scope is needed for relative lookup. Replaying lookup for the
+original spelling can conservatively refuse a class definition written
+through an enclosing inline-namespace path (WP-4412).
+The operator-function-id rule uses the name's extent as interpreted by
+`Frame::lookup_rule`. The extent adjustment stays with that consumer
+until the written spelling recorder supplies it.
+
 Using-directives, aliases and inline namespaces participate in the
-lookup. When comparing a namespace qualifier, the namespace and an alias
+lookup. When comparing a namespace qualifier, a namespace and an alias
 that names it denote the same scope. The terminal must find the same
 unambiguous set of declarations as the original spelling, including
 overload candidates, as tested before overload resolution. A change

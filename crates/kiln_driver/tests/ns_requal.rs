@@ -57,21 +57,24 @@ fn options() -> FrontEndOptions {
     opts
 }
 
-fn parse(src: &str, check: impl FnOnce(&FrontEnd<'_, '_>, &Path, &[String]) + Send) {
+fn parse<T: Send>(
+    src: &str,
+    check: impl FnOnce(&FrontEnd<'_, '_>, &Path, &[String]) -> T + Send,
+) -> T {
     let scratch = Scratch::new();
     let path = scratch.write("test.cpp", src);
-    parse_at(&path, src, check);
+    parse_at(&path, src, check)
 }
 
-fn parse_at(
+fn parse_at<T: Send>(
     path: &Path,
     src: &str,
-    check: impl FnOnce(&FrontEnd<'_, '_>, &Path, &[String]) + Send,
-) {
+    check: impl FnOnce(&FrontEnd<'_, '_>, &Path, &[String]) -> T + Send,
+) -> T {
     let args = ["-std=c++20", "-fsyntax-only", path.to_str().unwrap()].map(str::to_owned);
     let report = run_front_end("kiln++", &args, options(), |fe| check(fe, path, &args)).unwrap();
     assert_eq!(report.errors, 0, "{:?}\n{src}", report.first_error);
-    assert!(report.value.is_some(), "no translation unit");
+    report.value.expect("no translation unit")
 }
 
 fn assert_rejected(src: &str) {
@@ -2180,5 +2183,417 @@ fn the_lexical_namespace_must_enclose_the_qualified_declaration_target() {
             respell_admissible(&session, r, 2, target, true),
             Err(RequalReason::QualifierUnstable)
         );
+    });
+}
+
+/// The matrix starts from a spelling accepted by Clang 19, Clang 22 and
+/// GCC 16. The generated expectations compare the shortened spelling's
+/// compilation and defined symbols with its original on each compiler.
+#[test]
+fn generated_declarator_scope_matrix() {
+    let cases = include_str!("ns_requal/scope-matrix.txt");
+    let mut accepted = 0;
+    let mut conservative = std::collections::BTreeMap::new();
+    let mut unsound = Vec::new();
+    let mut disagreed = Vec::new();
+    for case in cases.split("// case ").skip(1) {
+        let (info, src) = case.split_once('\n').unwrap();
+        let mut parts = info.split_whitespace();
+        let label = parts.next().unwrap();
+        let verdict = parts.next().unwrap();
+        let before = parts.next().unwrap();
+        let after = parts.next().unwrap_or("Y::");
+        let before = if before == "-" { "" } else { before };
+        let after = if after == "-" { "" } else { after };
+        let components = |q: &str| {
+            q.split("::").filter(|s| !s.is_empty()).map(str::to_owned).collect::<Vec<_>>()
+        };
+        let old = components(before);
+        let new = components(after);
+        let rooted = after.starts_with("::");
+        let mut shared = old.iter().rev().zip(new.iter().rev()).take_while(|(a, b)| a == b).count();
+        if before.starts_with("::") && !rooted && shared == old.len() && shared == new.len() {
+            // A zero-component replacement is identity and preserves a
+            // written root, so re-spell the first named component.
+            shared = shared.saturating_sub(1);
+        }
+        let removed = old.len() - shared;
+        let added: Vec<_> = new[..new.len() - shared].iter().map(String::as_str).collect();
+        let marker = "/* qualifier */ ";
+        let first = src.find(marker).unwrap() + marker.len();
+        assert!(src[first..].starts_with(before), "{label}");
+        let terminal = first + before.len();
+        let prefix = (shared != 0).then(|| {
+            let leading_root = usize::from(before.starts_with("::")) * 2;
+            first + leading_root + old[..removed].iter().map(|s| s.len() + 2).sum::<usize>()
+        });
+        let edited = parse(src, |fe, _, _| {
+            let session =
+                RequalSession::new(fe.ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+            let target = if added.is_empty() { fe.ast.tu } else { ns(fe.ast, &added) };
+            prefix
+                .into_iter()
+                .chain([terminal])
+                .map(|offset| {
+                    let loc = fe.sm.loc(fe.main_file.unwrap(), u32::try_from(offset).unwrap());
+                    let id = fe
+                        .ast
+                        .written_refs
+                        .iter()
+                        .find_map(|(id, r)| (r.range.lo == loc).then_some(id))
+                        .unwrap_or_else(|| panic!("missing row in {label} at {offset}\n{src}"));
+                    respell_admissible(
+                        &session,
+                        id,
+                        u8::try_from(removed).unwrap(),
+                        NsRef::Real(target),
+                        rooted,
+                    )
+                })
+                .collect::<Vec<_>>()
+        });
+        if edited.len() == 2 && edited[0].is_ok() != edited[1].is_ok() {
+            disagreed.push((label, edited.clone()));
+        }
+        for result in edited {
+            if verdict == "stable" {
+                match result {
+                    Ok(parts) => {
+                        assert_eq!(
+                            parts.len(),
+                            added.len(),
+                            "{label}: incorrect replacement length"
+                        );
+                        accepted += 1;
+                    }
+                    Err(r) => *conservative.entry(format!("{r:?}")).or_insert(0) += 1,
+                }
+            } else if result.is_ok() {
+                unsound.push((label, verdict));
+            }
+        }
+    }
+    eprintln!("{accepted} stable queries, conservative refusals {conservative:?}");
+    assert!(unsound.is_empty(), "unsound certifications: {unsound:#?}");
+    assert!(accepted >= 318, "only {accepted} valid edits certified");
+    assert!(disagreed.is_empty(), "prefix and terminal disagreed: {disagreed:#?}");
+}
+
+#[test]
+fn block_scope_declarator_ids_cannot_gain_qualifiers() {
+    let src = concat!(
+        "void f(int);\n",
+        "template<class T> void block(T) { void f(int); }\n",
+        "int local(double);\n",
+        "extern int vv;\n",
+        "void other() { int local(double); extern int vv; }\n",
+        "namespace N { void f(int); void use2() { void f(int); } }\n",
+    );
+    parse(src, |fe, _, _| {
+        let ast = fe.ast;
+        let session =
+            RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+        let tu = NsRef::Real(ast.tu);
+        let offsets = [
+            src.find("{ void f").unwrap() + "{ void ".len(),
+            src.find("{ int local").unwrap() + "{ int ".len(),
+            src.find("vv; }").unwrap(),
+            src.rfind("{ void f").unwrap() + "{ void ".len(),
+        ];
+        for at in offsets {
+            let id = row(fe, at, RefRole::Redecl);
+            assert_eq!(
+                respell_admissible(&session, id, 0, tu, true),
+                Err(RequalReason::DeclaratorId)
+            );
+        }
+    });
+}
+
+#[test]
+fn member_template_suffix_uses_its_dependent_class_owner() {
+    let src = concat!(
+        "namespace N { namespace Y { struct X {}; }\n",
+        "template<class T> struct A { template<class U> void f(U, Y::X); }; }\n",
+        "template<class T> template<class U> void N::A<T>::f(U, Y::X) {}\n",
+    );
+    parse(src, |fe, _, _| {
+        let ast = fe.ast;
+        let session =
+            RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+        let at = src.rfind("Y::X").unwrap();
+        let target = NsRef::Real(ns(ast, &["N"]));
+        for id in [row(fe, at, RefRole::Nns), row(fe, at + 3, RefRole::Type)] {
+            assert_eq!(
+                respell_admissible(&session, id, 0, target, true),
+                Ok(vec![ast.symbols().intern("N")])
+            );
+        }
+    });
+}
+
+#[test]
+fn every_using_declarator_requires_a_nested_name_specifier() {
+    let src = concat!(
+        "namespace lib { struct Widget {}; int count; int other; }\n",
+        "using lib::Widget, lib::count;\n",
+        "namespace Z { using lib::Widget, lib::count, lib::other; }\n",
+        "template<class T> void use(T) { using lib::other; }\n",
+    );
+    parse(src, |fe, _, _| {
+        let ast = fe.ast;
+        let session =
+            RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+        for (at, _) in src.match_indices("lib::") {
+            let id = row(fe, at + "lib::".len(), RefRole::UsingDecl);
+            assert!(respell_admissible(&session, id, 1, NsRef::Real(ast.tu), false).is_err());
+        }
+    });
+}
+
+#[test]
+fn template_heads_shadow_qualifiers_at_out_of_line_declarations() {
+    let src = concat!(
+        "namespace N { namespace Y { struct X {}; } namespace I {\n",
+        "template<class Q> struct A { N::Y::X g(); template<class U> N::Y::X h(U); };\n",
+        "template<class Y, class T> struct PS; }\n",
+        "template<class Y> N::Y::X I::A<Y>::g() { return {}; }\n",
+        "template<class Y> template<class U> N::Y::X I::A<Y>::h(U) { return {}; }\n",
+        "template<class Y> struct I::PS<Y, N::Y::X> {}; }\n",
+    );
+    parse(src, |fe, _, _| {
+        let ast = fe.ast;
+        let session =
+            RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+        for (at, _) in src.match_indices("N::Y::X").skip(2) {
+            let prefix = row(fe, at + 3, RefRole::Nns);
+            let terminal = row(fe, at + 6, RefRole::Type);
+            for id in [prefix, terminal] {
+                assert_eq!(
+                    respell_admissible(&session, id, 1, NsRef::Real(ast.tu), false),
+                    Err(RequalReason::QualifierUnstable)
+                );
+            }
+        }
+    });
+}
+
+#[test]
+fn written_heads_shadow_in_parameters_initializers_and_unqualified_partials() {
+    let src = concat!(
+        "namespace N { namespace Y { struct X {}; constexpr int n = 1; }
+",
+        "namespace I { template<class Q> struct A {
+",
+        "  void k(N::Y::X); static const int c;
+",
+        "  template<class R> struct B { template<class S> void f(S, N::Y::X); }; };
+",
+        "}
+",
+        "template<class Y> void I::A<Y>::k(/* site */ N::Y::X) {}
+",
+        "template<class Y> const int I::A<Y>::c = /* site */ N::Y::n;
+",
+        "template<class Y> template<class U> template<class V>
+",
+        "  void I::A<Y>::B<U>::f(V, /* site */ N::Y::X) {}
+",
+        "template<class T, class U> struct PS;
+",
+        "template<class Y> struct PS<Y, /* site */ N::Y::X> {};
+",
+        "struct C { template<class T, class U> struct PS;
+",
+        "  template<class Y> struct PS<Y, /* site */ N::Y::X> {}; };
+",
+        "template<class T, class U> constexpr int v = 0;
+",
+        "template<class Y> constexpr int v<Y, /* site */ N::Y::X> = 1;
+",
+        "}
+",
+    );
+    parse(src, |fe, _, _| {
+        let ast = fe.ast;
+        let session =
+            RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+        for (at, _) in src.match_indices("/* site */ ") {
+            let at = at + "/* site */ N::".len();
+            for id in [
+                row(fe, at, RefRole::Nns),
+                row(
+                    fe,
+                    at + 3,
+                    if src.as_bytes()[at + 3] == b'n' { RefRole::Expr } else { RefRole::Type },
+                ),
+            ] {
+                assert_eq!(
+                    respell_admissible(&session, id, 1, NsRef::Real(ast.tu), false),
+                    Err(RequalReason::QualifierUnstable),
+                    "{at}"
+                );
+            }
+        }
+    });
+}
+
+#[test]
+fn out_of_line_redeclaration_uses_its_own_parameter_name() {
+    let src = concat!(
+        "namespace N { namespace Y { struct X {}; }
+",
+        "  template<class Y> struct A { N::Y::X f(); };
+",
+        "  template<class Q> N::Y::X A<Q>::f() { return {}; }
+",
+        "}
+",
+    );
+    parse(src, |fe, _, _| {
+        let ast = fe.ast;
+        let session =
+            RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+        let at = src.rfind("N::Y::X").unwrap();
+        for id in [row(fe, at + 3, RefRole::Nns), row(fe, at + 6, RefRole::Type)] {
+            assert_eq!(respell_admissible(&session, id, 1, NsRef::Real(ast.tu), false), Ok(vec![]));
+        }
+    });
+}
+
+#[test]
+fn qualified_function_definition_distinguishes_explicit_specialization() {
+    let src = concat!(
+        "namespace N { template<class T> int f(T);
+",
+        "  template<> int f<int>(int) { return 1; }
+",
+        "  int g(double); int g(double) { return 2; } }
+",
+    );
+    parse(src, |fe, _, _| {
+        let ast = fe.ast;
+        let session =
+            RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+        let target = NsRef::Real(ns(ast, &["N"]));
+        let specialization = row(fe, src.find("f<int>").unwrap(), RefRole::SpecTarget);
+        let definition = row(fe, src.rfind("g(double)").unwrap(), RefRole::Redecl);
+        for rooted in [false, true] {
+            assert_eq!(
+                respell_admissible(&session, specialization, 0, target, rooted),
+                Ok(vec![ast.symbols().intern("N")])
+            );
+            assert_eq!(
+                respell_admissible(&session, definition, 0, target, rooted),
+                Err(RequalReason::GccPortability)
+            );
+        }
+    });
+}
+
+#[test]
+fn using_enum_can_lose_its_qualifier() {
+    let src = "namespace N { enum E { a }; using enum N::E; }
+";
+    parse(src, |fe, _, _| {
+        let ast = fe.ast;
+        let session =
+            RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+        let id = row(fe, src.rfind("E;").unwrap(), RefRole::UsingDecl);
+        assert_eq!(respell_admissible(&session, id, 1, NsRef::Real(ast.tu), false), Ok(vec![]));
+    });
+}
+
+#[test]
+fn using_declarator_keeps_template_id_qualifier_after_a_prefix_edit() {
+    let src = concat!(
+        "namespace lib { struct B1 {}; template<class> struct TB {};
+",
+        "  struct D : B1, TB<int> { using lib::B1::B1, lib::TB<int>::TB; }; }
+",
+    );
+    parse(src, |fe, _, _| {
+        let ast = fe.ast;
+        let session =
+            RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+        let id = row(fe, src.rfind("TB<int>::TB").unwrap(), RefRole::Nns);
+        let edited = respell_admissible(&session, id, 1, NsRef::Real(ast.tu), false);
+        assert_eq!(edited, Ok(vec![]));
+    });
+}
+
+#[test]
+fn rooting_must_not_hide_disagreement_about_the_original_friend() {
+    let src = concat!(
+        "namespace N { namespace Y { using X = int; } void f(int); void f(long); }\n",
+        "namespace M { namespace Y { using X = long; }\n",
+        "  struct Friend { friend void N::f(Y::X); }; }\n",
+    );
+    parse(src, |fe, _, _| {
+        let ast = fe.ast;
+        let session =
+            RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+        let at = src.rfind("Y::X").unwrap();
+        let prefix = row(fe, at, RefRole::Nns);
+        let terminal = row(fe, at + 3, RefRole::Type);
+        for target in [&["N"][..], &["M"][..]] {
+            assert_eq!(
+                respell_admissible(&session, prefix, 0, NsRef::Real(ns(ast, target)), true),
+                Err(RequalReason::QualifierUnstable)
+            );
+        }
+        for target in [&["N", "Y"][..], &["M", "Y"][..]] {
+            assert_eq!(
+                respell_admissible(&session, terminal, 1, NsRef::Real(ns(ast, target)), true),
+                Err(RequalReason::QualifierUnstable)
+            );
+        }
+    });
+}
+
+#[test]
+fn qualified_friend_template_uses_the_class_named_as_written() {
+    let src = concat!(
+        "namespace N { namespace Y { using X = int; }\n",
+        "  struct Owner { template<class U> void f(U, Y::X); }; }\n",
+        "namespace M { namespace Y { using X = long; }\n",
+        "  template<class T> struct Friend {\n",
+        "    template<class U> friend void N::Owner::f(U, ::N::Y::X); }; }\n",
+        "template struct M::Friend<int>;\n",
+    );
+    parse(src, |fe, _, _| {
+        let ast = fe.ast;
+        let session =
+            RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+        let at = src.rfind("::N::Y::X").unwrap();
+        for (offset, role) in [(5, RefRole::Nns), (8, RefRole::Type)] {
+            let id = row(fe, at + offset, role);
+            assert_eq!(respell_admissible(&session, id, 1, NsRef::Real(ast.tu), false), Ok(vec![]));
+        }
+    });
+}
+
+#[test]
+fn template_parameter_can_shadow_the_lexical_qualifier() {
+    let src = concat!(
+        "namespace N { namespace Y { struct X {}; }\n",
+        "  template<class Y> ::N::Y::X f(); }\n",
+        "namespace Y = ::N::Y;\n",
+        "template<class Y> ::N::Y::X N::f() { return {}; }\n",
+    );
+    // The template parameter has no member X for this use. Without the
+    // guard, a shorter spelling gets certified through the global alias.
+    parse(src, |fe, _, _| {
+        let ast = fe.ast;
+        let session =
+            RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+        let at = src.rfind("::N::Y::X").unwrap();
+        for (offset, role) in [(5, RefRole::Nns), (8, RefRole::Type)] {
+            let id = row(fe, at + offset, role);
+            assert_eq!(
+                respell_admissible(&session, id, 1, NsRef::Real(ast.tu), false),
+                Err(RequalReason::QualifierUnstable)
+            );
+        }
     });
 }
