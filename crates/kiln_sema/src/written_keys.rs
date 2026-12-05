@@ -586,7 +586,10 @@ impl Sema<'_, '_> {
                 ScopeEvent::Defer(_) => {}
             }
         }
-        let ob = {
+        let ob = if s.kind == SubstKind::DefaultArg {
+            DeclId::try_new(s.extra)
+                .map_or(&[][..], |p| self.ast.written_refs.subst_outer_bound_of(p))
+        } else {
             let direct = self.ast.written_refs.subst_outer_bound_of(s.region_decl);
             if direct.is_empty() && s.region_decl != s.template {
                 self.ast.written_refs.subst_outer_bound_of(s.template)

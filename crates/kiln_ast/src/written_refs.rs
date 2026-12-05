@@ -1546,13 +1546,12 @@ struct SubstTable {
     regions: HashMap<DeclId, (u32, u16)>,
     /// Contiguous runs of parse-time entry-id spans for template patterns.
     region_spans: Vec<RegionSpan>,
-    /// Per instantiated member partial specialization `M`, its run of
+    /// Per instantiated member partial specialization or default parameter, its run of
     /// [`OuterBoundEntry`] records in `outer_bound_entries` naming each
     /// region entry bound by an enclosing class specialization and that
     /// specialization's `DeclId` (§18.14, WP-4245 D7).
     outer_bound: HashMap<DeclId, (u32, u32)>,
-    /// Sorted, deduplicated `(entry, enclosing_spec)` pairs for member
-    /// partial specializations.
+    /// Sorted, deduplicated `(entry, enclosing_spec)` pairs for each owner.
     outer_bound_entries: Vec<OuterBoundEntry>,
     /// Sparse map for keys whose matched written/member declaration differs
     /// from `key.template` (e.g. a redeclaration of a partial specialization).
@@ -2029,12 +2028,11 @@ impl SubstDelegation {
 }
 
 /// Explicit record naming a region entry of a member partial specialization
-/// bound during instantiation of an enclosing class specialization, together
-/// with that enclosing specialization's `DeclId` (spec/ast.md §18.14,
-/// WP-4245 D7).
+/// or default argument bound during instantiation of an enclosing class
+/// specialization, together with its `DeclId` (spec/ast.md §18.14).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, kiln_snap::Snap)]
 pub struct OuterBoundEntry {
-    /// The pattern entry in the written partial's region.
+    /// The pattern entry in the written partial's or default's region.
     pub entry: WrittenRefId,
     /// The enclosing class specialization whose `specs()` row bound `entry`.
     pub spec: DeclId,
@@ -3730,7 +3728,7 @@ impl WrittenRefs {
     }
 
     /// Raw length of `specs` (including dropped rows), for capturing
-    /// member-partial `outer_bound` slices.
+    /// `outer_bound` slices.
     #[inline]
     pub fn spec_len_raw(&self) -> usize {
         self.specs.len()

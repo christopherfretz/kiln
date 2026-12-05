@@ -192,7 +192,7 @@ impl Sema<'_, '_> {
     /// The parameter that supplies the default, including defaults inherited
     /// from an earlier redeclaration. Its written `=` bounds occurrences,
     /// and its region describes the default of an instantiated member.
-    fn written_default_param(&self, tmpl: DeclId, p: DeclId) -> DeclId {
+    pub(super) fn written_default_param(&self, tmpl: DeclId, p: DeclId) -> DeclId {
         use kiln_ast::written_refs::WrittenRefs;
 
         if !self.ast.written_refs.has_pattern_nodes() {

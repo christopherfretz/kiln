@@ -254,7 +254,8 @@ impl WrittenRefs {
     }
 
     /// Records the `outer_bound` entries (with their enclosing class
-    /// specialization `DeclId`s) for instantiated member partial `decl`
+    /// specialization `DeclId`s) for instantiated member partial or default
+    /// parameter `decl`
     /// (nothing when keys are off or `entries` is empty; WP-4245 D7).
     pub fn set_outer_bound(&mut self, decl: DeclId, entries: &[OuterBoundEntry]) {
         if !self.subst_keys_on() || entries.is_empty() {
@@ -268,7 +269,7 @@ impl WrittenRefs {
     }
 
     /// The explicit `(entry, enclosing_spec)` outer-bound records of member
-    /// partial `decl`.
+    /// partial or default parameter `decl`.
     pub fn subst_outer_bound_of(&self, decl: DeclId) -> &[OuterBoundEntry] {
         match self.subst.outer_bound.get(&decl) {
             Some(&(lo, len)) => {
@@ -281,8 +282,11 @@ impl WrittenRefs {
     /// The explicit `(entry, enclosing_spec)` outer-bound records governing
     /// key `id` (WP-4245 D7).
     pub fn subst_outer_bound(&self, id: SubstKeyId) -> &[OuterBoundEntry] {
-        let decl =
-            self.subst.key_region_decl.get(&id).copied().unwrap_or(self.subst_key(id).template);
+        let key = self.subst_key(id);
+        let decl = key
+            .parameter()
+            .or_else(|| self.subst.key_region_decl.get(&id).copied())
+            .unwrap_or(key.template);
         self.subst_outer_bound_of(decl)
     }
 

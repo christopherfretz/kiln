@@ -761,6 +761,89 @@ fn a_member_default_from_a_keys_off_prefix_is_unlinked() {
     );
 }
 
+/// WP-4510: each copy of a member default uses its own enclosing class rows.
+/// A PCH can store those rows before the consumer forms the default key.
+#[test]
+fn member_default_accounting_survives_precompilation() {
+    let dir = scratch("member-default-accounting");
+    let pattern = "\
+template<class X, class Y> struct Pair {};\n\
+template<class T> struct O {\n\
+  template<class U, class W = Pair<typename T::X, typename U::Y>>\n\
+  struct I {};\n\
+};\n\
+struct A { using X = int; };\n\
+struct C { using X = long; };\n\
+struct B { using Y = short; };\n";
+    let use_pattern = "\
+static_assert(__is_same(O<A>::I<B>, O<A>::I<B, Pair<int, short>>));\n\
+static_assert(__is_same(O<C>::I<B>, O<C>::I<B, Pair<long, short>>));\n";
+    std::fs::write(dir.join("defs.h"), format!("{pattern}static_assert(sizeof(O<A>) > 0);\n"))
+        .unwrap();
+    std::fs::write(
+        dir.join("defaults.cppm"),
+        format!("export module defaults;\nexport {{\n{pattern}}}\n"),
+    )
+    .unwrap();
+    std::fs::write(dir.join("use.cpp"), use_pattern).unwrap();
+    std::fs::write(dir.join("import.cpp"), format!("import defaults;\n{use_pattern}")).unwrap();
+
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let compile = |args: &[&str]| {
+            let flags = ["-std=c++20", "-fkiln-written-ref-keys", compat];
+            let out = kiln(&dir, &[flags.as_slice(), args].concat());
+            assert_eq!(out.code, 0, "{}", out.stderr);
+            out
+        };
+        compile(&["-x", "c++-header", "defs.h", "-o", "defs.pch"]);
+        let restored = compile(&[
+            "-fsyntax-only",
+            "-fkiln-dump-written-refs",
+            "-include-pch",
+            "defs.pch",
+            "use.cpp",
+        ]);
+        assert!(restored.stderr.contains("snapshot-timing: restore"), "{}", restored.stderr);
+
+        compile(&[
+            "-fkiln-bmi-image",
+            "--precompile",
+            "-x",
+            "c++-module",
+            "defaults.cppm",
+            "-o",
+            "defaults.pcm",
+        ]);
+        let imported = compile(&[
+            "-fsyntax-only",
+            "-v",
+            "-fkiln-bmi-image",
+            "-fkiln-dump-written-refs",
+            "-fmodule-file=defaults=defaults.pcm",
+            "import.cpp",
+        ]);
+        assert!(
+            imported.stderr.contains("imported 'defaults' from its declaration image"),
+            "{}",
+            imported.stderr
+        );
+
+        for dump in [&restored.stdout, &imported.stdout] {
+            for outer in ["A", "C"] {
+                let entity = format!("type  'X' -> {outer}::X@");
+                let spec = format!("spec=O<{outer}>@");
+                assert!(dump.lines().any(|l| l.contains(&entity) && l.contains(&spec)), "{dump}");
+                let key = format!("keys  key=default:O<{outer}>::I@");
+                assert!(
+                    dump.lines()
+                        .any(|l| l.starts_with(&key) && l.ends_with("<B>#1 rows=1 unaccounted=0")),
+                    "{dump}"
+                );
+            }
+        }
+    }
+}
+
 /// WP-4193: save an unmatched partial specialization and form its first
 /// match after restoring the producer's written head occurrences.
 #[test]

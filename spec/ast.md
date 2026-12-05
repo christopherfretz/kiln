@@ -10664,12 +10664,15 @@ Over-reporting is acceptable; under-reporting is a defect.
     An active parent key records its delegation to that default.
     Inherited defaults and instantiated member-template defaults account
     for the original parameter that wrote the default.
-  - **Explicit outer-bound records for member partials.** When an enclosing
-    class specialization creates member partial `M`, live qualifying `specs()`
-    rows for entries in the written partial's region are captured as explicit
-    `OuterBoundEntry { entry, spec }` records naming the enclosing class
-    specialization (`WrittenRefs::subst_outer_bound(K)`), so the join to
-    `specs()` is by `DeclId`.
+  - **Explicit outer-bound records.** When an enclosing class specialization
+    creates a member partial or substitutes the template head of a member,
+    capture its live ordinary `specs()` rows with a concrete entity or builtin
+    for dependent entries in the written partial or default argument region.
+    The `OuterBoundEntry { entry, spec }` records name the enclosing class
+    specialization, so the join to `specs()` is by `DeclId`. A member default's
+    records belong to the copied parameter, with coverage taken from the
+    parameter that wrote the default. `WrittenRefs::subst_outer_bound(K)`
+    reads that evidence for the committed key (WP-4510).
 - **Carriage, verifier, and census.** PCH `FORMAT_VERSION` 241 and BMI
   `IMAGE_VERSION` 134 carry the account count, region spans (BMI validates
   contiguity on merge and drops non-contiguous regions to `?`), `outer_bound`
