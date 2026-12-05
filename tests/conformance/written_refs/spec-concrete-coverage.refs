@@ -9,7 +9,7 @@ spec-miss  16:26 spec=Outer::Inner@15:28
 11:1-11:4  template  'Box' -> Box@6:26 in=b@11:5
 16:11-16:12  type  'U' -> U@15:18 in=(anonymous)@16:12
 16:23-16:24  nns  'T' -> T@14:16 in=(anonymous)@16:27
-16:26-16:27  type  'X' -> (dependent) q=16:23 in=(anonymous)@16:27
+16:26-16:27  type  'X' -> (dependent) q=16:23 in=(anonymous)@16:27 dep-lookup=type-member
 16:26-16:27  type  'X' -> n::S::X@13:32 spec=Outer<n::S>::Inner<int>@15:28
 19:7-19:8  nns  'n' -> n@13:11 in=i@19:20 routes=ord(::->n@13:11)
 19:10-19:11  type  'S' -> n::S@13:22 q=19:7 in=i@19:20 routes=qual(n@13:11->n::S@13:22)

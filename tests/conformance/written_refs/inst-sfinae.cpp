@@ -1,8 +1,8 @@
 // Per-specialization entries (spec/ast.md §18.9.3): a substitution
 // failure in a function template's signature during deduction
-// ([temp.deduct.general]/8) is not an instantiation and records nothing:
-// `len` deduced with `Plain` fails on `t.size()` and adds no line. The
-// deduction that succeeds (with `Sized`) forms the specialization, whose
+// ([temp.deduct.general]/8) leaves no specialization row.
+// `len` deduced with `Plain` reports a miss for `t.size()`. The
+// successful deduction (with `Sized`) forms the specialization, whose
 // signature's `size` gets a `spec=` line naming it.
 //@ written-refs: inst-sfinae.refs
 struct Sized {

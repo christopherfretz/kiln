@@ -1,58 +1,62 @@
+spec-miss  27:42 spec=PP@28:8
+spec-miss  27:62 spec=PP@28:8
+spec-miss  34:42 spec=var_pp@35:15
+spec-miss  34:62 spec=var_pp@35:15
 12:20-12:21  type  'U' -> U@11:21 in=S::X::Z::type@12:13
 27:39-27:40  nns  'T' -> T@27:17 in=PP@28:8
-27:42-27:43  nns  'X' -> (dependent) q=27:39 in=PP@28:8
+27:42-27:43  nns  'X' -> (dependent) q=27:39 in=PP@28:8 dep-lookup=type-member
 27:42-27:43  nns  'X' -> S::X@10:10 key=partial:PP@28:8<S, IntHolder<nullptr>>
-27:54-27:55  nns  'Z' -> (dependent) q=27:42 in=PP@28:8
+27:54-27:55  nns  'Z' -> (dependent) q=27:42 in=PP@28:8 dep-lookup=type-member
 27:54-27:55  nns  'Z' -> S::X::Z@11:31 key=partial:PP@28:8<S, IntHolder<nullptr>>
-27:62-27:66  type  'type' -> (dependent) q=27:54 in=PP@28:8
+27:62-27:66  type  'type' -> (dependent) q=27:54 in=PP@28:8 dep-lookup=type-member
 27:62-27:66  type  'type' -> S::X::Z<int>::type@12:13 key=partial:PP@28:8<S, IntHolder<nullptr>>
 28:11-28:12  type  'T' -> T@27:17 in=PP@28:8
 28:14-28:16  template  'TT' -> TT@27:76 in=PP@28:8
 28:8-28:10  spec-target  'PP' -> PP@24:36 in=PP@28:8
 34:39-34:40  nns  'T' -> T@34:17 in=var_pp@35:15
-34:42-34:43  nns  'X' -> (dependent) q=34:39 in=var_pp@35:15
+34:42-34:43  nns  'X' -> (dependent) q=34:39 in=var_pp@35:15 dep-lookup=type-member
 34:42-34:43  nns  'X' -> S::X@10:10 key=partial:var_pp@35:15<S, IntHolder<nullptr>>
-34:54-34:55  nns  'Z' -> (dependent) q=34:42 in=var_pp@35:15
+34:54-34:55  nns  'Z' -> (dependent) q=34:42 in=var_pp@35:15 dep-lookup=type-member
 34:54-34:55  nns  'Z' -> S::X::Z@11:31 key=partial:var_pp@35:15<S, IntHolder<nullptr>>
-34:62-34:66  type  'type' -> (dependent) q=34:54 in=var_pp@35:15
+34:62-34:66  type  'type' -> (dependent) q=34:54 in=var_pp@35:15 dep-lookup=type-member
 34:62-34:66  type  'type' -> S::X::Z<int>::type@12:13 key=partial:var_pp@35:15<S, IntHolder<nullptr>>
 35:22-35:23  type  'T' -> T@34:17 in=var_pp@35:15
 35:25-35:27  template  'TT' -> TT@34:76 in=var_pp@35:15
 35:15-35:21  spec-target  'var_pp' -> var_pp@33:43 in=var_pp@35:15
 42:40-42:41  nns  'T' -> T@41:17 in=PNested@44:8
-42:43-42:44  nns  'X' -> (dependent) q=42:40 in=PNested@44:8
+42:43-42:44  nns  'X' -> (dependent) q=42:40 in=PNested@44:8 dep-lookup=type-member
 42:43-42:44  nns  'X' -> S::X@10:10 key=partial:PNested@44:8<S, OuterHolder<IntHolder>>
-42:55-42:56  nns  'Z' -> (dependent) q=42:43 in=PNested@44:8
+42:55-42:56  nns  'Z' -> (dependent) q=42:43 in=PNested@44:8 dep-lookup=type-member
 42:55-42:56  nns  'Z' -> S::X::Z@11:31 key=partial:PNested@44:8<S, OuterHolder<IntHolder>>
-42:63-42:67  type  'type' -> (dependent) q=42:55 in=PNested@44:8
+42:63-42:67  type  'type' -> (dependent) q=42:55 in=PNested@44:8 dep-lookup=type-member
 42:63-42:67  type  'type' -> S::X::Z<int>::type@12:13 key=partial:PNested@44:8<S, OuterHolder<IntHolder>>
 44:16-44:17  type  'T' -> T@41:17 in=PNested@44:8
 44:22-44:31  template  'IntHolder' -> IntHolder@18:25 in=PNested@44:8
 44:19-44:21  template  'TT' -> TT@43:17 in=PNested@44:8
 44:8-44:15  spec-target  'PNested' -> PNested@38:36 in=PNested@44:8
 53:30-53:31  nns  'T' -> T@52:17 in=PPair@56:8
-53:33-53:34  nns  'X' -> (dependent) q=53:30 in=PPair@56:8
+53:33-53:34  nns  'X' -> (dependent) q=53:30 in=PPair@56:8 dep-lookup=type-member
 53:33-53:34  nns  'X' -> S::X@10:10 key=partial:PPair@56:8<S, PairHolder<nullptr, nullptr>>
-53:45-53:46  nns  'Z' -> (dependent) q=53:33 in=PPair@56:8
+53:45-53:46  nns  'Z' -> (dependent) q=53:33 in=PPair@56:8 dep-lookup=type-member
 53:45-53:46  nns  'Z' -> S::X::Z@11:31 key=partial:PPair@56:8<S, PairHolder<nullptr, nullptr>>
-53:53-53:57  type  'type' -> (dependent) q=53:45 in=PPair@56:8
+53:53-53:57  type  'type' -> (dependent) q=53:45 in=PPair@56:8 dep-lookup=type-member
 53:53-53:57  type  'type' -> S::X::Z<int>::type@12:13 key=partial:PPair@56:8<S, PairHolder<nullptr, nullptr>>
 54:30-54:31  nns  'T' -> T@52:17 in=PPair@56:8
-54:33-54:34  nns  'X' -> (dependent) q=54:30 in=PPair@56:8
+54:33-54:34  nns  'X' -> (dependent) q=54:30 in=PPair@56:8 dep-lookup=type-member
 54:33-54:34  nns  'X' -> S::X@10:10 key=partial:PPair@56:8<S, PairHolder<nullptr, nullptr>>
-54:45-54:46  nns  'Z' -> (dependent) q=54:33 in=PPair@56:8
+54:45-54:46  nns  'Z' -> (dependent) q=54:33 in=PPair@56:8 dep-lookup=type-member
 54:45-54:46  nns  'Z' -> S::X::Z@11:31 key=partial:PPair@56:8<S, PairHolder<nullptr, nullptr>>
-54:53-54:57  type  'type' -> (dependent) q=54:45 in=PPair@56:8
+54:53-54:57  type  'type' -> (dependent) q=54:45 in=PPair@56:8 dep-lookup=type-member
 54:53-54:57  type  'type' -> S::X::Z<int>::type@12:13 key=partial:PPair@56:8<S, PairHolder<nullptr, nullptr>>
 56:14-56:15  type  'T' -> T@52:17 in=PPair@56:8
 56:17-56:19  template  'TT' -> TT@55:17 in=PPair@56:8
 56:8-56:13  spec-target  'PPair' -> PPair@49:36 in=PPair@56:8
 62:39-62:40  nns  'U' -> U@62:17 in=Foo@63:8
-62:42-62:43  nns  'X' -> (dependent) q=62:39 in=Foo@63:8
+62:42-62:43  nns  'X' -> (dependent) q=62:39 in=Foo@63:8 dep-lookup=type-member
 62:42-62:43  nns  'X' -> S::X@10:10 spec=Foo@63:8
-62:54-62:55  nns  'Z' -> (dependent) q=62:42 in=Foo@63:8
+62:54-62:55  nns  'Z' -> (dependent) q=62:42 in=Foo@63:8 dep-lookup=type-member
 62:54-62:55  nns  'Z' -> S::X::Z@11:31 spec=Foo@63:8
-62:62-62:66  type  'type' -> (dependent) q=62:54 in=Foo@63:8
+62:62-62:66  type  'type' -> (dependent) q=62:54 in=Foo@63:8 dep-lookup=type-member
 62:62-62:66  type  'type' -> S::X::Z<int>::type@12:13 spec=Foo@63:8
 67:36-67:37  type  'T' -> T@67:17 in=PForeign@67:27
 67:43-67:44  type  'T' -> T@67:17 in=PForeign@67:27
@@ -60,11 +64,11 @@
 67:39-67:42  template  'Foo' -> Foo@63:8 in=PForeign@67:27
 67:27-67:35  spec-target  'PForeign' -> PForeign@64:36 in=PForeign@67:27
 76:41-76:42  nns  'T' -> T@76:19 in=Enclosing@72:27
-76:44-76:45  nns  'X' -> (dependent) q=76:41 in=Enclosing@72:27
+76:44-76:45  nns  'X' -> (dependent) q=76:41 in=Enclosing@72:27 dep-lookup=type-member
 76:44-76:45  nns  'X' -> S::X@10:10 key=partial:Enclosing<int>::MP@77:10<S, IntHolder<nullptr>>
-76:56-76:57  nns  'Z' -> (dependent) q=76:44 in=Enclosing@72:27
+76:56-76:57  nns  'Z' -> (dependent) q=76:44 in=Enclosing@72:27 dep-lookup=type-member
 76:56-76:57  nns  'Z' -> S::X::Z@11:31 key=partial:Enclosing<int>::MP@77:10<S, IntHolder<nullptr>>
-76:64-76:68  type  'type' -> (dependent) q=76:56 in=Enclosing@72:27
+76:64-76:68  type  'type' -> (dependent) q=76:56 in=Enclosing@72:27 dep-lookup=type-member
 76:64-76:68  type  'type' -> S::X::Z<int>::type@12:13 key=partial:Enclosing<int>::MP@77:10<S, IntHolder<nullptr>>
 77:13-77:14  type  'T' -> T@76:19 in=Enclosing::MP@77:10
 77:16-77:18  template  'TT' -> TT@76:78 in=Enclosing::MP@77:10

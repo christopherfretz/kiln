@@ -35,7 +35,7 @@
 30:71-30:72  type  'T' -> T@24:17 in=S::b@29:7
 30:69-30:70  nns  'D' -> D@21:27 in=S::b@29:7
 30:86-30:87  type  'T' -> T@24:17 in=S::b@29:7
-30:84-30:85  expr  'w' -> (dependent) q=30:69 in=S::b@29:7
+30:84-30:85  expr  'w' -> (dependent) q=30:69 in=S::b@29:7 dep-lookup=type-member
 30:84-30:85  expr  'w' -> D<int>::w@22:43 found=D<int>::w@22:43 spec=S<int>::b@29:7
 30:67-30:68  operator  '+' -> (dependent) in=S::b@29:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 30:67-30:68  operator  '+' -> (builtin) spec=S<int>::b@29:7 how=builtin routes=none

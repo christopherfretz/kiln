@@ -71,6 +71,7 @@ impl Sema<'_, '_> {
             {
                 self.note_anon_request(s);
             }
+            self.note_reused_partial_selection(s);
             return Ok(self.ast.latest(s));
         }
         let sugared = self.settle_inst_sugar(conv.sugared);

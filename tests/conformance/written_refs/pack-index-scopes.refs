@@ -1,9 +1,9 @@
 13:26-13:28  nns  'Ts' -> Ts@12:20 in=L::first@13:9
-13:36-13:40  type  'type' -> (dependent) q=13:26 in=L::first@13:9
+13:36-13:40  type  'type' -> (dependent) q=13:26 in=L::first@13:9 dep-lookup=type-member
 13:36-13:40  type  'type' -> A::type@9:9 spec=L<A>@12:31 routes=member(A@8:8->A::type@9:9)
 14:17-14:19  type  'Ts' -> Ts@12:20 in=L::plain@14:9
 15:30-15:32  nns  'Ts' -> Ts@12:20 in=L::sum@15:24
-15:40-15:41  expr  'v' -> (dependent) q=15:30 in=L::sum@15:24
+15:40-15:41  expr  'v' -> (dependent) q=15:30 in=L::sum@15:24 dep-lookup=type-member
 15:40-15:41  expr  'v' -> A::v@10:24 spec=L<A>::sum@15:24 routes=member(A@8:8->A::v@10:24)
 17:35-17:37  base  'Ts' -> Ts@17:20 in=D@17:31
 18:11-18:12  type  'A' -> A@8:8 in=x@18:5

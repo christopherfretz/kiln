@@ -1,3 +1,4 @@
+spec-miss  31:30 spec=HasValue@34:34
 8:19-8:20  type  'T' -> T@8:16 in=mk@8:21
 9:27-9:32  base  'Base0' -> Base0@7:8 in=n1::A@9:23
 9:48-9:53  base  'Base0' -> Base0@7:8 in=n1::D@9:44
@@ -75,7 +76,7 @@
 27:46-27:48  nns  'n1' -> n1@9:11 in=function_use@27:5 routes=ord(::->n1@9:11)
 27:50-27:51  type  'A' -> n1::A@9:23 q=27:46 in=function_use@27:5 routes=qual(n1@9:11->n1::A@9:23)
 31:27-31:28  nns  'U' -> U@31:16 in=Value@31:44
-31:30-31:35  expr  'value' -> (dependent) q=31:27 in=Value@31:44
+31:30-31:35  expr  'value' -> (dependent) q=31:27 in=Value@31:44 dep-lookup=type-member
 31:30-31:35  expr  'value' -> Constant::value@29:40 spec=Value@31:44
 31:30-31:35  expr  'value' -> NonConstant::value@30:33 spec=Value@31:44
 31:30-31:35  expr  'value' -> Constant::value@29:40 key=default:Value@31:44<Constant>#1

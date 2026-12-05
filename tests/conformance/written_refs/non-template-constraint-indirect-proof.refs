@@ -1,0 +1,77 @@
+non-template-constraint-indirect.h:5:45-5:46  type  'T' -> T@non-template-constraint-indirect.h:5:16 in=HasBar@non-template-constraint-indirect.h:5:27
+non-template-constraint-indirect.h:5:52-5:55  expr  'bar' -> (dependent) in=HasBar@non-template-constraint-indirect.h:5:27 def=0+adl
+non-template-constraint-indirect.h:5:52-5:55  expr  'bar' -> N::bar@non-template-constraint-indirect.h:25:20 spec=HasBar@non-template-constraint-indirect.h:5:27 how=adl adl-ns=N@non-template-constraint-indirect.h:1:11 adl-cls=N::X@non-template-constraint-indirect.h:2:8 adl-bring=N@non-template-constraint-indirect.h:1:11<-N::X@non-template-constraint-indirect.h:2:8 routes=adl-ns(N@non-template-constraint-indirect.h:1:11->N::bar@non-template-constraint-indirect.h:25:20)
+non-template-constraint-indirect.h:5:52-5:55  expr  'bar' -> N::bar@non-template-constraint-indirect.h:25:20 key=sat:HasBar@non-template-constraint-indirect.h:5:27<N::X> how=adl adl-ns=N@non-template-constraint-indirect.h:1:11 adl-cls=N::X@non-template-constraint-indirect.h:2:8 adl-bring=N@non-template-constraint-indirect.h:1:11<-N::X@non-template-constraint-indirect.h:2:8 routes=adl-ns(N@non-template-constraint-indirect.h:1:11->N::bar@non-template-constraint-indirect.h:25:20)
+non-template-constraint-indirect.h:5:56-5:57  expr  't' -> t@non-template-constraint-indirect.h:5:47 in=HasBar@non-template-constraint-indirect.h:5:27
+non-template-constraint-indirect.h:8:37-8:38  type  'T' -> T@non-template-constraint-indirect.h:7:16 in=Member::ok@non-template-constraint-indirect.h:8:25
+non-template-constraint-indirect.h:8:30-8:36  concept  'HasBar' -> HasBar@non-template-constraint-indirect.h:5:27 in=Member::ok@non-template-constraint-indirect.h:8:25
+non-template-constraint-indirect.h:9:31-9:33  expr  'ok' -> Member::ok@non-template-constraint-indirect.h:8:25 in=Member::begin@non-template-constraint-indirect.h:9:7 would-be-dep
+non-template-constraint-indirect.h:12:37-12:38  type  'T' -> T@non-template-constraint-indirect.h:11:16 in=Static::ok@non-template-constraint-indirect.h:12:25
+non-template-constraint-indirect.h:12:30-12:36  concept  'HasBar' -> HasBar@non-template-constraint-indirect.h:5:27 in=Static::ok@non-template-constraint-indirect.h:12:25
+non-template-constraint-indirect.h:13:32-13:34  expr  'ok' -> Static::ok@non-template-constraint-indirect.h:12:25 in=Static::check@non-template-constraint-indirect.h:13:14 would-be-dep
+non-template-constraint-indirect.h:16:37-16:38  type  'T' -> T@non-template-constraint-indirect.h:15:16 in=Conjoined::ok@non-template-constraint-indirect.h:16:25
+non-template-constraint-indirect.h:16:30-16:36  concept  'HasBar' -> HasBar@non-template-constraint-indirect.h:5:27 in=Conjoined::ok@non-template-constraint-indirect.h:16:25
+non-template-constraint-indirect.h:17:31-17:32  nns  'T' -> T@non-template-constraint-indirect.h:15:16 in=Conjoined::begin@non-template-constraint-indirect.h:17:7
+non-template-constraint-indirect.h:17:34-17:39  expr  'value' -> (dependent) q=non-template-constraint-indirect.h:17:31 in=Conjoined::begin@non-template-constraint-indirect.h:17:7 dep-lookup=type-member
+non-template-constraint-indirect.h:17:34-17:39  expr  'value' -> N::X::value@non-template-constraint-indirect.h:2:34 spec=Conjoined<N::X>::begin@non-template-constraint-indirect.h:17:7
+non-template-constraint-indirect.h:17:34-17:39  expr  'value' -> N::X::value@non-template-constraint-indirect.h:2:34 key=sat:Conjoined<N::X>::begin@non-template-constraint-indirect.h:17:7<N::X>
+non-template-constraint-indirect.h:17:43-17:45  expr  'ok' -> Conjoined::ok@non-template-constraint-indirect.h:16:25 in=Conjoined::begin@non-template-constraint-indirect.h:17:7 would-be-dep
+non-template-constraint-indirect.h:20:37-20:38  type  'T' -> T@non-template-constraint-indirect.h:19:16 in=Templated::ok@non-template-constraint-indirect.h:20:25
+non-template-constraint-indirect.h:20:30-20:36  concept  'HasBar' -> HasBar@non-template-constraint-indirect.h:5:27 in=Templated::ok@non-template-constraint-indirect.h:20:25
+non-template-constraint-indirect.h:21:49-21:51  expr  'ok' -> Templated::ok@non-template-constraint-indirect.h:20:25 in=Templated::begin@non-template-constraint-indirect.h:21:25 would-be-dep
+non-template-constraint-indirect.h:25:24-25:25  type  'X' -> N::X@non-template-constraint-indirect.h:2:8 in=(anonymous)@non-template-constraint-indirect.h:25:25
+non-template-constraint-indirect.h:28:45-28:46  type  'U' -> U@non-template-constraint-indirect.h:28:16 in=Begins@non-template-constraint-indirect.h:28:27
+non-template-constraint-indirect.h:28:52-28:53  expr  'a' -> a@non-template-constraint-indirect.h:28:47 in=Begins@non-template-constraint-indirect.h:28:27
+non-template-constraint-indirect.h:28:54-28:59  member  'begin' -> (dependent) in=Begins@non-template-constraint-indirect.h:28:27
+non-template-constraint-indirect.h:28:54-28:59  member  'begin' -> Conjoined<N::X>::begin@non-template-constraint-indirect.h:17:7 spec=Begins@non-template-constraint-indirect.h:28:27
+non-template-constraint-indirect.h:28:54-28:59  member  'begin' -> Member<N::X>::begin@non-template-constraint-indirect.h:9:7 spec=Begins@non-template-constraint-indirect.h:28:27
+non-template-constraint-indirect.h:28:54-28:59  member  'begin' -> Conjoined<N::X>::begin@non-template-constraint-indirect.h:17:7 key=sat:Begins@non-template-constraint-indirect.h:28:27<Conjoined<N::X>>
+non-template-constraint-indirect.h:28:54-28:59  member  'begin' -> Member<N::X>::begin@non-template-constraint-indirect.h:9:7 key=sat:Begins@non-template-constraint-indirect.h:28:27<Member<N::X>>
+non-template-constraint-indirect.h:29:47-29:48  nns  'U' -> U@non-template-constraint-indirect.h:29:16 in=Checks@non-template-constraint-indirect.h:29:27
+non-template-constraint-indirect.h:29:50-29:55  expr  'check' -> (dependent) q=non-template-constraint-indirect.h:29:47 in=Checks@non-template-constraint-indirect.h:29:27 dep-lookup=type-member
+non-template-constraint-indirect.h:29:50-29:55  expr  'check' -> Static<N::X>::check@non-template-constraint-indirect.h:13:14 spec=Checks@non-template-constraint-indirect.h:29:27
+non-template-constraint-indirect.h:29:50-29:55  expr  'check' -> Static<N::X>::check@non-template-constraint-indirect.h:13:14 key=sat:Checks@non-template-constraint-indirect.h:29:27<Static<N::X>>
+non-template-constraint-indirect.h:30:53-30:54  type  'U' -> U@non-template-constraint-indirect.h:30:16 in=TemplateBegins@non-template-constraint-indirect.h:30:27
+non-template-constraint-indirect.h:30:60-30:61  expr  'a' -> a@non-template-constraint-indirect.h:30:55 in=TemplateBegins@non-template-constraint-indirect.h:30:27
+non-template-constraint-indirect.h:30:71-30:76  template  'begin' -> (dependent) in=TemplateBegins@non-template-constraint-indirect.h:30:27
+non-template-constraint-indirect.h:30:71-30:76  template  'begin' -> Templated<N::X>::begin<int>@non-template-constraint-indirect.h:21:25 found=Templated<N::X>::begin@non-template-constraint-indirect.h:21:25 spec=TemplateBegins@non-template-constraint-indirect.h:30:27
+non-template-constraint-indirect.h:30:71-30:76  template  'begin' -> Templated<N::X>::begin<int>@non-template-constraint-indirect.h:21:25 found=Templated<N::X>::begin@non-template-constraint-indirect.h:21:25 key=sat:TemplateBegins@non-template-constraint-indirect.h:30:27<Templated<N::X>>
+non-template-constraint-indirect.h:33:29-33:30  nns  'N' -> N@non-template-constraint-indirect.h:1:11 in=static_assert@non-template-constraint-indirect.h:33:1 routes=ord(::->N@non-template-constraint-indirect.h:25:11)
+non-template-constraint-indirect.h:33:32-33:33  type  'X' -> N::X@non-template-constraint-indirect.h:2:8 q=non-template-constraint-indirect.h:33:29 in=static_assert@non-template-constraint-indirect.h:33:1 routes=qual(N@non-template-constraint-indirect.h:1:11->N::X@non-template-constraint-indirect.h:2:8)
+non-template-constraint-indirect.h:33:22-33:28  template  'Member' -> Member@non-template-constraint-indirect.h:7:26 in=static_assert@non-template-constraint-indirect.h:33:1
+non-template-constraint-indirect.h:33:15-33:21  concept  'Begins' -> Begins@non-template-constraint-indirect.h:28:27 in=static_assert@non-template-constraint-indirect.h:33:1
+non-template-constraint-indirect.h:33:53-33:54  nns  'N' -> N@non-template-constraint-indirect.h:1:11 in=static_assert@non-template-constraint-indirect.h:33:1 routes=ord(::->N@non-template-constraint-indirect.h:25:11)
+non-template-constraint-indirect.h:33:56-33:57  type  'X' -> N::X@non-template-constraint-indirect.h:2:8 q=non-template-constraint-indirect.h:33:53 in=static_assert@non-template-constraint-indirect.h:33:1 routes=qual(N@non-template-constraint-indirect.h:1:11->N::X@non-template-constraint-indirect.h:2:8)
+non-template-constraint-indirect.h:33:46-33:52  template  'Static' -> Static@non-template-constraint-indirect.h:11:26 in=static_assert@non-template-constraint-indirect.h:33:1
+non-template-constraint-indirect.h:33:39-33:45  concept  'Checks' -> Checks@non-template-constraint-indirect.h:29:27 in=static_assert@non-template-constraint-indirect.h:33:1
+non-template-constraint-indirect.h:34:32-34:33  nns  'N' -> N@non-template-constraint-indirect.h:1:11 in=static_assert@non-template-constraint-indirect.h:34:1 routes=ord(::->N@non-template-constraint-indirect.h:25:11)
+non-template-constraint-indirect.h:34:35-34:36  type  'X' -> N::X@non-template-constraint-indirect.h:2:8 q=non-template-constraint-indirect.h:34:32 in=static_assert@non-template-constraint-indirect.h:34:1 routes=qual(N@non-template-constraint-indirect.h:1:11->N::X@non-template-constraint-indirect.h:2:8)
+non-template-constraint-indirect.h:34:22-34:31  template  'Conjoined' -> Conjoined@non-template-constraint-indirect.h:15:26 in=static_assert@non-template-constraint-indirect.h:34:1
+non-template-constraint-indirect.h:34:15-34:21  concept  'Begins' -> Begins@non-template-constraint-indirect.h:28:27 in=static_assert@non-template-constraint-indirect.h:34:1
+non-template-constraint-indirect.h:34:67-34:68  nns  'N' -> N@non-template-constraint-indirect.h:1:11 in=static_assert@non-template-constraint-indirect.h:34:1 routes=ord(::->N@non-template-constraint-indirect.h:25:11)
+non-template-constraint-indirect.h:34:70-34:71  type  'X' -> N::X@non-template-constraint-indirect.h:2:8 q=non-template-constraint-indirect.h:34:67 in=static_assert@non-template-constraint-indirect.h:34:1 routes=qual(N@non-template-constraint-indirect.h:1:11->N::X@non-template-constraint-indirect.h:2:8)
+non-template-constraint-indirect.h:34:57-34:66  template  'Templated' -> Templated@non-template-constraint-indirect.h:19:26 in=static_assert@non-template-constraint-indirect.h:34:1
+non-template-constraint-indirect.h:34:42-34:56  concept  'TemplateBegins' -> TemplateBegins@non-template-constraint-indirect.h:30:27 in=static_assert@non-template-constraint-indirect.h:34:1
+keys  key=sat:Begins@non-template-constraint-indirect.h:28:27<Conjoined<N::X>> rows=1 unaccounted=0
+keys  key=sat:Begins@non-template-constraint-indirect.h:28:27<Conjoined<N::X>> root[0]=requires (Conjoined<N::X> a) { }
+keys  key=sat:Begins@non-template-constraint-indirect.h:28:27<Member<N::X>> rows=1 unaccounted=0
+keys  key=sat:Begins@non-template-constraint-indirect.h:28:27<Member<N::X>> root[0]=requires (Member<N::X> a) { }
+keys  key=sat:Checks@non-template-constraint-indirect.h:29:27<Static<N::X>> rows=1 unaccounted=0
+keys  key=sat:Checks@non-template-constraint-indirect.h:29:27<Static<N::X>> root[0]=requires { }
+keys  key=sat:Conjoined<N::X>::begin@non-template-constraint-indirect.h:17:7<N::X> rows=1 unaccounted=1
+keys  key=sat:Conjoined<N::X>::begin@non-template-constraint-indirect.h:17:7<N::X> root[0]=N::X::value
+keys  key=sat:Conjoined<N::X>::begin@non-template-constraint-indirect.h:17:7<N::X> root[1]=ok
+keys  key=sat:Conjoined<N::X>::begin@non-template-constraint-indirect.h:17:7<N::X> unaccounted-silent=non-template-constraint-indirect.h:17:43 expr 'ok'
+keys  key=sat:HasBar@non-template-constraint-indirect.h:5:27<N::X> rows=1 unaccounted=0
+keys  key=sat:HasBar@non-template-constraint-indirect.h:5:27<N::X> root[0]=requires (N::X t) { }
+keys  key=sat:Member<N::X>::begin@non-template-constraint-indirect.h:9:7<N::X> rows=0 unaccounted=1
+keys  key=sat:Member<N::X>::begin@non-template-constraint-indirect.h:9:7<N::X> root[0]=ok
+keys  key=sat:Member<N::X>::begin@non-template-constraint-indirect.h:9:7<N::X> unaccounted-silent=non-template-constraint-indirect.h:9:31 expr 'ok'
+keys  key=sat:Static<N::X>::check@non-template-constraint-indirect.h:13:14<N::X> rows=0 unaccounted=1
+keys  key=sat:Static<N::X>::check@non-template-constraint-indirect.h:13:14<N::X> root[0]=ok
+keys  key=sat:Static<N::X>::check@non-template-constraint-indirect.h:13:14<N::X> unaccounted-silent=non-template-constraint-indirect.h:13:32 expr 'ok'
+keys  key=sat:TemplateBegins@non-template-constraint-indirect.h:30:27<Templated<N::X>> rows=1 unaccounted=0
+keys  key=sat:TemplateBegins@non-template-constraint-indirect.h:30:27<Templated<N::X>> root[0]=requires (Templated<N::X> a) { }
+keys  key=sat:Templated<N::X>::begin@non-template-constraint-indirect.h:21:25<int> rows=0 unaccounted=1
+keys  key=sat:Templated<N::X>::begin@non-template-constraint-indirect.h:21:25<int> root[0]=ok
+keys  key=sat:Templated<N::X>::begin@non-template-constraint-indirect.h:21:25<int> unaccounted-silent=non-template-constraint-indirect.h:21:49 expr 'ok'

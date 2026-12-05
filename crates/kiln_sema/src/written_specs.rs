@@ -39,6 +39,16 @@ enum WrittenSpecContext {
     GuideMiss(DeclId),
 }
 
+/// A written deduction's provisional lookup evidence. A failed attempt
+/// retains the reached occurrences and charges the key that used it.
+#[derive(Debug)]
+pub(crate) struct WrittenLookupAttempt {
+    owner: DeclId,
+    depth: usize,
+    occurrences: Vec<Loc>,
+    caller: Option<crate::written_keys::KeyScopeMark>,
+}
+
 /// The only covered substitutions that can finish without a resolution row
 /// or a miss. An unresolved recovery row may still exist for a hard error.
 #[derive(Clone, Copy, Debug)]
@@ -934,6 +944,153 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Starts a deduction that may reach a written lookup without producing
+    /// a specialization or a successful match key.
+    pub(crate) fn begin_written_substitution_attempt(
+        &mut self,
+        template: DeclId,
+        caller: Option<crate::written_keys::KeyScopeMark>,
+    ) -> bool {
+        if !self.records_written_refs() {
+            return false;
+        }
+        let owner = self
+            .written_partial_pattern(template)
+            .or_else(|| self.written_template_owner(template).map(|d| self.ast.first(d)));
+        let Some(owner) = owner else { return false };
+        let depth = self.inst.stack.len();
+        self.key_scopes.substitution_attempts.push(WrittenLookupAttempt {
+            owner,
+            depth,
+            occurrences: Vec::new(),
+            caller,
+        });
+        true
+    }
+
+    pub(crate) fn end_written_substitution_attempt(
+        &mut self,
+        active: bool,
+    ) -> Option<WrittenLookupAttempt> {
+        active.then(|| self.key_scopes.substitution_attempts.pop()).flatten()
+    }
+
+    pub(crate) fn record_rejected_substitution(&mut self, attempt: Option<WrittenLookupAttempt>) {
+        if let Some(WrittenLookupAttempt { owner: spec, occurrences, caller, .. }) = attempt
+            && !occurrences.is_empty()
+        {
+            self.note_rejected_deduction_miss(caller);
+            for at in occurrences {
+                self.ast.written_refs.note_spec_miss(SpecMiss { spec, at });
+            }
+        }
+    }
+
+    /// Reusing a completed selection bypasses deduction of its partials. A
+    /// compatible, unselected partial with an ordinary miss can affect this
+    /// choice. A selection completed in unrecorded source can have lost
+    /// those misses entirely. Preserve the caller's conservative account
+    /// without rerunning selection or attaching new occurrence misses.
+    pub(crate) fn note_reused_partial_selection(&mut self, spec: DeclId) {
+        use kiln_ast::templates::SpecKind;
+        use kiln_ast::written_refs::Unrecorded;
+
+        let Some(caller) = self.deduction_caller_mark() else { return };
+        let Some((_, info)) = self.ast.spec_info(spec) else { return };
+        let ast = &self.ast;
+        let refs = &ast.written_refs;
+        let candidates = ast.templates.partials_of(info.template);
+        if info.kind == SpecKind::ExplicitSpecialization
+            || candidates.is_empty()
+            || (refs.spec_misses().is_empty() && refs.unrecorded().is_empty())
+        {
+            return;
+        }
+
+        let sm = self.diags.sm();
+        let at = if info.point_of_instantiation.is_valid() {
+            info.point_of_instantiation
+        } else {
+            ast.decls.get(spec).loc()
+        };
+        let unrecorded = sm.offset_of(sm.expansion_loc(at)).is_some_and(|(file, _)| {
+            refs.unrecorded().iter().any(|u| match u {
+                Unrecorded::Prefix { files } => file.index() < *files as usize,
+                Unrecorded::Module { files, .. } => files.contains(&file),
+                _ => false,
+            })
+        });
+        let selected = self.written_partial_pattern(info.from).map(|p| ast.first(p));
+        let args = ast.types.args(ast.types.canonical_args(info.args));
+        let may_have_missed = candidates.iter().any(|&id| {
+            let Some(p) = ast.templates.partial(id) else { return false };
+            let owner = self.written_partial_pattern(p.partial).unwrap_or(p.partial);
+            if selected == Some(ast.first(owner)) {
+                return false;
+            }
+            if !unrecorded && !ast.redecls_of(owner).any(|d| refs.has_spec_miss_for(d)) {
+                return false;
+            }
+            let shapes = ast.templates.partial_shapes(p);
+            shapes.len() == args.len()
+                && shapes.iter().zip(args).all(|(s, &a)| s.admits(&ast.types, a))
+        });
+        if may_have_missed {
+            self.note_cached_deduction_miss(caller);
+        }
+    }
+
+    /// Keep each actual dependent occurrence as an anchor if the attempt's
+    /// rows are later discarded. Nested instantiations own their own names.
+    pub(crate) fn note_attempted_written_lookup(&mut self, w: WrittenRefId) {
+        let Some(&WrittenLookupAttempt { owner, depth, .. }) =
+            self.key_scopes.substitution_attempts.last()
+        else {
+            return;
+        };
+        let r = self.ast.written_refs.get(w);
+        let at = r.range.lo;
+        let Some(frames) = self.inst.stack.frames.get(depth..) else { return };
+        if r.flags & REF_DEPENDENT != 0
+            && at.is_valid()
+            && !self.in_written_resolution_trial()
+            && !frames.iter().any(|f| f.kind.is_satisfaction_check())
+            && (self
+                .lexical_written_template(w)
+                .is_some_and(|d| self.ast.first(d) == self.ast.first(owner))
+                || Self::attempt_dependent_lookup(frames))
+        {
+            let occurrences = &mut self
+                .key_scopes
+                .substitution_attempts
+                .last_mut()
+                .expect("active attempt")
+                .occurrences;
+            if occurrences.last() != Some(&at) {
+                occurrences.push(at);
+            }
+        }
+    }
+
+    /// Aliases and default arguments can perform lookups on behalf of
+    /// the enclosing deduction. Ordinary instantiations and satisfaction
+    /// checks record their own lookup evidence.
+    fn attempt_dependent_lookup(frames: &[InstFrame]) -> bool {
+        !frames.is_empty()
+            && frames.iter().all(|f| {
+                matches!(
+                    f.kind,
+                    FrameKind::AliasTemplate
+                        | FrameKind::DefaultTemplateArg
+                        | FrameKind::DefaultArgChecking
+                        | FrameKind::PriorArgSubstitution
+                        | FrameKind::DeducedArgSubstitution
+                        | FrameKind::ExplicitArgSubstitution
+                        | FrameKind::RequirementInstantiation
+                )
+            })
+    }
+
     fn partial_occurrence_miss(&self) -> Option<SpecMiss> {
         let (depth, pending) = self.key_scopes.partial_misses.last()?;
         if *depth == 0
@@ -1056,8 +1213,7 @@ impl Sema<'_, '_> {
     ) {
         let Some(w) = self.ast.written_refs.pattern_entry(node) else {
             let (PatternNode::Type(_, loc) | PatternNode::Template(_, loc)) = node else { return };
-            // A name that fails in a SFINAE context records nothing
-            // anyway (§18.9.3).
+            // Failed SFINAE lookups have no specialization row (§18.9.3).
             if entity.is_some() || !self.inst.stack.is_sfinae() {
                 self.note_written_spec_miss(loc, entity.is_some());
             }
@@ -1761,9 +1917,9 @@ impl Sema<'_, '_> {
     /// The deduction of function template `ft` that began at `mark`
     /// ended, forming `spec` (`None`: it failed). The rows its default
     /// template arguments recorded, keyed by `ft` while the
-    /// specialization did not exist yet, become `spec`'s; a failed
-    /// deduction's are dropped, as its substitution failures record
-    /// nothing (§18.9.3).
+    /// specialization did not exist yet, become `spec`'s. A failed
+    /// deduction's rows are dropped and its attempt can report a miss
+    /// (§18.9.3).
     pub(crate) fn end_written_spec_deduction(
         &mut self,
         mark: (u32, u32),

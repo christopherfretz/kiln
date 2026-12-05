@@ -445,6 +445,38 @@ static_assert(alignof(typename [: saved :]) == 16);
         }
     }
 
+    /// WP-4626: carry the deferred lookup and replay an old producer's prefix.
+    #[test]
+    fn dependent_type_member_pattern_in_pch() {
+        let d = scratch("dependent-type-member");
+        std::fs::write(
+            d.join("h.h"),
+            "template<class T> constexpr int value = decltype(T{})::member;\n",
+        )
+        .unwrap();
+        std::fs::write(d.join("t.cpp"), "").unwrap();
+        let written = "-fkiln-written-ref-keys";
+        ok(&d, &["-std=c++20", written, "-x", "c++-header", "h.h", "-o", "h.pch"]);
+        let pch = std::fs::read(d.join("h.pch")).unwrap();
+        let old = with_identity_component(&pch, "written-reference dependent lookup", None);
+        for (bytes, why) in
+            [(&pch, USED), (&old, "not used: written-reference dependent lookup differs")]
+        {
+            std::fs::write(d.join("h.pch"), bytes).unwrap();
+            let o = ok(
+                &d,
+                &consume(&["-Xclang", "-fno-validate-pch", written, "-fkiln-dump-written-refs"]),
+            );
+            assert_eq!(note(&o), why);
+            assert!(
+                o.stdout.lines().any(|line| line.contains("'member' -> (dependent)")
+                    && line.contains("dep-lookup=type-member")),
+                "{}",
+                o.stdout
+            );
+        }
+    }
+
     /// WP-4107: a delayed member exception spec and a lambda declarator's
     /// exception spec share the corresponding body's numbering stream.
     #[test]

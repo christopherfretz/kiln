@@ -2814,10 +2814,11 @@ impl<'a, 'sm> Parser<'a, 'sm> {
         loc: Loc,
         link: RefQualifier,
     ) {
-        if let Some((d, _)) = qual
-            && kiln_ast::assoc::is_class_kind(self.s.ast.decls.get(d).kind())
-        {
-            self.s.ast.written_refs.note_specifier_class(link, self.s.ast.first(d));
+        if let Some((d, n)) = qual {
+            if kiln_ast::assoc::is_class_kind(self.s.ast.decls.get(d).kind()) {
+                self.s.ast.written_refs.note_specifier_class(link, self.s.ast.first(d));
+            }
+            self.s.note_written_specifier_qualifier(link, n);
         }
         self.decltype_scope =
             Some(DecltypeScope { level: self.replay.len(), pos: self.pos, qual, loc, link });
@@ -2847,10 +2848,13 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             }
             _ => None,
         };
-        if ty.is_some()
+        if let Some(ty) = ty
             && let kiln_ast::written_refs::QualLink::Entry(pack) = link.link()
         {
             self.s.ast.written_refs.mark_pack_index_qualifier(pack);
+            if self.s.ast.types.is_dependent(ty) {
+                self.s.ast.written_refs.note_dependent_type_qualifier(link);
+            }
         }
         (ty, link)
     }

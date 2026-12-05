@@ -2,15 +2,15 @@
 6:22-6:23  type  'T' -> T@5:16 in=C::TrD@6:9
 6:15-6:21  template  'Traits' -> Traits@4:26 in=C::TrD@6:9
 7:12-7:15  nns  'TrD' -> C::TrD@6:9 in=C::g@7:27
-7:17-7:26  type  'size_type' -> (dependent) q=7:12 in=C::g@7:27
+7:17-7:26  type  'size_type' -> (dependent) q=7:12 in=C::g@7:27 dep-lookup=type-member
 7:17-7:26  type  'size_type' -> Traits<int>::size_type@4:41 spec=C<int>@5:26
 7:41-7:44  nns  'TrD' -> C::TrD@6:9 in=C::h@7:50
-7:46-7:49  type  'dep' -> (dependent) q=7:41 in=C::h@7:50
+7:46-7:49  type  'dep' -> (dependent) q=7:41 in=C::h@7:50 dep-lookup=type-member
 7:46-7:49  type  'dep' -> Traits<int>::dep@4:69 spec=C<int>@5:26
 9:30-9:31  type  'T' -> T@9:16 in=C::g@9:55
 9:28-9:29  nns  'C' -> C@5:26 in=C::g@9:55
 9:34-9:37  nns  'TrD' -> C::TrD@6:9 q=9:28 in=C::g@9:55
-9:39-9:48  type  'size_type' -> (dependent) q=9:34 in=C::g@9:55
+9:39-9:48  type  'size_type' -> (dependent) q=9:34 in=C::g@9:55 dep-lookup=type-member
 9:39-9:48  type  'size_type' -> Traits<int>::size_type@4:41 spec=C<int>::g@9:55
 9:51-9:52  type  'T' -> T@9:16 in=C::g@9:55
 9:49-9:50  nns  'C' -> C@5:26 in=C::g@9:55
@@ -18,7 +18,7 @@
 10:30-10:31  type  'T' -> T@10:16 in=C::h@10:49
 10:28-10:29  nns  'C' -> C@5:26 in=C::h@10:49
 10:34-10:37  nns  'TrD' -> C::TrD@6:9 q=10:28 in=C::h@10:49
-10:39-10:42  type  'dep' -> (dependent) q=10:34 in=C::h@10:49
+10:39-10:42  type  'dep' -> (dependent) q=10:34 in=C::h@10:49 dep-lookup=type-member
 10:39-10:42  type  'dep' -> Traits<int>::dep@4:69 spec=C<int>::h@10:49
 10:45-10:46  type  'T' -> T@10:16 in=C::h@10:49
 10:43-10:44  nns  'C' -> C@5:26 in=C::h@10:49
@@ -26,13 +26,13 @@
 12:22-12:23  type  'T' -> T@11:16 in=D::TrD@12:9
 12:15-12:21  template  'Traits' -> Traits@4:26 in=D::TrD@12:9
 13:23-13:26  nns  'TrD' -> D::TrD@12:9 in=D::ST@13:9
-13:28-13:37  type  'size_type' -> (dependent) q=13:23 in=D::ST@13:9
+13:28-13:37  type  'size_type' -> (dependent) q=13:23 in=D::ST@13:9 dep-lookup=type-member
 13:28-13:37  type  'size_type' -> Traits<int>::size_type@4:41 spec=D<int>@11:26
 14:3-14:5  type  'ST' -> D::ST@13:9 in=D::call@14:6
 16:30-16:31  type  'T' -> T@16:16 in=D::call@16:55
 16:28-16:29  nns  'D' -> D@11:26 in=D::call@16:55
 16:34-16:37  nns  'TrD' -> D::TrD@12:9 q=16:28 in=D::call@16:55
-16:39-16:48  type  'size_type' -> (dependent) q=16:34 in=D::call@16:55
+16:39-16:48  type  'size_type' -> (dependent) q=16:34 in=D::call@16:55 dep-lookup=type-member
 16:39-16:48  type  'size_type' -> Traits<int>::size_type@4:41 spec=D<int>::call@16:55
 16:51-16:52  type  'T' -> T@16:16 in=D::call@16:55
 16:49-16:50  nns  'D' -> D@11:26 in=D::call@16:55
@@ -41,13 +41,13 @@
 19:19-19:20  nns  'E' -> E@17:26 in=E::f@19:43 how=injected
 19:37-19:38  type  'T' -> T@17:16 in=E::f@19:43
 19:34-19:36  nns  'In' -> E::In@18:28 q=19:19 in=E::f@19:43
-19:41-19:42  type  'Z' -> (dependent) q=19:34 in=E::f@19:43
+19:41-19:42  type  'Z' -> (dependent) q=19:34 in=E::f@19:43 dep-lookup=type-member
 19:41-19:42  type  'Z' -> E<int>::In<int>::Z@18:39 spec=E<int>@17:26
 21:30-21:31  type  'T' -> T@21:16 in=E::f@21:58
 21:28-21:29  nns  'E' -> E@17:26 in=E::f@21:58
 21:46-21:47  type  'T' -> T@21:16 in=E::f@21:58
 21:43-21:45  nns  'In' -> E::In@18:28 q=21:28 in=E::f@21:58
-21:50-21:51  type  'Z' -> (dependent) q=21:43 in=E::f@21:58
+21:50-21:51  type  'Z' -> (dependent) q=21:43 in=E::f@21:58 dep-lookup=type-member
 21:50-21:51  type  'Z' -> E<int>::In<int>::Z@18:39 spec=E<int>::f@21:58
 21:54-21:55  type  'T' -> T@21:16 in=E::f@21:58
 21:52-21:53  nns  'E' -> E@17:26 in=E::f@21:58

@@ -565,8 +565,8 @@ kiln_meta.h:486:39-486:44  member  'begin' -> (dependent) in=std::meta::__kiln_b
 kiln_meta.h:489:16-489:17  type  'T' -> T@kiln_meta.h:487:17 in=std::meta::__kiln_id::type@kiln_meta.h:489:9
 kiln_meta.h:494:62-494:63  type  'R' -> R@kiln_meta.h:493:17 in=std::meta::__kiln_value_of@kiln_meta.h:494:6
 kiln_meta.h:494:49-494:61  nns  '__kiln_unref' -> std::meta::__kiln_unref@kiln_meta.h:470:8 in=std::meta::__kiln_value_of@kiln_meta.h:494:6
-kiln_meta.h:494:66-494:70  nns  'type' -> (dependent) q=kiln_meta.h:494:49 in=std::meta::__kiln_value_of@kiln_meta.h:494:6
-kiln_meta.h:494:72-494:82  type  'value_type' -> (dependent) q=kiln_meta.h:494:66 in=std::meta::__kiln_value_of@kiln_meta.h:494:6
+kiln_meta.h:494:66-494:70  nns  'type' -> (dependent) q=kiln_meta.h:494:49 in=std::meta::__kiln_value_of@kiln_meta.h:494:6 dep-lookup=type-member
+kiln_meta.h:494:72-494:82  type  'value_type' -> (dependent) q=kiln_meta.h:494:66 in=std::meta::__kiln_value_of@kiln_meta.h:494:6 dep-lookup=type-member
 kiln_meta.h:494:30-494:39  template  '__kiln_id' -> std::meta::__kiln_id@kiln_meta.h:488:8 in=std::meta::__kiln_value_of@kiln_meta.h:494:6
 kiln_meta.h:497:50-497:62  expr  '__kiln_begin' -> (dependent) in=std::meta::__kiln_value_of@kiln_meta.h:496:6 def=2+adl
 kiln_meta.h:497:50-497:62  expr  '__kiln_begin' def=std::meta::__kiln_begin@kiln_meta.h:484:4
@@ -576,13 +576,13 @@ kiln_meta.h:497:63-497:74  expr  '__kiln_lval' -> (dependent) in=std::meta::__ki
 kiln_meta.h:497:63-497:74  expr  '__kiln_lval' def=std::meta::__kiln_lval@kiln_meta.h:482:4
 kiln_meta.h:497:49-497:50  operator  '*' -> (dependent) in=std::meta::__kiln_value_of@kiln_meta.h:496:6 search=operator*:unqualified+per-instantiation(member,adl) def=0+adl
 kiln_meta.h:497:27-497:39  nns  '__kiln_unref' -> std::meta::__kiln_unref@kiln_meta.h:470:8 in=std::meta::__kiln_value_of@kiln_meta.h:496:6
-kiln_meta.h:497:84-497:88  type  'type' -> (dependent) q=kiln_meta.h:497:27 in=std::meta::__kiln_value_of@kiln_meta.h:496:6
+kiln_meta.h:497:84-497:88  type  'type' -> (dependent) q=kiln_meta.h:497:27 in=std::meta::__kiln_value_of@kiln_meta.h:496:6 dep-lookup=type-member
 kiln_meta.h:497:8-497:17  template  '__kiln_id' -> std::meta::__kiln_id@kiln_meta.h:488:8 in=std::meta::__kiln_value_of@kiln_meta.h:496:6
 kiln_meta.h:499:64-499:65  type  'R' -> R@kiln_meta.h:498:17 in=std::meta::__kiln_range_value_t@kiln_meta.h:499:7
 kiln_meta.h:499:48-499:63  expr  '__kiln_value_of' -> (dependent) in=std::meta::__kiln_range_value_t@kiln_meta.h:499:7 def=2+adl
 kiln_meta.h:499:48-499:63  expr  '__kiln_value_of' def=std::meta::__kiln_value_of@kiln_meta.h:494:6
 kiln_meta.h:499:48-499:63  expr  '__kiln_value_of' def=std::meta::__kiln_value_of@kiln_meta.h:496:6
-kiln_meta.h:499:72-499:76  type  'type' -> (dependent) q=specifier:kiln_meta.h:499:39 in=std::meta::__kiln_range_value_t@kiln_meta.h:499:7
+kiln_meta.h:499:72-499:76  type  'type' -> (dependent) q=specifier:kiln_meta.h:499:39 in=std::meta::__kiln_range_value_t@kiln_meta.h:499:7 dep-lookup=type-member
 kiln_meta.h:505:11-505:15  type  'info' -> std::meta::info@kiln_meta.h:154:7 in=std::meta::__kiln_reflect_range@kiln_meta.h:505:16
 kiln_meta.h:505:37-505:38  type  'F' -> F@kiln_meta.h:504:17 in=f@kiln_meta.h:505:39
 kiln_meta.h:505:42-505:43  type  'R' -> R@kiln_meta.h:504:26 in=r@kiln_meta.h:505:46
@@ -590,7 +590,7 @@ kiln_meta.h:506:34-506:35  type  'R' -> R@kiln_meta.h:504:26 in=std::meta::T@kil
 kiln_meta.h:506:13-506:33  template  '__kiln_range_value_t' -> std::meta::__kiln_range_value_t@kiln_meta.h:499:7 in=std::meta::T@kiln_meta.h:506:9
 kiln_meta.h:507:50-507:51  type  'R' -> R@kiln_meta.h:504:26 in=std::meta::__kiln_reflect_range@kiln_meta.h:505:16
 kiln_meta.h:507:37-507:49  nns  '__kiln_unref' -> std::meta::__kiln_unref@kiln_meta.h:470:8 in=std::meta::__kiln_reflect_range@kiln_meta.h:505:16
-kiln_meta.h:507:54-507:58  type  'type' -> (dependent) q=kiln_meta.h:507:37 in=std::meta::__kiln_reflect_range@kiln_meta.h:505:16
+kiln_meta.h:507:54-507:58  type  'type' -> (dependent) q=kiln_meta.h:507:37 in=std::meta::__kiln_reflect_range@kiln_meta.h:505:16 dep-lookup=type-member
 kiln_meta.h:508:12-508:13  expr  'f' -> f@kiln_meta.h:505:39 in=std::meta::__kiln_reflect_range@kiln_meta.h:505:16
 kiln_meta.h:508:14-508:15  expr  'r' -> r@kiln_meta.h:505:46 in=std::meta::__kiln_reflect_range@kiln_meta.h:505:16
 kiln_meta.h:508:13-508:14  operator  '(' -> (dependent) close=kiln_meta.h:508:15 in=std::meta::__kiln_reflect_range@kiln_meta.h:505:16 search=operator():per-instantiation(member,conversions)
@@ -708,12 +708,12 @@ kiln_meta.h:559:82-559:83  expr  'n' -> std::n@kiln_meta.h:553:22 in=std::define
 kiln_meta.h:563:26-563:30  nns  'meta' -> std::meta@kiln_meta.h:153:16 in=std::define_static_object@kiln_meta.h:563:55 routes=ord(std@kiln_meta.h:23:11->std::meta@kiln_meta.h:448:16)
 kiln_meta.h:563:45-563:46  type  'T' -> T@kiln_meta.h:562:17 in=std::define_static_object@kiln_meta.h:563:55
 kiln_meta.h:563:32-563:44  nns  '__kiln_unref' -> std::meta::__kiln_unref@kiln_meta.h:470:8 q=kiln_meta.h:563:26 in=std::define_static_object@kiln_meta.h:563:55 routes=qual(std::meta@kiln_meta.h:153:16->std::meta::__kiln_unref@kiln_meta.h:470:8)
-kiln_meta.h:563:49-563:53  type  'type' -> (dependent) q=kiln_meta.h:563:32 in=std::define_static_object@kiln_meta.h:563:55
+kiln_meta.h:563:49-563:53  type  'type' -> (dependent) q=kiln_meta.h:563:32 in=std::define_static_object@kiln_meta.h:563:55 dep-lookup=type-member
 kiln_meta.h:563:76-563:77  type  'T' -> T@kiln_meta.h:562:17 in=t@kiln_meta.h:563:80
 kiln_meta.h:564:22-564:26  nns  'meta' -> std::meta@kiln_meta.h:153:16 in=std::U@kiln_meta.h:564:9 routes=ord(std@kiln_meta.h:23:11->std::meta@kiln_meta.h:448:16)
 kiln_meta.h:564:41-564:42  type  'T' -> T@kiln_meta.h:562:17 in=std::U@kiln_meta.h:564:9
 kiln_meta.h:564:28-564:40  nns  '__kiln_unref' -> std::meta::__kiln_unref@kiln_meta.h:470:8 q=kiln_meta.h:564:22 in=std::U@kiln_meta.h:564:9 routes=qual(std::meta@kiln_meta.h:153:16->std::meta::__kiln_unref@kiln_meta.h:470:8)
-kiln_meta.h:564:45-564:49  type  'type' -> (dependent) q=kiln_meta.h:564:28 in=std::U@kiln_meta.h:564:9
+kiln_meta.h:564:45-564:49  type  'type' -> (dependent) q=kiln_meta.h:564:28 in=std::U@kiln_meta.h:564:9 dep-lookup=type-member
 kiln_meta.h:565:28-565:29  type  'U' -> std::U@kiln_meta.h:564:9 in=std::define_static_object@kiln_meta.h:563:55
 kiln_meta.h:565:45-565:46  type  'U' -> std::U@kiln_meta.h:564:9 in=std::define_static_object@kiln_meta.h:563:55
 kiln_meta.h:566:12-566:31  expr  '__builtin_addressof' -> __builtin_addressof@kiln_meta.h:566:12 in=std::define_static_object@kiln_meta.h:563:55 how=builtin routes=none
@@ -744,21 +744,21 @@ kiln_meta.h:572:66-572:67  expr  't' -> t@kiln_meta.h:563:80 in=std::define_stat
 kiln_meta.h:572:74-572:78  member  'data' -> (dependent) in=std::define_static_object@kiln_meta.h:563:55
 15:26-15:30  base  'Base' -> Base@14:8 in=m::T@15:22
 16:40-16:41  nns  'T' -> T@16:17 in=AX@16:26
-16:43-16:44  type  'X' -> (dependent) q=16:40 in=AX@16:26
+16:43-16:44  type  'X' -> (dependent) q=16:40 in=AX@16:26 dep-lookup=type-member
 16:43-16:44  type  'X' -> Base::X@14:22 spec=AX@16:26 naming=m::T@15:22
 17:41-17:42  nns  'T' -> T@17:17 in=CX::v@17:46
-17:44-17:45  type  'X' -> (dependent) q=17:41 in=CX::v@17:46
+17:44-17:45  type  'X' -> (dependent) q=17:41 in=CX::v@17:46 dep-lookup=type-member
 17:44-17:45  type  'X' -> Base::X@14:22 spec=CX<m::T>@17:27 naming=m::T@15:22
 18:39-18:40  nns  'T' -> T@18:17 in=CD@18:52
-18:42-18:43  type  'X' -> (dependent) q=18:39 in=CD@18:52
+18:42-18:43  type  'X' -> (dependent) q=18:39 in=CD@18:52 dep-lookup=type-member
 18:42-18:43  type  'X' -> Base::X@14:22 spec=CD@18:52 naming=m::T@15:22
 18:57-18:58  type  'D' -> D@18:26 in=CD::v@18:59
 19:48-19:49  nns  'T' -> T@19:17 in=CT@19:70
-19:60-19:61  template  'Z' -> (dependent) q=19:48 in=CT@19:70
+19:60-19:61  template  'Z' -> (dependent) q=19:48 in=CT@19:70 dep-lookup=type-member
 19:60-19:61  template  'Z' -> Base::Z@14:60 spec=CT@19:70 naming=m::T@15:22
 19:75-19:77  template  'TT' -> TT@19:43 in=CT::z@19:83
 20:53-20:54  nns  'T' -> T@20:17 in=HX@20:28
-20:56-20:57  type  'X' -> (dependent) q=20:53 in=HX@20:28
+20:56-20:57  type  'X' -> (dependent) q=20:53 in=HX@20:28 dep-lookup=type-member
 20:56-20:57  type  'X' -> Base::X@14:22 spec=HX@20:28 naming=m::T@15:22
 21:14-21:17  nns  'std' -> std@kiln_meta.h:23:11 in=R1@21:7 routes=ord(::->std@kiln_meta.h:537:11)
 21:19-21:23  nns  'meta' -> std::meta@kiln_meta.h:153:16 q=21:14 in=R1@21:7 routes=qual(std@kiln_meta.h:23:11->std::meta@kiln_meta.h:448:16)

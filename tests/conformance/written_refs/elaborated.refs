@@ -18,5 +18,5 @@
 35:14-35:17  nns  'net' -> net@21:11 in=Registry::@35:19 routes=ord(::->net@21:11)
 35:19-35:23  elaborated  'open' -> net::open@24:5 q=35:14 in=Registry::@35:19 routes=qual(net@21:11->net::open@24:5)
 39:16-39:17  nns  'T' -> T@38:17 in=Holder@38:26
-39:19-39:22  elaborated  'Key' -> (dependent) q=39:16 in=Holder@38:26
+39:19-39:22  elaborated  'Key' -> (dependent) q=39:16 in=Holder@38:26 dep-lookup=type-member
 40:10-40:11  elaborated  'T' -> T@38:17 in=Holder@38:26

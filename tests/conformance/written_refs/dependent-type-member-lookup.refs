@@ -1,0 +1,69 @@
+7:20-7:21  type  'T' -> T@7:17 in=get@7:24
+8:20-8:21  type  'T' -> T@8:17 in=make@8:22
+11:20-11:21  type  'F' -> F@10:19 in=(anonymous)@11:22
+11:40-11:41  type  'F' -> F@10:19 in=Assignable::test@11:15
+11:36-11:39  expr  'get' -> (dependent) in=Assignable::test@11:15 def=1+adl
+11:36-11:39  expr  'get' def=get@7:24
+11:58-11:59  type  'F' -> F@10:19 in=Assignable::test@11:15
+11:48-11:51  expr  'get' -> (dependent) in=Assignable::test@11:15 def=1+adl
+11:48-11:51  expr  'get' def=get@7:24
+11:46-11:47  operator  '=' -> (dependent) in=Assignable::test@11:15 search=operator=:per-instantiation(member)
+11:65-11:68  type  'Yes' -> Yes@4:8 in=Assignable::test@11:15
+11:63-11:64  operator  ',' -> (dependent) in=Assignable::test@11:15 search=operator,:unqualified+per-instantiation(member,adl) def=0+adl
+12:10-12:12  type  'No' -> No@5:8 in=Assignable::test@12:13
+13:42-13:46  expr  'test' -> (dependent) in=Assignable::value@13:25 def=2
+13:42-13:46  expr  'test' def=Assignable::test@11:15
+13:42-13:46  expr  'test' def=Assignable::test@12:13
+13:48-13:49  type  'T' -> T@9:17 in=Assignable::value@13:25
+13:62-13:67  expr  'value' -> (dependent) q=specifier:13:33 in=Assignable::value@13:25 dep-lookup=type-member
+16:46-16:47  type  'T' -> T@16:17 in=Box::type@16:39
+17:43-17:44  nns  'T' -> T@17:17 in=Alias@17:26
+17:46-17:50  type  'type' -> (dependent) q=17:43 in=Alias@17:26 dep-lookup=type-member
+20:27-20:28  nns  'T' -> T@19:17 in=Pattern::nested@20:9
+20:30-20:34  nns  'type' -> (dependent) q=20:27 in=Pattern::nested@20:9 dep-lookup=type-member
+20:36-20:37  type  'm' -> (dependent) q=20:30 in=Pattern::nested@20:9 dep-lookup=type-member
+21:36-21:37  type  'T' -> T@19:17 in=Pattern::specialized@21:9
+21:32-21:35  nns  'Box' -> Box@16:27 in=Pattern::specialized@21:9
+21:40-21:41  type  'm' -> (dependent) q=21:32 in=Pattern::specialized@21:9 dep-lookup=type-member
+22:34-22:35  type  'T' -> T@19:17 in=Pattern::aliased@22:9
+22:28-22:33  nns  'Alias' -> Alias@17:26 in=Pattern::aliased@22:9
+22:38-22:39  type  'm' -> (dependent) q=22:28 in=Pattern::aliased@22:9 dep-lookup=type-member
+23:50-23:51  type  'T' -> T@19:17 in=Pattern::member_template@23:9
+23:45-23:49  expr  'make' -> (dependent) in=Pattern::member_template@23:9 def=1+adl
+23:45-23:49  expr  'make' def=make@8:22
+23:66-23:68  template  'tm' -> (dependent) q=specifier:23:36 in=Pattern::member_template@23:9 dep-lookup=type-member
+24:57-24:58  type  'T' -> T@19:17 in=Pattern::through_decltype@24:24
+24:52-24:56  expr  'make' -> (dependent) in=Pattern::through_decltype@24:24 def=1+adl
+24:52-24:56  expr  'make' def=make@8:22
+24:64-24:68  nns  'type' -> (dependent) q=specifier:24:43 in=Pattern::through_decltype@24:24 dep-lookup=type-member
+24:70-24:71  expr  'm' -> (dependent) q=24:64 in=Pattern::through_decltype@24:24 dep-lookup=type-member
+27:50-27:52  nns  'Ts' -> Ts@27:20 in=expanded@27:38
+27:54-27:59  expr  'value' -> (dependent) q=27:50 in=expanded@27:38 dep-lookup=type-member
+27:60-27:61  operator  '+' -> (dependent) in=expanded@27:38 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
+31:50-31:55  nns  'scope' -> scope@29:11 in=namespace_call@31:24 routes=ord(::->scope@29:11)
+31:59-31:60  type  'T' -> T@31:17 in=namespace_call@31:24
+31:57-31:58  expr  'f' -> (dependent) q=31:50 in=namespace_call@31:24 routes=qual(scope@29:11->scope::f@29:42) def=1
+31:57-31:58  expr  'f' def=scope::f@29:42
+32:46-32:51  nns  'Fixed' -> Fixed@30:8 in=class_call@32:24
+32:55-32:56  type  'T' -> T@32:17 in=class_call@32:24
+32:53-32:54  expr  'f' -> (dependent) q=32:46 in=class_call@32:24 def=1
+32:53-32:54  expr  'f' def=Fixed::f@30:46
+36:31-36:32  type  'T' -> T@34:17 in=Current::call@36:7
+36:23-36:30  nns  'Current' -> Current@34:27 in=Current::call@36:7 how=injected
+36:46-36:47  type  'T' -> T@34:17 in=Current::call@36:7
+36:44-36:45  expr  'f' -> (dependent) q=36:23 in=Current::call@36:7 def=1
+36:44-36:45  expr  'f' def=Current::f@35:33
+40:38-40:43  base  'Known' -> Known@39:8 in=WithBase@40:27
+40:45-40:46  base  'T' -> T@40:17 in=WithBase@40:27
+41:41-41:42  type  'T' -> T@40:17 in=WithBase::member_type@41:9
+41:32-41:40  nns  'WithBase' -> WithBase@40:27 in=WithBase::member_type@41:9 how=injected
+41:45-41:51  nns  'nested' -> (dependent) q=41:32 in=WithBase::member_type@41:9 dep-lookup=type-member
+41:53-41:57  type  'type' -> (dependent) q=41:45 in=WithBase::member_type@41:9 dep-lookup=type-member
+42:32-42:33  type  'T' -> T@40:17 in=WithBase::read@42:7
+42:23-42:31  nns  'WithBase' -> WithBase@40:27 in=WithBase::read@42:7 how=injected
+42:36-42:41  expr  'value' -> (dependent) q=42:23 in=WithBase::read@42:7 dep-lookup=type-member
+43:32-43:33  type  'T' -> T@40:17 in=WithBase::call@43:7
+43:23-43:31  nns  'WithBase' -> WithBase@40:27 in=WithBase::call@43:7 how=injected
+43:47-43:48  type  'T' -> T@40:17 in=WithBase::call@43:7
+43:45-43:46  expr  'f' -> (dependent) q=43:23 in=WithBase::call@43:7 dep-lookup=type-member def=1+base
+43:45-43:46  expr  'f' def=Known::f@39:46
