@@ -2539,6 +2539,8 @@ impl Parser<'_, '_> {
         d.trailing_requires = self.parse_requires_clause();
         if d.trailing_requires.is_some() {
             self.s.note_head_constraint_span(lo);
+            d.trailing_requires_refs =
+                self.s.ast.written_refs.subst_keys_on().then(|| (lo, self.s.written_ref_len()));
         }
         self.s.act_on_end_trailing_requires(scope);
     }

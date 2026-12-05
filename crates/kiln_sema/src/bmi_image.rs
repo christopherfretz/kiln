@@ -120,8 +120,15 @@ use locs::{FileRec, LocTable, SlocRec};
 /// Version 142 (WP-4516) requires the updated declaration use marks.
 /// Version 143 (WP-4509) carries holes in Satisfaction key argument lists
 /// and the lookup counts of short-circuited constraint slots.
-/// Version 144 (WP-4530) requires written lookup misses for rejected deduction.
-pub(crate) const IMAGE_VERSION: u32 = 144;
+/// Version 144 (WP-4529) requires Satisfaction accounts to include constraint
+/// entries that would have been dependent with unknown enclosing arguments.
+/// Version 145 (WP-4618) requires Satisfaction accounts to track resolved
+/// variable rows with value-dependent initializers.
+/// Version 146 (WP-4635) also accounts for dependent enumerator values,
+/// constexpr bodies, and inherited names reached through dependent bases.
+/// Version 147 (WP-4636) requires accounts for dependent value lookups
+/// in accepted partial matches and defaults, including in their callers.
+pub(crate) const IMAGE_VERSION: u32 = 147;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

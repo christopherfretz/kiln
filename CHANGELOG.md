@@ -8,14 +8,30 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
-### Fixed (WP-4530)
+### Fixed (WP-4636)
 
-- Failed partial-specialization matches and rejected function-template
-  deductions preserve each reached dependent lookup as a written-reference
-  miss and charge the caller's substitution key when it used the result.
-  The census reports both occurrence misses and per-key miss counts.
-  PCH replay and the native BMI version gate recompute or reject stale
-  accounting.
+- Include dependent value lookups in accepted partial matches and defaults.
+  Carry misses from accepted matches and deduction defaults into the
+  caller's completeness account.
+
+### Fixed (WP-4635)
+
+- Count constraint completeness misses for dependent enumerator values,
+  constexpr bodies, and inherited names selected through dependent bases.
+
+### Fixed (WP-4618)
+
+- Count a completeness miss when a constraint resolves a variable
+  instantiated from a value-dependent initializer.
+
+### Fixed (WP-4529)
+
+- Written-reference satisfaction keys account for trailing requires-clauses
+  on non-template functions of class templates, including constrained
+  constructors and hidden friends.
+- Constraint completeness checks now require evidence for would-be-dependent
+  references such as `ok` in `requires (ok)`. A definition-time binding can
+  still depend on lookup during instantiation.
 
 ### Added (WP-3872)
 

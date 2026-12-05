@@ -42,9 +42,11 @@ use crate::Sema;
 /// Deeper than this, the walk gives up (`None`).
 const MAX_DEPTH: u32 = 256;
 
-/// The parameters of depth `level` found so far, one bit per index.
+/// The parameters of one depth found so far, one bit per index.
+/// With no depth, the walk stops at nodes that can need dependent lookup.
+#[derive(Default)]
 struct Used {
-    level: u32,
+    level: Option<u32>,
     mask: u64,
     /// The lambdas walked (each once: its closure type may recur).
     lambdas: Vec<LambdaId>,
@@ -54,7 +56,7 @@ struct Used {
 
 impl Used {
     fn mark(&mut self, depth: u32, index: u32) -> Option<()> {
-        if depth == self.level {
+        if depth == self.level? {
             if index >= 64 {
                 return None;
             }
@@ -71,8 +73,7 @@ impl Sema<'_, '_> {
         if let Some(&r) = self.inst.concepts.used_params.get(&(e, level)) {
             return r;
         }
-        let mut u =
-            Used { level: u32::from(level), mask: 0, lambdas: Vec::new(), locals: Vec::new() };
+        let mut u = Used { level: Some(u32::from(level)), ..Used::default() };
         let r = self.used_in_expr(e, &mut u, 0).map(|()| u.mask);
         self.inst.concepts.used_params.insert((e, level), r);
         r
@@ -81,9 +82,14 @@ impl Sema<'_, '_> {
     /// The parameters of depth `level` template argument `a` names
     /// (uncached); `None` when the walk cannot tell.
     pub(crate) fn used_template_params_in_arg(&self, a: TemplateArg, level: u16) -> Option<u64> {
-        let mut u =
-            Used { level: u32::from(level), mask: 0, lambdas: Vec::new(), locals: Vec::new() };
+        let mut u = Used { level: Some(u32::from(level)), ..Used::default() };
         self.used_in_arg(a, &mut u, 0).map(|()| u.mask)
+    }
+
+    /// Whether substituting a function body can need dependent lookup.
+    /// Unhandled nodes also leave the caller without a completeness proof.
+    pub(crate) fn body_may_need_dependent_lookup(&self, body: StmtId) -> bool {
+        self.used_in_stmt(body, &mut Used::default(), 0).is_none()
     }
 
     fn used_decl(&self, d: DeclId, u: &mut Used) -> Option<()> {
@@ -103,6 +109,11 @@ impl Sema<'_, '_> {
             && !n.deps().contains(ExprDeps::UNEXPANDED_PACK)
         {
             return Some(());
+        }
+        if u.level.is_none()
+            && (self.expr_is_value_dependent(e) || n.deps().contains(ExprDeps::UNEXPANDED_PACK))
+        {
+            return None;
         }
         let d = depth + 1;
         let ex = &self.ast.exprs;
@@ -334,7 +345,7 @@ impl Sema<'_, '_> {
             // template level (deeper than any concept's), whose range the
             // statement walks ([stmt.expand]).
             ExprKind::CXXExpansionSelectExpr => {
-                if n.a() == u.level {
+                if Some(n.a()) == u.level {
                     return None;
                 }
             }
@@ -459,6 +470,7 @@ impl Sema<'_, '_> {
         if !t.flags(q.ty()).intersects(TypeFlags::DEPENDENT_INSTANTIATION) {
             return Some(());
         }
+        u.level?;
         let d = depth + 1;
         match t.view(q.ty()) {
             TypeView::Builtin(_) | TypeView::BitInt { .. } => Some(()),

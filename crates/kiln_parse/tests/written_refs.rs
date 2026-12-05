@@ -1812,6 +1812,273 @@ static_assert(!After<X>);
     );
 }
 
+#[test]
+fn non_template_constraints_have_satisfaction_regions() {
+    use kiln_ast::written_refs::{RegionPart, SubstKind, SubstOutcome};
+
+    let src =
+        include_str!("../../../tests/conformance/written_refs/non-template-constraint-regions.cpp");
+    let (ast, sm, dump) = parse_written_refs_keys_parity("non-template-constraints.cpp", src);
+    let refs = &ast.written_refs;
+    let mut outcomes = [0; 3];
+    let mut callers = 0;
+    for (id, key) in refs.subst_keys().filter(|(_, key)| key.kind == SubstKind::Satisfaction) {
+        if ast.decls.function(key.template).is_some() {
+            let written = refs.subst_region_decl(&ast, id);
+            let clause_line = line_col(&sm, ast.decls.get(written).loc()).0;
+            assert!((7..=9).contains(&clause_line), "{dump}");
+            let [(entry, part, _)] = refs.subst_region(&ast, id).collect::<Vec<_>>()[..] else {
+                panic!("missing or non-local function constraint region: {dump}");
+            };
+            assert_eq!(part, RegionPart::Constraint);
+            assert_eq!(sm.span_text(refs.get(entry).range), Some("Q"));
+            assert_eq!(line_col(&sm, refs.get(entry).range.lo).0, clause_line);
+            assert_eq!(refs.subst_rows(id)[0].entry, entry);
+            match (key.outcome, key.unaccounted()) {
+                (SubstOutcome::Substituted, Some(0)) => outcomes[0] += 1,
+                (SubstOutcome::Unsatisfied, Some(0)) => outcomes[1] += 1,
+                (SubstOutcome::Unsatisfied, Some(1)) => outcomes[2] += 1,
+                other => panic!("unexpected function constraint account {other:?}: {dump}"),
+            }
+        } else if let [edge] = refs.subst_delegations(id) {
+            let target = refs.subst_delegation_key(*edge).expect("function constraint key");
+            assert!(ast.decls.function(refs.subst_key(target).template).is_some(), "{dump}");
+            assert!(refs.is_delegation_linked(&ast, *edge), "{dump}");
+            assert_eq!(key.unaccounted(), Some(0), "{dump}");
+            callers += 1;
+        }
+    }
+    assert_eq!(outcomes, [3, 3, 3], "{dump}");
+    assert_eq!(callers, 6, "{dump}");
+}
+
+#[test]
+fn indirect_member_constraints_keep_their_missing_lookup_on_linked_keys() {
+    use kiln_ast::written_refs::{RegionPart, SubstKind, SubstOutcome};
+
+    let pattern = include_str!(
+        "../../../tests/conformance/written_refs/Inputs/non-template-constraint-indirect.h"
+    );
+    for (prefix, outcome) in
+        [("", SubstOutcome::Unsatisfied), ("#define PROOF\n", SubstOutcome::Substituted)]
+    {
+        let src = format!("{prefix}{pattern}");
+        let (ast, sm, dump) =
+            parse_written_refs_keys_parity("indirect-member-constraints.cpp", &src);
+        let refs = &ast.written_refs;
+        let mut checked = 0;
+        for (id, key) in refs.subst_keys().filter(|(_, key)| key.kind == SubstKind::Satisfaction) {
+            for &edge in refs.subst_delegations(id) {
+                let Some(target) = refs.subst_delegation_key(edge) else { continue };
+                for (entry, part, _) in refs.subst_region(&ast, target) {
+                    let written = refs.get(entry);
+                    if !written.would_be_dependent() {
+                        continue;
+                    }
+                    assert_eq!(part, RegionPart::Constraint, "{dump}");
+                    assert_eq!(sm.span_text(written.range), Some("ok"), "{dump}");
+                    assert!(refs.is_delegation_linked(&ast, edge), "{dump}");
+                    assert!(!refs.is_delegation_trivial(&ast, edge), "{dump}");
+                    assert_eq!(key.unaccounted(), Some(0), "{dump}");
+                    assert_eq!(refs.subst_key(target).unaccounted(), Some(1), "{dump}");
+                    assert_eq!(refs.subst_key(target).outcome, outcome, "{dump}");
+                    checked += 1;
+                }
+            }
+        }
+        assert_eq!(checked, 4, "{dump}");
+    }
+}
+
+#[test]
+fn dependent_initializer_misses_are_reachable_from_callers() {
+    use kiln_ast::written_refs::{SubstKind, SubstOutcome};
+
+    let pattern = include_str!(
+        "../../../tests/conformance/written_refs/Inputs/constraint-dependent-initializer.h"
+    );
+    for compat in [19, 22] {
+        for (prefix, outcome) in
+            [("", SubstOutcome::Unsatisfied), ("#define PROOF\n", SubstOutcome::Substituted)]
+        {
+            with_keys_in_compat(&format!("{prefix}{pattern}"), compat, |ast, _| {
+                let refs = &ast.written_refs;
+                let mut checked = 0;
+                for (id, key) in
+                    refs.subst_keys().filter(|(_, key)| key.kind == SubstKind::Satisfaction)
+                {
+                    let Some(name) = ast.decls.get(key.template).name().as_ident() else {
+                        continue;
+                    };
+                    if !matches!(ast.symbols().as_str(name), "D" | "DT" | "T1" | "FT") {
+                        continue;
+                    }
+                    let [edge] = refs.subst_delegations(id) else {
+                        panic!("expected one constraint delegation for {name:?}");
+                    };
+                    let target = refs.subst_delegation_key(*edge).expect("constraint key");
+                    assert!(refs.is_delegation_linked(ast, *edge));
+                    assert_eq!(key.unaccounted(), Some(0));
+                    assert_eq!(refs.subst_key(target).outcome, outcome);
+                    assert_eq!(refs.subst_key(target).unaccounted(), Some(1));
+                    assert_eq!(refs.subst_rows(target).len(), 1);
+                    assert_eq!(refs.subst_misses(target), 1);
+                    checked += 1;
+                }
+                assert_eq!(checked, 4);
+            });
+        }
+    }
+}
+
+#[test]
+fn dependent_trait_misses_are_reachable_from_callers() {
+    use kiln_ast::written_refs::{SubstKind, SubstOutcome};
+
+    let source =
+        include_str!("../../../tests/conformance/written_refs/Inputs/constraint-dependent-trait.h");
+    for compat in [19, 22] {
+        for (proof, outcome) in
+            [("", SubstOutcome::Unsatisfied), ("#define PROOF\n", SubstOutcome::Substituted)]
+        {
+            for warm in ["", "#define WARM\n"] {
+                with_keys_in_compat(&format!("{proof}{warm}{source}"), compat, |ast, _| {
+                    let refs = &ast.written_refs;
+                    let mut checked = 0;
+                    let mut stable = 0;
+                    let mut evaluated = 0;
+                    for (id, key) in
+                        refs.subst_keys().filter(|(_, key)| key.kind == SubstKind::Satisfaction)
+                    {
+                        let Some(name) = ast.decls.get(key.template).name().as_ident() else {
+                            continue;
+                        };
+                        match ast.symbols().as_str(name) {
+                            "Stable" | "Unevaluated" => {
+                                assert_eq!(key.unaccounted(), Some(0));
+                                assert_eq!(refs.subst_misses(id), 0);
+                                stable += 1;
+                            }
+                            "Nested" | "TypeArg" => {
+                                assert_eq!(key.outcome, outcome, "{name:?}");
+                                assert_eq!(key.unaccounted(), Some(1), "{name:?}");
+                                assert_eq!(refs.subst_misses(id), 1, "{name:?}");
+                                evaluated += 1;
+                            }
+                            "E" | "I" | "F" | "B" => {
+                                let [edge] = refs.subst_delegations(id) else {
+                                    panic!("expected one constraint delegation for {name:?}");
+                                };
+                                let target =
+                                    refs.subst_delegation_key(*edge).expect("constraint key");
+                                assert!(refs.is_delegation_linked(ast, *edge));
+                                assert_eq!(key.unaccounted(), Some(0));
+                                assert_eq!(refs.subst_key(target).outcome, outcome, "{name:?}");
+                                assert_eq!(
+                                    refs.subst_key(target).unaccounted(),
+                                    Some(1),
+                                    "{name:?}"
+                                );
+                                let bindings = refs
+                                    .subst_rows(target)
+                                    .iter()
+                                    .filter(|row| row.entity.is_some())
+                                    .count();
+                                assert_eq!(bindings, 1, "{name:?}");
+                                assert_eq!(refs.subst_misses(target), 1, "{name:?}");
+                                checked += 1;
+                            }
+                            _ => {}
+                        }
+                    }
+                    assert_eq!(checked, 4);
+                    assert_eq!(stable, 2);
+                    assert_eq!(evaluated, 2);
+                });
+            }
+        }
+    }
+}
+
+#[test]
+fn accepted_dependent_values_keep_partial_and_default_misses() {
+    use kiln_ast::written_refs::{SubstKind, SubstOutcome};
+
+    let source = include_str!(
+        "../../../tests/conformance/written_refs/Inputs/constraint-accepted-dependent-values.h"
+    );
+    for compat in [19, 22] {
+        for proof in ["", "#define PROOF\n"] {
+            for warm in ["", "#define WARM\n"] {
+                with_keys_in_compat(&format!("{proof}{warm}{source}"), compat, |ast, _| {
+                    let refs = &ast.written_refs;
+                    let accepted = !proof.is_empty();
+                    let outcome = if accepted {
+                        SubstOutcome::Substituted
+                    } else {
+                        SubstOutcome::Unsatisfied
+                    };
+                    let mut accepted_matches = 0;
+                    let mut dependent_defaults = 0;
+                    let mut caller_checks = 0;
+                    for (id, key) in refs.subst_keys() {
+                        let Some(name) = ast.decls.get(key.template).name().as_ident() else {
+                            continue;
+                        };
+                        match (key.kind, ast.symbols().as_str(name)) {
+                            (SubstKind::PartialMatch, "P") => {
+                                assert!(accepted);
+                                assert_eq!(key.unaccounted(), Some(1));
+                                assert_eq!(refs.subst_misses(id), 1);
+                                assert_eq!(refs.subst_rows(id).len(), 1);
+                                accepted_matches += 1;
+                            }
+                            (SubstKind::DefaultArg, "Direct") => {
+                                assert_eq!(key.unaccounted(), Some(1));
+                                assert_eq!(refs.subst_misses(id), 1);
+                                dependent_defaults += 1;
+                            }
+                            (
+                                SubstKind::Satisfaction,
+                                "Partial" | "DeducedDefault" | "EvaluatedDefault",
+                            ) => {
+                                assert_eq!(key.outcome, outcome, "{name:?}");
+                                if accepted {
+                                    assert_eq!(key.unaccounted(), Some(1), "{name:?}");
+                                    assert_eq!(refs.subst_misses(id), 1, "{name:?}");
+                                }
+                                caller_checks += 1;
+                            }
+                            (SubstKind::Satisfaction, "ClassDefault") => {
+                                assert_eq!(key.outcome, outcome);
+                                assert_eq!(key.unaccounted(), Some(0));
+                                let [edge] = refs.subst_delegations(id) else {
+                                    panic!("the class default needs a delegation");
+                                };
+                                assert!(refs.is_delegation_linked(ast, *edge));
+                                let default =
+                                    refs.subst_delegation_key(*edge).expect("default key");
+                                assert_eq!(refs.subst_misses(default), 1);
+                                caller_checks += 1;
+                            }
+                            (SubstKind::Satisfaction, "Explicit" | "Stable") => {
+                                assert_eq!(key.outcome, SubstOutcome::Substituted);
+                                assert_eq!(key.unaccounted(), Some(0), "{name:?}");
+                                assert_eq!(refs.subst_misses(id), 0, "{name:?}");
+                                caller_checks += 1;
+                            }
+                            _ => {}
+                        }
+                    }
+                    assert_eq!(accepted_matches, usize::from(accepted));
+                    assert_eq!(dependent_defaults, 1);
+                    assert_eq!(caller_checks, 6);
+                });
+            }
+        }
+    }
+}
+
 /// [temp.alias]/2, WP-4482. The keyed root keeps the alias's own
 /// decltype expression and resolves it with canonical arguments.
 #[test]
