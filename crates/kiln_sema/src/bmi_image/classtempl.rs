@@ -772,6 +772,22 @@ fn class_spec_prev_ok(img: &Image, r: &super::DeclRec, c: &ClassSpec) -> bool {
             })
 }
 
+/// A partial specialization's head is declared in its lexical scope.
+/// This can be an enclosing namespace, a namespace reopening, or a
+/// separate export declaration (WP-4573).
+fn partial_param_scope(img: &Image, r: &super::DeclRec, rec: u32) -> Option<u32> {
+    match r.lexical {
+        NONE => Some(r.ctx),
+        LEX_TU => Some(NONE),
+        l if l < rec
+            && matches!(img.decls[l as usize].payload, Payload::Namespace | Payload::Export) =>
+        {
+            Some(l)
+        }
+        _ => None,
+    }
+}
+
 /// Checks the section and claims each partial specialization and its
 /// parameters (dependent records a template would otherwise claim);
 /// `qref_at(q, i)`: type `q` may be named by record `i`.
@@ -845,14 +861,8 @@ pub(super) fn validate_class_specs(
             }
             continue;
         };
-        // At namespace scope, its parameters in the scope it is declared
-        // in (as a primary template's): a reopening of its template's
-        // namespace or an enclosing one.
-        let scope = match r.lexical {
-            NONE => r.ctx,
-            LEX_TU => NONE,
-            l if l < c.rec && matches!(img.decls[l as usize].payload, Payload::Namespace) => l,
-            _ => return bad("bad class template specialization"),
+        let Some(scope) = partial_param_scope(img, r, c.rec) else {
+            return bad("bad class template specialization");
         };
         for (k, &p) in h.params.iter().enumerate() {
             let ok = p < c.rec

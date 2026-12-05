@@ -3298,6 +3298,14 @@ lookup table: lookup finds the template.
   qualified name (`template <class T> struct N::A<T, 1>`): its lexical
   context is a namespace record before it (or the translation unit,
   `LEX_TU`), and its head's parameters are in that context.
+- A partial specialization in an `export { ... }` block may have the
+  block's `Export` record as its lexical context. Its template-head
+  parameters belong to that context, and its semantic context agrees
+  with the primary template's (WP-4573). This also applies to variable
+  template partial specializations and to the unbraced `export` spelling
+  that kiln accepts in both Clang compatibility modes. [module.interface]
+  requires the braced form when an export-declaration encloses a partial
+  specialization directly.
 - A written argument that is a `bool` or integer literal of the
   parameter's type is carried as its converted value (`integral_constant<bool,
   true>`): the two print and compare identically.
