@@ -8,6 +8,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4636)
+
+- Include dependent value lookups in accepted partial matches and defaults.
+  Carry misses from accepted matches and deduction defaults into the
+  caller's completeness account.
+
 ### Fixed (WP-4635)
 
 - Count constraint completeness misses for dependent enumerator values,

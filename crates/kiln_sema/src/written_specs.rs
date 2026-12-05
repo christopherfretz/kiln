@@ -894,7 +894,11 @@ impl Sema<'_, '_> {
     /// without a specialization-row owner only needs the keyed count.
     /// A guide transform can record a miss before a specialization forms.
     pub(crate) fn note_written_spec_miss(&mut self, at: Loc, concrete: bool) {
-        let partial_match = concrete && self.note_key_scope_miss() == Some(SubstKind::PartialMatch);
+        let key = concrete.then(|| self.note_key_scope_miss()).flatten();
+        if concrete && key.is_none() {
+            self.note_deduced_default_miss();
+        }
+        let partial_match = key == Some(SubstKind::PartialMatch);
         match self.written_spec_context() {
             Some(WrittenSpecContext::Rows(spec, _) | WrittenSpecContext::GuideMiss(spec)) => {
                 self.record_written_spec_miss(spec, at);
@@ -1770,6 +1774,9 @@ impl Sema<'_, '_> {
     ) {
         let (smark, tlmark) = mark;
         let ft = self.ast.first(ft);
+        if spec.is_some() {
+            self.note_accepted_default_miss(ft, smark);
+        }
         let own: Vec<DeclId> = self
             .ast
             .written_refs

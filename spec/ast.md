@@ -10640,6 +10640,15 @@ Over-reporting is acceptable; under-reporting is a defect.
   This includes evaluation of nested requirements and template
   arguments. The account counts one miss per affected lookup row or
   potentially evaluated call expression (WP-4635).
+  A committed PartialMatch or DefaultArg key also accounts for these
+  dependent value uses. A key that binds a name supplied by an accepted
+  partial with a miss records a miss of its own. It consults the selected
+  specialization's arguments and pattern even when the specialization
+  was already formed. A selected partial from an unrecorded prefix or
+  module also leaves a miss when its match key is unavailable. An
+  accepted deduced default can read a value outside the caller's key.
+  Its recorded bindings, missed occurrences and evaluated calls can
+  contribute a miss to the caller when deduction succeeds (WP-4636).
   A variable template-id with a definition-time binding can have no
   dependent row, as in `flag<T>` in a constraint. Its initializer's
   evidence is a separate accounting gap (WP-4629).

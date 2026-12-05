@@ -512,7 +512,7 @@ const USED_MARKING_POLICY: &str = "2";
 
 /// The producer's policy for the Satisfaction coverage stored in the AST.
 const SATISFACTION_KEYS: &str = "written-reference satisfaction keys";
-const SATISFACTION_KEY_POLICY: &str = "6";
+const SATISFACTION_KEY_POLICY: &str = "7";
 
 /// [`identity`] and the search list it describes.
 fn identity_and_list(

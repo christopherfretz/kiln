@@ -430,7 +430,9 @@ impl Sema<'_, '_> {
         // pattern (spec/sema-lambda.md §3.5, WP-1077).
         let site = self.templated_function(ft).map(|p| self.begin_signature_mangling(ft, p));
         let wmark = self.written_spec_mark();
+        let default_attempt = self.begin_deduced_default_attempt();
         let r = self.deduce_spec_steps(ft, explicit, call, target, loc, &mut params);
+        self.end_deduced_default_attempt(default_attempt, r.is_ok());
         if let Some(m) = wmark {
             self.end_written_spec_deduction(m, ft, r.as_ref().ok().copied());
         }
