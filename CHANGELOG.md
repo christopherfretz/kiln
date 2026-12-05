@@ -8,6 +8,13 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Added (WP-4544)
+
+- Expose `kiln_abi::call_spelling_uses_dependent_lookup` and classify the
+  expression-header flags by semantics, spelling, and conditional ABI use.
+  Verifiers can preserve mangling evidence when a dependent-base argument
+  requires it.
+
 ### Fixed (WP-4483)
 
 - Written-reference keys retain constrained lookup results for each concrete

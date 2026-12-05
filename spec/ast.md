@@ -12388,7 +12388,7 @@ promise that comes with them.
 - One row per kind: `TYPE_ROLES` (a `TypeNode`'s `aux` and `data`, and
   the words of its pair or triple payload, which
   `TypeContext::payload_words` returns), `EXPR_ROLES` (`a`, `b`, `aux`
-  and the per-kind flag bits 4..8 of `ExprNode::raw_bits`),
+  and the per-kind flag bits 4–7 of `ExprNode::raw_bits`),
   `STMT_ROLES` (`a`, `b`, `aux`), `ATTR_ROLES` (`a`, `b` and the
   per-kind flags, sorted by `AttrKind`; `ATTR_FLAGS` are the flags every
   attribute shares) and `COLD_MAPS` (every side map keyed by a node id:
@@ -12403,6 +12403,37 @@ promise that comes with them.
   `kiln_sema::bmi_image` (the image accepts no word outside its role)
   and `crates/kiln_parse/tests/operand_roles.rs` (every word of a real
   AST fits its row; `KILN_ROLES_DIR` runs it over a directory).
+
+#### Expression flag roles (WP-4544)
+
+`ExprRoles::flag_roles` provides three disjoint masks for `ExprNode::raw_bits`.
+Bits 0–3 hold the value category and object kind and are semantic for every
+kind. Unassigned per-kind bits are reserved. The masks classify these flags.
+
+| Expression kind | Semantic | Spelling and provenance | Conditional ABI |
+| --- | --- | --- | --- |
+| `IntegerLiteral` | `WIDE` | | |
+| `DeclRefExpr` | `NAMES_CLOSURE_COPY`, `REFERS_TO_ENCLOSING`, `IMMEDIATE_ESCALATING` | `HAD_MULTIPLE_CANDIDATES` | |
+| `MemberExpr` | `ARROW`, `SPLICED` | `HAD_MULTIPLE_CANDIDATES` | |
+| `SubstNonTypeTemplateParmExpr` | `REFERENCE_PARAMETER` | | |
+| `UnaryOperator` | `CANNOT_OVERFLOW` | | |
+| `CallExpr` | `ASSUME_IGNORED` | `MEMBER_SYNTAX`, `ADL` | `DEPENDENT_CALLEE_LOOKUP` |
+| `CXXOperatorCallExpr` | | `ADL` | |
+| `ImplicitCastExpr` | `PART_OF_EXPLICIT_CAST` | | |
+| `InitListExpr` | | `DESIGNATED` | |
+| `CXXConstructExpr`, `CXXTemporaryObjectExpr` | | `HAD_MULTIPLE_CANDIDATES` | |
+| `CXXNewExpr` | `GLOBAL`, `ARRAY_FORM`, `PASS_ALIGN` | | |
+| `CXXDeleteExpr` | `GLOBAL`, `ARRAY_FORM`, `ARRAY_AS_WRITTEN` | | |
+| `CXXTypeidExpr`, `UnaryExprOrTypeTraitExpr`, `GenericSelectionExpr` | `ARG_IS_TYPE` | | |
+| `ExtVectorElementExpr` | `ARROW` | | |
+
+A semantic digest can mask the header with `semantic` and account for source
+spelling and lookup provenance through the written-reference evidence. It
+incorporates conditional ABI evidence through the corresponding ABI accessor.
+For `DEPENDENT_CALLEE_LOOKUP`, use
+`kiln_abi::call_spelling_uses_dependent_lookup` with the encoding owner and
+Clang compatibility (spec/abi.md §8.15). The operand roles for `a`, `b` and
+`aux` continue to describe how to read those fields.
 
 ### 20.2 Descriptors of the borrowed views
 

@@ -27,6 +27,7 @@ use kiln_source::fx::{FxHashMap, FxHashSet};
 
 mod constraint;
 mod dep;
+pub use dep::call_spelling_uses_dependent_lookup;
 mod reflect;
 
 pub use reflect::ReflectionMangling;

@@ -36,5 +36,5 @@ pub use layout::{
     padding::{MAX_PADDING_MASK_BYTES, padding_mask},
     record_layout, subobjects, type_size_align,
 };
-pub use mangle::ReflectionMangling;
+pub use mangle::{ReflectionMangling, call_spelling_uses_dependent_lookup};
 pub use target::{Arch, Target, Triple, TripleError, target};
