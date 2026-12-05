@@ -524,7 +524,7 @@ const SYMBOLIC_BOUND_ORDERING: &str = "symbolic array bound ordering";
 const SYMBOLIC_BOUND_ORDERING_POLICY: &str = "1";
 /// Whether function template ordering checks the type deduced for a fixed array bound.
 const ARRAY_BOUND_ORDERING: &str = "constant array bound partial ordering";
-const ARRAY_BOUND_ORDERING_POLICY: &str = "1";
+const ARRAY_BOUND_ORDERING_POLICY: &str = "2";
 /// Whether function template deduction uses the original bound type.
 const DEDUCED_BOUND_TYPES: &str = "deduced bound types";
 const DEDUCED_BOUND_TYPES_POLICY: &str = "1";

@@ -133,8 +133,9 @@ impl Sema<'_, '_> {
         Some(self.deduced_args_desc(tmpl, args))
     }
 
-    /// Show a `size_t`-backed deduced bound in the type of the parameter
-    /// it initialized. This adjusts the bindings printed in the note.
+    /// Show a deduced bound in the type of the parameter it initialized.
+    /// Array and vector bounds can retain `size_t`, and a `_BitInt` width
+    /// can retain `int`, in the specialization's argument list.
     fn candidate_note_args(&mut self, tmpl: kiln_ast::DeclId, args: ArgListId) -> ArgListId {
         let depth = self.template_param_depth(tmpl);
         let size_ty = self.size_type();
@@ -143,7 +144,6 @@ impl Sema<'_, '_> {
         for (i, p) in self.template_params(tmpl).into_iter().take(list.len()).enumerate() {
             if let Some(index) = self.direct_nttp_type_param(p, depth)
                 && let Some(ArgView::Type(target)) = list.get(index).map(TemplateArg::view)
-                && !self.ast.types.same_type(size_ty, target)
                 && self.ast.types.is_integral(target)
             {
                 let arg = list[i];
@@ -169,8 +169,10 @@ impl Sema<'_, '_> {
         size_ty: kiln_ast::QualType,
         target: kiln_ast::QualType,
     ) -> TemplateArg {
+        let types = &self.ast.types;
         if let ArgView::Value { ty, value } = arg.view()
-            && self.ast.types.same_type(ty, size_ty)
+            && (types.same_type(ty, size_ty) || types.same_type(ty, kiln_ast::QualType::INT))
+            && !types.same_type(ty, target)
             && let Some(Scalar::Int { bits, .. }) = self.ast.consts.scalar(value)
             && let Some(value) = bits.to_u128().and_then(|n| i128::try_from(n).ok())
             && self.int_fits(target, value)

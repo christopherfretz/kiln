@@ -366,7 +366,7 @@ same state agree (`tests/pch_snapshot.rs` `identity_components`;
 | declaration use marking | `2` since WP-4516 | the `DeclFlags::USED` marking policy in the stored AST (spec/sema.md §5.2), including when the producer lacks a commit ID |
 | partial specialization parameter types | `1` since WP-4563 | the dependent non-type parameter type check that selected partial specializations in the stored AST (spec/sema-templates.md §6.2) |
 | symbolic array bound ordering | `1` since WP-4583 | the symbolic array bound type deductions that ordered function templates in the stored AST (spec/sema-templates.md §6.7) |
-| constant array bound partial ordering | `1` since WP-4584 | the function template ordering checks used for fixed array bounds (spec/sema-templates.md §6.7); a missing or different policy replays even with `-fno-validate-pch` |
+| constant array bound partial ordering | `2` since WP-4607, `1` since WP-4584 | the function template ordering checks used for fixed array bounds, vector lengths, and `_BitInt` widths (spec/sema-templates.md §6.7). A missing or different policy replays even with `-fno-validate-pch` |
 | deduced bound types | `1` since WP-4585 | function template deduction of `int` from `_BitInt` widths and dependent address spaces in the stored AST (spec/sema-templates.md §6.2) |
 | array bound argument types | `1` since WP-4591 | type deduction from array bounds for partial specializations and conversion of stored array-bound arguments for function templates (spec/sema-templates.md §6.2) |
 | partial specialization array bound types | `1` since WP-4604 | conversion of array-bound arguments in stored partial matches (spec/sema-templates.md §6.2) |

@@ -1882,7 +1882,7 @@ impl Sema<'_, '_> {
                         BoundKind::Array | BoundKind::Vector => self.size_type(),
                     });
                 if let Some(bounds) = &mut d.deferred_nttp_bounds
-                    && (!d.ordering || kind != BoundKind::Vector)
+                    && (!d.ordering || kind != BoundKind::AddressSpace)
                     && declared.is_some_and(|t| {
                         self.ast.types.is_dependent(t) && !self.contains_undeduced_auto(t)
                     })
