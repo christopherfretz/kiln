@@ -20,10 +20,10 @@ use kiln_ast::ids::{
 };
 use kiln_ast::names::{DeclNameView, OverloadedOperator};
 use kiln_ast::types::{
-    ArgView, BuiltinType, ExcSpec, ExprOperand, NoexceptValue, Quals, RefQual, TemplateName,
-    TypeFlags, TypeOfOperand, TypeView, VectorKind,
+    ArgView, BuiltinType, ExcSpec, ExprOperand, FuncProto, NoexceptValue, Quals, RefQual,
+    TemplateName, TypeFlags, TypeOfOperand, TypeView, VectorKind,
 };
-use kiln_source::fx::FxHashMap;
+use kiln_source::fx::{FxHashMap, FxHashSet};
 
 mod constraint;
 mod dep;
@@ -395,6 +395,9 @@ fn is_unnumbered_closure(ast: &Ast, r: DeclId) -> bool {
 /// A substitution candidate ([abi:mangling.compression]).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Sub {
+    /// Lvalue reference introduced by the cast selecting a repeated base
+    /// in GCC's frozen subobject expression. The referent includes its cv.
+    FrozenBaseRef(QualType),
     /// A namespace, class or enumeration (also as a type).
     Decl(DeclId),
     /// A template (as a template prefix or template template argument).
@@ -574,7 +577,7 @@ fn var_spec_pattern_has_internal_attr(ast: &Ast, from: DeclId) -> bool {
 }
 
 /// Whether frozen constant object `c` (`PtrBase::Const`, e.g. P3491R3
-/// `define_static_array` / `define_static_string` / `define_static_object`)
+/// `define_static_array` or `define_static_string`)
 /// is externally visible: it is structurally mangleable and its type and
 /// embedded values are externally visible (matching `Vis::param_object`,
 /// WP-4293).
@@ -1653,8 +1656,8 @@ pub fn mangle_param_object(ast: &Ast, anon: &mut AnonIds, d: DeclId) -> String {
 }
 
 /// The linkage name of frozen constant object `c` (`PtrBase::Const`, e.g.
-/// P3491R3 `define_static_array` / `define_static_string` /
-/// `define_static_object`, [meta.reflection.array], [temp.param]/8, WP-4293):
+/// P3491R3 `define_static_array` or `define_static_string`,
+/// [meta.reflection.array], [temp.param]/8, WP-4293):
 /// `_ZTA` and its value as a template argument in a fresh substitution table.
 /// Constant arrays carry `const` on their element type (`A<N>_K<T>`), and
 /// 1-byte character arrays (`char`, `signed char`, `unsigned char`, `char8_t`)
@@ -1928,6 +1931,25 @@ pub(super) struct ClassScopeEntry {
     pub(super) template: DeclId,
     pub(super) partial_args: Option<ArgListId>,
     pub(super) key: DeclId,
+}
+
+/// How much of a constant's type the containing encoding already names.
+#[derive(Clone, Copy)]
+enum ValueContext {
+    DeducedArgument,
+    TypedArgument,
+    Subvalue,
+    Reflection,
+}
+
+impl ValueContext {
+    fn top(self) -> bool {
+        matches!(self, Self::DeducedArgument | Self::TypedArgument)
+    }
+
+    fn needs_exact_type(self) -> bool {
+        matches!(self, Self::DeducedArgument | Self::Reflection)
+    }
 }
 
 /// The Itanium mangler state for one symbol.
@@ -2854,9 +2876,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
             return Vec::new();
         }
         let Some(ty) = ast.decls.get(d).ty() else { return Vec::new() };
-        let Some(ret) =
-            ast.types.proto(ast.types.canonical(ty)).map(kiln_ast::types::FuncProto::ret)
-        else {
+        let Some(ret) = ast.types.proto(ast.types.canonical(ty)).map(FuncProto::ret) else {
             return Vec::new();
         };
         self.type_tags(ret, true)
@@ -2922,7 +2942,10 @@ impl<'a, 'b> Mangler<'a, 'b> {
         let Some(ty) = ast.decls.get(src).ty() else { return };
         let ty = ast.types.desugar_top(ty);
         let Some(p) = ast.types.proto_of(ty.ty()).copied() else { return };
-        let saved = std::mem::replace(&mut self.fn_depth, (1, true));
+        let saved = self.fn_depth;
+        // A local name can encode its containing function while another
+        // function prototype is open. Keep that outer depth as clang does.
+        self.fn_depth = (saved.0 + 1, true);
         if with_ret {
             self.ty(p.ret());
         }
@@ -3069,7 +3092,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
             // A variable template specialization: <template-prefix>
             // <template-args> (clang `mangleClosurePrefix`).
             self.template_prefix(t, stop, Structor::Complete);
-            self.template_args(args);
+            self.template_args_of(t, args);
         } else {
             if let Some(p) = self.parent(c) {
                 self.prefix(p, stop);
@@ -3202,7 +3225,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
         }
         if let Some((t, args)) = self.spec_or_partial_of(dc) {
             self.template_prefix(t, stop, Structor::Complete);
-            self.template_args(args);
+            self.template_args_of(t, args);
         } else {
             if let Some(c) = self.closure_prefix_decl(dc) {
                 self.closure_prefix(c, stop);
@@ -3621,6 +3644,12 @@ impl<'a, 'b> Mangler<'a, 'b> {
         if a == b {
             return true;
         }
+        if let (Sub::FrozenBaseRef(referent), Sub::Type(ty))
+        | (Sub::Type(ty), Sub::FrozenBaseRef(referent)) = (a, b)
+        {
+            return matches!(self.ast.types.canonical_view(ty), TypeView::LValueRef(q)
+                if self.ast.types.same_type(q, referent));
+        }
         let (Sub::Type(mut qa), Sub::Type(mut qb)) = (a, b) else {
             return false;
         };
@@ -3680,28 +3709,28 @@ impl<'a, 'b> Mangler<'a, 'b> {
             && self
                 .parent(t)
                 .is_none_or(|c| ast.decls.record(c).is_none_or(|r| r.lambda.is_none()));
-        let params: Vec<DeclId> = match ast.template_info(t) {
-            Some(info) if overloadable => {
-                let l = *ast.templates.param_list(info.params);
-                ast.lists.iter::<DeclId>(l.params).collect()
-            }
-            _ => return self.template_args(list),
+        let Some(info) = ast.template_info(t) else {
+            return self.template_args(list);
         };
+        let mut params = ast.lists.iter::<DeclId>(ast.templates.param_list(info.params).params);
+        let mut previous = None;
         self.out.push('I');
         let args: Vec<_> = ast.types.args(list).to_vec();
-        for (i, a) in args.into_iter().enumerate() {
+        for a in args {
             let a = a.view();
-            let p = params.get(i).or_else(|| {
-                params.last().filter(|&&p| ast.template_parm(p).is_some_and(|x| x.pack))
-            });
-            if let Some(&p) = p
+            let p = params
+                .next()
+                .or_else(|| previous.filter(|&p| ast.template_parm(p).is_some_and(|x| x.pack)));
+            previous = p;
+            if overloadable
+                && let Some(p) = p
                 && self.needs_param_decl(p, a)
             {
                 self.type_or_template_param_decl(p);
             }
-            self.template_arg(a);
+            self.template_arg_with_param(a, p);
         }
-        if let Some(r) = self.head_requires(t) {
+        if overloadable && let Some(r) = self.head_requires(t) {
             self.requires_clause(r, false);
         }
         self.out.push('E');
@@ -3753,9 +3782,20 @@ impl<'a, 'b> Mangler<'a, 'b> {
     }
 
     fn template_arg(&mut self, a: ArgView) {
+        self.template_arg_with_param(a, None);
+    }
+
+    fn template_arg_with_param(&mut self, a: ArgView, param: Option<DeclId>) {
         match a {
             ArgView::Type(q) => self.ty(q),
-            ArgView::Value { ty, value } => self.value_arg(ty, value),
+            ArgView::Value { ty, value } => {
+                let known = param
+                    .and_then(|p| self.ast.decls.get(p).ty())
+                    .is_some_and(|q| !self.ast.types.flags(q.ty()).contains(TypeFlags::UNDEDUCED));
+                let context =
+                    if known { ValueContext::TypedArgument } else { ValueContext::DeducedArgument };
+                self.value_in_arg(ty, value, context);
+            }
             ArgView::Template(n) | ArgView::TemplateExpansion { name: n, .. } => {
                 if matches!(a, ArgView::TemplateExpansion { .. }) {
                     self.out.push_str("Dp");
@@ -3766,7 +3806,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
                 self.out.push('J');
                 let args: Vec<_> = self.ast.types.args(l).to_vec();
                 for x in args {
-                    self.template_arg(x.view());
+                    self.template_arg_with_param(x.view(), param);
                 }
                 self.out.push('E');
             }
@@ -3868,17 +3908,17 @@ impl<'a, 'b> Mangler<'a, 'b> {
     /// A non-type template argument value: `L <type> <value> E`, or
     /// `L <mangled-name> E` for a reference to an entity.
     fn value_arg(&mut self, ty: QualType, value: ConstValueId) {
-        self.value_in_arg(ty, value, true);
+        self.value_in_arg(ty, value, ValueContext::DeducedArgument);
     }
 
     /// clang `mangleValueInTemplateArg`: value `value` of type `ty`; at
     /// the top level of a template argument (`top`) a non-primary
     /// expression is wrapped in `X…E`.
-    fn value_in_arg(&mut self, ty: QualType, value: ConstValueId, top: bool) {
+    fn value_in_arg(&mut self, ty: QualType, value: ConstValueId, context: ValueContext) {
         let ty = self.value_type(ty);
         match self.ast.consts.get(value) {
-            ConstValue::Aggregate(img) => self.image_value(&img, ty, 0, top),
-            ConstValue::Scalar(s) => self.scalar_value(ty, &s, top),
+            ConstValue::Aggregate(img) => self.image_value(&img, ty, 0, context.top()),
+            ConstValue::Scalar(s) => self.scalar_value(ty, &s, context),
         }
     }
 
@@ -3895,7 +3935,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
         }
     }
 
-    fn scalar_value(&mut self, ty: QualType, s: &Scalar<'_>, top: bool) {
+    fn scalar_value(&mut self, ty: QualType, s: &Scalar<'_>, context: ValueContext) {
         match *s {
             Scalar::Int { signed, bits, .. } => self.int_literal(ty, signed, &bits),
             Scalar::Bool { value, .. } => {
@@ -3907,11 +3947,11 @@ impl<'a, 'b> Mangler<'a, 'b> {
             Scalar::Null { .. } => self.null_literal(ty),
             Scalar::Pointer { base, offset, designated, past, unions, .. } => {
                 let sel = self.ast.consts.union_path(unions);
-                self.pointer_value(ty, base, (offset, past), designated, sel, top);
+                self.pointer_value(ty, base, (offset, past), designated, sel, context);
             }
             Scalar::MemberPtr { member, path, derived, .. } => {
                 // `[X] [mc <type>] adL <member> E [<offset>] [E] [E]`.
-                if top {
+                if context.top() {
                     self.out.push('X');
                 }
                 if !path.is_empty() {
@@ -3938,7 +3978,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
                     }
                     self.out.push('E');
                 }
-                if top {
+                if context.top() {
                     self.out.push('E');
                 }
             }
@@ -4014,7 +4054,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
             self.out.push_str("_ZTA");
             if let Some(v) = ast.templates.param_object_value(d) {
                 let ty = ast.decls.get(d).ty().unwrap_or(QualType::INT);
-                self.value_in_arg(ty, v, true);
+                self.value_in_arg(ty, v, ValueContext::TypedArgument);
             }
             return;
         }
@@ -4022,23 +4062,23 @@ impl<'a, 'b> Mangler<'a, 'b> {
         self.encoding(d, Structor::Complete);
     }
 
-    /// `_ZTA <value>` for a mangleable frozen constant object (`PtrBase::Const`,
-    /// e.g. a `reflect_constant_array` / `define_static_array` /
-    /// `define_static_string` object, P3491R3), matching Itanium C++ ABI
-    /// template-parameter-object mangling and sharing this symbol's
-    /// substitutions (WP-4293). Unmangleable or over-cap objects receive a
-    /// distinct TU-local synthetic entity name (`_Z<len>__kiln_const_<n>`) so
-    /// distinct internal specializations never collide within a TU.
+    /// `_Z <len> _ZTA <value>` for a mangleable frozen constant object
+    /// (`PtrBase::Const`, e.g. a `reflect_constant_array`,
+    /// `define_static_array` or `define_static_string` object, P3491R3),
+    /// matching GCC 16.1's source-name spelling of template
+    /// parameter objects in pointer/reference NTTPs (`L_Z<len>_ZTA...E`, built
+    /// in a fresh substitution table with GCC char-array/bit-field rules;
+    /// WP-4293, WP-4418). Unmangleable or over-cap objects receive a distinct
+    /// TU-local synthetic entity name (`_Z<len>__kiln_const_<n>`) so distinct
+    /// internal specializations never collide within a TU. Class-type
+    /// `define_static_object` uses `entity` and keeps Clang's spelling, so
+    /// those pointer specializations do not link with GCC 16.1.
     fn const_entity(&mut self, c: ConstValueId) {
+        use std::fmt::Write as _;
         if self.in_mangleable_const || const_object_is_mangleable(self.ast, c) {
-            let prev = self.in_mangleable_const;
-            self.in_mangleable_const = true;
-            self.out.push_str("_ZTA");
-            let ty = const_object_type(self.ast, self.ast.consts.ty(c));
-            self.value_in_arg(ty, c, true);
-            self.in_mangleable_const = prev;
+            let s = mangle_const_object(self.ast, self.anon, c);
+            let _ = write!(self.out, "_Z{}{s}", s.len());
         } else {
-            use std::fmt::Write as _;
             debug_assert!(
                 !const_object_externally_visible(self.ast, c)
                     && self.root_decl.is_none_or(|d| is_internal_symbol(self.ast, d)),
@@ -4048,6 +4088,156 @@ impl<'a, 'b> Mangler<'a, 'b> {
             let tag = format!("__kiln_const_{n}");
             let _ = write!(self.out, "_Z{}{tag}", tag.len());
         }
+    }
+
+    /// Attempts to emit GCC 16.1's `dt`/`ix` member/index expression chain
+    /// around `L <const_entity(c)> E` for a subobject pointer into a frozen
+    /// constant object (`&define_static_array(a)[1].member`, WP-4418).
+    /// Anonymous aggregate steps spell their first named field. A base step
+    /// can be omitted when the following field uniquely identifies its
+    /// subobject. Other paths fall back to `so`.
+    fn emit_const_subobject_expr(
+        &mut self,
+        c: ConstValueId,
+        obj_ty: Option<QualType>,
+        (offset, past): (u64, bool),
+        pointee: Option<QualType>,
+        sel: &[DeclId],
+    ) -> bool {
+        use kiln_ast::consts::Step;
+        use std::fmt::Write as _;
+        enum Component {
+            Field(String),
+            Index(u64),
+            BaseCast(QualType),
+        }
+        let Some(obj) = obj_ty else { return false };
+        let w = kiln_ast::consts::designate(self.ast, obj, offset, pointee, past, sel, false);
+        if w.steps.is_empty() || w.past {
+            return false;
+        }
+        let mut components = Vec::with_capacity(w.steps.len());
+        let mut current = Some(obj);
+        let mut derived = None;
+        let mut bases = Vec::new();
+        for s in &w.steps {
+            match *s {
+                Step::Field { field, .. } => {
+                    let Some(name) = self.field_designator_name(field) else { return false };
+                    if let Some(ty) = derived.take() {
+                        match self.count_member_designators(ty, &name, field) {
+                            Some(1) => {}
+                            Some(2..) => {
+                                let base = bases.iter().copied().find_map(|d| {
+                                    let q = self.ast.decls.get(d).ty()?;
+                                    (self.count_member_designators(q, &name, field) == Some(1))
+                                        .then_some(q)
+                                });
+                                let Some(base) = base else { return false };
+                                let cv = base.quals_bits() | Quals::CONST.bits();
+                                components.push(Component::BaseCast(QualType::new(base.ty(), cv)));
+                            }
+                            _ => return false,
+                        }
+                        bases.clear();
+                    }
+                    components.push(Component::Field(name));
+                    current = self.ast.decls.get(field).ty();
+                }
+                Step::Index(i) => {
+                    components.push(Component::Index(i));
+                    current = current.and_then(|ty| match self.ast.types.canonical_view(ty) {
+                        TypeView::ConstantArray(a) => Some(a.elem),
+                        _ => None,
+                    });
+                }
+                Step::Base { class, is_virtual: false } => {
+                    let Some(ty) = current else { return false };
+                    derived.get_or_insert(ty);
+                    bases.push(class);
+                    current = self.ast.decls.get(class).ty();
+                }
+                Step::Base { .. } | Step::Opaque => return false,
+            }
+        }
+        if let Some(ty) = derived {
+            // GCC's index encoding omits the base adjustment. Give it to
+            // one secondary base so it can still be linked across compilers.
+            if !matches!(components.last(), Some(Component::Index(_)))
+                || !matches!(bases.as_slice(), [base] if self.first_secondary_base(ty) == Some(*base))
+            {
+                return false;
+            }
+        } else if matches!(components.last(), Some(Component::Index(_)))
+            && current.and_then(|q| self.first_secondary_base(q)).is_some()
+        {
+            // The complete element would otherwise reuse the base's name.
+            return false;
+        }
+        for component in components.iter().rev() {
+            match component {
+                Component::Field(_) => self.out.push_str("dt"),
+                Component::Index(_) => self.out.push_str("ix"),
+                Component::BaseCast(ty) => {
+                    self.out.push_str("cv");
+                    let key = Sub::FrozenBaseRef(self.ast.types.canonical(*ty));
+                    if !self.try_sub(key) {
+                        self.out.push('R');
+                        self.ty(*ty);
+                        self.subs.push(key);
+                    }
+                }
+            }
+        }
+        self.out.push('L');
+        self.const_entity(c);
+        self.out.push('E');
+        let ptrdiff = QualType::unqual(self.ast.types.target().ptrdiff_t);
+        for component in &components {
+            match component {
+                Component::Field(n) => self.source_name(n),
+                Component::BaseCast(_) => {}
+                Component::Index(i) => {
+                    self.out.push('L');
+                    self.ty(ptrdiff);
+                    let _ = write!(self.out, "{i}E");
+                }
+            }
+        }
+        true
+    }
+
+    /// Counts occurrences of the same field. Different fields with this
+    /// name collide in GCC and must keep their explicit offsets instead.
+    fn count_member_designators(&self, ty: QualType, name: &str, target: DeclId) -> Option<usize> {
+        let mut classes = vec![ty];
+        let mut count = 0;
+        while let Some(ty) = classes.pop() {
+            let Shape::Record { members, .. } = self.ast.shape(ty) else { return None };
+            for member in members {
+                if member.base_class.is_some() && !member.is_virtual {
+                    classes.push(member.ty);
+                } else if let Some(field) = member.field
+                    && (member.name == name
+                        || (member.name.is_empty()
+                            && self.field_designator_name(field).as_deref() == Some(name)))
+                {
+                    if field != target {
+                        return None;
+                    }
+                    count += 1;
+                }
+            }
+        }
+        Some(count)
+    }
+
+    fn first_secondary_base(&self, ty: QualType) -> Option<DeclId> {
+        self.ast.types.as_record(ty)?;
+        let Shape::Record { members, .. } = self.ast.shape(ty) else { return None };
+        members
+            .into_iter()
+            .find_map(|m| if m.offset_bits != 0 && !m.is_virtual { m.base_class } else { None })
     }
 
     /// Whether `obj` (a `PtrBase::Const` object's cv-unqualified stored
@@ -4074,6 +4264,42 @@ impl<'a, 'b> Mangler<'a, 'b> {
         }
     }
 
+    /// Whether a pointer to `PtrBase::Const` is a zero-offset array-to-pointer
+    /// decay (`define_static_string("ab")`, `define_static_array(a).data()`),
+    /// which GCC 16.1 mangles as `[X]adL_Z<len>_ZTA...E[E]` without `so`
+    /// (WP-4418).
+    fn is_const_array_decay(
+        ast: &Ast,
+        ty: QualType,
+        (offset, past): (u64, bool),
+        sel: &[DeclId],
+        obj_ty: Option<QualType>,
+    ) -> bool {
+        offset == 0
+            && !past
+            && sel.is_empty()
+            && !matches!(
+                ast.types.canonical_view(ty),
+                TypeView::LValueRef(_) | TypeView::RValueRef(_)
+            )
+            && obj_ty.zip(ast.types.pointee(ty)).is_some_and(|(dt, pt)| {
+                matches!(
+                    ast.types.canonical_view(dt),
+                    TypeView::ConstantArray(a) if Self::same_const_object_type(ast, a.elem, pt)
+                )
+            })
+    }
+
+    fn emit_ptr_entity(&mut self, ent: Option<DeclId>, const_val: Option<ConstValueId>) {
+        self.out.push('L');
+        if let Some(d) = ent {
+            self.entity(d);
+        } else if let Some(c) = const_val {
+            self.const_entity(c);
+        }
+        self.out.push('E');
+    }
+
     /// A pointer or reference value (clang's `APValue::LValue` case):
     /// `[X] [ad] L <entity> E [E]` for a whole object, else the subobject
     /// form `[X] [ad] so <referent type> L <entity> E [<offset>]
@@ -4091,31 +4317,28 @@ impl<'a, 'b> Mangler<'a, 'b> {
         (offset, past): (u64, bool),
         designated: Option<QualType>,
         sel: &[DeclId],
-        top: bool,
+        context: ValueContext,
     ) {
-        enum PtrEntity {
-            Decl(DeclId),
-            Const(ConstValueId),
-        }
         let ast = self.ast;
+        let top = context.top();
         let is_ref =
             matches!(ast.types.canonical_view(ty), TypeView::LValueRef(_) | TypeView::RValueRef(_));
         let pointee = designated.or_else(|| ast.types.pointee(ty));
-        let ent = match base {
-            PtrBase::Decl(d) | PtrBase::Function(d) => PtrEntity::Decl(d),
+        let (decl_ent, const_ent) = match base {
+            PtrBase::Decl(d) | PtrBase::Function(d) => (Some(d), None),
             // The object of a CWG 3135 holding variable `r` (a tuple-like
             // binding whose `get` returns a prvalue) is `r` itself, a
             // variable named as its binding: `L_Z1bE`, as GCC 16.1
             // mangles it (clang 22 rejects the argument; WP-1829).
             PtrBase::Temporary(t) if ast.holding_object(t).is_some() => {
-                PtrEntity::Decl(ast.holding_object(t).unwrap_or(t))
+                (Some(ast.holding_object(t).unwrap_or(t)), None)
             }
             // A frozen constant object (`reflect_constant_array` /
             // `reflect_constant_string`, P3491R3) mangles as a template
             // parameter object `_ZTA <value>` (WP-4293), or as a distinct
             // TU-local synthetic entity (`const_entity`) when unmangleable or
             // over-cap (matching `Vis::compute_value`'s internal linkage).
-            PtrBase::Const(c) => PtrEntity::Const(c),
+            PtrBase::Const(c) => (None, Some(c)),
             PtrBase::TypeInfo(t) => {
                 self.out.push_str(if top { "X" } else { "" });
                 self.out.push_str(if is_ref { "ti" } else { "adti" });
@@ -4134,10 +4357,9 @@ impl<'a, 'b> Mangler<'a, 'b> {
         // starts at the object's type, `T_i`.
         let obj_ty = match base {
             PtrBase::Temporary(t) => ast.decls.get(t).ty(),
-            _ => match ent {
-                PtrEntity::Decl(d) => ast.decls.get(d).ty(),
-                PtrEntity::Const(c) => Some(ast.consts.ty(c)),
-            },
+            _ => decl_ent
+                .and_then(|d| ast.decls.get(d).ty())
+                .or_else(|| const_ent.map(|c| ast.consts.ty(c))),
         };
         let path = match base {
             PtrBase::Decl(_) | PtrBase::Temporary(_) | PtrBase::Const(_) => {
@@ -4145,14 +4367,28 @@ impl<'a, 'b> Mangler<'a, 'b> {
             }
             _ => LvaluePath::default(),
         };
+        let const_array_decay = matches!(base, PtrBase::Const(_))
+            && designated.is_none()
+            && Self::is_const_array_decay(ast, ty, (offset, past), sel, obj_ty);
         // A whole object whose type is not the parameter's pointee (a
         // qualification or function-pointer conversion: `const int *`
         // to `int g`) is converted to the parameter type, as clang's
         // `mangleValueInTemplateArg` does when the designated type is
         // not the same type; a subobject's `so` names its type instead.
         // Inside a class value the member's type is known: no conversion.
-        let whole = !path.nonempty && !path.past_end;
+        let whole = const_array_decay || (!path.nonempty && !path.past_end);
+        // GCC gives the whole-array address the same symbol as the array's
+        // decayed pointer. Keep the array referent in the `so` encoding.
+        let whole_array_address = whole
+            && context.needs_exact_type()
+            && !const_array_decay
+            && !is_ref
+            && matches!(base, PtrBase::Const(_))
+            && obj_ty.is_some_and(|ty| {
+                matches!(ast.types.canonical_view(ty), TypeView::ConstantArray(_))
+            });
         let converted = whole
+            && !const_array_decay
             && designated.is_none()
             && match (obj_ty, ast.types.pointee(ty)) {
                 (Some(dt), Some(pt)) if matches!(base, PtrBase::Const(_)) => {
@@ -4161,7 +4397,15 @@ impl<'a, 'b> Mangler<'a, 'b> {
                 (Some(dt), Some(pt)) => !ast.types.same_type(dt, pt),
                 _ => false,
             };
-        let conv = top && ((designated.is_some() && !is_ref) || converted);
+        // The GCC decay and member/index spellings omit the pointer type.
+        // Preserve conversions even when only the subobject's cv changes.
+        let frozen_conversion = const_ent.is_some()
+            && context.needs_exact_type()
+            && (designated.is_some()
+                || !path.object_ty.zip(pointee).is_some_and(|(object, target)| {
+                    Self::same_const_object_type(ast, object, target)
+                }));
+        let conv = frozen_conversion || (top && ((designated.is_some() && !is_ref) || converted));
         let wrap = top && (!is_ref || !whole || conv);
         if wrap {
             self.out.push('X');
@@ -4173,28 +4417,23 @@ impl<'a, 'b> Mangler<'a, 'b> {
         if !is_ref {
             self.out.push_str("ad");
         }
-        if path.nonempty || path.past_end {
+        if whole && !whole_array_address {
+            self.emit_ptr_entity(decl_ent, const_ent);
+        } else if let Some(c) = const_ent
+            && !frozen_conversion
+            && !path.past_end
+            && self.emit_const_subobject_expr(c, obj_ty, (offset, past), pointee, sel)
+        {
+        } else {
             self.out.push_str("so");
             self.ty(pointee.unwrap_or(ty));
-            self.out.push('L');
-            match ent {
-                PtrEntity::Decl(d) => self.entity(d),
-                PtrEntity::Const(c) => self.const_entity(c),
-            }
-            self.out.push('E');
+            self.emit_ptr_entity(decl_ent, const_ent);
             if offset != 0 {
                 self.out.push_str(&offset.to_string());
             }
             self.out.push_str(&path.selectors);
             if path.past_end {
                 self.out.push('p');
-            }
-            self.out.push('E');
-        } else {
-            self.out.push('L');
-            match ent {
-                PtrEntity::Decl(d) => self.entity(d),
-                PtrEntity::Const(c) => self.const_entity(c),
             }
             self.out.push('E');
         }
@@ -4223,6 +4462,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
         let w = kiln_ast::consts::designate(self.ast, obj, offset, pointee, past, sel, false);
         r.nonempty = !w.steps.is_empty();
         r.past_end = w.past;
+        r.object_ty = w.object_ty;
         for s in &w.steps {
             // <union-selector> ::= _ [<number>]
             if let kiln_ast::consts::Step::Field { union_index: Some(i), .. } = *s {
@@ -4245,13 +4485,26 @@ impl<'a, 'b> Mangler<'a, 'b> {
     /// (clang's `Struct`, `Union` and `Array` cases; trailing
     /// zero-initialized elements are dropped).
     fn image_value(&mut self, img: &ByteImage<'_>, ty: QualType, at: u64, top: bool) {
+        self.image_value_inner(img, ty, at, top, false);
+    }
+
+    fn image_value_inner(
+        &mut self,
+        img: &ByteImage<'_>,
+        ty: QualType,
+        at: u64,
+        top: bool,
+        in_union: bool,
+    ) {
         let ty = self.value_type(ty);
         let shape = self.ast.shape(ty);
         let scalar =
             !matches!(shape, Shape::Array { .. } | Shape::Vector { .. } | Shape::Record { .. });
         if scalar && let Some(v) = Self::reloc_at(img, at) {
             if let ConstValue::Scalar(s) = self.ast.consts.get(v) {
-                self.scalar_value(ty, &s, top);
+                let context =
+                    if top { ValueContext::TypedArgument } else { ValueContext::Subvalue };
+                self.scalar_value(ty, &s, context);
             }
             return;
         }
@@ -4281,10 +4534,10 @@ impl<'a, 'b> Mangler<'a, 'b> {
                 self.out.push('E');
             }
             Shape::Array { elem, stride, len } => {
-                self.array_or_vector_value(img, ty, at, elem, stride, len, true, top);
+                self.array_or_vector_value(img, ty, at, elem, stride, len, true, top, in_union);
             }
             Shape::Vector { elem, stride, len, bit_packed: false } => {
-                self.array_or_vector_value(img, ty, at, elem, stride, len, false, top);
+                self.array_or_vector_value(img, ty, at, elem, stride, len, false, top, false);
             }
             Shape::Vector { len, bit_packed: true, .. } => {
                 self.bool_vector_value(img, ty, at, len, top);
@@ -4310,7 +4563,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
                 }
                 for m in fields {
                     if !unnamed_bf(m) {
-                        self.member_value(img, m, at);
+                        self.member_value(img, m, at, false);
                     }
                 }
                 self.out.push_str(if top { "EE" } else { "E" });
@@ -4327,10 +4580,10 @@ impl<'a, 'b> Mangler<'a, 'b> {
                 if !self.union_zero(img, &members, at) {
                     // <braced-expression> ::= di <field source-name> <expr>
                     self.out.push_str("di");
-                    if let Some(n) = m.field.and_then(|f| self.union_init_name(f)) {
+                    if let Some(n) = m.field.and_then(|f| self.field_designator_name(f)) {
                         self.source_name(&n);
                     }
-                    self.member_value(img, m, at);
+                    self.member_value(img, m, at, true);
                 }
                 self.out.push_str(if top { "EE" } else { "E" });
             }
@@ -4342,16 +4595,19 @@ impl<'a, 'b> Mangler<'a, 'b> {
     ///
     /// - Inside `_ZTA` frozen constant objects (`self.const_char_lits` or
     ///   `self.in_mangleable_const`, all reflection-mangling modes,
-    ///   WP-4293 / WP-4355 / WP-4398): keeps array element cv-qualifiers
-    ///   (`A<N>_K<T>`), and for standalone `@_ZTA` / `LDmvr` objects (when
-    ///   `self.const_char_lits` is set) emits unsigned-byte literals using the
-    ///   element's qualified type (`LS_<u8>E` when `const`-qualified,
-    ///   `La<u8>E`/`Lc<u8>E`/`Lh<u8>E`/`LDu<u8>E` when unqualified) for every
-    ///   1-byte character array (`char`, `signed char`, `unsigned char`,
-    ///   `char8_t`) — top-level or nested inside class/array members,
-    ///   NUL-terminated or not — matching GCC 16.1 `STRING_CST` mangling on
-    ///   both `-fsigned-char` and `-funsigned-char`. Scalar `signed char` /
-    ///   `char` members do not enter this path and keep signed `Lan1E`/`Lcn1E`.
+    ///   WP-4293 / WP-4355 / WP-4398 / WP-4417): keeps array element
+    ///   cv-qualifiers (`A<N>_K<T>`), and for standalone `@_ZTA` / `LDmvr`
+    ///   objects (when `self.const_char_lits` is set) emits unsigned-byte
+    ///   literals using the element's qualified type (`LS_<u8>E` when
+    ///   `const`-qualified, `La<u8>E`/`Lc<u8>E`/`Lh<u8>E`/`LDu<u8>E` when
+    ///   unqualified) for every 1-byte character array (`char`, `signed char`,
+    ///   `unsigned char`, `char8_t`) — top-level or nested inside class/array
+    ///   members, NUL-terminated or not — matching GCC 16.1 `STRING_CST`
+    ///   mangling on both `-fsigned-char` and `-funsigned-char`. For a
+    ///   non-empty top-level non-NUL-terminated char array or a non-empty
+    ///   direct union member char array, emits GCC's inner `tl <type> ... E`
+    ///   wrapper (WP-4417). Scalar `signed char` / `char` members do not enter
+    ///   this path and keep signed `Lan1E`/`Lcn1E`.
     /// - Otherwise (C++20 class NTTP arrays and `TemplateParamObject`s,
     ///   WP-4356): recursively drops cv-qualifiers from array element types
     ///   (`A<N>_<T>`) and writes signed character literals, matching Clang 19
@@ -4367,6 +4623,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
         len: u64,
         is_array: bool,
         top: bool,
+        in_union: bool,
     ) {
         let elem_c = self.ast.types.canonical(elem);
         let elem_q = QualType::new(elem_c.ty(), elem_c.quals_bits() | ty.quals_bits());
@@ -4384,6 +4641,11 @@ impl<'a, 'b> Mangler<'a, 'b> {
                         | BuiltinType::Char8
                 )
             );
+        let mut n = len;
+        while n > 0 && self.image_zero(img, elem, at + (n - 1) * stride) {
+            n -= 1;
+        }
+        let extra_tl = gcc_char_lits && n > 0 && ((top && n == len) || in_union);
         self.out.push_str(if top { "Xtl" } else { "tl" });
         if is_array
             && !self.const_char_lits
@@ -4394,9 +4656,9 @@ impl<'a, 'b> Mangler<'a, 'b> {
         } else {
             self.ty(ty);
         }
-        let mut n = len;
-        while n > 0 && self.image_zero(img, elem, at + (n - 1) * stride) {
-            n -= 1;
+        if extra_tl {
+            self.out.push_str("tl");
+            self.ty(ty);
         }
         for i in 0..n {
             if gcc_char_lits {
@@ -4413,6 +4675,9 @@ impl<'a, 'b> Mangler<'a, 'b> {
             } else {
                 self.image_value(img, elem_q, at + i * stride, false);
             }
+        }
+        if extra_tl {
+            self.out.push('E');
         }
         self.out.push_str(if top { "EE" } else { "E" });
     }
@@ -4443,20 +4708,80 @@ impl<'a, 'b> Mangler<'a, 'b> {
         self.out.push_str(if top { "EE" } else { "E" });
     }
 
+    /// The literal type GCC 16.1 writes for a bit-field of width `width`
+    /// inside a standalone `_ZTA` frozen constant object (WP-4417): when
+    /// `width < ty_width`, GCC narrows the literal to the smallest standard
+    /// integer type of the same signedness holding `width` bits (`int:3` ->
+    /// `signed char` `a`, `unsigned:5` -> `unsigned char` `h`, `int:9` ->
+    /// `short` `s`, `long long:33` -> `long` `l` on LP64). Full-width and
+    /// over-width bit-fields keep `ty`. Outside `_ZTA` frozen constant objects
+    /// (clang-compat C++20 class NTTPs), always returns `ty`.
+    fn gcc_bitfield_literal_type(
+        &self,
+        ty: QualType,
+        ty_width: u32,
+        width: u32,
+        signed: bool,
+    ) -> QualType {
+        if !self.const_char_lits || width >= ty_width {
+            return ty;
+        }
+        let target = self.ast.types.target();
+        let candidates: [BuiltinType; 6] = if signed {
+            [
+                BuiltinType::SChar,
+                BuiltinType::Short,
+                BuiltinType::Int,
+                BuiltinType::Long,
+                BuiltinType::LongLong,
+                BuiltinType::Int128,
+            ]
+        } else {
+            [
+                BuiltinType::UChar,
+                BuiltinType::UShort,
+                BuiltinType::UInt,
+                BuiltinType::ULong,
+                BuiltinType::ULongLong,
+                BuiltinType::UInt128,
+            ]
+        };
+        for bt in candidates {
+            let bits = u32::from(target.size_align[bt as usize].0) * 8;
+            if bits > 0 && width <= bits {
+                return bt.qual_type();
+            }
+        }
+        ty
+    }
+
     /// Member `m` of the record at byte `at` of `img`.
-    fn member_value(&mut self, img: &ByteImage<'_>, m: &Member, at: u64) {
+    fn member_value(&mut self, img: &ByteImage<'_>, m: &Member, at: u64, in_union: bool) {
         match m.bit_width {
             Some(width) if width > 0 => {
                 let ty = self.value_type(m.ty);
                 let w = read_bits(img.bytes, at * 8 + m.offset_bits, width);
-                if matches!(self.ast.shape(ty), Shape::Bool) {
-                    self.out.push('L');
-                    self.ty(ty);
-                    self.out.push_str(if w[0] != 0 { "1E" } else { "0E" });
-                } else {
-                    let signed = matches!(self.ast.shape(ty), Shape::Int { signed: true, .. });
-                    if let Some(bits) = kiln_ast::consts::IntBits::from_words(width, &w) {
-                        self.int_literal(ty, signed, &bits);
+                match self.ast.shape(ty) {
+                    Shape::Bool => {
+                        let lit_ty = if self.const_char_lits && width > 1 {
+                            BuiltinType::UChar.qual_type()
+                        } else {
+                            ty
+                        };
+                        self.out.push('L');
+                        self.ty(lit_ty);
+                        self.out.push_str(if w[0] != 0 { "1E" } else { "0E" });
+                    }
+                    Shape::Int { width: ty_width, signed, .. } => {
+                        let lit_ty = self.gcc_bitfield_literal_type(ty, ty_width, width, signed);
+                        if let Some(bits) = kiln_ast::consts::IntBits::from_words(width, &w) {
+                            self.int_literal(lit_ty, signed, &bits);
+                        }
+                    }
+                    _ => {
+                        if let Some(bits) = kiln_ast::consts::IntBits::from_words(width, &w) {
+                            self.int_literal(ty, false, &bits);
+                        }
                     }
                 }
             }
@@ -4465,7 +4790,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
                 self.ty(m.ty);
                 self.out.push_str("0E");
             }
-            None => self.image_value(img, m.ty, at + m.offset_bits / 8, false),
+            None => self.image_value_inner(img, m.ty, at + m.offset_bits / 8, false, in_union),
         }
     }
 
@@ -4481,10 +4806,10 @@ impl<'a, 'b> Mangler<'a, 'b> {
             .find_map(|u| members.iter().find(|m| m.field == Some(u.field)))
     }
 
-    /// The name a union initializer designates (clang `getUnionInitName`):
-    /// the field's, or for an anonymous member the first named field of
-    /// a depth-first walk.
-    fn union_init_name(&self, f: DeclId) -> Option<String> {
+    /// The name of a field in a Clang union initializer or GCC member
+    /// designator. An anonymous aggregate uses its first named field in
+    /// depth-first order.
+    fn field_designator_name(&self, f: DeclId) -> Option<String> {
         let ast = self.ast;
         let n = decl_name(ast, f);
         if !n.is_empty() {
@@ -4498,7 +4823,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
         let def = ast.definition(rd)?;
         ast.members(def)
             .filter(|&x| ast.decls.get(x).kind() == DeclKind::Field)
-            .find_map(|x| self.union_init_name(x))
+            .find_map(|x| self.field_designator_name(x))
     }
 
     /// clang `isZeroInitialized` for the object of type `ty` at byte `at`.
@@ -4636,13 +4961,22 @@ impl<'a, 'b> Mangler<'a, 'b> {
     ///   - Otherwise (`top` itself is instantiation-dependent non-dependent,
     ///     e.g. `void_t<T::X>*` or `void(*)() noexcept(N)` in C++14), `top`
     ///     occupies a non-matching substitution slot (`Sub::Opaque`).
+    ///
+    /// A retained written exception type also uses `Sub::Type(top)`, so
+    /// repeated dependent dynamic exception specifications substitute.
     fn normalize_ty(&self, q: QualType) -> (QualType, Sub, bool) {
         let types = &self.ast.types;
         let qf = types.flags(q.ty());
         let q_inst_only =
             qf.contains(TypeFlags::INSTANTIATION_DEPENDENT) && !qf.contains(TypeFlags::DEPENDENT);
-        if !q_inst_only {
-            let c = types.canonical(q);
+        let c = types.canonical(q);
+        // A dependent dynamic exception list can mark the written type
+        // dependent even though its canonical C++14 type has no spec.
+        let written_exception = !q_inst_only
+            && q != c
+            && !types.is_dependent(c)
+            && self.has_written_dependent_exception(q);
+        if !q_inst_only && !written_exception {
             return (c, Sub::Type(c), false);
         }
         let top = self.desugar_for_mangle(q);
@@ -4656,7 +4990,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
         let tf = types.flags(top.ty());
         let top_inst_only =
             tf.contains(TypeFlags::INSTANTIATION_DEPENDENT) && !tf.contains(TypeFlags::DEPENDENT);
-        if !top_inst_only {
+        if written_exception || !top_inst_only {
             return (top, Sub::Type(top), true);
         }
         (top, Sub::Opaque, true)
@@ -4692,6 +5026,110 @@ impl<'a, 'b> Mangler<'a, 'b> {
         self.write_cv(quals);
         self.ty(base.without_quals());
         self.subs.push(key);
+    }
+
+    /// Strip only pure sugar. Clang keeps written arguments in non-alias
+    /// specializations even when the canonical type is an ordinary record.
+    fn desugar_exception_mangling_once(&self, q: QualType) -> QualType {
+        let types = &self.ast.types;
+        if matches!(types.view(q.ty()), TypeView::TemplateSpecialization { alias: false, .. }) {
+            q
+        } else {
+            types.desugar_once(q)
+        }
+    }
+
+    /// Visit the DAG of written types and argument lists once per query.
+    /// A type's dependence flags can omit an instantiation-dependent
+    /// exception expression whose value is already known.
+    fn has_written_dependent_exception(&self, written: QualType) -> bool {
+        #[derive(Clone, Copy, PartialEq, Eq, Hash)]
+        enum Part {
+            Type(QualType),
+            Args(ArgListId),
+        }
+
+        let types = &self.ast.types;
+        if types.is_canonical(written.ty()) {
+            return false;
+        }
+        let mut pending = vec![Part::Type(written)];
+        let mut seen = FxHashSet::default();
+        while let Some(part) = pending.pop() {
+            if !seen.insert(part) {
+                continue;
+            }
+            match part {
+                Part::Type(q) => {
+                    if types.is_canonical(q.ty()) {
+                        continue;
+                    }
+                    let inner = self.desugar_exception_mangling_once(q);
+                    if inner != q {
+                        pending.push(Part::Type(inner));
+                        continue;
+                    }
+                    match types.view(q.ty()) {
+                        TypeView::Function(p) => {
+                            let spec = types.exc_spec(&p);
+                            if self.dependent_exception(spec)
+                                && !matches!(
+                                    types.canonical_exc(spec),
+                                    ExcSpec::DependentNoexcept(_)
+                                )
+                            {
+                                return true;
+                            }
+                            pending.push(Part::Type(p.ret()));
+                            pending.extend(types.params(&p).iter().copied().map(Part::Type));
+                        }
+                        TypeView::TemplateSpecialization { args, .. } => {
+                            pending.push(Part::Args(args));
+                        }
+                        TypeView::Pointer(t)
+                        | TypeView::LValueRef(t)
+                        | TypeView::RValueRef(t)
+                        | TypeView::IncompleteArray(t)
+                        | TypeView::MemberPointer { pointee: t, .. }
+                        | TypeView::ExtQual { base: t, .. }
+                        | TypeView::PackExpansion { pattern: t, .. } => {
+                            pending.push(Part::Type(t));
+                        }
+                        TypeView::ConstantArray(a) => pending.push(Part::Type(a.elem)),
+                        _ => {}
+                    }
+                }
+                Part::Args(args) => {
+                    pending.extend(types.args(args).iter().filter_map(|arg| match arg.view() {
+                        ArgView::Type(t) => Some(Part::Type(t)),
+                        ArgView::Pack(list) => Some(Part::Args(list)),
+                        _ => None,
+                    }));
+                }
+            }
+        }
+        false
+    }
+
+    fn dependent_exception(&self, spec: ExcSpec) -> bool {
+        let ast = self.ast;
+        match spec {
+            ExcSpec::NoexceptExpr { expr, value } => {
+                matches!(value, NoexceptValue::Dependent(_))
+                    || ast
+                        .exprs
+                        .get(expr)
+                        .deps()
+                        .intersects(ExprDeps::TYPE_VALUE_INST | ExprDeps::UNEXPANDED_PACK)
+            }
+            ExcSpec::Dynamic(list) => ast
+                .types
+                .type_list_types(list)
+                .iter()
+                .any(|t| ast.types.flags(t.ty()).intersects(TypeFlags::DEPENDENT_INSTANTIATION)),
+            ExcSpec::DependentNoexcept(_) => true,
+            _ => false,
+        }
     }
 
     fn ty(&mut self, q: QualType) {
@@ -4944,7 +5382,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
                     }
                     ExprOperand::Expr(_) => size,
                 };
-                self.dependent_dimension("A", size);
+                self.dependent_type_expression("A", size);
                 self.out.push('_');
                 self.ty(elem);
             }
@@ -5097,6 +5535,12 @@ impl<'a, 'b> Mangler<'a, 'b> {
             return;
         }
         if let TypeView::Function(p) = ast.types.view(pointee.ty()) {
+            // A retained written exception type shares the normal type
+            // substitution, including across member and free pointers.
+            if matches!(self.normalize_ty(pointee), (_, Sub::Type(_), true)) {
+                self.ty(pointee);
+                return;
+            }
             // Clang `mangleType(const MemberPointerType *)`: when the pointee
             // is directly a `FunctionProtoType` (the canonical form), emit the
             // function type directly without looking up substitutions and push
@@ -5117,7 +5561,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
     /// `mangleExtFunctionInfo` / `getCallingConvQualifierName`): only
     /// `ms_abi`, `swiftcall` and `swiftasynccall` are spelled; every other
     /// convention mangles as the default one (WP-808).
-    fn cc_qualifier(&mut self, p: &kiln_ast::types::FuncProto) {
+    fn cc_qualifier(&mut self, p: &FuncProto) {
         use kiln_ast::types::CallConv as C;
         let q = match p.info().cc() {
             C::Win64 => "ms_abi",
@@ -5147,12 +5591,12 @@ impl<'a, 'b> Mangler<'a, 'b> {
         self.subs.truncate(subs);
     }
 
-    /// <function-type> ::= [U <cc>] [<CV>] [Do | DO <expr> E] F [Y] <return>
+    /// <function-type> ::= [U <cc>] [<CV>] [<exception-spec>] F [Y] <return>
     /// <params> [<ref>] E. The `<CV>` are the function type's own method
     /// qualifiers, so a member pointer's pointee and an abominable type
     /// mangle alike; `cc` is false where the caller wrote the convention;
-    /// `exc` false leaves out the exception specification (`Do` / `DO`).
-    fn function_type(&mut self, q: QualType, p: &kiln_ast::types::FuncProto, cc: bool, exc: bool) {
+    /// `exc` false leaves out the exception specification.
+    fn function_type(&mut self, q: QualType, p: &FuncProto, cc: bool, exc: bool) {
         let ast = self.ast;
         // clang 20 `mangleType(const FunctionProtoType *)`: the SME
         // attributes wrap the type as `11__SME_ATTRSI <type> Lj<bits>E E`
@@ -5178,29 +5622,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
             self.out.push('K');
         }
         if exc {
-            let noexcept_in_type = ast.types.options().noexcept_in_type;
-            match ast.types.exc_spec(p) {
-                ExcSpec::DependentNoexcept(prof) => {
-                    if let Some(e) = ast.types.expr_origin(q.ty(), prof) {
-                        self.noexcept_expr(e);
-                    }
-                }
-                ExcSpec::NoexceptExpr { expr, value } => {
-                    let dep_or_inst = matches!(value, NoexceptValue::Dependent(_))
-                        || ast
-                            .exprs
-                            .get(expr)
-                            .deps()
-                            .intersects(ExprDeps::TYPE_VALUE_INST | ExprDeps::UNEXPANDED_PACK);
-                    if dep_or_inst {
-                        self.noexcept_expr(expr);
-                    } else if noexcept_in_type && matches!(value, NoexceptValue::True) {
-                        self.out.push_str("Do");
-                    }
-                }
-                spec if noexcept_in_type && spec.is_nothrow() => self.out.push_str("Do"),
-                _ => {}
-            }
+            self.function_type_exception(q, ast.types.exc_spec(p));
         }
         self.out.push('F');
         let saved = self.fn_depth;
@@ -5237,6 +5659,39 @@ impl<'a, 'b> Mangler<'a, 'b> {
             self.out.push_str("Lj");
             self.out.push_str(&sme.to_string());
             self.out.push_str("EE");
+        }
+    }
+
+    /// `DO <expression> E` and `Dw <type>+ E` name dependent exception
+    /// specifications before entering the nested prototype scope.
+    /// A non-dependent non-throwing type uses `Do` if the type passed
+    /// here still carries its specification. Canonical C++14 function
+    /// types have none, but a retained written prototype can have one.
+    fn function_type_exception(&mut self, q: QualType, spec: ExcSpec) {
+        let ast = self.ast;
+        match spec {
+            ExcSpec::DependentNoexcept(p) => {
+                if let Some(e) = ast.types.expr_origin(q.ty(), p) {
+                    self.noexcept_expr(e);
+                } else {
+                    self.dependent_type_expression("DO", ExprOperand::Profile(p));
+                    self.out.push('E');
+                }
+            }
+            ExcSpec::NoexceptExpr { expr, .. } if self.dependent_exception(spec) => {
+                self.noexcept_expr(expr);
+            }
+            ExcSpec::Dynamic(list) if self.dependent_exception(spec) => {
+                self.out.push_str("Dw");
+                for &ex in ast.types.type_list_types(list) {
+                    self.ty(ex);
+                }
+                self.out.push('E');
+            }
+            _ if spec.is_nothrow() => {
+                self.out.push_str("Do");
+            }
+            _ => {}
         }
     }
 }
@@ -5424,6 +5879,8 @@ pub fn operator_code(op: OverloadedOperator, arity: usize) -> &'static str {
 /// A subobject designation recovered from a byte offset.
 #[derive(Default)]
 struct LvaluePath {
+    /// Type of the object reached by the designator, including its cv.
+    object_ty: Option<QualType>,
     /// The path has at least one entry.
     nonempty: bool,
     /// One past the end of an array or complete object (`p`).

@@ -446,6 +446,15 @@ impl<'a> Layouter<'a> {
                 }
                 i
             }
+            TypeView::Attributed {
+                kind: kiln_ast::types::TypeAttrKind::Aligned, modified, ..
+            } => {
+                let mut i = self.type_info(modified);
+                if let Some(a) = ast.types.attributed_alignment(q.ty()) {
+                    i.align = u64::from(a).saturating_mul(8);
+                }
+                i
+            }
             TypeView::ExtQual { base, .. } => self.type_info(base),
             TypeView::Function(_) | TypeView::Invalid => Info::DEGENERATE,
             _ => {

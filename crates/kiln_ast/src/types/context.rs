@@ -833,6 +833,17 @@ impl TypeContext {
             .then(|| usize::from(hi - 1))
     }
 
+    /// The alignment (in bytes) carried by a [`TypeAttrKind::Aligned`] node
+    /// (made by [`TypeContext::attributed_aligned`]); `None` for any other node.
+    pub fn attributed_alignment(&self, t: TypeId) -> Option<u32> {
+        let n = self.node(t);
+        let hi = n.aux >> 8;
+        (n.kind() == TypeKind::Attributed
+            && TypeAttrKind::from_u16(n.aux & ATTRIBUTED_KIND_MASK) == TypeAttrKind::Aligned
+            && (1..=32).contains(&hi))
+        .then(|| 1u32 << (hi - 1))
+    }
+
     /// The function prototype of node `t` if it is a `Function` node.
     pub fn proto_of(&self, t: TypeId) -> Option<&FuncProto> {
         let n = self.node(t);
@@ -1613,8 +1624,8 @@ impl TypeContext {
         }
     }
 
-    /// The expression written by the `decltype` (or dependent-bound
-    /// array, or dependent-size vector) type that created the canonical type `canonical`
+    /// The `decltype`, dependent array bound, vector size or `noexcept`
+    /// expression in the spelling that created the canonical type `canonical`
     /// ([`TypeContext::arg_origin`]); else the profile's first
     /// expression in the TU.
     pub fn expr_origin(&self, canonical: TypeId, p: ProfileId) -> Option<ExprId> {

@@ -14,12 +14,14 @@ use kiln_ast::reflect::Reflectee;
 use kiln_ast::types::{ArgView, BuiltinType};
 use kiln_ast::{DeclHead, DeclId, QualType, ReflectionId};
 use kiln_diag::DiagId;
-use kiln_oven::{DefineOp, Dms, MetaCtx, MetaError, MetaOut, Note, OptionsPlan, Oven, info_arg};
+use kiln_oven::{
+    DefineOp, Dms, MetaCtx, MetaError, MetaOut, Note, OptionsPlan, Oven, info_arg, info_value_arg,
+};
 use kiln_source::Loc;
 use kiln_source::fx::FxHashSet;
 use kiln_source::symbol::Symbol;
 
-use super::fail;
+use super::{ConstantReflection, fail};
 use crate::Sema;
 use crate::lookup::LookupKind;
 
@@ -148,7 +150,7 @@ impl Sema<'_, '_> {
         oven: &mut Oven,
     ) -> Result<(), MetaError> {
         *out = match d {
-            DefineOp::DataMemberSpec => MetaOut::Info(self.data_member_spec(args, ctx, oven)?),
+            DefineOp::DataMemberSpec => self.data_member_spec(args, ctx, oven)?.out(),
             DefineOp::IsDataMemberSpec => {
                 let r = info_arg(args, 0)?;
                 let is = matches!(self.ast.reflections.get(r), Reflectee::DataMemberSpec(_));
@@ -219,13 +221,15 @@ impl Sema<'_, '_> {
         args: &[u128],
         ctx: &MetaCtx,
         oven: &mut Oven,
-    ) -> Result<ReflectionId, MetaError> {
+    ) -> Result<ConstantReflection, MetaError> {
         let loc = ctx.loc;
-        let r = info_arg(args, 0)?;
+        let (r, refl_align) = info_value_arg(args, 0)?;
         let addr = *args.get(1).ok_or_else(MetaError::invalid)?;
         let Reflectee::Type(t) = self.ast.reflections.get(r) else {
             return fail(loc, format!("'{}' does not reflect a type", self.reflection_str(r)));
         };
+        let type_align =
+            if refl_align != 0 { refl_align } else { self.reflection_type_alignment(t) };
         let plan = self.dms_plan(oven, loc)?;
         let raw = oven.meta_dms_options(addr, &plan)?;
         let ty = self.ast.types.canonical(t);
@@ -264,7 +268,12 @@ impl Sema<'_, '_> {
             Some(a) => {
                 let reference = self.ast.types.is_reference(ty);
                 if !reference && self.is_complete(ty) {
-                    let natural = self.query_type_size_align_ref(ty).map_or(0, |x| x.1);
+                    let outer_align = kiln_ast::reflect::ReflAlign::outer(type_align);
+                    let natural = if outer_align != 0 {
+                        u64::from(outer_align)
+                    } else {
+                        self.query_type_size_align_ref(ty).map_or(0, |x| x.1)
+                    };
                     if (a as u64) < natural {
                         return fail(
                             loc,
@@ -311,7 +320,8 @@ impl Sema<'_, '_> {
         };
         let annots = self.dms_annotations(oven, raw.annotations, ctx)?;
         let id = oven.dms_intern(Dms { ty, name, alignment, bit_width, nua: raw.nua, annots });
-        Ok(self.intern_reflection(Reflectee::DataMemberSpec(id), loc)?)
+        let id = self.intern_reflection(Reflectee::DataMemberSpec(id), loc)?;
+        Ok(ConstantReflection { id, alignment: type_align })
     }
 
     /// The `annotations` of the options just read (P3394R4; GCC 16.1):
@@ -495,7 +505,7 @@ impl Sema<'_, '_> {
         names: &mut FxHashSet<Symbol>,
         loc: Loc,
     ) -> Result<Dms, MetaError> {
-        let e = oven.meta_range_at(range, i)?;
+        let (e, refl_align) = oven.meta_range_at_value(range, i)?;
         let Reflectee::DataMemberSpec(id) = self.ast.reflections.get(e) else {
             return fail(
                 loc,
@@ -505,7 +515,10 @@ impl Sema<'_, '_> {
                 ),
             );
         };
-        let d = *oven.dms(id).ok_or_else(MetaError::invalid)?;
+        let mut d = *oven.dms(id).ok_or_else(MetaError::invalid)?;
+        if refl_align != 0 {
+            d.ty = self.apply_reflection_alignment(d.ty, refl_align);
+        }
         if !self.ast.types.is_reference(d.ty) {
             if self.meta_undefined_spec(d.ty, None, loc, oven) {
                 self.lend_oven(oven, |s| s.require_complete(d.ty, loc));

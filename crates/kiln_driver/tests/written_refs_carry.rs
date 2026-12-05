@@ -680,7 +680,8 @@ fn partial_type_occurrences_round_trip_through_pch_and_module_image() {
     let pattern = "\
 template<class...> using Void = void;\n\
 template<class T, int = sizeof(int), class = void> struct P {};\n\
-template<class T> struct P<T, sizeof(typename T::X), Void<typename T::X>> {\n\
+#define PASS(arg) arg\n\
+template<class T> struct P<T, sizeof(typename T::X), Void<PASS(typename T::X)>> {\n\
 \x20 using Result = typename T::X;\n\
 };\n";
     let use_pattern = "\
@@ -701,9 +702,9 @@ static_assert(__is_same(P<S>::Result, int));\n";
     };
     let keyed_lines = |out: &Out, source: &str| {
         assert!(!out.stdout.lines().any(|l| l.starts_with("spec-miss")), "{}", out.stdout);
-        let key = format!("key=partial:P@{source}:5:26<S, 4, void>");
+        let key = format!("key=partial:P@{source}:6:26<S, 4, void>");
         let lines: Vec<_> = out.stdout.lines().filter(|l| l.contains(&key)).collect();
-        for (range, line) in ["5:50-5:51", "5:71-5:72"].into_iter().zip(lines.iter().copied()) {
+        for (range, line) in ["6:50-6:51", "6:76-6:77"].into_iter().zip(lines.iter().copied()) {
             let head = format!("{source}:{range}  type  'X' -> S::X@2:18 {key}");
             assert!(line.starts_with(&head), "expected {head}, got {line}");
         }
@@ -4435,5 +4436,177 @@ inline int ex_hdr(int t) {
         .unwrap();
         assert_eq!(res.errors, 0, "bmi keys={keys}: {:?}", res.first_error);
         assert!(res.value.is_some());
+    }
+}
+
+/// WP-4432 + WP-4433: delegated `SubstKind::Alias` keys (from
+/// `EI_t<true, void_t<typename T::X>> *P`) and repeated macro-written NTTP
+/// `PartialMatch` keys (`void_t<MX(typename T::X)> *Q, void_t<MX(typename T::X)> *R`)
+/// round-trip cleanly through both PCH snapshots and C++20 module declaration
+/// images with `unaccounted=0` and dump parity against replay.
+#[test]
+#[allow(clippy::too_many_lines, reason = "tests both PCH and BMI round trips")]
+fn alias_and_default_delegations_and_macro_nttp_round_trip() {
+    let body = "\
+struct S { struct X {}; };
+template <class...> using void_t = void;
+template <bool B, class T = void> struct EI { using type = T; };
+template <bool B, class T = void> using EI_t = typename EI<B, T>::type;
+#define MX(x) x
+template <class T, void *P> struct WAlias { static constexpr int v = 1; };
+template <class T, EI_t<true, void_t<typename T::X>> *P>
+struct WAlias<T, P> { static constexpr int v = 2; };
+template <class T, auto Q, auto R> struct WMac { static constexpr int v = 1; };
+template <class T, void_t<MX(typename T::X)> *Q, void_t<MX(typename T::X)> *R>
+struct WMac<T, Q, R> { static constexpr int v = 2; };
+template <class T, class U = typename T::X> struct Default { using type = U; };
+template <class T, class = void> struct WDefault {};
+template <class T> struct WDefault<T, void_t<typename Default<T>::type>> { static constexpr int v = 2; };
+static_assert(WDefault<S>::v == 2);
+static_assert(WAlias<S, nullptr>::v == 2);
+static_assert(WMac<S, (void *)0, (void *)0>::v == 2);
+";
+
+    // PCH snapshot round-trip.
+    let dir_pch = scratch("wp4432-pch");
+    std::fs::write(dir_pch.join("hdr.h"), body).unwrap();
+    std::fs::write(
+        dir_pch.join("main.cpp"),
+        "int ok = WAlias<S, nullptr>::v + WMac<S, (void *)0, (void *)0>::v;\n",
+    )
+    .unwrap();
+    let made = kiln(
+        &dir_pch,
+        &[
+            "-std=c++20",
+            "-fkiln-written-refs",
+            "-fkiln-written-ref-keys",
+            "-x",
+            "c++-header",
+            "hdr.h",
+            "-o",
+            "hdr.pch",
+        ],
+    );
+    assert_eq!(made.code, 0, "pch build:\n{}", made.stderr);
+    let via_pch = kiln(
+        &dir_pch,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fkiln-written-refs",
+            "-fkiln-written-ref-keys",
+            "-fkiln-dump-written-refs",
+            "-include-pch",
+            "hdr.pch",
+            "main.cpp",
+        ],
+    );
+    assert_eq!(via_pch.code, 0, "pch consume:\n{}", via_pch.stderr);
+    let via_inc = kiln(
+        &dir_pch,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fkiln-written-refs",
+            "-fkiln-written-ref-keys",
+            "-fkiln-dump-written-refs",
+            "-include",
+            "hdr.h",
+            "main.cpp",
+        ],
+    );
+    assert_eq!(via_inc.code, 0, "inc consume:\n{}", via_inc.stderr);
+    assert_eq!(via_pch.stdout, via_inc.stdout, "PCH vs -include dump parity");
+    assert!(
+        via_pch.stdout.contains("key=alias:EI_t@")
+            && via_pch.stdout.contains("key=default:Default@")
+            && via_pch.stdout.contains("key=partial:WAlias@")
+            && via_pch.stdout.contains("key=partial:WMac@"),
+        "expected Alias, DefaultArg and PartialMatch keys in PCH dump:\n{}",
+        via_pch.stdout
+    );
+    for line in
+        via_pch.stdout.lines().filter(|l| l.starts_with("keys ") && l.contains("unaccounted="))
+    {
+        assert!(
+            line.contains("unaccounted=0"),
+            "non-zero unaccounted in PCH:\n{line}\n{}",
+            via_pch.stdout
+        );
+    }
+
+    // BMI image round-trip.
+    let dir_bmi = scratch("wp4432-bmi");
+    std::fs::write(
+        dir_bmi.join("wp4432_mod.cppm"),
+        format!("export module wp4432_mod;\nexport {{\n{body}\n}}\n"),
+    )
+    .unwrap();
+    std::fs::write(
+        dir_bmi.join("main.cpp"),
+        "import wp4432_mod;\nint ok = WAlias<S, nullptr>::v + WMac<S, (void *)0, (void *)0>::v;\n",
+    )
+    .unwrap();
+    let made = kiln(
+        &dir_bmi,
+        &[
+            "-std=c++20",
+            "-fkiln-bmi-image",
+            "--precompile",
+            "-fkiln-written-refs",
+            "-fkiln-written-ref-keys",
+            "-x",
+            "c++-module",
+            "wp4432_mod.cppm",
+            "-o",
+            "wp4432_mod.pcm",
+        ],
+    );
+    assert_eq!(made.code, 0, "bmi build:\n{}", made.stderr);
+    let via_bmi = kiln(
+        &dir_bmi,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fkiln-bmi-image",
+            "-fkiln-written-refs",
+            "-fkiln-written-ref-keys",
+            "-fkiln-dump-written-refs",
+            "-fmodule-file=wp4432_mod=wp4432_mod.pcm",
+            "main.cpp",
+        ],
+    );
+    assert_eq!(via_bmi.code, 0, "bmi consume:\n{}", via_bmi.stderr);
+    let via_replay = kiln(
+        &dir_bmi,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-fkiln-written-refs",
+            "-fkiln-written-ref-keys",
+            "-fkiln-dump-written-refs",
+            "-fmodule-file=wp4432_mod=wp4432_mod.cppm",
+            "main.cpp",
+        ],
+    );
+    assert_eq!(via_replay.code, 0, "bmi replay:\n{}", via_replay.stderr);
+    assert_eq!(via_bmi.stdout, via_replay.stdout, "BMI vs replay dump parity");
+    assert!(
+        via_bmi.stdout.contains("key=alias:EI_t@")
+            && via_bmi.stdout.contains("key=default:Default@")
+            && via_bmi.stdout.contains("key=partial:WAlias@")
+            && via_bmi.stdout.contains("key=partial:WMac@"),
+        "expected Alias, DefaultArg and PartialMatch keys in BMI dump:\n{}",
+        via_bmi.stdout
+    );
+    for line in
+        via_bmi.stdout.lines().filter(|l| l.starts_with("keys ") && l.contains("unaccounted="))
+    {
+        assert!(
+            line.contains("unaccounted=0"),
+            "non-zero unaccounted in BMI:\n{line}\n{}",
+            via_bmi.stdout
+        );
     }
 }

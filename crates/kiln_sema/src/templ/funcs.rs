@@ -894,7 +894,7 @@ impl Sema<'_, '_> {
         let mut matches = Vec::new();
         for &ft in templates {
             if let Ok(s) = self.deduce_decl(ft, None, ty, loc) {
-                let sty = self.ast.decls.get(s).ty().unwrap_or(QualType::ERROR);
+                let sty = self.declared_fn_type(s).unwrap_or(QualType::ERROR);
                 if self.same_ignoring_exc_spec(sty, ty) {
                     matches.push(SpecMatch { spec: s, template: ft });
                 }
@@ -949,7 +949,7 @@ impl Sema<'_, '_> {
             let at = self.loc_of(self.ast.latest(ft));
             match self.deduce_decl(ft, explicit, ty, loc) {
                 Ok(s) => {
-                    let sty = self.ast.decls.get(s).ty().unwrap_or(QualType::ERROR);
+                    let sty = self.declared_fn_type(s).unwrap_or(QualType::ERROR);
                     if self.same_ignoring_exc_spec(sty, ty) {
                         matches.push(SpecMatch { spec: s, template: ft });
                     } else if notes {

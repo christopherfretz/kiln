@@ -1107,6 +1107,14 @@ impl Substituter<'_, '_, '_> {
                     let spelling = self.sema.ast.types.cc_attr_spelling(q.ty());
                     return Ok(self.sema.ast.types.attributed_cc(spelling, e));
                 }
+                if kind == kiln_ast::types::TypeAttrKind::Aligned {
+                    let align = self.sema.ast.types.attributed_alignment(q.ty()).unwrap_or(0);
+                    return Ok(if align != 0 {
+                        self.sema.ast.types.attributed_aligned(e, align)
+                    } else {
+                        e
+                    });
+                }
                 Ok(self.sema.ast.types.attributed(kind, m, e))
             }
             TypeView::Complex(e) => {

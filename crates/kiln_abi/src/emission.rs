@@ -621,6 +621,10 @@ impl<'a> Emit<'a> {
                         .is_some_and(|(_, s)| s.kind == SpecKind::ImplicitInstantiation)
                 }
             }
+            None => {
+                ast.decls.get(first).kind() == DeclKind::CXXRecord
+                    && ast.instantiated_from(first).is_some()
+            }
             _ => false,
         }
     }
@@ -630,10 +634,19 @@ impl<'a> Emit<'a> {
     /// instantiation: walks up through nested instantiated class-scope
     /// explicit specializations (e.g. `O<char>::I<int>::J<double>`) and
     /// implicitly instantiated member classes (`O<char>::Inner`) to the
-    /// governing enclosing specialization (`O<char>`).
+    /// governing enclosing specialization (`O<char>`). Stops at an
+    /// enclosing function: an explicit instantiation of a function
+    /// template or member function does not explicitly instantiate local
+    /// classes or their member functions ([temp.explicit]/10, WP-4439).
     fn enclosing_is_implicit_instantiation(&self, mut ctx: Option<DeclId>) -> bool {
         let ast = self.ast;
         while let Some(c) = ctx {
+            if !matches!(
+                ast.decls.get(c).kind(),
+                DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization
+            ) {
+                break;
+            }
             if let Some((_, s)) = ast.spec_info(c) {
                 if ast.class_scope_specialization_pattern(c).is_some() {
                     if ast.excluded_from_explicit_instantiation(c) {
@@ -915,7 +928,9 @@ impl<'a> Emit<'a> {
         }) || ast.member_spec_info(first).is_some_and(|(_, m)| {
             m.kind != SpecKind::ExplicitSpecialization
                 && !ast.has_written_out_of_class_member_def(first)
-        })
+        }) || (ast.templ_link(first).get().is_none()
+            && ast.decls.get(first).kind() == DeclKind::CXXRecord
+            && ast.instantiated_from(first).is_some())
     }
 
     /// [`Self::class_explicit_inst_kind`] for the vtable and RTTI: a member

@@ -106,8 +106,11 @@ impl Pools {
                         .checked_add(n.extra() as usize)
                         .is_some_and(|e| e <= self.paths.len())
             }
-            kind::REFL => ReflectionId::try_new(n.a)
-                .is_some_and(|id| n.b == 0 || (id != ReflectionId::NULL && n.b.is_power_of_two())),
+            kind::REFL => ReflectionId::try_new(n.a).is_some_and(|id| {
+                n.b == 0
+                    || (id != ReflectionId::NULL
+                        && crate::reflect::ReflAlign::is_valid_nonzero(n.b))
+            }),
             kind::AGG => (n.a as usize) + 1 < self.aggs.len(),
             _ => false,
         }

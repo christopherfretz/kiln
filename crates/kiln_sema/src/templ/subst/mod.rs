@@ -466,20 +466,22 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         // A nested expression (such as sizeof) consumes its own type
         // occurrences. Those proven to belong to the enclosing partial
         // head must also advance that head's cursor.
+        let cmp = |a, b| crate::templ::written::token_cmp(self.sema.diags.sm(), a, b);
         if self.in_partial_head
-            && scope.side == WrittenSide::After
+            && matches!(scope.side, WrittenSide::After | WrittenSide::Expansion { .. })
             && scope.limit.is_valid()
             && saved.is_some_and(|outer| {
-                outer.side == WrittenSide::After
-                    && outer.bound <= scope.bound
-                    && scope.limit <= outer.limit
+                matches!(outer.side, WrittenSide::Expansion { .. })
+                    && outer.limit.is_valid()
+                    && !cmp(outer.bound, scope.bound).is_gt()
+                    && !cmp(scope.limit, outer.limit).is_gt()
             })
         {
             for (&key, &cursor) in &self.written_used.borrow().used {
                 let at = cursor.at;
                 if let WrittenKey::Type(q) = key
-                    && scope.bound <= at
-                    && at <= scope.limit
+                    && !cmp(scope.bound, at).is_gt()
+                    && !cmp(at, scope.limit).is_gt()
                     && self
                         .sema
                         .ast
@@ -488,7 +490,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
                         .is_some()
                 {
                     let prev = used.used.entry(key).or_insert(cursor);
-                    if at > prev.at {
+                    if cmp(at, prev.at).is_gt() {
                         *prev = cursor;
                     }
                 }
@@ -507,7 +509,19 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         scope: crate::templ::written::WrittenScope,
         f: impl FnOnce(&mut Self) -> T,
     ) -> T {
+        use crate::templ::written::WrittenSide;
         if self.leading_occurrences.is_none() {
+            let scope = if self.in_partial_head
+                && scope.side == WrittenSide::After
+                && scope.limit.is_valid()
+            {
+                crate::templ::written::WrittenScope {
+                    side: WrittenSide::Expansion { include_end: true },
+                    ..scope
+                }
+            } else {
+                scope
+            };
             return self.with_written_scope(scope, f);
         }
         let saved = self.written_scope.replace(scope);
@@ -749,7 +763,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
                     && match sc.side {
                         WrittenSide::Before | WrittenSide::Leading(_) => r > sc.bound,
                         WrittenSide::After => r < sc.bound,
-                        WrittenSide::Alignment => false,
+                        WrittenSide::Expansion { .. } => false,
                     }
             }
             None => self.sema.templ.written_locs.get(&key).is_some_and(|v| v.len() > 1),
@@ -834,8 +848,8 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
     fn occurrence(&self, key: WrittenKey, loc: Loc, remember: bool) -> Loc {
         use crate::templ::written::WrittenSide;
         if self.written_scope.is_some_and(|scope| {
-            // Alignment scopes order macro expansions by their token positions.
-            scope.side != WrittenSide::Alignment
+            // Expansion scopes compare positions independently of raw locations.
+            !matches!(scope.side, WrittenSide::Expansion { .. })
                 && scope.anchor == loc
                 && scope.limit.is_valid()
                 && scope.bound > scope.limit
@@ -855,7 +869,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             );
         }
         let Some(sc) = self.written_scope.filter(|sc| {
-            matches!(sc.side, WrittenSide::After | WrittenSide::Alignment)
+            matches!(sc.side, WrittenSide::After | WrittenSide::Expansion { .. })
                 && sc.anchor == loc
                 && matches!(key, WrittenKey::Type(_))
         }) else {
@@ -869,18 +883,29 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         };
         let prev = self.written_used.borrow().used.get(&key).map(|cursor| cursor.at);
         let found = if let Some(p) = prev {
-            let next = crate::templ::written::WrittenScope { bound: p.with_offset(1), ..sc };
-            let l = self.sema.written_loc_in(key, loc, Some(next));
-            if self.in_partial_head
-                && sc.limit.is_valid()
-                && remember
-                && (l < next.bound || l > sc.limit)
-            {
-                self.written_guessed.borrow_mut().insert(loc);
-                return loc;
-            }
+            let l = if matches!(sc.side, WrittenSide::Expansion { .. }) {
+                let l = self.sema.written_loc_in_expansion(key, sc, Some(p));
+                if self.in_partial_head && sc.limit.is_valid() && remember && l == loc {
+                    self.written_guessed.borrow_mut().insert(loc);
+                    return loc;
+                }
+                l
+            } else {
+                let next = crate::templ::written::WrittenScope { bound: p.with_offset(1), ..sc };
+                let l = self.sema.written_loc_in(key, loc, Some(next));
+                if self.in_partial_head
+                    && sc.limit.is_valid()
+                    && remember
+                    && (l < next.bound || l > sc.limit)
+                {
+                    self.written_guessed.borrow_mut().insert(loc);
+                    return loc;
+                }
+                l
+            };
             // None after the previous one: it stays.
-            let advances = if sc.side == WrittenSide::Alignment { l != loc } else { l > p };
+            let advances =
+                if matches!(sc.side, WrittenSide::Expansion { .. }) { l != loc } else { l > p };
             let l = if advances { l } else { p };
             self.unguess(l);
             l

@@ -320,6 +320,10 @@ pub enum MetaOut {
     /// A `vector<info>` (`materialize::Shape::Vector`) of the first `n`
     /// reflections the bridge wrote to [`crate::Oven::meta_infos`].
     Infos(u32),
+    /// A `vector<info>` (`materialize::Shape::Vector`) of the first `n`
+    /// encoded `info` values (carrying per-value alignment) the bridge wrote
+    /// to [`crate::Oven::meta_info_values`].
+    InfoValues(u32),
 }
 
 /// Why an intrinsic failed.

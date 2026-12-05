@@ -713,6 +713,26 @@ impl Sema<'_, '_> {
         self.act_on_start_this_scope(true, quals)
     }
 
+    /// Starts the replay of a delayed *noexcept-specifier*. The parameter
+    /// and complete-class scopes stay open for lookup. Set up `this`
+    /// there, then enter the function's declaration context so its
+    /// exception specifier and body share a closure numbering stream.
+    pub fn act_on_start_delayed_noexcept_replay(&mut self, f: DeclId) -> (DeclId, bool) {
+        let this = self.act_on_start_delayed_exception_spec(f);
+        let saved = self.ctx;
+        // A dependent friend can have a type target instead of a function.
+        if self.kind_of(f).is_function() {
+            self.ctx = f;
+        }
+        (saved, this)
+    }
+
+    /// Restores the class context after parsing the member's exception spec.
+    pub fn act_on_end_delayed_noexcept_replay(&mut self, (saved, this): (DeclId, bool)) {
+        self.ctx = saved;
+        self.act_on_end_this_scope(this);
+    }
+
     /// The replayed default member initializer of `field`
     /// ([class.mem.general]/11, spec/sema-class.md §2.7): `this` is usable
     /// and the initializer is its own full-expression. WP-066b (temporaries

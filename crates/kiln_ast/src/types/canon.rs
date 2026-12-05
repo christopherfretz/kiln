@@ -738,7 +738,8 @@ impl TypeContext {
                     && extra_flags == TypeFlags::NONE;
                 (!same).then(|| {
                     let c = Self::uq(ctx.function(cret, &cparams, cinfo, cexc));
-                    if let ExcSpec::NoexceptExpr { expr, value: NoexceptValue::Dependent(_) } = exc
+                    if let ExcSpec::NoexceptExpr { expr, .. } = exc
+                        && matches!(cexc, ExcSpec::DependentNoexcept(_))
                     {
                         ctx.note_expr_origin(c.ty(), expr);
                     }
@@ -1444,6 +1445,32 @@ impl TypeContext {
             self.intern_with(key, flags, |ctx| Some(ctx.canonical(ty)))
         };
         t.into()
+    }
+
+    /// `ty` carrying an alignment override from an aligned-typedef reflection
+    /// (splices and `define_aggregate` fields; WP-4401, WP-4402). Outer
+    /// cv-qualifiers remain on the returned `QualType` so qualifier queries
+    /// and printing see them without desugaring.
+    pub fn attributed_aligned(&mut self, ty: QualType, alignment: u32) -> QualType {
+        if alignment == 0 || !alignment.is_power_of_two() {
+            return ty;
+        }
+        let mut quals = ty.quals();
+        let mut uq = ty.without_quals();
+        if let TypeView::Attributed { kind: TypeAttrKind::Aligned, equivalent, .. } =
+            self.view(uq.ty())
+        {
+            quals |= equivalent.quals();
+            uq = equivalent.without_quals();
+        }
+        let hi = u16::try_from(alignment.trailing_zeros() + 1).unwrap_or(0);
+        let aux = TypeAttrKind::Aligned as u16 | (hi << 8);
+        let t: TypeId = {
+            let flags = self.qflags(uq);
+            let key = Key::pair(TypeKind::Attributed, aux, raw(uq), raw(uq));
+            self.intern_with(key, flags, |ctx| Some(ctx.canonical(uq)))
+        };
+        QualType::new(t, quals.bits())
     }
 
     /// `typename [: expr :]` (P2996, M6). `designated` is the reflected

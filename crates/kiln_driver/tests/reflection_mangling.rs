@@ -804,6 +804,761 @@ fn gcc_constant_array_and_string_link() {
     }
 }
 
+const ALIGNED_AGGREGATE_GCC_LINK: &str = r#"#include <cstddef>
+#include <meta>
+
+using namespace std::meta;
+typedef int A8 __attribute__((aligned(16)));
+extern A8 gx;
+
+struct Injected;
+consteval {
+  define_aggregate(^^Injected, {
+      data_member_spec(^^char, {.name = "c"}),
+      data_member_spec(^^const A8, {.name = "a"}),
+      data_member_spec(^^decltype(gx), {.name = "b"}),
+      data_member_spec(remove_pointer(^^A8*), {.name = "d"}),
+  });
+}
+
+struct Spliced {
+  char c;
+  typename [: ^^const A8 :] a;
+  typename [: remove_pointer(^^A8*) :] d;
+};
+
+struct LayoutInfo {
+  std::size_t sz_inj, al_inj, off_a, off_b, off_d;
+  std::size_t sz_spl, al_spl, off_spl_a, off_spl_d;
+};
+
+LayoutInfo kiln_layout();
+Injected kiln_make(char c, int a, int b, int d);
+int kiln_read(const Injected& x, const Spliced& y);
+
+#ifdef KILN_TU
+LayoutInfo kiln_layout() {
+  return {
+      sizeof(Injected), alignof(Injected), offsetof(Injected, a), offsetof(Injected, b),
+      offsetof(Injected, d),
+      sizeof(Spliced), alignof(Spliced), offsetof(Spliced, a), offsetof(Spliced, d),
+  };
+}
+Injected kiln_make(char c, int a, int b, int d) { return {c, a, b, d}; }
+int kiln_read(const Injected& x, const Spliced& y) {
+  return int(x.c) + x.a * 10 + x.b * 100 + x.d * 1000 + int(y.c) + y.a * 10000 + y.d * 100000;
+}
+#else
+int main() {
+  LayoutInfo k = kiln_layout();
+  if (k.sz_inj != sizeof(Injected) || k.al_inj != alignof(Injected) ||
+      k.off_a != offsetof(Injected, a) || k.off_b != offsetof(Injected, b) ||
+      k.off_d != offsetof(Injected, d)) {
+    return 1;
+  }
+  if (k.sz_spl != sizeof(Spliced) || k.al_spl != alignof(Spliced) ||
+      k.off_spl_a != offsetof(Spliced, a) || k.off_spl_d != offsetof(Spliced, d)) {
+    return 2;
+  }
+  Injected v = kiln_make(3, 4, 5, 6);
+  if (v.c != 3 || v.a != 4 || v.b != 5 || v.d != 6) return 3;
+  Spliced s{7, 8, 9};
+  if (kiln_read(v, s) != 3 + 40 + 500 + 6000 + 7 + 80000 + 900000) return 4;
+  return 0;
+}
+#endif
+"#;
+
+/// WP-4401 + WP-4402: a kiln TU defining layout-dependent functions over a
+/// `define_aggregate` struct and a type-spliced struct containing GNU aligned
+/// typedefs (including `remove_pointer(^^A8*)`) links cleanly against a g++-16
+/// caller TU and agrees on size, alignment, field offsets, by-value return,
+/// and by-reference field reads.
+#[test]
+fn gcc_define_aggregate_aligned_typedef_link() {
+    let Some(gcc) = std::env::var_os("KILN_GCC").filter(|g| !g.is_empty()) else {
+        eprintln!("skipping: KILN_GCC is not set");
+        return;
+    };
+    let Some(toolchain) = gcc_toolchain_of(Path::new(&gcc)) else {
+        eprintln!("skipping: cannot derive --gcc-toolchain from KILN_GCC={gcc:?}");
+        return;
+    };
+    let tc_arg = format!("--gcc-toolchain={}", toolchain.display());
+    let d = scratch("aligned-agg-gcc");
+    std::fs::write(d.join("t.cpp"), ALIGNED_AGGREGATE_GCC_LINK).unwrap();
+    run(Command::new(kilnpp())
+        .args(["-std=c++26", "-freflection", &tc_arg, "-DKILN_TU", "-c", "t.cpp", "-o", "k.o"])
+        .current_dir(&d));
+    let gcc_cmd = || {
+        let mut c = Command::new(&gcc);
+        c.args(["-std=c++26", "-freflection"]).current_dir(&d);
+        c
+    };
+    run(gcc_cmd().args(["-c", "t.cpp", "-o", "main.o"]));
+    run(gcc_cmd().args(["main.o", "k.o", "-o", "a.out"]));
+    let st = Command::new(d.join("a.out")).status().unwrap();
+    assert!(st.success(), "cross-compiler link+run failed: {st:?}");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+const ALIGNED_DMS_MODULE_IFACE: &str = r#"
+module;
+#include <meta>
+export module aligned_dms_mod;
+
+typedef int A8 __attribute__((aligned(16)));
+typedef A8* APtrA8 __attribute__((aligned(32)));
+
+export constexpr std::meta::info d_a8 = std::meta::data_member_spec(^^A8, {.name = "a"});
+export constexpr std::meta::info d_remptr =
+    std::meta::data_member_spec(std::meta::remove_pointer(^^A8*), {.name = "b"});
+export constexpr std::meta::info d_aptra8 = std::meta::data_member_spec(^^APtrA8, {.name = "p"});
+"#;
+
+const ALIGNED_DMS_MODULE_USE: &str = r#"
+#include <cstddef>
+#include <cstdio>
+#include <meta>
+import aligned_dms_mod;
+
+struct Out;
+consteval {
+  std::meta::define_aggregate(^^Out, {
+      std::meta::data_member_spec(^^char, {.name = "c"}),
+      d_a8,
+      d_remptr,
+      d_aptra8,
+  });
+}
+
+int main() {
+  std::printf("%zu %zu %zu %zu %zu\n",
+              sizeof(Out), alignof(Out),
+              offsetof(Out, a), offsetof(Out, b), offsetof(Out, p));
+  return 0;
+}
+"#;
+
+const ALIGNED_DMS_GCC_REF: &str = r#"
+#include <cstddef>
+#include <cstdio>
+#include <meta>
+
+typedef int A8 __attribute__((aligned(16)));
+typedef A8* APtrA8 __attribute__((aligned(32)));
+
+constexpr std::meta::info d_a8 = std::meta::data_member_spec(^^A8, {.name = "a"});
+constexpr std::meta::info d_remptr =
+    std::meta::data_member_spec(std::meta::remove_pointer(^^A8*), {.name = "b"});
+constexpr std::meta::info d_aptra8 = std::meta::data_member_spec(^^APtrA8, {.name = "p"});
+
+struct Out;
+consteval {
+  std::meta::define_aggregate(^^Out, {
+      std::meta::data_member_spec(^^char, {.name = "c"}),
+      d_a8,
+      d_remptr,
+      d_aptra8,
+  });
+}
+
+int main() {
+  std::printf("%zu %zu %zu %zu %zu\n",
+              sizeof(Out), alignof(Out),
+              offsetof(Out, a), offsetof(Out, b), offsetof(Out, p));
+  return 0;
+}
+"#;
+
+/// WP-4401 + WP-4402: exporting `data_member_spec` of GNU aligned typedefs in
+/// both `--bmi-kind 1` and `--bmi-kind 2` builds cleanly, compiles the `.pcm`
+/// with `kiln -c m.pcm`, and produces the same `define_aggregate` layout
+/// (`sizeof`, `alignof`, `offsetof`) as `g++-16`.
+#[test]
+fn gcc_module_carried_aligned_dms_kind1_and_kind2() {
+    let Some(gcc) = std::env::var_os("KILN_GCC").filter(|g| !g.is_empty()) else {
+        eprintln!("skipping: KILN_GCC is not set");
+        return;
+    };
+    let Some(toolchain) = gcc_toolchain_of(Path::new(&gcc)) else {
+        eprintln!("skipping: cannot derive --gcc-toolchain from KILN_GCC={gcc:?}");
+        return;
+    };
+    let tc_arg = format!("--gcc-toolchain={}", toolchain.display());
+    let d = scratch("aligned-dms-mod");
+    std::fs::write(d.join("m.cppm"), ALIGNED_DMS_MODULE_IFACE).unwrap();
+    std::fs::write(d.join("use.cpp"), ALIGNED_DMS_MODULE_USE).unwrap();
+    std::fs::write(d.join("ref.cpp"), ALIGNED_DMS_GCC_REF).unwrap();
+
+    // GCC 16.1 reference output (single TU; GCC 16.1 does not serialize
+    // data_member_spec across -fmodules CMIs).
+    run(Command::new(&gcc)
+        .args(["-std=c++26", "-freflection", "ref.cpp", "-o", "gcc_out"])
+        .current_dir(&d));
+    let gcc_out = Command::new(d.join("gcc_out")).output().unwrap();
+    assert!(gcc_out.status.success());
+    let expected = String::from_utf8(gcc_out.stdout).unwrap();
+    assert_eq!(expected.trim(), "96 32 16 32 64");
+
+    for kind in ["1", "2"] {
+        let pcm = format!("m_k{kind}.pcm");
+        let mo = format!("m_k{kind}.o");
+        let uo = format!("use_k{kind}.o");
+        let exe = format!("kiln_k{kind}");
+        run(Command::new(kilnpp())
+            .args([
+                "-std=c++26",
+                "-freflection",
+                &tc_arg,
+                &format!("-fkiln-bmi-kind={kind}"),
+                "--precompile",
+                "m.cppm",
+                "-o",
+                &pcm,
+            ])
+            .current_dir(&d));
+        // Compiling the `.pcm` directly exercises carried-constant decoding on
+        // the module file itself (`kiln -c m.pcm`).
+        run(Command::new(kilnpp())
+            .args(["-std=c++26", "-freflection", &tc_arg, "-c", &pcm, "-o", &mo])
+            .current_dir(&d));
+        run(Command::new(kilnpp())
+            .args([
+                "-std=c++26",
+                "-freflection",
+                &tc_arg,
+                &format!("-fmodule-file=aligned_dms_mod={pcm}"),
+                "-c",
+                "use.cpp",
+                "-o",
+                &uo,
+            ])
+            .current_dir(&d));
+        run(Command::new(&gcc).args([&uo, &mo, "-o", &exe]).current_dir(&d));
+        let k_out = Command::new(d.join(&exe)).output().unwrap();
+        assert!(k_out.status.success(), "kiln kind-{kind} binary failed");
+        assert_eq!(
+            String::from_utf8(k_out.stdout).unwrap(),
+            expected,
+            "kiln kind-{kind} layout diverged from g++-16"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+const POINTER_NTTP_DEFINE_STATIC_GCC_LINK: &str = r#"#include <array>
+#include <meta>
+
+struct Pair {
+  int a;
+  char b;
+};
+
+struct WrapPtr {
+  const char* p;
+};
+
+constexpr std::array<int, 3> arr_i = {1, -2, 300};
+constexpr std::array<Pair, 2> arr_p = {Pair{1, 'a'}, Pair{-5, 'z'}};
+constexpr int a2d[2][2] = {{1, 2}, {3, 4}};
+constexpr char str[] = "ab";
+struct Base { int x; };
+struct Derived : Base { int y; };
+struct WithUnion { union { int u; long v; }; };
+struct WithStruct { struct { int s1; int s2; }; };
+constexpr Derived derived[] = {{1, 2}, {3, 4}};
+constexpr WithUnion unions[] = {{.u = 5}, {.v = 6}};
+constexpr WithStruct structs[] = {{7, 8}, {9, 10}};
+struct L : Base {};
+struct R : Base {};
+struct Diamond : L, R {};
+constexpr Diamond repeated[] = {{{{13}}, {{14}}}};
+struct Other { int z; };
+struct Both : Base, Other {};
+constexpr Both twice[] = {{{1}, {2}}, {{3}, {4}}};
+
+struct WholePointer { const int (*p)[3]; };
+constexpr auto entire_int = &[:std::meta::reflect_constant_array(arr_i):];
+constexpr auto entire_str = &[:std::meta::reflect_constant_array(str):];
+
+template <const char* S>
+struct XC {
+  static int check();
+};
+template <const int* P>
+struct XI {
+  static int check();
+};
+template <const Pair* P>
+struct XP {
+  static int check();
+};
+template <const int (*P)[2]>
+struct X2D {
+  static int check();
+};
+template <WrapPtr W>
+struct XW {
+  static int check();
+};
+template <auto P>
+struct XM {
+  static int check();
+};
+template <const int (*P)[3]> struct XA { static int check(); };
+template <const char (*P)[3]> struct XS { static int check(); };
+template <WholePointer W> struct XAW { static int check(); };
+template <auto P> struct XBase { static int check(); };
+
+#ifdef DEF_TU
+template <const char* S>
+int XC<S>::check() {
+  return S[0] == '\0' ? 0 : (unsigned char)S[0] + (unsigned char)S[1];
+}
+template <const int* P>
+int XI<P>::check() {
+  return P[0] + P[1] + P[2];
+}
+template <const Pair* P>
+int XP<P>::check() {
+  return P[0].a + P[0].b + P[1].a + P[1].b;
+}
+template <const int (*P)[2]>
+int X2D<P>::check() {
+  return P[0][0] + P[0][1] + P[1][0] + P[1][1];
+}
+template <WrapPtr W>
+int XW<W>::check() {
+  return (unsigned char)W.p[0] + (unsigned char)W.p[1];
+}
+template <auto P>
+int XM<P>::check() {
+  return *P;
+}
+template <const int (*P)[3]> int XA<P>::check() { return (*P)[2]; }
+template <const char (*P)[3]> int XS<P>::check() { return (*P)[1]; }
+template <WholePointer W> int XAW<W>::check() { return (*W.p)[0]; }
+template <auto P> int XBase<P>::check() { return sizeof(*P); }
+
+template struct XC<std::define_static_string("ab")>;
+template struct XC<std::define_static_string("")>;
+template struct XC<std::define_static_string("\xff\x80")>;
+template struct XI<std::define_static_array(arr_i).data()>;
+template struct XP<std::define_static_array(arr_p).data()>;
+template struct X2D<std::define_static_array(a2d).data()>;
+template struct XW<WrapPtr{std::define_static_string("ab")}>;
+template struct XM<&std::define_static_array(derived)[1].x>;
+template struct XM<&std::define_static_array(unions)[0].u>;
+template struct XM<&std::define_static_array(unions)[1].v>;
+template struct XM<&std::define_static_array(structs)[1].s2>;
+template struct XM<&std::define_static_array(repeated)[0].L::x>;
+template struct XM<&std::define_static_array(repeated)[0].R::x>;
+template struct XA<entire_int>;
+template struct XS<entire_str>;
+template struct XAW<WholePointer{entire_int}>;
+template struct XBase<static_cast<const Other*>(&std::define_static_array(twice)[1])>;
+#else
+extern template struct XC<std::define_static_string("ab")>;
+extern template struct XC<std::define_static_string("")>;
+extern template struct XC<std::define_static_string("\xff\x80")>;
+extern template struct XI<std::define_static_array(arr_i).data()>;
+extern template struct XP<std::define_static_array(arr_p).data()>;
+extern template struct X2D<std::define_static_array(a2d).data()>;
+extern template struct XW<WrapPtr{std::define_static_string("ab")}>;
+extern template struct XM<&std::define_static_array(derived)[1].x>;
+extern template struct XM<&std::define_static_array(unions)[0].u>;
+extern template struct XM<&std::define_static_array(unions)[1].v>;
+extern template struct XM<&std::define_static_array(structs)[1].s2>;
+extern template struct XM<&std::define_static_array(repeated)[0].L::x>;
+extern template struct XM<&std::define_static_array(repeated)[0].R::x>;
+extern template struct XA<entire_int>;
+extern template struct XS<entire_str>;
+extern template struct XAW<WholePointer{entire_int}>;
+extern template struct XBase<static_cast<const Other*>(&std::define_static_array(twice)[1])>;
+
+int main() {
+  if (XC<std::define_static_string("ab")>::check() != ('a' + 'b')) return 1;
+  if (XC<std::define_static_string("")>::check() != 0) return 2;
+  if (XC<std::define_static_string("\xff\x80")>::check() != (0xff + 0x80)) return 3;
+  if (XI<std::define_static_array(arr_i).data()>::check() != (1 - 2 + 300)) return 4;
+  if (XP<std::define_static_array(arr_p).data()>::check() != (1 + 'a' - 5 + 'z')) return 5;
+  if (X2D<std::define_static_array(a2d).data()>::check() != 10) return 6;
+  if (XW<WrapPtr{std::define_static_string("ab")}>::check() != ('a' + 'b')) return 7;
+  if (XM<&std::define_static_array(derived)[1].x>::check() != 3) return 8;
+  if (XM<&std::define_static_array(unions)[0].u>::check() != 5) return 9;
+  if (XM<&std::define_static_array(unions)[1].v>::check() != 6) return 10;
+  if (XM<&std::define_static_array(structs)[1].s2>::check() != 10) return 11;
+  if (XM<&std::define_static_array(repeated)[0].L::x>::check() != 13) return 12;
+  if (XM<&std::define_static_array(repeated)[0].R::x>::check() != 14) return 13;
+  if (XA<entire_int>::check() != 300) return 14;
+  if (XS<entire_str>::check() != 'b') return 15;
+  if (XAW<WholePointer{entire_int}>::check() != 1) return 16;
+  if (XBase<static_cast<const Other*>(&std::define_static_array(twice)[1])>::check() != sizeof(Other)) return 17;
+  return 0;
+}
+#endif
+"#;
+
+/// WP-4418: pointer NTTPs to `define_static_string` and `define_static_array`
+/// objects (char strings, int arrays, class arrays, 2D arrays, and pointers
+/// wrapped in class NTTPs), including inherited and anonymous aggregate
+/// members, match g++-16 symbol-for-symbol and cross-link+run
+/// in both directions (`kiln` defines / `g++-16` calls, and `g++-16` defines /
+/// `kiln` calls) under default, `-fsigned-char`, and `-funsigned-char`.
+#[test]
+fn gcc_pointer_nttp_define_static_link_both_directions() {
+    let Some(gcc) = std::env::var_os("KILN_GCC").filter(|g| !g.is_empty()) else {
+        eprintln!("skipping: KILN_GCC is not set");
+        return;
+    };
+    if !have("nm") {
+        eprintln!("skipping: nm not found");
+        return;
+    }
+    let Some(toolchain) = gcc_toolchain_of(Path::new(&gcc)) else {
+        eprintln!("skipping: cannot derive --gcc-toolchain from KILN_GCC={gcc:?}");
+        return;
+    };
+    let tc_arg = format!("--gcc-toolchain={}", toolchain.display());
+    for (tag, extra) in [
+        ("default", &[][..]),
+        ("signed-char", &["-fsigned-char"][..]),
+        ("unsigned-char", &["-funsigned-char"][..]),
+    ] {
+        let d = scratch(&format!("ptr-nttp-gcc-{tag}"));
+        std::fs::write(d.join("t.cpp"), POINTER_NTTP_DEFINE_STATIC_GCC_LINK).unwrap();
+        let kiln_cmd = || {
+            let mut c = Command::new(kilnpp());
+            c.args(["-std=c++26", "-freflection", &tc_arg]).args(extra).current_dir(&d);
+            c
+        };
+        let gcc_cmd = || {
+            let mut c = Command::new(&gcc);
+            c.args(["-std=c++26", "-freflection"]).args(extra).current_dir(&d);
+            c
+        };
+
+        run(kiln_cmd().args(["-DDEF_TU", "-c", "t.cpp", "-o", "k_def.o"]));
+        run(gcc_cmd().args(["-DDEF_TU", "-c", "t.cpp", "-o", "g_def.o"]));
+        run(kiln_cmd().args(["-c", "t.cpp", "-o", "k_call.o"]));
+        run(gcc_cmd().args(["-c", "t.cpp", "-o", "g_call.o"]));
+
+        // Exact symbol equality on every defined specialization.
+        let defs = |obj| -> BTreeSet<String> {
+            nm(&d, obj)
+                .into_iter()
+                .filter(|(n, kind)| kind == "W" && n.starts_with("_ZN") && n.ends_with("5checkEv"))
+                .map(|(n, _)| n)
+                .collect()
+        };
+        let (k, g) = (defs("k_def.o"), defs("g_def.o"));
+        assert_eq!(k.len(), 17, "{tag}: expected 17 check() specializations: {k:?}");
+        assert_eq!(k, g, "{tag}: WP-4418 pointer-NTTP symbol mismatch vs g++-16");
+
+        // Direction 1: kiln defines, g++-16 calls.
+        run(gcc_cmd().args(["g_call.o", "k_def.o", "-o", "dir1.out"]));
+        let st1 = Command::new(d.join("dir1.out")).status().unwrap();
+        assert!(st1.success(), "{tag}: dir1 (kiln def + gcc call) failed: {st1:?}");
+
+        // Direction 2: g++-16 defines, kiln calls.
+        run(gcc_cmd().args(["k_call.o", "g_def.o", "-o", "dir2.out"]));
+        let st2 = Command::new(d.join("dir2.out")).status().unwrap();
+        assert!(st2.success(), "{tag}: dir2 (gcc def + kiln call) failed: {st2:?}");
+
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}
+
+/// The whole-array address and array decay share storage. Their pointer
+/// types select different specializations, as do two inherited fields of
+/// the same name in different base subobjects.
+#[test]
+fn frozen_pointer_nttps_keep_distinct_specializations() {
+    let d = scratch("frozen-pointer-identity");
+    std::fs::write(
+        d.join("t.cpp"),
+        r#"#include "kiln_meta.h"
+constexpr int values[] = {7, 8};
+constexpr auto element = std::define_static_array(values).data();
+constexpr auto array = &[:std::meta::reflect_constant_array(values):];
+constexpr auto object = std::define_static_object(values);
+static_assert(array == object);
+static_assert(static_cast<const void*>(element) == static_cast<const void*>(array));
+template<auto P> int size() { return sizeof(*P); }
+
+struct Left { int x; };
+struct Right { int x; };
+struct Both : Left, Right {};
+constexpr Both members[] = {{{3}, {5}}};
+constexpr auto frozen = std::define_static_array(members).data();
+template<auto P> int read() { return *P; }
+constexpr Both more_members[] = {{{3}, {5}}, {{7}, {9}}};
+constexpr auto both = std::define_static_array(more_members).data();
+
+template<std::meta::info R> int pointer_kind() {
+  if constexpr (std::meta::type_of(R) == ^^const void*) return 2;
+  else return 1;
+}
+template<auto P> bool both_pointer_kinds() {
+  using std::meta::reflect_constant;
+  return pointer_kind<reflect_constant(P)>() == 1
+      && pointer_kind<reflect_constant(static_cast<const void*>(P))>() == 2;
+}
+template<class T> constexpr int cv_kind = 0;
+template<class T> constexpr int cv_kind<const T*> = 1;
+template<class T> constexpr int cv_kind<const volatile T*> = 3;
+template<auto P> int deduced_cv_kind() { return cv_kind<decltype(P)>; }
+template<std::meta::info R> int reflected_cv_kind() {
+  return cv_kind<typename [:std::meta::type_of(R):]>;
+}
+template<auto P, class T> bool all_pointer_cv_kinds(const T*) {
+  using std::meta::reflect_constant;
+  constexpr auto volatile_p = static_cast<const volatile T*>(P);
+  constexpr auto mutable_p = const_cast<T*>(P);
+  return deduced_cv_kind<P>() == 1
+      && deduced_cv_kind<volatile_p>() == 3
+      && deduced_cv_kind<mutable_p>() == 0
+      && reflected_cv_kind<reflect_constant(P)>() == 1
+      && reflected_cv_kind<reflect_constant(volatile_p)>() == 3
+      && reflected_cv_kind<reflect_constant(mutable_p)>() == 0;
+}
+constexpr char const* str = std::define_static_string("xy");
+
+struct Pair { int x, y; };
+constexpr Pair pairs[] = {{1, 2}, {3, 4}};
+constexpr const Pair *pair = std::define_static_array(pairs).data();
+
+int main() {
+  if (size<element>() != sizeof(int)) return 1;
+  if (size<array>() != sizeof(values) || size<object>() != sizeof(values)) return 2;
+  if (read<&frozen->Left::x>() != 3) return 3;
+  if (read<&frozen->Right::x>() != 5) return 4;
+  if (size<&both[1]>() != sizeof(Both)) return 5;
+  if (size<static_cast<const Right*>(&both[1])>() != sizeof(Right)) return 6;
+  if (!both_pointer_kinds<element>() || !both_pointer_kinds<element + 1>()) return 7;
+  if (!both_pointer_kinds<&pair->y>() || !both_pointer_kinds<&pair[1].x>()) return 8;
+  if (!both_pointer_kinds<str>() || !both_pointer_kinds<str + 1>()) return 9;
+  if (!both_pointer_kinds<array>()) return 10;
+  if (!all_pointer_cv_kinds<element>(element)) return 11;
+  if (!all_pointer_cv_kinds<element + 1>(element)) return 12;
+  if (!all_pointer_cv_kinds<&pair->y>(&pair->y)) return 13;
+  if (!all_pointer_cv_kinds<static_cast<const Right*>(&both[1])>(
+          static_cast<const Right*>(&both[1]))) return 14;
+  if (!all_pointer_cv_kinds<str>(str) || !all_pointer_cv_kinds<str + 1>(str)) return 15;
+}
+"#,
+    )
+    .unwrap();
+    for mode in ["gcc", "kiln"] {
+        let flag = format!("-fkiln-reflection-mangling={mode}");
+        for char_mode in ["-fsigned-char", "-funsigned-char"] {
+            kiln(&d, &[&flag, char_mode, "t.cpp", "-o", "t.out"]);
+            run(&mut Command::new(d.join("t.out")));
+        }
+    }
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+const ZTA_UNION_BITFIELD_GCC_COMPAT: &str = r"#include <meta>
+
+using MyChar = char;
+typedef int MyInt;
+enum E : int { EA = 1, EB = 2 };
+enum class EC : unsigned short { X = 3 };
+
+union U4 { char s[4]; int x; };
+union U4_2 { int x; char s[4]; };
+union USC { int x; signed char s[2]; };
+union UUC { int x; unsigned char s[2]; };
+union UC8 { int x; char8_t s[2]; };
+union UTd { int x; MyChar s[2]; };
+struct Inner { char s[4]; };
+union UWrap { int x; Inner in; };
+struct WrapU4 { U4 u; };
+
+struct BF1 {
+  int i1 : 1;
+  int i3 : 3;
+  int i8 : 8;
+  int i9 : 9;
+  int i16 : 16;
+  int i17 : 17;
+  int i32 : 32;
+};
+struct BF2 {
+  unsigned u1 : 1;
+  unsigned u5 : 5;
+  unsigned u8 : 8;
+  unsigned u9 : 9;
+  unsigned u16 : 16;
+  unsigned u17 : 17;
+  unsigned u32 : 32;
+};
+struct BF3 {
+  long l3 : 3;
+  long l32 : 32;
+  long l33 : 33;
+  long l64 : 64;
+  long long ll3 : 3;
+  long long ll33 : 33;
+  long long ll64 : 64;
+  unsigned long long ull33 : 33;
+  unsigned long long ull64 : 64;
+};
+struct BF4 {
+  signed char sc3 : 3;
+  unsigned char uc5 : 5;
+  char c3 : 3;
+  char c8 : 8;
+  short s3 : 3;
+  short s9 : 9;
+  unsigned short us5 : 5;
+  unsigned short us9 : 9;
+  bool b1 : 1;
+  bool b4 : 4;
+  E e3 : 3;
+  E e32 : 32;
+  EC ec3 : 3;
+  EC ec16 : 16;
+  MyInt mi3 : 3;
+  bool b9 : 9;
+};
+
+// Top-level non-NUL char arrays & typedef'd element types.
+constexpr char top_nonul[2] = {'a', 'b'};
+constexpr char top_mid_nul[3] = {'a', 0, 'b'};
+constexpr char top_neg_nonul[2] = {(char)-1, (char)-2};
+constexpr signed char top_sc_nonul[2] = {-1, -2};
+constexpr unsigned char top_uc_nonul[2] = {200, 201};
+constexpr char8_t top_c8_nonul[2] = {u8'a', u8'b'};
+constexpr MyChar top_td_nul[3] = {'x', 'y', 0};
+constexpr MyChar top_td_nonul[2] = {'a', 'b'};
+
+// Union member char arrays (NUL-terminated, non-NUL, all-zero, wrapped).
+constexpr U4 u4_brace_nul[1] = {{.s = {'a', 'b', 0, 0}}};
+constexpr U4 u4_brace_nonul[1] = {{.s = {'a', 'b', 'c', 'd'}}};
+constexpr U4_2 u4_2_zero[1] = {{.s = {}}};
+constexpr USC usc_nul[1] = {{.s = {-1, 0}}};
+constexpr USC usc_nonul[1] = {{.s = {-1, -2}}};
+constexpr UUC uuc_nonul[1] = {{.s = {200, 201}}};
+constexpr UC8 uc8_nonul[1] = {{.s = {u8'a', u8'b'}}};
+constexpr UTd utd_nul[1] = {{.s = {'a', 0}}};
+constexpr UTd utd_nonul[1] = {{.s = {'a', 'b'}}};
+constexpr UWrap uwrap_brace[1] = {{.in = {{'a', 'b', 0, 0}}}};
+constexpr WrapU4 wrap_u4_nul[1] = {{U4{.s = {'a', 'b', 0, 0}}}};
+
+// Bit-field structs.
+constexpr BF1 bf1_arr[1] = {{-1, -1, -2, -200, -300, -50000, -1}};
+constexpr BF2 bf2_arr[1] = {{1, 31, 200, 300, 50000, 70000, 1}};
+constexpr BF3 bf3_arr[1] = {{-1, -1, -1, -1, -1, -1, -1, 5000000000ULL, 1}};
+constexpr BF4 bf4_arr[1] = {{-1, 31, 1, 1, -1, -200, 31, 300, true, true, EB, EB, EC::X, EC::X, -1, true}};
+
+template <std::meta::info R>
+int fi() {
+  return 1;
+}
+
+template <const auto* P>
+const void* fp() {
+  return P;
+}
+
+int trigger_all() {
+  int r = fi<std::meta::reflect_constant_array(top_nonul)>()
+        + fi<std::meta::reflect_constant_array(top_mid_nul)>()
+        + fi<std::meta::reflect_constant_array(top_neg_nonul)>()
+        + fi<std::meta::reflect_constant_array(top_sc_nonul)>()
+        + fi<std::meta::reflect_constant_array(top_uc_nonul)>()
+        + fi<std::meta::reflect_constant_array(top_c8_nonul)>()
+        + fi<std::meta::reflect_constant_array(top_td_nul)>()
+        + fi<std::meta::reflect_constant_array(top_td_nonul)>()
+        + fi<std::meta::reflect_constant_array(u4_brace_nul)>()
+        + fi<std::meta::reflect_constant_array(u4_brace_nonul)>()
+        + fi<std::meta::reflect_constant_array(u4_2_zero)>()
+        + fi<std::meta::reflect_constant_array(usc_nul)>()
+        + fi<std::meta::reflect_constant_array(usc_nonul)>()
+        + fi<std::meta::reflect_constant_array(uuc_nonul)>()
+        + fi<std::meta::reflect_constant_array(uc8_nonul)>()
+        + fi<std::meta::reflect_constant_array(utd_nul)>()
+        + fi<std::meta::reflect_constant_array(utd_nonul)>()
+        + fi<std::meta::reflect_constant_array(uwrap_brace)>()
+        + fi<std::meta::reflect_constant_array(wrap_u4_nul)>()
+        + fi<std::meta::reflect_constant_array(bf1_arr)>()
+        + fi<std::meta::reflect_constant_array(bf2_arr)>()
+        + fi<std::meta::reflect_constant_array(bf3_arr)>()
+        + fi<std::meta::reflect_constant_array(bf4_arr)>();
+  const void* ps[] = {
+      fp<std::define_static_array(top_nonul).data()>(),
+      fp<std::define_static_array(top_td_nul).data()>(),
+      fp<std::define_static_array(top_td_nonul).data()>(),
+      fp<std::define_static_array(u4_brace_nul).data()>(),
+      fp<std::define_static_array(bf1_arr).data()>(),
+      fp<std::define_static_array(bf2_arr).data()>(),
+  };
+  return r + (ps[0] != nullptr);
+}
+";
+
+/// WP-4417: symbol-exact checks against g++-16 for `_ZTA` frozen constant
+/// objects covering (1) union member char arrays (NUL-terminated and non-NUL,
+/// with GCC's inner `tl` wrapper), (2) narrowed bit-field literal types
+/// (`int:3` -> `Lan1E`, `unsigned:5` -> `Lh31E`, etc.), (3) top-level char
+/// arrays not ending in NUL, and (4) typedef'd element types, under default,
+/// `-fsigned-char`, and `-funsigned-char`.
+#[test]
+fn gcc_zta_union_char_array_and_bitfield_symbols() {
+    let Some(gcc) = std::env::var_os("KILN_GCC").filter(|g| !g.is_empty()) else {
+        eprintln!("skipping: KILN_GCC is not set");
+        return;
+    };
+    if !have("nm") {
+        eprintln!("skipping: nm not found");
+        return;
+    }
+    let Some(toolchain) = gcc_toolchain_of(Path::new(&gcc)) else {
+        eprintln!("skipping: cannot derive --gcc-toolchain from KILN_GCC={gcc:?}");
+        return;
+    };
+    let tc_arg = format!("--gcc-toolchain={}", toolchain.display());
+    for (tag, extra) in [
+        ("default", &[][..]),
+        ("signed-char", &["-fsigned-char"][..]),
+        ("unsigned-char", &["-funsigned-char"][..]),
+    ] {
+        let d = scratch(&format!("zta-4417-gcc-{tag}"));
+        std::fs::write(d.join("t.cpp"), ZTA_UNION_BITFIELD_GCC_COMPAT).unwrap();
+        run(Command::new(kilnpp())
+            .args(["-std=c++26", "-freflection", &tc_arg])
+            .args(extra)
+            .args(["-c", "t.cpp", "-o", "k.o"])
+            .current_dir(&d));
+        run(Command::new(&gcc)
+            .args(["-std=c++26", "-freflection"])
+            .args(extra)
+            .args(["-c", "t.cpp", "-o", "g.o"])
+            .current_dir(&d));
+        let syms = |obj| -> BTreeSet<String> {
+            nm(&d, obj)
+                .into_iter()
+                .filter(|(n, kind)| {
+                    (kind == "W" || kind == "V")
+                        && (n.starts_with("_Z2fiILDm")
+                            || n.starts_with("_Z2fpITnPKDaX")
+                            || n.starts_with("_ZTA"))
+                })
+                .map(|(n, _)| n)
+                .collect()
+        };
+        let (k, g) = (syms("k.o"), syms("g.o"));
+        // 22 distinct fi<> + 5 distinct fp<> + 5 distinct _ZTA globals
+        // (`top_nonul` and `top_td_nonul` share one symbol).
+        assert_eq!(k.len(), 32, "{tag}: expected 22 fi<> + 5 fp<> + 5 _ZTA globals: {k:?}");
+        assert_eq!(k, g, "{tag}: WP-4417 symbol mismatch vs g++-16");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}
+
 /// Derives `--gcc-toolchain=` from `gcc -print-search-dirs` (matching
 /// `xtask::oracle::gcc_toolchain_of`, handling wrapper scripts).
 fn gcc_toolchain_of(gcc: &Path) -> Option<PathBuf> {

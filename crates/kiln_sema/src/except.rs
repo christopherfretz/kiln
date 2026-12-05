@@ -1120,7 +1120,12 @@ impl Sema<'_, '_> {
             }
             let r = match what {
                 ExcSource::Noexcept(expr, _) => {
+                    // Clang substitutes the expression in the instantiated
+                    // function's declaration context. Keep the definition's
+                    // lookup scopes, but number its lambdas in `f`.
+                    let saved_ctx = std::mem::replace(&mut sub.sema.ctx, f);
                     let e = sub.expr(expr);
+                    sub.sema.ctx = saved_ctx;
                     let at = sub.sema.ast.exprs.get(expr).loc();
                     let start = sub.sema.begin_loc(expr);
                     e.ok().map(|e| sub.sema.act_on_noexcept_spec(e, at, start))

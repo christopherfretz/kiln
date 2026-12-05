@@ -33,11 +33,146 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   arguments and enum bases. Check relative names in namespace-qualified
   friend suffixes in both the nominated and lexical scopes.
 
+### Fixed (WP-4401, WP-4402)
+
+- Reflection layout and alignment propagation for GNU `__attribute__((aligned(N)))`
+  typedefs (`typedef int A8 __attribute__((aligned(16)));`):
+  - Added `TypeAttrKind::Aligned` (`TypeContext::attributed_aligned` /
+    `attributed_alignment`) so reflection-produced types (splices and
+    `define_aggregate`-injected data members) carry aligned-typedef alignment
+    into `kiln_abi` layout, `kiln_oven` `alignof`, and `kiln_codegen` without
+    introducing a synthetic type alias.
+  - `data_member_spec` now validates explicit `.alignment` against the
+    reflected aligned-typedef alignment (throwing `std::meta::exception` when
+    smaller), preserves reflection-carried alignment on the returned
+    data-member description while keeping canonical `Dms` equality, and
+    `define_aggregate` applies that alignment to injected fields (`sizeof 16 /
+    alignof 16`, and `char` + `A8` `sizeof 32 / alignof 16 / offsetof 16`,
+    matching GCC 16.1).
+  - Propagated GNU aligned-typedef alignment (including multi-level pointer and
+    reference alignments via packed `ReflAlign` encoding) through `type_of`
+    (variables, objects, members, parameters, data-member descriptions),
+    `return_type_of`, `dealias`, unary type transforms (`remove_cv`/`const`/
+    `volatile`, `add_const`/`volatile`/`cv`, `remove_pointer`/`add_pointer`,
+    `remove_reference`/`cvref`, `add_lvalue_reference`/`add_rvalue_reference`,
+    `remove_extent`/`all_extents`, `decay`, and identity `make_signed`/
+    `make_unsigned`), type splices (`typename [: ^^const A8 :]`,
+    `[: remove_pointer(^^A8*) :]`, `[: ^^A8& :]`, transformed reflections),
+    `template_arguments_of`, and `substitute`.
+  - Extended kind-2 BMI carried-constants (`bmi_ast::VERSION` 6 -> 7) so
+    `TAG_ALIGNED_REFLECTION` accepts `DataMemberSpec` reflectees and packed
+    `ReflAlign` words, preventing kind-2 `.pcm` corruption on exported
+    aligned `data_member_spec` constants.
+  - Fixed `alignof(T&)` in `kiln_oven` to preserve referent layout sugar via
+    `Ast::layout_ref_pointee`.
+  - Added GCC 16.1 differential conformance coverage
+    (`tests/conformance/meta.reflection.layout/aligned-typedef-propagation.cpp`),
+    kind-1/kind-2 module conformance coverage
+    (`tests/conformance/module.interface/carried-aligned-dms-run.cpp`),
+    cross-TU `kiln` + `g++-16` ABI and module link-and-run tests
+    (`gcc_define_aggregate_aligned_typedef_link`,
+    `gcc_module_carried_aligned_dms_kind1_and_kind2`), and PCH snapshot restore
+    coverage. PCH snapshot `FORMAT_VERSION` bumped to 251;
+    BMI carried-constants `VERSION` bumped to 7; BMI image format unchanged.
+
+### Fixed (WP-4465)
+
+- Partial-specialization accounts link dependent default template arguments
+  to their own substitution keys. Written-reference dumps identify
+  unaccounted occurrences and delegation targets.
+
+### Fixed (WP-4456)
+
+- Partial-specialization substitution records dependent names supplied by
+  macros, including repeated uses of the same argument, in expansion order.
+
+### Fixed (WP-4432, WP-4433)
+
+- Written-reference substitution keys for partial-specialization NTTP types:
+  - Committed `SubstKind::Alias` keys (with `RootSlot::ty(u)`) in
+    `act_on_alias_template_specialization` when a non-trivial alias template
+    sub-substitution is delegated from an active recording key scope (bypassing
+    `alias_cache` once if the alias was previously cached without a key), so
+    alias delegations inside partial-specialization NTTP types such as
+    `EI_t<true, void_t<typename T::X>> *P` link cleanly (`unaccounted == 0`).
+  - Replaced raw `Loc` ordering in NTTP-type `WrittenScope` (`nttp_written_scope`)
+    with expansion-site ordering (`WrittenSide::Alignment` plus
+    `written_loc_after_alignment`) so every macro-written NTTP-type occurrence
+    (including repeated `void_t<MX(typename T::X)> *Q, void_t<MX(typename T::X)> *R`
+    and repeated occurrences within one NTTP) maps to its own written-reference
+    entry and receives its partial-specialization key.
+  - Extended written-refs unit, PCH/BMI carriage, and conformance coverage. No
+    PCH, BMI capsule, or BMI image format change.
+
 ### Fixed (WP-4435)
 
 - Check qualifier edits in the written scope of declarations, including
   leading types and explicit instantiations after specialization. Accept a
   namespace alias in a shortened qualifier when it names the same namespace.
+
+### Fixed (WP-4439, WP-4440)
+
+- **WP-4439:** Local classes and their member functions inside an explicitly instantiated exported function template (or explicitly instantiated class template member function) are no longer treated as non-discardable strong definitions owned by the module unit (`Emit::enclosing_is_implicit_instantiation` now stops at enclosing functions, matching `governing_explicit_inst_compat` and `class_instantiation_kind`, and `Emit::is_implicit_instantiation` / `class_is_templated_or_instantiated` recognize instantiated local classes). Importers now emit local class member functions and vtables `linkonce_odr` on use so module + importer link cleanly across BMI kind-1, kind-2 replay, and kind-2 declaration images.
+- **WP-4440:** `Sema::match_function_spec_noted` and `Sema::match_function_spec_quiet` (`crates/kiln_sema/src/templ/funcs.rs`) now compare against `declared_fn_type(s)` instead of `ast.decls.get(s).ty()`, so `template auto rec<int>();` (and other deduced return placeholders) after prior implicit instantiation and return-type deduction matches the declared placeholder type (`auto ()`) instead of failing with `"could not match 'L ()' against 'auto ()'"`. No PCH or BMI format change.
+
+### Fixed (WP-4112)
+
+- Substitution rejects pre-C++20 pointer-to-member calls on rvalues
+  through `const &` and reinterpret casts that strip qualifiers through
+  unrelated levels, regardless of the warning mapping. Direct uses follow
+  Clang's extension diagnostics.
+- Bumps PCH snapshot `FORMAT_VERSION` to 250 (the new diagnostic ids); the
+  BMI capsule and BMI image formats are unchanged.
+### Fixed (WP-4059, WP-4060)
+
+- In-class explicit specializations of member function templates inherit
+  defaults whose parsing waits for class completion.
+- Itanium local names preserve enclosing prototype depth when mangling a
+  function's signature. Parameter references inside that encoding now use
+  the corresponding `fL` level.
+- Bumps PCH snapshot `FORMAT_VERSION` to 250 (the new diagnostic ids, shared
+  with WP-4112); the BMI capsule and BMI image formats are unchanged.
+### Fixed (WP-4106, WP-4107)
+
+- Itanium mangling includes dependent exception specifications on nested
+  function types and in their template arguments, including in C++14.
+- Lambdas in delayed member exception specifications, instantiated
+  exception specifications and lambda declarators reserve their numbers
+  before the surrounding function's body lambdas.
+
+### Fixed (WP-4418, WP-4417)
+
+- GCC 16.1 ABI compatibility for frozen constant object (`_ZTA`) and pointer
+  NTTP mangling (`crates/kiln_abi/src/mangle.rs`):
+  - **WP-4418:** pointer and reference NTTPs to P3491R3 frozen constant objects
+    (`define_static_string`, `define_static_array`, `reflect_constant_array`)
+    now mangle in GCC 16.1's length-prefixed source-name form
+    (`XadL_Z<len>_ZTA...EE` built in a fresh substitution table via
+    `mangle_const_object`, omitting `so` for array-to-pointer decay at offset 0
+    and using `dt`/`ix` for member/index subobjects, including inherited
+    members and anonymous aggregates). Templates such as
+    `X<std::define_static_string("ab")>` and
+    `X<std::define_static_array(...).data()>` cross-link with `g++-16` in
+    both directions. A whole-array address uses `so` when the argument's
+    type is deduced or reflected. A fixed pointer parameter or field keeps
+    GCC's spelling. A reflected `void*` retains the cast and typed subobject
+    path, and repeated bases keep the cast that selects their branch.
+  - **WP-4417:** inside standalone `_ZTA` frozen constant objects
+    (`mangle_const_object`), emit GCC 16.1's inner `tl <array-type> ... E`
+    wrapper for non-empty direct union member char arrays (even when
+    NUL-terminated) and non-empty top-level non-NUL-terminated char arrays, and
+    type bit-field literals narrower than their declared type by the narrowest
+    standard integer type holding the bit-field width (`int:3` -> `Lan1E`,
+    `unsigned:5` -> `Lh31E`, `int:9` -> `Lsn200E`, `long long:33` -> `Ll...E`)
+    and use `Lh` for padded `bool` bit-fields,
+    while leaving non-reflection C++20 class-type NTTPs (`mangle_param_object`)
+    100% aligned with Clang 19 and Clang 22.
+  - Added bidirectional `kiln` <-> `g++-16` cross-link run tests for WP-4418
+    (`gcc_pointer_nttp_define_static_link_both_directions`) and symbol-exact
+    checks against `g++-16` for WP-4417
+    (`gcc_zta_union_char_array_and_bitfield_symbols`), including top-level
+    non-NUL char arrays and typedef'd element types. No PCH or BMI format
+    change.
 
 ### Fixed (WP-4384)
 
@@ -173,6 +308,20 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 ### Fixed (WP-4263 Stage 2)
 
 - **WP-4263 (Stage 2):** Template instantiations of unnamed local classes with a `typedef` name for linkage now compute suppressed linkage-name tags (`Ut_` / `$_N` vs `1L`) via an order-independent Sema request graph (`InstState::anon_window`), matching clang 19 and 22 across local member functions (including `constexpr` methods instantiated on use before `local_methods`), transitive function/class/variable template specializations, vtable-reached virtuals, generic lambdas, and libstdc++ STL instantiations while remaining ODR-safe across TU instantiation-order permutations, late definitions, and PCH snapshots. Hardens nested partial `Mangler` construction (`sub_mangler`) against dropping `suppressed` and verifies `C5`/`D5` structor comdat names against clang 19 and 22. Bumps PCH snapshot `FORMAT_VERSION` to `249` (no BMI capsule or BMI image format change).
+### Fixed (WP-4374)
+
+- Constant-expression caching across points of definition (`WP-4374`):
+  - Calling a `constexpr` or `consteval` function that tests
+    `__builtin_constant_p` on a forward-declared `extern const` variable,
+    forward-declared `constexpr` object, reference, array, or function, or a
+    variable mid-initialization no longer caches a stale `false` result once
+    the later definition appears (covering direct reads, pointers, direct
+    references, class NTTPs, virtual calls, `dynamic_cast`, `typeid`, address
+    comparisons, pointer arithmetic on unknown-bound arrays, and objects under
+    construction).
+  - Functions that only take the address of an initializer-less `extern`
+    variable without reading its value remain cached, and `consteval`
+    escalation diagnostics are unaffected. No PCH/BMI format change.
 
 ### Fixed (WP-4392)
 

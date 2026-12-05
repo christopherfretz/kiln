@@ -2864,6 +2864,16 @@ Out-of-class partial specializations of a member template (WP-150):
 | ExplInstDecl | error | ok | ok |
 | ExplInstDef | error | ignored | error: "duplicate explicit instantiation of 'X<int>'" |
 
+**Defaults of class-scope function specializations** (WP-4059). Matching
+a member function template within its class can precede replay of the
+template's default arguments ([class.mem.general]/7). The match records
+its pending defaults against the original parameters. Promotion to the
+written specialization transfers the links. A call after replay
+instantiates the default in the specialization's context with its
+template arguments. A use while the template default is still unparsed
+reports clang's "recursive evaluation of default argument" at the
+specialization's parameter with a note at the call.
+
 **An explicit instantiation definition** of a class ([temp.explicit]/10)
 instantiates the definitions of every member that is defined in the
 pattern and not yet explicitly specialized, including the out-of-line
@@ -5503,7 +5513,11 @@ member is an error at its instantiation
   `tests/conformance/temp.deduct.general/werror-warning-not-substitution-failure.cpp`).
   A warning whose default mapping is an error follows the same rule.
   clang's `SFINAEFailure` warnings fail it whatever their mapping
-  (`is_sfinae_failure`): the designated-initializer order/override
+  (`is_sfinae_failure`): `ext_pointer_to_const_ref_member_on_rvalue`
+  for a pre-C++20 pointer-to-member call on an rvalue and
+  `ext_bad_cxx_cast_qualifiers_away_incoherent` for a `reinterpret_cast`
+  across unlike levels (WP-4112, spec/sema-conv.md §3), the
+  designated-initializer order/override
   ExtWarns (spec/sema.md), the regular-vs-reversed rewritten-operator
   tie (`-Wambiguous-reversed-operator`, spec/sema-overload.md §5.3;
   WP-1322), a rewritten `operator==` not returning `bool`
@@ -6020,12 +6034,25 @@ formed it:
   - A concept-id's arguments checked for satisfaction use *after* the
     concept's name, each argument after the occurrences the previous
     one used (`subst_concept_arg_group`).
-  - A non-type template parameter's type uses *before* its name, and a
-    template parameter's default *after* its `=` (or after its name when
-    no `=` was recorded): when a member template's head is substituted
-    (`templ/member.rs`), when an argument's NTTP type is checked
-    (`nttp_type`) and when a default is used (`default_template_arg_in`,
-    `templ/args.rs`). A default inherited from an earlier declaration
+  - A non-type template parameter's type uses *before* its name when a
+    member template's head is substituted (`templ/member.rs`). When an
+    argument's NTTP type is checked (`nttp_type`, `templ/args.rs`) and
+    when a partial specialization's deduced NTTP types are checked
+    (`check_deduced_partial_nttp_types`, `templ/order.rs`), it uses
+    `nttp_written_scope` (`templ/written.rs`, WP-4433): when the
+    parameter's decl-specifiers' start is recorded and comes no later
+    than its name, the scope is `WrittenSide::Expansion { include_end:
+    false }` from that start, bounded (exclusive) by the next parameter's
+    start when there is one. The scope compares locations in expansion
+    order (`expansion_loc_order`), not by raw `Loc`, so every macro-written
+    occurrence (`void_t<MX(typename T::X)> *Q, void_t<MX(typename
+    T::X)> *R`, or two within one parameter's type) maps to its own
+    written entry and gets its partial-specialization key (the NTTP-type
+    regions, keys and completeness account of spec/ast.md
+    §18.14.10–18.14.11). Otherwise it is *before* the name. A template
+    parameter's default uses *after* its `=` (or after its name when no
+    `=` was recorded): when a member template's head is substituted and
+    when a default is used (`default_template_arg_in`, `templ/args.rs`). A default inherited from an earlier declaration
     uses the `=` of the declaration that wrote it
     (`inherited_default_loc`), so its diagnostics point at that
     occurrence, as clang's do (a member template of a class

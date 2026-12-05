@@ -349,13 +349,13 @@ impl Mangler<'_, '_> {
         self.out.push_str("u7unknown");
     }
 
-    /// The `<tag> <expression>` head of a dependent-bound array type
-    /// (`A`), dependent-size vector type (`Dv`) or dependent-width
-    /// `_BitInt` (`DB`/`DU`); an unencodable bound is a hard error (the
-    /// vendor placeholder keeps the name well formed).
-    pub(super) fn dependent_dimension(&mut self, tag: &str, size: ExprOperand) {
+    /// The `<tag> <expression>` part of a type encoding, such as a
+    /// dependent dimension or exception specification. An unencodable
+    /// operand is a hard error. The vendor placeholder keeps the name
+    /// well formed until the diagnostic is reported.
+    pub(super) fn dependent_type_expression(&mut self, tag: &str, operand: ExprOperand) {
         let (len, subs) = (self.out.len(), self.subs.len());
-        let e = match size {
+        let e = match operand {
             ExprOperand::Expr(e) => Some(e),
             ExprOperand::Profile(p) => self.ast.types.profile_expr(p),
         };
@@ -387,7 +387,7 @@ impl Mangler<'_, '_> {
             ExprOperand::Profile(p) => self.ast.types.expr_origin(q.ty(), p),
         };
         if let Some(e) = expr {
-            self.dependent_dimension(tag, ExprOperand::Expr(e));
+            self.dependent_type_expression(tag, ExprOperand::Expr(e));
         } else {
             // A profile always keeps its first expression; never reached.
             self.out.push_str(tag);
@@ -411,7 +411,7 @@ impl Mangler<'_, '_> {
             }
             ExprOperand::Expr(_) => size,
         };
-        self.dependent_dimension("Dv", size);
+        self.dependent_type_expression("Dv", size);
         self.out.push('_');
         self.ty(elem);
     }
@@ -441,7 +441,7 @@ impl Mangler<'_, '_> {
             ExprOperand::Expr(_) => space,
         };
         self.out.push_str("U2ASI");
-        self.dependent_dimension("", space);
+        self.dependent_type_expression("", space);
         self.out.push('E');
         let quals = pointee.quals();
         if quals.is_restrict() {
@@ -848,7 +848,7 @@ impl Mangler<'_, '_> {
             // (`18446744073709551615ull`) keeps its value as a constant:
             // `L <type> <decimal> E` all the same (WP-980).
             let Some(c) = ast.exprs.literal_const(e) else { return false };
-            self.value_in_arg(ty, c, false);
+            self.value_in_arg(ty, c, super::ValueContext::Subvalue);
             return true;
         };
         self.out.push('L');

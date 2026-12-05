@@ -821,8 +821,12 @@ only declares them, as clang 22 and 19 do. A local class of a non-inline
 function is internal and its members are emitted where used. A local
 class of a function template, or of a member of a class template, is
 instantiated by the unit that instantiates the function, which emits its
-members `linkonce_odr` like any implicit instantiation; a member declared
-`inline` or `constexpr` is emitted `linkonce_odr` where it is used,
+members `linkonce_odr` like any implicit instantiation. This also holds
+when the interface explicitly instantiates the function template or the
+class template member function ([temp.explicit]/10: an explicit
+instantiation does not instantiate its local classes), so an importer
+emits their members and vtables `linkonce_odr` on use (WP-4439). A
+member declared `inline` or `constexpr` is emitted `linkonce_odr` where it is used,
 importers included. The vtable of a dynamic local class of an inline
 function is the owning unit's (strong) even when nothing in that unit
 uses it, as for a namespace-scope class below (`module_dynamic_classes`
@@ -830,7 +834,8 @@ lists the local classes too): clang 22 and 19 define it only where the
 module unit uses it (in a constructor or key function it emits), so an
 importer that constructs such an object fails to link with them; kiln's
 importer declares it `external` as theirs do (deviation 13). Tests:
-`module.interface/local-class-members-{link,virtual,nested,lambda,template,owners}-run.cpp`.
+`module.interface/local-class-members-{link,virtual,nested,lambda,template,owners}-run.cpp`,
+`module.interface/explicit-inst-local-class-run.cpp`.
 **Vtables** (clang `ActOnTagFinishDefinition`, `isVTableExternal`): a
 dynamic class completed in the purview of an interface or partition unit
 has its vtable used there even when nothing uses it (`kiln_sema`
@@ -2122,25 +2127,34 @@ entries  u32 count (at least 1), then each entry:
                            (var at, ty, value); var union count, then
                            (var at, ent active member)
         10 typed:          ty (a reference type), then the value
-        11 aligned reflection (version 6, WP-4171): u32 alignment in bytes,
-                           then a type or scalar value of type info, as in tag 8
+        11 aligned reflection (version 6, WP-4171; extended in version 7,
+                           WP-4401/WP-4402): u32 encoded reflection alignment
+                           (`ReflAlign`: plain power-of-two top-level bytes or
+                           bit-31 tagged 6-level indirection shift register),
+                           then a type (0), data member specification (9,
+                           version 7), or scalar value (6) of type info, as in
+                           tag 8
 ```
 
 A value part 1 could carry keeps part 1's bytes (tags 0-4), also inside
 an aggregate+ or a key. Tags 5–10 appear from version 3, the
 pointer bases 5–7 and reflection forms marked version 4 from version 4,
 and pointer flag bit 2 from version 5. Tag 11 carries the layout of an
-evaluated reflection from version 6. Entity keys retain tag 8 because
-typedef alignment does not change the reflection's identity.
+evaluated reflection from version 6, and from version 7 also accepts
+data member specification reflectees (tag 9) and packed multi-level
+pointer/reference alignments (`ReflAlign`). Entity keys retain tag 8
+because typedef alignment does not change the reflection's identity.
 Values nest at most 48 levels, like keys (an entry's value has no length cap).
 
 - **Versioned.** Version 1 (WP-985) had no marker, version or
   instantiation table, and no `inst` field; its first word is the path
   count, never `0xffffffff`. The reader reads version 1 as written (every
-  entry at index 0) and accepts versions 1 through 6. Version 2 (WP-1046)
+  entry at index 0) and accepts versions 1 through 7. Version 2 (WP-1046)
   is version 3 without tags 5–10 and the `U` entity. Version 3 (WP-1047)
   omits the forms marked version 4 above. Version 4 omits pointer flag
-  bit 2, and version 5 omits tag 11. Only carried keys are written.
+  bit 2, version 5 omits tag 11, and version 6 omits tag-11 data member
+  specifications and bit-31 tagged `ReflAlign` words. Only carried keys
+  are written.
   Instantiation keys that no kept entry uses are dropped and the rest
   renumbered.
 - **Deterministic.** Paths are in first-use order and entries in

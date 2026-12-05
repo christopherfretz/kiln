@@ -8235,9 +8235,9 @@ tool that reports on a call) finds the entry of its name by location.
      specialization the compiler instantiated, or a default argument or
      default member initializer used at a call or a construction (the
      children of `CXXDefaultArgExpr` and `CXXDefaultInitExpr`), a default
-     argument inherited by a written explicit specialization of a member
-     of an instantiated class, the elements of an expanded expansion
-     statement (`template for`, one
+     argument inherited by an explicit specialization of a function
+     template or of a member of an instantiated class, the elements of
+     an expanded expansion statement (`template for`, one
      instantiation of its body per element; its pattern is joined), or
      the body of a defaulted function (`= default`, synthesized): their
      names are the pattern's, joined there, and a specialization's
@@ -10111,22 +10111,23 @@ non-`PartialOrderingTtp` frame is `FrameKind::PartialSpecDeduction` for
 Class and variable partial specializations substitute their written
 argument list with an occurrence scope bounded by the template-id
 (WP-4193). The substitution consumes repeated occurrences of an
-interned dependent type in written order, including types written
-inside expression arguments. A spelling in the body, base list or
-requires-clause cannot supply an argument's row. The
+interned dependent type in token expansion order, including types written
+inside expression arguments or supplied by a macro body or argument
+(WP-4456). Each copy of a repeated macro argument has its own
+occurrence. A spelling in the body, base list or requires-clause cannot
+supply an argument's row. The
 scope leaves the key's argument roots and the body's separate
 `specs()` rows intact. PCH snapshots and declaration images carry
 the bound when the producer records written references; a missing
 occurrence still yields the §18.9.1 miss when the match succeeds.
 
-Where each kind's scope opens and closes (stage 1 opens `PartialMatch`
-only):
+Where each kind's scope opens and closes:
 
 | kind | open | completed |
 |---|---|---|
 | `PartialMatch` | after the deduced arguments are set in `deduce_partial` (`templ/order.rs`), before `check_deduced_template_template_args`, `check_deduced_partial_nttp_types`, and `partial_args_match` | the deduced template-template parameter checks, non-type parameter type checks, and substituted arguments match the specialization's with no substitution failure, and the partial's constraints are satisfied |
 | `Satisfaction` | after the check's arguments are set in `satisfy` (`templ/concepts/sat.rs`), not for dependent levels, a partly failed parameter mapping or a translation-unit entity | the check produced an answer, satisfied or not |
-| `DefaultArg` | after the prior arguments are set in `default_template_arg_in` (`templ/args.rs`) | substituted, and converted where the site checks |
+| `DefaultArg` | in `default_template_arg_in` (`templ/args.rs`), when an active key delegates a non-trivial dependent default with concrete prior arguments | substituted and converted |
 | `Alias` | after the alias template's frame is pushed in `alias_template_type` (`templ/class.rs`), arguments not dependent | the type-id substituted |
 
 #### 18.14.4 Row order
@@ -10379,7 +10380,9 @@ of its slots is fixed by the key's pattern:
 | kind | slots |
 |---|---|
 | `PartialMatch` | one `Args` slot per written argument of the partial specialization, in order: a written pack group element by element; a pack expansion's slot holds its elements in order, possibly none; a bare non-type template parameter's slot holds the deduced value; any other argument's slot holds the argument as substituted |
-| `Satisfaction`, `DefaultArg`, `Alias` | arrive with their keys |
+| `Alias` | one `Type` slot holding the substituted aliased type (WP-4432: committed when a non-trivial alias template sub-substitution is delegated from an active recording key scope) |
+| `DefaultArg` | one `Args` slot holding the substituted and converted argument (WP-4465) |
+| `Satisfaction` | arrives with its key |
 
 What a reader may rely on: a root's nodes are built by the same builders
 as an instantiated body's; the names and calls in them are resolved (no
@@ -10441,7 +10444,15 @@ Over-reporting is acceptable; under-reporting is a defect.
     inference. Each delegation is linked when a committed key with its
     identity exists or when its target's recorded region is provably trivial
     (`linked-trivial`, e.g. `void_t`, `type_identity_t`, `__void_t`,
-    `concept = true`); otherwise it counts as unaccounted.
+    `concept = true`); otherwise it counts as unaccounted. When a non-trivial
+    alias template is delegated from an active recording key scope
+    (`act_on_alias_template_specialization`, WP-4432), it opens and commits a
+    `SubstKind::Alias` key (bypassing `alias_cache` once when previously cached
+    without a key) so the parent delegation links cleanly.
+    A delegated dependent default similarly commits a `SubstKind::DefaultArg`
+    key after successful substitution and argument checking (WP-4465).
+    Inherited defaults account for the region of the parameter that wrote
+    the default.
   - **Explicit outer-bound records for member partials.** When an enclosing
     class specialization creates member partial `M`, live qualifying `specs()`
     rows for entries in the written partial's region are captured as explicit
@@ -10456,7 +10467,11 @@ Over-reporting is acceptable; under-reporting is a defect.
   differential verifier independently recomputes committed key accounts from
   committed tables and checks invariants 1–3. The hidden driver flag
   `-fkiln-dump-written-ref-census` and `cargo xtask written-refs census`
-  aggregate completeness counts by kind, role, and reason against tracked
+  aggregate completeness counts by kind, role, and reason. The normal
+  written-reference dump names unaccounted region entries by location,
+  role, and spelling, and unlinked delegations by target key (WP-4465).
+  A count with no recorded occurrence is shown as misses or other.
+  The census compares counts against tracked
   baselines in `tests/written_refs_census/` (after WP-4255 and WP-4256,
   `tests/written_refs_census/conformance-written-refs.txt` records
   `files=246`, `kind=partial keys=93 complete=85 no-account=0`,
@@ -12766,7 +12781,9 @@ and initializer (function bodies; variable, field, enumerator, parameter
 and template-parameter initializers; constraint and `noexcept`
 expressions; template patterns, not instantiations; pattern parts of
 expanded `CXXExpansionStmt`s, not their desugared `prelude`/`expansions`;
-no implicit members), in the order of the AST dump walk (`kiln_ast::dump::
+no implicit members). Written walks visit the default arguments inherited by
+an explicit function-template specialization at their original spelling in
+the primary template. The dump uses AST child order (`kiln_ast::dump::
 written_exprs`): `<kind> TAB <file> TAB <begin> TAB <end>`, byte offsets
 of `ExprExtents::written_range`, `end` exclusive. A `None` has `-` for
 `end`, and for `begin` the offset of the node's own location when that
@@ -12778,6 +12795,7 @@ a valid file range by construction (`ExprExtents::written_range`).
 `crates/kiln_parse/tests/expr_extents.rs` (every kind of 21.2,
 `explicit_object_member_calls_begin_at_the_object`,
 `instantiated_expressions_keep_pattern_written_extents`,
+`inherited_specialization_default_keeps_its_pattern_extent`,
 `dependent_construct_instantiations_keep_extents`,
 `rewritten_comparison_semantic_forms_cover_written_extent`,
 `expansion_statement_expression_extents`, and the

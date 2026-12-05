@@ -426,12 +426,14 @@ pub static TYPE_ROLES: [TypeRoles; TypeKind::COUNT] = {
         ty(
             K::Attributed,
             Role::Bits(&[
-                Field { name: "kind", lo: 0, width: 8, role: &en("types::TypeAttrKind", 8) },
+                Field { name: "kind", lo: 0, width: 8, role: &en("types::TypeAttrKind", 9) },
                 Field {
                     name: "spelling",
                     lo: 8,
                     width: 8,
-                    role: &v("a CallingConv node's written spelling + 1"),
+                    role: &v(
+                        "a CallingConv node's written spelling + 1, or an Aligned node's log2(align) + 1",
+                    ),
                 },
             ]),
             PAIR,

@@ -142,8 +142,9 @@ pub fn dump_to_string(ast: &Ast, opts: &DumpOptions<'_>) -> String {
 /// field initializer
 /// and the default argument a `CXXDefaultInitExpr` or a
 /// `CXXDefaultArgExpr` stands for (they are walked at their declaration,
-/// or are an instantiation's), nor are defaults inherited by a written
-/// explicit specialization of a member. What is left is the code as written,
+/// or are an instantiation's), nor are defaults inherited by explicit
+/// specializations of function templates or members of instantiated classes.
+/// What is left is the code as written,
 /// with the implicit expressions sema built for it (spec/ast.md
 /// §18.11.1's join test, WP-2326).
 pub fn for_each_written_expr(
@@ -211,8 +212,9 @@ pub fn for_each_written_expr(
 /// `-fdump-ast=all-files` prints, minus implicit declarations and the
 /// specializations a template's instantiation or an explicit
 /// instantiation made (a template's pattern and an explicit
-/// specialization are written). The walk is the dump's own, so it reaches
-/// the nodes clang's dump prints under the same declarations.
+/// specialization are written). An explicit function-template
+/// specialization's inherited defaults are visited only in the pattern.
+/// The walk uses the dump's child order under each declaration.
 pub fn written_exprs(ast: &Ast) -> Vec<ExprId> {
     let opts = DumpOptions { all_files: true, ..DumpOptions::default() };
     let d = Dumper::new(ast, &opts, io::sink()).written_only();
@@ -266,9 +268,10 @@ pub fn written_exprs(ast: &Ast) -> Vec<ExprId> {
 
 /// Every statement node of the written bodies of `ast`, each once, in the
 /// dump's order (spec/ast.md §26, WP-3702): mirrors [`written_exprs`], walking
-/// written declarations (skipping implicit declarations and non-explicit
-/// specializations) and walking only the pattern parts of expanded
-/// `CXXExpansionStmt`s (not their desugared `prelude` / `expansions`).
+/// written declarations (skipping implicit declarations, non-explicit
+/// specializations and inherited specialization defaults) and walking
+/// only the pattern parts of expanded `CXXExpansionStmt`s (not their
+/// desugared `prelude` / `expansions`).
 pub fn written_stmts(ast: &Ast) -> Vec<StmtId> {
     let opts = DumpOptions { all_files: true, ..DumpOptions::default() };
     let mut d = Dumper::new(ast, &opts, io::sink()).written_only();
@@ -888,11 +891,22 @@ impl<'a, W: io::Write> Dumper<'a, W> {
         }
     }
 
+    /// [temp.expl.spec]: an explicit function-template specialization's
+    /// default arguments come from its primary template. A substituted
+    /// default still belongs to the primary's source spelling.
+    fn inherited_function_spec_default(&self, param: DeclId) -> bool {
+        let ast = self.ast;
+        ast.decls.get(param).ctx().is_some_and(|owner| {
+            ast.spec_info(ast.first(owner))
+                .is_some_and(|(_, info)| info.kind == SpecKind::ExplicitSpecialization)
+        })
+    }
+
     /// [temp.expl.spec]: a written specialization of a member of an
     /// instantiated class inherits its default from the in-class member.
     /// The first declaration's parameter still advertises the default
     /// even if only the written redeclaration has materialized it.
-    fn inherited_member_spec_default(&self, param: DeclId, index: u16) -> bool {
+    fn inherited_member_spec_default(&self, param: DeclId) -> bool {
         let ast = self.ast;
         let Some(owner) = ast.decls.get(param).ctx() else { return false };
         let member = ast.first(owner);
@@ -904,12 +918,19 @@ impl<'a, W: io::Write> Dumper<'a, W> {
             return false;
         }
         let Some(f) = ast.decls.function(member) else { return false };
+        let Some(p) = ast.decls.param(param) else { return false };
         ast.lists
-            .at::<DeclId>(f.params, usize::from(index))
+            .at::<DeclId>(f.params, usize::from(p.index))
             .and_then(|p| ast.decls.param(p))
             .is_some_and(|p| {
                 p.default_arg.is_some() || p.flags & ParamData::DEFAULT_ARG_PENDING != 0
             })
+    }
+
+    fn walk_default_argument(&self, param: DeclId) -> bool {
+        !self.written_only
+            || !(self.inherited_function_spec_default(param)
+                || self.inherited_member_spec_default(param))
     }
 
     fn decl_children(&self, d: DeclId, kids: &mut Vec<(Node, Option<&'static str>)>) {
@@ -957,7 +978,7 @@ impl<'a, W: io::Write> Dumper<'a, W> {
             }
         } else if let Some(p) = decls.param(d) {
             if let Some(e) = p.default_arg
-                && (!self.written_only || !self.inherited_member_spec_default(d, p.index))
+                && self.walk_default_argument(d)
             {
                 expr(Some(e));
             }
@@ -1221,7 +1242,9 @@ impl<'a, W: io::Write> Dumper<'a, W> {
                     kids.push((Node::Expr(c), None));
                 }
             }
-            ExprKind::CXXDefaultArgExpr => {
+            ExprKind::CXXDefaultArgExpr
+                if self.walk_default_argument(exprs.default_arg_param(e)) =>
+            {
                 if let Some(c) = self.ast.default_arg_expr(e) {
                     kids.push((Node::Expr(c), None));
                 }

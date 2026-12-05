@@ -168,7 +168,10 @@ impl Parser<'_, '_> {
         let mid_amark_end = self.s.ast.clause_extents.attr_mark();
         self.parse_lambda_specifiers(&mut specs, &intro);
         let exc = if matches!(self.kw(), Some(Kw::Noexcept | Kw::Throw)) {
-            self.parse_exception_spec()
+            self.s.set_lambda_exception_spec_open(true);
+            let exc = self.parse_exception_spec();
+            self.s.set_lambda_exception_spec_open(false);
+            exc
         } else {
             kiln_ast::types::ExcSpec::None
         };

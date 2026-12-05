@@ -49,8 +49,8 @@ pub(crate) enum WrittenSide {
     Leading(DeclId),
     /// The nearest occurrence at or after the bound.
     After,
-    /// The next occurrence inside an alignment specifier, in expansion order.
-    Alignment,
+    /// The next occurrence in expansion order.
+    Expansion { include_end: bool },
 }
 
 /// The declaration-level occurrence rule in force for one anchor
@@ -180,7 +180,7 @@ impl Sema<'_, '_> {
     /// Extends translation-unit order with positions inside an expansion.
     /// Two uses of one macro argument have different positions in the
     /// replacement list, even with the same spelling.
-    pub(crate) fn alignment_loc_order(&self, mut loc: Loc) -> Vec<u32> {
+    pub(crate) fn expansion_loc_order(&self, mut loc: Loc) -> Vec<u32> {
         let sm = self.diags.sm();
         let mut order = kiln_ast::decl_order::tu_position(sm, loc);
         let depth = order.len();
@@ -235,7 +235,12 @@ impl Sema<'_, '_> {
             if let Some(&limit) = self.templ.partial_arg_ends.get(&partial) {
                 let bound = self.ast.decls.get(partial).loc();
                 if bound.is_valid() && limit > bound {
-                    return Some(WrittenScope { anchor, limit, ..WrittenScope::after(bound) });
+                    return Some(WrittenScope {
+                        anchor,
+                        side: WrittenSide::Expansion { include_end: false },
+                        bound,
+                        limit,
+                    });
                 }
                 return None;
             }
@@ -342,6 +347,82 @@ impl Sema<'_, '_> {
         self.templ.tag_keyword_locs.get(&name).copied().unwrap_or(name)
     }
 
+    /// The first occurrence in the given expansion-order interval.
+    /// Bounded intervals in one file can binary-search its ordinary tokens
+    /// and compare only the macro tokens in expansion order.
+    pub(crate) fn written_loc_in_expansion(
+        &self,
+        key: WrittenKey,
+        scope: WrittenScope,
+        after: Option<Loc>,
+    ) -> Loc {
+        let WrittenScope { anchor, bound, limit, side: WrittenSide::Expansion { include_end } } =
+            scope
+        else {
+            unreachable!("an expansion-order scope");
+        };
+        let Some(v) = self.templ.written_locs.get(&key) else { return anchor };
+        let start = after.unwrap_or(bound);
+        let sm = self.diags.sm();
+        let mut file = None;
+        let mut candidates = v.as_slice();
+        if start.is_file()
+            && limit.is_file()
+            && sm.entry_bounds(start).is_some_and(|(_, hi)| limit <= hi)
+            && !sm.has_inclusion_or_embed_in(start, limit)
+        {
+            file = v
+                .get(v.partition_point(|&at| at < start || (after.is_some() && at == start)))
+                .copied()
+                .filter(|&at| at < limit || include_end && at == limit);
+            candidates = &v[v.partition_point(|at| !at.is_macro())..];
+        }
+        candidates
+            .iter()
+            .copied()
+            .filter(|&at| {
+                let from = token_cmp(sm, at, start);
+                (from.is_gt() || after.is_none() && from.is_eq())
+                    && (!limit.is_valid()
+                        || match token_cmp(sm, at, limit) {
+                            Ordering::Less => true,
+                            Ordering::Equal => include_end,
+                            Ordering::Greater => false,
+                        })
+            })
+            .chain(file)
+            .min_by(|&a, &b| token_cmp(sm, a, b))
+            .unwrap_or(anchor)
+    }
+
+    /// Occurrence scope for substituting non-type template parameter `pd`'s
+    /// type: compares locations in expansion order (`WrittenSide::Expansion`)
+    /// so macro-written occurrences across multiple parameters or within one
+    /// parameter each map to their own written entry (WP-4433).
+    pub(crate) fn nttp_written_scope(
+        &self,
+        pd: DeclId,
+        next_pd: Option<DeclId>,
+        anchor: Loc,
+    ) -> WrittenScope {
+        let decl_loc = self.ast.decls.get(pd).loc();
+        if let Some(&begin) = self.ast.decls.cold.begin_loc.get(pd)
+            && self.expansion_loc_order(begin) <= self.expansion_loc_order(decl_loc)
+        {
+            let limit = next_pd
+                .and_then(|n| self.ast.decls.cold.begin_loc.get(n).copied())
+                .filter(|&nb| self.expansion_loc_order(begin) < self.expansion_loc_order(nb))
+                .unwrap_or(Loc::INVALID);
+            return WrittenScope {
+                anchor,
+                side: WrittenSide::Expansion { include_end: false },
+                bound: begin,
+                limit,
+            };
+        }
+        WrittenScope { side: WrittenSide::Before, bound: decl_loc, ..WrittenScope::after(anchor) }
+    }
+
     /// The written location of `key` on `scope`'s side of its bound, or
     /// nearest to `anchor` when there is none there (or no scope applies
     /// to `anchor`).
@@ -361,18 +442,8 @@ impl Sema<'_, '_> {
                 WrittenSide::After => v
                     .get(v.partition_point(|&l| l < sc.bound))
                     .filter(|&&l| !sc.limit.is_valid() || l <= sc.limit),
-                WrittenSide::Alignment => {
-                    let start = self.alignment_loc_order(sc.bound);
-                    let end = sc.limit.is_valid().then(|| self.alignment_loc_order(sc.limit));
-                    return v
-                        .iter()
-                        .copied()
-                        .map(|at| (self.alignment_loc_order(at), at))
-                        .filter(|(pos, _)| {
-                            start <= *pos && end.as_ref().is_none_or(|end| pos < end)
-                        })
-                        .min()
-                        .map_or(anchor, |(_, at)| at);
+                WrittenSide::Expansion { .. } => {
+                    return self.written_loc_in_expansion(key, sc, None);
                 }
             };
             if let Some(&l) = found {

@@ -4832,7 +4832,7 @@ impl WrittenRefs {
                 self.dump_keyed(r, v, &head, ast, &canon, &pos, &canon_decl, &mut out);
             }
         }
-        self.dump_key_blocks(ast, &canon, &names, &pos, &mut out);
+        self.dump_key_blocks(ast, sm, &canon, &names, &pos, &mut out);
         self.dump_token_less(ast, sm, main, &names, &canon, &pos, &decl, &canon_decl, &mut out);
         self.dump_directives(ast, &pos, &decl, &mut out);
         out

@@ -168,6 +168,10 @@ pub(crate) struct MetaState {
     /// allocation per call in steady state).
     #[snap(skip)]
     pub infos: Vec<ReflectionId>,
+    /// The encoded elements of a [`MetaOut::InfoValues`] result (reused: no
+    /// allocation per call in steady state).
+    #[snap(skip)]
+    pub info_values: Vec<u64>,
     /// The exception the last failing site throws, until its
     /// constructor's arguments are filled (`bi::META_EXC`).
     #[snap(skip)]
@@ -325,6 +329,13 @@ impl Oven {
         &mut self.meta.infos
     }
 
+    /// The scratch the bridge writes a [`MetaOut::InfoValues`] result's
+    /// encoded `info` values to (cleared by the caller; its capacity is
+    /// reused).
+    pub fn meta_info_values(&mut self) -> &mut Vec<u64> {
+        &mut self.meta.info_values
+    }
+
     /// The length of `reflection_range` argument `r` (an argument
     /// value of a range parameter: its data pointer | length << 64).
     #[must_use]
@@ -338,13 +349,23 @@ impl Oven {
     /// The evaluator's fault reading it (an uninitialized element), or
     /// an invalid argument when `i` is out of range.
     pub fn meta_range_at(&self, r: u128, i: u64) -> Result<ReflectionId, MetaError> {
+        self.meta_range_at_value(r, i).map(|(id, _)| id)
+    }
+
+    /// Element `i` of `reflection_range` argument `r`, together with any
+    /// per-value alignment carried in the upper bits of its `info` scalar.
+    ///
+    /// # Errors
+    /// The evaluator's fault reading it (an uninitialized element), or
+    /// an invalid argument when `i` is out of range.
+    pub fn meta_range_at_value(&self, r: u128, i: u64) -> Result<(ReflectionId, u32), MetaError> {
         let fault = |f| MetaError { notes: Vec::new(), kind: MetaErrorKind::Fault(OvenFault(f)) };
         let Some(ty) = self.meta.info_ty.filter(|_| i < self.meta_range_len(r)) else {
             return Err(MetaError::invalid());
         };
         let p = self.ptr_add(r as u64, i128::from(i), ty).map_err(fault)?;
         let v = self.load(p, ty, ak::READ).map_err(fault)?;
-        ReflectionId::decode_value(v).map(|(id, _)| id).ok_or_else(MetaError::invalid)
+        ReflectionId::decode_value(v).ok_or_else(MetaError::invalid)
     }
 
     /// The operand value of the class argument object at `addr`: a
@@ -424,6 +445,36 @@ impl Oven {
                     let mut q = data;
                     for i in 0..n {
                         let v = u128::from(self.meta.infos[i].bits());
+                        self.store(q, elem, v, ak::INIT, true)?;
+                        q = self.ptr_add(q, 1, elem)?;
+                    }
+                    (data, q)
+                };
+                put(self, begin, u128::from(data))?;
+                put(self, end, u128::from(last))?;
+                put(self, cap, u128::from(last))?;
+            }
+            (MetaOut::InfoValues(n), Recipe::Vector { begin, end, cap, elem }) => {
+                let n = n as usize;
+                if n > self.meta.info_values.len() {
+                    return Ok(false);
+                }
+                let (data, last) = if n == 0 {
+                    (0, 0)
+                } else {
+                    let origin = Origin::Heap(e, self.mem.heap_allocs as u32);
+                    let aux = new_aux::ARRAY | new_aux::STD;
+                    let data = self.new_alloc(elem, n as u64, aux, origin)?;
+                    let bytes = self.types.size(elem) * n as u64;
+                    self.mem.set_lifetime(data, bytes, true).map_err(|f| Fault::Mem {
+                        f,
+                        ak: ak::INIT,
+                        ty: elem,
+                        p: data,
+                    })?;
+                    let mut q = data;
+                    for i in 0..n {
+                        let v = u128::from(self.meta.info_values[i]);
                         self.store(q, elem, v, ak::INIT, true)?;
                         q = self.ptr_add(q, 1, elem)?;
                     }

@@ -245,8 +245,8 @@ impl Substituter<'_, '_, '_> {
             // An interned type operand can also occur in the declaration
             // or another attribute. Keep the search inside this specifier.
             let following = aligned.peek().map_or(decl_loc, |&id| self.sema.ast.attrs.get(id).loc);
-            let limit = if self.sema.alignment_loc_order(node.loc)
-                < self.sema.alignment_loc_order(following)
+            let limit = if self.sema.expansion_loc_order(node.loc)
+                < self.sema.expansion_loc_order(following)
             {
                 following
             } else {
@@ -254,7 +254,7 @@ impl Substituter<'_, '_, '_> {
             };
             let scope = WrittenScope {
                 anchor: node.loc,
-                side: WrittenSide::Alignment,
+                side: WrittenSide::Expansion { include_end: false },
                 bound: node.loc,
                 limit,
             };
