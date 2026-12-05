@@ -128,7 +128,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 251)
+u32 FORMAT_VERSION                      little-endian (now 255)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -242,6 +242,8 @@ image records.
 
 Version 254 (WP-4489) classifies the transient `PpRecord::read_count`
 field. The accessor audit starts at zero when the record decodes.
+
+Version 255 (WP-4467) adds function attribute index diagnostics.
 
 ### SCHEMA_HASH and SHAPE_HASH
 

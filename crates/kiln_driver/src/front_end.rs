@@ -360,8 +360,9 @@ pub enum ConsultedKind {
     Embed,
 }
 
-/// The outcome of [`run_front_end`].
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// The outcome of [`run_front_end`]. Equality compares the compile outcome
+/// and excludes the worker CPU measurement.
+#[derive(Clone, Debug)]
 pub struct FrontEndReport<R> {
     /// The closure's result. `None`: no parse happened (the driver
     /// refused the command line, or the job stopped before parsing).
@@ -383,7 +384,25 @@ pub struct FrontEndReport<R> {
     /// order read. A file whose loader failed is not found in the run, so
     /// a run with any is void: its diagnostics are not the tree's.
     pub overlay_failures: Vec<(PathBuf, String)>,
+    /// CPU nanoseconds charged to the Linux `kiln-front-end` worker since
+    /// creation, sampled after compiler teardown and before thread exit.
+    /// Zero when this call did not start a worker or its clock is unavailable.
+    pub thread_cpu: u64,
 }
+
+impl<R: PartialEq> PartialEq for FrontEndReport<R> {
+    fn eq(&self, other: &Self) -> bool {
+        self.value == other.value
+            && self.errors == other.errors
+            && self.warnings == other.warnings
+            && self.fatal == other.fatal
+            && self.driver_errors == other.driver_errors
+            && self.first_error == other.first_error
+            && self.overlay_failures == other.overlay_failures
+    }
+}
+
+impl<R: Eq> Eq for FrontEndReport<R> {}
 
 /// The first error of a run.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -521,11 +540,32 @@ pub(crate) fn run_front_end_with_fixed_clock<R: Send>(
             .stack_size(size)
             .spawn_scoped(s, || {
                 StackGuard::install(size);
-                run_here(argv0, &command_line, &options, &base, fixed_date_time.as_ref(), f)
+                let mut result =
+                    run_here(argv0, &command_line, &options, &base, fixed_date_time.as_ref(), f);
+                // The compiler state and any unused callback have been dropped.
+                if let Ok(report) = &mut result {
+                    report.thread_cpu = worker_cpu_nanos();
+                }
+                result
             })
             .map_err(FrontEndError::Thread)?;
         h.join().unwrap_or_else(|p| Err(FrontEndError::Panicked(payload_text(&*p))))
     })
+}
+
+/// The first schedstat field is cumulative time scheduled on this thread.
+fn worker_cpu_nanos() -> u64 {
+    #[cfg(target_os = "linux")]
+    {
+        std::fs::read_to_string("/proc/thread-self/schedstat")
+            .ok()
+            .and_then(|stats| stats.split_ascii_whitespace().next()?.parse().ok())
+            .unwrap_or(0)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        0
+    }
 }
 
 /// A panic payload as text: a `&str` or `String` message, else a stand-in.
@@ -885,7 +925,7 @@ pub(crate) fn entry_args(
     env: &Environment,
     work_dir: &WorkDir,
 ) -> Args {
-    let mut args = Args::parse_as(argv0, command_line);
+    let mut args = Args::parse_expanded_as(argv0, command_line);
     args.env = env.clone();
     args.no_side_outputs = true;
     args.resolve_work_dir(work_dir);
@@ -961,6 +1001,7 @@ fn run_here<R>(
         driver_errors: driver_errors.unwrap_or_else(|| host.errors.get()),
         first_error: host.first_error(),
         overlay_failures,
+        thread_cpu: 0,
     })
 }
 
@@ -1154,6 +1195,7 @@ pub fn std_config(
         driver_errors,
         first_error: host.first_error(),
         overlay_failures: Vec::new(),
+        thread_cpu: 0,
     })
 }
 

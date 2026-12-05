@@ -1125,8 +1125,19 @@ impl Sema<'_, '_> {
         let mut args = Vec::with_capacity(extra.len() + 1);
         args.push(TemplateArg::ty(ty));
         args.extend_from_slice(extra);
-        let l = self.ast.types.arg_list(&args);
-        self.builder().concept_spec_expr(concept, l, QualType::BOOL, loc)
+        let written = self.ast.types.arg_list(&args);
+        let converted = self.injected_type_constraint_args(concept, extra);
+        let semantic = if let Some(converted) = &converted {
+            args[1..].copy_from_slice(converted);
+            self.ast.types.arg_list(&args)
+        } else {
+            written
+        };
+        let e = self.builder().concept_spec_expr(concept, semantic, QualType::BOOL, loc);
+        if converted.is_some() {
+            let _ = self.ast.templates.expr_targs.insert(e, written);
+        }
+        e
     }
 
     /// A non-type template parameter ([temp.param]/2) declared like a

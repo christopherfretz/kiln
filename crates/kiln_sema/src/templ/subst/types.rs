@@ -8,7 +8,7 @@ use kiln_ast::decl::DeclKind;
 use kiln_ast::types::{
     ArgView, ExcSpec, ExprOperand, TemplateArg, TemplateName, TypeFlags, TypeOfOperand, TypeView,
 };
-use kiln_ast::{DeclId, ExprId, QualType};
+use kiln_ast::{ArgListId, DeclId, ExprId, QualType};
 use kiln_diag::DiagId;
 use kiln_source::Loc;
 
@@ -21,6 +21,24 @@ use crate::templ::args::{ArgLookup, LevelMode};
 use crate::templ::written::{NestedParam, WrittenKey};
 
 impl Substituter<'_, '_, '_> {
+    fn placeholder_args(
+        &mut self,
+        concept: Option<DeclId>,
+        args: ArgListId,
+        loc: Loc,
+    ) -> SubstResult<ArgListId> {
+        let mut list = args;
+        if let Some(c) = concept {
+            let written = self.sema.ast.types.args(args).to_vec();
+            // Convert the injected name before type substitution would
+            // replace it with the type of the instantiated record.
+            if let Some(converted) = self.sema.injected_type_constraint_args(c, &written) {
+                list = self.sema.ast.types.arg_list(&converted);
+            }
+        }
+        self.args(list, loc)
+    }
+
     /// `decltype(e)` with `e` substituted (clang `TransformDecltypeType`).
     pub(crate) fn decltype_ty(&mut self, expr: ExprId, loc: Loc) -> SubstResult<QualType> {
         self.sema.enter_decltype();
@@ -273,7 +291,7 @@ impl Substituter<'_, '_, '_> {
             let mut levels = self.args.clone();
             levels.levels.truncate(depth);
             while levels.depth() < depth {
-                levels.push(kiln_ast::ids::ArgListId::EMPTY, ttp, LevelMode::Retain);
+                levels.push(ArgListId::EMPTY, ttp, LevelMode::Retain);
             }
             let prior = self.sema.ast.types.arg_list(v);
             levels.push(prior, ttp, LevelMode::Substitute);
@@ -1034,7 +1052,7 @@ impl Substituter<'_, '_, '_> {
                 // arguments would read at the same depth (WP-1235).
                 Some(d) if d == QualType::DEPENDENT => {
                     let args = match args {
-                        Some(a) if !pack => Some(self.args(a, loc)?),
+                        Some(a) if !pack => Some(self.placeholder_args(concept, a, loc)?),
                         a => a,
                     };
                     Ok(self.sema.ast.types.auto_type(keyword, None, concept, args, pack))
@@ -1049,7 +1067,7 @@ impl Substituter<'_, '_, '_> {
                 // no longer dependent (clang `TransformAutoType`).
                 None if !pack && self.sema.ast.types.is_dependent(q) => match args {
                     Some(a) => {
-                        let a = self.args(a, loc)?;
+                        let a = self.placeholder_args(concept, a, loc)?;
                         Ok(self.sema.ast.types.auto_type(keyword, None, concept, Some(a), pack))
                     }
                     None => Ok(q),

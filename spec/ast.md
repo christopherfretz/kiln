@@ -3781,8 +3781,15 @@ call again. Tests: `tests/conformance/expr.const/default-arg-immediate-per-use*.
   initializer included); the concept, for one in its
   constraint-expression; else the lexical context (a class, a namespace
   or the translation unit, e.g. for a `static_assert`). A
-  requires-expression's parameter scope is skipped. An instantiated
-  closure has the instantiated owner (spec/sema-lambda.md §3.6).
+  requires-expression's parameter scope is skipped. Substitution maps the
+  pattern's owner where that owner is instantiated (spec/sema-lambda.md
+  §3.6). A closure rebuilt while checking a requirement in a deferred
+  noexcept-specifier retains the pattern closure's written owner, including
+  within lambda bodies in the specifier (WP-4478). Its lexical context is
+  the pattern's requires-expression body, whose member list includes each
+  rebuilt closure. At Clang compatibility 19 its semantic context supplies
+  the ABI numbering; at Clang compatibility 22 it has no mangling number
+  (WP-4503).
   Stored in the cold map `ColdDeclData::closure_owner` (own `MemRow`
   "closure_owner"), keyed by the closure record, only where the owner
   differs from the closure's semantic context (`closure_owner_default`,

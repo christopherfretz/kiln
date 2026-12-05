@@ -15,6 +15,7 @@ pub mod args;
 pub mod backend_hook;
 mod cdb;
 pub mod codegen_cmd;
+pub mod compiler_identity;
 pub use codegen_cmd::visibility_options;
 pub mod codegen_flags;
 pub mod constexpr_opts;
@@ -1077,7 +1078,7 @@ pub fn run_as(argv0: &str, command_line: &[String], mut io: Io) -> i32 {
     if scan_deps::is_scanner_name(args::program_basename(argv0)) {
         return scan_deps::run(argv0, &command_line, io);
     }
-    let args = Args::parse_as(argv0, &command_line);
+    let args = Args::parse_expanded_as(argv0, &command_line);
     pch_snapshot::phase("arguments");
     crash_for_testing(&args);
     let diag_opts = diag_options(&args);

@@ -612,9 +612,8 @@ impl Sema<'_, '_> {
             return false;
         }
         let mut args = vec![TemplateArg::ty(t)];
-        if let Some(x) = extra {
-            args.extend_from_slice(self.ast.types.args(x));
-        }
+        let converted = self.injected_type_constraint_args(c, &written);
+        args.extend_from_slice(converted.as_deref().unwrap_or(&written));
         // A constant argument still as written (`C<tag{3}> auto`, or
         // `C<f(R)> auto` once substituted) is converted to the concept's
         // parameter first, as a concept-id's is ([temp.arg.nontype]/2;

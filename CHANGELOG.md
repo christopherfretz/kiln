@@ -72,6 +72,57 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   images, including after PCH restore. Looking up a file in the index is
   logarithmic in the number of distinct image files.
 
+### Fixed (WP-4478)
+
+- Keep closures built during requirement checking in a deferred
+  exception specification with their lexical requires-expression body,
+  including inside nested lambdas. Preserve Itanium lambda numbering.
+
+### Fixed (WP-4503)
+
+- At the default Clang 22 compatibility, closures rebuilt while checking a
+  requirement in a deferred noexcept-specifier are no longer numbered, so
+  later closures match Clang 22 symbols. Clang 19 compatibility is
+  unchanged.
+
+### Fixed (WP-4405)
+
+- Match Clang's lambda numbering in class-template enumerator initializers,
+  including a separate stream for scoped enums outside functions at compatibility
+  level 22. Scoped enums in local classes inside templated functions use
+  their class's closure context. In a templated context, Kiln keeps distinct
+  symbols for a generic lambda's local enum closures in each call operator
+  specialization, intentionally differing from Clang 19.
+  Local enums in non-template inline functions share the function's stream
+  at both compatibility levels. This intentionally differs from Clang 22 to
+  avoid closure symbol collisions.
+  Type constraints and concept-ids accept injected class names as template
+  template arguments and preserve their written type for mangling.
+  Unresolved injected names retain their ABI tags.
+- At Clang compatibility level 22, enumerator-initializer lambdas do not
+  trigger the anonymous type's linkage warning. Later class members can
+  still determine the warning and its note.
+
+### Added (WP-4485)
+
+- Expose the filesystem identity of a compile command's compiler to driver
+  clients, including the resolved driver, proven versions and the evidence
+  for each field.
+
+### Added (WP-4267)
+
+- `FrontEndReport::thread_cpu` reports the front-end worker's CPU
+  nanoseconds on Linux, through compiler teardown. It also records CPU
+  for driver refusals that return a report without calling the callback.
+
+### Fixed (WP-4467)
+
+- Validate function attribute parameter indices against a prototype or the
+  named parameters of a K&R definition, using the applicable Clang 19 or 22
+  object-parameter and variadic rules. Diagnostics now cover type-tag and
+  ownership attributes, format-string attributes, allocation attributes,
+  `nonnull`, callback indices and XRay counts.
+
 ### Fixed (WP-4401, WP-4402)
 
 - Reflection layout and alignment propagation for GNU `__attribute__((aligned(N)))`

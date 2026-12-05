@@ -667,6 +667,15 @@ impl Cg<'_> {
         idx.is_empty() || idx.iter().any(|&v| v.checked_sub(1 + this) == Some(i as u32))
     }
 
+    pub(crate) fn nonnull_object_slot(&self, d: DeclId) -> u32 {
+        let d = self.ast.first(d);
+        u32::from(
+            self.ast.decls.get(d).kind() == DeclKind::CXXMethod
+                && !self.is_static_method(d)
+                && (self.opts.clang_compat < 22 || !self.is_explicit_object_method(d)),
+        )
+    }
+
     /// clang `EmitFunctionProlog`: `noalias` on each argument of
     /// definition (or thunk) `d` passed as a direct pointer whose
     /// declared type is `restrict`-qualified (GNU `__restrict__`, C
@@ -724,10 +733,7 @@ impl Cg<'_> {
         let Some(f) = ast.decls.function(d) else { return };
         let own: Vec<DeclId> = ast.lists.iter::<DeclId>(f.params).collect();
         let fn_nonnull = self.fn_attrs_of(d, K::NONNULL);
-        let this = u32::from(
-            ast.decls.get(ast.first(d)).kind() == DeclKind::CXXMethod
-                && !self.is_static_method(ast.first(d)),
-        );
+        let this = self.nonnull_object_slot(d);
         for (i, (slot, direct_ptr)) in Self::arg_slots(sig).into_iter().enumerate() {
             let (Some(at), true) = (slot, direct_ptr) else { continue };
             let Some(&p) = own.get(i) else { continue };

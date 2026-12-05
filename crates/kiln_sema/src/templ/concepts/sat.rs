@@ -21,7 +21,7 @@ use super::{AtomKey, SatId, SatRecord, Satisfaction};
 use crate::Sema;
 use crate::templ::args::{LevelMode, MultiLevelArgs};
 use crate::templ::stack::FrameKind;
-use crate::templ::subst::Substituter;
+use crate::templ::subst::{SubstFail, SubstResult, Substituter};
 
 /// Deepest note chain rendered (the chains are acyclic; this bounds
 /// the recursion).
@@ -1704,25 +1704,34 @@ impl Sema<'_, '_> {
 
 impl Substituter<'_, '_, '_> {
     /// Substitutes into concept-id `e` and checks it once non-dependent.
-    pub(crate) fn concept_id_expr(
-        &mut self,
-        e: ExprId,
-        loc: Loc,
-    ) -> crate::templ::subst::SubstResult<ExprId> {
+    pub(crate) fn concept_id_expr(&mut self, e: ExprId, loc: Loc) -> SubstResult<ExprId> {
         let n = *self.sema.ast.exprs.get(e);
         let (Some(c), Some(l)) = (DeclId::from_raw(n.a()), ArgListId::from_raw(n.b())) else {
-            return Err(crate::templ::subst::SubstFail);
+            return Err(SubstFail);
         };
         // `C<args>` with `C` a concept template parameter (P2841R7).
         if let Some(r) = self.ttp_template_id(e, c, loc) {
             return r;
         }
-        let nl = self.args(l, loc)?;
+        let (nl, spellings) = if let Some(&written) = self.sema.ast.templates.expr_targs.get(e) {
+            self.concept_args_with_spellings(l, written, loc)?
+        } else {
+            (self.args(l, loc)?, Vec::new())
+        };
         let at = self.sema.ast.exprs.get(e).loc();
-        let r = self
-            .sema
-            .build_concept_id(c, nl, &[], at)
-            .map_err(|()| crate::templ::subst::SubstFail)?;
+        let r = self.sema.build_concept_id(c, nl, &[], at).map_err(|()| SubstFail)?;
+        if !spellings.is_empty()
+            && let Some(checked) = self.sema.ast.exprs.concept_spec_args(r)
+        {
+            let mut args = self.sema.ast.types.args(checked).to_vec();
+            for (arg, spelling) in args.iter_mut().zip(spellings) {
+                if let Some(ty) = spelling {
+                    *arg = TemplateArg::ty(ty);
+                }
+            }
+            let written = self.sema.ast.types.arg_list(&args);
+            let _ = self.sema.ast.templates.expr_targs.insert(r, written);
+        }
         // The written qualifier stays with the concept-id (it prints in
         // a failed `static_assert`'s requirement).
         if let Some(&q) = self.sema.ast.templates.expr_nns.get(e) {
@@ -1730,5 +1739,37 @@ impl Substituter<'_, '_, '_> {
             self.sema.set_template_id_qualifier(r, q);
         }
         Ok(r)
+    }
+
+    /// Substitute both views of a concept-id whose injected class names
+    /// serve as template template arguments. The converted template is
+    /// checked for satisfaction. Its substituted type spelling is used
+    /// by the mangler. Track the positions as other arguments expand.
+    fn concept_args_with_spellings(
+        &mut self,
+        converted: ArgListId,
+        written: ArgListId,
+        loc: Loc,
+    ) -> SubstResult<(ArgListId, Vec<Option<QualType>>)> {
+        let count = self.sema.ast.types.args(converted).len();
+        let mut args = Vec::with_capacity(count);
+        let mut spellings = Vec::with_capacity(count);
+        for i in 0..count {
+            let a = self.sema.ast.types.args(converted)[i];
+            if let Some(elements) = self.expand_arg(a, loc)? {
+                args.extend(elements);
+                spellings.resize(args.len(), None);
+                continue;
+            }
+            let spelling = match self.sema.ast.types.args(written).get(i).map(TemplateArg::view) {
+                Some(ArgView::Type(ty)) if matches!(a.view(), ArgView::Template(_)) => {
+                    Some(self.ty(ty, loc)?)
+                }
+                _ => None,
+            };
+            args.push(self.template_arg(a, loc)?);
+            spellings.push(spelling);
+        }
+        Ok((self.sema.ast.types.arg_list(&args), spellings))
     }
 }

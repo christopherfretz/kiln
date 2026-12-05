@@ -1546,7 +1546,7 @@ impl Parser<'_, '_> {
         let ident_list = takes_ident_list(&text);
         let idents = takes_ident_args(&text);
         while !self.at(Punct::RParen) && !self.at_eof() {
-            if let Some(id) = self.ident()
+            if let Some(id) = self.attr_operand_ident(idents)
                 && (ident_list
                     || idents && (self.peek_is(1, Punct::Comma) || self.peek_is(1, Punct::RParen)))
             {
@@ -1629,6 +1629,11 @@ impl Parser<'_, '_> {
             self.expect_closing(Punct::RParen, Punct::LParen, open);
         }
         e
+    }
+
+    /// Callback operands may name the implicit object with the keyword `this`.
+    fn attr_operand_ident(&self, callback: bool) -> Option<Symbol> {
+        if callback && self.at_kw(Kw::This) { Some(self.s.intern("this")) } else { self.ident() }
     }
 
     /// The arguments of attribute `name` in clang's common form, at the
@@ -1727,10 +1732,8 @@ impl Parser<'_, '_> {
     /// The arguments of an attribute of the argument table (spec/parse.md
     /// §6.2 "Argument table", WP-1879) whose arguments kiln does not
     /// interpret: the clause, if any, is parsed as clang's
-    /// `ParseAttributeArgsCommon` does (an unevaluated operand here: the
-    /// arguments are not kept), then the count is checked. `None`, the
-    /// attribute dropped, after an error in either; otherwise no
-    /// arguments, as before.
+    /// `ParseAttributeArgsCommon` does in an unevaluated context. Check
+    /// the count and keep any operands sema checks against the subject.
     fn parse_table_attr_args(
         &mut self,
         syntax: AttrSyntax,
@@ -1739,15 +1742,20 @@ impl Parser<'_, '_> {
         rule: kiln_sema::attr_args::AttrArgRule,
         loc: Loc,
     ) -> Option<Vec<AttrArg>> {
-        let count = if self.at(Punct::LParen) {
+        let args = if self.at(Punct::LParen) {
             self.s.enter_unevaluated();
             let args = self.parse_common_attr_args_as(name, false, Some(rule));
             self.s.exit_unevaluated();
-            args?.len()
+            args?
         } else {
-            0
+            Vec::new()
         };
-        self.s.check_attr_arg_count(syntax, scope, name, rule, count, loc).then(Vec::new)
+        if !self.s.check_attr_arg_count(syntax, scope, name, rule, args.len(), loc) {
+            return None;
+        }
+        let retain =
+            kiln_sema::attr_args::retains_index_operands(self.s.ast.symbols().as_str(name));
+        Some(if retain { args } else { Vec::new() })
     }
 
     /// [`Parser::parse_attr_args`], then, for an attribute whose handler
