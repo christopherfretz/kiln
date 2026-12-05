@@ -361,31 +361,33 @@ static_assert(alignof(typename [: saved :]) == 16);
         }
     }
 
+    fn with_identity_policy(pch: &[u8], component: &str, policy: Option<&str>) -> Vec<u8> {
+        with_section(pch, |bytes| {
+            let (header, body) = bytes.split_at(12); // magic and format version
+            let mut reader = kiln_snap::Reader::new(body);
+            let hash: u64 = reader.get().unwrap();
+            let mut id: Vec<(String, String)> = reader.get().unwrap();
+            let index = id.iter().position(|(name, _)| name == component).unwrap();
+            if let Some(policy) = policy {
+                policy.clone_into(&mut id[index].1);
+            } else {
+                id.remove(index);
+            }
+            let mut writer = kiln_snap::Writer::new();
+            writer.put(&hash);
+            writer.put(&id);
+            [header, &writer.into_bytes(), &body[reader.offset()..]].concat()
+        })
+    }
+
     /// WP-4050, WP-4107: old closure numbers can be stored in a snapshot of the
     /// same schema from a build with the same version and no commit ID.
     #[test]
     fn old_closure_numbering_replays() {
         let d = built("old-closure-numbering", &[]);
         let pch = std::fs::read(d.join("h.pch")).unwrap();
-        let old_versions = [None, Some("2"), Some("3"), Some("4"), Some("5")].map(|policy| {
-            with_section(&pch, |bytes| {
-                let (header, body) = bytes.split_at(12); // magic and format version
-                let mut reader = kiln_snap::Reader::new(body);
-                let hash: u64 = reader.get().unwrap();
-                let mut id: Vec<(String, String)> = reader.get().unwrap();
-                let index =
-                    id.iter().position(|(name, _)| name == "Itanium closure numbering").unwrap();
-                if let Some(policy) = policy {
-                    id[index].1 = policy.to_owned();
-                } else {
-                    id.remove(index);
-                }
-                let mut writer = kiln_snap::Writer::new();
-                writer.put(&hash);
-                writer.put(&id);
-                [header, &writer.into_bytes(), &body[reader.offset()..]].concat()
-            })
-        });
+        let old_versions = [None, Some("2"), Some("3"), Some("4"), Some("5")]
+            .map(|policy| with_identity_policy(&pch, "Itanium closure numbering", policy));
         for flags in [&[][..], &["-Xclang", "-fno-validate-pch"][..]] {
             let args = consume(flags);
             std::fs::write(d.join("h.pch"), &pch).unwrap();
@@ -397,6 +399,21 @@ static_assert(alignof(typename [: saved :]) == 16);
                 assert!(replay.stderr.contains("[-Wpch-snapshot-unused]"), "{}", replay.stderr);
             }
         }
+    }
+
+    /// WP-4604: a snapshot with the same schema can still contain a
+    /// partial match that stored its bound with the previous type policy.
+    #[test]
+    fn old_partial_array_bound_types_replay() {
+        let d = built("old-partial-array-bound-types", &[]);
+        let pch = std::fs::read(d.join("h.pch")).unwrap();
+        let old = with_identity_policy(&pch, "partial specialization array bound types", None);
+        let args = consume(&["-Xclang", "-fno-validate-pch"]);
+        assert_eq!(note(&ok(&d, &args)), USED);
+        std::fs::write(d.join("h.pch"), old).unwrap();
+        let replay = ok(&d, &args);
+        assert_eq!(note(&replay), "not used: partial specialization array bound types differ");
+        assert!(replay.stderr.contains("[-Wpch-snapshot-unused]"), "{}", replay.stderr);
     }
 
     /// WP-4107: a delayed member exception spec and a lambda declarator's

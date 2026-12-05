@@ -128,7 +128,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 259)
+u32 FORMAT_VERSION                      little-endian (now 260)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -260,6 +260,10 @@ Version 259 (WP-4562) adds the transient array bounds checked against
 substituted non-type template parameter types. The bounds are also
 omitted from snapshots.
 
+Version 260 (WP-4604) includes the partial specialization array bound types
+identity component in the schema fingerprint. Restored partial matches
+require converted array bounds.
+
 ### SCHEMA_HASH and SHAPE_HASH
 
 `Snap::SCHEMA_HASH` is a compile-time constant per type (spec/snap.md
@@ -337,6 +341,7 @@ correct compile either way (`tests/pch_snapshot.rs` `cross_version`):
 | another or missing written type pattern policy | warning `-Wpch-snapshot-unused` (`written type patterns differ`), replay even with `-fno-validate-pch` |
 | another or missing declaration use policy | warning `-Wpch-snapshot-unused` (`declaration use marking differs`), replay even with `-fno-validate-pch` |
 | another or missing array bound argument type policy | warning `-Wpch-snapshot-unused` (`array bound argument types differ`), replay even with `-fno-validate-pch` |
+| another or missing partial specialization array bound policy | warning `-Wpch-snapshot-unused` (`partial specialization array bound types differ`), replay even with `-fno-validate-pch` |
 | `KILNPCH 1` | `error: PCH file '<p>' uses an older format that is no longer supported` |
 
 ## Identity
@@ -360,6 +365,7 @@ same state agree (`tests/pch_snapshot.rs` `identity_components`;
 | declaration use marking | `2` since WP-4516 | the `DeclFlags::USED` marking policy in the stored AST (spec/sema.md §5.2), including when the producer lacks a commit ID |
 | partial specialization parameter types | `1` since WP-4563 | the dependent non-type parameter type check that selected partial specializations in the stored AST (spec/sema-templates.md §6.2) |
 | array bound argument types | `1` since WP-4591 | type deduction from array bounds for partial specializations and conversion of stored array-bound arguments for function templates (spec/sema-templates.md §6.2) |
+| partial specialization array bound types | `1` since WP-4604 | conversion of array-bound arguments in stored partial matches (spec/sema-templates.md §6.2) |
 | kiln build | `kiln <version> <commit>` | the build that wrote it |
 | working directory | the current directory; not compared when the prefix does not depend on it (below) | relative paths: the header, `-I`, `__FILE__` |
 | language | the resolved standard (`LangStd`: C or C++, the standard, GNU or not; a C header's snapshot is refused by a C++ consumer and by another C standard) | `-std=`, `-ansi`, `-x`, the driver mode's default |

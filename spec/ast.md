@@ -9969,6 +9969,8 @@ specialization's associated constraints are satisfied. Class and
 variable template partial specializations are alike. For `PartialMatch`:
 `template` is the partial specialization's first declaration, `args` the
 specialization's canonical arguments, `extra` the deduced argument list.
+That list stores a deduced array bound with its substituted non-type
+parameter type after the partial match checks it (WP-4604).
 A member partial specialization of a class template specialization
 (the partial specialization instantiated with its enclosing class) is
 keyed by that member of the specialization, as the match gets it.

@@ -6679,16 +6679,23 @@ way, as clang's conversion of the `std::size_t` bound narrows: "non-type
 template argument evaluates to 300, which cannot be narrowed to type
 'unsigned char'" (`sema_cce_narrowing_value`; WP-1822,
 tests/conformance/temp.deduct.type/array-bound-narrowing-note.cpp).
-If the parameter's type is dependent, function template deduction records
-the bound and checks it after substituting the preceding arguments.
+In function template deduction and partial specialization matching, a type
+parameter is deduced from an array bound only when it has no other deduction
+([temp.deduct.type]/2, last sentence), using the array bound's `std::size_t`
+type ([temp.deduct.type]/13 and /14).
+If the parameter's type is dependent, deduction records the bound and checks
+it after substituting the preceding arguments.
 A substituted type that is non-integral also fails deduction. For a pack,
 each element is checked against its own substituted type (WP-4562,
 `tests/conformance/temp.deduct.type/dependent-array-bound-narrowing.cpp`).
-A representable array bound is converted to that type before using the
-argument in constraints, the specialization's signature or its body.
-When a C++17 or later partial specialization deduces an otherwise
-undeduced type parameter from an array bound alone, the type is
-`std::size_t` ([temp.deduct.type]/14, WP-4591).
+A representable array bound is converted to that substituted integral type
+before using the argument in constraints, the specialization's signature or
+its body (WP-4591, WP-4604). Partial specialization matching deduces the type
+from the bound alone from C++17 onward. When the array element or a separate
+template argument supplies the type, the match and its written-reference key
+carry the converted arguments (§18.14 of spec/ast.md). Both Clang compatibility
+modes therefore give `decltype(N) = unsigned char` for
+`S<int[3], unsigned char>` matching `S<int[N], T>`. GCC 16.1 rejects that match.
 Function template partial ordering (§8, `fn_at_least_as_specialized`)
 applies the fixed-type checks. A synthesized argument of a
 placeholder-typed parameter has a unique type (the reference to `auto E`

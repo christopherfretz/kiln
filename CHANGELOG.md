@@ -8,6 +8,13 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4604)
+
+- In a class or variable template partial specialization, a deduced array
+  bound has the type of its substituted non-type parameter. This type is
+  used in the specialization, in diagnostics, and in its written-reference
+  match key.
+
 ### Fixed (WP-4591)
 
 - Convert a deduced function template array bound to the non-type

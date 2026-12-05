@@ -761,6 +761,68 @@ fn a_member_default_from_a_keys_off_prefix_is_unlinked() {
     );
 }
 
+/// A committed partial match carries the bound after parameter-type
+/// substitution, together with the row from that substitution (WP-4604).
+#[test]
+fn partial_match_bound_value_uses_the_substituted_type() {
+    use kiln_ast::types::{ArgView, BuiltinType};
+
+    let dir = scratch("partial-array-bound-key");
+    let producer = "\
+export module bounds;\n\
+export {\n\
+struct Byte { using Type = unsigned char; };\n\
+template<class, class> struct Match;\n\
+template<class T, typename T::Type N> struct Match<int[N], T> {\n\
+  using Bound = decltype(N);\n\
+};\n\
+inline constexpr bool typed = __is_same(Match<int[3], Byte>::Bound, unsigned char);\n\
+}\n";
+    std::fs::write(dir.join("bounds.cppm"), producer).unwrap();
+    std::fs::write(dir.join("main.cpp"), "import bounds;\nstatic_assert(typed);\n").unwrap();
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let opts = ["-std=c++20", "-fkiln-written-ref-keys", "-fkiln-bmi-image", compat];
+        let made = kiln(
+            &dir,
+            &[opts.as_slice(), &["--precompile", "bounds.cppm", "-o", "bounds.pcm"]].concat(),
+        );
+        assert_eq!(made.code, 0, "{}", made.stderr);
+        let main = dir.join("main.cpp");
+        let bmi = format!("-fmodule-file=bounds={}", dir.join("bounds.pcm").display());
+        let args: Vec<String> = opts
+            .iter()
+            .copied()
+            .chain(["-fsyntax-only", &bmi, main.to_str().unwrap()])
+            .map(str::to_owned)
+            .collect();
+        let result = run_front_end("kiln++", &args, FrontEndOptions::default(), |fe| {
+            let ast = fe.ast;
+            let refs = &ast.written_refs;
+            let (id, key, deduced) = refs
+                .subst_keys()
+                .find_map(|(id, k)| k.deduced().map(|d| (id, k, d)))
+                .expect("carried partial match key");
+            let [_, bound] = ast.types.args(deduced) else {
+                panic!("expected both deduced arguments")
+            };
+            let ArgView::Value { ty, .. } = bound.view() else {
+                panic!("expected deduced integral bound")
+            };
+            assert_eq!(ast.types.builtin(ty), Some(BuiltinType::UChar));
+            assert_eq!(key.unaccounted(), Some(0));
+            assert!(
+                refs.subst_rows(id)
+                    .iter()
+                    .any(|r| fe.sm.span_text(refs.get(r.entry).range) == Some("Type")
+                        && r.entity.is_some())
+            );
+        })
+        .unwrap();
+        assert_eq!(result.errors, 0, "{:?}", result.first_error);
+        assert!(result.value.is_some());
+    }
+}
+
 /// WP-4193: save an unmatched partial specialization and form its first
 /// match after restoring the producer's written head occurrences.
 #[test]
