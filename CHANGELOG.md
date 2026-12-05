@@ -96,6 +96,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   - Extended written-refs unit, PCH/BMI carriage, and conformance coverage. No
     PCH, BMI capsule, or BMI image format change.
 
+### Fixed (WP-4447)
+
+- Use the written scope for qualifier edits in declared template
+  arguments and enum bases. Check relative names in namespace-qualified
+  friend suffixes in both the nominated and lexical scopes.
+
 ### Fixed (WP-4435)
 
 - Check qualifier edits in the written scope of declarations, including

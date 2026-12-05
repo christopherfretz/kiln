@@ -2672,13 +2672,24 @@ does not compare macro state across possible paste positions.
 Lookup of the proposed spelling uses the namespace world after the
 supplied edits and only declarations visible at the site. Relative
 paths start in the written lookup context for both the original and
-edited lookup. For a qualified declaration, its name and every name
-written before the declarator-id use the declaration's lexical context
-(WP-4435). This covers names in its leading type and template arguments
-inside its qualifier. Names in parameter types and trailing return types
-are looked up after entering the declarator's scope. An explicit
-instantiation uses the context of the instantiation as written, found
-from the occurrence's source opening when it reuses a specialization.
+edited lookup. For a qualified declaration, names in the leading type
+and qualifier are looked up in the declaration's lexical context
+(WP-4435). This context also covers the declarator-id's written template
+arguments and the enum-base of a qualified enum head (WP-4447).
+The qualified declarator's written name span also identifies its
+template arguments when their rows have the surrounding class as holder.
+The suffix of a qualified friend declaration runs from the end of the
+declarator-id through its parameters, exception specification, trailing
+return type and trailing requires-clause. A friend that names a class
+member uses the nominated class's scope in its parameters, trailing
+return and trailing requires-clause. For an exception operand or a
+namespace-qualified friend's suffix, an unrooted spelling must
+preserve the binding in both the nominated scope and the befriending
+class's lexical scope to account for GCC and Clang's different lookup.
+A rooted spelling starts at the global namespace. When the friend's
+target scope is dependent, a relative spelling requires evidence of
+that scope. An explicit instantiation uses the context of its source opening even
+when it reuses a specialization.
 Using-directives, aliases and inline namespaces participate in the
 lookup. When comparing a namespace qualifier, the namespace and an alias
 that names it denote the same scope. The terminal must find the same
