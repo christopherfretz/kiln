@@ -6660,13 +6660,19 @@ dependent, a placeholder nor a reference), deduced from an argument of a
 template-id in `P` (`<i>`), must have that argument's type
 ([temp.deduct.type]/20, second sentence): function template deduction
 (`DeducedArgs::nttp_types`, set by `deduce_spec_steps`) records the first
-mismatch (`fixed_nttp_type_mismatch`) and fails before the defaults are
+mismatch (`template_id_nttp_type_mismatch`) and fails before the defaults are
 substituted, with clang's `ConvertDeducedTemplateArgument` note
 (`sema_deduced_nttp_type_mismatch`, "deduced non-type template argument
 does not have the same type as the corresponding template parameter
 ('unsigned long' vs 'int')"): `template<int i> f(A<i>)` against `A<3ul>`,
-`template<int i> g(V<i>)` (`template<auto> struct V`) against `V<'c'>`. An
-array bound deduces a value of the parameter's type; one that type cannot
+`template<int i> g(V<i>)` (`template<auto> struct V`) against `V<'c'>`.
+For a dependent non-type parameter type, deduction keeps the type of
+each argument deduced from a template-id and compares it after substituting
+the parameter type with the prior arguments (WP-4546). A pack whose type
+expands a prior pack substitutes the type of each deduced element. A
+mismatch drops the candidate with the same substitution-failure note.
+Bare `auto` and `decltype(auto)` still deduce their type from the argument.
+An array bound deduces a value of the parameter's type; one that type cannot
 represent is recorded (`DeducedArgs::nttp_narrowed`) and fails the same
 way, as clang's conversion of the `std::size_t` bound narrows: "non-type
 template argument evaluates to 300, which cannot be narrowed to type

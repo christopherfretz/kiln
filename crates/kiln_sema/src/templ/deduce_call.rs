@@ -17,7 +17,7 @@ use kiln_source::Loc;
 use crate::Sema;
 use crate::overload::{ArgInfo, CandidateKind, IcsOptions, OverloadCandidateSet, Rewrite};
 use crate::templ::args::ConvertedArgs;
-use crate::templ::deduce::{DeducedArgs, TdfFlags, Tdk};
+use crate::templ::deduce::{DeducedArgs, DeferredNttpType, TdfFlags, Tdk};
 use crate::templ::order::ObjectParam;
 use crate::templ::stack::FrameKind;
 use crate::templ::subst::Substituter;
@@ -59,7 +59,8 @@ enum DeduceTarget {
 }
 
 impl DeductionFailure {
-    fn new(tdk: Tdk, deduced: DeducedArgs) -> Box<DeductionFailure> {
+    fn new(tdk: Tdk, mut deduced: DeducedArgs) -> Box<DeductionFailure> {
+        deduced.deferred_nttp_types = None;
         Box::new(DeductionFailure { tdk, deduced, args: None, diag: None, sat: None, bad: None })
     }
 }
@@ -695,6 +696,7 @@ impl Sema<'_, '_> {
         d.params =
             self.ast.template_info(ft).map(|i| self.ast.templates.param_list(i.params).params);
         d.nttp_types = true;
+        d.deferred_nttp_types = Some(Vec::new());
         d.aggregate = self.templ.ctad_origin.get(&ft) == Some(&super::ctad::GuideOrigin::Aggregate);
         d.class_params = self.templ.ctad_class_params.get(&ft).copied().unwrap_or(0);
         let name_loc = self.ast.decls.get(templated).loc();
@@ -1330,17 +1332,19 @@ impl Sema<'_, '_> {
                 // `template<class T, void_t<typename T::Nope> *P>`; CWG
                 // 1558, WP-1471, WP-4191) has its parameter type
                 // substituted once prior arguments are known (clang
-                // `ConvertDeducedTemplateArgument`).
+                // `ConvertDeducedTemplateArgument`). A template-id argument
+                // must then have the substituted type ([temp.deduct.type]/20).
+                let deferred = d.deferred_nttp_types.as_deref().unwrap_or_default();
                 if (defaulted || j >= explicit_checked)
                     && self.kind_of(p) == DeclKind::NonTypeTemplateParm
-                    && self.ast.decls.get(p).ty().is_some_and(|t| {
-                        self.is_instantiation_dependent_type(t)
-                            && !self.ast.types.qflags(t).contains(TypeFlags::UNEXPANDED_PACK)
-                            && !matches!(
-                                self.ast.types.view(self.ast.types.desugar_top(t).ty()),
-                                TypeView::Auto { .. }
-                            )
-                    })
+                    && let Some(t) = self.ast.decls.get(p).ty()
+                    && self.is_instantiation_dependent_type(t)
+                    && !matches!(
+                        self.ast.types.view(self.ast.types.desugar_top(t).ty()),
+                        TypeView::Auto { .. }
+                    )
+                    && (!self.ast.types.qflags(t).contains(TypeFlags::UNEXPANDED_PACK)
+                        || deferred.iter().any(|x| usize::from(x.param) == j))
                 {
                     let prior: Vec<TemplateArg> = d.args[..j].to_vec();
                     let shown = self.ast.types.arg_list(&prior);
@@ -1351,11 +1355,11 @@ impl Sema<'_, '_> {
                         loc,
                         &mut held,
                         true,
-                        |s| s.nttp_type(ft, depth, p, &prior, loc),
+                        |s| s.check_dependent_nttp_deduction(ft, depth, p, &prior, deferred, loc),
                     );
                     match r {
                         None => return Err(DeductionFailure::new(Tdk::InstantiationDepth, d)),
-                        Some((Ok(_), Ok(()))) => {}
+                        Some((Ok(()), Ok(()))) => {}
                         Some((_, failed)) => {
                             let mut f = DeductionFailure::new(Tdk::SubstitutionFailure, d);
                             f.args = Some(shown);
@@ -1697,6 +1701,57 @@ impl Sema<'_, '_> {
                 Err(f)
             }
         }
+    }
+
+    /// Substitute a deduced parameter's type and compare the types of the
+    /// template-id arguments that deduced it. Array bounds and noexcept
+    /// operands use their own deduction rules and supply no such check.
+    fn check_dependent_nttp_deduction(
+        &mut self,
+        ft: DeclId,
+        depth: u16,
+        p: DeclId,
+        prior: &[TemplateArg],
+        deferred: &[DeferredNttpType],
+        loc: Loc,
+    ) -> Result<(), ()> {
+        let declared = self.ast.decls.get(p).ty().unwrap_or(QualType::ERROR);
+        let checks = deferred.iter().filter(|x| usize::from(x.param) == prior.len());
+        let expands = checks.clone().next().is_some_and(|x| x.element.is_some())
+            && (self.ast.types.qflags(declared).contains(TypeFlags::UNEXPANDED_PACK)
+                || matches!(
+                    self.ast.types.canonical_view(declared),
+                    TypeView::PackExpansion { .. }
+                ));
+        let common = if expands { None } else { Some(self.nttp_type(ft, depth, p, prior, loc)?) };
+        for check in checks {
+            let aty = check.ty;
+            if self.is_dependent_type(aty) {
+                continue;
+            }
+            let pty = if let Some(t) = common {
+                t
+            } else if check.element.is_some() {
+                self.nttp_type_at_element(ft, depth, p, prior, loc, check.element)?
+            } else {
+                continue;
+            };
+            let matches = if self.nttp_type_has_placeholder(pty) {
+                let aty = self.ast.types.canonical(crate::conv::strip_cv(self, aty));
+                self.nttp_placeholder_matches(pty, aty)
+            } else {
+                self.is_error_type(pty)
+                    || self.is_dependent_type(pty)
+                    || self.nttp_types_equivalent(pty, aty)
+            };
+            if !matches {
+                let (x, y) = self.ty_diff(aty, pty);
+                let diag = self.diag(DiagId::sema_deduced_nttp_type_mismatch, loc).arg(x).arg(y);
+                self.emit(diag);
+                return Err(());
+            }
+        }
+        Ok(())
     }
 
     /// clang 22 compares the deduced function type of a declaration's or

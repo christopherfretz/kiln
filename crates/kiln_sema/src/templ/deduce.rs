@@ -123,6 +123,15 @@ pub struct DeductionInfo {
     pub second_from_decl: bool,
 }
 
+/// A template-id argument whose type must be checked after substituting
+/// the dependent type of the non-type parameter it deduced.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct DeferredNttpType {
+    pub(crate) param: u16,
+    pub(crate) element: Option<u32>,
+    pub(crate) ty: QualType,
+}
+
 /// The arguments deduced so far for the parameters of one template
 /// (one depth, §6.2). An undeduced parameter holds [`TemplateArg::NULL`].
 #[derive(Clone, Debug, PartialEq, Eq, kiln_snap::Snap)]
@@ -189,6 +198,12 @@ pub struct DeducedArgs {
     pub nttp_types: bool,
     /// See `nttp_types`.
     pub nttp_mismatch: Option<(QualType, QualType)>,
+    /// Template-id argument types kept until function-template deduction
+    /// substitutes the corresponding parameter types. None when that
+    /// phase will not run. Only the resulting diagnostic can outlive the
+    /// deduction, so the pending checks are omitted from snapshots.
+    #[snap(skip)]
+    pub(crate) deferred_nttp_types: Option<Vec<DeferredNttpType>>,
     /// Deducing a function template: the first array bound deduced for a
     /// non-type parameter whose type cannot represent it (`template
     /// <unsigned char N> void f(int (&)[N])` from `int[300]`), with that
@@ -243,6 +258,7 @@ impl DeducedArgs {
             aggregate: false,
             class_params: 0,
             nttp_mismatch: None,
+            deferred_nttp_types: None,
             nttp_narrowed: None,
             loc: Loc::INVALID,
             call_seed: None,
@@ -809,7 +825,7 @@ impl Sema<'_, '_> {
             ArgView::Value { .. } | ArgView::Expr { .. } | ArgView::Profile(_) => {
                 let r = self.record_deduction(parm.index, parm.pack, a, d);
                 if r == Tdk::Success && d.nttp_types && d.nttp_mismatch.is_none() {
-                    d.nttp_mismatch = self.fixed_nttp_type_mismatch(e, a, d);
+                    d.nttp_mismatch = self.template_id_nttp_type_mismatch(e, a, d);
                 }
                 if r != Tdk::Success || parm.pack {
                     return r;
@@ -874,11 +890,13 @@ impl Sema<'_, '_> {
     /// `a`'s type ([`Sema::nttp_placeholder_matches`]), while a fixed
     /// parameter requires the same unqualified type (and never matches a
     /// synthesized placeholder-typed parameter in partial ordering).
-    fn fixed_nttp_type_mismatch(
+    /// For a dependent type, function-template deduction defers the type
+    /// comparison until the parameter type has been substituted.
+    fn template_id_nttp_type_mismatch(
         &mut self,
         e: Option<ExprId>,
         a: TemplateArg,
-        d: &DeducedArgs,
+        d: &mut DeducedArgs,
     ) -> Option<(QualType, QualType)> {
         let decl = self.deduced_nttp_decl(self.nttp_decl_of_expr(e?)?, d);
         let pt = self.ast.decls.get(decl).ty()?;
@@ -886,7 +904,8 @@ impl Sema<'_, '_> {
             TypeView::PackExpansion { pattern, .. } => pattern,
             _ => pt,
         };
-        if pt == QualType::ERROR || self.ast.types.is_dependent(pt) {
+        let dependent = self.ast.types.is_dependent(pt);
+        if pt == QualType::ERROR || (dependent && d.deferred_nttp_types.is_none()) {
             return None;
         }
         let a = self.arg_expansion_pattern(a).unwrap_or(a);
@@ -912,6 +931,16 @@ impl Sema<'_, '_> {
             _ => return None,
         };
         if at == QualType::ERROR {
+            return None;
+        }
+        if dependent {
+            let parm = self.ast.template_parm(decl)?;
+            let element = if parm.pack { Some(u32::try_from(d.pack_elem?).ok()?) } else { None };
+            d.deferred_nttp_types.as_mut()?.push(DeferredNttpType {
+                param: parm.index,
+                element,
+                ty: at,
+            });
             return None;
         }
         if self.nttp_type_has_placeholder(pt) {
