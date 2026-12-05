@@ -414,7 +414,7 @@ enum Sub {
     /// A <module-name> prefix (`W1AW1B`), by index into
     /// `Mangler::modnames`.
     Module(u32),
-    /// The injected-class-name of a class template pattern.
+    /// The injected-class-name of a class template pattern in Clang 19 mode.
     Injected(DeclId),
     /// A canonical `ConstantArray` type (`dims`, innermost element `QualType`),
     /// by index into `Mangler::const_arrays`, so `int[2]` and cv-stripped
@@ -5140,7 +5140,14 @@ impl<'a, 'b> Mangler<'a, 'b> {
         // after the specialization it spells (clang's canonical
         // `InjectedClassNameType` mangles as its specialization type).
         if let Some(t) = self.injected_template(q) {
-            let key = Sub::Injected(t);
+            let key = if self.anon.compat19 {
+                Sub::Injected(t)
+            } else {
+                // Clang 22 keys the injected type by its record declaration
+                // (getAsCXXRecordDecl), sharing it with a nested name's prefix.
+                let pattern = ast.template_info(t).and_then(|info| info.pattern).unwrap_or(t);
+                Sub::Decl(ast.first(pattern))
+            };
             if self.try_sub(key) {
                 return;
             }

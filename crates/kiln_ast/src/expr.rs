@@ -310,6 +310,10 @@ impl ExprFlags {
     pub const MEMBER_SYNTAX: ExprFlags = ExprFlags(1 << 4);
     /// `CallExpr`: the callee was found by ADL.
     pub const ADL: ExprFlags = ExprFlags(1 << 5);
+    /// `CallExpr`: the original callee lookup would remain unresolved if
+    /// an argument were type-dependent (ADL, overload or function template).
+    /// Mangling uses this when Clang treats an inherited name as dependent.
+    pub const DEPENDENT_CALLEE_LOOKUP: ExprFlags = ExprFlags(1 << 7);
     /// `MemberExpr`: written as a member splice `x.[: r :]`
     /// ([expr.ref]/7): it designates its member, so substitution maps the
     /// member and never looks its name up again.

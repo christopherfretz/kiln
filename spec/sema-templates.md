@@ -3470,6 +3470,10 @@ reports a dropped statement, part or declaration lookup.
   the injected type there (libc++ `__split_buffer:160`
   `__split_buffer_pointer_layout<__split_buffer<…>, …>`, WP-398). Test:
   `tests/conformance/temp.local/injected-class-name-template-template-arg.cpp`.
+  Type-constraints make the same conversion after accounting for the
+  concept-id's implicit first argument. Concept-ids separately retain the
+  type spelling for mangling, including when other arguments are
+  substituted in a signature (WP-4405).
   An argument that does not name a template for a template template
   parameter — `H<Y<T>>` (a specialization), `H<T>`, `H<N>`,
   `H<T::X>` without `template` — is rejected when the enclosing template
@@ -5410,13 +5414,22 @@ here because the GCC cases reaching them are template tests:
   result leaves it uninitialized) rather than marking it failed.
 
 #### Attributes of a specialization
+When a class specialization instantiates a member function declaration,
+the member takes the effective `availability` attributes of its visible
+redeclarations, including an out-of-line definition (WP-4468).
+`Substituter::member_function_attrs` replays the pattern's redeclaration
+chain and attaches the merged, per-platform attributes to the instantiated
+member. A later out-of-line definition leaves an existing specialization's
+member availability as it was when formed.
+
 A function template specialization copies its pattern's attributes
 (substituting dependent operands), and takes as written every attribute
 of another declaration of the template that it does not already carry
 (`Substituter::function_spec_attrs`, `merges_unsubstituted`; not
 `aligned`, `enable_if`, `diagnose_if`, `visibility`, `mode` or a
-dependent `constructor`/`destructor` priority). For a member template of
-a class template, the cutoff is the instantiation of the class: clang
+dependent `constructor`/`destructor` priority). `availability` uses the
+same effective redeclaration merge as the member declaration. For a member
+template of a class template, the cutoff is the instantiation of the class: clang
 substitutes from the member declaration made then, so only declarations
 created before the instantiated member template contribute (declaration
 ids are allocated in creation order). An attribute written only on an

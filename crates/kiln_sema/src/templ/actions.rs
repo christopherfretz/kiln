@@ -1657,9 +1657,21 @@ impl Sema<'_, '_> {
         name: TemplateNameId,
         args: &[TemplateArg],
         l: Loc,
-        r: Loc,
+        _r: Loc,
     ) -> Result<TemplateIdRef, ()> {
-        let _ = r;
+        self.act_template_id_in_parse(name, args, l, false)
+    }
+
+    /// Forms a written template-id. Availability checks for alias
+    /// template-ids in an alias template's type-id wait for substitution.
+    #[allow(clippy::result_unit_err, reason = "`Err` means already diagnosed")]
+    pub fn act_template_id_in_parse(
+        &mut self,
+        name: TemplateNameId,
+        args: &[TemplateArg],
+        l: Loc,
+        alias_template_rhs: bool,
+    ) -> Result<TemplateIdRef, ()> {
         // Read by the alias template check of this template-id only.
         let ttp_expansion = std::mem::take(&mut self.templ.ttp_written_expansion);
         // CWG1430: where a pack expansion argument of a template template
@@ -1681,7 +1693,7 @@ impl Sema<'_, '_> {
                 }
             }
         }
-        let res = self.template_id(name, args, l, ttp_expansion);
+        let res = self.template_id(name, args, l, ttp_expansion, alias_template_rhs);
         // A dependent or instantiation-dependent specialization: where written (§5.8).
         if let Ok(TemplateIdRef::Type(t)) = res
             && self.is_instantiation_dependent_type(t)
@@ -1711,7 +1723,9 @@ impl Sema<'_, '_> {
         args: &[TemplateArg],
         l: Loc,
         ttp_expansion: bool,
+        alias_template_rhs: bool,
     ) -> Result<TemplateIdRef, ()> {
+        let written = args;
         let converted = self.injected_template_args(name, args);
         let args = converted.as_deref().unwrap_or(args);
         let list = self.ast.types.arg_list(args);
@@ -1789,7 +1803,14 @@ impl Sema<'_, '_> {
                 // `CheckTemplateArgumentList` + `SubstTemplateTypeParmPack`).
                 if self.alias_args_substitutable(d, args) {
                     let locs = self.take_template_arg_locs();
-                    let t = self.alias_template_type(name, d, args, &locs, l)?;
+                    let t = self.alias_template_type_with_availability(
+                        name,
+                        d,
+                        args,
+                        &locs,
+                        l,
+                        !alias_template_rhs,
+                    )?;
                     return Ok(TemplateIdRef::Type(t));
                 }
                 // The arguments before the expansion are checked, and an
@@ -1848,6 +1869,24 @@ impl Sema<'_, '_> {
             DeclKind::Concept => {
                 let locs = self.take_template_arg_locs();
                 let e = self.build_concept_id(d, list, &locs, l)?;
+                // Satisfaction takes the converted class template, but
+                // Clang mangles the written injected-class-name type.
+                if converted.is_some()
+                    && let Some(checked) = self.ast.exprs.concept_spec_args(e)
+                {
+                    let written: Vec<_> = written
+                        .iter()
+                        .zip(args)
+                        .zip(self.ast.types.args(checked))
+                        .map(
+                            |((&raw, &converted), &checked)| {
+                                if raw == converted { checked } else { raw }
+                            },
+                        )
+                        .collect();
+                    let list = self.ast.types.arg_list(&written);
+                    let _ = self.ast.templates.expr_targs.insert(e, list);
+                }
                 Ok(TemplateIdRef::Value(e))
             }
             _ => {
@@ -3026,19 +3065,39 @@ impl Sema<'_, '_> {
         args: &[TemplateArg],
     ) -> Option<Vec<TemplateArg>> {
         let d = self.ast.types.template_decl(name)?;
-        if !matches!(
-            self.kind_of(d),
-            DeclKind::ClassTemplate
-                | DeclKind::TypeAliasTemplate
-                | DeclKind::VarTemplate
-                | DeclKind::Concept
-        ) {
+        self.injected_template_args_from(d, args, 0)
+    }
+
+    /// A type-constraint's first concept argument is supplied implicitly.
+    pub(crate) fn injected_type_constraint_args(
+        &mut self,
+        concept: DeclId,
+        args: &[TemplateArg],
+    ) -> Option<Vec<TemplateArg>> {
+        self.injected_template_args_from(concept, args, 1)
+    }
+
+    fn injected_template_args_from(
+        &mut self,
+        d: DeclId,
+        args: &[TemplateArg],
+        first: usize,
+    ) -> Option<Vec<TemplateArg>> {
+        if args.is_empty()
+            || !matches!(
+                self.kind_of(d),
+                DeclKind::ClassTemplate
+                    | DeclKind::TypeAliasTemplate
+                    | DeclKind::VarTemplate
+                    | DeclKind::Concept
+            )
+        {
             return None;
         }
         let params = self.template_params(self.head_template(d));
         let mut out: Option<Vec<TemplateArg>> = None;
         for (i, &a) in args.iter().enumerate() {
-            let Some(&p) = params.get(i).or_else(|| {
+            let Some(&p) = params.get(first + i).or_else(|| {
                 params.last().filter(|&&p| self.ast.template_parm(p).is_some_and(|x| x.pack))
             }) else {
                 break;

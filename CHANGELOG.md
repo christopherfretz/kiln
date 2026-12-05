@@ -15,6 +15,54 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   function template declarations and variable template redeclarations
   can name a stable inline parent from an enclosing scope.
 
+### Added (WP-4516, WP-4517)
+
+- The driver exposes `used_but_undefined` and
+  `-fkiln-dump-used-but-undefined` for the final translation unit. The
+  inventory includes used functions and variables without a usable
+  definition in the unit, including members. Recognized builtins are
+  omitted. Restored PCHs, header units and usable inline module definitions
+  can supply definitions.
+- The language specification documents the final `DeclFlags::USED` bit
+  and its coverage for explicit and implicit uses. Older PCH snapshots
+  replay to recompute the flags, and declaration images require the new
+  marking policy.
+
+### Fixed (WP-4516, WP-4517)
+
+- Reflection in a template still instantiates a concrete function whose
+  definition is needed. Marking follows the selected subobject constructors
+  and constexpr defaulted special members, and zero-only value-initialization
+  does not mark a trivial default constructor as used.
+- Declaration keys qualify constructors and destructors once.
+
+### Fixed (WP-4282)
+
+- Written references record dependent class lookups in pointers to members
+  such as `int T::X::*`, including during alias substitution, partial
+  specialization matching, default arguments, and constraints.
+- Substitution errors on a dependent member-pointer class now point at
+  its qualifier, matching Clang 19.
+
+### Added (WP-4488)
+
+- Refuse compile commands when their resolved Clang driver can supply an
+  unsupported default configuration. Honor `--no-default-config` and diagnose
+  explicit configuration overrides.
+
+### Changed (WP-4488)
+
+- Match Clang's GNU response-file token boundaries, byte-order mark
+  decoding and NUL truncation. Checked expansion refuses invalid UTF-8
+  and reports a bare `@` as a directory read. The compilation-database
+  scanner uses raw arguments after an expansion error, leaving out the
+  unread response-file contents when there is no adjacent config candidate.
+- Keep unexpanded response files visible to compiler identity. Refuse
+  Windows-quoted response files and the Clang MSVC-compatible driver mode.
+- A chain of more than 512 nested response files stops the driver with
+  `response file nesting exceeds 512 files at '<path>'`, a kiln limit,
+  instead of being reported as a recursive expansion.
+
 ### Fixed (WP-4527)
 
 - Refuse namespace qualifier edits that name an inline parent on a
@@ -30,32 +78,136 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   agree. A function template definition's qualifier must name its own
   namespace to preserve the template's identity in GCC.
 
-### Fixed (WP-4458)
+### Fixed (WP-4246)
 
-- Qualifier certification derives lookup scopes from each written
-  declaration occurrence and proves that the original and edited
-  spellings agree in the scopes used by Clang and GCC.
-- Refuse qualifiers on block-scope declarations and removal of the
-  last qualifier on any using-declarator. Allow unqualified using-enum
-  operands and qualified explicit function specialization definitions
-  when lookup agrees. Check template parameter names as written in
-  out-of-line declarations and partial specializations.
-- Use the semantic class for dependent out-of-line member suffixes.
-  Friend and operator template arguments retain their written lookup
-  checks, including checks on the original relative spelling before
-  rooting it.
+- Partial specialization match roots retain substituted non-type template
+  parameter types, including dependent `decltype` operands. The type slots
+  follow the existing written argument slots. PCH snapshot format 256
+  replays earlier prefixes to rebuild the roots. Declaration image format
+  140 rejects older images whose roots may omit the type slots.
 
-### Fixed (WP-4445)
+### Fixed (WP-4470)
 
-- Refuse qualifier edits that change the written spelling of a
-  dependent name in a signature. Its Itanium mangling can encode the
-  qualifier even when the edited lookup finds the same declaration.
+- Written-reference substitutions reuse the qualifier of a dependent
+  template-id, recording the lookup once at its written occurrence.
+  A substitution-key miss affects the account of its owning key.
+  Lookups with an ordinary specialization-row owner retain their miss
+  alongside the keyed count, including dependent alias and default arguments.
 
-### Fixed (WP-4447)
+### Fixed (WP-4483)
 
-- Use the written scope for qualifier edits in declared template
-  arguments and enum bases. Check relative names in namespace-qualified
-  friend suffixes in both the nominated and lexical scopes.
+- Written-reference keys retain constrained lookup results for each concrete
+  satisfaction check, including checks delegated by another substitution.
+  Satisfied and unsatisfied checks have independent evidence from each argument
+  list.
+
+### Fixed (WP-4481)
+
+- Record written-reference keys and converted arguments for concrete
+  dependent template defaults in class, variable and alias templates,
+  including defaults used outside another key. Keep separate default
+  lookups for different prior arguments even when the resulting
+  argument is the same.
+
+### Fixed (WP-4479, WP-4480)
+
+- Written-reference keys capture the dependent lookups of concrete alias
+  substitutions, including aliases first expanded in function constraints,
+  trials, or other aliases. The table also marks template-keyed rows observed
+  without an owning key scope, including non-type template parameter types.
+  The written-reference census reports those marks by kind.
+
+### Fixed (WP-4413)
+
+- Keep Clang's dependent mangling for calls and template-ids that name an
+  inherited member through a class with a dependent base. Unqualified
+  calls, overload sets and function-template calls use the original lookup
+  form when the argument type becomes dependent for mangling. A qualified
+  singleton retains its resolved function name. These calls encode their
+  written arguments without implicit conversions or default arguments.
+
+### Fixed (WP-4476)
+
+- Written-reference delegations to keys with unknown accounts now count as
+  unaccounted. A member-template default uses the region of the parameter
+  that wrote it.
+
+### Fixed (WP-4468, WP-4486, WP-4487)
+
+- Out-of-line class-template member functions carry platform availability
+  from the redeclarations visible when the class specialization is formed.
+- Alias template-ids diagnose the alias declaration's availability, including
+  those that use a cached substitution.
+- An unavailable member template called through an object is diagnosed by
+  its template name and by its specialization name, as in Clang.
+
+### Fixed (WP-4482)
+
+- Alias written-reference key roots use the canonical arguments in every
+  Clang compatibility mode. Delegation records keep a deterministic order:
+  the first encounter of each identity, preserved through PCH and BMI.
+
+### Added (WP-4489)
+
+- `PpRecord::audit_reads()` counts each record's public shared accessor
+  calls, including lookups that return without a result.
+
+### Changed (WP-4501)
+
+- Preprocessing-record inclusion queries use a file index for declaration
+  images, including after PCH restore. Looking up a file in the index is
+  logarithmic in the number of distinct image files.
+
+### Fixed (WP-4478)
+
+- Keep closures built during requirement checking in a deferred
+  exception specification with their lexical requires-expression body,
+  including inside nested lambdas. Preserve Itanium lambda numbering.
+
+### Fixed (WP-4503)
+
+- At the default Clang 22 compatibility, closures rebuilt while checking a
+  requirement in a deferred noexcept-specifier are no longer numbered, so
+  later closures match Clang 22 symbols. Clang 19 compatibility is
+  unchanged.
+
+### Fixed (WP-4405)
+
+- Match Clang's lambda numbering in class-template enumerator initializers,
+  including a separate stream for scoped enums outside functions at compatibility
+  level 22. Scoped enums in local classes inside templated functions use
+  their class's closure context. In a templated context, Kiln keeps distinct
+  symbols for a generic lambda's local enum closures in each call operator
+  specialization, intentionally differing from Clang 19.
+  Local enums in non-template inline functions share the function's stream
+  at both compatibility levels. This intentionally differs from Clang 22 to
+  avoid closure symbol collisions.
+  Type constraints and concept-ids accept injected class names as template
+  template arguments and preserve their written type for mangling.
+  Unresolved injected names retain their ABI tags.
+- At Clang compatibility level 22, enumerator-initializer lambdas do not
+  trigger the anonymous type's linkage warning. Later class members can
+  still determine the warning and its note.
+
+### Added (WP-4485)
+
+- Expose the filesystem identity of a compile command's compiler to driver
+  clients, including the resolved driver, proven versions and the evidence
+  for each field.
+
+### Added (WP-4267)
+
+- `FrontEndReport::thread_cpu` reports the front-end worker's CPU
+  nanoseconds on Linux, through compiler teardown. It also records CPU
+  for driver refusals that return a report without calling the callback.
+
+### Fixed (WP-4467)
+
+- Validate function attribute parameter indices against a prototype or the
+  named parameters of a K&R definition, using the applicable Clang 19 or 22
+  object-parameter and variadic rules. Diagnostics now cover type-tag and
+  ownership attributes, format-string attributes, allocation attributes,
+  `nonnull`, callback indices and XRay counts.
 
 ### Fixed (WP-4401, WP-4402)
 
@@ -127,6 +279,33 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
     entry and receives its partial-specialization key.
   - Extended written-refs unit, PCH/BMI carriage, and conformance coverage. No
     PCH, BMI capsule, or BMI image format change.
+
+### Fixed (WP-4458)
+
+- Qualifier certification derives lookup scopes from each written
+  declaration occurrence and proves that the original and edited
+  spellings agree in the scopes used by Clang and GCC.
+- Refuse qualifiers on block-scope declarations and removal of the
+  last qualifier on any using-declarator. Allow unqualified using-enum
+  operands and qualified explicit function specialization definitions
+  when lookup agrees. Check template parameter names as written in
+  out-of-line declarations and partial specializations.
+- Use the semantic class for dependent out-of-line member suffixes.
+  Friend and operator template arguments retain their written lookup
+  checks, including checks on the original relative spelling before
+  rooting it.
+
+### Fixed (WP-4445)
+
+- Refuse qualifier edits that change the written spelling of a
+  dependent name in a signature. Its Itanium mangling can encode the
+  qualifier even when the edited lookup finds the same declaration.
+
+### Fixed (WP-4447)
+
+- Use the written scope for qualifier edits in declared template
+  arguments and enum bases. Check relative names in namespace-qualified
+  friend suffixes in both the nominated and lexical scopes.
 
 ### Fixed (WP-4435)
 

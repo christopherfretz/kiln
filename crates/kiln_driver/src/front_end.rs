@@ -57,13 +57,15 @@ pub struct FrontEndOptions {
     /// to it becomes `-include-pch`, which the entry refuses. `false`:
     /// no probe, the header is included as written.
     pub pch_probe: bool,
-    /// Expand `@file` response files in the command line, as the `kiln`
+    /// Expand GNU `@file` response files in the command line, as the `kiln`
     /// executable does (spec/driver.md "Response files"). `false`: the
     /// words are taken as given, an `@x` word is an ordinary word (an
     /// input named `@x`), so every option that reaches the driver is one
     /// of the words the caller passed (WP-2411). A caller that reads the
     /// files itself (from an edited tree, or to learn which it read)
     /// expands them with [`crate::rsp::expand_with`] and turns this off.
+    /// With expansion off, a surviving `@word` leaves compiler identity
+    /// unable to prove the effective Clang mode.
     pub response_files: bool,
     /// Where the driver reads its environment variables (`KILN_*`,
     /// `PATH`, `SOURCE_DATE_EPOCH`, `HOME`, `XDG_CACHE_HOME`): the
@@ -360,8 +362,9 @@ pub enum ConsultedKind {
     Embed,
 }
 
-/// The outcome of [`run_front_end`].
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// The outcome of [`run_front_end`]. Equality compares the compile outcome
+/// and excludes the worker CPU measurement.
+#[derive(Clone, Debug)]
 pub struct FrontEndReport<R> {
     /// The closure's result. `None`: no parse happened (the driver
     /// refused the command line, or the job stopped before parsing).
@@ -383,7 +386,25 @@ pub struct FrontEndReport<R> {
     /// order read. A file whose loader failed is not found in the run, so
     /// a run with any is void: its diagnostics are not the tree's.
     pub overlay_failures: Vec<(PathBuf, String)>,
+    /// CPU nanoseconds charged to the Linux `kiln-front-end` worker since
+    /// creation, sampled after compiler teardown and before thread exit.
+    /// Zero when this call did not start a worker or its clock is unavailable.
+    pub thread_cpu: u64,
 }
+
+impl<R: PartialEq> PartialEq for FrontEndReport<R> {
+    fn eq(&self, other: &Self) -> bool {
+        self.value == other.value
+            && self.errors == other.errors
+            && self.warnings == other.warnings
+            && self.fatal == other.fatal
+            && self.driver_errors == other.driver_errors
+            && self.first_error == other.first_error
+            && self.overlay_failures == other.overlay_failures
+    }
+}
+
+impl<R: Eq> Eq for FrontEndReport<R> {}
 
 /// The first error of a run.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -423,9 +444,9 @@ pub enum FrontEndError {
     NotOneInput,
     /// The command line's action is not `-fsyntax-only`.
     NotSyntaxOnly,
-    /// An `@file` of the command line exists but cannot be read, or names
-    /// itself (`FrontEndOptions::response_files`; the driver prints this
-    /// text and exits with 1, as clang's).
+    /// An `@file` of the command line failed to expand
+    /// (`FrontEndOptions::response_files`; the driver prints this text
+    /// and exits with 1).
     ResponseFile(crate::rsp::RspError),
     /// [`FrontEndOptions::working_directory`] could not be resolved or is
     /// not an existing directory (WP-3693).
@@ -463,7 +484,7 @@ impl std::error::Error for FrontEndError {
 }
 
 /// Parses the one input of `command_line` (the arguments after the
-/// program name, `@file`s expanded unless `options.response_files` is
+/// program name, GNU `@file`s expanded unless `options.response_files` is
 /// off) as `kiln -fsyntax-only` would and
 /// calls `f` when the AST is final. `argv0` picks the driver mode as the
 /// executable's name does (`kiln++` is C++).
@@ -485,47 +506,75 @@ impl std::error::Error for FrontEndError {
 pub fn run_front_end<R: Send>(
     argv0: &str,
     command_line: &[String],
-    options: FrontEndOptions,
+    mut options: FrontEndOptions,
     f: impl FnOnce(&FrontEnd<'_, '_>) -> R + Send,
 ) -> Result<FrontEndReport<R>, FrontEndError> {
-    run_front_end_with_fixed_clock(argv0, command_line, options, None, f)
+    let base = options.base_work_dir()?;
+    let expanded;
+    let command_line = if options.response_files {
+        expanded = crate::rsp::expand_driver_args(argv0, command_line, &base)
+            .map_err(FrontEndError::ResponseFile)?;
+        options.response_files = expanded.expanded;
+        &expanded.words
+    } else {
+        command_line
+    };
+    run_front_end_with_fixed_clock(argv0, command_line, options, &base, None, f)
 }
 
 /// Crate-internal variant of [`run_front_end`] that injects a fixed
 /// `(__DATE__, __TIME__)` pair into the preprocessor when the command line did
 /// not already fix reproducible time (used by [`crate::exact_path`] for D5).
+/// The caller has already expanded `command_line` against `base` when
+/// `options.response_files` is true.
 #[allow(clippy::needless_pass_by_value, reason = "matches run_front_end: options own the overlay")]
 pub(crate) fn run_front_end_with_fixed_clock<R: Send>(
     argv0: &str,
     command_line: &[String],
     options: FrontEndOptions,
+    base: &WorkDir,
     fixed_date_time: Option<(String, String)>,
     f: impl FnOnce(&FrontEnd<'_, '_>) -> R + Send,
 ) -> Result<FrontEndReport<R>, FrontEndError> {
-    let base = options.base_work_dir()?;
-    let command_line = if options.response_files {
-        crate::rsp::expand_checked(command_line, &base).map_err(FrontEndError::ResponseFile)?.words
-    } else {
-        command_line.to_vec()
-    };
     if !options.own_thread {
         return panic::catch_unwind(AssertUnwindSafe(|| {
-            run_here(argv0, &command_line, &options, &base, fixed_date_time.as_ref(), f)
+            run_here(argv0, command_line, &options, base, fixed_date_time.as_ref(), f)
         }))
         .unwrap_or_else(|p| Err(FrontEndError::Panicked(payload_text(&*p))));
     }
-    let size = crate::templ_opts::stack_size_of(&command_line);
+    let size = crate::templ_opts::stack_size_of(command_line);
     std::thread::scope(|s| {
         let h = std::thread::Builder::new()
             .name("kiln-front-end".into())
             .stack_size(size)
             .spawn_scoped(s, || {
                 StackGuard::install(size);
-                run_here(argv0, &command_line, &options, &base, fixed_date_time.as_ref(), f)
+                let mut result =
+                    run_here(argv0, command_line, &options, base, fixed_date_time.as_ref(), f);
+                // The compiler state and any unused callback have been dropped.
+                if let Ok(report) = &mut result {
+                    report.thread_cpu = worker_cpu_nanos();
+                }
+                result
             })
             .map_err(FrontEndError::Thread)?;
         h.join().unwrap_or_else(|p| Err(FrontEndError::Panicked(payload_text(&*p))))
     })
+}
+
+/// The first schedstat field is cumulative time scheduled on this thread.
+fn worker_cpu_nanos() -> u64 {
+    #[cfg(target_os = "linux")]
+    {
+        std::fs::read_to_string("/proc/thread-self/schedstat")
+            .ok()
+            .and_then(|stats| stats.split_ascii_whitespace().next()?.parse().ok())
+            .unwrap_or(0)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        0
+    }
 }
 
 /// A panic payload as text: a `&str` or `String` message, else a stand-in.
@@ -884,8 +933,13 @@ pub(crate) fn entry_args(
     command_line: &[String],
     env: &Environment,
     work_dir: &WorkDir,
+    response_files_expanded: bool,
 ) -> Args {
-    let mut args = Args::parse_as(argv0, command_line);
+    let mut args = if response_files_expanded {
+        Args::parse_expanded_as(argv0, command_line)
+    } else {
+        Args::parse_as(argv0, command_line)
+    };
     args.env = env.clone();
     args.no_side_outputs = true;
     args.resolve_work_dir(work_dir);
@@ -901,7 +955,8 @@ fn run_here<R>(
     fixed_date_time: Option<&(String, String)>,
     f: impl FnOnce(&FrontEnd<'_, '_>) -> R,
 ) -> Result<FrontEndReport<R>, FrontEndError> {
-    let mut args = entry_args(argv0, command_line, &options.environment, base);
+    let mut args =
+        entry_args(argv0, command_line, &options.environment, base, options.response_files);
     // The command line's `-fkiln-written-refs`: the parser's option, and
     // the module cache's key of a module built in process (a module file
     // carries the table its producer recorded, spec/ast.md §18.10.2).
@@ -914,7 +969,9 @@ fn run_here<R>(
     args.static_init_facts |= options.static_init_facts;
     args.fn_names |= options.fn_names;
     args.builtin_literals |= options.builtin_literals;
-    structural_checks(&args)?;
+    if crate::unsupported_clang_command(&args).is_none() {
+        structural_checks(&args)?;
+    }
     crate::crash_for_testing(&args);
     let host = Host::new(options.stderr.clone());
     let mut f = Some(f);
@@ -961,6 +1018,7 @@ fn run_here<R>(
         driver_errors: driver_errors.unwrap_or_else(|| host.errors.get()),
         first_error: host.first_error(),
         overlay_failures,
+        thread_cpu: 0,
     })
 }
 
@@ -987,6 +1045,11 @@ pub(crate) fn prepare<R>(
     let diag_opts = crate::diag_options(args);
     let dsm = SourceManager::new();
     let drv = engines.make(&dsm, &crate::driver_options(&diag_opts), Some(&args.program));
+    if crate::refuse_clang_command(args, &drv) {
+        drv.flush();
+        engines.done(&drv);
+        return None;
+    }
     crate::command_line_checks(args, &drv);
     let tc = crate::toolchain_of(args, &drv);
     crate::toolchain_checks(args, &tc, &drv);
@@ -1114,7 +1177,7 @@ pub fn std_config(
 ) -> Result<FrontEndReport<JobConfig>, FrontEndError> {
     let base = options.base_work_dir()?;
     let cl = ["-fsyntax-only".to_owned(), format!("-std={std}"), "std-config.cpp".to_owned()];
-    let args = entry_args("kiln++", &cl, &options.environment, &base);
+    let args = entry_args("kiln++", &cl, &options.environment, &base, false);
     let host = Host::new(options.stderr.clone());
     let diag_opts = crate::diag_options(&args);
     let dsm = SourceManager::new();
@@ -1154,6 +1217,7 @@ pub fn std_config(
         driver_errors,
         first_error: host.first_error(),
         overlay_failures: Vec::new(),
+        thread_cpu: 0,
     })
 }
 

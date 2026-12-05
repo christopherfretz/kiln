@@ -1876,7 +1876,14 @@ clang 19's mangling of C++20 constraints (cxx-abi #24, #47), checked by
   (`tests/mangle/lambda_signature.cpp`, WP-818).
 - **Constraint expressions** (`dep.rs`): a concept-id is an unresolved
   name (`[sr <nns> E] <source-name> I <args> E`, packs flattened, the
-  written qualifier kept by `Sema::set_template_id_qualifier`); folds are
+  written qualifier kept by `Sema::set_template_id_qualifier`). An injected
+  class name written as a template template argument mangles as its written
+  type. In a trailing return type it can name the instantiated enclosing
+  class. In a constraint Clang 22 keys the injected type by its record
+  declaration, so it shares a substitution with the class prefix in a
+  nested injected name whichever one is mangled first. Clang 19 uses
+  separate candidates for the type and the prefix. An unresolved
+  injected qualifier carries the class's ABI tags (WP-4405). Folds are
   `fl`/`fr`/`fL`/`fR` + operator code (a right fold iff the left operand
   holds the unexpanded pack); requires-expressions are `rQ <param-types>
   _ <requirements> E` / `rq <requirements> E` with `X <expr> [N] [R
@@ -1896,6 +1903,16 @@ clang 19's mangling of C++20 constraints (cxx-abi #24, #47), checked by
   `Mangler::encoding` guards active encodings against cycles (failing
   closed as an unmangleable expression rather than overflowing the stack;
   WP-3926).
+- **Dependent-base arguments** (WP-4413). A qualified name inherited
+  through a class with a dependent base can make a call or template-id
+  dependent for mangling. Calls preserve whether the original lookup used
+  ADL, named an overload set or named a function template. When an argument's
+  type becomes dependent, those callees use the unresolved name. A direct
+  qualified singleton stays resolved. In either case, the call encodes
+  the written arguments, omitting implicit conversions and default
+  arguments. Template-ids use the arguments and qualifier as written.
+  Semantic lookup and overload resolution still use the non-dependent
+  bases found by standard lookup.
 - **Constrained placeholders** `Dk`/`DK <type-constraint>` (`C auto`,
   `C decltype(auto)`); never substitution candidates.
 - **Member-like constrained friends** (a non-template friend with a

@@ -53,6 +53,8 @@ const LIBCXX_UMBRELLA_HEADERS: &[&str] = &[
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct KindStats {
     pub keys: u64,
+    pub rows: u64,
+    pub unkeyed: u64,
     pub complete: u64,
     pub no_account: u64,
     pub foreign: u64,
@@ -80,8 +82,16 @@ impl CensusReport {
     /// `-fkiln-dump-written-ref-census` into `self`.
     pub(crate) fn ingest(&mut self, output: &str) {
         for line in output.lines() {
+            if let Some(rest) = line.strip_prefix("census-unkeyed ")
+                && let Some((kind, count)) = rest.split_once(' ')
+            {
+                self.kinds.entry(kind.to_owned()).or_default().unkeyed +=
+                    count.parse().unwrap_or(0);
+                continue;
+            }
             let Some(rest) = line.strip_prefix("census ") else { continue };
             let mut kind = String::new();
+            let mut rows = 0u64;
             let mut complete = 0u64;
             let mut no_account = 0u64;
             let mut foreign = 0u64;
@@ -101,6 +111,7 @@ impl CensusReport {
                 let Some((k, v)) = tok.split_once('=') else { continue };
                 match k {
                     "kind" => v.clone_into(&mut kind),
+                    "rows" => rows = v.parse().unwrap_or(0),
                     "complete" => complete = v.parse().unwrap_or(0),
                     "no_account" => no_account = v.parse().unwrap_or(0),
                     "foreign" => foreign = v.parse().unwrap_or(0),
@@ -123,6 +134,7 @@ impl CensusReport {
             }
             let st = self.kinds.entry(kind).or_default();
             st.keys += 1;
+            st.rows += rows;
             st.complete += complete;
             st.no_account += no_account;
             st.foreign += foreign;
@@ -157,8 +169,8 @@ impl CensusReport {
         for (kind, st) in &self.kinds {
             let _ = writeln!(
                 out,
-                "kind={kind} keys={} complete={} no-account={}",
-                st.keys, st.complete, st.no_account
+                "kind={kind} keys={} complete={} no-account={} rows={} unkeyed={}",
+                st.keys, st.complete, st.no_account, st.rows, st.unkeyed
             );
             let roles = if st.unacc_by_role.is_empty() {
                 "none".to_owned()
@@ -208,6 +220,8 @@ impl CensusReport {
                     match k {
                         "kind" => v.clone_into(&mut kind),
                         "keys" => st.keys = v.parse().unwrap_or(0),
+                        "rows" => st.rows = v.parse().unwrap_or(0),
+                        "unkeyed" => st.unkeyed = v.parse().unwrap_or(0),
                         "complete" => st.complete = v.parse().unwrap_or(0),
                         "no-account" => st.no_account = v.parse().unwrap_or(0),
                         _ => {}

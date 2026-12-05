@@ -61,7 +61,7 @@ const ROUTE_NAME_BYTES: usize = 1 + 4;
 const ROUTE_ITEM_BYTES: usize = 1 + 4 * 4;
 const QUAL_STEP_BYTES: usize = 1 + 4;
 const ENTRY_BYTES: usize = 9 * 4 + 4;
-const SPEC_BYTES: usize = 8 * 4 + 2;
+const SPEC_BYTES: usize = 8 * 4 + 3;
 const UDIR_BYTES: usize = 3 * 4;
 const NODE_BYTES: usize = 1 + 2 * 4;
 const LEAD_BYTES: usize = 9 * 4;
@@ -178,12 +178,13 @@ pub(super) struct EntryRec {
 }
 
 /// One per-specialization row: `entry, spec, entity, found, adl, udir,
-/// naming_class, routes`, flags, `how`.
+/// naming_class, routes`, flags, `how`, unkeyed substitution kinds.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) struct SpecRec {
     words: [u32; 8],
     flags: u8,
     how: u8,
+    unkeyed: u8,
 }
 
 /// A pattern node: its entry, and a body expression or a dependent type
@@ -710,7 +711,12 @@ impl Writer<'_, '_, '_> {
             // makes its rows again when it instantiates it.
             if let Some(words) = words {
                 spec_map.insert(sid, out.specs.len() as u32);
-                out.specs.push(SpecRec { words, flags: s.flags, how: s.how as u8 });
+                out.specs.push(SpecRec {
+                    words,
+                    flags: s.flags,
+                    how: s.how as u8,
+                    unkeyed: s.unkeyed,
+                });
             }
         }
         // A miss of a specialization the image does not carry is left
@@ -1397,6 +1403,7 @@ pub(super) fn encode_refs(w: &mut Wr, s: &Refs) {
         }
         b.u8(s.flags);
         b.u8(s.how);
+        b.u8(s.unkeyed);
     }
     b.len(t.nodes.len());
     for n in &t.nodes {
@@ -1705,7 +1712,7 @@ pub(super) fn decode_refs(r: &mut Rd, want: bool) -> Res<Refs> {
     }
     for _ in 0..r.count(SPEC_BYTES)? {
         let words = u32_words(&mut r)?;
-        t.specs.push(SpecRec { words, flags: r.u8()?, how: r.u8()? });
+        t.specs.push(SpecRec { words, flags: r.u8()?, how: r.u8()?, unkeyed: r.u8()? });
     }
     for _ in 0..r.count(NODE_BYTES)? {
         t.nodes.push(match r.u8()? {
@@ -2029,6 +2036,7 @@ pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
             && (adl == NONE || adl < ns)
             && (routes == NONE || routes < nrs)
             && RefLookup::from_u8(s.how).is_some()
+            && s.unkeyed & !kiln_ast::written_refs::SPEC_UNKEYED_MASK == 0
     });
     let nx = img.bodies.exprs.len() as u32;
     let ok_nodes = t.nodes.iter().all(|n| match *n {
@@ -2275,16 +2283,23 @@ fn keys_ok(
         true
     };
     // A root slot's argument list may hold an expression argument as
-    // written (§18.14.10); a `PartialMatch` root holds argument lists only.
+    // written (§18.14.10). Partial match roots end with NTTP type slots.
     let nt = img.texprs.len() as u32;
     let slot_arg_ok = |a: &ArgRec| match *a {
         ArgRec::Expr(e, _) => e < nt,
         ref a => one_ok(a),
     };
     let root_ok = |k: &KeyRec, kind: Option<SubstKind>| {
+        if kind == Some(SubstKind::PartialMatch)
+            && k.root
+                .iter()
+                .skip_while(|x| matches!(x, SlotRec::Args(_)))
+                .any(|x| !matches!(x, SlotRec::Type(_) | SlotRec::NotReached))
+        {
+            return false;
+        }
         k.root.iter().all(|x| match x {
             SlotRec::Args(l) => l.iter().all(slot_arg_ok),
-            _ if kind == Some(SubstKind::PartialMatch) => false,
             SlotRec::NotReached | SlotRec::Failed => true,
             SlotRec::Expr(e) => *e < nt,
             SlotRec::Type(q) => qref_ok(*q),
@@ -2797,6 +2812,7 @@ impl Sema<'_, '_> {
                 naming_class: dec(naming),
                 flags: s.flags,
                 how: RefLookup::from_u8(s.how).unwrap_or_default(),
+                unkeyed: s.unkeyed,
             });
             ids.push(Some(id));
         }
@@ -3275,7 +3291,11 @@ mod tests {
                 extra: 0,
                 deduced: Some(vec![ArgRec::Type(int)]),
                 rows: 0,
-                root: vec![SlotRec::Args(vec![ArgRec::Type(int)])],
+                root: vec![
+                    SlotRec::Args(vec![ArgRec::Type(int)]),
+                    SlotRec::Type(int),
+                    SlotRec::NotReached,
+                ],
                 delegations: vec![DelegRec {
                     kind: SubstKind::Alias as u8,
                     template: 7,
@@ -3326,7 +3346,12 @@ mod tests {
                 // (WP-3144).
                 entry([0, 1, 1, NONE, 7, NONE, NONE, NONE, NONE], RefRole::Type, REF_GROUP),
             ],
-            specs: vec![SpecRec { words: [1, 7, 1, NONE, NONE, NONE, 7, 0], flags: 0, how: 1 }],
+            specs: vec![SpecRec {
+                words: [1, 7, 1, NONE, NONE, NONE, 7, 0],
+                flags: 0,
+                how: 1,
+                unkeyed: 0,
+            }],
             nodes: vec![
                 NodeRec::Expr { entry: 1, expr: 0 },
                 NodeRec::Type { entry: 0, ty: int, loc: 5 },
@@ -3503,7 +3528,7 @@ mod tests {
     #[allow(clippy::too_many_lines, reason = "table of 63 corruption cases")]
     fn written_refs_section_is_validated() {
         type Corrupt = (&'static str, fn(&mut RefsRec));
-        let corrupt: [Corrupt; 73] = [
+        let corrupt: [Corrupt; 74] = [
             ("qualifier after its entry", |t| t.entries[0].words[5] = 0),
             ("unknown role", |t| t.entries[0].role = 99),
             ("unknown lookup", |t| t.entries[1].how = 99),
@@ -3574,8 +3599,11 @@ mod tests {
             ("keyed row of an unknown lookup", |t| t.key_rows[1].how = 99),
             ("keys from a unit that did not record them", |t| t.keys_on = false),
             // Roots (spec/ast.md §18.14.10, WP-3541).
-            ("a partial-match root slot that is no argument list", |t| {
-                t.keys[2].root[0] = SlotRec::NotReached;
+            ("a failed slot on a partial-match root", |t| {
+                t.keys[2].root[1] = SlotRec::Failed;
+            }),
+            ("a partial-match argument slot after a parameter type slot", |t| {
+                t.keys[2].root.swap(0, 1);
             }),
             ("root type of no type", |t| {
                 t.keys[0].root[0] = SlotRec::Type(QRef { ty: 999_999, quals: 0 });
@@ -3745,7 +3773,12 @@ mod tests {
             extra_flags: 0,
             how: 1,
         });
-        t.specs.push(SpecRec { words: [4, 7, 1, NONE, NONE, NONE, NONE, NONE], flags: 0, how: 1 });
+        t.specs.push(SpecRec {
+            words: [4, 7, 1, NONE, NONE, NONE, NONE, NONE],
+            flags: 0,
+            how: 1,
+            unkeyed: 0,
+        });
         let ne = OverloadedOperator::ExclaimEqual as u32;
         let call = OverloadedOperator::Call as u32;
         t.search_pool = vec![

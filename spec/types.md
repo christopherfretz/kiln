@@ -1410,6 +1410,8 @@ Three printers name types, and only one is a key:
   declaration by the same rule: its whole scope (as above) and its own
   component; a function with its signature as a scope prints it
   (`n::f(int)`, `k<int>()`, `C::m() const &`), never with an ordinal;
+  a constructor or destructor uses the bare class name in its own
+  component (`n::C::C()`, `n::C::~C()`);
   a static or `thread_local` variable declared in a function after the
   first of its name there adds its ordinal (`f()::x`, `f()::x#2`, the
   mangling's discriminator `_ZZ1fvE1x_0`); anything else its scoped

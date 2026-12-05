@@ -535,6 +535,7 @@ fn configure(s: &mut Sema<'_, '_>, opts: &ParseOptions) {
     s.cfg_dump = opts.cfg_dump;
     s.ast.written_refs.set_on(opts.written_refs);
     s.ast.written_refs.set_keys_on(opts.written_ref_keys);
+    s.set_verify_written_substitutions(opts.verify_written_refs && opts.written_ref_keys);
     s.set_written_ref_marks(opts.written_ref_marks);
     s.ast.static_init_facts = opts.static_init_facts;
     s.ast.fn_names.set_on(opts.fn_names);
@@ -905,6 +906,7 @@ pub fn continue_preprocessed<'a, 'sm>(
     // continues the prefix's (spec/ast.md §18.10.1).
     p.s.ast.written_refs.set_on(opts.written_refs);
     p.s.ast.written_refs.set_keys_on(opts.written_ref_keys);
+    p.s.set_verify_written_substitutions(opts.verify_written_refs && opts.written_ref_keys);
     p.s.set_written_ref_marks(opts.written_ref_marks);
     // The consumer records its own facts (spec/ast.md §25.5).
     p.s.ast.static_init_facts = opts.static_init_facts;

@@ -167,6 +167,8 @@ sema_sve_type_without_sve = Error (1) "SVE vector type {0} cannot be used in a t
 // `err_swift_indirect_result_not_first`, `err_swift_param_attr_not_swiftcall`
 // (WP-1745).
 sema_swift_abi_parameter_wrong_type = Error (3) "'{0}' parameter must have pointer{1:| to unqualified pointer} type; type here is {2}";
+sema_swift_async_bad_block_type = Error (1) "'swift_async' completion handler parameter must have block type returning 'void', type here is {0}";
+sema_swift_async_bad_convention = Error (1) "first argument to {0} must be either 'none', 'swift_private', or 'not_swift_private'";
 sema_swift_error_result_not_after_swift_context = Error (0) "'swift_error_result' parameter must follow 'swift_context' parameter";
 sema_swift_indirect_result_not_first = Error (0) "'swift_indirect_result' parameters must be first parameters of function";
 sema_swift_param_attr_not_swiftcall = Error (2) "'{0}' parameter can only be used with swiftcall{1: or swiftasynccall|} calling convention{1:|s}";

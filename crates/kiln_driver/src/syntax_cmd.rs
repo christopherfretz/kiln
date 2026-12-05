@@ -740,6 +740,9 @@ impl SyntaxJob<'_> {
             return;
         }
         result.output.push_str(&tu.cfg_dump);
+        if a.dump_used_but_undefined {
+            crate::used_undefined::dump(&tu.ast, sm, &mut result.output);
+        }
         if a.dump_written_refs {
             result.output.push_str(&tu.ast.written_refs.dump(&tu.ast, sm, main_id));
         }

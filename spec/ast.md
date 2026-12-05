@@ -171,6 +171,9 @@ struct DeclNode {        // 28 bytes
     data: u32,           // index into the kind's payload arena (0 = none)
 }
 ```
+- `DeclFlags::USED` records the completed translation unit's odr-use
+  on the entity's first declaration (spec/sema.md §5.2, "The
+  `DeclFlags::USED` contract").
 - `misc.first`/`misc.definition` are query caches the arena owns
   (WP-655): set, `Ast::first(d) == d` / `Ast::definition(d) == Some(d)`;
   clear means "ask the redeclaration group" (§4.4). `DeclArena::push`
@@ -3798,8 +3801,15 @@ call again. Tests: `tests/conformance/expr.const/default-arg-immediate-per-use*.
   initializer included); the concept, for one in its
   constraint-expression; else the lexical context (a class, a namespace
   or the translation unit, e.g. for a `static_assert`). A
-  requires-expression's parameter scope is skipped. An instantiated
-  closure has the instantiated owner (spec/sema-lambda.md §3.6).
+  requires-expression's parameter scope is skipped. Substitution maps the
+  pattern's owner where that owner is instantiated (spec/sema-lambda.md
+  §3.6). A closure rebuilt while checking a requirement in a deferred
+  noexcept-specifier retains the pattern closure's written owner, including
+  within lambda bodies in the specifier (WP-4478). Its lexical context is
+  the pattern's requires-expression body, whose member list includes each
+  rebuilt closure. At Clang compatibility 19 its semantic context supplies
+  the ABI numbering; at Clang compatibility 22 it has no mangling number
+  (WP-4503).
   Stored in the cold map `ColdDeclData::closure_owner` (own `MemRow`
   "closure_owner"), keyed by the closure record, only where the owner
   differs from the closure's semantic context (`closure_owner_default`,
@@ -7059,12 +7069,14 @@ a separate table: the main table keeps one entry per written name.
   rows, and a client maps it by position, as for the template-head. A
   covered recording site accounts for every concrete resolution (WP-4192).
   Its primary outcome is a `specs()` row, a substitution-key row when
-  there is no specialization row, or a `SpecMiss` when neither row can
-  be placed. A specialization row may also have a keyed projection
-  (§18.14.3). If a row cannot be placed because there is no specialization
-  key, its miss names the nearest written template. If the recording
-  site cannot identify a written owner, the miss uses the translation
-  unit as its key. A repeated resolution can reuse its existing row.
+  there is no specialization row, or a miss when neither row can be
+  placed. A specialization row may also have a keyed projection
+  (§18.14.3). A substitution key that owns a concrete lookup accounts for
+  its miss under that key (§18.14.11). When the lookup also has a
+  specialization-row owner, a `SpecMiss` still names that owner. An
+  unkeyed miss with no specialization names the nearest written template,
+  falling back to the translation unit when the site cannot identify a
+  written owner. A repeated resolution can reuse its existing row.
   These are the exemptions:
 
   - A failed substitution (SFINAE or a hard error).
@@ -7073,8 +7085,8 @@ a separate table: the main table keeps one entry per written name.
   - Temporarily, partial-specialization deduction with substitution
     keys off and a known pattern occurrence. When a successful partial
     match resolves a name whose written occurrence cannot be located
-    precisely, both modes report a miss at the partial specialization's
-    template-id.
+    precisely, an unkeyed match reports a miss at the partial
+    specialization's template-id. A keyed match counts its own miss.
 
   An unresolved recovery row for a hard error remains available as in
   §18.9.3. A still-dependent name can carry its pattern node to the next
@@ -7522,7 +7534,11 @@ in the keyed table, under its `PartialMatch` key (§18.14).
   with the substituted nested-name-specifier's components, and each
   gets a row naming its class or namespace (`T::inner::value`: `inner`
   names `A::inner`). A component still dependent is left to a later
-  instantiation.
+  instantiation. A pointer-to-member declarator's class type
+  (`int T::X::*`) uses its terminal qualifier's written location and
+  links that qualifier's `Nns` entry to the class type's pattern node.
+  Substitution of the class type records the lookup through that entry,
+  including in a key scope or as a miss under the ordinary failure rules.
 - **Types.** `Substituter::ty_node`'s `DependentName` branch (a
   `typename T::x`, a dependent class template name used as a
   placeholder) and its `DependentTemplateSpecialization` branch
@@ -7724,13 +7740,16 @@ in the keyed table, under its `PartialMatch` key (§18.14).
 
 - **Misses** (WP-3919). Each covered recording site (§18.9.1
   "Completeness") notes a `SpecMiss { spec, at }` (`spec_misses()`,
-  kept once) when it cannot place a concrete resolution in either
+  kept once) when it cannot place a concrete resolution in the ordinary
   row table and the substitution has no exemption, with pattern nodes
-  recorded. This includes a missing pattern node or the absence of a
-  usable row key (WP-4192). `spec` is the specialization key the row
-  would have had, or the nearest written template if there is none. It
-  is the translation unit when a written owner cannot be identified,
-  printed as `spec=(translation unit)` in the dump.
+  recorded. A partial match with no ordinary row owner counts its miss
+  only on its substitution key when one is available. A key for an alias
+  or default argument may count the same miss in addition to its ordinary
+  record. This includes a missing pattern node or the absence of a
+  usable row key (WP-4192). `spec` is the
+  specialization key the row would have had, or the nearest written template
+  if there is none. When a written owner cannot be identified, `spec` is the
+  translation unit, printed as `spec=(translation unit)` in the dump.
   This can be the source template of an instantiated member template.
   An implicit deduction guide's default argument uses its guide
   template as described in §18.9.2.
@@ -7755,7 +7774,9 @@ in the keyed table, under its `PartialMatch` key (§18.14).
   its name. A failure inside a SFINAE context, which records nothing
   anyway (§18.9.3), is no miss, and neither is a `T::template X<U>`
   substituted as a qualifier component: its row is the qualifier
-  entry's (role `nns`), not a type node's. Expression and operator
+  entry's (role `nns`). The component and its enclosing
+  nested-name-specifier share one substituted prefix when they represent
+  the same written occurrence (WP-4470). Expression and operator
   recording sites (WP-3933) note misses by the same contract:
   `note_written_spec_expr` and `note_written_spec_failed` note a miss at
   the pattern expression's location when
@@ -9884,8 +9905,24 @@ under the table: `-fkiln-written-ref-keys` (driver),
 `ParseOptions::written_ref_keys`, `FrontEndOptions::written_ref_keys`;
 it implies `-fkiln-written-refs`.
 
-`specs()`, its rows, their ids and their dump lines are not changed by
-the keyed table, with the sub-switch on or off.
+The keyed table preserves the resolutions, row identities and dump lines
+of `specs()`. With keys on, `SpecRef::was_unkeyed(kind)` marks an
+alias, default-argument, constraint or non-type template parameter type
+row recorded at least once without an owning key scope (WP-4480).
+`SpecUnkeyedKind` names the four marks. The alias mark only applies to
+concrete arguments. Deduplication preserves the union of marks. When a
+provisional template key is replaced by a concrete specialization, the
+mark is removed.
+A reader may use a mark as conservative evidence
+that the keyed table does not cover all occurrences of that row.
+Completed alias substitutions, concrete defaults of class, variable and
+alias templates, and concrete satisfaction checks are covered by their
+own keys (WP-4479, WP-4481, WP-4483). A repeat of a keyed substitution
+reuses that key's coverage.
+If an incomplete key leaves a corresponding template-keyed alias row
+outside that coverage, the verifier requires a mark for that substitution
+kind at the occurrence. The census reports marked rows per kind, including
+`nttp-type`.
 
 Stage 0 (WP-3540) built the table, its key scopes, its carriage and its
 dump. Stage 1 (WP-3541) opens the scopes of the first kind,
@@ -9936,8 +9973,41 @@ specialization's canonical arguments, `extra` the deduced argument list.
 A member partial specialization of a class template specialization
 (the partial specialization instantiated with its enclosing class) is
 keyed by that member of the specialization, as the match gets it.
-Stage 1 opens `PartialMatch` scopes only; the other kinds' rows below
-arrive with their stages.
+
+For `Alias`, every completed substitution of a non-trivial alias
+template's type-id with concrete arguments has a committed `Alias` key
+(WP-4479). This includes aliases first expanded under a suspended
+trial and then reused from the cache, member aliases of class template
+specializations, aliases reached by a real instantiation, and nested
+aliases. A cache entry without a key does not stand in for a key. An
+alias is trivial for this purpose when its recorded region proves it
+requires neither a dependent lookup nor a nested substitution
+(§18.14.11). The differential verifier checks completed semantic alias
+substitutions against the committed keys or the trivial region proof.
+
+For `DefaultArg`, every completed substitution of a non-trivial
+dependent default template argument of a class, variable or alias
+template with concrete prior arguments has a committed key (WP-4481).
+Both substitution and checking the resulting template argument must
+succeed. The identity uses the canonical prior arguments and the
+defaulted parameter, and the root contains the converted argument.
+A region can establish that a default is trivial by the same proof used
+for linked-trivial delegations (§18.14.11). Function template defaults
+keep their specialization rows under §18.9.2. Existing key-to-key
+delegation handling still applies (WP-4465). The differential verifier
+checks successful concrete substitutions against their keys or the
+trivial region proof.
+
+For `Satisfaction`, a completed non-trivial check of a concept or a
+declaration's associated constraints records a key whether checked
+directly or delegated by another key (WP-4483). Its identity is the first
+declaration of the checked entity and the canonical displayed arguments.
+Checks with dependent levels, partly failed mappings, or a translation-unit
+entity are outside this contract. A successful substitution that evaluates
+to false, or a substitution failure that settles an atom to false, can
+produce an `Unsatisfied` key. A hard error produces no key. A carried cache
+answer without a key or a linked-trivial proof is checked again. The
+differential verifier checks completed answers for keys and atomic roots.
 
 Read side: `subst_key(id)`, `subst_key_len()`, `subst_key_of(kind,
 template, args, extra)` (the identity index), `subst_rows(id)` (the run,
@@ -10096,8 +10166,8 @@ otherwise. The scope outlives the deduction frame: the frame is popped
 before the partial's associated constraints are checked, and the
 constraint check runs while the scope is open but reaches no frame that
 owns it, so the names of the partial's requires-clause have no
-`PartialMatch` row (their satisfaction is keyed by `Satisfaction`, a
-later stage). Partial ordering ([temp.spec.partial.order]) substitutes
+`PartialMatch` row (their satisfaction has its own `Satisfaction` key).
+Partial ordering ([temp.spec.partial.order]) substitutes
 and deduces again without an instantiation frame of its own: it runs
 suspended and records nothing. A repeated match of one (partial
 specialization, arguments) opens `Skip`.
@@ -10150,7 +10220,7 @@ Where each kind's scope opens and closes:
 |---|---|---|
 | `PartialMatch` | after the deduced arguments are set in `deduce_partial` (`templ/order.rs`), before `check_deduced_template_template_args`, `check_deduced_partial_nttp_types`, and `partial_args_match` | the deduced template-template parameter checks, non-type parameter type checks, and substituted arguments match the specialization's with no substitution failure, and the partial's constraints are satisfied |
 | `Satisfaction` | after the check's arguments are set in `satisfy` (`templ/concepts/sat.rs`), not for dependent levels, a partly failed parameter mapping or a translation-unit entity | the check produced an answer, satisfied or not |
-| `DefaultArg` | in `default_template_arg_in` (`templ/args.rs`), when an active key delegates a non-trivial dependent default with concrete prior arguments | substituted and converted |
+| `DefaultArg` | in `default_template_arg_in` (`templ/args.rs`), for a non-trivial dependent default with concrete prior arguments in a class, variable or alias template, or for an existing delegation | substituted and converted |
 | `Alias` | after the alias template's frame is pushed in `alias_template_type` (`templ/class.rs`), arguments not dependent | the type-id substituted |
 
 #### 18.14.4 Row order
@@ -10158,8 +10228,8 @@ Where each kind's scope opens and closes:
 `subst_rows(key)` is in the order the key's own substitution reached the
 names, an atomic constraint answered from the cache contributing its
 rows at the atom's position in the order its evaluation recorded them.
-A key's root (§18.14.10) has its slots in the order of the written
-arguments.
+A key's root (§18.14.10) follows the order of the written arguments or,
+for satisfaction, the order of the atoms of the associated constraints.
 The order depends on the key's pattern and arguments only: not on other
 keys, not on the order of instantiations, not on which answers came from
 a cache. (A buffer holds one key's rows in recording order.) The order
@@ -10183,15 +10253,17 @@ the rows in order (an empty run starts where the next one does), no
 identity twice, `Unsatisfied` only on a `Satisfaction` key, every row's
 entry in range and `DEPENDENT`, every set in range, every expanded node
 a pattern node, one root span per key, the spans contiguous in key order
-and ending at the slot count, a known slot tag, only `Args` slots on a
-`PartialMatch` key, and the typed ids against the restored arenas (a
-`DefaultArg`'s parameter a declaration, a `PartialMatch`'s deduced list
+and ending at the slot count, a known slot tag, `Args` slots followed by
+`Type` or `NotReached` slots on a `PartialMatch` key, and the typed ids
+against the restored arenas (a `DefaultArg`'s parameter a declaration,
+a `PartialMatch`'s deduced list
 0 or an argument list, the other kinds' `extra` 0, a slot's argument
 list, expression or type in range and its unused payload 0). There is
 no "keys without roots" state: a key is carried with its rows and its
 root, or not at all. A consumer without keys drops what was carried;
 a consumer with keys continues the prefix's keys (their ids kept, the
-main file's appended).
+main file's appended). WP-4246 advances the snapshot format so a prefix
+with earlier partial match roots is replayed with the NTTP type slots.
 
 **Module images.** The `refs` section (spec/modules.md §11.11) carries
 `keys_on`, the keys (kind, outcome, template record, arguments,
@@ -10306,9 +10378,10 @@ Stage 1 (`PartialMatch` keys and roots) changes the keyed table alone:
 it adds no `specs()` row and removes none.
 
 Turning keys on leaves the main entries and specialization rows
-unchanged. `spec_misses()` can lose a miss only when a concrete keyed
-row covers the same resolution. A partial-specialization deduction
-with keys off can likewise become a concrete keyed row with keys on.
+unchanged. A partial-specialization match with no ordinary row owner may
+replace its `SpecMiss` with a keyed row for the same resolution or a miss
+on its `PartialMatch` key (§18.14.11). A lookup with an ordinary row
+owner retains its `SpecMiss` even if a substitution key counts it.
 
 **WP-4255 and WP-4256** (both keep `specs()` identical with keys on and
 keys off):
@@ -10397,26 +10470,41 @@ key's root: a slice of `RootSlot`s (12 bytes, a `size_of` unit test).
 | 3 | `Type` | a `QualType` (`RootSlot::ty`, `as_type`) |
 | 4 | `Args` | an `ArgListId` (`RootSlot::args`, `as_args`) |
 
-`RootTag` is non-exhaustive. A key always has its root, and the number
-of its slots is fixed by the key's pattern:
+`RootTag` is non-exhaustive. A key always has its root. Its slots follow
+the key's pattern and the order of any substituted parameter pack elements.
 
 | kind | slots |
 |---|---|
-| `PartialMatch` | one `Args` slot per written argument of the partial specialization, in order: a written pack group element by element; a pack expansion's slot holds its elements in order, possibly none; a bare non-type template parameter's slot holds the deduced value; any other argument's slot holds the argument as substituted |
-| `Alias` | one `Type` slot holding the substituted aliased type (WP-4432: committed when a non-trivial alias template sub-substitution is delegated from an active recording key scope) |
+| `PartialMatch` | `Args` slots for the partial specialization's written arguments in order, followed by its non-type parameter type slots in template-head order (WP-4246) |
+| `Alias` | one `Type` slot holding the aliased type substituted with canonical arguments in every Clang compatibility mode (§18.14.1, WP-4482) |
 | `DefaultArg` | one `Args` slot holding the substituted and converted argument (WP-4465) |
-| `Satisfaction` | arrives with its key |
+| `Satisfaction` | one `Expr` slot per atomic constraint in checking order, `Failed` when its substitution fails, or `NotReached` when short-circuited |
+
+A partial match's argument slots cover each written argument. A written
+pack group is read element by element, and a single pack expansion's slot
+holds all its elements in order, possibly none. A bare non-type template
+parameter's argument slot holds the deduced value. Each remaining argument
+slot holds the substituted argument.
+
+The following `Type` slots hold the substituted non-type template
+parameter types before parameter adjustment. A parameter whose type is
+not substituted has `NotReached`. An expanded parameter type pack has
+one `Type` slot per substituted element, or `NotReached` for an empty
+expansion. Partial matches that fail commit no root.
 
 What a reader may rely on: a root's nodes are built by the same builders
 as an instantiated body's; the names and calls in them are resolved (no
 unresolved lookup node in a root reached from concrete arguments, also
-when the match is triggered inside a template definition); operands are
-unevaluated: nothing in a root is odr-used and no definition is
-instantiated for a function it names; a generic lambda's closure type is
+when the match is triggered inside a template definition). The recorded
+satisfaction expressions are the operands evaluated to settle each atom.
+The operands of a partial match are unevaluated. A generic lambda's closure type is
 a valid declaration, reachable from the root. A root is built from the
 canonical deduced arguments, so it holds nothing of how any use spelled
 its arguments; it keeps the partial specialization's own sugar (an alias
 template-id with its written arguments, a `decltype` with its operand).
+An alias root likewise keeps types and expressions written in the alias's
+type-id. The ordinary alias specialization retains the argument sugar of
+its compatibility mode.
 The root of a key is that of its first completed run (§18.14.3).
 
 #### 18.14.11 Completeness account (WP-4245)
@@ -10429,7 +10517,9 @@ Over-reporting is acceptable; under-reporting is a defect.
 - **Parse-time regions (`RegionSpan`, `RegionPart`).** With
   `-fkiln-written-ref-keys` on, the parser records contiguous entry-id spans
   `[lo, hi)` per written template pattern (`Args`, `NttpType`, `TtpParams`,
-  `AliasType`, `DefaultArg`, `Constraint`). Off, nothing is recorded or
+  `AliasType`, `DefaultArg`, `Constraint`). Primary templates retain their
+  written type-constraints and requires-clause spans for satisfaction.
+  Off, nothing is recorded or
   allocated (`subst_mem() == (0, 0)`). Read APIs: `WrittenRefs::subst_region`
   (resolving member partials to their written pattern) and
   `WrittenRefs::subst_region_spans`. `WrittenRefs::truncate` drops regions,
@@ -10458,24 +10548,40 @@ Over-reporting is acceptable; under-reporting is a defect.
     misses are truncated back to their pre-probe state so empty expansions
     keep no probe rows and row sets do not depend on operand order.
   - **Key-scoped misses.** Concrete resolution misses while a recording key
-    scope owns the lookup increment `scope.misses` (`subst_misses(K)`).
+    scope owns the lookup increment `scope.misses`. A completed key commits
+    these misses by `SubstKeyId` (`subst_misses(K)`). They affect only that
+    key's completeness account. The `spec_misses()` table records misses
+    independently for ordinary row owners, including aliases and defaults
+    with keys of their own (WP-4470).
   - **Explicit delegation records.** Sub-substitutions without a
     specialization identity (`alias_template_type`, `default_template_arg_in`,
     `check_concept` / `check_constraints`, and `partial_constraints_ok`) record
     explicit `SubstDelegation` records persisted on the key
-    (`WrittenRefs::subst_delegations(K)`), joined by record rather than
-    inference. Each delegation is linked when a committed key with its
-    identity exists or when its target's recorded region is provably trivial
+    (`WrittenRefs::subst_delegations(K)`). A live recording scope keeps
+    the first encounter of each identity. PCH and BMI preserve that record
+    order. The order depends on the substitution's traversal, so readers
+    use identities for the join. BMI import can remap distinct records to
+    the same identity, so an identity can repeat in an imported key (WP-4482).
+    `WrittenRefs::subst_delegation_key(d)` finds the committed
+    target. A delegation with a committed target key is linked when that key
+    has a numeric account. With no target key, a delegation is
+    linked when its target's recorded region is provably trivial
     (`linked-trivial`, e.g. `void_t`, `type_identity_t`, `__void_t`,
-    `concept = true`); otherwise it counts as unaccounted. When a non-trivial
-    alias template is delegated from an active recording key scope
-    (`act_on_alias_template_specialization`, WP-4432), it opens and commits a
-    `SubstKind::Alias` key (bypassing `alias_cache` once when previously cached
-    without a key) so the parent delegation links cleanly.
-    A delegated dependent default similarly commits a `SubstKind::DefaultArg`
-    key after successful substitution and argument checking (WP-4465).
-    Inherited defaults account for the region of the parameter that wrote
-    the default.
+    `concept = true`). An unlinked delegation counts as unaccounted.
+    A consumer certifying completeness must follow the delegation records
+    recursively, requiring `unaccounted() == Some(0)` on every reached key.
+    It can accept a missing target key only when
+    `WrittenRefs::is_delegation_trivial` proves the target trivial. Use the
+    key identity to avoid revisiting a key. A parent's numeric zero accounts
+    for its own lookups and links, so a delegated key can still have missing
+    rows (WP-4476). Non-trivial
+    alias substitutions commit their own key (§18.14.1), which also
+    satisfies any parent delegation.
+    A non-trivial dependent default commits a `SubstKind::DefaultArg`
+    key after successful substitution and argument checking (§18.14.1).
+    An active parent key records its delegation to that default.
+    Inherited defaults and instantiated member-template defaults account
+    for the original parameter that wrote the default.
   - **Explicit outer-bound records for member partials.** When an enclosing
     class specialization creates member partial `M`, live qualifying `specs()`
     rows for entries in the written partial's region are captured as explicit
@@ -10488,7 +10594,14 @@ Over-reporting is acceptable; under-reporting is a defect.
   records, delegation records, and sparse per-key metadata. Under
   `KILN_VERIFY_WRITTEN_REFS=1` (and `-fkiln-dump-written-refs`), the
   differential verifier independently recomputes committed key accounts from
-  committed tables and checks invariants 1–3. The hidden driver flag
+  committed tables and checks invariants 1–3. The ordinary-miss part of
+  check 3 applies when all committed `PartialMatch` keys for a written
+  partial have `unaccounted=0` and the table has no prefix or module gap.
+  It requires the absence of a match miss naming that written partial
+  at its template-id anchor. A shared source range does not identify
+  the lookup owner. An alias, default argument or other ordinary lookup
+  may record a miss there under its own owner, and a carried key gap
+  can leave a miss for an omitted match. The hidden driver flag
   `-fkiln-dump-written-ref-census` and `cargo xtask written-refs census`
   aggregate completeness counts by kind, role, and reason. The normal
   written-reference dump names unaccounted region entries by location,

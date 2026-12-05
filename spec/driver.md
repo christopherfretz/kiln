@@ -126,6 +126,7 @@ linker prints its version; Meson's linker probe, WP-920), and `-c
 | `-fpermissive` | GCC's; its effects: `C::C` used as a type names the class with no diagnostic (GCC's permerror, clang's error by default; [class.qual]/2, WP-1539), and in C++26 the arithmetic between different enumeration types, or an enumeration and a floating type (P2864, an error), is diagnosed with the C++20/23 deprecation warning and its group (`-Wdeprecated-enum-enum-conversion`, ...) instead. GCC 16.1 makes it a pedwarn (a warning even without the flag); kiln keeps clang's error by default |
 | `-frange-for-ext-temps`, `-fno-range-for-ext-temps` | GCC's (the last wins): the temporaries of a range-based `for`'s for-range-initializer persist until the end of the loop (P2718R0, [class.temporary]/7) in every standard, or, with `-fno-`, only the one bound to `__range` even from C++23. Default: from C++23. `__cpp_range_based_for` follows the flag from C++17 on, as GCC 16.1's does: `202211L` with the extension, `201603L` without; C++11/14 keep `200907L` |
 | `-fkiln-dump-cfg` | with `-fsyntax-only` (to the output) or codegen (to standard output, before the IR; WP-1745); `-E` has no CFG: the control-flow graph of every function body sema analyzes (spec/sema.md §7.5.1), in clang's `DumpCFG` layout, to the output (after the diagnostics, before an AST dump) |
+| `-fkiln-dump-used-but-undefined` | with `-fsyntax-only` (to the output) or codegen (to standard output, before the IR): prints the final translation unit's used-but-undefined inventory (WP-4517). A PCH producer with it takes two passes. |
 | `-fkiln-dump-written-refs` | with `-fsyntax-only` (to the output, after a CFG dump) or codegen (to standard output, before the IR): records the written-reference table (spec/ast.md §18; off otherwise) and prints one line per entry in the §18.6 layout; a PCH producer with it takes two passes; sets `-fkiln-written-refs`; checks every entry's range first (an error per fault, spec/ast.md §18.2.1; `KILN_VERIFY_WRITTEN_REFS=1` does the same without the dump) |
 | `-fkiln-written-refs` | records the written-reference table (spec/ast.md §18) without printing it, for a tooling client of the library API and for PCH and module-file producers: a snapshot or declaration image made with it carries the table to consumers that record (spec/ast.md §18.10); part of neither identity |
 | `-fkiln-written-ref-keys` | records the written-reference table's substitution keys too (spec/ast.md §18.14) and sets `-fkiln-written-refs`; a snapshot or declaration image made with it carries the keys to consumers that record them, and one made without lists the gap (§18.14.5); outside the PCH identity, part of an implicit module's cache key |
@@ -260,17 +261,34 @@ part of the PCH compatibility key (spec/pch.md).
 ### Response files (WP-799)
 
 An argument `@file` is replaced by the arguments read from `file`
-before anything else is parsed (`rsp::expand`, both in `main` and in
-`run_as`; in the front-end library entry unless its `response_files`
-option is off, and never in an evaluation session's command line,
-WP-2411), as clang's driver (`ExpansionContext::expandResponseFiles`,
-GNU tokenizer, `RelativeNames` off): whitespace separates arguments, `'`
-and `"` quote (an empty pair is an empty argument), and a backslash
-takes the next character literally, also inside quotes. A nested
+before parsing a GNU driver command. The executable uses these same words
+to size the compiler thread and start the compilation. The front-end
+library expands them unless its `response_files` option is off. An
+evaluation session uses the words as supplied (WP-2411). With the GNU
+tokenizer from clang's `ExpansionContext::expandResponseFiles` and
+`RelativeNames` off, space, tab, carriage return and line
+feed separate arguments. Single and double quotes protect their contents,
+and a backslash takes the next character literally, also inside quotes.
+An empty token is discarded, and a final backslash is literal. A token
+containing a NUL is truncated at the first NUL before it is passed as an
+argument, including when truncation leaves an empty argument. A leading
+UTF-8 byte-order mark is removed, and a UTF-16 byte-order mark selects
+strict decoding in the specified byte order. Checked expansion rejects
+files that cannot be decoded as UTF-8 or marked UTF-16. A nested
 `@file` is expanded in turn, relative to the current directory (not to
-the file naming it). An `@` alone is no response file. CMake's Makefile
-generator links through `@CMakeFiles/<target>.dir/objects1.rsp` when a
-target has many objects.
+the file naming it). An `@` alone names the working directory and fails
+with `Is a directory`. CMake's Makefile generator links through
+`@CMakeFiles/<target>.dir/objects1.rsp` when a target has many objects.
+
+The compiler entry points choose quoting from the original arguments,
+including option operands and words after `--`. The last
+`--rsp-quoting=posix` or `--rsp-quoting=windows` wins. Without one,
+Clang selects Windows quoting for CL mode, from the last raw
+`--driver-mode=` or the invocation name. Kiln leaves response files
+unexpanded for Windows quoting and refuses the command. It also refuses
+Clang's MSVC-compatible driver mode, including a `clang-cl` invocation,
+even with POSIX quoting. The Linux dependency scanner expands its
+command line and database commands using the GNU tokenizer.
 
 What a file that cannot be read does is clang's (19 and 22 agree):
 
@@ -286,8 +304,12 @@ What a file that cannot be read does is clang's (19 and 22 agree):
 - one that names itself, directly or through other files, stops the
   driver the same way with `recursive expansion of: '<path>'`, the path
   of the `@file` that would be read again. Files are compared by path
-  (with `.` components dropped; clang compares file identities), and a
-  chain 512 files deep counts as recursive.
+  (with `.` components dropped; clang compares file identities).
+
+Kiln also limits the nesting of distinct response files, which is its
+own limit, not clang's: a chain of more than 512 files stops the driver
+the same way with `response file nesting exceeds 512 files at '<path>'`,
+the path of the `@file` that would be read beyond the limit.
 
 The library API (WP-2826): `rsp::expand_with(argv, dir, read)` asks the
 hook `read` for each response file, its name joined onto `dir` (an
@@ -295,15 +317,15 @@ empty `dir` joins nothing); the hook answers `RspFile::Bytes`,
 `RspFile::Missing` (left as written) or `RspFile::Unreadable(reason)`
 (the error above). It returns an `Expansion`: the words, and the
 response files read, in the order read (a nested one after the file
-naming it), as the paths the hook was asked for; or the `RspError`
-(`Unreadable { path, reason }`, `Recursive { path }`, whose text is
-clang's). `rsp::expand_checked(argv, work_dir)` is it over the host's
-file system, the working directory made absolute; `run_as` prints its
-error and exits with 1, and the front-end library entry returns
+naming it), as the paths the hook was asked for, or an `RspError` for a
+failed read, cycle, nesting limit or decoding error. `rsp::expand_checked(argv, work_dir)`
+uses the host's file system and an absolute working directory.
+`run_as` prints its error and exits with 1, and the front-end library entry returns
 `FrontEndError::ResponseFile`. `rsp::expand` and `rsp::expand_in` are
-the lenient wrappers (an error gives back the words unexpanded), for
-callers that report nothing (the crash reproducer, the scanner's
-compile commands, `main`'s stack-size probe, which `run_as` follows). A
+lenient wrappers that return the original words on an error. The
+compilation-database scanner also retains the raw words after an
+expansion error. With no adjacent config candidate, its normal checks
+continue without the unread response-file contents. A
 caller that supplies the files (an edited tree) expands with the hook
 and turns the library entry's `response_files` off.
 
@@ -1789,6 +1811,137 @@ A codegen job (`-c`, `-S`, `-emit-llvm`, a link) writes the
 record-layout, vtable-layout and CFG dumps to standard output after the
 parse, in the order above, before its IR or object (WP-1745).
 
+### Compiler identity of a compile command (WP-4485)
+
+`Args::parse_as` retains the original compiler spelling as `argv0`.
+`Args::compiler_identity(command_directory, selected)` identifies that
+executable using the compile command's launch directory and `Args::env`.
+Clients that only have a program name can call
+`compiler_identity::identify_compiler` with an environment of their own.
+The query uses filesystem operations and does not execute a compiler,
+wrapper, or discovery tool.
+
+A name containing a slash resolves directly against the launch directory.
+For a bare name the query reads `PATH` from the command's environment and
+chooses the first executable regular file. Relative and empty PATH components
+resolve against the launch directory. An unset PATH gives `PathUnset`.
+`driver_real` follows every symbolic link.
+
+With canonical prefixes, Clang 19 and newer take `installed_dir` from the
+resolved executable. Clang 18 and older use the invocation directory made
+absolute, preserving symlinks. The query requires a proven Clang major to
+choose this rule. Through LLVM 18 the driver looks up a bare invocation
+name again for `SetInstallDir`, skipping empty PATH components. If this
+lookup finds no executable, the launch directory is used. LLVM 19 removed
+that call and leaves the directory to the `Driver` constructor. The last
+prefix flag wins. A final `-no-canonical-prefixes` gives
+`NonCanonicalPrefixes`. An explicit `-ccc-install-dir` or an unexpanded
+response file gives its own reason. The prefix state still governs mode
+inference when an installed-directory override is present.
+
+For Clang, the last explicit `--driver-mode=` in the original arguments
+wins. Clang scans those tokens before parsing options, including operands
+and tokens after `--`. Without an explicit option, Clang tries its ordered
+driver suffixes against the invocation basename, then retries after
+removing `.exe`, a trailing numeric version, and a final dash-delimited
+component in that order. A suffix that supplies no mode flag falls back to
+the executable's basename, using the resolved path with canonical prefixes.
+The query represents `g++` and `gcc` modes. Other explicit values and suffix
+modes give `UnsupportedDriverMode`. An unexpanded response file leaves
+driver mode unknown. Callers with expanded arguments can use
+`Args::parse_expanded_as`. The driver, library and dependency scanner
+preserve surviving `@word` arguments as literals after expansion.
+A set `CCC_OVERRIDE_OPTIONS`, including an empty
+value, leaves both `driver_mode` and `installed_dir` unknown with reason
+`ClangOverrideOptions`. For GCC, the resolved basename establishes the mode
+independently of the invocation symlink. GCC preprocessor names give
+`UnsupportedDriverMode`.
+
+The query reads Linux ELF64 executables. A defined Clang driver entry point
+establishes the family for an ordinary executable. A resolved `llvm` or
+`llvm-driver` multicall executable also requires an invocation name with a recognized
+Clang driver suffix. The Clang or LLVM shared-library dependencies in the
+executable establish their respective major versions when present. For a
+proven static Clang driver the query trusts a single resource installation
+in `<prefix>/lib/clang/N` beside it, verified by its `include/stddef.h`.
+Conflicting evidence leaves the major unknown. A stripped static driver
+without an entry-point symbol the query recognizes leaves its family
+unknown. GCC is identified by its driver data. Its version requires both
+the version adjacent to the banner format and a matching major suffix on
+the resolved GCC executable. Scripts, wrappers, missing programs and other
+unrecognized executables give an unknown family. Each field is a
+`Fact::Known` with its evidence or a `Fact::Unknown` with its reason.
+
+The ELF section table is limited to 65,535 entries of 64 bytes, and each
+section read to 64 MiB. The lookup tries the dynamic symbol table first and
+can inspect the full symbol table, the dynamic section, their linked string
+tables, and the read-only data section. A symbol table over the cap cannot
+prove the driver family. On a Linux AArch64 development build, 21 warm
+calls took a median of 46 ms on a 29 MiB unrecognized `lto-dump` ELF and
+1.03 s on a synthetic ELF with a 64 MiB read-only data section.
+
+When the caller supplies an already selected `LlvmInstall`, the query
+compares the Clang executable with that installation's resolved
+`bin/clang++`. The query performs no LLVM discovery. The
+`compat_for_command()` accessor returns a proven Clang major. It leaves
+the parsed command's `-fclang-compat` setting and default intact.
+
+### Clang configuration files (WP-4488)
+
+Kiln checks the directory containing the resolved Clang executable for
+default configuration files. This matches Clang's `Driver::Dir`, the
+parent of `ClangExecutable` that its config search uses, including in
+Clang 16–18. The command's launch directory and environment identify the
+executable, following symbolic links as in WP-4485. The check applies to
+Clang 16 or later and to a proven Clang executable whose version is
+unknown. It uses filesystem metadata and leaves config contents unread.
+If the check finds a candidate,
+`drv_clang_default_config` names it and the driver refuses the command
+before preparing a job. If the check fails, `drv_clang_config_search`
+names the path and error. The executable, library front end and
+dependency scanner share the check.
+
+The check uses Clang's default candidate order for an explicit supported
+Linux target. It tries `<triple>-<mode>.cfg` using the effective mode
+and then the invoked executable's suffix. It then tries `<mode>.cfg`
+using the same mode and suffix order, followed by `<triple>.cfg`. If
+the effective target is unavailable from the command, the check can
+refuse on a possible target-specific candidate in the driver directory.
+The Clang executable's compiled-in target and registered
+targets are unavailable from the filesystem identity.
+
+`--no-default-config` or a nonempty `CLANG_NO_DEFAULT_CONFIG` disables
+the default search. Kiln forwards `--no-default-config` to delegated
+Clang assembler, linker and probe commands. `--config=<file>`, `--config <file>`,
+`--config-user-dir=`, `--config-system-dir=`, a final
+`-no-canonical-prefixes` and `-ccc-install-dir` are refused with
+`drv_clang_config_option`, including with defaults disabled. A later
+`-canonical-prefixes` restores the canonical search. `drv_clang_config_environment`
+refuses a proven Clang command with `CCC_OVERRIDE_OPTIONS` set, including
+an empty value, or with nonempty `CL` or `_CL_` in `clang-cl` mode. These
+variables can inject configuration flags.
+
+The executable, library front end and dependency scanner treat surviving
+`@word` operands as literals after successful response-file expansion.
+The library front end with `response_files` off and the evaluation
+session parse raw arguments without reading response files. With raw
+`Args::parse_as` input that has an unexpanded response file, the
+effective configuration search of a proven Clang 16 or newer or
+version-unknown Clang is uncertain. Kiln conservatively refuses if any
+`*.cfg` entry exists in the resolved driver's directory. A command
+whose response file was left unread because it selects Windows quoting
+or CL mode takes this path before the unsupported-command diagnostic.
+
+`Args::clang_config_assessment(identity)` reports the result for
+an already identified compiler. `DriverDirectoryOnly` records the
+directory searched and the optional candidate. Clang's build-time
+system and user configuration directories are outside the check.
+`NotApplicable` identifies a known compiler outside the check.
+`Unknown` records why the executable or search is unproven, including
+wrapped or missing executables and unexpanded response files when no
+candidate was found. The executable, library front end and dependency
+scanner proceed with their normal checks on this result.
+
 ### Front-end library entry (WP-2120 for tooling clients)
 
 `kiln_driver::front_end::run_front_end(argv0, command_line, options, f)`
@@ -1799,6 +1952,37 @@ token table, consulted paths, lookup log) once the AST is final and before anyth
 is dropped, whenever a parse happened (errors or not, a fatal error
 included). `FrontEnd`, `FrontEndError`, `JobConfig` are
 `#[non_exhaustive]`.
+
+`kiln_driver::used_but_undefined(ast)` takes a finished translation unit's
+AST after any end-of-unit instantiations and yields the first
+declarations of functions and variables, including member functions and
+static data members, that have `DeclFlags::USED` and have no definition
+available in that unit (WP-4517). Each entity appears once, in
+declaration-arena order. Compiler builtins and declarations recognized
+as library builtins are excluded.
+
+A function body, defaulted or deleted definition, or GNU alias or ifunc
+definition counts. Variable definitions follow spec/ast.md §29.1,
+including C tentative definitions. Definitions from textual includes
+and restored PCHs count. A loaded header unit can supply definitions,
+including inline functions, instantiated templates and implicit members.
+A loaded named module can supply usable inline and implicitly
+instantiated definitions. An explicit instantiation declaration can
+leave the definition needed from elsewhere, and a named module's
+non-inline definitions belong to its own object file.
+Declarations without a usable definition remain in the inventory.
+The query reads the final AST without running code generation.
+For a module interface, the list is provisional. An importing
+translation unit can instantiate additional definitions and record
+additional uses. Query the finished importer for its final list.
+
+The flag `-fkiln-dump-used-but-undefined` prints the same rows as
+`used-but-undefined <DeclKind> "<declaration key>"`, followed by
+` at "<file>":<line>:<column>` when the first declaration has a physical
+source location. The declaration key follows spec/types.md §12.1 and
+includes the canonical arguments of variable template specializations.
+The flag changes neither PCH identity nor the
+cache key of an implicit module build.
 
 One code path with the executable. The command line goes through the
 same argument parser and the same stages as `kiln -fsyntax-only`, the
@@ -1874,6 +2058,20 @@ sequence; the evaluation session (spec/eval-session.md §2) uses it too.
   payload's text) with `own_thread` (a scoped thread of
   `-fkiln-stack-size=`, stack guard installed) or without (caught on
   the caller's thread); the panic hook is not touched.
+- `FrontEndReport::thread_cpu` (WP-4267) is the CPU nanoseconds charged
+  to the `kiln-front-end` worker since creation. On Linux the worker
+  reads the first field of `/proc/thread-self/schedstat` after `run_here`
+  returns and drops its compiler state, before returning the report to
+  the joining thread. The sample includes the callback, if called, and
+  compiler teardown, even on a reported refusal before parsing. It
+  excludes other threads, time spent waiting, caller-side setup and the
+  Rust and OS thread-exit work after the sample. A `run_front_end` call
+  with `own_thread` off or a `std_config` call reports zero. A missing,
+  unreadable or invalid counter, or a non-Linux build, also reports
+  zero. An `Err` still has no report. Report equality compares the
+  compile outcome and excludes timing. An exact-path edited re-run
+  passes through the measurement from its `run_front_end` call.
+  [Linux scheduler statistics](https://docs.kernel.org/scheduler/sched-stats.html#proc-pid-schedstat)
 - The language options are the command line's, the driver's defaults
   included. `kiln_parse::parse_tu` is not this entry: it preprocesses
   with no predefined macros (`__SIZE_TYPE__` undefined) and parses with

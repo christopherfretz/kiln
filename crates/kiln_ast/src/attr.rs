@@ -905,6 +905,9 @@ impl AttrNode {
     /// after a function declarator it makes a misplaced attribute a
     /// warning rather than an error (clang `isGNUScope`).
     pub const GNU_SCOPED: u8 = 8;
+    /// The index-taking allocation, format, and nonnull attributes
+    /// still have their written expressions before subject checking.
+    pub const WRITTEN_PARAMETER_INDICES: u8 = 32;
     /// Flag (bit 4, the function type attributes,
     /// [`AttrKind::is_fn_type_attr`]): written after a ptr-operator or a
     /// grouping `(` of the declarator (`int (__attribute__((swiftcall))

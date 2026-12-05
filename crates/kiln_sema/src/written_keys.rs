@@ -24,13 +24,14 @@
 use kiln_ast::written_refs::{
     OuterBoundEntry, PatternNode, QualLink, REF_DEPENDENT, REF_UNRESOLVED, RootSlot, SPEC_BUILTIN,
     SPEC_DEAD, SUBST_DEPENDENT, SUBST_EXPANDED, SUBST_NO_ACCOUNT, SUBST_UNACCOUNTED_MAX, ScopeRef,
-    SpecMiss, SubstAccountCommit, SubstDelegation, SubstKeyId, SubstKind, SubstOutcome, SubstRef,
-    WrittenRefId, WrittenRefs,
+    SpecMiss, SpecUnkeyedKind, SubstAccountCommit, SubstDelegation, SubstKeyId, SubstKind,
+    SubstOutcome, SubstRef, WrittenRefId, WrittenRefs,
 };
 use kiln_ast::{ArgListId, DeclId, ExprId, RawId};
 use kiln_source::fx::FxHashMap;
 
 use crate::Sema;
+use crate::templ::concepts::AtomKey;
 use crate::templ::stack::FrameKind;
 
 /// An open key scope: its index on the scope stack.
@@ -84,6 +85,16 @@ pub(crate) struct KeyScopeMark {
     events_len: usize,
     delegations_len: usize,
     pending_len: usize,
+    misses: u16,
+}
+
+/// Evidence carried with a cached atomic constraint answer.
+#[derive(Debug)]
+pub(crate) struct KeyedAtom {
+    pub(crate) root: RootSlot,
+    rows: Vec<SubstRef>,
+    events: Vec<ScopeEvent>,
+    delegations: Vec<SubstDelegation>,
     misses: u16,
 }
 
@@ -150,6 +161,14 @@ pub(crate) struct KeyScopes {
     /// records re-run is the unit's own, whose key the image carries, so
     /// a scope opened meanwhile commits nothing.
     pub(crate) image_builds: u32,
+    /// Building an alias root for tooling. Nested aliases can read their
+    /// ordinary cache entries but skip writes without lookup records.
+    pub(crate) replaying_alias_root: bool,
+    /// Successful concrete alias and default substitutions observed by the verifier.
+    /// Absent unless written-reference verification was requested.
+    pub(crate) completed_substitutions: Option<kiln_source::fx::FxHashSet<SubstDelegation>>,
+    /// Only concrete, recording satisfaction runs populate these facts.
+    pub(crate) atoms: FxHashMap<AtomKey, std::sync::Arc<KeyedAtom>>,
     /// The next scope's serial.
     serial: u32,
     /// Cleared buffers for the next scopes.
@@ -174,6 +193,7 @@ impl KeyScopes {
             && self.partial_misses.is_empty()
             && self.current_instantiation_rebuild.is_none()
             && self.image_builds == 0
+            && !self.replaying_alias_root
     }
 
     /// The scopes below this index are silenced by a suspension.
@@ -217,11 +237,13 @@ impl KeyScopes {
         self.recording(r)?.rows.get(index as usize).copied()
     }
 
-    /// The declaration context the scope `r` names was opened in, while
-    /// it is open.
-    pub(crate) fn home_ctx(&self, r: ScopeRef) -> Option<DeclId> {
-        let s = self.scopes.get(r.index as usize)?;
-        (s.serial == r.serial).then_some(s.home_ctx)
+    /// A scope can resolve names in the context where it opened, even
+    /// when it is dependent. An alias also records its ordinary rows.
+    pub(crate) fn records_in_home_ctx(&self, r: ScopeRef, ctx: DeclId, has_spec: bool) -> bool {
+        self.recording(r).is_some_and(|s| {
+            s.home_ctx == ctx
+                && (!has_spec || matches!(s.kind, SubstKind::Alias | SubstKind::Satisfaction))
+        })
     }
 }
 
@@ -241,9 +263,24 @@ pub(crate) struct RowKeys {
     pub(crate) spec: Option<DeclId>,
     pub(crate) key: Option<ScopeRef>,
     pub(crate) miss: Option<DeclId>,
+    pub(crate) template_kind: Option<SpecUnkeyedKind>,
 }
 
 impl Sema<'_, '_> {
+    /// Collect the semantic outcomes for the independent key verifier.
+    pub fn set_verify_written_substitutions(&mut self, verify: bool) {
+        self.key_scopes.completed_substitutions = verify.then(Default::default);
+    }
+
+    /// Record a completed substitution independently of its key scope.
+    pub(crate) fn note_completed_written_substitution(&mut self, d: Option<SubstDelegation>) {
+        if self.key_scopes.image_builds == 0
+            && let (Some(completed), Some(d)) = (&mut self.key_scopes.completed_substitutions, d)
+        {
+            completed.insert(d);
+        }
+    }
+
     /// Opens a key scope for the substitution of `template`'s pattern with
     /// the canonical arguments `args` (§18.14.3), owned by the innermost
     /// instantiation frame. `extra` is a `DefaultArg`'s parameter (0 for
@@ -347,6 +384,13 @@ impl Sema<'_, '_> {
         let root = &mut self.key_scopes.scopes[id.0 as usize].root;
         root.clear();
         root.extend_from_slice(slots);
+    }
+
+    /// Adds the non-type parameter type slots after a partial match's arguments.
+    pub(crate) fn key_scope_append_root(&mut self, id: KeyScopeId, slots: &[RootSlot]) {
+        if self.key_scope_records(id) {
+            self.key_scopes.scopes[id.0 as usize].root.extend_from_slice(slots);
+        }
     }
 
     /// Closes scope `id` (scopes close in stack order), the substitution
@@ -650,13 +694,23 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// Records a concrete resolution miss against the active recording key
-    /// scope, if any (WP-4245 §2.4).
-    pub(crate) fn note_key_scope_miss(&mut self) {
-        if let Some(id) = self.written_key_scope() {
-            let m = &mut self.key_scopes.scopes[id.0 as usize].misses;
-            *m = m.saturating_add(1);
+    /// Accounts for a concrete resolution miss and returns the owning key kind.
+    /// A recording scope stages the miss for commit. An already committed key
+    /// keeps the account from its first completed run (§18.14.3).
+    pub(crate) fn note_key_scope_miss(&mut self) -> Option<SubstKind> {
+        let id = self.written_key_owner()?;
+        if id.0 < self.key_scopes.silenced() {
+            return None;
         }
+        let scope = &mut self.key_scopes.scopes[id.0 as usize];
+        if scope.mode == KeyMode::Record {
+            scope.misses = scope.misses.saturating_add(1);
+            return Some(scope.kind);
+        }
+        self.ast
+            .written_refs
+            .subst_key_of(scope.kind, scope.template, scope.args, scope.extra)
+            .map(|_| scope.kind)
     }
 
     /// Records an explicit delegation `(kind, template, args, extra)` on the
@@ -712,6 +766,52 @@ impl Sema<'_, '_> {
             pending_len: s.pending_exprs.len(),
             misses: s.misses,
         })
+    }
+
+    /// Save the atom's contributions only when it completed all deferred
+    /// lookups and its facts are independent of earlier atoms in the key.
+    pub(crate) fn keyed_atom_since(&self, mark: KeyScopeMark, root: RootSlot) -> Option<KeyedAtom> {
+        let scope = ScopeRef { index: mark.index, serial: mark.serial, flags: 0 };
+        let s = self.key_scopes.recording(scope)?;
+        let events = s.events.get(mark.events_len..)?;
+        let rows = s.rows.get(mark.rows_len..)?;
+        if mark.delegations_len != 0
+            || self
+                .ast
+                .written_refs
+                .has_pending_subst_for(&s.pending_exprs[mark.pending_len..], scope)
+            || events.iter().any(|event| {
+                matches!(event, ScopeEvent::Credit(w)
+                if s.rows[..mark.rows_len].iter().any(|row| row.entry == *w))
+            })
+        {
+            return None;
+        }
+        Some(KeyedAtom {
+            root,
+            rows: rows.to_vec(),
+            events: events.to_vec(),
+            delegations: s.delegations[mark.delegations_len..].to_vec(),
+            misses: s.misses.saturating_sub(mark.misses),
+        })
+    }
+
+    /// Replays the keyed half of a cached atom without changing `specs()`.
+    pub(crate) fn replay_keyed_atom(&mut self, atom: &KeyedAtom) {
+        let Some(id) = self.written_key_scope() else { return };
+        let s = &mut self.key_scopes.scopes[id.0 as usize];
+        for &row in &atom.rows {
+            if !s.rows.contains(&row) {
+                s.rows.push(row);
+            }
+        }
+        s.events.extend_from_slice(&atom.events);
+        for &delegation in &atom.delegations {
+            if !s.delegations.contains(&delegation) {
+                s.delegations.push(delegation);
+            }
+        }
+        s.misses = s.misses.saturating_add(atom.misses);
     }
 
     /// Truncates the scope captured by `mark` back to its pre-probe state when
@@ -848,7 +948,14 @@ impl Sema<'_, '_> {
     /// substitution fails, and the key is not committed.
     pub(crate) fn key_scope_poison(&mut self, scope: ScopeRef) {
         if self.key_scopes.recording(scope).is_some() {
-            self.key_scopes.scopes[scope.index as usize].poisoned = true;
+            let s = &mut self.key_scopes.scopes[scope.index as usize];
+            if s.kind == SubstKind::Satisfaction {
+                // A constraint can finish with an answer after a failed
+                // lookup. Keep the key incomplete if the site lost its row.
+                s.misses = s.misses.saturating_add(1);
+            } else {
+                s.poisoned = true;
+            }
         }
     }
 
@@ -902,7 +1009,7 @@ impl Sema<'_, '_> {
     /// evaluating a requirement of a `requires`-expression (WP-4254); otherwise
     /// poisons `scope`. Never touches `specs()`.
     pub(crate) fn key_scope_unresolved_or_poison(&mut self, w: WrittenRefId, scope: ScopeRef) {
-        if self.in_requirement_for_scope(scope) {
+        if self.key_scope_accepts_unresolved(scope) {
             if self.in_written_resolution_trial() {
                 return;
             }
@@ -921,6 +1028,12 @@ impl Sema<'_, '_> {
         } else {
             self.key_scope_poison(scope);
         }
+    }
+
+    /// Unsatisfied requirements and atomic constraints are completed answers.
+    pub(crate) fn key_scope_accepts_unresolved(&self, scope: ScopeRef) -> bool {
+        self.in_requirement_for_scope(scope)
+            || self.key_scopes.recording(scope).is_some_and(|s| s.kind == SubstKind::Satisfaction)
     }
 
     /// Poisons the active recording key scope when evaluating a requirement
@@ -1011,11 +1124,9 @@ impl Sema<'_, '_> {
         let expanded = node.is_some_and(|n| self.ast.written_refs.is_expanded_node(n))
             && !(s.kind == SubstKind::Alias
                 && self.ast.written_refs.get(w).enclosing.is_some_and(|e| {
-                    self.ast.first(e) == s.template
-                        || self
-                            .ast
-                            .described_template(e)
-                            .is_some_and(|t| self.ast.first(t) == s.template)
+                    let t = self.ast.described_template(e).unwrap_or(e);
+                    let written = WrittenRefs::subst_written_decl(&self.ast, s.template);
+                    self.ast.first(t) == self.ast.first(written)
                 }));
         let flags = if expanded { SUBST_EXPANDED } else { 0 };
         ScopeRef { index: id.0, serial: s.serial, flags }
@@ -1079,7 +1190,7 @@ impl Sema<'_, '_> {
         None
     }
 
-    pub(crate) fn has_committed_written_row(
+    pub(crate) fn has_covered_written_row(
         &self,
         entry: WrittenRefId,
         entity: Option<DeclId>,
@@ -1088,16 +1199,22 @@ impl Sema<'_, '_> {
     ) -> bool {
         let Some(owner) = self.written_key_owner() else { return false };
         let s = &self.key_scopes.scopes[owner.0 as usize];
-        let t = &self.ast.written_refs;
-        let Some(key) = t.subst_key_of(s.kind, s.template, s.args, s.extra) else {
-            return false;
-        };
-        t.subst_rows(key).iter().any(|r| {
+        let matches = |r: &SubstRef| {
             r.entry == entry
                 && r.entity == entity
                 && r.found == found
                 && (r.flags & SPEC_BUILTIN != 0) == builtin
-        })
+        };
+        // A one-candidate call can finish its keyed row before its
+        // ordinary row is restored from the conversion check.
+        if self.key_scope_records(owner) && s.rows.iter().any(matches) {
+            return true;
+        }
+        let t = &self.ast.written_refs;
+        let Some(key) = t.subst_key_of(s.kind, s.template, s.args, s.extra) else {
+            return false;
+        };
+        t.subst_rows(key).iter().any(matches)
     }
 
     /// The row targets of a name resolved now: [`Self::written_spec_key`]
@@ -1113,10 +1230,11 @@ impl Sema<'_, '_> {
         w: WrittenRefId,
         node: Option<PatternNode>,
     ) -> RowKeys {
-        let spec = self.written_spec_key();
-        let key = if self.key_scopes.scopes.is_empty() {
-            None
-        } else if let Some(owner) = self.written_key_owner() {
+        let owner = self.written_key_owner();
+        let (spec, template_kind) = self.written_spec_row().map_or((None, None), |(spec, kind)| {
+            (Some(spec), kind.filter(|_| self.ast.written_refs.subst_keys_on()))
+        });
+        let key = if let Some(owner) = owner {
             if self.key_scope_records(owner) {
                 self.key_scopes.scopes[owner.0 as usize].events.push(ScopeEvent::Reach(w));
                 Some(self.key_scope_ref(owner, w, node))
@@ -1129,7 +1247,7 @@ impl Sema<'_, '_> {
         } else {
             None
         };
-        RowKeys { spec, key, miss: None }
+        RowKeys { spec, key, miss: None, template_kind }
     }
 
     /// `keys` for a row of entry `w` made from pattern node `node` (the
@@ -1139,6 +1257,7 @@ impl Sema<'_, '_> {
             spec: keys.spec,
             key: keys.key.map(|k| self.key_scope_ref(KeyScopeId(k.index), w, Some(node))),
             miss: keys.miss,
+            template_kind: keys.template_kind,
         }
     }
 
@@ -1554,7 +1673,7 @@ mod tests {
             let mark = s.key_scope_mark();
             let k0 = s.written_row_keys(e0, None).key.unwrap();
             let _ = s.key_scope_push(k0, row(e0, t));
-            s.note_key_scope_miss();
+            assert_eq!(s.note_key_scope_miss(), Some(SubstKind::PartialMatch));
             s.key_scope_delegate(SubstKind::Alias, t, a0, 0);
             s.key_scope_truncate(mark);
             // After truncation, sweep_empty marks e0, e2, e3; e1 is outer -> unaccounted=0, rows=0!
@@ -1641,7 +1760,9 @@ mod tests {
             }
             s.key_scope_delegate(SubstKind::Alias, t, a0, 0); // linked!
             s.key_scope_delegate(SubstKind::Alias, t, a1, 0); // unlinked!
-            s.note_key_scope_miss(); // +1 miss
+            s.key_scope_delegate(SubstKind::Alias, t, a0, 0); // repeated!
+            s.key_scope_delegate(SubstKind::Alias, t, a1, 0);
+            assert_eq!(s.note_key_scope_miss(), Some(SubstKind::PartialMatch)); // +1 miss
             let k = s.key_scope_close(id, true).unwrap();
             s.pop_inst_frame();
             assert_eq!(

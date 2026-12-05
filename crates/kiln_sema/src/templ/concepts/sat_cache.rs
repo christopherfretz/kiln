@@ -13,7 +13,8 @@ use std::sync::Arc;
 
 use kiln_ast::DeclId;
 use kiln_ast::ids::ArgListId;
-use kiln_ast::types::ArgView;
+use kiln_ast::types::{ArgView, TypeFlags};
+use kiln_ast::written_refs::{SubstDelegation, SubstKind};
 use kiln_snap::{Reader, Schema, Snap, SnapError, Writer};
 use kiln_source::Loc;
 use kiln_source::fx::FxHashMap;
@@ -65,7 +66,10 @@ impl Sema<'_, '_> {
         hint_args: ArgListId,
         compute: impl FnOnce(&mut Self) -> (SatId, bool, Option<Arc<[WrittenMemoFact]>>),
     ) -> SatId {
-        if cacheable && let Some(&id) = self.inst.concepts.sat_cache.0.get(&key) {
+        if cacheable
+            && let Some(&id) = self.inst.concepts.sat_cache.0.get(&key)
+            && !self.cached_answer_needs_satisfaction_key(key, id)
+        {
             self.inst.concepts.counters.cache_hits += 1;
             if self.records_written_refs()
                 && self.kind_of(hint_decl) == kiln_ast::decl::DeclKind::TypeAliasTemplate
@@ -88,6 +92,35 @@ impl Sema<'_, '_> {
         }
         self.record_sat_result(id, hint_decl, hint_args);
         id
+    }
+
+    /// A carried answer can predate key recording. Replay its first keyed
+    /// check while preserving normal hits for committed and trivial targets.
+    fn cached_answer_needs_satisfaction_key(&self, key: (DeclId, ArgListId), id: SatId) -> bool {
+        let refs = &self.ast.written_refs;
+        if !refs.subst_keys_on() || self.key_scopes.image_builds != 0 {
+            return false;
+        }
+        let sat = self.inst.concepts.sat(id);
+        if (!sat.ok && sat.records.is_empty())
+            || key.0 == self.ast.tu
+            || self
+                .ast
+                .types
+                .arg_list_flags(key.1)
+                .intersects(TypeFlags::DEPENDENT_INSTANTIATION | TypeFlags::UNEXPANDED_PACK)
+        {
+            return false;
+        }
+        !refs.is_delegation_linked(
+            &self.ast,
+            SubstDelegation {
+                kind: SubstKind::Satisfaction,
+                template: self.ast.first(key.0),
+                args: key.1,
+                extra: 0,
+            },
+        )
     }
 
     /// Records a satisfaction answer from `id` into the active reader's

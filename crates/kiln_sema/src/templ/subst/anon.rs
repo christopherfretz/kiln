@@ -150,6 +150,38 @@ impl Substituter<'_, '_, '_> {
         self.copy_attrs(spec, def, false);
     }
 
+    /// A class specialization takes the member function's availability as
+    /// of its instantiation, including any out-of-line redeclaration.
+    pub(crate) fn member_function_attrs(&mut self, spec: DeclId, pat: DeclId) {
+        self.class_attrs(spec, pat);
+        let latest = self.sema.ast.latest(pat);
+        self.copy_function_availability(spec, latest);
+    }
+
+    /// Index attributes already visible on an out-of-line redeclaration
+    /// when the enclosing class instantiates a static method.
+    pub(crate) fn static_member_index_attrs(&mut self, spec: DeclId, pat: DeclId) {
+        let ast = &self.sema.ast;
+        let nodes =
+            |d| ast.lists.iter::<AttrId>(ast.attrs.of_decl(d)).map(|a| (a, *ast.attrs.get(a)));
+        let mut have: Vec<_> = nodes(spec).map(|(_, n)| (n.kind, n.loc)).collect();
+        let mut extra = Vec::new();
+        for (a, n) in ast.redecls_of(pat).filter(|&d| d != pat).flat_map(nodes) {
+            if matches!(
+                n.kind,
+                AttrKind::ALLOC_SIZE | AttrKind::ALLOC_ALIGN | AttrKind::NONNULL | AttrKind::FORMAT
+            ) && !have
+                .iter()
+                .any(|&(kind, loc)| kind == n.kind && (kind != AttrKind::NONNULL || loc == n.loc))
+            {
+                have.push((n.kind, n.loc));
+                extra.push((a, n));
+            }
+        }
+        let attrs = self.subst_attr_nodes(spec, pat, &extra);
+        self.sema.builder().append_attrs(spec, &attrs);
+    }
+
     /// [`Self::class_attrs`] for function template specialization `spec`
     /// of pattern `pat`, plus every attribute written only on another
     /// declaration of the template seen so far: clang substitutes the
@@ -183,25 +215,61 @@ impl Substituter<'_, '_, '_> {
             self.copy_attrs(spec, pat, false);
         }
         let ast = &self.sema.ast;
+        let latest = ast.redecls_of(pat).take(4096).find(|&r| !late(r));
         let mut have: Vec<AttrKind> = ast
             .lists
             .iter::<AttrId>(ast.attrs.of_decl(spec))
             .map(|a| ast.attrs.get(a).kind)
             .collect();
         let mut extra = Vec::new();
+        let mut align = Vec::new();
         for r in ast.redecls_of(pat).take(4096) {
             if r == pat || late(r) || !ast.decls.get(r).has(DeclFlags::HAS_ATTRS) {
                 continue;
             }
             for a in ast.lists.iter::<AttrId>(ast.attrs.of_decl(r)) {
                 let n = ast.attrs.get(a);
-                if !have.contains(&n.kind) && Self::merges_unsubstituted(n) {
-                    have.push(n.kind);
-                    extra.push(a);
+                if !have.contains(&n.kind) {
+                    if n.kind == AttrKind::ALLOC_ALIGN {
+                        have.push(n.kind);
+                        align.push((a, *n));
+                    } else if Self::merges_unsubstituted(n) {
+                        have.push(n.kind);
+                        extra.push(a);
+                    }
                 }
             }
         }
+        extra.extend(self.subst_attr_nodes(spec, pat, &align));
         self.sema.builder().append_attrs(spec, &extra);
+        if let Some(latest) = latest {
+            self.copy_function_availability(spec, latest);
+        }
+    }
+
+    /// Instantiate the effective availability, including every platform and
+    /// the result of redeclaration merges. The instantiated declaration has
+    /// no redeclaration chain of its own that could reconstruct this set.
+    fn copy_function_availability(&mut self, spec: DeclId, latest: DeclId) {
+        let ast = &self.sema.ast;
+        if !ast.attrs.has_kind(AttrKind::AVAILABILITY) {
+            return;
+        }
+        let effective = ast.chain_availability(latest);
+        let copied: Vec<AttrId> = ast
+            .lists
+            .iter::<AttrId>(ast.attrs.of_decl(spec))
+            .filter(|&a| ast.attrs.get(a).kind == AttrKind::AVAILABILITY)
+            .collect();
+        if copied.iter().map(|&a| ast.attrs.get(a)).eq(effective.iter().map(|a| &a.node)) {
+            return;
+        }
+        for a in copied {
+            self.sema.builder().remove_attr(spec, a);
+        }
+        let attrs: Vec<AttrId> =
+            effective.into_iter().map(|a| self.sema.ast.attrs.push(a.node)).collect();
+        self.sema.builder().append_attrs(spec, &attrs);
     }
 
     /// Whether attribute `n` of another declaration of a function
@@ -213,6 +281,7 @@ impl Substituter<'_, '_, '_> {
         let substituted = matches!(
             n.kind,
             AttrKind::ALIGNED
+                | AttrKind::AVAILABILITY
                 | AttrKind::ENABLE_IF
                 | AttrKind::DIAGNOSE_IF
                 | AttrKind::VISIBILITY
@@ -379,6 +448,11 @@ impl Substituter<'_, '_, '_> {
     ) -> Vec<AttrId> {
         let mut out = Vec::new();
         for &(id, node) in nodes {
+            if node.kind == AttrKind::ALLOC_ALIGN
+                && !self.sema.check_instantiated_alloc_align(spec, id, node)
+            {
+                continue;
+            }
             if node.kind == AttrKind::ALIGNED {
                 // An operand an image has not filled in yet (WP-1369,
                 // bmi_image/alignfix.rs).

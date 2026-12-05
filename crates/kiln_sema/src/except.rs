@@ -1123,6 +1123,8 @@ impl Sema<'_, '_> {
                     // Clang substitutes the expression in the instantiated
                     // function's declaration context. Keep the definition's
                     // lookup scopes, but number its lambdas in `f`.
+                    // Substitution keeps each requirement's lexical body
+                    // for closures formed while checking it.
                     let saved_ctx = std::mem::replace(&mut sub.sema.ctx, f);
                     let e = sub.expr(expr);
                     sub.sema.ctx = saved_ctx;

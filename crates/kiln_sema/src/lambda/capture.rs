@@ -119,8 +119,16 @@ impl Sema<'_, '_> {
         false
     }
 
-    /// The context enclosing lambda `l`'s closure type.
+    /// The enclosing context used to check captures.
     fn lambda_parent(&self, l: LambdaId) -> Option<DeclId> {
+        // Clang 22 diagnoses captures across an enumeration at the use.
+        // Local enum lambdas still share the surrounding numbering stream.
+        if self.clang_compat >= 22
+            && let Some(scope) = self.lambdas.iter().rev().find(|s| s.id == l)
+            && self.kind_of(scope.saved_ctx) == DeclKind::Enum
+        {
+            return Some(scope.saved_ctx);
+        }
         self.ast.decls.get(self.ast.exprs.lambdas.get(l).closure).ctx()
     }
 

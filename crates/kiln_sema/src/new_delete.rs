@@ -748,7 +748,7 @@ impl Sema<'_, '_> {
                 self.emit(msg);
                 return self.recover_err(&kids, loc);
             }
-            self.mark_used_at(op_new, loc);
+            self.mark_function_referenced(op_new, loc);
             let (params, variadic) = self.fn_params(op_new).unwrap_or_default();
             let typed = self.is_type_aware_alloc_fn(op_new);
             let skip = 1 + usize::from(typed) + usize::from(pass_align);
@@ -831,7 +831,7 @@ impl Sema<'_, '_> {
                     }
                     self.diagnose_deleted_use(od, loc);
                 }
-                self.mark_used_at(od, loc);
+                self.mark_function_referenced(od, loc);
             }
             let op_delete = op_delete.map(|d| d.0);
             // The list keeps the default arguments of an allocation function
@@ -2700,7 +2700,7 @@ impl Sema<'_, '_> {
             return self.recover_err(&[operand], loc);
         }
         if let Some(f) = op_delete {
-            self.mark_used_at(f, loc);
+            self.mark_function_referenced(f, loc);
         }
         let mut c = conv::lvalue_to_rvalue(self, operand);
         if let Some(f) = op_delete
@@ -2777,6 +2777,18 @@ impl Sema<'_, '_> {
         self.ast.destructor(def).is_some_and(|d| crate::class::is_virtual(&self.ast, d))
     }
 
+    /// A new-expression shared by an instantiation odr-uses its
+    /// allocation functions and, for an array, the element destructor.
+    pub(crate) fn mark_new_referenced(&mut self, x: ExprId, loc: Loc) {
+        let n = *self.ast.exprs.new_extra(x);
+        for f in [n.operator_new, n.operator_delete].into_iter().flatten() {
+            self.mark_function_referenced(f, loc);
+        }
+        if self.ast.exprs.get(x).has(ExprFlags::ARRAY_FORM) {
+            self.mark_replayed_element_dtor(n.allocated_ty, loc);
+        }
+    }
+
     /// A delete-expression `x` shared by an instantiation from its
     /// template (not rebuilt): its deallocation function and destructor
     /// are odr-used here too ([expr.delete]/6, [basic.def.odr]/8; clang's
@@ -2787,13 +2799,15 @@ impl Sema<'_, '_> {
             self.mark_function_referenced(f, loc);
         }
         let o = self.ast.exprs.delete_operand(x);
-        let Some(mut elem) = self.ast.types.pointee(self.ast.exprs.get(o).ty()) else { return };
-        while let Some(e) = self.ast.types.element(elem) {
-            elem = e;
+        if let Some(elem) = self.ast.types.pointee(self.ast.exprs.get(o).ty()) {
+            self.mark_replayed_element_dtor(elem, loc);
         }
-        let Some(def) = self.ast.types.as_record(elem).and_then(|r| self.ast.definition(r)) else {
-            return;
-        };
+    }
+
+    /// Replays an element destructor's use after substitution shares a
+    /// new- or delete-expression whose access checks ran in the pattern.
+    fn mark_replayed_element_dtor(&mut self, elem: QualType, loc: Loc) {
+        let Some(def) = self.element_class(elem) else { return };
         let trivial = self
             .ast
             .decls

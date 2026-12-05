@@ -349,6 +349,12 @@ impl Sema<'_, '_> {
             }
             if let Some(pos) = pos {
                 self.check_triaged_attr(&node, pos);
+                if node.b != 0
+                    && matches!(cell(node.a as usize - 1, pos), Cell::Fine | Cell::Unmodelled)
+                    && let Some(name) = name_of(&node)
+                {
+                    self.check_triaged_index_operands(d, &node, name);
+                }
             }
             false
         });

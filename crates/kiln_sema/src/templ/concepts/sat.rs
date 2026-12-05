@@ -11,6 +11,7 @@
 use kiln_ast::expr::{BinaryOp, ExprKind};
 use kiln_ast::ids::{ArgListId, RawId};
 use kiln_ast::types::{ArgView, BuiltinType, TemplateArg, TypeFlags};
+use kiln_ast::written_refs::{RootSlot, SubstDelegation, SubstKind, SubstOutcome as KeyOutcome};
 use kiln_ast::{DeclId, ExprId, QualType};
 use kiln_diag::{Diag, DiagId};
 use kiln_oven::{EvalContext, EvalKind};
@@ -20,7 +21,7 @@ use super::{AtomKey, SatId, SatRecord, Satisfaction};
 use crate::Sema;
 use crate::templ::args::{LevelMode, MultiLevelArgs};
 use crate::templ::stack::FrameKind;
-use crate::templ::subst::Substituter;
+use crate::templ::subst::{SubstFail, SubstResult, Substituter};
 
 /// Deepest note chain rendered (the chains are acyclic; this bounds
 /// the recursion).
@@ -87,12 +88,7 @@ impl Sema<'_, '_> {
         if !self.key_scopes.scopes.is_empty()
             && !self.ast.types.arg_list_flags(key.1).intersects(TypeFlags::DEPENDENT_INSTANTIATION)
         {
-            self.key_scope_delegate(
-                kiln_ast::written_refs::SubstKind::Satisfaction,
-                key.0,
-                key.1,
-                0,
-            );
+            self.key_scope_delegate(SubstKind::Satisfaction, key.0, key.1, 0);
         }
         self.query_sat_cached(key, true, loc, c, args, |s| {
             if s.inst.concepts.checking.contains(&key) {
@@ -167,12 +163,7 @@ impl Sema<'_, '_> {
             && self.constraint_has_enclosing_fn(tmpl);
         let key = (tmpl, self.ast.types.canonical_args(shown));
         if !self.key_scopes.scopes.is_empty() && !self.levels_dependent(levels) {
-            self.key_scope_delegate(
-                kiln_ast::written_refs::SubstKind::Satisfaction,
-                self.ast.first(tmpl),
-                key.1,
-                0,
-            );
+            self.key_scope_delegate(SubstKind::Satisfaction, self.ast.first(tmpl), key.1, 0);
         }
         let cacheable = levels.levels.len() == 1
             || (local_member_fixed
@@ -471,13 +462,40 @@ impl Sema<'_, '_> {
         // specialization's candidates are deduced (clang 22, §6.9).
         let suppress = self.inst.suppress_access.replace(false);
         let (ok, mut records) = self.in_inst_context(ctx, |s| {
+            let identity = s.satisfaction_key(entity, levels, shown);
+            let key = identity.and_then(|d| {
+                let refs = &s.ast.written_refs;
+                let committed = refs.subst_key_of(d.kind, d.template, d.args, 0).is_some();
+                (committed || !refs.is_delegation_trivial(&s.ast, d))
+                    .then(|| {
+                        s.key_scope_open_with_region(d.kind, d.template, entity, d.args, 0, None)
+                    })
+                    .flatten()
+            });
+            let errors = s.errors_so_far();
+            let mut roots = key.filter(|&id| s.key_scope_records(id)).map(|_| Vec::new());
             let mut records = Vec::new();
             let mut ok = true;
             for &e in exprs {
-                if !s.sat_expr(entity, e, levels, &mut records, 0) {
+                if !ok {
+                    s.skip_constraint_roots(e, &mut roots, 0);
+                } else if !s.sat_expr(entity, e, levels, &mut records, &mut roots, 0) {
                     ok = false;
-                    break;
+                    if roots.is_none() {
+                        break;
+                    }
                 }
+            }
+            let completed = (ok || !records.is_empty()) && s.errors_so_far() == errors;
+            if let Some(id) = key {
+                if let Some(roots) = roots {
+                    s.key_scope_set_root(id, &roots);
+                }
+                let outcome = if ok { KeyOutcome::Substituted } else { KeyOutcome::Unsatisfied };
+                let _ = s.key_scope_close_as(id, completed, outcome);
+            }
+            if completed {
+                s.note_completed_written_substitution(identity);
             }
             (ok, records)
         });
@@ -493,6 +511,33 @@ impl Sema<'_, '_> {
         Satisfaction { ok, records }
     }
 
+    fn satisfaction_key(
+        &mut self,
+        entity: DeclId,
+        levels: &MultiLevelArgs,
+        shown: ArgListId,
+    ) -> Option<SubstDelegation> {
+        use kiln_ast::decl::DeclKind;
+
+        if !self.ast.written_refs.subst_keys_on()
+            || matches!(
+                self.kind_of(entity),
+                DeclKind::TranslationUnit | DeclKind::RequiresExprBody
+            )
+            || self.inst.concepts.poisoned.iter().any(|&(c, _)| c == entity)
+            || self.levels_dependent(levels)
+            || self.ast.types.arg_list_flags(shown).contains(TypeFlags::UNEXPANDED_PACK)
+        {
+            return None;
+        }
+        Some(SubstDelegation {
+            kind: SubstKind::Satisfaction,
+            template: self.ast.first(entity),
+            args: self.ast.types.canonical_args(shown),
+            extra: 0,
+        })
+    }
+
     /// Whether constraint expression `e` is satisfied
     /// ([temp.constr.op]); failures append their notes to `recs`.
     fn sat_expr(
@@ -501,30 +546,35 @@ impl Sema<'_, '_> {
         e: ExprId,
         levels: &MultiLevelArgs,
         recs: &mut Vec<SatRecord>,
+        roots: &mut Option<Vec<RootSlot>>,
         depth: u32,
     ) -> bool {
         if depth > 256 {
-            return self.sat_atom(entity, e, levels, recs);
+            return self.sat_atom(entity, e, levels, recs, roots);
         }
         let n = *self.ast.exprs.get(e);
         match n.kind() {
             ExprKind::ParenExpr => {
                 let o = self.ast.exprs.operand(e);
-                self.sat_expr(entity, o, levels, recs, depth + 1)
+                self.sat_expr(entity, o, levels, recs, roots, depth + 1)
             }
             ExprKind::BinaryOperator
                 if matches!(self.ast.exprs.binary_op(e), BinaryOp::LAnd | BinaryOp::LOr) =>
             {
                 let [l, r] = self.ast.exprs.operands(e);
                 if self.ast.exprs.binary_op(e) == BinaryOp::LAnd {
-                    self.sat_expr(entity, l, levels, recs, depth + 1)
-                        && self.sat_expr(entity, r, levels, recs, depth + 1)
+                    if !self.sat_expr(entity, l, levels, recs, roots, depth + 1) {
+                        self.skip_constraint_roots(r, roots, depth + 1);
+                        return false;
+                    }
+                    self.sat_expr(entity, r, levels, recs, roots, depth + 1)
                 } else {
                     let mark = recs.len();
-                    if self.sat_expr(entity, l, levels, recs, depth + 1) {
+                    if self.sat_expr(entity, l, levels, recs, roots, depth + 1) {
+                        self.skip_constraint_roots(r, roots, depth + 1);
                         return true;
                     }
-                    if self.sat_expr(entity, r, levels, recs, depth + 1) {
+                    if self.sat_expr(entity, r, levels, recs, roots, depth + 1) {
                         recs.truncate(mark);
                         return true;
                     }
@@ -535,13 +585,47 @@ impl Sema<'_, '_> {
                 let o = self.ast.exprs.operand(e);
                 let k = self.ast.exprs.get(self.ignore_parens(o)).kind();
                 if k == ExprKind::BinaryOperator || k == ExprKind::ParenExpr {
-                    self.sat_expr(entity, o, levels, recs, depth + 1)
+                    self.sat_expr(entity, o, levels, recs, roots, depth + 1)
                 } else {
-                    self.sat_atom(entity, e, levels, recs)
+                    self.sat_atom(entity, e, levels, recs, roots)
                 }
             }
-            _ => self.sat_atom(entity, e, levels, recs),
+            _ => self.sat_atom(entity, e, levels, recs, roots),
         }
+    }
+
+    /// Reserve the same atom slots as `sat_expr` for a short-circuited arm.
+    fn skip_constraint_roots(&self, e: ExprId, roots: &mut Option<Vec<RootSlot>>, depth: u32) {
+        let Some(saved) = roots.as_mut() else { return };
+        if depth <= 256 {
+            let node = self.ast.exprs.get(e);
+            match node.kind() {
+                ExprKind::ParenExpr => {
+                    self.skip_constraint_roots(self.ast.exprs.operand(e), roots, depth + 1);
+                    return;
+                }
+                ExprKind::BinaryOperator
+                    if matches!(self.ast.exprs.binary_op(e), BinaryOp::LAnd | BinaryOp::LOr) =>
+                {
+                    let [left, right] = self.ast.exprs.operands(e);
+                    self.skip_constraint_roots(left, roots, depth + 1);
+                    self.skip_constraint_roots(right, roots, depth + 1);
+                    return;
+                }
+                ExprKind::ImplicitCastExpr if node.ty() == QualType::BOOL => {
+                    let inner = self.ast.exprs.operand(e);
+                    if matches!(
+                        self.ast.exprs.get(self.ignore_parens(inner)).kind(),
+                        ExprKind::BinaryOperator | ExprKind::ParenExpr
+                    ) {
+                        self.skip_constraint_roots(inner, roots, depth + 1);
+                        return;
+                    }
+                }
+                _ => {}
+            }
+        }
+        saved.push(RootSlot::NOT_REACHED);
     }
 
     /// Whether atomic constraint `e` is satisfied
@@ -557,6 +641,7 @@ impl Sema<'_, '_> {
         e: ExprId,
         levels: &MultiLevelArgs,
         recs: &mut Vec<SatRecord>,
+        roots: &mut Option<Vec<RootSlot>>,
     ) -> bool {
         if let Some(&(c, mask)) = self.inst.concepts.poisoned.last()
             && c == entity
@@ -591,12 +676,19 @@ impl Sema<'_, '_> {
         });
         let alias_rows = self.records_written_refs()
             && self.kind_of(entity) == kiln_ast::decl::DeclKind::TypeAliasTemplate;
-        if let Some(k) = &key
+        let keyed_atom =
+            roots.as_ref().and_then(|_| self.key_scopes.atoms.get(key.as_ref()?).cloned());
+        if (roots.is_none() || keyed_atom.is_some())
+            && let Some(k) = &key
             && let Some((ok, r)) = self.inst.concepts.atom_cache.get(k)
         {
             self.inst.concepts.counters.atom_hits += 1;
             recs.extend(r.iter().cloned());
             let ok = *ok;
+            if let (Some(roots), Some(atom)) = (roots.as_mut(), keyed_atom) {
+                roots.push(atom.root);
+                self.replay_keyed_atom(&atom);
+            }
             if alias_rows && let Some(facts) = self.written_memos.atom.get(k).cloned() {
                 self.replay_alias_written_memo(&facts, entity);
             }
@@ -615,7 +707,12 @@ impl Sema<'_, '_> {
         let mut mine = Vec::new();
         let window = key.as_ref().and_then(|_| self.sess_unit_begin_frameless());
         let memo = alias_rows && key.is_some() && self.begin_alias_written_memo(entity);
-        let ok = self.sat_atom_uncached(entity, e, levels, &mut mine);
+        let mark = (roots.is_some() && key.is_some()).then(|| self.key_scope_mark()).flatten();
+        let mut root = RootSlot::FAILED;
+        let ok = self.sat_atom_uncached(entity, e, levels, &mut mine, &mut root);
+        if let Some(roots) = roots.as_mut() {
+            roots.push(root);
+        }
         let facts = self.finish_alias_written_memo(memo);
         if window.is_some()
             && let Some(k) = &key
@@ -629,6 +726,9 @@ impl Sema<'_, '_> {
         {
             if let Some(facts) = facts {
                 self.written_memos.atom.insert(k.clone(), facts);
+            }
+            if let Some(atom) = mark.and_then(|mark| self.keyed_atom_since(mark, root)) {
+                self.key_scopes.atoms.insert(k.clone(), std::sync::Arc::new(atom));
             }
             self.inst.concepts.atom_cache.insert(k, (ok, mine.clone()));
         }
@@ -788,6 +888,7 @@ impl Sema<'_, '_> {
         e: ExprId,
         levels: &MultiLevelArgs,
         recs: &mut Vec<SatRecord>,
+        root: &mut RootSlot,
     ) -> bool {
         // An atom diagnosed where it was written (a non-`bool` atom in a
         // requires-clause) is not satisfied, silently.
@@ -864,6 +965,7 @@ impl Sema<'_, '_> {
             return false;
         }
         let c = crate::conv::contextually_convert_to_bool(self, x).unwrap_or(x);
+        *root = RootSlot::expr(c);
         match self.eval_const(c, EvalContext::new(EvalKind::Constraint, loc)) {
             Ok(v) if self.const_truth(v) == Some(true) => true,
             Ok(_) => {
@@ -907,7 +1009,7 @@ impl Sema<'_, '_> {
     ) -> bool {
         let mut recs = Vec::new();
         self.inst.concepts.nested_locals.push((body, locals));
-        let r = self.sat_expr(body, e, levels, &mut recs, 0);
+        let r = self.sat_expr(body, e, levels, &mut recs, &mut None, 0);
         self.inst.concepts.nested_locals.pop();
         r
     }
@@ -1602,25 +1704,34 @@ impl Sema<'_, '_> {
 
 impl Substituter<'_, '_, '_> {
     /// Substitutes into concept-id `e` and checks it once non-dependent.
-    pub(crate) fn concept_id_expr(
-        &mut self,
-        e: ExprId,
-        loc: Loc,
-    ) -> crate::templ::subst::SubstResult<ExprId> {
+    pub(crate) fn concept_id_expr(&mut self, e: ExprId, loc: Loc) -> SubstResult<ExprId> {
         let n = *self.sema.ast.exprs.get(e);
         let (Some(c), Some(l)) = (DeclId::from_raw(n.a()), ArgListId::from_raw(n.b())) else {
-            return Err(crate::templ::subst::SubstFail);
+            return Err(SubstFail);
         };
         // `C<args>` with `C` a concept template parameter (P2841R7).
         if let Some(r) = self.ttp_template_id(e, c, loc) {
             return r;
         }
-        let nl = self.args(l, loc)?;
+        let (nl, spellings) = if let Some(&written) = self.sema.ast.templates.expr_targs.get(e) {
+            self.concept_args_with_spellings(l, written, loc)?
+        } else {
+            (self.args(l, loc)?, Vec::new())
+        };
         let at = self.sema.ast.exprs.get(e).loc();
-        let r = self
-            .sema
-            .build_concept_id(c, nl, &[], at)
-            .map_err(|()| crate::templ::subst::SubstFail)?;
+        let r = self.sema.build_concept_id(c, nl, &[], at).map_err(|()| SubstFail)?;
+        if !spellings.is_empty()
+            && let Some(checked) = self.sema.ast.exprs.concept_spec_args(r)
+        {
+            let mut args = self.sema.ast.types.args(checked).to_vec();
+            for (arg, spelling) in args.iter_mut().zip(spellings) {
+                if let Some(ty) = spelling {
+                    *arg = TemplateArg::ty(ty);
+                }
+            }
+            let written = self.sema.ast.types.arg_list(&args);
+            let _ = self.sema.ast.templates.expr_targs.insert(r, written);
+        }
         // The written qualifier stays with the concept-id (it prints in
         // a failed `static_assert`'s requirement).
         if let Some(&q) = self.sema.ast.templates.expr_nns.get(e) {
@@ -1628,5 +1739,37 @@ impl Substituter<'_, '_, '_> {
             self.sema.set_template_id_qualifier(r, q);
         }
         Ok(r)
+    }
+
+    /// Substitute both views of a concept-id whose injected class names
+    /// serve as template template arguments. The converted template is
+    /// checked for satisfaction. Its substituted type spelling is used
+    /// by the mangler. Track the positions as other arguments expand.
+    fn concept_args_with_spellings(
+        &mut self,
+        converted: ArgListId,
+        written: ArgListId,
+        loc: Loc,
+    ) -> SubstResult<(ArgListId, Vec<Option<QualType>>)> {
+        let count = self.sema.ast.types.args(converted).len();
+        let mut args = Vec::with_capacity(count);
+        let mut spellings = Vec::with_capacity(count);
+        for i in 0..count {
+            let a = self.sema.ast.types.args(converted)[i];
+            if let Some(elements) = self.expand_arg(a, loc)? {
+                args.extend(elements);
+                spellings.resize(args.len(), None);
+                continue;
+            }
+            let spelling = match self.sema.ast.types.args(written).get(i).map(TemplateArg::view) {
+                Some(ArgView::Type(ty)) if matches!(a.view(), ArgView::Template(_)) => {
+                    Some(self.ty(ty, loc)?)
+                }
+                _ => None,
+            };
+            args.push(self.template_arg(a, loc)?);
+            spellings.push(spelling);
+        }
+        Ok((self.sema.ast.types.arg_list(&args), spellings))
     }
 }

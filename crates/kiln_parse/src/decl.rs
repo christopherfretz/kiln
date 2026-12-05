@@ -8,7 +8,7 @@ use kiln_ast::strings::StringEncoding;
 use kiln_ast::types::{
     AutoKeyword, ExcSpec, Quals, RefQual, TagKeyword, TypeAttrKind, UnaryTransformKind,
 };
-use kiln_ast::written_refs::{RefQualifier, RefRole, WrittenRefId};
+use kiln_ast::written_refs::{QualLink, RefQualifier, RefRole, WrittenRefId};
 use kiln_ast::{AttrId, DeclId, ExprId, QualType};
 use kiln_diag::{DiagId, FixIt};
 use kiln_lex::{Punct, Std, TokFlags, TokKind};
@@ -851,12 +851,13 @@ impl Parser<'_, '_> {
             self.typename_pack_index = None;
             self.type_id_spec_loc = Loc::INVALID;
             let own = attrs.len();
-            self.next_tag_site = Some(if self.s.has_open_template_head() {
-                TagSite::AliasTemplate
-            } else {
-                TagSite::Alias
-            });
-            let Some(parsed) = self.parse_type_id_full(Some(&mut attrs), DeclSite::Alias) else {
+            let template = self.s.has_open_template_head();
+            self.next_tag_site =
+                Some(if template { TagSite::AliasTemplate } else { TagSite::Alias });
+            let outer = std::mem::replace(&mut self.parsing_alias_template_rhs, template);
+            let parsed = self.parse_type_id_full(Some(&mut attrs), DeclSite::Alias);
+            self.parsing_alias_template_rhs = outer;
+            let Some(parsed) = parsed else {
                 self.skip_to_semi();
                 return Vec::new();
             };
@@ -3962,6 +3963,11 @@ impl Parser<'_, '_> {
         let qual = self.parse_nested_name_nns();
         self.s.set_entering_context(saved);
         let written_end = self.s.ast.written_refs.len();
+        let class_loc = self.nns_last_loc;
+        let class_ref = match self.nns_link.link() {
+            QualLink::Entry(w) => Some(w),
+            _ => None,
+        };
         let qual = match qual {
             Ok(Some(q)) if self.pos() == star => Some(q),
             _ => {
@@ -3985,7 +3991,10 @@ impl Parser<'_, '_> {
         self.mark_chunk_fn_type_attrs();
         d.attrs.append(&mut self.chunk_decl_attrs);
         rest(self, d);
-        d.push_chunk(Chunk::MemberPointer { qual, quals, loc, star: star_loc }, nulls);
+        d.push_chunk(
+            Chunk::MemberPointer { qual, class_loc, class_ref, quals, loc, star: star_loc },
+            nulls,
+        );
         if written_start < written_end
             && matches!(d.chunks.first(), Some(Chunk::Function { trailing: None, .. }))
         {

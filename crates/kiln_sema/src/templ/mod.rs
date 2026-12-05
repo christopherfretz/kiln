@@ -1125,8 +1125,19 @@ impl Sema<'_, '_> {
         let mut args = Vec::with_capacity(extra.len() + 1);
         args.push(TemplateArg::ty(ty));
         args.extend_from_slice(extra);
-        let l = self.ast.types.arg_list(&args);
-        self.builder().concept_spec_expr(concept, l, QualType::BOOL, loc)
+        let written = self.ast.types.arg_list(&args);
+        let converted = self.injected_type_constraint_args(concept, extra);
+        let semantic = if let Some(converted) = &converted {
+            args[1..].copy_from_slice(converted);
+            self.ast.types.arg_list(&args)
+        } else {
+            written
+        };
+        let e = self.builder().concept_spec_expr(concept, semantic, QualType::BOOL, loc);
+        if converted.is_some() {
+            let _ = self.ast.templates.expr_targs.insert(e, written);
+        }
+        e
     }
 
     /// A non-type template parameter ([temp.param]/2) declared like a
@@ -2823,13 +2834,47 @@ impl Sema<'_, '_> {
             return;
         }
         let hi = self.ast.written_refs.len() as u32;
-        if let Some(h) = self.templ.heads.last_mut() {
+        if let Some(h) = self.templ.heads.last_mut().filter(|h| !h.taken) {
             h.region_spans.push(kiln_ast::written_refs::RegionSpan {
                 lo,
                 hi,
                 part: kiln_ast::written_refs::RegionPart::Constraint,
                 index: 0,
             });
+        }
+    }
+
+    /// Attach the head and trailing constraint spans to the declaration
+    /// that took this template list. Concepts, aliases and partials have
+    /// already recorded their additional regions at their formation sites.
+    pub fn note_template_constraint_region(
+        &mut self,
+        mark: Option<kiln_ast::written_refs::RefMark>,
+        list: TemplateParamListId,
+        parsed: Option<DeclId>,
+    ) {
+        use kiln_ast::written_refs::RegionPart;
+
+        if !self.ast.written_refs.subst_keys_on() || !self.inst.stack.is_empty() {
+            return;
+        }
+        let Some(mark) = mark else { return };
+        let Some(head) = self.templ.heads.last().filter(|h| h.list == Some(list)) else { return };
+        let spans: Vec<_> = head
+            .region_spans
+            .iter()
+            .copied()
+            .filter(|s| s.part == RegionPart::Constraint)
+            .collect();
+        if spans.is_empty() {
+            return;
+        }
+        let Some(owner) = self.template_head_owner(mark.decls).or(parsed) else { return };
+        let template = self.ast.described_template(owner).unwrap_or(owner);
+        if self.ast.template_info(template).is_some_and(|info| info.params == list)
+            && !self.ast.written_refs.has_subst_region(template)
+        {
+            self.ast.written_refs.set_subst_region(template, &spans);
         }
     }
 

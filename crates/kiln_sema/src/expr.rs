@@ -948,10 +948,14 @@ impl Sema<'_, '_> {
                 let _ = self.ast.exprs.set_non_odr_use(r, NonOdrUse::Constant);
                 continue;
             }
-            self.mark_used(d);
             let at = self.eloc(r);
-            self.module_note_odr_use(d, at);
-            self.note_undefined_use(d, at);
+            if !self.in_discarded_statement() {
+                if !self.defer_default_use(d, at) {
+                    self.mark_used(d);
+                }
+                self.module_note_odr_use(d, at);
+                self.note_undefined_use(d, at);
+            }
             self.capture_odr_use(d, at);
             if self.ast.exprs.get(r).has(ExprFlags::REFERS_TO_ENCLOSING)
                 && !self.capture_reads_variable
@@ -1176,7 +1180,7 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// The `DeclRefExpr`s among the potential results of `e`
+    /// The declaration and static member references among the potential results of `e`
     /// ([basic.def.odr]/3; clang `rebuildPotentialResultsAsNonOdrUsed`):
     /// an id-expression; through the array operand of a subscript, the
     /// object expression of a `.` naming a non-static data member (`->`
@@ -1206,6 +1210,7 @@ impl Sema<'_, '_> {
                 BinaryOp::PtrMemD => self.potential_results(x.operands(e)[0], out),
                 _ => {}
             },
+            ExprKind::MemberExpr if self.kind_of(x.decl(e)) == DeclKind::Var => out.push(e),
             ExprKind::MemberExpr
                 if !n.has(ExprFlags::ARROW)
                     && self.ast.decls.get(x.decl(e)).kind() == DeclKind::Field =>
@@ -1399,9 +1404,19 @@ impl Sema<'_, '_> {
     /// [`Sema::mark_used`] for a use at `loc`: a member function of a
     /// class template specialization is instantiated ([temp.inst]/5).
     pub(crate) fn mark_used_at(&mut self, d: DeclId, loc: Loc) {
-        self.mark_used(d);
+        if self.unevaluated > 0 || self.in_discarded_statement() {
+            return;
+        }
+        let in_template = self.in_template();
+        if !in_template && !self.defer_default_use(d, loc) {
+            self.mark_used(d);
+        }
+        // An evaluated reflection can need a concrete function's definition
+        // while the enclosing template pattern is being parsed.
         self.note_used_for_instantiation(d, loc);
-        self.note_undefined_use(d, loc);
+        if !in_template {
+            self.note_undefined_use(d, loc);
+        }
     }
 
     /// Converts `e` to `ty` as in `ctx`, diagnosing failure (the result
@@ -3086,11 +3101,8 @@ impl Sema<'_, '_> {
         // before `MarkDeclRefReferenced` instantiates its definition: a
         // reference whose initializer this naming instantiates stays an
         // odr-use (`ref_odr_at_build`).
-        let ref_init_missing = n.kind() == DeclKind::Var
-            && self.unevaluated == 0
-            && !self.in_template()
-            && self.ast.types.is_reference(declared)
-            && !self.var_has_init(d);
+        let ref_init_missing =
+            n.kind() == DeclKind::Var && self.odr_ref_initializer_missing(d, declared);
         if n.kind() == DeclKind::Var {
             self.note_var_referenced(d, loc);
         } else {
@@ -3176,10 +3188,7 @@ impl Sema<'_, '_> {
                     self.note_immediate_ref(e, d);
                 }
                 DeclKind::Var | DeclKind::ParmVar => {
-                    if ref_init_missing && self.var_has_init(d) {
-                        self.ref_odr_at_build.insert(e);
-                    }
-                    self.pending_odr.push(e);
+                    self.queue_var_odr_use(e, d, ref_init_missing);
                 }
                 _ => {}
             }
@@ -3201,6 +3210,24 @@ impl Sema<'_, '_> {
             self.note_consteval_only_ref(e, d);
         }
         e
+    }
+
+    /// Whether the next evaluated reference can instantiate the
+    /// initializer of reference variable `d`.
+    pub(crate) fn odr_ref_initializer_missing(&self, d: DeclId, ty: QualType) -> bool {
+        self.unevaluated == 0
+            && !self.in_template()
+            && self.ast.types.is_reference(ty)
+            && !self.var_has_init(d)
+    }
+
+    /// Queues the use of a variable or static data member for the end of
+    /// its full-expression, after instantiating the initializer if needed.
+    pub(crate) fn queue_var_odr_use(&mut self, e: ExprId, d: DeclId, ref_init_missing: bool) {
+        if ref_init_missing && self.var_has_init(d) {
+            self.ref_odr_at_build.insert(e);
+        }
+        self.pending_odr.push(e);
     }
 
     /// The text of a narrow string literal.
@@ -6210,7 +6237,9 @@ impl Sema<'_, '_> {
         }
         // A callee named by a `DeclRefExpr` before the call (clang's
         // non-overloaded name), not resolved by it.
-        let direct = self.ast.exprs.get(self.ignore_parens(callee)).kind() == ExprKind::DeclRefExpr;
+        let callee_name = self.ignore_parens(callee);
+        let direct = self.ast.exprs.get(callee_name).kind() == ExprKind::DeclRefExpr;
+        let dependent_lookup = self.dependent_callee_lookup(callee_name);
         // The winner was found only by argument-dependent lookup: the call
         // is clang's `IsADLCandidate` (dumped `adl`; spec/sema-overload.md
         // §2.2).
@@ -6218,8 +6247,7 @@ impl Sema<'_, '_> {
         // The reference a one-candidate overload set resolved to, whose
         // written reference waits for the argument conversions.
         let mut single = None;
-        let callee = if self.ast.exprs.get(self.ignore_parens(callee)).kind()
-            == ExprKind::UnresolvedLookupExpr
+        let callee = if self.ast.exprs.get(callee_name).kind() == ExprKind::UnresolvedLookupExpr
             && !self.expr_is_type_dependent(callee)
             && !args_dep
         {
@@ -6499,6 +6527,9 @@ impl Sema<'_, '_> {
         if adl_winner {
             flags = flags.with(ExprFlags::ADL);
         }
+        if dependent_lookup {
+            flags = flags.with(ExprFlags::DEPENDENT_CALLEE_LOOKUP);
+        }
         let call = self.builder().call(f, &conv_args, ty, vk, loc, rparen, flags);
         let call = self.maybe_bind_temporary(call);
         match named {
@@ -6508,6 +6539,20 @@ impl Sema<'_, '_> {
             }
             None => call,
         }
+    }
+
+    /// Which part of a call's original lookup matters for mangling if
+    /// Clang keeps the arguments dependent. A non-overloaded qualified
+    /// function is still a direct callee in that case (WP-4413).
+    fn dependent_callee_lookup(&self, e: ExprId) -> bool {
+        let n = self.ast.exprs.get(e);
+        if n.kind() != ExprKind::UnresolvedLookupExpr {
+            return false;
+        }
+        let found = self.ast.unresolved_decls(e);
+        n.aux() != 0
+            || found.len() > 1
+            || found.first().is_some_and(|&d| self.kind_of(d) == DeclKind::FunctionTemplate)
     }
 
     /// Converts the arguments of a call through a function of type `proto`

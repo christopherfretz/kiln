@@ -255,7 +255,7 @@ impl WrittenRefs {
             return Err("a keyed row of no substitution key");
         }
         // Roots (§18.14.10): one span per key, the spans tiling the slots
-        // in key order; a `PartialMatch` root holds argument lists only.
+        // in key order. Partial match roots end with NTTP type slots.
         if s.subst_root_spans.len() != s.subst_keys.len() {
             return Err("a substitution key without its root");
         }
@@ -268,8 +268,15 @@ impl WrittenRefs {
             let Some(slots) = s.subst_root_slots.get(lo as usize..end) else {
                 return Err("a root's slots out of range");
             };
-            if k.kind == SubstKind::PartialMatch && slots.iter().any(|x| x.tag != RootTag::Args) {
-                return Err("a partial specialization match's root slot that is no argument list");
+            if k.kind == SubstKind::PartialMatch
+                && slots
+                    .iter()
+                    .skip_while(|x| x.tag == RootTag::Args)
+                    .any(|x| !matches!(x.tag, RootTag::Type | RootTag::NotReached))
+            {
+                return Err(
+                    "a partial specialization match's argument or parameter type slots are invalid",
+                );
             }
         }
         if end != s.subst_root_slots.len() {
@@ -780,7 +787,10 @@ impl WrittenRefs {
     fn validate_specs(specs: &[SpecRef]) -> Result<HashMap<SpecRef, u32>, &'static str> {
         let mut seen = HashMap::new();
         for (i, r) in specs.iter().enumerate() {
-            if r.flags & SPEC_DEAD == 0 && seen.insert(*r, i as u32).is_some() {
+            if r.unkeyed & !super::SPEC_UNKEYED_MASK != 0 {
+                return Err("invalid unkeyed substitution kinds");
+            }
+            if r.flags & SPEC_DEAD == 0 && seen.insert(r.identity(), i as u32).is_some() {
                 return Err("a per-specialization row kept twice");
             }
         }
@@ -1272,6 +1282,7 @@ mod tests {
             naming_class: None,
             flags: 0,
             how: RefLookup::None,
+            unkeyed: 0,
             routes: None,
         };
         let sid = ast.written_refs.push_spec(spec);
@@ -1430,6 +1441,7 @@ mod tests {
             naming_class: None,
             flags: 0,
             how: RefLookup::None,
+            unkeyed: 0,
         };
         let sid = ast.written_refs.push_spec(spec);
         ast.written_refs.set_spec_search(sid, lt);
@@ -1642,6 +1654,7 @@ mod tests {
             naming_class: None,
             flags: SPEC_BUILTIN,
             how: RefLookup::Builtin,
+            unkeyed: 0,
         };
         ast.written_refs.push_spec(row);
         let bytes = put(&ast);
@@ -1745,7 +1758,8 @@ mod tests {
         let k2 = t.commit_subst(K::Satisfaction, O::Unsatisfied, tu, l, 0, &[], &[]).unwrap();
         let k3 =
             t.commit_subst(K::DefaultArg, O::Substituted, tu, l, tu.index(), &[row], &[]).unwrap();
-        let r4 = [RootSlot::args(l), RootSlot::args(l)];
+        let int = crate::types::BuiltinType::Int.qual_type();
+        let r4 = [RootSlot::args(l), RootSlot::ty(int), RootSlot::NOT_REACHED];
         let k4 = t.commit_subst(K::PartialMatch, O::Substituted, tu, l, 0, &[row], &r4).unwrap();
         let bytes = put(&ast);
         let (mut back, _) = with_args();
@@ -1916,7 +1930,8 @@ mod tests {
         let _ = t.commit_subst(K::Alias, O::Substituted, tu, l, 0, &[row, row], &[]);
         let _ = t.commit_subst(K::Satisfaction, O::Unsatisfied, tu, l, 0, &[], &[]);
         let _ = t.commit_subst(K::DefaultArg, O::Substituted, tu, l, tu.index(), &[row], &[]);
-        let root = [RootSlot::args(l), RootSlot::args(l)];
+        let int = crate::types::BuiltinType::Int.qual_type();
+        let root = [RootSlot::args(l), RootSlot::ty(int), RootSlot::NOT_REACHED];
         let _ = t.commit_subst(K::PartialMatch, O::Substituted, tu, l, 0, &[], &root);
         let section = ast.written_refs.section();
         assert!(WrittenRefs::from_section(section.clone(), true).is_ok());
@@ -1945,14 +1960,13 @@ mod tests {
             // Roots (§18.14.10, WP-3541).
             ("a key without its root", |s| _ = s.subst_root_spans.pop()),
             ("a root that starts past the previous one's end", |s| s.subst_root_spans[3].0 = 1),
-            ("a root past the slots", |s| s.subst_root_spans[3].1 = 3),
+            ("a root past the slots", |s| s.subst_root_spans[3].1 = 4),
             ("a root slot of no key", |s| s.subst_root_slots.push(RootSlot::FAILED)),
-            ("a partial-match root slot that is no argument list", |s| {
-                s.subst_root_slots[1] = RootSlot::NOT_REACHED;
+            ("a failed slot on a partial-match root", |s| {
+                s.subst_root_slots[1] = RootSlot::FAILED;
             }),
-            ("a partial-match root slot that is a type", |s| {
-                s.subst_root_slots[0] =
-                    RootSlot::ty(crate::ids::QualType::unqual(crate::ids::TypeId::new(12)));
+            ("a partial-match argument slot after a parameter type slot", |s| {
+                s.subst_root_slots.swap(0, 1);
             }),
         ];
         for (what, f) in corrupt {

@@ -714,6 +714,111 @@ fn no_parse_and_refusals() {
     }
 }
 
+/// Worker CPU accounting (WP-4267, spec/driver.md "Front-end library entry").
+#[cfg(target_os = "linux")]
+mod worker_cpu {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::{Duration, Instant};
+
+    use super::{Scratch, argv, quiet, run_front_end};
+
+    fn thread_cpu() -> Option<u64> {
+        let stats = std::fs::read_to_string("/proc/thread-self/schedstat").ok()?;
+        stats.split_ascii_whitespace().next()?.parse().ok()
+    }
+
+    /// Burns `budget` CPU nanoseconds on this thread, independent of scheduling.
+    fn burn_cpu(budget: u64) -> u64 {
+        let wall = Instant::now();
+        let start = thread_cpu().expect("thread schedstat");
+        loop {
+            for step in 0..32_768 {
+                std::hint::black_box(step);
+            }
+            let sample = thread_cpu().expect("thread schedstat");
+            if sample.saturating_sub(start) >= budget {
+                return sample;
+            }
+            assert!(wall.elapsed() < Duration::from_secs(15), "thread schedstat did not advance");
+        }
+    }
+
+    #[test]
+    fn reports_the_worker_cpu_on_success_and_parse_errors() {
+        if thread_cpu().is_none() {
+            return;
+        }
+        let scratch = Scratch::new("worker-cpu-parse");
+        for (source, ok) in [("int x;\n", true), ("int x = ;\n", false)] {
+            let main = scratch.write("main.cpp", source.as_bytes());
+            let cl = argv(&["-fsyntax-only", &main]);
+            let report = run_front_end("kiln++", &cl, quiet(), |fe| {
+                assert_eq!(std::thread::current().name(), Some("kiln-front-end"));
+                assert_eq!(fe.diags.error_count() == 0, ok);
+                burn_cpu(8_000_000)
+            })
+            .unwrap();
+            assert_eq!(report.errors == 0, ok);
+            assert!(report.thread_cpu >= report.value.expect("the callback ran"), "{report:?}");
+        }
+    }
+
+    #[test]
+    fn reports_teardown_cpu_when_the_callback_does_not_run() {
+        struct OnDrop(Arc<AtomicU64>);
+
+        impl Drop for OnDrop {
+            fn drop(&mut self) {
+                assert_eq!(std::thread::current().name(), Some("kiln-front-end"));
+                self.0.store(burn_cpu(8_000_000), Ordering::Relaxed);
+            }
+        }
+
+        if thread_cpu().is_none() {
+            return;
+        }
+        let scratch = Scratch::new("worker-cpu-no-callback");
+        let main = scratch.write("main.cpp", b"int x;\n");
+        let missing = scratch.path("missing.cpp");
+        for cl in [argv(&["-fsyntax-only", "-verify", &main]), argv(&["-fsyntax-only", &missing])] {
+            let dropped = Arc::new(AtomicU64::new(0));
+            let owned = OnDrop(Arc::clone(&dropped));
+            let report = run_front_end("kiln++", &cl, quiet(), move |_| -> bool {
+                drop(owned);
+                panic!("callback ran for a refused input");
+            })
+            .unwrap();
+            assert!(report.value.is_none() && report.errors > 0, "{report:?}");
+            let teardown = dropped.load(Ordering::Relaxed);
+            assert!(teardown > 0 && report.thread_cpu >= teardown, "{teardown}, {report:?}");
+        }
+    }
+
+    #[test]
+    fn excludes_time_waiting_for_another_thread_that_is_using_cpu() {
+        const OTHER_CPU: u64 = 120_000_000;
+        if thread_cpu().is_none() {
+            return;
+        }
+        let scratch = Scratch::new("worker-cpu-isolation");
+        let main = scratch.write("main.cpp", b"int x;\n");
+        let report = run_front_end("kiln++", &argv(&["-fsyntax-only", &main]), quiet(), |_| {
+            let before = thread_cpu().expect("worker schedstat");
+            let wall = Instant::now();
+            std::thread::spawn(|| burn_cpu(OTHER_CPU)).join().unwrap();
+            let after = thread_cpu().expect("worker schedstat");
+            assert!(wall.elapsed() >= Duration::from_nanos(OTHER_CPU / 2));
+            assert!(after - before < OTHER_CPU / 2, "{before}, {after}");
+            after
+        })
+        .unwrap();
+        assert_eq!(report.errors, 0, "{report:?}");
+        let sample = report.value.expect("the callback ran");
+        assert!((sample..sample + OTHER_CPU / 2).contains(&report.thread_cpu), "{report:?}");
+    }
+}
+
 /// Test 5: a panicking closure, on both thread settings; a later call
 /// works.
 #[test]
@@ -732,6 +837,9 @@ fn panics_come_back_and_a_later_call_works() {
         assert!(matches!(&e, FrontEndError::Panicked(m) if m == "literal"), "{e:?}");
         let r = run_front_end("kiln++", &cl, o, |fe| has_decl(fe.ast, "x")).unwrap();
         assert_eq!((r.value, r.errors), (Some(true), 0));
+        if !own_thread {
+            assert_eq!(r.thread_cpu, 0);
+        }
     }
 }
 
@@ -1189,6 +1297,7 @@ fn no_time_trace_or_statistics_log() {
 fn std_config_is_the_jobs() {
     let r = std_config("c++26", &quiet()).unwrap();
     assert_eq!(r.errors, 0, "{:?}", r.first_error);
+    assert_eq!(r.thread_cpu, 0);
     let c = r.value.unwrap();
     assert!(c.pp_options.predefines.contains("#define __cplusplus 202400L"));
     assert!(c.pp_options.parser_pragmas && !c.pp_options.preprocessed_output);
@@ -1208,6 +1317,7 @@ fn std_config_is_the_jobs() {
     assert_eq!(lang, c.lang);
     let r = std_config("c++99x", &quiet()).unwrap();
     assert_eq!(r.value.map(|_| ()), None);
+    assert_eq!(r.thread_cpu, 0);
     assert!(r.first_error.unwrap().message.contains("c++99x"));
     let promoted =
         kiln_driver::args::Args::parse(&argv(&["-fcomplex-arithmetic=promoted", "a.cpp"]));
@@ -1693,9 +1803,11 @@ fn response_file_errors() {
     let s = Scratch::new("rsp-err");
     std::fs::create_dir_all(s.0.join("dir")).unwrap();
     s.write("self.rsp", b"-fsyntax-only @self.rsp\n");
-    let r = run_front_end("kiln++", &argv(&["@dir"]), in_dir(&s.0), |_| ());
-    let Err(FrontEndError::ResponseFile(e)) = r else { panic!("{r:?}") };
-    assert_eq!(e.to_string(), format!("cannot not open file '{}': Is a directory", s.path("dir")));
+    for (arg, path) in [("@dir", s.path("dir")), ("@", s.0.display().to_string())] {
+        let r = run_front_end("kiln++", &argv(&[arg]), in_dir(&s.0), |_| ());
+        let Err(FrontEndError::ResponseFile(e)) = r else { panic!("{r:?}") };
+        assert_eq!(e.to_string(), format!("cannot not open file '{path}': Is a directory"));
+    }
     let r = run_front_end("kiln++", &argv(&["@self.rsp"]), in_dir(&s.0), |_| ());
     let Err(e @ FrontEndError::ResponseFile(_)) = r else { panic!("{r:?}") };
     assert_eq!(e.to_string(), format!("recursive expansion of: '{}'", s.path("self.rsp")));

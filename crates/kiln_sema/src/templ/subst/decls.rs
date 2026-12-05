@@ -1239,7 +1239,14 @@ impl Substituter<'_, '_, '_> {
         // friend found by ADL, [dcl.attr.nodiscard]/2; WP-491); one
         // redeclaring a function keeps that function's own as well, on
         // its earlier declarations.
-        self.class_attrs(f, d);
+        if ctx == DeclaratorContext::Member && friend.is_none() {
+            self.member_function_attrs(f, d);
+        } else {
+            self.class_attrs(f, d);
+        }
+        if friend.is_none() && self.sema.is_static_method(f) {
+            self.static_member_index_attrs(f, d);
+        }
         // A `weak` attribute written on an out-of-line redeclaration or
         // definition of the pattern already seen when the class
         // specialization is instantiated makes the instantiated member
@@ -2262,7 +2269,12 @@ impl Substituter<'_, '_, '_> {
         // it (clang `InstantiateAttrs`; libc++'s `atomic_ref` names its
         // object as `typedef _Tp _Aligned_Tp
         // __attribute__((aligned(required_alignment)))`).
-        self.var_align_attrs(td, d);
+        if self.sema.ast.described_template(d).is_some() {
+            // A member alias template can itself be unavailable when named.
+            self.class_attrs(td, d);
+        } else {
+            self.var_align_attrs(td, d);
+        }
         if n.kind() != DeclKind::TypeAlias {
             self.copy_begin_loc(d, td, ty);
         }

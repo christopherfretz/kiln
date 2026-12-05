@@ -18,9 +18,9 @@ use kiln_source::{Loc, SourceManager};
 use super::{
     AdlSet, OuterBoundEntry, PatternNode, REF_DEPENDENT, REF_UNRESOLVED, ROUTES_COMPLETE, RefMark,
     RegionPart, RegionSpan, RootSlot, RootTag, Route, RouteState, SPEC_BUILTIN, SUBST_DEPENDENT,
-    SUBST_EXPANDED, SubstAccountCommit, SubstDelegation, SubstIdentity, SubstKey, SubstKeyId,
-    SubstKind, SubstOutcome, SubstRef, Unrecorded, WrittenRef, WrittenRefId, WrittenRefs, dump_adl,
-    dump_rewrite_flags, dump_udir,
+    SUBST_EXPANDED, SpecUnkeyedKind, SubstAccountCommit, SubstDelegation, SubstIdentity, SubstKey,
+    SubstKeyId, SubstKind, SubstOutcome, SubstRef, Unrecorded, WrittenRef, WrittenRefId,
+    WrittenRefs, dump_adl, dump_rewrite_flags, dump_udir,
 };
 use crate::decl::DeclKind;
 use crate::ids::{ArgListId, DeclId};
@@ -301,6 +301,9 @@ impl WrittenRefs {
     }
 
     /// The explicit delegation records persisted on key `id` (WP-4245 D1a).
+    /// Live records keep the first encounter of each identity in the
+    /// substitution's traversal order. BMI remapping can make distinct
+    /// records identify the same target (§18.14.11).
     pub fn subst_delegations(&self, id: SubstKeyId) -> &[SubstDelegation] {
         let (start, len) = self.subst.delegation_spans[id.index()];
         let lo = start as usize;
@@ -361,7 +364,8 @@ impl WrittenRefs {
                     written
                 } else {
                     // Inherited default from an earlier redeclaration's parameter.
-                    let Some(pat) = ast.template_info(d.template).and_then(|i| i.pattern) else {
+                    let template = Self::subst_written_decl(ast, d.template);
+                    let Some(pat) = ast.template_info(template).and_then(|i| i.pattern) else {
                         return false;
                     };
                     let Some(pos) = ast.template_parm(p).map(|i| i.index as usize) else {
@@ -437,11 +441,19 @@ impl WrittenRefs {
         saw_part
     }
 
-    /// True when delegation `d` is satisfied: either a committed key with its
-    /// identity exists, or it is `linked-trivial`.
+    /// The committed target of `d`, even when the target has no account.
+    pub fn subst_delegation_key(&self, d: SubstDelegation) -> Option<SubstKeyId> {
+        self.subst_key_of(d.kind, d.template, d.args, d.extra)
+    }
+
+    /// True when `d` has a committed target with an account, or when no
+    /// target key exists and the target pattern is provably trivial. A
+    /// reader must still check the accounts of the linked keys it follows.
     pub fn is_delegation_linked(&self, ast: &crate::Ast, d: SubstDelegation) -> bool {
-        self.subst_key_of(d.kind, d.template, d.args, d.extra).is_some()
-            || self.is_delegation_trivial(ast, d)
+        match self.subst_delegation_key(d) {
+            Some(id) => self.subst_key(id).unaccounted().is_some(),
+            None => self.is_delegation_trivial(ast, d),
+        }
     }
 
     /// Every committed key, in commit order (not part of the contract:
@@ -1053,7 +1065,7 @@ impl WrittenRefs {
                 }
                 if let Some(count) = k.unaccounted().filter(|&n| n != 0) {
                     let mut named = 0usize;
-                    for (entry, _, short) in self.unaccounted_region_entries(ast, id) {
+                    for (entry, _, short) in self.subst_unaccounted_region_entries(ast, id) {
                         let r = self.get(entry);
                         let reason = if short { "reach-short" } else { "silent" };
                         let at = pos(r.range.lo);
@@ -1100,9 +1112,10 @@ impl WrittenRefs {
         }
     }
 
-    /// Region entries without a qualifying row or positive exemption.
+    /// A committed key's unaccounted region entries, without a qualifying
+    /// row or positive exemption.
     /// The final flag identifies a recorded multi-reach shortfall.
-    fn unaccounted_region_entries<'a>(
+    pub fn subst_unaccounted_region_entries<'a>(
         &'a self,
         ast: &'a crate::Ast,
         id: SubstKeyId,
@@ -1161,7 +1174,7 @@ impl WrittenRefs {
             let mut nttp_roles: HashMap<&'static str, usize> = HashMap::new();
             let mut reach_roles: HashMap<&'static str, usize> = HashMap::new();
             if !no_account {
-                for (w, part, short) in self.unaccounted_region_entries(ast, id) {
+                for (w, part, short) in self.subst_unaccounted_region_entries(ast, id) {
                     let role = self.get(w).role.spelling();
                     if short {
                         *reach_roles.entry(role).or_default() += 1;
@@ -1185,8 +1198,9 @@ impl WrittenRefs {
             };
             let _ = writeln!(
                 out,
-                "census kind={} complete={} no_account={} unaccounted={} foreign={} expanded={} not_reached={} misses={} reach_short={} unlinked_alias={} unlinked_sat={} unlinked_default={} silent={} ttp_head={} nttp_type={} reach_short_roles={}",
+                "census kind={} rows={} complete={} no_account={} unaccounted={} foreign={} expanded={} not_reached={} misses={} reach_short={} unlinked_alias={} unlinked_sat={} unlinked_default={} silent={} ttp_head={} nttp_type={} reach_short_roles={}",
                 k.kind.spelling(),
+                rows.len(),
                 u8::from(complete),
                 u8::from(no_account),
                 unacc,
@@ -1204,7 +1218,21 @@ impl WrittenRefs {
                 fmt_roles(&reach_roles),
             );
         }
+        self.dump_unkeyed_census(&mut out);
         out
+    }
+
+    fn dump_unkeyed_census(&self, out: &mut String) {
+        let kinds = SpecUnkeyedKind::ALL;
+        let mut unkeyed = [0usize; SpecUnkeyedKind::ALL.len()];
+        for (_, row) in self.specs() {
+            for (kind, count) in kinds.into_iter().zip(&mut unkeyed) {
+                *count += usize::from(row.was_unkeyed(kind));
+            }
+        }
+        for (kind, count) in kinds.into_iter().zip(unkeyed) {
+            let _ = writeln!(out, "census-unkeyed {} {count}", kind.spelling());
+        }
     }
 
     /// A root slot's dump text (§18.14.6): an `Args` slot's elements as

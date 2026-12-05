@@ -599,8 +599,9 @@ impl<'a> AstNames<'a> {
     fn write_class_type(&self, t: TypeId, out: &mut String) {
         // clang `printCXXConstructorDestructorName`: a class template
         // specialization prints its bare name (`Base`, not `Base<int>`).
+        // Keys already print the enclosing class as a scope component.
         if let Some(d) = self.ast.types.as_record(QualType::unqual(t))
-            && self.ast.spec_info(d).is_some()
+            && (self.ast.spec_info(d).is_some() || self.key && !self.is_unnamed(d))
         {
             self.write_decl_name_value(self.ast.decls.get(d).name(), out);
             return;
