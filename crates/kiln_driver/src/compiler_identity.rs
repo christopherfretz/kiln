@@ -173,7 +173,10 @@ fn clang_identity(
     identity.family = Fact::known(CompilerFamily::Clang, Evidence::ClangDriverSymbol);
     let installed_dir = driver.parent().expect("canonical executable is inside a directory");
     identity.installed_dir = Fact::known(installed_dir.to_owned(), Evidence::DriverDirectory);
-    let resource = installed_dir.parent().and_then(crate::llvm::clang_resource_major);
+    let resource = installed_dir.parent().and_then(|prefix| {
+        let major = crate::llvm::clang_resource_major(prefix)?;
+        prefix.join(format!("lib/clang/{major}/include/stddef.h")).is_file().then_some(major)
+    });
     identity.major = match (clang_major, resource) {
         (Ok(Some(linked)), Some(resource)) if linked != resource => {
             Fact::Unknown(UnknownReason::ConflictingVersions)

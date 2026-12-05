@@ -4,7 +4,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use kiln_driver::args::{Args, DriverMode};
-use kiln_driver::compiler_identity::{CompilerFamily, Evidence, Fact, UnknownReason, identify_compiler};
+use kiln_driver::compiler_identity::{
+    CompilerFamily, Evidence, Fact, UnknownReason, identify_compiler,
+};
 use kiln_driver::env::Environment;
 use kiln_driver::llvm::{LlvmInstall, Origin};
 use kiln_source::WorkDir;
@@ -15,7 +17,8 @@ impl Scratch {
     fn new() -> Self {
         static NEXT: AtomicU32 = AtomicU32::new(0);
         let serial = NEXT.fetch_add(1, Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!("kiln-compiler-id-{}-{serial}", std::process::id()));
+        let path =
+            std::env::temp_dir().join(format!("kiln-compiler-id-{}-{serial}", std::process::id()));
         fs::create_dir(&path).unwrap();
         Self(path)
     }

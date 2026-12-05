@@ -48,17 +48,22 @@ pub(super) fn inspect(path: &Path) -> Result<Driver, UnknownReason> {
     let strings = data.split(|&byte| byte == 0);
     if strings.clone().any(|s| s == b"COLLECT_GCC=")
         && strings.clone().any(|s| s == b"COLLECT_GCC_OPTIONS=")
-        && strings.clone().any(|s| s == b"gcc version %s %s")
+        && strings.clone().any(|s| s == b"gcc version %s %s\n")
     {
         let expected = path
             .file_name()
             .and_then(|s| s.to_str())
             .and_then(|s| s.rsplit_once('-'))
             .and_then(|(_, n)| decimal(n.as_bytes()));
-        let mut versions = strings
-            .filter_map(version_triplet)
+        // Some GCC builds place the version string immediately after their
+        // version-banner format, with zero padding for alignment. The
+        // binary may contain unrelated dotted numbers elsewhere.
+        let version = strings
+            .skip_while(|s| *s != b"%s %s%s\n")
+            .skip(1)
+            .find(|s| !s.is_empty())
+            .and_then(version_triplet)
             .filter(|&(major, _, _)| expected.is_none_or(|n| major == n));
-        let version = versions.next().filter(|v| versions.all(|other| other == *v));
         return Ok(Driver::Gcc(version));
     }
     Err(UnknownReason::UnrecognizedDriver)
