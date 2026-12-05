@@ -8,6 +8,13 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4532)
+
+- Refuse qualifiers on non-template redeclarations in the entity's own
+  namespace where GCC rejects explicit qualification. Qualifier edits on
+  function template declarations and variable template redeclarations
+  can name a stable inline parent from an enclosing scope.
+
 ### Fixed (WP-4527)
 
 - Refuse namespace qualifier edits that name an inline parent on a

@@ -703,11 +703,14 @@ fn check_declarative_ownership(
     if let Some(namespace) = namespace {
         // GCC rejects qualification on these forms in the entity's own namespace.
         // Unqualified ownership tests direct membership in the edited view.
-        if (ordinary_function_definition
-            || spelling == DeclarativeSpelling::VariableTemplateRedeclaration)
-            && lookup
-                .owns_at(at, enclosing, None, entity, kind, spelling)
-                .map_err(|_| R::NoEvidence)?
+        if matches!(
+            spelling,
+            DeclarativeSpelling::Ordinary
+                | DeclarativeSpelling::OrdinaryFunctionDefinition
+                | DeclarativeSpelling::VariableTemplateRedeclaration
+        ) && lookup
+            .owns_at(at, enclosing, None, entity, kind, spelling)
+            .map_err(|_| R::NoEvidence)?
         {
             return Err(R::GccPortability);
         }

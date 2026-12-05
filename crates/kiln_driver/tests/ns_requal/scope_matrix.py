@@ -161,6 +161,46 @@ def explicit(label, template, before, after):
     return label, template.replace("{site}", SITE + before) + "\n", before, after
 
 
+VT_DECL = "namespace N { inline namespace I { template<class T> extern int vt; } }"
+VT_DEF = "template<class T> int N::I::vt = 1; int use() { return N::vt<int>; }"
+FT_DECL = "namespace N { inline namespace I { template<class T> int g(T); } }"
+FT_DEF = "template<class T> int N::I::g(T) { return 1; } int use() { return N::g(1); }"
+ALIASES = "namespace A = N::I; namespace B = N;"
+
+OWN_NAMESPACE_CASES = [
+    ("function", "namespace N { int f(int); int {site}f(int); int f(int) { return 1; } }", "N::"),
+    ("extern-function", "namespace N { extern int f(int); extern int {site}f(int); }", "N::"),
+    ("static-function", "namespace N { static int f(int); static int {site}f(int); }", "N::"),
+    ("constexpr-function", "namespace N { constexpr int f(int); constexpr int {site}f(int); }", "N::"),
+    ("after-definition", "namespace N { int f(int) { return 1; } int {site}f(int); }", "N::"),
+    ("nested", "namespace N::M { int f(int); int {site}f(int); }", "N::M::"),
+    ("inline", "namespace N { inline namespace I { int f(int); int {site}f(int); } }", "N::I::"),
+    ("variable-definition", "namespace N { extern int v; int {site}v = 1; }", "N::"),
+    ("extern-variable", "namespace N { extern int v; extern int {site}v; int v = 1; }", "N::"),
+]
+
+REDECL_CASES = [
+    *(explicit(f"wp4532/own-{name}/{form}", source, "", after)
+      for name, source, target in OWN_NAMESPACE_CASES
+      for form, after in (("relative", target), ("rooted", "::" + target))),
+    explicit("wp4532/own-global-function", "int f(int); int {site}f(int);", "", "::"),
+    explicit("wp4532/own-global-variable", "extern int v; extern int {site}v;", "", "::"),
+    explicit("wp4532/inline-parent-variable", "namespace N { inline namespace I { extern int v; } extern int {site}v; int I::v = 1; }", "I::", "N::"),
+    explicit("wp4532/inline-parent-function", "namespace N { inline namespace I { int f(int); } int {site}f(int); }", "I::", "N::"),
+    explicit("wp4532/global-qualified-function", "namespace N { int f(int); } int {site}f(int);", "N::", "::N::"),
+    *(explicit(f"wp4532/vt-extern-reopened/{target}", f"{VT_DECL} template<class T> extern int {{site}}vt; namespace N::inline I {{ template<class T> int vt = 1; }} int use() {{ return N::vt<int>; }}", "N::I::", target)
+      for target in ("N::", "::N::")),
+    *(explicit(f"wp4532/vt-extern-global/{target}", f"{VT_DECL} template<class T> extern int {{site}}vt; {VT_DEF}", "N::I::", target)
+      for target in ("N::", "::N::", "::N::I::")),
+    *(explicit(f"wp4532/vt-extern-alias/{target}", f"{VT_DECL} {ALIASES} template<class T> extern int {{site}}vt; {VT_DEF}", "A::", target)
+      for target in ("B::", "N::")),
+    *(explicit(f"wp4532/ft-decl-global/{target}", f"{FT_DECL} template<class T> int {{site}}g(T); {FT_DEF}", "N::I::", target)
+      for target in ("N::", "::N::")),
+    *(explicit(f"wp4532/ft-decl-alias/{target}", f"{FT_DECL} {ALIASES} template<class T> int {{site}}g(T); {FT_DEF}", "A::", target)
+      for target in ("B::", "N::")),
+    explicit("wp4532/vt-def-global", f"{VT_DECL} template<class T> int {{site}}vt = 1; int use() {{ return N::vt<int>; }}", "::N::I::", "::N::"),
+]
+
 EDIT_CASES = [
     explicit("root/block-function", "void f(int); template<class T> void use(T) { void {site}f(int); }", "", "::"),
     explicit("root/block-namespace-function", "namespace N { void f(int); void use() { void {site}f(int); } }", "", "::N::"),
@@ -228,6 +268,7 @@ EDIT_CASES = [
     explicit("root/after-explicit-specialization", "namespace N { template<class T> int f(); template<> int f<int>() { return 1; } } int use() { return {site}f<int>(); }", "N::", "::N::"),
     explicit("root/inline-child", "namespace N { inline namespace I { int f(); } } int use() { return {site}f(); }", "N::", "::N::"),
     explicit("lengthen/alias", "namespace N { namespace A { int f(); } namespace Alias = A; int use() { return {site}f(); } }", "Alias::", "::N::A::"),
+    *REDECL_CASES,
 ]
 
 

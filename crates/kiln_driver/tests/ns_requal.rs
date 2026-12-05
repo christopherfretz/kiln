@@ -2256,6 +2256,13 @@ fn generated_declarator_scope_matrix() {
             disagreed.push((label, edited.clone()));
         }
         for result in edited {
+            if label.starts_with("wp4532/") {
+                if verdict == "stable" {
+                    assert!(result.is_ok(), "{label}: stable edit refused: {result:?}");
+                } else {
+                    assert_eq!(result, Err(RequalReason::GccPortability), "{label}");
+                }
+            }
             if verdict == "stable" {
                 match result {
                     Ok(parts) => {
@@ -2568,20 +2575,13 @@ fn qualified_function_template_definition_requires_its_own_namespace() {
 }
 
 #[test]
-fn qualified_variable_template_definition_requires_its_own_namespace() {
+fn qualified_variable_template_definition_in_an_inline_set_requires_its_own_namespace() {
     for (src, written, owner, first_parent) in [
         (
             "namespace N { inline namespace I { template<class T> extern int vt; } \
              template<class T> int I::vt = 3; }",
             "I::",
             &["N", "I"][..],
-            1,
-        ),
-        (
-            "namespace N { inline namespace I { template<class T> extern int vt; } } \
-             template<class T> int ::N::I::vt = 3;",
-            "::N::I::",
-            &["N", "I"],
             1,
         ),
         (

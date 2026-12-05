@@ -2002,3 +2002,73 @@ namespace N { template<class T> int f(); template<> int f<int>() { return 1; } }
 namespace N { inline namespace I { int f(); } } int use() { return /* qualifier */ N::f(); }
 // case lengthen/alias stable Alias:: ::N::A::
 namespace N { namespace A { int f(); } namespace Alias = A; int use() { return /* qualifier */ Alias::f(); } }
+// case wp4532/own-function/relative gcc16 - N::
+namespace N { int f(int); int /* qualifier */ f(int); int f(int) { return 1; } }
+// case wp4532/own-function/rooted gcc16 - ::N::
+namespace N { int f(int); int /* qualifier */ f(int); int f(int) { return 1; } }
+// case wp4532/own-extern-function/relative gcc16 - N::
+namespace N { extern int f(int); extern int /* qualifier */ f(int); }
+// case wp4532/own-extern-function/rooted gcc16 - ::N::
+namespace N { extern int f(int); extern int /* qualifier */ f(int); }
+// case wp4532/own-static-function/relative gcc16 - N::
+namespace N { static int f(int); static int /* qualifier */ f(int); }
+// case wp4532/own-static-function/rooted gcc16 - ::N::
+namespace N { static int f(int); static int /* qualifier */ f(int); }
+// case wp4532/own-constexpr-function/relative gcc16 - N::
+namespace N { constexpr int f(int); constexpr int /* qualifier */ f(int); }
+// case wp4532/own-constexpr-function/rooted gcc16 - ::N::
+namespace N { constexpr int f(int); constexpr int /* qualifier */ f(int); }
+// case wp4532/own-after-definition/relative gcc16 - N::
+namespace N { int f(int) { return 1; } int /* qualifier */ f(int); }
+// case wp4532/own-after-definition/rooted gcc16 - ::N::
+namespace N { int f(int) { return 1; } int /* qualifier */ f(int); }
+// case wp4532/own-nested/relative gcc16 - N::M::
+namespace N::M { int f(int); int /* qualifier */ f(int); }
+// case wp4532/own-nested/rooted gcc16 - ::N::M::
+namespace N::M { int f(int); int /* qualifier */ f(int); }
+// case wp4532/own-inline/relative gcc16 - N::I::
+namespace N { inline namespace I { int f(int); int /* qualifier */ f(int); } }
+// case wp4532/own-inline/rooted gcc16 - ::N::I::
+namespace N { inline namespace I { int f(int); int /* qualifier */ f(int); } }
+// case wp4532/own-variable-definition/relative gcc16 - N::
+namespace N { extern int v; int /* qualifier */ v = 1; }
+// case wp4532/own-variable-definition/rooted gcc16 - ::N::
+namespace N { extern int v; int /* qualifier */ v = 1; }
+// case wp4532/own-extern-variable/relative gcc16 - N::
+namespace N { extern int v; extern int /* qualifier */ v; int v = 1; }
+// case wp4532/own-extern-variable/rooted gcc16 - ::N::
+namespace N { extern int v; extern int /* qualifier */ v; int v = 1; }
+// case wp4532/own-global-function gcc16 - ::
+int f(int); int /* qualifier */ f(int);
+// case wp4532/own-global-variable gcc16 - ::
+extern int v; extern int /* qualifier */ v;
+// case wp4532/inline-parent-variable stable I:: N::
+namespace N { inline namespace I { extern int v; } extern int /* qualifier */ I::v; int I::v = 1; }
+// case wp4532/inline-parent-function stable I:: N::
+namespace N { inline namespace I { int f(int); } int /* qualifier */ I::f(int); }
+// case wp4532/global-qualified-function stable N:: ::N::
+namespace N { int f(int); } int /* qualifier */ N::f(int);
+// case wp4532/vt-extern-reopened/N:: stable N::I:: N::
+namespace N { inline namespace I { template<class T> extern int vt; } } template<class T> extern int /* qualifier */ N::I::vt; namespace N::inline I { template<class T> int vt = 1; } int use() { return N::vt<int>; }
+// case wp4532/vt-extern-reopened/::N:: stable N::I:: ::N::
+namespace N { inline namespace I { template<class T> extern int vt; } } template<class T> extern int /* qualifier */ N::I::vt; namespace N::inline I { template<class T> int vt = 1; } int use() { return N::vt<int>; }
+// case wp4532/vt-extern-global/N:: stable N::I:: N::
+namespace N { inline namespace I { template<class T> extern int vt; } } template<class T> extern int /* qualifier */ N::I::vt; template<class T> int N::I::vt = 1; int use() { return N::vt<int>; }
+// case wp4532/vt-extern-global/::N:: stable N::I:: ::N::
+namespace N { inline namespace I { template<class T> extern int vt; } } template<class T> extern int /* qualifier */ N::I::vt; template<class T> int N::I::vt = 1; int use() { return N::vt<int>; }
+// case wp4532/vt-extern-global/::N::I:: stable N::I:: ::N::I::
+namespace N { inline namespace I { template<class T> extern int vt; } } template<class T> extern int /* qualifier */ N::I::vt; template<class T> int N::I::vt = 1; int use() { return N::vt<int>; }
+// case wp4532/vt-extern-alias/B:: stable A:: B::
+namespace N { inline namespace I { template<class T> extern int vt; } } namespace A = N::I; namespace B = N; template<class T> extern int /* qualifier */ A::vt; template<class T> int N::I::vt = 1; int use() { return N::vt<int>; }
+// case wp4532/vt-extern-alias/N:: stable A:: N::
+namespace N { inline namespace I { template<class T> extern int vt; } } namespace A = N::I; namespace B = N; template<class T> extern int /* qualifier */ A::vt; template<class T> int N::I::vt = 1; int use() { return N::vt<int>; }
+// case wp4532/ft-decl-global/N:: stable N::I:: N::
+namespace N { inline namespace I { template<class T> int g(T); } } template<class T> int /* qualifier */ N::I::g(T); template<class T> int N::I::g(T) { return 1; } int use() { return N::g(1); }
+// case wp4532/ft-decl-global/::N:: stable N::I:: ::N::
+namespace N { inline namespace I { template<class T> int g(T); } } template<class T> int /* qualifier */ N::I::g(T); template<class T> int N::I::g(T) { return 1; } int use() { return N::g(1); }
+// case wp4532/ft-decl-alias/B:: stable A:: B::
+namespace N { inline namespace I { template<class T> int g(T); } } namespace A = N::I; namespace B = N; template<class T> int /* qualifier */ A::g(T); template<class T> int N::I::g(T) { return 1; } int use() { return N::g(1); }
+// case wp4532/ft-decl-alias/N:: stable A:: N::
+namespace N { inline namespace I { template<class T> int g(T); } } namespace A = N::I; namespace B = N; template<class T> int /* qualifier */ A::g(T); template<class T> int N::I::g(T) { return 1; } int use() { return N::g(1); }
+// case wp4532/vt-def-global stable ::N::I:: ::N::
+namespace N { inline namespace I { template<class T> extern int vt; } } template<class T> int /* qualifier */ ::N::I::vt = 1; int use() { return N::vt<int>; }

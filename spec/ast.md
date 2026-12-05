@@ -2696,24 +2696,25 @@ does not determine the directive's lexical scope.
 
 An unqualified declarative head uses its own written opening, including
 its function for a block-scope declaration. Block-scope declarator-ids
-cannot acquire a qualifier. An ordinary function definition in its own
-namespace gives `GccPortability` for a qualified declarator-id. A
-non-template function definition may name the enclosing namespace of its
-inline namespace from that enclosing namespace. A primary function or
-variable template redeclaration, including a definition, and a friend
-function template declaration give `GccPortability` when qualified
-through an inline parent. Their qualifier must name the namespace that
-directly owns the template.
-GCC can treat an inline parent's spelling as a separate template or fail
-to grant friendship to the template in the inline namespace. A qualified
-primary variable template redeclaration in its own namespace also gives
-`GccPortability`, including an `extern` redeclaration. Ordinary friends and
-friends naming a function template specialization can still name an
-inline parent when the lookup and ownership checks pass. An explicit
-function specialization can qualify its
-template-id in its own namespace, including in a nested namespace opening
-such as `namespace N::M { ... }`. Every
-using-declarator requires a nested-name-specifier, including later
+cannot acquire a qualifier. A qualified non-template redeclaration in
+the entity's own namespace gives `GccPortability`, including an `extern`
+redeclaration and a definition. A non-template redeclaration may name
+the enclosing namespace of its inline namespace from that enclosing
+namespace. A primary function template definition and a friend function
+template declaration require a qualifier that directly owns the template.
+A non-defining primary function template redeclaration or a primary
+variable template redeclaration also requires direct ownership when
+the qualifier names the lexical namespace or one in its inline set. In
+these cases GCC can treat an inline parent's spelling as a separate
+template or fail to grant friendship to the template in the inline
+namespace. A qualified primary function template definition or variable
+template redeclaration in its own namespace also gives `GccPortability`.
+Ordinary friends and friends naming a function template specialization
+can still name an inline parent when the lookup and ownership checks
+pass. An explicit function specialization can qualify its template-id
+in its own namespace, including in a nested namespace opening such as
+`namespace N::M { ... }`. Every using-declarator requires a
+nested-name-specifier, including later
 entries in a list. A retained class template-id counts as a qualifier.
 A using-enum declaration may use an unqualified enum name.
 For an unrooted spelling, lookup must find the original declaration
