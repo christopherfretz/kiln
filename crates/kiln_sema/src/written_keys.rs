@@ -714,9 +714,10 @@ impl Sema<'_, '_> {
     }
 
     /// Argument conversion runs before the alias RHS has its own key.
-    /// Dependent NTTP type lookups can therefore be unkeyed, including
-    /// ones made while checking an omitted default. Charge the caller
-    /// when that conversion did not already account for a miss.
+    /// Dependent NTTP types and template-template parameter heads can
+    /// therefore have unkeyed lookups, including during conversion of an
+    /// omitted default. Charge the caller when conversion did not already
+    /// account for a miss.
     pub(crate) fn note_alias_nttp_type_scope_miss(&mut self, alias: DeclId, before: KeyScopeMark) {
         let Some(after) = self.key_scope_mark() else { return };
         if (before.index, before.serial, before.misses) != (after.index, after.serial, after.misses)
@@ -727,7 +728,7 @@ impl Sema<'_, '_> {
         let pattern = WrittenRefs::subst_written_decl(&self.ast, alias);
         if refs
             .subst_region_for(pattern, SubstKind::Alias)
-            .any(|(_, part, _)| part == RegionPart::NttpType)
+            .any(|(_, part, _)| matches!(part, RegionPart::NttpType | RegionPart::TtpParams))
         {
             let _ = self.note_key_scope_miss();
         }

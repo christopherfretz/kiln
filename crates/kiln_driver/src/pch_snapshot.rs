@@ -514,9 +514,9 @@ const USED_MARKING_POLICY: &str = "2";
 const ALIAS_NTTP_CONVERSIONS: &str = "dependent alias parameter conversions";
 const ALIAS_NTTP_CONVERSIONS_POLICY: &str = "3";
 
-/// The producer accounts for alias NTTP type lookups on the caller's key.
+/// The producer accounts for alias NTTP types and template-template heads.
 const ALIAS_NTTP_ACCOUNTING: &str = "alias NTTP type accounting";
-const ALIAS_NTTP_ACCOUNTING_POLICY: &str = "1";
+const ALIAS_NTTP_ACCOUNTING_POLICY: &str = "2";
 
 /// [`identity`] and the search list it describes.
 fn identity_and_list(

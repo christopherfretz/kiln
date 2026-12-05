@@ -1,0 +1,31 @@
+7:19-7:20  type  'T' -> T@7:16 in=mk@7:21
+16:37-16:39  expr  'gq' -> (dependent) in=AT@17:7 def=2+adl
+16:37-16:39  expr  'gq' def=gq@8:6
+16:37-16:39  expr  'gq' def=gq@12:7
+16:37-16:39  expr  'gq' -> gq@12:7 spec=AT@17:7 adl-ns= routes=ord(::->gq@12:7)
+16:43-16:44  type  'T' -> T@16:16 in=AT@17:7
+16:40-16:42  expr  'mk' -> (dependent) in=AT@17:7 def=1+adl
+16:40-16:42  expr  'mk' def=mk@7:21
+16:40-16:42  expr  'mk' -> mk<int>@7:21 found=mk@7:21 spec=AT@17:7 adl-ns= routes=ord(::->mk@7:21)
+16:62-16:64  template  'XP' -> XP@15:24 in=AT@17:7
+17:12-17:13  type  'T' -> T@16:16 in=AT@17:7
+18:55-18:56  type  'T' -> T@18:16 in=KT@18:27
+18:52-18:54  template  'AT' -> AT@17:7 in=KT@18:27
+19:56-19:57  type  'T' -> T@19:16 in=KTx@19:27
+19:59-19:61  template  'XP' -> XP@15:24 in=KTx@19:27
+19:53-19:55  template  'AT' -> AT@17:7 in=KTx@19:27
+20:46-20:48  template  'XP' -> XP@15:24 in=Plain@21:7
+21:15-21:16  type  'T' -> T@20:16 in=Plain@21:7
+22:63-22:64  type  'T' -> T@22:16 in=Control@22:27
+22:57-22:62  template  'Plain' -> Plain@21:7 in=Control@22:27
+27:16-27:18  concept  'KT' -> KT@18:27 in=static_assert@27:1
+27:28-27:31  concept  'KTx' -> KTx@19:27 in=static_assert@27:1
+29:15-29:22  concept  'Control' -> Control@22:27 in=static_assert@29:1
+keys  key=sat:Control@22:27<int> rows=0 unaccounted=0
+keys  key=sat:Control@22:27<int> root[0]=requires { }
+keys  key=sat:KT@18:27<int> rows=0 unaccounted=1 unsatisfied
+keys  key=sat:KT@18:27<int> root[0]=requires { }
+keys  key=sat:KT@18:27<int> unaccounted-misses=1
+keys  key=sat:KTx@19:27<int> rows=0 unaccounted=1 unsatisfied
+keys  key=sat:KTx@19:27<int> root[0]=requires { }
+keys  key=sat:KTx@19:27<int> unaccounted-misses=1

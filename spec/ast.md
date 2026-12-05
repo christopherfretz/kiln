@@ -9918,11 +9918,11 @@ Completed alias substitutions, concrete defaults of class, variable and
 alias templates, and concrete satisfaction checks are covered by their
 own keys (WP-4479, WP-4481, WP-4483). A repeat of a keyed substitution
 reuses that key's coverage.
-The dependent type of an alias template's non-type parameter can perform
-lookup during argument conversion, before the alias RHS has an owning key.
-The caller's key records a conservative miss for such a type region,
-including conversion of an omitted default and conversion before a cache
-hit. A miss already reported by that conversion suffices (WP-4556).
+An alias template's dependent non-type parameter type or template-template
+parameter head can perform lookup during argument conversion, before the alias
+RHS has an owning key. The caller's key records a conservative miss for such
+a region, including conversion of an omitted default and conversion before a
+cache hit. A miss already reported by that conversion suffices (WP-4556).
 If an incomplete key leaves a corresponding template-keyed alias row
 outside that coverage, the verifier requires a mark for that substitution
 kind at the occurrence. The census reports marked rows per kind, including

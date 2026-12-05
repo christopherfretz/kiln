@@ -11,9 +11,9 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 ### Fixed (WP-4556)
 
 - Written-reference keys report a miss when an alias template's non-type
-  parameter type can perform lookup while converting the alias arguments.
-  This covers both omitted defaults and explicit arguments before the alias
-  body substitution starts.
+  parameter type or template-template parameter head can perform lookup while
+  converting the alias arguments. This covers both omitted defaults and explicit
+  arguments before the alias body substitution starts.
 
 ### Fixed (WP-4545, WP-4589)
 
