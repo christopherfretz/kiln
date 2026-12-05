@@ -14,6 +14,8 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   names in explicit specializations and instantiations across an inline
   namespace set. This includes function declarators whose template
   arguments are deduced.
+- Diagnose a qualified class template name that is ambiguous in an explicit
+  instantiation declaration or definition.
 
 ### Fixed (WP-4587)
 

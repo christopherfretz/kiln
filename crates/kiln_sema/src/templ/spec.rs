@@ -321,7 +321,11 @@ impl Sema<'_, '_> {
             TagForm::ExplicitSpec
         };
         let check_ambiguity = if qualifier.is_some() {
-            recovering || matches!(form, TagForm::Partial | TagForm::ExplicitSpec)
+            recovering
+                || matches!(
+                    form,
+                    TagForm::Partial | TagForm::ExplicitSpec | TagForm::ExplicitInst { .. }
+                )
         } else {
             matches!(form, TagForm::ExplicitSpec | TagForm::ExplicitInst { .. })
         };

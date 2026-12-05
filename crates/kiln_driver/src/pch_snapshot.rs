@@ -512,7 +512,7 @@ const USED_MARKING_POLICY: &str = "2";
 const QUALIFIED_FUNCTION_SPECIALIZATIONS: &str = "qualified function template specializations";
 const QUALIFIED_FUNCTION_SPECIALIZATIONS_POLICY: &str = "1";
 const QUALIFIED_INSTANTIATIONS: &str = "qualified explicit template instantiations";
-const QUALIFIED_INSTANTIATIONS_POLICY: &str = "2";
+const QUALIFIED_INSTANTIATIONS_POLICY: &str = "3";
 const UNQUALIFIED_TEMPLATE_DECLARATIONS: &str = "unqualified explicit template declarations";
 const UNQUALIFIED_TEMPLATE_DECLARATIONS_POLICY: &str = "1";
 

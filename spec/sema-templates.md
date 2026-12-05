@@ -1029,12 +1029,13 @@ All of these are built by sema actions, which compute dependence as in
 - An unqualified class, function, or variable template name in an explicit
   specialization is looked up in the declaring namespace and its inline
   namespace set ([temp.expl.spec], [namespace.memdef],
-  [namespace.def.general], [dcl.meaning.general]/3, P1787). Ambiguous
+  [namespace.def.general], [dcl.meaning.general]/3.3, P1787). Ambiguous
   mixed-kind lookup is diagnosed before template argument matching.
   This includes a function declarator with deduced template arguments.
-  Clang 19 and 22 accept the deduced mixed-kind specialization and the
-  template-id form when a non-template variable competes. GCC 16.1 rejects
-  those specializations (WP-4615).
+  Clang 19 and 22 accept the deduced form when a class, enum, namespace,
+  namespace alias, variable, typedef, or an alias, class or variable template
+  competes. They also accept the template-id form for the non-template
+  competitors. GCC 16.1 rejects both forms (WP-4615).
 - `template<> class-head` whose class-head-name is a template-id, as in
   `template<> struct A<int> { … }`.
 - For members: `template<> void A<int>::f() {}`, and nested forms such as
@@ -1107,12 +1108,12 @@ class-head-name (or variable declarator-id) is a template-id:
   instantiations ([temp.explicit], WP-4615). Ambiguous lookup gives one
   diagnostic with candidate notes. A function overload set proceeds to
   signature deduction and partial ordering.
-- A namespace-qualified function or variable template name must have
-  unambiguous lookup in the namespace and its inline set. This includes
-  a function name whose arguments are deduced without a template-id.
+- A namespace-qualified class, function or variable template name must have
+  unambiguous lookup in the namespace and its inline set (WP-4587, WP-4615).
+  This includes a function name with deduced template arguments.
   Competing declarations produce one `reference to 'X' is ambiguous`
   diagnostic with candidate notes for either explicit-instantiation form.
-  A function overload set proceeds to matching and partial ordering (WP-4587).
+  A function overload set proceeds to matching and partial ordering.
 - By signature ([temp.explicit]/4, [temp.deduct.decl], WP-580): a
   function declarator with no template-id names the specialization of a
   function template found by redeclaration lookup of its name whose

@@ -352,6 +352,7 @@ same state agree (`tests/pch_snapshot.rs` `identity_components`;
 | Itanium closure numbering | `6` since WP-4107's delayed-member update (`5` in its first revision, `4` since WP-4050, which adds this component) | the numbering policy of closures already present in the stored AST (spec/abi.md §8.9), including when the producer lacks a commit ID |
 | written type patterns | `member-pointer class types` since WP-4282 | whether the producer links a dependent member-pointer class type to its written qualifier (spec/ast.md §18.9.4) |
 | declaration use marking | `2` since WP-4516 | the `DeclFlags::USED` marking policy in the stored AST (spec/sema.md §5.2), including when the producer lacks a commit ID |
+| qualified explicit template instantiations | `3` since WP-4615 covers class templates, `2` since WP-4587 covers deduced function arguments | lookup of stored namespace-qualified explicit instantiations (spec/sema-templates.md §2.5) |
 | unqualified explicit template declarations | `1` since WP-4615 | lookup of stored explicit specializations and instantiations in inline namespace sets (spec/sema-templates.md §2.5) |
 | kiln build | `kiln <version> <commit>` | the build that wrote it |
 | working directory | the current directory; not compared when the prefix does not depend on it (below) | relative paths: the header, `-I`, `__FILE__` |

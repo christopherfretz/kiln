@@ -410,6 +410,8 @@ static_assert(alignof(typename [: saved :]) == 16);
         for (component, policy) in [
             ("qualified function template specializations", None),
             ("qualified explicit template instantiations", Some("1")),
+            ("qualified explicit template instantiations", Some("2")),
+            ("unqualified explicit template declarations", None),
         ] {
             let old = with_identity_component(&pch, component, policy);
             std::fs::write(d.join("h.pch"), old).unwrap();
