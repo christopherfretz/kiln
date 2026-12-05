@@ -987,9 +987,9 @@ impl Parser<'_, '_> {
                     friend_ns_qual.is_some_and(|ns| p.s.act_on_enter_friend_ns_scope(ns));
                 // [expr.prim.this]/2: `this` may appear in a member
                 // function's noexcept-specifier.
-                let this = p.s.act_on_start_delayed_exception_spec(f);
+                let scope = p.s.act_on_start_delayed_noexcept_replay(f);
                 let spec = p.parse_exception_spec();
-                p.s.act_on_end_this_scope(this);
+                p.s.act_on_end_delayed_noexcept_replay(scope);
                 p.s.act_on_exit_friend_ns_scope(ns_entered);
                 if !p.at_eof() {
                     p.error_here(DiagId::parse_except_spec_unparsed);

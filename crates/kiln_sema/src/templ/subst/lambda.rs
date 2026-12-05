@@ -416,7 +416,9 @@ impl Substituter<'_, '_, '_> {
         let framed = dependent
             && self.sema.inst.stack.is_sfinae()
             && self.sema.push_inst_frame(FrameKind::ExceptionSpec, call_op, call_op, loc);
+        self.sema.set_lambda_exception_spec_open(true);
         let exc = self.exc_spec(&p, call_op, loc);
+        self.sema.set_lambda_exception_spec_open(false);
         if framed {
             self.sema.pop_inst_frame();
         }

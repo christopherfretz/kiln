@@ -738,7 +738,8 @@ impl TypeContext {
                     && extra_flags == TypeFlags::NONE;
                 (!same).then(|| {
                     let c = Self::uq(ctx.function(cret, &cparams, cinfo, cexc));
-                    if let ExcSpec::NoexceptExpr { expr, value: NoexceptValue::Dependent(_) } = exc
+                    if let ExcSpec::NoexceptExpr { expr, .. } = exc
+                        && matches!(cexc, ExcSpec::DependentNoexcept(_))
                     {
                         ctx.note_expr_origin(c.ty(), expr);
                     }

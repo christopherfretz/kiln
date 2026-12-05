@@ -20,10 +20,10 @@ use kiln_ast::ids::{
 };
 use kiln_ast::names::{DeclNameView, OverloadedOperator};
 use kiln_ast::types::{
-    ArgView, BuiltinType, ExcSpec, ExprOperand, NoexceptValue, Quals, RefQual, TemplateName,
-    TypeFlags, TypeOfOperand, TypeView, VectorKind,
+    ArgView, BuiltinType, ExcSpec, ExprOperand, FuncProto, NoexceptValue, Quals, RefQual,
+    TemplateName, TypeFlags, TypeOfOperand, TypeView, VectorKind,
 };
-use kiln_source::fx::FxHashMap;
+use kiln_source::fx::{FxHashMap, FxHashSet};
 
 mod constraint;
 mod dep;
@@ -2854,9 +2854,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
             return Vec::new();
         }
         let Some(ty) = ast.decls.get(d).ty() else { return Vec::new() };
-        let Some(ret) =
-            ast.types.proto(ast.types.canonical(ty)).map(kiln_ast::types::FuncProto::ret)
-        else {
+        let Some(ret) = ast.types.proto(ast.types.canonical(ty)).map(FuncProto::ret) else {
             return Vec::new();
         };
         self.type_tags(ret, true)
@@ -4639,13 +4637,22 @@ impl<'a, 'b> Mangler<'a, 'b> {
     ///   - Otherwise (`top` itself is instantiation-dependent non-dependent,
     ///     e.g. `void_t<T::X>*` or `void(*)() noexcept(N)` in C++14), `top`
     ///     occupies a non-matching substitution slot (`Sub::Opaque`).
+    ///
+    /// A retained written exception type also uses `Sub::Type(top)`, so
+    /// repeated dependent dynamic exception specifications substitute.
     fn normalize_ty(&self, q: QualType) -> (QualType, Sub, bool) {
         let types = &self.ast.types;
         let qf = types.flags(q.ty());
         let q_inst_only =
             qf.contains(TypeFlags::INSTANTIATION_DEPENDENT) && !qf.contains(TypeFlags::DEPENDENT);
-        if !q_inst_only {
-            let c = types.canonical(q);
+        let c = types.canonical(q);
+        // A dependent dynamic exception list can mark the written type
+        // dependent even though its canonical C++14 type has no spec.
+        let written_exception = !q_inst_only
+            && q != c
+            && !types.is_dependent(c)
+            && self.has_written_dependent_exception(q);
+        if !q_inst_only && !written_exception {
             return (c, Sub::Type(c), false);
         }
         let top = self.desugar_for_mangle(q);
@@ -4659,7 +4666,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
         let tf = types.flags(top.ty());
         let top_inst_only =
             tf.contains(TypeFlags::INSTANTIATION_DEPENDENT) && !tf.contains(TypeFlags::DEPENDENT);
-        if !top_inst_only {
+        if written_exception || !top_inst_only {
             return (top, Sub::Type(top), true);
         }
         (top, Sub::Opaque, true)
@@ -4695,6 +4702,110 @@ impl<'a, 'b> Mangler<'a, 'b> {
         self.write_cv(quals);
         self.ty(base.without_quals());
         self.subs.push(key);
+    }
+
+    /// Strip only pure sugar. Clang keeps written arguments in non-alias
+    /// specializations even when the canonical type is an ordinary record.
+    fn desugar_exception_mangling_once(&self, q: QualType) -> QualType {
+        let types = &self.ast.types;
+        if matches!(types.view(q.ty()), TypeView::TemplateSpecialization { alias: false, .. }) {
+            q
+        } else {
+            types.desugar_once(q)
+        }
+    }
+
+    /// Visit the DAG of written types and argument lists once per query.
+    /// A type's dependence flags can omit an instantiation-dependent
+    /// exception expression whose value is already known.
+    fn has_written_dependent_exception(&self, written: QualType) -> bool {
+        #[derive(Clone, Copy, PartialEq, Eq, Hash)]
+        enum Part {
+            Type(QualType),
+            Args(ArgListId),
+        }
+
+        let types = &self.ast.types;
+        if types.is_canonical(written.ty()) {
+            return false;
+        }
+        let mut pending = vec![Part::Type(written)];
+        let mut seen = FxHashSet::default();
+        while let Some(part) = pending.pop() {
+            if !seen.insert(part) {
+                continue;
+            }
+            match part {
+                Part::Type(q) => {
+                    if types.is_canonical(q.ty()) {
+                        continue;
+                    }
+                    let inner = self.desugar_exception_mangling_once(q);
+                    if inner != q {
+                        pending.push(Part::Type(inner));
+                        continue;
+                    }
+                    match types.view(q.ty()) {
+                        TypeView::Function(p) => {
+                            let spec = types.exc_spec(&p);
+                            if self.dependent_exception(spec)
+                                && !matches!(
+                                    types.canonical_exc(spec),
+                                    ExcSpec::DependentNoexcept(_)
+                                )
+                            {
+                                return true;
+                            }
+                            pending.push(Part::Type(p.ret()));
+                            pending.extend(types.params(&p).iter().copied().map(Part::Type));
+                        }
+                        TypeView::TemplateSpecialization { args, .. } => {
+                            pending.push(Part::Args(args));
+                        }
+                        TypeView::Pointer(t)
+                        | TypeView::LValueRef(t)
+                        | TypeView::RValueRef(t)
+                        | TypeView::IncompleteArray(t)
+                        | TypeView::MemberPointer { pointee: t, .. }
+                        | TypeView::ExtQual { base: t, .. }
+                        | TypeView::PackExpansion { pattern: t, .. } => {
+                            pending.push(Part::Type(t));
+                        }
+                        TypeView::ConstantArray(a) => pending.push(Part::Type(a.elem)),
+                        _ => {}
+                    }
+                }
+                Part::Args(args) => {
+                    pending.extend(types.args(args).iter().filter_map(|arg| match arg.view() {
+                        ArgView::Type(t) => Some(Part::Type(t)),
+                        ArgView::Pack(list) => Some(Part::Args(list)),
+                        _ => None,
+                    }));
+                }
+            }
+        }
+        false
+    }
+
+    fn dependent_exception(&self, spec: ExcSpec) -> bool {
+        let ast = self.ast;
+        match spec {
+            ExcSpec::NoexceptExpr { expr, value } => {
+                matches!(value, NoexceptValue::Dependent(_))
+                    || ast
+                        .exprs
+                        .get(expr)
+                        .deps()
+                        .intersects(ExprDeps::TYPE_VALUE_INST | ExprDeps::UNEXPANDED_PACK)
+            }
+            ExcSpec::Dynamic(list) => ast
+                .types
+                .type_list_types(list)
+                .iter()
+                .any(|t| ast.types.flags(t.ty()).intersects(TypeFlags::DEPENDENT_INSTANTIATION)),
+            ExcSpec::DependentNoexcept(_) => true,
+            _ => false,
+        }
     }
 
     fn ty(&mut self, q: QualType) {
@@ -4947,7 +5058,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
                     }
                     ExprOperand::Expr(_) => size,
                 };
-                self.dependent_dimension("A", size);
+                self.dependent_type_expression("A", size);
                 self.out.push('_');
                 self.ty(elem);
             }
@@ -5100,6 +5211,12 @@ impl<'a, 'b> Mangler<'a, 'b> {
             return;
         }
         if let TypeView::Function(p) = ast.types.view(pointee.ty()) {
+            // A retained written exception type shares the normal type
+            // substitution, including across member and free pointers.
+            if matches!(self.normalize_ty(pointee), (_, Sub::Type(_), true)) {
+                self.ty(pointee);
+                return;
+            }
             // Clang `mangleType(const MemberPointerType *)`: when the pointee
             // is directly a `FunctionProtoType` (the canonical form), emit the
             // function type directly without looking up substitutions and push
@@ -5120,7 +5237,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
     /// `mangleExtFunctionInfo` / `getCallingConvQualifierName`): only
     /// `ms_abi`, `swiftcall` and `swiftasynccall` are spelled; every other
     /// convention mangles as the default one (WP-808).
-    fn cc_qualifier(&mut self, p: &kiln_ast::types::FuncProto) {
+    fn cc_qualifier(&mut self, p: &FuncProto) {
         use kiln_ast::types::CallConv as C;
         let q = match p.info().cc() {
             C::Win64 => "ms_abi",
@@ -5150,12 +5267,12 @@ impl<'a, 'b> Mangler<'a, 'b> {
         self.subs.truncate(subs);
     }
 
-    /// <function-type> ::= [U <cc>] [<CV>] [Do | DO <expr> E] F [Y] <return>
+    /// <function-type> ::= [U <cc>] [<CV>] [<exception-spec>] F [Y] <return>
     /// <params> [<ref>] E. The `<CV>` are the function type's own method
     /// qualifiers, so a member pointer's pointee and an abominable type
     /// mangle alike; `cc` is false where the caller wrote the convention;
-    /// `exc` false leaves out the exception specification (`Do` / `DO`).
-    fn function_type(&mut self, q: QualType, p: &kiln_ast::types::FuncProto, cc: bool, exc: bool) {
+    /// `exc` false leaves out the exception specification.
+    fn function_type(&mut self, q: QualType, p: &FuncProto, cc: bool, exc: bool) {
         let ast = self.ast;
         // clang 20 `mangleType(const FunctionProtoType *)`: the SME
         // attributes wrap the type as `11__SME_ATTRSI <type> Lj<bits>E E`
@@ -5181,29 +5298,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
             self.out.push('K');
         }
         if exc {
-            let noexcept_in_type = ast.types.options().noexcept_in_type;
-            match ast.types.exc_spec(p) {
-                ExcSpec::DependentNoexcept(prof) => {
-                    if let Some(e) = ast.types.expr_origin(q.ty(), prof) {
-                        self.noexcept_expr(e);
-                    }
-                }
-                ExcSpec::NoexceptExpr { expr, value } => {
-                    let dep_or_inst = matches!(value, NoexceptValue::Dependent(_))
-                        || ast
-                            .exprs
-                            .get(expr)
-                            .deps()
-                            .intersects(ExprDeps::TYPE_VALUE_INST | ExprDeps::UNEXPANDED_PACK);
-                    if dep_or_inst {
-                        self.noexcept_expr(expr);
-                    } else if noexcept_in_type && matches!(value, NoexceptValue::True) {
-                        self.out.push_str("Do");
-                    }
-                }
-                spec if noexcept_in_type && spec.is_nothrow() => self.out.push_str("Do"),
-                _ => {}
-            }
+            self.function_type_exception(q, ast.types.exc_spec(p));
         }
         self.out.push('F');
         let saved = self.fn_depth;
@@ -5240,6 +5335,39 @@ impl<'a, 'b> Mangler<'a, 'b> {
             self.out.push_str("Lj");
             self.out.push_str(&sme.to_string());
             self.out.push_str("EE");
+        }
+    }
+
+    /// `DO <expression> E` and `Dw <type>+ E` name dependent exception
+    /// specifications before entering the nested prototype scope.
+    /// A non-dependent non-throwing type uses `Do` if the type passed
+    /// here still carries its specification. Canonical C++14 function
+    /// types have none, but a retained written prototype can have one.
+    fn function_type_exception(&mut self, q: QualType, spec: ExcSpec) {
+        let ast = self.ast;
+        match spec {
+            ExcSpec::DependentNoexcept(p) => {
+                if let Some(e) = ast.types.expr_origin(q.ty(), p) {
+                    self.noexcept_expr(e);
+                } else {
+                    self.dependent_type_expression("DO", ExprOperand::Profile(p));
+                    self.out.push('E');
+                }
+            }
+            ExcSpec::NoexceptExpr { expr, .. } if self.dependent_exception(spec) => {
+                self.noexcept_expr(expr);
+            }
+            ExcSpec::Dynamic(list) if self.dependent_exception(spec) => {
+                self.out.push_str("Dw");
+                for &ex in ast.types.type_list_types(list) {
+                    self.ty(ex);
+                }
+                self.out.push('E');
+            }
+            _ if spec.is_nothrow() => {
+                self.out.push_str("Do");
+            }
+            _ => {}
         }
     }
 }

@@ -963,7 +963,18 @@ impl Sema<'_, '_> {
                     .decls
                     .mark_function(f, kiln_ast::decl::FnSpec::new().with_implicit_inline(true));
             }
-        } else if self.kind_of(lexical) == DeclKind::CXXRecord
+        } else if self.implicit_inline_member_definition(f, lexical) {
+            self.ast
+                .decls
+                .mark_function(f, kiln_ast::decl::FnSpec::new().with_implicit_inline(true));
+        }
+        self.push_scopes_between(ctx, lexical)
+    }
+
+    /// A function defined in its class is implicitly inline when that
+    /// class is attached to the global module.
+    pub(crate) fn implicit_inline_member_definition(&self, f: DeclId, lexical: DeclId) -> bool {
+        self.kind_of(lexical) == DeclKind::CXXRecord
             && matches!(
                 self.kind_of(f),
                 DeclKind::CXXMethod
@@ -973,12 +984,6 @@ impl Sema<'_, '_> {
                     | DeclKind::CXXConversion
             )
             && self.ast.module_attachment(lexical).is_none()
-        {
-            self.ast
-                .decls
-                .mark_function(f, kiln_ast::decl::FnSpec::new().with_implicit_inline(true));
-        }
-        self.push_scopes_between(ctx, lexical)
     }
 
     /// For a function instantiated from a template pattern: whether the

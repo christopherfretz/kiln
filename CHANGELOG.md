@@ -30,6 +30,13 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   the corresponding `fL` level.
 - Bumps PCH snapshot `FORMAT_VERSION` to 250 (the new diagnostic ids, shared
   with WP-4112); the BMI capsule and BMI image formats are unchanged.
+### Fixed (WP-4106, WP-4107)
+
+- Itanium mangling includes dependent exception specifications on nested
+  function types and in their template arguments, including in C++14.
+- Lambdas in delayed member exception specifications, instantiated
+  exception specifications and lambda declarators reserve their numbers
+  before the surrounding function's body lambdas.
 ### Fixed (WP-4384)
 
 - ABI mangling of qualified names and types through a class with a dependent
