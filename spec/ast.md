@@ -10640,9 +10640,16 @@ Over-reporting is acceptable; under-reporting is a defect.
   This includes evaluation of nested requirements and template
   arguments. The account counts one miss per affected lookup row or
   potentially evaluated call expression (WP-4635).
-  A variable template-id with a definition-time binding can have no
-  dependent row, as in `flag<T>` in a constraint. Its initializer's
-  evidence is a separate accounting gap (WP-4629).
+  A potentially evaluated reference to a variable template specialization
+  can delegate to the Satisfaction account of its direct dependent
+  concept-id initializer (WP-4629). This also covers a definition-time
+  binding with no dependent row, as in `K<T> = flag<T>` for
+  `flag<T> = HasBar<T>`. The selected specialization provides the
+  concrete initializer on cold and warm evaluations. A full mapping of
+  plain type parameters or non-dependent types to non-pack type
+  parameters links directly to the concept's key. A direct dependent
+  concept-id whose initializer arguments can need additional
+  substitution or lookup outside that key adds a miss.
   - **Reach counting (multi-reach).** An entry reached once uses the per-entry
     qualifying-row rule (§18.14.2: `entity.is_some()` or
     `SPEC_BUILTIN | SUBST_DEPENDENT | REF_UNRESOLVED`); an entry reached more

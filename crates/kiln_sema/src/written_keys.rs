@@ -21,8 +21,10 @@
 //! scope also holds its key's root (§18.14.10), set once by the site and
 //! committed with the rows.
 
-use kiln_ast::decl::ConstexprKind;
+use kiln_ast::decl::{ConstexprKind, DeclKind};
 use kiln_ast::expr::ExprKind;
+use kiln_ast::templates::SpecKind;
+use kiln_ast::types::{ArgView, TypeFlags, TypeView};
 use kiln_ast::written_refs::{
     OuterBoundEntry, PatternNode, QualLink, REF_DEPENDENT, REF_UNRESOLVED, RootSlot, SPEC_BUILTIN,
     SPEC_DEAD, SUBST_DEPENDENT, SUBST_EXPANDED, SUBST_NO_ACCOUNT, SUBST_UNACCOUNTED_MAX, ScopeRef,
@@ -76,8 +78,8 @@ pub(crate) enum ScopeEvent {
     /// Multi-element pack expansion saw this entry in some element(s) and
     /// missed it in at least one other element (WP-4245 D8).
     ReachShort(WrittenRefId),
-    /// Constant evaluation can read this call's dependent pattern body.
-    ConstexprBody(ExprId),
+    /// Constant evaluation can reach dependent lookup outside this key.
+    ConstexprLookupMiss(ExprId),
 }
 
 /// Snapshot of an open recording key scope before a pack probe, allowing O(1)
@@ -476,15 +478,16 @@ impl Sema<'_, '_> {
                 _ => s.extra,
             };
             if s.kind == SubstKind::Satisfaction {
-                let calls: FxHashSet<_> = s
+                let eval_misses: FxHashSet<_> = s
                     .events
                     .iter()
                     .filter_map(|event| match event {
-                        ScopeEvent::ConstexprBody(call) => Some(*call),
+                        ScopeEvent::ConstexprLookupMiss(expr) => Some(*expr),
                         _ => None,
                     })
                     .collect();
-                s.misses = s.misses.saturating_add(u16::try_from(calls.len()).unwrap_or(u16::MAX));
+                s.misses =
+                    s.misses.saturating_add(u16::try_from(eval_misses.len()).unwrap_or(u16::MAX));
                 for row in &s.rows {
                     if self.satisfaction_row_may_need_other_lookup(row) {
                         s.misses = s.misses.saturating_add(1);
@@ -543,9 +546,10 @@ impl Sema<'_, '_> {
         })
     }
 
-    /// Records calls whose bodies can contribute dependent lookup during
-    /// constant evaluation. A nested requirement or template argument has
-    /// its own evaluation even inside an unevaluated requires-expression.
+    /// Accounts for calls and variable template initializers that can
+    /// contribute dependent lookup during constant evaluation. A nested
+    /// requirement or template argument has its own evaluation even
+    /// inside an unevaluated requires-expression.
     pub(crate) fn note_satisfaction_constexpr_eval(&mut self, root: ExprId) {
         let Some(owner) = self.written_key_scope() else { return };
         let index = owner.0 as usize;
@@ -559,6 +563,9 @@ impl Sema<'_, '_> {
                 | ExprKind::CXXNoexceptExpr
                 | ExprKind::UnaryExprOrTypeTraitExpr
                 | ExprKind::ExpressionTraitExpr => continue,
+                ExprKind::DeclRefExpr | ExprKind::MemberExpr => {
+                    self.note_satisfaction_var_template_init(owner, e);
+                }
                 ExprKind::CallExpr
                 | ExprKind::CXXMemberCallExpr
                 | ExprKind::CXXOperatorCallExpr
@@ -566,13 +573,108 @@ impl Sema<'_, '_> {
                         .callee_decl(e)
                         .is_some_and(|f| self.has_dependent_constexpr_body(f)) =>
                 {
-                    self.key_scopes.scopes[index].events.push(ScopeEvent::ConstexprBody(e));
+                    self.key_scopes.scopes[index].events.push(ScopeEvent::ConstexprLookupMiss(e));
                 }
                 _ => {}
             }
             self.ast.exprs.children_into(e, &self.ast.lists, &mut pending);
         }
         self.put_walk_stack(pending);
+    }
+
+    /// A dependent concept-id used directly as a variable template's
+    /// initializer can have a Satisfaction account of its own. Recover it
+    /// from the selected specialization's initializer, including when it
+    /// was instantiated before the caller. The template-id that names the
+    /// variable need not have a dependent lookup row.
+    fn note_satisfaction_var_template_init(&mut self, owner: KeyScopeId, e: ExprId) {
+        let var = self.ast.exprs.decl(e);
+        let Some((_, info)) = self.ast.spec_info(var) else { return };
+        if self.kind_of(var) != DeclKind::Var || info.kind == SpecKind::ExplicitSpecialization {
+            return;
+        }
+        let pattern = self.var_pattern_def(var).unwrap_or(info.from);
+        let init = |d| {
+            self.ast.redecls_of(d).find_map(|r| {
+                self.ast
+                    .decls
+                    .var(r)
+                    .and_then(|v| v.init)
+                    .map(|x| self.ignore_paren_full_imp_casts(x))
+            })
+        };
+        let source = init(pattern);
+        let concept = |x| self.ast.exprs.get(x).kind() == ExprKind::ConceptSpecializationExpr;
+        if source.is_some_and(|x| !concept(x) || !self.expr_is_value_dependent(x)) {
+            return;
+        }
+        let concrete = init(var);
+        if source.is_none() && !concrete.is_some_and(concept) {
+            return;
+        }
+        if let Some(delegation) =
+            source.zip(concrete).and_then(|(p, x)| self.direct_initializer_concept_account(p, x))
+        {
+            self.key_scope_delegate_to(
+                owner,
+                delegation.kind,
+                delegation.template,
+                delegation.args,
+                delegation.extra,
+            );
+        } else {
+            self.key_scopes.scopes[owner.0 as usize]
+                .events
+                .push(ScopeEvent::ConstexprLookupMiss(e));
+        }
+    }
+
+    /// A full list of ordinary type parameters has the same canonical
+    /// arguments as the concrete concept-id. Other argument conversions
+    /// or lookups may have happened outside either Satisfaction key.
+    fn direct_initializer_concept_account(
+        &self,
+        source: ExprId,
+        concrete: ExprId,
+    ) -> Option<SubstDelegation> {
+        let expr = self.ast.exprs.get(concrete);
+        if expr.kind() != ExprKind::ConceptSpecializationExpr {
+            return None;
+        }
+        let target = self.ast.first(DeclId::from_raw(expr.a())?);
+        if self.kind_of(target) != DeclKind::Concept
+            || DeclId::from_raw(self.ast.exprs.get(source).a()).map(|d| self.ast.first(d))
+                != Some(target)
+        {
+            return None;
+        }
+        let source_args = self.ast.exprs.concept_spec_args(source)?;
+        let args = self.ast.exprs.concept_spec_args(concrete)?;
+        let params = self.ast.templates.param_list(self.ast.template_info(target)?.params).params;
+        let types = &self.ast.types;
+        let count = self.ast.lists.len(params);
+        if types.args(source_args).len() != count
+            || types.args(args).len() != count
+            || types.arg_list_flags(args).intersects(TypeFlags::DEPENDENT_INSTANTIATION)
+        {
+            return None;
+        }
+        let simple_args = self.ast.lists.iter::<DeclId>(params).zip(types.args(source_args)).all(
+            |(p, a)| {
+                self.kind_of(p) == DeclKind::TemplateTypeParm
+                    && !self.is_pack_decl(p)
+                    && matches!(a.view(), ArgView::Type(t) if
+                        !self.is_instantiation_dependent_type(t)
+                            || matches!(types.view(t.ty()),
+                                TypeView::TemplateTypeParm(_) | TypeView::CanonTemplateTypeParm { pack: false, .. }))
+            },
+        );
+        simple_args.then(|| SubstDelegation {
+            kind: SubstKind::Satisfaction,
+            template: target,
+            args: types.canonical_args(args),
+            extra: 0,
+        })
     }
 
     fn has_dependent_constexpr_body(&self, function: DeclId) -> bool {
@@ -717,7 +819,7 @@ impl Sema<'_, '_> {
                         reach_short_flag[i] = true;
                     }
                 }
-                ScopeEvent::Defer(_) | ScopeEvent::ConstexprBody(_) => {}
+                ScopeEvent::Defer(_) | ScopeEvent::ConstexprLookupMiss(_) => {}
             }
         }
         let ob = {
@@ -1028,7 +1130,9 @@ impl Sema<'_, '_> {
         }
         let touched_entry = |ev: ScopeEvent| match ev {
             ScopeEvent::Credit(w) | ScopeEvent::NotReached(w) | ScopeEvent::Defer(w) => Some(w),
-            ScopeEvent::Reach(_) | ScopeEvent::ReachShort(_) | ScopeEvent::ConstexprBody(_) => None,
+            ScopeEvent::Reach(_)
+            | ScopeEvent::ReachShort(_)
+            | ScopeEvent::ConstexprLookupMiss(_) => None,
         };
         let mut all_entries: Vec<WrittenRefId> =
             s.events[first..last].iter().copied().filter_map(touched_entry).collect();
@@ -1134,7 +1238,7 @@ impl Sema<'_, '_> {
                 | FrameKind::RequirementInstantiation
                 | FrameKind::PartialOrderingTtp => {}
                 k if k.is_constraint_substitution()
-                    && self.kind_of(f.entity) == kiln_ast::decl::DeclKind::RequiresExprBody => {}
+                    && self.kind_of(f.entity) == DeclKind::RequiresExprBody => {}
                 _ => return false,
             }
         }
@@ -1153,7 +1257,7 @@ impl Sema<'_, '_> {
             }
             if f.kind == FrameKind::RequirementInstantiation
                 || (f.kind.is_constraint_substitution()
-                    && self.kind_of(f.entity) == kiln_ast::decl::DeclKind::RequiresExprBody)
+                    && self.kind_of(f.entity) == DeclKind::RequiresExprBody)
             {
                 return true;
             }
@@ -1261,7 +1365,7 @@ impl Sema<'_, '_> {
                         | FrameKind::BuildingDeductionGuides
                         | FrameKind::PartialOrderingTtp => true,
                         FrameKind::ConstraintSubstitution => {
-                            self.kind_of(f.entity) == kiln_ast::decl::DeclKind::RequiresExprBody
+                            self.kind_of(f.entity) == DeclKind::RequiresExprBody
                         }
                         _ => false,
                     }
@@ -1342,7 +1446,7 @@ impl Sema<'_, '_> {
                 | FrameKind::RequirementInstantiation
                 | FrameKind::PartialOrderingTtp => {}
                 k if k.is_constraint_substitution()
-                    && self.kind_of(f.entity) == kiln_ast::decl::DeclKind::RequiresExprBody => {}
+                    && self.kind_of(f.entity) == DeclKind::RequiresExprBody => {}
                 k if k.is_constraint_substitution() && sat_of.is_none() => sat_of = Some(f.entity),
                 _ => return None,
             }

@@ -1824,6 +1824,73 @@ fn dependent_trait_misses_are_reachable_from_callers() {
     }
 }
 
+#[test]
+fn variable_template_initializers_link_their_concept_accounts() {
+    use kiln_ast::written_refs::{SubstKind, SubstOutcome};
+
+    let source = include_str!(
+        "../../../tests/conformance/written_refs/Inputs/constraint-variable-template-initializer.h"
+    );
+    for compat in [19, 22] {
+        for (proof, outcome) in
+            [("", SubstOutcome::Unsatisfied), ("#define PROOF\n", SubstOutcome::Substituted)]
+        {
+            for warm in ["", "#define WARM\n"] {
+                with_keys_in_compat(&format!("{proof}{warm}{source}"), compat, |ast, _| {
+                    let refs = &ast.written_refs;
+                    let mut linked = 0;
+                    let mut fallback = 0;
+                    let mut unaffected = 0;
+                    for (id, key) in
+                        refs.subst_keys().filter(|(_, k)| k.kind == SubstKind::Satisfaction)
+                    {
+                        let Some(name) = ast.decls.get(key.template).name().as_ident() else {
+                            continue;
+                        };
+                        match ast.symbols().as_str(name) {
+                            "K" | "Warm" => {
+                                let [edge] = refs.subst_delegations(id) else {
+                                    panic!("expected one initializer delegation for {name:?}");
+                                };
+                                let target =
+                                    refs.subst_delegation_key(*edge).expect("initializer key");
+                                let concept = ast
+                                    .decls
+                                    .get(refs.subst_key(target).template)
+                                    .name()
+                                    .as_ident()
+                                    .unwrap();
+                                assert_eq!(ast.symbols().as_str(concept), "HasBar");
+                                assert_eq!(key.outcome, outcome);
+                                assert_eq!(refs.subst_key(target).outcome, outcome);
+                                assert_eq!(key.unaccounted(), Some(0));
+                                assert!(refs.subst_rows(id).is_empty());
+                                assert_eq!(refs.subst_rows(target).len(), 1);
+                                assert!(refs.is_delegation_linked(ast, *edge));
+                                linked += 1;
+                            }
+                            "Projected" => {
+                                assert_eq!(key.outcome, outcome);
+                                assert_eq!(key.unaccounted(), Some(1));
+                                assert_eq!(refs.subst_misses(id), 1);
+                                assert!(refs.subst_delegations(id).is_empty());
+                                fallback += 1;
+                            }
+                            "ExplicitValue" | "Fixed" | "Unevaluated" => {
+                                assert_eq!(key.unaccounted(), Some(0));
+                                assert!(refs.subst_delegations(id).is_empty());
+                                unaffected += 1;
+                            }
+                            _ => {}
+                        }
+                    }
+                    assert_eq!((linked, fallback, unaffected), (3, 1, 3));
+                });
+            }
+        }
+    }
+}
+
 /// [temp.alias]/2, WP-4482. The keyed root keeps the alias's own
 /// decltype expression and resolves it with canonical arguments.
 #[test]
