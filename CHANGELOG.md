@@ -8,6 +8,11 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4547)
+
+- Carry written lookups in dependent parameter types and other
+  expression sections through native module declaration images.
+
 ### Added (WP-4516, WP-4517)
 
 - The driver exposes `used_but_undefined` and

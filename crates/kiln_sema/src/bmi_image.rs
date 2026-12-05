@@ -36,7 +36,7 @@ use kiln_ast::types::{
     AutoKeyword, BuiltinType, ExcSpec, FuncInfo, Nns, NoexceptValue, ParamAbi, Quals, TagKeyword,
     TemplateArg, TypeContext, TypeView,
 };
-use kiln_ast::{DeclHead, DeclId, NnsId, QualType, TypeId};
+use kiln_ast::{DeclHead, DeclId, ExprId, NnsId, QualType, TypeId};
 use kiln_source::fx::{FxHashMap, FxHashSet};
 use kiln_source::{FileId, Loc};
 
@@ -118,7 +118,8 @@ use locs::{FileRec, LocTable, SlocRec};
 /// Version 140 (WP-4246) requires non-type parameter type slots in partial match roots.
 /// Version 141 (WP-4282) requires written member-pointer class type patterns.
 /// Version 142 (WP-4516) requires the updated declaration use marks.
-pub(crate) const IMAGE_VERSION: u32 = 142;
+/// Version 143 (WP-4547) links written-reference nodes in expression sections.
+pub(crate) const IMAGE_VERSION: u32 = 143;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
@@ -1183,7 +1184,7 @@ fn exc_spec(e: u8) -> Option<ExcSpec> {
 /// The exception specification words 5 (`noexcept(true)`) and 6
 /// (`noexcept(false)`): a `noexcept` whose operand is a `bool` literal (the
 /// C library's `__THROW`), which the importer builds again.
-fn noexcept_literal(ast: &kiln_ast::Ast, e: kiln_ast::ExprId, v: NoexceptValue) -> W<u8> {
+fn noexcept_literal(ast: &kiln_ast::Ast, e: ExprId, v: NoexceptValue) -> W<u8> {
     use kiln_ast::expr::ExprKind;
     let n = ast.exprs.get(e);
     let lit = n.kind() == ExprKind::ConstantExpr && {
@@ -3892,6 +3893,9 @@ struct Writer<'s, 'a, 'b> {
     tmemo: FxHashMap<TypeId, u32>,
     img: Image,
     bs: BodyState,
+    /// Pattern expressions in type and template-argument sections, keyed
+    /// by the producer's node. A node can be encoded in several sections.
+    texpr_nodes: FxHashMap<ExprId, Vec<(u32, u32)>>,
     /// Function records and the functions they override, class records
     /// and their key functions: resolved once every record is written
     /// (the targets may follow, implicit members last; WP-1120).
@@ -5580,6 +5584,10 @@ impl Writer<'_, '_, '_> {
         self.img.decls.truncate(m.decls);
         self.img.types.truncate(m.types);
         self.img.texprs.truncate(m.texprs);
+        self.texpr_nodes.retain(|_, entries| {
+            entries.retain(|&(section, _)| (section as usize) < m.texprs);
+            !entries.is_empty()
+        });
         self.bs.roots.truncate(m.roots);
         self.overrides.truncate(m.overrides);
         self.keys.truncate(m.keys);
@@ -6127,6 +6135,7 @@ impl<'s, 'a, 'b> Writer<'s, 'a, 'b> {
             tmemo: FxHashMap::default(),
             img: Image { preamble: NONE, ..Image::default() },
             bs: BodyState::default(),
+            texpr_nodes: FxHashMap::default(),
             overrides: Vec::new(),
             keys: Vec::new(),
             usings: FxHashMap::default(),
