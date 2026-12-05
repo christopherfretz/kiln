@@ -335,10 +335,13 @@ nested in a parameter's function type likewise uses the surrounding
 declarator context. See `tests/codegen/noexcept_lambda_numbering.cpp` and
 `tests/codegen/inline_member_noexcept_lambda_numbering.cpp`.
 
-An enumerator initializer's closure belongs to the enum's enclosing
-declaration context. Its lambdas take numbers from that context's
-stream, so an enumerator initializer in a class template contributes to
-the numbering of the following class-scope lambdas (WP-4405).
+An enumerator initializer's closure ordinarily uses the enum's enclosing
+context and numbering stream. At Clang compatibility level 22 and later,
+a scoped enum in a class template owns its closures and numbering stream.
+A local enum in a non-template inline function shares the function's
+stream at every compatibility level. Clang 22 can give a closure in an
+unscoped local enum and the first same-signature lambda in the function
+the same mangled name, leading to merged symbols (WP-4405).
 
 A static data member of a templated class (clang `TemplatedVariable`:
 `Var->getDeclContext()->isRecord() && IsInNonspecializedTemplate`) is a

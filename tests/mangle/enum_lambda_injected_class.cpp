@@ -1,4 +1,5 @@
-// WP-4405: lambdas in enum initializers and injected class names in constraints.
+// WP-4405, [dcl.enum], [expr.prim.lambda.closure], [temp.local], [temp.constr]:
+// enum closure numbering and injected names used as template template arguments.
 template<template<class> class TT> concept Okay = true;
 template<class T> struct Outer {
   enum { e = [] { return 1; }() };
@@ -44,8 +45,35 @@ template<class T> struct Scoped {
 static_assert(Scoped<int>::force == 3);
 void scoped() { Scoped<int>::make()(); Scoped<int>::make_other()(0); }
 
-inline int local() {
-  enum class E { n = [] { return 4; }() };
-  return [](int n) { return n; }((int)E::n);
-}
-int use_local() { return local(); }
+template<class, template<class> class> concept Rel = true;
+template<class T> struct D {
+  template<Rel<D> U> static void constrained(U) {}
+  static Rel<D> auto placeholder() { return 1; }
+  template<class U> static auto trailing(U) -> decltype((void)Okay<D>, U()) { return {}; }
+};
+template void D<int>::constrained(int);
+template int D<int>::trailing(int);
+int call_placeholder() { return D<int>::placeholder(); }
+
+template<class T> struct Q {
+  template<class U> struct N {
+    template<class V> static int h(V) requires Okay<N> && Okay<Q> { return 1; }
+  };
+};
+template int Q<int>::N<int>::h(int);
+
+int init();
+template<class T> struct Reg { static int x; };
+template<class T> int Reg<T>::x = init();
+template<class T> struct S {
+  enum class E { e3 = (&Reg<decltype([] {})>::x != nullptr) };
+};
+int scoped_owner() { return static_cast<int>(S<int>::E::e3); }
+
+template<class T> struct Count {
+  enum class E { n = [] { return 1; }() };
+  int seed = [] { return init(); }();
+};
+static_assert(static_cast<int>(Count<int>::E::n) == 1);
+template struct Count<int>;
+Count<int> count;

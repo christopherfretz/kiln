@@ -10,10 +10,13 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ### Fixed (WP-4405)
 
-- Number lambdas in enumerator initializers in their enclosing context,
-  matching Clang 19 and 22. Concept-id mangling preserves injected-class-name
-  types written as template template arguments, and unresolved injected names
-  retain their ABI tags.
+- Match Clang's lambda numbering in class-template enumerator initializers,
+  including a separate stream for scoped enums at compatibility level 22.
+  Local enums in non-template inline functions share the function's stream
+  at both compatibility levels to avoid Clang 22's closure symbol collisions.
+  Type constraints and concept-ids accept injected class names as template
+  template arguments and preserve their written type for mangling.
+  Unresolved injected names retain their ABI tags.
 
 ### Fixed (WP-4401, WP-4402)
 

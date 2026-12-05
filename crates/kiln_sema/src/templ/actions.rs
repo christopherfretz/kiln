@@ -3045,19 +3045,39 @@ impl Sema<'_, '_> {
         args: &[TemplateArg],
     ) -> Option<Vec<TemplateArg>> {
         let d = self.ast.types.template_decl(name)?;
-        if !matches!(
-            self.kind_of(d),
-            DeclKind::ClassTemplate
-                | DeclKind::TypeAliasTemplate
-                | DeclKind::VarTemplate
-                | DeclKind::Concept
-        ) {
+        self.injected_template_args_from(d, args, 0)
+    }
+
+    /// A type-constraint's first concept argument is supplied implicitly.
+    pub(crate) fn injected_type_constraint_args(
+        &mut self,
+        concept: DeclId,
+        args: &[TemplateArg],
+    ) -> Option<Vec<TemplateArg>> {
+        self.injected_template_args_from(concept, args, 1)
+    }
+
+    fn injected_template_args_from(
+        &mut self,
+        d: DeclId,
+        args: &[TemplateArg],
+        first: usize,
+    ) -> Option<Vec<TemplateArg>> {
+        if args.is_empty()
+            || !matches!(
+                self.kind_of(d),
+                DeclKind::ClassTemplate
+                    | DeclKind::TypeAliasTemplate
+                    | DeclKind::VarTemplate
+                    | DeclKind::Concept
+            )
+        {
             return None;
         }
         let params = self.template_params(self.head_template(d));
         let mut out: Option<Vec<TemplateArg>> = None;
         for (i, &a) in args.iter().enumerate() {
-            let Some(&p) = params.get(i).or_else(|| {
+            let Some(&p) = params.get(first + i).or_else(|| {
                 params.last().filter(|&&p| self.ast.template_parm(p).is_some_and(|x| x.pack))
             }) else {
                 break;

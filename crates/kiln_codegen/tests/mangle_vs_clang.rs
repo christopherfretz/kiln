@@ -26,8 +26,9 @@ use std::sync::Arc;
 use kiln_abi::mangle::{self, Structor};
 use kiln_abi::{Arch, Target};
 use kiln_ast::decl::DeclKind;
+use kiln_codegen::{CodegenOptions, emit};
 use kiln_diag::{DiagEngine, DiagOptions, Level, MemorySink};
-use kiln_parse::{ConstexprLimits, ParseOptions, parse_tu};
+use kiln_parse::{ConstexprLimits, ParseOptions, ParsedTu, parse_tu};
 use kiln_source::SourceManager;
 use kiln_source::symbol::Interner;
 
@@ -61,18 +62,8 @@ fn kiln_names_with_opts(
     opts: &ParseOptions,
     mangle_compat: u32,
 ) -> Result<BTreeSet<String>, String> {
-    let sm = SourceManager::new();
-    let file = sm.add_virtual("t.cpp", src.to_owned()).expect("location space");
-    let interner = Arc::new(Interner::new());
-    let sink = MemorySink::new();
-    let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
     let target = Target::for_arch(arch);
-    let tu = parse_tu(&sm, &interner, file, &engine, target, opts, ConstexprLimits::default());
-    let errors: Vec<String> =
-        sink.take().into_iter().filter(|d| d.level >= Level::Error).map(|d| d.message).collect();
-    if !errors.is_empty() {
-        return Err(format!("parse errors: {errors:?}"));
-    }
+    let tu = parse_case(src, &target, opts)?;
     let ast = &tu.ast;
     let mut names = BTreeSet::new();
     let anon = &mut mangle::AnonIds::new().with_clang_compat(mangle_compat);
@@ -121,6 +112,32 @@ fn kiln_names_with_opts(
         }
     }
     Ok(names)
+}
+
+fn parse_case(src: &str, target: &Target, opts: &ParseOptions) -> Result<ParsedTu, String> {
+    let sm = SourceManager::new();
+    let file = sm.add_virtual("t.cpp", src.to_owned()).expect("location space");
+    let interner = Arc::new(Interner::new());
+    let sink = MemorySink::new();
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+    let tu =
+        parse_tu(&sm, &interner, file, &engine, target.clone(), opts, ConstexprLimits::default());
+    let errors: Vec<_> =
+        sink.take().into_iter().filter(|d| d.level >= Level::Error).map(|d| d.message).collect();
+    if !errors.is_empty() {
+        return Err(format!("parse errors: {errors:?}"));
+    }
+    Ok(tu)
+}
+
+fn kiln_emitted_names(src: &str, arch: Arch, compat: u32) -> Result<BTreeSet<String>, String> {
+    let target = Target::for_arch(arch);
+    let opts = ParseOptions { clang_compat: compat, exceptions: false, ..ParseOptions::default() };
+    let mut tu = parse_case(src, &target, &opts)?;
+    let opts =
+        CodegenOptions { clang_compat: compat, exceptions: false, ..CodegenOptions::default() };
+    let module = emit(&mut tu.ast, &mut tu.oven, &target, &opts).map_err(|e| e.to_string())?;
+    Ok(extract_z_symbols(&module.to_string()))
 }
 
 fn extract_z_symbols(ir: &str) -> BTreeSet<String> {
@@ -1145,11 +1162,31 @@ fn dependent_base_lookup_matches_clang_19_and_22() {
     mangling_matches_both_oracles("dependent_base_lookup.cpp", 100);
 }
 
-/// WP-4405: enum initializers share the enclosing numbering context,
-/// and an injected-class-name keeps its type spelling in a concept-id.
+/// WP-4405: scoped enum numbering and concept-ids with an injected class name.
 #[test]
 fn enum_lambda_and_injected_class_match_clang_19_and_22() {
     mangling_matches_both_oracles("enum_lambda_injected_class.cpp", 10);
+}
+
+/// WP-4405, [expr.prim.lambda.closure]: local enums and the enclosing
+/// inline function share a numbering stream at both compatibility levels.
+#[test]
+fn local_enum_lambda_and_function_lambda_have_distinct_names() {
+    let src = "inline int g() {
+        enum { z = [] { return 1; }() };
+        return [] { return 2; }();
+    }
+    int use_local() { return g(); }";
+    for &(_, arch) in TRIPLES {
+        for compat in [19, 22] {
+            let symbols = kiln_emitted_names(src, arch, compat).expect("kiln compile");
+            assert_eq!(
+                symbols.iter().map(String::as_str).collect::<BTreeSet<_>>(),
+                BTreeSet::from(["_Z1gv", "_Z9use_localv", "_ZZ1gvENKUlvE0_clEv"]),
+                "{arch:?} compat {compat}"
+            );
+        }
+    }
 }
 
 fn mangling_matches_both_oracles(name: &str, min_symbols: usize) {
@@ -1159,6 +1196,10 @@ fn mangling_matches_both_oracles(name: &str, min_symbols: usize) {
     for &(tool, compat) in &[("clang++-19", 19u32), ("clang++-22", 22u32)] {
         for &(triple, arch) in TRIPLES {
             let Some(c) = clang_names_with(tool, &file, triple) else {
+                assert!(
+                    std::env::var("KILN_REQUIRE_LLVM").as_deref() != Ok("1"),
+                    "{tool} not found and KILN_REQUIRE_LLVM=1"
+                );
                 eprintln!("{tool} not found; skipping compat {compat} [{triple}]");
                 continue;
             };
@@ -1169,19 +1210,19 @@ fn mangling_matches_both_oracles(name: &str, min_symbols: usize) {
                     continue;
                 }
             };
-            let ours = match kiln_names_compat(&src, arch, compat) {
+            let ours = match kiln_emitted_names(&src, arch, compat) {
                 Ok(n) => n,
                 Err(e) => {
                     failures.push(format!("compat {compat} [{triple}]: {e}"));
                     continue;
                 }
             };
-            for n in &theirs {
-                if !ours.contains(n) {
-                    failures.push(format!(
-                        "{tool} (compat {compat}) [{triple}]: kiln does not produce {n}"
-                    ));
-                }
+            if ours != theirs {
+                let missing: Vec<_> = theirs.difference(&ours).collect();
+                let extra: Vec<_> = ours.difference(&theirs).collect();
+                failures.push(format!(
+                    "{tool} (compat {compat}) [{triple}]: missing {missing:?}, extra {extra:?}"
+                ));
             }
             eprintln!(
                 "{name} [{tool}, compat {compat}, {triple}]: {} clang symbols checked",
