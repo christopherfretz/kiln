@@ -1462,12 +1462,14 @@ impl Sema<'_, '_> {
     ///   parameter after one with a (possibly inherited) default has one or
     ///   is a pack, and a pack is the last parameter; in a concept
     ///   (P2841R7, `kind` = `Concept`), only the pack rule applies.
+    ///
+    /// Returns whether a default redefinition was diagnosed.
     pub(crate) fn check_template_param_list(
         &mut self,
         kind: DeclKind,
         list: TemplateParamListId,
         prev: Option<DeclId>,
-    ) {
+    ) -> bool {
         let params: Vec<DeclId> = {
             let l = *self.ast.templates.param_list(list);
             self.ast.lists.iter::<DeclId>(l.params).collect()
@@ -1492,6 +1494,7 @@ impl Sema<'_, '_> {
             DeclKind::ClassTemplate | DeclKind::VarTemplate | DeclKind::TypeAliasTemplate
         );
         let mut prev_default: Option<Loc> = None;
+        let mut redefined = false;
         for (i, &p) in params.iter().enumerate() {
             let new_loc = self.templ.default_locs.get(&p).copied();
             let old_loc = olds
@@ -1504,6 +1507,7 @@ impl Sema<'_, '_> {
                         .diag(DiagId::sema_template_param_default_redefined, n)
                         .note(DiagId::note_template_param_prev_default, Span::empty(o));
                     self.emit(d);
+                    redefined = true;
                     prev_default = Some(n);
                 }
                 (Some(l), None) | (None, Some(l)) => prev_default = Some(l),
@@ -1533,6 +1537,7 @@ impl Sema<'_, '_> {
                 self.error(DiagId::sema_template_param_pack_not_last, loc);
             }
         }
+        redefined
     }
 
     /// Whether `p` is a non-type template parameter whose type is a pack
@@ -2310,7 +2315,13 @@ impl Sema<'_, '_> {
             _ => true,
         };
         if heads_match {
-            self.check_template_param_list(kind, list, prev);
+            let redefined = self.check_template_param_list(kind, list, prev);
+            if !redefined
+                && kind == DeclKind::FunctionTemplate
+                && let Some(prev) = prev
+            {
+                self.check_friend_definition_template_redecl(pattern, list, prev);
+            }
         }
         let t = self.builder().template_decl(kind, pattern, list, prev);
         // [basic.link]/14: what its head names (WP-1855).

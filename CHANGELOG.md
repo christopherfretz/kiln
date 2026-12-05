@@ -8,6 +8,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4602)
+
+- Diagnose a friend function template definition that specifies a default
+  template argument when another reachable declaration names the same
+  template.
+
 ### Fixed (WP-4577)
 
 - Diagnose default template arguments on friend class templates inside class

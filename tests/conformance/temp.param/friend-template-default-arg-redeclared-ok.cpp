@@ -1,20 +1,32 @@
-// [temp.param]/12 with a friend function template definition that has a
-// default template argument: kiln reports a redeclaration only where clang
-// 19 and 22 do (the declaration at namespace scope before the class
-// template's instantiation). Not reported, as in clang: a redeclaration
-// after the instantiation, one of a non-template class's friend, and the
-// friends of two specializations that are different templates. Invalid
-// pair: friend-template-default-arg-redeclared.cpp (WP-2363).
+// WP-2363, WP-4602, [temp.param]. A friend template with a default
+// can coexist with other overloads and with friends of distinct
+// specializations when they declare different function templates.
 //@ std: c++20
 //@ expect: compile-ok
 //@ strict-diags
 template<class T> struct S { template<class U = int> friend int g(S, U) { return 1; } };
 S<int> s;
-template<class U> int g(S<int>, U);
+template<class U> int g(S<int>, U, int);
 struct A;
-template<class U> int f(A, U);
+template<class U> int f(const A&, U*);
 struct A { template<class U = int> friend int f(A, U) { return 2; } };
 template<class T> struct P { template<class U = int> friend int p(P, U) { return 3; } };
 P<int> p1;
 P<long> p2;
 int k = g(s, 0) + f(A(), 0) + p(p1, 0) + p(p2, 0);
+
+namespace Own {
+  struct X { template<class T = int> friend constexpr int scope(X) { return sizeof(T); } };
+}
+namespace Other {
+  template<class T> constexpr int scope(Own::X) { return sizeof(T) + 1; }
+}
+static_assert(scope(Own::X{}) == sizeof(int));
+static_assert(Other::scope<int>(Own::X{}) == sizeof(int) + 1);
+
+namespace Inherited {
+  struct X;
+  template<class T = int> constexpr int f(X);
+  struct X { template<class T> friend constexpr int f(X) { return sizeof(T); } };
+  static_assert(f(X{}) == sizeof(int));
+}
