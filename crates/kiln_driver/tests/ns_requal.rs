@@ -2256,6 +2256,9 @@ fn generated_declarator_scope_matrix() {
             disagreed.push((label, edited.clone()));
         }
         for result in edited {
+            if label.starts_with("wp4532/") || label.starts_with("wp4580/") {
+                check_namespace_ownership_matrix_case(label, verdict, &result);
+            }
             if verdict == "stable" {
                 match result {
                     Ok(parts) => {
@@ -2277,6 +2280,81 @@ fn generated_declarator_scope_matrix() {
     assert!(unsound.is_empty(), "unsound certifications: {unsound:#?}");
     assert!(accepted >= 318, "only {accepted} valid edits certified");
     assert!(disagreed.is_empty(), "prefix and terminal disagreed: {disagreed:#?}");
+}
+
+fn check_namespace_ownership_matrix_case(
+    label: &str,
+    verdict: &str,
+    result: &Result<Vec<Symbol>, RequalReason>,
+) {
+    // A single variable-template redeclaration can appear safe. The
+    // mixed-redeclaration cases show why it needs the direct owner.
+    let inline_parent_var = label.starts_with("wp4532/vt-extern-") && !label.ends_with("/::N::I::");
+    if verdict == "stable" && !inline_parent_var {
+        assert!(result.is_ok(), "{label}: stable edit refused: {result:?}");
+    } else {
+        let reason =
+            if label.starts_with("wp4532/deduction-guide/") || label == "wp4580/opaque-enum" {
+                RequalReason::DeclaratorId
+            } else {
+                RequalReason::GccPortability
+            };
+        assert_eq!(result, &Err(reason), "{label}");
+    }
+}
+
+#[test]
+fn deduction_guide_heads_and_results_cannot_gain_qualifiers() {
+    // [temp.deduct.guide]: the guide's name is a simple identifier.
+    for guide in ["S(int) -> S<S<long>>;", "template<class U> S(U*) -> S<S<long>>;"] {
+        let src = format!("namespace N {{ template<class T> struct S {{ S(T); }}; {guide} }}");
+        parse(&src, |fe, _, _| {
+            let ast = fe.ast;
+            let session =
+                RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+            let head =
+                row(fe, src.find(guide).unwrap() + guide.find("S(").unwrap(), RefRole::Template);
+            let result_at = src.find("S<S<long>>").unwrap();
+            let result = row(fe, result_at, RefRole::Template);
+            let argument = row(fe, result_at + "S<".len(), RefRole::Template);
+            assert_eq!(
+                respell_admissible(&session, head, 0, NsRef::Real(ast.tu), false),
+                Ok(vec![])
+            );
+            let target = NsRef::Real(ns(ast, &["N"]));
+            for rooted in [false, true] {
+                for id in [head, result] {
+                    assert_eq!(
+                        requal_admissible(&session, id, target, rooted),
+                        Err(RequalReason::DeclaratorId),
+                        "{guide}, rooted={rooted}"
+                    );
+                }
+                assert_eq!(
+                    requal_admissible(&session, argument, target, rooted),
+                    Ok(vec![ast.symbols().intern("N")]),
+                    "{guide}, rooted={rooted}"
+                );
+            }
+        });
+    }
+}
+
+#[test]
+fn deduction_guide_result_after_a_macro_arrow_lacks_qualifier_evidence() {
+    let src = "#define RESULT() ->\n\
+               namespace N { template<class T> struct S { S(int); }; S(int) RESULT() S<long>; }";
+    parse(src, |fe, _, _| {
+        let ast = fe.ast;
+        let session =
+            RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+        let result = row(fe, src.find("S<long>").unwrap(), RefRole::Template);
+        let target = NsRef::Real(ns(ast, &["N"]));
+        assert_eq!(
+            requal_admissible(&session, result, target, false),
+            Err(RequalReason::NoEvidence)
+        );
+    });
 }
 
 #[test]
@@ -2568,20 +2646,13 @@ fn qualified_function_template_definition_requires_its_own_namespace() {
 }
 
 #[test]
-fn qualified_variable_template_definition_requires_its_own_namespace() {
+fn qualified_variable_template_definition_in_an_inline_set_requires_its_own_namespace() {
     for (src, written, owner, first_parent) in [
         (
             "namespace N { inline namespace I { template<class T> extern int vt; } \
              template<class T> int I::vt = 3; }",
             "I::",
             &["N", "I"][..],
-            1,
-        ),
-        (
-            "namespace N { inline namespace I { template<class T> extern int vt; } } \
-             template<class T> int ::N::I::vt = 3;",
-            "::N::I::",
-            &["N", "I"],
             1,
         ),
         (

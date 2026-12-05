@@ -79,6 +79,71 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 - Report an inline declaration after definition when an out-of-class
   `constexpr` redeclaration first makes a static data member inline.
 
+### Added (WP-4544)
+
+- Expose `kiln_abi::call_spelling_uses_dependent_lookup` and classify the
+  expression-header flags by semantics, spelling, and conditional ABI use.
+  Verifiers can preserve mangling evidence when a dependent-base argument
+  requires it.
+
+### Fixed (WP-4552)
+
+- Preserve field, array-index, and array-range designators when mangling
+  dependent expressions. Nested designators and explicitly braced
+  subobject initializers retain their distinct Clang encodings.
+- The public `kiln_ast::roles` `flag_roles` masks changed: the
+  `InitListExpr` flag `DESIGNATED` moved from `spelling_only` to
+  `conditional_abi`.
+
+### Fixed (WP-4558)
+
+- The AST operand roles describe the written forms of `malloc` and
+  `format`, including rejected attributes that remain in the arena.
+  PCH snapshot refusal names the attribute parameter index policy when
+  it differs.
+
+### Fixed (WP-4536)
+
+- Written references to types and values found through using-directives record
+  the visible declaration and each verified ordinary lookup path. This includes
+  functional-cast types, type names used as qualifiers, and unscoped enumerators.
+  Distinct declarations of the same canonical type retain their own routes.
+
+### Added (WP-4560)
+
+- Friend bindings identify the friends that await matching at
+  instantiation: unqualified class and function friends, and qualified
+  dependent function friends with no match. The status is available
+  without a written friend form and survives PCH and module declaration
+  images.
+
+### Fixed (WP-4580)
+
+- Certify an unrooted namespace qualifier on an enum definition in its
+  own namespace when it resolves directly and preserves the binding.
+  Refuse qualifiers on opaque enum declarations.
+
+### Fixed (WP-4532)
+
+- Refuse qualifiers on non-template redeclarations in the entity's own
+  namespace where GCC rejects explicit qualification. Non-defining function
+  template redeclarations can name a stable inline parent from an enclosing
+  scope. Variable template redeclarations require direct ownership.
+- Refuse adding a qualifier to the leading name or result template-id of a
+  deduction guide.
+
+### Fixed (WP-4543)
+
+- Diagnose ambiguous namespace-qualified variable template redeclarations
+  and class and variable template specializations that find competing
+  declarations through inline namespaces.
+- Reject ambiguous namespace-qualified tag declarations and definitions in
+  both Clang compatibility modes, following the C++ standard and GCC.
+  Clang can silently discard those definitions. Kiln skips rejected tag
+  definitions without a template-id and continues to diagnose errors
+  inside ambiguous class template specialization bodies. Standalone
+  qualified declarations retain Clang's qualifier diagnostic.
+
 ### Added (WP-4516, WP-4517)
 
 - The driver exposes `used_but_undefined` and
@@ -157,6 +222,33 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   A substitution-key miss affects the account of its owning key.
   Lookups with an ordinary specialization-row owner retain their miss
   alongside the keyed count, including dependent alias and default arguments.
+
+### Fixed (WP-4535)
+
+- Record the namespace lookup routes of qualified operator and literal
+  operator definitions, including inline namespace paths and the earlier
+  declarations in the overload set.
+
+### Fixed (WP-4537)
+
+- Written references record the class searched by lookup through
+  `decltype`, pack indexing and type splices, including dependent
+  lookups resolved during substitution.
+
+### Fixed (WP-4551)
+
+- Diagnose empty or unknown attribute specifiers before a namespace alias
+  name at namespace and block scope. The parser recovers the alias target and
+  still warns about unknown attributes on namespace definitions.
+
+### Fixed (WP-4533)
+
+- Accept `[[...]]` after the name in a single-component namespace definition.
+  Apply the attributes to the opening and warn about the placement only under
+  `-Wpedantic`. Declaration extents record whether attributes appeared before
+  or after the name.
+- Diagnose attributes after a namespace alias name using the active Clang
+  compatibility mode and recover by parsing the alias target.
 
 ### Fixed (WP-4483)
 

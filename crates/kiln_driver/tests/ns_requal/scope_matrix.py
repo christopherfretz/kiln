@@ -161,6 +161,99 @@ def explicit(label, template, before, after):
     return label, template.replace("{site}", SITE + before) + "\n", before, after
 
 
+VT_DECL = "namespace N { inline namespace I { template<class T> extern int vt; } }"
+VT_DEF = "template<class T> int N::I::vt = 1; int use() { return N::vt<int>; }"
+FT_DECL = "namespace N { inline namespace I { template<class T> int g(T); } }"
+FT_DEF = "template<class T> int N::I::g(T) { return 1; } int use() { return N::g(1); }"
+ALIASES = "namespace A = N::I; namespace B = N;"
+VC_DECL = "namespace N { inline namespace I { template<class T> extern const int vc; } }"
+VC_DEF = "template<class T> constexpr int {site}vc = sizeof(T);"
+VC_CHECK = ("template<int> struct Value {}; static_assert(N::I::vc<int> == sizeof(int)); "
+            "static_assert(__is_same(Value<N::I::vc<long>>, Value<sizeof(long)>));")
+GUIDE = ("namespace N { template<class T> struct S { S(int); }; {site}S(int) -> S<long>; "
+         "static_assert(__is_same(decltype(S(1)), S<long>)); }")
+GUIDE_ARG = ("namespace N { struct Tag {}; template<class T> struct S { S(int); }; "
+             "S(int) -> S<{site}Tag>; static_assert(__is_same(decltype(S(1)), S<Tag>)); }")
+GUIDE_RESULT = ("template<class T> struct S { S(int); }; S(int) -> {site}S<long>; "
+                "static_assert(__is_same(decltype(S(1)), S<long>));")
+GUIDE_NESTED = ("namespace N { template<class T> struct S { S(int); }; "
+                "S(int) -> S<{site}S<long>>; static_assert(__is_same(decltype(S(1)), S<S<long>>)); }")
+
+OWN_NAMESPACE_CASES = [
+    ("function", "namespace N { int f(int); int {site}f(int); int f(int) { return 1; } }", "N::"),
+    ("extern-function", "namespace N { extern int f(int); extern int {site}f(int); }", "N::"),
+    ("static-function", "namespace N { static int f(int); static int {site}f(int); }", "N::"),
+    ("constexpr-function", "namespace N { constexpr int f(int); constexpr int {site}f(int); }", "N::"),
+    ("after-definition", "namespace N { int f(int) { return 1; } int {site}f(int); }", "N::"),
+    ("nested", "namespace N::M { int f(int); int {site}f(int); }", "N::M::"),
+    ("inline", "namespace N { inline namespace I { int f(int); int {site}f(int); } }", "N::I::"),
+    ("variable-definition", "namespace N { extern int v; int {site}v = 1; }", "N::"),
+    ("extern-variable", "namespace N { extern int v; extern int {site}v; int v = 1; }", "N::"),
+]
+
+ENUM_DEFINITION_CASES = [
+    ("scoped", "namespace N { enum class E : int; enum class {site}E : int { a }; } "
+     "int use(N::E e) { return int(e); }", "N::"),
+    ("unscoped", "namespace N { enum E : int; enum {site}E : int { a }; } "
+     "int use(N::E e) { return int(e); }", "N::"),
+    ("nested", "namespace N::M { enum class E : int; enum class {site}E : int { a }; } "
+     "int use(N::M::E e) { return int(e); }", "N::M::"),
+    ("inline", "namespace N { inline namespace I { enum class E : int; "
+     "enum class {site}E : int { a }; } } int use(N::E e) { return int(e); }", "N::I::"),
+]
+ENUM_CASES = [
+    *(explicit(f"wp4580/{name}/{form}", source, "", after)
+      for name, source, target in ENUM_DEFINITION_CASES
+      for form, after in (("relative", target), ("rooted", "::" + target))),
+    explicit("wp4580/enum-qualifier-removal", ENUM_DEFINITION_CASES[0][1], "N::", ""),
+    explicit("wp4580/alias-shadow", "namespace N { namespace N = ::N; "
+             "enum class E : int; enum class {site}E : int { a }; }", "", "N::"),
+    explicit("wp4580/opaque-enum", "namespace N { enum class E : int; "
+             "enum class {site}E : int; }", "", "N::"),
+]
+
+REDECL_CASES = [
+    *(explicit(f"wp4532/own-{name}/{form}", source, "", after)
+      for name, source, target in OWN_NAMESPACE_CASES
+      for form, after in (("relative", target), ("rooted", "::" + target))),
+    explicit("wp4532/own-global-function", "int f(int); int {site}f(int);", "", "::"),
+    explicit("wp4532/own-global-variable", "extern int v; extern int {site}v;", "", "::"),
+    explicit("wp4532/inline-parent-variable", "namespace N { inline namespace I { extern int v; } extern int {site}v; int I::v = 1; }", "I::", "N::"),
+    explicit("wp4532/inline-parent-function", "namespace N { inline namespace I { int f(int); } int {site}f(int); }", "I::", "N::"),
+    explicit("wp4532/global-qualified-function", "namespace N { int f(int); } int {site}f(int);", "N::", "::N::"),
+    *(explicit(f"wp4532/vt-extern-reopened/{target}", f"{VT_DECL} template<class T> extern int {{site}}vt; namespace N::inline I {{ template<class T> int vt = 1; }} int use() {{ return N::vt<int>; }}", "N::I::", target)
+      for target in ("N::", "::N::")),
+    *(explicit(f"wp4532/vt-extern-global/{target}", f"{VT_DECL} template<class T> extern int {{site}}vt; {VT_DEF}", "N::I::", target)
+      for target in ("N::", "::N::", "::N::I::")),
+    *(explicit(f"wp4532/vt-extern-alias/{target}", f"{VT_DECL} {ALIASES} template<class T> extern int {{site}}vt; {VT_DEF}", "A::", target)
+      for target in ("B::", "N::", "::N::")),
+    *(explicit(f"wp4532/vt-extern-mixed/{second}/{target}",
+               f"{VT_DECL} {ALIASES} template<class T> extern int {{site}}vt; template<class T> extern int {second}vt; {VT_DEF}",
+               "N::I::", target)
+      for second in ("N::", "::N::", "B::") for target in ("N::", "::N::", "B::")),
+    *(explicit(f"wp4532/ft-decl-global/{target}", f"{FT_DECL} template<class T> int {{site}}g(T); {FT_DEF}", "N::I::", target)
+      for target in ("N::", "::N::")),
+    *(explicit(f"wp4532/ft-decl-alias/{target}", f"{FT_DECL} {ALIASES} template<class T> int {{site}}g(T); {FT_DEF}", "A::", target)
+      for target in ("B::", "N::")),
+    *(explicit(f"wp4532/vt-def-global/{target}", f"{VC_DECL} {VC_DEF} {VC_CHECK}", "N::I::", target)
+      for target in ("N::", "::N::", "::N::I::")),
+    *(explicit(f"wp4532/vt-def-alias/{target}", f"{VC_DECL} {ALIASES} {VC_DEF} {VC_CHECK}", "A::", target)
+      for target in ("B::", "N::", "::N::I::")),
+    *(explicit(f"wp4532/vt-def-enclosing/{target}", f"namespace O {{ {VC_DECL} {VC_DEF} {VC_CHECK} }}", "N::I::", target)
+      for target in ("O::N::", "::O::N::", "::O::N::I::")),
+    *(explicit(f"wp4532/deduction-guide/{target}", GUIDE, "", target)
+      for target in ("N::", "::N::")),
+    *(explicit(f"wp4532/deduction-guide/result/{target}", f"namespace N {{ {GUIDE_RESULT} }}", "", target)
+      for target in ("N::", "::N::")),
+    *(explicit(f"wp4532/deduction-guide/inline-result/{target}", f"namespace N {{ inline namespace I {{ {GUIDE_RESULT} }} }}", "", target)
+      for target in ("N::", "::N::I::")),
+    explicit("wp4532/deduction-guide/global-result", GUIDE_RESULT, "", "::"),
+    *(explicit(f"wp4532/deduction-guide-result-argument/{target}", GUIDE_ARG, "", target)
+      for target in ("N::", "::N::")),
+    *(explicit(f"wp4532/deduction-guide-result-nested-template/{target}", GUIDE_NESTED, "", target)
+      for target in ("N::", "::N::")),
+]
+
 EDIT_CASES = [
     explicit("root/block-function", "void f(int); template<class T> void use(T) { void {site}f(int); }", "", "::"),
     explicit("root/block-namespace-function", "namespace N { void f(int); void use() { void {site}f(int); } }", "", "::N::"),
@@ -228,6 +321,8 @@ EDIT_CASES = [
     explicit("root/after-explicit-specialization", "namespace N { template<class T> int f(); template<> int f<int>() { return 1; } } int use() { return {site}f<int>(); }", "N::", "::N::"),
     explicit("root/inline-child", "namespace N { inline namespace I { int f(); } } int use() { return {site}f(); }", "N::", "::N::"),
     explicit("lengthen/alias", "namespace N { namespace A { int f(); } namespace Alias = A; int use() { return {site}f(); } }", "Alias::", "::N::A::"),
+    *REDECL_CASES,
+    *ENUM_CASES,
 ]
 
 

@@ -580,6 +580,12 @@ impl Ast {
                 out.push(tag(k, op as u32));
                 self.push_list(written, stack);
             }
+            K::InitListExpr if let Some(written) = x.syntactic_list(e) => {
+                // A semantic list can give nested designators and written
+                // subobject braces the same tree. Profile their written
+                // clauses so a dependent type retains the right expression.
+                stack.push(Work::Expr(written));
+            }
             K::BinaryConditionalOperator | K::ParenListExpr | K::InitListExpr => {
                 out.push(tag(k, 0));
                 self.push_list(ListId::new(n.a()), stack);

@@ -469,7 +469,7 @@ pub(super) fn validate_extents(img: &Image) -> Res<()> {
         && img.extents.heads.iter().all(|&(i, kw, _, _, flags)| {
             img.decls.get(i as usize).is_some_and(|d| matches!(d.payload, super::Payload::Namespace))
                 && kw != NONE
-                && flags & !(NamespaceHead::HAS_ATTRS | NamespaceHead::NOT_SPELLED) == 0
+                && NamespaceHead::valid_flags(flags)
         })
         && img.extents.heads.windows(2).all(|w| w[0].0 < w[1].0);
     if ok { Ok(()) } else { bad("bad declaration extents") }

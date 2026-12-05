@@ -355,6 +355,25 @@ static_assert(alignof(typename [: saved :]) == 16);
             .expect("pch-snapshot-format.txt has a `<version> <hash>` line")
     }
 
+    fn with_identity_component(pch: &[u8], name: &str, value: Option<&str>) -> Vec<u8> {
+        with_section(pch, |bytes| {
+            let (header, body) = bytes.split_at(12); // magic and format version
+            let mut reader = kiln_snap::Reader::new(body);
+            let hash: u64 = reader.get().unwrap();
+            let mut id: Vec<(String, String)> = reader.get().unwrap();
+            let index = id.iter().position(|(key, _)| key == name).unwrap();
+            if let Some(value) = value {
+                value.clone_into(&mut id[index].1);
+            } else {
+                id.remove(index);
+            }
+            let mut writer = kiln_snap::Writer::new();
+            writer.put(&hash);
+            writer.put(&id);
+            [header, &writer.into_bytes(), &body[reader.offset()..]].concat()
+        })
+    }
+
     /// A truncated, a foreign and an old-version section are refused before
     /// anything is decoded; the compile replays.
     #[test]
@@ -419,6 +438,27 @@ static_assert(alignof(typename [: saved :]) == 16);
                 std::fs::write(&path, old).unwrap();
                 let replay = ok(&d, &args);
                 assert_eq!(note(&replay), "not used: member-like constrained friends differ");
+                assert!(replay.stderr.contains("[-Wpch-snapshot-unused]"), "{}", replay.stderr);
+            }
+        }
+    }
+
+    /// WP-4558: the attribute policy is required even when the snapshot
+    /// schema and the producer record match.
+    #[test]
+    fn old_attribute_parameter_indices_replay() {
+        let d = built("old-attribute-parameter-indices", &[]);
+        let pch = std::fs::read(d.join("h.pch")).unwrap();
+        let old_versions = [None, Some("0")]
+            .map(|policy| with_identity_component(&pch, "attribute parameter indices", policy));
+        for flags in [&[][..], &["-Xclang", "-fno-validate-pch"][..]] {
+            let args = consume(flags);
+            std::fs::write(d.join("h.pch"), &pch).unwrap();
+            assert_eq!(note(&ok(&d, &args)), USED);
+            for old in &old_versions {
+                std::fs::write(d.join("h.pch"), old).unwrap();
+                let replay = ok(&d, &args);
+                assert_eq!(note(&replay), "not used: attribute parameter indices differ");
                 assert!(replay.stderr.contains("[-Wpch-snapshot-unused]"), "{}", replay.stderr);
             }
         }

@@ -1643,8 +1643,12 @@ subexpression of a dependent operand mangles as the expression it stands
 for (`h()` is `clL_Z1hiELi3EE` for `int h(int = 3)`). A braced list
 mangles its elements as written (clang `mangleInitListElements` on the
 syntactic form): the value- and default-member-initialized members the
-semantic form fills in are dropped, `A{}` is `tl1AE`. A new-expression
-with any initializer is `pi` (`il` when braced) with a constructor
+semantic form fills in are dropped, `A{}` is `tl1AE`. A designated
+initializer in a template expression uses the preserved syntactic list.
+It encodes each field (`di`), index (`dx`), or range (`dX`) in order
+before the initializer. Written braces have their own `il … E` encoding,
+so `.a.y = 3` and `.a = {.y = 3}` encode differently (WP-4552).
+A new-expression with any initializer is `pi` (`il` when braced) with a constructor
 call's arguments inlined, default arguments included, so a
 default-initialized class with its implicit constructor call is `new B`
 `nw_1BpiLi1ELi2EE` for `B(int = 1, int = 2)` and `new Q` `nw_1QpiE` for
@@ -1918,6 +1922,19 @@ clang 19's mangling of C++20 constraints (cxx-abi #24, #47), checked by
   when the partial specialization has a dependent base (WP-4561).
   Semantic lookup and overload resolution still use the non-dependent
   bases found by standard lookup.
+  `kiln_abi::call_spelling_uses_dependent_lookup` (WP-4544) exposes
+  the mangler's decision for `CallExpr::DEPENDENT_CALLEE_LOOKUP`. The
+  bit contributes to the spelling when it is set, the callee after
+  transparent wrappers is a `DeclRefExpr`, and an argument other than a
+  default argument is type-dependent through a dependent base. Pass the
+  function pattern or specialization being encoded as the owner and use
+  the target Clang compatibility. The owner supplies the current
+  instantiation for partial specializations. An unknown owner (`None`)
+  conservatively returns true for a flagged call with a `DeclRefExpr`
+  callee after transparent wrappers. Verifiers hash this evidence for
+  the conditional ABI bit (spec/ast.md §20.1). Calls with the same
+  ordinary binding encode `f()` and `::f()` identically when the
+  encoding uses the resolved callee in both forms.
 - **Constrained placeholders** `Dk`/`DK <type-constraint>` (`C auto`,
   `C decltype(auto)`); never substitution candidates.
 - **Member-like constrained friends** (a non-template friend with a

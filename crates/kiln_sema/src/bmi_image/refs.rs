@@ -35,13 +35,13 @@ use kiln_ast::names::{DeclName, DeclNameView, OverloadedOperator};
 use kiln_ast::types::{TemplateArg, TemplateName};
 use kiln_ast::written_refs::{
     AdlSet, AdlSetId, FoundDecl, FoundSetId, OperSearch, OuterBoundEntry, PatternNode, QualLink,
-    QualPath, QualStep, REF_DEPENDENT, REF_EXTRA_MASK, REF_GROUP, REF_WOULD_BE_DEPENDENT,
-    ROUTES_AMBIGUOUS, ROUTES_COMPLETE, RefLookup, RefQualifier, RefRole, RefUdirPath, RegionPart,
-    RegionSpan, RootSlot, RootTag, Route, RouteKind, RouteSetId, SEARCH_ADL, SEARCH_CONVERSIONS,
-    SEARCH_FLAGS, SEARCH_MEMBER, SEARCH_MEMBER_REVERSED, SEARCH_PER_INSTANTIATION, SpecRef,
-    SpecRefId, SubstAccountCommit, SubstDelegation, SubstKind, SubstOutcome, SubstRef,
-    TokenLessCause, TokenLessRole, TokenLessSelection, UdirChainId, UdirPath, Unrecorded,
-    WrittenRef, WrittenRefId, search_names, search_reversible,
+    QualPath, QualStep, REF_DEPENDENT, REF_EXTRA_MASK, REF_GROUP, REF_PACK_INDEX_QUALIFIER,
+    REF_WOULD_BE_DEPENDENT, ROUTES_AMBIGUOUS, ROUTES_COMPLETE, RefLookup, RefQualifier, RefRole,
+    RefUdirPath, RegionPart, RegionSpan, RootSlot, RootTag, Route, RouteKind, RouteSetId,
+    SEARCH_ADL, SEARCH_CONVERSIONS, SEARCH_FLAGS, SEARCH_MEMBER, SEARCH_MEMBER_REVERSED,
+    SEARCH_PER_INSTANTIATION, SpecRef, SpecRefId, SubstAccountCommit, SubstDelegation, SubstKind,
+    SubstOutcome, SubstRef, TokenLessCause, TokenLessRole, TokenLessSelection, UdirChainId,
+    UdirPath, Unrecorded, WrittenRef, WrittenRefId, search_names, search_reversible,
 };
 use kiln_ast::written_refs::{LookupMark, MARK_IMPORTED};
 use kiln_ast::{ArgListId, DeclId, QualType, RawId as _};
@@ -98,8 +98,9 @@ pub(super) struct AdlSetRec {
 }
 
 /// One lookup route in a route set: `tag` (`0 = Ordinary`, `1 = AdlNamespace`,
-/// `2 = AdlFriend`, `3 = Ordinary` through a directive chain, `4 = Qualified`), `found`
-/// declaration word, `a` (`scope`/`ns`/`class`), `b` (`udir` or `NONE`;
+/// `2 = AdlFriend`, `3 = Ordinary` through a directive chain, `4 = Qualified`,
+/// `5 = Member`), `found` declaration word, `a` (`scope`/`ns`/`class`),
+/// `b` (`udir` or `NONE`;
 /// for tag 3 an index into `route_chains`, WP-3961), and the optional
 /// `path` index (WP-4142).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -575,6 +576,9 @@ impl Writer<'_, '_, '_> {
                 }
                 RouteKind::AdlFriend { class } => {
                     RouteImgRec { tag: 2, found, a: self.ref_word(class)?, b: NONE, path: NONE }
+                }
+                RouteKind::Member { class } => {
+                    RouteImgRec { tag: 5, found, a: self.ref_word(class)?, b: NONE, path: NONE }
                 }
             };
             routes.push(item);
@@ -1935,7 +1939,7 @@ fn sets_and_routes_ok(t: &RefsRec, word_ok: &dyn Fn(u32) -> bool) -> bool {
             })
             && rs.routes.iter().all(|rt| match rt.tag {
                 0 => word_ok(rt.found) && word_ok(rt.a) && d_ok(rt.b) && path_ok(rt.path),
-                1 | 2 => word_ok(rt.found) && word_ok(rt.a) && rt.b == NONE && rt.path == NONE,
+                1 | 2 | 5 => word_ok(rt.found) && word_ok(rt.a) && rt.b == NONE && rt.path == NONE,
                 3 => {
                     word_ok(rt.found)
                         && word_ok(rt.a)
@@ -1970,11 +1974,30 @@ fn qual_paths_ok(img: &Image, t: &RefsRec) -> bool {
                     }
             })
         }
-    }) && t
-        .route_sets
-        .iter()
-        .flat_map(|set| &set.routes)
-        .all(|r| r.tag != 4 || r.a == LEX_TU || namespace(r.a))
+    }) && t.route_sets.iter().flat_map(|set| &set.routes).all(|r| match r.tag {
+        4 => r.a == LEX_TU || namespace(r.a),
+        5 => member_route_class_ok(img, r.a),
+        _ => true,
+    })
+}
+
+/// A class carried directly, by a class-template specialization record,
+/// or by a reference to an instantiated member class.
+fn member_route_class_ok(img: &Image, class: u32) -> bool {
+    use super::Payload;
+
+    img.decls.get(class as usize).is_some_and(|d| match d.payload {
+        Payload::Record { .. } => true,
+        Payload::Spec { template, .. } => img
+            .decls
+            .get(template as usize)
+            .is_some_and(|d| matches!(d.payload, Payload::Template { kind: 1, .. })),
+        Payload::Member { pattern, .. } => img
+            .decls
+            .get(pattern as usize)
+            .is_some_and(|d| matches!(d.payload, Payload::Record { .. })),
+        _ => false,
+    })
 }
 
 /// Check the independent paths against declaration records and the shared
@@ -2030,6 +2053,8 @@ pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
             && (qual == NONE || qual == Q_GLOBAL || qual == Q_SPEC || (qual as usize) < i)
             && RefRole::from_u8(e.role).is_some()
             && (e.extra_flags & !REF_EXTRA_MASK == 0)
+            && (e.extra_flags & REF_PACK_INDEX_QUALIFIER == 0
+                || e.role == RefRole::Nns as u8 && entity != NONE)
             && (e.extra_flags & REF_WOULD_BE_DEPENDENT == 0
                 || (e.flags & REF_DEPENDENT == 0 && entity != NONE))
             && RefLookup::from_u8(e.how).is_some()
@@ -2706,6 +2731,7 @@ impl Sema<'_, '_> {
                         1 => RouteKind::AdlNamespace { ns: self.ast.first(dec(rt.a)?) },
                         2 => RouteKind::AdlFriend { class: self.ast.first(dec(rt.a)?) },
                         4 => RouteKind::Qualified { ns: self.ast.first(dec(rt.a)?), path },
+                        5 => RouteKind::Member { class: self.ast.first(dec(rt.a)?) },
                         _ => return None,
                     };
                     routes.push(Route { found, kind });

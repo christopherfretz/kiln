@@ -202,7 +202,7 @@ pub struct NamespaceHead {
     /// The `}` token closing the definition's body; invalid when error
     /// recovery hit end of file without one (WP-3875).
     pub rbrace: Loc,
-    /// [`NamespaceHead::HAS_ATTRS`], [`NamespaceHead::NOT_SPELLED`].
+    /// Header flags, including attribute placement and macro spelling.
     pub flags: u8,
 }
 
@@ -216,6 +216,18 @@ impl NamespaceHead {
     /// tokens holds more than whitespace and comments (a `_Pragma`, a
     /// macro that expands to nothing, a directive).
     pub const NOT_SPELLED: u8 = 2;
+    /// An attribute-specifier appears before the namespace name, or
+    /// before the brace of an unnamed namespace.
+    pub const ATTRS_BEFORE_NAME: u8 = 4;
+    /// An attribute-specifier appears after the last namespace name.
+    pub const ATTRS_AFTER_NAME: u8 = 8;
+
+    /// Whether `flags` is a valid namespace-header flag byte.
+    pub const fn valid_flags(flags: u8) -> bool {
+        let placement = Self::ATTRS_BEFORE_NAME | Self::ATTRS_AFTER_NAME;
+        flags & !(Self::HAS_ATTRS | Self::NOT_SPELLED | placement) == 0
+            && (flags & placement == 0 || flags & Self::HAS_ATTRS != 0)
+    }
 
     /// The `inline` written on this opening, if any.
     pub fn inline(&self) -> Option<Loc> {
@@ -244,6 +256,7 @@ impl NamespaceHead {
 /// Every location is the raw [`Loc`] of the token the parser consumed
 /// there, never mapped or repaired into another file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(clippy::struct_excessive_bools, reason = "independent namespace header flags")]
 pub struct NamespaceDef {
     /// The `Namespace` declaration this opening built.
     pub decl: DeclId,
@@ -274,6 +287,11 @@ pub struct NamespaceDef {
     /// Whether an attribute-specifier was written in the header
     /// ([`NamespaceHead::HAS_ATTRS`]).
     pub has_attrs: bool,
+    /// Whether an attribute-specifier precedes the name or, for an
+    /// unnamed namespace, the opening brace.
+    pub attrs_before_name: bool,
+    /// Whether an attribute-specifier follows the last name.
+    pub attrs_after_name: bool,
     /// Whether a header token was not spelled continuously in one file
     /// ([`NamespaceHead::NOT_SPELLED`]).
     pub not_spelled: bool,
@@ -589,6 +607,8 @@ impl DeclExtents {
             component_count: u32::try_from(group_end - group_start).unwrap_or(u32::MAX),
             first_decl: self.ns_heads[group_start].0,
             has_attrs: h.has_attrs(),
+            attrs_before_name: h.flags & NamespaceHead::ATTRS_BEFORE_NAME != 0,
+            attrs_after_name: h.flags & NamespaceHead::ATTRS_AFTER_NAME != 0,
             not_spelled: h.not_spelled(),
         }
     }
@@ -1045,7 +1065,10 @@ impl DeclExtents {
         if !attrs_ok {
             return Err("declaration extent attributes out of order");
         }
-        let heads_ok = self.ns_heads.iter().all(|&(d, _)| d.index() as usize <= decls)
+        let heads_ok = self
+            .ns_heads
+            .iter()
+            .all(|&(d, h)| d.index() as usize <= decls && NamespaceHead::valid_flags(h.flags))
             && self.ns_heads.windows(2).all(|w| w[0].0 < w[1].0);
         if !heads_ok {
             return Err("namespace headers out of order");
@@ -1117,7 +1140,7 @@ impl DeclExtents {
     /// ` ns=` (and ` ns-exp=`), ` inline=` (and ` inline-exp=`),
     /// ` rbrace=` (and ` rbrace-exp=`, or ` rbrace=none`),
     /// ` nested=<i>/<n>`, ` parent=<Kind>`, ` header-attrs`,
-    /// ` header-unspelled`.
+    /// ` attrs-before-name`, ` attrs-after-name`, ` header-unspelled`.
     fn dump_head(
         &self,
         ast: &crate::Ast,
@@ -1155,6 +1178,12 @@ impl DeclExtents {
         }
         if def.has_attrs {
             out.push_str(" header-attrs");
+        }
+        if def.attrs_before_name {
+            out.push_str(" attrs-before-name");
+        }
+        if def.attrs_after_name {
+            out.push_str(" attrs-after-name");
         }
         if def.not_spelled {
             out.push_str(" header-unspelled");

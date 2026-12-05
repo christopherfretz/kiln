@@ -2132,7 +2132,8 @@ fn verify_routes_and_bringers(path: &Path, src: &str) -> Option<(usize, usize, V
 /// unqualified function name, operator, or literal operator that selects
 /// a non-member function has a route set (WP-3962), as does every
 /// resolved namespace-qualified name (WP-4142) and unqualified namespace
-/// name or namespace alias (WP-4163). Allocation and
+/// name or namespace alias (WP-4163) and a non-function name reached
+/// through a using-directive on a written row (WP-4536). Allocation and
 /// deallocation lookups in `[expr.new]` and `[expr.delete]` are outside P.
 /// `host`: parse with the host's libstdc++ (`-std=c++26`).
 #[allow(
@@ -2146,8 +2147,8 @@ fn verify_routes_and_bringers_in(
 ) -> Option<RouteCheck> {
     use kiln_ast::decl::DeclKind;
     use kiln_ast::written_refs::{
-        AdlSet, QualLink, QualStep, REF_MEMBER, RefLookup, RefRole, Route, RouteKind, RouteState,
-        SUBST_DEPENDENT,
+        AdlSet, QualLink, QualStep, REF_MEMBER, RefLookup, RefRole, RefUdirPath, Route, RouteKind,
+        RouteState, SUBST_DEPENDENT,
     };
 
     let sm = SourceManager::new();
@@ -2332,6 +2333,7 @@ fn verify_routes_and_bringers_in(
                               w: kiln_ast::written_refs::WrittenRefId,
                               entity: Option<kiln_ast::DeclId>,
                               class_lookup: bool,
+                              ordinary_udir: bool,
                               state: RouteState| {
         let r = refs.get(w);
         // Allocation and deallocation keywords select functions through
@@ -2379,7 +2381,7 @@ fn verify_routes_and_bringers_in(
             && r.qualifier.link() == QualLink::None
             && r.flags & REF_MEMBER == 0
             && (is_nonmember_fn(entity) || is_ns_anon_member(entity));
-        if !oper && !name && !qualified && !ordinary_namespace {
+        if !oper && !name && !qualified && !ordinary_namespace && !ordinary_udir {
             return;
         }
         presence_checked += 1;
@@ -2392,6 +2394,8 @@ fn verify_routes_and_bringers_in(
                 "unqualified namespace anonymous-union member reference"
             } else if name {
                 "unqualified function reference"
+            } else if ordinary_udir {
+                "unqualified reference through a using-directive"
             } else {
                 "operator"
             };
@@ -2408,7 +2412,16 @@ fn verify_routes_and_bringers_in(
         }
     };
     for (id, r) in refs.iter() {
-        check_presence(&format!("entry#{id:?}"), id, r.entity, false, refs.route_state(id));
+        let ordinary_udir =
+            r.how == RefLookup::Unqualified && refs.ref_udir_path_status(id) != RefUdirPath::Absent;
+        check_presence(
+            &format!("entry#{id:?}"),
+            id,
+            r.entity,
+            false,
+            ordinary_udir,
+            refs.route_state(id),
+        );
     }
     for (id, r) in refs.specs() {
         check_presence(
@@ -2416,6 +2429,7 @@ fn verify_routes_and_bringers_in(
             r.entry,
             r.entity,
             r.naming_class.is_some(),
+            false,
             refs.spec_route_state(r),
         );
     }
@@ -2427,11 +2441,37 @@ fn verify_routes_and_bringers_in(
                     r.entry,
                     r.entity,
                     r.naming_class.is_some(),
+                    false,
                     refs.subst_route_state(r),
                 );
             }
         }
     }
+
+    let member_owner_reachable = |class, found| {
+        let Some(mut owner) = direct_owner(found) else { return false };
+        while ast.is_anonymous_record(owner) {
+            let Some(parent) = direct_owner(owner) else { return false };
+            owner = parent;
+        }
+        let owner = ast.first(owner);
+        let mut pending = vec![class];
+        let mut visited = HashSet::new();
+        while let Some(c) = pending.pop() {
+            let c = ast.first(c);
+            if c == owner {
+                return true;
+            }
+            if visited.insert(c)
+                && let Some(def) = ast.definition(c)
+            {
+                pending.extend(
+                    ast.decls.bases(def, &ast.lists).filter_map(|b| ast.types.as_record(b.ty)),
+                );
+            }
+        }
+        false
+    };
 
     let mut check_row = |label: &str,
                          entity: Option<kiln_ast::DeclId>,
@@ -2468,15 +2508,30 @@ fn verify_routes_and_bringers_in(
             let anon_member = is_ns_anon_member(entity);
             // C1: ordinary paths can name non-member functions, namespaces
             // or namespace aliases, and namespace-scope anonymous-union members.
-            // Qualified paths can also name types, variables, or an overload
-            // set without a selection yet.
-            let qualified = routes.iter().any(|r| matches!(r.kind, RouteKind::Qualified { .. }));
+            // A using-directive can also bring in other namespace-scope names.
+            // Qualified namespace and member routes can also name types,
+            // variables, or an overload set without a selection yet.
+            let qualified = routes
+                .iter()
+                .any(|r| matches!(r.kind, RouteKind::Qualified { .. } | RouteKind::Member { .. }));
+            let ordinary_udir = how == RefLookup::Unqualified
+                && entity.and_then(enclosing_ns).is_some()
+                && routes.iter().all(|r| matches!(r.kind, RouteKind::Ordinary { .. }))
+                && routes
+                    .iter()
+                    .any(|r| matches!(r.kind, RouteKind::Ordinary { udir: Some(_), .. }));
             if (nonmember || namespace || anon_member) && routes.is_empty() {
                 bad.push(format!(
                     "{label}: C1 violated: non-member function, namespace, or anonymous-union member {entity:?} has empty complete routes"
                 ));
             }
-            if !nonmember && !namespace && !anon_member && !qualified && !routes.is_empty() {
+            if !nonmember
+                && !namespace
+                && !anon_member
+                && !qualified
+                && !ordinary_udir
+                && !routes.is_empty()
+            {
                 bad.push(format!(
                     "{label}: C1 violated: non-function, non-namespace {entity:?} ({how:?}) has routes {routes:?}"
                 ));
@@ -2569,6 +2624,17 @@ fn verify_routes_and_bringers_in(
                         bad.push(format!(
                             "{label}: C4 violated: Qualified {ns:?} path {:?} reaches {terminal:?} but found {:?} belongs to {found_owner:?}",
                             ast.qual_steps(rt),
+                            rt.found
+                        ));
+                    }
+                }
+                RouteKind::Member { class } => {
+                    if !kiln_ast::assoc::is_class_kind(ast.decls.get(class).kind())
+                        || ast.first(class) != class
+                        || !member_owner_reachable(class, rt.found)
+                    {
+                        bad.push(format!(
+                            "{label}: C4 violated: Member start {class:?} cannot reach the owner of {:?}",
                             rt.found
                         ));
                     }

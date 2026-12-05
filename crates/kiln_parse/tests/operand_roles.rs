@@ -12,6 +12,8 @@
 
 use std::sync::Arc;
 
+use kiln_ast::attr::{AttrKind, AttrNode};
+use kiln_ast::ids::RawId;
 use kiln_ast::roles::{
     ATTR_FLAGS, Field, Role, Words, attr_roles, expr_roles, stmt_roles, type_roles,
 };
@@ -236,6 +238,172 @@ fn every_word_fits_its_role() {
     let c = check(&ast);
     assert!(c.seen > 2000, "the source builds many nodes ({} words)", c.seen);
     assert!(c.bad.is_empty(), "{} words outside their roles:\n{}", c.bad.len(), c.bad.join("\n"));
+}
+
+/// WP-4558: semantic rejection leaves the written operands in the arena.
+#[test]
+fn rejected_parameter_index_operands_fit_their_roles() {
+    let sm = SourceManager::new();
+    let file = sm
+        .add_virtual(
+            "rejected.cpp",
+            "void release(int);\n\
+             void* c1() __attribute__((malloc(release)));\n\
+             void* c2() __attribute__((malloc(release, 1)));\n\
+             int print(int, ...) __attribute__((format(printf, 1, 2)));\n"
+                .to_owned(),
+        )
+        .unwrap();
+    let interner = Arc::new(Interner::new());
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+    let opts = ParseOptions { clang_compat: 22, ..ParseOptions::default() };
+    let ast = parse_tu(
+        &sm,
+        &interner,
+        file,
+        &engine,
+        Target::for_arch(Arch::X86_64),
+        &opts,
+        ConstexprLimits::default(),
+    )
+    .ast;
+    assert_eq!(engine.error_count(), 3);
+
+    let written: Vec<_> = (1..=ast.attrs.len())
+        .map(|i| ast.attrs.get(AttrId::new(u32::try_from(i).unwrap())))
+        .filter(|node| node.flags == AttrNode::WRITTEN_PARAMETER_INDICES)
+        .collect();
+    let [one, two, format] = written.as_slice() else {
+        panic!("expected three rejected written attributes, found {}", written.len());
+    };
+    assert_eq!(
+        (one.kind, two.kind, format.kind),
+        (AttrKind::MALLOC, AttrKind::MALLOC, AttrKind::FORMAT)
+    );
+    assert_ne!(one.a, 0);
+    assert_eq!(one.b, 0);
+    assert_ne!(two.a, 0);
+    let index = |raw| ast.exprs.int_value(ExprId::from_raw(raw).unwrap());
+    assert_eq!(index(two.b), Some(1));
+    let args = ast.lists.get(ListId::from_raw(format.b).unwrap());
+    assert_eq!(args.len(), 2);
+    assert_eq!((index(args[0]), index(args[1])), (Some(1), Some(2)));
+
+    let c = check(&ast);
+    assert!(c.bad.is_empty(), "{}", c.bad.join("\n"));
+}
+
+/// WP-4550: checked declaration attributes hold the consumed form, including
+/// on redeclarations, an instantiated declaration, and a system header.
+#[test]
+fn attached_parameter_index_flags_are_consumed() {
+    for clang_compat in [19, 22] {
+        let mut source = String::from(
+            r#"
+            #include "indices.h"
+            [[gnu::nonnull(2)]] void pointer(int*, int*);
+            void* size(unsigned, unsigned) __attribute__((alloc_size(1, 2)));
+            void* size(unsigned a, unsigned b) __attribute__((alloc_size(1, 2)));
+            template<class T> __attribute__((alloc_align(2))) void* alignment(T, T);
+            void* instantiate = alignment(1u, 8u);
+            int print(int, const char*, ...) __attribute__((format(printf, 2, 3)));
+            "#,
+        );
+        let mut expected = vec![
+            ("system_pointer", AttrKind::NONNULL, AttrNode::CHECKED, 1),
+            ("system_size", AttrKind::ALLOC_SIZE, AttrNode::CHECKED, 1),
+            ("system_alignment", AttrKind::ALLOC_ALIGN, AttrNode::CHECKED, 1),
+            ("system_print", AttrKind::FORMAT, AttrNode::CHECKED, 1),
+            ("system_allocate", AttrKind::MALLOC, AttrNode::CHECKED, 1),
+            ("pointer", AttrKind::NONNULL, AttrNode::CHECKED | AttrNode::GNU_SCOPED, 1),
+            ("size", AttrKind::ALLOC_SIZE, AttrNode::CHECKED, 2),
+            ("alignment", AttrKind::ALLOC_ALIGN, AttrNode::CHECKED, 2),
+            ("print", AttrKind::FORMAT, AttrNode::CHECKED, 1),
+        ];
+        let mut header = String::from(
+            "#pragma GCC system_header\n\
+             void system_pointer(int*, int*) __attribute__((nonnull(2)));\n\
+             void* system_size(unsigned, unsigned) __attribute__((alloc_size(1, 2)));\n\
+             void* system_alignment(unsigned, unsigned) __attribute__((alloc_align(2)));\n\
+             int system_print(int, const char*, ...) __attribute__((format(printf, 2, 3)));\n\
+             void* system_allocate() __attribute__((malloc));\n",
+        );
+        if clang_compat == 22 {
+            source.push_str(
+                "void release(void*); void* create() __attribute__((malloc(release, 1)));",
+            );
+            expected.push(("create", AttrKind::MALLOC, AttrNode::CHECKED, 1));
+            header.push_str(
+                "void system_release(void*);\n\
+                 void* system_create() __attribute__((malloc(system_release, 1)));\n",
+            );
+            expected.push(("system_create", AttrKind::MALLOC, AttrNode::CHECKED, 1));
+        }
+        let sm = SourceManager::new();
+        let file = sm.add_virtual("indices.cpp", source).unwrap();
+        let interner = Arc::new(Interner::new());
+        let sink = MemorySink::new();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+        let opts = ParseOptions { clang_compat, ..ParseOptions::default() };
+        let mut pp =
+            kiln_pp::Preprocessor::new(&sm, &engine, &interner, kiln_pp::PpOptions::new(opts.std));
+        pp.set_include_resolver(Box::new(
+            kiln_pp::MemoryResolver::new().with_header("indices.h", &header),
+        ));
+        pp.enter_main_file(file);
+        let (tu, _) = kiln_parse::parse_preprocessed(
+            pp,
+            Arc::clone(&interner),
+            &engine,
+            Target::for_arch(Arch::X86_64),
+            &opts,
+            ConstexprLimits::default(),
+        );
+        assert_eq!(engine.error_count(), 0, "clang {clang_compat}: {:?}", sink.diagnostics());
+        let ast = &tu.ast;
+        for (name, kind, flags, count) in expected {
+            let nodes: Vec<_> = ast
+                .decls
+                .ids()
+                .filter(|&d| {
+                    let decl = ast.decls.get(d);
+                    decl.kind().is_function()
+                        && decl.name().as_ident().is_some_and(|s| ast.symbols().as_str(s) == name)
+                })
+                .flat_map(|d| ast.lists.iter::<AttrId>(ast.attrs.of_decl(d)))
+                .map(|a| ast.attrs.get(a))
+                .filter(|a| a.kind == kind)
+                .collect();
+            assert_eq!(nodes.len(), count, "clang {clang_compat}: {name}");
+            for node in nodes {
+                assert_eq!(node.flags, flags, "clang {clang_compat}: {name}");
+                assert_eq!(sm.is_in_system_header(node.loc), name.starts_with("system_"));
+                assert_checked_index_operands(ast, node, name);
+            }
+        }
+    }
+}
+
+fn assert_checked_index_operands(ast: &Ast, node: &AttrNode, name: &str) {
+    let index = |raw| ast.exprs.int_value(ExprId::from_raw(raw).expect("index expression"));
+    match node.kind {
+        AttrKind::NONNULL => {
+            let args = ast.lists.get(ListId::from_raw(node.a).unwrap());
+            assert_eq!(args.len(), 1, "{name}");
+            assert_eq!(index(args[0]), Some(2), "{name}");
+        }
+        AttrKind::ALLOC_SIZE => {
+            assert_eq!((index(node.a), index(node.b)), (Some(1), Some(2)), "{name}");
+        }
+        AttrKind::ALLOC_ALIGN => {
+            assert_eq!((index(node.a), node.b), (Some(2), 0), "{name}");
+            let operand = ast.exprs.get(ExprId::from_raw(node.a).unwrap());
+            assert_ne!(operand.loc(), node.loc, "{name}: recheck preserves the operand location");
+        }
+        AttrKind::FORMAT => assert_eq!(node.b, 2 | 3 << 16, "{name}"),
+        AttrKind::MALLOC => assert_eq!((node.a, node.b), (0, 0), "{name}"),
+        _ => unreachable!(),
+    }
 }
 
 /// The same check over the `.cpp` files of `KILN_ROLES_DIR`.

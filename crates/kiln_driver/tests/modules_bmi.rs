@@ -4269,8 +4269,13 @@ fn assert_repro_decl_file_ranges(label: &str, dir: &Path, args: &[String]) {
             Err(FileRangeError::SpansFiles),
             "{label}: h has interior #include sa.h"
         );
+        let ns = find("N", DeclKind::Namespace);
+        // WP-4533: empty specifiers still mark their position in both
+        // the source and the imported namespace opening.
+        let ns_def = ast.namespace_def(ns).unwrap();
+        assert!(ns_def.has_attrs && ns_def.attrs_before_name && ns_def.attrs_after_name, "{label}");
         assert_eq!(
-            ast.decl_file_range(find("N", DeclKind::Namespace), sm),
+            ast.decl_file_range(ns, sm),
             Err(FileRangeError::SpansFiles),
             "{label}: N has interior #include sa.h"
         );
@@ -4317,7 +4322,7 @@ fn image_decl_file_range_preserves_interior_errors_and_ok_controls() {
                  export int h() {\n\
                  #include \"sa.h\"\n\
                  return 1; }\n\
-                 export namespace N {\n\
+                 export namespace [[]] N [[]] {\n\
                  #include \"sa.h\"\n\
                  int n_val = 1;\n\
                  }\n\

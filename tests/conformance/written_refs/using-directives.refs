@@ -7,8 +7,8 @@
 25:26-25:31  using-directive  'inner' -> outer::inner@13:11 q=25:19 in=using-directive@25:1 routes=qual(outer@12:11->outer::inner@13:11)
 26:17-26:27  using-directive  'short_name' -> short_name@20:11 in=using-directive@26:1 routes=ord(::->short_name@20:11)
 29:19-29:24  using-directive  'again' -> again@21:11 in=using-directive@29:3 routes=ord(::->again@21:11)
-30:10-30:15  expr  'value' -> outer::inner::value@14:5 in=read@28:5 udir=outer::inner@29:3
-30:18-30:27  expr  'versioned' -> outer::versioned@17:5 in=read@28:5 udir=outer@24:1
+30:10-30:15  expr  'value' -> outer::inner::value@14:5 in=read@28:5 udir=outer::inner@29:3 routes=ord(::,udir=outer::inner@25:1->outer::inner::value@14:5),ord(::,udir=outer::inner@26:1->outer::inner::value@14:5),ord(::,udir=outer::inner@29:3->outer::inner::value@14:5)
+30:18-30:27  expr  'versioned' -> outer::versioned@17:5 in=read@28:5 udir=outer@24:1 routes=ord(::,udir=outer@24:1,steps=udir:outer@24:1>inline:outer::v1@16:18->outer::versioned@17:5)
 35:17-35:22  using-directive  'outer' -> outer@12:11 in=using-directive@35:1 routes=ord(::->outer@12:11)
 39:17-39:28  nns  'from_global' -> from_global@22:11 in=using-directive@39:1 routes=ord(::->from_global@22:11)
 39:30-39:35  using-directive  'inner' -> outer::inner@13:11 q=39:17 in=using-directive@39:1 routes=qual(outer@12:11->outer::inner@13:11)

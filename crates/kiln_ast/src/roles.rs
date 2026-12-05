@@ -216,6 +216,25 @@ pub struct ExprRoles {
     /// The per-kind flags, bits 4-7 of `raw_bits` (bits 0-1 are the value
     /// category, 2-3 the object kind, for every kind).
     pub flags: &'static [Field],
+    /// Which bits of `raw_bits` carry semantics, spelling, or conditional ABI evidence.
+    pub flag_roles: ExprFlagRoles,
+}
+
+/// Masks for the expression header's flags. Unassigned bits are reserved.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct ExprFlagRoles {
+    /// Value category, object kind, and bits affecting operand interpretation,
+    /// semantic analysis or evaluation. Honor these when digesting semantics.
+    pub semantic: u8,
+    /// Source spelling or provenance. A digest of resolved expressions can
+    /// omit these after accounting for the binding and operands.
+    pub spelling_only: u8,
+    /// Evidence that must be normalized through an ABI query before hashing.
+    pub conditional_abi: u8,
+}
+
+impl ExprFlagRoles {
+    const COMMON: Self = Self { semantic: 0x0f, spelling_only: 0, conditional_abi: 0 };
 }
 
 /// The words of one statement kind (spec/ast.md §6). A statement's
@@ -312,7 +331,25 @@ const fn ty(kind: TypeKind, aux: Role, data: Role, words: &'static [Role]) -> Ty
     TypeRoles { kind, aux, data, words }
 }
 const fn ex(kind: ExprKind, a: Role, b: Role, aux: Role, flags: &'static [Field]) -> ExprRoles {
-    ExprRoles { kind, a, b, aux, flags }
+    ExprRoles { kind, a, b, aux, flags, flag_roles: ExprFlagRoles::COMMON }
+}
+const fn ex_classified(
+    kind: ExprKind,
+    a: Role,
+    b: Role,
+    aux: Role,
+    (flags, flag_roles): (&'static [Field], ExprFlagRoles),
+) -> ExprRoles {
+    ExprRoles { kind, a, b, aux, flags, flag_roles }
+}
+
+macro_rules! expr_flags {
+    ($($name:literal, $bit:literal, $class:ident);+ $(;)?) => {{
+        const FIELDS: &[Field] = &[$(bit($name, $bit)),+];
+        let mut roles = ExprFlagRoles::COMMON;
+        $(roles.$class |= 1 << $bit;)+
+        (FIELDS, roles)
+    }};
 }
 const fn st(kind: StmtKind, a: Role, b: Role, aux: Role) -> StmtRoles {
     StmtRoles { kind, a, b, aux }
@@ -461,7 +498,8 @@ const CONSTRUCT: Role = Role::Bits(&[
     bit("zeroing", 4),
     bit("immediate_escalating", 5),
 ]);
-const CONSTRUCT_FLAGS: &[Field] = &[bit("HAD_MULTIPLE_CANDIDATES", 6)];
+const CONSTRUCT_FLAGS: (&[Field], ExprFlagRoles) =
+    expr_flags!("HAD_MULTIPLE_CANDIDATES", 6, spelling_only);
 const COAWAIT_AUX: Role = Role::Bits(&[
     bit("implicit", 0),
     Field { name: "suspend", lo: 1, width: 2, role: &en("expr::SuspendKind", 2) },
@@ -472,7 +510,7 @@ const OP_OPERAND: Role = Role::Cond { when: ARG_IS_TYPE, then: &T, otherwise: &E
 pub static EXPR_ROLES: [ExprRoles; ExprKind::IntegerPackExpr as usize + 1] = {
     use ExprKind as X;
     [
-        ex(
+        ex_classified(
             X::IntegerLiteral,
             Role::Cond {
                 when: When::Flag(1 << 4),
@@ -481,7 +519,7 @@ pub static EXPR_ROLES: [ExprRoles; ExprKind::IntegerPackExpr as usize + 1] = {
             },
             Role::Cond { when: When::Flag(1 << 4), then: &Z, otherwise: &v("value bits 32..64") },
             en("expr::Radix", 3),
-            &[bit("WIDE", 4)],
+            expr_flags!("WIDE", 4, semantic),
         ),
         ex(X::FloatingLiteral, Role::ConstValue, Z, Z, &[]),
         ex(X::CharacterLiteral, v("code unit value"), Z, en("expr::CharKind", 4), &[]),
@@ -492,24 +530,28 @@ pub static EXPR_ROLES: [ExprRoles; ExprKind::IntegerPackExpr as usize + 1] = {
         ex(X::ImaginaryLiteral, E, Z, Z, &[]),
         ex(X::EmbedExpr, Z, Z, Z, &[]),
         ex(X::GNUNullExpr, Z, Z, Z, &[]),
-        ex(
+        ex_classified(
             X::DeclRefExpr,
             D,
             Role::Opt(&Role::Side("declref_extras: expr::DeclRefExtra")),
             NON_ODR,
-            &[
-                bit("NAMES_CLOSURE_COPY", 4),
-                bit("REFERS_TO_ENCLOSING", 5),
-                bit("HAD_MULTIPLE_CANDIDATES", 6),
-                bit("IMMEDIATE_ESCALATING", 7),
-            ],
+            expr_flags!(
+                "NAMES_CLOSURE_COPY", 4, semantic;
+                "REFERS_TO_ENCLOSING", 5, semantic;
+                "HAD_MULTIPLE_CANDIDATES", 6, spelling_only;
+                "IMMEDIATE_ESCALATING", 7, semantic;
+            ),
         ),
-        ex(
+        ex_classified(
             X::MemberExpr,
             E,
             D,
             NON_ODR,
-            &[bit("ARROW", 4), bit("SPLICED", 5), bit("HAD_MULTIPLE_CANDIDATES", 6)],
+            expr_flags!(
+                "ARROW", 4, semantic;
+                "SPLICED", 5, semantic;
+                "HAD_MULTIPLE_CANDIDATES", 6, spelling_only;
+            ),
         ),
         ex(X::CXXThisExpr, Z, Z, B, &[]),
         ex(X::PredefinedExpr, OE, OD, en("expr::PredefinedKind", 2), &[]),
@@ -524,10 +566,22 @@ pub static EXPR_ROLES: [ExprRoles; ExprKind::IntegerPackExpr as usize + 1] = {
             Role::Bits(&[bit("arrow", 0), bit("template", 1)]),
             &[],
         ),
-        ex(X::SubstNonTypeTemplateParmExpr, D, E, Z, &[bit("REFERENCE_PARAMETER", 4)]),
+        ex_classified(
+            X::SubstNonTypeTemplateParmExpr,
+            D,
+            E,
+            Z,
+            expr_flags!("REFERENCE_PARAMETER", 4, semantic),
+        ),
         ex(X::SubstNonTypeTemplateParmPackExpr, D, Role::ArgList, Z, &[]),
         ex(X::FunctionParmPackExpr, D, DL, Z, &[]),
-        ex(X::UnaryOperator, E, Z, en("expr::UnaryOp", 13), &[bit("CANNOT_OVERFLOW", 4)]),
+        ex_classified(
+            X::UnaryOperator,
+            E,
+            Z,
+            en("expr::UnaryOp", 13),
+            expr_flags!("CANNOT_OVERFLOW", 4, semantic),
+        ),
         ex(X::BinaryOperator, E, E, BINOP, &[]),
         ex(
             X::CompoundAssignOperator,
@@ -540,23 +594,35 @@ pub static EXPR_ROLES: [ExprRoles; ExprKind::IntegerPackExpr as usize + 1] = {
         ex(X::BinaryConditionalOperator, EL, Z, Z, &[]),
         ex(X::ArraySubscriptExpr, E, E, Z, &[]),
         ex(X::ParenExpr, E, L, Z, &[]),
-        ex(
+        ex_classified(
             X::CallExpr,
             E,
             EL,
             Z,
-            &[
-                bit("MEMBER_SYNTAX", 4),
-                bit("ADL", 5),
-                bit("ASSUME_IGNORED", 6),
-                bit("DEPENDENT_CALLEE_LOOKUP", 7),
-            ],
+            expr_flags!(
+                "MEMBER_SYNTAX", 4, spelling_only;
+                "ADL", 5, spelling_only;
+                "ASSUME_IGNORED", 6, semantic;
+                "DEPENDENT_CALLEE_LOOKUP", 7, conditional_abi;
+            ),
         ),
         ex(X::CXXMemberCallExpr, E, EL, Z, &[]),
-        ex(X::CXXOperatorCallExpr, E, EL, en("names::OverloadedOperator", 44), &[bit("ADL", 5)]),
+        ex_classified(
+            X::CXXOperatorCallExpr,
+            E,
+            EL,
+            en("names::OverloadedOperator", 44),
+            expr_flags!("ADL", 5, spelling_only),
+        ),
         ex(X::CXXRewrittenBinaryOperator, E, EL, BINOP, &[]),
         ex(X::ParenListExpr, EL, Z, Z, &[]),
-        ex(X::ImplicitCastExpr, E, PATH, CAST, &[bit("PART_OF_EXPLICIT_CAST", 4)]),
+        ex_classified(
+            X::ImplicitCastExpr,
+            E,
+            PATH,
+            CAST,
+            expr_flags!("PART_OF_EXPLICIT_CAST", 4, semantic),
+        ),
         ex(X::CStyleCastExpr, E, PATH, CAST, CAST_FLAGS),
         ex(X::CXXFunctionalCastExpr, E, PATH, CAST, CAST_FLAGS),
         ex(X::CXXStaticCastExpr, E, PATH, CAST, CAST_FLAGS),
@@ -564,11 +630,17 @@ pub static EXPR_ROLES: [ExprRoles; ExprKind::IntegerPackExpr as usize + 1] = {
         ex(X::CXXReinterpretCastExpr, E, PATH, CAST, CAST_FLAGS),
         ex(X::CXXDynamicCastExpr, E, PATH, CAST, CAST_FLAGS),
         ex(X::BuiltinBitCastExpr, E, PATH, CAST, CAST_FLAGS),
-        ex(X::InitListExpr, EL, Role::Side("init_lists: expr::InitListExtra"), Z, &[]),
+        ex_classified(
+            X::InitListExpr,
+            EL,
+            Role::Side("init_lists: expr::InitListExtra"),
+            Z,
+            expr_flags!("DESIGNATED", 4, conditional_abi),
+        ),
         ex(X::ImplicitValueInitExpr, Z, Z, Z, &[]),
         ex(X::DesignatedInitExpr, E, Z, Z, &[]),
-        ex(X::CXXConstructExpr, D, EL, CONSTRUCT, CONSTRUCT_FLAGS),
-        ex(X::CXXTemporaryObjectExpr, D, EL, CONSTRUCT, CONSTRUCT_FLAGS),
+        ex_classified(X::CXXConstructExpr, D, EL, CONSTRUCT, CONSTRUCT_FLAGS),
+        ex_classified(X::CXXTemporaryObjectExpr, D, EL, CONSTRUCT, CONSTRUCT_FLAGS),
         ex(
             X::CXXInheritedCtorInitExpr,
             D,
@@ -608,19 +680,23 @@ pub static EXPR_ROLES: [ExprRoles; ExprKind::IntegerPackExpr as usize + 1] = {
         ex(X::CXXBindTemporaryExpr, E, D, Z, &[]),
         ex(X::ExprWithCleanups, E, Z, B, &[]),
         ex(X::OpaqueValueExpr, OE, Z, Z, &[]),
-        ex(
+        ex_classified(
             X::CXXNewExpr,
             Role::Side("news: expr::NewExtra"),
             Z,
             en("expr::NewInitStyle", 2),
-            &[bit("GLOBAL", 4), bit("ARRAY_FORM", 5), bit("PASS_ALIGN", 6)],
+            expr_flags!("GLOBAL", 4, semantic; "ARRAY_FORM", 5, semantic; "PASS_ALIGN", 6, semantic),
         ),
-        ex(
+        ex_classified(
             X::CXXDeleteExpr,
             E,
             OD,
             Role::Bits(&[bit("sized", 0), bit("aligned", 1)]),
-            &[bit("GLOBAL", 4), bit("ARRAY_FORM", 5), bit("ARRAY_AS_WRITTEN", 6)],
+            expr_flags!(
+                "GLOBAL", 4, semantic;
+                "ARRAY_FORM", 5, semantic;
+                "ARRAY_AS_WRITTEN", 6, semantic;
+            ),
         ),
         ex(
             X::CXXPseudoDestructorExpr,
@@ -631,13 +707,13 @@ pub static EXPR_ROLES: [ExprRoles; ExprKind::IntegerPackExpr as usize + 1] = {
         ),
         ex(X::CXXThrowExpr, OE, Z, Z, &[]),
         ex(X::CXXNoexceptExpr, E, B, Z, &[]),
-        ex(X::CXXTypeidExpr, OP_OPERAND, Z, B, &[bit("ARG_IS_TYPE", 4)]),
-        ex(
+        ex_classified(X::CXXTypeidExpr, OP_OPERAND, Z, B, expr_flags!("ARG_IS_TYPE", 4, semantic)),
+        ex_classified(
             X::UnaryExprOrTypeTraitExpr,
             OP_OPERAND,
             Z,
             en("expr::TraitKind", 4),
-            &[bit("ARG_IS_TYPE", 4)],
+            expr_flags!("ARG_IS_TYPE", 4, semantic),
         ),
         ex(
             X::TypeTraitExpr,
@@ -690,7 +766,13 @@ pub static EXPR_ROLES: [ExprRoles; ExprKind::IntegerPackExpr as usize + 1] = {
             &[],
         ),
         ex(X::ConvertVectorExpr, E, Z, Z, &[]),
-        ex(X::ExtVectorElementExpr, E, Role::Symbol, Z, &[bit("ARROW", 4)]),
+        ex_classified(
+            X::ExtVectorElementExpr,
+            E,
+            Role::Symbol,
+            Z,
+            expr_flags!("ARROW", 4, semantic),
+        ),
         ex(
             X::CXXReflectExpr,
             Role::Cond {
@@ -712,12 +794,12 @@ pub static EXPR_ROLES: [ExprRoles; ExprKind::IntegerPackExpr as usize + 1] = {
             &[],
         ),
         ex(X::PseudoObjectExpr, EL, v("index of the result among the semantic forms"), Z, &[]),
-        ex(
+        ex_classified(
             X::GenericSelectionExpr,
             Role::List(&v("control, its loc, then (type or 0, loc, expr) per association")),
             OE,
             Z,
-            &[bit("ARG_IS_TYPE", 4)],
+            expr_flags!("ARG_IS_TYPE", 4, semantic),
         ),
         ex(X::IntegerPackExpr, E, Z, Z, &[]),
     ]
@@ -782,6 +864,7 @@ pub const ATTR_FLAGS: &[Field] =
     &[bit("IMPLICIT", 0), bit("inherited", 1), bit("GNU_SCOPED", 3), bit("CHECKED", 6)];
 
 const CHECKED: When = When::Flag(AttrNode::CHECKED);
+const WRITTEN_INDICES: When = When::Flag(AttrNode::WRITTEN_PARAMETER_INDICES);
 /// Before the checks: the raw `ExprId` of the first argument as written
 /// (0: none), `b` the argument count.
 const ARG0: Role = Role::Opt(&Role::Expr);
@@ -799,7 +882,9 @@ const VIS_B: Role = Role::Cond {
 };
 const TYPE_VIS_B: Role = Role::Cond { when: VIS_UNCHECKED, then: &VIS_ARG, otherwise: &Z };
 const MSG: Role = Role::Opt(&Role::Expr);
-/// Every attribute kind, by number.
+/// Every attribute kind, by number. On index-taking attributes,
+/// `WRITTEN_PARAMETER_INDICES` (bit 5) is consumed when the written
+/// operands become normalized indices.
 pub static ATTR_ROLES: &[AttrRoles] = {
     use AttrKind as K;
     &[
@@ -833,7 +918,11 @@ pub static ATTR_ROLES: &[AttrRoles] = {
         atf(
             K::FORMAT,
             v("archetype (0 printf)"),
-            v("F | A << 16, one-based argument indices"),
+            Role::Cond {
+                when: WRITTEN_INDICES,
+                then: &Role::List(&OE),
+                otherwise: &v("F | A << 16, one-based argument indices"),
+            },
             &[bit("WRITTEN_PARAMETER_INDICES", 5)],
         ),
         at(K::CONST, Z, Z),
@@ -879,7 +968,12 @@ pub static ATTR_ROLES: &[AttrRoles] = {
         at(K::ASM_LABEL, Role::StringLit, Z),
         at(K::BUILTIN, Role::Builtin, Z),
         at(K::EXT_VECTOR_TYPE, E, Z),
-        at(K::MALLOC, Z, Z),
+        atf(
+            K::MALLOC,
+            Role::Cond { when: WRITTEN_INDICES, then: &OE, otherwise: &Z },
+            Role::Cond { when: WRITTEN_INDICES, then: &OE, otherwise: &Z },
+            &[bit("WRITTEN_PARAMETER_INDICES", 5)],
+        ),
         // `IntegerLiteral`s: the one-based parameter indices.
         atf(K::ALLOC_SIZE, E, OE, &[bit("WRITTEN_PARAMETER_INDICES", 5)]),
         atf(K::ALLOC_ALIGN, E, Z, &[bit("WRITTEN_PARAMETER_INDICES", 5)]),
@@ -1267,6 +1361,25 @@ mod tests {
             assert_eq!(r.words.len(), n, "{:?}: the payload words", r.kind);
             assert_eq!(matches!(r.data, PAIR | TRIPLE), n != 0, "{:?}: data", r.kind);
         }
+    }
+
+    #[test]
+    fn expression_flag_roles_cover_each_declared_bit_once() {
+        for row in &EXPR_ROLES {
+            let known = row.flags.iter().fold(0x0fu8, |mask, flag| mask | flag.mask() as u8);
+            let ExprFlagRoles { semantic, spelling_only, conditional_abi } = row.flag_roles;
+            assert_eq!(semantic | spelling_only | conditional_abi, known, "{:?}", row.kind);
+            assert_eq!(semantic & spelling_only, 0, "{:?}", row.kind);
+            assert_eq!((semantic | spelling_only) & conditional_abi, 0, "{:?}", row.kind);
+        }
+        let call = expr_roles(ExprKind::CallExpr).flag_roles;
+        assert_eq!(call.semantic, 0x4f);
+        assert_eq!(call.spelling_only, 0x30);
+        assert_eq!(call.conditional_abi, 0x80);
+        let init_list = expr_roles(ExprKind::InitListExpr).flag_roles;
+        assert_eq!(init_list.semantic, 0x0f);
+        assert_eq!(init_list.spelling_only, 0);
+        assert_eq!(init_list.conditional_abi, 0x10);
     }
 
     #[test]

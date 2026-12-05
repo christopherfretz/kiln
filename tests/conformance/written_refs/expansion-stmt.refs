@@ -62,8 +62,8 @@
 49:41-49:42  type  'B' -> ns::B@16:8 q=49:37 in=ex_hetero@43:5 routes=qual(ns@10:11->ns::B@16:8)
 50:23-50:24  expr  'x' -> x@49:22 in=y@50:29
 50:27-50:28  type  'T' -> (dependent) q=specifier:50:14 in=y@50:29
-50:27-50:28  type  'T' -> ns::A::T@12:9 spec=ex_hetero@43:5
-50:27-50:28  type  'T' -> ns::B::T@17:9 spec=ex_hetero@43:5
+50:27-50:28  type  'T' -> ns::A::T@12:9 spec=ex_hetero@43:5 routes=member(ns::A@11:8->ns::A::T@12:9)
+50:27-50:28  type  'T' -> ns::B::T@17:9 spec=ex_hetero@43:5 routes=member(ns::B@16:8->ns::B::T@17:9)
 50:33-50:34  expr  'x' -> x@49:22 in=y@50:29
 50:35-50:36  member  'v' -> (dependent) in=y@50:29
 50:35-50:36  member  'v' -> ns::A::v@13:7 spec=ex_hetero@43:5

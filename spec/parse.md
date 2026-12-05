@@ -2492,6 +2492,34 @@ for `^^`, §5 for splices).
     `tests/conformance/stmt.goto/computed-goto-*.cpp`.
 
 ### 6.2 Attributes (`attr.rs`)
+
+**Attributes after a namespace name (WP-4533).** A named, single-component
+namespace definition accepts a `[[...]]` specifier after its name. The
+specifier reaches the same namespace subject checks as one before the
+name, including the use-site warning for `deprecated`. The first
+post-name `[[` gets `an attribute list cannot appear here` under
+`-Wpedantic`, using clang 22's diagnostic wording. Both compatibility
+levels accept the spelling by default, following clang 19's acceptance.
+GNU attribute specifiers keep their existing placement rules. The
+opening records the attribute placement (spec/ast.md §19.4).
+A post-name `alignas` retains the hard placement error in clang 22
+compatibility and the namespace subject diagnostic in clang 19 compatibility.
+On an alias, post-name `[[...]]` gets a hard error at the specifier in both
+modes. Clang 19 compatibility uses `attributes cannot be specified on namespace
+alias`, and clang 22 compatibility uses `an attribute list cannot appear here`.
+The parser consumes the attributes and still parses the alias target.
+
+After `namespace` and before an alias name, both compatibility levels
+diagnose `attributes cannot be specified on namespace alias` at the start of
+the attribute sequence (WP-4551). An empty sequence such as `[[]]` or one
+containing unknown attributes also gets this error. The parser drops the
+alias attributes, suppresses their unknown-attribute warnings, and parses
+the alias target at namespace or block scope. Namespace definitions still
+report unknown attributes.
+With clang 19 compatibility and attributes in both positions, before and
+after the alias name, the only error is the one at the attributes after
+the name.
+
 - **Syntax:** `[[ ]]` (with `using ns:`), `alignas(…)`, and GNU
   `__attribute__((…))` are all collected as scope, name and arguments.
 - **Attribute scopes** (WP-889/WP-891; clang

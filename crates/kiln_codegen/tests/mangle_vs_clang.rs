@@ -1187,6 +1187,35 @@ fn enum_lambda_and_injected_class_match_clang_19_and_22() {
     mangling_matches_both_oracles("enum_lambda_injected_class.cpp", 10);
 }
 
+/// WP-4552: nested designators and explicitly braced subobjects have
+/// distinct encodings. Array designators mangle their written indices.
+#[test]
+fn designated_initializers_match_clang_19_and_22() {
+    let src = include_str!("../../../tests/mangle/designated_initializers.cpp");
+    let expected = BTreeSet::from([
+        "_Z12braced_valueIiEDTcmtl4Wrapdi1ailLi3EEEtlT_EES1_",
+        "_Z15dependent_indexILi1EiEDTcmtl5ArrayildxT_Li3EEEtlT0_EES1_",
+        "_Z15dependent_rangeILi1ELi2EiEDTcmtl5ArrayildXT_T0_Li3EEEtlT1_EES1_",
+        "_Z5fieldIiEDTcmtl4Pairdi1yLi3EEtlT_EES1_",
+        "_Z5indexIiEDTcmtl5ArrayildxLi1ELi3EEEtlT_EES1_",
+        "_Z5rangeIiEDTcmtl5ArrayildXLi1ELi2ELi3EEEtlT_EES1_",
+        "_Z6bracedIiEDTcmtl4Wrapdi1aildi1yLi3EEEtlT_EES1_",
+        "_Z6directIiEDTcmtl4Pairdi1xilLi3EEEtlT_EES1_",
+        "_Z6dottedIiEDTcmtl4Wrapdi1adi1yLi3EEtlT_EES1_",
+    ]);
+    for &(_, arch) in TRIPLES {
+        for compat in [19, 22] {
+            let symbols = kiln_emitted_names(src, arch, compat).expect("kiln compile");
+            assert_eq!(
+                symbols.iter().map(String::as_str).collect::<BTreeSet<_>>(),
+                expected,
+                "{arch:?} compat {compat}",
+            );
+        }
+    }
+    mangling_matches_both_oracles("designated_initializers.cpp", expected.len());
+}
+
 /// WP-4405, [expr.prim.lambda.closure]: local enums and the enclosing
 /// inline function share a numbering stream at both compatibility levels.
 #[test]
