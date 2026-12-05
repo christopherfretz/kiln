@@ -56,6 +56,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   constraint now keep separate friends for each class instantiation,
   preventing false redefinition errors and preserving their mangled names.
 
+### Fixed (WP-4572)
+
+- Diagnose a non-static member function named without an object before
+  checking operator operands or function arguments. Bare overload sets
+  of non-static members get the same diagnostic.
+
 ### Fixed (WP-4549)
 
 - Diagnose non-static member functions used without an object in

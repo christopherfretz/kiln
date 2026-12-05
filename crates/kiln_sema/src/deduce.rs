@@ -208,14 +208,11 @@ impl Sema<'_, '_> {
     /// `e` was parsed as an unevaluated operand.
     pub fn act_on_decltype(&mut self, e: ExprId, _loc: Loc, _rparen: Loc) -> Option<QualType> {
         let e = self.resolve_single_overload_candidate(e);
-        if self.is_err_expr(e) || self.check_overload_use(e) {
-            return None;
-        }
         // `decltype(C::f)` of a non-static member function: the operand is
         // a full-expression ([intro.execution]/5) naming the member without
         // an object ([expr.prim.id.general]/4), diagnosed here so that a
         // substitution fails in its SFINAE context ([temp.deduct.general]/8).
-        if self.reject_objectless_method(e) {
+        if self.is_err_expr(e) || self.reject_objectless_method(e) || self.check_overload_use(e) {
             return None;
         }
         // A bound member function or builtin function operand can only be
