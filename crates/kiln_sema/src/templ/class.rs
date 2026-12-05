@@ -677,25 +677,45 @@ impl Sema<'_, '_> {
         // WP-3860).
         let saved_dep = self.enter_dependent_subst_frame(dependent);
         let memo = self.begin_alias_written_memo(tmpl);
-        let r = self.in_inst_context(subst_ctx, |s| {
-            s.access_ctx = access_ctx;
-            let mut sub = Substituter::new(s, &args);
-            sub.written_locs = false;
-            sub.map_contexts(&pairs);
-            // The aliased type is written after the `using`: each of its
-            // dependent names is its own occurrence there (spec/ast.md
-            // §18.9.4), though diagnostics point at the `using`.
-            let scope =
-                written::WrittenScope { anchor: at, ..written::WrittenScope::after(written_at) };
-            sub.with_written_scope(scope, |sub| sub.ty(u, at))
-        });
+        let substitute = |s: &mut Self, args: &MultiLevelArgs| {
+            s.in_inst_context(subst_ctx, |s| {
+                s.access_ctx = access_ctx;
+                let mut sub = Substituter::new(s, args);
+                sub.written_locs = false;
+                sub.map_contexts(&pairs);
+                // The aliased type is written after the `using`: each of its
+                // dependent names is its own occurrence there (§18.9.4).
+                let scope = written::WrittenScope {
+                    anchor: at,
+                    ..written::WrittenScope::after(written_at)
+                };
+                sub.with_written_scope(scope, |sub| sub.ty(u, at))
+            })
+        };
+        let r = substitute(self, &args);
         let facts = self.finish_alias_written_memo(memo);
         self.templ.dependent_subst_frame = saved_dep;
+        let cacheable = self.access_checks == checks
+            && self.sfinae_errors() == trapped
+            && self.ast.exprs.lambdas.len() == lambdas;
         if let Some(k) = alias_key {
-            if let Ok(u) = r {
-                self.key_scope_set_root(k, &[kiln_ast::written_refs::RootSlot::ty(u)]);
+            let mut complete = r.is_ok();
+            if let Ok(u) = r
+                && self.key_scope_records(k)
+            {
+                let root = if subst_args == conv.canonical {
+                    Some(u)
+                } else {
+                    let _ = args.levels.pop();
+                    args.push(conv.canonical, tmpl, LevelMode::Substitute);
+                    self.replay_alias_key_root(|s| substitute(s, &args))
+                };
+                if let Some(root) = root {
+                    self.key_scope_set_root(k, &[kiln_ast::written_refs::RootSlot::ty(root)]);
+                }
+                complete = root.is_some();
             }
-            let _ = self.key_scope_close(k, r.is_ok());
+            let _ = self.key_scope_close(k, complete);
         }
         self.pop_inst_frame();
         let Ok(u) = r else {
@@ -709,16 +729,42 @@ impl Sema<'_, '_> {
         // `decltype`) is redone too, so every use fails
         // ([temp.deduct.general]/8). One that created a lambda produces a
         // fresh closure type at each use ([expr.prim.lambda.closure]/1).
-        if self.access_checks == checks
-            && self.sfinae_errors() == trapped
-            && self.ast.exprs.lambdas.len() == lambdas
-        {
+        if cacheable && !self.key_scopes.replaying_alias_root {
             let _ = self.inst.alias_cache.insert(key, u);
             if let Some(facts) = facts {
                 self.written_memos.rhs.insert(key, facts);
             }
         }
         Ok(self.alias_spec_type(name, list, u, conv, dependent))
+    }
+
+    /// Builds the keyed type with canonical arguments, preserving the
+    /// type-id's own sugar and expression nodes. The ordinary run supplies
+    /// the written lookups and cache entries. A root-only closure keeps its
+    /// nodes but does not advance numbering for the ordinary run.
+    fn replay_alias_key_root(
+        &mut self,
+        substitute: impl FnOnce(&mut Self) -> SubstResult<QualType>,
+    ) -> Option<QualType> {
+        let capture = self.open_capture(true);
+        let failures = self.failures.get();
+        let access_checks = self.access_checks;
+        let numbering = self.lambda_mangle.begin_probe();
+        self.key_scope_suspend();
+        let pattern_nodes = self.ast.written_refs.set_pattern_nodes(false);
+        self.ast.written_refs.set_on(false);
+        self.key_scopes.replaying_alias_root = true;
+        let result = substitute(self);
+        self.key_scopes.replaying_alias_root = false;
+        self.ast.written_refs.set_on(true);
+        self.ast.written_refs.set_pattern_nodes(pattern_nodes);
+        self.key_scope_resume();
+        self.lambda_mangle.end_probe(numbering, true);
+        self.access_checks = access_checks;
+        self.failures.set(failures);
+        let held = self.close_capture(capture);
+        self.refile_stash(held.serial, true);
+        if held.has_error() { None } else { result.ok() }
     }
 
     fn note_completed_written_alias(

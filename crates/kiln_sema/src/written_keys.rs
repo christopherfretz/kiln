@@ -150,6 +150,9 @@ pub(crate) struct KeyScopes {
     /// records re-run is the unit's own, whose key the image carries, so
     /// a scope opened meanwhile commits nothing.
     pub(crate) image_builds: u32,
+    /// Building an alias root for tooling. Nested aliases can read their
+    /// ordinary cache entries but skip writes without lookup records.
+    pub(crate) replaying_alias_root: bool,
     /// Successful concrete alias substitutions observed by the verifier.
     /// Absent unless written-reference verification was requested.
     pub(crate) completed_aliases: Option<kiln_source::fx::FxHashSet<SubstDelegation>>,
@@ -177,6 +180,7 @@ impl KeyScopes {
             && self.partial_misses.is_empty()
             && self.current_instantiation_rebuild.is_none()
             && self.image_builds == 0
+            && !self.replaying_alias_root
     }
 
     /// The scopes below this index are silenced by a suspension.
@@ -1656,6 +1660,8 @@ mod tests {
             }
             s.key_scope_delegate(SubstKind::Alias, t, a0, 0); // linked!
             s.key_scope_delegate(SubstKind::Alias, t, a1, 0); // unlinked!
+            s.key_scope_delegate(SubstKind::Alias, t, a0, 0); // repeated!
+            s.key_scope_delegate(SubstKind::Alias, t, a1, 0);
             s.note_key_scope_miss(); // +1 miss
             let k = s.key_scope_close(id, true).unwrap();
             s.pop_inst_frame();
