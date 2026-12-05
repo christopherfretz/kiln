@@ -1413,9 +1413,7 @@ impl Sema<'_, '_> {
         if self.inst.stack.is_empty() {
             self.check_friend_default_args(f, d, def);
         }
-        if let Some(r) = d.trailing_requires {
-            self.act_on_trailing_requires(f, r);
-        }
+        self.act_on_written_trailing_requires(f, d);
         let mut attrs = ds.attrs.clone();
         attrs.extend(d.attrs.iter().copied());
         // clang `ProcessDeclAttributes` -> `AddPragmaAttributes`: a friend

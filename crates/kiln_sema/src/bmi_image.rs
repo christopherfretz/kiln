@@ -133,7 +133,9 @@ use locs::{FileRec, LocTable, SlocRec};
 /// Version 152 (WP-4548) carries explicitly defaulted declarator ends.
 /// Version 153 (WP-4626) requires classification of deferred type member
 /// lookup in written-reference patterns.
-pub(crate) const IMAGE_VERSION: u32 = 153;
+/// Version 154 (WP-4529) requires Satisfaction accounts to include constraint
+/// entries that would have been dependent with unknown enclosing arguments.
+pub(crate) const IMAGE_VERSION: u32 = 154;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
