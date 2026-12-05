@@ -724,9 +724,10 @@ fn instantiation_context(
         return Ok(None);
     }
     let sm = session.sm;
-    let occurrence = ast.decl_extents.rows_of(decl).find(|extent| {
-        contains(sm, Span::new(extent.full.lo, extent.name.hi), at)
-    });
+    let occurrence = ast
+        .decl_extents
+        .rows_of(decl)
+        .find(|extent| contains(sm, Span::new(extent.full.lo, extent.name.hi), at));
     let Some(extent) = occurrence else { return Ok(None) };
     let is_instantiation = ast.explicit_inst_qualifiers(decl).any(|(directive, _)| {
         contains(sm, Span::new(extent.full.lo, extent.name.lo), sm.expansion_loc(directive))
