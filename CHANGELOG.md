@@ -8,6 +8,11 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4586)
+
+- Keep deeply nested array types linear in template substitution,
+  new-expressions, mangling, and debug LLVM sizedness checks.
+
 ### Fixed (WP-4542)
 
 - Build multidimensional array declarators in time proportional to their

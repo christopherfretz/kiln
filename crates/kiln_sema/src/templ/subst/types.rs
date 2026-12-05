@@ -333,12 +333,22 @@ impl Substituter<'_, '_, '_> {
         Err(SubstFail)
     }
 
+    /// A bound can substitute types of its own. Keep the element's
+    /// array run for building the dimension that contains the bound.
+    fn substituted_array_bound(&mut self, bound: ExprId) -> SubstResult<ExprId> {
+        let dimensions = self.array_dimensions;
+        let bound = self.expr(bound);
+        self.array_dimensions = dimensions;
+        bound
+    }
+
     fn chunk(&mut self, base: QualType, chunk: Chunk, loc: Loc) -> SubstResult<QualType> {
         let mut d = Declarator::new(DeclaratorContext::TypeName, loc);
         d.site = crate::declspec::DeclSite::Subst;
         d.name = self.declarator_name;
         d.chunks.push(chunk);
-        let t = self.sema.type_for_declarator_at(base, loc, &d);
+        let t =
+            self.sema.type_for_declarator_in_array_run(base, loc, &d, &mut self.array_dimensions);
         if self.sema.is_error_type(t) { Err(SubstFail) } else { Ok(t) }
     }
 
@@ -458,13 +468,17 @@ impl Substituter<'_, '_, '_> {
                 let e = self.ty(a.elem, loc)?;
                 // The written innermost `[` ([`Self::chunk_loc`]).
                 let at = self.chunk_loc.take().unwrap_or(loc);
+                let dimensions = self
+                    .array_dimensions
+                    .filter(|&(array, _)| array == e)
+                    .map(|(_, dimensions)| dimensions);
                 // An instantiation-dependent bound kept on the type
                 // (WP-2720): substituted and checked again, so an
                 // ill-formed bound is a deduction failure
                 // ([temp.deduct.general]/7) or an error in an
                 // instantiation; its value is the original's.
                 if let Some(s) = self.sema.ast.types.inst_bound(&a) {
-                    let s = self.expr(s)?;
+                    let s = self.substituted_array_bound(s)?;
                     return self.chunk(e, Chunk::Array { size: Some(s), loc: at }, loc);
                 }
                 // [temp.deduct]/11.1: the element checks of a bound
@@ -490,12 +504,16 @@ impl Substituter<'_, '_, '_> {
                 // canonical type: an aligned typedef as the argument is
                 // not checked, as in clang and GCC.
                 let canon = self.sema.ast.types.canonical(e);
-                if self.sema.check_array_element_alignment(canon, at) {
+                let canonical_dimensions = dimensions.map(|mut d| {
+                    d.element = self.sema.ast.types.canonical(d.element);
+                    d
+                });
+                if self.sema.check_declarator_array_alignment(canon, at, canonical_dimensions) {
                     return Err(SubstFail);
                 }
                 // clang `BuildArrayType`: the substituted element may
                 // make the array exceed the maximum object size.
-                if self.sema.array_too_large(a.size, e) {
+                if self.sema.declarator_array_too_large(a.size, e, dimensions) {
                     let msg = self
                         .sema
                         .diag(DiagId::sema_array_too_large, at)
@@ -507,7 +525,13 @@ impl Substituter<'_, '_, '_> {
                 // kept as it is: the instantiation's type holds the
                 // pattern's expression (spec/types.md §7.2 "Written
                 // bounds", WP-3015).
-                Ok(self.sema.ast.types.constant_array(e, a.size, a.size_expr))
+                let array = self.sema.ast.types.constant_array(e, a.size, a.size_expr);
+                let dimensions = dimensions.map_or_else(
+                    || crate::layout::ArrayDimensions::new(e, a.size),
+                    |d| d.with_outer(a.size),
+                );
+                self.array_dimensions = Some((array, dimensions));
+                Ok(array)
             }
             TypeView::IncompleteArray(elem) => {
                 let e = self.ty(elem, loc)?;
@@ -517,7 +541,7 @@ impl Substituter<'_, '_, '_> {
             TypeView::VariableArray { elem, size } => {
                 let e = self.ty(elem, loc)?;
                 let at = self.chunk_loc.take().unwrap_or(loc);
-                let s = self.expr(size)?;
+                let s = self.substituted_array_bound(size)?;
                 self.chunk(e, Chunk::Array { size: Some(s), loc: at }, loc)
             }
             TypeView::DependentSizedArray { elem, size } => {
@@ -531,7 +555,7 @@ impl Substituter<'_, '_, '_> {
                 };
                 let e = self.ty(elem, loc)?;
                 let at = self.chunk_loc.take().unwrap_or(loc);
-                let s = self.expr(s)?;
+                let s = self.substituted_array_bound(s)?;
                 self.chunk(e, Chunk::Array { size: Some(s), loc: at }, loc)
             }
             TypeView::Function(p) => {

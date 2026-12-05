@@ -491,33 +491,36 @@ impl Sema<'_, '_> {
             }
         }
         // The later bounds, outermost last.
+        let mut dimensions: Option<crate::layout::ArrayDimensions> = None;
         for (k, &(n, at)) in later.iter().enumerate().rev() {
             let bracket = arrays.get(k + 1).map_or(at, |a| a.1);
-            elem = match n {
-                Some(n) => {
-                    if self.array_too_large(n, elem) {
-                        let msg = self
-                            .diag(DiagId::sema_array_too_large, at)
-                            .arg(self.element_count_text(n));
-                        self.emit(msg);
-                        return self.recover_err(&kids, loc);
-                    }
-                    if self.check_array_element_alignment(elem, bracket) {
-                        return self.recover_err(&kids, loc);
-                    }
-                    // The bound as written (spec/types.md §7.2 "Written
-                    // bounds", WP-3015).
-                    let w =
-                        arrays.get(k + 1).and_then(|a| a.0).map(|e| self.written_array_bound(e));
-                    self.ast.types.constant_array(elem, n, w)
+            elem = if let Some(n) = n {
+                if self.declarator_array_too_large(n, elem, dimensions) {
+                    let msg =
+                        self.diag(DiagId::sema_array_too_large, at).arg(self.element_count_text(n));
+                    self.emit(msg);
+                    return self.recover_err(&kids, loc);
                 }
-                None => self.ast.types.incomplete_array(elem),
+                if self.check_declarator_array_alignment(elem, bracket, dimensions) {
+                    return self.recover_err(&kids, loc);
+                }
+                // The bound as written (spec/types.md §7.2 "Written
+                // bounds", WP-3015).
+                let w = arrays.get(k + 1).and_then(|a| a.0).map(|e| self.written_array_bound(e));
+                dimensions = Some(dimensions.map_or_else(
+                    || crate::layout::ArrayDimensions::new(elem, n),
+                    |d| d.with_outer(n),
+                ));
+                self.ast.types.constant_array(elem, n, w)
+            } else {
+                dimensions = None;
+                self.ast.types.incomplete_array(elem)
             };
         }
         // The first bound of `new T[n]` (WP-1595, clang `BuildCXXNew`'s
         // `BuildArrayType` of the allocated type); clang reports it at
         // the type-id.
-        if !arrays.is_empty() && self.check_array_element_alignment(elem, tid.loc) {
+        if !arrays.is_empty() && self.check_declarator_array_alignment(elem, tid.loc, dimensions) {
             return self.recover_err(&kids, loc);
         }
         if self.new_array_args_rejected(

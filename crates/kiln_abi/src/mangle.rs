@@ -393,7 +393,7 @@ fn is_unnumbered_closure(ast: &Ast, r: DeclId) -> bool {
 }
 
 /// A substitution candidate ([abi:mangling.compression]).
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Sub {
     /// Lvalue reference introduced by the cast selecting a repeated base
     /// in GCC's frozen subobject expression. The referent includes its cv.
@@ -416,8 +416,8 @@ enum Sub {
     Module(u32),
     /// The injected-class-name of a class template pattern in Clang 19 mode.
     Injected(DeclId),
-    /// A canonical `ConstantArray` type (`dims`, innermost element `QualType`),
-    /// by index into `Mangler::const_arrays`, so `int[2]` and cv-stripped
+    /// A canonical `ConstantArray` type interned by bound and element key,
+    /// so `int[2]` and cv-stripped
     /// `const int[2]` share substitution entries (WP-4356).
     ConstArray(u32),
     /// A clang-dependent type or prefix inherited across a class with a
@@ -1961,8 +1961,11 @@ struct Mangler<'a, 'b> {
     subs: Vec<Sub>,
     /// The module-name prefixes seen (`A`, `A.B`), for [`Sub::Module`].
     modnames: Vec<&'a str>,
-    /// Canonical `(dims, innermost element)` entries for [`Sub::ConstArray`].
-    const_arrays: Vec<(Vec<u64>, QualType)>,
+    /// Array suffixes interned one dimension at a time.
+    const_arrays: FxHashMap<(u64, Sub), u32>,
+    /// First recorded substitution for an array key. A trial can truncate
+    /// `subs`, so lookups confirm that the position still holds the key.
+    const_array_positions: Vec<Option<usize>>,
     /// Interned keys for [`Sub::DepBase`] (WP-4384).
     dep_base_subs: Vec<dep::DepBaseSub>,
     /// How constructor and destructor variants are spelled.
@@ -2077,7 +2080,6 @@ struct Snapshot {
     out: usize,
     subs: usize,
     modnames: usize,
-    const_arrays: usize,
     used: usize,
     emitted: usize,
     fn_depth: (u32, bool),
@@ -2175,7 +2177,8 @@ impl<'a, 'b> Mangler<'a, 'b> {
             out: String::from(prefix),
             subs: Vec::new(),
             modnames: Vec::new(),
-            const_arrays: Vec::new(),
+            const_arrays: FxHashMap::default(),
+            const_array_positions: Vec::new(),
             dep_base_subs: Vec::new(),
             structors: StructorSpelling::Itanium,
             real_depth: false,
@@ -2815,7 +2818,6 @@ impl<'a, 'b> Mangler<'a, 'b> {
             out: self.out.len(),
             subs: self.subs.len(),
             modnames: self.modnames.len(),
-            const_arrays: self.const_arrays.len(),
             used: self.used_tags.len(),
             emitted: self.emitted_tags.len(),
             fn_depth: self.fn_depth,
@@ -2826,7 +2828,6 @@ impl<'a, 'b> Mangler<'a, 'b> {
         self.out.truncate(s.out);
         self.subs.truncate(s.subs);
         self.modnames.truncate(s.modnames);
-        self.const_arrays.truncate(s.const_arrays);
         self.used_tags.truncate(s.used);
         self.emitted_tags.truncate(s.emitted);
         self.fn_depth = s.fn_depth;
@@ -5224,13 +5225,19 @@ impl<'a, 'b> Mangler<'a, 'b> {
         self.subs.push(key);
     }
 
-    fn intern_const_array(&mut self, dims: Vec<u64>, elem: QualType) -> Sub {
-        if let Some(i) = self.const_arrays.iter().position(|(d, e)| *d == dims && *e == elem) {
-            return Sub::ConstArray(i as u32);
+    fn intern_const_array(&mut self, bound: u64, elem: Sub) -> u32 {
+        kiln_ast::expr::note_search_steps(1);
+        let next = self.const_array_positions.len() as u32;
+        let id = *self.const_arrays.entry((bound, elem)).or_insert(next);
+        if id == next {
+            self.const_array_positions.push(None);
         }
-        let i = self.const_arrays.len() as u32;
-        self.const_arrays.push((dims, elem));
-        Sub::ConstArray(i)
+        id
+    }
+
+    fn const_array_sub_position(&self, id: u32) -> Option<usize> {
+        let pos = self.const_array_positions[id as usize]?;
+        (self.subs.get(pos) == Some(&Sub::ConstArray(id))).then_some(pos)
     }
 
     /// Unpacks nested canonical `ConstantArray` dimensions and the innermost
@@ -5266,19 +5273,37 @@ impl<'a, 'b> Mangler<'a, 'b> {
     /// [`Sub::ConstArray`] so `int[2]` and cv-stripped `const int[2]` share
     /// substitutions (WP-4356).
     fn const_array_type(&mut self, dims: &[u64], elem: QualType) {
-        let key = self.intern_const_array(dims.to_vec(), elem);
-        if self.try_sub(key) {
-            return;
+        let mut keys = Vec::with_capacity(dims.len());
+        let mut tail = Sub::Type(elem);
+        for &bound in dims.iter().rev() {
+            let id = self.intern_const_array(bound, tail);
+            keys.push(id);
+            tail = Sub::ConstArray(id);
         }
-        self.out.push('A');
-        self.out.push_str(&dims[0].to_string());
-        self.out.push('_');
-        if dims.len() > 1 {
-            self.const_array_type(&dims[1..], elem);
-        } else {
+
+        let mut emitted = dims.len();
+        for (i, (&bound, &id)) in dims.iter().zip(keys.iter().rev()).enumerate() {
+            if let Some(pos) = self.const_array_sub_position(id) {
+                self.sub_ref(pos);
+                emitted = i;
+                break;
+            }
+            self.out.push('A');
+            self.out.push_str(&bound.to_string());
+            self.out.push('_');
+        }
+        if emitted == dims.len() {
             self.ty(elem);
         }
-        self.subs.push(key);
+
+        // Match the recursive encoding's order: record the innermost
+        // newly emitted suffix first, after the element's substitutions.
+        for &id in &keys[keys.len() - emitted..] {
+            if self.const_array_sub_position(id).is_none() {
+                self.const_array_positions[id as usize] = Some(self.subs.len());
+            }
+            self.subs.push(Sub::ConstArray(id));
+        }
     }
 
     /// Mangles a non-compound type leaf (builtin, tag, `auto` placeholder, or
@@ -5982,6 +6007,33 @@ mod tests {
     use kiln_source::symbol::Interner;
 
     use super::*;
+
+    #[test]
+    fn constant_array_suffixes_reuse_substitutions_after_a_trial() {
+        let ast = Ast::new(Arc::new(Interner::new()), TypeContext::new(TargetTypes::default()));
+        let mut anon = AnonIds::default();
+        let mut mangler = Mangler::new_unsuppressed(&ast, &mut anon, "");
+        let save = mangler.snapshot();
+        let dims = vec![1; 8_192];
+        let before = kiln_ast::expr::search_steps();
+        mangler.const_array_type(&dims, QualType::INT);
+        if let (Some(before), Some(after)) = (before, kiln_ast::expr::search_steps()) {
+            assert_eq!(after - before, dims.len() as u64);
+        }
+        assert_eq!(mangler.out.len(), 3 * dims.len() + 1);
+        assert_eq!(mangler.subs.len(), dims.len());
+
+        // The two innermost dimensions were entered second.
+        let len = mangler.out.len();
+        mangler.const_array_type(&[1, 1], QualType::INT);
+        assert_eq!(&mangler.out[len..], "S0_");
+
+        // Interned suffixes can survive a trial but its emitted
+        // substitution positions must not.
+        mangler.restore(&save);
+        mangler.const_array_type(&[1, 1], QualType::INT);
+        assert_eq!(mangler.out, "A1_A1_i");
+    }
 
     /// WP-4286: `Vis` (`is_internal_symbol`) must memoize `TemplateParamObject`
     /// declarations and `ConstValueId`s so a 30-level shared pointer DAG takes

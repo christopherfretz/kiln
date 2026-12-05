@@ -110,6 +110,8 @@ pub struct Substituter<'s, 'a, 'sm> {
     /// substituted ([`crate::Sema::inner_chunk_locs`]): the first pointer
     /// or array rebuilt takes it (clang's `TypeLoc` sigil).
     pub(crate) chunk_loc: Option<Loc>,
+    /// The most recently rebuilt constant array and its known suffix layout.
+    array_dimensions: Option<(QualType, crate::layout::ArrayDimensions)>,
     /// A type parameter becomes its (sugared) argument with no
     /// `SubstTemplateTypeParmType` around it (clang's `Final`
     /// substitution of a non-type parameter's type by
@@ -307,6 +309,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             type_begin: None,
             ref_loc: None,
             chunk_loc: None,
+            array_dimensions: None,
             final_subst: false,
             lambda_bodies: 0,
             extending_init: 0,

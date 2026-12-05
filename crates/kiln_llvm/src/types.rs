@@ -614,12 +614,17 @@ impl TypeTable {
     #[inline]
     pub fn is_sized(&self, ty: TypeId) -> bool {
         let s = self.sized[ty.index()] == Sizedness::Yes;
-        debug_assert_eq!(s, self.is_sized_walk(ty), "stale sizedness of {}", self.display(ty));
+        debug_assert_eq!(
+            s,
+            self.compute_sized(ty) == Sizedness::Yes,
+            "stale sizedness of {}",
+            self.display(ty)
+        );
         s
     }
 
-    /// [`TypeTable::is_sized`] by walking the type: the reference the
-    /// kept state is checked against (debug builds).
+    /// Independent recursive reference for the sizedness propagation test.
+    #[cfg(test)]
     fn is_sized_walk(&self, ty: TypeId) -> bool {
         match &self.data[ty.index()] {
             TypeData::Void
@@ -846,8 +851,9 @@ impl fmt::Display for TypeDisplay<'_> {
     }
 }
 
-/// Debug builds check the kept sizedness of every type against the walk
-/// when the table goes away, so every type a test creates is covered.
+/// Debug builds check every stored size state against its immediate
+/// constituents. Checking the whole table once also covers shared
+/// subtypes without walking the same nested array for each prefix.
 #[cfg(debug_assertions)]
 impl Drop for TypeTable {
     fn drop(&mut self) {
@@ -858,7 +864,7 @@ impl Drop for TypeTable {
             let ty = TypeId(i as u32);
             assert_eq!(
                 self.sized[i] == Sizedness::Yes,
-                self.is_sized_walk(ty),
+                self.compute_sized(ty) == Sizedness::Yes,
                 "stale sizedness of {}",
                 self.display(ty)
             );
@@ -869,6 +875,19 @@ impl Drop for TypeTable {
 #[cfg(test)]
 mod sized_tests {
     use super::{TypeId, TypeTable};
+
+    #[test]
+    fn deep_array_sizedness_uses_immediate_elements() {
+        let mut table = TypeTable::new();
+        let record = table.named_struct("Pending");
+        let mut ty = record;
+        for _ in 0..8_192 {
+            ty = table.array(ty, 1);
+            assert!(!table.is_sized(ty));
+        }
+        table.set_body(record, &[TypeId::I32], false).unwrap();
+        assert!(table.is_sized(ty));
+    }
 
     /// Aggregates built on a struct before its body is set become sized
     /// with it, transitively; an opaque or unsized field keeps them
