@@ -608,6 +608,21 @@ impl Sema<'_, '_> {
         invalid: bool,
     ) -> Result<Option<DeclId>, ()> {
         let head = self.at_explicit_head();
+        let invalid = invalid || d.function_params().is_some_and(|ps| ps.iter().any(|p| p.invalid));
+        if head
+            && self.has_explicit_inst_head()
+            && !invalid
+            && d.spec_id.is_none()
+            && d.op_name.is_none()
+            && let Some((name, loc)) = d.name
+            && let Some((candidates, recover_function)) =
+                self.ambiguous_template_declarator_candidates(name, d.qualifier)
+        {
+            self.reject_ambiguous_template_declarator(name, &candidates, recover_function, loc);
+            self.templ.explicit_inst = None;
+            self.templ.cur = None;
+            return Ok(None);
+        }
         let spec_head = if head { self.templ.explicit_spec.take() } else { None };
         let inst = if head { self.templ.explicit_inst.take() } else { None };
         if spec_head.is_some() && self.templ.explicit_spec_c_linkage {
@@ -635,7 +650,7 @@ impl Sema<'_, '_> {
         // and clang matches no template for an invalid one
         // (`CheckFunctionTemplateSpecialization` runs only for a valid
         // declaration; WP-308).
-        if invalid || d.function_params().is_some_and(|ps| ps.iter().any(|p| p.invalid)) {
+        if invalid {
             return Ok(None);
         }
         let name_loc = d.name_loc();
