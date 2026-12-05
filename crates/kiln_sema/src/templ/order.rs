@@ -1779,6 +1779,7 @@ impl Sema<'_, '_> {
         // packs need not share an index.
         d.expansions = true;
         d.ordering = true;
+        d.deferred_nttp_bounds = Some(Vec::new());
         // [temp.deduct.type]/20: `template<int E> f(V<E>)` does not deduce
         // from a synthesized `auto E` (its unique type is not `int`).
         d.nttp_types = true;
@@ -1830,6 +1831,9 @@ impl Sema<'_, '_> {
         if d.nttp_mismatch.is_some() || d.nttp_narrowed.is_some() {
             ok = false;
         }
+        if ok && !self.ordering_array_bounds_match(&params, &mut d) {
+            ok = false;
+        }
         if ok && d.first_undeduced().is_some() && !self.undeduced_params_unused(b, &d, pb) {
             ok = false;
         }
@@ -1838,6 +1842,34 @@ impl Sema<'_, '_> {
         }
         let failed = self.pop_sfinae_state().errors > 0;
         ok && !failed
+    }
+
+    /// A fixed array bound provides the type of a directly typed NTTP
+    /// only if its type parameter has no other deduction. Clang 22
+    /// finishes deduction before testing the ordering. A bound converted
+    /// to the other template's still-dependent type cannot reproduce the
+    /// fixed array; Clang 19 accepts the deduction without that check.
+    fn ordering_array_bounds_match(&self, params: &[DeclId], d: &mut DeducedArgs) -> bool {
+        let types = &self.ast.types;
+        for bound in d.deferred_nttp_bounds.as_deref().unwrap_or_default() {
+            let Some(index) = params
+                .get(usize::from(bound.param))
+                .and_then(|&p| self.direct_nttp_type_param(p, d.depth))
+            else {
+                continue;
+            };
+            let Some(arg) = d.args.get_mut(index) else { continue };
+            if matches!(arg.view(), ArgView::Null) {
+                *arg = TemplateArg::ty(bound.ty);
+            }
+            if self.clang_compat >= 22
+                && let ArgView::Type(ty) = arg.view()
+                && (!types.is_integral(ty) || !self.int_fits(ty, i128::from(bound.value)))
+            {
+                return false;
+            }
+        }
+        true
     }
 
     /// Under `-fclang-compat=22`, verifies non-deduced dependent

@@ -7391,6 +7391,13 @@ guides.
    mismatch, as clang's integral `P` against an expression `A`
    (`check_nondeduced_value`; WP-669,
    `tests/conformance/temp.func.order/p3-constant-argument-more-specialized.cpp`).
+   For `template<class T, T N>`, a fixed array bound supplies `size_t` if
+   no other parameter deduces `T`. At Clang compatibility level 22,
+   ordering also checks whether the deduced type can give the fixed bound
+   after substitution. A synthesized type parameter from the other
+   template stays dependent, so the comparison fails in that direction
+   (WP-4584). Level 19 accepts this deduction. Candidate notes at level 22
+   print the bound with the deduced parameter type from the ordinary call.
    Packs follow /8–11. A template argument pack expansion in the `A`
    types (`L<I...>`, of the argument template's own pack) is deduced as a
    whole by a `P` pack expansion (`DeducedArgs::expansions`, as for
