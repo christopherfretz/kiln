@@ -1294,6 +1294,10 @@ the first lex in a skipped group and at a split `>>`).
     (sema.md §4.3); a member's exception specification and trailing
     return type are bracketed by `act_on_start_this_scope` /
     `act_on_end_this_scope`.
+    A comma followed by `)` reports `expected parameter declarator` at
+    the `)` and the caller consumes that token (WP-4541). This applies to
+    declaration and function-type clauses, lambda parameters, and
+    end-of-unit designators.
     An unnamed parameter (and an abstract `for`-range or condition
     declarator) is located where its name would be (`set_abstract_loc`,
     clang `ParseDirectDeclarator`): the first array bound, else the token
