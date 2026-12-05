@@ -1825,6 +1825,88 @@ fn dependent_trait_misses_are_reachable_from_callers() {
 }
 
 #[test]
+fn accepted_dependent_values_keep_partial_and_default_misses() {
+    use kiln_ast::written_refs::{SubstKind, SubstOutcome};
+
+    let source = include_str!(
+        "../../../tests/conformance/written_refs/Inputs/constraint-accepted-dependent-values.h"
+    );
+    for compat in [19, 22] {
+        for proof in ["", "#define PROOF\n"] {
+            for warm in ["", "#define WARM\n"] {
+                with_keys_in_compat(&format!("{proof}{warm}{source}"), compat, |ast, _| {
+                    let refs = &ast.written_refs;
+                    let accepted = !proof.is_empty();
+                    let outcome = if accepted {
+                        SubstOutcome::Substituted
+                    } else {
+                        SubstOutcome::Unsatisfied
+                    };
+                    let mut accepted_matches = 0;
+                    let mut dependent_defaults = 0;
+                    let mut caller_checks = 0;
+                    for (id, key) in refs.subst_keys() {
+                        let Some(name) = ast.decls.get(key.template).name().as_ident() else {
+                            continue;
+                        };
+                        match (key.kind, ast.symbols().as_str(name)) {
+                            (SubstKind::PartialMatch, "P") => {
+                                assert!(accepted);
+                                assert_eq!(key.unaccounted(), Some(1));
+                                assert_eq!(refs.subst_misses(id), 1);
+                                assert_eq!(refs.subst_rows(id).len(), 1);
+                                accepted_matches += 1;
+                            }
+                            (SubstKind::DefaultArg, "Direct") => {
+                                assert_eq!(key.unaccounted(), Some(1));
+                                assert_eq!(refs.subst_misses(id), 1);
+                                dependent_defaults += 1;
+                            }
+                            (
+                                SubstKind::Satisfaction,
+                                "Partial" | "DeducedDefault" | "EvaluatedDefault",
+                            ) => {
+                                assert_eq!(key.outcome, outcome, "{name:?}");
+                                if accepted {
+                                    assert_eq!(key.unaccounted(), Some(1), "{name:?}");
+                                    assert_eq!(refs.subst_misses(id), 1, "{name:?}");
+                                }
+                                caller_checks += 1;
+                            }
+                            (SubstKind::Satisfaction, "ClassDefault") => {
+                                assert_eq!(key.outcome, outcome);
+                                assert_eq!(key.unaccounted(), Some(0));
+                                let [edge] = refs.subst_delegations(id) else {
+                                    panic!("the class default needs a delegation");
+                                };
+                                assert!(refs.is_delegation_linked(ast, *edge));
+                                let default =
+                                    refs.subst_delegation_key(*edge).expect("default key");
+                                assert_eq!(refs.subst_misses(default), 1);
+                                caller_checks += 1;
+                            }
+                            (SubstKind::Satisfaction, "Explicit" | "Stable") => {
+                                assert_eq!(key.outcome, SubstOutcome::Substituted);
+                                assert_eq!(key.unaccounted(), Some(0), "{name:?}");
+                                assert_eq!(refs.subst_misses(id), 0, "{name:?}");
+                                caller_checks += 1;
+                            }
+                            _ => {}
+                        }
+                    }
+                    assert_eq!(accepted_matches, usize::from(accepted));
+                    assert_eq!(dependent_defaults, 1);
+                    assert_eq!(caller_checks, 6);
+                });
+            }
+        }
+    }
+}
+
+/// [temp.alias]/2, WP-4482. The keyed root keeps the alias's own
+/// decltype expression and resolves it with canonical arguments.
+
+#[test]
 fn dependent_construction_misses_are_reachable_from_callers() {
     use kiln_ast::written_refs::{SubstKind, SubstOutcome};
 
@@ -1879,6 +1961,7 @@ fn dependent_construction_misses_are_reachable_from_callers() {
 
 /// [temp.alias]/2, WP-4482. The keyed root keeps the alias's own
 /// decltype expression and resolves it with canonical arguments.
+
 #[test]
 fn alias_key_root_uses_canonical_arguments_and_keeps_pattern_sugar() {
     use kiln_ast::types::{PrintOptions, TypeView, print_type};

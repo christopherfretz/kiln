@@ -126,9 +126,11 @@ use locs::{FileRec, LocTable, SlocRec};
 /// variable rows with value-dependent initializers.
 /// Version 146 (WP-4635) also accounts for dependent enumerator values,
 /// constexpr bodies, and inherited names reached through dependent bases.
-/// Version 147 also accounts for dependent construction and default member
+/// Version 147 accounts for dependent construction and default member
 /// initializers read during constraint evaluation.
-pub(crate) const IMAGE_VERSION: u32 = 147;
+/// Version 148 (WP-4636) requires accounts for dependent value lookups
+/// in accepted partial matches and defaults, including in their callers.
+pub(crate) const IMAGE_VERSION: u32 = 148;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

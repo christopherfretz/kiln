@@ -28,7 +28,7 @@ use kiln_ast::written_refs::{
     OuterBoundEntry, PatternNode, QualLink, REF_DEPENDENT, REF_UNRESOLVED, RootSlot, SPEC_BUILTIN,
     SPEC_DEAD, SUBST_DEPENDENT, SUBST_EXPANDED, SUBST_NO_ACCOUNT, SUBST_UNACCOUNTED_MAX, ScopeRef,
     SpecMiss, SpecUnkeyedKind, SubstAccountCommit, SubstDelegation, SubstKeyId, SubstKind,
-    SubstOutcome, SubstRef, WrittenRefId, WrittenRefs,
+    SubstOutcome, SubstRef, Unrecorded, WrittenRefId, WrittenRefs,
 };
 use kiln_ast::{ArgListId, DeclId, ExprId, RawId};
 use kiln_source::Span;
@@ -37,6 +37,10 @@ use kiln_source::fx::{FxHashMap, FxHashSet};
 use crate::Sema;
 use crate::templ::concepts::AtomKey;
 use crate::templ::stack::FrameKind;
+
+fn accounts_for_dependent_values(kind: SubstKind) -> bool {
+    matches!(kind, SubstKind::Satisfaction | SubstKind::PartialMatch | SubstKind::DefaultArg)
+}
 
 /// An open key scope: its index on the scope stack.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -92,6 +96,15 @@ pub(crate) struct KeyScopeMark {
     delegations_len: usize,
     pending_len: usize,
     misses: u16,
+}
+
+/// Evidence from an omitted function-template default that has no key of
+/// its own. Only an accepted deduction commits it to the caller.
+#[derive(Debug)]
+struct DeducedDefaultAttempt {
+    caller: KeyScopeMark,
+    depth: usize,
+    missed: bool,
 }
 
 /// Evidence carried with a cached atomic constraint answer.
@@ -160,6 +173,7 @@ pub(crate) struct KeyScopes {
     /// One provisional occurrence miss per active partial match. All names
     /// missing their written occurrences in a match use its template-id.
     pub(crate) partial_misses: Vec<(usize, Option<SpecMiss>)>,
+    deduced_default_attempts: Vec<DeducedDefaultAttempt>,
     /// The written decl-specifiers being rebuilt in the current instantiation.
     pub(crate) current_instantiation_rebuild:
         Option<crate::written_specs::CurrentInstantiationRefs>,
@@ -476,7 +490,7 @@ impl Sema<'_, '_> {
                 SubstKind::PartialMatch => s.payload.map_or(0, RawId::raw),
                 _ => s.extra,
             };
-            if s.kind == SubstKind::Satisfaction {
+            if accounts_for_dependent_values(s.kind) {
                 let evaluated: FxHashSet<_> = s
                     .events
                     .iter()
@@ -488,9 +502,17 @@ impl Sema<'_, '_> {
                 s.misses =
                     s.misses.saturating_add(u16::try_from(evaluated.len()).unwrap_or(u16::MAX));
                 for row in &s.rows {
-                    if self.satisfaction_row_may_need_other_lookup(row) {
+                    if row
+                        .entity
+                        .is_some_and(|d| self.binding_may_need_other_lookup(d, row.naming_class))
+                    {
                         s.misses = s.misses.saturating_add(1);
                     }
+                }
+                if s.misses == 0
+                    && s.rows.iter().any(|row| self.binding_uses_incomplete_partial(row))
+                {
+                    s.misses = 1;
                 }
             }
             let (unaccounted, foreign, not_reached_list, reach_short_list) =
@@ -536,22 +558,135 @@ impl Sema<'_, '_> {
 
     /// Resolving a name records its binding. Getting the result used by
     /// this constraint can still require a separate substitution.
-    fn satisfaction_row_may_need_other_lookup(&self, row: &SubstRef) -> bool {
+    fn binding_may_need_other_lookup(&self, entity: DeclId, naming_class: Option<DeclId>) -> bool {
+        self.has_dependent_initializer(entity)
+            || naming_class.is_some_and(|class| self.lookup_may_need_dependent_base(class, entity))
+    }
+
+    fn binding_uses_incomplete_partial(&self, row: &SubstRef) -> bool {
         row.entity.is_some_and(|entity| {
-            self.has_dependent_initializer(entity)
-                || row
-                    .naming_class
-                    .is_some_and(|class| self.lookup_may_need_dependent_base(class, entity))
+            self.accepted_partial_has_miss(entity)
+                || self
+                    .decl_class_owner(entity)
+                    .is_some_and(|owner| self.accepted_partial_has_miss(owner))
+                || row.naming_class.is_some_and(|class| self.accepted_partial_has_miss(class))
         })
     }
 
-    /// Records calls and initializers that can contribute dependent lookup
-    /// during constant evaluation. A nested requirement or template argument
-    /// has its own evaluation even inside an unevaluated requires-expression.
-    pub(crate) fn note_satisfaction_constexpr_eval(&mut self, root: ExprId) {
+    /// Reads the account of the exact selected partial, including when the
+    /// specialization was formed before the caller started recording.
+    fn accepted_partial_has_miss(&self, spec: DeclId) -> bool {
+        let Some((_, info)) = self.ast.spec_info(spec) else { return false };
+        if info.from_args.is_none() {
+            return false;
+        }
+        let refs = &self.ast.written_refs;
+        if let Some(key) = refs.subst_key_of(
+            SubstKind::PartialMatch,
+            self.ast.first(info.from),
+            self.ast.types.canonical_args(info.args),
+            0,
+        ) {
+            return refs.subst_misses(key) != 0;
+        }
+        let at = if info.point_of_instantiation.is_valid() {
+            info.point_of_instantiation
+        } else {
+            self.ast.decls.get(spec).loc()
+        };
+        let sm = self.diags.sm();
+        sm.offset_of(sm.expansion_loc(at)).is_some_and(|(file, _)| {
+            refs.unrecorded().iter().any(|source| match source {
+                Unrecorded::Prefix { files } | Unrecorded::PrefixKeys { files } => {
+                    file.index() < *files as usize
+                }
+                Unrecorded::Module { files, .. } | Unrecorded::ModuleKeys { files, .. } => {
+                    files.contains(&file)
+                }
+                Unrecorded::ModuleKeysLeftOut { .. } => false,
+            })
+        })
+    }
+
+    pub(crate) fn begin_deduced_default_attempt(&mut self) -> bool {
+        let Some(caller) = self.key_scope_mark() else { return false };
+        if caller.misses != 0
+            || !accounts_for_dependent_values(self.key_scopes.scopes[caller.index as usize].kind)
+        {
+            return false;
+        }
+        self.key_scopes.deduced_default_attempts.push(DeducedDefaultAttempt {
+            caller,
+            depth: self.inst.stack.len(),
+            missed: false,
+        });
+        true
+    }
+
+    pub(crate) fn end_deduced_default_attempt(&mut self, active: bool, accepted: bool) {
+        if active
+            && let Some(attempt) = self.key_scopes.deduced_default_attempts.pop()
+            && accepted
+            && attempt.missed
+            && self.key_scope_records(KeyScopeId(attempt.caller.index))
+        {
+            let caller = &mut self.key_scopes.scopes[attempt.caller.index as usize];
+            if caller.serial == attempt.caller.serial && caller.misses == 0 {
+                caller.misses = 1;
+            }
+        }
+    }
+
+    fn in_deduced_default_attempt(&self) -> bool {
+        let Some(attempt) = self.key_scopes.deduced_default_attempts.last() else { return false };
+        self.key_scope_records(KeyScopeId(attempt.caller.index))
+            && matches!(
+                self.inst.stack.frames.get(attempt.depth..),
+                Some([arg, default, ..])
+                    if arg.kind == FrameKind::DeducedArgSubstitution
+                        && default.kind == FrameKind::DefaultTemplateArg
+            )
+    }
+
+    pub(crate) fn note_deduced_default_miss(&mut self) {
+        if self.in_deduced_default_attempt()
+            && let Some(attempt) = self.key_scopes.deduced_default_attempts.last_mut()
+        {
+            attempt.missed = true;
+        }
+    }
+
+    /// Function deduction keeps an accepted default's rows under the
+    /// template until it forms the specialization (spec/ast.md §18.9.3).
+    /// Project the missing value evidence to its caller before rekeying.
+    pub(crate) fn note_accepted_default_miss(&mut self, template: DeclId, mark: u32) {
         let Some(owner) = self.written_key_scope() else { return };
         let index = owner.0 as usize;
-        if self.key_scopes.scopes[index].kind != SubstKind::Satisfaction {
+        if !accounts_for_dependent_values(self.key_scopes.scopes[index].kind)
+            || self.key_scopes.scopes[index].misses != 0
+        {
+            return;
+        }
+        if self.ast.written_refs.specs_raw_since(mark as usize).iter().any(|row| {
+            row.flags & SPEC_DEAD == 0
+                && self.ast.first(row.spec) == template
+                && row
+                    .entity
+                    .is_some_and(|d| self.binding_may_need_other_lookup(d, row.naming_class))
+        }) {
+            self.key_scopes.scopes[index].misses = 1;
+        }
+    }
+
+    /// Records calls and initializers that can contribute dependent lookup
+    /// during constant evaluation. A nested requirement or template argument has
+    /// its own evaluation even inside an unevaluated requires-expression.
+    pub(crate) fn note_key_constexpr_eval(&mut self, root: ExprId) {
+        let owner = self
+            .written_key_scope()
+            .map(|owner| owner.0 as usize)
+            .filter(|&i| accounts_for_dependent_values(self.key_scopes.scopes[i].kind));
+        if owner.is_none() && !self.in_deduced_default_attempt() {
             return;
         }
         let mut pending = self.take_walk_stack(root);
@@ -575,7 +710,12 @@ impl Sema<'_, '_> {
                 _ => false,
             };
             if dependent {
-                self.key_scopes.scopes[index].events.push(ScopeEvent::ConstexprLookup(e));
+                if let Some(index) = owner {
+                    self.key_scopes.scopes[index].events.push(ScopeEvent::ConstexprLookup(e));
+                } else {
+                    self.note_deduced_default_miss();
+                    break;
+                }
             }
             self.ast.exprs.children_into(e, &self.ast.lists, &mut pending);
         }
