@@ -1167,23 +1167,7 @@ impl Sema<'_, '_> {
         if mask == 0 {
             return None;
         }
-        let c_levels = self.prior_levels(c, depth, &args);
-        let shown = self.ast.types.arg_list(&args);
-        if let Some(d) = self.satisfaction_key(c, &c_levels, shown) {
-            // Null argument slots identify the failed parameters and cannot
-            // collide with a fully converted mapping's key.
-            self.key_scope_delegate(d.kind, d.template, d.args, d.extra);
-        } else {
-            self.note_key_scope_miss();
-        }
-        self.inst.concepts.poisoned.push((c, mask));
-        let s = self.satisfy(c, &[ce], &c_levels, shown, at, None);
-        self.inst.concepts.poisoned.pop();
-        if let Some(root) = root {
-            // The concept-id did not rebuild as an expression. The
-            // delegated key holds the atoms whose result this node records.
-            *root = RootSlot::expr(self.builder().bool_literal(QualType::BOOL, s.ok, at));
-        }
+        let s = self.satisfy_partial_mapping(c, ce, &args, mask, at, root);
         if s.ok {
             return Some(true);
         }
@@ -1199,6 +1183,36 @@ impl Sema<'_, '_> {
         }
         recs.extend(s.records);
         Some(false)
+    }
+
+    fn satisfy_partial_mapping(
+        &mut self,
+        concept: DeclId,
+        constraint: ExprId,
+        args: &[TemplateArg],
+        mask: u64,
+        at: Loc,
+        root: Option<&mut RootSlot>,
+    ) -> Satisfaction {
+        let depth = self.template_param_depth(concept);
+        let levels = self.prior_levels(concept, depth, args);
+        let shown = self.ast.types.arg_list(args);
+        if let Some(d) = self.satisfaction_key(concept, &levels, shown) {
+            // Null argument slots identify the failed parameters and cannot
+            // collide with a fully converted mapping's key.
+            self.key_scope_delegate(d.kind, d.template, d.args, d.extra);
+        } else {
+            self.note_key_scope_miss();
+        }
+        self.inst.concepts.poisoned.push((concept, mask));
+        let sat = self.satisfy(concept, &[constraint], &levels, shown, at, None);
+        self.inst.concepts.poisoned.pop();
+        if let Some(root) = root {
+            // The concept-id did not rebuild as an expression. The
+            // delegated key holds the atoms whose result this node records.
+            *root = RootSlot::expr(self.builder().bool_literal(QualType::BOOL, sat.ok, at));
+        }
+        sat
     }
 
     /// Whether [`Self::sat_concept_id_partial`] covers a concept-id with
