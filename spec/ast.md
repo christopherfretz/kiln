@@ -10064,8 +10064,9 @@ argument list with an occurrence scope bounded by the template-id
 (WP-4193). The substitution consumes repeated occurrences of an
 interned dependent type in token expansion order, including types written
 inside expression arguments or supplied by a macro body or argument
-(WP-4456). Each copy of a repeated macro argument has its own occurrence. A spelling in the body, base list or
-requires-clause cannot supply an argument's row. The
+(WP-4456). Each copy of a repeated macro argument has its own
+occurrence. A spelling in the body, base list or requires-clause cannot
+supply an argument's row. The
 scope leaves the key's argument roots and the body's separate
 `specs()` rows intact. PCH snapshots and declaration images carry
 the bound when the producer records written references; a missing
