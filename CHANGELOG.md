@@ -8,6 +8,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4583)
+
+- Function template partial ordering deduces a symbolic array bound's
+  type. An overload with `T N` can win over one with `unsigned long N`
+  when both can represent the bound.
+
 ### Fixed (WP-4563)
 
 - Partial specialization matching checks the substituted type of a

@@ -7391,6 +7391,14 @@ guides.
    mismatch, as clang's integral `P` against an expression `A`
    (`check_nondeduced_value`; WP-669,
    `tests/conformance/temp.func.order/p3-constant-argument-more-specialized.cpp`).
+   A symbolic array bound on the argument side contributes its expression
+   type when deducing a non-type parameter of dependent type. For
+   `f(int (&)[N], T)`, where `N` has type `T`, the type from the bound
+   must agree with the deduction from the second parameter. This can
+   order the overload with `T N` ahead of the overload with
+   `unsigned long N` (WP-4583). Clang 19 mode deduces the bound's type
+   in C++17 and later. Clang 22 mode also does so in earlier standards
+   during partial ordering. Concrete array bound viability follows §6.2.
    Packs follow /8–11. A template argument pack expansion in the `A`
    types (`L<I...>`, of the argument template's own pack) is deduced as a
    whole by a `P` pack expansion (`DeducedArgs::expansions`, as for
