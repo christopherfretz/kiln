@@ -8,6 +8,24 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4432, WP-4433)
+
+- Written-reference substitution keys for partial-specialization NTTP types:
+  - Committed `SubstKind::Alias` keys (with `RootSlot::ty(u)`) in
+    `act_on_alias_template_specialization` when a non-trivial alias template
+    sub-substitution is delegated from an active recording key scope (bypassing
+    `alias_cache` once if the alias was previously cached without a key), so
+    alias delegations inside partial-specialization NTTP types such as
+    `EI_t<true, void_t<typename T::X>> *P` link cleanly (`unaccounted == 0`).
+  - Replaced raw `Loc` ordering in NTTP-type `WrittenScope` (`nttp_written_scope`)
+    with expansion-site ordering (`WrittenSide::Alignment` plus
+    `written_loc_after_alignment`) so every macro-written NTTP-type occurrence
+    (including repeated `void_t<MX(typename T::X)> *Q, void_t<MX(typename T::X)> *R`
+    and repeated occurrences within one NTTP) maps to its own written-reference
+    entry and receives its partial-specialization key.
+  - Extended written-refs unit, PCH/BMI carriage, and conformance coverage. No
+    PCH, BMI capsule, or BMI image format change.
+
 ### Fixed (WP-4384)
 
 - ABI mangling of qualified names and types through a class with a dependent

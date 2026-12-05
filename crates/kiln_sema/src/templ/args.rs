@@ -17,7 +17,7 @@ use crate::overload::Ics;
 use crate::overload::address::AddrCtx;
 use crate::templ::stack::FrameKind;
 use crate::templ::subst::Substituter;
-use crate::templ::written::{WrittenScope, WrittenSide};
+use crate::templ::written::WrittenScope;
 
 /// The converted arguments of a template-id (§3.1): `sugared` keeps the
 /// arguments as written (types with their sugar; non-type arguments as
@@ -1244,27 +1244,13 @@ impl Sema<'_, '_> {
             return Ok(ty);
         }
         let args = self.prior_levels(tmpl, depth, prior);
-        let decl = self.ast.decls.get(p).loc();
-        let begin = self.ast.decls.cold.begin_loc.get(p).copied();
+        let scope = self.nttp_written_scope(p, None, at);
         self.in_template_context(tmpl, |s| {
             let mut s = Substituter::new(s, &args);
             s.final_subst = true;
             // Its type starts at its decl-specifiers when known (so a
             // declarator like `auto (*P)(typename T::X)` finds names written
             // after `P`; spec/sema-templates.md §5.8).
-            let scope = match begin {
-                Some(b) if b <= decl => WrittenScope {
-                    anchor: at,
-                    side: WrittenSide::After,
-                    bound: b,
-                    limit: Loc::INVALID,
-                },
-                _ => WrittenScope {
-                    side: WrittenSide::Before,
-                    bound: decl,
-                    ..WrittenScope::after(at)
-                },
-            };
             s.with_written_scope(scope, |s| s.ty(ty, at)).map_err(|_| ())
         })
         .map(|t| self.adjust_nttp_type(t))
