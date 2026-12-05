@@ -1,3 +1,5 @@
+spec-miss  15:48 spec=F@15:26
+spec-miss  15:66 spec=F@15:26
 8:28-8:29  type  'T' -> T@8:16 in=P@8:26
 8:45-8:46  nns  'T' -> T@8:16 in=P@8:26
 8:48-8:52  type  'type' -> (dependent) q=8:45 in=P@8:26 dep-lookup=type-member

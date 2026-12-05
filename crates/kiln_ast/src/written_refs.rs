@@ -1484,6 +1484,8 @@ pub struct WrittenRefs {
     spec_misses: Vec<SpecMiss>,
     /// The index of [`Self::spec_misses`].
     spec_miss_seen: HashSet<SpecMiss>,
+    /// Owners in [`Self::spec_misses`], indexed for cached substitutions.
+    spec_miss_owners: HashSet<DeclId>,
     /// The leading `::` and `~` tokens of the entries that have one, by
     /// entry (§18.11.2).
     leads: Vec<RefLead>,
@@ -1785,12 +1787,12 @@ pub enum PendingSpec {
     Miss(DeclId),
 }
 
-/// A per-specialization row a recording site could not place
-/// (spec/ast.md §18.9.4 "Misses"): an instantiation keyed by `spec`
-/// resolved a dependent name at `at` that could not be recorded as a row.
-/// The rows of `spec` (and so of the entries of its template) are
-/// incomplete: a client reads an entry with no rows as "never substituted"
-/// only while this list is empty.
+/// A gap in substitution lookup evidence
+/// (spec/ast.md §18.9.4 "Misses"): a substitution keyed by `spec`
+/// reached a dependent name at `at` without retaining a row for it.
+/// Rejected partial matches and function deductions use the written owner.
+/// An entry with no rows remains inconclusive when a miss applies to its
+/// owner or occurrence.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, kiln_snap::Snap)]
 pub struct SpecMiss {
     /// The row's specialization key (§18.9.2), or the nearest written
@@ -3393,14 +3395,21 @@ impl WrittenRefs {
     pub fn note_spec_miss(&mut self, m: SpecMiss) {
         if self.on && !self.no_nodes && self.spec_miss_seen.insert(m) {
             self.spec_misses.push(m);
+            self.spec_miss_owners.insert(m.spec);
         }
     }
 
-    /// The specialization rows the recording sites could not place (§18.9.4
-    /// "Misses"), in recording order. `subst_misses` separately counts misses
-    /// that affect a substitution key.
+    /// Lookup evidence missing from specialization rows (§18.9.4 "Misses"),
+    /// in recording order. Each miss has an owner and an anchor. A miss
+    /// owned by the translation unit can affect the whole table.
+    /// `subst_misses` separately counts misses that affect a substitution key.
     pub fn spec_misses(&self) -> &[SpecMiss] {
         &self.spec_misses
+    }
+
+    /// Whether `spec` has any ordinary miss, regardless of anchor.
+    pub fn has_spec_miss_for(&self, spec: DeclId) -> bool {
+        self.spec_miss_owners.contains(&spec)
     }
 
     // The found set of a dependent entry (spec/ast.md §18.12).
@@ -4654,6 +4663,7 @@ impl WrittenRefs {
         let path = (size_of::<((WrittenRefId, DeclId), RefUdirPath)>() as u64) * 2;
         // A miss in the list and in its index.
         let miss = (size_of::<SpecMiss>() as u64) * 3;
+        let miss_owner = (size_of::<DeclId>() as u64) * 2;
         let ord = (size_of::<((WrittenRefId, DeclId), RouteSetId)>() as u64) * 2;
         let live = self.specs.len() as u64 * row
             + self.spec_udirs.len() as u64 * udir
@@ -4662,7 +4672,8 @@ impl WrittenRefs {
             + self.spec_nodes.len() as u64 * node
             + self.spec_pending.len() as u64 * pend
             + self.spec_seen.len() as u64 * seen
-            + self.spec_misses.len() as u64 * miss;
+            + self.spec_misses.len() as u64 * miss
+            + self.spec_miss_owners.len() as u64 * miss_owner;
         let reserved = self.specs.capacity() as u64 * row
             + self.spec_udirs.capacity() as u64 * udir
             + self.pattern_udir_paths.capacity() as u64 * path
@@ -4670,7 +4681,8 @@ impl WrittenRefs {
             + self.spec_nodes.capacity() as u64 * node
             + self.spec_pending.capacity() as u64 * pend
             + self.spec_seen.capacity() as u64 * seen
-            + self.spec_misses.capacity() as u64 * miss;
+            + self.spec_misses.capacity() as u64 * miss
+            + self.spec_miss_owners.capacity() as u64 * miss_owner;
         (live, reserved)
     }
 

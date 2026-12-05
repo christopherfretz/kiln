@@ -1820,11 +1820,10 @@ impl Sema<'_, '_> {
         self.verify_partial_match_miss_consistency();
     }
 
-    /// Check 3: when every key of a written partial is complete, its own
-    /// match misses must be absent. The fallback for an unkeyed match names
-    /// the written partial at its template-id. A miss from another owner can
-    /// share a location in the partial's region, and a carriage gap can leave
-    /// a real miss for an omitted key.
+    /// Check 3: when every key of a written partial is complete, there
+    /// must be no fallback miss at its template-id for a completed match.
+    /// Rejected matches and other owners report misses at their actual
+    /// lookup occurrences. A carriage gap can leave a miss for an omitted key.
     fn verify_partial_match_miss_consistency(&self) {
         use kiln_ast::written_refs::SubstKind;
         let wr = &self.ast.written_refs;

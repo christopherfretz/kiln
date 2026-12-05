@@ -1,3 +1,4 @@
+spec-miss  31:30 spec=HasValue@34:34
 8:19-8:20  type  'T' -> T@8:16 in=mk@8:21
 9:27-9:32  base  'Base0' -> Base0@7:8 in=n1::A@9:23
 9:48-9:53  base  'Base0' -> Base0@7:8 in=n1::D@9:44

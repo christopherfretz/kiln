@@ -37,6 +37,15 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   references such as `ok` in `requires (ok)`. A definition-time binding can
   still depend on lookup during instantiation.
 
+### Fixed (WP-4530)
+
+- Failed partial-specialization matches and rejected function-template
+  deductions preserve each reached dependent lookup as a written-reference
+  miss and charge the caller's substitution key when it used the result.
+  The census reports both occurrence misses and per-key miss counts.
+  PCH replay and the native BMI version gate recompute or reject stale
+  accounting.
+
 ### Added (WP-3872)
 
 - Query C++ qualified declarator-ids in a finished `kiln_driver::FrontEnd`.

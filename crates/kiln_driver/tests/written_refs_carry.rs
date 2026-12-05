@@ -911,6 +911,77 @@ fn a_module_compiled_without_keys_is_a_key_gap() {
     }
 }
 
+/// WP-4530: the caller accounts for a cached partial selection, including
+/// one restored from an artifact compiled without recording.
+#[test]
+fn cached_partial_selection_is_accounted_after_restore() {
+    let dir = scratch("cached-partial-selection");
+    let header = "\
+struct X { using s = int; };
+template<class T, class, class> struct Probe { static constexpr int n = 0; };
+template<class T> struct Probe<T, typename T::s, typename T::type> { static constexpr int n = 1; };
+inline constexpr int warm = Probe<X, int, int>::n;
+";
+    let consumer = "\
+template<class T> concept First = Probe<T, int, int>::n != 0;
+template<class T> concept Second = Probe<T, int, int>::n != 0;
+static_assert(!First<X> && !Second<X>);
+";
+    std::fs::write(dir.join("warm.h"), header).unwrap();
+    std::fs::write(dir.join("use.cpp"), consumer).unwrap();
+    std::fs::write(dir.join("warm.cppm"), format!("export module warm;\nexport {{\n{header}}}\n"))
+        .unwrap();
+    std::fs::write(dir.join("import.cpp"), format!("import warm;\n{consumer}")).unwrap();
+
+    let check = |o: Out, receipt: &str, occurrence_misses: usize| {
+        assert_eq!(o.code, 0, "{}", o.stderr);
+        assert!(o.stderr.contains(receipt), "{}", o.stderr);
+        assert_eq!(
+            o.stdout.lines().filter(|l| l.starts_with("spec-miss  ")).count(),
+            occurrence_misses,
+            "{}",
+            o.stdout
+        );
+        for concept in ["First", "Second"] {
+            let key = format!("keys  key=sat:{concept}@");
+            assert!(
+                o.stdout
+                    .lines()
+                    .any(|l| l.starts_with(&key) && l.ends_with(" unaccounted-misses=1")),
+                "{}",
+                o.stdout
+            );
+        }
+    };
+    let std = "-std=c++20";
+    let keys = "-fkiln-written-ref-keys";
+    let dump = [std, keys, "-fsyntax-only", "-fkiln-dump-written-refs", "-v"];
+    for recording in [&[][..], &[keys]] {
+        let occurrence_misses = if recording.is_empty() { 0 } else { 2 };
+        let pch = [std, "-x", "c++-header", "warm.h", "-o", "warm.pch"];
+        let made = kiln(&dir, &[recording, &pch].concat());
+        assert_eq!(made.code, 0, "{}", made.stderr);
+        check(
+            kiln(&dir, &[&dump[..], &["-include-pch", "warm.pch", "use.cpp"]].concat()),
+            "snapshot matches; restoring it",
+            occurrence_misses,
+        );
+
+        let image = "-fkiln-bmi-image";
+        let bmi = [std, image, "--precompile", "warm.cppm", "-o", "warm.pcm"];
+        let made = kiln(&dir, &[recording, &bmi].concat());
+        assert_eq!(made.code, 0, "{}", made.stderr);
+        check(
+            kiln(
+                &dir,
+                &[&dump[..], &[image, "-fmodule-file=warm=warm.pcm", "import.cpp"]].concat(),
+            ),
+            "imported 'warm' from its declaration image",
+            occurrence_misses,
+        );
+    }
+}
+
 /// spec/ast.md §18.9.1, §18.14.2 (WP-3695): `SpecRef::naming_class` and
 /// `SubstRef::naming_class` survive a PCH snapshot round-trip.
 #[test]
@@ -3796,9 +3867,18 @@ export template <class T> T L::itv = T(2);
     );
 }
 
+fn assert_complete_partial_accounts(dump: &str, expected_misses: &[&str]) {
+    let misses: Vec<_> = dump.lines().filter(|line| line.starts_with("spec-miss  ")).collect();
+    assert_eq!(misses, expected_misses, "{dump}");
+    for line in dump.lines().filter(|line| line.starts_with("keys  ") && line.contains("rows=")) {
+        assert!(line.contains("unaccounted=0"), "non-zero unaccounted:\n{line}\n{dump}");
+    }
+}
+
 /// WP-4255 & WP-4256: partial-specialization TTP heads and dependent field
 /// designators round-trip identically through PCH snapshot and replay with
-/// `-fkiln-written-ref-keys`, `unaccounted=0`, and zero `spec-miss`.
+/// `-fkiln-written-ref-keys`, preserving successful accounts and failed
+/// match misses.
 #[test]
 fn wp4255_wp4256_round_trip_through_pch() {
     let pch_hdr = "\
@@ -3888,14 +3968,10 @@ Agg post_agg = make_agg<Agg>(2);
     );
     assert_eq!(via_direct.code, 0, "{}", via_direct.stderr);
     assert_eq!(via_pch.stdout, via_direct.stdout, "PCH snapshot vs replay parity");
-    assert!(!via_pch.stdout.contains("spec-miss"), "unexpected spec-miss:\n{}", via_pch.stdout);
-    for line in via_pch.stdout.lines().filter(|l| l.starts_with("keys  ") && l.contains("rows=")) {
-        assert!(
-            line.contains("unaccounted=0"),
-            "non-zero unaccounted in PCH:\n{line}\n{}",
-            via_pch.stdout
-        );
-    }
+    assert_complete_partial_accounts(
+        &via_pch.stdout,
+        &["spec-miss  h.h:16:62 spec=PTtp@h.h:17:8", "spec-miss  h.h:30:57 spec=PDepAgg@h.h:30:27"],
+    );
     for needle in [
         "designator  'a' -> Agg::a@",
         "designator  'inner' -> Agg::inner@",
@@ -3967,7 +4043,8 @@ Agg2 post_a = make_agg<Agg2>(2);
 
 /// WP-4255 & WP-4256: partial-specialization TTP heads and dependent field
 /// designators round-trip identically through BMI declaration-image and source
-/// replay with `-fkiln-written-ref-keys`, `unaccounted=0`, and zero `spec-miss`.
+/// replay with `-fkiln-written-ref-keys`, preserving successful accounts
+/// and failed match misses.
 #[test]
 fn wp4255_wp4256_round_trip_through_module_image() {
     let bmi_dir = scratch("wp4255-wp4256-bmi");
@@ -4025,14 +4102,10 @@ fn wp4255_wp4256_round_trip_through_module_image() {
     );
     assert_eq!(via_replay.code, 0, "{}", via_replay.stderr);
     assert_eq!(via_img.stdout, via_replay.stdout, "BMI image vs replay parity");
-    assert!(!via_img.stdout.contains("spec-miss"), "unexpected spec-miss:\n{}", via_img.stdout);
-    for line in via_img.stdout.lines().filter(|l| l.starts_with("keys  ") && l.contains("rows=")) {
-        assert!(
-            line.contains("unaccounted=0"),
-            "non-zero unaccounted in BMI:\n{line}\n{}",
-            via_img.stdout
-        );
-    }
+    assert_complete_partial_accounts(
+        &via_img.stdout,
+        &["spec-miss  wp4255_m.cppm:32:57 spec=PDepAgg@wp4255_m.cppm:32:27"],
+    );
     for needle in [
         "designator  'a' -> Agg::a@",
         "designator  'inner' -> Agg::inner@",

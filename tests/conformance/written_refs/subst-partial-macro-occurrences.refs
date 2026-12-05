@@ -1,3 +1,4 @@
+spec-miss  17:40 spec=Single@17:8
 8:26-8:30  base  'Base' -> Base@7:8 in=n::S@8:22
 17:15-17:16  type  'T' -> T@16:16 in=Single@17:8
 17:37-17:38  nns  'T' -> T@16:16 in=Single@17:8 exp=17:23

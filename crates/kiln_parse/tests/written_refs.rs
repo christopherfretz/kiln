@@ -1541,7 +1541,11 @@ fn concrete_default_args_keep_distinct_adl_keys() {
     use kiln_ast::written_refs::{RootTag, SpecUnkeyedKind, SubstKind};
 
     let src = include_str!("../../../tests/conformance/written_refs/subst-concrete-defaults.cpp");
-    let (ast, _, dump) = parse_written_refs_keys_parity("subst-concrete-defaults.cpp", src);
+    let (ast, _, dump) = parse_written_refs_keys_parity_with_misses(
+        "subst-concrete-defaults.cpp",
+        src,
+        &["spec-miss  31:30 spec=HasValue@34:34"],
+    );
     let refs = &ast.written_refs;
     let keys: Vec<_> = refs.subst_keys().filter(|(_, k)| k.kind == SubstKind::DefaultArg).collect();
     assert_eq!(keys.len(), 6, "{dump}");
@@ -1715,6 +1719,83 @@ fn indirect_member_constraints_keep_their_missing_lookup_on_linked_keys() {
 }
 
 #[test]
+fn rejected_substitutions_preserve_lookup_misses() {
+    use kiln_source::Span;
+
+    let src =
+        include_str!("../../../tests/conformance/written_refs/failed-substitution-lookups.cpp");
+    let expected = [
+        "call::K",
+        "call::pick",
+        "qualifier::Q",
+        "qualifier::M",
+        "qualifier::pick",
+        "qualifier::member",
+        "indirect::K",
+    ];
+    for clang_compat in [19, 22] {
+        for proof in [false, true] {
+            for keys in [false, true] {
+                let source = if proof { format!("#define PROOF 1\n{src}") } else { src.to_owned() };
+                let sm = SourceManager::new();
+                let file = sm.add_virtual("failed-substitution-lookups.cpp", source).unwrap();
+                let interner = Arc::new(Interner::new());
+                let sink = MemorySink::new();
+                let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+                let opts = ParseOptions {
+                    clang_compat,
+                    std: kiln_lex::Std::Cxx20,
+                    written_refs: true,
+                    written_ref_keys: keys,
+                    ..ParseOptions::default()
+                };
+                let tu = parse_tu(
+                    &sm,
+                    &interner,
+                    file,
+                    &engine,
+                    Target::for_arch(Arch::X86_64),
+                    &opts,
+                    ConstexprLimits::default(),
+                );
+                assert_eq!(engine.error_count(), 0, "{:?}", sink.diagnostics());
+                let refs = &tu.ast.written_refs;
+                let dump = refs.dump(&tu.ast, &sm, Some(file));
+                let misses = refs.spec_misses();
+                assert_eq!(misses.len(), if proof { 0 } else { expected.len() }, "{dump}");
+                if !proof {
+                    for owner in expected {
+                        assert!(
+                            dump.lines().any(|line| line.starts_with("spec-miss  ")
+                                && line.contains(&format!(" spec={owner}@"))),
+                            "{dump}"
+                        );
+                    }
+                    for miss in misses {
+                        let word = sm.span_text(Span::new(miss.at, miss.at.with_offset(1)));
+                        assert!(matches!(word, Some("f" | "X")), "{dump}");
+                    }
+                }
+                if keys {
+                    for owner in ["call::K", "qualifier::M", "qualifier::Q", "indirect::K"] {
+                        let prefix = format!("keys  key=partial:{owner}@");
+                        let accounts: Vec<_> = dump
+                            .lines()
+                            .filter(|line| line.starts_with(&prefix) && line.contains(" rows="))
+                            .collect();
+                        assert_eq!(accounts.len(), if proof { 2 } else { 1 }, "{dump}");
+                        assert!(
+                            accounts.iter().all(|line| line.ends_with(" unaccounted=0")),
+                            "{dump}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn dependent_initializer_misses_are_reachable_from_callers() {
     use kiln_ast::written_refs::{SubstKind, SubstOutcome};
 
@@ -1753,6 +1834,101 @@ fn dependent_initializer_misses_are_reachable_from_callers() {
             });
         }
     }
+}
+
+#[test]
+fn rejected_deductions_charge_the_key_that_used_the_result() {
+    use kiln_ast::written_refs::{SubstKind, SubstOutcome};
+    use kiln_source::Span;
+
+    let src =
+        include_str!("../../../tests/conformance/written_refs/rejected-deduction-account.cpp");
+    let expected = [
+        ("pick", "h"),
+        ("pick", "g"),
+        ("Names", "s"),
+        ("Names", "missing"),
+        ("Pointers", "result"),
+        ("Pointers", "make"),
+        ("matched_value", "find_value"),
+    ];
+    for compat in [19, 22] {
+        for (proof, warm) in [(false, false), (false, true), (true, false), (true, true)] {
+            let proof_flag = if proof { "#define PROOF 1\n" } else { "" };
+            let warm_flag = if warm { "#define WARM 1\n" } else { "" };
+            let source = format!("{proof_flag}{warm_flag}{src}");
+            with_keys_in_compat(&source, compat, |ast, sm| {
+                let refs = &ast.written_refs;
+                let name = |d| ast.symbols().as_str(ast.decls.get(d).name().as_ident().unwrap());
+                if proof {
+                    assert!(refs.spec_misses().is_empty());
+                } else {
+                    assert_eq!(refs.spec_misses().len(), expected.len());
+                    for (owner, occurrence) in expected {
+                        assert!(
+                            refs.spec_misses().iter().any(|miss| {
+                                let hi =
+                                    miss.at.with_offset(u32::try_from(occurrence.len()).unwrap());
+                                name(miss.spec) == owner
+                                    && sm.span_text(Span::new(miss.at, hi)) == Some(occurrence)
+                            }),
+                            "{owner}: {occurrence}"
+                        );
+                    }
+                }
+                for (owner, charge) in [
+                    ("ViaOverload", 1),
+                    ("ViaNames", 1),
+                    ("ViaMismatch", 1),
+                    ("ViaCachedMismatch", 1),
+                    ("ViaValue", 1),
+                    ("ViaCachedValue", 1),
+                    ("ViaConstraint", 0),
+                    ("Constraints", 0),
+                ] {
+                    let (id, key) = refs
+                        .subst_keys()
+                        .find(|(_, k)| {
+                            k.kind == SubstKind::Satisfaction && name(k.template) == owner
+                        })
+                        .unwrap_or_else(|| panic!("no Satisfaction key for {owner}"));
+                    let charge = if proof { 0 } else { charge };
+                    assert_eq!(key.unaccounted(), Some(charge), "{owner}");
+                    assert_eq!(refs.subst_misses(id), charge, "{owner}");
+                    if !proof {
+                        assert_eq!(key.outcome, SubstOutcome::Unsatisfied, "{owner}");
+                        if owner == "Constraints" {
+                            assert!(refs.subst_rows(id).iter().any(|row| row.entity.is_none()));
+                        }
+                    }
+                }
+            });
+        }
+    }
+}
+
+#[test]
+fn cached_partial_selection_keeps_misses_from_an_earlier_declaration() {
+    use kiln_ast::written_refs::SubstKind;
+    with_keys(
+        "\
+struct X {};
+template<class...> using Empty = void;
+template<class T, class = void> struct P { static constexpr bool value = false; };
+template<class T> struct P<T, Empty<typename T::missing>>;
+inline constexpr bool warm = P<X>::value;
+template<class T> struct P<T, Empty<typename T::missing>> { static constexpr bool value = true; };
+template<class T> concept After = P<T>::value;
+static_assert(!After<X>);
+",
+        |ast, _| {
+            let refs = &ast.written_refs;
+            let (id, key) =
+                refs.subst_keys().find(|(_, k)| k.kind == SubstKind::Satisfaction).unwrap();
+            assert_eq!(refs.subst_misses(id), 1);
+            assert_eq!(key.unaccounted(), Some(1));
+        },
+    );
 }
 
 /// [temp.alias]/2, WP-4482. The keyed root keeps the alias's own
@@ -6979,13 +7155,13 @@ int run() {
 }
 
 /// §18.9.1, WP-4192: a concrete lookup gets a row or a miss. A
-/// still-dependent call during guide synthesis and a failed partial
-/// match must not add misses. A successful partial match is a keyed
-/// outcome when enabled and the temporary exemption otherwise.
+/// still-dependent call during guide synthesis records no miss. A failed
+/// partial match reports its attempted lookups. A successful partial match
+/// is a keyed outcome when enabled and the temporary exemption otherwise.
 #[test]
 fn concrete_guide_and_partial_match_outcomes() {
     use kiln_ast::decl::DeclKind;
-    use kiln_ast::written_refs::SubstKind;
+    use kiln_ast::written_refs::{SpecMiss, SubstKind};
     const GUIDES: &str =
         include_str!("../../../tests/conformance/written_refs/spec-concrete-coverage.cpp");
     const ALIASES: &str =
@@ -7045,8 +7221,14 @@ fn concrete_guide_and_partial_match_outcomes() {
         });
         with_ast_options(&partial_without_bounds, &opts, 0, |ast, sm| {
             let refs = &ast.written_refs;
+            let (failed, completed): (Vec<&SpecMiss>, Vec<&SpecMiss>) = refs
+                .spec_misses()
+                .iter()
+                .partition(|miss| ast.decls.get(miss.spec).loc() != miss.at);
+            let failed: Vec<_> = failed.iter().map(|miss| line_col(sm, miss.at)).collect();
+            assert_eq!(failed, [(16, 48), (16, 66)]);
             if keys {
-                assert!(refs.spec_misses().is_empty(), "{:?}", refs.spec_misses());
+                assert!(completed.is_empty(), "{completed:?}");
                 let [(id, key)] = refs.subst_keys().collect::<Vec<_>>()[..] else {
                     panic!("expected one completed partial match");
                 };
@@ -7055,8 +7237,8 @@ fn concrete_guide_and_partial_match_outcomes() {
                 assert!(key.unaccounted().unwrap() >= 1);
                 return;
             }
-            let [miss] = refs.spec_misses() else {
-                panic!("expected one completed partial match miss: {:?}", refs.spec_misses());
+            let [miss] = completed.as_slice() else {
+                panic!("expected one completed partial match miss: {completed:?}");
             };
             assert_eq!(line_col(sm, miss.at), (9, 26));
             let owner = ast.decls.get(miss.spec);
@@ -7065,7 +7247,9 @@ fn concrete_guide_and_partial_match_outcomes() {
         });
         with_ast_options(PARTIAL, &opts, 0, |ast, sm| {
             let refs = &ast.written_refs;
-            assert!(refs.spec_misses().is_empty());
+            let misses: Vec<_> =
+                refs.spec_misses().iter().map(|miss| line_col(sm, miss.at)).collect();
+            assert_eq!(misses, [(20, 29), (20, 34), (20, 50)]);
             let selects_swap = |entry| sm.span_text(refs.get(entry).range) == Some("swap");
             assert!(!refs.specs().any(|(_, r)| selects_swap(r.entry)));
             let concrete = refs
@@ -9118,27 +9302,25 @@ static_assert(HostT<int>::mv_ok<n::S *> == 2);
 /// instantiation-dependent NTTP types in class and variable template
 /// partial-specialization heads (non-pack, empty/non-empty pack, pack-expansion,
 /// and member partial specializations) record `type 'X' -> n::S::X` rows under
-/// `SubstKind::PartialMatch` through the ordinary substitution path with zero
-/// `spec_misses`, while `T::Nope` twins SFINAE-reject cleanly with no keys or
-/// rows.
+/// `SubstKind::PartialMatch` through the ordinary substitution path, while
+/// `T::Nope` twins SFINAE-reject with misses and no keys or rows.
 #[test]
 fn cwg1558_partial_spec_head_rows_from_substitution() {
     use kiln_ast::written_refs::{REF_DEPENDENT, SubstKind};
 
     let src = CWG1558_PARTIAL_SPEC_SRC;
-    // Without keys: clean compilation and zero spec misses.
-    with_ast(src, |ast, _sm| {
-        assert!(
-            ast.written_refs.spec_misses().is_empty(),
-            "zero misses expected without keys: {:?}",
-            ast.written_refs.spec_misses()
-        );
-    });
+    let check_misses = |ast: &kiln_ast::Ast, sm: &SourceManager| {
+        let mut lines: Vec<_> =
+            ast.written_refs.spec_misses().iter().map(|m| line_col(sm, m.at).0).collect();
+        lines.sort_unstable();
+        assert_eq!(lines, [6, 10, 14, 18, 22, 26]);
+    };
+    with_ast(src, check_misses);
     // With keys: every matched partial specialization records `type 'X' -> n::S::X`
     // under `SubstKind::PartialMatch`; every `Nope` twin records no rows.
     with_keys(src, |ast, sm| {
         let t = &ast.written_refs;
-        assert!(t.spec_misses().is_empty(), "zero misses expected: {:?}", t.spec_misses());
+        check_misses(ast, sm);
         let (mut ok_entries, mut nope_entries) = (0usize, 0usize);
         for (id, r) in t.iter() {
             if r.flags & REF_DEPENDENT == 0 {
@@ -9187,6 +9369,14 @@ fn cwg1558_partial_spec_head_rows_from_substitution() {
 /// asserts zero diagnostics, zero `spec_misses`, and identical `specs()` rows,
 /// and returns `(ast_on, sm_on, dump_on)` for further entry-level assertions.
 fn parse_written_refs_keys_parity(name: &str, src: &str) -> (kiln_ast::Ast, SourceManager, String) {
+    parse_written_refs_keys_parity_with_misses(name, src, &[])
+}
+
+fn parse_written_refs_keys_parity_with_misses(
+    name: &str,
+    src: &str,
+    expected_misses: &[&str],
+) -> (kiln_ast::Ast, SourceManager, String) {
     let run = |keys: bool| {
         let sm = SourceManager::new();
         let file = sm.add_virtual(name, src.to_owned()).expect("location space");
@@ -9212,11 +9402,8 @@ fn parse_written_refs_keys_parity(name: &str, src: &str) -> (kiln_ast::Ast, Sour
         );
         drop(engine);
         let dump = tu.ast.written_refs.dump(&tu.ast, &sm, Some(file));
-        assert!(
-            tu.ast.written_refs.spec_misses().is_empty(),
-            "{name} keys={keys}: unexpected spec_misses: {:?}\n{dump}",
-            tu.ast.written_refs.spec_misses()
-        );
+        let misses: Vec<_> = dump.lines().filter(|line| line.starts_with("spec-miss  ")).collect();
+        assert_eq!(misses, expected_misses, "{name} keys={keys}\n{dump}");
         (tu.ast, sm, dump)
     };
     let (ast_off, sm_off, dump_off) = run(false);
@@ -9433,7 +9620,11 @@ fn friend_trailing_return_rows_across_namespace_openings() {
     for (name, src) in forms {
         let src = src.replacen("#include \"Inputs/spec-redecl-friend-namespace.h\"", DEP, 1);
         let field_line = src.lines().position(|line| line.contains("int secret = 1")).unwrap();
-        let (ast, sm, dump) = parse_written_refs_keys_parity(name, &src);
+        let definition_line =
+            src.lines().position(|line| line.contains("auto peek(const T &t)")).unwrap() + 1;
+        let expected =
+            format!("spec-miss  {definition_line}:66 spec=legacy::peek@{definition_line}:35");
+        let (ast, sm, dump) = parse_written_refs_keys_parity_with_misses(name, &src, &[&expected]);
         let t = &ast.written_refs;
         let entries: Vec<_> = t
             .iter()
@@ -9729,7 +9920,11 @@ static_assert(WMacB<n::S, (void *)0>::v == 2);
 static_assert(WMacWhole<n::S, (void *)0, (void *)0>::v == 2);
 static_assert(v_mac<n::S, (void *)0, (void *)0> == 2);
 ";
-    let (ast, sm, dump) = parse_written_refs_keys_parity("wp4432_wp4433.cpp", src);
+    let (ast, sm, dump) = parse_written_refs_keys_parity_with_misses(
+        "wp4432_wp4433.cpp",
+        src,
+        &["spec-miss  21:51 spec=WAliasFalse@21:66", "spec-miss  6:67 spec=WAliasFalse@21:66"],
+    );
     let wr = &ast.written_refs;
 
     // 10 matching PartialMatch keys (9 test partials + `EI<false, void>`)
@@ -9932,9 +10127,17 @@ fn partial_ttp_params_keyed_and_keys_parity() {
             assert_eq!(engine.error_count(), 0, "compat={compat} keys={keys}");
             drop(engine);
             let dump = tu.ast.written_refs.dump(&tu.ast, &sm, Some(file));
-            assert!(
-                tu.ast.written_refs.spec_misses().is_empty(),
-                "compat={compat} keys={keys}: unexpected spec_misses:\n{dump}"
+            let misses: Vec<_> =
+                dump.lines().filter(|line| line.starts_with("spec-miss  ")).collect();
+            assert_eq!(
+                misses,
+                [
+                    "spec-miss  13:42 spec=PP@14:8",
+                    "spec-miss  13:62 spec=PP@14:8",
+                    "spec-miss  17:42 spec=var_pp@18:15",
+                    "spec-miss  17:62 spec=var_pp@18:15",
+                ],
+                "compat={compat} keys={keys}\n{dump}"
             );
             (tu.ast, sm, dump)
         };
@@ -10053,7 +10256,11 @@ Agg use_dep = dep_fn<Agg>(2);
 fn dependent_designator_keyed_and_keys_parity() {
     use kiln_ast::written_refs::SubstKind;
 
-    let (ast_on, sm_on, dump_on) = parse_written_refs_keys_parity("wp4256.cpp", WP4256_DESIG_SRC);
+    let (ast_on, sm_on, dump_on) = parse_written_refs_keys_parity_with_misses(
+        "wp4256.cpp",
+        WP4256_DESIG_SRC,
+        &["spec-miss  18:57 spec=PDepAgg@18:27"],
+    );
     let t = &ast_on.written_refs;
     let keys: Vec<_> = t.subst_keys().collect();
     assert_eq!(keys.iter().filter(|(_, k)| k.kind == SubstKind::PartialMatch).count(), 7);

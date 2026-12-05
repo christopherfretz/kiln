@@ -1,3 +1,5 @@
+spec-miss  15:52 spec=PS@15:27
+spec-miss  34:60 spec=pv@34:35
 15:30-15:31  type  'T' -> T@15:17 in=PS@15:27
 15:49-15:50  nns  'T' -> T@15:17 in=PS@15:27
 15:52-15:53  type  'X' -> (dependent) q=15:49 in=PS@15:27 dep-lookup=type-member

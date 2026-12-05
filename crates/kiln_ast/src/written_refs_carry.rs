@@ -562,6 +562,7 @@ impl WrittenRefs {
         }
         let search = Self::validate_search(&s)?;
         let spec_miss_seen = Self::validate_spec_misses(&s.spec_misses)?;
+        let spec_miss_owners = s.spec_misses.iter().map(|m| m.spec).collect();
         Ok(WrittenRefs {
             on,
             no_nodes: false,
@@ -611,6 +612,7 @@ impl WrittenRefs {
             search,
             spec_misses: s.spec_misses,
             spec_miss_seen,
+            spec_miss_owners,
             ..WrittenRefs::default()
         })
     }

@@ -1,3 +1,4 @@
+spec-miss  11:31 spec=PP@11:44
 11:28-11:29  nns  'T' -> T@11:16 in=PP@11:44
 11:31-11:32  expr  'k' -> (dependent) q=11:28 in=PP@11:44 dep-lookup=type-member
 11:31-11:32  expr  'k' -> A::k@7:33 key=partial:PP@11:44<A *, 1>
