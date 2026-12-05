@@ -624,7 +624,13 @@ is set for every closure. `kiln_sema::lambda::owner`:
   deducing or checking constraints, in a default template argument at a
   use, or in an alias template's type keeps the pattern's owner (the
   template parameter, the templated declaration, the alias template's
-  pattern), since no specialization of that declaration exists.
+  pattern), since no specialization of that declaration exists. During a
+  deferred noexcept-specifier substitution, a closure built while
+  checking a requirement takes the pattern closure's written owner
+  (WP-4478). This also applies inside lambda bodies in the specifier.
+  Each rebuilt closure is appended to the pattern's requires-expression
+  body member list. The semantic context still gives its ABI numbering
+  context.
 - **PCH and modules.** The cold map is snapshot state; module images
   carry it in the lambda record's `owner` word (spec/modules.md), so an
   importer sees the exporter's owners; a closure whose owner the image

@@ -7,8 +7,13 @@
 
 use std::sync::Arc;
 
+use kiln_ast::decl::{DeclFlags, DeclKind};
+use kiln_ast::expr::ExprKind;
 use kiln_ast::ids::LambdaId;
-use kiln_ast::{Ast, DeclId};
+use kiln_ast::stmt::StmtKind;
+use kiln_ast::templates::{Requirement, SpecKind};
+use kiln_ast::types::ExcSpec;
+use kiln_ast::{Ast, DeclId, ExprId, StmtId};
 use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
 use kiln_parse::{ConstexprLimits, ParseOptions, parse_tu};
 use kiln_sema::target::{Arch, Target};
@@ -343,4 +348,138 @@ fn closure_owners_survive_the_module_image_module_interface() {
     for w in owners(&want) {
         assert!(got.contains(&w), "{w} missing from {got:?}");
     }
+}
+
+/// [except.spec]/13, [expr.prim.req.general]/2, WP-4478. A rebuilt call
+/// operator must be reachable from the stored exception expression whenever
+/// its declaration is classified as instantiated.
+#[test]
+fn dependent_noexcept_instantiation_holders() {
+    for operand in [
+        "requires { [] { return rf(T{}); }; }",
+        "[] { return requires { [] { return rf(T{}); }; }; }()",
+        "noexcept([] { return requires { [] { return rf(T{}); }; }; }())",
+    ] {
+        for written_ref_keys in [false, true] {
+            assert_noexcept_instantiation_holders(operand, written_ref_keys);
+        }
+    }
+}
+
+fn assert_noexcept_instantiation_holders(operand: &str, written_ref_keys: bool) {
+    let src = format!(
+        "template <class T> requires ([] {{ return true; }}()) constexpr int rf(T) {{ return 3; }}
+template <class T> int nr(T) noexcept({operand}) {{ return 3; }}
+int main() {{ return nr(0) == 3 ? 0 : 1; }}"
+    );
+    let sm = SourceManager::new();
+    let file = sm.add_virtual("t.cpp", src).expect("location space");
+    let interner = Arc::new(Interner::new());
+    let sink = MemorySink::new();
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+    let opts = ParseOptions {
+        std: kiln_lex::Std::Cxx20,
+        written_refs: true,
+        decl_extents: true,
+        written_ref_keys,
+        ..ParseOptions::default()
+    };
+    let mut pp_opts = kiln_pp::PpOptions::new(opts.std);
+    pp_opts.pp_record = true;
+    let mut pp = kiln_pp::Preprocessor::new(&sm, &engine, &interner, pp_opts);
+    pp.enter_main_file(file);
+    let (tu, _) = kiln_parse::parse_preprocessed(
+        pp,
+        Arc::clone(&interner),
+        &engine,
+        Target::for_arch(Arch::X86_64),
+        &opts,
+        ConstexprLimits::default(),
+    );
+    let diags = sink.take();
+    assert!(diags.is_empty(), "{diags:?}");
+    let ast = &tu.ast;
+    let definitions = ast.decls.fn_def_insts();
+    let (nr, _) = definitions
+        .iter()
+        .find(|&&(f, _)| describe(ast, f) == "Function nr spec")
+        .expect("nr<int> was instantiated");
+    let proto = ast.types.proto_of(ast.decls.get(*nr).ty().unwrap().ty()).unwrap();
+    let ExcSpec::NoexceptExpr { expr, .. } = ast.types.exc_spec(proto) else {
+        panic!("nr<int> must have an instantiated exception specification");
+    };
+
+    let held = noexcept_operand_call_operators(ast, expr);
+
+    // nr and rf have ordinary function definition records. The only
+    // other possible instantiated function bodies here are the lambdas'
+    // call operators, which need a holder through an expression.
+    let instantiation = |kind: SpecKind| {
+        matches!(kind, SpecKind::ImplicitInstantiation | SpecKind::ExplicitInstantiationDefinition)
+    };
+    let mut numbered = 0;
+    let mut requirement_closures = 0;
+    for raw in 1..=u32::try_from(ast.exprs.lambdas.len()).unwrap() {
+        let lambda = ast.exprs.lambdas.get(LambdaId::new(raw));
+        let op = lambda.call_op.unwrap();
+        let ctx = ast.decls.get(lambda.closure).ctx();
+        let direct = ctx == Some(*nr);
+        numbered += usize::from(direct);
+        if direct || ctx.is_some_and(|d| held.contains(&d)) {
+            assert_eq!(lambda.mangling.number, 1, "noexcept({operand}) numbering");
+            if !held.contains(&op) {
+                let body = ast.decls.lexical_ctx(lambda.closure).unwrap();
+                assert_eq!(ast.decls.get(body).kind(), DeclKind::RequiresExprBody);
+                assert!(ast.decls.members(body).any(|d| d == lambda.closure));
+                requirement_closures += 1;
+            }
+        }
+        if ast.decls.get(op).has(DeclFlags::DEPENDENT_CTX) || lambda.body.is_none() {
+            continue;
+        }
+        let instantiated = definitions.iter().any(|&(f, _)| f == op)
+            || std::iter::successors(Some(op), |&d| ast.decls.lexical_ctx(d)).any(|d| {
+                ast.spec_info(d).is_some_and(|(_, i)| instantiation(i.kind))
+                    || ast.member_spec_info(d).is_some_and(|(_, i)| instantiation(i.kind))
+            });
+        assert!(
+            !instantiated || held.contains(&op),
+            "keys={written_ref_keys}: call operator {op:?} has no holder in noexcept({operand})",
+        );
+    }
+    assert_eq!(numbered, 1, "the exception lambda kept nr<int>'s numbering context");
+    assert_eq!(requirement_closures, 1, "the requirement kept its rebuilt closure");
+}
+
+/// The lambda bodies kept by the stored operand of these fixtures.
+fn noexcept_operand_call_operators(ast: &Ast, expr: ExprId) -> Vec<DeclId> {
+    let mut held = Vec::new();
+    let mut pending = vec![expr];
+    while let Some(e) = pending.pop() {
+        if ast.exprs.get(e).kind() == ExprKind::LambdaExpr {
+            let lambda = ast.exprs.lambda(e);
+            held.extend(lambda.call_op);
+            if let Some(body) = lambda.body {
+                // The bodies in these fixtures consist of a return statement.
+                for stmt in ast.lists.iter::<StmtId>(ast.stmts.compound_body(body)) {
+                    assert_eq!(ast.stmts.get(stmt).kind(), StmtKind::ReturnStmt);
+                    pending.extend(ast.stmts.return_value(stmt));
+                }
+            }
+        }
+        if let Some(rq) = ast.requires_of(e) {
+            for &requirement in ast.templates.requirements(rq) {
+                match requirement {
+                    Requirement::Simple(x) | Requirement::Nested(x) => pending.push(x),
+                    Requirement::Compound { expr, constraint, .. } => {
+                        pending.push(expr);
+                        pending.extend(constraint);
+                    }
+                    Requirement::Type(..) => {}
+                }
+            }
+        }
+        ast.exprs.children_into(e, &ast.lists, &mut pending);
+    }
+    held
 }

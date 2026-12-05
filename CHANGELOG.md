@@ -72,6 +72,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   images, including after PCH restore. Looking up a file in the index is
   logarithmic in the number of distinct image files.
 
+### Fixed (WP-4478)
+
+- Keep closures built during requirement checking in a deferred
+  exception specification with their lexical requires-expression body,
+  including inside nested lambdas. Preserve Itanium lambda numbering.
+
 ### Fixed (WP-4401, WP-4402)
 
 - Reflection layout and alignment propagation for GNU `__attribute__((aligned(N)))`
