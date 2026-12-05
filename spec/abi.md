@@ -1087,7 +1087,7 @@ points, thunks and method indices are clang's.
   classes in first-mangle order instead; kiln uses declaration order
   for those too, which differs only when a later same-named class is
   mangled first. `tests/codegen/local_class_template.cpp` checks this.
-- **Typedef- and alias-named unnamed tags** (WP-4122, WP-4237, WP-4263 Stage 1):
+- **Typedef- and alias-named unnamed tags** (WP-4122, WP-4237, WP-4263 Stages 1–3):
   namespace-scope, class-scope, class-template, and function-local
   unnamed classes, unions, and enumerations named by a `typedef` or
   alias-declaration (`using L = struct { ... };`, `using E = enum { ... };`,
@@ -1106,15 +1106,36 @@ points, thunks and method indices are clang's.
   unnamed tags use `$_N` without advancing the counter while typedef-named
   unnamed local tags still share the counter (`1A`, `1B_0`). At class scope,
   typedef-named unnamed member tags do not consume `Ut_` numbers.
-  `TemplateTables::anon_window_tags` and `Mangler::suppressed` provide the
-  suppression plumbing for `mangle_decl`, `mangle_structor`, `mangle_guard`, and
-  `mangle_ref_temporary` (suppressing a tag to `Ut_` / `Ut<n>_` or `$_N` without
-  a trailing local discriminator, while keeping `1L` for vtables, RTTI, thunks,
-  structor comdats, `_ZTW`/`_ZTH`, and static locals). Sema population of
-  `anon_window_tags` (`Ut_` vs `1L` for user-written instantiated member
-  functions of local typedef/alias-named classes) is WP-4263 Stages 2–3
-  (`tests/conformance/temp.deduct/local-anon-class-template-mangle-ir.cpp`,
-  xfail).
+  `TemplateTables::anon_window_tags` and `Mangler::suppressed` (preserved across
+  nested partial manglers via `Mangler::sub_mangler`) suppress a tag to
+  `Ut_` / `Ut<n>_` or `$_N` without a trailing local discriminator for
+  `mangle_decl`, `mangle_structor`, `mangle_guard`, and `mangle_ref_temporary`,
+  while keeping `1L` for late-named symbols: vtables, VTT, RTTI, thunks,
+  `C5`/`D5` structor comdats (`tests/codegen/local_anon_structor_comdat.cpp`),
+  `_ZTA`, `_ZTW`/`_ZTH`, and static locals (and their guards).
+  Sema populates `anon_window_tags` via an order-independent request graph
+  (`crates/kiln_sema/src/templ/anon_window.rs`, carried in PCH snapshots):
+  `tags(E) = (seed(E) ∪ ⋃_{U → E} tags(U)) \ pins(E)`, least fixpoint, for
+  eligible entities (instantiated user-provided functions excluding implicit,
+  in-class-defaulted, deleted, and inheriting special members, lambda
+  conversions/invokers, and non-generic lambda `operator()`; and instantiated
+  variable template specializations / static data members). This matches clang
+  19 and 22 across `tests/mangle/local_anon_window.cpp`, STL a14
+  (`tests/conformance/mangle/local-anon-window-stl-run.cpp`), and two-TU ODR
+  link-and-run tests (`crates/kiln_driver/tests/local_anon_mangle.rs`), while
+  deliberately remaining ODR-safe and order-independent in the six clang
+  departures D1–D6 (`tests/conformance/mangle/local-anon-window-d{1..6}-*-ir.cpp`,
+  xfail) and PCH (D7). D1, D2, D4, D5 and D6 are permanent departures; D3
+  (non-generic lambdas reached from a tagged dynamic initializer) is the
+  optional Stage 4. Stage 3 (`crates/kiln_sema/src/bmi_image.rs`) collects
+  `Scopes::anon_typedefs` after `walk_roots` so local unnamed classes and
+  their `typedef` / `using` aliases inside function and template bodies retain
+  `typedef_for_anon` across BMI declaration images (no `IMAGE_VERSION` bump),
+  giving identical mangling across plain `#include`, PCH replay, PCH snapshot,
+  header-unit BMI kind-1/2, named-module BMI kind-1/2 replay, and blanked-source
+  BMI declaration images (`crates/kiln_driver/tests/local_anon_mangle.rs`).
+  The `anon_window_tags` themselves need not be persisted in a BMI: the
+  importer re-instantiates the templates and recomputes them.
 
 ### 8.11 Landed (WP-140): inline-asm target rules (`asm.rs`)
 Per-target (aarch64, x86_64) data and checks behind clang's `TargetInfo`

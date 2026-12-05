@@ -27,6 +27,122 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
     conformance tests in `tests/conformance/temp.dep.type/`. No PCH/BMI format
     change.
 
+### Fixed (WP-4072)
+
+- Parser pragma handlers (`pack`, `clang loop`, `unroll`/`nounroll`/`unroll_and_jam`/`nounroll_and_jam`, `GCC unroll`/`nounroll`, `clang attribute`, `weak`, `options align`/`align`, `redefine_extname`, `ms_struct`, `clang fp`, `float_control`, `STDC FENV_ROUND`, `clang optimize`, `clang max_tokens_here`, and `clang max_tokens_total`) now macro-expand operands lazily token-by-token under `PpOptions::parser_pragmas`, stopping where Clang's handler stops so unconsumed trailing tokens are discarded unexpanded without macro argument errors or `__COUNTER__` increments, and yielding pragma markers immediately so diagnostics print in source order (`-E` remains unexpanded).
+- `#pragma pack(...)` now parses its alignment literal through the parser/sema numeric literal path (emitting Clang's 64-bit overflow error, `-Wimplicitly-unsigned-literal` warning, invalid numeric literal errors, and numeric user-defined suffix error, while suppressing them on malformed pragma syntax).
+- `#pragma weak` now lazily macro-expands its identifier operands; `#pragma clang max_tokens_here` and `#pragma clang max_tokens_total` now diagnose missing, invalid, and extra arguments matching Clang 19 & 22 (PCH snapshot `FORMAT_VERSION` bumped to 249 for the new diagnostic IDs; BMI capsule and BMI image unchanged).
+
+### Fixed (WP-4096)
+
+- Alias-declarations directly naming an unqualified anonymous class or
+  enumeration (`using UA = struct { ... };`, `using UE = enum { ... };`) now
+  confer the alias name for linkage purposes (`[dcl.typedef]/9`) in namespace
+  scope, class scope, class templates, and local scope, matching Clang 19 and
+  22 mangling (`_ZN2UA1fEv`, `_ZN1O2UB1gEv`, `_Z3foo2UE`, `_Z3barN1O3UBEE`)
+  and local unnamed tag discriminator numbering.
+- Implemented Clang's on-by-default `-Wnon-c-typedef-for-linkage` extension
+  warning (P1766R1) with exact diagnostic wording, fix-it hint, and reason/name
+  notes (including lambda expressions, with enum-enumerator lambdas gated on
+  `-fclang-compat=19`) for both `typedef` and `using` declarations.
+
+### Fixed (WP-4098, WP-4099)
+
+- `#pragma GCC visibility push(...)` no longer applies to explicit
+  instantiations of class templates or member classes (`template struct TV<int>;`,
+  `extern template struct ...`, `template struct TV<int>::Inner;`), matching
+  Clang 19 and 22 under both default visibility and `-fvisibility=hidden`
+  (explicit `__attribute__((visibility(...)))` on explicit instantiations and
+  `#pragma GCC visibility` on primary templates and explicit specializations
+  continue to apply).
+- `#pragma GCC visibility` stack state no longer carries across a PCH boundary
+  in either snapshot PCH or replay PCH (`-fno-kiln-pch-snapshot`) modes
+  (including chained PCHs, while preserving visibility pushes from the
+  consumer's own `-include` files), matching Clang 19 and 22: declarations
+  inside the PCH keep their pushed visibility, consumer declarations do not
+  inherit it, and an unmatched `#pragma GCC visibility pop` in the consumer
+  diagnoses `#pragma visibility pop with no matching #pragma visibility push`
+  (`AmbientState::vis_stack` cleared at `end_prefix` / `Event::EndPchPrefix`;
+  no PCH/BMI format change).
+
+### Fixed (WP-4354)
+
+- Inline variable-template lambdas instantiated from another lambda's
+  declarator (`kiln_sema`, `kiln_abi`):
+  - `Sema::in_lambda_declarator` now respects `lambda_base` across
+    instantiation contexts for inline variables: it slices `self.lambdas`
+    from `self.lambda_base`, so an inline variable template instantiated
+    via `in_inst_context` inside another lambda's declarator (such as
+    `lam<3>` instantiated from `lam2<3>`'s parameter `decltype(lam<N>)`)
+    does not mistake the suspended outer lambda's unclosed declarator for
+    its own. The closure in that inline variable template specialization
+    keeps its variable mangling context and `linkonce_odr` linkage across
+    TUs, matching clang 19 and 22.
+  - `kiln_abi::mangle::Vis` shares a single lazily-created inner non-spec
+    `Vis` across delegating `is_internal_symbol` / `has_internal_linkage` /
+    `reflection` calls when `spec_has_linkage` is set, preserving cycle-safe
+    `VisMemo::Done`-only memoization and resetting `saw_cycle` on each entry.
+    No PCH/BMI format change.
+
+### Fixed (WP-4253, WP-4258)
+
+- A type pack expansion with all lengths known to be zero skips its pattern
+  before substitution. Partial specializations and deductions no longer
+  depend on whether an invalid type operand appears before the empty pack.
+- A skipped type pattern contributes no written-reference rows. Later uses
+  of the same type retain their own written locations.
+
+### Fixed (WP-4231)
+
+- Substitution records repeated dependent names in a leading return type
+  at each written occurrence, including macro expansions.
+  A missing pattern link reports a miss at the corresponding token.
+- The generated first declaration of an explicitly specialized member
+  function template links to its written in-class signature source
+  (leading and trailing return types, parameter types and conversion
+  types), so its written references resolve at the written tokens.
+- Exception specifications and inherited default arguments of such a
+  specialization use the source expression with its template argument
+  levels, so a default argument that uses both the enclosing class
+  argument and the function template argument has Clang's value.
+- Bumps PCH snapshot `FORMAT_VERSION` to 249 and BMI image
+  `IMAGE_VERSION` to 138 (ordered leading return type locations and the
+  signature source link); the BMI capsule format is unchanged.
+
+### Fixed (WP-4194, WP-4195)
+
+- A direct import and a named-module replay share a header unit when
+  the files, lookup answers, and consulted macro inputs agree. Conflicts
+  name the differing input and point to both imports in either order.
+  Two imports of the same header-unit capsule use its recorded source
+  spellings, including for `__FILE__` and source-location builtins.
+- A textual include after named-module replay reads the live header.
+  The replay retains the recorded bytes for its own declarations.
+- Bumps PCH snapshot `FORMAT_VERSION` to 249 (the header-unit input
+  conflict diagnostic and recorded source spellings on header-unit file
+  ranges); the BMI capsule and BMI image formats are unchanged.
+
+### Fixed (WP-4427)
+
+- Apply template-directive GCC portability refusals to queries on qualifier
+  components as well as queries on the declared name.
+
+### Fixed (WP-4404)
+
+- Exact namespace respelling accepts kept unqualified partial
+  specializations and explicit instantiations in an inline namespace's
+  parent. It reports `GccPortability` for rooted class and enum definition
+  heads and for unsupported template qualifiers, including qualifiers that
+  name an enclosing inline parent.
+
+### Fixed (WP-4263 Stage 3)
+
+- **WP-4263 (Stage 3):** The fix affects only importers of BMI declaration images, not PCH or header-unit consumers. BMI declaration images (`-fkiln-bmi-image`) now record `typedef_for_anon` for local unnamed classes and their `typedef` / `using` aliases inside function and template bodies (`Writer::anon_typedefs` runs after `walk_roots`, no `IMAGE_VERSION` or PCH/BMI format change). Tests check identical `Ut_` / `1L` mangling and cross-module ODR unity across plain `#include`, PCH replay, PCH snapshot, header units (BMI kind-1 and kind-2), named modules (BMI kind-1, kind-2 replay, and blanked-source kind-2 declaration images), module implementation units with late definitions, and combined PCH snapshot + BMI image consumers.
+
+### Fixed (WP-4263 Stage 2)
+
+- **WP-4263 (Stage 2):** Template instantiations of unnamed local classes with a `typedef` name for linkage now compute suppressed linkage-name tags (`Ut_` / `$_N` vs `1L`) via an order-independent Sema request graph (`InstState::anon_window`), matching clang 19 and 22 across local member functions (including `constexpr` methods instantiated on use before `local_methods`), transitive function/class/variable template specializations, vtable-reached virtuals, generic lambdas, and libstdc++ STL instantiations while remaining ODR-safe across TU instantiation-order permutations, late definitions, and PCH snapshots. Hardens nested partial `Mangler` construction (`sub_mangler`) against dropping `suppressed` and verifies `C5`/`D5` structor comdat names against clang 19 and 22. Bumps PCH snapshot `FORMAT_VERSION` to `249` (no BMI capsule or BMI image format change).
+
 ### Fixed (WP-4392)
 
 - `respell_admissible` can keep unqualified explicit specializations in
@@ -251,6 +367,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   locations. Written-reference rollback skips scanning declarative owner
   links when the surviving entries and declarations keep them all.
 
+### Fixed (WP-4403)
+
+- Emit constant-initialized variables whose initializers consume reflection
+  sequences, including comparisons and sequence sizes. Diagnose non-`constexpr`
+  variables initialized to consteval-only values.
+
 ### Fixed (WP-4170, WP-4171)
 
 - Fixed enumerations use the natural alignment of the underlying integer.
@@ -326,6 +448,48 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   fan-out in `ci.yml`, which produces the required checks `check` and
   `check-x86_64`, runs on pushes to `main` and to `land/**` branches; a pull
   request is gated by pushing its head commit to a `land/...` branch.
+
+### Fixed (WP-4386)
+
+- Hidden friend template requires-clauses naming enclosing classes (`WP-4386`):
+  - `Substituter::friend_function_template` no longer eagerly substitutes a
+    friend function template's associated constraints while the enclosing class
+    is still being instantiated (`[temp.friend]`, `[temp.constr.decl]`).
+    Instead, `Sema::constraints_name_enclosing` determines whether constraints
+    depend on an enclosing template parameter or enclosing templated class
+    (such as `sizeof(In)`, `sizeof(typename OutF::In)`, `sizeof(S)`,
+    `offsetof(In, y)`, type-constraints, lambda captures/template heads/default
+    arguments/bodies, `UnresolvedLookupExpr` qualifiers, and trailing
+    requires-clauses, preserving `-fclang-compat>=22` typedef-qualifier rules
+    from WP-4351) via a pure linear read-only AST walk without evaluating or instantiating them, and `Sema::ensure_friend_cmp_constraints`
+    lazily substitutes non-enclosing constraints only when redeclaration
+    matching actually encounters a prior candidate with non-identical
+    constraints.
+  - Matching clang 19 and clang 22, non-defining friend function templates
+    whose constraints reference an enclosing templated class or written
+    enclosing qualifier are diagnosed at class definition time, while defining
+    hidden friends defer constraint checking to use and preserve exact clang 19
+    and clang 22 Itanium mangling (`F` prefix and class prefix).
+  - Bumps PCH snapshot format version to 249 (transient `Sema::pending_friend_cmp`
+    changes `SCHEMA_HASH`); no BMI capsule or BMI image format change.
+
+### Fixed (WP-4350, WP-4351)
+
+- Lambda mangling in member requires-clauses (`WP-4350`):
+  - `Sema::lambda_numbering_context` now includes
+    `self.is_dependent_decl_context(ctx)` alongside
+    `in_non_alias_instantiation()` for namespace/class contexts (matching clang
+    `getCurrentMangleNumberContext`'s `Normal` rule), so lambdas written in a
+    member function's requires-clause (or `static_assert`) inside a class
+    template receive class mangling numbers (`UlvE_`) rather than `$_N`,
+    matching clang 19 and 22.
+- Constrained friend templates naming enclosing-class members (`WP-4351`):
+  - Constrained friend templates whose constraints only refer to non-dependent
+    enclosing-class members (syntactic qualifiers on resolved `DeclRefExpr` /
+    `TypeView::Elaborated` typedef/using aliases) mangle at namespace scope
+    under `-fclang-compat>=22` (matching clang 22), while dependent member
+    typedefs (`using TyT = T;`) remain enclosing-dependent and compat 19
+    preserves clang 19 mangling. No PCH/BMI format change.
 
 ### Fixed (WP-4255, WP-4256)
 

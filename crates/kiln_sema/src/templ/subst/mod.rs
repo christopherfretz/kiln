@@ -51,6 +51,25 @@ pub enum DeclOrPack {
     Pack(ListId),
 }
 
+#[derive(Clone, Copy)]
+struct WrittenCursor {
+    at: Loc,
+    /// The next index in the leading type's recorded occurrences.
+    next: usize,
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct WrittenState {
+    used: FxHashMap<WrittenKey, WrittenCursor>,
+    /// Occurrences inside a completed nested expression are behind this index.
+    leading_floor: usize,
+}
+
+struct LeadingOccurrences {
+    function: DeclId,
+    positions: FxHashMap<Loc, usize>,
+}
+
 /// One substitution (clang's `TemplateInstantiator`, §5.2).
 #[allow(clippy::struct_excessive_bools)]
 pub struct Substituter<'s, 'a, 'sm> {
@@ -188,10 +207,11 @@ pub struct Substituter<'s, 'a, 'sm> {
     pub(crate) written_scope: Option<crate::templ::written::WrittenScope>,
     /// Substituting the source arguments of a partial specialization.
     in_partial_head: bool,
-    /// The occurrences an *after* `written_scope` has used, per dependent
-    /// type: a type the declarator writes again (`T::type (*f)(T::type)`)
-    /// resolves to its next occurrence (§5.8).
-    written_used: std::cell::RefCell<FxHashMap<WrittenKey, Loc>>,
+    /// The next occurrence of a repeated type follows the one last used
+    /// in the current written scope (§5.8).
+    written_used: std::cell::RefCell<WrittenState>,
+    /// The active leading type's locations indexed by parser order.
+    leading_occurrences: Option<LeadingOccurrences>,
     /// The occurrences whose latest choice was by distance alone among
     /// several of the same dependent type (no written scope applied): a
     /// pattern node resolved at one of them notes a miss instead of a
@@ -202,11 +222,6 @@ pub struct Substituter<'s, 'a, 'sm> {
     /// ([stmt.expand], P1306R5), innermost last: what their
     /// `CXXExpansionSelectExpr`s become.
     pub(crate) expansions: Vec<crate::expansion::ExpansionElem>,
-    /// Set when a substituted level's argument (or the instantiated
-    /// class of an injected-class-name) was used: the substituted
-    /// construct names an enclosing template's parameter
-    /// ([temp.friend]/9; clang's `ConstraintRefersToContainingTemplateChecker`).
-    pub(crate) outer_used: std::cell::Cell<bool>,
     /// While the members of an outermost local class (and of its member
     /// classes) are declared: their complete-class contexts, default
     /// arguments, *noexcept-specifiers* and default member initializers,
@@ -321,9 +336,9 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             written_scope: None,
             in_partial_head: false,
             written_used: std::cell::RefCell::default(),
+            leading_occurrences: None,
             written_guessed: std::cell::RefCell::default(),
             expansions: Vec::new(),
-            outer_used: std::cell::Cell::new(false),
             local_late: None,
             ci_rebuild: None,
             param_attrs_from: None,
@@ -441,6 +456,12 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         use crate::templ::written::WrittenSide;
         let saved = self.written_scope.replace(scope);
         let mut used = self.written_used.take();
+        let leading = self.leading_occurrences.take();
+        if let WrittenSide::Leading(function) = scope.side {
+            let locs = &self.sema.templ.leading_type_locs[&function];
+            let positions = locs.iter().enumerate().map(|(i, &at)| (at, i)).collect();
+            self.leading_occurrences = Some(LeadingOccurrences { function, positions });
+        }
         let r = f(self);
         // A nested expression (such as sizeof) consumes its own type
         // occurrences. Those proven to belong to the enclosing partial
@@ -454,7 +475,8 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
                     && scope.limit <= outer.limit
             })
         {
-            for (&key, &at) in self.written_used.borrow().iter() {
+            for (&key, &cursor) in &self.written_used.borrow().used {
+                let at = cursor.at;
                 if let WrittenKey::Type(q) = key
                     && scope.bound <= at
                     && at <= scope.limit
@@ -465,14 +487,68 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
                         .pattern_entry(PatternNode::Type(q.without_quals(), at))
                         .is_some()
                 {
-                    let prev = used.entry(key).or_insert(at);
-                    *prev = (*prev).max(at);
+                    let prev = used.used.entry(key).or_insert(cursor);
+                    if at > prev.at {
+                        *prev = cursor;
+                    }
                 }
             }
         }
         self.written_scope = saved;
+        self.leading_occurrences = leading;
         let _ = self.written_used.replace(used);
         r
+    }
+
+    /// A construct nested in an expression of the leading type uses its
+    /// own anchor for diagnostics and shares the occurrence cursor.
+    pub(crate) fn with_written_expr_scope<T>(
+        &mut self,
+        scope: crate::templ::written::WrittenScope,
+        f: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        if self.leading_occurrences.is_none() {
+            return self.with_written_scope(scope, f);
+        }
+        let saved = self.written_scope.replace(scope);
+        let result = f(self);
+        self.written_scope = saved;
+        result
+    }
+
+    /// Reanchors substitutions that have no independent occurrence scope.
+    pub(crate) fn with_leading_anchor<T>(
+        &mut self,
+        anchor: Loc,
+        f: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        if self.leading_occurrences.is_some()
+            && let Some(scope) = self.written_scope
+        {
+            return self.with_written_expr_scope(
+                crate::templ::written::WrittenScope { anchor, ..scope },
+                f,
+            );
+        }
+        f(self)
+    }
+
+    /// Move past an expression that can leave some of its occurrences
+    /// untouched, such as a failed requirement or a deferred lambda.
+    pub(crate) fn finish_leading_expr(&mut self, begin: Loc, end: Loc) {
+        use crate::templ::written::token_cmp;
+        let Some(leading) = &self.leading_occurrences else { return };
+        let sm = self.sema.diags.sm();
+        let locs = &self.sema.templ.leading_type_locs[&leading.function];
+        let mut state = self.written_used.borrow_mut();
+        for (i, &at) in locs.iter().enumerate().skip(state.leading_floor) {
+            if token_cmp(sm, at, end).is_gt() {
+                break;
+            }
+            if !token_cmp(sm, at, begin).is_lt() {
+                state.leading_floor = i + 1;
+            }
+        }
     }
 
     /// The written occurrence of the dependent type `q` that `loc` (its
@@ -497,7 +573,10 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         nns: Option<NnsId>,
         naming: Option<DeclId>,
     ) {
-        if self.sema.ast.written_refs.has_pattern_nodes() {
+        if self.sema.ast.written_refs.has_pattern_nodes()
+            || self.leading_occurrences.is_some()
+                && self.sema.ast.written_refs.records_pattern_nodes()
+        {
             let at = self.pattern_loc(q, loc);
             // An occurrence chosen by distance may be another one than
             // the one substituted: a miss, never a row there.
@@ -599,15 +678,24 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
     /// own, the use or the default argument), and stands for `q`'s
     /// pattern node ([`Self::note_spec_still_dependent`]).
     pub(crate) fn rebuilt_still_dependent(&mut self, q: QualType, loc: Loc, r: QualType) {
+        use crate::templ::written::WrittenSide;
+        let key = WrittenKey::Type(q);
+        let scoped_at = self
+            .written_scope
+            .filter(|s| s.anchor == loc && !matches!(s.side, WrittenSide::Before))
+            .map(|_| self.occurrence(key, loc, true));
+        if scoped_at.is_some_and(|at| self.written_guessed.borrow().contains(&at)) {
+            return;
+        }
         if r != q && self.sema.templ.written_locs.contains_key(&WrittenKey::Type(q)) {
-            let at = self.written_peek(WrittenKey::Type(q), loc);
+            let at = scoped_at.unwrap_or_else(|| self.written_peek(key, loc));
             let v = self.sema.templ.written_locs.entry(WrittenKey::Type(r)).or_default();
             let i = v.partition_point(|&l| l < at);
             if v.get(i) != Some(&at) {
                 v.insert(i, at);
             }
         }
-        self.note_spec_still_dependent(q, loc, r);
+        self.note_spec_still_dependent(q, loc, r, scoped_at);
     }
 
     /// The dependent type `q`, substituted at anchor `loc`, was rebuilt
@@ -617,11 +705,18 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
     /// at the same anchor (spec/ast.md §18.9.4; one branch while nothing
     /// is recorded).
     #[inline]
-    pub(crate) fn note_spec_still_dependent(&mut self, q: QualType, loc: Loc, r: QualType) {
+    fn note_spec_still_dependent(
+        &mut self,
+        q: QualType,
+        loc: Loc,
+        r: QualType,
+        scoped_at: Option<Loc>,
+    ) {
         if !self.sema.ast.written_refs.has_pattern_nodes() {
             return;
         }
-        let at = self.pattern_loc(q, self.written_peek(WrittenKey::Type(q), loc));
+        let at = scoped_at
+            .unwrap_or_else(|| self.pattern_loc(q, self.written_peek(WrittenKey::Type(q), loc)));
         // A guessed occurrence stands for no entry (as a template name's).
         if self.guessed(at) {
             return;
@@ -630,7 +725,8 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         let Some(w) = self.sema.ast.written_refs.pattern_entry(old) else {
             return;
         };
-        let at = self.pattern_loc(r, self.written_peek(WrittenKey::Type(r), loc));
+        let at = scoped_at
+            .unwrap_or_else(|| self.pattern_loc(r, self.written_peek(WrittenKey::Type(r), loc)));
         let new = PatternNode::Type(r.without_quals(), at);
         self.sema.ast.written_refs.note_pattern_node(new, w);
         // Its keyed row and expanded mark (spec/ast.md §18.14.2).
@@ -651,7 +747,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             Some(sc) => {
                 r != loc
                     && match sc.side {
-                        WrittenSide::Before => r > sc.bound,
+                        WrittenSide::Before | WrittenSide::Leading(_) => r > sc.bound,
                         WrittenSide::After => r < sc.bound,
                         WrittenSide::Alignment => false,
                     }
@@ -684,17 +780,19 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
     /// used any: a pack expansion substitutes its pattern once per
     /// element, and each element starts from the same occurrences
     /// ([`Self::written_restore`]).
-    pub(crate) fn written_snapshot(&self) -> Option<FxHashMap<WrittenKey, Loc>> {
+    pub(crate) fn written_snapshot(&self) -> Option<WrittenState> {
         let used = self.written_used.borrow();
-        (!used.is_empty()).then(|| used.clone())
+        (!used.used.is_empty() || used.leading_floor != 0).then(|| used.clone())
     }
 
     /// Restores the occurrences [`Self::written_snapshot`] saved.
-    pub(crate) fn written_restore(&self, saved: Option<&FxHashMap<WrittenKey, Loc>>) {
+    pub(crate) fn written_restore(&self, saved: Option<&WrittenState>) {
         let mut used = self.written_used.borrow_mut();
-        match saved {
-            Some(s) => s.clone_into(&mut used),
-            None => used.clear(),
+        if let Some(s) = saved {
+            s.clone_into(&mut used);
+        } else {
+            used.used.clear();
+            used.leading_floor = 0;
         }
     }
 
@@ -702,7 +800,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
     /// ([`Self::written_used`]): where the next written construct's
     /// occurrences begin.
     pub(crate) fn written_mark(&self) -> Option<Loc> {
-        self.written_used.borrow().values().max().copied()
+        self.written_used.borrow().used.values().map(|cursor| cursor.at).max()
     }
 
     /// [`Self::written`] without remembering the occurrence it returns.
@@ -735,6 +833,27 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
     /// §18.9.4).
     fn occurrence(&self, key: WrittenKey, loc: Loc, remember: bool) -> Loc {
         use crate::templ::written::WrittenSide;
+        if self.written_scope.is_some_and(|scope| {
+            // Alignment scopes order macro expansions by their token positions.
+            scope.side != WrittenSide::Alignment
+                && scope.anchor == loc
+                && scope.limit.is_valid()
+                && scope.bound > scope.limit
+        }) {
+            self.written_guessed.borrow_mut().insert(loc);
+            return loc;
+        }
+        if let Some(leading) = &self.leading_occurrences
+            && self.written_scope.is_some_and(|scope| scope.anchor == loc)
+            && let WrittenKey::Type(ty) = key
+        {
+            return self.leading_occurrence(
+                leading,
+                WrittenKey::Type(ty.without_quals()),
+                loc,
+                remember,
+            );
+        }
         let Some(sc) = self.written_scope.filter(|sc| {
             matches!(sc.side, WrittenSide::After | WrittenSide::Alignment)
                 && sc.anchor == loc
@@ -748,7 +867,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             }
             return r;
         };
-        let prev = self.written_used.borrow().get(&key).copied();
+        let prev = self.written_used.borrow().used.get(&key).map(|cursor| cursor.at);
         let found = if let Some(p) = prev {
             let next = crate::templ::written::WrittenScope { bound: p.with_offset(1), ..sc };
             let l = self.sema.written_loc_in(key, loc, Some(next));
@@ -773,9 +892,56 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             r
         };
         if remember {
-            let _ = self.written_used.borrow_mut().insert(key, found);
+            self.written_used.borrow_mut().used.insert(key, WrittenCursor { at: found, next: 0 });
         }
         found
+    }
+
+    fn leading_occurrence(
+        &self,
+        leading: &LeadingOccurrences,
+        key: WrittenKey,
+        anchor: Loc,
+        remember: bool,
+    ) -> Loc {
+        let scoped = &self.sema.templ.leading_type_locs[&leading.function];
+        let start = {
+            let state = self.written_used.borrow();
+            state.used.get(&key).map_or(state.leading_floor, |c| c.next.max(state.leading_floor))
+        };
+        let next = self.sema.templ.written_locs.get(&key).and_then(|locs| {
+            let split = start + locs.len().min(scoped.len() - start);
+            if let Some(offset) =
+                scoped[start..split].iter().position(|at| locs.binary_search(at).is_ok())
+            {
+                return Some(start + offset);
+            }
+            // The nearest candidate is usually nearby with repeated
+            // types. Otherwise search the type's locations if shorter.
+            if split == scoped.len() {
+                return None;
+            }
+            locs.iter()
+                .filter_map(|at| leading.positions.get(at))
+                .copied()
+                .filter(|&index| index >= split)
+                .min()
+        });
+        if let Some(index) = next {
+            let at = scoped[index];
+            if remember {
+                self.written_used
+                    .borrow_mut()
+                    .used
+                    .insert(key, WrittenCursor { at, next: index + 1 });
+            }
+            self.unguess(at);
+            return at;
+        }
+        // A location outside this specifier can supply a diagnostic
+        // position, but cannot stand for a written lookup in it.
+        self.written_guessed.borrow_mut().insert(anchor);
+        anchor
     }
 
     /// Records that the pattern context `pattern` is instantiated as
@@ -819,11 +985,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             return ArgLookup::Retain(0x7fffu16.saturating_sub(hi - depth));
         }
         let types = &self.sema.ast.types;
-        let r = self.args.lookup(depth, index, |l, i| types.args(l).get(i).copied());
-        if !matches!(r, ArgLookup::Retain(_)) {
-            self.outer_used.set(true);
-        }
-        r
+        self.args.lookup(depth, index, |l, i| types.args(l).get(i).copied())
     }
 
     /// The associated declaration of level `depth` (the

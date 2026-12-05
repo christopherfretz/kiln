@@ -925,7 +925,8 @@ pub enum Marker { Pragma{..}, PragmaMessage{..}, Ident{..}, FileChange(FileChang
 pub struct PpOptions { std, trigraphs, dollar_in_identifiers, keep_comments,
     keep_macro_comments, predefines: String, defines, undefines,
     max_include_depth /* 200 */, reproducible_time, timestamp,
-    pp_record /* off */, pp_record_scope /* Full */, shadow /* None */ }
+    pp_record /* off */, pp_record_scope /* Full */, shadow /* None */,
+    pch_replay_end_offsets /* empty */ }
 ```
 
 `Token::span` is the expansion location. The spelling and the macro
@@ -2596,7 +2597,12 @@ and the dump goldens under `tests/conformance/cpp.cond/shadow`.
     `#include "<file>"` (in a `"..."` name `\` and `"` are escaped). clang
     writes these after the `# 1 "<built-in>" 2` below, so its line
     markers and diagnostics name them `<built-in>`, kiln's `<command
-    line>`;
+    line>`. `kiln_pp::pch_replay_end_offsets(&predefines, boundaries)`
+    (WP-4099) returns the sorted byte offsets right after each 1-based
+    `#include` line ending a replayed single or chained PCH prefix, which
+    the driver places in `PpOptions::pch_replay_end_offsets` so the
+    parser's `TokenSource` can emit `Event::EndPchPrefix` without adding
+    lines to `<command line>`;
   - `# 1 "<built-in>" 2`.
 
   **`-imacros` (WP-2822).** `#__include_macros "<file>"` is clang's
@@ -2909,7 +2915,10 @@ with no baseline and no remapping.
   built with `new` over the restored source manager, interner and
   engine, before its main file is entered, after validating every
   symbol and file id and each macro definition (parameters consistent,
-  replacement-list locations inside one allocated entry).
+  replacement-list locations inside one allocated entry). It also clears
+  `PpOptions::pch_replay_end_offsets` so consumer `-include`s entered via
+  `enter_builtin_includes` are not mistaken for a replayed PCH prefix
+  (WP-4099).
 - **Dependencies.** The producer's dependency list is not part of the
   state; `entered` and the source manager's buffers name every file the
   prefix read (the consumer seeds its `-M` list from its PCH record, as

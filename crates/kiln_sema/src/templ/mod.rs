@@ -11,6 +11,7 @@
 //! `sema_unimplemented_template_feature`.
 
 pub mod actions;
+pub(crate) mod anon_window;
 pub mod args;
 pub mod auto;
 pub mod builtins;
@@ -544,6 +545,12 @@ pub struct TemplState {
     /// Where each dependent type and nested-name-specifier component was
     /// written, sorted (§5.8; [`Sema::written_loc`]).
     pub(crate) written_locs: kiln_source::fx::FxHashMap<written::WrittenKey, Vec<Loc>>,
+    /// The raw locations of names in each leading return type, in
+    /// parser order (WP-4231).
+    pub(crate) leading_type_locs: kiln_source::fx::FxHashMap<DeclId, Vec<Loc>>,
+    /// The in-class source of a generated function signature whose member
+    /// template has since been explicitly specialized ([temp.expl.spec]/16).
+    pub(crate) specialized_signature_sources: kiln_source::fx::FxHashMap<DeclId, DeclId>,
     /// Closing `>` of each written class or variable partial
     /// specialization's template-id (WP-4193). Its declaration location
     /// supplies the opening bound for written-reference substitution.
@@ -813,6 +820,10 @@ pub struct InstState {
     /// a non-pointer at the qualifier, which the interned type does not
     /// keep (`subst/types.rs` picks the one nearest the declaration).
     pub(crate) nullability_locs: kiln_source::fx::FxHashMap<QualType, Vec<Loc>>,
+    /// Order-independent request graph and open windows for unnamed local
+    /// classes given a typedef/alias linkage name inside instantiations
+    /// (WP-4263).
+    pub(crate) anon_window: anon_window::AnonWindowGraph,
 }
 
 impl Sema<'_, '_> {
@@ -2960,6 +2971,8 @@ impl InstState {
             ("suppress_next_error", self.suppress_next_error.get()),
             ("suppress_access", self.suppress_access.get()),
             ("fatal", self.fatal),
+            ("anon_window.open_windows", !self.anon_window.open_windows.is_empty()),
+            ("anon_window.pending_drain_target", self.anon_window.pending_drain_target.is_some()),
         ];
         open.iter().find(|o| o.1).map(|o| o.0)
     }

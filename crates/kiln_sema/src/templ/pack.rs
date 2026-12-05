@@ -2,7 +2,8 @@
 //! pattern into its elements ([temp.variadic]/5–8), the length check,
 //! and the per-list helpers the substituter's expansion sites call.
 //!
-//! The packs of a pattern and their lengths are found by a *probe*: the
+//! A pattern whose packs are all known to be empty is skipped without
+//! substitution. Otherwise a *probe* can find the packs and their lengths: the
 //! pattern is substituted with no pack index; the first pack argument (or
 //! instantiated function parameter pack) the substitution reaches records
 //! its length and name and stops the probe. Each element is then
@@ -15,8 +16,8 @@ use kiln_ast::QualType;
 use kiln_ast::expr::ExprKind;
 use kiln_ast::ids::RawId;
 use kiln_ast::templates::Requirement;
-use kiln_ast::types::{ArgView, TemplateArg, TypeKind, TypeView};
-use kiln_ast::{DeclId, ExprId};
+use kiln_ast::types::{ArgView, Nns, TemplateArg, TypeFlags, TypeKind, TypeView};
+use kiln_ast::{ArgListId, DeclId, ExprId, NnsId};
 use kiln_diag::DiagId;
 use kiln_source::Loc;
 
@@ -573,7 +574,7 @@ impl Substituter<'_, '_, '_> {
         self.sweep_note_retained(PackOperand::Type(t));
         if self.pack_index.is_some()
             && !from_elements
-            && self.sema.ast.types.qflags(t).contains(kiln_ast::types::TypeFlags::UNEXPANDED_PACK)
+            && self.sema.ast.types.qflags(t).contains(TypeFlags::UNEXPANDED_PACK)
         {
             self.pack.partial = true;
             return Err(SubstFail);
@@ -1198,10 +1199,47 @@ pub(crate) enum PackOperand {
     Expr(ExprId),
     Type(QualType),
     /// A nested-name-specifier (`Ts::` of a using-declarator).
-    Nns(kiln_ast::NnsId),
+    Nns(NnsId),
 }
 
 impl Sema<'_, '_> {
+    /// A type argument expansion in a trailing return type may still
+    /// have a pack to deduce after explicit arguments are substituted.
+    /// A return type with an expression may also name a function
+    /// parameter, whose mapping is made during final substitution.
+    pub(super) fn trailing_type_pack_expansion(&self, ty: QualType) -> bool {
+        self.type_arg_expansion(ty, 0) && !self.ast.types.has_written_exprs(ty)
+    }
+
+    fn type_arg_expansion(&self, ty: QualType, depth: u32) -> bool {
+        let types = &self.ast.types;
+        if depth > 256 || !Self::dependent_flags(types.qflags(ty)) {
+            return false;
+        }
+        match types.view(ty.ty()) {
+            TypeView::PackExpansion { .. } => true,
+            TypeView::TemplateSpecialization { args, .. }
+            | TypeView::DependentTemplateSpecialization { args, .. } => {
+                self.args_type_expansion(args, depth + 1)
+            }
+            TypeView::Pointer(t)
+            | TypeView::LValueRef(t)
+            | TypeView::RValueRef(t)
+            | TypeView::Paren(t)
+            | TypeView::Elaborated { named: t, .. } => self.type_arg_expansion(t, depth + 1),
+            _ => false,
+        }
+    }
+
+    fn args_type_expansion(&self, args: ArgListId, depth: u32) -> bool {
+        depth <= 256
+            && self.ast.types.args(args).iter().any(|arg| match arg.view() {
+                ArgView::Type(ty) => self.type_arg_expansion(ty, depth),
+                ArgView::Pack(args) => self.args_type_expansion(args, depth + 1),
+                _ => false,
+            })
+    }
+
     /// [temp.variadic]/12: an operand that names a pack outside any
     /// expansion is ill-formed. Reports "`what` contains unexpanded
     /// parameter pack 'Ts'" at `at` (clang's `DiagnoseUnexpandedParameterPack`,
@@ -1227,9 +1265,7 @@ impl Sema<'_, '_> {
                 self.ast.exprs.get(e).deps().contains(kiln_ast::expr::ExprDeps::UNEXPANDED_PACK)
             }
             PackOperand::Type(t) => self.has_unexpanded_pack(t),
-            PackOperand::Nns(n) => {
-                self.ast.types.nns_flags(n).contains(kiln_ast::types::TypeFlags::UNEXPANDED_PACK)
-            }
+            PackOperand::Nns(n) => self.ast.types.nns_flags(n).contains(TypeFlags::UNEXPANDED_PACK),
         }
     }
 
@@ -1505,7 +1541,7 @@ impl Sema<'_, '_> {
                     out.push(d);
                 }
                 let args = if n.kind() == ExprKind::ConceptSpecializationExpr {
-                    kiln_ast::ids::ArgListId::from_raw(n.b())
+                    ArgListId::from_raw(n.b())
                 } else {
                     self.ast.templates.expr_targs.get(e).copied()
                 };
@@ -1681,7 +1717,7 @@ impl Sema<'_, '_> {
         }
     }
 
-    fn arg_list_packs(&self, args: kiln_ast::ArgListId, out: &mut Vec<DeclId>, depth: u32) {
+    fn arg_list_packs(&self, args: ArgListId, out: &mut Vec<DeclId>, depth: u32) {
         for &a in self.ast.types.args(args) {
             match a.view() {
                 ArgView::Type(x) => self.type_packs(x, out, depth),
@@ -1693,8 +1729,7 @@ impl Sema<'_, '_> {
 
     /// The packs a nested-name-specifier names (`Ts::` in
     /// `typename Ts::type`), outermost prefix first.
-    fn nns_packs(&self, n: kiln_ast::NnsId, out: &mut Vec<DeclId>, depth: u32) {
-        use kiln_ast::types::{Nns, TypeFlags};
+    fn nns_packs(&self, n: NnsId, out: &mut Vec<DeclId>, depth: u32) {
         let t = &self.ast.types;
         if depth > 256 || !t.nns_flags(n).contains(TypeFlags::UNEXPANDED_PACK) {
             return;

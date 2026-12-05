@@ -56,6 +56,7 @@ pp_flt_eval_macro_in_pragma_scope = Error (0) "'__FLT_EVAL_METHOD__' cannot be e
 pp_has_include_outside_directive = Error (1) "'{0}' must be used within a preprocessing directive";
 pp_has_warning_invalid_option = ExtWarn [MalformedWarningCheck] (0) "__has_warning expected option name (e.g. \"-Wundef\")";
 pp_hash_not_followed_by_param = Error (0) "'#' is not followed by a macro parameter";
+pp_header_unit_conflicting_inputs = Fatal (1) "header unit {0} has conflicting preprocessing inputs";
 pp_ident_ext = Extension (0) "#ident is a language extension";
 pp_illegal_floating_literal = Error (0) "floating point literal in preprocessor expression";
 pp_import_ext = Extension (0) "#import is a language extension";

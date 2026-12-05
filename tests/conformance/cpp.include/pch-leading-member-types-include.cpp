@@ -9,3 +9,7 @@ int run() {
   Derived<Input> instance;
   return instance.get() + instance.make().value + instance.value + instance.expression();
 }
+void use_relinked() {
+  Relink<Input>::by_alias();
+  Relink<Input>::by_member();
+}

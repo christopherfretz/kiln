@@ -50,6 +50,7 @@ sema_no_viable_destructor = Error (1) "no viable destructor found for class {0}"
 sema_nocf_check_ignored = Warning [IgnoredAttributes] (0) "'nocf_check' attribute ignored; use -fcf-protection to enable the attribute";
 sema_non_aligned_allocation_function = Warning [CoroNonAlignedAllocationFunction] (1) "under -fcoro-aligned-allocation, the non-aligned allocation function for the promise type {0} has higher precedence than the global aligned allocation function";
 sema_non_bool_atomic_constraint = Error (1) "atomic constraint must be of type 'bool' (found {0})";
+sema_non_c_typedef_for_linkage = ExtWarn [NonCTypedefForLinkage] (1) "anonymous non-C-compatible type given name for linkage purposes by {0:typedef|alias} declaration; add a tag name here";
 sema_non_constant_constraint = Error (0) "substitution into constraint expression resulted in a non-constant expression";
 sema_non_extern_extern = Error (1) "non-extern declaration of '{0}' follows extern declaration";
 sema_non_object_not_modifiable = Error (1) "non-object type {0} is not assignable";

@@ -551,6 +551,11 @@ impl Preprocessor<'_, '_> {
             r.set_plain_flag(crate::record::RecordFlags::RESTORED);
         }
         self.shadow_incomplete();
+        // A restored preprocessor is resuming after the PCH prefix rather
+        // than replaying it: consumer `-include`s entered via
+        // `enter_builtin_includes` must not fire replay `EndPchPrefix`
+        // events (WP-4099).
+        self.opts.pch_replay_end_offsets.clear();
         Ok(())
     }
 

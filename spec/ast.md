@@ -2682,14 +2682,30 @@ set. A using-directive can make a name visible without making it
 available for a redeclaration there. The lexical namespace of a
 qualified redeclaration or specialization must also enclose the named
 namespace. An unqualified redeclaration must name a member of its own
-namespace. A kept unqualified explicit specialization can name a
-primary template in that namespace's inline set (WP-4392). Qualified
-explicit specializations through an inline parent must use a non-rooted
-qualifier for a class, and must name a namespace distinct from the
-lexical namespace for a class or variable. These restrictions cover
-forms accepted by Clang and rejected by GCC.
-These checks can also give `QualifierUnstable`. Dependent
-names, class-member paths, and source forms without sufficient lookup
+namespace. A kept unqualified full or partial specialization or explicit
+instantiation can name a primary template in that namespace's inline set.
+Each intervening namespace must be inline. A using-directive cannot
+establish this ownership. These checks can give `QualifierUnstable`.
+
+The query returns `GccPortability` for a rooted class-head or enum-head
+name in a definition, including a template definition or specialization
+and a query on a prefix of a nested head. A class specialization
+definition also refuses a qualifier that names the lexical namespace.
+A declaration without a body can retain either qualification when its
+lookup and ownership checks pass. A qualified
+variable-template specialization or instantiation that names the lexical
+namespace gives the same reason. When a qualified specialization or
+function or variable instantiation names an enclosing inline parent, the query reports
+`GccPortability` if the parent directly or through inline namespaces holds
+the template and the site encloses the template's semantic namespace.
+GCC 16.1 checks enclosure against the namespace written in the qualifier.
+An explicit class instantiation through that parent still gives `QualifierUnstable`.
+These checks apply to both direct ownership and ownership through inline
+namespaces (WP-4404).
+For a qualifier component of a template directive, the query also checks
+the complete proposed name for the same portability refusals (WP-4427).
+
+Dependent names, class-member paths, and source forms without sufficient lookup
 evidence are refused. A recorded associated set can affect a call even
 when ordinary lookup supplied the winner. The query also refuses a
 rewrite that could enable ADL and did not originally have an associated
@@ -7003,9 +7019,27 @@ a separate table: the main table keeps one entry per written name.
   qualifier component itself resolves at definition time while the final
   member name remains dependent and links its rebuilt node to the
   original out-of-line occurrence so later substitution records its
-  outcome at that occurrence. Repeated occurrences of one rebuilt type in
-  the leading type report a miss at substitution when the occurrence rule
-  cannot distinguish them.
+  outcome at that occurrence. When a leading return type has dependent type names,
+  its base type specifier and declarator parts of the returned type
+  keep their written names' raw locations in order (WP-4231).
+  Substitution advances through the matching occurrences
+  for each type, including when a macro supplies their spelling or the
+  enclosing alias has a concrete canonical type. Exiting a
+  requires-expression skips any of its requirements that substitution
+  did not reach. A concrete resolution whose occurrence has no pattern
+  link records a miss at that occurrence.
+  When `template<> template<class U>` specializes a member function
+  template, its generated first declaration retains a link to the
+  in-class signature.
+  Substitution uses that signature's written return or conversion type
+  and parameter locations. An exception specification or inherited
+  default uses its original expression and the argument levels of that
+  declaration. Constraints are recorded where substitution or
+  satisfaction evaluates them. A parameter the substituted signature
+  cannot associate with a written parameter produces a miss at its
+  location when a dependent name resolves there.
+  **Not covered yet.** Member variable template specializations can
+  silently drop repeated names from the in-class declaration (WP-4377).
   A client that relies on "no rows, never substituted" refuses or falls
   back to a conservative answer when `spec_misses()` is not empty.
   A miss identifies the affected specialization or written template and
@@ -7710,6 +7744,10 @@ in the keyed table, under its `PartialMatch` key (§18.14).
   (§18.10): in a PCH snapshot as `WrittenRefsSection::spec_misses`, in
   a module image as `spec, loc` pairs (a miss of a specialization the
   image does not carry is left out: the importer makes its rows again).
+  **Not covered yet.** Module declaration images drop repeated names in
+  a function parameter type: an importer of
+  `template<class U> void fp(P<U::Z,U::Z,U::Z>)` reads one of the three
+  rows and notes no miss, where capsule replay keeps all three (WP-4378).
 
 #### 18.9.5 The dump
 

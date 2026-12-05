@@ -225,32 +225,28 @@ fn overlapping_header_unit(
     let canonical = |path: &Path| {
         work_dir.canonicalize(path).unwrap_or_else(|_| work_dir.join(path).into_owned())
     };
-    let mapped = m
+    // Keep the exporter identity of a recorded fallback. Its FileId is a
+    // buffer for the recorded bytes, so disk_path on it is empty.
+    let built = m
+        .built
+        .keys()
+        .filter_map(|name| m.header_inputs.get(name))
+        .map(|inputs| &inputs.source)
+        .filter(|source| source.disk_backed)
+        .map(|source| source.identity.as_str());
+    let known: FxHashSet<_> = m
         .opts
         .module_files
         .iter()
         .map(|(name, _)| name.as_str())
         .chain(m.replays.iter().flat_map(|r| r.imports.iter().map(|(name, _)| name.as_str())))
+        .chain(built)
         .filter(|&name| name != unit)
         .filter_map(|name| name.strip_prefix('"'))
-        .map(|path| canonical(Path::new(path)));
-    let built = m
-        .built
-        .keys()
-        .filter_map(|name| m.header_files.get(name))
-        .filter_map(|&(file, _)| {
-            sm.disk_path(file).or_else(|| {
-                // A recorded copy has no live disk path. The producer's
-                // path still identifies the unit for the overlap check.
-                m.replays.iter().find_map(|replay| {
-                    let &index = replay.index.get(&file)?;
-                    let (_, path, _) = &replay.files[index as usize];
-                    (!path.is_empty()).then(|| Path::new(path).to_path_buf())
-                })
-            })
-        })
-        .map(|path| canonical(&path));
-    let known: FxHashSet<_> = mapped.chain(built).collect();
+        .map(Path::new)
+        .filter(|path| path.is_absolute())
+        .map(canonical)
+        .collect();
     if known.is_empty() {
         return false;
     }

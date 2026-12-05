@@ -777,6 +777,14 @@ pub(super) struct Vis<'a> {
     /// consulted ([`type_has_external_linkage`]).
     spec_has_linkage: bool,
     saw_cycle: bool,
+    /// Lazily-created non-spec `Vis` shared across `spec_has_linkage`
+    /// delegations (`is_internal_symbol`, `has_internal_linkage`,
+    /// `reflection`; WP-4354). Because the inner `Vis` has
+    /// `spec_has_linkage == false`, it never calls back into the outer `Vis`
+    /// and retains only completed `VisMemo::Done` entries between delegations
+    /// (cycle-tainted `InProgress` entries are removed on unwind, and
+    /// `inner.saw_cycle` is reset at each entry).
+    inner: Option<Box<Vis<'a>>>,
     #[cfg(test)]
     value_visits: usize,
 }
@@ -794,14 +802,23 @@ impl<'a> Vis<'a> {
             mangle_memo: FxHashMap::default(),
             spec_has_linkage: false,
             saw_cycle: false,
+            inner: None,
             #[cfg(test)]
             value_visits: 0,
         }
     }
 
+    fn inner_non_spec(&mut self) -> &mut Vis<'a> {
+        let ast = self.ast;
+        let inner = self.inner.get_or_insert_with(|| Box::new(Vis::new(ast)));
+        debug_assert!(!inner.spec_has_linkage);
+        inner.saw_cycle = false;
+        inner
+    }
+
     pub(super) fn is_internal_symbol(&mut self, d: DeclId) -> bool {
         if self.spec_has_linkage {
-            return Vis::new(self.ast).is_internal_symbol(d);
+            return self.inner_non_spec().is_internal_symbol(d);
         }
         let first = self.ast.first(d);
         match self.sym_internal.get(&first).copied() {
@@ -827,7 +844,7 @@ impl<'a> Vis<'a> {
 
     pub(super) fn has_internal_linkage(&mut self, d: DeclId) -> bool {
         if self.spec_has_linkage {
-            return Vis::new(self.ast).has_internal_linkage(d);
+            return self.inner_non_spec().has_internal_linkage(d);
         }
         let first = self.ast.first(d);
         match self.decl_internal.get(&first).copied() {
@@ -1107,7 +1124,7 @@ impl<'a> Vis<'a> {
 
     pub(super) fn reflection(&mut self, id: ReflectionId) -> bool {
         if self.spec_has_linkage {
-            return Vis::new(self.ast).reflection(id);
+            return self.inner_non_spec().reflection(id);
         }
         if id == ReflectionId::NULL {
             return true;
@@ -1409,7 +1426,7 @@ fn var_type_has_tags(ast: &Ast, d: DeclId) -> bool {
         return false;
     }
     let mut anon = AnonIds::new();
-    let mut m = Mangler::new(ast, &mut anon, "");
+    let mut m = Mangler::new_unsuppressed(ast, &mut anon, "");
     !m.variable_type_tags(d).is_empty()
 }
 
@@ -1584,9 +1601,8 @@ fn mangle_structor_impl(
         }
         return decl_name(ast, d);
     }
-    let mut m = Mangler::new(ast, anon, "_Z");
+    let mut m = Mangler::new_with_suppressed(ast, anon, "_Z", suppressed);
     m.root_decl = Some(d);
-    m.suppressed = suppressed;
     m.encoding(d, v);
     m.out
 }
@@ -1595,7 +1611,7 @@ fn mangle_structor_impl(
 /// substitutions numbered within it): the definition hash's name of a
 /// function template specialization's arguments (`odr_def`).
 pub fn mangle_template_args(ast: &Ast, anon: &mut AnonIds, list: ArgListId) -> String {
-    let mut m = Mangler::new(ast, anon, "");
+    let mut m = Mangler::new_unsuppressed(ast, anon, "");
     m.template_args(list);
     m.out
 }
@@ -1605,7 +1621,7 @@ pub fn mangle_template_args(ast: &Ast, anon: &mut AnonIds, list: ArgListId) -> S
 /// within a context (clang `ItaniumNumberingContext::getManglingNumber`).
 pub fn lambda_sig(ast: &Ast, call_op: DeclId) -> String {
     let mut anon = AnonIds::default();
-    let mut m = Mangler::new(ast, &mut anon, "");
+    let mut m = Mangler::new_unsuppressed(ast, &mut anon, "");
     m.lambda_sig(Some(call_op));
     m.out
 }
@@ -1613,8 +1629,10 @@ pub fn lambda_sig(ast: &Ast, call_op: DeclId) -> String {
 /// The name of the comdat shared by the variants of structor `d`
 /// (Itanium 5.1.4.4 `C5`/`D5`, clang `mangleCXXCtorComdat` /
 /// `mangleCXXDtorComdat`): the base-object mangling with `5` for `2`.
+/// Named late without `anon_window_tags` suppression (verified against
+/// clang++-19 and clang++-22, WP-4263).
 pub fn mangle_structor_comdat(ast: &Ast, anon: &mut AnonIds, d: DeclId) -> String {
-    let mut m = Mangler::new(ast, anon, "_Z");
+    let mut m = Mangler::new_unsuppressed(ast, anon, "_Z");
     m.root_decl = Some(d);
     m.structors = StructorSpelling::Comdat;
     m.encoding(d, Structor::Base);
@@ -1622,9 +1640,10 @@ pub fn mangle_structor_comdat(ast: &Ast, anon: &mut AnonIds, d: DeclId) -> Strin
 }
 
 /// The linkage name of template parameter object `d` ([temp.param]/8):
-/// `_ZTA` and its value as a template argument.
+/// `_ZTA` and its value as a template argument. Named late without
+/// `anon_window_tags` suppression (WP-4263).
 pub fn mangle_param_object(ast: &Ast, anon: &mut AnonIds, d: DeclId) -> String {
-    let mut m = Mangler::new(ast, anon, "_ZTA");
+    let mut m = Mangler::new_unsuppressed(ast, anon, "_ZTA");
     m.root_decl = Some(d);
     if let Some(v) = ast.templates.param_object_value(d) {
         let ty = ast.decls.get(d).ty().unwrap_or(QualType::INT);
@@ -1646,7 +1665,7 @@ pub fn mangle_param_object(ast: &Ast, anon: &mut AnonIds, d: DeclId) -> String {
 /// `LDmvr...` reflection literals byte-for-byte on both `-fsigned-char` and
 /// `-funsigned-char`.
 pub fn mangle_const_object(ast: &Ast, anon: &mut AnonIds, c: ConstValueId) -> String {
-    let mut m = Mangler::new(ast, anon, "_ZTA");
+    let mut m = Mangler::new_unsuppressed(ast, anon, "_ZTA");
     m.const_char_lits = true;
     m.in_mangleable_const = true;
     let ty = const_object_type(ast, ast.consts.ty(c));
@@ -1729,7 +1748,7 @@ pub fn mangle_thread_local(ast: &Ast, anon: &mut AnonIds, d: DeclId, prefix: &st
 /// and called by its importers (spec/modules.md §7).
 pub fn mangle_module_initializer(ast: &Ast, name: &str, partition: Option<&str>) -> String {
     let mut anon = AnonIds::new();
-    let mut m = Mangler::new(ast, &mut anon, "_ZGI");
+    let mut m = Mangler::new_unsuppressed(ast, &mut anon, "_ZGI");
     m.module_name(name);
     if let Some(p) = partition {
         m.out.push_str("WP");
@@ -1763,7 +1782,7 @@ pub fn mangle_ref_temporary(
 /// The <type> mangling of `q` on its own (no substitutions shared with
 /// an enclosing symbol).
 pub fn mangle_type(ast: &Ast, anon: &mut AnonIds, q: QualType) -> String {
-    let mut m = Mangler::new(ast, anon, "");
+    let mut m = Mangler::new_unsuppressed(ast, anon, "");
     m.ty(q);
     m.out
 }
@@ -1775,7 +1794,7 @@ pub fn mangle_type(ast: &Ast, anon: &mut AnonIds, q: QualType) -> String {
 /// `int[4]` and `int[]` agree, [basic.link]/11) and a top-level function
 /// type has no exception specification (`noexcept` is the row's own flag).
 pub fn mangle_declared_type(ast: &Ast, anon: &mut AnonIds, q: QualType) -> String {
-    let mut m = Mangler::new(ast, anon, "");
+    let mut m = Mangler::new_unsuppressed(ast, anon, "");
     let c = ast.types.canonical(q);
     match ast.types.canonical_view(c) {
         TypeView::ConstantArray(_)
@@ -1814,7 +1833,7 @@ pub fn mangle_rtti_with_marker_check(
     q: QualType,
     prefix: &str,
 ) -> (String, bool) {
-    let mut m = Mangler::new(ast, anon, prefix);
+    let mut m = Mangler::new_unsuppressed(ast, anon, prefix);
     m.marker_check = true;
     m.ty(q);
     (m.out, m.no_marker)
@@ -1830,7 +1849,7 @@ pub fn mangle_member_pointer_rtti(
     class: kiln_ast::ids::TypeId,
     prefix: &str,
 ) -> String {
-    let mut m = Mangler::new(ast, anon, prefix);
+    let mut m = Mangler::new_unsuppressed(ast, anon, prefix);
     m.member_pointer(pointee, class);
     m.out
 }
@@ -1839,7 +1858,7 @@ pub fn mangle_member_pointer_rtti(
 /// (`_ZTV` vtable, `_ZTT` VTT, `_ZTI` `type_info`, `_ZTS` `type_info` name;
 /// WP-080).
 pub fn mangle_class_special(ast: &Ast, anon: &mut AnonIds, prefix: &str, class: DeclId) -> String {
-    let mut m = Mangler::new(ast, anon, prefix);
+    let mut m = Mangler::new_unsuppressed(ast, anon, prefix);
     m.root_decl = Some(class);
     m.tag(class);
     m.out
@@ -1856,7 +1875,7 @@ pub fn mangle_ctor_vtable(
     base: DeclId,
 ) -> String {
     use std::fmt::Write as _;
-    let mut m = Mangler::new(ast, anon, "_ZTC");
+    let mut m = Mangler::new_unsuppressed(ast, anon, "_ZTC");
     m.tag(most_derived);
     let _ = write!(m.out, "{offset}_");
     m.tag(base);
@@ -1876,7 +1895,7 @@ pub fn mangle_thunk(
     this: (i64, i64),
     ret: (i64, i64),
 ) -> String {
-    let mut m = Mangler::new(ast, anon, "_ZT");
+    let mut m = Mangler::new_unsuppressed(ast, anon, "_ZT");
     let covariant = ret != (0, 0);
     if covariant {
         m.out.push('c');
@@ -2114,7 +2133,20 @@ impl<'a, 'b> Mangler<'a, 'b> {
         format!("{}{elt}", if bits == 64 { "__simd64_" } else { "__simd128_" })
     }
 
-    fn new(ast: &'a Ast, anon: &'b mut AnonIds, prefix: &str) -> Self {
+    /// Top-level unsuppressed mangler (for late-named or standalone symbols
+    /// that must never suppress unnamed local class typedefs, WP-4263).
+    /// Nested partial mangling inside an active [`Mangler`] MUST use
+    /// [`Self::sub_mangler`] so `suppressed` is never dropped.
+    fn new_unsuppressed(ast: &'a Ast, anon: &'b mut AnonIds, prefix: &str) -> Self {
+        Self::new_with_suppressed(ast, anon, prefix, &[])
+    }
+
+    fn new_with_suppressed(
+        ast: &'a Ast,
+        anon: &'b mut AnonIds,
+        prefix: &str,
+        suppressed: &'a [u32],
+    ) -> Self {
         Mangler {
             ast,
             anon,
@@ -2144,8 +2176,15 @@ impl<'a, 'b> Mangler<'a, 'b> {
             const_char_lits: false,
             in_mangleable_const: false,
             root_decl: None,
-            suppressed: &[],
+            suppressed,
         }
+    }
+
+    /// Creates a nested fresh-substitution [`Mangler`] that inherits this
+    /// symbol's `suppressed` local-class tags (WP-4263). Use this whenever
+    /// mangling a partial component inside an active [`Mangler`] run.
+    pub(super) fn sub_mangler<'c>(&'c mut self, prefix: &str) -> Mangler<'a, 'c> {
+        Mangler::new_with_suppressed(self.ast, &mut *self.anon, prefix, self.suppressed)
     }
 
     /// True if `d` is an unnamed local class whose typedef/alias linkage name
@@ -2528,30 +2567,55 @@ impl<'a, 'b> Mangler<'a, 'b> {
 
     /// The `CXXRecord`s enclosing `d` (their first declarations), along with
     /// any template pattern each enclosing specialization or member class was
-    /// instantiated from.
+    /// instantiated from. Includes the lexical enclosing class of a friend
+    /// function (or friend function template specialization) whose semantic
+    /// parent is a namespace, because clang's `computeDeclContext` sees the
+    /// enclosing class while parsing the friend's constraints (WP-4303,
+    /// WP-4351).
     fn enclosing_records_of(&self, d: DeclId) -> Vec<DeclId> {
         let ast = self.ast;
         let mut out = Vec::new();
-        let mut cur = self.parent(d);
-        while let Some(c) = cur {
-            if ast.decls.get(c).kind() == DeclKind::CXXRecord {
-                let mut r = ast.first(c);
-                loop {
-                    if !out.contains(&r) {
-                        out.push(r);
+        let mut push_chain = |start: Option<DeclId>| {
+            let mut cur = start;
+            while let Some(c) = cur {
+                if ast.decls.get(c).kind() == DeclKind::CXXRecord {
+                    let mut r = ast.first(c);
+                    loop {
+                        if !out.contains(&r) {
+                            out.push(r);
+                        }
+                        let next = ast.instantiated_from(r).or_else(|| {
+                            self.spec_of(r)
+                                .and_then(|(t, _)| ast.template_info(ast.first(t)))
+                                .and_then(|i| i.pattern)
+                        });
+                        let Some(p) = next.map(|x| ast.first(x)).filter(|&x| x != r) else {
+                            break;
+                        };
+                        r = p;
                     }
-                    let next = ast.instantiated_from(r).or_else(|| {
-                        self.spec_of(r)
-                            .and_then(|(t, _)| ast.template_info(ast.first(t)))
-                            .and_then(|i| i.pattern)
-                    });
-                    let Some(p) = next.map(|x| ast.first(x)).filter(|&x| x != r) else {
-                        break;
-                    };
-                    r = p;
                 }
+                cur = self.parent(c);
             }
-            cur = self.parent(c);
+        };
+        push_chain(self.parent(d));
+        let friend_lex = |decl: DeclId| {
+            ast.decls.lexical_ctx(decl).filter(|&l| ast.decls.get(l).kind() == DeclKind::CXXRecord)
+        };
+        let lex = friend_lex(d).or_else(|| ast.definition(d).and_then(friend_lex)).or_else(|| {
+            let (t, _) = self.spec_of(d)?;
+            let pat = ast.template_info(t).and_then(|i| i.pattern);
+            pat.and_then(|p| {
+                let def = ast
+                    .definition(p)
+                    .filter(|&x| ast.decls.get(x).misc().is_definition())
+                    .unwrap_or_else(|| ast.latest(p));
+                friend_lex(def).or_else(|| friend_lex(p))
+            })
+            .or_else(|| friend_lex(t))
+        });
+        if lex.is_some() {
+            push_chain(lex);
         }
         out
     }
@@ -5512,5 +5576,18 @@ mod tests {
             vis.value_visits
         );
         assert!(!is_internal_symbol(&ast, cur_tpo));
+
+        // WP-4354: a `spec_has_linkage` Vis delegates to a single shared inner
+        // non-spec Vis so repeated queries hit `VisMemo::Done` in O(1) without
+        // retaining `InProgress` or leaking `saw_cycle`.
+        let mut spec_vis = Vis { spec_has_linkage: true, ..Vis::new(&ast) };
+        assert!(!spec_vis.is_internal_symbol(cur_tpo));
+        let visits_first = spec_vis.inner.as_ref().expect("inner vis created").value_visits;
+        assert!(visits_first <= 2 * DEPTH + 4);
+        spec_vis.inner.as_mut().unwrap().saw_cycle = true;
+        assert!(!spec_vis.is_internal_symbol(cur_tpo));
+        let inner = spec_vis.inner.as_ref().unwrap();
+        assert_eq!(inner.value_visits, visits_first, "second query must hit inner Done memo");
+        assert!(!inner.saw_cycle, "inner_non_spec must reset stale saw_cycle");
     }
 }

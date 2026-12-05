@@ -1090,14 +1090,14 @@ impl Sema<'_, '_> {
             .then_some((ctx, None));
         }
         // A member's signature, requires-clause, static_assert or
-        // variable-template declared type in a non-alias instantiation or
-        // dependent class context (clang `getCurrentMangleNumberContext`,
-        // `Normal` with `inTemplateInstantiation() ||
-        // CurContext->isDependentContext()`: numbered in the class,
-        // namespace, or translation unit; WP-1077, WP-3956, WP-4383). A
-        // variable whose initializer triggered the instantiation is not
-        // the closure's context (`void *g = S<int>::f()();`); a variable
-        // in the same `ctx` is.
+        // variable-template declared type in a dependent context or while a
+        // non-alias instantiation is active (clang
+        // `getCurrentMangleNumberContext`, `Normal` with
+        // `inTemplateInstantiation() || CurContext->isDependentContext()`:
+        // numbered in the class, namespace, or translation unit; WP-1077,
+        // WP-3956, WP-4350, WP-4383). A variable whose initializer triggered
+        // the instantiation is not the closure's context
+        // (`void *g = S<int>::f()();`); a variable in the same `ctx` is.
         if matches!(kind, DeclKind::TranslationUnit | DeclKind::Namespace | DeclKind::CXXRecord)
             && self.lambda_mangle.var.is_none_or(|v| self.ast.decls.get(v).ctx() != Some(ctx))
             && (self.inst.stack.in_non_alias_instantiation() || self.is_dependent_decl_context(ctx))
@@ -1184,10 +1184,11 @@ impl Sema<'_, '_> {
 
     /// Whether the innermost lambda (the one being numbered) is written in
     /// the *lambda-declarator* or template head of the lambda enclosing it,
-    /// before that lambda's body opened.
+    /// before that lambda's body opened, within the current instantiation
+    /// frame ([`Sema::lambda_base`]; WP-4354).
     fn in_lambda_declarator(&self) -> bool {
-        let n = self.lambdas.len();
-        n >= 2 && self.lambdas.get(n - 2).is_some_and(|l| !l.body_open)
+        let active = self.lambdas.get(self.lambda_base..).unwrap_or_default();
+        active.len() >= 2 && active.get(active.len() - 2).is_some_and(|l| !l.body_open)
     }
 
     /// clang `isInLineFunction`: `dc` or a lexically enclosing function

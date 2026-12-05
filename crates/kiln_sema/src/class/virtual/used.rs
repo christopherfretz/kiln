@@ -32,12 +32,38 @@ impl Sema<'_, '_> {
         if !dynamic || self.ast.decls.get(def).flags().contains(DeclFlags::DEPENDENT_CTX) {
             return;
         }
-        if !self.vtables_used.insert(self.ast.first(def)) {
+        let first = self.ast.first(def);
+        if !self.vtables_used.insert(first) {
+            // Order-independence (WP-4263 hook 4): even if another unit
+            // already marked `def`'s vtable used earlier in the TU, record
+            // the current unit's request edge to its virtual members.
+            if self.inst.anon_window.tracking
+                && let Some(unit) = self.anon_current_unit()
+            {
+                let pins = self.anon_pins_for_unit(unit);
+                if self.vtable_uses.iter().any(|&(c, _)| self.ast.first(c) == first) {
+                    let entry = self.inst.anon_window.vtable_requesters.entry(first).or_default();
+                    if !entry.iter().any(|(u, p)| *u == unit && *p == pins) {
+                        entry.push((unit, pins));
+                    }
+                } else if !self.vtable_emitted_elsewhere(def) {
+                    self.record_vtable_anon_requests(def, &[(unit, pins)]);
+                }
+            }
             return;
         }
         if self.is_local_class(def) {
-            self.mark_virtual_members_referenced(loc, def);
+            self.mark_virtual_members_referenced(loc, def, &[]);
         } else {
+            if self.inst.anon_window.tracking
+                && let Some(unit) = self.anon_current_unit()
+            {
+                let pins = self.anon_pins_for_unit(unit);
+                let entry = self.inst.anon_window.vtable_requesters.entry(first).or_default();
+                if !entry.iter().any(|(u, p)| *u == unit && *p == pins) {
+                    entry.push((unit, pins));
+                }
+            }
             self.vtable_uses.push((def, loc));
         }
     }
@@ -82,6 +108,16 @@ impl Sema<'_, '_> {
         self.module_vtables.insert(self.ast.first(r));
     }
 
+    /// True if `class`'s vtable is emitted in another TU (it has a declared
+    /// key function that is not defined here and is not a module-interface
+    /// vtable).
+    fn vtable_emitted_elsewhere(&self, class: DeclId) -> bool {
+        let Some(&k) = self.ast.decls.cold.key_function.get(class) else {
+            return false;
+        };
+        self.ast.definition(k).is_none() && !self.module_vtables.contains(&self.ast.first(class))
+    }
+
     /// clang `DefineUsedVTables`: marks the virtual members of every used
     /// vtable whose class's key function is not declared-but-undefined
     /// here (that vtable is emitted with the key function elsewhere).
@@ -90,16 +126,53 @@ impl Sema<'_, '_> {
         let mut any = false;
         let uses = std::mem::take(&mut self.vtable_uses);
         for (class, loc) in uses {
-            if let Some(&k) = self.ast.decls.cold.key_function.get(class)
-                && self.ast.definition(k).is_none()
-                && !self.module_vtables.contains(&self.ast.first(class))
-            {
+            let reqs = self.inst.anon_window.vtable_requesters.remove(&self.ast.first(class));
+            if self.vtable_emitted_elsewhere(class) {
                 continue;
             }
             any = true;
-            self.mark_virtual_members_referenced(loc, class);
+            self.mark_virtual_members_referenced(loc, class, reqs.as_deref().unwrap_or(&[]));
         }
         any
+    }
+
+    /// Records WP-4263 request edges from `reqs` to every non-pure final
+    /// overrider of `class` (and its virtual-base subobjects) when `class`'s
+    /// vtable was already processed earlier in the TU.
+    fn record_vtable_anon_requests(&mut self, class: DeclId, reqs: &[(DeclId, Vec<DeclId>)]) {
+        if reqs.is_empty() {
+            return;
+        }
+        let has_vbases = |s: &Self, c: DeclId| {
+            s.ast
+                .definition(c)
+                .and_then(|d| s.ast.decls.record(d))
+                .is_some_and(|r| r.defn.contains(DefinitionBits::HAS_VIRTUAL_BASES))
+        };
+        let mut visited: FxHashSet<DeclId> = FxHashSet::default();
+        let mut stack = vec![class];
+        while let Some(c) = stack.pop() {
+            if !visited.insert(self.ast.first(c)) {
+                continue;
+            }
+            for &o in self.vtable_finals(c).iter() {
+                if !is_pure(&self.ast, o) && self.ast.instantiated_from(o).is_some() {
+                    for (u, pins) in reqs {
+                        self.note_anon_request_from(*u, pins, o);
+                    }
+                }
+            }
+            if !has_vbases(self, c) {
+                continue;
+            }
+            let at = stack.len();
+            for b in graph::direct_bases(&self.ast, c) {
+                if has_vbases(self, b.class) {
+                    stack.push(b.class);
+                }
+            }
+            stack[at..].reverse();
+        }
     }
 
     /// clang `MarkVirtualMembersReferenced`: odr-uses each non-pure final
@@ -109,7 +182,12 @@ impl Sema<'_, '_> {
     /// of a virtual lattice; kiln walks the same preorder once, visiting
     /// each class once (a second visit only re-marks referenced
     /// functions at the same `loc`, a no-op; WP-400).
-    fn mark_virtual_members_referenced(&mut self, loc: Loc, class: DeclId) {
+    fn mark_virtual_members_referenced(
+        &mut self,
+        loc: Loc,
+        class: DeclId,
+        reqs: &[(DeclId, Vec<DeclId>)],
+    ) {
         let has_vbases = |s: &Self, c: DeclId| {
             s.ast
                 .definition(c)
@@ -124,6 +202,11 @@ impl Sema<'_, '_> {
             }
             for &o in self.vtable_finals(c).iter() {
                 if !is_pure(&self.ast, o) {
+                    if !reqs.is_empty() && self.ast.instantiated_from(o).is_some() {
+                        for (u, pins) in reqs {
+                            self.note_anon_request_from(*u, pins, o);
+                        }
+                    }
                     self.mark_function_referenced(o, loc);
                 }
             }

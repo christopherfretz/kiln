@@ -3327,6 +3327,25 @@ diagnostic says why` (`sema_inst_part_dropped`):
   (§5.6 "Local classes", `local_late_parts`): `the default argument of
   parameter 'x' of 'g'`, `the exception specification of 'g'`, `the
   default member initializer of 'a'`, each in the local class.
+- *Unnamed local class linkage-name window* (WP-4263 Stage 2,
+  `templ/anon_window.rs`). When `Substituter::local_class` instantiates an
+  unnamed local class whose pattern carries `typedef_for_anon`, it opens a
+  window in `InstState::anon_window` until `typedef_decl_in` attaches
+  `typedef_for_anon` to the instantiated class (or the opening unit exits).
+  Requests from class-level contexts (`local_late_parts`) pin the requested
+  entity to the typedef name, except a local member function seeded with that
+  window (clang defines it inside the window whoever requests it, so a method
+  of `L` called from `L`'s default member initializer still gets `Ut_`);
+  `local_methods` seeds each local member function
+  with the windows open in the enclosing unit and propagates tags online along
+  instantiation request edges (`note_used_for_instantiation`,
+  `note_var_referenced`, `instantiate_function_definition`,
+  `instantiate_static_member_def`/`_init`, `instantiate_var_spec_init`,
+  vtable uses, constant-evaluation `ensure_body`, and return-type deduction)
+  into `Ast::templates.anon_window_tags` for eligible entities. Because tags
+  are computed as the least fixpoint over the request graph, mangled names are
+  order-independent across translation units and PCH snapshots (spec/abi.md
+  §8.10).
 - *Declaration lookup.* `find_instantiated_decl` maps a pattern
   declaration to its instantiation; when nothing finds it (not the
   instantiated parent's members, not the local scope, not a re-instantiation
@@ -3547,27 +3566,39 @@ reports a dropped statement, part or declaration lookup.
   is matched, each type-constraint and requires-clause is compared as its
   substitution with the specialization's arguments, the friend's own
   parameters at their retained depth (`Sema::friend_cmp_constraints`;
-  clang's `AreConstraintExpressionsEqual`). A constraint whose
-  substitution is not dependent names only the enclosing class's
-  parameters ([temp.friend]/9): it is compared as written, so the friend
-  stays a template of its own (WP-446; libc++ 22 `stack`/`queue`
-  `operator<=>`; `temp.friend/constrained-friend-template-*.cpp`). A
-  constraint whose substitution used an enclosing level's argument (or
-  the injected-class-name's instantiated class), even one that also
-  names the friend's own parameters, makes the friend a template of its
-  own: no earlier declaration is looked up, so `template<class Self,
-  class U = T> requires is_same_v<remove_cvref_t<Self>, W> friend U
-  get(Self&&)` defined in `W<int>` and `W<long>` declares two templates,
-  without a "redefines default argument" or "redefinition" error
-  (`Sema::friend_template_apart`, `Substituter::outer_used`; clang's
-  `FriendConstraintsDependOnEnclosingTemplate`; WP-726,
-  `temp.friend/p9-constraint-on-enclosing-distinct.cpp`). The constraint
-  may be a template parameter's type-constraint
+  clang's `AreConstraintExpressionsEqual`). Rather than substituting the
+  constraint eagerly during class instantiation (which breaks
+  `sizeof(Self)` / incomplete-member constraints when the friend is not
+  yet used, WP-4386; see `spec/landed/sema/WP-4386.md`), class
+  instantiation classifies the friend with a read-only AST walk
+  (`Sema::constraints_name_enclosing`, mirroring clang's
+  `FriendConstraintsDependOnEnclosingTemplate`) and records a transient
+  `PendingFriendCmp` entry (`Sema::pending_friend_cmp`) for any
+  non-enclosing friend template so `Sema::ensure_friend_cmp_constraints`
+  substitutes its comparison constraints lazily only if a namespace-scope
+  template with the same name is actually matched in `redecl.rs`. A
+  constraint whose walk finds no enclosing template parameter or
+  enclosing templated class is compared against existing namespace-scope
+  templates; a constraint whose walk names an enclosing template level
+  (a template parameter at depth `< max_depth`, an enclosing templated
+  class or its injected-class-name, a member of an enclosing class, an
+  `UnresolvedLookupExpr` qualifier at every compat level, a non-typedef
+  `Elaborated` qualifier — or at `clang_compat < 22`, also a typedef/alias
+  qualifier — or any of these inside a lambda's captures, template head,
+  template parameter defaults, call-operator signature, or body) makes
+  the friend a template of its own: no earlier declaration is looked up,
+  so `template<class Self, class U = T> requires
+  is_same_v<remove_cvref_t<Self>, W> friend U get(Self&&)` defined in
+  `W<int>` and `W<long>` declares two templates, without a "redefines
+  default argument" or "redefinition" error (`Sema::friend_template_apart`;
+  WP-726, WP-4386,
+  `temp.friend/p9-constraint-on-enclosing-distinct.cpp`,
+  `temp.friend/hidden-friend-requires-sizeof-enclosing-run.cpp`). The
+  constraint may be a template parameter's type-constraint
   (`template<std::convertible_to<T> U>`) or name a level further out
   (a member class template of a class template), or name a member class
-  of the enclosing template, which substitutes to another class (the
-  injected-class-name of `outer<C>::type`, defined in the class or out
-  of line; WP-789,
+  of the enclosing template (the injected-class-name of `outer<C>::type`,
+  defined in the class or out of line; WP-789,
   `temp.friend/constrained-friend-of-member-class-of-template-run.cpp`).
   A non-template friend
   with a requires-clause is apart the same way (the paragraph's "such a
@@ -3583,12 +3614,13 @@ reports a dropped statement, part or declaration lookup.
   a requires clause must be a definition` (clang
   `err_non_temp_friend_decl_with_requires_clause_must_be_def`), and a
   non-defining friend template whose type-constraint, head or trailing
-  requires-clause names a parameter of an enclosing template level
-  (`constraints_name_enclosing`, via `mark_used_expr` for each outer
-  depth; an alias or the injected-class-name of the enclosing template
-  counts, a static data member or member class does not, as clang's
-  `FriendConstraintsDependOnEnclosingTemplate`) as `friend declaration
-  with a constraint that depends on an enclosing template parameter must
+  requires-clause names a parameter or class of an enclosing template
+  level (`constraints_name_enclosing`, via the read-only AST walk
+  `expr_names_enclosing` / `type_names_enclosing` / `nns_names_enclosing` /
+  `lambda_names_enclosing`; an alias or the injected-class-name of the
+  enclosing template counts, a static data member or member class does
+  not, as clang's `FriendConstraintsDependOnEnclosingTemplate`) as
+  `friend declaration with a constraint that depends on an enclosing template parameter must
   be a definition` (`err_friend_decl_with_enclosing_temp_constraint_must_be_def`).
   Both are at the declaration's start after its template head (the first
   declaration specifier or C++11 attribute), once per declarator, and
@@ -6195,8 +6227,9 @@ type is kept.
      `enable_if_t<C<A>, int> f(const S<A>&)` fails here, before the
      CWG1391 check converts an argument to `S<A>` and so instantiates it
      (`temp.deduct.call/explicit-args-return-sfinae-before-nondep-conversion.cpp`).
-     A trailing return type may name the parameters and is left to
-     step 4 (xfail
+     A trailing return type with type-only argument expansions is also
+     checked here while its packs are still open (WP-4253). A trailing
+     return expression may name the parameters and is left to step 4 (xfail
      `temp.deduct.call/explicit-args-trailing-return-sfinae-before-nondep-conversion.cpp`).
    - Failure gives `InvalidExplicitArguments` or `SubstitutionFailure`.
 2. **Deduce from each (Pᵢ, Aᵢ) pair** ([temp.deduct.call]). Pᵢ is the
@@ -8089,6 +8122,17 @@ uses the same detection (`expand_arg` → `element_expr`, WP-669):
 the class is instantiated and only `Ts` is known, stays one partially
 substituted expansion until the member template's `Us` is supplied
 (`tests/conformance/temp.variadic/p5-partial-expr-expansion-member-template.cpp`).
+
+**A pattern with known empty packs** ([temp.variadic]/7, WP-4253, WP-4387).
+When the pattern walker finds at least one pack and all lengths are known
+to be zero, kiln forms no element. It checks the written type, expression,
+qualifier, or template name before substituting the pattern, so an invalid
+ordinary operand cannot make the result depend on operand order. A
+base-specifier supplies its type and the per-element annotation operands
+to the same check. The written-reference cursor advances past skipped
+occurrences without resolving them. Any entries in the active key scope
+are marked as not reached (WP-4258, spec/ast.md §18.14.11). If a pack
+cannot be enumerated at this stage the probe below handles the expansion.
 
 **An empty first pack** ([temp.variadic]/7, WP-802). The probe stops at
 the first pack it reaches, so when that pack is empty no element is ever

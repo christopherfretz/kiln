@@ -1261,16 +1261,48 @@ impl Sema<'_, '_> {
     /// the specialization `tmpl` is a member of when it is an
     /// instantiated member template ([temp.mem]), else retained.
     pub(crate) fn base_levels(&self, tmpl: DeclId) -> MultiLevelArgs {
-        if self.inst_template(tmpl) != tmpl {
-            let mut c = Some(self.inst_lexical_class(tmpl));
-            while let Some(x) = c.filter(|&x| self.kind_of(x) == DeclKind::CXXRecord) {
-                if let Some((_, a)) = self.spec_args(x) {
-                    return a;
-                }
-                c = self.ast.decls.get(x).ctx();
-            }
+        if self.inst_template(tmpl) != tmpl
+            && let Some(args) = self.enclosing_specialization_levels(tmpl)
+        {
+            return args;
         }
         Self::outer_levels(tmpl, self.template_param_depth(self.head_template(tmpl)))
+    }
+
+    /// The argument levels of the nearest enclosing class specialization.
+    fn enclosing_specialization_levels(&self, tmpl: DeclId) -> Option<MultiLevelArgs> {
+        let mut c = Some(self.inst_lexical_class(tmpl));
+        while let Some(x) = c.filter(|&x| self.kind_of(x) == DeclKind::CXXRecord) {
+            if let Some((_, args)) = self.spec_args(x) {
+                return Some(args);
+            }
+            c = self.ast.decls.get(x).ctx();
+        }
+        None
+    }
+
+    /// A deferred exception specification or inherited default uses the
+    /// in-class declaration's original expression. Its template parameters
+    /// are still at the corresponding depths, even when the specialized
+    /// member template's own definition uses just its own arguments.
+    pub(crate) fn deferred_signature_levels(
+        &self,
+        tmpl: DeclId,
+        pattern: DeclId,
+        args: &mut MultiLevelArgs,
+    ) {
+        let Some(generated) = self.templated_function(self.ast.first(tmpl)) else { return };
+        if generated == pattern || self.signature_source(generated) != pattern {
+            return;
+        }
+        let Some(written) = self.ast.described_template(pattern) else { return };
+        let depth = usize::from(self.template_param_depth(written));
+        if let Some(mut enclosing) = self.enclosing_specialization_levels(tmpl)
+            && args.depth() + enclosing.depth() == depth + 1
+        {
+            enclosing.levels.append(&mut args.levels);
+            *args = enclosing;
+        }
     }
 
     /// The context of instantiated member template `tmpl` whose
@@ -1845,6 +1877,9 @@ impl Sema<'_, '_> {
     /// defined or its pattern has no definition (a link-time reference).
     pub fn instantiate_function_definition(&mut self, f: DeclId, poi: Loc) {
         let f = self.member_redecl_instance(f);
+        if self.inst.anon_window.tracking && self.ast.instantiated_from(f).is_some() {
+            self.note_anon_inst_entry(f);
+        }
         if self.ast.definition(f).is_some() || self.instantiation_stopped() {
             // Instantiated by an earlier run of an evaluation session: this
             // use reaches it (spec/eval-session.md §5.1).
@@ -2125,6 +2160,13 @@ impl Sema<'_, '_> {
     /// only the declaration (an unevaluated operand written in the
     /// source).
     fn note_var_reference(&mut self, v: DeclId, loc: Loc, odr: bool, decl_only: bool) {
+        if self.inst.anon_window.tracking
+            && !decl_only
+            && (odr || self.might_be_constant_var(v))
+            && self.is_anon_trackable_var(v)
+        {
+            self.note_anon_request(v);
+        }
         let deferred = self.inst.deferred_inits.contains(&v);
         // A reference that would instantiate the initializer an earlier
         // run of an evaluation session instantiated reaches its record
@@ -2370,6 +2412,9 @@ impl Sema<'_, '_> {
     /// happens while the pattern has no out-of-line definition (a later
     /// one is found at the next reference or at the end of the TU).
     pub fn instantiate_static_member_def(&mut self, v: DeclId, poi: Loc) {
+        if self.inst.anon_window.tracking && self.is_anon_trackable_var(v) {
+            self.note_anon_inst_entry(v);
+        }
         if self.inst.fatal || !self.inst.member_defs.contains(&v) {
             return;
         }
@@ -2512,6 +2557,9 @@ impl Sema<'_, '_> {
 
     /// Instantiates the deferred initializer of static data member `v`.
     pub fn instantiate_static_member_init(&mut self, v: DeclId, poi: Loc) {
+        if self.inst.anon_window.tracking && self.is_anon_trackable_var(v) {
+            self.note_anon_inst_entry(v);
+        }
         if self.inst.fatal || !self.inst.deferred_inits.contains(&v) {
             return;
         }
@@ -2721,11 +2769,24 @@ impl Sema<'_, '_> {
     /// the end of the translation unit ([temp.point]/7).
     pub(crate) fn note_used_for_instantiation(&mut self, f: DeclId, loc: Loc) {
         let f = self.member_redecl_instance(f);
+        if self.inst.anon_window.tracking && self.ast.instantiated_from(f).is_some() {
+            self.note_anon_request(f);
+        }
         if self.ast.definition(f).is_some() || self.ast.instantiated_from(f).is_none() {
             // Instantiated already: a session's run reaches the kept work
             // (spec/eval-session.md §7).
             if self.eval_replay.is_some() && self.ast.instantiated_from(f).is_some() {
                 self.sess_reach_at(&crate::session::Key::Inst(f), loc);
+            }
+            // Keep default-argument replay order-independent when `f` was
+            // already defined earlier in the TU (WP-4263 hook 5).
+            if self.inst.anon_window.tracking && self.ast.instantiated_from(f).is_some() {
+                let cur = self.func.as_ref().map(|s| s.decl);
+                if let Some((at, uses)) = self.inst.default_arg_uses.as_mut()
+                    && *at == cur
+                {
+                    uses.push((f, loc));
+                }
             }
             return;
         }
@@ -2960,9 +3021,11 @@ impl Substituter<'_, '_, '_> {
         let mut differs = false;
         let def_first = self.sema.ast.first(def);
         for (bi, b) in bases.into_iter().enumerate() {
+            let pat: Vec<AnnId> = {
+                let ast = &self.sema.ast;
+                ast.lists.iter::<AnnId>(ast.annots.of_base(def_first, bi as u32)).collect()
+            };
             let ast = &self.sema.ast;
-            let pat: Vec<AnnId> =
-                ast.lists.iter::<AnnId>(ast.annots.of_base(def_first, bi as u32)).collect();
             // [temp.variadic]/5.4: the pattern of `B...` is the whole
             // base-specifier, so an annotation operand naming the pack is
             // substituted per element (WP-867); the others once, copied.
@@ -2992,10 +3055,10 @@ impl Substituter<'_, '_, '_> {
                 let exprs: Vec<kiln_ast::ExprId> =
                     per_elem.iter().map(|&a| self.sema.ast.annots.get(a).expr).collect();
                 let mut pats = Vec::with_capacity(1 + exprs.len());
-                pats.push(crate::templ::pack_empty::PackPattern::Type(b.ty, b.loc));
+                let scope = written::WrittenScope::after(b.loc);
+                pats.push(crate::templ::pack_empty::PackPattern::ScopedType(b.ty, b.loc, scope));
                 pats.extend(exprs.iter().copied().map(crate::templ::pack_empty::PackPattern::Expr));
                 let elems = self.expand_patterns(&pats, None, false, |s| {
-                    let scope = written::WrittenScope::after(b.loc);
                     let ty = s.with_written_scope(scope, |s| s.element_ty(b.ty, b.loc))?;
                     let es = exprs.iter().map(|&e| s.expr(e)).collect::<SubstResult<Vec<_>>>()?;
                     Ok((ty, es))

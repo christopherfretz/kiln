@@ -152,6 +152,7 @@ MissingExceptionSpec = "missing-exception-spec" [];
 MissingNoreturn = "missing-noreturn" [];
 MissingTemplateKeyword = "missing-template-keyword" [];
 NestedAnonTypes = "nested-anon-types" [];
+NonCTypedefForLinkage = "non-c-typedef-for-linkage" [];
 NonLiteralNullConversion = "non-literal-null-conversion" [];
 NonNull = "nonnull" [];
 NonPodVarargs = "non-pod-varargs" [];
