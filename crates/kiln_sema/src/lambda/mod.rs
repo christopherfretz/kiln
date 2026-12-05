@@ -315,7 +315,7 @@ impl Sema<'_, '_> {
     /// ([expr.prim.lambda.closure]/1-2), and starts its definition.
     pub fn act_on_lambda_start(&mut self, intro: &LambdaIntroducer) -> LambdaId {
         self.check_non_local_capture_default(intro);
-        self.act_on_lambda_start_in(intro, false, false)
+        self.act_on_lambda_start_in(intro, false, false, None)
     }
 
     /// Marks the innermost open lambda as past its parameter-declaration-clause
@@ -388,6 +388,7 @@ impl Sema<'_, '_> {
         intro: &LambdaIntroducer,
         never_dependent: bool,
         always_dependent: bool,
+        lexical_ctx: Option<DeclId>,
     ) -> LambdaId {
         // A never-dependent closure type is not a declaration in a
         // dependent context, nor are its members (clang: its
@@ -403,6 +404,7 @@ impl Sema<'_, '_> {
             None
         };
         let h = DeclHead::new(self.ctx, DeclName::EMPTY, intro.lbracket).flags(DeclFlags::IMPLICIT);
+        let h = lexical_ctx.map_or(h, |ctx| h.lexical(ctx));
         let closure = self.builder().closure_record(h, never_dependent);
         let _ = self.builder().begin_record_definition(closure);
         let mut data = LambdaData::new(closure, intro.lbracket);

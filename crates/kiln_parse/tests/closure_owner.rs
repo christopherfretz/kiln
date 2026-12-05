@@ -7,7 +7,11 @@
 
 use std::sync::Arc;
 
+use kiln_ast::decl::DeclFlags;
+use kiln_ast::expr::ExprKind;
 use kiln_ast::ids::LambdaId;
+use kiln_ast::templates::{Requirement, SpecKind};
+use kiln_ast::types::ExcSpec;
 use kiln_ast::{Ast, DeclId};
 use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
 use kiln_parse::{ConstexprLimits, ParseOptions, parse_tu};
@@ -342,5 +346,108 @@ fn closure_owners_survive_the_module_image_module_interface() {
     let got: Vec<String> = owners(&got);
     for w in owners(&want) {
         assert!(got.contains(&w), "{w} missing from {got:?}");
+    }
+}
+
+/// [except.spec]/13, [expr.prim.req.general]/2, WP-4478. A rebuilt call
+/// operator must be reachable from the stored exception expression whenever
+/// its declaration is classified as instantiated.
+#[test]
+fn dependent_noexcept_instantiation_holders() {
+    let src = "
+template <class T> requires ([] { return true; }()) constexpr int rf(T) { return 3; }
+template <class T> int nr(T) noexcept(requires { [] { return rf(T{}); }; }) { return 3; }
+int main() { return nr(0) == 3 ? 0 : 1; }
+";
+    for written_ref_keys in [false, true] {
+        let sm = SourceManager::new();
+        let file = sm.add_virtual("t.cpp", src.to_owned()).expect("location space");
+        let interner = Arc::new(Interner::new());
+        let sink = MemorySink::new();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+        let opts = ParseOptions {
+            std: kiln_lex::Std::Cxx20,
+            written_refs: true,
+            decl_extents: true,
+            written_ref_keys,
+            ..ParseOptions::default()
+        };
+        let mut pp_opts = kiln_pp::PpOptions::new(opts.std);
+        pp_opts.pp_record = true;
+        let mut pp = kiln_pp::Preprocessor::new(&sm, &engine, &interner, pp_opts);
+        pp.enter_main_file(file);
+        let (tu, _) = kiln_parse::parse_preprocessed(
+            pp,
+            Arc::clone(&interner),
+            &engine,
+            Target::for_arch(Arch::X86_64),
+            &opts,
+            ConstexprLimits::default(),
+        );
+        let diags = sink.take();
+        assert!(diags.is_empty(), "{diags:?}");
+        let ast = &tu.ast;
+        let definitions = ast.decls.fn_def_insts();
+        let (nr, _) = definitions
+            .iter()
+            .find(|&&(f, _)| describe(ast, f) == "Function nr spec")
+            .expect("nr<int> was instantiated");
+        let proto = ast.types.proto_of(ast.decls.get(*nr).ty().unwrap().ty()).unwrap();
+        let ExcSpec::NoexceptExpr { expr, .. } = ast.types.exc_spec(proto) else {
+            panic!("nr<int> must have an instantiated exception specification");
+        };
+
+        let mut held = Vec::new();
+        let mut pending = vec![expr];
+        while let Some(e) = pending.pop() {
+            if ast.exprs.get(e).kind() == ExprKind::LambdaExpr {
+                held.extend(ast.exprs.lambda(e).call_op);
+            }
+            if let Some(rq) = ast.requires_of(e) {
+                for &requirement in ast.templates.requirements(rq) {
+                    match requirement {
+                        Requirement::Simple(x) | Requirement::Nested(x) => pending.push(x),
+                        Requirement::Compound { expr, constraint, .. } => {
+                            pending.push(expr);
+                            pending.extend(constraint);
+                        }
+                        Requirement::Type(..) => {}
+                    }
+                }
+            }
+            ast.exprs.children_into(e, &ast.lists, &mut pending);
+        }
+
+        // nr and rf have ordinary function definition records. The only
+        // other possible instantiated function bodies here are the lambdas'
+        // call operators, which need a holder through an expression.
+        let instantiation = |kind: SpecKind| {
+            matches!(
+                kind,
+                SpecKind::ImplicitInstantiation | SpecKind::ExplicitInstantiationDefinition
+            )
+        };
+        let mut numbered = 0;
+        for raw in 1..=u32::try_from(ast.exprs.lambdas.len()).unwrap() {
+            let lambda = ast.exprs.lambdas.get(LambdaId::new(raw));
+            let op = lambda.call_op.unwrap();
+            if ast.decls.get(lambda.closure).ctx() == Some(*nr) {
+                numbered += 1;
+                assert_eq!(lambda.mangling.number, 1, "exception-specification numbering");
+            }
+            if ast.decls.get(op).has(DeclFlags::DEPENDENT_CTX) || lambda.body.is_none() {
+                continue;
+            }
+            let instantiated = definitions.iter().any(|&(f, _)| f == op)
+                || std::iter::successors(Some(op), |&d| ast.decls.lexical_ctx(d)).any(|d| {
+                    ast.spec_info(d).is_some_and(|(_, i)| instantiation(i.kind))
+                        || ast.member_spec_info(d).is_some_and(|(_, i)| instantiation(i.kind))
+                });
+            assert!(
+                !instantiated || held.contains(&op),
+                "keys={written_ref_keys}: call operator {op:?} has no holder in nr<int>'s noexcept expression",
+            );
+        }
+        assert_eq!(numbered, 1, "the exception lambda kept nr<int>'s numbering context");
     }
 }

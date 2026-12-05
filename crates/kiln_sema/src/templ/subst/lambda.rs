@@ -36,6 +36,23 @@ impl Substituter<'_, '_, '_> {
         });
     }
 
+    /// The lexical context of a closure built while checking a requirement
+    /// in a deferred noexcept-specifier. Its semantic context is the
+    /// instantiated function for ABI numbering. The requirement body holds
+    /// its source, even when checking leaves only a satisfaction value.
+    fn exception_requirement_context(&self) -> Option<kiln_ast::DeclId> {
+        let mut frames = self.sema.inst.stack.frames.iter().rev();
+        let body = frames.next()?;
+        if !body.kind.is_constraint_substitution()
+            || self.sema.kind_of(body.entity) != DeclKind::RequiresExprBody
+        {
+            return None;
+        }
+        let exception = frames.find(|f| !f.kind.is_constraint_substitution())?;
+        (exception.kind == FrameKind::ExceptionSpec && exception.entity == self.sema.ctx)
+            .then_some(body.entity)
+    }
+
     /// The lambda-expression `e` of the pattern.
     #[allow(clippy::too_many_lines, reason = "full lambda substitution pipeline in one place")]
     pub(crate) fn lambda_expr(&mut self, e: ExprId, loc: Loc) -> SubstResult<ExprId> {
@@ -77,7 +94,13 @@ impl Substituter<'_, '_, '_> {
         )?;
         let never_dependent = self.sema.substituted_lambda_never_dependent();
         let always_dependent = self.sema.substituted_lambda_always_dependent();
-        let lambda = self.sema.act_on_lambda_start_in(&intro, never_dependent, always_dependent);
+        let lexical_ctx = self.exception_requirement_context();
+        let lambda = self.sema.act_on_lambda_start_in(
+            &intro,
+            never_dependent,
+            always_dependent,
+            lexical_ctx,
+        );
         if let Some(pat) = pat_caps {
             self.sema.ast.clause_extents.record_lambda_captures(
                 lambda,
@@ -89,6 +112,12 @@ impl Substituter<'_, '_, '_> {
             );
         }
         self.inherit_closure_owner(lambda, data.closure);
+        if lexical_ctx.is_some()
+            && let Some(owner) = self.sema.ast.closure_owner(data.closure)
+        {
+            let closure = self.sema.ast.exprs.lambdas.get(lambda).closure;
+            self.sema.ast.set_closure_owner(closure, owner);
+        }
         // The init-capture variables, in order (several pattern
         // variables share a name after an earlier expansion of an
         // init-capture pack); an expanded pack maps to all its elements.
