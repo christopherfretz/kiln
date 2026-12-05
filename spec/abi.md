@@ -1495,6 +1495,11 @@ the written specialization of a non-dependent class, clang instead
 mangles the written list directly. Thus an alias whose expansion
 produces `W<>` can mangle it as `1WIE`, while a canonical `W<>` is
 `1WIJEE` (WP-4574). GCC 16.1 uses the grouped form for both.
+The profile of a substituted dependent non-type argument retains the
+conversion destination (spec/types.md §7.2). In `Q<T, 1, 2>` where
+`Q` expands to `X<Ns...>`, that dependence keeps the specialization
+dependent until substitution. Mangling groups the arguments according to
+`X`'s parameter list even when an unrelated alias uses the same literals.
 A function parameter named in a `decltype` of the
 signature is `fp [cv] [n-1] _` / `fL <L-1> p [cv] [n-1] _` (WP-298):
 `Mangler::fn_depth` is clang's `FunctionTypeDepth`, one level for the

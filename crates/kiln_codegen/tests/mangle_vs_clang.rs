@@ -1284,6 +1284,11 @@ fn dependent_alias_nttp_packs_match_both_oracles() {
 }
 
 #[test]
+fn unrelated_alias_preserves_pack_grouping() {
+    mangling_matches_both_oracles("dependent_alias_pack_grouping.cpp", 6);
+}
+
+#[test]
 fn wp4350_wp4351_match_clang22_on_both_arches() {
     let dir = corpus_dir();
     let files = [

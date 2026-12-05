@@ -979,6 +979,8 @@ Encoding (prefix-free, so equal word sequences mean equal trees):
   (`splice_type`), so it needs no rule here;
 - transparent nodes: `ImplicitCastExpr`, `ConstantExpr`,
   `MaterializeTemporaryExpr`, `CXXBindTemporaryExpr`, `ExprWithCleanups`.
+  A dependent implicit conversion of an alias template argument includes
+  its destination type in the profile (WP-4589).
   `SubstNonTypeTemplateParmExpr` profiles as its replacement. `ParenExpr`
   is kept;
 - *unique* kinds are `[UNIQUE | kind, expr id]` and equal only

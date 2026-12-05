@@ -21,7 +21,8 @@
 //!   other declaration is its first declaration.
 //! - Unresolved names are `(qualifier, name, template args)`; the
 //!   declarations lookup found are not part of the profile.
-//! - `ImplicitCastExpr`, `ConstantExpr`, `MaterializeTemporaryExpr`,
+//! - `ImplicitCastExpr` (except a dependent alias conversion), `ConstantExpr`,
+//!   `MaterializeTemporaryExpr`,
 //!   `CXXBindTemporaryExpr` and `ExprWithCleanups` are transparent;
 //!   `SubstNonTypeTemplateParmExpr` profiles as its replacement;
 //!   parentheses are kept.
@@ -431,6 +432,13 @@ impl Ast {
         let id = |w: u32| ExprId::from_raw(w);
         let mark = stack.len();
         match k {
+            // An alias parameter's dependent conversion carries its
+            // substituted type. It can make an enclosing sizeof depend on
+            // the type, even if the unconverted argument has a known type.
+            K::ImplicitCastExpr if x.cast_kind(e) == crate::expr::CastKind::Dependent => {
+                out.extend([tag(k, aux), self.canon_word(n.ty())]);
+                stack.push(Work::Opt(id(n.a())));
+            }
             // ----- transparent nodes
             K::ImplicitCastExpr
             | K::ConstantExpr

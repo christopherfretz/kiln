@@ -12,8 +12,10 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 - Match Clang's symbols for dependent non-type packs passed through alias
   templates. Preserve the written pack spelling and the types of explicit
-  function template arguments through deduction. Older PCH snapshots replay,
-  and native declaration images require the new argument representation.
+  function template arguments through deduction. Preserve the dependence
+  of converted arguments when an unrelated alias uses the same literals.
+  Older PCH snapshots replay, and native declaration images require the
+  new argument representation.
 
 ### Added (WP-4516, WP-4517)
 

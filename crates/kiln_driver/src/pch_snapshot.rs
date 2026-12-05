@@ -512,7 +512,7 @@ const USED_MARKING_POLICY: &str = "2";
 
 /// The producer's conversion policy for dependent alias pack arguments.
 const ALIAS_PACK_ARGUMENTS: &str = "dependent alias pack arguments";
-const ALIAS_PACK_ARGUMENTS_POLICY: &str = "1";
+const ALIAS_PACK_ARGUMENTS_POLICY: &str = "2";
 
 /// [`identity`] and the search list it describes.
 fn identity_and_list(
