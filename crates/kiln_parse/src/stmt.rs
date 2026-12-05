@@ -299,23 +299,6 @@ impl Parser<'_, '_> {
         self.parse_statement_after_attrs()
     }
 
-    /// A namespace-alias-definition at block scope, at `namespace`; it
-    /// takes no attribute-specifier-seq ([dcl.pre]/5).
-    fn parse_block_namespace_alias(&mut self, lead_loc: Option<Loc>, loc: Loc) -> Option<StmtId> {
-        self.prohibit_attrs_at(lead_loc);
-        self.bump();
-        let name = self.ident()?;
-        let nl = self.bump().span.lo;
-        let name_span = kiln_source::Span::new(nl, self.prev_end());
-        self.bump();
-        let d = self.parse_namespace_alias(name, nl)?;
-        self.ext_name_span(d, Loc::INVALID, name_span);
-        self.ext_finish(&[d], lead_loc.unwrap_or(loc));
-        let s = self.s.act_on_decl_stmt(&[d], loc);
-        self.record_stmt_end(s, self.prev_semi());
-        Some(s)
-    }
-
     /// A statement after its attribute-specifier-seq.
     /// [temp.pre]/2: a template-declaration appears only in namespace or
     /// class scope (clang 22 `CheckTemplateDeclScope`; clang 19 parses
@@ -349,16 +332,20 @@ impl Parser<'_, '_> {
         None
     }
 
-    /// A namespace-definition at block scope ([namespace.def.general]/2:
-    /// it may appear only in namespace scope), parsed as clang's
-    /// `ParseNamespace` does: the name (nested names included) and the
-    /// attributes, then `{`; a missing `{` is reported at the token in its
-    /// place and the rest of the statement is parsed as usual; the body
-    /// is skipped after `err_namespace_nonnamespace_scope` at its `{`.
-    fn block_scope_namespace(&mut self) {
-        self.bump();
+    /// A namespace alias or an invalid namespace definition at block scope.
+    /// For a definition, diagnose at the `{` and skip the body
+    /// ([namespace.def.general]/2). If `{` is missing, parsing resumes there.
+    fn block_scope_namespace(&mut self, lead_loc: Option<Loc>) -> Option<StmtId> {
+        let loc = self.bump().span.lo;
         let mut attrs = Vec::new();
-        self.parse_attributes(&mut attrs);
+        if let Some((name, prefix_attr)) = self.parse_namespace_prefix_attrs(&mut attrs) {
+            self.prohibit_attrs_at(lead_loc);
+            let d = self.parse_namespace_alias_definition(name, prefix_attr)?;
+            self.ext_finish(&[d], lead_loc.unwrap_or(loc));
+            let s = self.s.act_on_decl_stmt(&[d], loc);
+            self.record_stmt_end(s, self.prev_semi());
+            return Some(s);
+        }
         let mut named = false;
         if self.ident().is_some() {
             self.bump();
@@ -369,7 +356,7 @@ impl Parser<'_, '_> {
                 if self.ident().is_none() {
                     self.error_here(DiagId::parse_expected_namespace_name);
                     self.skip_statement();
-                    return;
+                    return None;
                 }
                 self.bump();
             }
@@ -379,7 +366,7 @@ impl Parser<'_, '_> {
             let what = if named { "'{'" } else { "identifier or '{'" };
             let d = self.s.diag(DiagId::parse_expected, self.loc()).arg(what);
             self.s.emit(d);
-            return;
+            return None;
         }
         self.error_here(DiagId::parse_namespace_nonnamespace_scope);
         let open = self.pos();
@@ -387,6 +374,7 @@ impl Parser<'_, '_> {
         while self.pos() < end && !self.at_eof() {
             self.bump();
         }
+        None
     }
 
     /// `template` with no `<` at block scope: an explicit instantiation,
@@ -608,11 +596,7 @@ impl Parser<'_, '_> {
                     return Some(self.parse_consteval_block_stmt(lead_loc, loc));
                 }
                 Kw::Using => return self.parse_block_using(&lead_attrs, lead_loc, ext_lead, loc),
-                Kw::Namespace
-                    if self.ident_of(self.peek(1)).is_some() && self.peek_is(2, Punct::Equal) =>
-                {
-                    return self.parse_block_namespace_alias(lead_loc, loc);
-                }
+                Kw::Namespace => return self.block_scope_namespace(lead_loc),
                 Kw::Template if self.kw_of(self.peek(1)) == Some(Kw::For) => {
                     return self.parse_expansion_stmt();
                 }
@@ -626,10 +610,6 @@ impl Parser<'_, '_> {
                 }
                 Kw::Template => {
                     self.block_scope_explicit_instantiation(loc);
-                    return None;
-                }
-                Kw::Namespace => {
-                    self.block_scope_namespace();
                     return None;
                 }
                 _ => {}

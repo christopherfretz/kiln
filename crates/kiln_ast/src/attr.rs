@@ -905,8 +905,9 @@ impl AttrNode {
     /// after a function declarator it makes a misplaced attribute a
     /// warning rather than an error (clang `isGNUScope`).
     pub const GNU_SCOPED: u8 = 8;
-    /// The index-taking allocation, format, and nonnull attributes
-    /// still have their written expressions before subject checking.
+    /// Temporary flag for index-taking allocation, format, and nonnull
+    /// attributes whose operands still hold written expressions. Clear it
+    /// when the operands are normalized.
     pub const WRITTEN_PARAMETER_INDICES: u8 = 32;
     /// Flag (bit 4, the function type attributes,
     /// [`AttrKind::is_fn_type_attr`]): written after a ptr-operator or a
@@ -1051,6 +1052,11 @@ impl AttrArena {
     /// built, before it is attached).
     pub fn set_flags(&mut self, a: AttrId, flags: u8) {
         self.nodes[a.index() as usize].flags |= flags;
+    }
+
+    /// Clears the given flag bits on an attribute being built.
+    pub fn clear_flags(&mut self, a: AttrId, flags: u8) {
+        self.nodes[a.index() as usize].flags &= !flags;
     }
 
     /// Marks the attributes `attrs` checked ([`AttrNode::CHECKED`]): the

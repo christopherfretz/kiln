@@ -2734,8 +2734,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             let qual =
                 ty.and_then(|t| self.s.act_on_nested_name_decltype(t, loc, require_complete));
             let link = self.s.ast.written_refs.specifier_link(loc);
-            self.decltype_scope =
-                Some(DecltypeScope { level: self.replay.len(), pos: self.pos, qual, loc, link });
+            self.set_decltype_scope_link(qual, loc, link);
             return true;
         }
         if self.at_splice() {
@@ -2754,8 +2753,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             } else {
                 self.s.ast.written_refs.specifier_link(loc)
             };
-            self.decltype_scope =
-                Some(DecltypeScope { level: self.replay.len(), pos: self.pos, qual, loc, link });
+            self.set_decltype_scope_link(qual, loc, link);
             return true;
         }
         let (ty, link) = if self.ident().is_some() {
@@ -2769,8 +2767,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
         }
         let require_complete = !self.peek_is(1, Punct::Star);
         let qual = ty.and_then(|t| self.s.act_on_nested_name_decltype(t, loc, require_complete));
-        self.decltype_scope =
-            Some(DecltypeScope { level: self.replay.len(), pos: self.pos, qual, loc, link });
+        self.set_decltype_scope_link(qual, loc, link);
         true
     }
 
@@ -2808,6 +2805,20 @@ impl<'a, 'sm> Parser<'a, 'sm> {
     /// first component of the nested-name-specifier there.
     pub(crate) fn set_decltype_scope(&mut self, qual: Option<(DeclId, NnsId)>, loc: Loc) {
         let link = self.s.ast.written_refs.specifier_link(loc);
+        self.set_decltype_scope_link(qual, loc, link);
+    }
+
+    fn set_decltype_scope_link(
+        &mut self,
+        qual: Option<(DeclId, NnsId)>,
+        loc: Loc,
+        link: RefQualifier,
+    ) {
+        if let Some((d, _)) = qual
+            && kiln_ast::assoc::is_class_kind(self.s.ast.decls.get(d).kind())
+        {
+            self.s.ast.written_refs.note_specifier_class(link, self.s.ast.first(d));
+        }
         self.decltype_scope =
             Some(DecltypeScope { level: self.replay.len(), pos: self.pos, qual, loc, link });
     }
@@ -2836,6 +2847,11 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             }
             _ => None,
         };
+        if ty.is_some()
+            && let kiln_ast::written_refs::QualLink::Entry(pack) = link.link()
+        {
+            self.s.ast.written_refs.mark_pack_index_qualifier(pack);
+        }
         (ty, link)
     }
 

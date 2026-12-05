@@ -2869,9 +2869,9 @@ int run() { Plain pl{}; Box<Item> b{}; return pl.f() + b.f(Item{}) + b.mt(1) + b
     );
 }
 
-/// WP-4004, spec/ast.md §18.16: the independent path of a type name
-/// survives declaration-image import, as does the definition-time path
-/// of the candidate selected in a newly instantiated dependent call.
+/// WP-4004 and WP-4536, spec/ast.md §18.16: a type name's first directive
+/// path and its ordinary route survive declaration-image import, as
+/// does the definition-time path of a dependent call candidate.
 #[test]
 fn written_directive_paths_round_trip_through_module_image() {
     let dir = scratch("reference-directive-paths-bmi");
@@ -2934,8 +2934,12 @@ export namespace api {
                 .collect::<Vec<_>>()
         };
         let word = name(RefRole::Type, "Word");
-        assert_eq!(refs.route_state(word), RouteState::NotInScope);
+        assert_eq!(refs.route_state(word), RouteState::Complete);
         assert_eq!(lines(fe.ast.udir_path(word)), [5, 4]);
+        let [route] = refs.routes(word) else { panic!("Word routes: {:?}", refs.routes(word)) };
+        assert!(matches!(route.kind, RouteKind::Ordinary { .. }));
+        assert_eq!(lines(refs.route_udirs(route)), [5, 4]);
+        assert_eq!(Some(route.found), refs.get(word).entity);
         let call = name(RefRole::Expr, "select");
         let ((_, target), path) =
             refs.pattern_udir_paths().find(|((id, _), _)| *id == call).unwrap();
@@ -4842,4 +4846,153 @@ static_assert(WMac<S, (void *)0, (void *)0>::v == 2);
             via_bmi.stdout
         );
     }
+}
+
+const MEMBER_SPECIFIER_ROUTES: &str = "
+struct Base { static constexpr int value = 3; };
+struct Scope : Base {};
+template<class T> struct W : Base { struct Nested : Base {}; };
+template<class T> struct W<T*> : Base {};
+using Direct = Scope;
+using Primary = W<int>;
+using Partial = W<int*>;
+using Nested = W<W<int>>;
+using Member = W<int>::Nested;
+
+inline constexpr int read = decltype(Direct{})::value;
+inline constexpr int primary = decltype(Primary{})::value;
+inline constexpr int partial = decltype(Partial{})::value;
+inline constexpr int nested = decltype(Nested{})::value;
+inline constexpr int member = decltype(Member{})::value;
+";
+
+fn check_member_specifier_routes(ast: &kiln_ast::Ast, sm: &kiln_source::SourceManager) {
+    use kiln_ast::decl::DeclKind;
+
+    let refs = &ast.written_refs;
+    let decl = |name, kind| {
+        let symbol = ast.symbols().get(name).unwrap();
+        ast.decls
+            .ids()
+            .find(|&d| {
+                let decl = ast.decls.get(d);
+                decl.kind() == kind && decl.name().as_ident() == Some(symbol)
+            })
+            .unwrap_or_else(|| panic!("missing declaration {name}"))
+    };
+    for (holder, alias) in [
+        ("read", "Direct"),
+        ("primary", "Primary"),
+        ("partial", "Partial"),
+        ("nested", "Nested"),
+        ("member", "Member"),
+    ] {
+        let holder = decl(holder, DeclKind::Var);
+        let (id, row) = refs
+            .iter()
+            .find(|(_, r)| {
+                r.enclosing == Some(holder)
+                    && r.qualifier.link() == QualLink::Specifier
+                    && sm.span_text(r.range) == Some("value")
+            })
+            .unwrap_or_else(|| panic!("missing member reference for {alias}"));
+        assert_eq!(refs.route_state(id), RouteState::Complete, "{alias}");
+        let [route] = refs.routes(id) else { panic!("{alias}: {:?}", refs.routes(id)) };
+        let RouteKind::Member { class } = route.kind else { panic!("{alias}: {route:?}") };
+        let ty = ast.decls.typedef(decl(alias, DeclKind::TypeAlias)).unwrap().underlying;
+        let expected = ast.types.as_record(ty).unwrap();
+        assert_eq!(class, ast.first(expected), "{alias}");
+        if alias == "Partial" {
+            let (_, spec) = ast.spec_info(class).unwrap();
+            assert!(ast.partial_spec_info(spec.from).is_some());
+        }
+        assert_eq!(row.entity, Some(ast.first(route.found)), "{alias}");
+        assert!(refs.route_selected(id, route), "{alias}");
+    }
+}
+
+#[test]
+fn member_specifier_routes_round_trip_through_pch_and_module_image() {
+    let dir = scratch("member-specifier-routes");
+    let source = MEMBER_SPECIFIER_ROUTES;
+    std::fs::write(dir.join("h.h"), format!("#pragma once\n{source}")).unwrap();
+    std::fs::write(dir.join("main.cpp"), "#include \"h.h\"\n").unwrap();
+    let plain =
+        kiln(&dir, &["-std=c++20", "-fsyntax-only", "-fkiln-dump-written-refs", "main.cpp"]);
+    assert_eq!(plain.code, 0, "{}", plain.stderr);
+    let built = kiln(
+        &dir,
+        &["-std=c++20", "-x", "c++-header", "-fkiln-written-refs", "h.h", "-o", "h.h.pch"],
+    );
+    assert_eq!(built.code, 0, "{}", built.stderr);
+    let restored = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fsyntax-only",
+            "-v",
+            "-include-pch",
+            "h.h.pch",
+            "-fkiln-dump-written-refs",
+            "main.cpp",
+        ],
+    );
+    assert_eq!(restored.code, 0, "{}", restored.stderr);
+    assert!(restored.stderr.contains("snapshot matches; restoring it"), "{}", restored.stderr);
+    assert_eq!(restored.stdout, plain.stdout);
+    let route = restored
+        .stdout
+        .lines()
+        .find(|line| line.contains("'value' ->") && line.contains("q=specifier"))
+        .unwrap_or_else(|| panic!("{}", restored.stdout));
+    assert!(route.contains("routes=member(Scope@") && route.contains("->Base::value@"), "{route}");
+
+    std::fs::write(
+        dir.join("member_routes.cppm"),
+        format!("export module member_routes;\nexport {{\n{source}}}\n"),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("consumer.cpp"),
+        "import member_routes;\n\
+         static_assert(read == 3 && primary == 3 && partial == 3 && nested == 3 && member == 3);\n",
+    )
+    .unwrap();
+    let built = kiln(
+        &dir,
+        &[
+            "-std=c++20",
+            "-fkiln-bmi-image",
+            "--precompile",
+            "-v",
+            "-fkiln-written-refs",
+            "member_routes.cppm",
+            "-o",
+            "member_routes.pcm",
+        ],
+    );
+    assert_eq!(built.code, 0, "{}", built.stderr);
+    assert!(built.stderr.contains("with a declaration image of"), "{}", built.stderr);
+    let args = [
+        "-std=c++20".to_owned(),
+        "-fsyntax-only".to_owned(),
+        "-v".to_owned(),
+        "-fkiln-bmi-image".to_owned(),
+        "-fkiln-written-refs".to_owned(),
+        format!("-fmodule-file=member_routes={}", dir.join("member_routes.pcm").display()),
+        dir.join("consumer.cpp").display().to_string(),
+    ];
+    let imported = kiln(&dir, &args.iter().map(String::as_str).collect::<Vec<_>>());
+    assert_eq!(imported.code, 0, "{}", imported.stderr);
+    assert!(
+        imported.stderr.contains("imported 'member_routes' from its declaration image"),
+        "{}",
+        imported.stderr
+    );
+    let checked = run_front_end("kiln++", &args, FrontEndOptions::default(), |fe| {
+        check_member_specifier_routes(fe.ast, fe.sm);
+    })
+    .unwrap();
+    assert_eq!(checked.errors, 0, "{:?}", checked.first_error);
+    assert!(checked.value.is_some());
 }

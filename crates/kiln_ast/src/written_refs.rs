@@ -330,8 +330,11 @@ pub const REF_INEXACT: u8 = 128;
 /// referencing an enclosing template-dependent name; spec/ast.md §18.9.1,
 /// WP-3933). Dumped `would-be-dep`.
 pub const REF_WOULD_BE_DEPENDENT: u8 = 1;
+/// [`WrittenRef::extra_flags`]: an `nns` entry for the pack in a
+/// pack-index-specifier used as a qualifier, e.g. `Ts...[0]::member`.
+pub const REF_PACK_INDEX_QUALIFIER: u8 = 2;
 /// All valid bits of [`WrittenRef::extra_flags`].
-pub const REF_EXTRA_MASK: u8 = REF_WOULD_BE_DEPENDENT;
+pub const REF_EXTRA_MASK: u8 = REF_WOULD_BE_DEPENDENT | REF_PACK_INDEX_QUALIFIER;
 
 /// A declarator group of two or more declarators (spec/ast.md §18.3.1):
 /// a run of [`WrittenRefs`]' group declarations, the first of which an
@@ -614,6 +617,12 @@ pub enum RouteKind {
         /// The steps to the namespace whose lookup table held `found`.
         path: QualPath,
     },
+    /// Class member lookup through a type-valued qualifier
+    /// ([class.member.lookup]).
+    Member {
+        /// The class searched, by its first declaration.
+        class: DeclId,
+    },
 }
 
 /// An edge in a namespace lookup path (spec/ast.md §18.16.4, WP-4142, WP-4290).
@@ -817,7 +826,7 @@ pub(crate) struct UdirChainRec {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum RouteState {
     /// No route set: the row's lookup is not one §18.16.1 covers (a
-    /// qualified name, a member access, a non-call use of a name, ...).
+    /// name qualified by an ordinary class name or a non-call member access).
     NotInScope,
     /// The route set lists every route required for this lookup
     /// ([`ROUTES_COMPLETE`]; empty for a member or built-in winner).
@@ -1005,7 +1014,8 @@ pub struct WrittenRef {
     /// [`REF_REWRITTEN`], [`REF_REVERSED`], [`REF_GROUP`], [`REF_BUILTIN`],
     /// [`REF_INEXACT`].
     pub flags: u8,
-    /// Extra entry flags ([`REF_WOULD_BE_DEPENDENT`]; spec/ast.md §18.9.1,
+    /// Extra entry flags ([`REF_WOULD_BE_DEPENDENT`], [`REF_PACK_INDEX_QUALIFIER`];
+    /// spec/ast.md §18.9.1,
     /// WP-3933). Uses the entry's padding byte so `WrittenRef` stays 28 bytes.
     pub extra_flags: u8,
     /// How lookup found the name (§18.7.2).
@@ -1081,6 +1091,11 @@ impl WrittenRef {
     #[inline]
     pub const fn would_be_dependent(&self) -> bool {
         self.extra_flags & REF_WOULD_BE_DEPENDENT != 0
+    }
+
+    /// Whether this component names the pack in a pack-index qualifier.
+    pub const fn is_pack_index_qualifier(&self) -> bool {
+        self.extra_flags & REF_PACK_INDEX_QUALIFIER != 0
     }
 
     /// The `how` the entry's other fields imply (spec/ast.md §18.7.5):
@@ -1458,6 +1473,9 @@ pub struct WrittenRefs {
     colons: Vec<Loc>,
     /// Namespace splice targets keyed by their parse-time specifier link.
     specifier_namespaces: FxHashMap<usize, DeclId>,
+    /// Class scopes of type-valued specifiers, keyed by parse-time links.
+    /// The finished route carries the class.
+    specifier_classes: FxHashMap<usize, DeclId>,
     /// The declarator groups whose shared names have entries with
     /// [`REF_GROUP`] (§18.3.1), sorted by their first declaration: runs
     /// of `group_decls`.
@@ -2572,6 +2590,24 @@ impl WrittenRefs {
         link
     }
 
+    /// Associates a resolved class with a type-valued specifier link
+    /// while the parser still holds its location.
+    pub fn note_specifier_class(&mut self, link: RefQualifier, class: DeclId) {
+        if link.link() == QualLink::Specifier
+            && let Some(key) = link.colon()
+        {
+            self.specifier_classes.insert(key, class);
+        }
+    }
+
+    /// The class reached by a parse-time type-valued specifier link.
+    pub fn specifier_class(&self, link: RefQualifier) -> Option<DeclId> {
+        if link.link() != QualLink::Specifier {
+            return None;
+        }
+        link.colon().and_then(|key| self.specifier_classes.get(&key).copied())
+    }
+
     /// Notes that entry `id` names a destructor whose `~` is at `tilde`
     /// (its `range` is the class name's, §18.11.2).
     pub fn set_tilde(&mut self, id: WrittenRefId, tilde: Loc) {
@@ -3008,7 +3044,9 @@ impl WrittenRefs {
             RouteKind::Ordinary { path, .. } | RouteKind::Qualified { path, .. } => {
                 self.qual_path_steps(path)
             }
-            RouteKind::AdlNamespace { .. } | RouteKind::AdlFriend { .. } => &[],
+            RouteKind::AdlNamespace { .. }
+            | RouteKind::AdlFriend { .. }
+            | RouteKind::Member { .. } => &[],
         }
     }
 
@@ -3105,8 +3143,9 @@ impl WrittenRefs {
     }
 
     /// The lookup routes of entry `id` (§18.16), including all retained
-    /// candidates for qualified namespace lookup and for unqualified
-    /// lookup of a namespace name or namespace alias.
+    /// candidates for qualified namespace lookup, class lookup through a
+    /// type-valued qualifier, and unqualified lookup of a namespace name
+    /// or namespace alias.
     pub fn routes(&self, id: WrittenRefId) -> &[Route] {
         self.route_set_id(id).map_or(&[], |s| self.routes_of(s))
     }
@@ -3221,6 +3260,14 @@ impl WrittenRefs {
             "REF_WOULD_BE_DEPENDENT requires a resolved non-dependent entry",
         );
         e.extra_flags |= REF_WOULD_BE_DEPENDENT;
+    }
+
+    /// Marks the pack component of a pack-index qualifier.
+    pub fn mark_pack_index_qualifier(&mut self, id: WrittenRefId) {
+        let row = &mut self.entries[id.index()];
+        debug_assert_eq!(row.role, RefRole::Nns);
+        debug_assert!(row.entity.is_some());
+        row.extra_flags |= REF_PACK_INDEX_QUALIFIER;
     }
 
     /// Stops (`false`) or resumes remembering pattern nodes and their
@@ -4509,7 +4556,7 @@ impl WrittenRefs {
                 + self.designators.len() as u64 * desig
                 + self.leads.len() as u64 * lead
                 + self.colons.len() as u64 * colon
-                + self.specifier_namespaces.len() as u64 * spec_ns
+                + (self.specifier_namespaces.len() + self.specifier_classes.len()) as u64 * spec_ns
                 + prov_live
                 + spec_live
                 + found_live
@@ -4524,7 +4571,8 @@ impl WrittenRefs {
                 + self.designators.capacity() as u64 * desig
                 + self.leads.capacity() as u64 * lead
                 + self.colons.capacity() as u64 * colon
-                + self.specifier_namespaces.capacity() as u64 * spec_ns
+                + (self.specifier_namespaces.capacity() + self.specifier_classes.capacity()) as u64
+                    * spec_ns
                 + prov_reserved
                 + spec_reserved
                 + found_reserved
@@ -5271,6 +5319,13 @@ impl WrittenRefs {
                     out.push_str("qual(");
                     dump_adl_decl(ns, ast, pos, decl, out);
                     self.dump_qual_path(path, ast, names, pos, out);
+                    out.push_str("->");
+                    dump_adl_decl(r.found, ast, pos, decl, out);
+                    out.push(')');
+                }
+                RouteKind::Member { class } => {
+                    out.push_str("member(");
+                    Self::write_spec_decl(class, ast, names, pos, out);
                     out.push_str("->");
                     dump_adl_decl(r.found, ast, pos, decl, out);
                     out.push(')');

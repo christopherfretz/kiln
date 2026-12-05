@@ -63,8 +63,8 @@ udir_paths.h:130:10-130:12  expr  'gt' -> dep::impl::gt<int>@udir_paths.h:116:24
 udir_paths.h:130:13-130:14  expr  't' -> t@udir_paths.h:128:31 in=dep::blkt@udir_paths.h:128:24
 13:17-13:23  using-directive  'legacy' -> legacy@udir_paths.h:4:11 in=using-directive@13:1 routes=ord(::->legacy@udir_paths.h:4:11)
 14:20-14:21  expr  'f' -> legacy::f@udir_paths.h:8:15 in=two@14:5 udir=legacy@udir_paths.h:12:1 adl-ns= routes=ord(::,udir=legacy@udir_paths.h:12:1->legacy::f@udir_paths.h:8:15),ord(::,udir=legacy@13:1->legacy::f@udir_paths.h:8:15)
-14:28-14:29  type  'S' -> legacy::S@udir_paths.h:5:8 in=two@14:5 udir=legacy@udir_paths.h:12:1
-14:36-14:37  type  'S' -> legacy::S@udir_paths.h:5:8 in=two@14:5 udir=legacy@udir_paths.h:12:1
+14:28-14:29  type  'S' -> legacy::S@udir_paths.h:5:8 in=two@14:5 udir=legacy@udir_paths.h:12:1 routes=ord(::,udir=legacy@udir_paths.h:12:1->legacy::S@udir_paths.h:5:8),ord(::,udir=legacy@13:1->legacy::S@udir_paths.h:5:8)
+14:36-14:37  type  'S' -> legacy::S@udir_paths.h:5:8 in=two@14:5 udir=legacy@udir_paths.h:12:1 routes=ord(::,udir=legacy@udir_paths.h:12:1->legacy::S@udir_paths.h:5:8),ord(::,udir=legacy@13:1->legacy::S@udir_paths.h:5:8)
 14:33-14:35  operator  '!=' -> legacy::operator!=@udir_paths.h:9:16 in=two@14:5 how=both udir=legacy@udir_paths.h:12:1 adl-ns=legacy@udir_paths.h:4:11 adl-cls=legacy::S@udir_paths.h:5:8 adl-bring=legacy@udir_paths.h:4:11<-legacy::S@udir_paths.h:5:8 names=operator!=,operator== routes=ord(::,udir=legacy@udir_paths.h:12:1->legacy::operator!=@udir_paths.h:9:16),ord(::,udir=legacy@13:1->legacy::operator!=@udir_paths.h:9:16),adl-ns(legacy@udir_paths.h:4:11->legacy::operator!=@udir_paths.h:9:16) search=operator!=:member+unqualified+adl(legacy::operator!=@udir_paths.h:9:16) search=operator==:member+member-rev+unqualified+adl()
 16:10-16:13  nns  'dep' -> dep@udir_paths.h:113:11 in=run@15:5 routes=ord(::->dep@udir_paths.h:113:11)
 16:15-16:18  nns  'use' -> dep::use@udir_paths.h:121:11 q=16:10 in=run@15:5 routes=qual(dep@udir_paths.h:113:11->dep::use@udir_paths.h:121:11)

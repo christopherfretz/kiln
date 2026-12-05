@@ -37,11 +37,12 @@ use super::{
 };
 
 impl FriendBindingRec {
+    const DEFERRED_TO_INSTANTIATION: u8 = 0x40;
     const INTRODUCES: u8 = 0x80;
 
-    fn flags(rule: FriendBindingRule, introduces: bool) -> u8 {
+    fn flags(binding: kiln_ast::FriendBinding) -> u8 {
         use FriendBindingRule as R;
-        let tag = match rule {
+        let tag = match binding.rule {
             R::InnermostNamespace => 0,
             R::Ordinary => 1,
             R::Qualified => 2,
@@ -49,12 +50,13 @@ impl FriendBindingRec {
             R::Implicit => 4,
             R::InnermostNamespaceSubtree => 5,
         };
-        tag | if introduces { Self::INTRODUCES } else { 0 }
+        tag | if binding.introduces { Self::INTRODUCES } else { 0 }
+            | if binding.deferred_to_instantiation { Self::DEFERRED_TO_INSTANTIATION } else { 0 }
     }
 
     pub(super) fn rule(self) -> Option<FriendBindingRule> {
         use FriendBindingRule as R;
-        match self.flags & !Self::INTRODUCES {
+        match self.flags & !(Self::INTRODUCES | Self::DEFERRED_TO_INSTANTIATION) {
             0 => Some(R::InnermostNamespace),
             1 => Some(R::Ordinary),
             2 => Some(R::Qualified),
@@ -69,6 +71,10 @@ impl FriendBindingRec {
         self.flags & Self::INTRODUCES != 0
     }
 
+    pub(super) fn deferred_to_instantiation(self) -> bool {
+        self.flags & Self::DEFERRED_TO_INSTANTIATION != 0
+    }
+
     fn validate(self, img: &Image, i: usize) -> Res<()> {
         let Some(rule) = self.rule() else { return bad("bad friend binding rule") };
         let valid_via = self.via == NONE
@@ -79,6 +85,7 @@ impl FriendBindingRec {
                 ));
         if (self.bound != NONE && self.bound as usize >= i)
             || !valid_via
+            || self.deferred_to_instantiation() && (self.introduces() || self.bound != NONE)
             || (self.introduces()
                 && (rule != FriendBindingRule::InnermostNamespace
                     || self.bound == NONE
@@ -201,7 +208,7 @@ impl Writer<'_, '_, '_> {
             return Err("a friend specialization or member of a class template");
         }
         let b = ast.friend_binding(d);
-        let flags = FriendBindingRec::flags(b.rule, b.introduces);
+        let flags = FriendBindingRec::flags(b);
         let bound = match b.bound {
             Some(d) => self.recs.get(&d).copied().ok_or("a friend binding outside the image")?,
             None => NONE,

@@ -2764,25 +2764,34 @@ does not determine the directive's lexical scope.
 | Body, including ctor-initializers and enumerators, or a use outside a qualified declaration header | The written reference's enclosing context |
 
 An unqualified declarative head uses its own written opening, including
-its function for a block-scope declaration. Block-scope declarator-ids
-cannot acquire a qualifier. An ordinary function definition in its own
-namespace gives `GccPortability` for a qualified declarator-id. A
-non-template function definition may name the enclosing namespace of its
-inline namespace from that enclosing namespace. A primary function or
-variable template redeclaration, including a definition, and a friend
-function template declaration give `GccPortability` when qualified
-through an inline parent. Their qualifier must name the namespace that
-directly owns the template.
-GCC can treat an inline parent's spelling as a separate template or fail
-to grant friendship to the template in the inline namespace. A qualified
-primary variable template redeclaration in its own namespace also gives
-`GccPortability`, including an `extern` redeclaration. Ordinary friends and
-friends naming a function template specialization can still name an
-inline parent when the lookup and ownership checks pass. An explicit
-function specialization can qualify its
-template-id in its own namespace, including in a nested namespace opening
-such as `namespace N::M { ... }`. Every
-using-declarator requires a nested-name-specifier, including later
+its function for a block-scope declaration. A block-scope declarator-id
+or the leading name or result template-id of a deduction guide cannot
+acquire a qualifier (`DeclaratorId`, [temp.deduct.guide]). An opaque enum
+declaration likewise requires a simple identifier ([dcl.enum]). The query uses
+the written `->` to identify the result template-id. Names in its template
+arguments still use the ordinary lookup checks. A qualified non-template
+redeclaration in the entity's own namespace gives `GccPortability`,
+including an `extern` redeclaration and a definition. An unrooted enum
+definition can name its own namespace when each qualifier component names
+a namespace directly (WP-4580). A non-template redeclaration may name
+the enclosing namespace of its inline namespace from that enclosing
+namespace. A primary function template definition, a primary variable
+template redeclaration, and a friend function template declaration require
+a qualifier that directly owns the template. GCC can reject a primary variable
+template redeclaration through an inline parent when another redeclaration
+names the same inline parent. A non-defining primary function template
+redeclaration also requires direct ownership when the qualifier names the
+lexical namespace or one in its inline set. In
+these cases GCC can treat an inline parent's spelling as a separate
+template or fail to grant friendship to the template in the inline
+namespace. A qualified primary function template definition or variable
+template redeclaration in its own namespace also gives `GccPortability`.
+Ordinary friends and friends naming a function template specialization
+can still name an inline parent when the lookup and ownership checks
+pass. An explicit function specialization can qualify its template-id
+in its own namespace, including in a nested namespace opening such as
+`namespace N::M { ... }`. Every using-declarator requires a
+nested-name-specifier, including later
 entries in a list. A retained class template-id counts as a qualifier.
 A using-enum declaration may use an unqualified enum name.
 For an unrooted spelling, lookup must find the original declaration
@@ -2838,8 +2847,8 @@ The query returns `GccPortability` for a rooted class-head or enum-head
 name in a definition, including a template definition or specialization
 and a query on a prefix of a nested head. A class specialization
 definition also refuses a qualifier that names the lexical namespace.
-A class or enum declaration without a body can retain either
-qualification when its lookup and ownership checks pass. A qualified
+A class declaration without a body can retain either qualification when
+its lookup and ownership checks pass. A qualified
 variable-template specialization or instantiation that names the lexical
 namespace gives the same reason. When a qualified specialization or
 function or variable instantiation names an enclosing inline parent, the query reports
@@ -8456,14 +8465,15 @@ the identifier accounting of §18.8 and every client's "one entry per
 written name" would have to except), the component after it records the
 specifier in two places: its `qualifier` is `SPECIFIER`, so a client
 sees that the name is qualified (before WP-2828 it was `NONE`, and its
-lookup provenance re-ran an unqualified walk; a `SPECIFIER` entry has
-none, as the scope is not kept), and its row's `spec` is the
+lookup provenance re-ran an unqualified walk), and its row's `spec` is the
 specifier's first token, so `qualified_lo` reaches it. The parser takes
 the link from `WrittenRefs::specifier_link(first)` where it parses the
 specifier ahead (`Parser::annotate_decltype_scope`,
 `set_decltype_scope`), through the scratch list of the leading `::`
 (bit 30 of the in-flight link marks a specifier). A pack-index-specifier
 needs neither: its pack's name is a component entry already.
+A member lookup through a type-valued specifier records the class
+searched in a `Member` route (§18.16.4, WP-4537).
 
 The locations are kiln token locations, as `range`'s are: a `::`
 spelled by a macro (`#define G ::`, `G a::f()`) is the macro's token,
@@ -11002,9 +11012,14 @@ Scope: every `WrittenRef`, `SpecRef`, `SubstRef`, and existing
 - an unqualified namespace or namespace-alias name at the head of a
   nested-name-specifier or as the target of a using-directive or
   namespace-alias definition (WP-4163);
+- a resolved, unqualified non-function written name found through a
+  using-directive, including functional-cast types, type-valued qualifier
+  components, and unscoped enumerators (WP-4536);
 - a namespace-qualified name, including intermediate qualifier components
   and the terminal name, also when a splice names the namespace
   ([namespace.qual]/2, WP-4142);
+- a class member name qualified by a type-valued specifier such as
+  `decltype(e)::`, a type splice, or a pack-index-specifier (WP-4537);
 - an operator (`[over.match.oper]`);
 - a literal operator (`RefRole::UdSuffix`);
 - an existing token-less unqualified/ADL/operator lookup (`RangeBegin`,
@@ -11030,23 +11045,28 @@ includes template-ids resolved before the written name was recorded,
 such as `&f<int>` when the parser resolves it directly, and template-ids
 retargeted to a different template without route evidence.
 
-**Presence (WP-3959, WP-4142, WP-4163, WP-4290).** Every namespace-qualified
+**Presence (WP-3959, WP-4142, WP-4163, WP-4290, WP-4536).** Every namespace-qualified
 component whose lookup found a declaration has a route set, including a
 component in an overload set or an ambiguous lookup. Every unqualified
 namespace or namespace-alias lookup in scope has a route set. Every
 unqualified expression reference to a namespace-scope anonymous-union member
-(including nested anonymous structs/unions inside one) has a route set,
-whereas unqualified uses of plain namespace variables still have none. The
-other in-scope rows have a route set once their lookup selected a function or
-recorded a failure. Other rows have no set. `route_state(id) -> RouteState`
+(including nested anonymous structs/unions inside one) has a route set.
+A resolved unqualified non-function written name reached through a directive
+gets its route set from the verified walk used for the first directive path.
+Each route names the raw visible declaration and all steps along that path.
+If an ambiguous lookup recovered with one declaration, its route set is
+incomplete.
+The other in-scope rows have a route set once their lookup selected a function
+or recorded a failure. Other rows have no set. `route_state(id) -> RouteState`
 (with `spec_route_state`, `subst_route_state`, `token_less_route_state`
 and the `Ast::token_less_route_state` forwarder) answers
 
 - `NotInScope`: no route set for a lookup outside the scope above,
-  such as a class-qualified name or a non-call member access;
+  such as a name qualified by an ordinary class name or a non-call
+  member access;
 - `Complete`: the set carries `ROUTES_COMPLETE` (C5); its routes are all
-  of them (empty for a member or built-in winner, or for a namespace
-  lookup that found no declaration, C1);
+  of them (empty for an unqualified member or built-in winner, or
+  for a qualified lookup that found no declaration, C1);
 - `Incomplete`: the set is present but fail-closed (C5); a client treats
   its routes as unknown and refuses.
 
@@ -11103,7 +11123,9 @@ and `RouteKind` is:
 - `AdlNamespace { ns: DeclId }`;
 - `AdlFriend { class: DeclId }`;
 - `Qualified { ns: DeclId, path: QualPath }` for namespace lookup
-  under [namespace.qual]/2.
+  under [namespace.qual]/2;
+- `Member { class: DeclId }` for class member lookup through a
+  type-valued specifier ([class.member.lookup], WP-4537).
 
 **Namespace steps (WP-4142, WP-4290).** `WrittenRefs::qual_steps(&Route)` and
 `Ast::qual_steps(&Route)` resolve the route's interned `QualPath` as an
@@ -11139,11 +11161,31 @@ names each record the lookup of that component. A component looked up
 in a class is outside this rule. A lookup miss, including one in a
 qualified redeclaration or a namespace-qualified friend function
 declarator (WP-4156), has a complete empty route set.
+Namespace-qualified operator and literal-operator declarator-ids
+capture the same pre-insertion namespace lookup as identifier
+declarator-ids (WP-4535). The terminal route starts at the nominated
+namespace, and any using-directive that made a qualifier component
+visible stays on that component's route. Conversion functions,
+constructors and destructors keep those namespace routes on their
+qualifier components, as ordinary class members do.
 Unknown paths for declarations that lookup found make the set incomplete.
 For a dependent name with a known namespace qualifier, the pattern has
 one route per declaration in its definition-time found set. A selected
 specialization or substitution retains those routes when the selected
 declaration is from that set.
+
+A `Member` route starts at the first declaration of the class named by
+the type-valued qualifier. It can point to a declaration in a base
+class or to a using-shadow. The qualifier link and source location
+still describe what was written. A type splice therefore keeps
+`q=specifier` and has a `Member` route, while a namespace splice has a
+`Qualified` route. Pack indexing keeps the link to the written pack
+name and marks that entry with `REF_PACK_INDEX_QUALIFIER`. An ordinary
+pack expansion such as `Ts::member...` keeps its ordinary class-name
+qualification. The class qualifier's candidates are verified in the lookup
+context. If substitution is needed to resolve the class, the
+per-specialization and keyed rows record its member routes when the
+result becomes known.
 
 `WrittenRefs::route_selected(id, &Route)` is true when the route names
 a declaration selected by the row. Because a using-declarator introduces
@@ -11366,23 +11408,30 @@ PCH/BMI round-trip tests in `written_refs.rs`
 `written_refs_carry.rs`
 (`found_decl_redecl_round_trips_through_pch_and_module_image`).
 
-- **C1:** a complete set for qualified namespace lookup or for
-  unqualified lookup of a namespace or alias is non-empty when lookup
-  found a declaration, and empty for a miss.
-  For the other route sets, `routes` is
-  non-empty iff a non-member function was selected.
-  A member function/operator or a built-in candidate gives empty `routes`
-  with `ROUTES_COMPLETE` set.
-- **C2:** a qualified route set records one verified path to each raw
-  declaration that lookup retained. When lookup coalesces declarations
+- **C1:** a complete set for qualified namespace lookup, class lookup
+  through a type-valued specifier, or unqualified lookup of a namespace or
+  alias is non-empty when lookup found a declaration, and empty for a
+  miss. A complete non-function route set for an unqualified name reached
+  through a directive includes at least one ordinary route through such a
+  directive. Unqualified uses of namespace-scope anonymous-union members
+  also have non-empty complete sets. Other complete sets are non-empty iff
+  a non-member function was selected. A member function or operator found
+  by those lookups, or a built-in candidate, gives empty `routes` with
+  `ROUTES_COMPLETE` set.
+- **C2:** a qualified namespace route set records one verified path to each
+  raw declaration that lookup retained. When lookup coalesces declarations
   of the same entity from several nominated namespaces, it keeps the
   declaration contributed by the last such directive in its walk.
   The path is conservative: it certifies that declaration and makes
-  no claim about discarded paths. An ordinary or ADL route set
+  no claim about discarded paths. A member route set records each raw
+  declaration the class lookup retained. An ordinary or ADL route set
   lists every distinct route. The same
   function found in multiple associated namespaces, or by both ordinary
   lookup and ADL, or through multiple using-directives / friend classes
   gets one `Route` per distinct route.
+  Ordinary type lookup also keeps the routes to distinct declarations
+  that designate the same canonical type, such as a class declaration
+  and a typedef-name introduced by different directives (WP-4536).
 - **C3:** for a non-member function with `ROUTES_COMPLETE`: `how == Adl`
   iff there is no `Ordinary` route (and at least one ADL route);
   `how == Both` iff routes of both kinds exist; `how == Unqualified` iff
@@ -11401,7 +11450,9 @@ PCH/BMI round-trip tests in `written_refs.rs`
   `scope` is the namespace/translation unit enclosing `found` (up to
   inline namespaces) or the function lexically owning block-local
   `found`. A `Qualified { ns, path }` follows the path from `ns` to the
-  actual namespace lookup table that contains `found`.
+  actual namespace lookup table that contains `found`. For
+  `Member { class }`, `found` is a member of that class or one of its
+  bases.
 - **C5:** each interned route set carries `ROUTES_COMPLETE` (`u8 = 1`),
   queried via `routes_complete(id)`, `spec_routes_complete(row)`,
   `subst_routes_complete(row)`, and `token_less_routes_complete(row)`.
@@ -11411,8 +11462,9 @@ PCH/BMI round-trip tests in `written_refs.rs`
   one namespace): a dependent token-less selection whose
   definition-context ordinary walk provenance was not stored (some
   `operator co_await` and defaulted-comparison rows),
-  an ordinary lookup that stopped in a class scope, a directive path step
-  that maps to no directive declaration, and directive paths past
+  an ordinary lookup that stopped in a class scope, a member lookup
+  whose candidates cannot be verified in the class, a directive path
+  step that maps to no directive declaration, and directive paths past
   `MAX_UDIR_PATH_STEPS` ("Directive paths" above).
   `route_state` (and its `spec_`/`subst_`/`token_less_` variants) reads
   this three-valued (WP-3959): `Complete` when the flag is set,
@@ -11420,7 +11472,7 @@ PCH/BMI round-trip tests in `written_refs.rs`
   the row has no set, which by §18.16.1 is never a hole. Because every
   in-scope row has a set, C1–C4 apply to every complete in-scope row
   rather than to whichever rows happened to get one.
-  `ROUTES_AMBIGUOUS` (`u8 = 2`) records an ambiguous namespace lookup.
+  `ROUTES_AMBIGUOUS` (`u8 = 2`) records an ambiguous qualified lookup.
   A complete ambiguous set records the candidates reached by lookup
   and gives no selected route.
 - **C6:** a rewritten or reversed comparison carries the routes of the
@@ -11486,7 +11538,9 @@ specializations.
   `route_strings`, `route_sets`, `spec_ord_routes`, and per-row `routes`
   indices (`IMAGE_VERSION` 120; since WP-3961, 123, `route_chains` after
   `route_strings` and route tag 3 for an `Ordinary` route through a
-  chain, `b` its index).
+  chain, `b` its index). WP-4537 carries `Member` in PCH format 258
+  and as image format 145 route tag 5. Both validate the class
+  declaration used by the route.
 - **Cost.** Measured on `#include <bits/stdc++.h>` (`-fsyntax-only
   -std=c++26`, harness profile) against the pre-WP-3885 baseline
   (`06efadd70`):
@@ -11561,6 +11615,9 @@ specializations.
   (WP-4163) are covered by `ordinary-namespace-alias-paths.cpp`,
   `ordinary-namespace-routes.cpp`, `qualified-route-distinct-aliases.cpp`,
   and the namespace presence checks in `written_refs_accounting.rs`.
+  `ordinary-entity-udir.cpp` (WP-4536) covers types in functional casts
+  and qualifiers, unscoped enumerators, and a function reached by both
+  ordinary lookup and ADL. It also pins multiple paths to one type alias.
 
 ### 18.17 Lookup-time marks (WP-3918)
 
@@ -12074,9 +12131,17 @@ inline`, `#define NS namespace foo {`) is a macro location whose
 and a multi-file namespace (e.g. `namespace` in `b.h`, `other {` in `n1.h`,
 `}` in `b.h`) keeps each token's exact raw `Loc` without ever repairing a
 location into another file. The parser records the openings of a definition
-together, before its body, reads the flags by looking ahead from the
-header's first token to its `{` (no token is consumed, no event fires
-early), and records `rbrace` when closing the body.
+together, before its body. It obtains `HAS_ATTRS` and `NOT_SPELLED` by looking
+ahead from the header's first token to its `{` without consuming a token or
+firing an event early. It records `rbrace` when closing the body.
+
+WP-4533 also records `ATTRS_BEFORE_NAME` and `ATTRS_AFTER_NAME` in the
+header flags. `ATTRS_BEFORE_NAME` records specifiers before the first name,
+including on an unnamed namespace. `ATTRS_AFTER_NAME` records any tokens
+consumed between the last name and the opening `{`. Both flags imply
+`HAS_ATTRS`, including for empty specifiers or attributes that sema
+drops. Clause extents, when enabled, give each parsed specifier's
+raw token locations and declaration target (§27).
 
 **Namespace-definition view (`NamespaceDef`, WP-3875).**
 `DeclExtents::namespace_def(ast, d)` / `Ast::namespace_def(d)` (and the
@@ -12098,6 +12163,8 @@ declaration order, assembled on demand from `ns_heads`, the opening's
 | `component_count` | `u32` | component count of the nested-namespace-definition (`1` when non-nested) |
 | `first_decl` | `DeclId` | first component's `DeclId` (`decl` when `component_index == 0`) |
 | `has_attrs` | `bool` | `NamespaceHead::HAS_ATTRS` |
+| `attrs_before_name` | `bool` | `NamespaceHead::ATTRS_BEFORE_NAME` |
+| `attrs_after_name` | `bool` | `NamespaceHead::ATTRS_AFTER_NAME` |
 | `not_spelled` | `bool` | `NamespaceHead::NOT_SPELLED` |
 
 **Invariant** (checked by `DeclExtents::verify_namespace_defs(ast)`): when
@@ -12139,8 +12206,9 @@ dump (§19.7) appends ` ns=<L:C>` (` ns-exp=<L:C>` from a macro),
 ` inline=<L:C>` (` inline-exp=<L:C>` from a macro), ` rbrace=<L:C|none>`
 (` rbrace-exp=<L:C>` from a macro), ` nested=<i>/<n>`
 (when `component_count > 1`), ` parent=LinkageSpec|Export` (when lexically
-inside a transparent `LinkageSpec` or `Export`), ` header-attrs` and
-` header-unspelled` to a namespace's row.
+inside a transparent `LinkageSpec` or `Export`), ` header-attrs`,
+` attrs-before-name`, ` attrs-after-name` and ` header-unspelled` to a
+namespace's row when their flags are set.
 
 ### 19.5 Declarator groups
 
@@ -12201,7 +12269,8 @@ way.
   the rows' written attributes of §19.2, 117 since WP-3850, which
   carries the namespace openings' headers of §19.4, 121 since WP-3875,
   which adds `rbrace` to each namespace header entry and carries each
-  extent row's pre-computed file-range verdict of §19.10). A
+  extent row's pre-computed file-range verdict of §19.10, and 146 since
+  WP-4533, which adds the namespace attribute placement flags). A
   module unit parsed with the
   table on carries a row
   per record that has one and per parameter of a function record,
@@ -12238,7 +12307,7 @@ row (`iter()`): by declaration in `DeclId` order, a declaration written
 more than once under one `DeclId` (§19.1) once per row in source order:
 
 ```
-<Kind> '<name>'  full=<L:C>-<L:C> <;|}|-> [own=..] [name=<L:C>-<L:C> '<text>'] [qual=<L:C>] [body=..] [specs-end=<L:C>] [exp=<L:C>] [ns=<L:C> [ns-exp=<L:C>] [inline=<L:C> [inline-exp=<L:C>]] rbrace=<L:C|none> [rbrace-exp=<L:C>] [nested=<i>/<n>] [parent=LinkageSpec|Export] [header-attrs] [header-unspelled]]
+<Kind> '<name>'  full=<L:C>-<L:C> <;|}|-> [own=..] [name=<L:C>-<L:C> '<text>'] [qual=<L:C>] [body=..] [specs-end=<L:C>] [exp=<L:C>] [ns=<L:C> [ns-exp=<L:C>] [inline=<L:C> [inline-exp=<L:C>]] rbrace=<L:C|none> [rbrace-exp=<L:C>] [nested=<i>/<n>] [parent=LinkageSpec|Export] [header-attrs] [attrs-before-name] [attrs-after-name] [header-unspelled]]
 ```
 
 Positions are spelling locations, prefixed with the file's base name and
@@ -12529,12 +12598,24 @@ promise that comes with them.
 - One row per kind: `TYPE_ROLES` (a `TypeNode`'s `aux` and `data`, and
   the words of its pair or triple payload, which
   `TypeContext::payload_words` returns), `EXPR_ROLES` (`a`, `b`, `aux`
-  and the per-kind flag bits 4..8 of `ExprNode::raw_bits`),
+  and the per-kind flag bits 4–7 of `ExprNode::raw_bits`),
   `STMT_ROLES` (`a`, `b`, `aux`), `ATTR_ROLES` (`a`, `b` and the
   per-kind flags, sorted by `AttrKind`; `ATTR_FLAGS` are the flags every
   attribute shares) and `COLD_MAPS` (every side map keyed by a node id:
   its owner, name, key and value). The lookups are `type_roles`,
   `expr_roles`, `stmt_roles` and `attr_roles`.
+- On index-taking allocation attributes, `format`, and `nonnull`, bit 5
+  (`WRITTEN_PARAMETER_INDICES`) marks operands still in their written form.
+  Normalizing the operands consumes the bit. A checked attribute whose
+  operands have been converted to parameter indices has the bit clear
+  (WP-4550).
+  With the bit set, `malloc` stores the deallocator and optional index
+  as expression words in `a` and `b`. Its checked operands are both
+  zero. `format` stores the two written index expression words in a
+  list in `b`, then packs the checked one-based indices as
+  `F | A << 16`. A missing expression in a written operand is encoded
+  as zero. Rejected nodes may retain their written operands in the
+  attribute arena (WP-4558).
 - The module-image writer and reader derive their per-attribute word
   checks from `ATTR_ROLES` (`bmi_image::attrs::op_of`), so the image and
   the table cannot drift; a golden copy of the earlier hand-written
@@ -12544,6 +12625,44 @@ promise that comes with them.
   `kiln_sema::bmi_image` (the image accepts no word outside its role)
   and `crates/kiln_parse/tests/operand_roles.rs` (every word of a real
   AST fits its row; `KILN_ROLES_DIR` runs it over a directory).
+
+#### Expression flag roles (WP-4544)
+
+`ExprRoles::flag_roles` provides three disjoint masks for `ExprNode::raw_bits`.
+Bits 0–3 hold the value category and object kind and are semantic for every
+kind. Unassigned per-kind bits are reserved. The masks classify these flags.
+
+| Expression kind | Semantic | Spelling and provenance | Conditional ABI |
+| --- | --- | --- | --- |
+| `IntegerLiteral` | `WIDE` | | |
+| `DeclRefExpr` | `NAMES_CLOSURE_COPY`, `REFERS_TO_ENCLOSING`, `IMMEDIATE_ESCALATING` | `HAD_MULTIPLE_CANDIDATES` | |
+| `MemberExpr` | `ARROW`, `SPLICED` | `HAD_MULTIPLE_CANDIDATES` | |
+| `SubstNonTypeTemplateParmExpr` | `REFERENCE_PARAMETER` | | |
+| `UnaryOperator` | `CANNOT_OVERFLOW` | | |
+| `CallExpr` | `ASSUME_IGNORED` | `MEMBER_SYNTAX`, `ADL` | `DEPENDENT_CALLEE_LOOKUP` |
+| `CXXOperatorCallExpr` | | `ADL` | |
+| `ImplicitCastExpr` | `PART_OF_EXPLICIT_CAST` | | |
+| `InitListExpr` | | | `DESIGNATED` |
+| `CXXConstructExpr`, `CXXTemporaryObjectExpr` | | `HAD_MULTIPLE_CANDIDATES` | |
+| `CXXNewExpr` | `GLOBAL`, `ARRAY_FORM`, `PASS_ALIGN` | | |
+| `CXXDeleteExpr` | `GLOBAL`, `ARRAY_FORM`, `ARRAY_AS_WRITTEN` | | |
+| `CXXTypeidExpr`, `UnaryExprOrTypeTraitExpr`, `GenericSelectionExpr` | `ARG_IS_TYPE` | | |
+| `ExtVectorElementExpr` | `ARROW` | | |
+
+A semantic digest can mask the header with `semantic` and account for source
+spelling and lookup provenance through the written-reference evidence. It
+incorporates conditional ABI evidence through the corresponding ABI accessor.
+For `DEPENDENT_CALLEE_LOOKUP`, use
+`kiln_abi::call_spelling_uses_dependent_lookup` with the encoding owner and
+Clang compatibility (spec/abi.md §8.16). An unknown owner keeps potentially
+significant spelling evidence. `DESIGNATED` marks a semantic sublist
+opened by a designator without braces. When encoding a dependent
+expression, the ABI traversal takes the designators and explicit braces
+from the associated syntactic list (spec/abi.md §8.15, WP-4552).
+`DESIGNATED` has no ABI accessor: a hash that includes
+`syntactic_list` may omit it; otherwise it must always be hashed.
+The operand roles for `a`, `b` and `aux` continue to describe how to
+read those fields.
 
 ### 20.2 Descriptors of the borrowed views
 
@@ -13493,15 +13612,28 @@ binds the same existing tag. An unqualified function or class-template
 friend whose declaration is deferred reports false in the pattern, and an
 instantiation reports true when its lookup creates the declaration.
 
+`FriendBinding::status()` distinguishes a recorded entity (`Bound`),
+an absent entity awaiting matching (`DeferredToInstantiation`), and
+an absent entity without that deferral status (`Unresolved`). A known
+pattern candidate is `Bound` for this query. Unqualified friend class
+templates, friend function templates, and non-template friend functions
+in class template patterns can defer even when there is no written
+`FriendForm`. A fully matched instantiation reports its own status
+(WP-4560).
+
 Bindings use one cold row per friend, with a twelve-byte value holding the
-rule, optional declaration IDs, and introduction flag. PCH format 232 carries
-the rows. Declaration image version 127 carries the same binding for each
-friend record it supports, with record indices for the two optional declarations.
+rule, optional declaration IDs, introduction flag, and deferral flag.
+PCH first carried these rows in format 232 and carries the deferral flag
+in format 260. Declaration images carry the same binding for supported
+friend records, with record indices for the optional declarations. Image
+version 147 stores the deferral flag in bit 6 of the binding flags byte.
 
 `-fkiln-dump-friend-bindings` prints `<friend loc> FriendBinding <rule>
 bound=<decl>@<loc> [template=<primary>@<loc>] [via=<using-decl>@<loc>]
 introduces=<bool>` with `-fsyntax-only`. The bound field is `none` without a
-declaration. A bound function specialization also prints its primary template.
+declaration. A deferred binding prints `status=deferred-to-instantiation`
+before `introduces`. A bound function specialization also prints its primary
+template.
 Names retain inline namespace components. Locations use the conventions in §23.6.
 Tests cover lookup rules and instantiation in `kiln_parse/tests/friend_forms.rs`
 and PCH and module image carriage in `kiln_driver/tests/friend_forms_carry.rs`.

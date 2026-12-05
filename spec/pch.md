@@ -128,7 +128,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 257)
+u32 FORMAT_VERSION                      little-endian (now 260)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -252,6 +252,16 @@ match roots.
 
 Version 257 (WP-4488) adds the Clang configuration diagnostics.
 
+Version 258 (WP-4537) carries class member lookup routes for
+written references qualified by type-valued specifiers and the flag
+identifying a pack-index qualifier's pack name (spec/ast.md §18.16.4).
+
+Version 259 (WP-4533) adds the post-name namespace attribute diagnostic.
+The existing namespace header byte also carries the attribute placement
+flags (spec/ast.md §19.4).
+
+Version 260 (WP-4560) records whether a friend binding awaits instantiation.
+
 ### SCHEMA_HASH and SHAPE_HASH
 
 `Snap::SCHEMA_HASH` is a compile-time constant per type (spec/snap.md
@@ -328,6 +338,8 @@ correct compile either way (`tests/pch_snapshot.rs` `cross_version`):
 | another or missing closure numbering policy | warning `-Wpch-snapshot-unused` (`Itanium closure numbering differs`), replay even with `-fno-validate-pch` |
 | another or missing written type pattern policy | warning `-Wpch-snapshot-unused` (`written type patterns differ`), replay even with `-fno-validate-pch` |
 | another or missing declaration use policy | warning `-Wpch-snapshot-unused` (`declaration use marking differs`), replay even with `-fno-validate-pch` |
+| another or missing designated initializer profiles policy | warning `-Wpch-snapshot-unused` (`designated initializer profiles differ`), replay even with `-fno-validate-pch` |
+| another or missing attribute parameter index policy | warning `-Wpch-snapshot-unused`, replay even with `-fno-validate-pch` |
 | `KILNPCH 1` | `error: PCH file '<p>' uses an older format that is no longer supported` |
 
 ## Identity
@@ -350,6 +362,8 @@ same state agree (`tests/pch_snapshot.rs` `identity_components`;
 | written type patterns | `member-pointer class types` since WP-4282 | whether the producer links a dependent member-pointer class type to its written qualifier (spec/ast.md §18.9.4) |
 | declaration use marking | `2` since WP-4516 | the `DeclFlags::USED` marking policy in the stored AST (spec/sema.md §5.2), including when the producer lacks a commit ID |
 | written-reference satisfaction keys | `3` since WP-4509 | the coverage policy for partial concept-id mappings and their unkeyed defaults already checked in the prefix (spec/ast.md §18.14), including when the producer lacks a commit ID |
+| designated initializer profiles | `1` since WP-4552 | the written designators and braces in stored dependent expression profiles (spec/types.md §7.2) |
+| attribute parameter indices | `1` since WP-4550 | the flag state of normalized parameter indices in stored attributes (spec/ast.md §20.1), including when the producer lacks a commit ID |
 | kiln build | `kiln <version> <commit>` | the build that wrote it |
 | working directory | the current directory; not compared when the prefix does not depend on it (below) | relative paths: the header, `-I`, `__FILE__` |
 | language | the resolved standard (`LangStd`: C or C++, the standard, GNU or not; a C header's snapshot is refused by a C++ consumer and by another C standard) | `-std=`, `-ansi`, `-x`, the driver mode's default |

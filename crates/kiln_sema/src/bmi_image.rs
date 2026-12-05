@@ -120,7 +120,12 @@ use locs::{FileRec, LocTable, SlocRec};
 /// Version 142 (WP-4516) requires the updated declaration use marks.
 /// Version 143 (WP-4509) carries holes in Satisfaction key argument lists
 /// and the lookup counts of short-circuited constraint slots.
-pub(crate) const IMAGE_VERSION: u32 = 143;
+/// Version 144 (WP-4550) requires normalized parameter-index attribute flags.
+/// Version 145 (WP-4537) carries class-member route tag 5 and the flag for
+/// pack-index qualifier entries.
+/// Version 146 (WP-4533) records attribute placement in namespace headers.
+/// Version 147 (WP-4560) carries the friend binding deferral flag.
+pub(crate) const IMAGE_VERSION: u32 = 147;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
@@ -6806,6 +6811,7 @@ impl Sema<'_, '_> {
                             bound: at(binding.bound),
                             via: at(binding.via),
                             introduces: binding.introduces(),
+                            deferred_to_instantiation: binding.deferred_to_instantiation(),
                         },
                     );
                     if let Some(cr) = class_row {

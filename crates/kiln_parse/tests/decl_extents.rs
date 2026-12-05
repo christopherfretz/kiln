@@ -541,6 +541,87 @@ namespace NS {}
     assert!(off.ast.decl_extents.namespace_head(find(&off.ast, "c", "Namespace")).is_none());
 }
 
+/// WP-4533 ([namespace.def.general], [dcl.attr.deprecated]): a post-name
+/// spelling still belongs to the namespace opening, including its raw
+/// specifier extent and position relative to the name.
+#[test]
+fn namespace_post_name_attributes() {
+    use kiln_ast::clause_extents::AttrTarget;
+    use kiln_ast::decl_extents::DeclExtents;
+    use kiln_diag::{DiagId, Level};
+    use kiln_snap::{Reader, Writer};
+
+    const SRC: &str = "namespace [[]] before_attrs {}
+namespace after_attrs [[deprecated]] { int value; }
+namespace [[]] mixed_attrs __attribute__(()) [[]] {}
+namespace plain_namespace {}
+int use() { return after_attrs::value; }
+";
+    for clang_compat in [19, 22] {
+        for pedantic in [false, true] {
+            let sm = SourceManager::new();
+            let file = sm.add_virtual("attrs.cpp", SRC.to_owned()).unwrap();
+            let interner = Arc::new(Interner::new());
+            let sink = MemorySink::new();
+            let diag_opts = DiagOptions { clang_compat, pedantic, ..DiagOptions::default() };
+            let engine = DiagEngine::new(&sm, &diag_opts, sink.clone());
+            let opts = ParseOptions {
+                clang_compat,
+                decl_extents: true,
+                clause_extents: true,
+                ..ParseOptions::default()
+            };
+            let target = Target::for_arch(Arch::X86_64);
+            let tu =
+                parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
+            let ast = &tu.ast;
+            let diag = sink.diagnostics();
+            assert!(diag.iter().all(|d| d.level == Level::Warning), "{diag:?}");
+            let post = find(ast, "after_attrs", "Namespace");
+            assert_eq!(
+                diag.iter().filter(|d| d.group() == Some("deprecated-declarations")).count(),
+                1
+            );
+            assert_eq!(
+                diag.iter()
+                    .filter(|d| d.id == Some(DiagId::parse_ext_namespace_post_name_attributes))
+                    .count(),
+                if pedantic { 2 } else { 0 },
+            );
+            let post_attrs: Vec<_> = ast
+                .clause_extents
+                .attr_specifiers()
+                .iter()
+                .filter(|a| a.target == AttrTarget::Decl(post))
+                .collect();
+            assert_eq!(post_attrs.len(), 1);
+            assert_eq!(
+                sm.span_text(Span::new(post_attrs[0].first, post_attrs[0].last.with_offset(1))),
+                Some("[[deprecated]]")
+            );
+
+            let mut writer = Writer::new();
+            writer.put(&ast.decl_extents);
+            let restored: DeclExtents = Reader::new(&writer.into_bytes()).get().unwrap();
+            for (name, before, after) in [
+                ("before_attrs", true, false),
+                ("after_attrs", false, true),
+                ("mixed_attrs", true, true),
+                ("plain_namespace", false, false),
+            ] {
+                let d = find(ast, name, "Namespace");
+                let def = ast.namespace_def(d).unwrap();
+                assert_eq!(
+                    (def.has_attrs, def.attrs_before_name, def.attrs_after_name),
+                    (before || after, before, after),
+                    "{name}"
+                );
+                assert_eq!(restored.namespace_def(ast, d), Some(def), "{name}");
+            }
+        }
+    }
+}
+
 fn parse_with_headers_and_resources(
     main_name: &str,
     main_src: &str,

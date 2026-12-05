@@ -2718,6 +2718,26 @@ impl Sema<'_, '_> {
             .or_else(|| self.inherited_defaults.get(&p).copied())
     }
 
+    /// Discard a variable template specialization when its namespace
+    /// qualification finds competing primary templates (WP-4543).
+    pub fn reject_ambiguous_variable_template_specialization(
+        &mut self,
+        tmpl: DeclId,
+        qualifier: Option<DeclId>,
+        loc: Loc,
+    ) -> bool {
+        if self.kind_of(tmpl) == DeclKind::VarTemplate
+            && !self.has_explicit_inst_head()
+            && let (Some(q), Some(name)) = (qualifier, self.ast.decls.get(tmpl).name().as_ident())
+            && self.diagnose_ambiguous_namespace_redecl(q, name, Some(DeclKind::VarTemplate), loc)
+        {
+            self.templ.arg_locs.clear();
+            self.discard_spec_headers();
+            return true;
+        }
+        false
+    }
+
     /// A declarator-id that is a template-id `tmpl<args>` naming the
     /// function or variable template `tmpl` (`f<T*>`, `v<int>`) after a
     /// template head or `template<>` ([temp.expl.spec],
