@@ -123,6 +123,8 @@ pub struct ClassBuild {
     /// own invented head is above them; those below belong to enclosing
     /// declarations (a generic lambda around a local class).
     pub heads: usize,
+    /// Lambdas written while parsing each associated constraint in the class.
+    pub(crate) constraint_lambdas: kiln_source::fx::FxHashMap<Loc, std::ops::Range<usize>>,
 }
 
 /// The function being defined when a nested function definition starts
@@ -156,6 +158,7 @@ impl ClassBuild {
             friends: Vec::new(),
             outer,
             heads: 0,
+            constraint_lambdas: kiln_source::fx::FxHashMap::default(),
         }
     }
 }

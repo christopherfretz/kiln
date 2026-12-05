@@ -1256,6 +1256,13 @@ fn class_template_requirement_lambdas_match_both_oracles() {
     mangling_matches_both_oracles("requires_lambda_member_signature_variants.cpp", 12);
 }
 
+/// WP-4622: Clang 19's friend-constraint probe consumes class slots
+/// before numbering the next friend template's lambdas.
+#[test]
+fn hidden_friend_constraint_lambdas_match_both_oracles() {
+    mangling_matches_both_oracles("requires_lambda_friend_numbering.cpp", 19);
+}
+
 fn mangling_matches_both_oracles(name: &str, min_symbols: usize) {
     let file = corpus_dir().join(name);
     let src = std::fs::read_to_string(&file).expect("read mangling fixture");

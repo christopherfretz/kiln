@@ -336,7 +336,14 @@ initializers use no number in the enclosing function or lambda's
 sequence (WP-4503, WP-4513).
 
 Clang compatibility 19 numbers requirement lambdas in their enclosing
-context. A function template's associated constraints use the formed
+context. After parsing a friend function template in a class template,
+reserve the extra slots that Clang's enclosing-template constraint
+check consumes (WP-4622). It visits associated constraints in order
+through the first one that refers to an enclosing template. The written
+lambdas retain their numbers. Later closures in the same class numbering
+context see the reserved slots.
+
+A function template's substituted associated constraints use the formed
 specialization's numbering stream. A first explicit specialization
 starts its own stream. This discards any slots taken in the template's
 exception specification, including when an earlier `noexcept` expression

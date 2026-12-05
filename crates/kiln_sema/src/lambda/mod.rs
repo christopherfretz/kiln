@@ -965,6 +965,46 @@ impl Sema<'_, '_> {
         self.ast.exprs.lambdas.len()
     }
 
+    /// Remembers the lambdas built while parsing a class constraint.
+    /// A written friend template can subsequently reserve their numbers.
+    pub fn note_constraint_lambdas(&mut self, at: Loc, mark: usize) {
+        let end = self.ast.exprs.lambdas.len();
+        if self.clang_compat < 22
+            && mark < end
+            && let Some(class) = self.classes.last_mut()
+        {
+            class.constraint_lambdas.insert(at, mark..end);
+        }
+    }
+
+    /// Clang 19's friend-constraint checker rebuilds closures in the
+    /// class's numbering context. Reserve their slots without building
+    /// extra declarations or changing the numbers of the written lambdas.
+    pub(crate) fn reserve_constraint_lambda_numbers(&mut self, clause: ExprId, record: DeclId) {
+        let Some(range) = self
+            .current_class()
+            .filter(|class| class.record == record)
+            .and_then(|class| class.constraint_lambdas.get(&self.ast.exprs.get(clause).loc()))
+            .cloned()
+        else {
+            return;
+        };
+        for i in range {
+            let data = self.ast.exprs.lambdas.get(LambdaId::new(u32::try_from(i + 1).unwrap()));
+            let Some(f) = data.call_op else { continue };
+            if data.mangling.number == 0 || data.mangling.context.is_some() {
+                continue;
+            }
+            let mut ctx = self.ast.decls.get(data.closure).ctx();
+            while let Some(req) = ctx.filter(|&c| self.kind_of(c) == DeclKind::RequiresExprBody) {
+                ctx = self.ast.decls.get(req).ctx();
+            }
+            if ctx == Some(record) {
+                self.next_lambda_number(record, f);
+            }
+        }
+    }
+
     /// After trailing return type `ty`, parsed when
     /// [`Self::lambda_mark`] was `mark`: a type that holds a
     /// lambda-expression is remembered, so that deduction with explicit
@@ -1093,6 +1133,13 @@ impl Sema<'_, '_> {
         key: DeclId,
         context: Option<DeclId>,
     ) {
+        let number = self.next_lambda_number(key, f);
+        let m = &mut self.ast.exprs.lambdas.get_mut(id).mangling;
+        m.number = number;
+        m.context = context;
+    }
+
+    fn next_lambda_number(&mut self, key: DeclId, f: DeclId) -> u32 {
         // clang `ItaniumNumberingContext::getManglingNumber` keys on the
         // mangled <lambda-sig>.
         let sig = kiln_abi::mangle::lambda_sig(&self.ast, f);
@@ -1101,10 +1148,7 @@ impl Sema<'_, '_> {
         }
         let n = self.lambda_mangle.numbers.entry(key).or_default().entry(sig).or_default();
         *n += 1;
-        let number = *n;
-        let m = &mut self.ast.exprs.lambdas.get_mut(id).mangling;
-        m.number = number;
-        m.context = context;
+        *n
     }
 
     /// The call operator's declarator and body share a numbering stream.
