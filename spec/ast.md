@@ -7010,8 +7010,9 @@ a separate table: the main table keeps one entry per written name.
 
 A dependent pattern entry with no entity can carry
 `WrittenRef::dependent_lookup_kind() == Some(DependentLookupKind::TypeMember)`.
-This says that its qualifier denotes a dependent type, and its member
-lookup is deferred to instantiation. The qualifier can be a
+This says that its qualifier denotes a dependent type, which an
+instantiation resolves to a class or an enumeration, and that member
+lookup in that scope is deferred to instantiation. The qualifier can be a
 `decltype(...)::` specifier, a dependent type, class or alias template
 specialization, a pack-index-specifier, or a splice of a direct type
 reflection (`[:^^T:]::`). The classification also
@@ -7024,7 +7025,9 @@ final does not carry the classification, even if its overload
 resolution or template arguments depend on instantiation. Absence
 of the classification conveys no lookup kind.
 
-The pattern's dump appends `dep-lookup=type-member`. Its qualifier link,
+The pattern's dump prints `dep-lookup=type-member` after the entry's
+`would-be-dep` flag (when present) and before its rewrite flags,
+`inexact`, `exp=` and lookup provenance. Its qualifier link,
 `how`, found set, routes and per-specialization rows retain their own
 contracts. The pattern classification is carried in PCH snapshots and
 declaration images. A PCH snapshot without the current dependent-lookup
@@ -10717,11 +10720,21 @@ Over-reporting is acceptable; under-reporting is a defect.
   initializer (WP-4618).
   For example, a row resolving `Trait<T>::value` records its binding
   while evaluating that variable's initializer can perform dependent
-  lookup outside the key's region. The rule applies when the variable's
-  initializer was already instantiated.
+  lookup outside the key's region. The miss is charged whether or not
+  the variable's initializer has been instantiated yet.
+  These two rules are the coverage of dependence that a definition-time
+  binding hides: would-be-dependent spellings in constraint regions
+  (WP-4529) and reads of value-dependent variables through resolved
+  dependent references (WP-4618). Other cases are known gaps.
   A variable template-id with a definition-time binding can have no
   dependent row, as in `flag<T>` in a constraint. Its initializer's
-  evidence is a separate accounting gap (WP-4629).
+  evidence is a separate accounting gap (WP-4629). Value dependence
+  through an enumerator (`enum { value = HasBar<T> }`), a static member
+  function call (`Tr<T>::f()`) or a base clause that selects a class is
+  not charged (WP-4635). The value-dependence charge applies only to
+  Satisfaction keys: an accepted partial-specialization match or an
+  accepted SFINAE default argument that reads such a variable still
+  reports complete (WP-4636); WP-4530 covers only rejected attempts.
   - **Reach counting (multi-reach).** An entry reached once uses the per-entry
     qualifying-row rule (§18.14.2: `entity.is_some()` or
     `SPEC_BUILTIN | SUBST_DEPENDENT | REF_UNRESOLVED`); an entry reached more

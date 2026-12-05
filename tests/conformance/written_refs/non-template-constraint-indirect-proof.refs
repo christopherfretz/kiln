@@ -12,7 +12,7 @@ non-template-constraint-indirect.h:13:32-13:34  expr  'ok' -> Static::ok@non-tem
 non-template-constraint-indirect.h:16:37-16:38  type  'T' -> T@non-template-constraint-indirect.h:15:16 in=Conjoined::ok@non-template-constraint-indirect.h:16:25
 non-template-constraint-indirect.h:16:30-16:36  concept  'HasBar' -> HasBar@non-template-constraint-indirect.h:5:27 in=Conjoined::ok@non-template-constraint-indirect.h:16:25
 non-template-constraint-indirect.h:17:31-17:32  nns  'T' -> T@non-template-constraint-indirect.h:15:16 in=Conjoined::begin@non-template-constraint-indirect.h:17:7
-non-template-constraint-indirect.h:17:34-17:39  expr  'value' -> (dependent) q=non-template-constraint-indirect.h:17:31 in=Conjoined::begin@non-template-constraint-indirect.h:17:7
+non-template-constraint-indirect.h:17:34-17:39  expr  'value' -> (dependent) q=non-template-constraint-indirect.h:17:31 in=Conjoined::begin@non-template-constraint-indirect.h:17:7 dep-lookup=type-member
 non-template-constraint-indirect.h:17:34-17:39  expr  'value' -> N::X::value@non-template-constraint-indirect.h:2:34 spec=Conjoined<N::X>::begin@non-template-constraint-indirect.h:17:7
 non-template-constraint-indirect.h:17:34-17:39  expr  'value' -> N::X::value@non-template-constraint-indirect.h:2:34 key=sat:Conjoined<N::X>::begin@non-template-constraint-indirect.h:17:7<N::X>
 non-template-constraint-indirect.h:17:43-17:45  expr  'ok' -> Conjoined::ok@non-template-constraint-indirect.h:16:25 in=Conjoined::begin@non-template-constraint-indirect.h:17:7 would-be-dep
@@ -28,7 +28,7 @@ non-template-constraint-indirect.h:28:54-28:59  member  'begin' -> Member<N::X>:
 non-template-constraint-indirect.h:28:54-28:59  member  'begin' -> Conjoined<N::X>::begin@non-template-constraint-indirect.h:17:7 key=sat:Begins@non-template-constraint-indirect.h:28:27<Conjoined<N::X>>
 non-template-constraint-indirect.h:28:54-28:59  member  'begin' -> Member<N::X>::begin@non-template-constraint-indirect.h:9:7 key=sat:Begins@non-template-constraint-indirect.h:28:27<Member<N::X>>
 non-template-constraint-indirect.h:29:47-29:48  nns  'U' -> U@non-template-constraint-indirect.h:29:16 in=Checks@non-template-constraint-indirect.h:29:27
-non-template-constraint-indirect.h:29:50-29:55  expr  'check' -> (dependent) q=non-template-constraint-indirect.h:29:47 in=Checks@non-template-constraint-indirect.h:29:27
+non-template-constraint-indirect.h:29:50-29:55  expr  'check' -> (dependent) q=non-template-constraint-indirect.h:29:47 in=Checks@non-template-constraint-indirect.h:29:27 dep-lookup=type-member
 non-template-constraint-indirect.h:29:50-29:55  expr  'check' -> Static<N::X>::check@non-template-constraint-indirect.h:13:14 spec=Checks@non-template-constraint-indirect.h:29:27
 non-template-constraint-indirect.h:29:50-29:55  expr  'check' -> Static<N::X>::check@non-template-constraint-indirect.h:13:14 key=sat:Checks@non-template-constraint-indirect.h:29:27<Static<N::X>>
 non-template-constraint-indirect.h:30:53-30:54  type  'U' -> U@non-template-constraint-indirect.h:30:16 in=TemplateBegins@non-template-constraint-indirect.h:30:27

@@ -25,7 +25,8 @@
 //! | `marks.directives`, `marks.block` | rebuilt from the declaration arena when the parse ends |
 //! | `subst.not_completed` | the parse's own count, not carried (a restore starts at 0) |
 //! | `adl_index`, `spec_seen`, `spec_miss_seen`, `found_index`, `subst.index`, `search.index` | rebuilt from `adl_sets`, the live rows of `specs`, `found_sets`, `subst.keys` and `search.pool` |
-//! | `dependent_type_qualifiers`, `inst_target`, `spec_pending`, `spec_last`, `spec_key`, `last_naming`, `colons`, `subst.pending`, `subst.last` | transient: scratch of one declaration or one instantiation, empty at rest |
+//! | `dependent_type_qualifiers` | not carried: the parse-time qualifier links proven to denote dependent types. The set only grows within a translation unit (a rollback drops the links of the entries it truncates), no snapshot serializes it, and its keys are never reused by a later parse |
+//! | `inst_target`, `spec_pending`, `spec_last`, `spec_key`, `last_naming`, `colons`, `subst.pending`, `subst.last` | transient: scratch of one declaration or one instantiation, empty at rest |
 //! | `on` | the restoring compilation's own option |
 
 use std::collections::HashMap;

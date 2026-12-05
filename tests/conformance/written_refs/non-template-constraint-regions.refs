@@ -1,10 +1,10 @@
 5:49-5:50  nns  'T' -> T@5:16 in=HasValue@5:27
-5:52-5:57  expr  'value' -> (dependent) q=5:49 in=HasValue@5:27
+5:52-5:57  expr  'value' -> (dependent) q=5:49 in=HasValue@5:27 dep-lookup=type-member
 5:52-5:57  expr  'value' -> Has::value@11:51 spec=HasValue@5:27
 5:52-5:57  expr  'value' -> (unresolved) key=sat:HasValue@5:27<Lacks> unsatisfied
 5:52-5:57  expr  'value' -> Has::value@11:51 key=sat:HasValue@5:27<Has>
 7:34-7:35  nns  'T' -> T@6:16 in=S::S<T>@7:3
-7:37-7:38  type  'Q' -> (dependent) q=7:34 in=S::S<T>@7:3
+7:37-7:38  type  'Q' -> (dependent) q=7:34 in=S::S<T>@7:3 dep-lookup=type-member
 7:37-7:38  type  'Q' -> Has::Q@11:20 spec=S<Has>::S@7:3
 7:37-7:38  type  'Q' -> Lacks::Q@12:22 spec=S<Lacks>::S@7:3
 7:37-7:38  type  'Q' -> (unresolved) key=sat:S<Missing>::S@7:3<Missing> unsatisfied
@@ -12,7 +12,7 @@
 7:37-7:38  type  'Q' -> Lacks::Q@12:22 key=sat:S<Lacks>::S@7:3<Lacks> unsatisfied
 7:16-7:24  concept  'HasValue' -> HasValue@5:27 in=S::S<T>@7:3
 8:48-8:49  nns  'T' -> T@6:16 in=S::begin@8:7
-8:51-8:52  type  'Q' -> (dependent) q=8:48 in=S::begin@8:7
+8:51-8:52  type  'Q' -> (dependent) q=8:48 in=S::begin@8:7 dep-lookup=type-member
 8:51-8:52  type  'Q' -> Has::Q@11:20 spec=S<Has>::begin@8:7
 8:51-8:52  type  'Q' -> Lacks::Q@12:22 spec=S<Lacks>::begin@8:7
 8:51-8:52  type  'Q' -> (unresolved) key=sat:S<Missing>::begin@8:7<Missing> unsatisfied
@@ -22,7 +22,7 @@
 9:26-9:27  type  'S' -> S@6:26 in=(anonymous)@9:27 how=injected
 9:29-9:30  type  'S' -> S@6:26 in=(anonymous)@9:30 how=injected
 9:59-9:60  nns  'T' -> T@6:16 in=S::@9:15
-9:62-9:63  type  'Q' -> (dependent) q=9:59 in=S::@9:15
+9:62-9:63  type  'Q' -> (dependent) q=9:59 in=S::@9:15 dep-lookup=type-member
 9:62-9:63  type  'Q' -> Has::Q@11:20 spec=operator==@9:15
 9:62-9:63  type  'Q' -> Lacks::Q@12:22 spec=operator==@9:15
 9:62-9:63  type  'Q' -> (unresolved) key=sat:operator==@9:15<Missing> unsatisfied
