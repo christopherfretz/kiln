@@ -10,8 +10,9 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ### Fixed (WP-4435)
 
-- Look up shortened qualifiers on declaration-prefix rows in the scope
-  where the qualifier is written.
+- Check qualifier edits in the written scope of declarations, including
+  leading types and explicit instantiations after specialization. Accept a
+  namespace alias in a shortened qualifier when it names the same namespace.
 
 ### Fixed (WP-4384)
 

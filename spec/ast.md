@@ -2671,13 +2671,19 @@ does not compare macro state across possible paste positions.
 
 Lookup of the proposed spelling uses the namespace world after the
 supplied edits and only declarations visible at the site. Relative
-paths start in the written lookup context. For a declaration's qualifier,
-including a query on one of its prefix rows, this is the lexical context
-of the declaration (WP-4435). Using-directives, aliases and
-inline namespaces participate in the lookup. The terminal must find the
-same unambiguous set of declarations as the original spelling, including
-overload candidates, as tested before overload resolution. A change gives
-`QualifierUnstable`. For a qualified redeclaration, specialization,
+paths start in the written lookup context for both the original and
+edited lookup. For a qualified declaration, its name and every name
+written before the declarator-id use the declaration's lexical context
+(WP-4435). This covers names in its leading type and template arguments
+inside its qualifier. Names in parameter types and trailing return types
+are looked up after entering the declarator's scope. An explicit
+instantiation uses the context of the instantiation as written.
+Using-directives, aliases and inline namespaces participate in the
+lookup. When comparing a namespace qualifier, the namespace and an alias
+that names it denote the same scope. The terminal must find the same
+unambiguous set of declarations as the original spelling, including
+overload candidates, as tested before overload resolution. A change
+gives `QualifierUnstable`. For a qualified redeclaration, specialization,
 friend function or class-template friend, the named namespace must
 contain the entity in its own declarations or its inline namespace
 set. A using-directive can make a name visible without making it
@@ -5708,7 +5714,10 @@ after the mark whose current `enclosing` was created before the mark,
 so a declaration nested inside (a lambda, a local class, a parameter)
 keeps its own entries: the innermost claim wins. The declarators of
 stage 1 also claim their `redecl`, `spec-target` and `elaborated`
-entries. A template head's mark is taken at `template`; when the
+entries. When a class explicit instantiation reuses a declaration made
+in another lexical context, its surrounding context holds the names.
+`declared(id)` still names the specialization. A template head's mark
+is taken at `template`; when the
 templated declaration is parsed, `claim_template_head(mark, parsed)`
 gives the head's remaining entries to the templated declaration (the
 pattern of the template whose parameter list the head is, else

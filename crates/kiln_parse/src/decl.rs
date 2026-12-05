@@ -3316,7 +3316,14 @@ impl Parser<'_, '_> {
             if let Some(q) = qmark
                 && use_ != TagUse::Friend
             {
-                self.s.ast.written_refs.claim(q, d);
+                let ctx = self.s.context();
+                let holder =
+                    if explicit_instantiation && self.s.ast.decls.lexical_ctx(d) != Some(ctx) {
+                        ctx
+                    } else {
+                        d
+                    };
+                self.s.ast.written_refs.claim(q, holder);
             }
         }
         self.s.end_declarator_ref();
@@ -3623,7 +3630,15 @@ impl Parser<'_, '_> {
                 self.s.ast.written_refs.set_declared(id, owner);
             }
             if let (Some(q), Some(d), RefRole::SpecTarget) = (qmark, named, role) {
-                self.s.ast.written_refs.claim(q, d);
+                // A reused specialization may have been declared in a different scope.
+                let ctx = self.s.context();
+                let holder =
+                    if explicit_instantiation && self.s.ast.decls.lexical_ctx(d) != Some(ctx) {
+                        ctx
+                    } else {
+                        d
+                    };
+                self.s.ast.written_refs.claim(q, holder);
             }
         }
         // Each written occurrence has its own extent, including a
