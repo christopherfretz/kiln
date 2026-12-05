@@ -1953,7 +1953,7 @@ impl Parser<'_, '_> {
             }
             return (TypeSpecKind::DecltypeAuto, None);
         }
-        self.s.enter_decltype();
+        let mark = self.s.enter_decltype();
         // clang 19's `ParseDecltypeSpecifier` corrects the operand's
         // delayed typos as soon as it is parsed, even inside an enclosing
         // full-expression (WP-399, WP-408).
@@ -1961,13 +1961,14 @@ impl Parser<'_, '_> {
         // [temp.names]/4: inside the parentheses `>` is an operator again.
         let e = self.with_greater_op(true, Self::parse_expression);
         self.correct_typos(typos, e.is_some());
-        self.s.exit_decltype(e);
+        let invalid = self.s.exit_decltype(e, mark);
         let Some(e) = e else {
             self.skip_until(&[Punct::RParen], false, true);
             return (TypeSpecKind::Named, None);
         };
         let rparen = self.expect_closing(Punct::RParen, Punct::LParen, open);
-        (TypeSpecKind::Named, self.s.act_on_decltype(e, loc, rparen))
+        let ty = if invalid { None } else { self.s.act_on_decltype(e, loc, rparen) };
+        (TypeSpecKind::Named, ty)
     }
 
     /// GNU `typeof` specifier (spec/sema.md §5.8): `__typeof ( type-id )`

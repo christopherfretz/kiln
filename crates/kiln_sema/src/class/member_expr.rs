@@ -3439,7 +3439,11 @@ impl Sema<'_, '_> {
         if self.member_refs.is_empty() {
             return false;
         }
-        let mut refs: Vec<(ExprId, MemberRef)> = self.member_refs.drain().collect();
+        let refs = self.member_refs.drain().collect();
+        self.report_member_refs(refs)
+    }
+
+    fn report_member_refs(&self, mut refs: Vec<(ExprId, MemberRef)>) -> bool {
         refs.sort_by_key(|(e, _)| e.index());
         let in_static = self.func.as_ref().is_some_and(|f| self.is_static_method(f.decl));
         // [expr.prim.this]/2: no `this` in an explicit object member
@@ -3467,20 +3471,31 @@ impl Sema<'_, '_> {
         reported
     }
 
-    /// [`Self::flush_member_refs`] for the pending references built since
-    /// the expression arena held `mark` expressions (those of an
-    /// enclosing expression keep waiting): the operand of a `decltype`
-    /// substituted in a SFINAE context, whose errors are substitution
-    /// failures ([temp.deduct.general]/8).
+    /// Reports pending references built after the expression arena held
+    /// `mark` expressions. An enclosing expression's references keep waiting.
     pub(crate) fn flush_member_refs_since(&mut self, mark: usize) -> bool {
-        if !self.member_refs.keys().any(|e| e.index() as usize >= mark) {
+        if self.member_refs.is_empty() {
             return false;
         }
-        let outer: Vec<(ExprId, MemberRef)> =
-            self.member_refs.extract_if(|e, _| (e.index() as usize) < mark).collect();
-        let reported = self.flush_member_refs();
-        self.member_refs.extend(outer);
-        reported
+        let refs = self.member_refs.extract_if(|e, _| e.index() as usize > mark).collect();
+        self.report_member_refs(refs)
+    }
+
+    /// Reports an objectless non-static member function once its use
+    /// cannot form a pointer-to-member. The caller recovers the operand
+    /// before other checks can diagnose its function type.
+    pub(crate) fn reject_objectless_method(&mut self, e: ExprId) -> bool {
+        let x = self.ignore_parens(e);
+        if self
+            .member_refs
+            .get(&x)
+            .is_some_and(|r| r.error && self.kind_of(r.decl) == DeclKind::CXXMethod)
+        {
+            self.member_refs.remove(&x);
+            self.error(DiagId::sema_member_call_without_object, self.eloc(x));
+            return true;
+        }
+        false
     }
 
     /// A bound member function (or member overload set) `e` used other

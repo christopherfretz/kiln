@@ -8,6 +8,13 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4549)
+
+- Diagnose non-static member functions used without an object in
+  `decltype` operands, including during template argument substitution.
+  Older PCH snapshots replay, and module declaration images require
+  this validation policy.
+
 ### Added (WP-4516, WP-4517)
 
 - The driver exposes `used_but_undefined` and

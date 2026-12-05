@@ -4310,7 +4310,11 @@ impl Sema<'_, '_> {
 
     /// A binary operator ([expr.mul] .. [expr.comma]).
     pub fn act_on_binary(&mut self, op: BinaryOp, l: ExprId, r: ExprId, loc: Loc) -> ExprId {
-        if self.is_err_expr(l) || self.is_err_expr(r) {
+        // In an unevaluated operand the member-function diagnostic precedes
+        // any operator conversions. An objectless data member is permitted.
+        let invalid_member = self.unevaluated > 0
+            && (self.reject_objectless_method(l) | self.reject_objectless_method(r));
+        if invalid_member || self.is_err_expr(l) || self.is_err_expr(r) {
             return self.recover_err(&[l, r], loc);
         }
         if self.expr_is_type_dependent(l) || self.expr_is_type_dependent(r) {
@@ -5396,7 +5400,11 @@ impl Sema<'_, '_> {
 
     /// `c ? t : f` ([expr.cond]).
     pub fn act_on_conditional(&mut self, c: ExprId, t: ExprId, f: ExprId, loc: Loc) -> ExprId {
-        if self.is_err_expr(c) || self.is_err_expr(t) || self.is_err_expr(f) {
+        let invalid_member = self.unevaluated > 0
+            && (self.reject_objectless_method(c)
+                | self.reject_objectless_method(t)
+                | self.reject_objectless_method(f));
+        if invalid_member || self.is_err_expr(c) || self.is_err_expr(t) || self.is_err_expr(f) {
             return self.recover_err(&[c, t, f], loc);
         }
         // clang's `CheckConditionalOperands`: `CheckPlaceholderExpr` on
@@ -7607,7 +7615,7 @@ impl Sema<'_, '_> {
             return self.recover_err(&[e], loc);
         }
         let e = self.resolve_single_overload_candidate(e);
-        if self.check_overload_use(e) {
+        if self.check_overload_use(e) || self.reject_objectless_method(e) {
             return self.recover_err(&[e], loc);
         }
         self.check_unevaluated_side_effects(e);
