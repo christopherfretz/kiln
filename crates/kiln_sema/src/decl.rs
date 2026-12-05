@@ -18505,10 +18505,13 @@ impl Sema<'_, '_> {
                     _ => {
                         let sp = crate::attr_triage::spelling_of(syntax, scope_s.as_deref());
                         let row = crate::attr_subjects::row_of(&n, sp, self.clang_compat, x86)
-                            .filter(|_| !self.is_c())?;
+                            .filter(|_| {
+                                !self.is_c() || crate::attr_args::retains_index_operands(&n)
+                            })?;
                         let a = u32::try_from(row + 1).ok()?;
+                        let b = self.retain_triaged_index_operands(&n, args);
                         let node =
-                            AttrNode { kind: AttrKind::TRIAGED, syntax, flags: 0, loc, a, b: 0 };
+                            AttrNode { kind: AttrKind::TRIAGED, syntax, flags: 0, loc, a, b };
                         return Some(self.ast.attrs.push(node));
                     }
                 };
@@ -19501,15 +19504,30 @@ impl Sema<'_, '_> {
     /// function is `this`) must name integer parameters (clang
     /// `handleRestrictAttr` / `handleAllocSizeAttr` / `AddAllocAlignAttr`).
     /// False drops the attribute (after a warning or an error).
-    pub(crate) fn check_alloc_attr(&mut self, d: DeclId, node: AttrNode) -> bool {
-        let Some(proto) = self.ast.decls.get(d).ty().and_then(|t| self.ast.types.proto(t)) else {
+    pub(crate) fn check_alloc_attr(&mut self, d: DeclId, attr: AttrId, node: AttrNode) -> bool {
+        use crate::attr_index::ParamIndexUse;
+
+        if node.is_checked() {
+            return true;
+        }
+        let Some(proto) = self.ast.decls.get(d).ty().and_then(|t| self.ast.types.proto(t)).copied()
+        else {
             return true;
         };
-        let name = match node.kind {
-            AttrKind::MALLOC => "'malloc'",
-            AttrKind::ALLOC_SIZE => "'alloc_size'",
-            _ => "'alloc_align'",
+        let canonical = match node.kind {
+            AttrKind::MALLOC => "malloc",
+            AttrKind::ALLOC_SIZE => "alloc_size",
+            _ => "alloc_align",
         };
+        let name = format!("'{}'", self.attr_shown(&node, canonical));
+        if proto.info().no_proto() && node.kind != AttrKind::MALLOC {
+            let msg = self
+                .diag(DiagId::sema_attribute_wrong_decl_type, node.loc)
+                .arg(name)
+                .arg("non-K&R-style functions");
+            self.emit(msg);
+            return false;
+        }
         let t = &self.ast.types;
         let ret = proto.ret();
         let refs = node.kind == AttrKind::ALLOC_ALIGN;
@@ -19524,38 +19542,53 @@ impl Sema<'_, '_> {
             return false;
         }
         if node.kind == AttrKind::MALLOC {
-            return true;
+            return node.flags & AttrNode::WRITTEN_PARAMETER_INDICES == 0
+                || self.check_malloc_deallocator(attr, node, &name);
         }
-        let params = self.ast.types.params(proto).to_vec();
-        let this = u32::from(self.is_implicit_object_member(d));
+        let slots = self.attr_param_slots(d, proto);
+        let correction = self.attr_index_adjustment(d, slots);
+        let written = node.flags & AttrNode::WRITTEN_PARAMETER_INDICES != 0;
+        let mut indices = [0; 2];
         for (i, raw) in [node.a, node.b].into_iter().enumerate() {
-            let Some(e) = ExprId::from_raw(raw) else { continue };
-            let n = self.ast.exprs.int_value(e).unwrap_or(0);
-            let pos = (i + 1).to_string();
-            if this == 1 && n == 1 {
-                let msg = self.diag(DiagId::sema_attribute_implicit_this_arg, node.loc).arg(name);
-                self.emit(msg);
-                return false;
+            if i == 1 && raw == 0 {
+                continue;
             }
-            let k = n.checked_sub(1 + u64::from(this)).and_then(|k| usize::try_from(k).ok());
-            let Some(&p) = k.and_then(|k| params.get(k)) else {
-                let msg = self
-                    .diag(DiagId::sema_attribute_param_out_of_bounds, node.loc)
-                    .arg(name)
-                    .arg(pos);
-                self.emit(msg);
+            let (operand, expr) = self.attr_index_operand(&name, node.loc, i + 1, raw);
+            let n = if written {
+                let Some(n) = self.alloc_index_value(node, operand, expr) else { return false };
+                n
+            } else {
+                expr.and_then(|e| self.ast.exprs.int_value(e))
+                    .and_then(|n| u32::try_from(n).ok())
+                    .unwrap_or(0)
+            };
+            let Some(slot) = self.check_attr_param_index(
+                slots,
+                operand,
+                u64::from(n),
+                ParamIndexUse::TypeChecked,
+            ) else {
                 return false;
             };
-            // clang `checkParamIsIntegerType`: a dependent parameter is
-            // not an integer either. alloc_align also takes
-            // `std::align_val_t` (`AddAllocAlignAttr`, `Type::isAlignValT`;
-            // libstdc++ 16 `operator new` overloads); alloc_size does not.
-            if !(self.ast.types.is_integral(p) || refs && self.is_align_val_t(p)) {
-                let at = self.ast.exprs.get(e).loc();
+            let at = expr.map_or(node.loc, |e| self.ast.exprs.get(e).loc());
+            // clang AddAllocAlignAttr also accepts a dependent parameter
+            // or std::align_val_t; checkParamIsIntegerType does not.
+            let valid = slot.parameter().is_some_and(|index| {
+                let p = self.ast.types.params(&proto)[index];
+                self.ast.types.is_integral(p)
+                    || refs && (self.ast.types.is_dependent(p) || self.is_align_val_t(p))
+            });
+            if !valid {
                 let msg = self.diag(DiagId::sema_attribute_param_integers_only, at).arg(name);
                 self.emit(msg);
                 return false;
             }
+            indices[i] =
+                if written { self.attr_index_literal(n - correction, at).raw() } else { raw };
+        }
+        if written {
+            self.ast.attrs.set_args(attr, indices[0], indices[1]);
+            self.ast.attrs.set_flags(attr, node.flags & !AttrNode::WRITTEN_PARAMETER_INDICES);
         }
         true
     }
@@ -19574,78 +19607,96 @@ impl Sema<'_, '_> {
     /// an implicit object member function being `this`, which cannot be
     /// the format string) of pointer-to-character type; `A` is 0 or the
     /// position of the `...` (a non-variadic function gets
-    /// `-Wgcc-compat`'s warning and `A` must then be one past the last
-    /// parameter); `strftime` requires `A` = 0. False drops the
+    /// `-Wgcc-compat`'s warning and `A` must then exceed `F`);
+    /// `strftime` requires `A` = 0. False drops the
     /// attribute (after an error).
     pub(crate) fn check_format_decl_attr(
         &mut self,
         d: DeclId,
         kind: DeclKind,
+        attr: AttrId,
         node: AttrNode,
     ) -> bool {
-        if !kind.is_function() {
-            let shown = format!("'{}'", self.attr_shown(&node, "format"));
+        use crate::attr_index::ParamIndexUse;
+
+        if node.is_checked() {
+            return true;
+        }
+        let name = format!("'{}'", self.attr_shown(&node, "format"));
+        let Some(proto) = self
+            .decl_function_type(d, kind)
+            .and_then(|ty| self.ast.types.proto(ty))
+            .filter(|proto| !proto.info().no_proto())
+            .copied()
+        else {
             let what = "Objective-C methods, blocks, and non-K&R-style functions";
-            let msg = self.diag(DiagId::sema_attribute_wrong_decl_type, node.loc).arg(shown);
+            let msg = self.diag(DiagId::sema_attribute_wrong_decl_type, node.loc).arg(name);
             self.emit(msg.arg(what.to_owned()));
             return false;
-        }
+        };
         if node.flags & 1 != 0 {
             return true;
         }
-        let Some(proto) = self.ast.decls.get(d).ty().and_then(|t| self.ast.types.proto(t)) else {
-            return true;
+        let slots = self.attr_param_slots(d, proto);
+        let written = node.flags & AttrNode::WRITTEN_PARAMETER_INDICES != 0;
+        let words = if written {
+            kiln_ast::ListId::from_raw(node.b)
+                .map_or([0; 2], |list| self.ast.lists.get(list).try_into().unwrap_or([0; 2]))
+        } else {
+            [0; 2]
         };
-        let name = "'format'";
-        let this = u32::from(self.is_implicit_object_member(d));
-        let params = self.ast.types.params(proto).to_vec();
-        let mut num = u32::try_from(params.len()).unwrap_or(u32::MAX - 2) + this;
-        let (f, first) = (node.b & 0xffff, node.b >> 16);
-        let oob = |s: &mut Self, pos: &str| {
-            let msg =
-                s.diag(DiagId::sema_attribute_param_out_of_bounds, node.loc).arg(name).arg(pos);
-            s.emit(msg);
-            false
+        let (operand, expr) = self.attr_index_operand(&name, node.loc, 2, words[0]);
+        let f = if written {
+            let Some(f) = self.written_index_u32(operand, expr) else { return false };
+            f
+        } else {
+            node.b & 0xffff
         };
-        if f < 1 || f > num {
-            return oob(self, "2");
-        }
-        if this == 1 && f == 1 {
-            let msg = self.diag(DiagId::sema_format_attribute_implicit_this, node.loc);
-            self.emit(msg);
+        let Some(index) = self
+            .check_attr_param_index(slots, operand, u64::from(f), ParamIndexUse::FormatString)
+            .and_then(crate::attr_index::ParamSlot::parameter)
+        else {
             return false;
-        }
-        let pty = params[(f - 1 - this) as usize];
-        let t = &self.ast.types;
-        let is_char = |q: QualType| {
-            matches!(
-                t.builtin(t.canonical(q).without_quals()),
-                Some(BuiltinType::Char | BuiltinType::SChar | BuiltinType::UChar)
-            )
         };
-        let char_ptr = t.is_pointer(pty) && t.pointee(pty).is_some_and(is_char);
-        if !t.is_dependent(pty) && !char_ptr {
+        if !self.format_string_type(self.ast.types.params(&proto)[index]) {
             let msg = self.diag(DiagId::sema_format_attribute_not_string, node.loc);
             self.emit(msg);
             return false;
         }
+        let (operand, expr) = self.attr_index_operand(&name, node.loc, 3, words[1]);
+        let first = if written {
+            let Some(first) = self.written_index_u32(operand, expr) else { return false };
+            first
+        } else {
+            node.b >> 16
+        };
         if first != 0 {
-            if proto.variadic() {
-                num += 1;
-            } else {
-                let at = self.ast.decls.get(d).loc();
-                let msg = self.diag(DiagId::sema_gcc_requires_variadic, at).arg(name);
-                self.emit(msg);
-            }
-        }
-        if node.a == crate::vector::FORMAT_STRFTIME {
-            if first != 0 {
-                let msg = self.diag(DiagId::sema_format_strftime_third_param, node.loc);
+            if node.a == crate::vector::FORMAT_STRFTIME {
+                let mut msg = self.diag(DiagId::sema_format_strftime_third_param, node.loc);
+                if let Some(range) = operand.range {
+                    msg = msg.range(range);
+                }
                 self.emit(msg);
                 return false;
             }
-        } else if first != 0 && first != num {
-            return oob(self, "3");
+            if !proto.variadic() {
+                let at = self.ast.decls.get(d).loc();
+                let msg = self.diag(DiagId::sema_gcc_requires_variadic, at).arg(operand.name);
+                self.emit(msg);
+            }
+            let out_of_bounds =
+                if proto.variadic() { first as usize != slots.total() + 1 } else { first <= f };
+            if out_of_bounds {
+                operand.out_of_bounds(self);
+                return false;
+            }
+        }
+        if written {
+            let correction = self.attr_index_adjustment(d, slots);
+            let f = (f - correction).min(0xffff);
+            let first = first.saturating_sub(correction).min(0xffff);
+            self.ast.attrs.set_args(attr, node.a, f | first << 16);
+            self.ast.attrs.set_flags(attr, node.flags & !AttrNode::WRITTEN_PARAMETER_INDICES);
         }
         true
     }

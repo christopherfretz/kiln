@@ -3830,18 +3830,53 @@ instantiation unless stated.
     `AddAllocAlignAttr`): integer-constant one-based indices (`requires
     parameter N to be an integer constant`; arity: `takes at least 1
     argument` / `takes no more than 2 arguments` / `takes one argument`)
-    naming an integer parameter, or for `alloc_align` one of type
+    naming an integer parameter, or for `alloc_align` a dependent
+    parameter or one of type
     `std::align_val_t` (an enumeration of that name in namespace `std`,
     through sugar; clang `Type::isAlignValT`; libstdc++ 16 `<new>`
     `operator new(size_t, align_val_t)`; WP-525,
-    `dcl.attr/gnu-alloc-align-val-t.cpp`) (`parameter N is out of bounds`, `argument
-    may only refer to a function parameter of integer type` at the
-    argument, a dependent parameter included; index 1 of an implicit
-    object member function: `is invalid for the implicit this
-    argument`); the result must be a pointer (`alloc_align`: or a
-    reference), else a `-Wignored-attributes` warning; on a non-function
-    `only applies to non-K&R-style functions`. Codegen: spec/codegen.md
-    "Allocation functions".
+    `dcl.attr/gnu-alloc-align-val-t.cpp`). An invalid index is
+    `parameter N is out of bounds`, `is invalid for the implicit this
+    argument`, or `argument may only refer to a function parameter of
+    integer type`. A nonpointer result (`alloc_align` also accepts a
+    reference) produces a `-Wignored-attributes` warning. Without a
+    prototype, the attribute `only applies to non-K&R-style functions`.
+    See spec/codegen.md "Allocation functions" for lowering.
+  - **Function attribute parameter indices** (WP-4467, `attr_index.rs`).
+    Resolve one-based indices against the function prototype during
+    declaration checking. The first slot counts an implicit object
+    parameter. Clang 19 also counts that slot for explicit-object methods.
+    Both releases check written attributes on an out-of-line static
+    definition before inheriting its storage class. When the source
+    convention adds a slot that is absent from the lowered function,
+    stored allocation, format and nonnull indices address the actual
+    parameter. Clang 22 diagnostics preserve the scope of attributes
+    written with `[[gnu::]]` or `[[clang::]]` when the message names the
+    attribute.
+    - `argument_with_type_tag` and `pointer_with_type_tag` check both
+      indices, numbered as attribute arguments 2 and 3. The pointer tag
+      additionally requires a declared pointer at the first index.
+      Type-tag indices and `nonnull` may name variadic slots.
+    - `format` and `format_matches` require a declared format-string
+      parameter. A nonzero third `format` argument names the ellipsis
+      position for a variadic function. On a nonvariadic function it
+      must follow the format-string parameter and produces a GCC
+      compatibility warning. `format_arg`, ownership and allocation
+      indices require declared parameter types. Clang 22 rejects
+      variadic indices for these attributes at the bounds check.
+      At Clang 19 compatibility, a missing declared parameter
+      produces the attribute's parameter-type diagnostic.
+      Clang 22's `malloc(deallocator[, index])` checks the deallocator's
+      pointer parameter before warning that the signature is ignored.
+      `swift_async` checks the completion handler index against the
+      function and requires a block pointer returning `void`.
+    - `callback` resolves positive indices and names against the written
+      parameters. Payload indices can use `this`/0 where the object
+      slot is available or `__`/-1 for an unknown value. The callee
+      must name a declared function-pointer parameter with a
+      nonvariadic prototype. `xray_log_args` takes a count and can
+      include the implicit slot. Clang 19 also accepts counts reaching
+      into variadic slots.
   - `flag_enum` and `enum_extensibility(open|closed)` (GNU syntax or
     `clang::`, `AttrKind::FLAG_ENUM` / `ENUM_EXTENSIBILITY`, WP-230), on
     enumerations (else `'x' attribute only applies to enums`
