@@ -6678,11 +6678,17 @@ represent is recorded (`DeducedArgs::nttp_narrowed`) and fails the same
 way, as clang's conversion of the `std::size_t` bound narrows: "non-type
 template argument evaluates to 300, which cannot be narrowed to type
 'unsigned char'" (`sema_cce_narrowing_value`; WP-1822,
-tests/conformance/temp.deduct.type/array-bound-narrowing-note.cpp). Function
-template partial ordering (§8, `fn_at_least_as_specialized`) applies the
-same rule, a synthesized argument of a placeholder-typed parameter having
-a unique type (the reference to `auto E` is typed as `auto` deduced as
-dependent, `names_dependent_placeholder`), so `template<int E> f(V<E>)`
+tests/conformance/temp.deduct.type/array-bound-narrowing-note.cpp).
+If the parameter's type is dependent, function template deduction records
+the bound and checks it after substituting the preceding arguments.
+A substituted type that is non-integral also fails deduction. For a pack,
+each element is checked against its own substituted type (WP-4562,
+`tests/conformance/temp.deduct.type/dependent-array-bound-narrowing.cpp`).
+Function template partial ordering (§8, `fn_at_least_as_specialized`)
+applies the fixed-type checks. A synthesized argument of a
+placeholder-typed parameter has a unique type (the reference to `auto E`
+is typed as `auto` deduced as dependent, `names_dependent_placeholder`),
+so `template<int E> f(V<E>)`
 is more specialized than `template<auto E> f(V<E>)` (and
 `decltype(auto)`), as for class partial specializations; clang 19 and 22
 call those calls ambiguous, GCC 16.1 agrees with kiln (WP-1236,

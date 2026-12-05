@@ -15,6 +15,13 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   template-id argument that deduced it. Previously, some mismatched
   arguments selected the partial specialization.
 
+### Fixed (WP-4562)
+
+- Reject deduced array bounds whose substituted non-type parameter type
+  is non-integral or cannot represent the bound, including each element
+  of a parameter pack. Older PCH snapshots and capsules replay to
+  recompute overload selection.
+
 ### Fixed (WP-4546)
 
 - Check a deduced non-type template argument against the function template's

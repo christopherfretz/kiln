@@ -326,7 +326,8 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// Version 256 (WP-4246) requires non-type parameter type slots in partial match roots.
 /// Version 257 (WP-4488) adds the Clang configuration diagnostics.
 /// Version 258 (WP-4546) adds the transient deduced argument type checks.
-pub(crate) const FORMAT_VERSION: u32 = 258;
+/// Version 259 (WP-4562) adds the transient deduced array-bound checks.
+pub(crate) const FORMAT_VERSION: u32 = 259;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

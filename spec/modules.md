@@ -2154,8 +2154,9 @@ Values nest at most 48 levels, like keys (an entry's value has no length cap).
   omits the forms marked version 4 above. Version 4 omits pointer flag
   bit 2, version 5 omits tag 11, and version 6 omits tag-11 data member
   specifications and bit-31 tagged `ReflAlign` words. Version 8 marks
-  constants evaluated with the substituted non-type parameter type check
-  for partial specialization matching (WP-4563). Capsule replay validates
+  constants evaluated with the updated non-type parameter deduction
+  checks for array bounds and partial matching (WP-4562, WP-4563).
+  Capsule replay validates
   earlier sections and recomputes their constants from source. Only
   carried keys are written.
   Instantiation keys that no kept entry uses are dropped and the rest
@@ -5945,9 +5946,10 @@ unit-level reason prints "image census for '<module>': no image:
 refused top-level declaration in source order, "refused: <example>:
 <reason>", for per-header tables.
 
-**Versioning and the fingerprint.** Since WP-4563, version 143 requires
-the substituted non-type parameter type check for partial specialization
-matches. An older capsule can be replayed to recompute those matches.
+**Versioning and the fingerprint.** Version 143 requires the substituted
+non-type parameter type checks for array bounds and partial specialization
+matches (WP-4562, WP-4563). An older capsule can be replayed to recompute
+overload selection and partial matches.
 Since WP-4516, version 142 requires
 the current declaration use marks (spec/sema.md §5.2). A producer of an
 earlier image may have stored different `USED` bits. Capsule replay
