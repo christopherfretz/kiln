@@ -8,6 +8,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4470)
+
+- Written-reference substitutions reuse the qualifier of a dependent
+  template-id, recording the lookup once at its written occurrence.
+  A substitution-key miss now affects only the key that owns it.
+
 ### Fixed (WP-4401, WP-4402)
 
 - Reflection layout and alignment propagation for GNU `__attribute__((aligned(N)))`

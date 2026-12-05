@@ -6593,6 +6593,16 @@ fn concrete_guide_and_partial_match_outcomes() {
         });
         with_ast_options(&partial_without_bounds, &opts, 0, |ast, sm| {
             let refs = &ast.written_refs;
+            if keys {
+                assert!(refs.spec_misses().is_empty(), "{:?}", refs.spec_misses());
+                let [(id, key)] = refs.subst_keys().collect::<Vec<_>>()[..] else {
+                    panic!("expected one completed partial match");
+                };
+                assert_eq!(key.kind, SubstKind::PartialMatch);
+                assert_eq!(refs.subst_misses(id), 1);
+                assert!(key.unaccounted().unwrap() >= 1);
+                return;
+            }
             let [miss] = refs.spec_misses() else {
                 panic!("expected one completed partial match miss: {:?}", refs.spec_misses());
             };
@@ -6615,6 +6625,83 @@ fn concrete_guide_and_partial_match_outcomes() {
             assert_eq!(concrete, usize::from(keys));
         });
     }
+}
+
+/// One missing pattern link in a later match must not invalidate the
+/// complete key for a different match of the same written partial.
+#[test]
+fn misses_are_local_to_the_substitution_key() {
+    use kiln_ast::written_refs::{PatternNode, SubstKind};
+    use kiln_lex::Std;
+    use kiln_parse::{continue_preprocessed, parse_prefix};
+    use kiln_pp::{PpOptions, Preprocessor};
+
+    let sm = SourceManager::new();
+    let interner = Arc::new(Interner::new());
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+    let target = Target::for_arch(Arch::X86_64);
+    let opts =
+        ParseOptions { written_refs: true, written_ref_keys: true, ..ParseOptions::default() };
+    let def = include_str!(
+        "../../../tests/conformance/written_refs/subst-partial-dependent-template-qualifier.cpp"
+    );
+    let file = sm.add_virtual("def.h", def.to_owned()).expect("location space");
+    let mut pp_opts = PpOptions::new(Std::Cxx20);
+    pp_opts.parser_pragmas = true;
+    pp_opts.main_is_header = true;
+    let mut pp = Preprocessor::new(&sm, &engine, &interner, pp_opts);
+    pp.enter_main_file(file);
+    let mut prefix = parse_prefix(
+        pp,
+        Arc::clone(&interner),
+        &engine,
+        target.clone(),
+        &opts,
+        ConstexprLimits::default(),
+    );
+    prefix.ready.expect("prefix at rest");
+    let refs = &mut prefix.sema.ast.written_refs;
+    let [(id, complete)] = refs.subst_keys().map(|(id, k)| (id, *k)).collect::<Vec<_>>()[..] else {
+        panic!("expected one complete partial match");
+    };
+    assert_eq!(complete.kind, SubstKind::PartialMatch);
+    assert_eq!(complete.unaccounted(), Some(0));
+    let row = refs
+        .subst_rows(id)
+        .iter()
+        .find(|r| sm.span_text(refs.get(r.entry).range) == Some("X"))
+        .expect("row for typename T::X")
+        .entry;
+    let nodes: Vec<_> = refs
+        .pattern_nodes()
+        .filter(|(node, entry)| matches!(node, PatternNode::Type(..)) && *entry == row)
+        .collect();
+    assert!(!nodes.is_empty(), "the original type links");
+    for (node, _) in nodes {
+        refs.forget_pattern_node(node, row);
+    }
+
+    let use_ = "struct Other { using X = int; };\nstatic_assert(E<Other, int>::present == 1);\n";
+    let file = sm.add_virtual("inst.cpp", use_.to_owned()).expect("location space");
+    let mut pp = Preprocessor::new(&sm, &engine, &interner, PpOptions::new(Std::Cxx20));
+    pp.enter_main_file(file);
+    let (tu, _) = continue_preprocessed(prefix.sema, pp, &target, &opts);
+    assert_eq!(engine.error_count(), 0);
+    let refs = &tu.ast.written_refs;
+    assert!(refs.spec_misses().is_empty(), "{:?}", refs.spec_misses());
+    assert_eq!(refs.subst_key(id), &complete);
+    assert_eq!(refs.subst_rows(id).len(), 3);
+    assert_eq!(refs.subst_misses(id), 0);
+    let [(other_id, other)] = refs.subst_keys().filter(|&(k, _)| k != id).collect::<Vec<_>>()[..]
+    else {
+        panic!("expected a separate key for the second match");
+    };
+    assert_eq!(other.kind, complete.kind);
+    assert_eq!(other.template, complete.template);
+    assert_ne!(other.args, complete.args);
+    assert_eq!(refs.subst_misses(other_id), 1);
+    assert_eq!(other.unaccounted(), Some(2), "one missing row and one lookup miss");
+    assert_eq!(refs.subst_rows(other_id).len(), 2);
 }
 
 /// A member's leading return type is rebuilt in the current instantiation

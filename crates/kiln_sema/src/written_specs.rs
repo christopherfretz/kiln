@@ -873,8 +873,8 @@ impl Sema<'_, '_> {
     /// substituted. A guide transform can also record a miss before a
     /// concrete specialization has been formed.
     pub(crate) fn note_written_spec_miss(&mut self, at: Loc, concrete: bool) {
-        if concrete {
-            self.note_key_scope_miss();
+        if concrete && self.note_key_scope_miss() {
+            return;
         }
         match self.written_spec_context() {
             Some(WrittenSpecContext::Rows(spec) | WrittenSpecContext::GuideMiss(spec)) => {
@@ -883,7 +883,7 @@ impl Sema<'_, '_> {
             None if concrete && let Some(miss) = self.partial_occurrence_miss() => {
                 // Matching substituted a written argument, but the nearest
                 // occurrence of its interned type can be in the body. Use the
-                // partial's template-id as the anchor in either key mode.
+                // partial's template-id as the anchor for an unkeyed miss.
                 if let Some((_, pending)) = self.key_scopes.partial_misses.last_mut() {
                     *pending = Some(miss);
                 }

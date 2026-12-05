@@ -650,13 +650,23 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// Records a concrete resolution miss against the active recording key
-    /// scope, if any (WP-4245 §2.4).
-    pub(crate) fn note_key_scope_miss(&mut self) {
-        if let Some(id) = self.written_key_scope() {
-            let m = &mut self.key_scopes.scopes[id.0 as usize].misses;
-            *m = m.saturating_add(1);
+    /// Whether the concrete resolution miss belongs to a key. A recording
+    /// scope stages the miss for commit. An already committed key keeps the
+    /// account from its first completed run (§18.14.3).
+    pub(crate) fn note_key_scope_miss(&mut self) -> bool {
+        let Some(id) = self.written_key_owner() else { return false };
+        if id.0 < self.key_scopes.silenced() {
+            return false;
         }
+        let scope = &mut self.key_scopes.scopes[id.0 as usize];
+        if scope.mode == KeyMode::Record {
+            scope.misses = scope.misses.saturating_add(1);
+            return true;
+        }
+        self.ast
+            .written_refs
+            .subst_key_of(scope.kind, scope.template, scope.args, scope.extra)
+            .is_some()
     }
 
     /// Records an explicit delegation `(kind, template, args, extra)` on the

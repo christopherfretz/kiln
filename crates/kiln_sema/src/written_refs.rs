@@ -1476,9 +1476,9 @@ impl Sema<'_, '_> {
     fn verify_written_subst_accounts(&self) {
         use kiln_ast::written_refs::{
             SPEC_BUILTIN, SPEC_DEAD, SUBST_DEPENDENT, SUBST_EXPANDED, SUBST_UNACCOUNTED_MAX,
-            SubstKeyId, SubstKind, WrittenRefId,
+            SubstKind, WrittenRefId,
         };
-        use std::collections::{HashMap, HashSet};
+        use std::collections::HashSet;
 
         let wr = &self.ast.written_refs;
         let sm = self.diags.sm();
@@ -1494,10 +1494,6 @@ impl Sema<'_, '_> {
                 live_specs.insert((sr.entry, sr.spec));
             }
         }
-
-        // Track per written declaration whether any key had unaccounted != 0
-        // (for the SpecMiss cross-check in check 3).
-        let mut decl_all_complete: HashMap<DeclId, (bool, Loc)> = HashMap::new();
 
         for (id, k) in wr.subst_keys() {
             let at = sm.spelling_loc(self.ast.decls.get(k.template).loc());
@@ -1517,10 +1513,6 @@ impl Sema<'_, '_> {
                         ),
                     );
                 }
-                decl_all_complete
-                    .entry(region_decl)
-                    .and_modify(|e| e.0 = false)
-                    .or_insert((false, at));
                 continue;
             };
 
@@ -1536,11 +1528,6 @@ impl Sema<'_, '_> {
                 );
                 continue;
             }
-
-            decl_all_complete
-                .entry(region_decl)
-                .and_modify(|e| e.0 &= stored == 0)
-                .or_insert((stored == 0, at));
 
             // Check 1: independently rebuild region entries R from spans.
             let mut region_entries: Vec<WrittenRefId> =
@@ -1692,49 +1679,6 @@ impl Sema<'_, '_> {
                 );
             }
         }
-
-        // Check 3: SpecMiss cross-check against complete keys.
-        // If EVERY committed key of a written partial has `unaccounted == 0`,
-        // there must be no `SpecMiss` anchored inside its region's source extent
-        // (or on that partial's template-id when no non-key instantiation owns it).
-        if !wr.spec_misses().is_empty() && !decl_all_complete.is_empty() {
-            for (decl, (all_complete, at)) in decl_all_complete {
-                if !all_complete {
-                    continue;
-                }
-                let spans = wr.subst_region_spans(decl);
-                let mut file_extents: Vec<(kiln_source::FileId, u32, u32)> = Vec::new();
-                for sp in spans {
-                    if !sp.part.belongs_to(SubstKind::PartialMatch) || sp.lo >= sp.hi {
-                        continue;
-                    }
-                    for r in wr.entries_in_span(sp.lo, sp.hi) {
-                        if let (Some((f1, o1)), Some((f2, o2))) =
-                            (sm.offset_of(r.range.lo), sm.offset_of(r.range.hi))
-                            && f1 == f2
-                        {
-                            file_extents.push((f1, o1, o2));
-                        }
-                    }
-                }
-                for miss in wr.spec_misses() {
-                    let in_extent = sm.offset_of(miss.at).is_some_and(|(mf, mo)| {
-                        file_extents.iter().any(|&(f, lo, hi)| f == mf && mo >= lo && mo < hi)
-                    });
-                    if miss.spec == decl || in_extent {
-                        emit_err(
-                            at,
-                            format!(
-                                "decl {} has all keys unaccounted=0 but SpecMiss at raw {}",
-                                decl.index(),
-                                miss.at.to_raw()
-                            ),
-                        );
-                    }
-                }
-            }
-        }
-        let _ = SubstKeyId::index;
     }
 
     /// Records a written label use (`goto l`, `&&l`, an `asm goto` label

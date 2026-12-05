@@ -6987,12 +6987,13 @@ a separate table: the main table keeps one entry per written name.
   rows, and a client maps it by position, as for the template-head. A
   covered recording site accounts for every concrete resolution (WP-4192).
   Its primary outcome is a `specs()` row, a substitution-key row when
-  there is no specialization row, or a `SpecMiss` when neither row can
-  be placed. A specialization row may also have a keyed projection
-  (§18.14.3). If a row cannot be placed because there is no specialization
-  key, its miss names the nearest written template. If the recording
-  site cannot identify a written owner, the miss uses the translation
-  unit as its key. A repeated resolution can reuse its existing row.
+  there is no specialization row, or a miss when neither row can be
+  placed. A specialization row may also have a keyed projection
+  (§18.14.3). A substitution key that owns a concrete lookup accounts for
+  its miss under that key (§18.14.11). Otherwise a `SpecMiss` names the
+  specialization or the nearest written template, falling back to the
+  translation unit when the site cannot identify a written owner. A
+  repeated resolution can reuse its existing row.
   These are the exemptions:
 
   - A failed substitution (SFINAE or a hard error).
@@ -7001,8 +7002,8 @@ a separate table: the main table keeps one entry per written name.
   - Temporarily, partial-specialization deduction with substitution
     keys off and a known pattern occurrence. When a successful partial
     match resolves a name whose written occurrence cannot be located
-    precisely, both modes report a miss at the partial specialization's
-    template-id.
+    precisely, an unkeyed match reports a miss at the partial
+    specialization's template-id. A keyed match counts its own miss.
 
   An unresolved recovery row for a hard error remains available as in
   §18.9.3. A still-dependent name can carry its pattern node to the next
@@ -7653,10 +7654,11 @@ in the keyed table, under its `PartialMatch` key (§18.14).
 - **Misses** (WP-3919). Each covered recording site (§18.9.1
   "Completeness") notes a `SpecMiss { spec, at }` (`spec_misses()`,
   kept once) when it cannot place a concrete resolution in either
-  row table and the substitution has no exemption, with pattern nodes
-  recorded. This includes a missing pattern node or the absence of a
-  usable row key (WP-4192). `spec` is the specialization key the row
-  would have had, or the nearest written template if there is none. It
+  row table, no substitution key owns the lookup, and the substitution has
+  no exemption, with pattern nodes recorded. This includes a missing
+  pattern node or the absence of a usable row key (WP-4192). `spec` is the
+  specialization key the row would have had, or the nearest written template
+  if there is none. It
   is the translation unit when a written owner cannot be identified,
   printed as `spec=(translation unit)` in the dump.
   This can be the source template of an instantiated member template.
@@ -7683,7 +7685,9 @@ in the keyed table, under its `PartialMatch` key (§18.14).
   its name. A failure inside a SFINAE context, which records nothing
   anyway (§18.9.3), is no miss, and neither is a `T::template X<U>`
   substituted as a qualifier component: its row is the qualifier
-  entry's (role `nns`), not a type node's. Expression and operator
+  entry's (role `nns`). The component and its enclosing
+  nested-name-specifier share one substituted prefix when they represent
+  the same written occurrence (WP-4470). Expression and operator
   recording sites (WP-3933) note misses by the same contract:
   `note_written_spec_expr` and `note_written_spec_failed` note a miss at
   the pattern expression's location when
@@ -10234,8 +10238,9 @@ Stage 1 (`PartialMatch` keys and roots) changes the keyed table alone:
 it adds no `specs()` row and removes none.
 
 Turning keys on leaves the main entries and specialization rows
-unchanged. `spec_misses()` can lose a miss only when a concrete keyed
-row covers the same resolution. A partial-specialization deduction
+unchanged. A miss can leave `spec_misses()` when the keyed table accounts
+for it with a concrete row for the same resolution or a miss owned by a
+specific substitution key (§18.14.11). A partial-specialization deduction
 with keys off can likewise become a concrete keyed row with keys on.
 
 **WP-4255 and WP-4256** (both keep `specs()` identical with keys on and
@@ -10386,7 +10391,11 @@ Over-reporting is acceptable; under-reporting is a defect.
     misses are truncated back to their pre-probe state so empty expansions
     keep no probe rows and row sets do not depend on operand order.
   - **Key-scoped misses.** Concrete resolution misses while a recording key
-    scope owns the lookup increment `scope.misses` (`subst_misses(K)`).
+    scope owns the lookup increment `scope.misses`. A completed key commits
+    these misses by `SubstKeyId` (`subst_misses(K)`). They affect only that
+    key's completeness account. The `spec_misses()` table holds unkeyed
+    misses independently, with its existing specialization and location
+    semantics (WP-4470).
   - **Explicit delegation records.** Sub-substitutions without a
     specialization identity (`alias_template_type`, `default_template_arg_in`,
     `check_concept` / `check_constraints`, and `partial_constraints_ok`) record

@@ -3243,19 +3243,18 @@ impl WrittenRefs {
         if self.spec_nodes.is_empty() { None } else { self.spec_nodes.get(&n).copied() }
     }
 
-    /// Notes that a recording site could not place a row of `m.spec`
-    /// (§18.9.4 "Misses"); kept once, nothing when off or while pattern
-    /// nodes are suspended.
+    /// Notes that a site without a substitution key could not place a row
+    /// of `m.spec` (§18.9.4 "Misses"). Kept once, with no record when
+    /// written references are off or pattern nodes are suspended.
     pub fn note_spec_miss(&mut self, m: SpecMiss) {
         if self.on && !self.no_nodes && self.spec_miss_seen.insert(m) {
             self.spec_misses.push(m);
         }
     }
 
-    /// The rows the recording sites could not place (§18.9.4 "Misses"),
-    /// in recording order: empty when every substituted dependent name
-    /// found its entry, so that an entry with no rows was never
-    /// substituted (§18.9.1 "Completeness").
+    /// The unkeyed rows the recording sites could not place (§18.9.4
+    /// "Misses"), in recording order. See `subst_misses` for misses owned
+    /// by a substitution key.
     pub fn spec_misses(&self) -> &[SpecMiss] {
         &self.spec_misses
     }
