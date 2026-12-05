@@ -346,7 +346,7 @@ same state agree (`tests/pch_snapshot.rs` `identity_components`;
 | component | what it is | covers |
 |---|---|---|
 | (schema hash) | checked first, before the identity is decoded | the layout of every root and of the lookup log |
-| Itanium closure numbering | `8` since WP-4622, `7` since WP-4613, `6` since WP-4107's delayed-member update (`5` in its first revision, `4` since WP-4050, which adds this component) | the numbering policy of closures already present in the stored AST (spec/abi.md §8.9), including when the producer lacks a commit ID |
+| Itanium closure numbering | `9` since WP-4623 and WP-4624, `8` since WP-4622, `7` since WP-4613, `6` since WP-4107's delayed-member update (`5` in its first revision, `4` since WP-4050, which adds this component) | the numbering policy of closures already present in the stored AST (spec/abi.md §8.9), including when the producer lacks a commit ID |
 | written type patterns | `member-pointer class types` since WP-4282 | whether the producer links a dependent member-pointer class type to its written qualifier (spec/ast.md §18.9.4) |
 | declaration use marking | `2` since WP-4516 | the `DeclFlags::USED` marking policy in the stored AST (spec/sema.md §5.2), including when the producer lacks a commit ID |
 | written-reference satisfaction keys | `3` since WP-4509 | the coverage policy for partial concept-id mappings and their unkeyed defaults already checked in the prefix (spec/ast.md §18.14), including when the producer lacks a commit ID |

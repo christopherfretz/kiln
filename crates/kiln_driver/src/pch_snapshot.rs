@@ -500,7 +500,7 @@ pub(crate) const WORKING_DIRECTORY: &str = "working directory";
 
 /// The producer's policy for the closure numbers already stored in the AST.
 const CLOSURE_NUMBERING: &str = "Itanium closure numbering";
-const CLOSURE_NUMBERING_POLICY: &str = "8";
+const CLOSURE_NUMBERING_POLICY: &str = "9";
 
 /// The producer recorded member-pointer class type patterns (WP-4282).
 const WRITTEN_TYPE_PATTERNS: &str = "written type patterns";

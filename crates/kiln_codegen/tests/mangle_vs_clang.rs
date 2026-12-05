@@ -1263,11 +1263,27 @@ fn hidden_friend_constraint_lambdas_match_both_oracles() {
     mangling_matches_both_oracles("requires_lambda_friend_numbering.cpp", 19);
 }
 
+#[test]
+fn generic_lambda_constraints_match_clang() {
+    mangling_matches_both_oracles("requires_lambda_static_initializer.cpp", 16);
+    mangling_matches_both_oracles("requires_lambda_generic_leading.cpp", 13);
+    // Clang 19 crashes while mangling the trailing-constraint fixture.
+    mangling_matches_oracles(
+        "clang22/requires_lambda_generic_trailing.cpp",
+        12,
+        &[("clang++-22", 22)],
+    );
+}
+
 fn mangling_matches_both_oracles(name: &str, min_symbols: usize) {
+    mangling_matches_oracles(name, min_symbols, &[("clang++-19", 19), ("clang++-22", 22)]);
+}
+
+fn mangling_matches_oracles(name: &str, min_symbols: usize, oracles: &[(&str, u32)]) {
     let file = corpus_dir().join(name);
     let src = std::fs::read_to_string(&file).expect("read mangling fixture");
     let mut failures = Vec::new();
-    for &(tool, compat) in &[("clang++-19", 19u32), ("clang++-22", 22u32)] {
+    for &(tool, compat) in oracles {
         for &(triple, arch) in TRIPLES {
             let Some(c) = clang_names_with(tool, &file, triple, true) else {
                 assert!(

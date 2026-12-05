@@ -327,6 +327,13 @@ includes member templates and hidden friends. The lambda mangles under
 the class as `UlvE_`, `UlvE0_`, and so on. A second requires-expression
 starts its own sequence. These lambdas use no anonymous ordinal.
 
+The requirements in a generic lambda's own requires-clause in an inline
+or templated function also have their own sequences at compatibility 22
+(WP-4624). Their closure names include the unqualified function name in
+the nested prefix. The leading clause uses the enclosing function and
+the trailing clause uses the lambda's call operator. Sema attaches the
+call operator's context once the lambda-declarator is complete.
+
 A requirement lambda in a namespace-scope function's signature has no
 number and uses the anonymous `$_N` sequence. Requirement lambdas
 rebuilt in function and member template bodies, `if constexpr`
@@ -342,6 +349,12 @@ check consumes (WP-4622). It visits associated constraints in order
 through the first one that refers to an enclosing template. The written
 lambdas retain their numbers. Later closures in the same class numbering
 context see the reserved slots.
+
+In the initializer of a static member of a class template, a generic
+lambda's leading requires-clause uses the class's numbering sequence at
+compatibility 19 (WP-4623). Its requirement closures consume slots before
+the next member's signature is parsed. At compatibility 22 each written
+requires-expression keeps its own sequence.
 
 A function template's substituted associated constraints use the formed
 specialization's numbering stream. A first explicit specialization

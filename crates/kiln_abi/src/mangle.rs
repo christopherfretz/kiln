@@ -336,15 +336,20 @@ fn constrained_friend_class(ast: &Ast, d: DeclId) -> Option<DeclId> {
         .then_some(lex)
 }
 
-/// True if `d` is a closure type whose context is a class inside a
-/// function (a local class, or the closure type of a lambda in the
-/// function): clang (from its 19 ABI on; `-fclang-abi-compat=18` keeps the
-/// <local-name>) mangles it as a <nested-name> whose prefix holds the
-/// function as a plain <unqualified-name> (`_Z2tkIN1r1LUlvE_EEiv`; a
-/// generic lambda's default template argument, `N2ilUlTnDavE_UlvE_E`).
-fn in_local_class_closure(ast: &Ast, d: DeclId) -> bool {
-    ast.closure_lambda(d).is_some()
-        && effective_ctx(ast, d).is_some_and(|c| !is_function_kind(ast.decls.get(c).kind()))
+/// Clang uses a <nested-name> for a closure in a local class, and Clang 22
+/// uses it for a numbered requirement closure in a lambda's constraint.
+/// The function in the prefix contributes its unqualified name (`f` or
+/// `cl`) and does not re-encode its parameter types or constraints.
+fn closure_uses_nested_name(ast: &Ast, d: DeclId, compat19: bool) -> bool {
+    let Some(l) = ast.closure_lambda(d) else { return false };
+    effective_ctx(ast, d).is_some_and(|c| !is_function_kind(ast.decls.get(c).kind()))
+        || (!compat19
+            && ast.exprs.lambdas.get(l).mangling.number != 0
+            && ast
+                .decls
+                .get(d)
+                .ctx()
+                .is_some_and(|c| ast.decls.get(c).kind() == DeclKind::RequiresExprBody))
 }
 
 /// The parameter whose default argument created closure type `d`.
@@ -1630,7 +1635,12 @@ pub fn mangle_template_args(ast: &Ast, anon: &mut AnonIds, list: ArgListId) -> S
 /// `mangleLambdaSig`), mangled afresh: the key that numbers closure types
 /// within a context (clang `ItaniumNumberingContext::getManglingNumber`).
 pub fn lambda_sig(ast: &Ast, call_op: DeclId) -> String {
-    let mut anon = AnonIds::default();
+    lambda_sig_for_clang(ast, call_op, 22)
+}
+
+/// The closure's numbering key using the active Clang ABI.
+pub fn lambda_sig_for_clang(ast: &Ast, call_op: DeclId, compat: u32) -> String {
+    let mut anon = AnonIds::new().with_clang_compat(compat);
     let mut m = Mangler::new_unsuppressed(ast, &mut anon, "");
     m.lambda_sig(Some(call_op));
     m.out
@@ -3010,7 +3020,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
     fn name(&mut self, d: DeclId, v: Structor) {
         let ast = self.ast;
         if let Some(f) = enclosing_function(ast, d)
-            && !in_local_class_closure(ast, d)
+            && !closure_uses_nested_name(ast, d, self.anon.compat19)
         {
             // <local-name> := Z <function encoding> E <entity name>
             self.out.push('Z');

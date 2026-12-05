@@ -98,6 +98,15 @@ pub struct LambdaSpecifiers {
     pub attrs: Vec<AttrId>,
 }
 
+/// A written requires-clause on a lambda.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum LambdaRequiresClause {
+    /// After the lambda's template-parameter-list.
+    Leading,
+    /// At the end of the lambda-declarator.
+    Trailing,
+}
+
 /// What decides a closure type's mangling number (clang
 /// `getCurrentMangleNumberContext`, `ItaniumNumberingContext`).
 #[derive(Debug, Default, kiln_snap::Snap)]
@@ -322,6 +331,10 @@ pub(crate) struct LambdaScope {
     /// provisionally take numbers in the closure's context.
     exception_spec_open: bool,
     exception_lambdas: Vec<LambdaId>,
+    requires_clause: Option<LambdaRequiresClause>,
+    /// Requirement lambdas whose numbers stay local to their requirement,
+    /// but whose mangled scope is the call operator.
+    trailing_requirement_lambdas: Vec<LambdaId>,
 }
 
 impl Sema<'_, '_> {
@@ -350,6 +363,14 @@ impl Sema<'_, '_> {
         if let Some(l) = self.lambdas.last_mut() {
             debug_assert!(!l.body_open);
             l.exception_spec_open = open;
+        }
+    }
+
+    /// Which requires-clause the innermost lambda is parsing.
+    pub fn set_lambda_requires_clause(&mut self, clause: Option<LambdaRequiresClause>) {
+        if let Some(l) = self.lambdas.last_mut() {
+            debug_assert!(!l.body_open);
+            l.requires_clause = clause;
         }
     }
 
@@ -488,6 +509,8 @@ impl Sema<'_, '_> {
             post_params: false,
             exception_spec_open: false,
             exception_lambdas: Vec::new(),
+            requires_clause: None,
+            trailing_requirement_lambdas: Vec::new(),
         });
         self.act_on_explicit_captures(id, intro);
         self.create_init_capture_vars(id);
@@ -1059,7 +1082,7 @@ impl Sema<'_, '_> {
         f: DeclId,
         class_constraint_context: Option<DeclId>,
     ) {
-        self.bind_lambda_exception_numbers(closure, f);
+        self.bind_lambda_declarator_numbers(closure, f);
         if let Some(m) = self.lambda_mangle.inherited.take() {
             self.ast.exprs.lambdas.get_mut(id).mangling = m;
             return;
@@ -1083,10 +1106,16 @@ impl Sema<'_, '_> {
                 ctx = parent;
             }
             if self.clang_compat >= 22 {
-                // Each written class-clause requirement has its own stream.
-                // Mangling still looks through the requirement to the class.
-                if requirement != ctx && class_constraint_context == Some(ctx) {
-                    self.record_lambda_number(id, f, requirement, None);
+                // A written class-clause requirement, or a generic lambda's
+                // requirement in a numbered function, has its own stream.
+                if requirement != ctx {
+                    self.number_requirement_lambda_22(
+                        id,
+                        f,
+                        requirement,
+                        ctx,
+                        class_constraint_context,
+                    );
                 }
                 return;
             }
@@ -1116,7 +1145,16 @@ impl Sema<'_, '_> {
                 return;
             }
         }
-        let numbering = if self.kind_of(ctx) == DeclKind::Enum {
+        let numbering = if self.kind_of(ctx) == DeclKind::Enum
+            || (self.kind_of(ctx) == DeclKind::CXXRecord
+                && self.is_dependent_decl_context(ctx)
+                && self.enclosing_lambda_requires_clause(ctx)
+                    == Some(LambdaRequiresClause::Leading)
+                && self.lambda_mangle.var.is_some_and(|v| self.ast.decls.get(v).ctx() == Some(ctx)))
+        {
+            // A generic lambda's leading constraint in a static member's
+            // initializer uses the class stream. Clang 22's requirements
+            // have already taken their own stream above.
             Some((ctx, None))
         } else {
             self.lambda_numbering_context(ctx)
@@ -1139,10 +1177,31 @@ impl Sema<'_, '_> {
         m.context = context;
     }
 
+    fn number_requirement_lambda_22(
+        &mut self,
+        id: LambdaId,
+        f: DeclId,
+        requirement: DeclId,
+        ctx: DeclId,
+        class_constraint_context: Option<DeclId>,
+    ) {
+        let clause = self.enclosing_lambda_requires_clause(ctx).filter(|_| {
+            is_function(self.kind_of(ctx)) && self.lambda_numbering_context(ctx).is_some()
+        });
+        if clause == Some(LambdaRequiresClause::Trailing) {
+            // The call operator does not exist until its declarator ends.
+            let outer = self.lambdas.len() - 2;
+            self.lambdas[outer].trailing_requirement_lambdas.push(id);
+        }
+        if clause.is_some() || class_constraint_context == Some(ctx) {
+            self.record_lambda_number(id, f, requirement, None);
+        }
+    }
+
     fn next_lambda_number(&mut self, key: DeclId, f: DeclId) -> u32 {
         // clang `ItaniumNumberingContext::getManglingNumber` keys on the
         // mangled <lambda-sig>.
-        let sig = kiln_abi::mangle::lambda_sig(&self.ast, f);
+        let sig = kiln_abi::mangle::lambda_sig_for_clang(&self.ast, f, self.clang_compat);
         if let Some(j) = self.lambda_mangle.journal.as_mut() {
             j.push((key, sig.clone()));
         }
@@ -1151,11 +1210,14 @@ impl Sema<'_, '_> {
         *n
     }
 
-    /// The call operator's declarator and body share a numbering stream.
-    /// Transfer the provisional stream, including any active pack-probe
-    /// journal, before entering the body.
-    fn bind_lambda_exception_numbers(&mut self, closure: DeclId, f: DeclId) {
+    /// Transfer the provisional exception-specification stream to the call
+    /// operator before entering its body. Trailing requirements keep their
+    /// own streams and use the call operator as their mangled scope.
+    fn bind_lambda_declarator_numbers(&mut self, closure: DeclId, f: DeclId) {
         let Some(l) = self.lambdas.last_mut() else { return };
+        for id in std::mem::take(&mut l.trailing_requirement_lambdas) {
+            self.ast.exprs.lambdas.get_mut(id).mangling.context = Some(f);
+        }
         let children = std::mem::take(&mut l.exception_lambdas);
         if children.is_empty() {
             return;
@@ -1391,6 +1453,12 @@ impl Sema<'_, '_> {
     fn in_lambda_declarator(&self) -> bool {
         let active = self.lambdas.get(self.lambda_base..).unwrap_or_default();
         active.len() >= 2 && active.get(active.len() - 2).is_some_and(|l| !l.body_open)
+    }
+
+    fn enclosing_lambda_requires_clause(&self, ctx: DeclId) -> Option<LambdaRequiresClause> {
+        let active = self.lambdas.get(self.lambda_base..)?;
+        let outer = active.get(active.len().checked_sub(2)?)?;
+        (outer.saved_ctx == ctx).then_some(outer.requires_clause).flatten()
     }
 
     /// clang `isInLineFunction`: `dc` or a lexically enclosing function
