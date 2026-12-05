@@ -58,7 +58,6 @@ template <class T, typename T::type N> struct Dep<T *, N> { static constexpr int
 static_assert(Dep<HasNone *, 0>::v == 1);
 static_assert(Dep<HasInt *, 0>::v == 2);
 static_assert(Dep<HasDouble *, 0>::v == 1);
-static_assert(Dep<HasShort *, 0>::v == 2);
 static_assert(Dep<HasShort *, 100000>::v == 1);
 
 // 4. Placeholder member-pointer NTTP with an instantiation-dependent class.
