@@ -1,9 +1,12 @@
-13:17-13:18  using-directive  'u' -> u@10:11 in=using-directive@13:1 routes=ord(::->u@10:11)
-15:10-15:17  expr  'missing' -> (unresolved) in=f@14:5 adl-ns=u@10:11 adl-cls=u::S@11:8 adl-bring=u@10:11<-u::S@11:8
-15:18-15:19  type  'S' -> u::S@11:8 in=f@14:5 udir=u@13:1
-17:26-17:27  type  'T' -> T@17:17 in=t@17:28
-17:40-17:43  expr  'dep' -> (dependent) in=g@17:24 def=0+adl
-17:44-17:45  expr  't' -> t@17:28 in=g@17:24
-17:49-17:50  nns  'T' -> T@17:17 in=g@17:24
-17:52-17:57  expr  'value' -> (dependent) q=17:49 in=g@17:24
-17:47-17:48  operator  '+' -> (dependent) in=g@17:24 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
+14:17-14:18  using-directive  'u' -> u@11:11 in=using-directive@14:1 routes=ord(::->u@11:11)
+16:10-16:17  expr  'missing' -> (unresolved) in=f@15:5 adl-ns=u@11:11 adl-cls=u::S@12:8 adl-bring=u@11:11<-u::S@12:8
+16:18-16:19  type  'S' -> u::S@12:8 in=f@15:5 udir=u@14:1 routes=ord(::,udir=u@14:1->u::S@12:8)
+18:26-18:27  type  'T' -> T@18:17 in=t@18:28
+18:40-18:43  expr  'dep' -> (dependent) in=g@18:24 def=0+adl
+18:44-18:45  expr  't' -> t@18:28 in=g@18:24
+18:49-18:50  nns  'T' -> T@18:17 in=g@18:24
+18:52-18:57  expr  'value' -> (dependent) q=18:49 in=g@18:24
+18:47-18:48  operator  '+' -> (dependent) in=g@18:24 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
+22:17-22:21  using-directive  'left' -> left@20:11 in=using-directive@22:1 routes=ord(::->left@20:11)
+23:17-23:22  using-directive  'right' -> right@21:11 in=using-directive@23:1 routes=ord(::->right@21:11)
+24:31-24:37  type  'Choice' -> left::Choice@20:25 in=ambiguous_type@24:6 udir=left@22:1 routes=incomplete

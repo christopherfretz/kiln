@@ -2706,7 +2706,7 @@ impl Sema<'_, '_> {
         self.ast.written_refs.intern_routes(names, &[], ROUTES_COMPLETE)
     }
 
-    /// Builds and interns the route set for a selected non-member function,
+    /// Builds and interns the route set for a selected non-member name,
     /// enforcing C1, C3 and fail-closed `ROUTES_COMPLETE` (spec/ast.md §18.16).
     pub(crate) fn intern_nonmember_routes(
         &mut self,
@@ -2920,7 +2920,27 @@ impl Sema<'_, '_> {
                 }
                 _ => false,
             };
-        Some((injected, self.written_udir_from_walk(key, target, name, &p)))
+        let udir = self.written_udir_from_walk(key, target, name, &p);
+        if r.qualifier.link() == QualLink::None
+            && udir.path != RefUdirPath::Absent
+            && !self.kind_of(key).is_function()
+            && self.kind_of(key) != DeclKind::FunctionTemplate
+            && self.ast.written_refs.route_set_id(id).is_none()
+        {
+            // Non-function names found through a directive already re-run
+            // their lookup to record the first path. Use that proven walk
+            // to retain the raw declarations and all directive paths.
+            let (routes, complete) = self.collect_ordinary_routes_from_walk(key, name, &p);
+            let set = self.intern_nonmember_routes(
+                RefLookup::Unqualified,
+                &[name],
+                routes,
+                complete && !self.is_ambiguous_lookup(&found),
+                Vec::new(),
+            );
+            self.ast.written_refs.set_routes(id, set);
+        }
+        Some((injected, udir))
     }
 
     /// The lookup of entry `r`'s name `name` re-run in its provenance

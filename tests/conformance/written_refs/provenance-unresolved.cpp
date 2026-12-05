@@ -6,7 +6,8 @@
 // found through the file-scope directive.
 //@ expect: compile-fail
 //@ written-refs: provenance-unresolved.refs
-//@ diag: 15:10 error "use of undeclared identifier 'missing'"
+//@ diag: 16:10 error "use of undeclared identifier 'missing'"
+//@ diag: 24:31 error "reference to 'Choice' is ambiguous"
 namespace u {
 struct S {};
 }
@@ -15,3 +16,9 @@ int f() {
   return missing(S{});
 }
 template <class T> int g(T t) { return dep(t) + T::value; }
+
+namespace left { struct Choice {}; }
+namespace right { struct Choice {}; }
+using namespace left;
+using namespace right;
+void ambiguous_type() { (void)Choice(); }

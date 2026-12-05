@@ -8,6 +8,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4536)
+
+- Written references to types and values found through using-directives record
+  the visible declaration and each verified ordinary lookup path. This includes
+  functional-cast types, type names used as qualifiers, and unscoped enumerators.
+
 ### Fixed (WP-4483)
 
 - Written-reference keys retain constrained lookup results for each concrete
