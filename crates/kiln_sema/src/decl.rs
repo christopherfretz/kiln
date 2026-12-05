@@ -6322,7 +6322,10 @@ impl Sema<'_, '_> {
         let dep_member_friend = friend && d.qualifier.is_some() && self.is_dependent_ctx(ctx);
         let mut spec = FnSpec::new();
         let block = self.in_local_scope();
-        let mut invalid_decl = false;
+        // A rejected template-id can still provide a function body to check.
+        // Its recovery declaration cannot redeclare a lookup candidate.
+        let invalid_template_id = d.invalid && d.spec_langle.is_valid() && d.spec_id.is_none();
+        let mut invalid_decl = invalid_template_id;
         match ds.storage {
             Some((StorageSpec::Static, loc)) if method && !in_class => {
                 self.error(DiagId::sema_static_out_of_class, loc);
@@ -6934,6 +6937,7 @@ impl Sema<'_, '_> {
         // `template<class T> struct X; void X();` (clang's IDNS
         // redeclaration lookup; `kind_conflict`).
         if prev.is_none()
+            && !invalid_template_id
             && !method
             && !friend
             && d.qualifier.is_none()
@@ -7078,10 +7082,7 @@ impl Sema<'_, '_> {
             let msg = self.note_prev(msg.arg(fname.clone()), o, true);
             self.emit(msg);
             invalid_redecl = true;
-        } else if !(friend_diag_emitted
-            // An invalid template-id without a selected specialization
-            // already diagnosed its lookup. Keep checking the body.
-            || d.invalid && d.spec_langle.is_valid() && d.spec_id.is_none())
+        } else if !friend_diag_emitted
             && (method && !in_class && !matches_member && !deferred_method_friend
                 || !method && !friend && d.qualifier.is_some() && prev.is_none())
         {
@@ -18035,14 +18036,16 @@ impl Sema<'_, '_> {
         self.ast.is_ambiguous_ordinary_lookup(&found).then_some(found)
     }
 
-    /// A specialization's template-id first looks up the whole name
-    /// [temp.names], including candidates of a different kind.
+    /// A specialization or explicit instantiation first looks up the whole
+    /// name in the qualifier's namespace or in the declaration's own
+    /// namespace, including candidates of a different kind.
     pub(crate) fn ambiguous_specialization_lookup(
         &self,
-        qualifier: DeclId,
+        qualifier: Option<DeclId>,
         name: Symbol,
     ) -> Option<Vec<DeclId>> {
-        let found = self.namespace_redecl_candidates(qualifier, name, LookupKind::Ordinary);
+        let scope = qualifier.unwrap_or_else(|| self.ast.redecl_context(self.ctx));
+        let found = self.namespace_redecl_candidates(scope, name, LookupKind::Ordinary);
         self.ast.is_ambiguous_ordinary_lookup(&found).then_some(found)
     }
 

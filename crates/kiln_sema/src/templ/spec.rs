@@ -320,16 +320,31 @@ impl Sema<'_, '_> {
             self.emit(d);
             TagForm::ExplicitSpec
         };
-        if (recovering || matches!(form, TagForm::Partial | TagForm::ExplicitSpec))
-            && let (Some(q), Some(name)) = (qualifier, self.ast.decls.get(tmpl).name().as_ident())
-            && let Some(found) = self.ambiguous_specialization_lookup(q, name)
+        let check_ambiguity = if qualifier.is_some() {
+            recovering
+                || matches!(
+                    form,
+                    TagForm::Partial | TagForm::ExplicitSpec | TagForm::ExplicitInst { .. }
+                )
+        } else {
+            matches!(form, TagForm::ExplicitSpec | TagForm::ExplicitInst { .. })
+        };
+        if check_ambiguity
+            && let Some(name) = self.ast.decls.get(tmpl).name().as_ident()
+            && let Some(found) = self.ambiguous_specialization_lookup(qualifier, name)
         {
-            self.diagnose_ambiguous_reference(DeclName::ident(name), &found, false, name_loc);
+            self.diagnose_ambiguous_reference(
+                DeclName::ident(name),
+                &found,
+                qualifier.is_none(),
+                name_loc,
+            );
             self.templ.cur = None;
             if use_ == TagUse::Definition {
                 // Keep the injected class name for member parsing while
                 // leaving both primary templates' lookups untouched.
-                let h = DeclHead::new(q, DeclName::ident(name), name_loc);
+                let scope = qualifier.unwrap_or_else(|| self.ast.redecl_context(self.ctx));
+                let h = DeclHead::new(scope, DeclName::ident(name), name_loc);
                 let mut h = h.flags(DeclFlags::INVALID); // ledger: born invalid
                 h.lexical = Some(self.ctx);
                 let recovery = self.builder().record(h, Self::tag_kind_of(keyword), None);

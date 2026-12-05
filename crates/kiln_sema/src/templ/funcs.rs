@@ -610,7 +610,7 @@ impl Sema<'_, '_> {
         let head = self.at_explicit_head();
         let invalid = invalid || d.function_params().is_some_and(|ps| ps.iter().any(|p| p.invalid));
         if head
-            && self.has_explicit_inst_head()
+            && (self.has_explicit_inst_head() || d.qualifier.is_none())
             && !invalid
             && d.spec_id.is_none()
             && d.op_name.is_none()
@@ -618,8 +618,15 @@ impl Sema<'_, '_> {
             && let Some((candidates, recover_function)) =
                 self.ambiguous_template_declarator_candidates(name, d.qualifier)
         {
-            self.reject_ambiguous_template_declarator(name, &candidates, recover_function, loc);
+            self.reject_ambiguous_template_declarator(
+                name,
+                &candidates,
+                recover_function,
+                d.qualifier.is_none(),
+                loc,
+            );
             self.templ.explicit_inst = None;
+            self.templ.explicit_spec = None;
             self.templ.cur = None;
             return Ok(None);
         }
@@ -1046,30 +1053,50 @@ impl Sema<'_, '_> {
                 self.discard_explicit_nttp_resolutions(explicit);
                 return None;
             }
-            // clang lists the candidates last-declared first, except
-            // conversion function templates: its `LookupDirect` walks the
-            // class's conversions in declaration order.
-            let mut e = self.diag(DiagId::sema_fn_template_spec_ambiguous, loc).arg(fname);
-            if !conv {
-                matches.reverse();
-            }
-            for m in &matches {
-                let Some((_, info)) = self.ast.spec_info(m.spec).map(|(i, s)| (i, *s)) else {
-                    continue;
-                };
-                let note = self
-                    .diag(DiagId::note_fn_template_spec_matched, self.loc_of(m.template))
-                    .arg(self.spec_name_noted(conv, m.spec, info.template, info.print_args))
-                    .arg(self.template_args_desc(info.template, info.args));
-                e = e.with_note(note);
-            }
-            self.emit(e);
+            self.diagnose_ambiguous_function_spec(
+                fname,
+                &mut matches,
+                conv,
+                explicit.is_some(),
+                loc,
+            );
             self.discard_explicit_nttp_resolutions(explicit);
             return None;
         }
         let m = matches.pop()?;
         self.commit_explicit_nttp_resolutions(explicit, m.spec);
         Some(m)
+    }
+
+    /// Diagnose the matches left after partial ordering.
+    fn diagnose_ambiguous_function_spec(
+        &self,
+        name: String,
+        matches: &mut [SpecMatch],
+        conversion: bool,
+        explicit: bool,
+        loc: Loc,
+    ) {
+        let mut error = self
+            .diag(DiagId::sema_fn_template_spec_ambiguous, loc)
+            .arg(name)
+            .arg(if explicit { "additional " } else { "" });
+        // Clang visits conversion functions and different namespaces in
+        // lookup order. Within one scope it notes later declarations first.
+        let scope = |m: &SpecMatch| self.ast.decls.get(m.template).ctx().map(|c| self.ast.first(c));
+        let first = scope(&matches[0]);
+        if !conversion && matches.iter().all(|m| scope(m) == first) {
+            matches.reverse();
+        }
+        for m in matches {
+            let Some((_, info)) = self.ast.spec_info(m.spec) else { continue };
+            let note = self
+                .diag(DiagId::note_fn_template_spec_matched, self.loc_of(m.template))
+                .arg(self.spec_name_noted(conversion, m.spec, info.template, info.print_args))
+                .arg(self.template_args_desc(info.template, info.args));
+            error = error.with_note(note);
+        }
+        self.emit(error);
     }
 
     /// The exception specification of specialization `s`, instantiated if

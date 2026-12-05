@@ -2858,7 +2858,7 @@ impl Parser<'_, '_> {
     }
 
     /// A class template-id's template, including recovery from a
-    /// qualified specialization lookup that also found a different kind.
+    /// specialization lookup that also found a different kind.
     fn class_template_id_candidate(
         &self,
         name: Symbol,
@@ -4823,6 +4823,7 @@ impl Parser<'_, '_> {
                     name,
                     &candidates,
                     recover_function,
+                    d.qualifier.is_none(),
                     loc,
                 );
                 if recover_function {
