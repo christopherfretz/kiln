@@ -291,23 +291,23 @@ impl Sema<'_, '_> {
                     let prev_def = prev_def.filter(|_| !redundant);
                     // The errors follow the attributes' warnings when the
                     // attributes are still checked (WP-1848).
-                    let mut redecl_diags = crate::subst_failed::Stash::default();
                     if compatible {
-                        // [dcl.stc]/4: one thread storage kind.
+                        let implies_inline = spec.is_constexpr()
+                            && !spec.is_inline()
+                            && !explicit_member_spec
+                            && self.implies_inline_static();
                         let n = sym_str(self, name);
-                        redecl_diags = self
-                            .capturing(|s| {
-                                if spec.is_inline() && !explicit_member_spec {
-                                    s.diagnose_inline_var_after_definition(p, &n, loc);
-                                }
-                                s.check_tls_redecl(p, spec.tls(), prev_def.is_some(), loc, &n);
-                            })
-                            .1;
+                        let (late_inline, mut redecl_diags) = self.capturing(|s| {
+                            let late_inline = (spec.is_inline() || implies_inline)
+                                && !explicit_member_spec
+                                && s.diagnose_inline_var_after_definition(p, &n, loc);
+                            // [dcl.stc]/4: one thread storage kind.
+                            s.check_tls_redecl(p, spec.tls(), prev_def.is_some(), loc, &n);
+                            late_inline
+                        });
                         if prev_def.is_none() || spec_decl {
                             self.hold_after_def(std::mem::take(&mut redecl_diags), false);
                         }
-                    }
-                    if compatible {
                         let replaced_deferred = if explicit_member_spec {
                             let r = self.act_on_explicit_member_var_spec(p, loc);
                             if r.is_none() {
@@ -319,11 +319,14 @@ impl Sema<'_, '_> {
                         };
                         if let Some(replaced_deferred) = replaced_deferred {
                             if let Some(def) = prev_def.filter(|_| !spec_decl) {
-                                let msg = self
-                                    .diag(DiagId::sema_redefinition, loc)
-                                    .arg(sym_str(self, name));
-                                let msg = self.note_prev(msg, def, true);
-                                redecl_diags.push(msg);
+                                if implies_inline && late_inline {
+                                    // The first inline declaration of a constexpr
+                                    // member gets the inline diagnostic here.
+                                    spec = spec.with_inline(true).with_inline_implied(true);
+                                } else {
+                                    let msg = self.diag(DiagId::sema_redefinition, loc).arg(n);
+                                    redecl_diags.push(self.note_prev(msg, def, true));
+                                }
                                 self.hold_after_def(std::mem::take(&mut redecl_diags), true);
                                 invalid = true;
                                 attr_prev = Some(p);

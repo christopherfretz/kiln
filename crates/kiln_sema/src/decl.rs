@@ -9136,17 +9136,17 @@ impl Sema<'_, '_> {
         true
     }
 
-    /// [dcl.inline]/6: the first inline declaration of a variable must
-    /// precede its definition. Unlike the function check, Clang diagnoses
-    /// this during merging and continues checking the redeclaration.
-    pub(crate) fn diagnose_inline_var_after_definition(&self, p: DeclId, n: &str, at: Loc) {
+    /// [dcl.inline]/6: diagnoses the first inline declaration of a variable
+    /// when it follows the definition. Clang checks this during merging
+    /// and continues checking the redeclaration.
+    pub(crate) fn diagnose_inline_var_after_definition(&self, p: DeclId, n: &str, at: Loc) -> bool {
         if self.is_c() {
-            return;
+            return false;
         }
         let mut definition = None;
         for r in self.ast.redecls_of(p) {
             if self.ast.decls.var(r).is_some_and(|v| v.spec.is_inline()) {
-                return;
+                return false;
             }
             if definition.is_none()
                 && (self.ast.is_var_definition(r) || self.own_alias_attr(r).is_some())
@@ -9154,10 +9154,10 @@ impl Sema<'_, '_> {
                 definition = Some(r);
             }
         }
-        if let Some(def) = definition {
-            let msg = self.diag(DiagId::sema_inline_decl_follows_def, at).arg(n);
-            self.emit(self.note_prev(msg, def, true));
-        }
+        let Some(def) = definition else { return false };
+        let msg = self.diag(DiagId::sema_inline_decl_follows_def, at).arg(n);
+        self.emit(self.note_prev(msg, def, true));
+        true
     }
 
     /// The previous declaration a variable redeclares when lookup finds

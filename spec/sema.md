@@ -3137,8 +3137,10 @@ instantiation unless stated.
   the same error and note (WP-4559). The merge checks earlier declarations
   for an inline specifier and notes the actual definition, including across
   intervening `extern` declarations. A second definition also gets the
-  redefinition error. See `dcl.inline/inline-variable-after-definition.cpp`
-  and `dcl.inline/inline-variable-redeclaration.cpp`.
+  redefinition error. In C++17 and later, a redeclaration of a static
+  data member that first makes it inline through `constexpr` gets the
+  inline diagnostic after a non-inline definition (WP-4579). The merge
+  also checks thread storage in that case. Tests: `dcl.inline/`.
 - **`constinit` added after initialization** ([dcl.constinit]/1,
   `Sema::constinit_added_too_late`, WP-1834): a variable redeclaration
   (namespace or block scope, `extern` or not, a static data member's
