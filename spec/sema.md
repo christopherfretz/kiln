@@ -946,6 +946,14 @@ translation unit that fails costs about what it costs clang:
   redeclaration chain. Ordinary qualified references can still use the
   name, and a definition can target an original declaration in the inline
   namespace set.
+  The same rule rejects a non-template class or enum definition or a
+  primary class template definition whose tag is reachable only through a
+  using-directive (WP-4598). Qualified type references and class template
+  specializations follow the directives. A rejected definition skips its
+  body, and an opaque enum declaration through a directive gets the
+  missing-tag diagnostic along with the qualifier diagnostic. Clang 19
+  and Clang 22 reject these definitions. GCC 16.1 can define the original
+  tag through the directive.
 - **Lookup kinds:** `Ordinary` (non-tags hide tags,
   [basic.scope.hiding]/2), `Tag`, `Nested` (the name before `::`:
   namespaces, namespace aliases and types) and `All` (a

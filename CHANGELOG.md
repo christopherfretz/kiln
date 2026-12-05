@@ -8,6 +8,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4598)
+
+- Reject a qualified class, primary class template, or enum definition
+  whose tag is reachable only through a using-directive. Ordinary
+  qualified type references can still use the tag.
+
 ### Fixed (WP-4555)
 
 - Diagnose a namespace-qualified class or enum definition when a

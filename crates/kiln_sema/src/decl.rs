@@ -11833,22 +11833,29 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// A using-declaration leaves a tag's target scope intact. A
-    /// qualified class or enum declaration needs a corresponding
+    /// A qualified class or enum declaration needs a corresponding
     /// declaration in the nominated namespace or its inline set
     /// ([class.pre]/3, [dcl.enum]/4, [basic.scope.scope]/4.1 and /7).
-    /// Returns the eligible candidates when a using-shadow was excluded.
+    /// Returns the remaining candidates after excluding a using-shadow
+    /// or a tag reachable only through a using-directive. The second
+    /// result identifies the directive case.
     fn tag_definition_using_candidates(
         &self,
         q: DeclId,
         n: Symbol,
         templ: bool,
-    ) -> Option<Vec<DeclId>> {
+    ) -> Option<(Vec<DeclId>, bool)> {
         if !matches!(self.kind_of(q), DeclKind::Namespace | DeclKind::TranslationUnit) {
             return None;
         }
         let kind = if templ { LookupKind::All } else { LookupKind::Tag };
+        let is_tag_target = |d| !templ || self.kind_of(d) == DeclKind::ClassTemplate;
         let found = self.lookup_in(q, n, kind);
+        if !found.decls.iter().copied().any(is_tag_target)
+            && self.lookup_qualified(q, n, kind).decls.into_iter().any(is_tag_target)
+        {
+            return Some((Vec::new(), true));
+        }
         if found.decls == found.found {
             return None;
         }
@@ -11856,7 +11863,7 @@ impl Sema<'_, '_> {
         let mut candidates = Vec::new();
         for (d, found) in found.decls.into_iter().zip(found.found) {
             let candidate = if templ {
-                if self.kind_of(d) != DeclKind::ClassTemplate {
+                if !is_tag_target(d) {
                     continue;
                 }
                 let Some(pattern) = self.pattern_of(d) else { continue };
@@ -11873,7 +11880,7 @@ impl Sema<'_, '_> {
                 candidates.push(candidate);
             }
         }
-        excluded.then_some(candidates)
+        excluded.then_some((candidates, false))
     }
 
     fn tag_nominable_in_namespace(&self, tag: DeclId, q: DeclId) -> bool {
@@ -11894,7 +11901,7 @@ impl Sema<'_, '_> {
     /// The declarations a tag named `n` may refer to or redeclare
     /// ([dcl.type.elab]/2-3); `templ` when it has a template head
     /// ([temp.class]: it redeclares the template's latest pattern).
-    /// `None` means a tag declaration through a using-declaration was rejected.
+    /// `None` means the qualified tag declaration has no eligible target.
     fn tag_redecl_lookup(
         &mut self,
         n: Symbol,
@@ -11920,12 +11927,14 @@ impl Sema<'_, '_> {
             let kind = if templ { LookupKind::All } else { LookupKind::Tag };
             self.note_qualified_redecl_walk(q, DeclName::ident(n), kind, nloc);
             if (use_ == TagUse::Definition || opaque_enum && use_ == TagUse::Declaration)
-                && let Some(candidates) = self.tag_definition_using_candidates(q, n, templ)
+                && let Some((candidates, through_directive)) =
+                    self.tag_definition_using_candidates(q, n, templ)
             {
                 if candidates.is_empty() {
-                    // The parser already diagnosed the qualifier on an
-                    // opaque enum declaration. Reject its binding too.
-                    if use_ == TagUse::Definition {
+                    // Clang also diagnoses the missing tag on an opaque
+                    // enum declaration reached through a directive. An
+                    // excluded using-shadow already has the qualifier error.
+                    if use_ == TagUse::Definition || through_directive {
                         self.diag_missing_qualified_tag(keyword, n, nloc, q, templ);
                     }
                     return None;
@@ -12502,8 +12511,8 @@ impl Sema<'_, '_> {
                     (nloc, friend_via),
                 )
             };
-            let rejected_using = found.is_none();
-            conflict |= rejected_using;
+            let rejected_target = found.is_none();
+            conflict |= rejected_target;
             let found = found.unwrap_or_default();
             if found.is_empty() && qualifier.is_none() && !self.c_in_proto_tag_scope() {
                 conflict = self.diagnose_tag_kind_conflict(
@@ -12650,7 +12659,7 @@ impl Sema<'_, '_> {
                     }
                 }
             } else if let Some(q) = qualifier
-                && !rejected_using
+                && !rejected_target
             {
                 let o = match use_ {
                     TagUse::Reference => self.lookup_qualified(q, n, LookupKind::Nested).decls,
@@ -12985,9 +12994,8 @@ impl Sema<'_, '_> {
     }
 
     /// True if `d`, just returned by [`Sema::act_on_tag`] for a
-    /// definition, is a redefinition whose body the parser skips
-    /// (spec/sema.md §4.4; clang neither checks its members nor declares
-    /// its enumerators).
+    /// definition, is invalid and the parser skips its body
+    /// (spec/sema.md §4.4; clang skips its members and enumerators).
     pub fn tag_body_skipped(&self, d: DeclId) -> bool {
         self.ast.decls.get(d).has(DeclFlags::INVALID)
     }

@@ -510,7 +510,7 @@ const WRITTEN_TYPE_PATTERNS_POLICY: &str = "member-pointer class types";
 const USED_MARKING: &str = "declaration use marking";
 const USED_MARKING_POLICY: &str = "2";
 const QUALIFIED_TAG_DEFINITIONS: &str = "qualified tag definitions";
-const QUALIFIED_TAG_DEFINITION_POLICY: &str = "2";
+const QUALIFIED_TAG_DEFINITION_POLICY: &str = "3";
 
 /// [`identity`] and the search list it describes.
 fn identity_and_list(
