@@ -4,8 +4,7 @@ use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
 use std::fmt;
 
-use kiln_ast::decl::{DeclFlags, DeclKind, FriendKind};
-use kiln_ast::exact_map::is_before_in_tu;
+use kiln_ast::decl::{DeclFlags, DeclKind, FriendKind, FriendTarget};
 use kiln_ast::lookup::{LookupKind, NsLookupResult};
 use kiln_ast::names::{DeclName, DeclNameKind};
 use kiln_ast::ns_lookup::{
@@ -14,6 +13,7 @@ use kiln_ast::ns_lookup::{
 };
 use kiln_ast::ns_placement::PlacementIndex;
 use kiln_ast::templates::SpecKind;
+use kiln_ast::types::ExcSpec;
 use kiln_ast::written_refs::{
     QualLink, REF_DEPENDENT, REF_INEXACT, REF_UNRESOLVED, REF_WOULD_BE_DEPENDENT, ROUTES_AMBIGUOUS,
     RefLookup, RefRole, RouteKind, RouteState, WrittenRef, WrittenRefId,
@@ -27,6 +27,9 @@ use kiln_source::{FileId, Loc, SourceManager, Span};
 
 use crate::placement::{is_live, placement_admissible, precedes_line_splice, source_instances};
 
+mod position;
+use position::{Positions, contains};
+
 /// The finished unit and proposed namespace edits for exact-site spelling
 /// queries. All declaration, reference and location IDs belong to this unit.
 pub struct RequalSession<'a, 'c> {
@@ -38,6 +41,8 @@ pub struct RequalSession<'a, 'c> {
     original: OnceCell<Result<NamespaceLookupAt<'a, 'static>, NsViewError>>,
     edited: OnceCell<Result<NamespaceLookupAt<'a, 'c>, NsViewError>>,
     qualifier_successors: OnceCell<Vec<Option<WrittenRefId>>>,
+    qualified_declarator_ids: OnceCell<Positions<DeclId>>,
+    qualified_friend_suffixes: OnceCell<Positions<FriendSuffix>>,
     boundary_tokens: RefCell<HashMap<Loc, Vec<Token>>>,
 }
 
@@ -68,6 +73,8 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             original: OnceCell::new(),
             edited: OnceCell::new(),
             qualifier_successors: OnceCell::new(),
+            qualified_declarator_ids: OnceCell::new(),
+            qualified_friend_suffixes: OnceCell::new(),
             boundary_tokens: RefCell::new(HashMap::new()),
         }
     }
@@ -349,7 +356,7 @@ fn check_row_spelling(
     if !unchanged && let Some(reason) = tag_hazard(lookup, row.range.lo)? {
         return Err(reason);
     }
-    let enclosing = written_context(session, id, row, original.start);
+    let (enclosing, friend_lexical) = written_context(session, id, row, original.start);
     let edit_at = lookup.edit_site(original.start, enclosing).map_err(|_| R::NoEvidence)?;
     if rooted != original.rooted {
         check_root_boundary(session, original.start, edit_at, rooted)?;
@@ -383,10 +390,10 @@ fn check_row_spelling(
     if found_set(session.ast, lookup, kind, &after.found).as_ref() != Some(&original_set) {
         return Err(R::QualifierUnstable);
     }
-    check_friend_parameter(
+    check_friend_suffix(
         session,
         lookup,
-        row,
+        friend_lexical,
         &original,
         (&qualifier, rooted),
         kind,
@@ -440,37 +447,30 @@ fn check_target_namespace(
     Ok(())
 }
 
-fn check_friend_parameter(
+fn check_friend_suffix(
     session: &RequalSession<'_, '_>,
     edited: &NamespaceLookupAt<'_, '_>,
-    row: &WrittenRef,
+    lexical: Option<DeclId>,
     original: &WrittenName,
     (qualifier, rooted): (&[Symbol], bool),
     kind: LookupKind,
     expected: &[(DeclId, DeclId)],
 ) -> Result<(), RequalReason> {
+    let Some(lexical) = lexical else { return Ok(()) };
     let ast = session.ast;
-    let Some(param) = row.enclosing.filter(|&d| ast.decls.get(d).kind() == DeclKind::ParmVar)
-    else {
-        return Ok(());
-    };
-    let Some(function) = ast.decls.get(param).ctx() else { return Ok(()) };
-    if ast.decls.get(function).misc().friend() == FriendKind::None
-        || !ast.decl_extents.rows_of(function).any(|extent| extent.qual.is_valid())
-    {
-        return Ok(());
-    }
-    // GCC checks these names in the nominated scope, while Clang can
-    // resolve them in the befriending class. Require the written binding
-    // in both contexts before and after the edit.
-    let lexical = ast.decls.lexical_ctx(function).ok_or(RequalReason::NoEvidence)?;
+    // For a qualified friend, Clang can look up parts of the suffix
+    // from the befriending class. A rooted spelling already starts
+    // from the same namespace in both contexts.
     let name = DeclName::ident(original.terminal);
     for (lookup, parts, root) in [
         (session.original_lookup()?, original.qualifier.as_slice(), original.rooted),
         (edited, qualifier, rooted),
     ] {
+        if root {
+            continue;
+        }
         let result = lookup
-            .lookup(original.start, lexical, parts, root, name, kind)
+            .lookup(original.start, lexical, parts, false, name, kind)
             .map_err(|_| RequalReason::NoEvidence)?
             .and_then(|found| found_set(ast, lookup, kind, &found.found));
         if result.as_deref() != Some(expected) {
@@ -680,39 +680,146 @@ fn written_context(
     id: WrittenRefId,
     row: &WrittenRef,
     start: Loc,
-) -> DeclId {
+) -> (DeclId, Option<DeclId>) {
     let ast = session.ast;
     let enclosing = row.enclosing.unwrap_or(ast.tu);
     let decl = ast.decls.get(enclosing);
-    let kind = decl.kind();
     let declared_name = matches!(row.role, RefRole::SpecTarget | RefRole::Redecl)
         && ast.written_refs.declared(id) == Some(enclosing);
-    let in_lexical_prefix = || {
-        kind != DeclKind::Namespace
-            && ast.decl_extents.rows_of(enclosing).any(|extent| {
-                if !extent.qual.is_valid()
-                    || !(session.sm.expansion_loc(extent.full.lo) == start
-                        || is_before_in_tu(session.sm, extent.full.lo, start))
-                {
-                    return false;
-                }
-                // The enum-base is part of the head. A named template-id
-                // stays in lexical scope through its argument list.
-                let boundary = if kind == DeclKind::Enum {
-                    if extent.body.is_valid() { extent.body.lo } else { extent.own.hi }
-                } else if decl.name().kind() == DeclNameKind::Conversion {
-                    // The type that follows `operator` is already in declarator scope.
-                    extent.name.lo
-                } else {
-                    extent.name.hi
-                };
-                is_before_in_tu(session.sm, start, boundary)
-            })
-    };
-    if declared_name || in_lexical_prefix() {
-        return ast.decls.lexical_ctx(enclosing).unwrap_or(enclosing);
+    if declared_name || in_lexical_prefix(session, enclosing, start) {
+        return (ast.decls.lexical_ctx(enclosing).unwrap_or(enclosing), None);
     }
-    enclosing
+    if let Some(suffix) = friend_suffix_at(session, start) {
+        // A parameter provides the function's scope plus parameter shadow
+        // evidence. The Friend node itself stays in the befriending class.
+        let scope = if decl.kind() == DeclKind::ParmVar && decl.ctx() == Some(suffix.target) {
+            enclosing
+        } else {
+            suffix.target
+        };
+        let terminal = ast.written_refs.get(session.written_terminal(id));
+        let needs_lexical = suffix.namespace_target
+            || suffix.exception.is_some_and(|range| contains(session.sm, range, terminal.range.lo));
+        return (scope, suffix.lexical.filter(|_| needs_lexical));
+    }
+    // Operator template arguments of a member specialization can retain
+    // the class as their holder. The declaration's name span still
+    // identifies the written declarator-id that contains the argument.
+    if !decl.kind().is_function() && decl.kind() != DeclKind::ParmVar {
+        let ids = session.qualified_declarator_ids.get_or_init(|| {
+            Positions::new(
+                session.sm,
+                ast.decl_extents.iter().filter_map(|(d, extent)| {
+                    let name = ast.decls.get(d).name();
+                    (extent.qual.is_valid()
+                        && name.kind() != DeclNameKind::Conversion
+                        && ast.decls.get(d).kind() != DeclKind::Namespace)
+                        .then_some((extent.name, d))
+                }),
+            )
+        });
+        if let Some((_, owner)) = ids.at(session.sm, start).find(|&(_, owner)| {
+            ast.decls.get(owner).ctx().is_some_and(|ctx| {
+                ast.first(ctx) == ast.first(enclosing)
+                    || ast
+                        .instantiated_from(ctx)
+                        .is_some_and(|pat| ast.first(pat) == ast.first(enclosing))
+                    || ast.spec_info(ctx).is_some_and(|(_, spec)| {
+                        ast.described_template(enclosing) == Some(spec.template)
+                    })
+            })
+        }) {
+            return (ast.decls.lexical_ctx(owner).unwrap_or(enclosing), None);
+        }
+    }
+    (enclosing, None)
+}
+
+fn in_lexical_prefix(session: &RequalSession<'_, '_>, d: DeclId, at: Loc) -> bool {
+    let decl = session.ast.decls.get(d);
+    decl.kind() != DeclKind::Namespace
+        && session.ast.decl_extents.rows_of(d).any(|extent| {
+            if !extent.qual.is_valid() {
+                return false;
+            }
+            let boundary = if decl.kind() == DeclKind::Enum {
+                if extent.body.is_valid() { extent.body.lo } else { extent.own.hi }
+            } else if decl.name().kind() == DeclNameKind::Conversion {
+                extent.name.lo
+            } else {
+                extent.name.hi
+            };
+            contains(session.sm, Span::new(extent.full.lo, boundary), at)
+        })
+}
+
+#[derive(Clone, Copy)]
+struct FriendSuffix {
+    target: DeclId,
+    lexical: Option<DeclId>,
+    namespace_target: bool,
+    exception: Option<Span>,
+}
+
+fn friend_suffix_at(session: &RequalSession<'_, '_>, at: Loc) -> Option<FriendSuffix> {
+    let ast = session.ast;
+    let positions = session.qualified_friend_suffixes.get_or_init(|| {
+        Positions::new(
+            session.sm,
+            ast.decl_extents.iter().filter_map(|(owner, extent)| {
+                if !extent.qual.is_valid() {
+                    return None;
+                }
+                let decl = ast.decls.get(owner);
+                let (target, lexical) = if decl.kind() == DeclKind::Friend {
+                    let FriendTarget::Decl(d) = ast.decls.friend_target(owner) else { return None };
+                    (ast.template_info(d).and_then(|info| info.pattern).unwrap_or(d), decl.ctx())
+                } else if decl.kind().is_function() && decl.misc().friend() != FriendKind::None {
+                    (owner, ast.decls.lexical_ctx(owner))
+                } else {
+                    return None;
+                };
+                let target_context = ast.redecl_context(ast.decls.get(target).ctx()?);
+                let namespace = matches!(
+                    ast.decls.get(target_context).kind(),
+                    DeclKind::Namespace | DeclKind::TranslationUnit
+                );
+                let range = Span::new(extent.name.hi, extent.own.hi);
+                let exception = if namespace {
+                    None
+                } else {
+                    friend_exception_operand(session, owner, target, range)
+                };
+                Some((
+                    range,
+                    FriendSuffix { target, lexical, namespace_target: namespace, exception },
+                ))
+            }),
+        )
+    });
+    positions.at(session.sm, at).next().map(|(_, suffix)| suffix)
+}
+
+fn friend_exception_operand(
+    session: &RequalSession<'_, '_>,
+    owner: DeclId,
+    target: DeclId,
+    suffix: Span,
+) -> Option<Span> {
+    let ast = session.ast;
+    // Clang's late-parsed exception specifier uses the befriending
+    // context even when the rest of the suffix names a class member.
+    ast.decls
+        .written_decl_type(owner)
+        .into_iter()
+        .chain(ast.decls.get(target).ty())
+        .filter_map(|ty| ast.types.proto_of(ast.types.desugar_top(ty).ty()))
+        .find_map(|proto| {
+            let ExcSpec::NoexceptExpr { expr, .. } = ast.types.exc_spec(proto) else { return None };
+            let end = session.sm.expansion_loc(ast.end_loc(expr));
+            contains(session.sm, suffix, end)
+                .then(|| Span::new(ast.begin_loc(expr), end.with_offset(1)))
+        })
 }
 
 fn lookup_kind(

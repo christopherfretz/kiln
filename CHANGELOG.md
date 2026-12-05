@@ -11,8 +11,8 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 ### Fixed (WP-4447)
 
 - Use the written scope for qualifier edits in declared template
-  arguments and enum bases. Check names in qualified friend parameters
-  in both the nominated and lexical scopes.
+  arguments and enum bases. Check relative names in namespace-qualified
+  friend suffixes in both the nominated and lexical scopes.
 
 ### Fixed (WP-4435)
 

@@ -489,6 +489,83 @@ fn friend_parameters_must_bind_in_both_scopes() {
 }
 
 #[test]
+fn qualified_friend_suffixes_need_a_common_lookup() {
+    let src = concat!(
+        "namespace N { namespace Y { constexpr bool b = true; using X = int; ",
+        "template<class> concept C = true; }\n",
+        "  void q() noexcept(Y::b); auto r() -> Y::X;\n",
+        "  template<class T> void tq() noexcept(Y::b);\n",
+        "  template<class T> void tr() requires Y::C<T>;\n",
+        "  struct S { void m(Y::X) noexcept(Y::b); }; }\n",
+        "namespace M { namespace Y { constexpr bool b = false; using X = long; ",
+        "template<class> concept C = false; }\n",
+        "  struct B {\n",
+        "    friend void N::q() noexcept(N::Y::b);\n",
+        "    friend auto N::r() -> N::Y::X;\n",
+        "    template<class T> friend void N::tq() noexcept(N::Y::b);\n",
+        "    template<class T> friend void N::tr() requires N::Y::C<T>;\n",
+        "    friend void N::S::m(N::Y::X) noexcept(N::Y::b); }; }\n",
+    );
+    parse(src, |fe, _, _| {
+        let session =
+            RequalSession::new(fe.ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+        let tu = NsRef::Real(fe.ast.tu);
+        for (at, _) in src.match_indices("N::Y::") {
+            let member_param = src[at..].starts_with("N::Y::X) noexcept");
+            let expected =
+                if member_param { Ok(vec![]) } else { Err(RequalReason::QualifierUnstable) };
+            let id = row(fe, at + 3, RefRole::Nns);
+            assert_eq!(respell_admissible(&session, id, 0, tu, false), Ok(vec![]), "{at}");
+            assert_eq!(respell_admissible(&session, id, 1, tu, false), expected, "{at}");
+        }
+    });
+}
+
+#[test]
+fn rooted_friend_suffix_does_not_use_the_class_lookup() {
+    let src = concat!(
+        "namespace N { namespace Y { using X = int; } void g(Y::X); }\n",
+        "namespace Y = ::N::Y;\n",
+        "namespace M { struct B { struct N {}; friend void ::N::g(::N::Y::X); }; }\n",
+        "void local() { struct B { struct N {}; friend void ::N::g(::N::Y::X); }; }\n",
+    );
+    parse(src, |fe, _, _| {
+        let session =
+            RequalSession::new(fe.ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+        let tu = NsRef::Real(fe.ast.tu);
+        for (at, _) in src.match_indices("::N::Y::X") {
+            let id = row(fe, at + 8, RefRole::Type);
+            assert_eq!(respell_admissible(&session, id, 1, tu, true), Ok(vec![]));
+        }
+    });
+}
+
+#[test]
+fn operator_template_arguments_use_their_written_declarator() {
+    let src = concat!(
+        "namespace Y { struct X {}; }\n",
+        "namespace N { namespace Y { struct X {}; }\n",
+        "  template<class T> struct C { template<class U> bool operator()(U) { return true; } ",
+        "template<class U> bool operator<(U) { return true; } }; }\n",
+        "template<> template<> bool N::C<int>::operator()<N::Y::X>(N::Y::X) { return false; }\n",
+        "template<> template<> bool N::C<int>::operator< <N::Y::X>(N::Y::X) { return false; }\n",
+    );
+    parse(src, |fe, _, _| {
+        let session =
+            RequalSession::new(fe.ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+        let tu = NsRef::Real(fe.ast.tu);
+        for (at, _) in src.match_indices("N::Y::X>") {
+            let id = row(fe, at + 3, RefRole::Nns);
+            assert_eq!(respell_admissible(&session, id, 0, tu, false), Ok(vec![]));
+            assert_eq!(
+                respell_admissible(&session, id, 1, tu, false),
+                Err(RequalReason::QualifierUnstable)
+            );
+        }
+    });
+}
+
+#[test]
 fn leading_type_can_be_written_in_an_include() {
     let scratch = Scratch::new();
     scratch.write("leading.h", "N::Y::X\n");
