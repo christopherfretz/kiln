@@ -437,11 +437,14 @@ impl Sema<'_, '_> {
     /// keeps, as clang, a no-op functional cast to the written type `T`
     /// over the conversion, so an instantiation of a pattern holding it
     /// converts to `T` again (not to the enclosing initialization's type).
+    /// A typed braced `std::initializer_list` keeps the same explicit cast
+    /// around its semantic backing-array initialization (WP-4581).
     fn finish_list_construct(&mut self, x: ExprId, ty: QualType, loc: Loc, rbrace: Loc) -> ExprId {
-        let elided = self.ast.exprs.get(x).kind() == ExprKind::ImplicitCastExpr
-            && self.ast.types.as_record(ty).is_some();
+        let kind = self.ast.exprs.get(x).kind();
+        let explicit_cast = kind == ExprKind::CXXStdInitializerListExpr
+            || kind == ExprKind::ImplicitCastExpr && self.ast.types.as_record(ty).is_some();
         let x = self.maybe_bind_temporary(x);
-        if !elided {
+        if !explicit_cast {
             return x;
         }
         self.builder().functional_cast(

@@ -8,6 +8,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4581)
+
+- Keep the written type of a braced `std::initializer_list` expression
+  in dependent Itanium ABI mangling. Older PCH snapshots replay to recover
+  that expression form.
+
 ### Added (WP-4544)
 
 - Expose `kiln_abi::call_spelling_uses_dependent_lookup` and classify the

@@ -3569,6 +3569,11 @@ needed later). Values of non-constant-context folding (`try_fold`) are
   there; every walk of it (dump, instantiation, the PCH body writer's
   expression memo) handles a shared node.
   Outside templates no `DesignatedInitExpr` is built.
+- A typed braced `std::initializer_list<T>{...}` has a no-op
+  `CXXFunctionalCastExpr` to the written type above its
+  `CXXStdInitializerListExpr`. The latter refers to the backing array.
+  Substitution rebuilds the cast and list from the array's written
+  clauses. Dependent mangling uses the cast's type (WP-4581).
 - `ParenExpr` is kept (it changes `decltype` and [temp.over.link]).
 - No `CXXRewrittenBinaryOperator` syntactic form
   beyond its one child (the semantic call), no `TypoExpr` (typo correction

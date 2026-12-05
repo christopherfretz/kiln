@@ -512,7 +512,7 @@ const USED_MARKING_POLICY: &str = "2";
 
 /// The producer's policy for initializer lists in stored type profiles.
 const INIT_LIST_PROFILES: &str = "initializer list profiles";
-const INIT_LIST_PROFILES_POLICY: &str = "2";
+const INIT_LIST_PROFILES_POLICY: &str = "3";
 
 /// [`identity`] and the search list it describes.
 fn identity_and_list(
