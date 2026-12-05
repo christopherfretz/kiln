@@ -56,8 +56,12 @@ pub fn respell_out_of_line_in_place(
     }
     let definition = refs.declared(id).ok_or(R::DeclaratorId)?;
     let decl = ast.decls.get(definition);
-    if !matches!(decl.kind(), DeclKind::Function | DeclKind::Var)
-        || !decl.misc().is_definition()
+    let is_definition = match decl.kind() {
+        DeclKind::Function => decl.misc().is_definition(),
+        DeclKind::Var => ast.is_var_definition(definition),
+        _ => false,
+    };
+    if !is_definition
         || ast.spec_info(definition).is_some()
         || ast.described_template(definition).is_some()
         || decl.misc().friend() != FriendKind::None

@@ -2758,9 +2758,11 @@ using-directive.
 Only the selected opening name tokens and the written declarator-id
 need editable file text. Directives and macro expansions in an opening's
 body, including an unrelated reopening, do not invoke the cut-and-paste
-rules. This query uses the declaration identities and types in the unit.
-Other edits, including any references in the signature and the
-function body, have their own checks.
+rules. The query uses the unit's declaration identities and types to
+certify the definition's declarator-id. Check references in the signature
+and body and uses elsewhere separately, including argument-dependent
+lookup from retained associated namespaces and uses through the old
+namespace path.
 
 The query checks preprocessing at the real edit offset in the unique
 live file instance. A component to be written that is an active macro

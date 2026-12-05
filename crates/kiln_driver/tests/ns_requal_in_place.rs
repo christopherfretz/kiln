@@ -145,6 +145,43 @@ fn namespace_definition_keeps_position_with_a_retained_reopening() {
 }
 
 #[test]
+fn in_place_qualification_accepts_out_of_line_variable_definitions() {
+    let header = "namespace legacy::detail {}\nusing namespace legacy;\n";
+    for compat in ["19", "22"] {
+        for declarator in ["legacy::detail::v", "detail::v"] {
+            let source = format!(
+                "#include \"lookup.h\"\nnamespace legacy::detail {{ extern int v; }}\nint {declarator} = 3;\n"
+            );
+            Sources::new(header, &source).check(compat, |fe| {
+                let ast = fe.ast;
+                let session = RequalSession::new(
+                    ast,
+                    fe.sm,
+                    fe.pp.record().unwrap(),
+                    &NsCounterfactual::NONE,
+                );
+                let chosen = opening(fe, "main.cpp", "detail");
+                let new_root = ast.symbols().intern("acme");
+                assert_eq!(
+                    respell_out_of_line_in_place(
+                        &session,
+                        row(fe, &source, declarator),
+                        &[chosen],
+                        new_root,
+                    ),
+                    Ok(vec![new_root, ast.symbols().intern("detail")]),
+                    "{compat}, {declarator}"
+                );
+            });
+            let edited = source
+                .replacen("namespace legacy::detail", "namespace acme::detail", 1)
+                .replace(declarator, "::acme::detail::v");
+            Sources::new(header, &edited).check(compat, |_| {});
+        }
+    }
+}
+
+#[test]
 fn in_place_qualification_checks_the_entire_overload_set_at_the_definition() {
     let using = "using namespace legacy; using namespace detail;\n";
     let overload = "struct Retained {}; Retained &operator+=(Retained &, int);";
