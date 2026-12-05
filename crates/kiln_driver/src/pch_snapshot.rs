@@ -516,6 +516,10 @@ const USED_MARKING_POLICY: &str = "2";
 const PARTIAL_NTTP_TYPES: &str = "partial specialization parameter types";
 const PARTIAL_NTTP_TYPES_POLICY: &str = "1";
 
+/// Whether function template ordering checks the type deduced for a fixed array bound.
+const ARRAY_BOUND_ORDERING: &str = "constant array bound partial ordering";
+const ARRAY_BOUND_ORDERING_POLICY: &str = "1";
+
 /// [`identity`] and the search list it describes.
 fn identity_and_list(
     args: &Args,
@@ -531,6 +535,7 @@ fn identity_and_list(
     add(WRITTEN_TYPE_PATTERNS, WRITTEN_TYPE_PATTERNS_POLICY.to_owned());
     add(USED_MARKING, USED_MARKING_POLICY.to_owned());
     add(PARTIAL_NTTP_TYPES, PARTIAL_NTTP_TYPES_POLICY.to_owned());
+    add(ARRAY_BOUND_ORDERING, ARRAY_BOUND_ORDERING_POLICY.to_owned());
     add("kiln build", format!("kiln {} {}", bmi::KILN_VERSION, bmi::kiln_sha()));
     // The job's working directory (spec/driver.md "Working directory").
     add(WORKING_DIRECTORY, args.work_dir.current().unwrap_or_default().display().to_string());
@@ -1058,6 +1063,12 @@ fn snapshot_head(
     if component(&id, PARTIAL_NTTP_TYPES) != Some(PARTIAL_NTTP_TYPES_POLICY) {
         return Err((
             Refusal::configuration("partial specialization parameter types differ"),
+            false,
+        ));
+    }
+    if component(&id, ARRAY_BOUND_ORDERING) != Some(ARRAY_BOUND_ORDERING_POLICY) {
+        return Err((
+            Refusal::configuration("constant array bound partial ordering differs"),
             false,
         ));
     }

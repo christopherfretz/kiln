@@ -4,8 +4,10 @@
 
 use std::cmp::Ordering;
 
+use kiln_ast::consts::Scalar;
 use kiln_ast::decl::{DeclFlags, DeclKind, Defaulted};
-use kiln_ast::types::Quals;
+use kiln_ast::ids::ArgListId;
+use kiln_ast::types::{ArgView, Quals, TemplateArg};
 use kiln_diag::{Diag, DiagId};
 
 use super::{BadKind, Candidate, CandidateFailure, CandidateKind, Ics, OverloadCandidateSet};
@@ -39,7 +41,7 @@ impl Sema<'_, '_> {
     /// "function", "constructor (the implicit copy constructor)", ...
     /// `oper_fn`: a non-member operator candidate, whose first operand
     /// is its first argument.
-    pub(crate) fn ovl_kind_str(&self, c: &Candidate, oper_fn: bool) -> String {
+    pub(crate) fn ovl_kind_str(&mut self, c: &Candidate, oper_fn: bool) -> String {
         let f = c.func();
         let implicit = self.ast.decls.get(f).has(DeclFlags::IMPLICIT);
         let base = match c.kind {
@@ -87,7 +89,7 @@ impl Sema<'_, '_> {
     /// specialization was formed (CWG1391), as was one made
     /// non-dependent by the explicit template arguments, so that note
     /// names the template.
-    fn spec_desc(&self, c: &Candidate, oper_fn: bool) -> Option<String> {
+    fn spec_desc(&mut self, c: &Candidate, oper_fn: bool) -> Option<String> {
         let f = c.func();
         if !self.is_function_spec(f) {
             return None;
@@ -125,7 +127,58 @@ impl Sema<'_, '_> {
         // `TemplateArgumentList` is the canonical builder's), whatever
         // sugar the deduction or the explicit arguments carried: `f<s::pl>`
         // is noted `[with T = s::plain]` (WP-373).
-        Some(self.deduced_args_desc(tmpl, self.ast.types.canonical_args(args)))
+        let args = self.ast.types.canonical_args(args);
+        let args =
+            if self.clang_compat >= 22 { self.candidate_note_args(tmpl, args) } else { args };
+        Some(self.deduced_args_desc(tmpl, args))
+    }
+
+    /// Show a `size_t`-backed deduced bound in the type of the parameter
+    /// it initialized. This adjusts the bindings printed in the note.
+    fn candidate_note_args(&mut self, tmpl: kiln_ast::DeclId, args: ArgListId) -> ArgListId {
+        let depth = self.template_param_depth(tmpl);
+        let size_ty = self.size_type();
+        let mut list = self.ast.types.args(args).to_vec();
+        let mut changed = false;
+        for (i, p) in self.template_params(tmpl).into_iter().take(list.len()).enumerate() {
+            if let Some(index) = self.direct_nttp_type_param(p, depth)
+                && let Some(ArgView::Type(target)) = list.get(index).map(TemplateArg::view)
+                && !self.ast.types.same_type(size_ty, target)
+                && self.ast.types.is_integral(target)
+            {
+                let arg = list[i];
+                list[i] = match arg.view() {
+                    ArgView::Pack(pack) => {
+                        let mut elements = self.ast.types.args(pack).to_vec();
+                        for value in &mut elements {
+                            *value = self.candidate_note_bound(*value, size_ty, target);
+                        }
+                        TemplateArg::pack(self.ast.types.arg_list(&elements))
+                    }
+                    _ => self.candidate_note_bound(arg, size_ty, target),
+                };
+                changed |= list[i] != arg;
+            }
+        }
+        if changed { self.ast.types.arg_list(&list) } else { args }
+    }
+
+    fn candidate_note_bound(
+        &mut self,
+        arg: TemplateArg,
+        size_ty: kiln_ast::QualType,
+        target: kiln_ast::QualType,
+    ) -> TemplateArg {
+        if let ArgView::Value { ty, value } = arg.view()
+            && self.ast.types.same_type(ty, size_ty)
+            && let Some(Scalar::Int { bits, .. }) = self.ast.consts.scalar(value)
+            && let Some(value) = bits.to_u128().and_then(|n| i128::try_from(n).ok())
+            && self.int_fits(target, value)
+        {
+            TemplateArg::value(target, self.int_const(target, value))
+        } else {
+            arg
+        }
     }
 
     /// The detail of candidate `c`'s bad conversion (`slot` in its
