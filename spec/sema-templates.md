@@ -3597,8 +3597,9 @@ reports a dropped statement, part or declaration lookup.
   (a template parameter at depth `< max_depth`, an enclosing templated
   class or its injected-class-name, a member of an enclosing class, an
   `UnresolvedLookupExpr` qualifier at every compat level, a non-typedef
-  `Elaborated` qualifier — or at `clang_compat < 22`, also a typedef/alias
-  qualifier — or any of these inside a lambda's captures, template head,
+  `Elaborated` qualifier, a qualified inherited lookup through a class
+  with a dependent base (WP-4553) — or at `clang_compat < 22`, also a
+  typedef/alias qualifier — or any of these inside a lambda's captures, template head,
   template parameter defaults, call-operator signature, or body) makes
   the friend a template of its own: no earlier declaration is looked up,
   so `template<class Self, class U = T> requires
@@ -3632,8 +3633,9 @@ reports a dropped statement, part or declaration lookup.
   level (`constraints_name_enclosing`, via the read-only AST walk
   `expr_names_enclosing` / `type_names_enclosing` / `nns_names_enclosing` /
   `lambda_names_enclosing`; an alias or the injected-class-name of the
-  enclosing template counts, a static data member or member class does
-  not, as clang's `FriendConstraintsDependOnEnclosingTemplate`) as
+  enclosing template counts, as does a qualified inherited lookup through
+  a class with a dependent base, following clang's
+  `FriendConstraintsDependOnEnclosingTemplate`) as
   `friend declaration with a constraint that depends on an enclosing template parameter must
   be a definition` (`err_friend_decl_with_enclosing_temp_constraint_must_be_def`).
   Both are at the declaration's start after its template head (the first
