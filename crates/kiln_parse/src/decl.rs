@@ -448,6 +448,15 @@ impl Parser<'_, '_> {
 
     // -- namespaces, linkage, using, static_assert ----------------------------------------
 
+    /// Whether the tokens at `i` begin a namespace definition or alias.
+    pub(crate) fn namespace_decl_starts_at(&self, i: usize) -> bool {
+        match self.kw_of(self.tok_at(i)) {
+            Some(Kw::Namespace) => true,
+            Some(Kw::Inline) => self.kw_of(self.tok_at(i + 1)) == Some(Kw::Namespace),
+            _ => false,
+        }
+    }
+
     /// `[inline] namespace [A::B::]N { ... }` ([namespace.def]).
     fn parse_namespace(&mut self) {
         let begin = self.ext_begin();
@@ -459,7 +468,7 @@ impl Parser<'_, '_> {
         let mut attrs = Vec::new();
         let attrs_start = self.loc();
         if let Some((name, prefix_attr)) = self.parse_namespace_prefix_attrs(&mut attrs) {
-            let d = self.parse_namespace_alias_definition(name, prefix_attr);
+            let d = self.parse_namespace_alias_definition(name, prefix_attr, inline_loc);
             self.ext_finish_one(d, begin);
             return;
         }
@@ -578,10 +587,14 @@ impl Parser<'_, '_> {
         &mut self,
         name: Symbol,
         prefix_attr: Option<Loc>,
+        inline_loc: Option<Loc>,
     ) -> Option<DeclId> {
         let nl = self.bump().span.lo;
         let name_span = Span::new(nl, self.prev_end());
         self.parse_namespace_alias_attrs(prefix_attr);
+        if let Some(at) = inline_loc {
+            self.s.error(DiagId::parse_inline_namespace_alias, at);
+        }
         if self.expect(Punct::Equal).is_none() {
             self.skip_unsupported_declaration();
             return None;

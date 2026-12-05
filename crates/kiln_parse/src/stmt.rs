@@ -194,7 +194,21 @@ impl Parser<'_, '_> {
             let amark = self.s.ast.clause_extents.attr_mark();
             let start = self.loc();
             let mut attrs = Vec::new();
+            let held = self.s.hold_unknown_attrs();
+            let mark = self.s.held_attr_diag_mark();
             self.parse_attributes(&mut attrs);
+            let prohibit =
+                self.at_kw(Kw::StaticAssert) || self.namespace_decl_starts_at(self.pos());
+            if prohibit {
+                self.s.discard_held_attr_diags_from(mark);
+            }
+            self.s.release_unknown_attrs(held);
+            if prohibit {
+                // The declaration diagnoses the specifier-seq at its first
+                // token, even when parsing retained no attribute nodes.
+                self.stmt_attrs_loc = Some(start);
+                return self.parse_statement_after_attrs();
+            }
             let amark_end = self.s.ast.clause_extents.attr_mark();
             // Statement attributes are applied once the statement is
             // parsed (clang's `ProcessStmtAttributes`); `[[assume]]`,
@@ -336,13 +350,15 @@ impl Parser<'_, '_> {
     /// For a definition, diagnose at the `{` and skip the body
     /// ([namespace.def.general]/2). If `{` is missing, parsing resumes there.
     fn block_scope_namespace(&mut self, lead_loc: Option<Loc>) -> Option<StmtId> {
-        let loc = self.bump().span.lo;
+        self.prohibit_attrs_at(lead_loc);
+        let begin = self.loc();
+        let inline_loc = self.eat_kw(Kw::Inline);
+        self.bump();
         let mut attrs = Vec::new();
         if let Some((name, prefix_attr)) = self.parse_namespace_prefix_attrs(&mut attrs) {
-            self.prohibit_attrs_at(lead_loc);
-            let d = self.parse_namespace_alias_definition(name, prefix_attr)?;
-            self.ext_finish(&[d], lead_loc.unwrap_or(loc));
-            let s = self.s.act_on_decl_stmt(&[d], loc);
+            let d = self.parse_namespace_alias_definition(name, prefix_attr, inline_loc)?;
+            self.ext_finish(&[d], lead_loc.unwrap_or(begin));
+            let s = self.s.act_on_decl_stmt(&[d], begin);
             self.record_stmt_end(s, self.prev_semi());
             return Some(s);
         }
@@ -547,7 +563,8 @@ impl Parser<'_, '_> {
 
     fn parse_statement_after_attrs_inner(&mut self) -> Option<StmtId> {
         let lead_attrs = std::mem::take(&mut self.stmt_attrs);
-        let lead_loc = self.stmt_attrs_loc.take().filter(|_| !lead_attrs.is_empty());
+        let attrs_start = self.stmt_attrs_loc.take();
+        let lead_loc = attrs_start.filter(|_| !lead_attrs.is_empty());
         let in_stmt_expr = std::mem::take(&mut self.in_stmt_expr);
         let loc = self.loc();
         // A block declaration starts at its attributes (spec/ast.md
@@ -584,8 +601,8 @@ impl Parser<'_, '_> {
                 // [dcl.pre]/5: static_assert, a consteval block (P3289R1), an
                 // alias or a namespace alias definition takes no attributes.
                 Kw::StaticAssert => {
-                    self.prohibit_attrs_at(lead_loc);
-                    self.ext_lead = Some(ext_lead);
+                    self.prohibit_attrs_at(attrs_start);
+                    self.ext_lead = Some(attrs_start.unwrap_or(loc));
                     let d = self.parse_static_assert()?;
                     let s = self.s.act_on_decl_stmt(&[d], loc);
                     self.record_stmt_end(s, self.prev_semi());
@@ -596,7 +613,9 @@ impl Parser<'_, '_> {
                     return Some(self.parse_consteval_block_stmt(lead_loc, loc));
                 }
                 Kw::Using => return self.parse_block_using(&lead_attrs, lead_loc, ext_lead, loc),
-                Kw::Namespace => return self.block_scope_namespace(lead_loc),
+                Kw::Namespace | Kw::Inline if self.namespace_decl_starts_at(self.pos()) => {
+                    return self.block_scope_namespace(attrs_start);
+                }
                 Kw::Template if self.kw_of(self.peek(1)) == Some(Kw::For) => {
                     return self.parse_expansion_stmt();
                 }
