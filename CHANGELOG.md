@@ -11,9 +11,10 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 ### Fixed (WP-4512)
 
 - Require full declarator-id evidence for namespace qualifier edits
-  on redeclaration and specialization prefixes. Refuse edits that change
-  a class definition's nominated namespace or rely on unrooted lookup
-  in a nested opening through an omitted inline namespace.
+  on redeclaration and specialization prefixes, including member and
+  operator declarators. Refuse edits that change a class or enum
+  definition's nominated namespace or rely on unrooted lookup inside
+  a namespace reopening through an omitted inline parent.
 
 ### Added (WP-3872)
 

@@ -2254,7 +2254,10 @@ fn generated_declarator_scope_matrix() {
                         .ast
                         .written_refs
                         .iter()
-                        .find_map(|(id, r)| (r.range.lo == loc).then_some(id))
+                        .find_map(|(id, r)| {
+                            (r.range.lo == loc || fe.ast.written_refs.tilde(id) == Some(loc))
+                                .then_some(id)
+                        })
                         .unwrap_or_else(|| panic!("missing row in {label} at {offset}\n{src}"));
                     respell_admissible(
                         &session,
@@ -2263,6 +2266,9 @@ fn generated_declarator_scope_matrix() {
                         NsRef::Real(target),
                         rooted,
                     )
+                    .map(|path| {
+                        path.into_iter().map(|s| s.as_str(fe.ast.symbols()).to_owned()).collect()
+                    })
                 })
                 .collect::<Vec<_>>()
         };
@@ -2300,21 +2306,102 @@ fn generated_declarator_scope_matrix() {
     assert!(disagreed.is_empty(), "prefix and terminal disagreed: {disagreed:#?}");
 }
 
-fn check_matrix_refusal(label: &str, edited: &[Result<Vec<Symbol>, RequalReason>]) {
+fn check_matrix_refusal(label: &str, edited: &[Result<Vec<String>, RequalReason>]) {
     match label {
-        "wp4512/member-definition-prefix" => {
-            assert_eq!(edited, [Err(RequalReason::NoEvidence), Err(RequalReason::NoEvidence)]);
+        "wp4512/member-definition-prefix"
+        | "wp4512/member-conversion-prefix"
+        | "wp4512/member-template-prefix"
+        | "wp4512/member-class-template-prefix"
+        | "wp4512/member-definition-prefix-unroot"
+        | "wp4512/member-ctor-prefix"
+        | "wp4512/member-dtor-prefix"
+        | "wp4512/member-friend-prefix"
+        | "wp4512/member-class-definition-prefix" => {
+            assert_eq!(edited, [Ok(vec!["N".to_owned()]), Ok(vec!["N".to_owned()])], "{label}");
         }
-        "wp4512/operator-definition-prefix" => assert_eq!(
-            edited,
-            [Err(RequalReason::UnsupportedForm), Err(RequalReason::UnsupportedForm)]
-        ),
+        "wp4512/operator-definition-prefix"
+        | "wp4512/literal-operator-prefix"
+        | "wp4512/member-definition-prefix-root"
+        | "wp4512/member-definition-prefix-remove"
+        | "wp4512/member-operator-prefix"
+        | "wp4512/nested-member-prefix"
+        | "wp4512/static-member-prefix" => assert_eq!(edited, [Ok(vec![]), Ok(vec![])], "{label}"),
+        "wp4512/operator-definition-prefix-unroot" | "wp4512/enum-own-namespace" => {
+            assert_eq!(edited, [Ok(vec!["N".to_owned()])], "{label}");
+        }
+        "wp4512/member-operator-prefix-glues" => {
+            assert_eq!(
+                edited,
+                [Err(RequalReason::QualifierGlues), Err(RequalReason::QualifierGlues)]
+            );
+        }
+        "wp4512/member-class-root-disallowed" => {
+            assert_eq!(
+                edited,
+                [Err(RequalReason::GccPortability), Err(RequalReason::GccPortability)]
+            );
+        }
+        "wp4512/member-definition-different-class"
+        | "wp4512/operator-definition-different-namespace" => {
+            assert!(edited.iter().all(Result::is_err), "{label}: {edited:?}");
+        }
+        "wp4512/scoped-enum-inline-parent"
+        | "wp4512/unscoped-enum-inline-parent"
+        | "wp4512/global-enum-inline-parent"
+        | "wp4512/enum-first-inline-parent"
+        | "wp4512/enum-second-inline-parent"
+        | "wp4512/enum-inline-parent-in-nested-opening" => {
+            assert_eq!(edited, [Err(RequalReason::QualifierUnstable)], "{label}");
+        }
         "wp4512/reopen-through-inline" | "wp4512/reopen-within-outer" => {
             assert_eq!(edited, [Err(RequalReason::NoEvidence)]);
+        }
+        "wp4512/nonmember-friend-removes-qualification" => {
+            assert_eq!(edited, [Err(RequalReason::QualifierUnstable)]);
+        }
+        "wp4512/friend-template-inline-parent" | "wp4512/friend-template-rooted-inline-parent" => {
+            assert_eq!(edited, [Err(RequalReason::GccPortability)]);
         }
         "wp4512/reopen-direct-child" => assert_eq!(edited, [Ok(vec![])]),
         _ => {}
     }
+}
+
+#[test]
+fn member_declarator_checks_its_first_class_at_either_suffix() {
+    let src = concat!(
+        "namespace N { struct A; struct A { struct B { void f(); }; }; }\n",
+        "void N::A::B::f() {}\n",
+    );
+    parse(src, |fe, _, _| {
+        let ast = fe.ast;
+        let start = src.find("N::A").unwrap();
+        let a = row(fe, start + "N::".len(), RefRole::Nns);
+        let b = row(fe, start + "N::A::".len(), RefRole::Nns);
+        let f = row(fe, start + "N::A::B::".len(), RefRole::Redecl);
+        let tu = NsRef::Real(ast.tu);
+        let session =
+            RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+        let n = NsRef::Real(ns(ast, &["N"]));
+        for id in [a, b, f] {
+            assert_eq!(respell_admissible(&session, id, 0, tu, true), Ok(vec![]));
+            assert_eq!(
+                respell_admissible(&session, id, 2, n, true),
+                Err(RequalReason::UnsupportedForm)
+            );
+        }
+
+        let class = ast.written_refs.get(a).entity.unwrap();
+        let def = ast.definition(class).unwrap();
+        let cf = NsCounterfactual { remove: &[(n, def)], ..NsCounterfactual::NONE };
+        let session = RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &cf);
+        for id in [a, b, f] {
+            assert_eq!(
+                respell_admissible(&session, id, 0, tu, true),
+                Err(RequalReason::NoEvidence)
+            );
+        }
+    });
 }
 
 #[test]
