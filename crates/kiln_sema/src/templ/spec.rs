@@ -242,7 +242,9 @@ impl Sema<'_, '_> {
     /// after `[extern] template` ([temp.explicit]), else a reference to
     /// the specialization. Returns the declared record (`None` for a
     /// dependent reference) and the elaborated type. `Err` after a
-    /// diagnostic (a definition's body is then skipped).
+    /// diagnostic (a definition's body is then skipped). `recovering`
+    /// means the parser chose `tmpl` from an ambiguous lookup to parse
+    /// the template-id; that lookup is diagnosed before binding a type.
     #[allow(clippy::result_unit_err, reason = "`Err` means already diagnosed")]
     #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
     #[allow(clippy::too_many_arguments, reason = "parsed class template-id tag parts")]
@@ -257,6 +259,7 @@ impl Sema<'_, '_> {
         (l_angle, r_angle): (Loc, Loc),
         kw_loc: Loc,
         arg_refs: (u32, u32),
+        recovering: bool,
     ) -> Result<(Option<DeclId>, QualType), ()> {
         let qualifier = qual.map(|q| q.ctx);
         let qual_nns = qual.map(|q| q.nns);
@@ -317,15 +320,11 @@ impl Sema<'_, '_> {
             self.emit(d);
             TagForm::ExplicitSpec
         };
-        if matches!(form, TagForm::Partial | TagForm::ExplicitSpec)
+        if (recovering || matches!(form, TagForm::Partial | TagForm::ExplicitSpec))
             && let (Some(q), Some(name)) = (qualifier, self.ast.decls.get(tmpl).name().as_ident())
-            && self.diagnose_ambiguous_namespace_redecl(
-                q,
-                name,
-                Some(DeclKind::ClassTemplate),
-                name_loc,
-            )
+            && let Some(found) = self.ambiguous_specialization_lookup(q, name)
         {
+            self.diagnose_ambiguous_reference(DeclName::ident(name), &found, false, name_loc);
             self.templ.cur = None;
             if use_ == TagUse::Definition {
                 // Keep the injected class name for member parsing while

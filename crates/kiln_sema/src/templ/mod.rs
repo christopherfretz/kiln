@@ -2718,19 +2718,51 @@ impl Sema<'_, '_> {
             .or_else(|| self.inherited_defaults.get(&p).copied())
     }
 
+    /// The template to use to parse a qualified specialization when
+    /// ordinary classification recovered with a candidate of another kind.
+    pub fn ambiguous_specialization_candidate(
+        &self,
+        name: Symbol,
+        qualifier: Option<DeclId>,
+        kind: DeclKind,
+    ) -> Option<DeclId> {
+        let q = qualifier?;
+        if self.has_explicit_inst_head()
+            || !(self.has_pending_head() || self.has_explicit_spec_head())
+        {
+            return None;
+        }
+        self.ambiguous_qualified_specialization_candidate(q, name, kind)
+    }
+
+    /// A candidate of the requested kind in an ambiguous qualified lookup.
+    /// An explicit-specialization lookahead can query this before it starts
+    /// the specialization head.
+    pub fn ambiguous_qualified_specialization_candidate(
+        &self,
+        qualifier: DeclId,
+        name: Symbol,
+        kind: DeclKind,
+    ) -> Option<DeclId> {
+        self.ambiguous_specialization_lookup(qualifier, name)?
+            .into_iter()
+            .find(|&d| self.kind_of(d) == kind)
+    }
+
     /// Discard a variable template specialization when its namespace
-    /// qualification finds competing primary templates (WP-4543).
+    /// qualification finds competing declarations.
     pub fn reject_ambiguous_variable_template_specialization(
         &mut self,
-        tmpl: DeclId,
+        name: Symbol,
         qualifier: Option<DeclId>,
         loc: Loc,
     ) -> bool {
-        if self.kind_of(tmpl) == DeclKind::VarTemplate
-            && !self.has_explicit_inst_head()
-            && let (Some(q), Some(name)) = (qualifier, self.ast.decls.get(tmpl).name().as_ident())
-            && self.diagnose_ambiguous_namespace_redecl(q, name, Some(DeclKind::VarTemplate), loc)
+        if !self.has_explicit_inst_head()
+            && let Some(q) = qualifier
+            && let Some(found) = self.ambiguous_specialization_lookup(q, name)
+            && found.iter().any(|&d| self.kind_of(d) == DeclKind::VarTemplate)
         {
+            self.diagnose_ambiguous_reference(DeclName::ident(name), &found, false, loc);
             self.templ.arg_locs.clear();
             self.discard_spec_headers();
             return true;

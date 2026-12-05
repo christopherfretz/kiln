@@ -509,6 +509,8 @@ const WRITTEN_TYPE_PATTERNS_POLICY: &str = "member-pointer class types";
 /// The producer's policy for the USED bits already stored in the AST.
 const USED_MARKING: &str = "declaration use marking";
 const USED_MARKING_POLICY: &str = "2";
+const MIXED_TEMPLATE_LOOKUP: &str = "mixed-kind qualified template lookup";
+const MIXED_TEMPLATE_LOOKUP_POLICY: &str = "1";
 
 /// [`identity`] and the search list it describes.
 fn identity_and_list(
@@ -524,6 +526,7 @@ fn identity_and_list(
     add(CLOSURE_NUMBERING, CLOSURE_NUMBERING_POLICY.to_owned());
     add(WRITTEN_TYPE_PATTERNS, WRITTEN_TYPE_PATTERNS_POLICY.to_owned());
     add(USED_MARKING, USED_MARKING_POLICY.to_owned());
+    add(MIXED_TEMPLATE_LOOKUP, MIXED_TEMPLATE_LOOKUP_POLICY.to_owned());
     add("kiln build", format!("kiln {} {}", bmi::KILN_VERSION, bmi::kiln_sha()));
     // The job's working directory (spec/driver.md "Working directory").
     add(WORKING_DIRECTORY, args.work_dir.current().unwrap_or_default().display().to_string());
@@ -1047,6 +1050,12 @@ fn snapshot_head(
     }
     if component(&id, USED_MARKING) != Some(USED_MARKING_POLICY) {
         return Err((Refusal::configuration("declaration use marking differs"), false));
+    }
+    if component(&id, MIXED_TEMPLATE_LOOKUP) != Some(MIXED_TEMPLATE_LOOKUP_POLICY) {
+        return Err((
+            Refusal::configuration("mixed-kind qualified template lookup differs"),
+            false,
+        ));
     }
     let lookups: kiln_pp::LookupLog = r.get().map_err(decode)?;
     // WP-1396: a damaged log is a section that cannot be read (`-v`

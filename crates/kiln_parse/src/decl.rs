@@ -2857,6 +2857,31 @@ impl Parser<'_, '_> {
         }
     }
 
+    /// A class template-id's template, including recovery from a
+    /// qualified specialization lookup that also found a different kind.
+    fn class_template_id_candidate(
+        &self,
+        name: Symbol,
+        qualifier: Option<DeclId>,
+        recover_specialization: bool,
+    ) -> Option<(DeclId, bool)> {
+        use kiln_ast::decl::DeclKind;
+        if let NameClass::TypeTemplate(t) = self.s.classify_name(name, qualifier)
+            && self.s.ast.decls.get(t).kind() == DeclKind::ClassTemplate
+        {
+            Some((t, false))
+        } else if recover_specialization {
+            let t = self.s.ambiguous_specialization_candidate(
+                name,
+                qualifier,
+                DeclKind::ClassTemplate,
+            )?;
+            Some((t, true))
+        } else {
+            None
+        }
+    }
+
     /// The class-key or `enum` (with its `class`/`struct`) at `k`: the tag
     /// keyword and the enum's `EnumData` scoped flags.
     fn parse_tag_key(&mut self, ds: &mut DeclSpec, k: Kw) -> (TagKeyword, u32, Loc) {
@@ -3140,8 +3165,12 @@ impl Parser<'_, '_> {
             && !qual_failed
             && self.at(Punct::Less)
             && let Some((n, nloc)) = name
-            && let NameClass::TypeTemplate(t) = self.s.classify_name(n, qualifier)
-            && self.s.ast.decls.get(t).kind() == kiln_ast::decl::DeclKind::ClassTemplate
+            && let Some((t, recovering)) = self.class_template_id_candidate(
+                n,
+                qualifier,
+                ds.friend.is_none()
+                    && matches!(ctx, DeclaratorContext::File | DeclaratorContext::Member),
+            )
         {
             if ds.friend.is_some() {
                 ds.friend_type_via = self.s.friend_type_name_via(n, qualifier, t);
@@ -3150,7 +3179,15 @@ impl Parser<'_, '_> {
             self.tag_link = link;
             self.tag_mark = qmark;
             self.parse_class_template_id_tag(
-                ds, keyword, t, qual, nloc, kw_loc, &attrs, tag_amark, ctx,
+                ds,
+                keyword,
+                (t, recovering),
+                qual,
+                nloc,
+                kw_loc,
+                &attrs,
+                tag_amark,
+                ctx,
             );
             return;
         }
@@ -3169,7 +3206,15 @@ impl Parser<'_, '_> {
             self.tag_link = link;
             self.tag_mark = qmark;
             self.parse_class_template_id_tag(
-                ds, keyword, t, None, nloc, kw_loc, &attrs, tag_amark, ctx,
+                ds,
+                keyword,
+                (t, false),
+                None,
+                nloc,
+                kw_loc,
+                &attrs,
+                tag_amark,
+                ctx,
             );
             return;
         }
@@ -3548,7 +3593,7 @@ impl Parser<'_, '_> {
         &mut self,
         ds: &mut DeclSpec,
         keyword: TagKeyword,
-        tmpl: DeclId,
+        (tmpl, recovering): (DeclId, bool),
         qual: Option<kiln_sema::using::Qualifier>,
         name_loc: Loc,
         kw_loc: Loc,
@@ -3605,6 +3650,7 @@ impl Parser<'_, '_> {
             (l_angle, r_angle),
             kw_loc,
             (arg_lo, arg_hi),
+            recovering,
         );
         let instantiation =
             explicit_instantiation.then(|| self.s.take_explicit_inst_named()).flatten();
@@ -4736,7 +4782,16 @@ impl Parser<'_, '_> {
                 d.dropped = true;
                 return;
             }
-            _ => return,
+            _ => {
+                let Some(t) = self.s.ambiguous_specialization_candidate(
+                    name,
+                    d.qualifier,
+                    kiln_ast::decl::DeclKind::VarTemplate,
+                ) else {
+                    return;
+                };
+                t
+            }
         };
         let arg_lo = self.s.written_ref_len();
         let Some((args, l, r)) = self.parse_template_arg_list() else {
@@ -4748,7 +4803,9 @@ impl Parser<'_, '_> {
         // non-identifier name): `template int v<char>(1);` is a function
         // declarator with a bad parameter clause, as in clang.
         d.direct_init = false;
-        if self.s.reject_ambiguous_variable_template_specialization(t, d.qualifier, loc) {
+        if !d.friend
+            && self.s.reject_ambiguous_variable_template_specialization(name, d.qualifier, loc)
+        {
             d.dropped = true;
             return;
         }

@@ -1278,7 +1278,7 @@ impl Sema<'_, '_> {
     /// True when namespace `child` (primary) is nested inside `ancestor`
     /// (primary) solely through inline namespaces (matching
     /// [`Ast::add_using_directive`]).
-    fn is_inline_descendant(&self, child: DeclId, ancestor: DeclId) -> bool {
+    pub(crate) fn is_inline_descendant(&self, child: DeclId, ancestor: DeclId) -> bool {
         let mut cur = self.ast.first(child);
         let target = self.ast.first(ancestor);
         for _ in 0..64 {
