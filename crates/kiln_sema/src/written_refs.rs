@@ -1467,8 +1467,8 @@ impl Sema<'_, '_> {
     }
 
     /// Differential verifier checks 1–3 for substitution-key completeness
-    /// accounts (WP-4245 §7.1): independently recomputes every committed key's
-    /// account from committed tables only and checks all invariants.
+    /// accounts (WP-4245 §7.1): recomputes each committed account and checks
+    /// partial-match misses whose owner is identifiable in the ordinary table.
     #[allow(
         clippy::too_many_lines,
         reason = "independent differential verifier for substitution-key accounts"
@@ -1593,7 +1593,7 @@ impl Sema<'_, '_> {
                 cur_ctx = self.ast.decls.get(c).ctx();
             }
 
-            // Check 1 & 3: every stored `outer_bound` entry has a live `specs()`
+            // Checks 1 and 3: every stored `outer_bound` entry has a live `specs()`
             // row whose `spec` is an enclosing specialization of `key.template`.
             let mut outer: HashSet<WrittenRefId> = HashSet::new();
             for o in wr.subst_outer_bound(id) {
@@ -1677,6 +1677,35 @@ impl Sema<'_, '_> {
                         unlinked
                     ),
                 );
+            }
+        }
+        self.verify_partial_match_miss_consistency();
+    }
+
+    /// Check 3: when every key of a written partial is complete, its own
+    /// match misses must be absent. The fallback for an unkeyed match names
+    /// the written partial at its template-id. A miss from another owner can
+    /// share a location in the partial's region, and a carriage gap can leave
+    /// a real miss for an omitted key.
+    fn verify_partial_match_miss_consistency(&self) {
+        use kiln_ast::written_refs::SubstKind;
+        let wr = &self.ast.written_refs;
+        if wr.spec_misses().is_empty() || !wr.subst_keys_complete() {
+            return;
+        }
+        let mut all_complete = FxHashMap::<DeclId, bool>::default();
+        for (id, key) in wr.subst_keys().filter(|(_, key)| key.kind == SubstKind::PartialMatch) {
+            let decl = wr.subst_region_decl(&self.ast, id);
+            let complete = key.unaccounted() == Some(0);
+            all_complete.entry(decl).and_modify(|all| *all &= complete).or_insert(complete);
+        }
+        for miss in wr.spec_misses() {
+            if all_complete.get(&miss.spec) == Some(&true)
+                && miss.at == self.ast.decls.get(miss.spec).loc()
+            {
+                let msg =
+                    format!("partial {} has complete keys and a match miss", miss.spec.index());
+                self.diag(DiagId::drv_verify_written_refs, miss.at).arg(msg).emit(self.diags);
             }
         }
     }

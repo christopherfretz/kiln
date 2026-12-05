@@ -6704,6 +6704,104 @@ fn misses_are_local_to_the_substitution_key() {
     assert_eq!(refs.subst_rows(other_id).len(), 2);
 }
 
+/// WP-4470 ([temp.arg.general], [temp.spec.partial.match]): a default's
+/// keyed miss does not replace its ordinary specialization miss.
+#[test]
+fn default_argument_key_keeps_the_specialization_miss() {
+    use kiln_ast::written_refs::SubstKind;
+
+    let src = include_str!(
+        "../../../tests/conformance/written_refs/subst-default-member-pointer-miss.cpp"
+    );
+    for keys in [false, true] {
+        let opts = ParseOptions {
+            written_refs: true,
+            written_ref_keys: keys,
+            verify_written_refs: true,
+            ..ParseOptions::default()
+        };
+        with_ast_options(src, &opts, 0, |ast, sm| {
+            let refs = &ast.written_refs;
+            let [miss] = refs.spec_misses() else {
+                panic!("one ordinary miss: {:?}", refs.spec_misses())
+            };
+            assert_eq!(line_col(sm, miss.at), (9, 29));
+            assert_eq!(line_col(sm, ast.decls.get(miss.spec).loc()), (9, 57));
+            if keys {
+                let [(id, default), (_, partial)] = refs.subst_keys().collect::<Vec<_>>()[..]
+                else {
+                    panic!("the default and its enclosing partial match");
+                };
+                assert_eq!(default.kind, SubstKind::DefaultArg);
+                assert_eq!(refs.subst_misses(id), 1);
+                assert_eq!(partial.kind, SubstKind::PartialMatch);
+                assert_eq!(partial.unaccounted(), Some(0));
+            }
+        });
+    }
+    let (off, _, _) = run_keys(src, false);
+    let (on, _, _) = run_keys(src, true);
+    let ordinary: Vec<_> =
+        on.lines().filter(|l| !l.starts_with("keys ") && !l.contains(" key=")).collect();
+    assert_eq!(ordinary, off.lines().collect::<Vec<_>>());
+}
+
+/// WP-4470, spec/ast.md §18.14.11 check 3: establish ownership by the
+/// partial's template-id anchor, and allow a miss retained across a key gap.
+#[test]
+fn verifier_cross_checks_only_identifiable_partial_match_misses() {
+    use kiln_ast::written_refs::{SpecMiss, Unrecorded};
+    use kiln_lex::Std;
+    use kiln_parse::parse_prefix;
+    use kiln_pp::{PpOptions, Preprocessor};
+
+    let src = include_str!(
+        "../../../tests/conformance/written_refs/subst-partial-dependent-template-qualifier.cpp"
+    );
+    for (match_miss, gap, errors) in [(false, false, 0), (true, false, 1), (true, true, 0)] {
+        let sm = SourceManager::new();
+        let interner = Arc::new(Interner::new());
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let target = Target::for_arch(Arch::X86_64);
+        let opts =
+            ParseOptions { written_refs: true, written_ref_keys: true, ..ParseOptions::default() };
+        let file = sm.add_virtual("def.h", src.to_owned()).expect("location space");
+        let mut pp_opts = PpOptions::new(Std::Cxx20);
+        pp_opts.parser_pragmas = true;
+        pp_opts.main_is_header = true;
+        let mut pp = Preprocessor::new(&sm, &engine, &interner, pp_opts);
+        pp.enter_main_file(file);
+        let mut prefix = parse_prefix(
+            pp,
+            Arc::clone(&interner),
+            &engine,
+            target,
+            &opts,
+            ConstexprLimits::default(),
+        );
+        prefix.ready.expect("prefix at rest");
+        let ast = &mut prefix.sema.ast;
+        let refs = &mut ast.written_refs;
+        let [(id, key)] = refs.subst_keys().collect::<Vec<_>>()[..] else {
+            panic!("one partial match")
+        };
+        let partial = key.template;
+        assert_eq!(key.unaccounted(), Some(0));
+        let miss = if match_miss {
+            SpecMiss { spec: partial, at: ast.decls.get(partial).loc() }
+        } else {
+            let entry = refs.subst_rows(id)[0].entry;
+            SpecMiss { spec: ast.tu, at: refs.get(entry).range.lo }
+        };
+        refs.note_spec_miss(miss);
+        if gap {
+            refs.note_unrecorded_keys(Unrecorded::PrefixKeys { files: 1 });
+        }
+        prefix.sema.report_written_ref_faults();
+        assert_eq!(engine.error_count(), errors, "match_miss={match_miss}, gap={gap}");
+    }
+}
+
 /// A member's leading return type is rebuilt in the current instantiation
 /// before its declaration is complete. The later concrete substitution
 /// still records the names of that return type.
