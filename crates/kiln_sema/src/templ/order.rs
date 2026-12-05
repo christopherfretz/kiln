@@ -1844,10 +1844,11 @@ impl Sema<'_, '_> {
         ok && !failed
     }
 
-    /// A fixed array bound, vector length, or `_BitInt` width supplies the
-    /// type of a directly typed NTTP if its type parameter has no other
-    /// deduction. Clang 22 checks that conversion can reproduce the fixed
-    /// bound after deduction. Clang 19 accepts the deduction without that check.
+    /// A fixed array bound, vector length, `_BitInt` width, or address space
+    /// supplies the type of a directly typed NTTP if its type parameter has no
+    /// other deduction. Clang 22 checks that conversion can reproduce the
+    /// fixed bound after deduction. Clang 19 accepts the deduction without
+    /// that check.
     fn ordering_fixed_bounds_match(&self, params: &[DeclId], d: &mut DeducedArgs) -> bool {
         let types = &self.ast.types;
         for bound in d.deferred_nttp_bounds.as_deref().unwrap_or_default() {
