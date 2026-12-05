@@ -545,7 +545,12 @@ pub static EXPR_ROLES: [ExprRoles; ExprKind::IntegerPackExpr as usize + 1] = {
             E,
             EL,
             Z,
-            &[bit("MEMBER_SYNTAX", 4), bit("ADL", 5), bit("ASSUME_IGNORED", 6)],
+            &[
+                bit("MEMBER_SYNTAX", 4),
+                bit("ADL", 5),
+                bit("ASSUME_IGNORED", 6),
+                bit("DEPENDENT_CALLEE_LOOKUP", 7),
+            ],
         ),
         ex(X::CXXMemberCallExpr, E, EL, Z, &[]),
         ex(X::CXXOperatorCallExpr, E, EL, en("names::OverloadedOperator", 44), &[bit("ADL", 5)]),
