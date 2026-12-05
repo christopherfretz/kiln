@@ -323,8 +323,8 @@ anonymous class (`$_N`). See abi.md §8.9.
 When a function template specialization instantiates its
 *noexcept-specifier*, it numbers the closures in the function's own
 context before its body. At Clang compatibility 22 a closure rebuilt
-while checking a requires-expression's requirement has no mangling
-number; it leaves the enclosing function or lambda's sequence for its
+while checking a requires-expression's requirement in a deferred
+noexcept-specifier has no mangling number; it leaves the enclosing function or lambda's sequence for its
 other closures (WP-4503). Clang compatibility 19 numbers the requirement
 closures in their semantic context. A lambda's own *noexcept-specifier* shares
 the call operator's numbers with the same rule. Until the call operator
@@ -646,8 +646,9 @@ is set for every closure. `kiln_sema::lambda::owner`:
   checking a requirement takes the pattern closure's written owner
   (WP-4478). This also applies inside lambda bodies in the specifier.
   Each rebuilt closure is appended to the pattern's requires-expression
-  body member list. The semantic context still gives its ABI numbering
-  context.
+  body member list. At Clang compatibility 19 the semantic context gives
+  its ABI numbering context; at Clang compatibility 22 it has no mangling
+  number (WP-4503).
 - **PCH and modules.** The cold map is snapshot state; module images
   carry it in the lambda record's `owner` word (spec/modules.md), so an
   importer sees the exporter's owners; a closure whose owner the image

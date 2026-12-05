@@ -3787,7 +3787,9 @@ call again. Tests: `tests/conformance/expr.const/default-arg-immediate-per-use*.
   noexcept-specifier retains the pattern closure's written owner, including
   within lambda bodies in the specifier (WP-4478). Its lexical context is
   the pattern's requires-expression body, whose member list includes each
-  rebuilt closure. Its semantic context supplies the ABI numbering.
+  rebuilt closure. At Clang compatibility 19 its semantic context supplies
+  the ABI numbering; at Clang compatibility 22 it has no mangling number
+  (WP-4503).
   Stored in the cold map `ColdDeclData::closure_owner` (own `MemRow`
   "closure_owner"), keyed by the closure record, only where the owner
   differs from the closure's semantic context (`closure_owner_default`,

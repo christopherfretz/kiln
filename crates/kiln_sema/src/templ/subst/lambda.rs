@@ -38,7 +38,8 @@ impl Substituter<'_, '_, '_> {
 
     /// The lexical context of a closure built while checking a requirement
     /// in a deferred noexcept-specifier, including through enclosing
-    /// lambda bodies. The semantic contexts still determine ABI numbering.
+    /// lambda bodies. At Clang compatibility 19 the semantic contexts
+    /// determine ABI numbering; at 22 these closures are unnumbered (WP-4503).
     /// The requirement body holds the source when checking leaves only a
     /// satisfaction value.
     fn exception_requirement_context(&self) -> Option<kiln_ast::DeclId> {

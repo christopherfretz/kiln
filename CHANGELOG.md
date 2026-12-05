@@ -78,6 +78,13 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   exception specification with their lexical requires-expression body,
   including inside nested lambdas. Preserve Itanium lambda numbering.
 
+### Fixed (WP-4503)
+
+- At the default Clang 22 compatibility, closures rebuilt while checking a
+  requirement in a deferred noexcept-specifier are no longer numbered, so
+  later closures match Clang 22 symbols. Clang 19 compatibility is
+  unchanged.
+
 ### Fixed (WP-4405)
 
 - Match Clang's lambda numbering in class-template enumerator initializers,
