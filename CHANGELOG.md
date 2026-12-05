@@ -8,6 +8,13 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4553)
+
+- Classify constrained friends that name inherited members through a class
+  with a dependent base like Clang 22. Inherited type aliases in the
+  constraint now keep separate friends for each class instantiation,
+  preventing false redefinition errors and preserving their mangled names.
+
 ### Added (WP-4516, WP-4517)
 
 - The driver exposes `used_but_undefined` and

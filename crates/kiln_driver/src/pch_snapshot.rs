@@ -512,7 +512,7 @@ const USED_MARKING_POLICY: &str = "2";
 
 /// The producer's classification of already-instantiated constrained friends.
 const MEMBER_LIKE_FRIENDS: &str = "member-like constrained friends";
-const MEMBER_LIKE_FRIEND_POLICY: &str = "1";
+const MEMBER_LIKE_FRIEND_POLICY: &str = "2";
 
 /// [`identity`] and the search list it describes.
 fn identity_and_list(
@@ -1054,6 +1054,11 @@ fn snapshot_head(
     }
     if component(&id, USED_MARKING) != Some(USED_MARKING_POLICY) {
         return Err((Refusal::configuration("declaration use marking differs"), false));
+    }
+    if args.predef.clang_compat.major() >= 22
+        && component(&id, MEMBER_LIKE_FRIENDS) != Some(MEMBER_LIKE_FRIEND_POLICY)
+    {
+        return Err((Refusal::configuration("member-like constrained friends differ"), false));
     }
     let lookups: kiln_pp::LookupLog = r.get().map_err(decode)?;
     // WP-1396: a damaged log is a section that cannot be read (`-v`

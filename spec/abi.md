@@ -1928,6 +1928,8 @@ clang 19's mangling of C++20 constraints (cxx-abi #24, #47), checked by
     at `-fclang-compat=19` it has none (`_ZNF2g2IiEEiT_P1AIiEQ1CIS0_E`).
     Clang 22 also counts a qualified inherited member in the constraint
     when lookup crosses an enclosing class with a dependent base (WP-4553).
+    This includes a type alias reached via the injected-class-name or a
+    `Self` alias to the enclosing class.
     A direct member or a member introduced by a using-declaration retains
     its resolved lookup.
     Constrained only in its template-head, its specializations stay

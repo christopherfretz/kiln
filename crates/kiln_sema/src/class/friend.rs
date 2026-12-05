@@ -344,11 +344,16 @@ impl Sema<'_, '_> {
                     || self.type_names_enclosing(injected, max_depth, enc, lvl)
             }
             TypeView::Elaborated { nns, named, .. } => {
-                let typedef_named =
-                    matches!(t.view(named.ty()), TypeView::Typedef { .. } | TypeView::Using { .. });
                 nns.is_some_and(|n| {
-                    (self.clang_compat < 22 || !typedef_named)
-                        && self.nns_names_enclosing(n, max_depth, enc, lvl)
+                    let count_qualifier = match t.view(named.ty()) {
+                        TypeView::Typedef { decl, .. } | TypeView::Using { shadow: decl, .. }
+                            if self.clang_compat >= 22 =>
+                        {
+                            self.constraint_ref_through_dependent_base(n, decl, enc)
+                        }
+                        _ => true,
+                    };
+                    count_qualifier && self.nns_names_enclosing(n, max_depth, enc, lvl)
                 }) || self.type_names_enclosing(named, max_depth, enc, lvl)
             }
             TypeView::Typedef { underlying, .. } | TypeView::Using { underlying, .. } => {

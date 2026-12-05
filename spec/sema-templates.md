@@ -3598,9 +3598,10 @@ reports a dropped statement, part or declaration lookup.
   class or its injected-class-name, a member of an enclosing class, an
   `UnresolvedLookupExpr` qualifier at every compat level, a non-typedef
   `Elaborated` qualifier, a qualified inherited lookup through a class
-  with a dependent base (WP-4553) — or at `clang_compat < 22`, also a
-  typedef/alias qualifier — or any of these inside a lambda's captures, template head,
-  template parameter defaults, call-operator signature, or body) makes
+  with a dependent base, including inherited type aliases (WP-4553), or
+  at `clang_compat < 22` a typedef/alias qualifier, or any of these inside
+  a lambda's captures, template head, template parameter defaults,
+  call-operator signature, or body) makes
   the friend a template of its own: no earlier declaration is looked up,
   so `template<class Self, class U = T> requires
   is_same_v<remove_cvref_t<Self>, W> friend U get(Self&&)` defined in
