@@ -1275,6 +1275,10 @@ impl Sema<'_, '_> {
             f.diag = Some(diag);
             return Err(f);
         }
+        let r = self.deduce_bound_types(params, &mut d);
+        if r != Tdk::Success {
+            return Err(DeductionFailure::new(r, d));
+        }
         stat_step!("defaults");
         // §6.1 step 3: defaults, then completeness.
         let mut defaulted = false;

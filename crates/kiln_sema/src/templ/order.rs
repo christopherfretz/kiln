@@ -166,8 +166,8 @@ impl Sema<'_, '_> {
         }
         let params: Vec<DeclId> =
             if ok { self.ast.lists.iter::<DeclId>(list.params).collect() } else { Vec::new() };
-        if ok && d.first_undeduced().is_some() && self.std >= kiln_lex::Std::Cxx17 {
-            self.deduce_partial_array_bound_types(&params, &mut d);
+        if ok && d.first_undeduced().is_some() {
+            ok = self.deduce_bound_types(&params, &mut d) == Tdk::Success;
         }
         ok &= d.first_undeduced().is_none();
         if ok {
@@ -247,7 +247,7 @@ impl Sema<'_, '_> {
         deduced: ArgListId,
         key: Option<crate::written_keys::KeyScopeId>,
     ) -> ArgListId {
-        if d.deferred_nttp_bounds.as_deref().unwrap_or_default().iter().any(|b| b.array) {
+        if d.deferred_nttp_bounds.as_ref().is_some_and(|bounds| !bounds.is_empty()) {
             let converted = self.ast.types.arg_list(&d.args);
             self.set_frame_args(converted);
             if let Some(k) = key {
@@ -326,30 +326,12 @@ impl Sema<'_, '_> {
         Some(deduced)
     }
 
-    /// An otherwise undeduced type parameter can take `size_t` from a
-    /// non-type parameter's array bound ([temp.deduct.type]/14).
-    fn deduce_partial_array_bound_types(&self, params: &[DeclId], d: &mut DeducedArgs) {
-        let bounds = d.deferred_nttp_bounds.as_deref().unwrap_or_default();
-        for bound in bounds.iter().filter(|bound| bound.array) {
-            let Some(&param) = params.get(usize::from(bound.param)) else { continue };
-            let Some(ty) = self.ast.decls.get(param).ty() else { continue };
-            if let TypeView::CanonTemplateTypeParm { depth, index, pack: false } =
-                self.ast.types.canonical_view(ty)
-                && depth == u32::from(d.depth)
-                && let Some(arg) = d.args.get_mut(index as usize)
-                && matches!(arg.view(), ArgView::Null)
-            {
-                *arg = TemplateArg::ty(bound.ty);
-            }
-        }
-    }
-
     /// [temp.spec.partial.match]/2, [temp.deduct.type]/17, /20, CWG 1558
     /// (WP-4210): substitutes each instantiation-dependent non-type template
     /// parameter type of partial specialization `partial` with its prior
     /// deduced arguments (including empty and pack-expansion NTTP packs),
     /// checks both the type of a template-id deduction and whether the
-    /// deduced value binds the substituted type, and converts array bounds.
+    /// deduced value binds the substituted type, and converts deduced bounds.
     /// Runs inside the `PartialMatch` key scope so
     /// resolved dependent names in the head (e.g. `void_t<typename T::X> *`)
     /// record keyed written-reference rows through the ordinary substitution
@@ -366,7 +348,7 @@ impl Sema<'_, '_> {
 
         let deferred = deduced.deferred_nttp_types.as_deref().unwrap_or_default();
         let depth = deduced.depth;
-        let bounds = Self::partial_array_bound_elements(deduced);
+        let bounds = Self::partial_bound_elements(deduced);
         for (j, &pd) in params.iter().take(deduced.args.len()).enumerate() {
             if self.kind_of(pd) != DeclKind::NonTypeTemplateParm {
                 continue;
@@ -457,14 +439,14 @@ impl Sema<'_, '_> {
                 return false;
             }
             if let Some(bounds) = bounds {
-                deduced.args[j] = self.convert_partial_array_bounds(subst_ty, a, bounds);
+                deduced.args[j] = self.convert_partial_bounds(subst_ty, a, bounds);
             }
         }
         true
     }
 
     /// Check each deduction against its own substituted pack element type
-    /// and convert array bounds.
+    /// and convert bounds.
     fn finish_partial_nttp_pack<'a>(
         &mut self,
         types: &[QualType],
@@ -492,7 +474,7 @@ impl Sema<'_, '_> {
                 return None;
             }
             if bounds.is_some_and(|bounds| bounds.contains(&Some(i))) {
-                *value = self.convert_partial_array_bound(ty, *value);
+                *value = self.convert_partial_bound(ty, *value);
             }
         }
         Some(match arg.view() {
@@ -504,23 +486,18 @@ impl Sema<'_, '_> {
         })
     }
 
-    /// Array bounds can be deduced for just some elements of a value pack.
-    fn partial_array_bound_elements(d: &DeducedArgs) -> FxHashMap<usize, FxHashSet<Option<usize>>> {
+    /// Bounds can be deduced for just some elements of a value pack.
+    fn partial_bound_elements(d: &DeducedArgs) -> FxHashMap<usize, FxHashSet<Option<usize>>> {
         let mut bounds = FxHashMap::<usize, FxHashSet<Option<usize>>>::default();
         for b in d.deferred_nttp_bounds.as_deref().unwrap_or_default() {
-            if b.array {
-                bounds
-                    .entry(usize::from(b.param))
-                    .or_default()
-                    .insert(b.element.map(|i| i as usize));
-            }
+            bounds.entry(usize::from(b.param)).or_default().insert(b.element.map(|i| i as usize));
         }
         bounds
     }
 
     /// Apply one substituted type to the bounds that supplied this
     /// argument or its pack elements.
-    fn convert_partial_array_bounds(
+    fn convert_partial_bounds(
         &mut self,
         ty: QualType,
         arg: TemplateArg,
@@ -530,16 +507,16 @@ impl Sema<'_, '_> {
             let mut values = self.ast.types.args(pack).to_vec();
             for i in bounds.iter().flatten() {
                 if let Some(value) = values.get_mut(*i) {
-                    *value = self.convert_partial_array_bound(ty, *value);
+                    *value = self.convert_partial_bound(ty, *value);
                 }
             }
             return TemplateArg::pack(self.ast.types.arg_list(&values));
         }
-        if bounds.contains(&None) { self.convert_partial_array_bound(ty, arg) } else { arg }
+        if bounds.contains(&None) { self.convert_partial_bound(ty, arg) } else { arg }
     }
 
-    /// Store a representable array bound with the substituted parameter's type.
-    fn convert_partial_array_bound(&mut self, pty: QualType, a: TemplateArg) -> TemplateArg {
+    /// Store a representable bound with the substituted parameter's type.
+    fn convert_partial_bound(&mut self, pty: QualType, a: TemplateArg) -> TemplateArg {
         if let ArgView::Value { ty, value } = a.view()
             && self.ast.types.is_integral(pty)
             && !self.ast.types.same_type(ty, pty)
