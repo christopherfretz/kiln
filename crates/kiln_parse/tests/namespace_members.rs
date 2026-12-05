@@ -15,14 +15,18 @@ use kiln_source::SourceManager;
 use kiln_source::symbol::Interner;
 
 fn parse(src: &str) -> Ast {
+    parse_with_errors(src, ParseOptions::default().clang_compat, 0)
+}
+
+fn parse_with_errors(src: &str, clang_compat: u32, errors: u32) -> Ast {
     let sm = SourceManager::new();
     let file = sm.add_virtual("t.cpp", src.to_owned()).expect("location space");
     let interner = Arc::new(Interner::new());
     let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
-    let opts = ParseOptions { decl_extents: true, ..ParseOptions::default() };
+    let opts = ParseOptions { clang_compat, decl_extents: true, ..ParseOptions::default() };
     let target = Target::for_arch(Arch::X86_64);
     let tu = parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
-    assert_eq!(engine.error_count(), 0, "unexpected parse/sema errors for:\n{src}");
+    assert_eq!(engine.error_count(), errors, "unexpected error count for:\n{src}");
     tu.ast
 }
 
@@ -369,6 +373,27 @@ namespace legacy { enum class E3 : int { C = 3 }; }
     assert_eq!(member_summary(&ast, ns[3]), vec![(DeclKind::Enum, "E3".into())]);
     for n in ns {
         assert_all_members_have_lexical_ctx(&ast, n);
+    }
+}
+
+#[test]
+fn qualified_opaque_using_enum_does_not_redeclare_the_target() {
+    let src = "
+        namespace Source { enum class E : int; }
+        namespace View { using Source::E; }
+        enum class View::E : int;
+        enum class Source::E : int { good };
+    ";
+    for compat in [19, 22] {
+        let ast = parse_with_errors(src, compat, 1);
+        let source = find_namespaces(&ast, "Source")[0];
+        let first = ast
+            .decls
+            .members(source)
+            .find(|&d| ast.decls.get(d).kind() == DeclKind::Enum)
+            .expect("original enum declaration");
+        assert_eq!(ast.redecls_of(first).count(), 2, "compat {compat}");
+        assert!(ast.definition(first).is_some(), "compat {compat}");
     }
 }
 

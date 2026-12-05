@@ -931,19 +931,21 @@ translation unit that fails costs about what it costs clang:
     path.
   - An unresolved `using_if_exists` target (`UnresolvedUsingIfExists`)
     is dropped whenever anything else is found.
-- **Qualified class definitions through a using-declaration** (WP-4555).
-  A namespace-qualified class head ending in an identifier must match a
-  declaration whose target scope is in the nominated namespace or its
-  inline namespace set ([class.pre]/3, [basic.scope.scope]/7). A
-  using-declaration binds the name and leaves the original declaration's
-  target scope intact ([namespace.udecl]/2, [basic.lookup.general]). For
-  declarator-ids, [dcl.meaning.general] has the corresponding nominability
-  rule. kiln therefore rejects `struct N::S {}` and primary template
-  definitions reached only through a using-declaration for a class in
-  another namespace. Clang 19, Clang 22 and GCC 16.1 accept such definitions
-  even under `-pedantic-errors`. Ordinary qualified references can still
-  use the name and a definition can target an original declaration in
-  the inline namespace set.
+- **Qualified tag definitions through a using-declaration** (WP-4555).
+  A namespace-qualified class or enumeration head ending in an identifier
+  must match a declaration whose target scope is in the nominated namespace
+  or its inline namespace set ([class.pre]/3, [dcl.enum]/4,
+  [basic.scope.scope]/4.1 and /7). A using-declaration binds the name and
+  leaves the original declaration's target scope intact ([namespace.udecl]/2,
+  [basic.lookup.general]). [dcl.meaning.general] has the corresponding
+  nominability rule for declarator-ids. Kiln rejects definitions reached
+  only through a using-declaration for a tag in another namespace, including
+  primary class template definitions. Clang 19, Clang 22 and GCC 16.1
+  accept them. The nominability check also prevents an opaque enum
+  declaration with an invalid qualifier from joining the original tag's
+  redeclaration chain. Ordinary qualified references can still use the
+  name, and a definition can target an original declaration in the inline
+  namespace set.
 - **Lookup kinds:** `Ordinary` (non-tags hide tags,
   [basic.scope.hiding]/2), `Tag`, `Nested` (the name before `::`:
   namespaces, namespace aliases and types) and `All` (a

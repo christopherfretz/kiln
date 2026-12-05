@@ -23,3 +23,11 @@ template<class T> struct N::Primary { static constexpr int origin = 2; };
 static_assert(N::V::W::S::origin == 1 && N::S::origin == 1);
 static_assert(N::V::W::Primary<int>::origin == 2 && N::Primary<int>::origin == 2);
 static_assert(N::Other::S::origin == 3 && N::Other::Primary<int>::origin == 4);
+
+
+namespace States {
+  inline namespace Current { enum class State : int; }
+  using Current::State;
+}
+enum class States::State : int { accepted };
+static_assert(States::State::accepted == States::Current::State::accepted);

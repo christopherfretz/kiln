@@ -10,9 +10,9 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ### Fixed (WP-4555)
 
-- Diagnose a namespace-qualified class definition when a using-declaration
-  is the only match and the class belongs outside the qualifier's inline
-  namespace set. Ordinary references still find the using-declaration.
+- Diagnose a namespace-qualified class or enum definition when a
+  using-declaration is the only match and the tag belongs outside the
+  qualifier's inline namespace set. Ordinary references still find the using-declaration.
   Older PCH snapshots replay, and native declaration images require the
   new check.
 

@@ -11833,12 +11833,12 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// A using-declaration can expose a class without changing where it
-    /// belongs. A qualified class definition needs a corresponding
+    /// A using-declaration leaves a tag's target scope intact. A
+    /// qualified class or enum declaration needs a corresponding
     /// declaration in the nominated namespace or its inline set
-    /// ([class.pre]/3, [basic.scope.scope]/7, [namespace.udecl]/2).
+    /// ([class.pre]/3, [dcl.enum]/4, [basic.scope.scope]/4.1 and /7).
     /// Returns the eligible candidates when a using-shadow was excluded.
-    fn class_definition_using_candidates(
+    fn tag_definition_using_candidates(
         &self,
         q: DeclId,
         n: Symbol,
@@ -11865,8 +11865,8 @@ impl Sema<'_, '_> {
                 d
             };
             if self.ast.shadow_using(found).is_some()
-                && self.ast.decls.record(candidate).is_some()
-                && !self.class_nominable_in_namespace(candidate, q)
+                && matches!(self.kind_of(candidate), DeclKind::CXXRecord | DeclKind::Enum)
+                && !self.tag_nominable_in_namespace(candidate, q)
             {
                 excluded = true;
             } else {
@@ -11876,10 +11876,10 @@ impl Sema<'_, '_> {
         excluded.then_some(candidates)
     }
 
-    fn class_nominable_in_namespace(&self, class: DeclId, q: DeclId) -> bool {
+    fn tag_nominable_in_namespace(&self, tag: DeclId, q: DeclId) -> bool {
         let primary = |c| self.ast.primary_context(self.ast.redecl_context(c));
         let q = primary(q);
-        let owner = self.ast.decls.get(self.ast.first(class)).ctx().map(primary);
+        let owner = self.ast.decls.get(self.ast.first(tag)).ctx().map(primary);
         std::iter::successors(owner, |&ns| {
             if self.ast.is_inline_namespace(ns) {
                 self.ast.decls.get(ns).ctx().map(primary)
@@ -11894,14 +11894,14 @@ impl Sema<'_, '_> {
     /// The declarations a tag named `n` may refer to or redeclare
     /// ([dcl.type.elab]/2-3); `templ` when it has a template head
     /// ([temp.class]: it redeclares the template's latest pattern).
-    /// `None` means a definition through a using-declaration was diagnosed.
+    /// `None` means a tag declaration through a using-declaration was rejected.
     fn tag_redecl_lookup(
         &mut self,
         n: Symbol,
         qualifier: Option<DeclId>,
         use_: TagUse,
         templ: bool,
-        (is_enum, opaque_enum): (bool, bool),
+        (keyword, opaque_enum): (TagKeyword, bool),
         (nloc, friend_via): (Loc, Option<&mut Option<DeclId>>),
     ) -> Option<Vec<DeclId>> {
         // C23 6.2.1p4: in a parameter list, a declaration redeclares only
@@ -11919,16 +11919,15 @@ impl Sema<'_, '_> {
         {
             let kind = if templ { LookupKind::All } else { LookupKind::Tag };
             self.note_qualified_redecl_walk(q, DeclName::ident(n), kind, nloc);
-            if !is_enum
-                && use_ == TagUse::Definition
-                && let Some(candidates) = self.class_definition_using_candidates(q, n, templ)
+            if (use_ == TagUse::Definition || opaque_enum && use_ == TagUse::Declaration)
+                && let Some(candidates) = self.tag_definition_using_candidates(q, n, templ)
             {
                 if candidates.is_empty() {
-                    let diag = self
-                        .diag(DiagId::sema_member_def_no_match, nloc)
-                        .arg(sym_str(self, n))
-                        .arg(self.qualifier_desc(q));
-                    self.emit(diag);
+                    // The parser already diagnosed the qualifier on an
+                    // opaque enum declaration. Reject its binding too.
+                    if use_ == TagUse::Definition {
+                        self.diag_missing_qualified_tag(keyword, n, nloc, q, templ);
+                    }
                     return None;
                 }
                 return Some(candidates);
@@ -12068,6 +12067,17 @@ impl Sema<'_, '_> {
             self.emit(msg);
             return;
         }
+        self.diag_missing_qualified_tag(keyword, n, nloc, q, templated);
+    }
+
+    fn diag_missing_qualified_tag(
+        &mut self,
+        keyword: TagKeyword,
+        n: Symbol,
+        nloc: Loc,
+        q: DeclId,
+        templated: bool,
+    ) {
         if templated {
             // A qualified class template declaration names a member
             // template of the nominated scope (clang's `CheckClassTemplate`
@@ -12488,7 +12498,7 @@ impl Sema<'_, '_> {
                     qualifier,
                     use_,
                     head.is_some(),
-                    (is_enum, opaque_enum),
+                    (keyword, opaque_enum),
                     (nloc, friend_via),
                 )
             };
