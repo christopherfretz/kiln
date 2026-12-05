@@ -275,6 +275,21 @@ impl Found {
         let f = *self.found.get(i)?;
         (f != self.decls[i]).then_some(f)
     }
+
+    /// Keep the declarations satisfying `keep` together with their lookup origins.
+    pub(crate) fn retain_decls(&mut self, mut keep: impl FnMut(DeclId) -> bool) {
+        let mut next = 0;
+        for i in 0..self.decls.len() {
+            let decl = self.decls[i];
+            if keep(decl) {
+                self.decls[next] = decl;
+                self.found[next] = self.found[i];
+                next += 1;
+            }
+        }
+        self.decls.truncate(next);
+        self.found.truncate(next);
+    }
 }
 
 impl Sema<'_, '_> {

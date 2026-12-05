@@ -1076,11 +1076,14 @@ translation unit that fails costs about what it costs clang:
   "reference to 'X' is ambiguous" with candidate notes when qualified
   lookup finds competing declarations in the namespace and its inline
   namespace set. Lookup retains candidates of other kinds before selecting
-  a template to specialize (WP-4543, WP-4569). Explicit-specialization
-  lookahead retains the specialization head when a competing declaration
-  makes ordinary classification select a non-template. The parser checks
-  the body of an ambiguous class specialization in an invalid recovery
-  class independent of the candidates.
+  a template to specialize (WP-4543, WP-4569). A candidate note for an
+  alias template points to its `using` keyword. When lookup finds a
+  candidate through a using-shadow, the note points to the name in the
+  using-declaration and qualifies it in the using-declaration's scope
+  (WP-4594). Explicit-specialization lookahead retains the specialization
+  head when a competing declaration makes ordinary classification select a
+  non-template. The parser checks the body of an ambiguous class
+  specialization in an invalid recovery class independent of the candidates.
   Redeclaration lookup leaves out using-shadows
   (`current_scope_shadows` returns those, for §4.8's conflict checks). If the current scope is the outermost block of a
   control statement (a Block directly above a Control scope), it also
@@ -2745,11 +2748,12 @@ argument deduction not allowed in function prototype"); the ids
     body of a tag definition without a template-id (WP-4543).
     A primary class template definition considers corresponding declarations
     whose target scope belongs to that namespace set, including competing
-    enum names, typedef-names and alias templates. The correspondence rule
-    excludes variables, functions, their templates and enumerators
-    ([basic.scope.scope]/4, /7). This follows the standard where Clang 19
-    and 22 can silently discard the definition or accept it despite
-    ambiguity (WP-4569).
+    enum names, typedef-names and alias templates. Its candidate notes use
+    the same locations as those for qualified specializations (§3). The
+    correspondence rule excludes variables, functions, their templates and
+    enumerators ([basic.scope.scope]/4, /7). This follows the standard
+    where Clang 19 and 22 can silently discard the definition or accept it
+    despite ambiguity (WP-4569).
   - A declaration redeclares the tag in the current scope. A class
     redeclaration `struct N; struct N;` ([class.name]/2) is a new
     CXXRecordDecl in N's chain (clang `ActOnTag`; the dump's `prev`), as

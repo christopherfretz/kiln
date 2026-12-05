@@ -12332,7 +12332,12 @@ impl Sema<'_, '_> {
                     self.ambiguous_tag_redecl(q.ctx, n, template, use_ == TagUse::Definition)
             {
                 if !standalone {
-                    self.diagnose_ambiguous_reference(DeclName::ident(n), &found, false, at);
+                    let name = DeclName::ident(n);
+                    if template {
+                        self.diagnose_qualified_template_ambiguity(name, &found, at);
+                    } else {
+                        self.diagnose_ambiguous_reference(name, &found.decls, false, at);
+                    }
                 }
                 self.nested_tag = false;
                 self.extraneous_tag_head = None;
@@ -17979,12 +17984,12 @@ impl Sema<'_, '_> {
         qualifier: DeclId,
         name: Symbol,
         lookup: LookupKind,
-    ) -> Vec<DeclId> {
+    ) -> crate::lookup::Found {
         if !matches!(self.kind_of(qualifier), DeclKind::Namespace | DeclKind::TranslationUnit) {
-            return Vec::new();
+            return crate::lookup::Found::default();
         }
-        let mut found = self.lookup_in(qualifier, name, lookup).decls;
-        found.retain(|&d| !self.is_invalid_decl(d));
+        let mut found = self.lookup_in(qualifier, name, lookup);
+        found.retain_decls(|d| !self.is_invalid_decl(d));
         found
     }
 
@@ -17998,12 +18003,12 @@ impl Sema<'_, '_> {
         name: Symbol,
         template: bool,
         definition: bool,
-    ) -> Option<Vec<DeclId>> {
+    ) -> Option<crate::lookup::Found> {
         let lookup = if template { LookupKind::All } else { LookupKind::Tag };
         let mut found = self.namespace_redecl_candidates(qualifier, name, lookup);
         if template && definition {
             let qualifier = self.ast.first(qualifier);
-            found.retain(|&d| {
+            found.retain_decls(|d| {
                 let kind = self.kind_of(d);
                 if kind.is_function()
                     || matches!(
@@ -18027,9 +18032,9 @@ impl Sema<'_, '_> {
                 })
             });
         } else if template {
-            found.retain(|&d| self.kind_of(d) == DeclKind::ClassTemplate);
+            found.retain_decls(|d| self.kind_of(d) == DeclKind::ClassTemplate);
         }
-        self.ast.is_ambiguous_ordinary_lookup(&found).then_some(found)
+        self.ast.is_ambiguous_ordinary_lookup(&found.decls).then_some(found)
     }
 
     /// A specialization's template-id first looks up the whole name
@@ -18038,9 +18043,9 @@ impl Sema<'_, '_> {
         &self,
         qualifier: DeclId,
         name: Symbol,
-    ) -> Option<Vec<DeclId>> {
+    ) -> Option<crate::lookup::Found> {
         let found = self.namespace_redecl_candidates(qualifier, name, LookupKind::Ordinary);
-        self.ast.is_ambiguous_ordinary_lookup(&found).then_some(found)
+        self.ast.is_ambiguous_ordinary_lookup(&found.decls).then_some(found)
     }
 
     /// clang's `err_ambiguous_reference` for distinct entities `decls`
@@ -18053,6 +18058,36 @@ impl Sema<'_, '_> {
         unqualified: bool,
         loc: Loc,
     ) {
+        let notes = self
+            .ambiguity_order(decls, unqualified)
+            .into_iter()
+            .map(|d| (d, self.ast.decls.get(d).loc()));
+        self.diagnose_ambiguous_reference_with(name, decls, loc, notes);
+    }
+
+    /// Notes for a qualified template redeclaration use the declarations
+    /// as found. An alias template points at `using`, and a using-shadow
+    /// points at the name of its using-declaration.
+    pub(crate) fn diagnose_qualified_template_ambiguity(
+        &self,
+        name: DeclName,
+        found: &crate::lookup::Found,
+        loc: Loc,
+    ) {
+        let notes = found.decls.iter().zip(&found.found).map(|(&decl, &raw)| {
+            let candidate = self.ast.shadow_using(raw).unwrap_or(decl);
+            (candidate, self.conflict_loc(candidate))
+        });
+        self.diagnose_ambiguous_reference_with(name, &found.decls, loc, notes);
+    }
+
+    fn diagnose_ambiguous_reference_with(
+        &self,
+        name: DeclName,
+        decls: &[DeclId],
+        loc: Loc,
+        notes: impl IntoIterator<Item = (DeclId, Loc)>,
+    ) {
         let text = self.decl_name_str(name);
         if self.placeholder_ambiguity(decls) {
             // [basic.scope.scope]/5 (P2169), latest first (clang).
@@ -18060,10 +18095,9 @@ impl Sema<'_, '_> {
             return;
         }
         let mut msg = self.diag(DiagId::sema_ambiguous_reference, loc).arg(text);
-        for c in self.ambiguity_order(decls, unqualified) {
-            let n = self
-                .diag(DiagId::note_ambiguous_candidate, self.ast.decls.get(c).loc())
-                .arg(self.qualified_decl_name(c));
+        for (c, at) in notes {
+            let n =
+                self.diag(DiagId::note_ambiguous_candidate, at).arg(self.qualified_decl_name(c));
             msg = msg.with_note(n);
         }
         self.emit(msg);

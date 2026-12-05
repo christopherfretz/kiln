@@ -324,7 +324,7 @@ impl Sema<'_, '_> {
             && let (Some(q), Some(name)) = (qualifier, self.ast.decls.get(tmpl).name().as_ident())
             && let Some(found) = self.ambiguous_specialization_lookup(q, name)
         {
-            self.diagnose_ambiguous_reference(DeclName::ident(name), &found, false, name_loc);
+            self.diagnose_qualified_template_ambiguity(DeclName::ident(name), &found, name_loc);
             self.templ.cur = None;
             if use_ == TagUse::Definition {
                 // Keep the injected class name for member parsing while

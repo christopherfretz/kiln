@@ -8,6 +8,13 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4594)
+
+- For ambiguous qualified class template declarations and variable template
+  specializations, candidate notes point to the `using` keyword of an alias
+  template or name the local using-declaration through which lookup found a
+  candidate.
+
 ### Fixed (WP-4569)
 
 - Diagnose ambiguous namespace-qualified class and variable template
