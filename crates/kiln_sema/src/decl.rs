@@ -11833,6 +11833,17 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// A qualified class template redeclaration finds a template in the
+    /// nominated namespace or its inline namespace set ([class.pre]/3,
+    /// [basic.scope.scope]/7). Within a class, use member lookup.
+    fn qualified_class_template_redecl_candidates(&self, q: DeclId, n: Symbol) -> Vec<DeclId> {
+        if matches!(self.kind_of(q), DeclKind::Namespace | DeclKind::TranslationUnit) {
+            self.lookup_in(q, n, LookupKind::All).decls
+        } else {
+            self.lookup_qualified(q, n, LookupKind::All).decls
+        }
+    }
+
     /// The declarations a tag named `n` may refer to or redeclare
     /// ([dcl.type.elab]/2-3); `templ` when it has a template head
     /// ([temp.class]: it redeclares the template's latest pattern).
@@ -11868,11 +11879,8 @@ impl Sema<'_, '_> {
                 .filter(|&d| self.kind_of(d) == DeclKind::ClassTemplate)
                 .filter_map(|d| self.pattern_of(d).map(|p| self.ast.latest(p)))
                 .collect(),
-            // `template<class T> template<class U> struct A<T>::B { ... }`:
-            // the member template's latest pattern ([temp.mem.class]).
             (Some(q), _) if templ => self
-                .lookup_qualified(q, n, LookupKind::All)
-                .decls
+                .qualified_class_template_redecl_candidates(q, n)
                 .into_iter()
                 .filter(|&d| self.kind_of(d) == DeclKind::ClassTemplate)
                 .filter_map(|d| self.pattern_of(d).map(|p| self.ast.latest(p)))
@@ -11985,15 +11993,20 @@ impl Sema<'_, '_> {
         use_: TagUse,
         templated: bool,
     ) {
-        if use_ == TagUse::Definition
-            && let Some(&other) = self.lookup_qualified(q, n, LookupKind::All).decls.first()
-        {
-            let other = self.ast.first(self.pattern_of(other).unwrap_or(other));
-            let msg =
-                self.diag(DiagId::sema_redefinition_different_kind, nloc).arg(sym_str(self, n));
-            let msg = self.note_prev(msg, other, true);
-            self.emit(msg);
-            return;
+        if use_ == TagUse::Definition {
+            let found = if templated {
+                self.qualified_class_template_redecl_candidates(q, n)
+            } else {
+                self.lookup_qualified(q, n, LookupKind::All).decls
+            };
+            if let Some(&other) = found.first() {
+                let other = self.ast.first(self.pattern_of(other).unwrap_or(other));
+                let msg =
+                    self.diag(DiagId::sema_redefinition_different_kind, nloc).arg(sym_str(self, n));
+                let msg = self.note_prev(msg, other, true);
+                self.emit(msg);
+                return;
+            }
         }
         if templated {
             // A qualified class template declaration names a member
