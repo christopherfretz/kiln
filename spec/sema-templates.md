@@ -10023,13 +10023,23 @@ ambiguity errors.
   initialized from the argument at once (`convert_dependent_class_nttp_arg`,
   "no viable conversion from 'const q' to 'n'" at the argument), and an
   alias template substituted with dependent arguments
-  (`alias_template_type`, `convert_dependent_class_nttp_args`) substitutes
+  (`alias_template_type`, `convert_dependent_alias_nttp_args`) substitutes
   that conversion, so `template<int X> using j = i_type<X>;` with
   `template<n N> using i_type = decltype(N.i);` names `n::i`
   (tests/conformance/temp.arg.nontype/class-nttp-converted-in-alias.cpp,
   class-nttp-lambda-member-and-alias.cpp,
-  class-nttp-alias-not-convertible.cpp; WP-1497). Narrowing waits for the
-  value, and a parameter of placeholder type, a parameter pack's type, a
+  class-nttp-alias-not-convertible.cpp; WP-1497). Before substituting the
+  alias body, a dependent non-type parameter's type is substituted using
+  the converted prior arguments. A conversion that still depends on those
+  arguments carries the substituted type so `sizeof(N)` in the alias body
+  stays dependent even when the written default is an integer literal
+  (WP-4545). A value-dependent integral argument for a known integral
+  parameter type carries the ordinary implicit conversion into the alias
+  body. In `AD<int, sizeof(T)>` with an `int` parameter, `sizeof(N)` uses
+  `int` even though the argument is value-dependent. A dependent alias
+  conversion's profile includes its destination type so it cannot share
+  a profile with the same operand converted to a known type (WP-4589).
+  Narrowing waits for the value, and a parameter of placeholder type, a parameter pack's type, a
   type that names dependent prior arguments, and an explicit argument
   of a function template-id (`f<i>()`) wait for substitution
   (`nttp_type_pending`). A missing argument needs a default, which is
