@@ -27,7 +27,7 @@ const MAX_STEPS: u32 = 1 << 20;
 /// the desugared/synthesized statement nodes that stand for nothing written
 /// (expansion-statement preludes and synthesized compounds, coroutine body
 /// wrappers and synthesized statements), found once when the view is made.
-/// A defaulted special member's outer body can have a source anchor.
+/// A defaulted function's outer body can have a source anchor.
 pub struct StmtExtents<'a> {
     ast: &'a Ast,
     exprs: WrittenExtents<'a>,
@@ -71,7 +71,8 @@ impl<'a> StmtExtents<'a> {
                 let anchor = if stmt.kind() == StmtKind::CompoundStmt
                     && stmt.loc() == ast.stmts.rbrace(body)
                 {
-                    defaulted_body_anchor(ast, d, f.spec.defaulted()).filter(|at| at.is_valid())
+                    defaulted_body_anchor(ast, d, f.spec.defaulted(), stmt.loc())
+                        .filter(|at| at.is_valid())
                 } else {
                     None
                 };
@@ -286,19 +287,34 @@ impl<'a> StmtExtents<'a> {
 }
 
 /// Clang attaches a point range to the outer compound of a defaulted
-/// special member. Its generated child statements have no written range.
-fn defaulted_body_anchor(ast: &Ast, d: DeclId, defaulted: Defaulted) -> Option<Loc> {
+/// function. Its generated child statements have no written range.
+fn defaulted_body_anchor(ast: &Ast, d: DeclId, defaulted: Defaulted, body_loc: Loc) -> Option<Loc> {
     let decl = ast.decls.get(d);
     if defaulted == Defaulted::Implicit {
         return Some(decl.loc());
     }
+    let name = ast.names.view(decl.name());
+    let comparison = matches!(
+        name,
+        DeclNameView::Operator(
+            OverloadedOperator::EqualEqual
+                | OverloadedOperator::ExclaimEqual
+                | OverloadedOperator::Spaceship
+                | OverloadedOperator::Less
+                | OverloadedOperator::LessEqual
+                | OverloadedOperator::Greater
+                | OverloadedOperator::GreaterEqual
+        )
+    );
+    if comparison && decl.has(DeclFlags::IMPLICIT) && defaulted == Defaulted::Explicit {
+        // The implicit equality comparison shares the default location
+        // of the three-way comparison that declared it.
+        return Some(body_loc);
+    }
     let special = matches!(decl.kind(), DeclKind::CXXConstructor | DeclKind::CXXDestructor)
         || (decl.kind() == DeclKind::CXXMethod
-            && matches!(
-                ast.names.view(decl.name()),
-                DeclNameView::Operator(OverloadedOperator::Equal)
-            ));
-    if !special {
+            && matches!(name, DeclNameView::Operator(OverloadedOperator::Equal)));
+    if !special && !comparison {
         return None;
     }
     let ends = &ast.decls.cold.declarator_end;

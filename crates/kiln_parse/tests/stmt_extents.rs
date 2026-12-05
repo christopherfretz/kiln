@@ -10,6 +10,7 @@ use kiln_ast::Ast;
 use kiln_ast::decl::{DeclKind, Defaulted};
 use kiln_ast::dump::written_stmts;
 use kiln_ast::ids::StmtId;
+use kiln_ast::names::{DeclNameView, OverloadedOperator};
 use kiln_ast::stmt::StmtKind;
 use kiln_ast::stmt_extent::StmtExtents as TreeStmtExtents;
 use kiln_diag::{DiagEngine, DiagOptions, Level, MemorySink};
@@ -715,5 +716,157 @@ void use() { A<int> a, b(static_cast<A<int>&&>(a)); }
             actual,
             [source.find("default").unwrap() + 6, source.find(") = default;\nvoid").unwrap()]
         );
+    }
+}
+
+const DEFAULTED_COMPARISONS: &str = r"
+namespace std {
+struct strong_ordering {
+  int v;
+  constexpr strong_ordering(int x) : v(x) {}
+  constexpr operator int() const { return v; }
+  static const strong_ordering less, equal, equivalent, greater;
+};
+inline constexpr strong_ordering strong_ordering::less = -1;
+inline constexpr strong_ordering strong_ordering::equal = 0;
+inline constexpr strong_ordering strong_ordering::equivalent = 0;
+inline constexpr strong_ordering strong_ordering::greater = 1;
+}
+
+struct Equal {
+  int n;
+  bool operator==(const Equal&) const = default;
+  bool operator!=(const Equal&) const = default;
+};
+
+struct ThreeWay {
+  int n;
+  auto operator<=>(const ThreeWay&) const = default;
+};
+
+struct FriendEqual {
+  int n;
+  friend bool operator==(const FriendEqual&, const FriendEqual&) = default;
+};
+
+struct FriendThreeWay {
+  int n;
+  friend auto operator<=>(const FriendThreeWay&, const FriendThreeWay&) = default;
+};
+
+struct Out {
+  int n;
+  std::strong_ordering operator<=>(const Out&) const;
+  bool operator==(const Out&) const;
+};
+std::strong_ordering Out::operator<=>(const Out&) const = default;
+bool Out::operator==(const Out&) const = default;
+
+struct OutFriend {
+  int n;
+  friend std::strong_ordering operator<=>(const OutFriend&, const OutFriend&);
+  friend bool operator==(const OutFriend&, const OutFriend&);
+};
+std::strong_ordering operator<=>(const OutFriend&, const OutFriend&) = default;
+bool operator==(const OutFriend&, const OutFriend&) = default;
+
+template<class T> struct Inst {
+  T n;
+  auto operator<=>(const Inst&) const = default;
+};
+template<class T> struct OutInst {
+  T n;
+  bool operator==(const OutInst&) const;
+};
+template<class T> bool OutInst<T>::operator==(const OutInst&) const = default;
+
+#define DEFAULT default
+struct Macro {
+  int n;
+  auto operator<=>(const Macro&) const = DEFAULT;
+};
+
+bool use() {
+  return Equal{} == Equal{} && Equal{} != Equal{} &&
+         ThreeWay{} == ThreeWay{} && (ThreeWay{} <=> ThreeWay{}) == 0 &&
+         FriendEqual{} == FriendEqual{} && FriendThreeWay{} == FriendThreeWay{} &&
+         (FriendThreeWay{} <=> FriendThreeWay{}) == 0 &&
+         Out{} == Out{} && (Out{} <=> Out{}) == 0 &&
+         OutFriend{} == OutFriend{} && (OutFriend{} <=> OutFriend{}) == 0 &&
+         Inst<int>{} == Inst<int>{} && (Inst<int>{} <=> Inst<int>{}) == 0 &&
+         OutInst<int>{} == OutInst<int>{} && Macro{} == Macro{} &&
+         (Macro{} <=> Macro{}) == 0;
+}
+";
+
+#[test]
+fn defaulted_comparison_body_anchors_match_clang() {
+    let source = DEFAULTED_COMPARISONS;
+    let mut expected = Vec::new();
+    for (written, anchor_len, count) in [
+        ("operator==(const Equal&) const = default", 1, 1),
+        ("operator!=(const Equal&) const = default", 1, 1),
+        ("operator<=>(const ThreeWay&) const = default", 1, 2),
+        ("operator==(const FriendEqual&, const FriendEqual&) = default", 1, 1),
+        ("operator<=>(const FriendThreeWay&, const FriendThreeWay&) = default", 1, 2),
+        ("Out::operator<=>(const Out&) const", 5, 1),
+        ("Out::operator==(const Out&) const", 5, 1),
+        ("operator<=>(const Inst&) const = default", 1, 2),
+        ("OutInst<T>::operator==(const OutInst&) const", 5, 1),
+    ] {
+        let end = source.find(written).unwrap() + written.len();
+        expected.extend(std::iter::repeat_n((end - anchor_len, anchor_len), count));
+    }
+    for written in [
+        "operator<=>(const OutFriend&, const OutFriend&) = default",
+        "operator==(const OutFriend&, const OutFriend&) = default",
+    ] {
+        expected.push((source.find(written).unwrap() + written.find(')').unwrap(), 1));
+    }
+    expected.sort_unstable();
+    let macro_spelling =
+        source.find("#define DEFAULT default").unwrap() + "#define DEFAULT default".len() - 1;
+    let macro_expansion = source.rfind("= DEFAULT").unwrap() + 2;
+
+    for compat in [19, 22] {
+        let p = parse_with_compat(source, Std::Cxx20, false, compat);
+        let ast = &p.tu.ast;
+        let tree = TreeStmtExtents::new(ast);
+        let bytes = StmtExtents::new(ast, &p.sm, &p.interner, LexOptions::new(p.std));
+        let mut actual = Vec::new();
+        let mut macro_anchors = 0;
+        for d in ast.decls.ids() {
+            let name = ast.names.view(ast.decls.get(d).name());
+            if !matches!(
+                name,
+                DeclNameView::Operator(
+                    OverloadedOperator::EqualEqual
+                        | OverloadedOperator::ExclaimEqual
+                        | OverloadedOperator::Spaceship
+                )
+            ) {
+                continue;
+            }
+            let Some(body) = ast.decls.function(d).and_then(|f| f.body) else { continue };
+            assert_eq!(ast.stmts.get(body).kind(), StmtKind::CompoundStmt);
+            let (first, last) = tree.get(body).expect("defaulted comparison body extent");
+            assert_eq!(first, last);
+            if first.is_macro() {
+                let spelling = p.sm.offset_of(p.sm.spelling_loc(first)).unwrap().1;
+                let expansion = p.sm.offset_of(p.sm.expansion_loc(first)).unwrap().1;
+                assert_eq!(spelling as usize, macro_spelling);
+                assert_eq!(expansion as usize, macro_expansion);
+                macro_anchors += 1;
+            } else {
+                let (_, start, end) = bytes.written_range(body).expect("defaulted body bytes");
+                actual.push((start as usize, (end - start) as usize));
+            }
+            for child in ast.lists.iter::<StmtId>(ast.stmts.compound_body(body)) {
+                assert_eq!(tree.get(child), None, "synthesized child {child:?}");
+            }
+        }
+        actual.sort_unstable();
+        assert_eq!(actual, expected, "compat {compat}");
+        assert_eq!(macro_anchors, 2, "compat {compat}");
     }
 }
