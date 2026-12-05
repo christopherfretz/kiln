@@ -55,6 +55,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 - An unavailable member template called through an object is diagnosed by
   its template name and by its specialization name, as in Clang.
 
+### Fixed (WP-4482)
+
+- Alias written-reference key roots use the canonical arguments in every
+  Clang compatibility mode. Delegation records keep a deterministic order:
+  the first encounter of each identity, preserved through PCH and BMI.
+
 ### Added (WP-4489)
 
 - `PpRecord::audit_reads()` counts each record's public shared accessor

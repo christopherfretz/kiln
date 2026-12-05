@@ -717,13 +717,13 @@ fn a_member_default_from_a_keys_off_prefix_is_unlinked() {
     );
     assert!(dump.contains("unaccounted-delegation=default:O<A>::I@"), "{dump}");
     assert!(
-        dump.lines().any(|l| l.starts_with("census kind=default complete=0 no_account=1 ")
+        dump.lines().any(|l| l.starts_with("census kind=default rows=1 complete=0 no_account=1 ")
             && l.contains(" unlinked_alias=1 ")),
         "{dump}"
     );
     assert!(
         dump.lines()
-            .any(|l| l.starts_with("census kind=partial complete=0 no_account=0 unaccounted=1 ")
+            .any(|l| l.starts_with("census kind=partial rows=2 complete=0 no_account=0 unaccounted=1 ")
                 && l.contains(" unlinked_default=1 ")),
         "{dump}"
     );
