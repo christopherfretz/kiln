@@ -513,6 +513,8 @@ const USED_MARKING_POLICY: &str = "2";
 /// The producer's policy for the Satisfaction coverage stored in the AST.
 const SATISFACTION_KEYS: &str = "written-reference satisfaction keys";
 const SATISFACTION_KEY_POLICY: &str = "3";
+const QUALIFIED_FN_DECLARATIONS: &str = "qualified namespace function declarations";
+const QUALIFIED_FN_DECLARATION_POLICY: &str = "1";
 
 /// [`identity`] and the search list it describes.
 fn identity_and_list(
@@ -529,6 +531,7 @@ fn identity_and_list(
     add(WRITTEN_TYPE_PATTERNS, WRITTEN_TYPE_PATTERNS_POLICY.to_owned());
     add(USED_MARKING, USED_MARKING_POLICY.to_owned());
     add(SATISFACTION_KEYS, SATISFACTION_KEY_POLICY.to_owned());
+    add(QUALIFIED_FN_DECLARATIONS, QUALIFIED_FN_DECLARATION_POLICY.to_owned());
     add("kiln build", format!("kiln {} {}", bmi::KILN_VERSION, bmi::kiln_sha()));
     // The job's working directory (spec/driver.md "Working directory").
     add(WORKING_DIRECTORY, args.work_dir.current().unwrap_or_default().display().to_string());
@@ -1052,6 +1055,12 @@ fn snapshot_head(
     }
     if component(&id, USED_MARKING) != Some(USED_MARKING_POLICY) {
         return Err((Refusal::configuration("declaration use marking differs"), false));
+    }
+    if component(&id, QUALIFIED_FN_DECLARATIONS) != Some(QUALIFIED_FN_DECLARATION_POLICY) {
+        return Err((
+            Refusal::configuration("qualified namespace function declarations differ"),
+            false,
+        ));
     }
     let lookups: kiln_pp::LookupLog = r.get().map_err(decode)?;
     // WP-1396: a damaged log is a section that cannot be read (`-v`

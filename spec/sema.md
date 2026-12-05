@@ -1027,6 +1027,12 @@ translation unit that fails costs about what it costs clang:
     using-declaration target in that namespace or its inline namespaces with
     `sema_using_decl_conflict_reverse` (`declaration conflicts with target of
     using declaration already in scope`).
+  In addition (WP-4597), a qualified function or function template declaration
+  whose matching declaration comes from a using-declaration in the namespace
+  or its inline set gives the same conflict, with notes at the target and the
+  using-declaration. The target may be redeclared through the qualifier when
+  it belongs to the nominated namespace or its inline set
+  ([dcl.meaning.general]/3, [basic.scope.scope]/7).
   In addition (WP-3819):
   - under `[temp.inst]/4` and `[basic.def.odr]/1`, instantiating a class
     template (or partial specialization / nested class of one) that defines a
@@ -1058,6 +1064,8 @@ translation unit that fails costs about what it costs clang:
   `dcl.meaning/qualified-redecl-using-directive-errors.cpp`,
   `dcl.meaning/qualified-expl-spec-using-directive.cpp`,
   `dcl.meaning/qualified-var-using-errors.cpp`,
+  `dcl.meaning/qualified-function-using-errors.cpp`,
+  `dcl.meaning/qualified-function-using-ok.cpp`,
   `crates/kiln_parse/tests/friend_forms.rs`
   (`qualified_friend_inline_namespace_row_and_written_refs`). A qualified *variable* declarator whose lookup finds
   more than one variable or function entity (`int Z::t;` with `t` in
