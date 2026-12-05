@@ -741,8 +741,8 @@ const VERSIONED: u32 = u32::MAX;
 /// multi-level pointer/reference reflection alignments (WP-4401, WP-4402).
 /// Version 8 requires the substituted NTTP type check for partial
 /// specialization matching (WP-4563). Version 9 also requires the
-/// substituted type check for deduced array bounds (WP-4562). Version 10
-/// requires the updated function template partial ordering (WP-4584).
+/// substituted type check for deduced array bounds (WP-4562).
+/// Version 10 requires deduction from `_BitInt` widths (WP-4585).
 const VERSION: u32 = 10;
 const NTTP_DEDUCTION_VERSION: u32 = 10;
 

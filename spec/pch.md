@@ -361,6 +361,7 @@ same state agree (`tests/pch_snapshot.rs` `identity_components`;
 | partial specialization parameter types | `1` since WP-4563 | the dependent non-type parameter type check that selected partial specializations in the stored AST (spec/sema-templates.md §6.2) |
 | symbolic array bound ordering | `1` since WP-4583 | the symbolic array bound type deductions that ordered function templates in the stored AST (spec/sema-templates.md §6.7) |
 | constant array bound partial ordering | `1` since WP-4584 | the function template ordering checks used for fixed array bounds (spec/sema-templates.md §6.7); a missing or different policy replays even with `-fno-validate-pch` |
+| deduced bound types | `1` since WP-4585 | function template deduction of `int` from `_BitInt` widths and dependent address spaces in the stored AST (spec/sema-templates.md §6.2) |
 | kiln build | `kiln <version> <commit>` | the build that wrote it |
 | working directory | the current directory; not compared when the prefix does not depend on it (below) | relative paths: the header, `-I`, `__FILE__` |
 | language | the resolved standard (`LangStd`: C or C++, the standard, GNU or not; a C header's snapshot is refused by a C++ consumer and by another C standard) | `-std=`, `-ansi`, `-x`, the driver mode's default |

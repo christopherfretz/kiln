@@ -1741,8 +1741,9 @@ the canonical type, and is omitted when equal. `print_type` with
   `build_bit_int_type` (spec/sema-templates.md §5.3), and deduction
   deduces the width from a `_BitInt` argument of the same signedness as
   a value of type `int` (`templ/deduce.rs` `deduce_bound`; a
-  `template <auto N>` parameter gets `int`, as an array bound gives it
-  `std::size_t`).
+  `template <auto N>` parameter gets `int`). In C++17 and later, the
+  width can also deduce `T = int` for `template <class T, T N>` in a
+  function template (WP-4585, spec/sema-templates.md §6.2).
 - Conversions (C23 6.3.1.1 as clang applies it in C++): a `_BitInt` is
   never promoted (`_BitInt(7) + _BitInt(7)` is `_BitInt(7)`, and its
   `-`/`++` overflow, hence `nsw`), its rank is below a standard integer
