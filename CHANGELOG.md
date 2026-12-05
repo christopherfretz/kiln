@@ -8,6 +8,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Added (WP-4560)
+
+- Friend bindings identify unqualified class and function friends that
+  await matching at instantiation. The status is available without a
+  written friend form and survives PCH and module declaration images.
+
 ### Added (WP-4516, WP-4517)
 
 - The driver exposes `used_but_undefined` and

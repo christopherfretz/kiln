@@ -13211,7 +13211,13 @@ impl Sema<'_, '_> {
         } else {
             self.friend_class_template
         };
-        self.prepare_friend_tag_binding(rule, candidate, via, prev.is_none() && !dependent);
+        self.pending_friend_tag_binding = Some(kiln_ast::FriendBinding {
+            rule,
+            bound: candidate,
+            via,
+            introduces: prev.is_none() && !dependent,
+            deferred_to_instantiation: dependent && candidate.is_none(),
+        });
         d
     }
 

@@ -68,7 +68,10 @@ impl Sema<'_, '_> {
         bound: Option<DeclId>,
         introduces: bool,
     ) {
-        self.write_friend_binding(fd, FriendBinding { rule, bound, via: None, introduces });
+        self.write_friend_binding(
+            fd,
+            FriendBinding { rule, bound, via: None, introduces, deferred_to_instantiation: false },
+        );
     }
 
     /// Writes the semantic result, including the owner of a selected shadow.
@@ -112,7 +115,8 @@ impl Sema<'_, '_> {
         via: Option<DeclId>,
         introduces: bool,
     ) {
-        self.pending_friend_tag_binding = Some(FriendBinding { rule, bound, via, introduces });
+        self.pending_friend_tag_binding =
+            Some(FriendBinding { rule, bound, via, introduces, deferred_to_instantiation: false });
     }
 
     /// The entity a friend type names, including a template parameter in a pattern.
@@ -1465,7 +1469,16 @@ impl Sema<'_, '_> {
         if let Some((f, _)) = pending {
             self.friend_fn_decls.insert(f, fd);
         }
-        self.record_friend_binding(fd, rule, bound, introduces);
+        self.write_friend_binding(
+            fd,
+            FriendBinding {
+                rule,
+                bound,
+                via: None,
+                introduces,
+                deferred_to_instantiation: deferred && bound.is_none() && !self.is_invalid_decl(f),
+            },
+        );
         Some(fd)
     }
 
@@ -2123,6 +2136,7 @@ impl Sema<'_, '_> {
                 self.written_type_entity(base, 0).and_then(|(_, s)| self.ast.shadow_using(s?))
             }),
             introduces: false,
+            deferred_to_instantiation: false,
         });
         self.write_friend_binding(fd, b);
         // `friend class X<T>;` naming the current instantiation
@@ -2177,6 +2191,7 @@ impl Sema<'_, '_> {
             bound: Some(t),
             via: None,
             introduces: false,
+            deferred_to_instantiation: false,
         });
         self.write_friend_binding(
             fd,
@@ -2184,6 +2199,7 @@ impl Sema<'_, '_> {
                 bound: ok.then_some(b.bound).flatten(),
                 via: ok.then_some(b.via).flatten(),
                 introduces: ok && b.introduces,
+                deferred_to_instantiation: ok && b.deferred_to_instantiation,
                 ..b
             },
         );
@@ -2345,6 +2361,7 @@ impl Sema<'_, '_> {
                 bound: Some(m.spec),
                 via: self.friend_spec_via(&found, m.template),
                 introduces: false,
+                deferred_to_instantiation: false,
             },
         );
         if self.ast.types.has_written_exprs(ty) {
@@ -2414,6 +2431,7 @@ impl Sema<'_, '_> {
                 bound: matched.map(|m| m.spec).or(row.entity),
                 via: row.entity.and_then(|t| self.friend_spec_via(found, t)),
                 introduces: false,
+                deferred_to_instantiation: false,
             },
         );
         if matched.is_none() {
@@ -2494,7 +2512,10 @@ impl Sema<'_, '_> {
         let fd = self.befriend_spec(record, m.spec, loc);
         let binding = self.ast.friend_binding(pattern);
         let via = binding.via.or_else(|| self.friend_overload_via(pattern, templates, m.template));
-        self.write_friend_binding(fd, FriendBinding { bound: Some(m.spec), via, ..binding });
+        self.write_friend_binding(
+            fd,
+            FriendBinding { bound: Some(m.spec), via, deferred_to_instantiation: false, ..binding },
+        );
         if self.ast.types.has_written_exprs(ty) {
             self.builder().set_written_decl_type(fd, ty);
         }

@@ -41,6 +41,17 @@ pub enum FriendBindingRule {
     InnermostNamespaceSubtree,
 }
 
+/// Whether the current friend row can name an entity.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum FriendBindingStatus {
+    /// The row records a selected entity or a known pattern candidate.
+    Bound,
+    /// No entity is recorded yet because matching runs at instantiation.
+    DeferredToInstantiation,
+    /// No entity is recorded and the row does not mark deferred matching.
+    Unresolved,
+}
+
 /// The semantic binding of a friend, independent of its written form.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, kiln_snap::Snap)]
 pub struct FriendBinding {
@@ -54,6 +65,22 @@ pub struct FriendBinding {
     pub via: Option<DeclId>,
     /// Whether this innermost-scope declaration introduced a new entity.
     pub introduces: bool,
+    /// An entity is absent because the friend is matched at instantiation.
+    pub deferred_to_instantiation: bool,
+}
+
+impl FriendBinding {
+    /// Distinguishes a deferred friend from an unresolved one even when
+    /// no [`FriendForm`] describes its written spelling.
+    pub const fn status(self) -> FriendBindingStatus {
+        if self.bound.is_some() {
+            FriendBindingStatus::Bound
+        } else if self.deferred_to_instantiation {
+            FriendBindingStatus::DeferredToInstantiation
+        } else {
+            FriendBindingStatus::Unresolved
+        }
+    }
 }
 
 #[expect(clippy::disallowed_methods, reason = "position: friend-forms dump output")]
@@ -121,6 +148,9 @@ impl Ast {
                 out.push_str(" via=");
                 crate::types::TypeNames::write_decl_name(&names, via, true, &mut out);
                 let _ = write!(out, "@{}", friend_dump_loc(sm, main, self.decls.get(via).loc()));
+            }
+            if b.status() == FriendBindingStatus::DeferredToInstantiation {
+                out.push_str(" status=deferred-to-instantiation");
             }
             let _ = writeln!(out, " introduces={}", b.introduces);
         }

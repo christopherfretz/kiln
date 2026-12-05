@@ -13408,15 +13408,28 @@ binds the same existing tag. An unqualified function or class-template
 friend whose declaration is deferred reports false in the pattern, and an
 instantiation reports true when its lookup creates the declaration.
 
+`FriendBinding::status()` distinguishes a recorded entity (`Bound`),
+an absent entity awaiting matching (`DeferredToInstantiation`), and
+an absent entity without that deferral status (`Unresolved`). A known
+pattern candidate is `Bound` for this query. Unqualified friend class
+templates, friend function templates, and non-template friend functions
+in class template patterns can defer even when there is no written
+`FriendForm`. A fully matched instantiation reports its own status
+(WP-4560).
+
 Bindings use one cold row per friend, with a twelve-byte value holding the
-rule, optional declaration IDs, and introduction flag. PCH format 232 carries
-the rows. Declaration image version 127 carries the same binding for each
-friend record it supports, with record indices for the two optional declarations.
+rule, optional declaration IDs, introduction flag, and deferral flag.
+PCH first carried these rows in format 232 and carries the deferral flag
+in format 258. Declaration images carry the same binding for supported
+friend records, with record indices for the optional declarations. Image
+version 143 stores the deferral flag in bit 6 of the binding flags byte.
 
 `-fkiln-dump-friend-bindings` prints `<friend loc> FriendBinding <rule>
 bound=<decl>@<loc> [template=<primary>@<loc>] [via=<using-decl>@<loc>]
 introduces=<bool>` with `-fsyntax-only`. The bound field is `none` without a
-declaration. A bound function specialization also prints its primary template.
+declaration. A deferred binding prints `status=deferred-to-instantiation`
+before `introduces`. A bound function specialization also prints its primary
+template.
 Names retain inline namespace components. Locations use the conventions in §23.6.
 Tests cover lookup rules and instantiation in `kiln_parse/tests/friend_forms.rs`
 and PCH and module image carriage in `kiln_driver/tests/friend_forms_carry.rs`.
