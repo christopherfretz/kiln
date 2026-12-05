@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::fmt;
 
 use kiln_ast::decl::{DeclFlags, DeclKind};
+use kiln_ast::exact_map::is_before_in_tu;
 use kiln_ast::lookup::{LookupKind, NsLookupResult};
 use kiln_ast::names::DeclName;
 use kiln_ast::ns_lookup::{
@@ -332,7 +333,6 @@ fn check_row_spelling(
         return Err(R::NotLeader);
     }
     let suffix = original.qualifier.get(usize::from(replaced)..).ok_or(R::UnsupportedForm)?;
-    let owner = row.enclosing.unwrap_or(session.ast.tu);
     let lookup = session.edited_lookup()?;
     if row.role == RefRole::Type
         && lookup.is_elaborated_at(row.range.lo).map_err(|_| R::NoEvidence)?
@@ -349,12 +349,11 @@ fn check_row_spelling(
     if !unchanged && let Some(reason) = tag_hazard(lookup, row.range.lo)? {
         return Err(reason);
     }
-    let edit_at = lookup.edit_site(original.start, owner).map_err(|_| R::NoEvidence)?;
+    let enclosing = written_context(session, id, row, original.start);
+    let edit_at = lookup.edit_site(original.start, enclosing).map_err(|_| R::NoEvidence)?;
     if rooted != original.rooted {
         check_root_boundary(session, original.start, edit_at, rooted)?;
     }
-    let enclosing =
-        if edit_at == original.start { written_context(session.ast, id, row) } else { owner };
     for &component in &path {
         match session.ast.macro_state_at(component, edit_at) {
             Some(MacroState::Defined(_)) => return Err(R::QualifierIsMacro(component)),
@@ -367,7 +366,7 @@ fn check_row_spelling(
         return Err(R::HiddenEntity);
     }
     let name = DeclName::ident(original.terminal);
-    let original_set = original_found_set(session, id, row, &original, kind)?;
+    let original_set = original_found_set(session, id, row, &original, (enclosing, kind))?;
     let after = lookup
         .lookup(original.start, enclosing, &qualifier, rooted, name, kind)
         .map_err(|_| R::NoEvidence)?
@@ -398,7 +397,7 @@ fn check_row_spelling(
             }
         }
     }
-    if found_set(session.ast, &after.found).as_ref() != Some(&original_set) {
+    if found_set(session.ast, lookup, kind, &after.found).as_ref() != Some(&original_set) {
         return Err(R::QualifierUnstable);
     }
     if needs_ownership {
@@ -558,10 +557,13 @@ fn original_found_set(
     id: WrittenRefId,
     row: &WrittenRef,
     original: &WrittenName,
-    kind: LookupKind,
+    (enclosing, kind): (DeclId, LookupKind),
 ) -> Result<Vec<(DeclId, DeclId)>, RequalReason> {
     use RequalReason as R;
-    let refs = &session.ast.written_refs;
+
+    let ast = session.ast;
+    let refs = &ast.written_refs;
+    let lookup = session.original_lookup()?;
     let entity = row.entity.ok_or(match row.role {
         RefRole::Elaborated => R::FriendDeclares,
         RefRole::SpecTarget | RefRole::Redecl => R::DeclaratorId,
@@ -577,10 +579,9 @@ fn original_found_set(
                 if !matches!(route.kind, RouteKind::Ordinary { .. } | RouteKind::Qualified { .. }) {
                     return Err(R::HiddenEntity);
                 }
-                recorded.push((
-                    session.ast.first(session.ast.strip_shadow(route.found)),
-                    found_decl_key(session.ast, route.found),
-                ));
+                let decl = ast.strip_shadow(route.found);
+                recorded
+                    .push(found_key(ast, lookup, kind, decl, route.found).ok_or(R::NoEvidence)?);
             }
             recorded.sort_unstable();
             recorded.dedup();
@@ -588,9 +589,7 @@ fn original_found_set(
         }
         RouteState::Incomplete => Err(R::NoEvidence),
         RouteState::NotInScope => {
-            let enclosing = written_context(session.ast, id, row);
-            let before = session
-                .original_lookup()?
+            let before = lookup
                 .lookup(
                     original.start,
                     enclosing,
@@ -601,9 +600,9 @@ fn original_found_set(
                 )
                 .map_err(|_| R::NoEvidence)?
                 .ok_or(R::NoEvidence)?;
-            let original_set = found_set(session.ast, &before.found).ok_or(R::NoEvidence)?;
-            let entity = session.ast.first(entity);
-            let template = session.ast.spec_info(entity).map(|(_, spec)| spec.template);
+            let original_set = found_set(ast, lookup, kind, &before.found).ok_or(R::NoEvidence)?;
+            let (entity, _) = found_key(ast, lookup, kind, entity, entity).ok_or(R::NoEvidence)?;
+            let template = ast.spec_info(entity).map(|(_, spec)| spec.template);
             if !original_set.iter().any(|&(decl, _)| decl == entity || Some(decl) == template) {
                 return Err(R::NotNamespaceMember);
             }
@@ -612,11 +611,29 @@ fn original_found_set(
     }
 }
 
-fn written_context(ast: &Ast, id: WrittenRefId, row: &WrittenRef) -> DeclId {
+fn written_context(
+    session: &RequalSession<'_, '_>,
+    id: WrittenRefId,
+    row: &WrittenRef,
+    start: Loc,
+) -> DeclId {
+    let ast = session.ast;
     let enclosing = row.enclosing.unwrap_or(ast.tu);
-    if matches!(row.role, RefRole::SpecTarget | RefRole::Redecl)
-        && ast.written_refs.declared(id) == Some(enclosing)
-    {
+    // Relative lookup enters a qualified declaration's semantic scope at
+    // the declarator-id. The leading type and names inside the qualifier
+    // are still read in the lexical scope of this occurrence.
+    let declared_name = matches!(row.role, RefRole::SpecTarget | RefRole::Redecl)
+        && ast.written_refs.declared(id) == Some(enclosing);
+    let before_id = || {
+        ast.decls.get(enclosing).kind() != DeclKind::Namespace
+            && ast.decl_extents.rows_of(enclosing).any(|extent| {
+                extent.qual.is_valid()
+                    && (session.sm.expansion_loc(extent.full.lo) == start
+                        || is_before_in_tu(session.sm, extent.full.lo, start))
+                    && is_before_in_tu(session.sm, start, extent.name.lo)
+            })
+    };
+    if declared_name || before_id() {
         return ast.decls.lexical_ctx(enclosing).unwrap_or(enclosing);
     }
     enclosing
@@ -978,19 +995,39 @@ fn lex_boundary_tokens(
     tokens
 }
 
-fn found_set(ast: &Ast, found: &NsLookupResult) -> Option<Vec<(DeclId, DeclId)>> {
+fn found_set(
+    ast: &Ast,
+    lookup: &NamespaceLookupAt<'_, '_>,
+    kind: LookupKind,
+    found: &NsLookupResult,
+) -> Option<Vec<(DeclId, DeclId)>> {
     let NsLookupResult::Found(entries) = found else { return None };
-    let mut result: Vec<_> =
-        entries.iter().map(|e| (ast.first(e.decl), found_decl_key(ast, e.found))).collect();
+    let mut result: Vec<_> = entries
+        .iter()
+        .map(|e| found_key(ast, lookup, kind, e.decl, e.found))
+        .collect::<Option<_>>()?;
     result.sort_unstable();
     result.dedup();
     Some(result)
 }
 
-fn found_decl_key(ast: &Ast, decl: DeclId) -> DeclId {
-    if matches!(ast.decls.get(decl).kind(), DeclKind::UsingShadow | DeclKind::NamespaceAlias) {
-        decl
-    } else {
-        ast.first(decl)
+fn found_key(
+    ast: &Ast,
+    lookup: &NamespaceLookupAt<'_, '_>,
+    kind: LookupKind,
+    decl: DeclId,
+    found: DeclId,
+) -> Option<(DeclId, DeclId)> {
+    let found_kind = ast.decls.get(found).kind();
+    if kind == LookupKind::Nested
+        && matches!(found_kind, DeclKind::Namespace | DeclKind::NamespaceAlias)
+    {
+        let NsRef::Real(target) = lookup.namespace(NsRef::Real(found)).ok()? else { return None };
+        return Some((target, target));
     }
+    let raw = match found_kind {
+        DeclKind::UsingShadow | DeclKind::NamespaceAlias => found,
+        _ => ast.first(found),
+    };
+    Some((ast.first(decl), raw))
 }

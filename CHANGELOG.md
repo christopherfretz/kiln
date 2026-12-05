@@ -8,6 +8,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4435)
+
+- Check qualifier edits in the written scope of declarations, including
+  leading types and explicit instantiations after specialization. Accept a
+  namespace alias in a shortened qualifier when it names the same namespace.
+
 ### Fixed (WP-4384)
 
 - ABI mangling of qualified names and types through a class with a dependent
