@@ -349,7 +349,7 @@ fn check_row_spelling(
     if !unchanged && let Some(reason) = tag_hazard(lookup, row.range.lo)? {
         return Err(reason);
     }
-    let enclosing = written_context(session, id, row, original.start);
+    let enclosing = written_context(session, id, row, original.start)?;
     let edit_at = lookup.edit_site(original.start, enclosing).map_err(|_| R::NoEvidence)?;
     if rooted != original.rooted {
         check_root_boundary(session, original.start, edit_at, rooted)?;
@@ -611,12 +611,44 @@ fn original_found_set(
     }
 }
 
+fn instantiation_context(
+    session: &RequalSession<'_, '_>,
+    row: &WrittenRef,
+    at: Loc,
+) -> Result<Option<DeclId>, RequalReason> {
+    let ast = session.ast;
+    let Some(decl) = row.enclosing else { return Ok(None) };
+    if ast.explicit_inst_qualifiers(decl).next().is_none() {
+        return Ok(None);
+    }
+    let sm = session.sm;
+    let occurrence = ast.decl_extents.rows_of(decl).find(|extent| {
+        (sm.expansion_loc(extent.full.lo) == at || is_before_in_tu(sm, extent.full.lo, at))
+            && is_before_in_tu(sm, at, extent.name.hi)
+    });
+    let Some(extent) = occurrence else { return Ok(None) };
+    let is_instantiation = ast.explicit_inst_qualifiers(decl).any(|(directive, _)| {
+        (directive == extent.full.lo || is_before_in_tu(sm, extent.full.lo, directive))
+            && is_before_in_tu(sm, directive, extent.name.lo)
+    });
+    if !is_instantiation {
+        return Ok(None);
+    }
+    // Written references on a class instantiation belong to the named
+    // declaration, which can be reused by directives in different
+    // namespaces. The source opening supplies the occurrence's scope.
+    Ok(Some(session.source_index()?.lexical_opening_at(at).unwrap_or(ast.tu)))
+}
+
 fn written_context(
     session: &RequalSession<'_, '_>,
     id: WrittenRefId,
     row: &WrittenRef,
     start: Loc,
-) -> DeclId {
+) -> Result<DeclId, RequalReason> {
+    if let Some(scope) = instantiation_context(session, row, start)? {
+        return Ok(scope);
+    }
     let ast = session.ast;
     let enclosing = row.enclosing.unwrap_or(ast.tu);
     // Relative lookup enters a qualified declaration's semantic scope at
@@ -634,9 +666,9 @@ fn written_context(
             })
     };
     if declared_name || before_id() {
-        return ast.decls.lexical_ctx(enclosing).unwrap_or(enclosing);
+        return Ok(ast.decls.lexical_ctx(enclosing).unwrap_or(enclosing));
     }
-    enclosing
+    Ok(enclosing)
 }
 
 fn lookup_kind(

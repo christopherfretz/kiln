@@ -2677,7 +2677,8 @@ written before the declarator-id use the declaration's lexical context
 (WP-4435). This covers names in its leading type and template arguments
 inside its qualifier. Names in parameter types and trailing return types
 are looked up after entering the declarator's scope. An explicit
-instantiation uses the context of the instantiation as written.
+instantiation uses the context of the instantiation as written, found
+from the occurrence's source opening when it reuses a specialization.
 Using-directives, aliases and inline namespaces participate in the
 lookup. When comparing a namespace qualifier, the namespace and an alias
 that names it denote the same scope. The terminal must find the same
@@ -5714,10 +5715,9 @@ after the mark whose current `enclosing` was created before the mark,
 so a declaration nested inside (a lambda, a local class, a parameter)
 keeps its own entries: the innermost claim wins. The declarators of
 stage 1 also claim their `redecl`, `spec-target` and `elaborated`
-entries. When a class explicit instantiation reuses a declaration made
-in another lexical context, its surrounding context holds the names.
-`declared(id)` still names the specialization. A template head's mark
-is taken at `template`; when the
+entries. An explicit class instantiation's specialization claims its
+qualifier and name, including later occurrences that reuse the
+specialization. A template head's mark is taken at `template`; when the
 templated declaration is parsed, `claim_template_head(mark, parsed)`
 gives the head's remaining entries to the templated declaration (the
 pattern of the template whose parameter list the head is, else

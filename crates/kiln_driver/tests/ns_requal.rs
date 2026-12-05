@@ -339,8 +339,10 @@ fn explicit_instantiation_uses_its_own_scope_after_specialization() {
             (src.find("N::M::C<int>").unwrap(), Err(RequalReason::QualifierUnstable)),
             (src.rfind("N::M::C<int>").unwrap(), Ok(vec![])),
         ] {
-            for (offset, role) in [(3, RefRole::Nns), (6, RefRole::SpecTarget)] {
-                let id = row(fe, start + offset, role);
+            let target = row(fe, start + 6, RefRole::SpecTarget);
+            let owner = fe.ast.written_refs.declared(target).unwrap();
+            for id in [row(fe, start + 3, RefRole::Nns), target] {
+                assert_eq!(fe.ast.written_refs.get(id).enclosing, Some(owner));
                 assert_eq!(respell_admissible(&session, id, 0, tu, false), Ok(vec![]));
                 assert_eq!(respell_admissible(&session, id, 1, tu, false), expected);
             }
@@ -351,6 +353,39 @@ fn explicit_instantiation_uses_its_own_scope_after_specialization() {
             respell_admissible(&session, id, 1, tu, false),
             Err(RequalReason::QualifierUnstable),
         );
+    });
+}
+
+#[test]
+fn explicit_instantiation_scope_includes_its_surrounding_namespace() {
+    let scratch = Scratch::new();
+    let inst = "template struct N::M::C<int>;\n";
+    scratch.write("inst.h", inst);
+    let src = concat!(
+        "namespace N::M { template<class> struct C {}; template<> struct C<int> {}; }\n",
+        "namespace N {\n",
+        "#include \"inst.h\"\n",
+        "}\n",
+    );
+    let path = scratch.write("test.cpp", src);
+    parse_at(&path, src, |fe, _, _| {
+        let session =
+            RequalSession::new(fe.ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+        let offset = u32::try_from(inst.find("C<int>").unwrap()).unwrap();
+        let (id, r) = fe
+            .ast
+            .written_refs
+            .iter()
+            .find(|(_, r)| {
+                r.role == RefRole::SpecTarget
+                    && fe
+                        .sm
+                        .offset_of(r.range.lo)
+                        .is_some_and(|(file, at)| Some(file) != fe.main_file && at == offset)
+            })
+            .unwrap();
+        assert_eq!(r.enclosing, fe.ast.written_refs.declared(id));
+        assert_eq!(respell_admissible(&session, id, 1, NsRef::Real(fe.ast.tu), false), Ok(vec![]));
     });
 }
 
