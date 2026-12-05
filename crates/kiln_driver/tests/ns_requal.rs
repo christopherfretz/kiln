@@ -3078,3 +3078,143 @@ fn template_parameter_can_shadow_the_lexical_qualifier() {
         }
     });
 }
+
+#[test]
+fn operator_declarator_respelling_preserves_the_complete_lookup() {
+    // [basic.lookup.qual], [namespace.memdef], [over.oper].
+    let scratch = Scratch::new();
+    std::fs::create_dir(scratch.0.join("dep")).unwrap();
+    scratch.write(
+        "dep/lookup.h",
+        concat!(
+            "namespace legacy::detail {\n",
+            "#if 1\ninline int fixed() { return 0; }\n#endif\n",
+            "}\nusing namespace legacy;\nusing namespace detail;\n",
+        ),
+    );
+    let src = concat!(
+        "#include \"dep/lookup.h\"\n",
+        "namespace legacy::detail {\n",
+        "  struct Number { int n; };\n",
+        "  inline Number &operator+=(Number &a, int b) { a.n -= b; return a; }\n",
+        "  Number &operator+=(Number &, long);\n",
+        "  int hash_value(Number);\n",
+        "}\n",
+        "Number &detail::operator+=(Number &a, long b) { a.n += int(b); return a; }\n",
+        "int detail::hash_value(Number a) { return a.n; }\n",
+    );
+    let input = scratch.write("test.cpp", src);
+    let replacement = parse_at(&input, src, |fe, _, _| {
+        let ast = fe.ast;
+        let detail = NsRef::Real(ns(ast, &["legacy", "detail"]));
+        let start = src.rfind("detail::operator+=").unwrap();
+        let terminal = row(fe, start + "detail::".len(), RefRole::Redecl);
+        let refs = &ast.written_refs;
+        let routes = refs.routes(terminal);
+        assert_eq!(routes.len(), 2);
+        let selected = refs.get(terminal).entity.unwrap();
+        let other =
+            routes.iter().find(|r| ast.first(r.found) != ast.first(selected)).unwrap().found;
+        let unchanged =
+            RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+        let path = respell_admissible(&unchanged, terminal, 1, detail, true).unwrap();
+        assert_eq!(spell(ast, &path, true), "::legacy::detail::");
+
+        let cf = NsCounterfactual { remove: &[(detail, other)], ..NsCounterfactual::NONE };
+        let edited = RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &cf);
+        assert_eq!(
+            respell_admissible(&edited, terminal, 1, detail, true),
+            Err(RequalReason::QualifierUnstable)
+        );
+        src.replacen("detail::operator+=", &format!("{}operator+=", spell(ast, &path, true)), 1)
+    });
+    parse_at(&scratch.write("edited.cpp", &replacement), &replacement, |_, _, _| {});
+}
+
+#[test]
+fn conversion_declarator_respelling_preserves_the_written_class_and_type() {
+    // [class.conv.fct], [basic.lookup.qual].
+    let src = concat!(
+        "namespace outer { namespace provider { namespace detail {\n",
+        "  using Result = unsigned long;\n",
+        "  struct T { operator Result() const; operator Result(); operator int() const; };\n",
+        "} } using namespace provider; }\n",
+        "namespace other { struct T { operator unsigned long() const; }; }\n",
+        "outer::detail::T::operator outer::detail::Result() const { return 1; }\n",
+    );
+    let replacement = parse(src, |fe, _, _| {
+        let ast = fe.ast;
+        let at = src.rfind("operator outer::detail::Result").unwrap();
+        let terminal = row(fe, at, RefRole::Redecl);
+        let session =
+            RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+        let owner_decl = ns(ast, &["outer", "provider", "detail"]);
+        let owner = NsRef::Real(owner_decl);
+        let path = respell_admissible(&session, terminal, 2, owner, true).unwrap();
+        assert_eq!(spell(ast, &path, true), "::outer::provider::detail::");
+        assert_eq!(
+            respell_admissible(&session, terminal, 3, owner, true),
+            Err(RequalReason::UnsupportedForm)
+        );
+        let other = NsRef::Real(ns(ast, &["other"]));
+        assert_eq!(
+            respell_admissible(&session, terminal, 2, other, true),
+            Err(RequalReason::QualifierUnstable)
+        );
+        let alias = lookup(ast, owner_decl, "Result");
+        let cf = NsCounterfactual { remove: &[(owner, alias)], ..NsCounterfactual::NONE };
+        let edited = RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &cf);
+        assert_eq!(
+            respell_admissible(&edited, terminal, 2, owner, true),
+            Err(RequalReason::NoEvidence)
+        );
+        src.replace("outer::detail::T::operator", "::outer::provider::detail::T::operator")
+    });
+    parse(&replacement, |_, _, _| {});
+}
+
+#[test]
+fn operator_declarator_respelling_refuses_trivia_and_expansion() {
+    // [lex.phases], [over.oper]. The whole operator-function-id is retained.
+    let src = concat!(
+        "namespace N { struct T {}; T &operator+=(T &, int); T &operator-=(T &, int); }\n",
+        "#define SUBTRACT -=\n",
+        "N::T &N::operator /* keep */ +=(T &a, int) { return a; }\n",
+        "N::T &N::operator SUBTRACT(T &a, int) { return a; }\n",
+    );
+    parse(src, |fe, _, _| {
+        let ast = fe.ast;
+        let session =
+            RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+        let target = NsRef::Real(ns(ast, &["N"]));
+        for (spelling, reason) in [
+            ("operator /* keep */", RequalReason::TriviaInExtent),
+            ("operator SUBTRACT", RequalReason::InsideMacroInvocation),
+        ] {
+            let terminal = row(fe, src.rfind(spelling).unwrap(), RefRole::Redecl);
+            assert_eq!(respell_admissible(&session, terminal, 1, target, true), Err(reason));
+        }
+    });
+}
+
+#[test]
+fn literal_operator_declarator_respelling_uses_the_suffix_lookup() {
+    // [over.literal], [basic.lookup.qual].
+    let src = concat!(
+        "namespace N {\n",
+        "  long double operator\"\"_probe(long double);\n",
+        "  unsigned long long operator\"\"_probe(unsigned long long);\n",
+        "}\n",
+        "long double N::operator\"\"_probe(long double x) { return x; }\n",
+    );
+    parse(src, |fe, _, _| {
+        let ast = fe.ast;
+        let session =
+            RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+        let terminal = row(fe, src.rfind("operator\"\"_probe").unwrap(), RefRole::Redecl);
+        assert_eq!(ast.written_refs.routes(terminal).len(), 2);
+        let target = NsRef::Real(ns(ast, &["N"]));
+        let path = respell_admissible(&session, terminal, 1, target, true).unwrap();
+        assert_eq!(spell(ast, &path, true), "::N::");
+    });
+}
