@@ -885,7 +885,15 @@ impl TargetError {
 /// plus `-MF <file>`. A trailing `-Xpreprocessor` stays (and is reported
 /// as missing its value). Values of other options are not inspected.
 pub fn splice_preprocessor_args(argv: &[String]) -> Vec<String> {
+    splice_preprocessor_args_with_origins(argv).0
+}
+
+/// Also mark words forwarded to Clang's preprocessor. These can affect
+/// Kiln's preprocessing arguments, but Clang's driver never sees them as
+/// its own configuration options.
+pub(crate) fn splice_preprocessor_args_with_origins(argv: &[String]) -> (Vec<String>, Vec<bool>) {
     let mut out = Vec::with_capacity(argv.len());
+    let mut forwarded = Vec::with_capacity(argv.len());
     let mut it = argv.iter().peekable();
     while let Some(a) = it.next() {
         if let Some(list) = a.strip_prefix("-Wp,") {
@@ -896,13 +904,16 @@ pub fn splice_preprocessor_args(argv: &[String]) -> Vec<String> {
                 }
                 _ => out.extend(vals.iter().filter(|v| !v.is_empty()).map(|v| (*v).to_owned())),
             }
+            forwarded.resize(out.len(), true);
         } else if a == "-Xpreprocessor" && it.peek().is_some() {
             out.extend(it.next().cloned());
+            forwarded.resize(out.len(), true);
         } else {
             out.push(a.clone());
+            forwarded.push(false);
         }
     }
-    out
+    (out, forwarded)
 }
 
 #[cfg(test)]

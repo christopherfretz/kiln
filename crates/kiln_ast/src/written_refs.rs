@@ -2217,9 +2217,8 @@ pub const SUBST_DEPENDENT: u8 = 1;
 pub const SUBST_EXPANDED: u8 = 64;
 
 /// What one slot of a key's root holds (spec/ast.md §18.14.10).
-/// `PartialMatch` keys write `Args` only; the other tags arrive with
-/// their kinds' keys, and a later tag may be added (hence
-/// `non_exhaustive`).
+/// A partial match's argument slots precede its non-type template parameter
+/// type slots. More tags may be added for other kinds of keys.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, kiln_snap::Snap)]
 #[repr(u8)]
@@ -3290,19 +3289,18 @@ impl WrittenRefs {
         if self.spec_nodes.is_empty() { None } else { self.spec_nodes.get(&n).copied() }
     }
 
-    /// Notes that a recording site could not place a row of `m.spec`
-    /// (§18.9.4 "Misses"); kept once, nothing when off or while pattern
-    /// nodes are suspended.
+    /// Notes that a site could not place a specialization row of `m.spec`
+    /// (§18.9.4 "Misses"). Kept once, with no record when
+    /// written references are off or pattern nodes are suspended.
     pub fn note_spec_miss(&mut self, m: SpecMiss) {
         if self.on && !self.no_nodes && self.spec_miss_seen.insert(m) {
             self.spec_misses.push(m);
         }
     }
 
-    /// The rows the recording sites could not place (§18.9.4 "Misses"),
-    /// in recording order: empty when every substituted dependent name
-    /// found its entry, so that an entry with no rows was never
-    /// substituted (§18.9.1 "Completeness").
+    /// The specialization rows the recording sites could not place (§18.9.4
+    /// "Misses"), in recording order. `subst_misses` separately counts misses
+    /// that affect a substitution key.
     pub fn spec_misses(&self) -> &[SpecMiss] {
         &self.spec_misses
     }

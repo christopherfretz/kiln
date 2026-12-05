@@ -8,6 +8,85 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Added (WP-4516, WP-4517)
+
+- The driver exposes `used_but_undefined` and
+  `-fkiln-dump-used-but-undefined` for the final translation unit. The
+  inventory includes used functions and variables without a usable
+  definition in the unit, including members. Recognized builtins are
+  omitted. Restored PCHs, header units and usable inline module definitions
+  can supply definitions.
+- The language specification documents the final `DeclFlags::USED` bit
+  and its coverage for explicit and implicit uses. Older PCH snapshots
+  replay to recompute the flags, and declaration images require the new
+  marking policy.
+
+### Fixed (WP-4516, WP-4517)
+
+- Reflection in a template still instantiates a concrete function whose
+  definition is needed. Marking follows the selected subobject constructors
+  and constexpr defaulted special members, and zero-only value-initialization
+  does not mark a trivial default constructor as used.
+- Declaration keys qualify constructors and destructors once.
+
+### Fixed (WP-4282)
+
+- Written references record dependent class lookups in pointers to members
+  such as `int T::X::*`, including during alias substitution, partial
+  specialization matching, default arguments, and constraints.
+- Substitution errors on a dependent member-pointer class now point at
+  its qualifier, matching Clang 19.
+
+### Added (WP-4488)
+
+- Refuse compile commands when their resolved Clang driver can supply an
+  unsupported default configuration. Honor `--no-default-config` and diagnose
+  explicit configuration overrides.
+
+### Changed (WP-4488)
+
+- Match Clang's GNU response-file token boundaries, byte-order mark
+  decoding and NUL truncation. Checked expansion refuses invalid UTF-8
+  and reports a bare `@` as a directory read. The compilation-database
+  scanner uses raw arguments after an expansion error, leaving out the
+  unread response-file contents when there is no adjacent config candidate.
+- Keep unexpanded response files visible to compiler identity. Refuse
+  Windows-quoted response files and the Clang MSVC-compatible driver mode.
+- A chain of more than 512 nested response files stops the driver with
+  `response file nesting exceeds 512 files at '<path>'`, a kiln limit,
+  instead of being reported as a recursive expansion.
+
+### Fixed (WP-4527)
+
+- Refuse namespace qualifier edits that name an inline parent on a
+  primary function or variable template redeclaration or a friend
+  function template declaration, where GCC can reject the declaration,
+  introduce another template, or change friendship.
+
+### Fixed (WP-4504)
+
+- Certify qualifier edits on non-template function definitions in the
+  enclosing namespace of their inline namespace and on explicit function
+  specializations in nested namespace openings when lookup and ownership
+  agree. A function template definition's qualifier must name its own
+  namespace to preserve the template's identity in GCC.
+
+### Fixed (WP-4246)
+
+- Partial specialization match roots retain substituted non-type template
+  parameter types, including dependent `decltype` operands. The type slots
+  follow the existing written argument slots. PCH snapshot format 256
+  replays earlier prefixes to rebuild the roots. Declaration image format
+  140 rejects older images whose roots may omit the type slots.
+
+### Fixed (WP-4470)
+
+- Written-reference substitutions reuse the qualifier of a dependent
+  template-id, recording the lookup once at its written occurrence.
+  A substitution-key miss affects the account of its owning key.
+  Lookups with an ordinary specialization-row owner retain their miss
+  alongside the keyed count, including dependent alias and default arguments.
+
 ### Fixed (WP-4483)
 
 - Written-reference keys retain constrained lookup results for each concrete

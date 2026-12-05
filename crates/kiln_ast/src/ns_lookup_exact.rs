@@ -33,8 +33,20 @@ pub enum RequalTag {
 pub enum DeclarativeSpelling {
     /// An ordinary declaration or an explicit instantiation.
     Ordinary,
+    /// An ordinary function definition. A qualified function template
+    /// definition must name the namespace that directly owns the template.
+    OrdinaryFunctionDefinition,
+    /// A primary function template redeclaration. Its qualifier must
+    /// name its template's own namespace.
+    FunctionTemplateRedeclaration,
+    /// A primary variable template redeclaration, including a definition.
+    /// Its qualifier must name its template's own namespace.
+    VariableTemplateRedeclaration,
     /// A friend declaration.
     Friend,
+    /// A friend function template declaration. Its qualifier must name
+    /// its template's own namespace.
+    FriendFunctionTemplate,
     /// Keep an unqualified specialization or explicit instantiation as written.
     KeepUnqualifiedSpecialization,
     /// A full or partial specialization with a proposed namespace qualifier.
@@ -61,8 +73,9 @@ pub enum DeclarativeOwnership {
     /// Lookup and the lexical namespace both support the declaration.
     Owned,
     /// A qualified template name belongs to the named namespace's inline
-    /// set. The lexical namespace encloses the template's own namespace,
-    /// but it does not enclose the namespace written in the qualifier.
+    /// set. The spelling requires direct ownership, or the lexical
+    /// namespace encloses the template's own namespace but fails to
+    /// enclose the qualifier's namespace.
     SemanticNamespaceOnly,
     /// The declaration would not be owned here.
     Unowned,
@@ -481,9 +494,8 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
             .map(|ownership| ownership == DeclarativeOwnership::Owned)
     }
 
-    /// Classifies ownership of a declarative spelling. When a qualified
-    /// template declaration names an enclosing inline parent, distinguish
-    /// semantic ownership from ownership under the written qualifier.
+    /// Classifies ownership of a declarative spelling, including the
+    /// direct ownership required by some qualified template declarations.
     ///
     /// # Errors
     /// The site, namespace or ownership of the entity is uncertain.
@@ -506,8 +518,10 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
             Some(ns) => view.check_ns(ns)?,
             None => scope,
         };
-        let enclosed =
-            spelling == DeclarativeSpelling::Friend || view.encloses_in_view(scope, owner);
+        let enclosed = matches!(
+            spelling,
+            DeclarativeSpelling::Friend | DeclarativeSpelling::FriendFunctionTemplate
+        ) || view.encloses_in_view(scope, owner);
         if !enclosed
             && !matches!(
                 spelling,
@@ -535,6 +549,7 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         let inline = spelling.accepts_inline_member(namespace.is_some());
         let limit = LookupLimit::Site(at);
         let mut owns = false;
+        let mut direct = false;
         view.own_set(
             owner,
             name,
@@ -545,18 +560,28 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
             },
             Friends::Attached,
             &mut |item, held| {
+                let held_directly = matches!(held, NsHeld::Own);
                 if let NsRef::Real(d) = item
-                    && (matches!(held, NsHeld::Own)
-                        || inline && matches!(held, NsHeld::Inline { .. }))
+                    && (held_directly || inline && matches!(held, NsHeld::Inline { .. }))
                     && view.raw_before(d, limit, &self.module_visibility).is_some()
                 {
                     owns = true;
+                    direct |= held_directly;
                 }
             },
         );
+        let requires_direct = match spelling {
+            DeclarativeSpelling::OrdinaryFunctionDefinition => {
+                ast.decls.get(entity).kind() == DeclKind::FunctionTemplate || template.is_some()
+            }
+            DeclarativeSpelling::FunctionTemplateRedeclaration
+            | DeclarativeSpelling::VariableTemplateRedeclaration
+            | DeclarativeSpelling::FriendFunctionTemplate => true,
+            _ => false,
+        };
         view.finish(if !owns {
             Unowned
-        } else if enclosed {
+        } else if enclosed && (direct || !requires_direct) {
             Owned
         } else {
             SemanticNamespaceOnly
