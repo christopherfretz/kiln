@@ -4655,9 +4655,21 @@ impl Sema<'_, '_> {
         if !d.id_recorded
             && d.id_link != kiln_ast::written_refs::RefQualifier::NONE
             && ds.friend.is_none()
-            && let (Some(q), Some((name, loc))) = (d.qualifier, d.name)
+            && let Some(q) = d.qualifier
         {
-            self.note_qualified_redecl_walk(q, d.fn_decl_name(name), LookupKind::Ordinary, loc);
+            // Operator and literal-operator names still use the parser's
+            // SpecialName form here. Capture their lookup before the
+            // declaration is normalized and inserted, just like identifiers.
+            let name = match d.special {
+                Some((SpecialName::Operator(op), _)) => Some(DeclName::operator(op)),
+                Some((SpecialName::LiteralOperator(suffix), _)) => {
+                    Some(DeclName::literal_operator(suffix))
+                }
+                _ => d.name.map(|(name, _)| d.fn_decl_name(name)),
+            };
+            if let Some(name) = name {
+                self.note_qualified_redecl_walk(q, name, LookupKind::Ordinary, d.name_loc());
+            }
         }
         let r = self.act_on_declarator_impl(ds, base, d);
         self.after_def_prev = None;

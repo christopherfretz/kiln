@@ -10991,6 +10991,13 @@ names each record the lookup of that component. A component looked up
 in a class is outside this rule. A lookup miss, including one in a
 qualified redeclaration or a namespace-qualified friend function
 declarator (WP-4156), has a complete empty route set.
+Namespace-qualified operator and literal-operator declarator-ids
+capture the same pre-insertion namespace lookup as identifier
+declarator-ids (WP-4535). The terminal route starts at the nominated
+namespace, and any using-directive that made a qualifier component
+visible stays on that component's route. Conversion functions,
+constructors and destructors keep those namespace routes on their
+qualifier components, as ordinary class members do.
 Unknown paths for declarations that lookup found make the set incomplete.
 For a dependent name with a known namespace qualifier, the pattern has
 one route per declaration in its definition-time found set. A selected
