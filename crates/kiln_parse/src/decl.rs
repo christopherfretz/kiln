@@ -458,23 +458,16 @@ impl Parser<'_, '_> {
         let ns_amark = self.s.ast.clause_extents.attr_mark();
         let mut attrs = Vec::new();
         let attrs_start = self.loc();
-        self.parse_attributes(&mut attrs);
+        if let Some((name, prefix_attr)) = self.parse_namespace_prefix_attrs(&mut attrs) {
+            let d = self.parse_namespace_alias_definition(name, prefix_attr);
+            self.ext_finish_one(d, begin);
+            return;
+        }
         let attrs_before_name = !attrs.is_empty();
         // An attribute-specifier, even an empty `[[]]` or one whose
         // attributes are all dropped, makes a nested namespace definition
         // ill-formed ([namespace.def.general]/1).
         let pre_name_spec = self.loc() != attrs_start;
-        if let Some(name) = self.ident()
-            && self.namespace_alias_follows(self.pos())
-        {
-            self.s.reject_annotations_in(&attrs, Some("a namespace alias"));
-            let prefix_attr = attrs
-                .iter()
-                .any(|&a| self.s.ast.attrs.get(a).kind != AttrKind::ANNOTATION)
-                .then_some(attrs_start);
-            self.parse_namespace_alias_definition(name, prefix_attr, begin);
-            return;
-        }
         let Some((names, name_spans)) = self.parse_namespace_names(inline_loc) else {
             return;
         };
@@ -554,26 +547,48 @@ impl Parser<'_, '_> {
         }
     }
 
+    /// Parse attributes after `namespace`, returning the name and the start of
+    /// the rejected specifiers if an alias follows. The spelling is evidence
+    /// even when an empty or unknown list produced no attribute nodes.
+    pub(crate) fn parse_namespace_prefix_attrs(
+        &mut self,
+        attrs: &mut Vec<AttrId>,
+    ) -> Option<(Symbol, Option<Loc>)> {
+        let start = self.loc();
+        let held = self.s.hold_unknown_attrs();
+        let mark = self.s.held_attr_diag_mark();
+        self.parse_attributes(attrs);
+        let Some(name) = self.ident().filter(|_| self.namespace_alias_follows(self.pos())) else {
+            self.s.release_unknown_attrs(held);
+            return None;
+        };
+        let dropped = self.s.discard_held_attr_diags_from(mark);
+        self.s.release_unknown_attrs(held);
+        self.s.reject_annotations_in(attrs, Some("a namespace alias"));
+        let ordinary = attrs.is_empty()
+            || dropped
+            || attrs.iter().any(|&a| self.s.ast.attrs.get(a).kind != AttrKind::ANNOTATION);
+        let prefix_attr = (self.loc() != start && ordinary).then_some(start);
+        Some((name, prefix_attr))
+    }
+
     /// Parse a namespace alias after recognizing its name and the following
     /// `=`. Attributes between them are consumed for diagnostic recovery.
-    fn parse_namespace_alias_definition(
+    pub(crate) fn parse_namespace_alias_definition(
         &mut self,
         name: Symbol,
         prefix_attr: Option<Loc>,
-        begin: Loc,
-    ) {
+    ) -> Option<DeclId> {
         let nl = self.bump().span.lo;
         let name_span = Span::new(nl, self.prev_end());
         self.parse_namespace_alias_attrs(prefix_attr);
         if self.expect(Punct::Equal).is_none() {
             self.skip_unsupported_declaration();
-            return;
+            return None;
         }
-        let d = self.parse_namespace_alias(name, nl);
-        if let Some(d) = d {
-            self.ext_name_span(d, Loc::INVALID, name_span);
-        }
-        self.ext_finish_one(d, begin);
+        let d = self.parse_namespace_alias(name, nl)?;
+        self.ext_name_span(d, Loc::INVALID, name_span);
+        Some(d)
     }
 
     /// The names of a namespace definition after `namespace` and its

@@ -2509,6 +2509,14 @@ modes. Clang 19 compatibility uses `attributes cannot be specified on namespace
 alias`, and clang 22 compatibility uses `an attribute list cannot appear here`.
 The parser consumes the attributes and still parses the alias target.
 
+After `namespace` and before an alias name, both compatibility levels
+diagnose `attributes cannot be specified on namespace alias` at the start of
+the attribute sequence (WP-4551). An empty sequence such as `[[]]` or one
+containing unknown attributes also gets this error. The parser drops the
+alias attributes, suppresses their unknown-attribute warnings, and parses
+the alias target at namespace or block scope. Namespace definitions still
+report unknown attributes.
+
 - **Syntax:** `[[ ]]` (with `using ns:`), `alignas(…)`, and GNU
   `__attribute__((…))` are all collected as scope, name and arguments.
 - **Attribute scopes** (WP-889/WP-891; clang

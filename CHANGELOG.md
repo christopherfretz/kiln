@@ -8,6 +8,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4551)
+
+- Diagnose empty or unknown attribute specifiers before a namespace alias
+  name at namespace and block scope. The parser recovers the alias target and
+  still warns about unknown attributes on namespace definitions.
+
 ### Fixed (WP-4533)
 
 - Accept `[[...]]` after the name in a single-component namespace definition.
