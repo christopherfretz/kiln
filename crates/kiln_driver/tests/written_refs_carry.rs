@@ -3792,9 +3792,18 @@ export template <class T> T L::itv = T(2);
     );
 }
 
+fn assert_complete_partial_accounts(dump: &str, expected_misses: &[&str]) {
+    let misses: Vec<_> = dump.lines().filter(|line| line.starts_with("spec-miss  ")).collect();
+    assert_eq!(misses, expected_misses, "{dump}");
+    for line in dump.lines().filter(|line| line.starts_with("keys  ") && line.contains("rows=")) {
+        assert!(line.contains("unaccounted=0"), "non-zero unaccounted:\n{line}\n{dump}");
+    }
+}
+
 /// WP-4255 & WP-4256: partial-specialization TTP heads and dependent field
 /// designators round-trip identically through PCH snapshot and replay with
-/// `-fkiln-written-ref-keys`, `unaccounted=0`, and zero `spec-miss`.
+/// `-fkiln-written-ref-keys`, preserving successful accounts and failed
+/// match misses.
 #[test]
 fn wp4255_wp4256_round_trip_through_pch() {
     let pch_hdr = "\
@@ -3884,14 +3893,10 @@ Agg post_agg = make_agg<Agg>(2);
     );
     assert_eq!(via_direct.code, 0, "{}", via_direct.stderr);
     assert_eq!(via_pch.stdout, via_direct.stdout, "PCH snapshot vs replay parity");
-    assert!(!via_pch.stdout.contains("spec-miss"), "unexpected spec-miss:\n{}", via_pch.stdout);
-    for line in via_pch.stdout.lines().filter(|l| l.starts_with("keys  ") && l.contains("rows=")) {
-        assert!(
-            line.contains("unaccounted=0"),
-            "non-zero unaccounted in PCH:\n{line}\n{}",
-            via_pch.stdout
-        );
-    }
+    assert_complete_partial_accounts(
+        &via_pch.stdout,
+        &["spec-miss  h.h:16:62 spec=PTtp@h.h:17:8", "spec-miss  h.h:30:57 spec=PDepAgg@h.h:30:27"],
+    );
     for needle in [
         "designator  'a' -> Agg::a@",
         "designator  'inner' -> Agg::inner@",
@@ -3963,7 +3968,8 @@ Agg2 post_a = make_agg<Agg2>(2);
 
 /// WP-4255 & WP-4256: partial-specialization TTP heads and dependent field
 /// designators round-trip identically through BMI declaration-image and source
-/// replay with `-fkiln-written-ref-keys`, `unaccounted=0`, and zero `spec-miss`.
+/// replay with `-fkiln-written-ref-keys`, preserving successful accounts
+/// and failed match misses.
 #[test]
 fn wp4255_wp4256_round_trip_through_module_image() {
     let bmi_dir = scratch("wp4255-wp4256-bmi");
@@ -4021,14 +4027,10 @@ fn wp4255_wp4256_round_trip_through_module_image() {
     );
     assert_eq!(via_replay.code, 0, "{}", via_replay.stderr);
     assert_eq!(via_img.stdout, via_replay.stdout, "BMI image vs replay parity");
-    assert!(!via_img.stdout.contains("spec-miss"), "unexpected spec-miss:\n{}", via_img.stdout);
-    for line in via_img.stdout.lines().filter(|l| l.starts_with("keys  ") && l.contains("rows=")) {
-        assert!(
-            line.contains("unaccounted=0"),
-            "non-zero unaccounted in BMI:\n{line}\n{}",
-            via_img.stdout
-        );
-    }
+    assert_complete_partial_accounts(
+        &via_img.stdout,
+        &["spec-miss  wp4255_m.cppm:32:57 spec=PDepAgg@wp4255_m.cppm:32:27"],
+    );
     for needle in [
         "designator  'a' -> Agg::a@",
         "designator  'inner' -> Agg::inner@",

@@ -150,6 +150,7 @@ impl Sema<'_, '_> {
         }
         self.push_sfinae_state();
         let written_attempt = self.begin_written_partial_attempt();
+        let written_lookup = self.begin_written_substitution_attempt(partial);
         let mut d = DeducedArgs::new(list.depth, n);
         d.params = Some(list.params);
         // [temp.deduct.type]/20 (second sentence), [temp.spec.partial.match]/2:
@@ -231,6 +232,7 @@ impl Sema<'_, '_> {
             let _ = self.key_scope_close(k, r.is_some());
         }
         self.end_written_partial_attempt(written_attempt, r.is_some());
+        self.end_written_substitution_attempt(written_lookup, r.is_some());
         r
     }
 

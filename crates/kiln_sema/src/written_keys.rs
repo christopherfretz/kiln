@@ -155,6 +155,9 @@ pub(crate) struct KeyScopes {
     /// One provisional occurrence miss per active partial match. All names
     /// missing their written occurrences in a match use its template-id.
     pub(crate) partial_misses: Vec<(usize, Option<SpecMiss>)>,
+    /// Written partial matches and function deductions in progress. Each
+    /// can leave an occurrence miss if the attempt fails after lookup.
+    pub(crate) substitution_attempts: Vec<crate::written_specs::WrittenLookupAttempt>,
     /// The written decl-specifiers being rebuilt in the current instantiation.
     pub(crate) current_instantiation_rebuild:
         Option<crate::written_specs::CurrentInstantiationRefs>,
@@ -192,6 +195,7 @@ impl KeyScopes {
         self.scopes.is_empty()
             && self.suspend.is_empty()
             && self.partial_misses.is_empty()
+            && self.substitution_attempts.is_empty()
             && self.current_instantiation_rebuild.is_none()
             && self.image_builds == 0
             && !self.replaying_alias_root
@@ -1256,6 +1260,7 @@ impl Sema<'_, '_> {
         w: WrittenRefId,
         node: Option<PatternNode>,
     ) -> RowKeys {
+        self.note_attempted_written_lookup(w);
         let owner = self.written_key_owner();
         let (spec, template_kind) = self.written_spec_row().map_or((None, None), |(spec, kind)| {
             (Some(spec), kind.filter(|_| self.ast.written_refs.subst_keys_on()))

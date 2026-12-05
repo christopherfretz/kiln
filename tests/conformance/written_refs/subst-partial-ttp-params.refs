@@ -1,3 +1,7 @@
+spec-miss  27:42 spec=PP@28:8
+spec-miss  27:62 spec=PP@28:8
+spec-miss  34:42 spec=var_pp@35:15
+spec-miss  34:62 spec=var_pp@35:15
 12:20-12:21  type  'U' -> U@11:21 in=S::X::Z::type@12:13
 27:39-27:40  nns  'T' -> T@27:17 in=PP@28:8
 27:42-27:43  nns  'X' -> (dependent) q=27:39 in=PP@28:8
