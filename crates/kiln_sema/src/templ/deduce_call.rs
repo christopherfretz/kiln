@@ -1704,8 +1704,8 @@ impl Sema<'_, '_> {
     }
 
     /// Finish the arguments against a deduced parameter's substituted type.
-    /// Template-id arguments must have that type. Bounds must fit it, and
-    /// an array bound is converted before it enters the specialization.
+    /// Template-id arguments must have that type. Bounds must fit it and
+    /// are converted before they enter the specialization.
     fn finish_dependent_nttp_deduction(
         &mut self,
         ft: DeclId,
@@ -1780,7 +1780,7 @@ impl Sema<'_, '_> {
                 self.emit(diag);
                 return Err(());
             }
-            if bound.array && !self.ast.types.same_type(pty, bound.ty) {
+            if !self.ast.types.same_type(pty, bound.ty) {
                 let ty = self.ast.types.canonical(pty);
                 let converted = TemplateArg::value(ty, self.int_const(ty, i128::from(bound.value)));
                 if let Some(element) = bound.element {

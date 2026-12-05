@@ -121,7 +121,9 @@ use locs::{FileRec, LocTable, SlocRec};
 /// Version 143 (WP-4563) requires substituted NTTP checks in partial matches.
 /// Version 144 (WP-4562) also requires them for deduced array bounds.
 /// Version 145 (WP-4591) requires the converted array-bound template arguments.
-pub(crate) const IMAGE_VERSION: u32 = 145;
+/// Version 146 (WP-4631) also requires converted vector bounds, `_BitInt`
+/// widths and address-space arguments.
+pub(crate) const IMAGE_VERSION: u32 = 146;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
