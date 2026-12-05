@@ -1789,6 +1789,42 @@ A codegen job (`-c`, `-S`, `-emit-llvm`, a link) writes the
 record-layout, vtable-layout and CFG dumps to standard output after the
 parse, in the order above, before its IR or object (WP-1745).
 
+### Compiler identity of a compile command (WP-4485)
+
+`Args::parse_as` retains the original compiler spelling as `argv0`.
+`Args::compiler_identity(command_directory, selected)` identifies that
+executable using the compile command's launch directory and `Args::env`.
+Clients that only have a program name can call
+`compiler_identity::identify_compiler` with an environment of their own.
+The query uses filesystem operations and does not execute a compiler,
+wrapper, or discovery tool.
+
+A name containing a slash resolves directly against the launch directory.
+For a bare name the query reads `PATH` from the command's environment and
+chooses the first executable regular file. Relative and empty PATH components
+resolve against the launch directory. `driver_real` is the canonical path after
+following symbolic links. For Clang, `installed_dir` is the directory
+containing that file. A link in a symlink farm therefore reports the Clang
+installation's directory. The driver mode comes from the original name
+and uses the same name rule as `Args::parse_as`.
+
+The query reads Linux ELF64 executables. A defined Clang driver entry
+point establishes the family. The Clang or LLVM shared-library
+dependencies in the executable establish their respective major versions
+when present. A single Clang resource major beside a proven Clang driver
+can establish its compiler major. Conflicting evidence leaves the major
+unknown. GCC is identified by its driver data, and its version is reported
+when those data establish it. The query returns an unknown family for
+scripts, wrappers, missing programs, and executables it cannot identify.
+Each field is a `Fact::Known` with its evidence or a `Fact::Unknown`
+with its reason.
+
+When the caller supplies an already selected `LlvmInstall`, the query
+compares the Clang executable with that installation's resolved
+`bin/clang++`. The query performs no LLVM discovery. The
+`compat_for_command()` accessor returns a proven Clang major. It leaves
+the parsed command's `-fclang-compat` setting and default intact.
+
 ### Front-end library entry (WP-2120 for tooling clients)
 
 `kiln_driver::front_end::run_front_end(argv0, command_line, options, f)`
