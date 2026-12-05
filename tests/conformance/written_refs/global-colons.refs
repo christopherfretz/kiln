@@ -33,7 +33,7 @@
 39:57-39:58  nns  'a' -> a@12:11 q=::39:55 in=dep@39:24 routes=qual(::->a@12:11)
 39:62-39:63  type  'T' -> T@39:17 in=dep@39:24
 39:60-39:61  nns  'A' -> a::A@19:27 q=39:57 in=dep@39:24 routes=qual(a@12:11->a::A@19:27)
-39:66-39:70  type  'type' -> (dependent) q=39:60 in=dep@39:24
+39:66-39:70  type  'type' -> (dependent) q=39:60 in=dep@39:24 dep-lookup=type-member
 39:66-39:70  type  'type' -> a::A<int>::type@20:9 spec=dep<int>@39:24
 40:24-40:27  expr  'dep' -> dep<int>@39:24 found=dep@39:24 in=use_dep@40:5 adl-ns= routes=ord(::->dep@39:24)
 42:29-42:30  nns  'a' -> a@12:11 q=::42:10 in=spaced@41:5 routes=qual(::->a@12:11)

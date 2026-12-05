@@ -517,7 +517,7 @@ const USED_MARKING_POLICY: &str = "2";
 
 /// The producer's policy for the Satisfaction coverage stored in the AST.
 const SATISFACTION_KEYS: &str = "written-reference satisfaction keys";
-const SATISFACTION_KEY_POLICY: &str = "5";
+const SATISFACTION_KEY_POLICY: &str = "7";
 
 /// Whether partial matching checks the substituted types of deduced NTTPs.
 const PARTIAL_NTTP_TYPES: &str = "partial specialization parameter types";
@@ -543,6 +543,14 @@ const DESIGNATED_INIT_PROFILES_POLICY: &str = "1";
 const ATTRIBUTE_PARAMETER_INDICES: &str = "attribute parameter indices";
 const ATTRIBUTE_PARAMETER_INDEX_POLICY: &str = "1";
 
+/// The producer's classification of dependent type member lookup in written patterns.
+const DEPENDENT_LOOKUP: &str = "written-reference dependent lookup";
+const DEPENDENT_LOOKUP_POLICY: &str = "type member";
+
+/// The producer's policy for lookup evidence from rejected substitutions.
+const REJECTED_SUBSTITUTIONS: &str = "written-reference rejected substitutions";
+const REJECTED_SUBSTITUTION_POLICY: &str = "2";
+
 /// [`identity`] and the search list it describes.
 fn identity_and_list(
     args: &Args,
@@ -566,6 +574,8 @@ fn identity_and_list(
     add(DEFAULTED_MEMBER_LOCATIONS, DEFAULTED_MEMBER_LOCATIONS_POLICY.to_owned());
     add(DESIGNATED_INIT_PROFILES, DESIGNATED_INIT_PROFILES_POLICY.to_owned());
     add(ATTRIBUTE_PARAMETER_INDICES, ATTRIBUTE_PARAMETER_INDEX_POLICY.to_owned());
+    add(DEPENDENT_LOOKUP, DEPENDENT_LOOKUP_POLICY.to_owned());
+    add(REJECTED_SUBSTITUTIONS, REJECTED_SUBSTITUTION_POLICY.to_owned());
     add("kiln build", format!("kiln {} {}", bmi::KILN_VERSION, bmi::kiln_sha()));
     // The job's working directory (spec/driver.md "Working directory").
     add(WORKING_DIRECTORY, args.work_dir.current().unwrap_or_default().display().to_string());
@@ -1112,6 +1122,15 @@ fn snapshot_head(
     }
     if component(&id, ATTRIBUTE_PARAMETER_INDICES) != Some(ATTRIBUTE_PARAMETER_INDEX_POLICY) {
         return Err((Refusal::configuration("attribute parameter indices differ"), false));
+    }
+    if component(&id, DEPENDENT_LOOKUP) != Some(DEPENDENT_LOOKUP_POLICY) {
+        return Err((Refusal::configuration("written-reference dependent lookup differs"), false));
+    }
+    if component(&id, REJECTED_SUBSTITUTIONS) != Some(REJECTED_SUBSTITUTION_POLICY) {
+        return Err((
+            Refusal::configuration("written-reference rejected substitutions differ"),
+            false,
+        ));
     }
     let lookups: kiln_pp::LookupLog = r.get().map_err(decode)?;
     // WP-1396: a damaged log is a section that cannot be read (`-v`

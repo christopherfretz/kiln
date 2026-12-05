@@ -4,13 +4,13 @@
 18:5-18:9  member  'size' -> V::size@13:16 spec=Sized@17:9
 18:5-18:9  member  'size' -> W::size@14:16 spec=Sized@17:9
 19:12-19:13  nns  'T' -> T@16:17 in=Sized@17:9
-19:15-19:25  type  'value_type' -> (dependent) q=19:12 in=Sized@17:9
+19:15-19:25  type  'value_type' -> (dependent) q=19:12 in=Sized@17:9 dep-lookup=type-member
 19:15-19:25  type  'value_type' -> V::value_type@13:49 spec=Sized@17:9
 19:15-19:25  type  'value_type' -> W::value_type@14:49 spec=Sized@17:9
 22:23-22:24  type  'T' -> T@21:17 in=Small@22:9
 22:17-22:22  concept  'Sized' -> Sized@17:9 in=Small@22:9
 22:45-22:46  nns  'T' -> T@21:17 in=Small@22:9
-22:48-22:58  type  'value_type' -> (dependent) q=22:45 in=Small@22:9
+22:48-22:58  type  'value_type' -> (dependent) q=22:45 in=Small@22:9 dep-lookup=type-member
 22:48-22:58  type  'value_type' -> V::value_type@13:49 spec=Small@22:9
 22:48-22:58  type  'value_type' -> W::value_type@14:49 spec=Small@22:9
 23:35-23:36  type  'T' -> T@23:17 in=len@23:42

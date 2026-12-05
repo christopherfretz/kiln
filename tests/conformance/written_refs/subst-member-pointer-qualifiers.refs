@@ -1,25 +1,25 @@
 7:12-7:13  base  'B' -> B@6:8 in=S@7:8
 9:58-9:59  nns  'T' -> T@9:17 in=HasMP@9:28
-9:61-9:62  nns  'X' -> (dependent) q=9:58 in=HasMP@9:28
+9:61-9:62  nns  'X' -> (dependent) q=9:58 in=HasMP@9:28 dep-lookup=type-member
 9:61-9:62  nns  'X' -> S::X@7:23 spec=HasMP@9:28
 9:61-9:62  nns  'X' -> S::X@7:23 key=sat:HasMP@9:28<S>
 10:33-10:34  type  'S' -> S@7:8 in=required@10:16
 10:27-10:32  concept  'HasMP' -> HasMP@9:28 in=required@10:16
 11:48-11:49  nns  'T' -> T@11:17 in=SizeMP@11:28
-11:51-11:52  nns  'X' -> (dependent) q=11:48 in=SizeMP@11:28
+11:51-11:52  nns  'X' -> (dependent) q=11:48 in=SizeMP@11:28 dep-lookup=type-member
 11:51-11:52  nns  'X' -> S::X@7:23 spec=SizeMP@11:28
 11:51-11:52  nns  'X' -> S::X@7:23 key=sat:SizeMP@11:28<S>
 12:31-12:32  type  'S' -> S@7:8 in=sized@12:16
 12:24-12:30  concept  'SizeMP' -> SizeMP@11:28 in=sized@12:16
 16:20-16:21  type  'T' -> T@15:17 in=has@16:16
 16:48-16:49  nns  'T' -> T@15:17 in=has@16:16
-16:51-16:52  nns  'X' -> (dependent) q=16:48 in=has@16:16
+16:51-16:52  nns  'X' -> (dependent) q=16:48 in=has@16:16 dep-lookup=type-member
 16:51-16:52  nns  'X' -> S::X@7:23 key=partial:has@16:16<S, void>
 16:16-16:19  spec-target  'has' -> has@14:49 in=has@16:16
 17:30-17:31  type  'S' -> S@7:8 in=partial@17:16
 17:26-17:29  expr  'has' -> has@16:16 found=has@14:49 in=partial@17:16
 19:41-19:42  nns  'T' -> T@19:17 in=R@19:58
-19:44-19:45  nns  'X' -> (dependent) q=19:41 in=R@19:58
+19:44-19:45  nns  'X' -> (dependent) q=19:41 in=R@19:58 dep-lookup=type-member
 19:44-19:45  nns  'X' -> S::X@7:23 spec=R@19:58
 19:44-19:45  nns  'X' -> S::X@7:23 key=default:R@19:58<S>#1
 19:30-19:36  template  'void_t' -> void_t@5:27 in=R@19:58
@@ -27,26 +27,26 @@
 21:29-21:30  type  'T' -> T@21:17 in=P@21:27
 21:43-21:44  type  'T' -> T@21:17 in=P@21:27
 21:41-21:42  nns  'R' -> R@19:58 in=P@21:27
-21:47-21:48  type  'd' -> (dependent) q=21:41 in=P@21:27
+21:47-21:48  type  'd' -> (dependent) q=21:41 in=P@21:27 dep-lookup=type-member
 21:47-21:48  type  'd' -> R<S>::d@19:68 key=partial:P@21:27<S, void>
 21:27-21:28  spec-target  'P' -> P@20:41 in=P@21:27
 22:29-22:30  type  'S' -> S@7:8 in=delegated@22:15
 22:27-22:28  nns  'P' -> P@20:41 in=delegated@22:15
 22:33-22:34  expr  'v' -> P<S>::v@21:73 q=22:27 in=delegated@22:15
 24:50-24:51  nns  'T' -> T@24:17 in=Standalone@24:68
-24:53-24:54  nns  'X' -> (dependent) q=24:50 in=Standalone@24:68
+24:53-24:54  nns  'X' -> (dependent) q=24:50 in=Standalone@24:68 dep-lookup=type-member
 24:53-24:54  nns  'X' -> S::X@7:23 spec=Standalone@24:68
 24:53-24:54  nns  'X' -> S::X@7:23 key=default:Standalone@24:68<S>#1
 25:12-25:13  type  'S' -> S@7:8 in=independent@25:15
 25:1-25:11  template  'Standalone' -> Standalone@24:68 in=independent@25:15
 27:40-27:41  nns  'T' -> T@27:17 in=AliasMP@27:26
-27:43-27:44  nns  'X' -> (dependent) q=27:40 in=AliasMP@27:26
+27:43-27:44  nns  'X' -> (dependent) q=27:40 in=AliasMP@27:26 dep-lookup=type-member
 27:43-27:44  nns  'X' -> S::X@7:23 spec=AliasMP@27:26
 27:43-27:44  nns  'X' -> S::X@7:23 key=alias:AliasMP@27:26<S>
 28:9-28:10  type  'S' -> S@7:8 in=pointer@28:12
 28:1-28:8  template  'AliasMP' -> AliasMP@27:26 in=pointer@28:12
 30:24-30:25  nns  'T' -> T@30:17 in=select@30:32
-30:27-30:28  nns  'X' -> (dependent) q=30:24 in=select@30:32
+30:27-30:28  nns  'X' -> (dependent) q=30:24 in=select@30:32 dep-lookup=type-member
 30:27-30:28  nns  'X' -> S::X@7:23 spec=select<S>@30:32
 32:41-32:42  type  'S' -> S@7:8 in=static_assert@32:1
 32:34-32:40  expr  'select' -> select<S>@30:32 found=select@30:32 in=static_assert@32:1 adl-ns= routes=ord(::->select@30:32)

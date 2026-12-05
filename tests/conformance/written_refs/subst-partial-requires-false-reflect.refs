@@ -1,13 +1,13 @@
 20:21-20:22  type  'T' -> T@19:17 in=PReflectFail@20:8
 20:37-20:38  nns  'T' -> T@19:17 in=PReflectFail@20:8
-20:40-20:41  nns  'A' -> (dependent) q=20:37 in=PReflectFail@20:8
+20:40-20:41  nns  'A' -> (dependent) q=20:37 in=PReflectFail@20:8 dep-lookup=type-member
 20:8-20:20  spec-target  'PReflectFail' -> PReflectFail@16:35 in=PReflectFail@20:8
 28:24-28:25  type  'T' -> T@27:17 in=PReflectArgFail@28:8
 28:27-28:28  type  'U' -> U@27:26 in=PReflectArgFail@28:8
 28:43-28:44  nns  'T' -> T@27:17 in=PReflectArgFail@28:8
-28:46-28:47  nns  'A' -> (dependent) q=28:43 in=PReflectArgFail@28:8
+28:46-28:47  nns  'A' -> (dependent) q=28:43 in=PReflectArgFail@28:8 dep-lookup=type-member
 28:69-28:70  nns  'U' -> U@27:26 in=PReflectArgFail@28:8
-28:72-28:76  type  'Nope' -> (dependent) q=28:69 in=PReflectArgFail@28:8
+28:72-28:76  type  'Nope' -> (dependent) q=28:69 in=PReflectArgFail@28:8 dep-lookup=type-member
 28:8-28:23  spec-target  'PReflectArgFail' -> PReflectArgFail@24:44 in=PReflectArgFail@28:8
 32:28-32:29  type  'R' -> R@9:8 in=static_assert@32:1
 32:15-32:27  nns  'PReflectFail' -> PReflectFail@16:35 in=static_assert@32:1

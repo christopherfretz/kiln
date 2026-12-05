@@ -1,0 +1,113 @@
+5:49-5:50  nns  'T' -> T@5:16 in=HasValue@5:27
+5:52-5:57  expr  'value' -> (dependent) q=5:49 in=HasValue@5:27 dep-lookup=type-member
+5:52-5:57  expr  'value' -> Has::value@11:51 spec=HasValue@5:27
+5:52-5:57  expr  'value' -> (unresolved) key=sat:HasValue@5:27<Lacks> unsatisfied
+5:52-5:57  expr  'value' -> Has::value@11:51 key=sat:HasValue@5:27<Has>
+7:34-7:35  nns  'T' -> T@6:16 in=S::S<T>@7:3
+7:37-7:38  type  'Q' -> (dependent) q=7:34 in=S::S<T>@7:3 dep-lookup=type-member
+7:37-7:38  type  'Q' -> Has::Q@11:20 spec=S<Has>::S@7:3
+7:37-7:38  type  'Q' -> Lacks::Q@12:22 spec=S<Lacks>::S@7:3
+7:37-7:38  type  'Q' -> (unresolved) key=sat:S<Missing>::S@7:3<Missing> unsatisfied
+7:37-7:38  type  'Q' -> Has::Q@11:20 key=sat:S<Has>::S@7:3<Has>
+7:37-7:38  type  'Q' -> Lacks::Q@12:22 key=sat:S<Lacks>::S@7:3<Lacks> unsatisfied
+7:16-7:24  concept  'HasValue' -> HasValue@5:27 in=S::S<T>@7:3
+8:48-8:49  nns  'T' -> T@6:16 in=S::begin@8:7
+8:51-8:52  type  'Q' -> (dependent) q=8:48 in=S::begin@8:7 dep-lookup=type-member
+8:51-8:52  type  'Q' -> Has::Q@11:20 spec=S<Has>::begin@8:7
+8:51-8:52  type  'Q' -> Lacks::Q@12:22 spec=S<Lacks>::begin@8:7
+8:51-8:52  type  'Q' -> (unresolved) key=sat:S<Missing>::begin@8:7<Missing> unsatisfied
+8:51-8:52  type  'Q' -> Has::Q@11:20 key=sat:S<Has>::begin@8:7<Has>
+8:51-8:52  type  'Q' -> Lacks::Q@12:22 key=sat:S<Lacks>::begin@8:7<Lacks> unsatisfied
+8:30-8:38  concept  'HasValue' -> HasValue@5:27 in=S::begin@8:7
+9:26-9:27  type  'S' -> S@6:26 in=(anonymous)@9:27 how=injected
+9:29-9:30  type  'S' -> S@6:26 in=(anonymous)@9:30 how=injected
+9:59-9:60  nns  'T' -> T@6:16 in=S::@9:15
+9:62-9:63  type  'Q' -> (dependent) q=9:59 in=S::@9:15 dep-lookup=type-member
+9:62-9:63  type  'Q' -> Has::Q@11:20 spec=operator==@9:15
+9:62-9:63  type  'Q' -> Lacks::Q@12:22 spec=operator==@9:15
+9:62-9:63  type  'Q' -> (unresolved) key=sat:operator==@9:15<Missing> unsatisfied
+9:62-9:63  type  'Q' -> Has::Q@11:20 key=sat:operator==@9:15<Has>
+9:62-9:63  type  'Q' -> Lacks::Q@12:22 key=sat:operator==@9:15<Lacks> unsatisfied
+9:41-9:49  concept  'HasValue' -> HasValue@5:27 in=S::@9:15
+11:24-11:27  type  'Has' -> Has@11:8 in=Has::Q@11:20 how=injected
+12:26-12:31  type  'Lacks' -> Lacks@12:8 in=Lacks::Q@12:22 how=injected
+14:50-14:51  type  'T' -> T@14:16 in=Defaulted@14:27
+15:45-15:46  type  'T' -> T@15:16 in=Begins@15:27
+15:52-15:53  expr  'a' -> a@15:47 in=Begins@15:27
+15:54-15:59  member  'begin' -> (dependent) in=Begins@15:27
+15:54-15:59  member  'begin' -> S<Has>::begin@8:7 spec=Begins@15:27
+15:54-15:59  member  'begin' -> (unresolved) key=sat:Begins@15:27<S<Lacks>> unsatisfied
+15:54-15:59  member  'begin' -> (unresolved) key=sat:Begins@15:27<S<Missing>> unsatisfied
+15:54-15:59  member  'begin' -> S<Has>::begin@8:7 key=sat:Begins@15:27<S<Has>>
+16:47-16:48  type  'T' -> T@16:16 in=Compares@16:27
+16:54-16:55  expr  'a' -> a@16:49 in=Compares@16:27
+16:59-16:60  expr  'a' -> a@16:49 in=Compares@16:27
+16:56-16:58  operator  '==' -> (dependent) in=Compares@16:27 search=operator==:unqualified+per-instantiation(member,member-rev,adl,ne-search) def=0+adl
+16:56-16:58  operator  '==' -> operator==@9:15 spec=Compares@16:27 how=adl adl-ns=:: adl-cls=S@6:26,Has@11:8 adl-bring=::<-S@6:26,Has@11:8 routes=adl-friend(S@6:26->operator==@9:15) search=operator==:member+member-rev+unqualified+adl(operator==@9:15) ne-search=:::()
+16:56-16:58  operator  '==' -> (unresolved) key=sat:Compares@16:27<S<Lacks>> unsatisfied
+16:56-16:58  operator  '==' -> (unresolved) key=sat:Compares@16:27<S<Missing>> unsatisfied
+16:56-16:58  operator  '==' -> operator==@9:15 key=sat:Compares@16:27<S<Has>> how=adl adl-ns=:: adl-cls=S@6:26,Has@11:8 adl-bring=::<-S@6:26,Has@11:8 routes=adl-friend(S@6:26->operator==@9:15)
+17:27-17:30  type  'Has' -> Has@11:8 in=static_assert@17:1
+17:25-17:26  template  'S' -> S@6:26 in=static_assert@17:1
+17:15-17:24  concept  'Defaulted' -> Defaulted@14:27 in=static_assert@17:1
+17:45-17:48  type  'Has' -> Has@11:8 in=static_assert@17:1
+17:43-17:44  template  'S' -> S@6:26 in=static_assert@17:1
+17:36-17:42  concept  'Begins' -> Begins@15:27 in=static_assert@17:1
+17:65-17:68  type  'Has' -> Has@11:8 in=static_assert@17:1
+17:63-17:64  template  'S' -> S@6:26 in=static_assert@17:1
+17:54-17:62  concept  'Compares' -> Compares@16:27 in=static_assert@17:1
+18:28-18:33  type  'Lacks' -> Lacks@12:8 in=static_assert@18:1
+18:26-18:27  template  'S' -> S@6:26 in=static_assert@18:1
+18:16-18:25  concept  'Defaulted' -> Defaulted@14:27 in=static_assert@18:1
+18:49-18:54  type  'Lacks' -> Lacks@12:8 in=static_assert@18:1
+18:47-18:48  template  'S' -> S@6:26 in=static_assert@18:1
+18:40-18:46  concept  'Begins' -> Begins@15:27 in=static_assert@18:1
+18:72-18:77  type  'Lacks' -> Lacks@12:8 in=static_assert@18:1
+18:70-18:71  template  'S' -> S@6:26 in=static_assert@18:1
+18:61-18:69  concept  'Compares' -> Compares@16:27 in=static_assert@18:1
+19:28-19:35  type  'Missing' -> Missing@13:8 in=static_assert@19:1
+19:26-19:27  template  'S' -> S@6:26 in=static_assert@19:1
+19:16-19:25  concept  'Defaulted' -> Defaulted@14:27 in=static_assert@19:1
+19:51-19:58  type  'Missing' -> Missing@13:8 in=static_assert@19:1
+19:49-19:50  template  'S' -> S@6:26 in=static_assert@19:1
+19:42-19:48  concept  'Begins' -> Begins@15:27 in=static_assert@19:1
+19:76-19:83  type  'Missing' -> Missing@13:8 in=static_assert@19:1
+19:74-19:75  template  'S' -> S@6:26 in=static_assert@19:1
+19:65-19:73  concept  'Compares' -> Compares@16:27 in=static_assert@19:1
+keys  key=sat:Begins@15:27<S<Has>> rows=1 unaccounted=0
+keys  key=sat:Begins@15:27<S<Has>> root[0]=requires (S<Has> a) { }
+keys  key=sat:Begins@15:27<S<Lacks>> rows=1 unaccounted=0 unsatisfied
+keys  key=sat:Begins@15:27<S<Lacks>> root[0]=requires (S<Lacks> a) { }
+keys  key=sat:Begins@15:27<S<Missing>> rows=1 unaccounted=0 unsatisfied
+keys  key=sat:Begins@15:27<S<Missing>> root[0]=requires (S<Missing> a) { }
+keys  key=sat:Compares@16:27<S<Has>> rows=1 unaccounted=0
+keys  key=sat:Compares@16:27<S<Has>> root[0]=requires (S<Has> a) { }
+keys  key=sat:Compares@16:27<S<Lacks>> rows=1 unaccounted=0 unsatisfied
+keys  key=sat:Compares@16:27<S<Lacks>> root[0]=requires (S<Lacks> a) { }
+keys  key=sat:Compares@16:27<S<Missing>> rows=1 unaccounted=0 unsatisfied
+keys  key=sat:Compares@16:27<S<Missing>> root[0]=requires (S<Missing> a) { }
+keys  key=sat:HasValue@5:27<Has> rows=1 unaccounted=0
+keys  key=sat:HasValue@5:27<Has> root[0]=requires { }
+keys  key=sat:HasValue@5:27<Lacks> rows=1 unaccounted=0 unsatisfied
+keys  key=sat:HasValue@5:27<Lacks> root[0]=requires { }
+keys  key=sat:S<Has>::S@7:3<Has> rows=1 unaccounted=0
+keys  key=sat:S<Has>::S@7:3<Has> root[0]=HasValue<typename Has::Q>
+keys  key=sat:S<Has>::begin@8:7<Has> rows=1 unaccounted=0
+keys  key=sat:S<Has>::begin@8:7<Has> root[0]=HasValue<typename Has::Q>
+keys  key=sat:S<Lacks>::S@7:3<Lacks> rows=1 unaccounted=0 unsatisfied
+keys  key=sat:S<Lacks>::S@7:3<Lacks> root[0]=HasValue<typename Lacks::Q>
+keys  key=sat:S<Lacks>::begin@8:7<Lacks> rows=1 unaccounted=0 unsatisfied
+keys  key=sat:S<Lacks>::begin@8:7<Lacks> root[0]=HasValue<typename Lacks::Q>
+keys  key=sat:S<Missing>::S@7:3<Missing> rows=1 unaccounted=1 unsatisfied
+keys  key=sat:S<Missing>::S@7:3<Missing> root[0]=false
+keys  key=sat:S<Missing>::S@7:3<Missing> unaccounted-delegation=sat:HasValue@5:27<(no value)>
+keys  key=sat:S<Missing>::begin@8:7<Missing> rows=1 unaccounted=1 unsatisfied
+keys  key=sat:S<Missing>::begin@8:7<Missing> root[0]=false
+keys  key=sat:S<Missing>::begin@8:7<Missing> unaccounted-delegation=sat:HasValue@5:27<(no value)>
+keys  key=sat:operator==@9:15<Has> rows=1 unaccounted=0
+keys  key=sat:operator==@9:15<Has> root[0]=HasValue<typename Has::Q>
+keys  key=sat:operator==@9:15<Lacks> rows=1 unaccounted=0 unsatisfied
+keys  key=sat:operator==@9:15<Lacks> root[0]=HasValue<typename Lacks::Q>
+keys  key=sat:operator==@9:15<Missing> rows=1 unaccounted=1 unsatisfied
+keys  key=sat:operator==@9:15<Missing> root[0]=false
+keys  key=sat:operator==@9:15<Missing> unaccounted-delegation=sat:HasValue@5:27<(no value)>

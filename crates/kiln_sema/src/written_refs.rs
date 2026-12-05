@@ -12,9 +12,9 @@ use kiln_ast::names::{DeclName, OverloadedOperator as OO};
 use kiln_ast::types::{ArgView, Nns, TemplateName, TypeFlags, TypeView};
 use kiln_ast::written_refs::{
     AdlSet, FOUND_ADL, FOUND_DEPENDENT_BASE, FOUND_UNRESOLVED_USING, FoundDecl, PatternNode,
-    QualLink, QualPath, QualStep, REF_DEPENDENT, REF_INEXACT, REF_MEMBER, REF_UNRESOLVED,
-    ROUTES_AMBIGUOUS, ROUTES_COMPLETE, RangeFault, RefLookup, RefMark, RefQualifier, RefRole,
-    RefUdirPath, Route, RouteKind, RouteSetId, WrittenRef, WrittenRefId,
+    QualLink, QualPath, QualStep, REF_DEPENDENT, REF_DEPENDENT_TYPE_MEMBER, REF_INEXACT,
+    REF_MEMBER, REF_UNRESOLVED, ROUTES_AMBIGUOUS, ROUTES_COMPLETE, RangeFault, RefLookup, RefMark,
+    RefQualifier, RefRole, RefUdirPath, Route, RouteKind, RouteSetId, WrittenRef, WrittenRefId,
 };
 use kiln_ast::{DeclId, ExprId, NnsId, QualType};
 use kiln_diag::DiagId;
@@ -904,7 +904,8 @@ impl Sema<'_, '_> {
         if !self.records_written_refs() || !self.inst.stack.is_empty() {
             return q;
         }
-        let (entity, found, flags) = match self.ast.types.nns_view(n) {
+        let component = self.ast.types.nns_view(n);
+        let (entity, found, flags) = match component {
             Nns::Namespace { ns, .. } => (Some(ns), None, 0),
             Nns::NamespaceAlias { alias, .. } => (Some(alias), None, 0),
             Nns::Type { ty, .. } => match tmpl {
@@ -920,9 +921,39 @@ impl Sema<'_, '_> {
             Nns::Identifier { .. } | Nns::Splice(_) => (None, None, REF_DEPENDENT),
             Nns::Global => (None, None, REF_UNRESOLVED),
         };
-        match self.push_written_ref(range, entity, found, RefRole::Nns, q, flags) {
-            Some(id) => RefQualifier::entry(id),
-            None => q,
+        let Some(id) = self.push_written_ref(range, entity, found, RefRole::Nns, q, flags) else {
+            return q;
+        };
+        let link = RefQualifier::entry(id);
+        let dependent_type = match component {
+            Nns::Type { ty, .. } => self.ast.types.is_dependent(ty),
+            Nns::Identifier { .. } => self.ast.written_refs.is_dependent_type_qualifier(q),
+            _ => false,
+        };
+        if dependent_type {
+            self.ast.written_refs.note_dependent_type_qualifier(link);
+        }
+        link
+    }
+
+    /// Records type evidence for a qualifier whose specifier has no name
+    /// row, such as `decltype(e)::` or a splice. A dependent splice of
+    /// a direct type reflection preserves its operand category.
+    pub fn note_written_specifier_qualifier(&mut self, link: RefQualifier, n: NnsId) {
+        if !self.records_written_refs() {
+            return;
+        }
+        let dependent_type = match self.ast.types.nns_view(n) {
+            Nns::Type { ty, .. } => self.ast.types.is_dependent(ty),
+            Nns::Splice(e) => {
+                let e = self.ignore_parens(e);
+                self.ast.exprs.get(e).kind() == ExprKind::CXXReflectExpr
+                    && matches!(self.ast.reflect_operand(e), kiln_ast::reflect::Reflectee::Type(_))
+            }
+            _ => false,
+        };
+        if dependent_type {
+            self.ast.written_refs.note_dependent_type_qualifier(link);
         }
     }
 
@@ -1789,11 +1820,10 @@ impl Sema<'_, '_> {
         self.verify_partial_match_miss_consistency();
     }
 
-    /// Check 3: when every key of a written partial is complete, its own
-    /// match misses must be absent. The fallback for an unkeyed match names
-    /// the written partial at its template-id. A miss from another owner can
-    /// share a location in the partial's region, and a carriage gap can leave
-    /// a real miss for an omitted key.
+    /// Check 3: when every key of a written partial is complete, there
+    /// must be no fallback miss at its template-id for a completed match.
+    /// Rejected matches and other owners report misses at their actual
+    /// lookup occurrences. A carriage gap can leave a miss for an omitted key.
     fn verify_partial_match_miss_consistency(&self) {
         use kiln_ast::written_refs::SubstKind;
         let wr = &self.ast.written_refs;
@@ -3814,6 +3844,14 @@ impl Sema<'_, '_> {
         let written_lo = written.lo;
         let (range, exact) = self.written_range(range);
         let flags = if exact { flags } else { flags | REF_INEXACT };
+        let extra_flags = if flags & REF_DEPENDENT != 0
+            && entity.is_none()
+            && self.ast.written_refs.is_dependent_type_qualifier(qualifier)
+        {
+            REF_DEPENDENT_TYPE_MEMBER
+        } else {
+            0
+        };
         let mut r = WrittenRef {
             range,
             entity,
@@ -3822,7 +3860,7 @@ impl Sema<'_, '_> {
             qualifier,
             role,
             flags,
-            extra_flags: 0,
+            extra_flags,
             how: RefLookup::None,
         };
         r.how = r.default_how();

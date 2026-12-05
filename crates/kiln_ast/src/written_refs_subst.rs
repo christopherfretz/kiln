@@ -28,6 +28,14 @@ use crate::mem::MemRow;
 use crate::names::DeclName;
 use crate::types::TypeNames;
 
+/// Whether a written entry needs evidence in the account of its region.
+/// A constraint can read a resolved member whose instantiation-dependent
+/// value indirectly depends on a lookup (e.g. `requires (ok)`).
+fn region_entry_needs_account(part: RegionPart, entry: &WrittenRef) -> bool {
+    entry.flags & REF_DEPENDENT != 0
+        || (part == RegionPart::Constraint && entry.would_be_dependent())
+}
+
 impl WrittenRefs {
     /// True when substitution keys are recorded: the sub-switch is on and
     /// so is the table.
@@ -219,8 +227,8 @@ impl WrittenRefs {
         }
     }
 
-    /// The dependent region entries of written declaration `decl` for keys of
-    /// `kind`, lazily yielded from its spans.
+    /// The region entries of written declaration `decl` that need to be
+    /// accounted for by keys of `kind`, lazily yielded from its spans.
     pub fn subst_region_for(
         &self,
         decl: DeclId,
@@ -231,7 +239,7 @@ impl WrittenRefs {
                 let lo = (s.lo as usize).min(self.entries.len());
                 let hi = (s.hi as usize).min(self.entries.len());
                 (lo..hi).filter_map(move |i| {
-                    (self.entries[i].flags & REF_DEPENDENT != 0).then_some((
+                    region_entry_needs_account(s.part, &self.entries[i]).then_some((
                         WrittenRefId::from_index(i),
                         s.part,
                         s.index,
@@ -256,8 +264,8 @@ impl WrittenRefs {
         }))
     }
 
-    /// The dependent region entries of committed key `id`, resolving member
-    /// partial specializations to their written pattern (§18.14, WP-4245).
+    /// The region entries that need an account on committed key `id`, resolving
+    /// instantiated declarations to their written pattern (§18.14, WP-4245).
     pub fn subst_region(
         &self,
         ast: &crate::Ast,
@@ -368,8 +376,9 @@ impl WrittenRefs {
     /// default arguments; spec/ast.md §18.14, WP-4245 §4, D9).
     ///
     /// Fail-closed: if the target has no recorded region (e.g. imported from a
-    /// keys-off prefix) or any span contains a `REF_DEPENDENT` entry or a
-    /// template/concept reference that could itself delegate, returns `false`.
+    /// keys-off prefix) or a relevant span contains an entry that needs an
+    /// account or a template/concept reference that could itself delegate,
+    /// returns `false`.
     pub fn is_delegation_trivial(&self, ast: &crate::Ast, d: SubstDelegation) -> bool {
         let target = match d.kind {
             SubstKind::DefaultArg => {
@@ -435,7 +444,7 @@ impl WrittenRefs {
             let lo = (s.lo as usize).min(self.entries.len());
             let hi = (s.hi as usize).min(self.entries.len());
             for r in &self.entries[lo..hi] {
-                if r.flags & REF_DEPENDENT != 0 {
+                if region_entry_needs_account(s.part, r) {
                     return false;
                 }
                 if let Some(e) = r.entity
@@ -1158,7 +1167,8 @@ impl WrittenRefs {
 
     /// Machine-readable completeness census dump (`-fkiln-dump-written-ref-census`,
     /// WP-4245 §7.2): one line per committed key summarizing kind, completeness,
-    /// counts, and unaccounted items by role and reason.
+    /// counts, and unaccounted items by role and reason. Ordinary
+    /// occurrence misses are counted separately from per-key misses.
     pub fn dump_census(&self, ast: &crate::Ast) -> String {
         let mut out = String::new();
         for (id, k) in self.subst_keys() {
@@ -1239,6 +1249,7 @@ impl WrittenRefs {
             );
         }
         self.dump_unkeyed_census(&mut out);
+        let _ = writeln!(out, "census-spec-misses {}", self.spec_misses().len());
         out
     }
 

@@ -5136,9 +5136,7 @@ impl Sema<'_, '_> {
         if dropped_local {
             self.dropped_qualified_locals.insert(decl);
         }
-        if let Some(r) = d.trailing_requires {
-            self.act_on_trailing_requires(decl, r);
-        }
+        self.act_on_written_trailing_requires(decl, d);
         if !invalid && self.kind_of(decl) == DeclKind::CXXMethod {
             self.check_this_in_static_declarator(decl, d.this_use, d.trailing_requires);
         }
@@ -5232,9 +5230,7 @@ impl Sema<'_, '_> {
             self.templ.cur = None;
             return None;
         };
-        if let Some(r) = d.trailing_requires {
-            self.act_on_trailing_requires(decl, r);
-        }
+        self.act_on_written_trailing_requires(decl, d);
         self.set_member_access(decl);
         let templ = self.finish_template_pattern(decl);
         if templ.is_some()

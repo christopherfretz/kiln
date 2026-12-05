@@ -1,3 +1,4 @@
+spec-miss  19:27 spec=K@19:8
 12:43-12:44  type  'T' -> T@12:17 in=Small@12:28
 13:20-13:21  type  'T' -> T@13:17 in=make@13:22
 18:18-18:19  type  'T' -> T@17:17 in=K@19:8

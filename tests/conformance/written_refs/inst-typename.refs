@@ -4,15 +4,15 @@
 16:47-16:48  type  'U' -> U@16:19 in=Alloc::make@16:31
 19:34-19:35  type  'T' -> T@19:17 in=t@19:37
 20:12-20:13  nns  'T' -> T@19:17 in=a@20:26
-20:15-20:25  type  'value_type' -> (dependent) q=20:12 in=a@20:26
+20:15-20:25  type  'value_type' -> (dependent) q=20:12 in=a@20:26 dep-lookup=type-member
 20:15-20:25  type  'value_type' -> Alloc::value_type@10:9 spec=use<Alloc>@19:24
 21:12-21:13  nns  'T' -> T@19:17 in=n@21:20
-21:15-21:19  type  'node' -> (dependent) q=21:12 in=n@21:20
+21:15-21:19  type  'node' -> (dependent) q=21:12 in=n@21:20 dep-lookup=type-member
 21:15-21:19  type  'node' -> Alloc::node@11:10 spec=use<Alloc>@19:24
 22:12-22:13  nns  'T' -> T@19:17 in=p@22:44
-22:24-22:30  nns  'rebind' -> (dependent) q=22:12 in=p@22:44
+22:24-22:30  nns  'rebind' -> (dependent) q=22:12 in=p@22:44 dep-lookup=type-member
 22:24-22:30  nns  'rebind' -> Alloc::rebind@12:29 spec=use<Alloc>@19:24
-22:38-22:43  type  'other' -> (dependent) q=22:24 in=p@22:44
+22:38-22:43  type  'other' -> (dependent) q=22:24 in=p@22:44 dep-lookup=type-member
 22:38-22:43  type  'other' -> Alloc::rebind<long>::other@13:11 spec=use<Alloc>@19:24
 23:9-23:10  expr  'n' -> n@21:20 in=use@19:24
 24:9-24:10  expr  'p' -> p@22:44 in=use@19:24
@@ -23,7 +23,7 @@
 25:12-25:13  operator  '+' -> (dependent) in=use@19:24 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 25:12-25:13  operator  '+' -> (builtin) spec=use<Alloc>@19:24 how=builtin routes=none
 25:36-25:37  nns  'T' -> T@19:17 in=use@19:24
-25:48-25:52  expr  'make' -> (dependent) q=25:36 in=use@19:24
+25:48-25:52  expr  'make' -> (dependent) q=25:36 in=use@19:24 dep-lookup=type-member
 25:48-25:52  expr  'make' -> Alloc::make<int>@16:31 found=Alloc::make@16:31 spec=use<Alloc>@19:24
 25:34-25:35  operator  '+' -> (dependent) in=use@19:24 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 25:34-25:35  operator  '+' -> (builtin) spec=use<Alloc>@19:24 how=builtin routes=none

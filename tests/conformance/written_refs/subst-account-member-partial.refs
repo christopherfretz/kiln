@@ -1,17 +1,19 @@
+spec-miss  25:69 spec=Outer::PP@25:29
+spec-miss  31:59 spec=vt@31:34
 25:32-25:33  type  'T' -> T@25:19 in=Outer::PP@25:29
 25:51-25:52  nns  'U' -> U@21:17 in=Outer::PP@25:29
-25:54-25:55  type  'X' -> (dependent) q=25:51 in=Outer::PP@25:29
+25:54-25:55  type  'X' -> (dependent) q=25:51 in=Outer::PP@25:29 dep-lookup=type-member
 25:54-25:55  type  'X' -> S1::X@12:9 spec=Outer<S1>@21:27
 25:54-25:55  type  'X' -> S2::X@16:9 spec=Outer<S2>@21:27
 25:66-25:67  nns  'T' -> T@25:19 in=Outer::PP@25:29
-25:69-25:70  type  'Y' -> (dependent) q=25:66 in=Outer::PP@25:29
+25:69-25:70  type  'Y' -> (dependent) q=25:66 in=Outer::PP@25:29 dep-lookup=type-member
 25:69-25:70  type  'Y' -> S1::Y@13:9 key=partial:Outer<S2>::PP@25:29<S1, void>
 25:69-25:70  type  'Y' -> S2::Y@17:9 key=partial:Outer<S1>::PP@25:29<S2, void>
 25:35-25:41  template  'void_t' -> void_t@10:27 in=Outer::PP@25:29
 25:29-25:31  spec-target  'PP' -> Outer::PP@22:43 in=Outer::PP@25:29
 31:37-31:38  type  'T' -> T@31:17 in=vt@31:34
 31:56-31:57  nns  'T' -> T@31:17 in=vt@31:34
-31:59-31:60  type  'Y' -> (dependent) q=31:56 in=vt@31:34
+31:59-31:60  type  'Y' -> (dependent) q=31:56 in=vt@31:34 dep-lookup=type-member
 31:59-31:60  type  'Y' -> S1::Y@13:9 key=partial:vt@31:34<S1, void>
 31:40-31:46  template  'void_t' -> void_t@10:27 in=vt@31:34
 31:34-31:36  spec-target  'vt' -> vt@30:48 in=vt@31:34

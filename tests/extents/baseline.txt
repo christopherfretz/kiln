@@ -3145,6 +3145,7 @@ unit tests/conformance/written_refs/declared-targets.cpp f9fab3d68815e727 CXXCon
 unit tests/conformance/written_refs/decltype-qualifier-friend.cpp ad5930f12ae89204 CXXConstructExpr=2/2
 unit tests/conformance/written_refs/decltype-qualifiers.cpp 8c34eb2bac220ce9 CXXConstructExpr=1/2
 unit tests/conformance/written_refs/dependent-operator-template-routes.cpp ad6ddb8d5acf2d3f
+unit tests/conformance/written_refs/dependent-type-member-lookup.cpp 78ff8c7943a6d6aa
 unit tests/conformance/written_refs/dependent.cpp 7d0c506809808567 CXXThisExpr=1/1 ImplicitValueInitExpr=1/1 InitListExpr=1/4
 unit tests/conformance/written_refs/designators.cpp 7debabad3f65b583 ImplicitValueInitExpr=6/6 InitListExpr=7/14
 unit tests/conformance/written_refs/elaborated.cpp d9aa5485b22a33fd
@@ -3159,6 +3160,7 @@ unit tests/conformance/written_refs/example.cpp 24ca474c08347e01
 unit tests/conformance/written_refs/explicit-inst-nttp-overload.cpp 118c30e9f8b31e32 CXXConstructExpr=4/4
 unit tests/conformance/written_refs/explicit-inst-nttp-template-vs-nontemplate.cpp a74891470446dfee CXXConstructExpr=1/1
 unit tests/conformance/written_refs/expr-names.cpp 0b91282d1e4bb358 DeclRefExpr=1/29 ImplicitCastExpr=1/29
+unit tests/conformance/written_refs/failed-substitution-lookups.cpp b7eb95f52cdb88e7
 unit tests/conformance/written_refs/found-array-bound.cpp 4ddf19ba2fdff9f5
 unit tests/conformance/written_refs/found-closed.cpp ec85e87bf17ea5d9
 unit tests/conformance/written_refs/found-constraint-spine.cpp 89b0da82a194bbcf CXXConstructExpr=1/2
@@ -3200,7 +3202,7 @@ unit tests/conformance/written_refs/inst-order-b.cpp 3b00cb182891b5d0
 unit tests/conformance/written_refs/inst-placeholder-constraint.cpp aeed0b75a16c5e80
 unit tests/conformance/written_refs/inst-qualified.cpp 2802229484ede8c5
 unit tests/conformance/written_refs/inst-rebuilt.cpp b18e31b777eed4de CXXConstructExpr=1/1
-unit tests/conformance/written_refs/inst-sfinae.cpp 6fa9cbf2909cc9e9
+unit tests/conformance/written_refs/inst-sfinae.cpp 612002c15243dcdb
 unit tests/conformance/written_refs/inst-spelling-a.cpp 0122cc6e0b9255b5 CXXThisExpr=1/1 InitListExpr=2/6
 unit tests/conformance/written_refs/inst-spelling-b.cpp 650ad93c4b1a60cb CXXThisExpr=1/1 InitListExpr=2/6
 unit tests/conformance/written_refs/inst-template-head.cpp 3a6d2162bb0b7476 CXXConstructExpr=1/3 ConceptSpecializationExpr=8/8 InitListExpr=4/11

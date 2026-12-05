@@ -1,30 +1,30 @@
 spec-miss  spec_explicit_pch.h:4:27 spec=sx::m2<sx::R>@spec_explicit_pch.h:7:24
 spec-miss  spec_explicit_pch.h:4:27 spec=sx::m2<sx::S>@spec_explicit_pch.h:7:24
 spec_explicit_pch.h:5:37-5:38  nns  'T' -> T@spec_explicit_pch.h:5:17 in=(anonymous)@spec_explicit_pch.h:5:41
-spec_explicit_pch.h:5:40-5:41  type  'X' -> (dependent) q=spec_explicit_pch.h:5:37 in=(anonymous)@spec_explicit_pch.h:5:41
+spec_explicit_pch.h:5:40-5:41  type  'X' -> (dependent) q=spec_explicit_pch.h:5:37 in=(anonymous)@spec_explicit_pch.h:5:41 dep-lookup=type-member
 spec_explicit_pch.h:5:40-5:41  type  'X' -> sx::R::X@spec_explicit_pch.h:2:19 spec=sx::f3<sx::R>@spec_explicit_pch.h:5:25
 spec_explicit_pch.h:5:40-5:41  type  'X' -> sx::S::X@spec_explicit_pch.h:3:19 spec=sx::f3<sx::S>@spec_explicit_pch.h:5:25
 spec_explicit_pch.h:5:52-5:53  nns  'T' -> T@spec_explicit_pch.h:5:17 in=(anonymous)@spec_explicit_pch.h:5:56
-spec_explicit_pch.h:5:55-5:56  type  'X' -> (dependent) q=spec_explicit_pch.h:5:52 in=(anonymous)@spec_explicit_pch.h:5:56
+spec_explicit_pch.h:5:55-5:56  type  'X' -> (dependent) q=spec_explicit_pch.h:5:52 in=(anonymous)@spec_explicit_pch.h:5:56 dep-lookup=type-member
 spec_explicit_pch.h:5:55-5:56  type  'X' -> sx::R::X@spec_explicit_pch.h:2:19 spec=sx::f3<sx::R>@spec_explicit_pch.h:5:25
 spec_explicit_pch.h:5:55-5:56  type  'X' -> sx::S::X@spec_explicit_pch.h:3:19 spec=sx::f3<sx::S>@spec_explicit_pch.h:5:25
 spec_explicit_pch.h:5:67-5:68  nns  'T' -> T@spec_explicit_pch.h:5:17 in=(anonymous)@spec_explicit_pch.h:5:71
-spec_explicit_pch.h:5:70-5:71  type  'X' -> (dependent) q=spec_explicit_pch.h:5:67 in=(anonymous)@spec_explicit_pch.h:5:71
+spec_explicit_pch.h:5:70-5:71  type  'X' -> (dependent) q=spec_explicit_pch.h:5:67 in=(anonymous)@spec_explicit_pch.h:5:71 dep-lookup=type-member
 spec_explicit_pch.h:5:70-5:71  type  'X' -> sx::R::X@spec_explicit_pch.h:2:19 spec=sx::f3<sx::R>@spec_explicit_pch.h:5:25
 spec_explicit_pch.h:5:70-5:71  type  'X' -> sx::S::X@spec_explicit_pch.h:3:19 spec=sx::f3<sx::S>@spec_explicit_pch.h:5:25
 spec_explicit_pch.h:6:37-6:38  nns  'T' -> T@spec_explicit_pch.h:6:17 in=(anonymous)@spec_explicit_pch.h:6:41
-spec_explicit_pch.h:6:40-6:41  type  'X' -> (dependent) q=spec_explicit_pch.h:6:37 in=(anonymous)@spec_explicit_pch.h:6:41
+spec_explicit_pch.h:6:40-6:41  type  'X' -> (dependent) q=spec_explicit_pch.h:6:37 in=(anonymous)@spec_explicit_pch.h:6:41 dep-lookup=type-member
 spec_explicit_pch.h:6:40-6:41  type  'X' -> sx::R::X@spec_explicit_pch.h:2:19 spec=sx::e2<sx::R>@spec_explicit_pch.h:6:25
 spec_explicit_pch.h:6:40-6:41  type  'X' -> sx::S::X@spec_explicit_pch.h:3:19 spec=sx::e2<sx::S>@spec_explicit_pch.h:6:25
 spec_explicit_pch.h:6:52-6:53  nns  'T' -> T@spec_explicit_pch.h:6:17 in=(anonymous)@spec_explicit_pch.h:6:56
-spec_explicit_pch.h:6:55-6:56  type  'X' -> (dependent) q=spec_explicit_pch.h:6:52 in=(anonymous)@spec_explicit_pch.h:6:56
+spec_explicit_pch.h:6:55-6:56  type  'X' -> (dependent) q=spec_explicit_pch.h:6:52 in=(anonymous)@spec_explicit_pch.h:6:56 dep-lookup=type-member
 spec_explicit_pch.h:6:55-6:56  type  'X' -> sx::R::X@spec_explicit_pch.h:2:19 spec=sx::e2<sx::R>@spec_explicit_pch.h:6:25
 spec_explicit_pch.h:6:55-6:56  type  'X' -> sx::S::X@spec_explicit_pch.h:3:19 spec=sx::e2<sx::S>@spec_explicit_pch.h:6:25
 spec_explicit_pch.h:7:27-7:28  type  'T' -> T@spec_explicit_pch.h:7:17 in=(anonymous)@spec_explicit_pch.h:7:28
 spec_explicit_pch.h:4:24-4:25  nns  'T' -> T@spec_explicit_pch.h:7:17 in=sx::p@spec_explicit_pch.h:7:38 exp=spec_explicit_pch.h:7:32
-spec_explicit_pch.h:4:27-4:28  type  'X' -> (dependent) q=spec_explicit_pch.h:4:24 in=sx::p@spec_explicit_pch.h:7:38 exp=spec_explicit_pch.h:7:32
+spec_explicit_pch.h:4:27-4:28  type  'X' -> (dependent) q=spec_explicit_pch.h:4:24 in=sx::p@spec_explicit_pch.h:7:38 dep-lookup=type-member exp=spec_explicit_pch.h:7:32
 spec_explicit_pch.h:4:24-4:25  nns  'T' -> T@spec_explicit_pch.h:7:17 in=sx::q@spec_explicit_pch.h:7:47 exp=spec_explicit_pch.h:7:41
-spec_explicit_pch.h:4:27-4:28  type  'X' -> (dependent) q=spec_explicit_pch.h:4:24 in=sx::q@spec_explicit_pch.h:7:47 exp=spec_explicit_pch.h:7:41
+spec_explicit_pch.h:4:27-4:28  type  'X' -> (dependent) q=spec_explicit_pch.h:4:24 in=sx::q@spec_explicit_pch.h:7:47 dep-lookup=type-member exp=spec_explicit_pch.h:7:41
 spec_explicit_pch.h:7:57-7:58  expr  'p' -> sx::p@spec_explicit_pch.h:7:38 in=sx::m2@spec_explicit_pch.h:7:24
 spec_explicit_pch.h:7:59-7:60  member  'v' -> (dependent) in=sx::m2@spec_explicit_pch.h:7:24
 spec_explicit_pch.h:7:59-7:60  member  'v' -> sx::R::X::v@spec_explicit_pch.h:2:27 spec=sx::m2<sx::R>@spec_explicit_pch.h:7:24

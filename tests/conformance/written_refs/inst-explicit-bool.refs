@@ -1,3 +1,4 @@
+spec-miss  94:33 spec=<deduction guide for SFG>@94:41
 16:27-16:28  type  'A' -> lib::A@14:8 in=(anonymous)@16:28
 16:30-16:31  type  'A' -> lib::A@14:8 in=(anonymous)@16:31
 17:27-17:28  type  'B' -> lib::B@15:8 in=(anonymous)@17:28

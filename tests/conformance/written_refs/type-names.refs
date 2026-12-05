@@ -63,10 +63,10 @@
 52:8-52:12  type  'Mode' -> lib::Mode@18:12 q=52:3 in=app::Probe::m@52:13 routes=qual(lib@12:11->lib::Mode@18:12)
 52:17-52:19  expr  'on' -> lib::Mode::on@18:19 found=app::Probe::on@51:19 in=app::Probe::m@52:13
 55:29-55:30  nns  'T' -> T@55:17 in=app::first@55:43
-55:32-55:42  type  'value_type' -> (dependent) q=55:29 in=app::first@55:43
+55:32-55:42  type  'value_type' -> (dependent) q=55:29 in=app::first@55:43 dep-lookup=type-member
 55:55-55:56  type  'T' -> T@55:17 in=t@55:58
 56:12-56:13  nns  'T' -> T@55:17 in=app::v@56:26
-56:15-56:25  type  'value_type' -> (dependent) q=56:12 in=app::v@56:26
+56:15-56:25  type  'value_type' -> (dependent) q=56:12 in=app::v@56:26 dep-lookup=type-member
 56:30-56:31  expr  't' -> t@55:58 in=app::v@56:26
 56:32-56:37  member  'front' -> (dependent) in=app::v@56:26
 57:10-57:11  expr  'v' -> app::v@56:26 in=app::first@55:43

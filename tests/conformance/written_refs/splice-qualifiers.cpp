@@ -21,3 +21,12 @@ int a = [:^^S:]::m;
 [:^^S:]::type b = 0;
 int c = template [:^^X:]<int>::v;
 typename [:^^X:]<long>::type e = 0;
+
+namespace scope {
+  int m;
+  template <class T> int f();
+}
+template <decltype(^^S) R> int unknown_scope = [:R:]::m;
+template <class T> int namespace_call() { return [:^^scope:]::f<T>(); }
+template <class T> int type_scope() { return template [:^^X:]<T>::v; }
+template <class T> int reflected_type = [:(^^T):]::m;

@@ -155,6 +155,9 @@ pub(crate) struct KeyScopes {
     /// One provisional occurrence miss per active partial match. All names
     /// missing their written occurrences in a match use its template-id.
     pub(crate) partial_misses: Vec<(usize, Option<SpecMiss>)>,
+    /// Written partial matches and function deductions in progress. Each
+    /// can leave an occurrence miss if the attempt fails after lookup.
+    pub(crate) substitution_attempts: Vec<crate::written_specs::WrittenLookupAttempt>,
     /// The written decl-specifiers being rebuilt in the current instantiation.
     pub(crate) current_instantiation_rebuild:
         Option<crate::written_specs::CurrentInstantiationRefs>,
@@ -192,6 +195,7 @@ impl KeyScopes {
         self.scopes.is_empty()
             && self.suspend.is_empty()
             && self.partial_misses.is_empty()
+            && self.substitution_attempts.is_empty()
             && self.current_instantiation_rebuild.is_none()
             && self.image_builds == 0
             && !self.replaying_alias_root
@@ -471,6 +475,13 @@ impl Sema<'_, '_> {
                 SubstKind::PartialMatch => s.payload.map_or(0, RawId::raw),
                 _ => s.extra,
             };
+            if s.kind == SubstKind::Satisfaction {
+                for row in &s.rows {
+                    if row.entity.is_some_and(|d| self.has_dependent_initializer(d)) {
+                        s.misses = s.misses.saturating_add(1);
+                    }
+                }
+            }
             let (unaccounted, foreign, not_reached_list, reach_short_list) =
                 self.compute_key_account(&s, pending_left);
             let region_decl = (s.region_decl != s.template).then_some(s.region_decl);
@@ -510,6 +521,28 @@ impl Sema<'_, '_> {
         self.key_scopes.deleg_pool.push(std::mem::take(&mut s.delegations));
         self.key_scopes.pending_pool.push(std::mem::take(&mut s.pending_exprs));
         key
+    }
+
+    /// A resolved variable can supply a value from a different substitution
+    /// than the constraint's. Its initializer's dependencies may be gone
+    /// from the instantiated expression, so inspect the source pattern.
+    fn has_dependent_initializer(&self, mut var: DeclId) -> bool {
+        if self.ast.decls.var(var).is_none() {
+            return false;
+        }
+        while let Some(pattern) = self.ast.instantiated_from(var).filter(|&p| p != var) {
+            if self.ast.redecls_of(pattern).any(|d| {
+                self.ast
+                    .decls
+                    .var(d)
+                    .and_then(|v| v.init)
+                    .is_some_and(|init| self.expr_is_value_dependent(init))
+            }) {
+                return true;
+            }
+            var = pattern;
+        }
+        false
     }
 
     /// Computes `(unaccounted, foreign, not_reached, reach_short)` at close of
@@ -870,6 +903,41 @@ impl Sema<'_, '_> {
         if uncovered {
             let scope = &mut self.key_scopes.scopes[owner.0 as usize];
             scope.misses = scope.misses.saturating_add(1);
+        }
+    }
+
+    /// The key whose answer can depend on an attempted deduction. A class
+    /// instantiation can hide the caller from the ordinary row recorder,
+    /// but the caller's result still depends on which partial was selected.
+    pub(crate) fn deduction_caller_mark(&self) -> Option<KeyScopeMark> {
+        let (index, _) = self.key_scopes.scopes.iter().enumerate().rev().find(|&(i, s)| {
+            self.inst
+                .stack
+                .frames
+                .get(s.frame as usize)
+                .is_some_and(|f| f.key_scope as usize == i + 1)
+        })?;
+        let id = KeyScopeId(u32::try_from(index).ok()?);
+        self.key_scope_records(id).then(|| self.key_scope_mark_for(id))
+    }
+
+    /// The rejected deduction's evidence cannot commit with its own key.
+    /// Charge its caller once unless another miss already reached that key.
+    pub(crate) fn note_rejected_deduction_miss(&mut self, mark: Option<KeyScopeMark>) {
+        let Some(mark) = mark else { return };
+        if self.key_scope_records(KeyScopeId(mark.index)) {
+            let scope = &mut self.key_scopes.scopes[mark.index as usize];
+            if (scope.serial, scope.misses) == (mark.serial, mark.misses) {
+                scope.misses = scope.misses.saturating_add(1);
+            }
+        }
+    }
+
+    /// Several reads of the same cached answer can reach a key. Once the
+    /// key has a miss, another projection is unnecessary for completeness.
+    pub(crate) fn note_cached_deduction_miss(&mut self, mark: KeyScopeMark) {
+        if mark.misses == 0 {
+            self.note_rejected_deduction_miss(Some(mark));
         }
     }
 
@@ -1346,6 +1414,7 @@ impl Sema<'_, '_> {
         w: WrittenRefId,
         node: Option<PatternNode>,
     ) -> RowKeys {
+        self.note_attempted_written_lookup(w);
         let owner = self.written_key_owner();
         let (spec, template_kind) = self.written_spec_row().map_or((None, None), |(spec, kind)| {
             (Some(spec), kind.filter(|_| self.ast.written_refs.subst_keys_on()))

@@ -1,7 +1,7 @@
 18:39-18:41  type  'Ts' -> Ts@18:20 in=X@18:31
 18:33-18:38  template  'tuple' -> tuple@9:28 in=X@18:31
 18:61-18:63  nns  'Ts' -> Ts@18:20 in=(anonymous)@18:72
-18:65-18:69  type  'type' -> (dependent) q=18:61 in=(anonymous)@18:72
+18:65-18:69  type  'type' -> (dependent) q=18:61 in=(anonymous)@18:72 dep-lookup=type-member
 18:65-18:69  type  'type' -> n::S::type@12:9 key=partial:X@18:31<tuple<n::S>, void (int)>
 18:31-18:32  spec-target  'X' -> X@15:36 in=X@18:31
 21:17-21:22  template  'tuple' -> tuple@9:28 in=static_assert@21:1

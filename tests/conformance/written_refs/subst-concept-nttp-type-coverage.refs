@@ -28,13 +28,13 @@
 27:34-27:40  nns  'detail' -> detail@20:11 in=Hole@27:27 routes=ord(::->detail@20:11)
 27:45-27:46  type  'T' -> T@27:16 in=Hole@27:27
 27:57-27:58  nns  'T' -> T@27:16 in=Hole@27:27
-27:60-27:67  type  'missing' -> (dependent) q=27:57 in=Hole@27:27
+27:60-27:67  type  'missing' -> (dependent) q=27:57 in=Hole@27:27 dep-lookup=type-member
 27:60-27:67  type  'missing' -> (unresolved) key=sat:Hole@27:27<n::A>
 27:42-27:44  concept  'CT' -> detail::CT@22:9 q=27:34 in=Hole@27:27 routes=qual(detail@20:11->detail::CT@22:9)
 28:40-28:46  nns  'detail' -> detail@20:11 in=BeforeHole@28:27 routes=ord(::->detail@20:11)
 28:54-28:55  type  'T' -> T@28:16 in=BeforeHole@28:27
 28:69-28:70  nns  'T' -> T@28:16 in=BeforeHole@28:27
-28:72-28:79  type  'missing' -> (dependent) q=28:69 in=BeforeHole@28:27
+28:72-28:79  type  'missing' -> (dependent) q=28:69 in=BeforeHole@28:27 dep-lookup=type-member
 28:72-28:79  type  'missing' -> (unresolved) key=sat:BeforeHole@28:27<n::A>
 28:48-28:53  concept  'Early' -> detail::Early@24:9 q=28:40 in=BeforeHole@28:27 routes=qual(detail@20:11->detail::Early@24:9)
 30:28-30:29  expr  'g' -> (dependent) in=Class@30:50 def=1+adl
@@ -57,7 +57,7 @@
 33:65-33:66  expr  'N' -> N@33:40 in=Fn@33:48
 34:46-34:47  type  'T' -> T@34:16 in=ClassCheck@34:27
 34:40-34:45  nns  'Class' -> Class@30:50 in=ClassCheck@34:27
-34:53-34:58  expr  'width' -> (dependent) q=34:40 in=ClassCheck@34:27
+34:53-34:58  expr  'width' -> (dependent) q=34:40 in=ClassCheck@34:27 dep-lookup=type-member
 34:53-34:58  expr  'width' -> Class<n::A, 0>::width@31:31 spec=ClassCheck@34:27
 34:53-34:58  expr  'width' -> Class<n::A, 0>::width@31:31 key=sat:ClassCheck@34:27<n::A>
 34:59-34:61  operator  '==' -> (dependent) in=ClassCheck@34:27 search=operator==:unqualified+per-instantiation(member,member-rev,adl,ne-search) def=0+adl
@@ -83,7 +83,7 @@
 39:30-39:32  expr  'mk' -> mk<n::A>@10:21 found=mk@10:21 spec=detail::DefaultBeforeHole@40:9 adl-ns= routes=ord(::->mk@10:21)
 39:30-39:32  expr  'mk' -> mk<n::A>@10:21 found=mk@10:21 key=sat:DefaultHole@42:27<n::A> adl-ns= routes=ord(::->mk@10:21)
 39:66-39:67  nns  'T' -> T@39:16 in=detail::DefaultBeforeHole@40:9
-39:69-39:76  type  'missing' -> (dependent) q=39:66 in=detail::DefaultBeforeHole@40:9
+39:69-39:76  type  'missing' -> (dependent) q=39:66 in=detail::DefaultBeforeHole@40:9 dep-lookup=type-member
 40:36-40:37  expr  'N' -> N@39:40 in=detail::DefaultBeforeHole@40:9
 40:64-40:65  type  'U' -> U@39:53 in=detail::DefaultBeforeHole@40:9
 42:41-42:47  nns  'detail' -> detail@20:11 in=DefaultHole@42:27 routes=ord(::->detail@38:11)
@@ -113,8 +113,9 @@
 keys  key=sat:BeforeHole@28:27<n::A> rows=1 unaccounted=1
 keys  key=sat:BeforeHole@28:27<n::A> root[0]=true
 keys  key=sat:BeforeHole@28:27<n::A> unaccounted-misses=1
-keys  key=sat:ClassCheck@34:27<n::A> rows=4 unaccounted=0 foreign=2
+keys  key=sat:ClassCheck@34:27<n::A> rows=4 unaccounted=1 foreign=2
 keys  key=sat:ClassCheck@34:27<n::A> root[0]=Class<A, 0>::width == sizeof(int)
+keys  key=sat:ClassCheck@34:27<n::A> unaccounted-misses=1
 keys  key=sat:DefaultHole@42:27<n::A> rows=2 unaccounted=2 foreign=2
 keys  key=sat:DefaultHole@42:27<n::A> root[0]=true
 keys  key=sat:DefaultHole@42:27<n::A> unaccounted-delegation=default:detail::DefaultBeforeHole@40:9<n::A, 0>#2

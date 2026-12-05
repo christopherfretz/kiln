@@ -38,8 +38,12 @@ map DeclRefExpr DependentScopeDeclRefExpr,UnresolvedLookupExpr
 # `this`) or a member of the current instantiation. A member named by a
 # dependent using-declarator is an implicit `this->name` with no object
 # in kiln, also in a static member function, where clang keeps the
-# lookup (an `UnresolvedLookupExpr` over the using-declarator).
-map UnresolvedLookupExpr DeclRefExpr,UnresolvedMemberExpr,MemberExpr,CXXDependentScopeMemberExpr
+# lookup (an `UnresolvedLookupExpr` over the using-declarator). A
+# qualified member template of the current instantiation that lookup
+# finds in a non-dependent base while another base is dependent
+# (`WithBase<T>::template f<T>`) is an overload set in kiln; clang keeps
+# the name dependent.
+map UnresolvedLookupExpr DeclRefExpr,UnresolvedMemberExpr,MemberExpr,CXXDependentScopeMemberExpr,DependentScopeDeclRefExpr
 map CXXDependentScopeMemberExpr MemberExpr,UnresolvedMemberExpr,UnresolvedLookupExpr
 map DependentScopeDeclRefExpr DeclRefExpr
 # A user-defined literal is a call in kiln; so is a call of a lambda

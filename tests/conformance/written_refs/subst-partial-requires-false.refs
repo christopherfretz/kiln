@@ -1,32 +1,32 @@
 30:11-30:12  type  'T' -> T@29:17 in=PP@30:8
 31:12-31:13  nns  'T' -> T@29:17 in=PP@30:8
-31:15-31:19  type  'Nope' -> (dependent) q=31:12 in=PP@30:8
+31:15-31:19  type  'Nope' -> (dependent) q=31:12 in=PP@30:8 dep-lookup=type-member
 31:15-31:19  type  'Nope' -> (unresolved) key=partial:PP@30:8<S, false>
 31:15-31:19  type  'Nope' -> (unresolved) key=partial:PP@30:8<int, false>
 31:15-31:19  type  'Nope' -> HasAll::Nope@19:10 key=partial:PP@30:8<HasAll, true>
 32:12-32:13  nns  'T' -> T@29:17 in=PP@30:8
-32:15-32:16  type  'X' -> (dependent) q=32:12 in=PP@30:8
+32:15-32:16  type  'X' -> (dependent) q=32:12 in=PP@30:8 dep-lookup=type-member
 32:15-32:16  type  'X' -> HasAll::X@20:10 key=partial:PP@30:8<HasAll, true>
 33:3-33:4  nns  'T' -> T@29:17 in=PP@30:8
-33:6-33:7  expr  'k' -> (dependent) q=33:3 in=PP@30:8
+33:6-33:7  expr  'k' -> (dependent) q=33:3 in=PP@30:8 dep-lookup=type-member
 33:6-33:7  expr  'k' -> HasAll::k@21:24 key=partial:PP@30:8<HasAll, true>
 30:8-30:10  spec-target  'PP' -> PP@26:35 in=PP@30:8
 44:11-44:12  type  'T' -> T@43:17 in=PE@44:8
 45:12-45:13  nns  'T' -> T@43:17 in=PE@44:8
-45:15-45:16  type  'X' -> (dependent) q=45:12 in=PE@44:8
+45:15-45:16  type  'X' -> (dependent) q=45:12 in=PE@44:8 dep-lookup=type-member
 45:15-45:16  type  'X' -> S::X@12:10 key=partial:PE@44:8<S, false>
 46:3-46:4  nns  'T' -> T@43:17 in=PE@44:8
-46:6-46:13  expr  'missing' -> (dependent) q=46:3 in=PE@44:8
+46:6-46:13  expr  'missing' -> (dependent) q=46:3 in=PE@44:8 dep-lookup=type-member
 46:6-46:13  expr  'missing' -> (unresolved) key=partial:PE@44:8<S, false>
 47:3-47:4  nns  'T' -> T@43:17 in=PE@44:8
-47:6-47:7  expr  'k' -> (dependent) q=47:3 in=PE@44:8
+47:6-47:7  expr  'k' -> (dependent) q=47:3 in=PE@44:8 dep-lookup=type-member
 44:8-44:10  spec-target  'PE' -> PE@40:35 in=PE@44:8
 57:11-57:12  type  'T' -> T@56:17 in=PN@57:8
 58:12-58:13  nns  'T' -> T@56:17 in=PN@57:8
-58:15-58:16  type  'X' -> (dependent) q=58:12 in=PN@57:8
+58:15-58:16  type  'X' -> (dependent) q=58:12 in=PN@57:8 dep-lookup=type-member
 58:15-58:16  type  'X' -> S::X@12:10 key=partial:PN@57:8<S, false>
 59:12-59:13  nns  'T' -> T@56:17 in=PN@57:8
-59:15-59:16  expr  'k' -> (dependent) q=59:12 in=PN@57:8
+59:15-59:16  expr  'k' -> (dependent) q=59:12 in=PN@57:8 dep-lookup=type-member
 59:15-59:16  expr  'k' -> S::k@15:24 key=partial:PN@57:8<S, false>
 59:17-59:19  operator  '==' -> (dependent) in=PN@57:8 search=operator==:unqualified+per-instantiation(member,member-rev,adl,ne-search) def=0+adl
 59:17-59:19  operator  '==' -> (builtin) key=partial:PN@57:8<S, false> how=builtin routes=none
@@ -48,7 +48,7 @@
 81:16-81:18  type  'Ts' -> Ts@80:20 in=PFold@81:8
 81:14-81:15  template  'L' -> L@72:28 in=PFold@81:8
 81:36-81:38  nns  'Ts' -> Ts@80:20 in=PFold@81:8
-81:40-81:41  expr  'k' -> (dependent) q=81:36 in=PFold@81:8
+81:40-81:41  expr  'k' -> (dependent) q=81:36 in=PFold@81:8 dep-lookup=type-member
 81:40-81:41  expr  'k' -> HasAll::k@21:24 key=partial:PFold@81:8<L<S, HasAll>, true>
 81:40-81:41  expr  'k' -> S::k@15:24 key=partial:PFold@81:8<L<S, HasAll>, true>
 81:40-81:41  expr  'k' -> S::k@15:24 key=partial:PFold@81:8<L<S>, true>
@@ -64,7 +64,7 @@
 89:35-89:37  expr  'vf' -> vf@74:6 key=partial:PCall@89:8<L<S>, true> adl-ns= routes=ord(::->vf@74:6)
 89:35-89:37  expr  'vf' -> vf@75:6 key=partial:PCall@89:8<L<S, HasAll>, true> adl-ns= routes=ord(::->vf@75:6)
 89:38-89:40  nns  'Ts' -> Ts@88:20 in=PCall@89:8
-89:42-89:43  expr  'k' -> (dependent) q=89:38 in=PCall@89:8
+89:42-89:43  expr  'k' -> (dependent) q=89:38 in=PCall@89:8 dep-lookup=type-member
 89:42-89:43  expr  'k' -> HasAll::k@21:24 key=partial:PCall@89:8<L<S, HasAll>, true>
 89:42-89:43  expr  'k' -> S::k@15:24 key=partial:PCall@89:8<L<S, HasAll>, true>
 89:42-89:43  expr  'k' -> S::k@15:24 key=partial:PCall@89:8<L<S>, true>
@@ -72,14 +72,14 @@
 97:16-97:18  type  'Ts' -> Ts@96:20 in=PInit@97:8
 97:14-97:15  template  'L' -> L@72:28 in=PInit@97:8
 97:38-97:40  nns  'Ts' -> Ts@96:20 in=PInit@97:8
-97:42-97:43  expr  'k' -> (dependent) q=97:38 in=PInit@97:8
+97:42-97:43  expr  'k' -> (dependent) q=97:38 in=PInit@97:8 dep-lookup=type-member
 97:42-97:43  expr  'k' -> S::k@15:24 key=partial:PInit@97:8<L<S>, true>
 97:35-97:37  template  'IL' -> IL@73:26 in=PInit@97:8
 97:8-97:13  spec-target  'PInit' -> PInit@93:35 in=PInit@97:8
 105:22-105:24  type  'Ts' -> Ts@104:20 in=PNestedPack@105:8
 105:20-105:21  template  'L' -> L@72:28 in=PNestedPack@105:8
 105:52-105:54  nns  'Ts' -> Ts@104:20 in=PNestedPack@105:8
-105:56-105:57  expr  'k' -> (dependent) q=105:52 in=PNestedPack@105:8
+105:56-105:57  expr  'k' -> (dependent) q=105:52 in=PNestedPack@105:8 dep-lookup=type-member
 105:56-105:57  expr  'k' -> S::k@15:24 key=partial:PNestedPack@105:8<L<S>, true>
 105:58-105:59  operator  '+' -> (dependent) in=PNestedPack@105:8 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 105:58-105:59  operator  '+' -> (builtin) key=partial:PNestedPack@105:8<L<S>, true> how=builtin
@@ -114,39 +114,39 @@
 114:40-114:41  expr  'v' -> PNestedPack<L<S>, true>::v@106:24 q=114:15 in=static_assert@114:1
 123:17-123:18  type  'T' -> T@122:17 in=PMidType@123:8
 123:40-123:41  nns  'T' -> T@122:17 in=PMidType@123:8
-123:43-123:47  nns  'Nope' -> (dependent) q=123:40 in=PMidType@123:8
+123:43-123:47  nns  'Nope' -> (dependent) q=123:40 in=PMidType@123:8 dep-lookup=type-member
 123:43-123:47  nns  'Nope' -> (unresolved) key=partial:PMidType@123:8<S, false>
 123:43-123:47  nns  'Nope' -> (unresolved) key=partial:PMidType@123:8<int, false>
-123:49-123:55  type  'Deeper' -> (dependent) q=123:43 in=PMidType@123:8
+123:49-123:55  type  'Deeper' -> (dependent) q=123:43 in=PMidType@123:8 dep-lookup=type-member
 123:8-123:16  spec-target  'PMidType' -> PMidType@119:35 in=PMidType@123:8
 131:21-131:22  type  'T' -> T@130:17 in=PMidTmplType@131:8
 131:44-131:45  nns  'T' -> T@130:17 in=PMidTmplType@131:8
-131:56-131:60  nns  'Miss' -> (dependent) q=131:44 in=PMidTmplType@131:8
+131:56-131:60  nns  'Miss' -> (dependent) q=131:44 in=PMidTmplType@131:8 dep-lookup=type-member
 131:56-131:60  nns  'Miss' -> (unresolved) key=partial:PMidTmplType@131:8<S, false>
 131:56-131:60  nns  'Miss' -> (unresolved) key=partial:PMidTmplType@131:8<int, false>
-131:67-131:71  type  'type' -> (dependent) q=131:56 in=PMidTmplType@131:8
+131:67-131:71  type  'type' -> (dependent) q=131:56 in=PMidTmplType@131:8 dep-lookup=type-member
 131:8-131:20  spec-target  'PMidTmplType' -> PMidTmplType@127:35 in=PMidTmplType@131:8
 139:17-139:18  type  'T' -> T@138:17 in=PMidExpr@139:8
 139:31-139:32  nns  'T' -> T@138:17 in=PMidExpr@139:8
-139:34-139:38  nns  'Nope' -> (dependent) q=139:31 in=PMidExpr@139:8
+139:34-139:38  nns  'Nope' -> (dependent) q=139:31 in=PMidExpr@139:8 dep-lookup=type-member
 139:34-139:38  nns  'Nope' -> (unresolved) key=partial:PMidExpr@139:8<S, false>
 139:34-139:38  nns  'Nope' -> (unresolved) key=partial:PMidExpr@139:8<int, false>
-139:40-139:41  expr  'v' -> (dependent) q=139:34 in=PMidExpr@139:8
+139:40-139:41  expr  'v' -> (dependent) q=139:34 in=PMidExpr@139:8 dep-lookup=type-member
 139:8-139:16  spec-target  'PMidExpr' -> PMidExpr@135:35 in=PMidExpr@139:8
 147:21-147:22  type  'T' -> T@146:17 in=PMidTmplExpr@147:8
 147:35-147:36  nns  'T' -> T@146:17 in=PMidTmplExpr@147:8
-147:47-147:51  nns  'Miss' -> (dependent) q=147:35 in=PMidTmplExpr@147:8
+147:47-147:51  nns  'Miss' -> (dependent) q=147:35 in=PMidTmplExpr@147:8 dep-lookup=type-member
 147:47-147:51  nns  'Miss' -> (unresolved) key=partial:PMidTmplExpr@147:8<S, false>
 147:47-147:51  nns  'Miss' -> (unresolved) key=partial:PMidTmplExpr@147:8<int, false>
-147:58-147:59  expr  'v' -> (dependent) q=147:47 in=PMidTmplExpr@147:8
+147:58-147:59  expr  'v' -> (dependent) q=147:47 in=PMidTmplExpr@147:8 dep-lookup=type-member
 147:8-147:20  spec-target  'PMidTmplExpr' -> PMidTmplExpr@143:35 in=PMidTmplExpr@147:8
 155:19-155:20  type  'T' -> T@154:17 in=PMidPrefix@155:8
 155:42-155:43  nns  'T' -> T@154:17 in=PMidPrefix@155:8
-155:45-155:46  nns  'X' -> (dependent) q=155:42 in=PMidPrefix@155:8
+155:45-155:46  nns  'X' -> (dependent) q=155:42 in=PMidPrefix@155:8 dep-lookup=type-member
 155:45-155:46  nns  'X' -> S::X@12:10 key=partial:PMidPrefix@155:8<S, false>
-155:48-155:52  nns  'Nope' -> (dependent) q=155:45 in=PMidPrefix@155:8
+155:48-155:52  nns  'Nope' -> (dependent) q=155:45 in=PMidPrefix@155:8 dep-lookup=type-member
 155:48-155:52  nns  'Nope' -> (unresolved) key=partial:PMidPrefix@155:8<S, false>
-155:54-155:60  type  'Deeper' -> (dependent) q=155:48 in=PMidPrefix@155:8
+155:54-155:60  type  'Deeper' -> (dependent) q=155:48 in=PMidPrefix@155:8 dep-lookup=type-member
 155:8-155:18  spec-target  'PMidPrefix' -> PMidPrefix@151:35 in=PMidPrefix@155:8
 159:24-159:25  type  'S' -> S@11:8 in=static_assert@159:1
 159:15-159:23  nns  'PMidType' -> PMidType@119:35 in=static_assert@159:1
@@ -173,43 +173,43 @@
 167:37-167:38  expr  'v' -> PMidPrefix<S, false>::v@156:24 q=167:15 in=static_assert@167:1
 187:18-187:19  type  'T' -> T@186:17 in=PQualLast@187:8
 187:32-187:33  nns  'T' -> T@186:17 in=PQualLast@187:8
-187:35-187:36  nns  'A' -> (dependent) q=187:32 in=PQualLast@187:8
+187:35-187:36  nns  'A' -> (dependent) q=187:32 in=PQualLast@187:8 dep-lookup=type-member
 187:35-187:36  nns  'A' -> D4::A@173:10 key=partial:PQualLast@187:8<D4, false>
-187:38-187:42  expr  'nope' -> (dependent) q=187:35 in=PQualLast@187:8
+187:38-187:42  expr  'nope' -> (dependent) q=187:35 in=PQualLast@187:8 dep-lookup=type-member
 187:38-187:42  expr  'nope' -> (unresolved) key=partial:PQualLast@187:8<D4, false>
 187:8-187:17  spec-target  'PQualLast' -> PQualLast@183:35 in=PQualLast@187:8
 195:22-195:23  type  'T' -> T@194:17 in=PQualCallLast@195:8
 195:36-195:37  nns  'T' -> T@194:17 in=PQualCallLast@195:8
-195:39-195:40  nns  'A' -> (dependent) q=195:36 in=PQualCallLast@195:8
+195:39-195:40  nns  'A' -> (dependent) q=195:36 in=PQualCallLast@195:8 dep-lookup=type-member
 195:39-195:40  nns  'A' -> D4::A@173:10 key=partial:PQualCallLast@195:8<D4, false>
-195:42-195:43  nns  'B' -> (dependent) q=195:39 in=PQualCallLast@195:8
+195:42-195:43  nns  'B' -> (dependent) q=195:39 in=PQualCallLast@195:8 dep-lookup=type-member
 195:42-195:43  nns  'B' -> D4::A::B@174:12 key=partial:PQualCallLast@195:8<D4, false>
-195:45-195:49  expr  'nope' -> (dependent) q=195:42 in=PQualCallLast@195:8
+195:45-195:49  expr  'nope' -> (dependent) q=195:42 in=PQualCallLast@195:8 dep-lookup=type-member
 195:45-195:49  expr  'nope' -> (unresolved) key=partial:PQualCallLast@195:8<D4, false>
 195:8-195:21  spec-target  'PQualCallLast' -> PQualCallLast@191:35 in=PQualCallLast@195:8
 203:22-203:23  type  'T' -> T@202:17 in=PQualAddrLast@203:8
 203:37-203:38  nns  'T' -> T@202:17 in=PQualAddrLast@203:8
-203:40-203:41  nns  'A' -> (dependent) q=203:37 in=PQualAddrLast@203:8
+203:40-203:41  nns  'A' -> (dependent) q=203:37 in=PQualAddrLast@203:8 dep-lookup=type-member
 203:40-203:41  nns  'A' -> D4::A@173:10 key=partial:PQualAddrLast@203:8<D4, false>
-203:43-203:47  expr  'nope' -> (dependent) q=203:40 in=PQualAddrLast@203:8
+203:43-203:47  expr  'nope' -> (dependent) q=203:40 in=PQualAddrLast@203:8 dep-lookup=type-member
 203:43-203:47  expr  'nope' -> (unresolved) key=partial:PQualAddrLast@203:8<D4, false>
 203:36-203:37  operator  '&' -> (dependent) in=PQualAddrLast@203:8 search=operator&:unqualified+per-instantiation(member,adl) def=0+adl
 203:8-203:21  spec-target  'PQualAddrLast' -> PQualAddrLast@199:35 in=PQualAddrLast@203:8
 211:24-211:25  type  'T' -> T@210:17 in=PQualTypeAsExpr@211:8
 211:38-211:39  nns  'T' -> T@210:17 in=PQualTypeAsExpr@211:8
-211:41-211:42  nns  'A' -> (dependent) q=211:38 in=PQualTypeAsExpr@211:8
+211:41-211:42  nns  'A' -> (dependent) q=211:38 in=PQualTypeAsExpr@211:8 dep-lookup=type-member
 211:41-211:42  nns  'A' -> D4::A@173:10 key=partial:PQualTypeAsExpr@211:8<D4, false>
-211:44-211:45  expr  'w' -> (dependent) q=211:41 in=PQualTypeAsExpr@211:8
+211:44-211:45  expr  'w' -> (dependent) q=211:41 in=PQualTypeAsExpr@211:8 dep-lookup=type-member
 211:44-211:45  expr  'w' -> (unresolved) key=partial:PQualTypeAsExpr@211:8<D4, false>
 211:8-211:23  spec-target  'PQualTypeAsExpr' -> PQualTypeAsExpr@207:35 in=PQualTypeAsExpr@211:8
 219:25-219:26  type  'T' -> T@218:17 in=PQualTmplNnsLast@219:8
 219:39-219:40  nns  'T' -> T@218:17 in=PQualTmplNnsLast@219:8
 219:62-219:63  nns  'T' -> T@218:17 in=PQualTmplNnsLast@219:8
-219:65-219:66  type  'B' -> (dependent) q=219:62 in=PQualTmplNnsLast@219:8
+219:65-219:66  type  'B' -> (dependent) q=219:62 in=PQualTmplNnsLast@219:8 dep-lookup=type-member
 219:65-219:66  type  'B' -> TAnoc::B@180:10 key=partial:PQualTmplNnsLast@219:8<TAnoc, false>
-219:51-219:52  nns  'A' -> (dependent) q=219:39 in=PQualTmplNnsLast@219:8
+219:51-219:52  nns  'A' -> (dependent) q=219:39 in=PQualTmplNnsLast@219:8 dep-lookup=type-member
 219:51-219:52  nns  'A' -> TAnoc::A@179:29 key=partial:PQualTmplNnsLast@219:8<TAnoc, false>
-219:69-219:70  expr  'v' -> (dependent) q=219:51 in=PQualTmplNnsLast@219:8
+219:69-219:70  expr  'v' -> (dependent) q=219:51 in=PQualTmplNnsLast@219:8 dep-lookup=type-member
 219:69-219:70  expr  'v' -> (unresolved) key=partial:PQualTmplNnsLast@219:8<TAnoc, false>
 219:8-219:24  spec-target  'PQualTmplNnsLast' -> PQualTmplNnsLast@215:35 in=PQualTmplNnsLast@219:8
 223:25-223:27  type  'D4' -> D4@172:8 in=static_assert@223:1
@@ -233,98 +233,98 @@
 257:18-257:19  type  'T' -> T@256:17 in=PMArgExpr@257:8
 257:21-257:22  type  'U' -> U@256:26 in=PMArgExpr@257:8
 257:35-257:36  nns  'T' -> T@256:17 in=PMArgExpr@257:8
-257:38-257:39  nns  'A' -> (dependent) q=257:35 in=PMArgExpr@257:8
+257:38-257:39  nns  'A' -> (dependent) q=257:35 in=PMArgExpr@257:8 dep-lookup=type-member
 257:38-257:39  nns  'A' -> H4::A@235:10 key=partial:PMArgExpr@257:8<H4, H4U, false>
 257:61-257:62  nns  'U' -> U@256:26 in=PMArgExpr@257:8
-257:64-257:68  type  'Nope' -> (dependent) q=257:61 in=PMArgExpr@257:8
+257:64-257:68  type  'Nope' -> (dependent) q=257:61 in=PMArgExpr@257:8 dep-lookup=type-member
 257:64-257:68  type  'Nope' -> (unresolved) key=partial:PMArgExpr@257:8<H4, H4U, false>
-257:50-257:51  nns  'M' -> (dependent) q=257:38 in=PMArgExpr@257:8
-257:71-257:72  expr  'v' -> (dependent) q=257:50 in=PMArgExpr@257:8
+257:50-257:51  nns  'M' -> (dependent) q=257:38 in=PMArgExpr@257:8 dep-lookup=type-member
+257:71-257:72  expr  'v' -> (dependent) q=257:50 in=PMArgExpr@257:8 dep-lookup=type-member
 257:8-257:17  spec-target  'PMArgExpr' -> PMArgExpr@253:44 in=PMArgExpr@257:8
 265:18-265:19  type  'T' -> T@264:17 in=PMArgType@265:8
 265:21-265:22  type  'U' -> U@264:26 in=PMArgType@265:8
 265:44-265:45  nns  'T' -> T@264:17 in=PMArgType@265:8
-265:47-265:48  nns  'A' -> (dependent) q=265:44 in=PMArgType@265:8
+265:47-265:48  nns  'A' -> (dependent) q=265:44 in=PMArgType@265:8 dep-lookup=type-member
 265:47-265:48  nns  'A' -> H4::A@235:10 key=partial:PMArgType@265:8<H4, H4U, false>
 265:70-265:71  nns  'U' -> U@264:26 in=PMArgType@265:8
-265:73-265:77  type  'Nope' -> (dependent) q=265:70 in=PMArgType@265:8
+265:73-265:77  type  'Nope' -> (dependent) q=265:70 in=PMArgType@265:8 dep-lookup=type-member
 265:73-265:77  type  'Nope' -> (unresolved) key=partial:PMArgType@265:8<H4, H4U, false>
-265:59-265:60  nns  'M' -> (dependent) q=265:47 in=PMArgType@265:8
-265:80-265:81  type  'x' -> (dependent) q=265:59 in=PMArgType@265:8
+265:59-265:60  nns  'M' -> (dependent) q=265:47 in=PMArgType@265:8 dep-lookup=type-member
+265:80-265:81  type  'x' -> (dependent) q=265:59 in=PMArgType@265:8 dep-lookup=type-member
 265:8-265:17  spec-target  'PMArgType' -> PMArgType@261:44 in=PMArgType@265:8
 273:24-273:25  type  'T' -> T@272:17 in=PMArgDirectType@273:8
 273:27-273:28  type  'U' -> U@272:26 in=PMArgDirectType@273:8
 273:50-273:51  nns  'T' -> T@272:17 in=PMArgDirectType@273:8
-273:53-273:54  nns  'A' -> (dependent) q=273:50 in=PMArgDirectType@273:8
+273:53-273:54  nns  'A' -> (dependent) q=273:50 in=PMArgDirectType@273:8 dep-lookup=type-member
 273:53-273:54  nns  'A' -> H4::A@235:10 key=partial:PMArgDirectType@273:8<H4, H4U, false>
 273:76-273:77  nns  'U' -> U@272:26 in=PMArgDirectType@273:8
-273:79-273:83  type  'Nope' -> (dependent) q=273:76 in=PMArgDirectType@273:8
+273:79-273:83  type  'Nope' -> (dependent) q=273:76 in=PMArgDirectType@273:8 dep-lookup=type-member
 273:79-273:83  type  'Nope' -> (unresolved) key=partial:PMArgDirectType@273:8<H4, H4U, false>
-273:65-273:66  template  'M' -> (dependent) q=273:53 in=PMArgDirectType@273:8
+273:65-273:66  template  'M' -> (dependent) q=273:53 in=PMArgDirectType@273:8 dep-lookup=type-member
 273:8-273:23  spec-target  'PMArgDirectType' -> PMArgDirectType@269:44 in=PMArgDirectType@273:8
 281:19-281:20  type  'T' -> T@280:17 in=PTidArgVar@281:8
 281:22-281:23  type  'U' -> U@280:26 in=PTidArgVar@281:8
 281:36-281:37  nns  'T' -> T@280:17 in=PTidArgVar@281:8
-281:39-281:40  nns  'A' -> (dependent) q=281:36 in=PTidArgVar@281:8
+281:39-281:40  nns  'A' -> (dependent) q=281:36 in=PTidArgVar@281:8 dep-lookup=type-member
 281:39-281:40  nns  'A' -> H4::A@235:10 key=partial:PTidArgVar@281:8<H4, H4U, false>
 281:63-281:64  nns  'U' -> U@280:26 in=PTidArgVar@281:8
-281:66-281:70  type  'Nope' -> (dependent) q=281:63 in=PTidArgVar@281:8
+281:66-281:70  type  'Nope' -> (dependent) q=281:63 in=PTidArgVar@281:8 dep-lookup=type-member
 281:66-281:70  type  'Nope' -> (unresolved) key=partial:PTidArgVar@281:8<H4, H4U, false>
-281:51-281:53  expr  'ok' -> (dependent) q=281:39 in=PTidArgVar@281:8
+281:51-281:53  expr  'ok' -> (dependent) q=281:39 in=PTidArgVar@281:8 dep-lookup=type-member
 281:8-281:18  spec-target  'PTidArgVar' -> PTidArgVar@277:44 in=PTidArgVar@281:8
 289:24-289:25  type  'T' -> T@288:17 in=PTidArgDecltype@289:8
 289:27-289:28  type  'U' -> U@288:26 in=PTidArgDecltype@289:8
 289:41-289:42  nns  'T' -> T@288:17 in=PTidArgDecltype@289:8
-289:44-289:45  nns  'A' -> (dependent) q=289:41 in=PTidArgDecltype@289:8
+289:44-289:45  nns  'A' -> (dependent) q=289:41 in=PTidArgDecltype@289:8 dep-lookup=type-member
 289:44-289:45  nns  'A' -> H4::A@235:10 key=partial:PTidArgDecltype@289:8<H4, H4U, false>
 289:67-289:68  nns  'U' -> U@288:26 in=PTidArgDecltype@289:8
-289:70-289:71  nns  'Z' -> (dependent) q=289:67 in=PTidArgDecltype@289:8
+289:70-289:71  nns  'Z' -> (dependent) q=289:67 in=PTidArgDecltype@289:8 dep-lookup=type-member
 289:70-289:71  nns  'Z' -> H4U::Z@250:10 key=partial:PTidArgDecltype@289:8<H4, H4U, false>
-289:73-289:77  expr  'nope' -> (dependent) q=289:70 in=PTidArgDecltype@289:8
+289:73-289:77  expr  'nope' -> (dependent) q=289:70 in=PTidArgDecltype@289:8 dep-lookup=type-member
 289:73-289:77  expr  'nope' -> (unresolved) key=partial:PTidArgDecltype@289:8<H4, H4U, false>
-289:56-289:57  expr  'g' -> (dependent) q=289:44 in=PTidArgDecltype@289:8
+289:56-289:57  expr  'g' -> (dependent) q=289:44 in=PTidArgDecltype@289:8 dep-lookup=type-member
 289:8-289:23  spec-target  'PTidArgDecltype' -> PTidArgDecltype@285:44 in=PTidArgDecltype@289:8
 297:19-297:20  type  'T' -> T@296:17 in=PMemTidArg@297:8
 297:22-297:23  type  'U' -> U@296:26 in=PMemTidArg@297:8
 297:34-297:39  type  'H4Obj' -> H4Obj@248:8 in=PMemTidArg@297:8
 297:45-297:46  expr  't' -> t@297:40 in=PMemTidArg@297:8
 297:47-297:48  nns  'T' -> T@296:17 in=PMemTidArg@297:8
-297:50-297:51  nns  'A' -> (dependent) q=297:47 in=PMemTidArg@297:8
+297:50-297:51  nns  'A' -> (dependent) q=297:47 in=PMemTidArg@297:8 dep-lookup=type-member
 297:50-297:51  nns  'A' -> H4::A@235:10 key=partial:PMemTidArg@297:8<H4, H4U, false>
 297:73-297:74  nns  'U' -> U@296:26 in=PMemTidArg@297:8
-297:76-297:80  type  'Nope' -> (dependent) q=297:73 in=PMemTidArg@297:8
+297:76-297:80  type  'Nope' -> (dependent) q=297:73 in=PMemTidArg@297:8 dep-lookup=type-member
 297:76-297:80  type  'Nope' -> (unresolved) key=partial:PMemTidArg@297:8<H4, H4U, false>
-297:62-297:63  template  'g' -> (dependent) q=297:50 in=PMemTidArg@297:8
+297:62-297:63  template  'g' -> (dependent) q=297:50 in=PMemTidArg@297:8 dep-lookup=type-member
 297:8-297:18  spec-target  'PMemTidArg' -> PMemTidArg@293:44 in=PMemTidArg@297:8
 305:27-305:28  type  'T' -> T@304:17 in=PNonTypeAsTypename@305:8
 305:50-305:51  nns  'T' -> T@304:17 in=PNonTypeAsTypename@305:8
-305:53-305:54  nns  'A' -> (dependent) q=305:50 in=PNonTypeAsTypename@305:8
+305:53-305:54  nns  'A' -> (dependent) q=305:50 in=PNonTypeAsTypename@305:8 dep-lookup=type-member
 305:53-305:54  nns  'A' -> H4::A@235:10 key=partial:PNonTypeAsTypename@305:8<H4, false>
-305:56-305:57  type  'k' -> (dependent) q=305:53 in=PNonTypeAsTypename@305:8
+305:56-305:57  type  'k' -> (dependent) q=305:53 in=PNonTypeAsTypename@305:8 dep-lookup=type-member
 305:56-305:57  type  'k' -> (unresolved) key=partial:PNonTypeAsTypename@305:8<H4, false>
 305:8-305:26  spec-target  'PNonTypeAsTypename' -> PNonTypeAsTypename@301:35 in=PNonTypeAsTypename@305:8
 313:30-313:31  type  'T' -> T@312:17 in=PTmplNoArgsAsTypename@313:8
 313:53-313:54  nns  'T' -> T@312:17 in=PTmplNoArgsAsTypename@313:8
-313:56-313:57  nns  'A' -> (dependent) q=313:53 in=PTmplNoArgsAsTypename@313:8
+313:56-313:57  nns  'A' -> (dependent) q=313:53 in=PTmplNoArgsAsTypename@313:8 dep-lookup=type-member
 313:56-313:57  nns  'A' -> H4::A@235:10 key=partial:PTmplNoArgsAsTypename@313:8<H4, false>
-313:59-313:60  type  'M' -> (dependent) q=313:56 in=PTmplNoArgsAsTypename@313:8
+313:59-313:60  type  'M' -> (dependent) q=313:56 in=PTmplNoArgsAsTypename@313:8 dep-lookup=type-member
 313:59-313:60  type  'M' -> (unresolved) key=partial:PTmplNoArgsAsTypename@313:8<H4, false>
 313:8-313:29  spec-target  'PTmplNoArgsAsTypename' -> PTmplNoArgsAsTypename@309:35 in=PTmplNoArgsAsTypename@313:8
 321:24-321:25  type  'T' -> T@320:17 in=PMBadArityInNns@321:8
 321:47-321:48  nns  'T' -> T@320:17 in=PMBadArityInNns@321:8
-321:50-321:51  nns  'A' -> (dependent) q=321:47 in=PMBadArityInNns@321:8
+321:50-321:51  nns  'A' -> (dependent) q=321:47 in=PMBadArityInNns@321:8 dep-lookup=type-member
 321:50-321:51  nns  'A' -> H4::A@235:10 key=partial:PMBadArityInNns@321:8<H4, false>
-321:62-321:63  nns  'M' -> (dependent) q=321:50 in=PMBadArityInNns@321:8
+321:62-321:63  nns  'M' -> (dependent) q=321:50 in=PMBadArityInNns@321:8 dep-lookup=type-member
 321:62-321:63  nns  'M' -> (unresolved) key=partial:PMBadArityInNns@321:8<H4, false>
-321:75-321:76  type  'x' -> (dependent) q=321:62 in=PMBadArityInNns@321:8
+321:75-321:76  type  'x' -> (dependent) q=321:62 in=PMBadArityInNns@321:8 dep-lookup=type-member
 321:8-321:23  spec-target  'PMBadArityInNns' -> PMBadArityInNns@317:35 in=PMBadArityInNns@321:8
 329:25-329:26  type  'T' -> T@328:17 in=PMemNonScopeQual@329:8
 329:37-329:42  type  'H4Obj' -> H4Obj@248:8 in=PMemNonScopeQual@329:8
 329:48-329:49  expr  't' -> t@329:43 in=PMemNonScopeQual@329:8
 329:50-329:51  nns  'T' -> T@328:17 in=PMemNonScopeQual@329:8
-329:53-329:54  nns  'A' -> (dependent) q=329:50 in=PMemNonScopeQual@329:8
+329:53-329:54  nns  'A' -> (dependent) q=329:50 in=PMemNonScopeQual@329:8 dep-lookup=type-member
 329:53-329:54  nns  'A' -> (unresolved) key=partial:PMemNonScopeQual@329:8<H4::AInt, false>
-329:56-329:57  member  'x' -> (dependent) q=329:53 in=PMemNonScopeQual@329:8
+329:56-329:57  member  'x' -> (dependent) q=329:53 in=PMemNonScopeQual@329:8 dep-lookup=type-member
 329:8-329:24  spec-target  'PMemNonScopeQual' -> PMemNonScopeQual@325:35 in=PMemNonScopeQual@329:8
 333:25-333:27  type  'H4' -> H4@234:8 in=static_assert@333:1
 333:29-333:32  type  'H4U' -> H4U@249:8 in=static_assert@333:1
@@ -365,26 +365,26 @@
 342:50-342:51  expr  'v' -> PMemNonScopeQual<H4::AInt, false>::v@330:24 q=342:15 in=static_assert@342:1
 351:11-351:12  type  'T' -> T@350:17 in=PW@351:8
 351:36-351:37  nns  'T' -> T@350:17 in=PW@351:8
-351:39-351:40  nns  'A' -> (dependent) q=351:36 in=PW@351:8
-351:51-351:55  template  'Nope' -> (dependent) q=351:39 in=PW@351:8
+351:39-351:40  nns  'A' -> (dependent) q=351:36 in=PW@351:8 dep-lookup=type-member
+351:51-351:55  template  'Nope' -> (dependent) q=351:39 in=PW@351:8 dep-lookup=type-member
 351:34-351:35  template  'W' -> W@345:42 in=PW@351:8
 351:8-351:10  spec-target  'PW' -> PW@347:35 in=PW@351:8
 359:20-359:21  type  'T' -> T@358:17 in=PPseudoDtor@359:8
 359:32-359:37  type  'H4Obj' -> H4Obj@248:8 in=PPseudoDtor@359:8
 359:43-359:44  expr  't' -> t@359:38 in=PPseudoDtor@359:8
 359:45-359:46  nns  'T' -> T@358:17 in=PPseudoDtor@359:8
-359:48-359:49  nns  'A' -> (dependent) q=359:45 in=PPseudoDtor@359:8
-359:52-359:56  type  'nope' -> (dependent) q=359:48 tilde=359:51 in=PPseudoDtor@359:8
+359:48-359:49  nns  'A' -> (dependent) q=359:45 in=PPseudoDtor@359:8 dep-lookup=type-member
+359:52-359:56  type  'nope' -> (dependent) q=359:48 tilde=359:51 in=PPseudoDtor@359:8 dep-lookup=type-member
 359:8-359:19  spec-target  'PPseudoDtor' -> PPseudoDtor@355:35 in=PPseudoDtor@359:8
 367:17-367:18  type  'T' -> T@366:17 in=PMemConv@367:8
 367:20-367:21  type  'U' -> U@366:26 in=PMemConv@367:8
 367:32-367:37  type  'H4Obj' -> H4Obj@248:8 in=PMemConv@367:8
 367:43-367:44  expr  't' -> t@367:38 in=PMemConv@367:8
 367:45-367:46  nns  'T' -> T@366:17 in=PMemConv@367:8
-367:48-367:49  nns  'A' -> (dependent) q=367:45 in=PMemConv@367:8
+367:48-367:49  nns  'A' -> (dependent) q=367:45 in=PMemConv@367:8 dep-lookup=type-member
 367:69-367:70  nns  'U' -> U@366:26 in=PMemConv@367:8
-367:72-367:76  type  'Nope' -> (dependent) q=367:69 in=PMemConv@367:8
-367:51-367:76  member  'operator typename U::Nope' -> (dependent) q=367:48 in=PMemConv@367:8
+367:72-367:76  type  'Nope' -> (dependent) q=367:69 in=PMemConv@367:8 dep-lookup=type-member
+367:51-367:76  member  'operator typename U::Nope' -> (dependent) q=367:48 in=PMemConv@367:8 dep-lookup=type-member
 367:8-367:16  spec-target  'PMemConv' -> PMemConv@363:44 in=PMemConv@367:8
 385:20-385:21  type  'T' -> T@384:17 in=PRelookFail@385:8
 385:32-385:33  type  'T' -> T@384:17 in=PRelookFail@385:8
@@ -399,45 +399,45 @@
 400:41-400:42  expr  't' -> t@400:36 in=PH5MemRoot@400:8
 400:43-400:52  nns  'OnlyInObj' -> (dependent) in=PH5MemRoot@400:8
 400:75-400:76  nns  'U' -> U@399:26 in=PH5MemRoot@400:8
-400:78-400:82  type  'Nope' -> (dependent) q=400:75 in=PH5MemRoot@400:8
+400:78-400:82  type  'Nope' -> (dependent) q=400:75 in=PH5MemRoot@400:8 dep-lookup=type-member
 400:63-400:65  nns  'Xm' -> (dependent) q=400:43 in=PH5MemRoot@400:8
-400:85-400:86  member  'm' -> (dependent) q=400:63 in=PH5MemRoot@400:8
+400:85-400:86  member  'm' -> (dependent) q=400:63 in=PH5MemRoot@400:8 dep-lookup=type-member
 400:8-400:18  spec-target  'PH5MemRoot' -> PH5MemRoot@396:44 in=PH5MemRoot@400:8
 414:5-414:6  type  'T' -> T@412:17 in=PNestedReqInnerThenOuter@413:8
 414:8-414:9  type  'U' -> U@412:26 in=PNestedReqInnerThenOuter@413:8
 416:37-416:38  nns  'U' -> U@412:26 in=PNestedReqInnerThenOuter@413:8
-416:40-416:44  nns  'Nope' -> (dependent) q=416:37 in=PNestedReqInnerThenOuter@413:8
+416:40-416:44  nns  'Nope' -> (dependent) q=416:37 in=PNestedReqInnerThenOuter@413:8 dep-lookup=type-member
 416:40-416:44  nns  'Nope' -> (unresolved) key=partial:PNestedReqInnerThenOuter@413:8<H4, H4U, false>
-416:46-416:47  type  'x' -> (dependent) q=416:40 in=PNestedReqInnerThenOuter@413:8
+416:46-416:47  type  'x' -> (dependent) q=416:40 in=PNestedReqInnerThenOuter@413:8 dep-lookup=type-member
 417:16-417:17  nns  'T' -> T@412:17 in=PNestedReqInnerThenOuter@413:8
-417:19-417:20  nns  'A' -> (dependent) q=417:16 in=PNestedReqInnerThenOuter@413:8
+417:19-417:20  nns  'A' -> (dependent) q=417:16 in=PNestedReqInnerThenOuter@413:8 dep-lookup=type-member
 417:19-417:20  nns  'A' -> H4::A@235:10 key=partial:PNestedReqInnerThenOuter@413:8<H4, H4U, false>
-417:22-417:26  type  'nope' -> (dependent) q=417:19 in=PNestedReqInnerThenOuter@413:8
+417:22-417:26  type  'nope' -> (dependent) q=417:19 in=PNestedReqInnerThenOuter@413:8 dep-lookup=type-member
 417:22-417:26  type  'nope' -> (unresolved) key=partial:PNestedReqInnerThenOuter@413:8<H4, H4U, false>
 413:8-413:32  spec-target  'PNestedReqInnerThenOuter' -> PNestedReqInnerThenOuter@409:44 in=PNestedReqInnerThenOuter@413:8
 427:5-427:6  type  'T' -> T@425:17 in=PNestedReqInTmplArg@426:8
 427:8-427:9  type  'U' -> U@425:26 in=PNestedReqInTmplArg@426:8
 429:16-429:17  nns  'T' -> T@425:17 in=PNestedReqInTmplArg@426:8
-429:19-429:20  nns  'A' -> (dependent) q=429:16 in=PNestedReqInTmplArg@426:8
+429:19-429:20  nns  'A' -> (dependent) q=429:16 in=PNestedReqInTmplArg@426:8 dep-lookup=type-member
 429:19-429:20  nns  'A' -> H4Bool::A@405:10 key=partial:PNestedReqInTmplArg@426:8<H4Bool, H4U, false>
 429:57-429:58  nns  'U' -> U@425:26 in=PNestedReqInTmplArg@426:8
-429:60-429:64  nns  'Nope' -> (dependent) q=429:57 in=PNestedReqInTmplArg@426:8
+429:60-429:64  nns  'Nope' -> (dependent) q=429:57 in=PNestedReqInTmplArg@426:8 dep-lookup=type-member
 429:60-429:64  nns  'Nope' -> (unresolved) key=partial:PNestedReqInTmplArg@426:8<H4Bool, H4U, false>
-429:66-429:67  type  'x' -> (dependent) q=429:60 in=PNestedReqInTmplArg@426:8
-429:31-429:36  nns  'MBool' -> (dependent) q=429:19 in=PNestedReqInTmplArg@426:8
+429:66-429:67  type  'x' -> (dependent) q=429:60 in=PNestedReqInTmplArg@426:8 dep-lookup=type-member
+429:31-429:36  nns  'MBool' -> (dependent) q=429:19 in=PNestedReqInTmplArg@426:8 dep-lookup=type-member
 429:31-429:36  nns  'MBool' -> H4Bool::A::MBool@406:30 key=partial:PNestedReqInTmplArg@426:8<H4Bool, H4U, false>
-429:73-429:78  type  'Nope2' -> (dependent) q=429:31 in=PNestedReqInTmplArg@426:8
+429:73-429:78  type  'Nope2' -> (dependent) q=429:31 in=PNestedReqInTmplArg@426:8 dep-lookup=type-member
 429:73-429:78  type  'Nope2' -> (unresolved) key=partial:PNestedReqInTmplArg@426:8<H4Bool, H4U, false>
 426:8-426:27  spec-target  'PNestedReqInTmplArg' -> PNestedReqInTmplArg@422:44 in=PNestedReqInTmplArg@426:8
 439:5-439:6  type  'T' -> T@437:17 in=PNestedReqInnerThenSilentOuter@438:8
 439:8-439:9  type  'U' -> U@437:26 in=PNestedReqInnerThenSilentOuter@438:8
 440:14-440:19  type  'H4Obj' -> H4Obj@248:8 in=PNestedReqInnerThenSilentOuter@438:8
 441:28-441:29  nns  'U' -> U@437:26 in=PNestedReqInnerThenSilentOuter@438:8
-441:31-441:35  type  'Nope' -> (dependent) q=441:28 in=PNestedReqInnerThenSilentOuter@438:8
+441:31-441:35  type  'Nope' -> (dependent) q=441:28 in=PNestedReqInnerThenSilentOuter@438:8 dep-lookup=type-member
 441:40-441:41  expr  't' -> t@440:20 in=PNestedReqInnerThenSilentOuter@438:8
 441:42-441:43  nns  'T' -> T@437:17 in=PNestedReqInnerThenSilentOuter@438:8
-441:45-441:46  nns  'A' -> (dependent) q=441:42 in=PNestedReqInnerThenSilentOuter@438:8
-441:49-441:53  type  'nope' -> (dependent) q=441:45 tilde=441:48 in=PNestedReqInnerThenSilentOuter@438:8
+441:45-441:46  nns  'A' -> (dependent) q=441:42 in=PNestedReqInnerThenSilentOuter@438:8 dep-lookup=type-member
+441:49-441:53  type  'nope' -> (dependent) q=441:45 tilde=441:48 in=PNestedReqInnerThenSilentOuter@438:8 dep-lookup=type-member
 441:38-441:39  operator  ',' -> (dependent) in=PNestedReqInnerThenSilentOuter@438:8 search=operator,:unqualified+per-instantiation(member,adl) def=0+adl
 438:8-438:38  spec-target  'PNestedReqInnerThenSilentOuter' -> PNestedReqInnerThenSilentOuter@434:44 in=PNestedReqInnerThenSilentOuter@438:8
 446:18-446:20  type  'H4' -> H4@234:8 in=static_assert@446:1
@@ -501,13 +501,13 @@
 509:8-509:20  spec-target  'PDeletedCopy' -> PDeletedCopy@505:35 in=PDeletedCopy@509:8
 517:18-517:19  type  'T' -> T@516:17 in=PSizeofFn@517:8
 517:48-517:49  nns  'T' -> T@516:17 in=PSizeofFn@517:8
-517:51-517:58  type  'fn_type' -> (dependent) q=517:48 in=PSizeofFn@517:8
+517:51-517:58  type  'fn_type' -> (dependent) q=517:48 in=PSizeofFn@517:8 dep-lookup=type-member
 517:51-517:58  type  'fn_type' -> H6Obj::fn_type@462:9 key=partial:PSizeofFn@517:8<H6Obj, false>
 517:8-517:17  spec-target  'PSizeofFn' -> PSizeofFn@513:35 in=PSizeofFn@517:8
 525:18-525:19  type  'T' -> T@524:17 in=PWNnsFail@525:8
 525:43-525:44  nns  'T' -> T@524:17 in=PWNnsFail@525:8
-525:46-525:50  nns  'Nope' -> (dependent) q=525:43 in=PWNnsFail@525:8
-525:61-525:62  template  'M' -> (dependent) q=525:46 in=PWNnsFail@525:8
+525:46-525:50  nns  'Nope' -> (dependent) q=525:43 in=PWNnsFail@525:8 dep-lookup=type-member
+525:61-525:62  template  'M' -> (dependent) q=525:46 in=PWNnsFail@525:8 dep-lookup=type-member
 525:41-525:42  template  'W' -> W@345:42 in=PWNnsFail@525:8
 525:8-525:17  spec-target  'PWNnsFail' -> PWNnsFail@521:35 in=PWNnsFail@525:8
 534:22-534:23  type  'T' -> T@533:17 in=PRetTypeFalse@534:8
@@ -522,22 +522,22 @@
 548:43-548:44  expr  't' -> t@548:16 in=PRetTypeArgFail@546:8
 548:45-548:46  member  'g' -> (dependent) in=PRetTypeArgFail@546:8
 548:63-548:64  nns  'T' -> T@545:17 in=PRetTypeArgFail@546:8
-548:66-548:67  nns  'A' -> (dependent) q=548:63 in=PRetTypeArgFail@546:8
-548:78-548:82  template  'Nope' -> (dependent) q=548:66 in=PRetTypeArgFail@546:8
+548:66-548:67  nns  'A' -> (dependent) q=548:63 in=PRetTypeArgFail@546:8 dep-lookup=type-member
+548:78-548:82  template  'Nope' -> (dependent) q=548:66 in=PRetTypeArgFail@546:8 dep-lookup=type-member
 548:61-548:62  template  'W' -> W@345:42 in=PRetTypeArgFail@546:8
 548:54-548:60  concept  'H6Same' -> H6Same@529:37 in=PRetTypeArgFail@546:8
 546:8-546:23  spec-target  'PRetTypeArgFail' -> PRetTypeArgFail@542:35 in=PRetTypeArgFail@546:8
 556:23-556:25  type  'Ts' -> Ts@555:20 in=PPackReqTrue@556:8
 556:21-556:22  template  'L' -> L@72:28 in=PPackReqTrue@556:8
 556:72-556:74  nns  'Ts' -> Ts@555:20 in=PPackReqTrue@556:8
-556:76-556:77  type  'X' -> (dependent) q=556:72 in=PPackReqTrue@556:8
+556:76-556:77  type  'X' -> (dependent) q=556:72 in=PPackReqTrue@556:8 dep-lookup=type-member
 556:76-556:77  type  'X' -> HasAll::X@20:10 key=partial:PPackReqTrue@556:8<L<S, HasAll>, true>
 556:76-556:77  type  'X' -> S::X@12:10 key=partial:PPackReqTrue@556:8<L<S, HasAll>, true>
 556:8-556:20  spec-target  'PPackReqTrue' -> PPackReqTrue@552:35 in=PPackReqTrue@556:8
 564:24-564:26  type  'Ts' -> Ts@563:20 in=PPackReqFalse@564:8
 564:22-564:23  template  'L' -> L@72:28 in=PPackReqFalse@564:8
 564:73-564:75  nns  'Ts' -> Ts@563:20 in=PPackReqFalse@564:8
-564:77-564:81  type  'Nope' -> (dependent) q=564:73 in=PPackReqFalse@564:8
+564:77-564:81  type  'Nope' -> (dependent) q=564:73 in=PPackReqFalse@564:8 dep-lookup=type-member
 564:77-564:81  type  'Nope' -> (unresolved) key=partial:PPackReqFalse@564:8<L<HasAll, S>, false>
 564:77-564:81  type  'Nope' -> HasAll::Nope@19:10 key=partial:PPackReqFalse@564:8<L<HasAll, S>, false>
 564:8-564:21  spec-target  'PPackReqFalse' -> PPackReqFalse@560:35 in=PPackReqFalse@564:8
@@ -582,13 +582,13 @@
 590:10-590:12  type  'Ts' -> Ts@588:29 in=IE@589:8
 590:8-590:9  template  'L' -> L@72:28 in=IE@589:8
 591:47-591:49  nns  'Ts' -> Ts@588:29 in=IE@589:8
-591:51-591:52  type  'X' -> (dependent) q=591:47 in=IE@589:8
+591:51-591:52  type  'X' -> (dependent) q=591:47 in=IE@589:8 dep-lookup=type-member
 591:51-591:52  type  'X' -> (unresolved) key=partial:IE@589:8<S, L<int, S>, false>
 591:51-591:52  type  'X' -> HasAll::X@20:10 key=partial:IE@589:8<S, L<S, HasAll>, true>
 591:51-591:52  type  'X' -> S::X@12:10 key=partial:IE@589:8<S, L<S, HasAll>, true>
 591:51-591:52  type  'X' -> S::X@12:10 key=partial:IE@589:8<S, L<int, S>, false>
 591:54-591:55  nns  'T' -> T@588:17 in=IE@589:8
-591:57-591:58  expr  'k' -> (dependent) q=591:54 in=IE@589:8
+591:57-591:58  expr  'k' -> (dependent) q=591:54 in=IE@589:8 dep-lookup=type-member
 591:57-591:58  expr  'k' -> S::k@15:24 key=partial:IE@589:8<S, L<S, HasAll>, true>
 591:57-591:58  expr  'k' -> S::k@15:24 key=partial:IE@589:8<S, L<int, S>, false>
 589:8-589:10  spec-target  'IE' -> IE@585:44 in=IE@589:8
@@ -599,7 +599,7 @@
 608:9-608:10  member  'g' -> (dependent) in=R8@605:8
 608:9-608:10  member  'g' -> NXX::g@597:7 key=partial:R8@605:8<NXX, void, false>
 609:16-609:17  nns  'T' -> T@604:17 in=R8@605:8
-609:19-609:20  type  'X' -> (dependent) q=609:16 in=R8@605:8
+609:19-609:20  type  'X' -> (dependent) q=609:16 in=R8@605:8 dep-lookup=type-member
 609:19-609:20  type  'X' -> NXX::X@598:9 key=partial:R8@605:8<NXX, void, false>
 610:29-610:30  expr  't' -> t@607:16 in=R8@605:8
 610:31-610:32  member  'g' -> (dependent) in=R8@605:8
@@ -627,7 +627,7 @@
 640:9-640:10  member  'g' -> (dependent) in=R8Top@637:8
 640:9-640:10  member  'g' -> NXX::g@597:7 key=partial:R8Top@637:8<NXX, void, false>
 641:16-641:17  nns  'T' -> T@636:17 in=R8Top@637:8
-641:19-641:20  type  'X' -> (dependent) q=641:16 in=R8Top@637:8
+641:19-641:20  type  'X' -> (dependent) q=641:16 in=R8Top@637:8 dep-lookup=type-member
 641:19-641:20  type  'X' -> NXX::X@598:9 key=partial:R8Top@637:8<NXX, void, false>
 642:9-642:10  expr  't' -> t@639:16 in=R8Top@637:8
 642:11-642:12  member  'g' -> (dependent) in=R8Top@637:8
@@ -642,7 +642,7 @@
 653:25-653:26  member  'g' -> (dependent) in=PRetTypeNameFail@651:8
 653:25-653:26  member  'g' -> NXX::g@597:7 key=partial:PRetTypeNameFail@651:8<NXX, H4, false>
 653:48-653:49  nns  'U' -> U@650:26 in=PRetTypeNameFail@651:8
-653:51-653:55  type  'Nope' -> (dependent) q=653:48 in=PRetTypeNameFail@651:8
+653:51-653:55  type  'Nope' -> (dependent) q=653:48 in=PRetTypeNameFail@651:8 dep-lookup=type-member
 653:51-653:55  type  'Nope' -> (unresolved) key=partial:PRetTypeNameFail@651:8<NXX, H4, false>
 653:34-653:38  concept  'Any2' -> Any2@595:37 in=PRetTypeNameFail@651:8
 651:8-651:24  spec-target  'PRetTypeNameFail' -> PRetTypeNameFail@647:44 in=PRetTypeNameFail@651:8

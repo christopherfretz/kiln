@@ -2152,3 +2152,77 @@ namespace N { enum class E : int; enum class /* qualifier */ N::E : int { a }; }
 namespace N { namespace N = ::N; enum class E : int; enum class /* qualifier */ E : int { a }; }
 // case wp4580/opaque-enum clang19,clang22,gcc16 - N::
 namespace N { enum class E : int; enum class /* qualifier */ E : int; }
+// case wp4512/local-class-inline-parent clang19,clang22,gcc16 I:: N::
+namespace N { inline namespace I { struct CS; } struct /* qualifier */ I::CS { static int f() { return 1; } }; } int use() { return N::I::CS::f(); }
+// case wp4512/primary-class-inline-parent gcc16 I:: N::
+namespace N { inline namespace I { template<class T> struct CS; } template<class T> struct /* qualifier */ I::CS { static int f() { return 1; } }; } int use() { return N::I::CS<int>::f(); }
+// case wp4512/global-class-inline-parent clang19,clang22 N::I:: N::
+namespace N { inline namespace I { struct CS; } } struct /* qualifier */ N::I::CS { static int f() { return 1; } }; int use() { return N::I::CS::f(); }
+// case wp4512/member-definition-prefix stable S:: N::S::
+namespace N { struct S { void m(); }; void /* qualifier */ S::m() {} }
+// case wp4512/operator-definition-prefix stable N:: ::N::
+namespace N { struct X {}; bool operator==(X, X); } bool /* qualifier */ N::operator==(X, X) { return true; }
+// case wp4512/reopen-through-inline clang19,clang22 I:: -
+namespace A { inline namespace I { struct X {}; namespace B {} } struct X {}; } namespace A::B { int use(/* qualifier */ I::X) { return 1; } }
+// case wp4512/reopen-direct-child stable I:: -
+namespace A { inline namespace I { struct X {}; namespace B {} } struct X {}; } namespace A::I::B { int use(/* qualifier */ I::X) { return 1; } }
+// case wp4512/reopen-within-outer clang19,clang22 I:: -
+namespace A { inline namespace I { struct X {}; namespace B {} } struct X {}; } namespace A { namespace B { int use(/* qualifier */ I::X) { return 1; } } }
+// case wp4512/scoped-enum-inline-parent clang19,clang22 I:: N::
+namespace N { inline namespace I { enum class E : int; } enum class /* qualifier */ I::E : int { a }; } int use(N::E) { return 1; }
+// case wp4512/unscoped-enum-inline-parent clang19,clang22 I:: N::
+namespace N { inline namespace I { enum E : int; } enum /* qualifier */ I::E : int { a }; } int use(N::E) { return 1; }
+// case wp4512/global-enum-inline-parent clang19,clang22 N::I:: N::
+namespace N { inline namespace I { enum class E : int; } } enum class /* qualifier */ N::I::E : int { a }; int use(N::E) { return 1; }
+// case wp4512/enum-first-inline-parent clang19,clang22 N::I::J:: N::I::
+namespace N { inline namespace I { inline namespace J { enum class E : int; } } } enum class /* qualifier */ N::I::J::E : int { a }; int use(N::E) { return 1; }
+// case wp4512/enum-second-inline-parent clang19,clang22 N::I::J:: N::
+namespace N { inline namespace I { inline namespace J { enum class E : int; } } } enum class /* qualifier */ N::I::J::E : int { a }; int use(N::E) { return 1; }
+// case wp4512/enum-inline-parent-in-nested-opening clang19,clang22 I:: N::M::
+namespace N::M { inline namespace I { enum class E : int; } enum class /* qualifier */ I::E : int { a }; } int use(N::M::E) { return 1; }
+// case wp4512/member-definition-prefix-remove stable N::S:: S::
+namespace N { struct S { void m(); }; void /* qualifier */ N::S::m() {} }
+// case wp4512/member-definition-prefix-root stable N::S:: ::N::S::
+namespace N { struct S { void m(); }; } void /* qualifier */ N::S::m() {}
+// case wp4512/member-definition-prefix-unroot stable ::N::S:: N::S::
+namespace N { struct S { void m(); }; } void /* qualifier */ ::N::S::m() {}
+// case wp4512/member-conversion-prefix stable S:: N::S::
+namespace N { struct S { operator int() const; }; /* qualifier */ S::operator int() const { return 1; } }
+// case wp4512/member-operator-prefix stable N::S:: ::N::S::
+namespace N { struct S { S operator+(S) const; }; } auto /* qualifier */ N::S::operator+(S) const -> S { return {}; }
+// case wp4512/member-operator-prefix-glues clang19,clang22,gcc16 N::S:: ::N::S::
+namespace N { struct S { S operator+(S) const; }; } N::S /* qualifier */ N::S::operator+(S) const { return {}; }
+// case wp4512/static-member-prefix stable N::S:: S::
+namespace N { struct S { static int i; }; int /* qualifier */ N::S::i = 1; }
+// case wp4512/member-template-prefix stable S:: N::S::
+namespace N { struct S { template<class T> void f(T); }; template<class T> void /* qualifier */ S::f(T) {} }
+// case wp4512/member-class-template-prefix stable S<T>:: N::S<T>::
+namespace N { template<class T> struct S { template<class U> void f(U); }; template<class T> template<class U> void /* qualifier */ S<T>::f(U) {} }
+// case wp4512/member-class-definition-prefix stable S:: N::S::
+namespace N { struct S { struct C; }; struct /* qualifier */ S::C {}; }
+// case wp4512/operator-definition-prefix-unroot stable ::N:: N::
+namespace N { struct X {}; bool operator==(X, X); } bool /* qualifier */ ::N::operator==(X, X) { return true; }
+// case wp4512/member-definition-different-class clang19,clang22,gcc16 N::S:: M::S::
+namespace N { struct S { void f(); }; } namespace M { struct S { void f(); }; } void /* qualifier */ N::S::f() {}
+// case wp4512/operator-definition-different-namespace clang19,clang22,gcc16 N:: M::
+namespace N { struct X {}; bool operator==(X, X); } namespace M { using N::X; bool operator==(X, X); } bool /* qualifier */ N::operator==(X, X) { return true; }
+// case wp4512/literal-operator-prefix stable N:: ::N::
+namespace N { int operator""_demo(unsigned long long); } int /* qualifier */ N::operator""_demo(unsigned long long) { return 1; }
+// case wp4512/member-ctor-prefix stable S:: N::S::
+namespace N { struct S { S(); }; /* qualifier */ S::S() {} }
+// case wp4512/member-dtor-prefix stable S:: N::S::
+namespace N { struct S { ~S(); }; /* qualifier */ S::~S() {} }
+// case wp4512/member-class-root-disallowed gcc16 N::S:: ::N::S::
+namespace N { struct S { struct C; }; } struct /* qualifier */ N::S::C {};
+// case wp4512/nested-member-prefix stable N::A::B:: ::N::A::B::
+namespace N { struct A { struct B { void f(); }; }; } void /* qualifier */ N::A::B::f() {}
+// case wp4512/member-friend-prefix stable N::I::S:: N::S::
+namespace N { inline namespace I { struct S { void f(); }; } } struct C { static int p() { return 1; } friend void /* qualifier */ N::I::S::f(); }; void N::I::S::f() { C::p(); }
+// case wp4512/enum-own-namespace stable - N::
+namespace N { enum class E : int; enum class /* qualifier */ E : int { a }; } int use(N::E) { return 1; }
+// case wp4512/nonmember-friend-removes-qualification stable I:: -
+namespace N { inline namespace I { void f(); } struct C { friend void /* qualifier */ I::f(); }; }
+// case wp4512/friend-template-inline-parent stable N::I:: N::
+namespace N { inline namespace I { template<class T> void g(T); } } struct C { static int p() { return 1; } template<class T> friend void /* qualifier */ N::I::g(T); }; template<class T> void N::I::g(T) { C::p(); } template void N::I::g<int>(int);
+// case wp4512/friend-template-rooted-inline-parent stable N::I:: ::N::
+namespace N { inline namespace I { template<class T> void g(T); } } struct C { static int p() { return 1; } template<class T> friend void /* qualifier */ N::I::g(T); }; template<class T> void N::I::g(T) { C::p(); } template void N::I::g<int>(int);

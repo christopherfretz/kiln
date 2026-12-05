@@ -1,10 +1,10 @@
 15:29-15:30  type  'T' -> T@15:17 in=Q@15:27
 15:41-15:42  nns  'T' -> T@15:17 in=Q@15:27
-15:44-15:48  type  'type' -> (dependent) q=15:41 in=Q@15:27
+15:44-15:48  type  'type' -> (dependent) q=15:41 in=Q@15:27 dep-lookup=type-member
 15:44-15:48  type  'type' -> A::type@19:9 key=partial:Q@15:27<A, void, void>
 15:44-15:48  type  'type' -> B::type@23:9 key=partial:Q@15:27<B, void, void>
 15:64-15:65  nns  'T' -> T@15:17 in=Q@15:27
-15:67-15:72  expr  'value' -> (dependent) q=15:64 in=Q@15:27
+15:67-15:72  expr  'value' -> (dependent) q=15:64 in=Q@15:27 dep-lookup=type-member
 15:67-15:72  expr  'value' -> A::value@20:24 key=partial:Q@15:27<A, void, void>
 15:67-15:72  expr  'value' -> B::value@24:24 key=partial:Q@15:27<B, void, void>
 15:27-15:28  spec-target  'Q' -> Q@12:55 in=Q@15:27
