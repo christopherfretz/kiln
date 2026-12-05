@@ -880,11 +880,15 @@ static_assert(__is_same(P<S>::Result, int));\n";
             let head = format!("{source}:{range}  type  'X' -> S::X@2:18 {key}");
             assert!(line.starts_with(&head), "expected {head}, got {line}");
         }
-        assert_eq!(lines.len(), 6, "{}", out.stdout);
+        assert_eq!(lines.len(), 7, "{}", out.stdout);
         assert_eq!(lines[2], format!("keys  {key} rows=2 unaccounted=0"));
         for (i, root) in ["S", "sizeof(typename S::X)", "Void<typename S::X>"].iter().enumerate() {
             assert_eq!(lines[3 + i], format!("keys  {key} root[{i}]={root}"));
         }
+        assert_eq!(
+            lines[6],
+            format!("keys  {key} delegation=alias:Void@{source}:3:26<int> trivial")
+        );
         lines.into_iter().map(|l| l.replace(source, "pattern.h")).collect::<Vec<_>>()
     };
 

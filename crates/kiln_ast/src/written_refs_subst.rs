@@ -1031,7 +1031,7 @@ impl WrittenRefs {
     /// one line `keys  key=<...> rows=<n> unaccounted=<k>[ foreign=<f>]`
     /// (`unaccounted=?` when no account is available), then one line per slot
     /// of its root (`root[<i>]=<text>`, as written: [`Self::write_root_slot`]);
-    /// delegation edges and then explanatory account lines. The blocks are
+    /// delegation edges and explanatory account lines. The blocks are
     /// sorted by their first line, each once.
     pub(super) fn dump_key_blocks(
         &self,
