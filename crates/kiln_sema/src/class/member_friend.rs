@@ -553,6 +553,14 @@ impl Sema<'_, '_> {
             heads.truncate(1);
         }
         heads.extend(invented);
+        if self.inst.stack.is_empty()
+            && let Some((&outer, member)) = heads.split_first()
+        {
+            self.reject_member_template_defaults(outer);
+            for &head in member {
+                self.check_friend_template_defaults(Some(head));
+            }
+        }
         let head_loc = self.outermost_open_head_loc();
         self.take_open_heads();
         let ty = self.type_for_declarator_at(base, ds.type_loc.unwrap_or(ds.loc), d);

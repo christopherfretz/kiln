@@ -3113,6 +3113,12 @@ instantiation unless stated.
   "cannot add a default template argument to the definition of a member
   of a class template", as in Clang 19 and 22. These checks leave defaults
   in a template-template parameter's inner list available.
+  In a qualified friend function declaration, a head matching its
+  dependent class receives the member-of-a-class-template diagnostic, as
+  does a qualified member whose class depends on an enclosing parameter.
+  An explicit inner head after the class's head receives the friend-template
+  diagnostic. The latter also applies to direct constructor and conversion
+  function templates (WP-4601).
   A class template's friend function template definition with a default
   is checked again when the class is instantiated (`templ/member.rs`,
   `friend_template_redeclared_defaults`; WP-2363): when the template was
