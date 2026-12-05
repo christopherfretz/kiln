@@ -465,8 +465,8 @@ static_assert(alignof(typename [: saved :]) == 16);
         }
     }
 
-    /// WP-4614: a pre-C++17 snapshot may have accepted an invalid member
-    /// specialization when exception specifications were outside types.
+    /// WP-4614 and WP-4620: an earlier snapshot may have accepted a member
+    /// specialization whose exception specification is incompatible.
     #[test]
     fn member_specialization_exception_policy() {
         let d = scratch("pch-member-specialization-exceptions");
@@ -477,29 +477,38 @@ static_assert(alignof(typename [: saved :]) == 16);
         )
         .unwrap();
         std::fs::write(d.join("t.cpp"), "static_assert(noexcept(H<long>{}.f()), \"\");\n").unwrap();
-        let std = "-std=c++14";
-        ok(&d, &[std, "-x", "c++-header", "h.h", "-o", "h.pch"]);
-        let use_pch = |file| {
-            ok(
-                &d,
-                &[std, "-v", "-fno-validate-pch", "-include-pch", file, "-fsyntax-only", "t.cpp"],
-            )
-        };
-        assert_eq!(note(&use_pch("h.pch")), USED);
+        for std in ["-std=c++14", "-std=c++20"] {
+            ok(&d, &[std, "-x", "c++-header", "h.h", "-o", "h.pch"]);
+            let use_pch = |file| {
+                ok(
+                    &d,
+                    &[
+                        std,
+                        "-v",
+                        "-fno-validate-pch",
+                        "-include-pch",
+                        file,
+                        "-fsyntax-only",
+                        "t.cpp",
+                    ],
+                )
+            };
+            assert_eq!(note(&use_pch("h.pch")), USED);
 
-        let pch = std::fs::read(d.join("h.pch")).unwrap();
-        let old = with_section(&pch, |bytes| {
-            let mut bytes = bytes.to_vec();
-            let key = b"member specialization exception checks";
-            let at = bytes.windows(key.len()).position(|w| w == key).unwrap();
-            bytes[at] = b'X';
-            bytes
-        });
-        std::fs::write(d.join("old.pch"), old).unwrap();
-        assert_eq!(
-            note(&use_pch("old.pch")),
-            "not used: member specialization exception checks differ"
-        );
+            let pch = std::fs::read(d.join("h.pch")).unwrap();
+            let old = with_section(&pch, |bytes| {
+                let mut bytes = bytes.to_vec();
+                let key = b"member specialization exception checks";
+                let at = bytes.windows(key.len()).position(|w| w == key).unwrap();
+                bytes[at] = b'X';
+                bytes
+            });
+            std::fs::write(d.join("old.pch"), old).unwrap();
+            assert_eq!(
+                note(&use_pch("old.pch")),
+                "not used: member specialization exception checks differ"
+            );
+        }
     }
 
     /// `pch` with its record text's lines rewritten by `edit` (a line it

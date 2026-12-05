@@ -1983,32 +1983,28 @@ impl Sema<'_, '_> {
         true
     }
 
-    /// After `template<>`, an out-of-line redeclaration `p` of a
-    /// constructor, destructor, conversion function, or `operator=` of an
-    /// implicit class template specialization explicitly specializes it
-    /// ([temp.expl.spec]/1, §4.5): it is no longer instantiated from the
-    /// pattern (clang `CheckMemberSpecialization`). Static data members go
-    /// through `act_on_explicit_member_var_spec`. Returns false after
-    /// diagnosing [temp.expl.spec]/7 (explicit specialization after
-    /// instantiation). The head is consumed before the body is parsed.
-    pub(crate) fn mark_member_explicit_spec(
+    /// Check whether the declaration explicitly specializes a special
+    /// member of an implicit class template specialization. Consume the
+    /// head before the body is parsed. `None` means the declaration was
+    /// rejected, including for specialization after instantiation.
+    pub(crate) fn check_special_member_explicit_spec(
         &mut self,
         p: DeclId,
         d: &Declarator,
         is_dtor: bool,
         name_loc: Loc,
-    ) -> bool {
+    ) -> Option<bool> {
         if self.templ.explicit_spec.is_none() || !self.at_explicit_head() {
-            return true;
+            return Some(false);
         }
         self.templ.explicit_spec = None;
         self.templ.spec_own_header = None;
         if self.templ.explicit_spec_c_linkage {
-            return false;
+            return None;
         }
         let first = self.ast.first(p);
-        let Some((i, info)) = self.ast.member_spec_info(first).map(|(i, x)| (i, *x)) else {
-            return true;
+        let Some((_, info)) = self.ast.member_spec_info(first) else {
+            return Some(false);
         };
         let after_inst = if is_dtor {
             // clang diagnoses explicit specialization of a destructor after
@@ -2048,11 +2044,19 @@ impl Sema<'_, '_> {
                 .arg(self.decl_name_str(self.ast.decls.get(first).name()))
                 .with_note(note);
             self.emit(e);
-            return false;
+            return None;
         }
         if self.kind_of(first) == DeclKind::CXXConstructor {
             self.check_spec_default_args(p, d, first);
         }
+        Some(true)
+    }
+
+    /// The checked declaration specializes this member. It no longer
+    /// instantiates from the pattern ([temp.expl.spec]/1).
+    pub(crate) fn mark_member_explicit_spec(&mut self, p: DeclId) {
+        let first = self.ast.first(p);
+        let Some((i, info)) = self.ast.member_spec_info(first) else { return };
         if info.kind == SpecKind::ImplicitInstantiation {
             self.ast.templates.update_member_spec(i, |x| {
                 x.kind = SpecKind::ExplicitSpecialization;
@@ -2067,7 +2071,6 @@ impl Sema<'_, '_> {
                 self.ast.decls.respecify_function(first, spec);
             }
         }
-        true
     }
 
     /// `[extern] template R C<args>::f(params);` for member `m` of a
