@@ -8,6 +8,13 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4405)
+
+- Number lambdas in enumerator initializers in their enclosing context,
+  matching Clang 19 and 22. Concept-id mangling preserves injected-class-name
+  types written as template template arguments, and unresolved injected names
+  retain their ABI tags.
+
 ### Fixed (WP-4401, WP-4402)
 
 - Reflection layout and alignment propagation for GNU `__attribute__((aligned(N)))`

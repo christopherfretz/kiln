@@ -1712,6 +1712,7 @@ impl Sema<'_, '_> {
         l: Loc,
         ttp_expansion: bool,
     ) -> Result<TemplateIdRef, ()> {
+        let written = args;
         let converted = self.injected_template_args(name, args);
         let args = converted.as_deref().unwrap_or(args);
         let list = self.ast.types.arg_list(args);
@@ -1848,6 +1849,24 @@ impl Sema<'_, '_> {
             DeclKind::Concept => {
                 let locs = self.take_template_arg_locs();
                 let e = self.build_concept_id(d, list, &locs, l)?;
+                // Satisfaction takes the converted class template, but
+                // Clang mangles the written injected-class-name type.
+                if converted.is_some()
+                    && let Some(checked) = self.ast.exprs.concept_spec_args(e)
+                {
+                    let written: Vec<_> = written
+                        .iter()
+                        .zip(args)
+                        .zip(self.ast.types.args(checked))
+                        .map(
+                            |((&raw, &converted), &checked)| {
+                                if raw == converted { checked } else { raw }
+                            },
+                        )
+                        .collect();
+                    let list = self.ast.types.arg_list(&written);
+                    let _ = self.ast.templates.expr_targs.insert(e, list);
+                }
                 Ok(TemplateIdRef::Value(e))
             }
             _ => {

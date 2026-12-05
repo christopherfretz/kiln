@@ -335,6 +335,11 @@ nested in a parameter's function type likewise uses the surrounding
 declarator context. See `tests/codegen/noexcept_lambda_numbering.cpp` and
 `tests/codegen/inline_member_noexcept_lambda_numbering.cpp`.
 
+An enumerator initializer's closure belongs to the enum's enclosing
+declaration context. Its lambdas take numbers from that context's
+stream, so an enumerator initializer in a class template contributes to
+the numbering of the following class-scope lambdas (WP-4405).
+
 A static data member of a templated class (clang `TemplatedVariable`:
 `Var->getDeclContext()->isRecord() && IsInNonspecializedTemplate`) is a
 numbering context too: its out-of-class definition `template<class T>

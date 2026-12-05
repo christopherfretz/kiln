@@ -2028,6 +2028,7 @@ impl Mangler<'_, '_> {
                     return None;
                 };
                 self.symbol(s);
+                self.write_abi_tags(pattern);
                 return Some(false);
             }
             TypeView::Using { .. } => {

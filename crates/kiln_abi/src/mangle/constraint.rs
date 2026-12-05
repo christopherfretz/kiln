@@ -217,7 +217,11 @@ impl Mangler<'_, '_> {
         }
         let name = super::decl_name(ast, concept);
         self.source_name(&name);
-        let Some(l) = ArgListId::try_new(x.b()) else { return true };
+        let Some(l) =
+            ast.templates.expr_targs.get(e).copied().or_else(|| ArgListId::try_new(x.b()))
+        else {
+            return true;
+        };
         let mut flat = Vec::new();
         for a in ast.types.args(l) {
             match a.view() {

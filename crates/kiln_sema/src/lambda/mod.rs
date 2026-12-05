@@ -402,7 +402,15 @@ impl Sema<'_, '_> {
         } else {
             None
         };
-        let h = DeclHead::new(self.ctx, DeclName::EMPTY, intro.lbracket).flags(DeclFlags::IMPLICIT);
+        // An enumerator's initializer is looked up in the enum, but its
+        // closure belongs to the enclosing class, function or namespace.
+        // Clang's createLambdaClosureType skips the enum decl context.
+        let mut ctx = self.ctx;
+        while self.kind_of(ctx) == DeclKind::Enum {
+            let Some(parent) = self.ast.decls.get(ctx).ctx() else { break };
+            ctx = parent;
+        }
+        let h = DeclHead::new(ctx, DeclName::EMPTY, intro.lbracket).flags(DeclFlags::IMPLICIT);
         let closure = self.builder().closure_record(h, never_dependent);
         let _ = self.builder().begin_record_definition(closure);
         let mut data = LambdaData::new(closure, intro.lbracket);

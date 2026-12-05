@@ -1142,8 +1142,19 @@ struct L::C {};
 /// both `aarch64` and `x86_64`.
 #[test]
 fn dependent_base_lookup_matches_clang_19_and_22() {
-    let file = corpus_dir().join("dependent_base_lookup.cpp");
-    let src = std::fs::read_to_string(&file).expect("read dependent_base_lookup.cpp");
+    mangling_matches_both_oracles("dependent_base_lookup.cpp", 100);
+}
+
+/// WP-4405: enum initializers share the enclosing numbering context,
+/// and an injected-class-name keeps its type spelling in a concept-id.
+#[test]
+fn enum_lambda_and_injected_class_match_clang_19_and_22() {
+    mangling_matches_both_oracles("enum_lambda_injected_class.cpp", 10);
+}
+
+fn mangling_matches_both_oracles(name: &str, min_symbols: usize) {
+    let file = corpus_dir().join(name);
+    let src = std::fs::read_to_string(&file).expect("read mangling fixture");
     let mut failures = Vec::new();
     for &(tool, compat) in &[("clang++-19", 19u32), ("clang++-22", 22u32)] {
         for &(triple, arch) in TRIPLES {
@@ -1173,11 +1184,11 @@ fn dependent_base_lookup_matches_clang_19_and_22() {
                 }
             }
             eprintln!(
-                "dependent_base_lookup [{tool}, compat {compat}, {triple}]: {} clang symbols checked",
+                "{name} [{tool}, compat {compat}, {triple}]: {} clang symbols checked",
                 theirs.len()
             );
             assert!(
-                theirs.len() >= 100,
+                theirs.len() >= min_symbols,
                 "{tool} [{triple}] produced only {} symbols",
                 theirs.len()
             );
@@ -1185,7 +1196,7 @@ fn dependent_base_lookup_matches_clang_19_and_22() {
     }
     assert!(
         failures.is_empty(),
-        "{} WP-4384 mangling mismatches:\n{}",
+        "{} mangling mismatches in {name}:\n{}",
         failures.len(),
         failures.join("\n")
     );

@@ -1861,7 +1861,10 @@ clang 19's mangling of C++20 constraints (cxx-abi #24, #47), checked by
   (`tests/mangle/lambda_signature.cpp`, WP-818).
 - **Constraint expressions** (`dep.rs`): a concept-id is an unresolved
   name (`[sr <nns> E] <source-name> I <args> E`, packs flattened, the
-  written qualifier kept by `Sema::set_template_id_qualifier`); folds are
+  written qualifier kept by `Sema::set_template_id_qualifier`). An injected
+  class name written as a template template argument mangles as its written
+  type. An unresolved injected qualifier carries the class's ABI tags
+  (WP-4405). Folds are
   `fl`/`fr`/`fL`/`fR` + operator code (a right fold iff the left operand
   holds the unexpanded pack); requires-expressions are `rQ <param-types>
   _ <requirements> E` / `rq <requirements> E` with `X <expr> [N] [R
