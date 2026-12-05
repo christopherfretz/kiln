@@ -6694,6 +6694,12 @@ order. That call and the explicit template-id then share a specialization.
 When a C++17 or later partial specialization deduces an otherwise
 undeduced type parameter from an array bound alone, the type is
 `std::size_t` ([temp.deduct.type]/14, WP-4591).
+From C++17, function template deduction and partial specialization
+matching can deduce a non-type parameter's otherwise undeduced type
+from a vector bound (WP-4632). As in clang, a GNU `vector_size` bound
+supplies `unsigned int` and an `ext_vector_type` bound supplies `int`.
+These are also the types deduced for placeholder non-type parameters.
+An independent deduction supplies the parameter type when present.
 Function template partial ordering (§8, `fn_at_least_as_specialized`)
 applies the fixed-type checks. A synthesized argument of a
 placeholder-typed parameter has a unique type (the reference to `auto E`

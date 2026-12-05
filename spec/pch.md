@@ -359,7 +359,7 @@ same state agree (`tests/pch_snapshot.rs` `identity_components`;
 | written type patterns | `member-pointer class types` since WP-4282 | whether the producer links a dependent member-pointer class type to its written qualifier (spec/ast.md §18.9.4) |
 | declaration use marking | `2` since WP-4516 | the `DeclFlags::USED` marking policy in the stored AST (spec/sema.md §5.2), including when the producer lacks a commit ID |
 | partial specialization parameter types | `1` since WP-4563 | the dependent non-type parameter type check that selected partial specializations in the stored AST (spec/sema-templates.md §6.2) |
-| array bound argument types | `2` since WP-4631 (`1` since WP-4591) | type deduction from array bounds for partial specializations and conversion of stored bound arguments for function templates, including vector sizes, `_BitInt` widths and address-space numbers (spec/sema-templates.md §6.2) |
+| array bound argument types | `3` since WP-4632 (`2` since WP-4631, `1` since WP-4591) | type deduction from array and vector bounds and conversion of stored bound arguments for function templates, including vector sizes, `_BitInt` widths and address-space numbers (spec/sema-templates.md §6.2) |
 | kiln build | `kiln <version> <commit>` | the build that wrote it |
 | working directory | the current directory; not compared when the prefix does not depend on it (below) | relative paths: the header, `-I`, `__FILE__` |
 | language | the resolved standard (`LangStd`: C or C++, the standard, GNU or not; a C header's snapshot is refused by a C++ consumer and by another C standard) | `-std=`, `-ansi`, `-x`, the driver mode's default |
