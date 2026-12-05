@@ -1726,6 +1726,11 @@ Redeclaration and linkage rules:
   `alignof(E)` was 1 while the layout used 8; WP-1604). Tests:
   `dcl.array/over-aligned-enum{,-element-errors}.cpp`,
   `tests/c/dcl/over-aligned-enum.c`.
+  While forming consecutive constant array dimensions, the declarator
+  keeps the written element type and the dimension counts (WP-4542).
+  Size and alignment checks use this information through the layout
+  query, in the same order as each bound is checked. The compiler retains
+  every array type and bound for type identity and source tools.
 
 ### 4.3 Functions
 - `act_on_start_function` and `act_on_finish_function` bracket a body.
@@ -5654,10 +5659,11 @@ instantiation unless stated.
   `const volatile int cv = 1;` (or array of them) therefore has external
   linkage; `static`, an unnamed namespace, and a const pointer to
   volatile (`volatile int *const p`) stay internal.
-  `kiln_abi::mangle::has_internal_linkage` (`internal_by_storage`) is
-  the single computation, shared by sema (`extern_c.rs`,
-  `unused_file_scope.rs`) and codegen. Tests:
-  `basic.link/const-volatile-external-run.cpp`,
+  The sema check before the declaration exists and the AST linkage
+  queries share `Ast::const_non_volatile`. It walks canonical array
+  layers once to reach the qualified element type (WP-4542).
+  Tests: `basic.link/const-volatile-external-run.cpp`,
+  `dcl.link/extern-c-array-linkage-run.cpp`,
   `tests/codegen/const_volatile_linkage.cpp`.
 - **Redefinition through an initializer** (clang
   `AddInitializerToDecl`): a namespace-scope variable that was a

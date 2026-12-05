@@ -94,13 +94,7 @@ impl Sema<'_, '_> {
         {
             return false;
         }
-        let mut q = self.ast.types.canonical(ty);
-        let mut quals = self.ast.types.effective_quals(q);
-        while let Some(e) = self.ast.types.element(q) {
-            q = self.ast.types.canonical(e);
-            quals |= self.ast.types.effective_quals(q);
-        }
-        quals.is_const() && !quals.is_volatile()
+        self.ast.const_non_volatile(ty)
     }
 
     /// Whether a variable declaration's storage, attributes, or `const` type

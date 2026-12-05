@@ -308,7 +308,6 @@ impl Ast {
                 if v.spec.storage() == VarStorage::Static {
                     return true;
                 }
-                let q = self.types.canonical(n.ty().unwrap_or(QualType::INT));
                 // [basic.link]/3.2: only a non-volatile `const` type gives
                 // internal linkage (`const volatile int cv = 1;` is
                 // external). P2788: a `const` variable attached to a named
@@ -316,7 +315,7 @@ impl Ast {
                 // a file-scope `const` object has external linkage
                 // ([C17 6.2.2]/5).
                 !self.lang_c
-                    && self.const_non_volatile(q)
+                    && self.const_non_volatile(n.ty().unwrap_or(QualType::INT))
                     && !v.spec.is_inline()
                     && (!self.modules.active || self.module_attachment(first).is_none())
                     && v.spec.storage() != VarStorage::Extern
@@ -327,15 +326,15 @@ impl Ast {
         }
     }
 
-    /// Whether canonical type `q` is const-qualified and not volatile
-    /// ([basic.link]/3.2), the qualifiers of an array being those of its
-    /// element type ([basic.type.qualifier]/3).
-    fn const_non_volatile(&self, q: QualType) -> bool {
-        let mut q = q;
-        let mut quals = self.types.effective_quals(q);
-        while let Some(e) = self.types.element(q) {
-            q = self.types.canonical(e);
-            quals |= self.types.effective_quals(q);
+    /// Whether `q` is const-qualified and non-volatile ([basic.link]/3.2).
+    /// An array takes the qualifiers of its element ([basic.type.qualifier]/3).
+    pub fn const_non_volatile(&self, q: QualType) -> bool {
+        let mut q = self.types.array_qualifier_base(q);
+        let mut quals = q.quals();
+        // The remaining element edges are from vector and complex extensions.
+        while let Some(elem) = self.types.element(q) {
+            q = self.types.array_qualifier_base(elem);
+            quals |= q.quals();
         }
         quals.is_const() && !quals.is_volatile()
     }
@@ -648,7 +647,6 @@ impl Ast {
                     return false;
                 }
                 let ty = self.decls.get(p).ty().unwrap_or(QualType::ERROR);
-                let ty = self.types.canonical(ty);
                 let exported = var.spec.is_inline()
                     || var.spec.storage() == VarStorage::Extern
                     || (self.modules.active && self.module_attachment(p).is_some())

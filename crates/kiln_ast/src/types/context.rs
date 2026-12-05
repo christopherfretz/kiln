@@ -1464,6 +1464,12 @@ impl TypeContext {
     /// plus those hidden in sugar, plus an array's element qualifiers
     /// (§2.1).
     pub fn effective_quals(&self, q: QualType) -> Quals {
+        self.array_qualifier_base(q).quals()
+    }
+
+    /// The canonical type that carries an object's qualifiers. For an
+    /// array, qualification is stored on its innermost element (§2.1).
+    pub(crate) fn array_qualifier_base(&self, q: QualType) -> QualType {
         let mut c = self.canonical(q);
         loop {
             let n = self.node(c.ty());
@@ -1473,8 +1479,9 @@ impl TypeContext {
                 TypeKind::VariableArray | TypeKind::DependentSizedArray => {
                     c = Self::q_of(self.store.pair(n.data)[0]);
                 }
-                _ => return c.quals(),
+                _ => return c,
             }
+            crate::expr::note_search_steps(1);
             c = self.canonical(c);
         }
     }

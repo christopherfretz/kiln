@@ -36,7 +36,10 @@ pub fn is_complete_object(ast: &Ast, ty: QualType) -> bool {
     match t.canonical_view(ty) {
         TypeView::Builtin(b) => b.is_sizeless() || t.target().builtin_size_align(b).0 != 0,
         TypeView::LValueRef(r) | TypeView::RValueRef(r) => is_complete_object(ast, r),
-        TypeView::ConstantArray(a) => is_complete_object(ast, a.elem),
+        TypeView::ConstantArray(a) => {
+            kiln_ast::expr::note_search_steps(1);
+            is_complete_object(ast, a.elem)
+        }
         TypeView::Enum(d) => {
             let def = ast.definition(d).unwrap_or(d);
             ast.decls.enumeration(def).is_some_and(|e| e.int_type.is_some())

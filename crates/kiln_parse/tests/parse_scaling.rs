@@ -5,16 +5,18 @@
 //! ([stmt.if]), nested classes ([class.mem]), a chain of functions each
 //! returning a closure of the previous one ([expr.prim.lambda]), and a
 //! nested designated initializer list in a template ([dcl.init.aggr],
-//! [temp.inst]). Each costs O(N), as in clang.
+//! [temp.inst]), and an array declarator with many dimensions
+//! ([dcl.array]). Each costs O(N).
 //!
 //! The tests count work, not time, so a loaded host cannot make them
 //! flaky: [`kiln_ast::expr::walk_steps`] (expression walks) plus
 //! [`kiln_ast::expr::search_steps`] (label and case-value searches, the
 //! scopes the unqualified-lookup walk visits, the lookup-stamp
-//! fingerprints, rebuilds of the scope stack's walk index), and for the
-//! designated lists the number of expression nodes. Each shape is
-//! compiled at N and 4N, once; work repeated per element of the run
-//! grows the count about 16x, a linear front end about 4x. The bound,
+//! fingerprints, rebuilds of the scope stack's walk index, and array
+//! layout, alignment, and qualifier walks). Some tests also count
+//! expression nodes. Each shape is compiled at N and 4N, once. Work
+//! repeated per element of the run grows the count about 16x, a linear
+//! front end about 4x. The bound,
 //! [`MAX_RATIO`], is the one of the bench scaling sweeps (spec/bench.md
 //! "Scaling sweeps"). The counters are debug-build only; the node count
 //! is checked in every build.
@@ -611,5 +613,22 @@ fn template_spec_shared_base_distinct_names_scaling() {
             );
         }
         s
+    });
+}
+
+/// Each bound is retained as written, so both the size check and the
+/// attributed-typedef search used to revisit all earlier array layers.
+/// The linkage rule for namespace variables also revisited the suffix
+/// when it queried the qualifiers at each dimension.
+#[test]
+fn array_declarator_dimensions_scale_linearly() {
+    assert_linear("array declarator dimensions", 512, true, |n| {
+        format!("void f(int{});", "[1]".repeat(n))
+    });
+    assert_linear("namespace-scope array declarator dimensions", 512, true, |n| {
+        format!("namespace N {{ int a{}; }}", "[1]".repeat(n))
+    });
+    assert_linear("array declarator with attributed elements", 512, true, |n| {
+        format!("typedef int I __attribute__((aligned(4))); void f(I{});", "[1]".repeat(n))
     });
 }

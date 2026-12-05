@@ -1345,8 +1345,17 @@ impl Sema<'_, '_> {
     /// elements of `elem` need more than 61 address bits (the 64-bit
     /// targets' maximum object size).
     pub(crate) fn array_too_large(&self, n: u64, elem: QualType) -> bool {
+        self.declarator_array_too_large(n, elem, None)
+    }
+
+    pub(crate) fn declarator_array_too_large(
+        &self,
+        n: u64,
+        elem: QualType,
+        dimensions: Option<crate::layout::ArrayDimensions>,
+    ) -> bool {
         const MAX_BITS: u32 = 61;
-        let Some((size, _)) = self.query_type_size_align_ref(elem) else {
+        let Some((size, _)) = self.query_declarator_array_layout(elem, dimensions) else {
             return false;
         };
         if n == 0 || size == 0 {
