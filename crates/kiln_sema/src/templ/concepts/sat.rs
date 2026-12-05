@@ -1074,6 +1074,10 @@ impl Sema<'_, '_> {
     /// position): the caller keeps the whole-atom
     /// answer. Only reached after a substitution failure, so the
     /// satisfied path is unchanged.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "keep partial mapping and failure accounting together"
+    )]
     fn sat_concept_id_partial(
         &mut self,
         entity: DeclId,
@@ -1115,6 +1119,7 @@ impl Sema<'_, '_> {
         let mut mask = 0u64;
         let mut first: Option<Diag> = None;
         let mut args = Vec::with_capacity(params.len());
+        let mut unkeyed_nttp_type = false;
         // Each group's written names follow the previous group's (§5.8).
         let mut after = at;
         for (i, &p) in params.iter().enumerate() {
@@ -1138,6 +1143,15 @@ impl Sema<'_, '_> {
                     // frame, outside the caller's lookup scope. Keep the
                     // caller incomplete until that substitution has a key.
                     self.note_key_scope_miss();
+                } else if self.kind_of(p) == DeclKind::NonTypeTemplateParm {
+                    // If a later slot fails, this replay supplies the result
+                    // without an ordinary check of the full concept-id.
+                    unkeyed_nttp_type |= self
+                        .ast
+                        .decls
+                        .get(p)
+                        .ty()
+                        .is_some_and(|ty| self.is_instantiation_dependent_type(ty));
                 }
                 let prior = args.clone();
                 self.in_sfinae(FrameKind::ConstraintSubstitution, c, None, at, |s| {
@@ -1153,7 +1167,16 @@ impl Sema<'_, '_> {
                 let r = self.subst_concept_arg_group(entity, levels, ctx, group, i >= fixed);
                 match r {
                     Some((Some(a), Ok(()))) if self.kind_of(p) == DeclKind::NonTypeTemplateParm => {
-                        self.convert_concept_arg(c, depth, p, a, at, &args, mask)
+                        self.convert_concept_arg(
+                            c,
+                            depth,
+                            p,
+                            a,
+                            at,
+                            &args,
+                            mask,
+                            &mut unkeyed_nttp_type,
+                        )
                     }
                     r => r,
                 }
@@ -1172,6 +1195,9 @@ impl Sema<'_, '_> {
         }
         if mask == 0 {
             return None;
+        }
+        if unkeyed_nttp_type {
+            self.note_key_scope_miss();
         }
         let s = self.satisfy_partial_mapping(c, ce, &args, mask, at, root);
         if s.ok {
@@ -1262,6 +1288,7 @@ impl Sema<'_, '_> {
         at: Loc,
         prior: &[TemplateArg],
         mask: u64,
+        unkeyed_type: &mut bool,
     ) -> Option<SubstOutcome<TemplateArg>> {
         let ty = self.ast.decls.get(p).ty().unwrap_or(QualType::ERROR);
         if mask != 0
@@ -1271,6 +1298,9 @@ impl Sema<'_, '_> {
         {
             return Some((None, Ok(())));
         }
+        // The conversion frame has no key for the parameter's type.
+        // Charge the caller if this replay completes a partial mapping.
+        *unkeyed_type |= self.is_instantiation_dependent_type(ty);
         let (a, st) = self.in_sfinae(FrameKind::ConstraintSubstitution, c, None, at, |s| {
             if let ArgView::Pack(l) = a.view() {
                 let xs = s.ast.types.args(l).to_vec();

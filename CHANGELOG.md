@@ -14,6 +14,13 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   Use `with_designator_session` to reuse private semantic state across
   multiple lookups.
 
+### Fixed (WP-4540)
+
+- Record dependent lookups in non-type template parameter types on the
+  key that converted their explicit or defaulted arguments. Report a
+  coverage gap when partial concept mapping, alias conversion, or
+  function deduction cannot carry that evidence to the caller.
+
 ### Fixed (WP-4509)
 
 - Keep delegated written-reference evidence when only part of a concept-id

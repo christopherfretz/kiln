@@ -782,8 +782,12 @@ impl Sema<'_, '_> {
             return None;
         }
         let id = self.written_key_scope()?;
+        Some(self.key_scope_mark_for(id))
+    }
+
+    fn key_scope_mark_for(&self, id: KeyScopeId) -> KeyScopeMark {
         let s = &self.key_scopes.scopes[id.0 as usize];
-        Some(KeyScopeMark {
+        KeyScopeMark {
             index: id.0,
             serial: s.serial,
             rows_len: s.rows.len(),
@@ -791,7 +795,82 @@ impl Sema<'_, '_> {
             delegations_len: s.delegations.len(),
             pending_len: s.pending_exprs.len(),
             misses: s.misses,
-        })
+        }
+    }
+
+    /// The current NTTP type caller, with an audit mark if it records.
+    /// When the default's own scope is absent, the frame checking that
+    /// parameter lets just its type substitution reach the caller.
+    pub(crate) fn nttp_type_key(
+        &self,
+        param: DeclId,
+    ) -> Option<(KeyScopeId, Option<KeyScopeMark>)> {
+        let id = self.written_key_owner_for(Some(param))?;
+        let mark = self.key_scope_records(id).then(|| self.key_scope_mark_for(id));
+        Some((id, mark))
+    }
+
+    /// The concrete NTTP type belongs to the conversion that its caller
+    /// requested. Borrow the caller's scope for its substitution frame.
+    pub(crate) fn borrow_nttp_type_key(&mut self, owner: Option<KeyScopeId>) {
+        if let Some(owner) = owner
+            && let Some(frame) = self.inst.stack.frames.last_mut()
+        {
+            debug_assert_eq!(frame.kind, FrameKind::PriorArgSubstitution);
+            frame.key_scope = owner.0 + 1;
+        }
+    }
+
+    /// Verify the foreign type region with events from this conversion
+    /// alone. Foreign rows otherwise count only as census evidence.
+    pub(crate) fn account_nttp_type_key(&mut self, mark: Option<KeyScopeMark>, param: DeclId) {
+        let Some(mark) = mark else { return };
+        let scope = &mut self.key_scopes.scopes[mark.index as usize];
+        debug_assert_eq!(scope.serial, mark.serial);
+        let events = &scope.events[mark.events_len..];
+        let refs = &self.ast.written_refs;
+        let param = WrittenRefs::subst_written_decl(&self.ast, param);
+        let covered = refs.nttp_type_region(param).is_some_and(|mut region| {
+            region.all(|entry| {
+                let mut reached = 0;
+                let mut credited = 0;
+                let mut skipped = false;
+                for &event in events {
+                    match event {
+                        ScopeEvent::Reach(w) if w == entry => reached += 1,
+                        ScopeEvent::Credit(w) if w == entry => credited += 1,
+                        ScopeEvent::NotReached(w) if w == entry => skipped = true,
+                        ScopeEvent::ReachShort(w) if w == entry => return false,
+                        _ => {}
+                    }
+                }
+                (credited != 0 || skipped) && (reached <= 1 || credited >= reached)
+            })
+        });
+        if !covered {
+            scope.misses = scope.misses.saturating_add(1);
+        }
+    }
+
+    /// Overload deduction has its own SFINAE frames and caches. Account
+    /// for a candidate's dependent parameter type on the calling key
+    /// until deduction can replay those type rows under its caller.
+    pub(crate) fn note_nttp_deduction_gap(&mut self, params: &[DeclId]) {
+        let Some(owner) = self.written_key_scope() else { return };
+        let ast = &self.ast;
+        let uncovered = params.iter().any(|&param| {
+            let decl = ast.decls.get(param);
+            decl.kind() == kiln_ast::decl::DeclKind::NonTypeTemplateParm
+                && decl.ty().is_some_and(|ty| self.is_instantiation_dependent_type(ty))
+                && ast
+                    .written_refs
+                    .nttp_type_region(WrittenRefs::subst_written_decl(ast, param))
+                    .is_none_or(|mut region| region.next().is_some())
+        });
+        if uncovered {
+            let scope = &mut self.key_scopes.scopes[owner.0 as usize];
+            scope.misses = scope.misses.saturating_add(1);
+        }
     }
 
     /// Save the atom's contributions only when it completed all deferred
@@ -1015,6 +1094,9 @@ impl Sema<'_, '_> {
     pub(crate) fn in_requirement_for_scope(&self, scope: ScopeRef) -> bool {
         for f in self.inst.stack.frames.iter().rev() {
             if f.key_scope == scope.index + 1 {
+                if f.kind == FrameKind::PriorArgSubstitution {
+                    continue;
+                }
                 return false;
             }
             if f.kind == FrameKind::RequirementInstantiation
@@ -1187,6 +1269,10 @@ impl Sema<'_, '_> {
     /// check of the same entity. Any other frame gives none. `None` after one
     /// bool test when keys are off or no scope is open.
     fn written_key_owner(&self) -> Option<KeyScopeId> {
+        self.written_key_owner_for(None)
+    }
+
+    fn written_key_owner_for(&self, nttp_param: Option<DeclId>) -> Option<KeyScopeId> {
         if self.key_scopes.scopes.is_empty() || self.in_written_current_instantiation_rebuild() {
             return None;
         }
@@ -1207,6 +1293,10 @@ impl Sema<'_, '_> {
                 | FrameKind::BindingInit
                 | FrameKind::RequirementInstantiation
                 | FrameKind::PartialOrderingTtp => {}
+                // The SFINAE checking frame used by arg_equals_default
+                // only compares an already converted argument for printing.
+                FrameKind::DefaultTemplateArg | FrameKind::DefaultArgChecking
+                    if Some(f.entity) == nttp_param && f.sfinae != Some(true) => {}
                 k if k.is_constraint_substitution()
                     && self.kind_of(f.entity) == kiln_ast::decl::DeclKind::RequiresExprBody => {}
                 k if k.is_constraint_substitution() && sat_of.is_none() => sat_of = Some(f.entity),

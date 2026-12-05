@@ -2776,10 +2776,10 @@ impl Sema<'_, '_> {
         self.ast.written_refs.span_has_dependent(lo, hi)
     }
 
-    /// Records an NTTP parameter type span on the innermost template head
-    /// (keys on only; WP-4245 §2.2). Recorded as `NttpType` when it holds a
-    /// `REF_DEPENDENT` entry, and also as `Constraint` when the parameter has
-    /// a type-constraint (placeholder constraint).
+    /// Records an NTTP type span for checking the conversion's key
+    /// (WP-4540). The innermost template head also receives the span as
+    /// `NttpType` when it holds a `REF_DEPENDENT` entry, and as `Constraint`
+    /// for a placeholder type-constraint (WP-4245 §2.2).
     pub fn note_head_nttp_span(&mut self, lo: u32, hi: u32, param: DeclId) {
         if !self.ast.written_refs.subst_keys_on() || !self.inst.stack.is_empty() {
             return;
@@ -2787,14 +2787,25 @@ impl Sema<'_, '_> {
         let Some(info) = self.ast.template_parm(param).copied() else { return };
         let has_dep = self.span_has_dependent_ref(lo, hi);
         let has_constr = info.constraint.is_some();
+        let span = kiln_ast::written_refs::RegionSpan {
+            lo,
+            hi,
+            part: kiln_ast::written_refs::RegionPart::NttpType,
+            index: info.index,
+        };
+        if has_dep
+            || self
+                .ast
+                .decls
+                .get(param)
+                .ty()
+                .is_some_and(|t| self.is_instantiation_dependent_type(t))
+        {
+            self.ast.written_refs.set_subst_region(param, &[span]);
+        }
         let Some(h) = self.templ.heads.last_mut() else { return };
         if has_dep {
-            h.region_spans.push(kiln_ast::written_refs::RegionSpan {
-                lo,
-                hi,
-                part: kiln_ast::written_refs::RegionPart::NttpType,
-                index: info.index,
-            });
+            h.region_spans.push(span);
         }
         if has_constr {
             h.region_spans.push(kiln_ast::written_refs::RegionSpan {
@@ -2884,15 +2895,14 @@ impl Sema<'_, '_> {
         if !self.ast.written_refs.subst_keys_on() || !self.inst.stack.is_empty() {
             return;
         }
-        self.ast.written_refs.set_subst_region(
-            param,
-            &[kiln_ast::written_refs::RegionSpan {
-                lo,
-                hi,
-                part: kiln_ast::written_refs::RegionPart::DefaultArg,
-                index: 0,
-            }],
-        );
+        let mut spans = self.ast.written_refs.subst_region_spans(param).to_vec();
+        spans.push(kiln_ast::written_refs::RegionSpan {
+            lo,
+            hi,
+            part: kiln_ast::written_refs::RegionPart::DefaultArg,
+            index: 0,
+        });
+        self.ast.written_refs.set_subst_region(param, &spans);
     }
 
     /// Records the parse-time region spans of alias template `alias_decl`

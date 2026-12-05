@@ -241,6 +241,21 @@ impl WrittenRefs {
         )
     }
 
+    /// The dependent occurrences in the written type of `param`. Absence of
+    /// the type span means that its coverage cannot be checked.
+    pub fn nttp_type_region(
+        &self,
+        param: DeclId,
+    ) -> Option<impl Iterator<Item = WrittenRefId> + '_> {
+        let span =
+            self.subst_region_spans(param).iter().find(|s| s.part == RegionPart::NttpType)?;
+        let lo = (span.lo as usize).min(self.entries.len());
+        let hi = (span.hi as usize).min(self.entries.len());
+        Some((lo..hi).filter_map(|i| {
+            (self.entries[i].flags & REF_DEPENDENT != 0).then_some(WrittenRefId::from_index(i))
+        }))
+    }
+
     /// The dependent region entries of committed key `id`, resolving member
     /// partial specializations to their written pattern (§18.14, WP-4245).
     pub fn subst_region(

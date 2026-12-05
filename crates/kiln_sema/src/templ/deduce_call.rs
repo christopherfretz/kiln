@@ -687,6 +687,7 @@ impl Sema<'_, '_> {
         };
         self.template_params_into(ft, params_buf);
         let params: &[DeclId] = params_buf;
+        self.note_nttp_deduction_gap(params);
         let depth = self.template_param_depth(ft);
         let n = params.len();
         let mut d = DeducedArgs::new(depth, n);

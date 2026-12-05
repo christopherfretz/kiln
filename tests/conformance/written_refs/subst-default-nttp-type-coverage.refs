@@ -1,0 +1,167 @@
+10:29-10:30  type  'T' -> T@10:16 in=mk@10:31
+11:17-11:21  type  'Base' -> Base@8:8 in=(anonymous)@11:21
+13:12-13:16  base  'Base' -> Base@8:8 in=n::A@13:8
+17:7-17:11  type  'Base' -> Base@8:8 in=(anonymous)@17:11
+21:28-21:29  expr  'g' -> (dependent) in=CDf@22:9 def=1+adl
+21:28-21:29  expr  'g' def=g@9:6
+21:28-21:29  expr  'g' -> n::g@17:5 spec=CDf@22:9 how=adl adl-ns=n@12:11,:: adl-cls=n::A@13:8,Base@8:8 adl-bring=n@12:11<-n::A@13:8;::<-Base@8:8 routes=adl-ns(n@12:11->n::g@17:5)
+21:28-21:29  expr  'g' -> n::g@17:5 key=sat:KDf@34:27<n::A> how=adl adl-ns=n@12:11,:: adl-cls=n::A@13:8,Base@8:8 adl-bring=n@12:11<-n::A@13:8;::<-Base@8:8 routes=adl-ns(n@12:11->n::g@17:5)
+21:28-21:29  expr  'g' -> n::g@17:5 key=sat:RCDf@40:27<n::A> how=adl adl-ns=n@12:11,:: adl-cls=n::A@13:8,Base@8:8 adl-bring=n@12:11<-n::A@13:8;::<-Base@8:8 routes=adl-ns(n@12:11->n::g@17:5)
+21:33-21:34  type  'T' -> T@21:16 in=CDf@22:9
+21:30-21:32  expr  'mk' -> (dependent) in=CDf@22:9 def=1+adl
+21:30-21:32  expr  'mk' def=mk@10:31
+21:30-21:32  expr  'mk' -> mk<n::A>@10:31 found=mk@10:31 spec=CDf@22:9 adl-ns= routes=ord(::->mk@10:31)
+21:30-21:32  expr  'mk' -> mk<n::A>@10:31 found=mk@10:31 key=sat:KDf@34:27<n::A> adl-ns= routes=ord(::->mk@10:31)
+21:30-21:32  expr  'mk' -> mk<n::A>@10:31 found=mk@10:31 key=sat:RCDf@40:27<n::A> adl-ns= routes=ord(::->mk@10:31)
+22:22-22:23  expr  'N' -> N@21:40 in=CDf@22:9
+23:28-23:29  expr  'g' -> (dependent) in=CSize@24:9 def=1+adl
+23:28-23:29  expr  'g' def=g@9:6
+23:28-23:29  expr  'g' -> n::g@17:5 spec=CSize@24:9 how=adl adl-ns=n@12:11,:: adl-cls=n::A@13:8,Base@8:8 adl-bring=n@12:11<-n::A@13:8;::<-Base@8:8 routes=adl-ns(n@12:11->n::g@17:5)
+23:28-23:29  expr  'g' -> n::g@17:5 key=sat:KSize@35:27<n::A> how=adl adl-ns=n@12:11,:: adl-cls=n::A@13:8,Base@8:8 adl-bring=n@12:11<-n::A@13:8;::<-Base@8:8 routes=adl-ns(n@12:11->n::g@17:5)
+23:33-23:34  type  'T' -> T@23:16 in=CSize@24:9
+23:30-23:32  expr  'mk' -> (dependent) in=CSize@24:9 def=1+adl
+23:30-23:32  expr  'mk' def=mk@10:31
+23:30-23:32  expr  'mk' -> mk<n::A>@10:31 found=mk@10:31 spec=CSize@24:9 adl-ns= routes=ord(::->mk@10:31)
+23:30-23:32  expr  'mk' -> mk<n::A>@10:31 found=mk@10:31 key=sat:KSize@35:27<n::A> adl-ns= routes=ord(::->mk@10:31)
+23:51-23:52  type  'T' -> T@23:16 in=CSize@24:9
+24:24-24:25  expr  'N' -> N@23:40 in=CSize@24:9
+25:28-25:29  expr  'g' -> (dependent) in=CKey@26:9 def=1+adl
+25:28-25:29  expr  'g' def=g@9:6
+25:28-25:29  expr  'g' -> n::g@17:5 spec=CKey@26:9 how=adl adl-ns=n@12:11,:: adl-cls=n::A@13:8,Base@8:8 adl-bring=n@12:11<-n::A@13:8;::<-Base@8:8 routes=adl-ns(n@12:11->n::g@17:5)
+25:28-25:29  expr  'g' -> n::g@17:5 key=default:CKey@26:9<n::A>#1 how=adl adl-ns=n@12:11,:: adl-cls=n::A@13:8,Base@8:8 adl-bring=n@12:11<-n::A@13:8;::<-Base@8:8 routes=adl-ns(n@12:11->n::g@17:5)
+25:33-25:34  type  'T' -> T@25:16 in=CKey@26:9
+25:30-25:32  expr  'mk' -> (dependent) in=CKey@26:9 def=1+adl
+25:30-25:32  expr  'mk' def=mk@10:31
+25:30-25:32  expr  'mk' -> mk<n::A>@10:31 found=mk@10:31 spec=CKey@26:9 adl-ns= routes=ord(::->mk@10:31)
+25:30-25:32  expr  'mk' -> mk<n::A>@10:31 found=mk@10:31 key=default:CKey@26:9<n::A>#1 adl-ns= routes=ord(::->mk@10:31)
+25:44-25:45  expr  'h' -> (dependent) in=CKey@26:9 def=1+adl
+25:44-25:45  expr  'h' def=h@11:15
+25:44-25:45  expr  'h' -> h@11:15 spec=CKey@26:9 how=both adl-ns=n@12:11,:: adl-cls=n::A@13:8,Base@8:8 adl-bring=n@12:11<-n::A@13:8;::<-Base@8:8 routes=ord(::->h@11:15),adl-ns(::->h@11:15)
+25:44-25:45  expr  'h' -> h@11:15 key=default:CKey@26:9<n::A>#1 how=both adl-ns=n@12:11,:: adl-cls=n::A@13:8,Base@8:8 adl-bring=n@12:11<-n::A@13:8;::<-Base@8:8 routes=ord(::->h@11:15),adl-ns(::->h@11:15)
+25:49-25:50  type  'T' -> T@25:16 in=CKey@26:9
+25:46-25:48  expr  'mk' -> (dependent) in=CKey@26:9 def=1+adl
+25:46-25:48  expr  'mk' def=mk@10:31
+25:46-25:48  expr  'mk' -> mk<n::A>@10:31 found=mk@10:31 spec=CKey@26:9 adl-ns= routes=ord(::->mk@10:31)
+25:46-25:48  expr  'mk' -> mk<n::A>@10:31 found=mk@10:31 key=default:CKey@26:9<n::A>#1 adl-ns= routes=ord(::->mk@10:31)
+26:23-26:24  expr  'N' -> N@25:40 in=CKey@26:9
+27:28-27:29  expr  'g' -> (dependent) in=SDf@28:8 def=1+adl
+27:28-27:29  expr  'g' def=g@9:6
+27:28-27:29  expr  'g' -> n::g@17:5 spec=SDf@28:8 how=adl adl-ns=n@12:11,:: adl-cls=n::A@13:8,Base@8:8 adl-bring=n@12:11<-n::A@13:8;::<-Base@8:8 routes=adl-ns(n@12:11->n::g@17:5)
+27:28-27:29  expr  'g' -> n::g@17:5 key=sat:KSDf@37:27<n::A> how=adl adl-ns=n@12:11,:: adl-cls=n::A@13:8,Base@8:8 adl-bring=n@12:11<-n::A@13:8;::<-Base@8:8 routes=adl-ns(n@12:11->n::g@17:5)
+27:28-27:29  expr  'g' -> n::g@17:5 key=sat:RSDf@41:27<n::A> how=adl adl-ns=n@12:11,:: adl-cls=n::A@13:8,Base@8:8 adl-bring=n@12:11<-n::A@13:8;::<-Base@8:8 routes=adl-ns(n@12:11->n::g@17:5)
+27:33-27:34  type  'T' -> T@27:16 in=SDf@28:8
+27:30-27:32  expr  'mk' -> (dependent) in=SDf@28:8 def=1+adl
+27:30-27:32  expr  'mk' def=mk@10:31
+27:30-27:32  expr  'mk' -> mk<n::A>@10:31 found=mk@10:31 spec=SDf@28:8 adl-ns= routes=ord(::->mk@10:31)
+27:30-27:32  expr  'mk' -> mk<n::A>@10:31 found=mk@10:31 key=sat:KSDf@37:27<n::A> adl-ns= routes=ord(::->mk@10:31)
+27:30-27:32  expr  'mk' -> mk<n::A>@10:31 found=mk@10:31 key=sat:RSDf@41:27<n::A> adl-ns= routes=ord(::->mk@10:31)
+28:51-28:52  expr  'N' -> N@27:40 in=SDf::v@28:40
+29:28-29:29  expr  'g' -> (dependent) in=vd@30:20 def=1+adl
+29:28-29:29  expr  'g' def=g@9:6
+29:28-29:29  expr  'g' -> n::g@17:5 spec=vd@30:20 how=adl adl-ns=n@12:11,:: adl-cls=n::A@13:8,Base@8:8 adl-bring=n@12:11<-n::A@13:8;::<-Base@8:8 routes=adl-ns(n@12:11->n::g@17:5)
+29:28-29:29  expr  'g' -> n::g@17:5 key=sat:KVD@38:27<n::A> how=adl adl-ns=n@12:11,:: adl-cls=n::A@13:8,Base@8:8 adl-bring=n@12:11<-n::A@13:8;::<-Base@8:8 routes=adl-ns(n@12:11->n::g@17:5)
+29:33-29:34  type  'T' -> T@29:16 in=vd@30:20
+29:30-29:32  expr  'mk' -> (dependent) in=vd@30:20 def=1+adl
+29:30-29:32  expr  'mk' def=mk@10:31
+29:30-29:32  expr  'mk' -> mk<n::A>@10:31 found=mk@10:31 spec=vd@30:20 adl-ns= routes=ord(::->mk@10:31)
+29:30-29:32  expr  'mk' -> mk<n::A>@10:31 found=mk@10:31 key=sat:KVD@38:27<n::A> adl-ns= routes=ord(::->mk@10:31)
+29:51-29:52  type  'T' -> T@29:16 in=vd@30:20
+30:32-30:33  expr  'N' -> N@29:40 in=vd@30:20
+31:28-31:29  expr  'g' -> (dependent) in=ADf@32:7 def=1+adl
+31:28-31:29  expr  'g' def=g@9:6
+31:28-31:29  expr  'g' -> n::g@17:5 spec=ADf@32:7 how=adl adl-ns=n@12:11,:: adl-cls=n::A@13:8,Base@8:8 adl-bring=n@12:11<-n::A@13:8;::<-Base@8:8 routes=adl-ns(n@12:11->n::g@17:5)
+31:33-31:34  type  'T' -> T@31:16 in=ADf@32:7
+31:30-31:32  expr  'mk' -> (dependent) in=ADf@32:7 def=1+adl
+31:30-31:32  expr  'mk' def=mk@10:31
+31:30-31:32  expr  'mk' -> mk<n::A>@10:31 found=mk@10:31 spec=ADf@32:7 adl-ns= routes=ord(::->mk@10:31)
+32:22-32:23  expr  'N' -> N@31:40 in=ADf@32:7
+34:37-34:38  type  'T' -> T@34:16 in=KDf@34:27
+34:33-34:36  concept  'CDf' -> CDf@22:9 in=KDf@34:27
+35:41-35:42  type  'T' -> T@35:16 in=KSize@35:27
+35:35-35:40  concept  'CSize' -> CSize@24:9 in=KSize@35:27
+36:39-36:40  type  'T' -> T@36:16 in=KKey@36:27
+36:34-36:38  concept  'CKey' -> CKey@26:9 in=KKey@36:27
+37:38-37:39  type  'T' -> T@37:16 in=KSDf@37:27
+37:34-37:37  nns  'SDf' -> SDf@28:8 in=KSDf@37:27
+37:42-37:43  expr  'v' -> (dependent) q=37:34 in=KSDf@37:27
+37:42-37:43  expr  'v' -> SDf<n::A>::v@28:40 spec=KSDf@37:27
+37:42-37:43  expr  'v' -> SDf<n::A>::v@28:40 key=sat:KSDf@37:27<n::A>
+37:44-37:46  operator  '==' -> (dependent) in=KSDf@37:27 search=operator==:unqualified+per-instantiation(member,member-rev,adl,ne-search) def=0+adl
+37:44-37:46  operator  '==' -> (builtin) spec=KSDf@37:27 how=builtin routes=none
+37:44-37:46  operator  '==' -> (builtin) key=sat:KSDf@37:27<n::A> how=builtin routes=none
+38:36-38:37  type  'T' -> T@38:16 in=KVD@38:27
+38:33-38:35  expr  'vd' -> vd@30:20 in=KVD@38:27
+38:39-38:41  operator  '==' -> (dependent) in=KVD@38:27 search=operator==:unqualified+per-instantiation(member,member-rev,adl,ne-search) def=0+adl
+38:39-38:41  operator  '==' -> (builtin) spec=KVD@38:27 how=builtin routes=none
+38:39-38:41  operator  '==' -> (builtin) key=sat:KVD@38:27<n::A> how=builtin routes=none
+39:45-39:46  type  'T' -> T@39:16 in=KADf@39:27
+39:41-39:44  template  'ADf' -> ADf@32:7 in=KADf@39:27
+40:58-40:59  type  'T' -> T@40:16 in=RCDf@40:27
+40:54-40:57  concept  'CDf' -> CDf@22:9 in=RCDf@40:27
+41:59-41:60  type  'T' -> T@41:16 in=RSDf@41:27
+41:55-41:58  nns  'SDf' -> SDf@28:8 in=RSDf@41:27
+41:63-41:64  expr  'v' -> (dependent) q=41:55 in=RSDf@41:27
+41:63-41:64  expr  'v' -> SDf<n::A>::v@28:40 spec=RSDf@41:27
+41:63-41:64  expr  'v' -> SDf<n::A>::v@28:40 key=sat:RSDf@41:27<n::A>
+41:65-41:67  operator  '==' -> (dependent) in=RSDf@41:27 search=operator==:unqualified+per-instantiation(member,member-rev,adl,ne-search) def=0+adl
+41:65-41:67  operator  '==' -> (builtin) spec=RSDf@41:27 how=builtin routes=none
+41:65-41:67  operator  '==' -> (builtin) key=sat:RSDf@41:27<n::A> how=builtin routes=none
+48:19-48:20  nns  'n' -> n@12:11 in=static_assert@48:1 routes=ord(::->n@12:11)
+48:22-48:23  type  'A' -> n::A@13:8 q=48:19 in=static_assert@48:1 routes=qual(n@12:11->n::A@13:8)
+48:15-48:18  concept  'KDf' -> KDf@34:27 in=static_assert@48:1
+48:34-48:35  nns  'n' -> n@12:11 in=static_assert@48:1 routes=ord(::->n@12:11)
+48:37-48:38  type  'A' -> n::A@13:8 q=48:34 in=static_assert@48:1 routes=qual(n@12:11->n::A@13:8)
+48:28-48:33  concept  'KSize' -> KSize@35:27 in=static_assert@48:1
+48:48-48:49  nns  'n' -> n@12:11 in=static_assert@48:1 routes=ord(::->n@12:11)
+48:51-48:52  type  'A' -> n::A@13:8 q=48:48 in=static_assert@48:1 routes=qual(n@12:11->n::A@13:8)
+48:43-48:47  concept  'KKey' -> KKey@36:27 in=static_assert@48:1
+49:20-49:21  nns  'n' -> n@12:11 in=static_assert@49:1 routes=ord(::->n@12:11)
+49:23-49:24  type  'A' -> n::A@13:8 q=49:20 in=static_assert@49:1 routes=qual(n@12:11->n::A@13:8)
+49:15-49:19  concept  'KSDf' -> KSDf@37:27 in=static_assert@49:1
+49:33-49:34  nns  'n' -> n@12:11 in=static_assert@49:1 routes=ord(::->n@12:11)
+49:36-49:37  type  'A' -> n::A@13:8 q=49:33 in=static_assert@49:1 routes=qual(n@12:11->n::A@13:8)
+49:29-49:32  concept  'KVD' -> KVD@38:27 in=static_assert@49:1
+49:47-49:48  nns  'n' -> n@12:11 in=static_assert@49:1 routes=ord(::->n@12:11)
+49:50-49:51  type  'A' -> n::A@13:8 q=49:47 in=static_assert@49:1 routes=qual(n@12:11->n::A@13:8)
+49:42-49:46  concept  'KADf' -> KADf@39:27 in=static_assert@49:1
+50:20-50:21  nns  'n' -> n@12:11 in=static_assert@50:1 routes=ord(::->n@12:11)
+50:23-50:24  type  'A' -> n::A@13:8 q=50:20 in=static_assert@50:1 routes=qual(n@12:11->n::A@13:8)
+50:15-50:19  concept  'RCDf' -> RCDf@40:27 in=static_assert@50:1
+50:34-50:35  nns  'n' -> n@12:11 in=static_assert@50:1 routes=ord(::->n@12:11)
+50:37-50:38  type  'A' -> n::A@13:8 q=50:34 in=static_assert@50:1 routes=qual(n@12:11->n::A@13:8)
+50:29-50:33  concept  'RSDf' -> RSDf@41:27 in=static_assert@50:1
+keys  key=alias:ADf@32:7<n::A, 0> rows=0 unaccounted=2
+keys  key=alias:ADf@32:7<n::A, 0> root[0]=decltype(0)
+keys  key=alias:ADf@32:7<n::A, 0> unaccounted-silent=31:28 expr 'g'
+keys  key=alias:ADf@32:7<n::A, 0> unaccounted-silent=31:30 expr 'mk'
+keys  key=default:CKey@26:9<n::A>#1 rows=4 unaccounted=0 foreign=2
+keys  key=default:CKey@26:9<n::A>#1 root[0]=0
+keys  key=sat:KADf@39:27<n::A> rows=0 unaccounted=1
+keys  key=sat:KADf@39:27<n::A> root[0]=sizeof(ADf<A>) == sizeof(int)
+keys  key=sat:KADf@39:27<n::A> unaccounted-misses=1
+keys  key=sat:KDf@34:27<n::A> rows=2 unaccounted=0 foreign=2
+keys  key=sat:KDf@34:27<n::A> root[0]=CDf<n::A>
+keys  key=sat:KKey@36:27<n::A> rows=0 unaccounted=0
+keys  key=sat:KKey@36:27<n::A> root[0]=CKey<n::A>
+keys  key=sat:KSDf@37:27<n::A> rows=4 unaccounted=0 foreign=2
+keys  key=sat:KSDf@37:27<n::A> root[0]=SDf<A>::v == sizeof(int)
+keys  key=sat:KSize@35:27<n::A> rows=2 unaccounted=0 foreign=2
+keys  key=sat:KSize@35:27<n::A> root[0]=CSize<n::A>
+keys  key=sat:KVD@38:27<n::A> rows=3 unaccounted=0 foreign=2
+keys  key=sat:KVD@38:27<n::A> root[0]=vd<n::A> == sizeof(int)
+keys  key=sat:RCDf@40:27<n::A> rows=2 unaccounted=0 foreign=2
+keys  key=sat:RCDf@40:27<n::A> root[0]=requires { }
+keys  key=sat:RSDf@41:27<n::A> rows=4 unaccounted=0 foreign=2
+keys  key=sat:RSDf@41:27<n::A> root[0]=requires { }
+token-less  21:30  builtin-conversion -> (builtin) in=CDf@22:9 spec=CDf@22:9 how=builtin
+token-less  23:30  builtin-conversion -> (builtin) in=CSize@24:9 spec=CSize@24:9 how=builtin
+token-less  25:30  builtin-conversion -> (builtin) in=CKey@26:9 spec=CKey@26:9 how=builtin
+token-less  25:46  builtin-conversion -> (builtin) in=CKey@26:9 spec=CKey@26:9 how=builtin
+token-less  27:30  builtin-conversion -> (builtin) in=SDf@28:8 spec=SDf@28:8 how=builtin
+token-less  28:44  builtin-conversion -> (builtin) in=SDf::v@28:40 how=builtin
+token-less  29:30  builtin-conversion -> (builtin) in=vd@30:20 spec=vd@30:20 how=builtin
+token-less  30:25  builtin-conversion -> (builtin) in=vd@30:20 how=builtin
+token-less  31:30  builtin-conversion -> (builtin) in=ADf@32:7 spec=ADf@32:7 how=builtin
+token-less  37:42  builtin-conversion -> (builtin) in=KSDf@37:27 spec=KSDf@37:27 how=builtin
+token-less  38:33  builtin-conversion -> (builtin) in=KVD@38:27 spec=KVD@38:27 how=builtin
+token-less  41:63  builtin-conversion -> (builtin) in=RSDf@41:27 spec=RSDf@41:27 how=builtin
