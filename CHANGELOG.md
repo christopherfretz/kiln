@@ -19,9 +19,10 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 ### Fixed (WP-4479, WP-4480)
 
 - Written-reference keys capture the dependent lookups of concrete alias
-  substitutions, including aliases expanded in trials and nested aliases.
-  The table also marks template-keyed rows observed without an owning key
-  scope, and the written-reference census reports those marks by kind.
+  substitutions, including aliases first expanded in function constraints,
+  trials, or other aliases. The table also marks template-keyed rows observed
+  without an owning key scope, including non-type template parameter types.
+  The written-reference census reports those marks by kind.
 
 ### Fixed (WP-4401, WP-4402)
 

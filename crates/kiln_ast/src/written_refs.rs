@@ -1739,7 +1739,7 @@ pub const SPEC_BUILTIN: u8 = 32;
 #[derive(Clone, Copy, Debug)]
 pub enum PendingSpec {
     /// Record a row for this specialization.
-    Row(DeclId, Option<SubstKind>),
+    Row(DeclId, Option<SpecUnkeyedKind>),
     /// Record a miss with this key if no substitution row covers it.
     Miss(DeclId),
 }
@@ -1790,16 +1790,45 @@ pub struct SpecRef {
     pub flags: u8,
     /// How lookup found the name (§18.7.2).
     pub how: RefLookup,
-    /// Substitution kinds that recorded this row without a key scope.
-    /// The bit for a kind is `1 << (kind as u8)`. Deduplication preserves
-    /// the union of these marks.
+    /// Template-keyed substitutions that recorded this row without a key
+    /// scope. See [`SpecUnkeyedKind`]. Deduplication preserves the union.
     pub unkeyed: u8,
 }
 
+/// What template-keyed substitution can leave a closing mark on a row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum SpecUnkeyedKind {
+    /// An alias template's type-id with concrete arguments.
+    Alias = 1 << (SubstKind::Alias as u8),
+    /// A default template argument.
+    DefaultArg = 1 << (SubstKind::DefaultArg as u8),
+    /// An associated constraint.
+    Satisfaction = 1 << (SubstKind::Satisfaction as u8),
+    /// A non-type template parameter's type.
+    NttpType = 1 << 5,
+}
+
+impl SpecUnkeyedKind {
+    /// All the closing marks reported by the census.
+    pub const ALL: [Self; 4] = [Self::Alias, Self::DefaultArg, Self::Satisfaction, Self::NttpType];
+
+    /// The census spelling of the kind.
+    pub const fn spelling(self) -> &'static str {
+        match self {
+            Self::Alias => "alias",
+            Self::DefaultArg => "default",
+            Self::Satisfaction => "sat",
+            Self::NttpType => "nttp-type",
+        }
+    }
+}
+
 /// Bits used by [`SpecRef::unkeyed`].
-pub const SPEC_UNKEYED_MASK: u8 = (1 << (SubstKind::Alias as u8))
-    | (1 << (SubstKind::DefaultArg as u8))
-    | (1 << (SubstKind::Satisfaction as u8));
+pub const SPEC_UNKEYED_MASK: u8 = SpecUnkeyedKind::Alias as u8
+    | SpecUnkeyedKind::DefaultArg as u8
+    | SpecUnkeyedKind::Satisfaction as u8
+    | SpecUnkeyedKind::NttpType as u8;
 
 impl SpecRef {
     pub(super) const fn identity(self) -> Self {
@@ -1807,8 +1836,8 @@ impl SpecRef {
     }
 
     /// Whether the row was recorded outside a key of this kind.
-    pub const fn was_unkeyed(&self, kind: SubstKind) -> bool {
-        self.unkeyed & (1 << (kind as u8)) != 0
+    pub const fn was_unkeyed(&self, kind: SpecUnkeyedKind) -> bool {
+        self.unkeyed & kind as u8 != 0
     }
 
     /// The `how` the dump leaves out (spec/ast.md §18.7.5), with the

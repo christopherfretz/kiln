@@ -9814,16 +9814,21 @@ it implies `-fkiln-written-refs`.
 
 The keyed table preserves the resolutions, row identities and dump lines
 of `specs()`. With keys on, `SpecRef::was_unkeyed(kind)` marks an
-alias, default-argument or constraint row recorded at least once without
-an owning key scope (WP-4480). The alias mark only applies to concrete
-arguments. Deduplication preserves the union of marks. When a provisional
-template key is replaced by a concrete specialization, the mark is removed.
+alias, default-argument, constraint or non-type template parameter type
+row recorded at least once without an owning key scope (WP-4480).
+`SpecUnkeyedKind` names the four marks. The alias mark only applies to
+concrete arguments. Deduplication preserves the union of marks. When a
+provisional template key is replaced by a concrete specialization, the
+mark is removed.
 A reader may use a mark as conservative evidence
 that the keyed table does not cover all occurrences of that row.
 Completed alias substitutions and completed concrete defaults of class,
 variable and alias templates are covered by their own keys (WP-4479,
 WP-4481). A repeat of a keyed default reuses that key's coverage.
-The census reports marked rows per kind.
+If an incomplete key leaves a corresponding template-keyed alias row
+outside that coverage, the verifier requires a mark for that substitution
+kind at the occurrence. The census reports marked rows per kind, including
+`nttp-type`.
 
 Stage 0 (WP-3540) built the table, its key scopes, its carriage and its
 dump. Stage 1 (WP-3541) opens the scopes of the first kind,
