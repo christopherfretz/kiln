@@ -71,7 +71,21 @@ fn parse_at<T: Send>(
     src: &str,
     check: impl FnOnce(&FrontEnd<'_, '_>, &Path, &[String]) -> T + Send,
 ) -> T {
-    let args = ["-std=c++20", "-fsyntax-only", path.to_str().unwrap()].map(str::to_owned);
+    parse_at_compat(path, src, 22, check)
+}
+
+fn parse_at_compat<T: Send>(
+    path: &Path,
+    src: &str,
+    compat: u8,
+    check: impl FnOnce(&FrontEnd<'_, '_>, &Path, &[String]) -> T + Send,
+) -> T {
+    let args = [
+        "-std=c++20".to_owned(),
+        "-fsyntax-only".to_owned(),
+        format!("-fclang-compat={compat}"),
+        path.to_str().unwrap().to_owned(),
+    ];
     let report = run_front_end("kiln++", &args, options(), |fe| check(fe, path, &args)).unwrap();
     assert_eq!(report.errors, 0, "{:?}\n{src}", report.first_error);
     report.value.expect("no translation unit")
@@ -2227,7 +2241,7 @@ fn generated_declarator_scope_matrix() {
             let leading_root = usize::from(before.starts_with("::")) * 2;
             first + leading_root + old[..removed].iter().map(|s| s.len() + 2).sum::<usize>()
         });
-        let edited = parse(src, |fe, _, _| {
+        let query = |fe: &FrontEnd<'_, '_>, _: &Path, _: &[String]| {
             let session =
                 RequalSession::new(fe.ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
             let target = if added.is_empty() { fe.ast.tu } else { ns(fe.ast, &added) };
@@ -2251,10 +2265,17 @@ fn generated_declarator_scope_matrix() {
                     )
                 })
                 .collect::<Vec<_>>()
-        });
+        };
+        let edited = parse(src, query);
+        if label.starts_with("wp4512/") {
+            let scratch = Scratch::new();
+            let path = scratch.write("test.cpp", src);
+            assert_eq!(parse_at_compat(&path, src, 19, query), edited, "{label}");
+        }
         if edited.len() == 2 && edited[0].is_ok() != edited[1].is_ok() {
             disagreed.push((label, edited.clone()));
         }
+        check_matrix_refusal(label, &edited);
         for result in edited {
             if verdict == "stable" {
                 match result {
@@ -2277,6 +2298,23 @@ fn generated_declarator_scope_matrix() {
     assert!(unsound.is_empty(), "unsound certifications: {unsound:#?}");
     assert!(accepted >= 318, "only {accepted} valid edits certified");
     assert!(disagreed.is_empty(), "prefix and terminal disagreed: {disagreed:#?}");
+}
+
+fn check_matrix_refusal(label: &str, edited: &[Result<Vec<Symbol>, RequalReason>]) {
+    match label {
+        "wp4512/member-definition-prefix" => {
+            assert_eq!(edited, [Err(RequalReason::NoEvidence), Err(RequalReason::NoEvidence)]);
+        }
+        "wp4512/operator-definition-prefix" => assert_eq!(
+            edited,
+            [Err(RequalReason::UnsupportedForm), Err(RequalReason::UnsupportedForm)]
+        ),
+        "wp4512/reopen-through-inline" | "wp4512/reopen-within-outer" => {
+            assert_eq!(edited, [Err(RequalReason::NoEvidence)]);
+        }
+        "wp4512/reopen-direct-child" => assert_eq!(edited, [Ok(vec![])]),
+        _ => {}
+    }
 }
 
 #[test]

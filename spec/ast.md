@@ -2849,16 +2849,34 @@ GCC 16.1 checks enclosure against the namespace written in the qualifier.
 An explicit class instantiation through that parent still gives `QualifierUnstable`.
 These checks apply to both direct ownership and ownership through inline
 namespaces (WP-4404).
+For an ordinary class or primary class-template definition, qualifying the
+name with the lexical namespace gives `GccPortability`. Changing the namespace
+named by that definition's qualifier gives `QualifierUnstable` even if
+lookup reaches the same declaration through an inline namespace. Both
+Clangs can attach the definition to the written enclosing namespace and
+change its symbols (WP-4512).
+
 For a qualifier component of a template directive, a primary function or
 variable template redeclaration, or a friend function template declaration,
 the query also checks the complete proposed name for the same portability
 refusals (WP-4427, WP-4504, WP-4527).
+An edit queried on the prefix of a redeclaration or specialization also
+requires the complete declarator-id check. For example a member suffix
+that lacks exact lookup evidence gives `NoEvidence` and an operator
+declarator outside the supported spelling grammar gives
+`UnsupportedForm`, whether queried at its namespace prefix or terminal
+(WP-4512).
 
 Dependent names, class-member paths, and source forms without sufficient lookup
 evidence are refused. A recorded associated set can affect a call even
 when ordinary lookup supplied the winner. The query also refuses a
 rewrite that could enable ADL and did not originally have an associated
 set.
+An unrooted lookup in an opening that reaches a reopened
+namespace through an omitted inline namespace gives `NoEvidence`. The
+written parent can give a different unqualified lookup from the semantic
+parent, as in `namespace A::B` when `B` was declared in `A::I` and `I`
+is inline (WP-4512).
 
 For an unqualified elaborated type, adding a qualifier gives
 `DeclaresTag` if the written use introduced the tag. When all

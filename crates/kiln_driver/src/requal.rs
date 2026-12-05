@@ -308,6 +308,19 @@ fn check_spelling(
     let row = refs.get(id);
     let terminal = session.written_terminal(id);
     let head = refs.get(terminal);
+    let declarator = matches!(head.role, RefRole::SpecTarget | RefRole::Redecl);
+    if row.role == RefRole::Nns
+        && (declarator || is_friend_function_template(session.ast, terminal))
+    {
+        // A qualifier's own lookup does not certify a changed declarator.
+        // Keep checking GCC portability for friend and identity queries.
+        let complete = check_row_spelling(session, terminal, replaced, target, rooted, true);
+        if declarator && (replaced != 0 || rooted || !path.is_empty())
+            || matches!(complete, Err(RequalReason::GccPortability))
+        {
+            complete?;
+        }
+    }
     if head.role == RefRole::UsingDecl
         && !head.enclosing.is_some_and(|d| session.ast.decls.get(d).kind() == DeclKind::UsingEnum)
         && !rooted
@@ -329,20 +342,6 @@ fn check_spelling(
             || path.iter().chain(&written.qualifier[usize::from(replaced)..]).ne(&written.qualifier)
         {
             return Err(RequalReason::DependentName);
-        }
-    }
-    if row.role == RefRole::Nns {
-        // A qualifier edit can keep its own binding while changing how
-        // GCC interprets the declaration. Check the complete name with
-        // the same edit.
-        if (matches!(head.role, RefRole::SpecTarget | RefRole::Redecl)
-            || is_friend_function_template(session.ast, terminal))
-            && matches!(
-                check_row_spelling(session, terminal, replaced, target, rooted, true),
-                Err(RequalReason::GccPortability)
-            )
-        {
-            return Err(RequalReason::GccPortability);
         }
     }
     Ok(path)
@@ -474,7 +473,7 @@ fn check_row_spelling(
                 after.namespace,
                 entity,
                 kind,
-                (spelling, definition),
+                (spelling, definition, row.qualifier.link()),
             )?;
         }
     }
@@ -520,6 +519,13 @@ fn check_edit_site(
         .edited_lookup()?
         .edit_site(original.start, scopes.first)
         .map_err(|_| R::NoEvidence)?;
+    if (!rooted && has_redirected_namespace_opening(session, edit_at)?)
+        || (!original.rooted
+            && (rooted || edit_at != original.start)
+            && has_redirected_namespace_opening(session, original.start)?)
+    {
+        return Err(R::NoEvidence);
+    }
     if rooted != original.rooted {
         check_root_boundary(session, original.start, edit_at, rooted)?;
     }
@@ -585,6 +591,35 @@ fn written_definition_kind(
         .rows_of(declared)
         .any(|extent| extent.name.lo == row.range.lo && extent.body.is_valid())
         .then(|| ast.decls.get(declared).kind())
+}
+
+fn check_class_definition_namespace(
+    ast: &Ast,
+    lookup: &NamespaceLookupAt<'_, '_>,
+    (at, enclosing): (Loc, DeclId),
+    written: QualLink,
+    proposed: Option<NsRef>,
+) -> Result<(), RequalReason> {
+    use RequalReason as R;
+    let lexical = lookup.edit_namespace(at, enclosing).map_err(|_| R::NoEvidence)?;
+    if proposed == Some(lexical) {
+        return Err(R::GccPortability);
+    }
+    let written = match written {
+        QualLink::None => lexical,
+        QualLink::Global => NsRef::Real(ast.tu),
+        QualLink::Entry(q) => {
+            let entity = ast.written_refs.get(q).entity.ok_or(R::NoEvidence)?;
+            lookup.namespace(NsRef::Real(entity)).map_err(|_| R::NoEvidence)?
+        }
+        QualLink::Specifier => return Err(R::NoEvidence),
+    };
+    // Clang can attach the definition to the named namespace even when
+    // the previous class was found through that namespace's inline set.
+    if proposed.unwrap_or(lexical) != written {
+        return Err(R::QualifierUnstable);
+    }
+    Ok(())
 }
 
 fn is_tag_definition_kind(kind: DeclKind) -> bool {
@@ -668,10 +703,15 @@ fn check_declarative_ownership(
     namespace: Option<NsRef>,
     entity: DeclId,
     kind: LookupKind,
-    (spelling, definition): (DeclarativeSpelling, Option<DeclKind>),
+    (spelling, definition, written): (DeclarativeSpelling, Option<DeclKind>, QualLink),
 ) -> Result<(), RequalReason> {
     use DeclarativeSpelling::{QualifiedInstantiation, QualifiedSpecialization};
     use RequalReason as R;
+    if spelling == DeclarativeSpelling::Ordinary
+        && matches!(definition, Some(DeclKind::CXXRecord | DeclKind::ClassTemplate))
+    {
+        check_class_definition_namespace(ast, lookup, (at, enclosing), written, namespace)?;
+    }
     let entity_kind = ast.decls.get(ast.first(ast.strip_shadow(entity))).kind();
     let ordinary_function_definition = matches!(
         spelling,
@@ -838,6 +878,33 @@ fn lexical_opening(session: &RequalSession<'_, '_>, at: Loc) -> Result<DeclId, R
         site = sm.include_loc(site);
     }
     Ok(ast.tu)
+}
+
+/// A namespace reopening can find a child through an omitted inline
+/// namespace. Clang searches the written parent rather than the omitted
+/// namespace for unqualified names in that opening.
+fn has_redirected_namespace_opening(
+    session: &RequalSession<'_, '_>,
+    at: Loc,
+) -> Result<bool, RequalReason> {
+    let ast = session.ast;
+    let mut current = Some(lexical_opening(session, at)?);
+    while let Some(d) = current.filter(|&d| d != ast.tu) {
+        if let Some(opening) = ast.namespace_def(d) {
+            let first = ast.first(d);
+            if first != d
+                && let Some(parent) = ast.decls.get(first).ctx()
+                && ast.enclosing_namespace_by_ctx(parent)
+                    != ast.enclosing_namespace_by_ctx(opening.parent)
+            {
+                return Ok(true);
+            }
+            current = Some(opening.parent);
+        } else {
+            current = ast.decls.lexical_ctx(d);
+        }
+    }
+    Ok(false)
 }
 
 fn lookup_kind(

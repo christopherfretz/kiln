@@ -228,6 +228,14 @@ EDIT_CASES = [
     explicit("root/after-explicit-specialization", "namespace N { template<class T> int f(); template<> int f<int>() { return 1; } } int use() { return {site}f<int>(); }", "N::", "::N::"),
     explicit("root/inline-child", "namespace N { inline namespace I { int f(); } } int use() { return {site}f(); }", "N::", "::N::"),
     explicit("lengthen/alias", "namespace N { namespace A { int f(); } namespace Alias = A; int use() { return {site}f(); } }", "Alias::", "::N::A::"),
+    explicit("wp4512/local-class-inline-parent", "namespace N { inline namespace I { struct CS; } struct {site}CS { static int f() { return 1; } }; } int use() { return N::I::CS::f(); }", "I::", "N::"),
+    explicit("wp4512/primary-class-inline-parent", "namespace N { inline namespace I { template<class T> struct CS; } template<class T> struct {site}CS { static int f() { return 1; } }; } int use() { return N::I::CS<int>::f(); }", "I::", "N::"),
+    explicit("wp4512/global-class-inline-parent", "namespace N { inline namespace I { struct CS; } } struct {site}CS { static int f() { return 1; } }; int use() { return N::I::CS::f(); }", "N::I::", "N::"),
+    explicit("wp4512/member-definition-prefix", "namespace N { struct S { void m(); }; void {site}m() {} }", "S::", "N::S::"),
+    explicit("wp4512/operator-definition-prefix", "namespace N { struct X {}; bool operator==(X, X); } bool {site}operator==(X, X) { return true; }", "N::", "::N::"),
+    explicit("wp4512/reopen-through-inline", "namespace A { inline namespace I { struct X {}; namespace B {} } struct X {}; } namespace A::B { int use({site}X) { return 1; } }", "I::", ""),
+    explicit("wp4512/reopen-direct-child", "namespace A { inline namespace I { struct X {}; namespace B {} } struct X {}; } namespace A::I::B { int use({site}X) { return 1; } }", "I::", ""),
+    explicit("wp4512/reopen-within-outer", "namespace A { inline namespace I { struct X {}; namespace B {} } struct X {}; } namespace A { namespace B { int use({site}X) { return 1; } } }", "I::", ""),
 ]
 
 

@@ -2002,3 +2002,19 @@ namespace N { template<class T> int f(); template<> int f<int>() { return 1; } }
 namespace N { inline namespace I { int f(); } } int use() { return /* qualifier */ N::f(); }
 // case lengthen/alias stable Alias:: ::N::A::
 namespace N { namespace A { int f(); } namespace Alias = A; int use() { return /* qualifier */ Alias::f(); } }
+// case wp4512/local-class-inline-parent clang19,clang22,gcc16 I:: N::
+namespace N { inline namespace I { struct CS; } struct /* qualifier */ I::CS { static int f() { return 1; } }; } int use() { return N::I::CS::f(); }
+// case wp4512/primary-class-inline-parent gcc16 I:: N::
+namespace N { inline namespace I { template<class T> struct CS; } template<class T> struct /* qualifier */ I::CS { static int f() { return 1; } }; } int use() { return N::I::CS<int>::f(); }
+// case wp4512/global-class-inline-parent clang19,clang22 N::I:: N::
+namespace N { inline namespace I { struct CS; } } struct /* qualifier */ N::I::CS { static int f() { return 1; } }; int use() { return N::I::CS::f(); }
+// case wp4512/member-definition-prefix stable S:: N::S::
+namespace N { struct S { void m(); }; void /* qualifier */ S::m() {} }
+// case wp4512/operator-definition-prefix stable N:: ::N::
+namespace N { struct X {}; bool operator==(X, X); } bool /* qualifier */ N::operator==(X, X) { return true; }
+// case wp4512/reopen-through-inline clang19,clang22 I:: -
+namespace A { inline namespace I { struct X {}; namespace B {} } struct X {}; } namespace A::B { int use(/* qualifier */ I::X) { return 1; } }
+// case wp4512/reopen-direct-child stable I:: -
+namespace A { inline namespace I { struct X {}; namespace B {} } struct X {}; } namespace A::I::B { int use(/* qualifier */ I::X) { return 1; } }
+// case wp4512/reopen-within-outer clang19,clang22 I:: -
+namespace A { inline namespace I { struct X {}; namespace B {} } struct X {}; } namespace A { namespace B { int use(/* qualifier */ I::X) { return 1; } } }
