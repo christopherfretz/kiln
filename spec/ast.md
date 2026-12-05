@@ -9916,8 +9916,9 @@ A reader may use a mark as conservative evidence
 that the keyed table does not cover all occurrences of that row.
 Completed alias substitutions, concrete defaults of class, variable and
 alias templates, and concrete satisfaction checks are covered by their
-own keys (WP-4479, WP-4481, WP-4483). A repeat of a keyed substitution
-reuses that key's coverage.
+own keys (WP-4479, WP-4481, WP-4483). A repeated substitution reuses the
+coverage already committed for its identity. A semantic cache hit can
+require a separate recording run if that coverage is missing.
 If an incomplete key leaves a corresponding template-keyed alias row
 outside that coverage, the verifier requires a mark for that substitution
 kind at the occurrence. The census reports marked rows per kind, including
@@ -10001,8 +10002,18 @@ For `Satisfaction`, a completed non-trivial check of a concept or a
 declaration's associated constraints records a key whether checked
 directly or delegated by another key (WP-4483). Its identity is the first
 declaration of the checked entity and the canonical displayed arguments.
-Checks with dependent levels, partly failed mappings, or a translation-unit
-entity are outside this contract. A successful substitution that evaluates
+For a partly failed concept-id mapping, each failed parameter has a null
+argument slot, including a pack whose mapping failed. The key records the
+remaining check and the calling key delegates to that identity (WP-4509).
+When a default is substituted after an earlier argument failed, the
+calling key records an unaccounted lookup gap. The default can look up
+names in the mapped concept's frame before its Satisfaction key opens.
+The gap stays on the key that maps the concept-id, including a nested
+concept, and the ordinary specialization rows still record its lookups.
+For a non-trivial check, an unavailable target or target account makes
+the delegation unlinked.
+Checks with dependent levels or a translation-unit entity are outside this
+contract. A successful substitution that evaluates
 to false, or a substitution failure that settles an atom to false, can
 produce an `Unsatisfied` key. A hard error produces no key. A carried cache
 answer without a key or a linked-trivial proof is checked again. The
@@ -10218,7 +10229,7 @@ Where each kind's scope opens and closes:
 | kind | open | completed |
 |---|---|---|
 | `PartialMatch` | after the deduced arguments are set in `deduce_partial` (`templ/order.rs`), before `check_deduced_template_template_args`, `check_deduced_partial_nttp_types`, and `partial_args_match` | the deduced template-template parameter checks, non-type parameter type checks, and substituted arguments match the specialization's with no substitution failure, and the partial's constraints are satisfied |
-| `Satisfaction` | after the check's arguments are set in `satisfy` (`templ/concepts/sat.rs`), not for dependent levels, a partly failed parameter mapping or a translation-unit entity | the check produced an answer, satisfied or not |
+| `Satisfaction` | after the check's arguments are set in `satisfy` (`templ/concepts/sat.rs`), including concrete partial mappings. Checks with dependent levels, translation-unit and requires-expression body entities, or unexpanded packs in the displayed arguments open no key | the check produced an answer, satisfied or not |
 | `DefaultArg` | in `default_template_arg_in` (`templ/args.rs`), for a non-trivial dependent default with concrete prior arguments in a class, variable or alias template, or for an existing delegation | substituted and converted |
 | `Alias` | after the alias template's frame is pushed in `alias_template_type` (`templ/class.rs`), arguments not dependent | the type-id substituted |
 
@@ -10491,6 +10502,11 @@ not substituted has `NotReached`. An expanded parameter type pack has
 one `Type` slot per substituted element, or `NotReached` for an empty
 expansion. Partial matches that fail commit no root.
 
+A concept-id occupies one atom slot in the calling key. If its partial
+mapping led to a completed check, that slot holds the resulting boolean
+and the delegated key holds the checked concept's individual atom slots.
+A failed mapping parameter only fails the atoms that need it.
+
 What a reader may rely on: a root's nodes are built by the same builders
 as an instantiated body's; the names and calls in them are resolved (no
 unresolved lookup node in a root reached from concrete arguments, also
@@ -10606,6 +10622,9 @@ Over-reporting is acceptable; under-reporting is a defect.
   written-reference dump names unaccounted region entries by location,
   role, and spelling, and unlinked delegations by target key (WP-4465).
   A count with no recorded occurrence is shown as misses or other.
+  The census also counts short-circuited dependent lookups whose written
+  ranges are inside skipped atoms. This diagnostic count leaves the
+  completeness account unchanged.
   The census compares counts against tracked
   baselines in `tests/written_refs_census/` (after WP-4255 and WP-4256,
   `tests/written_refs_census/conformance-written-refs.txt` records

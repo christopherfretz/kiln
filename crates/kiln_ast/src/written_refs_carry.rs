@@ -278,6 +278,11 @@ impl WrittenRefs {
                     "a partial specialization match's argument or parameter type slots are invalid",
                 );
             }
+            if k.kind != SubstKind::Satisfaction
+                && slots.iter().any(|x| x.short_circuited_lookups() != 0)
+            {
+                return Err("short-circuit lookup counts on a non-satisfaction key");
+            }
         }
         if end != s.subst_root_slots.len() {
             return Err("a root slot of no substitution key");
@@ -1029,7 +1034,7 @@ impl Ast {
             return Err("a substitution delegation payload out of range");
         }
         let slots_ok = s.subst_root_slots.iter().all(|x| {
-            x.reserved() == 0
+            (x.reserved() == 0 || x.tag == RootTag::NotReached)
                 && match x.tag {
                     RootTag::NotReached | RootTag::Failed => x.raw() == 0,
                     RootTag::Args => in_space(space::ARG_LIST, x.raw()),

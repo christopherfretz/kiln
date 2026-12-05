@@ -365,7 +365,7 @@ pub(super) struct OuterBoundRec {
 /// an expression's section, a type.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(super) enum SlotRec {
-    NotReached,
+    NotReached(u32),
     Failed,
     Expr(u32),
     Type(QRef),
@@ -935,6 +935,9 @@ impl Writer<'_, '_, '_> {
                 };
                 let mut root = Vec::with_capacity(t.subst_root(id).len());
                 for slot in t.subst_root(id) {
+                    if k.kind != SubstKind::Satisfaction && slot.short_circuited_lookups() != 0 {
+                        return None;
+                    }
                     root.push(self.slot_rec(slot)?);
                 }
                 let mut delegations = Vec::with_capacity(t.subst_delegations(id).len());
@@ -946,7 +949,9 @@ impl Writer<'_, '_, '_> {
                     delegations.push(DelegRec {
                         kind: d.kind as u8,
                         template: self.ref_word(d.template)?,
-                        args: self.spec_arg_recs(d.args).ok()?,
+                        args: self
+                            .spec_arg_recs_with_holes(d.args, d.kind == SubstKind::Satisfaction)
+                            .ok()?,
                         extra: dextra,
                     });
                 }
@@ -978,7 +983,9 @@ impl Writer<'_, '_, '_> {
                     misses: t.subst_misses(id),
                     template: self.ref_word(k.template)?,
                     region_decl,
-                    args: self.spec_arg_recs(k.args).ok()?,
+                    args: self
+                        .spec_arg_recs_with_holes(k.args, k.kind == SubstKind::Satisfaction)
+                        .ok()?,
                     extra,
                     deduced,
                     rows: u32::try_from(recs.len()).ok()?,
@@ -1071,7 +1078,7 @@ impl Writer<'_, '_, '_> {
     /// the image cannot carry what it holds (its key is then left out).
     fn slot_rec(&mut self, x: &RootSlot) -> Option<SlotRec> {
         Some(match x.tag {
-            RootTag::NotReached => SlotRec::NotReached,
+            RootTag::NotReached => SlotRec::NotReached(x.short_circuited_lookups()),
             RootTag::Failed => SlotRec::Failed,
             RootTag::Expr => SlotRec::Expr(self.texpr(x.as_expr()?).ok()?),
             RootTag::Type => SlotRec::Type(self.qref(x.as_type()?).ok()?),
@@ -1546,7 +1553,10 @@ fn encode_keys(b: &mut Wr, t: &RefsRec) {
         b.len(k.root.len());
         for x in &k.root {
             match x {
-                SlotRec::NotReached => b.u8(0),
+                SlotRec::NotReached(lookups) => {
+                    b.u8(0);
+                    b.u32(*lookups);
+                }
                 SlotRec::Failed => b.u8(1),
                 SlotRec::Expr(e) => {
                     b.u8(2);
@@ -1806,7 +1816,7 @@ fn decode_keys(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
         let (kind, outcome) = (r.u8()?, r.u8()?);
         let (unaccounted, foreign, misses) = (r.u16()?, r.u16()?, r.u16()?);
         let (template, region_decl) = (r.u32()?, r.u32()?);
-        let args = r.args()?;
+        let args = r.args_with_holes(kind == SubstKind::Satisfaction as u8)?;
         let extra = r.u32()?;
         let deduced = match r.u8()? {
             0 => None,
@@ -1817,7 +1827,7 @@ fn decode_keys(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
         let mut root = Vec::new();
         for _ in 0..r.count(1)? {
             root.push(match r.u8()? {
-                0 => SlotRec::NotReached,
+                0 => SlotRec::NotReached(r.u32()?),
                 1 => SlotRec::Failed,
                 2 => SlotRec::Expr(r.u32()?),
                 3 => SlotRec::Type(r.q()?),
@@ -1829,7 +1839,7 @@ fn decode_keys(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
         for _ in 0..r.count(DELEG_BYTES)? {
             let dk = r.u8()?;
             let dt = r.u32()?;
-            let da = r.args()?;
+            let da = r.args_with_holes(dk == SubstKind::Satisfaction as u8)?;
             let de = r.u32()?;
             delegations.push(DelegRec { kind: dk, template: dt, args: da, extra: de });
         }
@@ -2265,17 +2275,18 @@ fn keys_ok(
         ArgRec::Template(d, 0) => (d as usize) < img.decls.len() && super::tttp::tname_rec(img, d),
         _ => false,
     };
-    let list_ok = |l: &[ArgRec]| {
+    let list_ok = |l: &[ArgRec], allow_holes: bool| {
         let mut k = 0;
         while k < l.len() {
             match l[k] {
                 ArgRec::Pack(n) => {
-                    let Some(elems) = l.get(k + 1..k + 1 + n as usize) else { return false };
+                    let Some(elems) = l[k + 1..].get(..n as usize) else { return false };
                     if !elems.iter().all(one_ok) {
                         return false;
                     }
                     k += 1 + n as usize;
                 }
+                ArgRec::Hole if allow_holes => k += 1,
                 ref a if one_ok(a) => k += 1,
                 _ => return false,
             }
@@ -2294,13 +2305,14 @@ fn keys_ok(
             && k.root
                 .iter()
                 .skip_while(|x| matches!(x, SlotRec::Args(_)))
-                .any(|x| !matches!(x, SlotRec::Type(_) | SlotRec::NotReached))
+                .any(|x| !matches!(x, SlotRec::Type(_) | SlotRec::NotReached(_)))
         {
             return false;
         }
         k.root.iter().all(|x| match x {
             SlotRec::Args(l) => l.iter().all(slot_arg_ok),
-            SlotRec::NotReached | SlotRec::Failed => true,
+            SlotRec::NotReached(lookups) => *lookups == 0 || kind == Some(SubstKind::Satisfaction),
+            SlotRec::Failed => true,
             SlotRec::Expr(e) => *e < nt,
             SlotRec::Type(q) => qref_ok(*q),
         })
@@ -2316,10 +2328,10 @@ fn keys_ok(
             }
             && word_ok(k.template)
             && (k.region_decl == NONE || word_ok(k.region_decl))
-            && list_ok(&k.args)
+            && list_ok(&k.args, kind == Some(SubstKind::Satisfaction))
             && if kind == Some(SubstKind::DefaultArg) { word_ok(k.extra) } else { k.extra == 0 }
             && match &k.deduced {
-                Some(l) => kind == Some(SubstKind::PartialMatch) && list_ok(l),
+                Some(l) => kind == Some(SubstKind::PartialMatch) && list_ok(l, false),
                 None => true,
             }
             && k.delegations.iter().all(|d| {
@@ -2328,7 +2340,7 @@ fn keys_ok(
                     dk,
                     Some(SubstKind::Alias | SubstKind::DefaultArg | SubstKind::Satisfaction)
                 ) && word_ok(d.template)
-                    && list_ok(&d.args)
+                    && list_ok(&d.args, dk == Some(SubstKind::Satisfaction))
                     && if dk == Some(SubstKind::DefaultArg) {
                         word_ok(d.extra)
                     } else {
@@ -2917,11 +2929,17 @@ impl Sema<'_, '_> {
                 let template = self.ast.first(dec(k.template)?);
                 let region_decl =
                     if k.region_decl == NONE { None } else { Some(dec(k.region_decl)?) };
-                let args = self.image_key_args(img, tys, cx.ids, &k.args)?;
+                let args = self.image_key_args(
+                    img,
+                    tys,
+                    cx.ids,
+                    &k.args,
+                    kind == SubstKind::Satisfaction,
+                )?;
                 let extra = match (kind, &k.deduced) {
                     (SubstKind::DefaultArg, _) => dec(k.extra)?.raw(),
                     (SubstKind::PartialMatch, Some(l)) => {
-                        self.image_key_args(img, tys, cx.ids, l)?.raw()
+                        self.image_key_args(img, tys, cx.ids, l, false)?.raw()
                     }
                     _ => 0,
                 };
@@ -2933,7 +2951,13 @@ impl Sema<'_, '_> {
                 for d in &k.delegations {
                     let dk = SubstKind::from_u8(d.kind)?;
                     let dt = self.ast.first(dec(d.template)?);
-                    let da = self.image_key_args(img, tys, cx.ids, &d.args)?;
+                    let da = self.image_key_args(
+                        img,
+                        tys,
+                        cx.ids,
+                        &d.args,
+                        dk == SubstKind::Satisfaction,
+                    )?;
                     let de = if dk == SubstKind::DefaultArg { dec(d.extra)?.raw() } else { 0 };
                     delegations.push(SubstDelegation {
                         kind: dk,
@@ -3007,19 +3031,20 @@ impl Sema<'_, '_> {
 
     /// The canonical argument list of image arguments `recs` (a pack's
     /// elements one pack); `None` for an argument the importer cannot
-    /// build.
+    /// build. An explicit hole in a Satisfaction identity is preserved.
     fn image_key_args(
         &mut self,
         img: &Image,
         tys: &mut Vec<QualType>,
         ids: &[DeclId],
         recs: &[ArgRec],
+        allow_holes: bool,
     ) -> Option<ArgListId> {
         let mut list = Vec::with_capacity(recs.len());
         let mut k = 0;
         while k < recs.len() {
             if let ArgRec::Pack(n) = recs[k] {
-                let elems = recs.get(k + 1..k + 1 + n as usize)?;
+                let elems = recs[k + 1..].get(..n as usize)?;
                 let mut v = Vec::with_capacity(elems.len());
                 for a in elems {
                     let ty = self.image_ty(img, tys, ids, a.q());
@@ -3030,6 +3055,14 @@ impl Sema<'_, '_> {
                 }
                 list.push(TemplateArg::pack(self.ast.types.arg_list(&v)));
                 k += 1 + n as usize;
+                continue;
+            }
+            if recs[k] == ArgRec::Hole {
+                if !allow_holes {
+                    return None;
+                }
+                list.push(TemplateArg::NULL);
+                k += 1;
                 continue;
             }
             let ty = self.image_ty(img, tys, ids, recs[k].q());
@@ -3056,7 +3089,7 @@ impl Sema<'_, '_> {
     ) -> Option<RootSlot> {
         let error = TemplateArg::ty(QualType::ERROR);
         Some(match x {
-            SlotRec::NotReached => RootSlot::NOT_REACHED,
+            SlotRec::NotReached(lookups) => RootSlot::short_circuited(*lookups),
             SlotRec::Failed => RootSlot::FAILED,
             SlotRec::Expr(e) => RootSlot::expr(self.image_texpr(*e)?),
             SlotRec::Type(q) => {
@@ -3257,7 +3290,7 @@ mod tests {
                 extra: 0,
                 deduced: None,
                 rows: 2,
-                root: vec![SlotRec::Type(int), SlotRec::NotReached, SlotRec::Failed],
+                root: vec![SlotRec::Type(int), SlotRec::NotReached(0), SlotRec::Failed],
                 delegations: Vec::new(),
                 not_reached: Vec::new(),
                 reach_short: Vec::new(),
@@ -3294,7 +3327,7 @@ mod tests {
                 root: vec![
                     SlotRec::Args(vec![ArgRec::Type(int)]),
                     SlotRec::Type(int),
-                    SlotRec::NotReached,
+                    SlotRec::NotReached(0),
                 ],
                 delegations: vec![DelegRec {
                     kind: SubstKind::Alias as u8,
@@ -3420,6 +3453,114 @@ mod tests {
     }
 
     #[test]
+    fn partial_satisfaction_keys_and_delegations_round_trip() {
+        let mut img = with_table();
+        let table = table(&mut img);
+        let int = table.keys[0].args[0];
+        let kind = SubstKind::Satisfaction as u8;
+        let args = vec![int, ArgRec::Hole, ArgRec::Pack(1), int, ArgRec::Hole];
+        table.keys[0].kind = kind;
+        table.keys[0].args = args.clone();
+        table.keys[0].root[1] = SlotRec::NotReached(3);
+        let mut second = table.keys[0].clone();
+        second.args.swap(0, 1);
+        second.outcome = SubstOutcome::Unsatisfied as u8;
+        second.rows = 0;
+        table.keys.push(second);
+        table.keys[2].delegations[0] = DelegRec { kind, template: 7, args, extra: 0 };
+        assert_eq!(decode(&encode(&img)).as_ref(), Ok(&img));
+    }
+
+    #[test]
+    fn partial_satisfaction_identities_survive_ast_import() {
+        use kiln_abi::Target;
+        use kiln_ast::{Ast, types::TypeContext};
+        use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
+        use kiln_source::{SourceManager, symbol::Interner};
+        use std::sync::Arc;
+
+        let sm = SourceManager::new();
+        let main = sm.add_virtual("satisfaction.cppm", " ".into()).unwrap();
+        let diag = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let sema = || {
+            let target = Target::from_triple("x86_64-unknown-linux-gnu").unwrap();
+            let mut ast =
+                Ast::new(Arc::new(Interner::new()), TypeContext::new(target.types.clone()));
+            ast.written_refs.set_on(true);
+            ast.written_refs.set_keys_on(true);
+            Sema::for_target(ast, &diag, target)
+        };
+        let mut producer = sema();
+        let tu = producer.ast.tu;
+        let kind = SubstKind::Satisfaction;
+        let int = TemplateArg::ty(QualType::INT);
+        let hole = TemplateArg::NULL;
+        let partial = producer.ast.types.arg_list(&[int, hole, int]);
+        let full = producer.ast.types.arg_list(&[int, int, int]);
+        let delegation = SubstDelegation { kind, template: tu, args: partial, extra: 0 };
+        let t = &mut producer.ast.written_refs;
+        let root = [RootSlot::short_circuited(3), RootSlot::NOT_REACHED];
+        assert!(
+            t.commit_subst(kind, SubstOutcome::Unsatisfied, tu, partial, 0, &[], &root).is_some()
+        );
+        assert!(
+            t.commit_subst_with_account(
+                kind,
+                SubstOutcome::Substituted,
+                tu,
+                full,
+                0,
+                &[],
+                &[],
+                SubstAccountCommit { delegations: &[delegation], ..SubstAccountCommit::default() }
+            )
+            .is_some()
+        );
+
+        let mut writer = Writer::new(&producer, main, false).unwrap();
+        assert_eq!(writer.spec_arg_recs(partial), Err(super::super::spec::ARG));
+        let mut refs = RefsRec::default();
+        writer.ref_keys(&[], &mut RefMemos::default(), &mut refs);
+        assert_eq!(refs.keys_left_out, [0, 0]);
+        writer.img.refs = Refs::Table(Box::new(refs));
+        (writer.img.files, writer.img.slocs) = writer.lt.into_inner().finish();
+
+        let mut consumer = sema();
+        consumer.load_module_image(
+            "satisfaction.pcm",
+            &encode(&writer.img),
+            &[main],
+            sm.loc(main, 0),
+            false,
+        );
+        assert_eq!(diag.error_count(), 0);
+        let tu = consumer.ast.tu;
+        let partial = consumer.ast.types.arg_list(&[int, hole, int]);
+        let full = consumer.ast.types.arg_list(&[int, int, int]);
+        let t = &consumer.ast.written_refs;
+        assert_eq!(t.subst_key_len(), 2);
+        let partial_id = t.subst_key_of(kind, tu, partial, 0).unwrap();
+        let full_id = t.subst_key_of(kind, tu, full, 0).unwrap();
+        assert_ne!(partial_id, full_id);
+        assert_eq!(t.subst_root(partial_id), &root);
+        assert_eq!(
+            t.subst_delegations(full_id),
+            &[SubstDelegation { args: partial, ..delegation }]
+        );
+        assert_eq!(t.subst_delegation_key(t.subst_delegations(full_id)[0]), Some(partial_id));
+    }
+
+    #[test]
+    fn satisfaction_hole_tag_is_reserved_to_its_argument_lists() {
+        let bytes = [1, 0, 0, 0, 6, 0, 0, 0, 0];
+        assert_eq!(Rd(&bytes).args_with_holes(true), Ok(vec![ArgRec::Hole]));
+        assert!(Rd(&bytes).args().is_err());
+        let mut malformed = bytes;
+        malformed[5] = 1;
+        assert!(Rd(&malformed).args_with_holes(true).is_err());
+    }
+
+    #[test]
     fn declared_links_round_trip_and_validate() {
         let mut img = with_table();
         let t = table(&mut img);
@@ -3528,7 +3669,7 @@ mod tests {
     #[allow(clippy::too_many_lines, reason = "table of 63 corruption cases")]
     fn written_refs_section_is_validated() {
         type Corrupt = (&'static str, fn(&mut RefsRec));
-        let corrupt: [Corrupt; 74] = [
+        let corrupt: &[Corrupt] = &[
             ("qualifier after its entry", |t| t.entries[0].words[5] = 0),
             ("unknown role", |t| t.entries[0].role = 99),
             ("unknown lookup", |t| t.entries[1].how = 99),
@@ -3588,6 +3729,15 @@ mod tests {
                 t.keys[0].args[0] = ArgRec::Type(QRef { ty: 999_999, quals: 0 });
             }),
             ("key pack past its elements", |t| t.keys[1].args.truncate(2)),
+            ("a hole on an alias key", |t| t.keys[0].args[0] = ArgRec::Hole),
+            ("a hole inside a satisfaction key pack", |t| {
+                t.keys[1].kind = SubstKind::Satisfaction as u8;
+                t.keys[1].extra = 0;
+                t.keys[1].args[1] = ArgRec::Hole;
+            }),
+            ("a hole in the deduced arguments", |t| {
+                t.keys[2].deduced = Some(vec![ArgRec::Hole]);
+            }),
             ("default-argument parameter past the records", |t| t.keys[1].extra = 1000),
             ("parameter on an alias key", |t| t.keys[0].extra = 1),
             ("deduced list on an alias key", |t| t.keys[0].deduced = Some(Vec::new())),
@@ -3605,6 +3755,9 @@ mod tests {
             ("a partial-match argument slot after a parameter type slot", |t| {
                 t.keys[2].root.swap(0, 1);
             }),
+            ("a short-circuit lookup count on an alias key", |t| {
+                t.keys[0].root[1] = SlotRec::NotReached(3);
+            }),
             ("root type of no type", |t| {
                 t.keys[0].root[0] = SlotRec::Type(QRef { ty: 999_999, quals: 0 });
             }),
@@ -3616,6 +3769,10 @@ mod tests {
             ("root expression argument past the sections", |t| {
                 t.keys[2].root[0] = SlotRec::Args(vec![ArgRec::Expr(0, false)]);
             }),
+            ("a hole in the root of a satisfaction key", |t| {
+                t.keys[0].kind = SubstKind::Satisfaction as u8;
+                t.keys[0].root[0] = SlotRec::Args(vec![ArgRec::Hole]);
+            }),
             // Account, regions, outer_bound and delegations (WP-4245).
             ("delegation of partial match kind", |t| {
                 t.keys[2].delegations[0].kind = SubstKind::PartialMatch as u8;
@@ -3625,6 +3782,19 @@ mod tests {
             }),
             ("delegation extra on alias", |t| {
                 t.keys[2].delegations[0].extra = 1;
+            }),
+            ("a hole in an alias delegation", |t| {
+                t.keys[2].delegations[0].args[0] = ArgRec::Hole;
+            }),
+            ("a parameter on a satisfaction key with a hole", |t| {
+                t.keys[0].kind = SubstKind::Satisfaction as u8;
+                t.keys[0].args = vec![ArgRec::Hole];
+                t.keys[0].extra = 1;
+            }),
+            ("a hole inside a satisfaction delegation pack", |t| {
+                let d = &mut t.keys[2].delegations[0];
+                d.kind = SubstKind::Satisfaction as u8;
+                d.args = vec![ArgRec::Pack(1), ArgRec::Hole];
             }),
             ("not_reached entry out of range", |t| {
                 t.keys[2].not_reached[0] = 99;
@@ -3666,14 +3836,14 @@ mod tests {
         let off = encode(&img);
         assert_eq!(decode(&off).as_ref(), Ok(&img));
         assert!(off.len() < encode(&with_table()).len());
-        // An unknown root slot tag: the one byte a not-reached and a
-        // failed slot differ in, set to a tag no slot has.
-        let mut failed = with_table();
-        table(&mut failed).keys[0].root[1] = SlotRec::Failed;
-        let (mut bytes, other) = (encode(&with_table()), encode(&failed));
+        // An unknown root slot tag. A not-reached slot and an expression
+        // slot have the same width and can differ in only the tag byte.
+        let mut expr_slot = with_table();
+        table(&mut expr_slot).keys[0].root[1] = SlotRec::Expr(0);
+        let (mut bytes, other) = (encode(&with_table()), encode(&expr_slot));
         assert_eq!(bytes.len(), other.len());
         let at: Vec<usize> = (0..bytes.len()).filter(|&i| bytes[i] != other[i]).collect();
-        assert_eq!((at.len(), bytes[at[0]], other[at[0]]), (1, 0, 1));
+        assert_eq!((at.len(), bytes[at[0]], other[at[0]]), (1, 0, 2));
         bytes[at[0]] = 9;
         assert!(decode(&bytes).is_err());
         assert!(decode_with(&bytes, false).is_ok());
