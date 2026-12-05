@@ -497,14 +497,33 @@ impl Sema<'_, '_> {
     /// Whether the type `pt` of a non-type template parameter, which
     /// contains a placeholder, deduces from argument type `at`
     /// ([temp.deduct.type]/20 with the placeholder as an invented type
-    /// parameter, [dcl.type.auto.deduct]/4): `auto` matches any type, `auto
-    /// *` a pointer, `auto (*)(int)` a matching function pointer, `auto Q::*`
-    /// a pointer to member of `Q` (`deduce_match`). A synthesized `auto`
+    /// parameter, [dcl.type.auto.deduct]/4): `auto *` matches a pointer,
+    /// `auto (*)(int)` a matching function pointer, and `auto Q::*` a
+    /// pointer to member of `Q` (`deduce_match`). A synthesized `auto`
     /// ([temp.func.order]/3) is a unique type, so only a bare placeholder
     /// matches it.
     pub(crate) fn nttp_placeholder_matches(&mut self, pt: QualType, at: QualType) -> bool {
         let pt = crate::conv::strip_cv(self, pt);
         if self.contains_undeduced_auto(pt) {
+            use kiln_ast::types::AutoKeyword::{Auto, DecltypeAuto};
+
+            let types = &self.ast.types;
+            let bare_auto = matches!(
+                types.view(types.desugar_top(pt).ty()),
+                TypeView::Auto { keyword: Auto, .. }
+            );
+            // Bare auto deduces a value type from the id-expression naming
+            // the argument's parameter. It cannot reproduce a reference
+            // type, which a synthesized decltype(auto) can also represent.
+            if bare_auto
+                && (types.is_reference(at)
+                    || matches!(
+                        types.canonical_view(at),
+                        TypeView::Auto { keyword: DecltypeAuto, .. }
+                    ))
+            {
+                return false;
+            }
             let Some(deduced) = self.deduce_match_exact_exc(pt, at) else { return false };
             // A bare `C auto` parameter has its immediately-declared constraint
             // attached by `attach_nttp_type_constraint` and checked by
@@ -512,10 +531,6 @@ impl Sema<'_, '_> {
             // (`C auto (*)(int)`, `C auto *`, `C auto &`, `C decltype(auto)`)
             // checks its type-constraint against the deduced placeholder here
             // ([dcl.type.auto.deduct]/4).
-            let bare_auto = matches!(
-                self.ast.types.view(self.ast.types.desugar_top(pt).ty()),
-                TypeView::Auto { keyword: kiln_ast::types::AutoKeyword::Auto, .. }
-            );
             if !bare_auto && !self.placeholder_constraint_satisfied(pt, deduced) {
                 return false;
             }
@@ -988,7 +1003,10 @@ impl Sema<'_, '_> {
         // clang does (`template <class... P> C<0, T<P...>>` against
         // `template <int R, class... P> C<R, T<P...>>`).
         d.expansions = true;
-        let ok = self.deduce_args(&ps, &as_, true, &mut d, loc) == Tdk::Success;
+        d.deferred_nttp_types = Some(Vec::new());
+        let ok = self.deduce_partial_order_args(&ps, &as_, pa.template, &mut d, loc)
+            == Tdk::Success
+            && d.nttp_mismatch.is_none();
         if ok && pb.has_pack {
             // [temp.deduct.partial]: `C<A, B...>` deduces from `C<A'>`
             // with `B` empty, as in matching.
@@ -998,7 +1016,7 @@ impl Sema<'_, '_> {
         // [temp.deduct.type]/20: a non-type parameter of `b`'s deduced
         // from a synthesized argument of another type fails, so `b` typed
         // `int E` does not deduce from `a`'s synthesized `auto E`.
-        if ok && self.deduced_nttp_type_mismatch(&pb, lb, &d.args, loc) {
+        if ok && self.deduced_nttp_type_mismatch(&pb, lb, &d, loc) {
             ok = false;
         }
         if ok {
@@ -1086,7 +1104,7 @@ impl Sema<'_, '_> {
         }
         // The primary at least as specialized as `p`.
         let finish = |s: &mut Self, d: &DeducedArgs| {
-            if s.deduced_nttp_type_mismatch(&info, lp, &d.args, loc) {
+            if s.deduced_nttp_type_mismatch(&info, lp, d, loc) {
                 return false;
             }
             let deduced = s.ast.types.arg_list(&d.args);
@@ -1167,7 +1185,12 @@ impl Sema<'_, '_> {
     /// against a synthesized placeholder-typed element, so `template<int...
     /// I> S<I...>` of `template<auto... V> S` is more specialized only
     /// under `-fclang-compat=19`.
-    fn pack_nttp_type_mismatch(&mut self, pt: QualType, a: TemplateArg) -> bool {
+    fn pack_nttp_type_mismatch(
+        &mut self,
+        pt: QualType,
+        a: TemplateArg,
+        adjusted: impl Fn(usize) -> bool,
+    ) -> bool {
         let pt = match self.ast.types.canonical_view(pt) {
             TypeView::PackExpansion { pattern, .. } => pattern,
             _ => pt,
@@ -1180,7 +1203,10 @@ impl Sema<'_, '_> {
         if !placeholder && (self.clang_compat >= 22 || self.ast.types.is_dependent(pt)) {
             return false;
         }
-        for e in es {
+        for (i, e) in es.into_iter().enumerate() {
+            if adjusted(i) {
+                continue;
+            }
             // An expansion `V...` has the type of its pattern `V`.
             let e = self.arg_expansion_pattern(e).unwrap_or(e);
             let Some(at) = self.nttp_arg_type(e) else { continue };
@@ -1199,7 +1225,7 @@ impl Sema<'_, '_> {
 
     /// Whether non-type template argument `a` is a value or names a
     /// non-type template parameter (as a synthesized argument does).
-    fn names_nttp(&self, a: TemplateArg) -> bool {
+    pub(super) fn names_nttp(&self, a: TemplateArg) -> bool {
         match a.view() {
             ArgView::Expr { expr, .. } => self.nttp_decl_of_expr(expr).is_some(),
             ArgView::Profile(pr) => {
@@ -1215,7 +1241,7 @@ impl Sema<'_, '_> {
     /// parameter's declared type (so reference NTTPs like `auto &P` and
     /// `auto (&P)(int)` retain their reference type, which `DeclRefExpr`
     /// stripped).
-    fn nttp_arg_type(&self, a: TemplateArg) -> Option<QualType> {
+    pub(super) fn nttp_arg_type(&self, a: TemplateArg) -> Option<QualType> {
         let expr_ty = |expr: ExprId| {
             if let Some(d) = self.nttp_decl_of_expr(expr)
                 && let Some(t) = self.ast.decls.get(d).ty()
@@ -1349,20 +1375,31 @@ impl Sema<'_, '_> {
         &mut self,
         p: &kiln_ast::templates::PartialSpecInfo,
         l: kiln_ast::templates::TemplateParamList,
-        deduced: &[TemplateArg],
+        d: &DeducedArgs,
         loc: Loc,
     ) -> bool {
         let params: Vec<DeclId> = self.ast.lists.iter::<DeclId>(l.params).collect();
         let mut levels: Option<crate::templ::args::MultiLevelArgs> = None;
-        for (&x, &a) in params.iter().zip(deduced) {
+        // A placeholder compared with a fixed slot in partial ordering
+        // already used that slot's type. Do not compare it again against
+        // the outer synthesized placeholder named by the argument.
+        let adjusted: kiln_source::fx::FxHashSet<_> =
+            d.deferred_nttp_types.iter().flatten().map(|ty| (ty.param, ty.element)).collect();
+        for (index, (&x, &a)) in params.iter().zip(&d.args).enumerate() {
             if self.kind_of(x) != DeclKind::NonTypeTemplateParm {
                 continue;
             }
             let Some(pt) = self.ast.decls.get(x).ty() else { continue };
+            let was_adjusted = |element| {
+                u16::try_from(index).is_ok_and(|index| adjusted.contains(&(index, element)))
+            };
             if self.is_pack_decl(x) {
-                if self.pack_nttp_type_mismatch(pt, a) {
+                if self.pack_nttp_type_mismatch(pt, a, |i| was_adjusted(u32::try_from(i).ok())) {
                     return true;
                 }
+                continue;
+            }
+            if was_adjusted(None) {
                 continue;
             }
             let Some(at) = self.nttp_arg_type(a) else { continue };
@@ -1383,7 +1420,7 @@ impl Sema<'_, '_> {
             let pt = if self.ast.types.is_dependent(pt) {
                 let args = levels.get_or_insert_with(|| {
                     let mut m = Self::outer_levels(p.template, l.depth);
-                    let list = self.ast.types.arg_list(deduced);
+                    let list = self.ast.types.arg_list(&d.args);
                     m.push(list, p.partial, LevelMode::Substitute);
                     m
                 });
