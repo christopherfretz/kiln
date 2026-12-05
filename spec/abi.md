@@ -1649,6 +1649,10 @@ A designator encodes each field (`di`), index (`dx`), or range (`dX`)
 in order before its initializer (WP-4552). Only written subobject braces
 have an `il … E` encoding, so `Wrap{1, 2, 3}` has three literal
 operands while `Wrap{{1, 2}, 3}` has an inner list (WP-4564).
+A resolved parenthesized aggregate initializer contributes no operand
+in the released Clang 19 and 22 manglings. `Pair(1, 2)` contributes
+`cv4Pair`, and `new Pair(1, 2)` contributes `nw_4PairpiE`. The
+still-dependent `T(1, 2)` keeps its written operands (WP-4582).
 A new-expression with any initializer is `pi` (`il` when braced) with a constructor
 call's arguments inlined, default arguments included, so a
 default-initialized class with its implicit constructor call is `new B`
