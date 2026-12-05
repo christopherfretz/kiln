@@ -510,9 +510,9 @@ const WRITTEN_TYPE_PATTERNS_POLICY: &str = "member-pointer class types";
 const USED_MARKING: &str = "declaration use marking";
 const USED_MARKING_POLICY: &str = "2";
 
-/// The producer's policy for designated initializers in stored type profiles.
-const DESIGNATED_INIT_PROFILES: &str = "designated initializer profiles";
-const DESIGNATED_INIT_PROFILES_POLICY: &str = "1";
+/// The producer's policy for initializer lists in stored type profiles.
+const INIT_LIST_PROFILES: &str = "initializer list profiles";
+const INIT_LIST_PROFILES_POLICY: &str = "2";
 
 /// [`identity`] and the search list it describes.
 fn identity_and_list(
@@ -528,7 +528,7 @@ fn identity_and_list(
     add(CLOSURE_NUMBERING, CLOSURE_NUMBERING_POLICY.to_owned());
     add(WRITTEN_TYPE_PATTERNS, WRITTEN_TYPE_PATTERNS_POLICY.to_owned());
     add(USED_MARKING, USED_MARKING_POLICY.to_owned());
-    add(DESIGNATED_INIT_PROFILES, DESIGNATED_INIT_PROFILES_POLICY.to_owned());
+    add(INIT_LIST_PROFILES, INIT_LIST_PROFILES_POLICY.to_owned());
     add("kiln build", format!("kiln {} {}", bmi::KILN_VERSION, bmi::kiln_sha()));
     // The job's working directory (spec/driver.md "Working directory").
     add(WORKING_DIRECTORY, args.work_dir.current().unwrap_or_default().display().to_string());
@@ -1053,8 +1053,8 @@ fn snapshot_head(
     if component(&id, USED_MARKING) != Some(USED_MARKING_POLICY) {
         return Err((Refusal::configuration("declaration use marking differs"), false));
     }
-    if component(&id, DESIGNATED_INIT_PROFILES) != Some(DESIGNATED_INIT_PROFILES_POLICY) {
-        return Err((Refusal::configuration("designated initializer profiles differ"), false));
+    if component(&id, INIT_LIST_PROFILES) != Some(INIT_LIST_PROFILES_POLICY) {
+        return Err((Refusal::configuration("initializer list profiles differ"), false));
     }
     let lookups: kiln_pp::LookupLog = r.get().map_err(decode)?;
     // WP-1396: a damaged log is a section that cannot be read (`-v`

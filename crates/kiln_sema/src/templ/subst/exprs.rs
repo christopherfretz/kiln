@@ -3818,9 +3818,9 @@ impl Substituter<'_, '_, '_> {
         Some((cands, adl))
     }
 
-    /// A braced-init-list of the pattern. A semantic list built from a
-    /// designated list is rebuilt from its written form (spec/ast.md
-    /// §5.6), as clang's `TransformInitListExpr` uses the syntactic form.
+    /// A braced-init-list of the pattern. A semantic aggregate list with
+    /// saved syntax is rebuilt from its written form (spec/ast.md §5.6),
+    /// like clang's `TransformInitListExpr`.
     pub(crate) fn init_list(&mut self, e: ExprId) -> SubstResult<InitList> {
         if let Some(w) = self.sema.ast.exprs.syntactic_list(e) {
             self.note_default_uses(e);

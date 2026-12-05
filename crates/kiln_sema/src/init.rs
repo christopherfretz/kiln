@@ -2234,10 +2234,11 @@ impl Sema<'_, '_> {
     /// ([dcl.init.aggr]), an element left over being an excess one.
     fn aggregate_list_init(&mut self, ty: QualType, l: &InitList) -> ExprId {
         let mut pos = 0;
-        let designated = self.in_template() && l.items.iter().any(|i| !i.designator.is_empty());
+        let keep_written = self.in_template();
+        let designated = keep_written && l.items.iter().any(|i| !i.designator.is_empty());
         let outer = if designated { self.designator_pending.replace(Vec::new()) } else { None };
         let outer_end = self.agg_list_end.replace(l.rbrace);
-        self.designated_depth += u32::from(designated);
+        self.designated_depth += u32::from(keep_written);
         let e = self.check_aggregate(ty, &l.items, &mut pos, true, l.lbrace, l.rbrace);
         self.agg_list_end = outer_end;
         if designated {
@@ -2249,8 +2250,9 @@ impl Sema<'_, '_> {
         if pos < l.items.len() {
             self.excess(ty, &l.items[pos]);
         }
-        if designated {
-            // Instantiation rebuilds a designated list as written.
+        if keep_written {
+            // The semantic list can insert subaggregate braces and fillers.
+            // Dependent expression profiles and mangling use the written list.
             self.note_syntactic_list(e, l);
             self.designated_depth -= 1;
             if self.designated_depth == 0 {

@@ -2670,10 +2670,9 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// Records the written form of the semantic list `sem` built from
-    /// the designated list `l` in a template pattern, for its
-    /// instantiation to rebuild from (§5.6 of spec/ast.md; clang keeps
-    /// the syntactic form of every list). A nested designated list was
+    /// Records the written form of the semantic aggregate list `sem`
+    /// built in a template pattern. Substitution, mangling and expression
+    /// profiling use the written form (§5.6 of spec/ast.md). A nested list was
     /// recorded first (it is checked first): the form shares its node,
     /// as clang's syntactic forms share their nested lists, so a nest of
     /// N lists records N written lists, not (N+1)(N+2)/2 (WP-2478).
