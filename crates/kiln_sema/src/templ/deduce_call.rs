@@ -1355,11 +1355,11 @@ impl Sema<'_, '_> {
                         loc,
                         &mut held,
                         true,
-                        |s| s.check_dependent_nttp_deduction(ft, depth, p, &prior, &d, loc),
+                        |s| s.finish_dependent_nttp_deduction(ft, depth, p, &prior, &d, loc),
                     );
                     match r {
                         None => return Err(DeductionFailure::new(Tdk::InstantiationDepth, d)),
-                        Some((Ok(()), Ok(()))) => {}
+                        Some((Ok(arg), Ok(()))) => d.args[j] = arg,
                         Some((_, failed)) => {
                             let mut f = DeductionFailure::new(Tdk::SubstitutionFailure, d);
                             f.args = Some(shown);
@@ -1703,9 +1703,10 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// Check the arguments against a deduced parameter's substituted type.
-    /// Template-id arguments must have that type, and bounds must fit it.
-    fn check_dependent_nttp_deduction(
+    /// Finish the arguments against a deduced parameter's substituted type.
+    /// Template-id arguments must have that type. Bounds must fit it, and
+    /// an array bound is converted before it enters the specialization.
+    fn finish_dependent_nttp_deduction(
         &mut self,
         ft: DeclId,
         depth: u16,
@@ -1713,7 +1714,9 @@ impl Sema<'_, '_> {
         prior: &[TemplateArg],
         d: &DeducedArgs,
         loc: Loc,
-    ) -> Result<(), ()> {
+    ) -> Result<TemplateArg, ()> {
+        let mut arg = d.args[prior.len()];
+        let mut elements = None;
         let declared = self.ast.decls.get(p).ty().unwrap_or(QualType::ERROR);
         let checks = d
             .deferred_nttp_types
@@ -1777,8 +1780,26 @@ impl Sema<'_, '_> {
                 self.emit(diag);
                 return Err(());
             }
+            if bound.array && !self.ast.types.same_type(pty, bound.ty) {
+                let ty = self.ast.types.canonical(pty);
+                let converted = TemplateArg::value(ty, self.int_const(ty, i128::from(bound.value)));
+                if let Some(element) = bound.element {
+                    if let ArgView::Pack(pack) = arg.view() {
+                        let values =
+                            elements.get_or_insert_with(|| self.ast.types.args(pack).to_vec());
+                        if let Some(value) = values.get_mut(element as usize) {
+                            *value = converted;
+                        }
+                    }
+                } else {
+                    arg = converted;
+                }
+            }
         }
-        Ok(())
+        if let Some(elements) = elements {
+            arg = TemplateArg::pack(self.ast.types.arg_list(&elements));
+        }
+        Ok(arg)
     }
 
     fn deduced_bound_narrowing_diag(&self, bound: u64, ty: QualType, loc: Loc) -> Diag {
