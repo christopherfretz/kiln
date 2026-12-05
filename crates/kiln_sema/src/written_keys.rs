@@ -786,8 +786,12 @@ impl Sema<'_, '_> {
             return None;
         }
         let id = self.written_key_scope()?;
+        Some(self.key_scope_mark_at(id))
+    }
+
+    fn key_scope_mark_at(&self, id: KeyScopeId) -> KeyScopeMark {
         let s = &self.key_scopes.scopes[id.0 as usize];
-        Some(KeyScopeMark {
+        KeyScopeMark {
             index: id.0,
             serial: s.serial,
             rows_len: s.rows.len(),
@@ -795,7 +799,42 @@ impl Sema<'_, '_> {
             delegations_len: s.delegations.len(),
             pending_len: s.pending_exprs.len(),
             misses: s.misses,
-        })
+        }
+    }
+
+    /// The key whose answer can depend on an attempted deduction. A class
+    /// instantiation can hide the caller from the ordinary row recorder,
+    /// but the caller's result still depends on which partial was selected.
+    pub(crate) fn deduction_caller_mark(&self) -> Option<KeyScopeMark> {
+        let (index, _) = self.key_scopes.scopes.iter().enumerate().rev().find(|&(i, s)| {
+            self.inst
+                .stack
+                .frames
+                .get(s.frame as usize)
+                .is_some_and(|f| f.key_scope as usize == i + 1)
+        })?;
+        let id = KeyScopeId(u32::try_from(index).ok()?);
+        self.key_scope_records(id).then(|| self.key_scope_mark_at(id))
+    }
+
+    /// The rejected deduction's evidence cannot commit with its own key.
+    /// Charge its caller once unless another miss already reached that key.
+    pub(crate) fn note_rejected_deduction_miss(&mut self, mark: Option<KeyScopeMark>) {
+        let Some(mark) = mark else { return };
+        if self.key_scope_records(KeyScopeId(mark.index)) {
+            let scope = &mut self.key_scopes.scopes[mark.index as usize];
+            if (scope.serial, scope.misses) == (mark.serial, mark.misses) {
+                scope.misses = scope.misses.saturating_add(1);
+            }
+        }
+    }
+
+    /// Several reads of the same cached answer can reach a key. Once the
+    /// key has a miss, another projection is unnecessary for completeness.
+    pub(crate) fn note_cached_deduction_miss(&mut self, mark: KeyScopeMark) {
+        if mark.misses == 0 {
+            self.note_rejected_deduction_miss(Some(mark));
+        }
     }
 
     /// Save the atom's contributions only when it completed all deferred

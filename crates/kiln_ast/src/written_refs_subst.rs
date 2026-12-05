@@ -1143,7 +1143,8 @@ impl WrittenRefs {
 
     /// Machine-readable completeness census dump (`-fkiln-dump-written-ref-census`,
     /// WP-4245 §7.2): one line per committed key summarizing kind, completeness,
-    /// counts, and unaccounted items by role and reason.
+    /// counts, and unaccounted items by role and reason. Ordinary
+    /// occurrence misses are counted separately from per-key misses.
     pub fn dump_census(&self, ast: &crate::Ast) -> String {
         let mut out = String::new();
         for (id, k) in self.subst_keys() {
@@ -1224,6 +1225,7 @@ impl WrittenRefs {
             );
         }
         self.dump_unkeyed_census(&mut out);
+        let _ = writeln!(out, "census-spec-misses {}", self.spec_misses().len());
         out
     }
 

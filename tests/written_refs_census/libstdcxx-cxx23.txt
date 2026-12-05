@@ -1,12 +1,13 @@
 files=1
-kind=alias keys=2101 complete=2101 no-account=0 rows=1726 unkeyed=0
+spec-misses=105
+kind=alias keys=2101 complete=2082 no-account=0 rows=1726 unkeyed=0
   unaccounted by role:   none
-  unaccounted by reason: silent 0  miss 0  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
+  unaccounted by reason: silent 0  miss 23  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0
   foreign: 0  expanded: 0
-kind=default keys=594 complete=594 no-account=0 rows=445 unkeyed=50
+kind=default keys=594 complete=579 no-account=0 rows=445 unkeyed=50
   unaccounted by role:   none
-  unaccounted by reason: silent 0  miss 0  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
+  unaccounted by reason: silent 0  miss 15  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0
   foreign: 0  expanded: 0
 kind=nttp-type keys=0 complete=0 no-account=0 rows=0 unkeyed=0
@@ -19,8 +20,8 @@ kind=partial keys=1395 complete=1395 no-account=0 rows=34 unkeyed=0
   unaccounted by reason: silent 0  miss 0  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0
   foreign: 0  expanded: 0
-kind=sat keys=2923 complete=2529 no-account=117 rows=2098 unkeyed=0
+kind=sat keys=2923 complete=2481 no-account=117 rows=2098 unkeyed=0
   unaccounted by role:   expr 178  member 5  operator 252  type 126
-  unaccounted by reason: silent 561  miss 0  delegation:alias 2  delegation:sat 9  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
+  unaccounted by reason: silent 561  miss 509  delegation:alias 2  delegation:sat 9  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 519
   foreign: 0  expanded: 0

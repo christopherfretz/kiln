@@ -7067,9 +7067,14 @@ a separate table: the main table keeps one entry per written name.
   the template as `spec` (neither has specializations that are
   declarations, §18.9.2), one per distinct resolution. For a
   covered entry, no rows (`specs_of(entry)` empty) means no
-  instantiation of this translation unit substituted it, as long as
-  `spec_misses()` is empty and `unrecorded()` names no source of the
-  entry (§18.10.3). Some checks are not instantiations (§18.9.2's last
+  instantiation of this translation unit substituted it when the
+  entry's occurrence and owning template or specialization have no
+  applicable miss, and `unrecorded()` names no source of the entry
+  (§18.10.3). Check `spec_misses()` for an occurrence at the entry's
+  location or a broader anchor for its template or specialization.
+  A miss at a delegated occurrence can name the template whose decision
+  used it. A miss owned by the translation unit can affect any entry.
+  Some checks are not instantiations (§18.9.2's last
   paragraph), and an alias specialization reused (§18.9.3) already has
   its rows keyed by the alias template. Failed partial matches and
   function deductions report lookups whose evidence they discard
@@ -7199,11 +7204,10 @@ a separate table: the main table keeps one entry per written name.
   location when a dependent name resolves there.
   **Not covered yet.** Member variable template specializations can
   silently drop repeated names from the in-class declaration (WP-4377).
-  A client that relies on "no rows, never substituted" refuses or falls
-  back to a conservative answer when `spec_misses()` is not empty.
-  A miss identifies the affected specialization or written template and
-  the source location, so a client can narrow its refusal. A miss keyed
-  to the translation unit applies to the whole unit.
+  A client that relies on "no rows, never substituted" checks the
+  relevant misses in `spec_misses()`. A miss identifies the affected
+  specialization or written template and a source location. A miss
+  keyed to the translation unit applies to the whole unit.
   **Covered expression & operator sites and "would have been dependent"
   entries (WP-3933):** dependent expression sites
   (`DependentScopeDeclRefExpr`, `CXXDependentScopeMemberExpr`,
@@ -7514,11 +7518,19 @@ in the keyed table, under its `PartialMatch` key (§18.14).
   substituted is instantiated, [temp.inst]/2), as do an alias
   template's rows (§18.9.2). A partial match or function deduction that
   reaches a dependent written lookup and then fails records a `SpecMiss`
-  (WP-4530). The miss names the written partial or function template and
-  points to a reached occurrence, including a lookup in a delegated
-  substitution. A lookup can change the result of the rejected attempt,
-  even when it originally resolves to nothing. When deduction rejects a
-  candidate before it reaches a lookup, it produces no such miss.
+  for each reached occurrence whose attempted deduction evidence was
+  discarded (WP-4530). The misses name the written partial or function
+  template, including for lookups reached through delegated substitutions.
+  A caller's active substitution key counts a miss when the rejected
+  deduction can change its answer and has no miss already accounting for
+  the attempt. When deduction rejects a candidate before any lookup, it
+  produces no such miss. A constraint check with its own Satisfaction
+  evidence is recorded independently under that key. Reusing a class or
+  variable template specialization can bypass partial deduction. Its
+  caller conservatively counts a miss when an unselected partial fits
+  the argument shapes and has an ordinary miss, or when the original
+  selection came from an unrecorded source. The original occurrence
+  misses retain their source owners and anchors.
   A constraint's substitution
   (`ConstraintSubstitution`, `RequirementInstantiation`) is a SFINAE
   context too, but its frame drops nothing: what the satisfaction check
@@ -7904,8 +7916,8 @@ in the keyed table, under its `PartialMatch` key (§18.14).
   `written_refs/inst-written-twice.cpp`, `spec-occurrence-scopes.cpp`).
   Types written through a macro have their expansion's location, which
   cannot tell two occurrences of one macro apart: those are guesses
-  (`written_refs/spec-explicit-pch.cpp`, the corpus's only `spec-miss`
-  lines, carried in a PCH snapshot as by an include).
+  (`written_refs/spec-explicit-pch.cpp` exercises such misses through
+  a PCH snapshot and an include).
   A miss is the fail-closed backstop of §18.9.1's completeness: a
   silent drop would let a client read "no rows" as "never substituted".
   Rejected deductions can also report these gaps (§18.9.3). A table restored
@@ -10686,8 +10698,9 @@ Over-reporting is acceptable; under-reporting is a defect.
   may record a miss there under its own owner, and a carried key gap
   can leave a miss for an omitted match. The hidden driver flag
   `-fkiln-dump-written-ref-census` and `cargo xtask written-refs census`
-  aggregate completeness counts by kind, role, and reason. The normal
-  written-reference dump names unaccounted region entries by location,
+  aggregate completeness counts by kind, role, and reason. The census
+  also totals ordinary occurrence misses separately from key accounts.
+  The normal written-reference dump names unaccounted region entries by location,
   role, and spelling, and unlinked delegations by target key (WP-4465).
   A count with no recorded occurrence is shown as misses or other.
   The census also counts short-circuited dependent lookups whose written

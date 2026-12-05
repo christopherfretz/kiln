@@ -5954,8 +5954,9 @@ refused top-level declaration in source order, "refused: <example>:
 <reason>", for per-header tables.
 
 **Versioning and the fingerprint.** Since WP-4530, version 144 requires
-written-reference misses for failed partial matches and function deductions
-(spec/ast.md §18.9.3). Capsule replay recomputes those misses. Since
+written-reference occurrence misses and caller key accounts for failed
+partial matches and function deductions (spec/ast.md §18.9.3). Capsule
+replay recomputes that evidence. Since
 WP-4509, version 143 carries
 holes in Satisfaction key and delegation arguments and short-circuit
 lookup counts on Satisfaction roots (spec/ast.md §18.14). Since

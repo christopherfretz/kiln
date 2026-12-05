@@ -911,6 +911,77 @@ fn a_module_compiled_without_keys_is_a_key_gap() {
     }
 }
 
+/// WP-4530: the caller accounts for a cached partial selection, including
+/// one restored from an artifact compiled without recording.
+#[test]
+fn cached_partial_selection_is_accounted_after_restore() {
+    let dir = scratch("cached-partial-selection");
+    let header = "\
+struct X { using s = int; };
+template<class T, class, class> struct Probe { static constexpr int n = 0; };
+template<class T> struct Probe<T, typename T::s, typename T::type> { static constexpr int n = 1; };
+inline constexpr int warm = Probe<X, int, int>::n;
+";
+    let consumer = "\
+template<class T> concept First = Probe<T, int, int>::n != 0;
+template<class T> concept Second = Probe<T, int, int>::n != 0;
+static_assert(!First<X> && !Second<X>);
+";
+    std::fs::write(dir.join("warm.h"), header).unwrap();
+    std::fs::write(dir.join("use.cpp"), consumer).unwrap();
+    std::fs::write(dir.join("warm.cppm"), format!("export module warm;\nexport {{\n{header}}}\n"))
+        .unwrap();
+    std::fs::write(dir.join("import.cpp"), format!("import warm;\n{consumer}")).unwrap();
+
+    let check = |o: Out, receipt: &str, occurrence_misses: usize| {
+        assert_eq!(o.code, 0, "{}", o.stderr);
+        assert!(o.stderr.contains(receipt), "{}", o.stderr);
+        assert_eq!(
+            o.stdout.lines().filter(|l| l.starts_with("spec-miss  ")).count(),
+            occurrence_misses,
+            "{}",
+            o.stdout
+        );
+        for concept in ["First", "Second"] {
+            let key = format!("keys  key=sat:{concept}@");
+            assert!(
+                o.stdout
+                    .lines()
+                    .any(|l| l.starts_with(&key) && l.ends_with(" unaccounted-misses=1")),
+                "{}",
+                o.stdout
+            );
+        }
+    };
+    let std = "-std=c++20";
+    let keys = "-fkiln-written-ref-keys";
+    let dump = [std, keys, "-fsyntax-only", "-fkiln-dump-written-refs", "-v"];
+    for recording in [&[][..], &[keys]] {
+        let occurrence_misses = if recording.is_empty() { 0 } else { 2 };
+        let pch = [std, "-x", "c++-header", "warm.h", "-o", "warm.pch"];
+        let made = kiln(&dir, &[recording, &pch].concat());
+        assert_eq!(made.code, 0, "{}", made.stderr);
+        check(
+            kiln(&dir, &[&dump[..], &["-include-pch", "warm.pch", "use.cpp"]].concat()),
+            "snapshot matches; restoring it",
+            occurrence_misses,
+        );
+
+        let image = "-fkiln-bmi-image";
+        let bmi = [std, image, "--precompile", "warm.cppm", "-o", "warm.pcm"];
+        let made = kiln(&dir, &[recording, &bmi].concat());
+        assert_eq!(made.code, 0, "{}", made.stderr);
+        check(
+            kiln(
+                &dir,
+                &[&dump[..], &[image, "-fmodule-file=warm=warm.pcm", "import.cpp"]].concat(),
+            ),
+            "imported 'warm' from its declaration image",
+            occurrence_misses,
+        );
+    }
+}
+
 /// spec/ast.md §18.9.1, §18.14.2 (WP-3695): `SpecRef::naming_class` and
 /// `SubstRef::naming_class` survive a PCH snapshot round-trip.
 #[test]

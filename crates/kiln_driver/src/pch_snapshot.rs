@@ -516,7 +516,7 @@ const SATISFACTION_KEY_POLICY: &str = "3";
 
 /// The producer's policy for lookup evidence from rejected substitutions.
 const REJECTED_SUBSTITUTIONS: &str = "written-reference rejected substitutions";
-const REJECTED_SUBSTITUTION_POLICY: &str = "1";
+const REJECTED_SUBSTITUTION_POLICY: &str = "2";
 
 /// [`identity`] and the search list it describes.
 fn identity_and_list(

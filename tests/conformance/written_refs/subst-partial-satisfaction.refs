@@ -1,4 +1,3 @@
-spec-miss  22:47 spec=Select@23:8
 9:19-9:20  type  'T' -> T@9:16 in=mk@9:21
 10:27-10:31  base  'Base' -> Base@8:8 in=n1::A@10:23
 10:42-10:46  type  'Base' -> Base@8:8 in=(anonymous)@10:46

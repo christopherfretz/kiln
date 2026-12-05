@@ -11,9 +11,11 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 ### Fixed (WP-4530)
 
 - Failed partial-specialization matches and rejected function-template
-  deductions report a written-reference miss when they reached a dependent
-  lookup. PCH replay and the native BMI version gate prevent older artifacts
-  from hiding these misses.
+  deductions preserve each reached dependent lookup as a written-reference
+  miss and charge the caller's substitution key when it used the result.
+  The census reports both occurrence misses and per-key miss counts.
+  PCH replay and the native BMI version gate recompute or reject stale
+  accounting.
 
 ### Added (WP-3872)
 
