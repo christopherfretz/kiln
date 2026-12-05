@@ -1,4 +1,4 @@
-files=263
+files=264
 kind=alias keys=38 complete=36 no-account=0 rows=26 unkeyed=0
   unaccounted by role:   template 1  type 1
   unaccounted by reason: silent 0  miss 0  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 2  reach-short 0
@@ -14,13 +14,13 @@ kind=nttp-type keys=0 complete=0 no-account=0 rows=0 unkeyed=10
   unaccounted by reason: silent 0  miss 0  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0
   foreign: 0  expanded: 0
-kind=partial keys=186 complete=154 no-account=0 rows=278 unkeyed=0
+kind=partial keys=186 complete=156 no-account=0 rows=278 unkeyed=0
   unaccounted by role:   expr 16  member 1  nns 4  operator 1  template 2  type 13
-  unaccounted by reason: silent 36  miss 1  delegation:alias 0  delegation:sat 2  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 1
+  unaccounted by reason: silent 36  miss 1  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 1
   not-reached by reason: empty-expansion 26
   foreign: 0  expanded: 0
-kind=sat keys=0 complete=0 no-account=0 rows=0 unkeyed=109
-  unaccounted by role:   none
-  unaccounted by reason: silent 0  miss 0  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
+kind=sat keys=98 complete=76 no-account=16 rows=124 unkeyed=3
+  unaccounted by role:   expr 5  type 2
+  unaccounted by reason: silent 7  miss 0  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0
   foreign: 0  expanded: 0

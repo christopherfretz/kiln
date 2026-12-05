@@ -1582,7 +1582,7 @@ impl Sema<'_, '_> {
             row.udir = self.ast.written_refs.pattern_udir(w, key);
         }
         let key = match keys.key {
-            Some(k) if entity.is_none() && !builtin && !self.in_requirement_for_scope(k) => {
+            Some(k) if entity.is_none() && !builtin && !self.key_scope_accepts_unresolved(k) => {
                 self.key_scope_poison(k);
                 None
             }

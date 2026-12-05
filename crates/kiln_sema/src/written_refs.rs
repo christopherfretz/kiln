@@ -1485,6 +1485,20 @@ impl Sema<'_, '_> {
                     let msg = "completed DefaultArg key does not hold one converted argument";
                     self.diag(DiagId::drv_verify_written_refs, at).arg(msg).emit(self.diags);
                 }
+                if d.kind == SubstKind::Satisfaction
+                    && (refs.subst_root(id).is_empty()
+                        || refs.subst_root(id).iter().any(|slot| {
+                            use kiln_ast::written_refs::RootTag;
+                            !matches!(
+                                slot.tag,
+                                RootTag::Expr | RootTag::Failed | RootTag::NotReached
+                            )
+                        }))
+                {
+                    let at = self.ast.decls.get(d.template).loc();
+                    let msg = "completed Satisfaction key lacks atomic constraint roots";
+                    self.diag(DiagId::drv_verify_written_refs, at).arg(msg).emit(self.diags);
+                }
                 continue;
             }
             if refs.is_delegation_trivial(&self.ast, d) {
@@ -1499,6 +1513,11 @@ impl Sema<'_, '_> {
                     format!(
                         "completed substitution of a default argument of '{name}' has no DefaultArg key"
                     ),
+                )
+            } else if d.kind == SubstKind::Satisfaction {
+                (
+                    d.template,
+                    format!("completed constraint check of '{name}' has no Satisfaction key"),
                 )
             } else {
                 (d.template, format!("completed substitution of alias '{name}' has no Alias key"))
