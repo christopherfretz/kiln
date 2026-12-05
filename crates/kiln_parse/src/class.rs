@@ -2284,9 +2284,15 @@ impl Parser<'_, '_> {
             // `= delete` definition ends at the last character of the
             // keyword (`setRangeEnd(KWEndLoc)`), where an implicit
             // assignment body is located.
-            let kw = self.peek(1).span;
-            let end = if kw.lo.is_file() && kw.hi.to_raw() > kw.lo.to_raw() {
-                kw.lo.with_offset(kw.hi.to_raw() - kw.lo.to_raw() - 1)
+            let kw = self.peek(1);
+            let span = kw.span;
+            let end = if span.lo.is_file() || self.kw_of(kw) == Some(Kw::Default) {
+                self.s
+                    .diags
+                    .sm()
+                    .same_entry_distance(span.lo, span.hi)
+                    .and_then(|len| len.checked_sub(1))
+                    .map_or(d.end, |last| span.lo.with_offset(last))
             } else {
                 d.end
             };

@@ -13846,7 +13846,8 @@ macro body).
   `&Ast` (`StmtExtents::new(ast)` or `StmtExtents::from_exprs(ast, exprs)`
   to share a `WrittenExtents`). `StmtExtents::get(s) -> Option<(Loc, Loc)>`
   returns the token locations of the first and last written tokens of `s`;
-  either may lie in a macro expansion.
+  either may lie in a macro expansion. A defaulted special-member body
+  returns its clang-compatible anchor in both positions.
 - **Client view** (`kiln_parse::StmtExtents`): built over `(&Ast, &SourceManager, &Interner, LexOptions)`.
   `written_extent(s) -> Option<(Loc, Loc)>` applies the one-file-range rule
   of §21.1 (`kiln_lex::token_range_split`, rejecting scratch buffers), so a
@@ -13881,8 +13882,8 @@ All 26 `StmtKind`s of §6 are covered:
 - **Compound and enclosing statements** (end token derived from `rbrace` or
   last sub-statement, zero extra storage):
   - `CompoundStmt`: `lbrace` (`StmtNode.loc`) through `rbrace` (when
-    `lbrace != rbrace` and valid; synthesized `compound(&stmts, loc, loc)`
-    bodies are `None`).
+    `lbrace != rbrace` and valid). Defaulted special-member bodies use
+    the anchor below.
   - `IfStmt`: `if` through the `else` branch if present, else the `then`
     branch (or the pattern's recorded end in an `if constexpr`
     specialization whose trailing branch was discarded).
@@ -13910,8 +13911,15 @@ All 26 `StmtKind`s of §6 are covered:
     `return_on_alloc_failure`, `param_moves`) and any implicit `CoreturnStmt`
     (`coreturn_is_implicit`) return `None`; the written body and written
     `co_return` statements keep their extents.
-  - Defaulted (`= default;`) and implicit function bodies: all statements in
-    their synthesized bodies are marked unwritten and return `None`.
+  - The outer `CompoundStmt` of a defaulted special-member function is
+    anchored at the function's declaration location for an implicit
+    member, the last byte of the `default` keyword for an in-class
+    definition, or the final declarator token for an out-of-line
+    definition. The fallback to the instantiated pattern preserves
+    the anchor on specializations. The byte range measures the token
+    at the anchor, so an in-class `default` contributes only its final
+    `t`. The one-file rule still applies inside macros. Generated child
+    statements and other synthesized function bodies return `None`.
 - **Instantiated statements**: `Substituter::stmt` copies the pattern's
   recorded `end_loc` onto rebuilt statements, and `Substituter::if_stmt`
   records the pattern `IfStmt`'s end on an `if constexpr` specialization
@@ -13937,7 +13945,7 @@ in §21.3):
 | Kind | `None` | Reasons |
 |---|---|---|
 | `CaseStmt`, `GotoStmt`, `LabelStmt` | 134/671, 130/177, 68/140 | M |
-| `CompoundStmt` | 749/16966 | M; synthesized bodies of defaulted (`= default;`) and implicit functions |
+| `CompoundStmt` | 705/19948 | M; synthesized bodies without an anchor and compounds of expansion statements |
 | `CoreturnStmt` | 23/41 | implicit `co_return;` (`on_fallthrough`) synthesized at coroutine fallthrough |
 | `CoroutineBodyStmt` | 26/26 | nothing written: compiler-synthesized coroutine body wrapper |
 | `DeclStmt` | 167/7598 | M; coroutine `promise_stmt` and `param_moves` |
@@ -13953,6 +13961,10 @@ end token of statements that need one is stored in a sparse, strictly
 ascending `StmtArena::end_locs: Vec<(StmtId, Loc)>` (8 bytes per entry,
 O(1) append in monotonic parse order, binary search on lookup; memory row
 `stmts.end_locs`). Compound and enclosing statements store no entry.
+The tree view derives defaulted special-member anchors from the
+declaration location or the recorded declarator end. PCH already stores
+those locations. The declaration image carries the explicit ends in
+`declocs` (spec/modules.md §11.11).
 
 - **Why stored rather than lexed**: `kiln_ast::stmt_extent::StmtExtents::get`
   operates on `&Ast` alone (no `SourceManager`/`Lexer`), `DeclStmt` has no
