@@ -2448,6 +2448,31 @@ fn verify_routes_and_bringers_in(
         }
     }
 
+    let member_owner_reachable = |class, found| {
+        let Some(mut owner) = direct_owner(found) else { return false };
+        while ast.is_anonymous_record(owner) {
+            let Some(parent) = direct_owner(owner) else { return false };
+            owner = parent;
+        }
+        let owner = ast.first(owner);
+        let mut pending = vec![class];
+        let mut visited = HashSet::new();
+        while let Some(c) = pending.pop() {
+            let c = ast.first(c);
+            if c == owner {
+                return true;
+            }
+            if visited.insert(c)
+                && let Some(def) = ast.definition(c)
+            {
+                pending.extend(
+                    ast.decls.bases(def, &ast.lists).filter_map(|b| ast.types.as_record(b.ty)),
+                );
+            }
+        }
+        false
+    };
+
     let mut check_row = |label: &str,
                          entity: Option<kiln_ast::DeclId>,
                          how: RefLookup,
@@ -2484,9 +2509,11 @@ fn verify_routes_and_bringers_in(
             // C1: ordinary paths can name non-member functions, namespaces
             // or namespace aliases, and namespace-scope anonymous-union members.
             // A using-directive can also bring in other namespace-scope names.
-            // Qualified paths can also name types, variables, or an overload
-            // set without a selection yet.
-            let qualified = routes.iter().any(|r| matches!(r.kind, RouteKind::Qualified { .. }));
+            // Qualified namespace and member routes can also name types,
+            // variables, or an overload set without a selection yet.
+            let qualified = routes
+                .iter()
+                .any(|r| matches!(r.kind, RouteKind::Qualified { .. } | RouteKind::Member { .. }));
             let ordinary_udir = how == RefLookup::Unqualified
                 && entity.and_then(enclosing_ns).is_some()
                 && routes.iter().all(|r| matches!(r.kind, RouteKind::Ordinary { .. }))
@@ -2597,6 +2624,17 @@ fn verify_routes_and_bringers_in(
                         bad.push(format!(
                             "{label}: C4 violated: Qualified {ns:?} path {:?} reaches {terminal:?} but found {:?} belongs to {found_owner:?}",
                             ast.qual_steps(rt),
+                            rt.found
+                        ));
+                    }
+                }
+                RouteKind::Member { class } => {
+                    if !kiln_ast::assoc::is_class_kind(ast.decls.get(class).kind())
+                        || ast.first(class) != class
+                        || !member_owner_reachable(class, rt.found)
+                    {
+                        bad.push(format!(
+                            "{label}: C4 violated: Member start {class:?} cannot reach the owner of {:?}",
                             rt.found
                         ));
                     }

@@ -134,6 +134,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   operator definitions, including inline namespace paths and the earlier
   declarations in the overload set.
 
+### Fixed (WP-4537)
+
+- Written references record the class searched by lookup through
+  `decltype`, pack indexing and type splices, including dependent
+  lookups resolved during substitution.
+
 ### Fixed (WP-4483)
 
 - Written-reference keys retain constrained lookup results for each concrete

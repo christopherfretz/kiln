@@ -121,7 +121,9 @@ use locs::{FileRec, LocTable, SlocRec};
 /// Version 143 (WP-4509) carries holes in Satisfaction key argument lists
 /// and the lookup counts of short-circuited constraint slots.
 /// Version 144 (WP-4550) requires normalized parameter-index attribute flags.
-pub(crate) const IMAGE_VERSION: u32 = 144;
+/// Version 145 (WP-4537) carries class-member route tag 5 and the flag for
+/// pack-index qualifier entries.
+pub(crate) const IMAGE_VERSION: u32 = 145;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

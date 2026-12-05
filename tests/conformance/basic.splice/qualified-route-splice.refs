@@ -5,5 +5,5 @@
 15:17-15:18  expr  'r' -> r@13:16 in=static_assert@15:1
 15:22-15:23  expr  'f' -> d::f@9:16 q=specifier:15:15 in=static_assert@15:1 udir=d@11:20 routes=qual(legacy@11:11,steps=udir:d@11:20->d::f@8:15),qual(legacy@11:11,steps=udir:d@11:20->d::f@9:16)
 17:19-17:24  type  'Class' -> Class@16:8 in=static_assert@17:1
-17:28-17:29  expr  'v' -> Class::v@16:37 q=specifier:17:15 in=static_assert@17:1
+17:28-17:29  expr  'v' -> Class::v@16:37 q=specifier:17:15 in=static_assert@17:1 routes=member(Class@16:8->Class::v@16:37)
 token-less  15:31  builtin-conversion -> (builtin) in=static_assert@15:1 how=builtin

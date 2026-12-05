@@ -128,7 +128,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 257)
+u32 FORMAT_VERSION                      little-endian (now 258)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -251,6 +251,10 @@ Version 256 (WP-4246) requires non-type parameter type slots in partial
 match roots.
 
 Version 257 (WP-4488) adds the Clang configuration diagnostics.
+
+Version 258 (WP-4537) carries class member lookup routes for
+written references qualified by type-valued specifiers and the flag
+identifying a pack-index qualifier's pack name (spec/ast.md §18.16.4).
 
 ### SCHEMA_HASH and SHAPE_HASH
 

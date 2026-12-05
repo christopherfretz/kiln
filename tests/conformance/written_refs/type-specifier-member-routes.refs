@@ -1,0 +1,50 @@
+12:30-12:34  base  'Base' -> Base@6:8 in=W@12:26
+13:9-13:13  nns  'Base' -> Base@6:8 in=W::call@13:15 how=injected
+13:15-13:19  using-decl  'call' -> Base::call@9:24 q=13:9 in=W::call@13:15
+17:24-17:25  template  'W' -> W@12:26 in=static_assert@17:1
+17:35-17:40  expr  'value' -> Base::value@7:24 q=specifier:17:15 in=static_assert@17:1 routes=member(W<int>@12:26->Base::value@7:24)
+18:40-18:41  template  'W' -> W@12:26 in=FromDecltype@18:7
+18:51-18:57  type  'result' -> Base::result@8:9 q=specifier:18:31 in=FromDecltype@18:7 routes=member(W<int>@12:26->Base::result@8:9)
+19:24-19:25  template  'W' -> W@12:26 in=static_assert@19:1
+19:35-19:39  expr  'call' -> Base::call@9:24 found=W<int>::call@13:15 q=specifier:19:15 in=static_assert@19:1 routes=member(W<int>@12:26->W<int>::call@13:15),member(W<int>@12:26->W<int>::call@14:24)
+20:24-20:25  template  'W' -> W@12:26 in=static_assert@20:1
+20:35-20:39  expr  'call' -> W<int>::call@14:24 q=specifier:20:15 in=static_assert@20:1 routes=member(W<int>@12:26->W<int>::call@13:15),member(W<int>@12:26->W<int>::call@14:24)
+21:19-21:20  template  'W' -> W@12:26 in=static_assert@21:1
+21:29-21:34  expr  'value' -> Base::value@7:24 q=specifier:21:15 in=static_assert@21:1 routes=member(W<int>@12:26->Base::value@7:24)
+22:43-22:49  type  'result' -> Base::result@8:9 q=specifier:22:29 in=FromSplice@22:7 routes=member(W<int>@12:26->Base::result@8:9)
+25:19-25:20  type  'T' -> T@24:16 in=from_decltype@24:33
+25:25-25:30  expr  'value' -> (dependent) q=specifier:25:10 in=from_decltype@24:33
+25:25-25:30  expr  'value' -> Base::value@7:24 spec=from_decltype<W<int>>@24:33 naming=W<int>@12:26 routes=member(W<int>@12:26->Base::value@7:24)
+28:10-28:12  nns  'Ts' -> Ts@27:19 in=from_pack@27:37
+28:20-28:25  expr  'value' -> (dependent) q=28:10 in=from_pack@27:37
+28:20-28:25  expr  'value' -> Base::value@7:24 spec=from_pack<W<int>, W<long>>@27:37 naming=W<int>@12:26 routes=member(W<int>@12:26->Base::value@7:24)
+30:29-30:30  template  'W' -> W@12:26 in=static_assert@30:1
+30:15-30:28  expr  'from_decltype' -> from_decltype<W<int>>@24:33 found=from_decltype@24:33 in=static_assert@30:1 adl-ns= routes=ord(::->from_decltype@24:33)
+31:25-31:26  template  'W' -> W@12:26 in=static_assert@31:1
+31:33-31:34  template  'W' -> W@12:26 in=static_assert@31:1
+31:15-31:24  expr  'from_pack' -> from_pack<W<int>, W<long>>@27:37 found=from_pack@27:37 in=static_assert@31:1 adl-ns= routes=ord(::->from_pack@27:37)
+35:15-35:16  nns  'W' -> W@12:26 in=static_assert@35:1
+35:23-35:28  expr  'value' -> Base::value@7:24 q=35:15 in=static_assert@35:1
+37:24-37:25  type  'E' -> E@36:12 in=static_assert@37:1
+37:30-37:34  expr  'item' -> E::item@36:16 q=specifier:37:15 in=static_assert@37:1
+37:38-37:39  nns  'E' -> E@36:12 in=static_assert@37:1
+37:41-37:45  expr  'item' -> E::item@36:16 q=37:38 in=static_assert@37:1
+37:35-37:37  operator  '==' -> (builtin) in=static_assert@37:1 how=builtin adl-ns=:: adl-enum=E@36:12 adl-bring=::<-E@36:12 routes=none search=operator==:unqualified+adl()
+40:29-40:31  nns  'Ts' -> Ts@39:19 in=PackMember@40:7
+40:39-40:45  type  'result' -> (dependent) q=40:29 in=PackMember@40:7
+40:39-40:45  type  'result' -> Base::result@8:9 spec=PackMember@40:7 naming=W<int>@12:26 routes=member(W<int>@12:26->Base::result@8:9)
+40:39-40:45  type  'result' -> Base::result@8:9 key=alias:PackMember@40:7<W<int>, W<long>> naming=W<int>@12:26 routes=member(W<int>@12:26->Base::result@8:9)
+41:12-41:13  template  'W' -> W@12:26 in=keyed@41:29
+41:20-41:21  template  'W' -> W@12:26 in=keyed@41:29
+41:1-41:11  template  'PackMember' -> PackMember@40:7 in=keyed@41:29
+44:58-44:60  nns  'Ts' -> Ts@44:19 in=OrdinaryPack@44:29
+44:62-44:68  type  'result' -> (dependent) q=44:58 in=OrdinaryPack@44:29
+44:62-44:68  type  'result' -> Base::result@8:9 spec=OrdinaryPack@44:29 naming=W<int>@12:26
+44:62-44:68  type  'result' -> Base::result@8:9 key=alias:OrdinaryPack@44:29<W<int>> naming=W<int>@12:26
+44:44-44:48  template  'List' -> List@43:27 in=OrdinaryPack@44:29
+45:14-45:15  template  'W' -> W@12:26 in=ordinary_pack@45:22
+45:1-45:13  template  'OrdinaryPack' -> OrdinaryPack@44:29 in=ordinary_pack@45:22
+keys  key=alias:OrdinaryPack@44:29<W<int>> rows=1 unaccounted=0
+keys  key=alias:OrdinaryPack@44:29<W<int>> root[0]=List<typename W<int>::result>
+keys  key=alias:PackMember@40:7<W<int>, W<long>> rows=1 unaccounted=0
+keys  key=alias:PackMember@40:7<W<int>, W<long>> root[0]=typename W<int>::result
