@@ -13,6 +13,7 @@
 //! and the `#pragma once` that took effect; [`PpRecord::inclusion_of`]
 //! gives a location's include context.
 
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::rc::Rc;
 
@@ -24,6 +25,37 @@ use kiln_snap::Snap;
 
 use crate::macros::MacroDef;
 use crate::options::PpRecordScope;
+
+// Define PpRecord's methods through this macro so newly added public shared
+// accessors are counted at entry, even if they never inspect a table.
+macro_rules! record_methods {
+    (@methods [$($methods:tt)*]) => {
+        impl PpRecord { $($methods)* }
+    };
+    (@methods [$($methods:tt)*]
+        $(#[$attr:meta])* pub fn $name:ident $(<$($param:lifetime),+>)?
+        (&$($lifetime:lifetime)? $receiver:ident $(, $($args:tt)*)?)
+        $(-> $result:ty)? $body:block $($rest:tt)*
+    ) => {
+        record_methods! { @methods [
+            $($methods)*
+            $(#[$attr])* pub fn $name $(<$($param),+>)?
+            (&$($lifetime)? $receiver $(, $($args)*)?) $(-> $result)? {
+                $receiver.count_read();
+                $body
+            }
+        ] $($rest)* }
+    };
+    (@methods [$($methods:tt)*] $(#[$attr:meta])* pub $next:ident $($rest:tt)*) => {
+        compile_error!("public PpRecord methods must be audited shared accessors");
+    };
+    (@methods [$($methods:tt)*] $method:item $($rest:tt)*) => {
+        record_methods! { @methods [$($methods)* $method] $($rest)* }
+    };
+    ($($methods:tt)*) => {
+        record_methods! { @methods [] $($methods)* }
+    };
+}
 
 mod carry;
 mod shadow;
@@ -1171,6 +1203,8 @@ impl RecordFlags {
 /// The preprocessing record of one translation unit.
 #[derive(Debug, Snap)]
 pub struct PpRecord {
+    #[snap(skip)]
+    read_count: std::cell::Cell<u64>,
     scope: PpRecordScope,
     defs: Vec<Definition>,
     exps: Vec<Expansion>,
@@ -1193,6 +1227,10 @@ pub struct PpRecord {
     aliases: Vec<(Rc<MacroDef>, DefIx)>,
     /// The imports whose unit was built from a declaration image.
     images: Vec<ImageUnit>,
+    /// The last declaration image that lists each file. Rebuilt from
+    /// `images` after snapshot restore.
+    #[snap(skip)]
+    image_by_file: BTreeMap<FileId, usize>,
     flags: std::cell::Cell<RecordFlags>,
     /// Parameter locations of the `#define` being read.
     #[snap(skip)]
@@ -1236,8 +1274,23 @@ fn ptr(d: &Rc<MacroDef>) -> usize {
 }
 
 impl PpRecord {
+    /// Calls made so far to this record's public shared accessors. Calls
+    /// from one accessor to another count separately. This method leaves
+    /// the count alone. The counter is local to this record and saturates
+    /// at `u64::MAX`.
+    pub fn audit_reads(&self) -> u64 {
+        self.read_count.get()
+    }
+
+    fn count_read(&self) {
+        self.read_count.set(self.read_count.get().saturating_add(1));
+    }
+}
+
+record_methods! {
     pub(crate) fn new(va_opt: Symbol, scope: PpRecordScope) -> PpRecord {
         PpRecord {
+            read_count: std::cell::Cell::new(0),
             scope,
             defs: Vec::new(),
             exps: Vec::new(),
@@ -1249,6 +1302,7 @@ impl PpRecord {
             by_ptr: FxHashMap::default(),
             aliases: Vec::new(),
             images: Vec::new(),
+            image_by_file: BTreeMap::new(),
             flags: std::cell::Cell::new(RecordFlags::empty()),
             pending_params: Vec::new(),
             pending_end: Loc::INVALID,
@@ -2109,7 +2163,9 @@ impl PpRecord {
 
     /// The include context of `loc`: the entered inclusion whose range
     /// holds it. A macro location is resolved through its expansion
-    /// location (the file position of the outermost invocation). O(log n).
+    /// location (the file position of the outermost invocation). After
+    /// resolving the source location, the record lookup is logarithmic
+    /// in the number of entered inclusions and indexed image files.
     pub fn inclusion_of(&self, sm: &SourceManager, loc: Loc) -> IncContext {
         let l = sm.expansion_loc(loc);
         let Some((f, off)) = sm.offset_of(l) else { return IncContext::Unknown };
@@ -2140,8 +2196,7 @@ impl PpRecord {
     /// The image (the last one, if several share the buffer) whose file
     /// table holds `f`.
     fn image_of_file(&self, f: FileId) -> Option<u32> {
-        let i = self.images.iter().rposition(|m| m.files.contains(&f))?;
-        u32::try_from(i).ok()
+        u32::try_from(*self.image_by_file.get(&f)?).ok()
     }
 
     /// The include chain of instance `i`: `i`, its parent, and so on out
@@ -2205,6 +2260,7 @@ impl PpRecord {
                     size_of::<ImageUnit>() + m.module.len() + m.files.len() * size_of::<FileId>()
                 })
                 .sum::<usize>()
+            + self.image_by_file.len() * size_of::<(FileId, usize)>()
             + self.inc_bases.capacity() * size_of::<(Loc, u32)>()
             + self.onces.capacity() * size_of::<Loc>()
             + self.s3.bytes()
@@ -3153,6 +3209,98 @@ mod tests {
             }
             for raw in [0x7fff_ffff, u32::MAX] {
                 assert_eq!(r.spelled_in(&sm, Loc::from_raw(raw)), SpelledIn::Outside);
+            }
+        }
+    }
+
+    /// The PP record audit counts shared accessors at call time (WP-4489).
+    #[test]
+    fn audit_counts_shared_accessors() {
+        use super::{IncContext, PpRecord, PpRecordScope};
+        use kiln_snap::{Reader, Writer};
+        use kiln_source::SourceManager;
+
+        let va_opt = kiln_lex::Interner::new().intern("__VA_OPT__");
+        let record = PpRecord::new(va_opt, PpRecordScope::Full);
+        let sm = SourceManager::new();
+        assert_eq!(record.audit_reads(), 0);
+        assert_eq!(record.scope(), PpRecordScope::Full);
+        assert!(record.defs().is_empty());
+        assert_eq!(record.inclusion_of(&sm, Loc::INVALID), IncContext::Unknown);
+        assert!(record.shadow().is_none());
+        assert!(record.made_text(&sm, Loc::INVALID).is_none());
+        let queries = record.queries();
+        assert_eq!(record.audit_reads(), 6);
+        assert_eq!(queries.count(), 0);
+        assert_eq!(record.audit_reads(), 6);
+
+        // Nested accessor calls count too, including on the miss path.
+        assert!(record.made(&sm, Loc::INVALID).is_none());
+        assert_eq!(record.audit_reads(), 8);
+        assert_eq!(record.audit_reads(), 8);
+
+        let mut writer = Writer::new();
+        writer.put(&record);
+        let bytes = writer.into_bytes();
+        let copy: PpRecord = Reader::new(&bytes).get().unwrap();
+        assert_eq!(record.audit_reads(), 8);
+        assert_eq!(copy.audit_reads(), 0);
+    }
+
+    /// Declaration images use their latest matching file row before and
+    /// after PCH carriage in both record scopes (spec/pp.md, WP-4501).
+    #[test]
+    fn image_index_keeps_latest_match_across_carriage() {
+        use super::{IncContext, PpRecord, PpRecordScope, RecordCarry};
+        use crate::{PpOptions, Preprocessor};
+        use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
+        use kiln_snap::{Reader, Writer};
+        use kiln_source::SourceManager;
+
+        let sm = SourceManager::new();
+        let interner = kiln_lex::Interner::new();
+        let diags = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let va_opt = interner.intern("__VA_OPT__");
+        let shared = sm.add_virtual("shared.h", " ".into()).unwrap();
+        let outside = sm.add_virtual("outside.h", " ".into()).unwrap();
+        let at = sm.loc(outside, 0);
+        let files: Vec<_> = (0..1024)
+            .map(|i| sm.add_virtual(&format!("image-{i}.h"), " ".into()).unwrap())
+            .collect();
+        let check = |record: &PpRecord| {
+            for (i, &file) in files.iter().enumerate() {
+                assert_eq!(
+                    record.inclusion_of(&sm, sm.loc(file, 0)),
+                    IncContext::Imported { image: u32::try_from(i).unwrap() }
+                );
+            }
+            assert_eq!(
+                record.inclusion_of(&sm, sm.loc(shared, 0)),
+                IncContext::Imported { image: 1023 }
+            );
+            assert_eq!(record.inclusion_of(&sm, at), IncContext::Unknown);
+        };
+
+        for (scope, restored_scopes) in [
+            (PpRecordScope::Full, &[PpRecordScope::Full, PpRecordScope::Structure][..]),
+            (PpRecordScope::Structure, &[PpRecordScope::Structure][..]),
+        ] {
+            let mut record = PpRecord::new(va_opt, scope);
+            for &file in &files {
+                record.image("M", at, &[file, shared]);
+            }
+            check(&record);
+            let mut writer = Writer::new();
+            writer.put(&record);
+            let bytes = writer.into_bytes();
+            for &want in restored_scopes {
+                let opts =
+                    PpOptions { pp_record: true, pp_record_scope: want, ..PpOptions::default() };
+                let mut pp = Preprocessor::new(&sm, &diags, &interner, opts);
+                let mut reader = Reader::new(&bytes);
+                assert_eq!(pp.snap_restore_record(&mut reader).unwrap(), RecordCarry::Restored);
+                reader.finish().unwrap();
+                check(pp.record().unwrap());
             }
         }
     }

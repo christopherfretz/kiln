@@ -122,7 +122,7 @@ impl RecShadow {
     }
 }
 
-impl PpRecord {
+record_methods! {
     /// Shadow preprocessing is on and could not follow part of the run:
     /// no read's `None` is a promise.
     fn shadow_failed(&self) -> bool {

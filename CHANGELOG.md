@@ -29,6 +29,21 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   does not mark a trivial default constructor as used.
 - Declaration keys qualify constructors and destructors once.
 
+### Fixed (WP-4483)
+
+- Written-reference keys retain constrained lookup results for each concrete
+  satisfaction check, including checks delegated by another substitution.
+  Satisfied and unsatisfied checks have independent evidence from each argument
+  list.
+
+### Fixed (WP-4481)
+
+- Record written-reference keys and converted arguments for concrete
+  dependent template defaults in class, variable and alias templates,
+  including defaults used outside another key. Keep separate default
+  lookups for different prior arguments even when the resulting
+  argument is the same.
+
 ### Fixed (WP-4479, WP-4480)
 
 - Written-reference keys capture the dependent lookups of concrete alias
@@ -45,6 +60,38 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   form when the argument type becomes dependent for mangling. A qualified
   singleton retains its resolved function name. These calls encode their
   written arguments without implicit conversions or default arguments.
+
+### Fixed (WP-4476)
+
+- Written-reference delegations to keys with unknown accounts now count as
+  unaccounted. A member-template default uses the region of the parameter
+  that wrote it.
+
+### Fixed (WP-4468, WP-4486, WP-4487)
+
+- Out-of-line class-template member functions carry platform availability
+  from the redeclarations visible when the class specialization is formed.
+- Alias template-ids diagnose the alias declaration's availability, including
+  those that use a cached substitution.
+- An unavailable member template called through an object is diagnosed by
+  its template name and by its specialization name, as in Clang.
+
+### Fixed (WP-4482)
+
+- Alias written-reference key roots use the canonical arguments in every
+  Clang compatibility mode. Delegation records keep a deterministic order:
+  the first encounter of each identity, preserved through PCH and BMI.
+
+### Added (WP-4489)
+
+- `PpRecord::audit_reads()` counts each record's public shared accessor
+  calls, including lookups that return without a result.
+
+### Changed (WP-4501)
+
+- Preprocessing-record inclusion queries use a file index for declaration
+  images, including after PCH restore. Looking up a file in the index is
+  logarithmic in the number of distinct image files.
 
 ### Fixed (WP-4401, WP-4402)
 
@@ -116,6 +163,33 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
     entry and receives its partial-specialization key.
   - Extended written-refs unit, PCH/BMI carriage, and conformance coverage. No
     PCH, BMI capsule, or BMI image format change.
+
+### Fixed (WP-4458)
+
+- Qualifier certification derives lookup scopes from each written
+  declaration occurrence and proves that the original and edited
+  spellings agree in the scopes used by Clang and GCC.
+- Refuse qualifiers on block-scope declarations and removal of the
+  last qualifier on any using-declarator. Allow unqualified using-enum
+  operands and qualified explicit function specialization definitions
+  when lookup agrees. Check template parameter names as written in
+  out-of-line declarations and partial specializations.
+- Use the semantic class for dependent out-of-line member suffixes.
+  Friend and operator template arguments retain their written lookup
+  checks, including checks on the original relative spelling before
+  rooting it.
+
+### Fixed (WP-4445)
+
+- Refuse qualifier edits that change the written spelling of a
+  dependent name in a signature. Its Itanium mangling can encode the
+  qualifier even when the edited lookup finds the same declaration.
+
+### Fixed (WP-4447)
+
+- Use the written scope for qualifier edits in declared template
+  arguments and enum bases. Check relative names in namespace-qualified
+  friend suffixes in both the nominated and lexical scopes.
 
 ### Fixed (WP-4435)
 

@@ -1449,8 +1449,8 @@ int read_double() { return C<int>::double_attr; }
 /// Substitution keys, stage 0 (spec/ast.md §18.14.7): with the table on
 /// and keys off, a parse that instantiates templates, satisfies
 /// constraints and expands an alias template allocates nothing for keys
-/// and reports no memory row. With keys on, the alias contributes one
-/// key without changing the main entries or specialization rows.
+/// and reports no memory row. With keys on, alias and satisfaction keys
+/// contribute rows while preserving the main entries and specialization rows.
 #[test]
 fn keys_off_allocate_nothing_and_keys_on_preserve_unkeyed_dump() {
     let sat = SAT.replace("int run()", "int run_sat()");
@@ -1467,12 +1467,12 @@ fn keys_off_allocate_nothing_and_keys_on_preserve_unkeyed_dump() {
         on.lines().filter(|line| !line.starts_with("keys ") && !line.contains(" key=")).collect();
     assert_eq!(unkeyed, off.lines().collect::<Vec<_>>());
     let row = row.expect("a row with keys on");
-    assert_eq!(row.count, 1);
+    assert_eq!(row.count, 3);
 }
 
 /// [temp.alias]/2, [temp.param]/10 and [temp.constr.atomic]/3.
 /// WP-4479 and WP-4480 preserve the old rows while recording each concrete
-/// alias substitution and marking the defaults and constraints without keys.
+/// alias substitution and marking non-type parameter types without keys.
 #[test]
 fn alias_keys_record_adl_bindings_and_template_rows_report_unkeyed_origins() {
     use kiln_ast::written_refs::{RootTag, SpecUnkeyedKind, SubstKind};
@@ -1527,10 +1527,187 @@ Nttp<n1::A, 0> argument;
         );
     }
     assert!(refs.specs().all(|(_, row)| !row.was_unkeyed(SpecUnkeyedKind::Alias)), "{dump}");
-    for kind in
-        [SpecUnkeyedKind::DefaultArg, SpecUnkeyedKind::Satisfaction, SpecUnkeyedKind::NttpType]
-    {
-        assert!(refs.specs().any(|(_, row)| row.was_unkeyed(kind)), "{kind:?}: {dump}");
+    assert!(refs.specs().all(|(_, row)| !row.was_unkeyed(SpecUnkeyedKind::DefaultArg)), "{dump}");
+    assert!(refs.specs().all(|(_, row)| !row.was_unkeyed(SpecUnkeyedKind::Satisfaction)), "{dump}");
+    assert!(refs.specs().any(|(_, row)| row.was_unkeyed(SpecUnkeyedKind::NttpType)), "{dump}");
+}
+
+/// WP-4481 ([temp.arg.general]/9): ordinary class, variable and alias
+/// templates key each concrete default. A repeat reuses its key, and an
+/// explicit argument, a trivial dependent default and a function template's
+/// default add no keys.
+#[test]
+fn concrete_default_args_keep_distinct_adl_keys() {
+    use kiln_ast::written_refs::{RootTag, SpecUnkeyedKind, SubstKind};
+
+    let src = include_str!("../../../tests/conformance/written_refs/subst-concrete-defaults.cpp");
+    let (ast, _, dump) = parse_written_refs_keys_parity("subst-concrete-defaults.cpp", src);
+    let refs = &ast.written_refs;
+    let keys: Vec<_> = refs.subst_keys().filter(|(_, k)| k.kind == SubstKind::DefaultArg).collect();
+    assert_eq!(keys.len(), 6, "{dump}");
+    for (id, key) in keys {
+        assert_eq!(key.unaccounted(), Some(0), "{dump}");
+        assert_eq!(refs.subst_root(id).len(), 1, "{dump}");
+        assert_eq!(refs.subst_root(id)[0].tag, RootTag::Args, "{dump}");
+    }
+    for (tmpl, arg, ns) in [
+        ("DD", "n1::A", "n1"),
+        ("DD", "n1::D", "n1"),
+        ("DD", "n2::C", "n2"),
+        ("Variable", "n2::C", "n2"),
+        ("Alias", "n1::A", "n1"),
+    ] {
+        assert!(
+            dump.lines().any(|line| {
+                line.contains(&format!("'f' -> {ns}::f"))
+                    && line.contains(&format!(" key=default:{tmpl}@"))
+                    && line.contains(&format!("<{arg}>"))
+            }),
+            "{tmpl}<{arg}>: {dump}"
+        );
+    }
+    assert!(
+        dump.lines().any(|line| line.starts_with("keys  key=default:Value@")
+            && line.contains("<Constant>#1 root[0]=2")),
+        "converted default: {dump}"
+    );
+    assert!(
+        !dump
+            .lines()
+            .any(|line| line.starts_with("keys  key=default:Value@")
+                && line.contains("<NonConstant>")),
+        "conversion failure: {dump}"
+    );
+    assert!(refs.specs().all(|(_, row)| !row.was_unkeyed(SpecUnkeyedKind::DefaultArg)), "{dump}");
+}
+
+/// WP-4483: associated constraints delegate to the same concrete keys
+/// that a direct concept-id uses. Each key preserves its own ADL result.
+#[test]
+fn satisfaction_keys_hold_concrete_bindings_and_outcomes() {
+    use kiln_ast::written_refs::{RootTag, SpecUnkeyedKind, SubstKind, SubstOutcome};
+
+    let src =
+        include_str!("../../../tests/conformance/written_refs/subst-concrete-satisfaction.cpp");
+    let (ast, _, dump) = parse_written_refs_keys_parity("subst-concrete-satisfaction.cpp", src);
+    let refs = &ast.written_refs;
+    for (arg, namespace) in [("n1::A", "n1"), ("n1::D", "n1"), ("n2::C", "n2")] {
+        assert!(
+            dump.lines().any(|line| line.contains(&format!("'f' -> {namespace}::f"))
+                && line.contains(" key=sat:CF@")
+                && line.contains(&format!("<{arg}>"))),
+            "{dump}"
+        );
+        assert!(
+            dump.lines().any(|line| line.starts_with("keys  key=sat:CF@")
+                && line.contains(&format!("<{arg}> rows=2 unaccounted=0"))),
+            "{dump}"
+        );
+    }
+    let mut wrappers = 0;
+    let mut negative = 0;
+    for (id, key) in refs.subst_keys().filter(|(_, key)| key.kind == SubstKind::Satisfaction) {
+        let name = ast.decls.get(key.template).name().as_ident().unwrap();
+        match ast.symbols().as_str(name) {
+            "W" => {
+                wrappers += 1;
+                assert_eq!(key.unaccounted(), Some(0), "{dump}");
+                let &[deleg] = refs.subst_delegations(id) else { panic!("{dump}") };
+                assert_eq!(deleg.kind, SubstKind::Satisfaction);
+                assert!(refs.is_delegation_linked(&ast, deleg));
+            }
+            "Short" => {
+                negative += 1;
+                assert_eq!(key.outcome, SubstOutcome::Unsatisfied);
+                let roots = refs.subst_root(id);
+                assert_eq!(roots.len(), 2, "{dump}");
+                assert_eq!(roots[0].tag, RootTag::Expr);
+                assert_eq!(roots[1].tag, RootTag::NotReached);
+            }
+            "CF" if key.outcome == SubstOutcome::Unsatisfied => {
+                negative += 1;
+                assert_eq!(refs.subst_root(id)[0].tag, RootTag::Expr);
+            }
+            _ => assert_eq!(refs.subst_root(id)[0].tag, RootTag::Expr),
+        }
+    }
+    assert_eq!(wrappers, 3, "{dump}");
+    assert_eq!(negative, 2, "{dump}");
+    assert!(refs.specs().all(|(_, row)| !row.was_unkeyed(SpecUnkeyedKind::Satisfaction)), "{dump}");
+}
+
+/// [temp.alias]/2, WP-4482. The keyed root keeps the alias's own
+/// decltype expression and resolves it with canonical arguments.
+#[test]
+fn alias_key_root_uses_canonical_arguments_and_keeps_pattern_sugar() {
+    use kiln_ast::types::{PrintOptions, TypeView, print_type};
+    use kiln_ast::written_refs::SubstKind;
+
+    for compat in [19, 22] {
+        for arguments in ["R<Sugar> spelled; R<int> plain;", "R<int> plain; R<Sugar> spelled;"] {
+            let src = format!(
+                "typedef int Sugar; int f(int*); \
+                 template<class T> using R = T (*)(decltype(f(static_cast<T*>(nullptr)))); {arguments}"
+            );
+            with_keys_in_compat(&src, compat, |ast, _sm| {
+                let refs = &ast.written_refs;
+                let mut aliases = refs.subst_keys().filter(|(_, k)| k.kind == SubstKind::Alias);
+                let (id, key) = aliases.next().expect("one Alias key");
+                assert!(aliases.next().is_none());
+                assert_eq!(key.unaccounted(), Some(0));
+                let ty_string = |ty| print_type(&ast.types, ast, ty, PrintOptions::default());
+                let replacement = |ty: kiln_ast::QualType| {
+                    let TypeView::Pointer(inner) = ast.types.view(ty.ty()) else {
+                        panic!("a function pointer: {}", ty_string(ty));
+                    };
+                    let raw_function = ast.types.desugar_top(inner);
+                    let proto = ast.types.proto_of(raw_function.ty()).expect("the prototype");
+                    let TypeView::SubstTemplateTypeParm { replacement, .. } =
+                        ast.types.view(proto.ret().ty())
+                    else {
+                        panic!("a substituted return type: {}", ty_string(ty));
+                    };
+                    replacement
+                };
+                let [slot] = refs.subst_root(id) else { panic!("one Alias root slot") };
+                let root = slot.as_type().expect("a Type root");
+                let spelling = ty_string(root);
+                assert!(spelling.contains("decltype"), "the pattern's decltype: {spelling}");
+                assert!(spelling.contains("int"), "compat={compat} {arguments}: {spelling}");
+                assert_eq!(
+                    replacement(root),
+                    kiln_ast::QualType::unqual(kiln_ast::TypeId::INT),
+                    "canonical root argument: compat={compat} {arguments}"
+                );
+
+                let spelled = ast
+                    .decls
+                    .ids()
+                    .find(|&d| {
+                        ast.decls
+                            .get(d)
+                            .name()
+                            .as_ident()
+                            .is_some_and(|name| ast.symbols().as_str(name) == "spelled")
+                    })
+                    .expect("declared variable");
+                let use_ty = ast.decls.get(spelled).ty().unwrap();
+                let TypeView::TemplateSpecialization { underlying: Some(underlying), .. } =
+                    ast.types.view(use_ty.ty())
+                else {
+                    panic!("ordinary alias type: {}", ty_string(use_ty));
+                };
+                assert!(ty_string(use_ty).contains("Sugar"), "the written template argument");
+                assert_eq!(
+                    matches!(
+                        ast.types.view(replacement(underlying).ty()),
+                        TypeView::Typedef { .. }
+                    ),
+                    compat >= 22,
+                    "ordinary alias argument: compat={compat} {arguments}"
+                );
+            });
+        }
     }
 }
 
@@ -1655,12 +1832,25 @@ static_assert(PA<S1>::v == 1);\n";
 /// Parses `src` with the table and the substitution keys on (the source
 /// compiles) and hands the AST and the source manager to `check`.
 fn with_keys(src: &str, check: impl FnOnce(&kiln_ast::Ast, &SourceManager)) {
+    with_keys_in_compat(src, ParseOptions::default().clang_compat, check);
+}
+
+fn with_keys_in_compat(
+    src: &str,
+    clang_compat: u32,
+    check: impl FnOnce(&kiln_ast::Ast, &SourceManager),
+) {
     let sm = SourceManager::new();
     let file = sm.add_virtual("t.cpp", src.to_owned()).expect("location space");
     let interner = Arc::new(Interner::new());
-    let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
-    let opts =
-        ParseOptions { written_refs: true, written_ref_keys: true, ..ParseOptions::default() };
+    let diag = DiagOptions { clang_compat, ..DiagOptions::default() };
+    let engine = DiagEngine::new(&sm, &diag, MemorySink::new());
+    let opts = ParseOptions {
+        written_refs: true,
+        written_ref_keys: true,
+        clang_compat,
+        ..ParseOptions::default()
+    };
     let target = Target::for_arch(Arch::X86_64);
     let tu = parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
     assert_eq!(engine.error_count(), 0, "the source compiles");
@@ -9432,10 +9622,15 @@ Agg use_dep = dep_fn<Agg>(2);
 /// with keys on and keys off.
 #[test]
 fn dependent_designator_keyed_and_keys_parity() {
+    use kiln_ast::written_refs::SubstKind;
+
     let (ast_on, sm_on, dump_on) = parse_written_refs_keys_parity("wp4256.cpp", WP4256_DESIG_SRC);
     let t = &ast_on.written_refs;
     let keys: Vec<_> = t.subst_keys().collect();
-    assert_eq!(keys.len(), 7, "expected 7 PartialMatch keys\n{dump_on}");
+    assert_eq!(keys.iter().filter(|(_, k)| k.kind == SubstKind::PartialMatch).count(), 7);
+    let defaults: Vec<_> = keys.iter().filter(|(_, k)| k.kind == SubstKind::DefaultArg).collect();
+    assert_eq!(defaults.len(), 1, "expected a PReq default key\n{dump_on}");
+    assert_eq!(t.subst_rows(defaults[0].0).len(), 2, "PReq default bindings\n{dump_on}");
     for (kid, k) in &keys {
         assert_eq!(
             k.unaccounted(),

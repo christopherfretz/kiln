@@ -821,6 +821,11 @@ impl Substituter<'_, '_, '_> {
             self.sema.act_on_end_template_param_default(saved);
             let a = a?;
             let _ = self.sema.builder().set_template_default(np, a);
+            if self.sema.records_written_refs() {
+                // The default's written region belongs to the pattern
+                // parameter, including when another declaration supplied it.
+                self.sema.ast.templates.set_instantiated_from(np, p);
+            }
             if let Some(&dl) = self.sema.templ.default_locs.get(&p) {
                 self.sema.templ.default_locs.insert(np, dl);
             }

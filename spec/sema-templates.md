@@ -5410,13 +5410,22 @@ here because the GCC cases reaching them are template tests:
   result leaves it uninitialized) rather than marking it failed.
 
 #### Attributes of a specialization
+When a class specialization instantiates a member function declaration,
+the member takes the effective `availability` attributes of its visible
+redeclarations, including an out-of-line definition (WP-4468).
+`Substituter::member_function_attrs` replays the pattern's redeclaration
+chain and attaches the merged, per-platform attributes to the instantiated
+member. A later out-of-line definition leaves an existing specialization's
+member availability as it was when formed.
+
 A function template specialization copies its pattern's attributes
 (substituting dependent operands), and takes as written every attribute
 of another declaration of the template that it does not already carry
 (`Substituter::function_spec_attrs`, `merges_unsubstituted`; not
 `aligned`, `enable_if`, `diagnose_if`, `visibility`, `mode` or a
-dependent `constructor`/`destructor` priority). For a member template of
-a class template, the cutoff is the instantiation of the class: clang
+dependent `constructor`/`destructor` priority). `availability` uses the
+same effective redeclaration merge as the member declaration. For a member
+template of a class template, the cutoff is the instantiation of the class: clang
 substitutes from the member declaration made then, so only declarations
 created before the instantiated member template contribute (declaration
 ids are allocated in creation order). An attribute written only on an
