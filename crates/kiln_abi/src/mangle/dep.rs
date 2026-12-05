@@ -9,7 +9,7 @@
 
 use super::{Mangler, Structor, Sub};
 use kiln_ast::decl::{DeclFlags, DeclKind};
-use kiln_ast::expr::{BinaryOp, ExprDeps, ExprFlags, ExprKind, TraitKind, UnaryOp};
+use kiln_ast::expr::{BinaryOp, CastKind, ExprDeps, ExprFlags, ExprKind, TraitKind, UnaryOp};
 use kiln_ast::ids::{
     ArgListId, DeclId, ExprId, NnsId, QualType, TemplateNameId, TemplateParamListId,
 };
@@ -766,6 +766,7 @@ impl Mangler<'_, '_> {
             return false;
         }
         let ast = self.ast;
+        let e = if type_only { self.call_arg_as_written(e) } else { e };
         let e = self.skip_transparent(e);
         let n = ast.exprs.get(e);
         if n.kind() == ExprKind::DeclRefExpr {
@@ -799,7 +800,43 @@ impl Mangler<'_, '_> {
         ast.exprs
             .children(e, &ast.lists)
             .into_iter()
+            .filter(|&child| {
+                !type_only || ast.exprs.get(child).kind() != ExprKind::CXXDefaultArgExpr
+            })
             .any(|child| self.dep_base_expr(child, type_only, depth + 1))
+    }
+
+    /// Recover the source operand of conversions performed on a call argument.
+    /// Written constructions and explicit casts keep their own encoding.
+    fn call_arg_as_written(&self, mut e: ExprId) -> ExprId {
+        let ast = self.ast;
+        let ex = &ast.exprs;
+        loop {
+            e = match ex.get(e).kind() {
+                ExprKind::ImplicitCastExpr
+                    if ex.cast_kind(e) == CastKind::UserDefinedConversion =>
+                {
+                    let call = self.skip_implicit(ex.operand(e));
+                    if ex.get(call).kind() == ExprKind::CXXMemberCallExpr {
+                        ex.member_call_object(call)
+                    } else {
+                        return call;
+                    }
+                }
+                ExprKind::ImplicitCastExpr
+                | ExprKind::MaterializeTemporaryExpr
+                | ExprKind::CXXBindTemporaryExpr
+                | ExprKind::ExprWithCleanups
+                | ExprKind::ConstantExpr => ex.operand(e),
+                ExprKind::CXXConstructExpr if !ex.construct_info(e).list => {
+                    let Some(arg) = ast.lists.iter::<ExprId>(ex.construct_args(e)).next() else {
+                        return e;
+                    };
+                    arg
+                }
+                _ => return e,
+            };
+        }
     }
 
     /// Whether `DeclRefExpr` `e` has a qualifier ending at a dependent class
@@ -1268,11 +1305,15 @@ impl Mangler<'_, '_> {
         let mut args: Vec<ExprId> = ast.lists.iter::<ExprId>(ast.exprs.call_args(expr)).collect();
         let callee = ast.exprs.callee(expr);
         let name = self.skip_transparent(callee);
-        let unresolved = ast.exprs.get(expr).has(ExprFlags::DEPENDENT_CALLEE_LOOKUP)
-            && ast.exprs.get(name).kind() == ExprKind::DeclRefExpr
-            && args.iter().any(|&arg| self.dep_base_expr(arg, true, 0));
-        // Clang has not filled the default arguments of a dependent call.
-        if unresolved
+        let dep_base_args = args.iter().any(|&arg| {
+            ast.exprs.get(arg).kind() != ExprKind::CXXDefaultArgExpr
+                && self.dep_base_expr(arg, true, 0)
+        });
+        let unresolved = dep_base_args
+            && ast.exprs.get(expr).has(ExprFlags::DEPENDENT_CALLEE_LOOKUP)
+            && ast.exprs.get(name).kind() == ExprKind::DeclRefExpr;
+        // A dependent call has neither default arguments nor implicit argument conversions.
+        if dep_base_args
             || (ast.exprs.get(name).kind() == ExprKind::DeclRefExpr
                 && self.unresolved_decl_ref(name))
         {
@@ -1289,6 +1330,7 @@ impl Mangler<'_, '_> {
             return false;
         }
         for arg in args {
+            let arg = if dep_base_args { self.call_arg_as_written(arg) } else { arg };
             if !self.expression(arg) {
                 return false;
             }

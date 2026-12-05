@@ -1886,9 +1886,11 @@ clang 19's mangling of C++20 constraints (cxx-abi #24, #47), checked by
   dependent for mangling. Calls preserve whether the original lookup used
   ADL, named an overload set or named a function template. When an argument's
   type becomes dependent, those callees use the unresolved name. A direct
-  qualified singleton stays resolved. Template-ids use the arguments and
-  qualifier as written. Semantic lookup and overload resolution still use
-  the non-dependent bases found by standard lookup.
+  qualified singleton stays resolved. In either case, the call encodes
+  the written arguments, omitting implicit conversions and default
+  arguments. Template-ids use the arguments and qualifier as written.
+  Semantic lookup and overload resolution still use the non-dependent
+  bases found by standard lookup.
 - **Constrained placeholders** `Dk`/`DK <type-constraint>` (`C auto`,
   `C decltype(auto)`); never substitution candidates.
 - **Member-like constrained friends** (a non-template friend with a

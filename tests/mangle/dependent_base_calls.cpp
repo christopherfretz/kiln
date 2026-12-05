@@ -4,19 +4,30 @@ constexpr int fr(int n) { return n; }
 constexpr int ov(int n) { return n; }
 constexpr int ov(long n) { return (int)n; }
 template<class T> constexpr int ft(T n) { return n; }
+struct X { constexpr X(int) {} };
+struct Y {};
+struct Conversion { constexpr operator int() const { return 1; } };
+constexpr int fx(X) { return 1; }
+constexpr int fxr(const X&) { return 1; }
+constexpr int adl(Y, int) { return 1; }
+template<class T> constexpr int adlt(Y, T) { return 1; }
 namespace NS {
 constexpr int fr(int n) { return n; }
 constexpr int ov(int n) { return n; }
 constexpr int ov(long n) { return (int)n; }
+constexpr int wd(int n, int m = 1) { return n + m; }
 }
 template<int k> constexpr int fn() { return k; }
 template<int k> constexpr int vt = k;
 template<int k> struct WI { static constexpr int v = k; };
 struct B {
   static constexpr int k = 1;
+  static constexpr Y y{};
+  static constexpr Conversion cv{};
   static constexpr int sf(int n) { return n; }
   static constexpr int sf(long n) { return (int)n; }
   static constexpr int single(int n) { return n; }
+  static constexpr int sd(int n, int m = 2) { return n + m; }
 };
 template<class T> struct D : B, T {
   template<class U> requires (fr(D::k)>0) static void a() {}
@@ -43,6 +54,15 @@ template<class T> struct D : B, T {
   template<class U> static void q(WI<D::k>) {}
   template<class U> requires ((fr)(D::k)>0) static void p() {}
   template<class U> requires ((::fr)(D::k)>0) static void r() {}
+  template<class U> requires (fx(D::k)>0) static void converting_construct() {}
+  template<class U> requires (fxr(D::k)>0) static void materialized_construct() {}
+  template<class U> requires (adl(D::y, 1)>0) static void adl_copy() {}
+  template<class U> requires (adlt<int>(D::y, 1)>0) static void adl_template_copy() {}
+  template<class U> requires (fr(D::cv)>0) static void conversion() {}
+  template<class U> requires (NS::fr(D::cv)>0) static void qualified_conversion() {}
+  template<class U> requires (NS::wd(D::k)>0) static void qualified_default() {}
+  template<class U> requires (B::sd(D::k)>0) static void base_default() {}
+  template<class U> requires (sd(D::k)>0) static void inherited_default() {}
 };
 struct Empty {};
 #define INSTANTIATE(f) template void D<Empty>::f<int>();
@@ -51,4 +71,8 @@ INSTANTIATE(g) INSTANTIATE(h) INSTANTIATE(i) INSTANTIATE(j) INSTANTIATE(l) INSTA
 INSTANTIATE(def) INSTANTIATE(cast) INSTANTIATE(plus) INSTANTIATE(size) INSTANTIATE(wisize)
 INSTANTIATE(nested) INSTANTIATE(singlesf) INSTANTIATE(inherited_unqualified) INSTANTIATE(inherited_direct)
 INSTANTIATE(p) INSTANTIATE(r)
+INSTANTIATE(converting_construct) INSTANTIATE(materialized_construct)
+INSTANTIATE(adl_copy) INSTANTIATE(adl_template_copy)
+INSTANTIATE(conversion) INSTANTIATE(qualified_conversion)
+INSTANTIATE(qualified_default) INSTANTIATE(base_default) INSTANTIATE(inherited_default)
 template void D<Empty>::q<int>(WI<1>);

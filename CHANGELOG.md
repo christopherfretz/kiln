@@ -14,7 +14,8 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   inherited member through a class with a dependent base. Unqualified
   calls, overload sets and function-template calls use the original lookup
   form when the argument type becomes dependent for mangling. A qualified
-  singleton retains its resolved function name.
+  singleton retains its resolved function name. These calls encode their
+  written arguments without implicit conversions or default arguments.
 
 ### Fixed (WP-4401, WP-4402)
 
