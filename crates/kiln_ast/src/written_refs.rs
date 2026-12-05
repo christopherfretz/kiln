@@ -2269,6 +2269,17 @@ impl RootSlot {
     /// A slot whose substitution failed.
     pub const FAILED: RootSlot = RootSlot { tag: RootTag::Failed, a: 0, b: 0 };
 
+    /// An atom skipped by constraint short-circuiting, with the number of
+    /// its dependent written lookups whose source ranges can be identified.
+    pub fn short_circuited(lookup_count: u32) -> RootSlot {
+        RootSlot { tag: RootTag::NotReached, a: 0, b: lookup_count }
+    }
+
+    /// A census count for a skipped constraint atom, not a completeness exemption.
+    pub fn short_circuited_lookups(&self) -> u32 {
+        if self.tag == RootTag::NotReached { self.b } else { 0 }
+    }
+
     /// A slot holding argument list `l`.
     pub fn args(l: ArgListId) -> RootSlot {
         RootSlot { tag: RootTag::Args, a: l.raw(), b: 0 }
