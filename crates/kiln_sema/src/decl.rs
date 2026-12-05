@@ -41,7 +41,7 @@ use crate::type_diff::DiffArgs as _;
 use crate::vector::VectorAttrPos;
 use crate::{Sema, target};
 use kiln_ast::templates::is_template_kind;
-use kiln_ast::written_refs::{ElaboratedOutcome, ElaboratedUse, RefUdirPath};
+use kiln_ast::written_refs::{ElaboratedOutcome, ElaboratedUse, REF_DEPENDENT, RefUdirPath};
 use kiln_oven::{EvalContext, EvalKind};
 
 /// Result of rebuilding a nested-name-specifier in the current instantiation
@@ -2197,7 +2197,7 @@ impl Sema<'_, '_> {
                     }
                     prev_ref = false;
                 }
-                Chunk::MemberPointer { qual, quals, loc, .. } => {
+                Chunk::MemberPointer { qual, class_loc, class_ref, quals, loc, .. } => {
                     prev_ref = false;
                     let Some(qual) = qual else { fail!() };
                     let Some(class) = self.member_pointer_class(qual) else {
@@ -2227,6 +2227,16 @@ impl Sema<'_, '_> {
                             self.diag(DiagId::sema_mptr_to_void, *loc).arg(self.declarator_name(d));
                         self.emit(msg);
                         fail!();
+                    }
+                    // A member pointer uses its terminal qualifier as a type.
+                    // Substitution records its lookup on that written component.
+                    if self.is_instantiation_dependent_type(class) {
+                        self.note_written_loc(WrittenKey::Type(class.without_quals()), *class_loc);
+                        if let Some(entry) = *class_ref
+                            && self.ast.written_refs.get(entry).flags & REF_DEPENDENT != 0
+                        {
+                            self.note_written_type_node(entry, class, *class_loc);
+                        }
                     }
                     let p = self.ast.types.member_pointer(ty, class.ty());
                     ty = if quals.is_empty() { p } else { self.ast.types.qualify(p, *quals) };
@@ -11826,6 +11836,17 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// A qualified class template redeclaration finds a template in the
+    /// nominated namespace or its inline namespace set ([class.pre]/3,
+    /// [basic.scope.scope]/7). Within a class, use member lookup.
+    fn qualified_class_template_redecl_candidates(&self, q: DeclId, n: Symbol) -> Vec<DeclId> {
+        if matches!(self.kind_of(q), DeclKind::Namespace | DeclKind::TranslationUnit) {
+            self.lookup_in(q, n, LookupKind::All).decls
+        } else {
+            self.lookup_qualified(q, n, LookupKind::All).decls
+        }
+    }
+
     /// The declarations a tag named `n` may refer to or redeclare
     /// ([dcl.type.elab]/2-3); `templ` when it has a template head
     /// ([temp.class]: it redeclares the template's latest pattern).
@@ -11861,11 +11882,8 @@ impl Sema<'_, '_> {
                 .filter(|&d| self.kind_of(d) == DeclKind::ClassTemplate)
                 .filter_map(|d| self.pattern_of(d).map(|p| self.ast.latest(p)))
                 .collect(),
-            // `template<class T> template<class U> struct A<T>::B { ... }`:
-            // the member template's latest pattern ([temp.mem.class]).
             (Some(q), _) if templ => self
-                .lookup_qualified(q, n, LookupKind::All)
-                .decls
+                .qualified_class_template_redecl_candidates(q, n)
                 .into_iter()
                 .filter(|&d| self.kind_of(d) == DeclKind::ClassTemplate)
                 .filter_map(|d| self.pattern_of(d).map(|p| self.ast.latest(p)))
@@ -11984,14 +12002,8 @@ impl Sema<'_, '_> {
         templated: bool,
     ) {
         if use_ == TagUse::Definition {
-            let found = if !templated
-                && matches!(self.kind_of(q), DeclKind::Namespace | DeclKind::TranslationUnit)
-            {
-                self.lookup_in(q, n, LookupKind::All)
-            } else {
-                self.lookup_qualified(q, n, LookupKind::All)
-            };
-            if let Some(&other) = found.decls.first() {
+            let found = self.qualified_class_template_redecl_candidates(q, n);
+            if let Some(&other) = found.first() {
                 let other = self.ast.first(self.pattern_of(other).unwrap_or(other));
                 let msg =
                     self.diag(DiagId::sema_redefinition_different_kind, nloc).arg(sym_str(self, n));

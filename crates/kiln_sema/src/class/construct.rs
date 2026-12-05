@@ -5,9 +5,8 @@
 //! The constructor is chosen by overload resolution among the class's
 //! constructors ([`Sema::select_special`], clang `LookupSpecialMember`).
 
-use kiln_ast::expr::{
-    CastKind, ConstructInfo, ConstructionKind, ExprFlags, ExprKind, ValueCategory,
-};
+use kiln_ast::expr::{CastKind, ConstructInfo, ConstructionKind, ValueCategory};
+use kiln_ast::types::Quals;
 use kiln_ast::{ExprId, QualType};
 use kiln_source::Loc;
 
@@ -486,28 +485,13 @@ impl Sema<'_, '_> {
         self.instantiate_for_init(target, loc);
         let class = self.ast.definition(target)?;
         let class = conv::bases::complete_class(self, class)?;
-        let c = self.construct_special(
-            ty,
-            class,
-            SpecialKind::DefaultCtor,
-            None,
-            ConstructionKind::Complete,
-            loc,
-            InitEntity::Var,
-        );
-        let Some(c) = c else { return Some(self.recover(ty, &[], loc)) };
-        if self.ast.exprs.get(c).kind() != ExprKind::CXXConstructExpr {
-            return Some(c);
-        }
-        let ctor = self.ast.exprs.constructor(c);
-        let zeroing = !self.is_user_provided(ctor);
-        let info = ConstructInfo { zeroing, ..ConstructInfo::COMPLETE };
-        // The default constructor's default arguments, if any.
-        let args: Vec<ExprId> =
-            self.ast.lists.iter::<ExprId>(self.ast.exprs.construct_args(c)).collect();
-        let t =
-            self.builder().temporary_object(ty, ctor, &args, info, ExprFlags::NONE, loc, rparen);
-        let t = self.check_immediate_invocation(t, ctor, None);
-        Some(self.maybe_bind_temporary(t))
+        let k = SpecialKind::DefaultCtor;
+        let sel = self.select_special(class, k, Quals::NONE, Quals::NONE);
+        let call = CtorCall { value_init: true, temp_end: Some(rparen), ..CtorCall::new(&[]) };
+        let sites = ConstructSite::at(loc).sites;
+        let Some(e) = self.use_ctor(sel, ty, class, k, call, loc, InitEntity::Var, sites) else {
+            return Some(self.recover(ty, &[], loc));
+        };
+        Some(self.maybe_bind_temporary(e))
     }
 }

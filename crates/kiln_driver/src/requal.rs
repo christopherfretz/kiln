@@ -4,7 +4,7 @@ use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
 use std::fmt;
 
-use kiln_ast::decl::{DeclFlags, DeclKind};
+use kiln_ast::decl::{DeclFlags, DeclKind, FriendTarget};
 use kiln_ast::exact_map::is_before_in_tu;
 use kiln_ast::lookup::{LookupKind, NsLookupResult};
 use kiln_ast::names::DeclName;
@@ -242,7 +242,7 @@ pub enum RequalReason {
     DeclarativeRow,
     /// The spelling resolves a different name or yields a different found set.
     QualifierUnstable,
-    /// GCC rejects this qualifier on a definition, specialization or instantiation.
+    /// GCC can reject this qualifier or assign a different entity to the declaration.
     GccPortability,
     /// Adding or removing a leading global qualifier changes the token boundary.
     QualifierGlues,
@@ -332,10 +332,11 @@ fn check_spelling(
         }
     }
     if row.role == RefRole::Nns {
-        // A qualifier edit can keep its own binding and still spell a
-        // template directive in a form GCC rejects. Apply the directive's
-        // portability rule using the complete name and the same edit.
-        if matches!(head.role, RefRole::SpecTarget | RefRole::Redecl)
+        // A qualifier edit can keep its own binding while changing how
+        // GCC interprets the declaration. Check the complete name with
+        // the same edit.
+        if (matches!(head.role, RefRole::SpecTarget | RefRole::Redecl)
+            || is_friend_function_template(session.ast, terminal))
             && matches!(
                 check_row_spelling(session, terminal, replaced, target, rooted, true),
                 Err(RequalReason::GccPortability)
@@ -606,7 +607,22 @@ fn declarative_spelling(
     qualifier: &[Symbol],
 ) -> DeclarativeSpelling {
     if row.role == RefRole::Elaborated {
-        return DeclarativeSpelling::Friend;
+        return if is_friend_function_template(ast, id) {
+            DeclarativeSpelling::FriendFunctionTemplate
+        } else {
+            DeclarativeSpelling::Friend
+        };
+    }
+    if row.role == RefRole::Redecl {
+        let template_kind = ast
+            .written_refs
+            .declared(id)
+            .map(|d| ast.decls.get(ast.described_template(d).unwrap_or(d)).kind());
+        return match template_kind {
+            Some(DeclKind::FunctionTemplate) => DeclarativeSpelling::FunctionTemplateRedeclaration,
+            Some(DeclKind::VarTemplate) => DeclarativeSpelling::VariableTemplateRedeclaration,
+            _ => DeclarativeSpelling::Ordinary,
+        };
     }
     if row.role != RefRole::SpecTarget {
         return DeclarativeSpelling::Ordinary;
@@ -635,6 +651,16 @@ fn declarative_spelling(
     }
 }
 
+fn is_friend_function_template(ast: &Ast, id: WrittenRefId) -> bool {
+    ast.written_refs.declared(id).is_some_and(|friend| {
+        ast.decls.get(friend).kind() == DeclKind::Friend
+            && matches!(
+                ast.decls.friend_target(friend),
+                FriendTarget::Decl(target) if ast.decls.get(target).kind() == DeclKind::FunctionTemplate
+            )
+    })
+}
+
 fn check_declarative_ownership(
     ast: &Ast,
     lookup: &NamespaceLookupAt<'_, '_>,
@@ -647,6 +673,15 @@ fn check_declarative_ownership(
     use DeclarativeSpelling::{QualifiedInstantiation, QualifiedSpecialization};
     use RequalReason as R;
     let entity_kind = ast.decls.get(ast.first(ast.strip_shadow(entity))).kind();
+    let ordinary_function_definition = matches!(
+        spelling,
+        DeclarativeSpelling::Ordinary | DeclarativeSpelling::FunctionTemplateRedeclaration
+    ) && definition.is_some_and(is_function_name);
+    let spelling = if ordinary_function_definition {
+        DeclarativeSpelling::OrdinaryFunctionDefinition
+    } else {
+        spelling
+    };
     match lookup
         .declarative_ownership_at(at, enclosing, namespace, entity, kind, spelling)
         .map_err(|_| R::NoEvidence)?
@@ -665,21 +700,24 @@ fn check_declarative_ownership(
     }
     let template_directive =
         matches!(spelling, QualifiedSpecialization { .. } | QualifiedInstantiation);
-    let ordinary_function_definition =
-        spelling == DeclarativeSpelling::Ordinary && definition.is_some_and(is_function_name);
-    if (template_directive || ordinary_function_definition)
-        && let Some(namespace) = namespace
-    {
-        let scope = lookup.edit_namespace(at, enclosing).map_err(|_| R::NoEvidence)?;
-        let local = scope == namespace;
-        if ordinary_function_definition && local
-            || template_directive
-                && gcc_rejects_template_qualification(
-                    entity_kind,
-                    spelling,
-                    definition.is_some_and(is_tag_definition_kind),
-                    local,
-                )
+    if let Some(namespace) = namespace {
+        // GCC rejects qualification on these forms in the entity's own namespace.
+        // Unqualified ownership tests direct membership in the edited view.
+        if (ordinary_function_definition
+            || spelling == DeclarativeSpelling::VariableTemplateRedeclaration)
+            && lookup
+                .owns_at(at, enclosing, None, entity, kind, spelling)
+                .map_err(|_| R::NoEvidence)?
+        {
+            return Err(R::GccPortability);
+        }
+        if template_directive
+            && gcc_rejects_template_qualification(
+                entity_kind,
+                spelling,
+                definition.is_some_and(is_tag_definition_kind),
+                lookup.edit_namespace(at, enclosing).map_err(|_| R::NoEvidence)? == namespace,
+            )
         {
             return Err(R::GccPortability);
         }

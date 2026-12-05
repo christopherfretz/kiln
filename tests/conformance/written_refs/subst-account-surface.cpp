@@ -1,7 +1,7 @@
 // WP-4245 §0, §2.2, D9 (updated by WP-4255, WP-4256): completeness accounts
 // bind designators (`PDesig`) and TTP parameter heads (`PTtp`) with
 // `unaccounted=0`, while failing closed (`unaccounted > 0`) on remaining
-// known sites (member-pointer qualifiers and discarded `if constexpr` branches).
+// known sites (discarded `if constexpr` branches).
 // Macro-spelled arguments also bind with `unaccounted=0` (WP-4456).
 //@ written-refs: subst-account-surface.refs
 //@ args: -fkiln-written-ref-keys
@@ -23,7 +23,7 @@ template <class T> struct PDesig<T, void_t<decltype(Agg{.a = T::k})>> {
   static constexpr int v = 1;
 };
 
-// Member-pointer qualifier: nns 'X' missing row -> unaccounted >= 1.
+// Member-pointer qualifier: nns 'X' keyed row -> unaccounted=0 (WP-4282).
 template <class T, class = void> struct PMemPtr {
   static constexpr int v = 0;
 };

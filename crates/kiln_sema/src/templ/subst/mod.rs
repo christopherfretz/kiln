@@ -197,11 +197,6 @@ pub struct Substituter<'s, 'a, 'sm> {
     /// `template`: a non-template `Q` is clang's "'Q' does not refer to a
     /// template" (WP-1192). Taken by `member_template_named`.
     pub(crate) dtor_template_name: bool,
-    /// The type about to be substituted is a nested-name-specifier's
-    /// `T::template X<args>::` component, where an injected-class-name
-    /// names its template ([class.qual]/2 does not apply to a name
-    /// followed by `::`). Taken by that type.
-    pub(crate) nns_template_id: bool,
     /// The occurrence rule of the declaration whose type is being
     /// substituted (§5.8; [`Substituter::with_written_scope`]).
     pub(crate) written_scope: Option<crate::templ::written::WrittenScope>,
@@ -332,7 +327,6 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             skip_param_abis: false,
             as_callee: false,
             dtor_template_name: false,
-            nns_template_id: false,
             written_scope: None,
             in_partial_head: false,
             written_used: std::cell::RefCell::default(),
@@ -1549,26 +1543,26 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         let v = self.sema.ast.types.nns_view(n);
         let r = match v {
             Nns::Type { prefix, ty, template_kw } => {
-                let prefix = match prefix {
+                let rebuilt_prefix = match prefix {
                     Some(p) => Some(self.nns(p, loc)?),
                     None => None,
                 };
                 // A member class of a pattern (`B<T>::In::`) is diagnosed
                 // at its own component (§5.8).
-                let at = match self.sema.ast.types.view(ty.ty()) {
-                    kiln_ast::types::TypeView::Record(_) => self.written(WrittenKey::Nns(n), loc),
-                    _ => loc,
+                let ty = match self.sema.ast.types.view(ty.ty()) {
+                    kiln_ast::types::TypeView::Record(_) => {
+                        self.ty(ty, self.written(WrittenKey::Nns(n), loc))
+                    }
+                    kiln_ast::types::TypeView::DependentTemplateSpecialization { nns, .. } => {
+                        let shared_prefix = rebuilt_prefix.filter(|_| prefix == Some(nns));
+                        self.nns_template_ty(ty, loc, shared_prefix)
+                    }
+                    _ => self.ty(ty, loc),
                 };
-                self.nns_template_id = matches!(
-                    self.sema.ast.types.view(ty.ty()),
-                    kiln_ast::types::TypeView::DependentTemplateSpecialization { .. }
-                );
-                let ty = self.ty(ty, at);
-                self.nns_template_id = false;
                 let ty = match ty {
                     Ok(t) => t,
                     Err(err) => {
-                        if let Some(p) = prefix {
+                        if let Some(p) = rebuilt_prefix {
                             self.note_failed_nns_prefix(
                                 self.written(WrittenKey::Nns(n), loc),
                                 Some(p),
@@ -1577,7 +1571,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
                         return Err(err);
                     }
                 };
-                Nns::Type { prefix, ty, template_kw }
+                Nns::Type { prefix: rebuilt_prefix, ty, template_kw }
             }
             Nns::Identifier { prefix, name } => {
                 // A member access's leading `name::` (no prefix: found in

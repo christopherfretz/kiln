@@ -350,7 +350,8 @@ impl DeclFlags {
     pub const INVALID: DeclFlags = DeclFlags(1);
     /// Implicitly declared (special members, builtins, injected names).
     pub const IMPLICIT: DeclFlags = DeclFlags(2);
-    /// Odr-used ([basic.def.odr]). Monotone.
+    /// Odr-used ([basic.def.odr]), on the first declaration. Monotone
+    /// (spec/sema.md §5.2).
     pub const USED: DeclFlags = DeclFlags(4);
     /// Referenced (for `-Wunused`). Monotone.
     pub const REFERENCED: DeclFlags = DeclFlags(8);

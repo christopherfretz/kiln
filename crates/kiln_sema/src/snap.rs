@@ -661,7 +661,9 @@ macro_rules! root_impl {
             pub const SNAP_SCHEMA_HASH: u64 = {
                 let mut h = SchemaHash::new("configured root", "Sema")
                     .field::<Ast>("ast")
-                    .root_field("written refs", kiln_ast::written_refs::CARRY_SCHEMA_HASH)
+                    // Earlier snapshots can hold complete partial match accounts
+                    // whose roots still omit the non-type parameter types (WP-4246).
+                    .root_field("written refs with NTTP type roots", kiln_ast::written_refs::CARRY_SCHEMA_HASH)
                     .root_field("oven", kiln_oven::Oven::SNAP_SCHEMA_HASH);
                 $( h = reg_hash(h, stringify!($s), |x| &x.$s); )*
                 $( h = h.skip(stringify!($c), "()"); )*
@@ -678,7 +680,7 @@ macro_rules! root_impl {
                 let mut d = Desc::new("configured root")
                     .hash(Self::SNAP_SCHEMA_HASH)
                     .field::<Ast>("ast")
-                    .field::<kiln_ast::written_refs::WrittenRefsSection>("written refs")
+                    .field::<kiln_ast::written_refs::WrittenRefsSection>("written refs with NTTP type roots")
                     .field::<kiln_oven::Oven>("oven");
                 $( d = reg(d, stringify!($s), |x| &x.$s); )*
                 $( d = d.skip::<()>(stringify!($c)); )*

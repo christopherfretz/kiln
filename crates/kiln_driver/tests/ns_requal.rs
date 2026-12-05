@@ -2492,6 +2492,416 @@ fn qualified_function_definition_distinguishes_explicit_specialization() {
 }
 
 #[test]
+fn qualified_definition_can_name_an_inline_parent() {
+    let src = "namespace N { inline namespace I { void f(); } void N::f() {} }";
+    parse(src, |fe, _, _| {
+        let ast = fe.ast;
+        let session =
+            RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+        let at = src.find("N::f").unwrap();
+        for id in [row(fe, at, RefRole::Nns), row(fe, at + 3, RefRole::Redecl)] {
+            assert_eq!(respell_admissible(&session, id, 0, NsRef::Real(ast.tu), false), Ok(vec![]));
+            assert_eq!(respell_admissible(&session, id, 0, NsRef::Real(ast.tu), true), Ok(vec![]));
+        }
+    });
+}
+
+/// [namespace.memdef], [dcl.meaning]: GCC can take an inline parent's
+/// qualifier on a function template definition as a distinct template.
+#[test]
+fn qualified_function_template_definition_requires_its_own_namespace() {
+    for (src, written, owner, first_parent) in [
+        (
+            "namespace N { inline namespace I { template<class T> int g(T); } \
+             template<class T> int I::g(T) { return 1; } }",
+            "I::",
+            &["N", "I"][..],
+            1,
+        ),
+        (
+            "namespace N { inline namespace I { template<class T> int g(T); } } \
+             template<class T> int ::N::I::g(T) { return 1; }",
+            "::N::I::",
+            &["N", "I"],
+            1,
+        ),
+        (
+            "namespace N::M { inline namespace I { int g(auto); } \
+             int I::g(auto) { return 1; } }",
+            "I::",
+            &["N", "M", "I"],
+            2,
+        ),
+        (
+            "namespace N { inline namespace I { inline namespace J { \
+             template<class T> int g(T); } } template<class T> int I::J::g(T) { return 1; } }",
+            "I::J::",
+            &["N", "I", "J"],
+            1,
+        ),
+    ] {
+        parse(src, |fe, _, _| {
+            let ast = fe.ast;
+            let session =
+                RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+            let start = src.find(&format!("{written}g(")).unwrap();
+            let parts = u8::try_from(written.trim_matches(':').split("::").count()).unwrap();
+            let id = row(fe, start + written.len(), RefRole::Redecl);
+            for n in first_parent..owner.len() {
+                let parent = NsRef::Real(ns(ast, &owner[..n]));
+                for rooted in [false, true] {
+                    assert_eq!(
+                        respell_admissible(&session, id, parts, parent, rooted),
+                        Err(RequalReason::GccPortability),
+                        "{src}, {:?}, rooted={rooted}",
+                        &owner[..n],
+                    );
+                }
+            }
+            assert_eq!(
+                respell_admissible(&session, id, parts, NsRef::Real(ns(ast, owner)), true),
+                Ok(owner.iter().map(|part| ast.symbols().intern(part)).collect()),
+                "{src}",
+            );
+        });
+    }
+}
+
+#[test]
+fn qualified_variable_template_definition_requires_its_own_namespace() {
+    for (src, written, owner, first_parent) in [
+        (
+            "namespace N { inline namespace I { template<class T> extern int vt; } \
+             template<class T> int I::vt = 3; }",
+            "I::",
+            &["N", "I"][..],
+            1,
+        ),
+        (
+            "namespace N { inline namespace I { template<class T> extern int vt; } } \
+             template<class T> int ::N::I::vt = 3;",
+            "::N::I::",
+            &["N", "I"],
+            1,
+        ),
+        (
+            "namespace N::M { inline namespace I { template<class T> extern int vt; } \
+             template<class T> int I::vt; }",
+            "I::",
+            &["N", "M", "I"],
+            2,
+        ),
+        (
+            "namespace N { inline namespace I { inline namespace J { \
+             template<class T> extern int vt; } } template<class T> int I::J::vt = 3; }",
+            "I::J::",
+            &["N", "I", "J"],
+            1,
+        ),
+    ] {
+        parse(src, |fe, _, _| {
+            let ast = fe.ast;
+            let session =
+                RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+            let start = src.find(&format!("{written}vt")).unwrap();
+            let parts = u8::try_from(written.trim_matches(':').split("::").count()).unwrap();
+            let id = row(fe, start + written.len(), RefRole::Redecl);
+            for n in first_parent..owner.len() {
+                let parent = NsRef::Real(ns(ast, &owner[..n]));
+                for rooted in [false, true] {
+                    assert_eq!(
+                        respell_admissible(&session, id, parts, parent, rooted),
+                        Err(RequalReason::GccPortability),
+                        "{src}, {:?}, rooted={rooted}",
+                        &owner[..n],
+                    );
+                }
+            }
+            assert_eq!(
+                respell_admissible(&session, id, parts, NsRef::Real(ns(ast, owner)), true),
+                Ok(owner.iter().map(|part| ast.symbols().intern(part)).collect()),
+                "{src}",
+            );
+        });
+    }
+}
+
+fn check_template_redeclaration(src: &str, name: &str) {
+    parse(src, |fe, _, _| {
+        let ast = fe.ast;
+        let session =
+            RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+        let id = row(fe, src.find(&format!("I::{name}")).unwrap() + 3, RefRole::Redecl);
+        for rooted in [false, true] {
+            assert_eq!(
+                respell_admissible(&session, id, 1, NsRef::Real(ns(ast, &["N"])), rooted),
+                Err(RequalReason::GccPortability),
+                "{src}, rooted={rooted}",
+            );
+            assert_eq!(
+                respell_admissible(&session, id, 1, NsRef::Real(ns(ast, &["N", "I"])), rooted),
+                Ok(["N", "I"].map(|p| ast.symbols().intern(p)).to_vec()),
+                "{src}, rooted={rooted}",
+            );
+        }
+    });
+}
+
+#[test]
+fn variable_template_redeclarations_require_their_own_namespace() {
+    for src in [
+        "namespace N { inline namespace I { template<class T> extern int vt; } \
+         template<class T> extern int I::vt; }",
+        "namespace N { inline namespace I { template<class T> extern const int vt; } \
+         template<class T> extern const int I::vt; \
+         template<class T> constexpr int I::vt = 3; int use() { return N::vt<int>; } }",
+        "namespace N { inline namespace I {} } \
+         namespace N::I { template<class T> extern int vt; } \
+         namespace N { template<class T> extern int I::vt; } \
+         namespace N::I { template<class T> int vt = 3; } \
+         int use() { return N::vt<int>; }",
+    ] {
+        check_template_redeclaration(src, "vt");
+    }
+}
+
+#[test]
+fn function_template_redeclarations_require_their_own_namespace() {
+    check_template_redeclaration(
+        "namespace N { inline namespace I { template<class T> int g(T); } \
+         template<class T> int I::g(T); template<class T> int I::g(T) { return 3; } \
+         int use() { return g(0); } }",
+        "g",
+    );
+}
+
+#[test]
+fn gcc_portability_distinguishes_template_redeclarations() {
+    for (src, site, portable) in [
+        (
+            "namespace N { inline namespace I { extern int v; } \
+             extern int I::v; int I::v = 3; int use() { return v; } }",
+            "I::v;",
+            true,
+        ),
+        (
+            "namespace N { template<class T> int g(T); template<class T> int N::g(T); \
+             template<class T> int g(T) { return 3; } int use() { return g(0); } }",
+            "N::g(T);",
+            true,
+        ),
+        (
+            "namespace N { template<class T> extern int vt; template<class T> extern int N::vt; \
+             template<class T> int vt = 3; int use() { return vt<int>; } }",
+            "N::vt;",
+            false,
+        ),
+    ] {
+        parse(src, |fe, _, _| {
+            let ast = fe.ast;
+            let session =
+                RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+            let id = row(fe, src.find(site).unwrap() + 3, RefRole::Redecl);
+            let expected = if portable {
+                Ok(vec![ast.symbols().intern("N")])
+            } else {
+                Err(RequalReason::GccPortability)
+            };
+            for rooted in [false, true] {
+                assert_eq!(
+                    respell_admissible(&session, id, 1, NsRef::Real(ns(ast, &["N"])), rooted),
+                    expected,
+                    "{src}, rooted={rooted}",
+                );
+            }
+        });
+    }
+}
+
+#[test]
+fn friend_function_template_requires_its_own_namespace() {
+    for (src, written, owner, first_parent) in [
+        (
+            "namespace N { inline namespace I { template<class T> int g(T); \
+             struct C { private: static constexpr int secret = 3; template<class T> friend int g(T); }; \
+             template<class T> int g(T) { return C::secret; } } int f() { return I::g(0); } }",
+            "",
+            &["N", "I"][..],
+            1,
+        ),
+        (
+            "namespace N { inline namespace I { template<class T> int g(T); } } \
+             struct C { private: static constexpr int secret = 3; template<class T> friend int ::N::I::g(T); }; \
+             template<class T> int N::I::g(T) { return C::secret; } int f() { return N::I::g(0); }",
+            "::N::I::",
+            &["N", "I"],
+            1,
+        ),
+        (
+            "namespace N::M { inline namespace I { template<class T> int g(T); } \
+             struct C { private: static constexpr int secret = 3; template<class T> friend int I::g(T); }; \
+             template<class T> int I::g(T) { return C::secret; } int f() { return I::g(0); } }",
+            "I::",
+            &["N", "M", "I"],
+            2,
+        ),
+        (
+            "namespace N { inline namespace I { inline namespace J { template<class T> int g(T); } } \
+             struct C { private: static constexpr int secret = 3; template<class T> friend int I::J::g(T); }; \
+             template<class T> int I::J::g(T) { return C::secret; } int f() { return I::J::g(0); } }",
+            "I::J::",
+            &["N", "I", "J"],
+            1,
+        ),
+    ] {
+        parse(src, |fe, _, _| {
+            let ast = fe.ast;
+            let session =
+                RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+            let id = row(
+                fe,
+                src.find("friend int ").unwrap() + "friend int ".len() + written.len(),
+                RefRole::Elaborated,
+            );
+            let parts = u8::try_from(
+                written.matches("::").count() - usize::from(written.starts_with("::")),
+            )
+            .unwrap();
+            for n in first_parent..owner.len() {
+                let parent = NsRef::Real(ns(ast, &owner[..n]));
+                for rooted in [false, true] {
+                    assert_eq!(
+                        respell_admissible(&session, id, parts, parent, rooted),
+                        Err(RequalReason::GccPortability),
+                        "{src}, {:?}, rooted={rooted}",
+                        &owner[..n],
+                    );
+                }
+            }
+            assert_eq!(
+                respell_admissible(&session, id, parts, NsRef::Real(ns(ast, owner)), true),
+                Ok(owner.iter().map(|part| ast.symbols().intern(part)).collect()),
+                "{src}",
+            );
+        });
+    }
+}
+
+#[test]
+fn non_template_friends_and_friend_specializations_can_name_an_inline_parent() {
+    for src in [
+        "namespace N { inline namespace I { int g(int); } \
+         struct C { private: static constexpr int secret = 3; friend int I::g(int); }; \
+         int I::g(int) { return C::secret; } int f() { return I::g(0); } }",
+        "namespace N { inline namespace I { template<class T> int g(T); } \
+         struct C { private: static constexpr int secret = 3; friend int I::g<int>(int); }; \
+         template<> int I::g<int>(int) { return C::secret; } int f() { return I::g(0); } }",
+    ] {
+        parse(src, |fe, _, _| {
+            let ast = fe.ast;
+            let session =
+                RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+            let id = row(
+                fe,
+                src.find("friend int I::g").unwrap() + "friend int I::".len(),
+                RefRole::Elaborated,
+            );
+            for rooted in [false, true] {
+                assert_eq!(
+                    respell_admissible(&session, id, 1, NsRef::Real(ns(ast, &["N"])), rooted),
+                    Ok(vec![ast.symbols().intern("N")]),
+                    "{src}, rooted={rooted}",
+                );
+            }
+        });
+    }
+}
+
+#[test]
+fn variable_template_directives_at_global_scope_can_name_the_inline_parent() {
+    for directive in [
+        "template<> int ::N::I::vt<int> = 3;",
+        "template<class T> int ::N::I::vt<T*> = 3;",
+        "template int ::N::I::vt<int>;",
+    ] {
+        let src = format!(
+            "namespace N {{ inline namespace I {{ template<class T> int vt = 0; }} }} {directive}"
+        );
+        parse(&src, |fe, _, _| {
+            let ast = fe.ast;
+            let session =
+                RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+            let id = row(fe, src.find("vt<").unwrap(), RefRole::SpecTarget);
+            for rooted in [false, true] {
+                assert_eq!(
+                    respell_admissible(&session, id, 2, NsRef::Real(ns(ast, &["N"])), rooted),
+                    Ok(vec![ast.symbols().intern("N")]),
+                    "{src}, rooted={rooted}",
+                );
+            }
+        });
+    }
+}
+
+#[test]
+fn inline_parent_portability_applies_to_kept_qualifier_rows() {
+    for (src, name, role) in [
+        (
+            "namespace N { inline namespace I { template<class T> extern int vt; } \
+             template<class T> int N::vt = 3; }",
+            "vt",
+            RefRole::Redecl,
+        ),
+        (
+            "namespace N { inline namespace I { template<class T> int g(T); } \
+             struct C { private: static constexpr int secret = 3; template<class T> friend int N::g(T); }; \
+             template<class T> int I::g(T) { return C::secret; } int f() { return I::g(0); } }",
+            "g",
+            RefRole::Elaborated,
+        ),
+    ] {
+        parse(src, |fe, _, _| {
+            let ast = fe.ast;
+            let session =
+                RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+            let offset = src.find(&format!("N::{name}")).unwrap();
+            for id in [row(fe, offset, RefRole::Nns), row(fe, offset + 3, role)] {
+                assert_eq!(
+                    respell_admissible(&session, id, 0, NsRef::Real(ast.tu), false),
+                    Err(RequalReason::GccPortability),
+                    "{src}",
+                );
+            }
+        });
+    }
+}
+
+#[test]
+fn qualified_specialization_definition_in_nested_namespace() {
+    for written in ["", "N::M::", "::N::M::"] {
+        let src = format!(
+            "namespace N::M {{ template<class T> int mf(T); \
+             template<> int {written}mf<long>(long) {{ return 1; }} }}"
+        );
+        parse(&src, |fe, _, _| {
+            let ast = fe.ast;
+            let session =
+                RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+            let target = NsRef::Real(ns(ast, &["N", "M"]));
+            let id = row(fe, src.find("mf<long>").unwrap(), RefRole::SpecTarget);
+            let replaced = if written.is_empty() { 0 } else { 2 };
+            for rooted in [false, true] {
+                assert_eq!(
+                    respell_admissible(&session, id, replaced, target, rooted),
+                    Ok(["N", "M"].map(|name| ast.symbols().intern(name)).to_vec()),
+                    "{written:?}, {rooted}"
+                );
+            }
+        });
+    }
+}
+
+#[test]
 fn using_enum_can_lose_its_qualifier() {
     let src = "namespace N { enum E { a }; using enum N::E; }
 ";

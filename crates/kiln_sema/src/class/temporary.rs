@@ -188,24 +188,38 @@ impl Sema<'_, '_> {
         Some(dtor)
     }
 
-    /// clang `MarkFunctionReferenced` for a use of function `f` at `loc`
-    /// ([basic.def.odr]/7): an implicitly defined (defaulted, not deleted)
-    /// special member is defined now (spec/sema-class.md §4.5), except a
-    /// trivial default constructor (only odr-used) or destructor (not
-    /// even odr-used); then `f` is odr-used.
-    ///
-    /// In a discarded statement `f` is not odr-used ([stmt.if]/2,
-    /// [`Sema::in_discarded_statement`]): only a constexpr `f` is defined
-    /// or instantiated, as constant evaluation may need it (clang's
-    /// `NeededForConstantEvaluation` through
-    /// `isImplicitlyDefinableConstexprFunction`), and `f` is not marked
-    /// used. In a template definition only a constexpr defaulted special
-    /// member is defined, for the same reason.
-    pub(crate) fn mark_function_referenced(&mut self, f: DeclId, loc: Loc) {
+    /// Records the selection of a constructor. Value-initialization
+    /// references a trivial default constructor but performs only
+    /// zero-initialization (clang `SK_ConstructorInitialization`).
+    pub(crate) fn mark_constructor_referenced(&mut self, ctor: DeclId, loc: Loc, zeroing: bool) {
+        if zeroing
+            && self.special_kind_of(ctor) == Some(SpecialKind::DefaultCtor)
+            && self.fn_spec(ctor).is_trivial()
+        {
+            self.note_function_reference(ctor, loc);
+        } else {
+            self.mark_function_referenced(ctor, loc);
+        }
+    }
+
+    fn note_function_reference(&mut self, f: DeclId, loc: Loc) {
         self.ast.decls.set_flags(f, DeclFlags::REFERENCED);
         self.define_cmp_on_use(f, loc);
         self.exc_spec_needed(f, loc);
         self.require_annotations(f, loc);
+    }
+
+    /// clang `MarkFunctionReferenced` for a use of function `f` at `loc`
+    /// ([basic.def.odr]/7): an implicitly defined (defaulted, not deleted)
+    /// special member is defined now (spec/sema-class.md §4.5), except a
+    /// trivial destructor. A default constructor's definition also
+    /// references the selected constructors of its bases and members.
+    ///
+    /// In a template definition or discarded statement a nondependent
+    /// constexpr defaulted special member can be defined and marked used
+    /// for constant evaluation (clang's `NeededForConstantEvaluation`).
+    pub(crate) fn mark_function_referenced(&mut self, f: DeclId, loc: Loc) {
+        self.note_function_reference(f, loc);
         if self.unevaluated > 0 {
             return;
         }
@@ -227,19 +241,21 @@ impl Sema<'_, '_> {
         } else if let Some(kind) = self.special_kind_of(first) {
             let spec = self.ast.decls.function(first).map(|x| x.spec).unwrap_or_default();
             if spec.defaulted() != Defaulted::No && !spec.is_deleted() {
-                // clang 19 odr-uses a trivial default constructor without
-                // defining it, and does not even odr-use a trivial
-                // destructor.
-                match kind {
-                    SpecialKind::Dtor if spec.is_trivial() => return,
-                    SpecialKind::DefaultCtor if spec.is_trivial() => {}
-                    _ => self.define_implicit_special(first, kind, loc),
+                if kind == SpecialKind::Dtor && spec.is_trivial() {
+                    return;
+                }
+                self.define_implicit_special(first, kind, loc);
+                if discarded
+                    && self.ast.definition(first).is_some()
+                    && !self.defer_default_use(f, loc)
+                {
+                    self.mark_used(f);
                 }
             }
         }
         self.define_lambda_conversion(first, loc);
         if discarded {
-            // Instantiated now for constant evaluation, but not used.
+            // A constexpr function may be instantiated for evaluation.
             self.note_used_for_instantiation(f, loc);
             return;
         }
@@ -250,30 +266,27 @@ impl Sema<'_, '_> {
         self.mark_used_at(f, loc);
     }
 
-    /// A use of `f` in a template definition: `f` is not odr-used, but a
-    /// constexpr defaulted special member of a non-dependent class is
-    /// defined, as a constant expression in the template (a `constexpr`
-    /// or `constinit` initializer) is evaluated at its definition (clang's
-    /// `NeededForConstantEvaluation` through
-    /// `isImplicitlyDefinableConstexprFunction`).
+    /// Defines and marks a constexpr defaulted special member of a
+    /// nondependent class at its use in a template. Constant evaluation
+    /// can need it while parsing the pattern (clang's
+    /// `NeededForConstantEvaluation`).
     fn define_constexpr_special_in_template(&mut self, f: DeclId, loc: Loc) {
         let first = self.ast.first(f);
         let Some(kind) = self.special_kind_of(first) else { return };
         let spec = self.ast.decls.function(first).map(|x| x.spec).unwrap_or_default();
-        if spec.defaulted() == Defaulted::No || spec.is_deleted() || !self.declared_constexpr(first)
+        if spec.defaulted() == Defaulted::No
+            || spec.is_deleted()
+            || !self.declared_constexpr(first)
+            || kind == SpecialKind::Dtor && spec.is_trivial()
         {
             return;
         }
-        match kind {
-            SpecialKind::Dtor | SpecialKind::DefaultCtor if spec.is_trivial() => {}
-            // Defined outside the template (as at an instantiation):
-            // in the template's context the members it uses would only
-            // be referenced, never odr-used, and stay undefined when a
-            // later use finds it already defined.
-            _ => {
-                let Some(class) = self.ast.decls.get(first).ctx() else { return };
-                self.in_inst_context(class, |s| s.define_implicit_special(first, kind, loc));
-            }
+        // Define outside the template so calls to the special member's
+        // own subobject constructors and destructors are treated as uses.
+        let Some(class) = self.ast.decls.get(first).ctx() else { return };
+        self.in_inst_context(class, |s| s.define_implicit_special(first, kind, loc));
+        if self.ast.definition(first).is_some() && !self.defer_default_use(f, loc) {
+            self.mark_used(f);
         }
     }
 

@@ -1904,6 +1904,80 @@ namespace N { namespace Y { struct X {}; } template<class T, class U> constexpr 
 namespace N { template<class T> int f(T); template<> int /* qualifier */ f<int>(int) { return 1; } }
 // case lengthen/specialization-definition stable - N::
 namespace N { template<class T> int f(T); template<> int /* qualifier */ f<int>(int) { return 1; } }
+// case root/nested-specialization-definition stable - ::N::M::
+namespace N::M { template<class T> int mf(T); template<> int /* qualifier */ mf<long>(long) { return 1; } }
+// case lengthen/nested-specialization-definition stable - N::M::
+namespace N::M { template<class T> int mf(T); template<> int /* qualifier */ mf<long>(long) { return 1; } }
+// case root/inline-member-definition stable N:: ::N::
+namespace N { inline namespace I { void f(); } void /* qualifier */ N::f() {} }
+// case lengthen/inline-member-definition stable N:: N::I::
+namespace N { inline namespace I { void f(); } void /* qualifier */ N::f() {} }
+// case inline-template/parent gcc16 I:: N::
+namespace N { inline namespace I { template<class T> int g(T); } template<class T> int /* qualifier */ I::g(T) { return 1; } int use() { return g(0); } }
+// case inline-template/rooted-parent gcc16 I:: ::N::
+namespace N { inline namespace I { template<class T> int g(T); } template<class T> int /* qualifier */ I::g(T) { return 1; } int use() { return g(0); } }
+// case inline-template/global-instantiation gcc16 N::I:: N::
+namespace N { inline namespace I { template<class T> int g(T); } } template<class T> int /* qualifier */ N::I::g(T) { return 1; } template int N::I::g<int>(int);
+// case inline-template/global-call gcc16 ::N::I:: ::N::
+namespace N { inline namespace I { template<class T> int g(T); } } template<class T> int /* qualifier */ ::N::I::g(T) { return 1; } int use() { return N::I::g(0); }
+// case inline-template/abbreviated gcc16 I:: N::
+namespace N { inline namespace I { int g(auto); } int /* qualifier */ I::g(auto) { return 1; } int use() { return g(0); } }
+// case inline-template/nested-opening gcc16 I:: ::N::M::
+namespace N::M { inline namespace I { template<class T> int g(T); } template<class T> int /* qualifier */ I::g(T) { return 1; } int use() { return g(0); } }
+// case inline-template/two-inline-levels gcc16 I::J:: ::N::I::
+namespace N { inline namespace I { inline namespace J { template<class T> int g(T); } } template<class T> int /* qualifier */ I::J::g(T) { return 1; } int use() { return g(0); } }
+// case inline-template/rooted-owner stable I:: ::N::I::
+namespace N { inline namespace I { template<class T> int g(T); } template<class T> int /* qualifier */ I::g(T) { return 1; } int use() { return g(0); } }
+// case inline-variable-template/parent gcc16 I:: N::
+namespace N { inline namespace I { template<class T> extern int vt; } template<class T> int /* qualifier */ I::vt = 3; int use() { return I::vt<int>; } }
+// case inline-variable-template/global-definition stable ::N::I:: ::N::
+namespace N { inline namespace I { template<class T> extern int vt; } } template<class T> int /* qualifier */ ::N::I::vt = 3; int use() { return N::I::vt<int>; }
+// case inline-variable-template/nested-opening gcc16 I:: ::N::M::
+namespace N::M { inline namespace I { template<class T> extern int vt; } template<class T> int /* qualifier */ I::vt; int use() { return I::vt<int>; } }
+// case inline-variable-template/two-inline-levels gcc16 I::J:: ::N::I::
+namespace N { inline namespace I { inline namespace J { template<class T> extern int vt; } } template<class T> int /* qualifier */ I::J::vt = 3; int use() { return N::vt<int>; } }
+// case inline-variable-template/outer-inline-parent gcc16 I::J:: ::N::
+namespace N { inline namespace I { inline namespace J { template<class T> extern int vt; } } template<class T> int /* qualifier */ I::J::vt = 3; int use() { return N::vt<int>; } }
+// case inline-variable-template/rooted-owner stable I:: ::N::I::
+namespace N { inline namespace I { template<class T> extern int vt; } template<class T> int /* qualifier */ I::vt = 3; int use() { return I::vt<int>; } }
+// case inline-variable-template/own-namespace gcc16 - ::N::I::
+namespace N { inline namespace I { template<class T> extern int vt; template<class T> int /* qualifier */ vt; } int use() { return I::vt<int>; } }
+// case inline-template-redeclaration/extern-variable gcc16 I:: N::
+namespace N { inline namespace I { template<class T> extern int vt; } template<class T> extern int /* qualifier */ I::vt; }
+// case inline-template-redeclaration/extern-const-before-definition gcc16 I:: ::N::
+namespace N { inline namespace I { template<class T> extern const int vt; } template<class T> extern const int /* qualifier */ I::vt; template<class T> constexpr int I::vt = 3; int use() { return N::vt<int>; } }
+// case inline-template-redeclaration/extern-reopened-inline gcc16 I:: ::N::
+namespace N { inline namespace I {} } namespace N::I { template<class T> extern int vt; } namespace N { template<class T> extern int /* qualifier */ I::vt; } namespace N::I { template<class T> int vt = 3; } int use() { return N::vt<int>; }
+// case inline-template-redeclaration/function gcc16 I:: N::
+namespace N { inline namespace I { template<class T> int g(T); } template<class T> int /* qualifier */ I::g(T); template<class T> int I::g(T) { return 3; } int use() { return g(0); } }
+// case inline-template-redeclaration/function-rooted-parent gcc16 I:: ::N::
+namespace N { inline namespace I { template<class T> int g(T); } template<class T> int /* qualifier */ I::g(T); template<class T> int I::g(T) { return 3; } int use() { return g(0); } }
+// case inline-template-redeclaration/non-template-extern stable I:: ::N::
+namespace N { inline namespace I { extern int v; } extern int /* qualifier */ I::v; int I::v = 3; int use() { return v; } }
+// case inline-template-redeclaration/function-own-namespace stable N:: ::N::
+namespace N { template<class T> int g(T); template<class T> int /* qualifier */ N::g(T); template<class T> int g(T) { return 3; } int use() { return g(0); } }
+// case inline-template-redeclaration/extern-own-namespace gcc16 - ::N::
+namespace N { template<class T> extern int vt; template<class T> extern int /* qualifier */ vt; }
+// case inline-variable-specialization/global-parent stable ::N::I:: ::N::
+namespace N { inline namespace I { template<class T> int vt = 0; } } template<> int /* qualifier */ ::N::I::vt<int> = 3; int use() { return N::I::vt<int>; }
+// case inline-variable-partial/global-parent stable ::N::I:: ::N::
+namespace N { inline namespace I { template<class T> int vt = 0; } } template<class T> int /* qualifier */ ::N::I::vt<T*> = 3; int use() { return N::I::vt<int*>; }
+// case inline-friend-template/parent gcc16 I:: N::
+namespace N { inline namespace I { template<class T> int g(T); } struct C { private: static constexpr int secret = 3; template<class T> friend int /* qualifier */ I::g(T); }; template<class T> int I::g(T) { return C::secret; } int use() { return I::g(0); } }
+// case inline-friend-template/unqualified gcc16 - ::N::
+namespace N { inline namespace I { template<class T> int g(T); struct C { private: static constexpr int secret = 3; template<class T> friend int /* qualifier */ g(T); }; template<class T> int g(T) { return C::secret; } } int use() { return I::g(0); } }
+// case inline-friend-template/global gcc16 ::N::I:: ::N::
+namespace N { inline namespace I { template<class T> int g(T); } } struct C { private: static constexpr int secret = 3; template<class T> friend int /* qualifier */ ::N::I::g(T); }; template<class T> int N::I::g(T) { return C::secret; } int use() { return N::I::g(0); }
+// case inline-friend-template/nested-opening gcc16 I:: ::N::M::
+namespace N::M { inline namespace I { template<class T> int g(T); } struct C { private: static constexpr int secret = 3; template<class T> friend int /* qualifier */ I::g(T); }; template<class T> int I::g(T) { return C::secret; } int use() { return I::g(0); } }
+// case inline-friend-template/two-inline-levels gcc16 I::J:: ::N::I::
+namespace N { inline namespace I { inline namespace J { template<class T> int g(T); } } struct C { private: static constexpr int secret = 3; template<class T> friend int /* qualifier */ I::J::g(T); }; template<class T> int I::J::g(T) { return C::secret; } int use() { return I::J::g(0); } }
+// case inline-friend-template/rooted-owner stable I:: ::N::I::
+namespace N { inline namespace I { template<class T> int g(T); } struct C { private: static constexpr int secret = 3; template<class T> friend int /* qualifier */ I::g(T); }; template<class T> int I::g(T) { return C::secret; } int use() { return I::g(0); } }
+// case inline-non-template-friend/parent stable I:: ::N::
+namespace N { inline namespace I { int g(int); } struct C { private: static constexpr int secret = 3; friend int /* qualifier */ I::g(int); }; int I::g(int) { return C::secret; } int use() { return I::g(0); } }
+// case inline-friend-specialization/parent stable I:: ::N::
+namespace N { inline namespace I { template<class T> int g(T); } struct C { private: static constexpr int secret = 3; friend int /* qualifier */ I::g<int>(int); }; template<> int I::g<int>(int) { return C::secret; } int use() { return I::g(0); } }
 // case root/plain-definition gcc16 - ::N::
 namespace N { int f(int); int /* qualifier */ f(int) { return 1; } }
 // case remove/using-enum stable N:: -

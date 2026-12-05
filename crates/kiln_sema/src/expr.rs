@@ -948,10 +948,14 @@ impl Sema<'_, '_> {
                 let _ = self.ast.exprs.set_non_odr_use(r, NonOdrUse::Constant);
                 continue;
             }
-            self.mark_used(d);
             let at = self.eloc(r);
-            self.module_note_odr_use(d, at);
-            self.note_undefined_use(d, at);
+            if !self.in_discarded_statement() {
+                if !self.defer_default_use(d, at) {
+                    self.mark_used(d);
+                }
+                self.module_note_odr_use(d, at);
+                self.note_undefined_use(d, at);
+            }
             self.capture_odr_use(d, at);
             if self.ast.exprs.get(r).has(ExprFlags::REFERS_TO_ENCLOSING)
                 && !self.capture_reads_variable
@@ -1176,7 +1180,7 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// The `DeclRefExpr`s among the potential results of `e`
+    /// The declaration and static member references among the potential results of `e`
     /// ([basic.def.odr]/3; clang `rebuildPotentialResultsAsNonOdrUsed`):
     /// an id-expression; through the array operand of a subscript, the
     /// object expression of a `.` naming a non-static data member (`->`
@@ -1206,6 +1210,7 @@ impl Sema<'_, '_> {
                 BinaryOp::PtrMemD => self.potential_results(x.operands(e)[0], out),
                 _ => {}
             },
+            ExprKind::MemberExpr if self.kind_of(x.decl(e)) == DeclKind::Var => out.push(e),
             ExprKind::MemberExpr
                 if !n.has(ExprFlags::ARROW)
                     && self.ast.decls.get(x.decl(e)).kind() == DeclKind::Field =>
@@ -1399,9 +1404,19 @@ impl Sema<'_, '_> {
     /// [`Sema::mark_used`] for a use at `loc`: a member function of a
     /// class template specialization is instantiated ([temp.inst]/5).
     pub(crate) fn mark_used_at(&mut self, d: DeclId, loc: Loc) {
-        self.mark_used(d);
+        if self.unevaluated > 0 || self.in_discarded_statement() {
+            return;
+        }
+        let in_template = self.in_template();
+        if !in_template && !self.defer_default_use(d, loc) {
+            self.mark_used(d);
+        }
+        // An evaluated reflection can need a concrete function's definition
+        // while the enclosing template pattern is being parsed.
         self.note_used_for_instantiation(d, loc);
-        self.note_undefined_use(d, loc);
+        if !in_template {
+            self.note_undefined_use(d, loc);
+        }
     }
 
     /// Converts `e` to `ty` as in `ctx`, diagnosing failure (the result
@@ -3086,11 +3101,8 @@ impl Sema<'_, '_> {
         // before `MarkDeclRefReferenced` instantiates its definition: a
         // reference whose initializer this naming instantiates stays an
         // odr-use (`ref_odr_at_build`).
-        let ref_init_missing = n.kind() == DeclKind::Var
-            && self.unevaluated == 0
-            && !self.in_template()
-            && self.ast.types.is_reference(declared)
-            && !self.var_has_init(d);
+        let ref_init_missing =
+            n.kind() == DeclKind::Var && self.odr_ref_initializer_missing(d, declared);
         if n.kind() == DeclKind::Var {
             self.note_var_referenced(d, loc);
         } else {
@@ -3176,10 +3188,7 @@ impl Sema<'_, '_> {
                     self.note_immediate_ref(e, d);
                 }
                 DeclKind::Var | DeclKind::ParmVar => {
-                    if ref_init_missing && self.var_has_init(d) {
-                        self.ref_odr_at_build.insert(e);
-                    }
-                    self.pending_odr.push(e);
+                    self.queue_var_odr_use(e, d, ref_init_missing);
                 }
                 _ => {}
             }
@@ -3201,6 +3210,24 @@ impl Sema<'_, '_> {
             self.note_consteval_only_ref(e, d);
         }
         e
+    }
+
+    /// Whether the next evaluated reference can instantiate the
+    /// initializer of reference variable `d`.
+    pub(crate) fn odr_ref_initializer_missing(&self, d: DeclId, ty: QualType) -> bool {
+        self.unevaluated == 0
+            && !self.in_template()
+            && self.ast.types.is_reference(ty)
+            && !self.var_has_init(d)
+    }
+
+    /// Queues the use of a variable or static data member for the end of
+    /// its full-expression, after instantiating the initializer if needed.
+    pub(crate) fn queue_var_odr_use(&mut self, e: ExprId, d: DeclId, ref_init_missing: bool) {
+        if ref_init_missing && self.var_has_init(d) {
+            self.ref_odr_at_build.insert(e);
+        }
+        self.pending_odr.push(e);
     }
 
     /// The text of a narrow string literal.

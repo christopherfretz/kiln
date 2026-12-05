@@ -242,6 +242,7 @@ pub fn with_eval_session<R>(
         command_line,
         &crate::env::Environment::process(),
         &kiln_source::WorkDir::process(),
+        false,
     );
     args.action = Action::SyntaxOnly;
     args.host_call_test_handler = false;

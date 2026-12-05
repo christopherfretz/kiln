@@ -16,6 +16,7 @@ use kiln_ast::types::{
     ArgView, ExcSpec, ExprOperand, Nns, NoexceptValue, Quals, TemplateArg, TemplateName, TypeFlags,
     TypeOfOperand, TypeView,
 };
+use kiln_ast::written_refs::RootSlot;
 use kiln_diag::DiagId;
 use kiln_source::Loc;
 
@@ -204,12 +205,18 @@ impl Sema<'_, '_> {
             // (WP-4255).
             let ttp_ok = self
                 .check_deduced_template_template_args(partial, list.depth, &params, &d.args, poi);
+            let mut nttp_roots = Vec::new();
+            let roots = key.filter(|&k| self.key_scope_records(k)).map(|_| &mut nttp_roots);
             let nttp_ok = ttp_ok
-                && self
-                    .check_deduced_partial_nttp_types(partial, list.depth, &params, &d.args, poi);
-            (nttp_ok
-                && self.partial_args_match(&p, list.depth, deduced, canonical, false, poi, key))
-            .then_some(deduced)
+                && self.check_deduced_partial_nttp_types(
+                    partial, list.depth, &params, &d.args, poi, roots,
+                );
+            let matched = nttp_ok
+                && self.partial_args_match(&p, list.depth, deduced, canonical, false, poi, key);
+            if matched && let Some(k) = key {
+                self.key_scope_append_root(k, &nttp_roots);
+            }
+            matched.then_some(deduced)
         } else {
             None
         };
@@ -303,7 +310,7 @@ impl Sema<'_, '_> {
     /// (`value_fits_param_type`). Runs inside the `PartialMatch` key scope so
     /// resolved dependent names in the head (e.g. `void_t<typename T::X> *`)
     /// record keyed written-reference rows through the ordinary substitution
-    /// path.
+    /// path. Records the substituted type before parameter adjustment.
     fn check_deduced_partial_nttp_types(
         &mut self,
         partial: DeclId,
@@ -311,12 +318,16 @@ impl Sema<'_, '_> {
         params: &[DeclId],
         deduced: &[TemplateArg],
         poi: Loc,
+        mut roots: Option<&mut Vec<RootSlot>>,
     ) -> bool {
         use crate::templ::pack::{Expansion, type_pattern};
 
         for (j, (&pd, &a)) in params.iter().zip(deduced).enumerate() {
             if self.kind_of(pd) != DeclKind::NonTypeTemplateParm {
                 continue;
+            }
+            if let Some(roots) = &mut roots {
+                roots.push(RootSlot::NOT_REACHED);
             }
             let Some(pty) = self.ast.decls.get(pd).ty() else { continue };
             if !self.is_instantiation_dependent_type(pty) {
@@ -359,6 +370,12 @@ impl Sema<'_, '_> {
                         if elem_tys.len() != es.len() {
                             return false;
                         }
+                        if let Some(roots) = &mut roots
+                            && !elem_tys.is_empty()
+                        {
+                            roots.pop();
+                            roots.extend(elem_tys.iter().copied().map(RootSlot::ty));
+                        }
                         for (et, ea) in elem_tys.into_iter().zip(es) {
                             let et = self.adjust_nttp_type(et);
                             if !self.value_fits_param_type(et, ea) {
@@ -389,6 +406,9 @@ impl Sema<'_, '_> {
                 sub.with_written_scope(scope, |sub| sub.ty(pty, poi))
             });
             let Ok(subst_ty) = subst_ty else { return false };
+            if let Some(roots) = &mut roots {
+                *roots.last_mut().expect("slot for the current NTTP") = RootSlot::ty(subst_ty);
+            }
             let subst_ty = self.adjust_nttp_type(subst_ty);
             if !self.value_fits_param_type(subst_ty, a) {
                 return false;
@@ -523,7 +543,7 @@ impl Sema<'_, '_> {
     /// ([temp.deduct.partial]/12) and are compared without conversion,
     /// and no key scope records (spec/ast.md §18.14.3). `key` is the
     /// match's key scope: when it records, the substituted written
-    /// arguments are its root, one slot per written argument
+    /// arguments begin its root, one slot per written argument
     /// (§18.14.10).
     #[allow(clippy::too_many_arguments, reason = "the match's state")]
     fn partial_args_match(
@@ -650,11 +670,9 @@ impl Sema<'_, '_> {
         // expansion's elements in order; a bare non-type parameter's
         // deduced value.
         if let Some(k) = key {
-            let slots: Vec<kiln_ast::written_refs::RootSlot> = bounds
+            let slots: Vec<RootSlot> = bounds
                 .iter()
-                .map(|&(lo, hi)| {
-                    kiln_ast::written_refs::RootSlot::args(self.ast.types.arg_list(&out[lo..hi]))
-                })
+                .map(|&(lo, hi)| RootSlot::args(self.ast.types.arg_list(&out[lo..hi])))
                 .collect();
             self.key_scope_set_root(k, &slots);
         }

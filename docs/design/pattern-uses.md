@@ -1,6 +1,8 @@
 # Dependent uses that no instantiation resolves (WP-4518, WP-4520)
 
-Status: design, no code. WP-4518 is settled by this document (USED stays instantiation-only); the "pattern uses" report (section 2 onward) is deferred as WP-4520.
+Status: design, no code. WP-4518 is settled by this document. Dependent uses
+set `USED` after instantiation. The "pattern uses" report (section 2 onward)
+is deferred as WP-4520.
 Probes: 49 member rows checked with clang++-19 and clang++-22 `-Xclang -ast-dump` against kiln `-fdump-ast`; all three agree on every row.
 
 ## 1. Semantics
@@ -28,11 +30,12 @@ produces no code and no undefined symbol.
 | instantiated body (call, explicit instantiation definition, virtual member via the vtable, generic lambda that is called, local class of an instantiated function, default member initializer used by aggregate init, `auto` return type deduced inside `decltype`) | `used` |
 | non-template inline function never called | `used` |
 | inline member of an `extern template` class, called | `used` (clang instantiates the inline body) |
-| out-of-class member of an `extern template` class, called | none (the explicit instantiation definition's TU has it) |
+| out-of-class member of an `extern template` class, called | `used` on the member's declaration. Uses solely in its body belong to the TU with the explicit instantiation definition. |
 
-Two consequences. `REFERENCED` is not a usable over-approximation: the
-candidate-set row leaves no bit. And `USED` is exactly "some function body or
-initializer that this TU defines or instantiates names it".
+The candidate-set row leaves no `REFERENCED` bit, so that bit cannot
+cover all possible dependent uses. The full `USED` contract in
+spec/sema.md §5.2 also covers concrete uses needed for constant
+evaluation, including non-dependent constexpr defaulted special members.
 
 **What downstream refactoring tooling needs.** Its question is a link
 question. Two readings:
@@ -59,10 +62,9 @@ with the explicit instantiation definition.
 
 ## 2. Recommendation
 
-**Keep `USED` strictly instantiation-only and clang-identical. Add a separate,
-opt-in, explicitly over-approximate report: *pattern uses*.** WP-4516 states:
-"a use in a template pattern sets `USED` only through an instantiation in this
-TU; for uses no instantiation resolves see pattern uses".
+**Keep dependent `USED` marking tied to instantiation and matched to clang.
+Add a separate, opt-in, explicitly over-approximate report: *pattern uses*.**
+The report covers dependent names that no instantiation resolves.
 
 ### Data shape
 

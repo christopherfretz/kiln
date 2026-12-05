@@ -44,7 +44,7 @@ impl Sema<'_, '_> {
             && self.ast.decls.function(d).is_some()
         {
             self.mark_function_referenced(d, loc);
-        } else if kind == ExprKind::DeclRefExpr && self.ast.decls.get(d).kind() == DeclKind::Var {
+        } else if self.ast.decls.get(d).kind() == DeclKind::Var {
             // A variable named in the pattern is odr-used by
             // the instantiation, decided at its full-expression
             // as for a fresh reference ([basic.def.odr]/5).
@@ -144,9 +144,12 @@ impl Sema<'_, '_> {
                     }
                     self.reference_shared_name(x, kind, loc, &mut stack);
                 }
-                ExprKind::CXXConstructExpr
-                | ExprKind::CXXTemporaryObjectExpr
-                | ExprKind::CXXInheritedCtorInitExpr => {
+                ExprKind::CXXConstructExpr | ExprKind::CXXTemporaryObjectExpr => {
+                    let c = self.ast.exprs.constructor(x);
+                    let zeroing = self.ast.exprs.construct_info(x).zeroing;
+                    self.mark_constructor_referenced(c, loc, zeroing);
+                }
+                ExprKind::CXXInheritedCtorInitExpr => {
                     let c = self.ast.exprs.constructor(x);
                     self.mark_function_referenced(c, loc);
                 }
@@ -154,13 +157,7 @@ impl Sema<'_, '_> {
                     let d = self.ast.exprs.bound_destructor(x);
                     self.mark_function_referenced(d, loc);
                 }
-                ExprKind::CXXNewExpr => {
-                    let n = self.ast.exprs.new_extra(x);
-                    let ops = [n.operator_new, n.operator_delete];
-                    for f in ops.into_iter().flatten() {
-                        self.mark_function_referenced(f, loc);
-                    }
-                }
+                ExprKind::CXXNewExpr => self.mark_new_referenced(x, loc),
                 ExprKind::UnaryOperator if rewarn => derefs.push(x),
                 // A failed immediate invocation is reported again.
                 ExprKind::ConstantExpr => {

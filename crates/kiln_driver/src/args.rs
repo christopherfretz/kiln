@@ -618,6 +618,15 @@ pub enum ArgError {
     /// An option whose value kiln does not support: `(option, value)`
     /// ("unsupported argument '{v}' to option '{opt}'"; `--driver-mode=`).
     UnsupportedValue(String, String),
+    /// The Clang MSVC-compatible driver mode was selected.
+    ClangClMode {
+        /// The command line selected the mode explicitly.
+        explicit: bool,
+    },
+    /// The command may read a response file with Windows quoting.
+    WindowsResponseFiles,
+    /// An option that changes Clang's configuration files or search path.
+    ClangConfigOption(String),
     /// An option the target does not support: `(option, triple)`
     /// ("unsupported option '{opt}' for target '{triple}'").
     UnsupportedForTarget(String, String),
@@ -759,6 +768,10 @@ pub struct Args {
     pub clang_no_canonical_prefixes: bool,
     /// Clang's driver mode option from the original, unspliced command.
     pub clang_driver_mode_option: Option<crate::compiler_identity::ClangDriverModeOption>,
+    /// The directory the command was launched in, before `-working-directory`.
+    pub command_directory: kiln_source::WorkDir,
+    /// Driver options that select Clang's configuration files.
+    pub clang_config: crate::clang_config::ConfigOptions,
     /// The program name driver diagnostics carry (`kiln`, `kiln++`).
     pub program: String,
     /// The driver mode: the program name's, else the last
@@ -787,6 +800,9 @@ pub struct Args {
     /// every analysed function body, in clang's `debug.DumpCFG` layout
     /// (spec/sema.md §7.5.1).
     pub dump_cfg: bool,
+    /// `-fkiln-dump-used-but-undefined`: report used entities without
+    /// definitions in this translation unit (spec/driver.md, WP-4517).
+    pub dump_used_but_undefined: bool,
     /// `-fkiln-dump-written-refs` (`-fsyntax-only` and codegen): record the
     /// written-reference table and print it (spec/ast.md §18.6).
     pub dump_written_refs: bool,
@@ -1637,8 +1653,7 @@ impl Args {
         Self::parse_as_impl(argv0, argv, false)
     }
 
-    /// Like [`Self::parse_as`] for words already expanded by the caller, or
-    /// supplied literally by an entry point that does not read response files.
+    /// Like [`Self::parse_as`] for words already expanded by the caller.
     /// A surviving `@word` is a literal argument.
     pub fn parse_expanded_as(argv0: &str, argv: &[String]) -> Args {
         Self::parse_as_impl(argv0, argv, true)
@@ -1647,7 +1662,12 @@ impl Args {
     #[allow(clippy::too_many_lines, reason = "one pass over argv, in clang's order")]
     fn parse_as_impl(argv0: &str, argv: &[String], response_files_expanded: bool) -> Args {
         let unexpanded_response_file =
-            !response_files_expanded && argv.iter().any(|arg| arg.starts_with('@'));
+            !response_files_expanded && crate::rsp::has_response_file(argv);
+        let clang_cl_error =
+            crate::rsp::clang_cl_mode(argv0, argv).then(|| ArgError::ClangClMode {
+                explicit: crate::compiler_identity::raw_driver_mode(argv) == Some("cl"),
+            });
+        let windows_response = unexpanded_response_file && crate::rsp::windows_quoting(argv0, argv);
         let clang_install_dir_option = crate::compiler_identity::ClangInstallDirOption::from_args(
             argv,
             unexpanded_response_file,
@@ -1661,7 +1681,9 @@ impl Args {
             .rev()
             .find(|arg| matches!(arg.as_str(), "-canonical-prefixes" | "-no-canonical-prefixes"))
             .is_some_and(|arg| arg == "-no-canonical-prefixes");
-        let spliced = crate::codegen_flags::splice_preprocessor_args(argv);
+        let clang_config = crate::clang_config::ConfigOptions::from_driver_argv(argv);
+        let (spliced, forwarded) =
+            crate::codegen_flags::splice_preprocessor_args_with_origins(argv);
         let argv = spliced.as_slice();
         let mut a = Args {
             argv: argv.to_vec(),
@@ -1669,11 +1691,20 @@ impl Args {
             clang_install_dir_option,
             clang_no_canonical_prefixes,
             clang_driver_mode_option,
+            clang_config,
             program: program_basename(argv0).to_owned(),
             mode: DriverMode::from_program_name(argv0),
             predef: PredefArgs { clang_compat: DEFAULT_CLANG_COMPAT, ..PredefArgs::default() },
             ..Args::default()
         };
+        if let Some(error) = clang_cl_error {
+            a.errors.push(error);
+        } else if windows_response {
+            a.errors.push(ArgError::WindowsResponseFiles);
+        }
+        if clang_no_canonical_prefixes {
+            a.errors.push(ArgError::ClangConfigOption("-no-canonical-prefixes".to_owned()));
+        }
         let mut x: Option<XType> = None;
         let mut verify = VerifyRaw::default();
         let mut i = 0;
@@ -1684,6 +1715,7 @@ impl Args {
                 a.claim_no_unused(m, &argv[m.0..i]);
             }
             let mut arg = argv[i].as_str();
+            let direct = !forwarded[i];
             match arg {
                 "--start-no-unused-arguments" => no_unused = true,
                 "--end-no-unused-arguments" => no_unused = false,
@@ -1695,6 +1727,36 @@ impl Args {
             i += 1;
             if matches!(arg, "--start-no-unused-arguments" | "--end-no-unused-arguments") {
                 continue;
+            }
+            if direct {
+                match arg {
+                    "--no-default-config" => {
+                        a.clang_config.disabled = true;
+                        continue;
+                    }
+                    "--config" | "-ccc-install-dir" => {
+                        a.errors.push(ArgError::ClangConfigOption(arg.to_owned()));
+                        i += usize::from(i < argv.len());
+                        continue;
+                    }
+                    "-canonical-prefixes"
+                    | "-no-canonical-prefixes"
+                    | "--rsp-quoting=posix"
+                    | "--rsp-quoting=windows" => continue,
+                    _ if [
+                        "--config=",
+                        "--config-user-dir=",
+                        "--config-system-dir=",
+                        "-ccc-install-dir=",
+                    ]
+                    .iter()
+                    .any(|prefix| arg.starts_with(prefix)) =>
+                    {
+                        a.errors.push(ArgError::ClangConfigOption(arg.to_owned()));
+                        continue;
+                    }
+                    _ => {}
+                }
             }
             // `-Xclang <arg>`: kiln has no separate frontend command line;
             // the argument is parsed like any other. A separate value of a
@@ -1808,6 +1870,13 @@ impl Args {
                 if let Valued::Next = value {
                     i += 1;
                 }
+                if direct && !xclang && (arg == "-target" || arg.starts_with("--target=")) {
+                    a.clang_config.target = match value {
+                        Valued::Joined(v) => Some(v.to_owned()),
+                        Valued::Next if !forwarded[i - 1] => Some(argv[i - 1].clone()),
+                        _ => None,
+                    };
+                }
                 a.split_valued_arg(opt, value, argv.get(i - 1), xclang, &mut x);
                 a.pch.note_valued(opt, given, xclang, a.includes.len());
                 continue;
@@ -1898,6 +1967,7 @@ impl Args {
     /// `base`: `-working-directory` joined onto `base` (the option wins; a
     /// relative one is relative to `base`), else `base`.
     pub fn resolve_work_dir(&mut self, base: &kiln_source::WorkDir) {
+        self.command_directory = base.clone();
         self.work_dir = match &self.working_directory {
             Some(d) => base.resolve(std::path::Path::new(d)).unwrap_or_else(|_| base.clone()),
             None => base.clone(),
@@ -2372,6 +2442,7 @@ impl Args {
             }
             "-fdump-vtable-layouts" => self.dump_vtable_layouts = true,
             "-fkiln-dump-cfg" => self.dump_cfg = true,
+            "-fkiln-dump-used-but-undefined" => self.dump_used_but_undefined = true,
             "-fkiln-dump-written-refs" => {
                 self.written_refs = true;
                 self.dump_written_refs = true;
@@ -2531,6 +2602,8 @@ impl Args {
                 } else if let Some(v) = arg.strip_prefix("--driver-mode=") {
                     match DriverMode::from_flag(v) {
                         Some(m) => self.mode = m,
+                        None if v == "cl"
+                            && self.errors.contains(&ArgError::ClangClMode { explicit: true }) => {}
                         None => self.errors.push(ArgError::UnsupportedValue(
                             "--driver-mode=".to_owned(),
                             v.to_owned(),
@@ -4077,7 +4150,7 @@ mod tests {
         let a = p(&["--driver-mode=g++", "a.c", "--driver-mode=gcc"]);
         assert_eq!((a.mode, a.errors), (DriverMode::Gcc, vec![]));
         let a = p(&["--driver-mode=cl", "a.c"]);
-        assert_eq!(a.errors, [ArgError::UnsupportedValue("--driver-mode=".into(), "cl".into())]);
+        assert_eq!(a.errors, [ArgError::ClangClMode { explicit: true }]);
         assert_eq!(parse("a.c").mode, DriverMode::Gxx);
     }
 

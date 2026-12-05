@@ -1803,9 +1803,11 @@ fn response_file_errors() {
     let s = Scratch::new("rsp-err");
     std::fs::create_dir_all(s.0.join("dir")).unwrap();
     s.write("self.rsp", b"-fsyntax-only @self.rsp\n");
-    let r = run_front_end("kiln++", &argv(&["@dir"]), in_dir(&s.0), |_| ());
-    let Err(FrontEndError::ResponseFile(e)) = r else { panic!("{r:?}") };
-    assert_eq!(e.to_string(), format!("cannot not open file '{}': Is a directory", s.path("dir")));
+    for (arg, path) in [("@dir", s.path("dir")), ("@", s.0.display().to_string())] {
+        let r = run_front_end("kiln++", &argv(&[arg]), in_dir(&s.0), |_| ());
+        let Err(FrontEndError::ResponseFile(e)) = r else { panic!("{r:?}") };
+        assert_eq!(e.to_string(), format!("cannot not open file '{path}': Is a directory"));
+    }
     let r = run_front_end("kiln++", &argv(&["@self.rsp"]), in_dir(&s.0), |_| ());
     let Err(e @ FrontEndError::ResponseFile(_)) = r else { panic!("{r:?}") };
     assert_eq!(e.to_string(), format!("recursive expansion of: '{}'", s.path("self.rsp")));

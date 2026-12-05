@@ -1035,6 +1035,8 @@ impl Parser<'_, '_> {
             if !self.at_eof() {
                 self.s.error(DiagId::parse_expected_semi_decl_list, self.prev_end());
             }
+        } else {
+            self.s.act_on_failed_field_init(field);
         }
         self.s.claim_written_refs(wmark, Some(field));
         self.finish_replay();

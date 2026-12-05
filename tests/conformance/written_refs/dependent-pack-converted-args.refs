@@ -53,6 +53,7 @@
 43:91-43:92  expr  'v' -> Tag<V<3, 1, 2>>::v@39:20 q=43:74 in=run@42:5
 keys  key=partial:Tag@38:29<V<3, 1, 2>> rows=0 unaccounted=0
 keys  key=partial:Tag@38:29<V<3, 1, 2>> root[0]=V<n::k, 1, 2>
+keys  key=partial:Tag@38:29<V<3, 1, 2>> root[1]=-
 keys  key=partial:W@21:27<int, 3> rows=0 unaccounted=0
 keys  key=partial:W@21:27<int, 3> root[0]=int
 keys  key=partial:W@21:27<int, 3> root[1]=3

@@ -88,13 +88,14 @@ impl ClangDriverModeOption {
         if unexpanded_response_file {
             return Some(Self::UnexpandedResponseFile);
         }
-        // Clang chooses the mode before its option parser runs. It scans
-        // raw tokens, including operands and tokens following `--`.
-        args.iter()
-            .rev()
-            .find_map(|arg| arg.strip_prefix("--driver-mode="))
-            .map(|mode| Self::Explicit(mode.to_owned()))
+        raw_driver_mode(args).map(|mode| Self::Explicit(mode.to_owned()))
     }
+}
+
+/// Clang chooses its mode before parsing options. This includes words that
+/// the later parse interprets as operands or as inputs following `--`.
+pub(crate) fn raw_driver_mode(args: &[String]) -> Option<&str> {
+    args.iter().rev().find_map(|arg| arg.strip_prefix("--driver-mode="))
 }
 
 /// Command-line options that make Clang's installed directory unavailable

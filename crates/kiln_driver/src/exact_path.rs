@@ -1318,16 +1318,19 @@ pub fn run_exact_path<R: Send>(
         return Err(ExactPathError::LookupLogDisabled);
     }
 
+    let mut options = options;
     let base = options.base_work_dir().map_err(ExactPathError::FrontEnd)?;
+    let prepared;
     let expanded_cl = if options.response_files {
-        crate::rsp::expand_checked(command_line, &base)
-            .map_err(|e| ExactPathError::FrontEnd(FrontEndError::ResponseFile(e)))?
-            .words
+        prepared = crate::rsp::expand_driver_args(argv0, command_line, &base)
+            .map_err(|e| ExactPathError::FrontEnd(FrontEndError::ResponseFile(e)))?;
+        options.response_files = prepared.expanded;
+        &prepared.words
     } else {
-        command_line.to_vec()
+        command_line
     };
 
-    let args = entry_args(argv0, &expanded_cl, &options.environment, &base);
+    let args = entry_args(argv0, expanded_cl, &options.environment, &base, options.response_files);
     if args.pch.xclang_include.is_some() {
         return Err(ExactPathError::PchRefused { flag: "-Xclang -include-pch".to_owned() });
     }
@@ -1394,15 +1397,15 @@ pub fn run_exact_path<R: Send>(
     }
 
     let mut p_prime_options = options;
-    p_prime_options.response_files = false;
     p_prime_options.decl_extents = true;
     p_prime_options.record_lookups = true;
     p_prime_options.overlay = if overlay.is_empty() { None } else { Some(Arc::new(overlay)) };
 
     let raw = run_front_end_with_fixed_clock(
         argv0,
-        &expanded_cl,
+        expanded_cl,
         p_prime_options,
+        &base,
         Some(p_config.fixed_date_time.clone()),
         |fe_prime| {
             check_config_equivalence(p_ast, p_sm, p_config, fe_prime)?;
