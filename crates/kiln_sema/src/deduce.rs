@@ -435,6 +435,16 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Whether `q` is an rvalue reference to an unqualified undeduced
+    /// `auto` or `__auto_type`, which can collapse when deduction supplies a reference.
+    pub(crate) fn is_auto_forwarding_reference(&self, q: QualType) -> bool {
+        let t = &self.ast.types;
+        let TypeView::RValueRef(p) = t.canonical_view(q) else { return false };
+        matches!(self.undeduced_keyword(p), Some(AutoKeyword::Auto | AutoKeyword::GnuAutoType))
+            && t.canonical(p).quals().is_empty()
+            && t.addr_space(p) == kiln_ast::types::AddrSpace::DEFAULT
+    }
+
     /// The type deduced for the placeholder `declared` from `e`
     /// ([dcl.type.auto.deduct]/4): for `auto`, the decayed type of `e`
     /// without top-level qualifiers (cv and address space), plus the
@@ -532,12 +542,7 @@ impl Sema<'_, '_> {
                 // A forwarding reference `auto &&` bound to an lvalue
                 // deduces `A &` ([temp.deduct.call]/3); the reference
                 // collapses ([dcl.ref]/7).
-                if rref
-                    && lvalue
-                    && self.undeduced_keyword(p).is_some()
-                    && t.canonical(p).quals().is_empty()
-                    && t.addr_space(p) == kiln_ast::types::AddrSpace::DEFAULT
-                {
+                if lvalue && self.is_auto_forwarding_reference(declared) {
                     return Some(self.ast.types.lvalue_ref_to(ety));
                 }
                 let inner = self.deduce_match_in(

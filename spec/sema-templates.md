@@ -7591,7 +7591,14 @@ The `SpecKind` transitions are those of §4.5.
   / `RequireStructuralType`), at the parameter declaration
   (`act_on_non_type_template_param`; the parameter is marked `INVALID`)
   and again when a class argument is converted:
-  - an rvalue-reference type: `sema_nttp_rvalue_ref`;
+  - A known rvalue-reference type gets `sema_nttp_rvalue_ref`. An rvalue reference
+    containing an unconstrained undeduced placeholder is checked after
+    deduction (WP-4609). An lvalue argument to `auto&&` collapses it to an
+    lvalue reference and uses the normal reference argument checks. A
+    deduced rvalue reference is diagnosed at the argument. When matching a
+    template-id's existing argument type, Clang 19 mode also applies this
+    collapse. Clang 22 mode compares the reference constructors in that
+    context ([temp.deduct.type]/20).
   - an incomplete class is accepted (checked at use);
   - not literal: `sema_nttp_non_literal` plus one `note_non_literal_*`
     (no constexpr constructor and not an aggregate; a non-literal base;

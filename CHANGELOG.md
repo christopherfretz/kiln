@@ -8,6 +8,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4609)
+
+- An lvalue argument to a non-type template parameter declared `auto&&`
+  or `__auto_type&&` deduces an lvalue reference to the original object or
+  function.
+
 ### Added (WP-3872)
 
 - Query C++ qualified declarator-ids in a finished `kiln_driver::FrontEnd`.

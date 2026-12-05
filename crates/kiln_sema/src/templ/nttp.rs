@@ -51,6 +51,14 @@ impl Sema<'_, '_> {
         }
         let t = &self.ast.types;
         if matches!(t.canonical_view(ty), TypeView::RValueRef(_)) {
+            // A declared unconstrained placeholder type is checked after deduction
+            // ([temp.param]/6, [temp.arg.nontype]/1). In particular, an
+            // lvalue argument collapses `auto &&` to an lvalue reference.
+            if self.contained_placeholder(ty).is_some_and(|p| {
+                matches!(t.canonical_view(p), TypeView::Auto { concept: None, .. })
+            }) {
+                return true;
+            }
             let d = self.diag(DiagId::sema_nttp_rvalue_ref, loc).arg(self.ty_arg(ty));
             self.emit(here(d));
             return false;
