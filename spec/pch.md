@@ -128,7 +128,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 255)
+u32 FORMAT_VERSION                      little-endian (now 256)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -236,6 +236,8 @@ Version 251 (WP-4401, WP-4402) adds `TypeAttrKind::Aligned` (storing
 creating a synthetic type alias) and the transient `MetaState::info_values`
 scratch buffer in `kiln_oven`.
 
+Version 252 (WP-4480) carries the unkeyed marks of specialization rows.
+
 Version 253 (WP-4501) classifies the transient `PpRecord::image_by_file`
 index. Snapshot restore builds the index from the carried declaration
 image records.
@@ -244,6 +246,9 @@ Version 254 (WP-4489) classifies the transient `PpRecord::read_count`
 field. The accessor audit starts at zero when the record decodes.
 
 Version 255 (WP-4467) adds function attribute index diagnostics.
+
+Version 256 (WP-4246) requires non-type parameter type slots in partial
+match roots.
 
 ### SCHEMA_HASH and SHAPE_HASH
 

@@ -10229,15 +10229,17 @@ the rows in order (an empty run starts where the next one does), no
 identity twice, `Unsatisfied` only on a `Satisfaction` key, every row's
 entry in range and `DEPENDENT`, every set in range, every expanded node
 a pattern node, one root span per key, the spans contiguous in key order
-and ending at the slot count, a known slot tag, only `Args` slots on a
-`PartialMatch` key, and the typed ids against the restored arenas (a
-`DefaultArg`'s parameter a declaration, a `PartialMatch`'s deduced list
+and ending at the slot count, a known slot tag, `Args` slots followed by
+`Type` or `NotReached` slots on a `PartialMatch` key, and the typed ids
+against the restored arenas (a `DefaultArg`'s parameter a declaration,
+a `PartialMatch`'s deduced list
 0 or an argument list, the other kinds' `extra` 0, a slot's argument
 list, expression or type in range and its unused payload 0). There is
 no "keys without roots" state: a key is carried with its rows and its
 root, or not at all. A consumer without keys drops what was carried;
 a consumer with keys continues the prefix's keys (their ids kept, the
-main file's appended).
+main file's appended). WP-4246 advances the snapshot format so a prefix
+with earlier partial match roots is replayed with the NTTP type slots.
 
 **Module images.** The `refs` section (spec/modules.md §11.11) carries
 `keys_on`, the keys (kind, outcome, template record, arguments,
@@ -10444,15 +10446,27 @@ key's root: a slice of `RootSlot`s (12 bytes, a `size_of` unit test).
 | 3 | `Type` | a `QualType` (`RootSlot::ty`, `as_type`) |
 | 4 | `Args` | an `ArgListId` (`RootSlot::args`, `as_args`) |
 
-`RootTag` is non-exhaustive. A key always has its root, and the number
-of its slots is fixed by the key's pattern:
+`RootTag` is non-exhaustive. A key always has its root. Its slots follow
+the key's pattern and the order of any substituted parameter pack elements.
 
 | kind | slots |
 |---|---|
-| `PartialMatch` | one `Args` slot per written argument of the partial specialization, in order: a written pack group element by element; a pack expansion's slot holds its elements in order, possibly none; a bare non-type template parameter's slot holds the deduced value; any other argument's slot holds the argument as substituted |
+| `PartialMatch` | `Args` slots for the partial specialization's written arguments in order, followed by its non-type parameter type slots in template-head order (WP-4246) |
 | `Alias` | one `Type` slot holding the aliased type substituted with canonical arguments in every Clang compatibility mode (§18.14.1, WP-4482) |
 | `DefaultArg` | one `Args` slot holding the substituted and converted argument (WP-4465) |
 | `Satisfaction` | one `Expr` slot per atomic constraint in checking order, `Failed` when its substitution fails, or `NotReached` when short-circuited |
+
+A partial match's argument slots cover each written argument. A written
+pack group is read element by element, and a single pack expansion's slot
+holds all its elements in order, possibly none. A bare non-type template
+parameter's argument slot holds the deduced value. Each remaining argument
+slot holds the substituted argument.
+
+The following `Type` slots hold the substituted non-type template
+parameter types before parameter adjustment. A parameter whose type is
+not substituted has `NotReached`. An expanded parameter type pack has
+one `Type` slot per substituted element, or `NotReached` for an empty
+expansion. Partial matches that fail commit no root.
 
 What a reader may rely on: a root's nodes are built by the same builders
 as an instantiated body's; the names and calls in them are resolved (no

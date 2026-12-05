@@ -1869,17 +1869,17 @@ fn decl_at(ast: &kiln_ast::Ast, sm: &SourceManager, at: (u32, u32)) -> kiln_ast:
         .unwrap_or_else(|| panic!("no declaration at {at:?}"))
 }
 
-/// What a root slot's argument list reaches (spec/ast.md §18.14.10): its
-/// expressions, depth first, through alias template-ids (their written
-/// arguments), `decltype`, type sugar and every subexpression.
+/// What a root slot's arguments or type reach (spec/ast.md §18.14.10):
+/// expressions through alias template-ids, `decltype` and type sugar.
 fn root_exprs(
     ast: &kiln_ast::Ast,
     slot: kiln_ast::written_refs::RootSlot,
 ) -> Vec<kiln_ast::ExprId> {
     use kiln_ast::types::{ArgView, TypeView};
-    let mut types = Vec::new();
+    let mut types: Vec<_> = slot.as_type().into_iter().collect();
     let mut exprs = Vec::new();
-    let mut lists = vec![slot.as_args().expect("an argument list")];
+    let mut lists: Vec<_> = slot.as_args().into_iter().collect();
+    assert!(!types.is_empty() || !lists.is_empty(), "an argument list or type");
     let mut out = Vec::new();
     while !(lists.is_empty() && types.is_empty() && exprs.is_empty()) {
         if let Some(l) = lists.pop() {
@@ -1948,6 +1948,47 @@ fn assert_root_resolved(ast: &kiln_ast::Ast, slot: kiln_ast::written_refs::RootS
             "an unresolved node in a root: {k:?}"
         );
     }
+}
+
+/// WP-4246 ([temp.spec.partial.match]/2): the type slots preserve the bound
+/// declarations in a substituted NTTP type, in order after written arguments.
+#[test]
+fn partial_match_roots_reach_substituted_nttp_types() {
+    use kiln_ast::written_refs::{
+        RootTag::{Args, NotReached, Type},
+        SubstKind,
+    };
+
+    let src = include_str!("../../../tests/conformance/written_refs/subst-partial-root-nttp.cpp");
+    with_keys(src, |ast, sm| {
+        let refs = &ast.written_refs;
+        let a = decl_at(ast, sm, (7, 33));
+        let b = decl_at(ast, sm, (8, 35));
+        let expected = [
+            (vec![Args, Args, Type], vec![a]),
+            (vec![Args, Args, Type], vec![b]),
+            (vec![Args, Args, Args, Args, NotReached, Type, NotReached], vec![a]),
+            (vec![Args, Args, Type, Type], vec![a, b]),
+            (vec![Args, Args, NotReached], vec![]),
+        ];
+        let roots: Vec<_> = refs
+            .subst_keys()
+            .filter(|(_, key)| key.kind == SubstKind::PartialMatch)
+            .map(|(id, _)| refs.subst_root(id))
+            .collect();
+        assert_eq!(roots.len(), expected.len());
+        for (root, (tags, targets)) in roots.into_iter().zip(expected) {
+            assert_eq!(root.iter().map(|s| s.tag).collect::<Vec<_>>(), tags);
+            let types = root.iter().copied().filter(|s| s.tag == Type);
+            let reached: Vec<_> = types
+                .flat_map(|s| {
+                    assert_root_resolved(ast, s);
+                    root_decls(ast, s)
+                })
+                .collect();
+            assert_eq!(reached, targets);
+        }
+    });
 }
 
 const PARTIAL_ADL: &str = "namespace n { struct S {}; void swap(S &, S &); struct U {}; }\n\

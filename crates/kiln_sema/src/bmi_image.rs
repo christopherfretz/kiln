@@ -115,7 +115,8 @@ use locs::{FileRec, LocTable, SlocRec};
 /// Version 137 (WP-4306) carries `availability` attributes (`Op::Avail`).
 /// Version 138 (WP-4231) carries ordered leading return type locations.
 /// Version 139 (WP-4480) carries the unkeyed marks of specialization rows.
-pub(crate) const IMAGE_VERSION: u32 = 139;
+/// Version 140 (WP-4246) requires non-type parameter type slots in partial match roots.
+pub(crate) const IMAGE_VERSION: u32 = 140;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

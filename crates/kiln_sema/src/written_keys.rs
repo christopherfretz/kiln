@@ -386,6 +386,13 @@ impl Sema<'_, '_> {
         root.extend_from_slice(slots);
     }
 
+    /// Adds the non-type parameter type slots after a partial match's arguments.
+    pub(crate) fn key_scope_append_root(&mut self, id: KeyScopeId, slots: &[RootSlot]) {
+        if self.key_scope_records(id) {
+            self.key_scopes.scopes[id.0 as usize].root.extend_from_slice(slots);
+        }
+    }
+
     /// Closes scope `id` (scopes close in stack order), the substitution
     /// having completed (`ok`) or failed (§18.14.3). It commits the key
     /// with its rows (possibly none) when it completed, recorded, was not
