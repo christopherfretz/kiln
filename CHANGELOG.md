@@ -15,6 +15,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   Verifiers can preserve mangling evidence when a dependent-base argument
   requires it.
 
+### Fixed (WP-4552)
+
+- Preserve field, array-index, and array-range designators when mangling
+  dependent expressions. Nested designators and explicitly braced
+  subobject initializers retain their distinct Clang encodings.
+
 ### Added (WP-4516, WP-4517)
 
 - The driver exposes `used_but_undefined` and

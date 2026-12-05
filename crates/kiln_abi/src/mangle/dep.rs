@@ -1757,7 +1757,7 @@ impl Mangler<'_, '_> {
                     && let [one] = args[..]
                     && ast.exprs.get(one).kind() == ExprKind::InitListExpr
                 {
-                    args = ast.lists.iter::<ExprId>(ast.exprs.init_list_inits(one)).collect();
+                    args = self.written_inits(one);
                 }
                 self.out.push_str(if list { "tl" } else { "cv" });
                 self.ty(ast.exprs.unresolved_construct_type(expr));
@@ -1983,7 +1983,7 @@ impl Mangler<'_, '_> {
                     if ast.exprs.get(il).kind() != ExprKind::InitListExpr {
                         return false;
                     }
-                    for e in ast.lists.iter::<ExprId>(ast.exprs.init_list_inits(il)) {
+                    for e in self.written_inits(il) {
                         if !self.braced_element(e) {
                             return false;
                         }
@@ -2049,9 +2049,12 @@ impl Mangler<'_, '_> {
     /// The elements of braced list `list` as written: clang mangles the
     /// syntactic form (`mangleInitListElements`), without the value- and
     /// default-member-initialized members the semantic form fills in
-    /// (`A{}` is `tl1AE` whatever `A`'s members; WP-1214).
+    /// (`A{}` is `tl1AE` whatever `A`'s members; WP-1214). A template's
+    /// semantic designated list retains its written form, where each
+    /// designator is still attached to its initializer (WP-4552).
     fn written_inits(&self, list: ExprId) -> Vec<ExprId> {
         let ex = &self.ast.exprs;
+        let list = ex.syntactic_list(list).unwrap_or(list);
         self.ast
             .lists
             .iter::<ExprId>(ex.init_list_inits(list))
