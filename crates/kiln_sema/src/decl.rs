@@ -8933,29 +8933,32 @@ impl Sema<'_, '_> {
                 .is_some_and(|s| s.aux & kiln_ast::decl::ScopeData::LINKAGE_BRACELESS != 0)
     }
 
-    /// For a variable declarator qualified by namespace `qualifier`: when
-    /// redeclaration lookup of `name` there finds more than one entity (a
-    /// member of the namespace and one of its inline namespaces, or two
-    /// inline namespaces; [namespace.def.general]/7, [dcl.meaning]/3), the
-    /// first-declared one, which clang's ambiguous lookup reports as
-    /// "different kind of symbol" (WP-235).
+    /// The first declaration in an ambiguous namespace-qualified variable
+    /// redeclaration lookup ([namespace.def.general]/7, [dcl.meaning]/3).
+    /// A primary variable template uses the ordinary ambiguity test across
+    /// kinds. An ordinary variable retains the variable/function test
+    /// (WP-235, WP-4543).
     fn ambiguous_qualified_prev(&self, name: Symbol, qualifier: Option<DeclId>) -> Option<DeclId> {
         let q = qualifier?;
         if !matches!(self.kind_of(q), DeclKind::Namespace | DeclKind::TranslationUnit) {
             return None;
         }
-        let mut firsts: Vec<DeclId> = self
-            .prev_candidates(name, Some(q))
-            .into_iter()
-            .filter(|&d| matches!(self.kind_of(d), DeclKind::Var | DeclKind::Function))
-            // An invalid declaration with no type (`R::v;`) merged with
-            // nothing and makes no lookup ambiguous (WP-411).
-            .filter(|&d| !self.ast.decls.get(d).has(DeclFlags::INVALID))
-            .map(|d| self.ast.first(d))
-            .collect();
-        firsts.sort_unstable();
-        firsts.dedup();
-        if firsts.len() > 1 { firsts.first().copied() } else { None }
+        let mut found = self.prev_candidates(name, Some(q));
+        // Invalid declarations such as an untyped `R::v;` do not
+        // contribute to the ambiguity (WP-411).
+        found.retain(|&d| !self.is_invalid_decl(d));
+        if self.primary_template_head() {
+            if !self.ast.is_ambiguous_ordinary_lookup(&found) {
+                return None;
+            }
+        } else {
+            found.retain(|&d| matches!(self.kind_of(d), DeclKind::Var | DeclKind::Function));
+            if found.len() < 2 {
+                return None;
+            }
+        }
+        // Namespace lookup already returns one result per redeclaration chain.
+        found.into_iter().map(|d| self.ast.first(d)).min()
     }
 
     /// clang's `MergeVarDecl` for a block-scope variable `name` of type
@@ -11883,6 +11886,11 @@ impl Sema<'_, '_> {
                 }
                 found.decls
             }
+            (Some(q), _)
+                if matches!(self.kind_of(q), DeclKind::Namespace | DeclKind::TranslationUnit) =>
+            {
+                self.lookup_in(q, n, LookupKind::Tag).decls
+            }
             (Some(q), _) => self.lookup_qualified(q, n, LookupKind::Tag).decls,
             // `struct X *p;` naming tags of two namespaces, e.g. an inline
             // namespace's and its parent's ([namespace.def.general]/7,
@@ -11975,15 +11983,22 @@ impl Sema<'_, '_> {
         use_: TagUse,
         templated: bool,
     ) {
-        if use_ == TagUse::Definition
-            && let Some(&other) = self.lookup_qualified(q, n, LookupKind::All).decls.first()
-        {
-            let other = self.ast.first(self.pattern_of(other).unwrap_or(other));
-            let msg =
-                self.diag(DiagId::sema_redefinition_different_kind, nloc).arg(sym_str(self, n));
-            let msg = self.note_prev(msg, other, true);
-            self.emit(msg);
-            return;
+        if use_ == TagUse::Definition {
+            let found = if !templated
+                && matches!(self.kind_of(q), DeclKind::Namespace | DeclKind::TranslationUnit)
+            {
+                self.lookup_in(q, n, LookupKind::All)
+            } else {
+                self.lookup_qualified(q, n, LookupKind::All)
+            };
+            if let Some(&other) = found.decls.first() {
+                let other = self.ast.first(self.pattern_of(other).unwrap_or(other));
+                let msg =
+                    self.diag(DiagId::sema_redefinition_different_kind, nloc).arg(sym_str(self, n));
+                let msg = self.note_prev(msg, other, true);
+                self.emit(msg);
+                return;
+            }
         }
         if templated {
             // A qualified class template declaration names a member
@@ -12263,12 +12278,14 @@ impl Sema<'_, '_> {
         loc: Loc,
     ) -> DeclId {
         self.act_on_tag_impl(keyword, name, qualifier, None, use_, scoped, fixed, loc, None)
+            .expect("unqualified tag or tag reference")
     }
 
     /// [`Sema::act_on_tag`] with the tag's written nested-name-specifier
     /// (`qual`, WP-3690), recorded in `ColdDeclData::decl_qualifier` for
     /// qualified tag declarations, definitions, and member class explicit
-    /// instantiations.
+    /// instantiations. Ambiguous namespace-qualified non-template tag
+    /// redeclarations can be discarded without declaring a tag.
     #[allow(clippy::too_many_arguments, reason = "mirrors act_on_tag")]
     pub fn act_on_tag_qual(
         &mut self,
@@ -12279,7 +12296,7 @@ impl Sema<'_, '_> {
         scoped: u32,
         fixed: Option<QualType>,
         loc: Loc,
-    ) -> DeclId {
+    ) -> Option<DeclId> {
         // The tag's lookup runs now, past what the parser read after the
         // name (`: T` of an enum); its entry takes this mark
         // (spec/ast.md §18.17.1).
@@ -12315,7 +12332,7 @@ impl Sema<'_, '_> {
         fixed: Option<QualType>,
         loc: Loc,
         friend_via: Option<&mut Option<DeclId>>,
-    ) -> DeclId {
+    ) -> Option<DeclId> {
         if use_ == TagUse::Declaration
             && let Some((_, nloc)) = name
             && let Some((_, template_loc)) = self.templ.explicit_inst
@@ -12340,12 +12357,12 @@ impl Sema<'_, '_> {
                 let d = self.diag(DiagId::sema_explicit_inst_nontemplate_type, template_loc).arg(t);
                 self.emit(d.with_note(n));
             }
-            return p;
+            return Some(p);
         }
         let extraneous_head = self.extraneous_tag_head.take().map(|d| self.emit(d)).is_some();
         let nested = std::mem::take(&mut self.nested_tag);
         if use_ == TagUse::Friend {
-            return self.act_on_friend_tag(keyword, name, qualifier, scoped, fixed, loc);
+            return Some(self.act_on_friend_tag(keyword, name, qualifier, scoped, fixed, loc));
         }
         let is_enum = keyword == TagKeyword::Enum;
         let fixed = fixed.or(if is_enum && scoped != 0 { Some(QualType::INT) } else { None });
@@ -12409,6 +12426,18 @@ impl Sema<'_, '_> {
                     (nloc, friend_via),
                 )
             };
+            if head.is_none()
+                && matches!(use_, TagUse::Declaration | TagUse::Definition)
+                && qualifier.is_some_and(|q| {
+                    matches!(self.kind_of(q), DeclKind::Namespace | DeclKind::TranslationUnit)
+                })
+                && self.ast.is_ambiguous_ordinary_lookup(&found)
+            {
+                // Clang ActOnTag silently discards an ambiguous qualified tag
+                // redeclaration before choosing a previous tag or checking
+                // its body (WP-4543).
+                return None;
+            }
             if found.is_empty() && qualifier.is_none() && !self.c_in_proto_tag_scope() {
                 conflict = self.diagnose_tag_kind_conflict(
                     keyword,
@@ -12444,7 +12473,7 @@ impl Sema<'_, '_> {
                 && self.diagnose_tag_hidden_by_type_name(keyword, n, p, nloc)
             {
                 // clang's recovery: the elaborated name still denotes the tag.
-                return p;
+                return Some(p);
             }
             if let Some(&p) = found.last() {
                 if self.tag_matches(p, keyword) {
@@ -12460,7 +12489,7 @@ impl Sema<'_, '_> {
                     if use_ == TagUse::Reference {
                         // clang's recovery: the tag found is the one named.
                         self.mark_type_referenced(p);
-                        return p;
+                        return Some(p);
                     }
                     // clang's recovery (`ActOnTag`): a declaration with the
                     // class-key of another class kind redeclares the class
@@ -12490,7 +12519,7 @@ impl Sema<'_, '_> {
                     // [temp.expl.spec]/7, diagnosed: a definition is
                     // still parsed, as an unrelated class.
                     if use_ == TagUse::Declaration {
-                        return p;
+                        return Some(p);
                     }
                     prev = None;
                     // In another class ([temp.expl.spec]/3): clang's tag
@@ -12501,7 +12530,7 @@ impl Sema<'_, '_> {
                     // declaration an elaborated-type-specifier names.)
                     self.check_name_access_as(n, qualifier, p, nloc, LookupKind::Tag);
                     self.diagnose_type_name_use(p, nloc);
-                    return p;
+                    return Some(p);
                 } else if use_ == TagUse::Definition {
                     if self.ast.definition(p).is_some() {
                         // Diagnosed as the specialization already
@@ -12547,7 +12576,7 @@ impl Sema<'_, '_> {
                     // `ActOnTag`, WP-3874): all join `p`'s chain (below).
                     if inst {
                         self.module_merge_hidden_redecl(p);
-                        return p;
+                        return Some(p);
                     }
                     if head.is_none() && is_enum {
                         self.module_merge_hidden_redecl(p);
@@ -12593,7 +12622,7 @@ impl Sema<'_, '_> {
             if !self.tag_matches(p, keyword) {
                 self.diag_wrong_tag(sym_str(self, n), loc, p);
             }
-            return p;
+            return Some(p);
         }
         let plain_ref = use_ == TagUse::Reference && qualifier.is_none() && prev.is_none();
         if plain_ref
@@ -12689,7 +12718,7 @@ impl Sema<'_, '_> {
         if redefined {
             // Not visible to later lookups (`diag_tag_redefinition`).
             self.builder().unregister_name(t.unwrap_or(d));
-            return d;
+            return Some(d);
         }
         // [basic.scope.pdecl]/7: an elaborated-type-specifier in a local
         // class's member declaration (`void g(struct Q *);`) declares
@@ -12716,7 +12745,7 @@ impl Sema<'_, '_> {
         {
             self.check_using_shadow_conflict_at(d, DeclName::ident(n), Some(loc));
         }
-        d
+        Some(d)
     }
 
     /// [dcl.enum]/2, [dcl.type.elab]/3: an `enum` declaration or
@@ -12922,17 +12951,19 @@ impl Sema<'_, '_> {
         }
         let (Some((n, nloc)), None, false) = (name, qualifier, keyword == TagKeyword::Enum) else {
             let mut via = None;
-            let d = self.act_on_tag_impl(
-                keyword,
-                name,
-                qualifier,
-                None,
-                TagUse::Reference,
-                scoped,
-                fixed,
-                loc,
-                Some(&mut via),
-            );
+            let d = self
+                .act_on_tag_impl(
+                    keyword,
+                    name,
+                    qualifier,
+                    None,
+                    TagUse::Reference,
+                    scoped,
+                    fixed,
+                    loc,
+                    Some(&mut via),
+                )
+                .expect("tag reference");
             if qualifier.is_some() && !self.is_invalid_decl(d) {
                 self.prepare_friend_tag_binding(Qualified, Some(d), via, false);
             }

@@ -3261,7 +3261,16 @@ impl Parser<'_, '_> {
         let explicit_inst = !nested && self.s.has_explicit_inst_head();
         let wmark = self.s.written_ref_mark().filter(|_| self.s.records_written_refs());
         let explicit_instantiation = self.s.has_explicit_inst_head() && use_ == TagUse::Declaration;
-        let d = self.s.act_on_tag_qual(keyword, name, qual, use_, scoped, fixed, kw_loc);
+        let Some(d) = self.s.act_on_tag_qual(keyword, name, qual, use_, scoped, fixed, kw_loc)
+        else {
+            if use_ == TagUse::Definition {
+                self.skip_redefined_tag_body(ds, keyword, kw_loc);
+            } else {
+                ds.invalid = true;
+                let _ = ds.set_base(TypeSpecKind::Named, Some(QualType::ERROR), kw_loc);
+            }
+            return;
+        };
         let instantiation =
             explicit_instantiation.then(|| self.s.take_explicit_inst_named()).flatten();
         if let Some((_, at)) = name {
@@ -3707,9 +3716,8 @@ impl Parser<'_, '_> {
         }
     }
 
-    /// A redefinition, diagnosed by sema: its body is skipped and the
-    /// declarators it heads get an error type (clang's invalid anonymous
-    /// tag; spec/sema.md §4.4).
+    /// A discarded tag definition. Its body is skipped and the declarators
+    /// it heads get an error type (spec/sema.md §4.4).
     fn skip_redefined_tag_body(&mut self, ds: &mut DeclSpec, keyword: TagKeyword, kw_loc: Loc) {
         self.skip_class_body();
         ds.invalid = true;

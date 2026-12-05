@@ -1066,7 +1066,12 @@ translation unit that fails costs about what it costs clang:
   definition is here` at the first-declared entity, and the new
   declaration is invalid (`ambiguous_qualified_prev`, clang's
   `MergeVarDecl` on an ambiguous `Previous`; WP-235, test
-  tests/conformance/namespace.def/inline-qualified-redefinition.cpp). Redeclaration lookup leaves out using-shadows
+  tests/conformance/namespace.def/inline-qualified-redefinition.cpp).
+  Primary variable templates use the same diagnostic for an ambiguous
+  ordinary redeclaration lookup, including ambiguity between a variable
+  template and a declaration of another kind. The note points to the
+  first-declared entity (WP-4543, both Clang compatibility modes).
+  Redeclaration lookup leaves out using-shadows
   (`current_scope_shadows` returns those, for §4.8's conflict checks). If the current scope is the outermost block of a
   control statement (a Block directly above a Control scope), it also
   searches the Control scope, so `if (int x = 0) { int x; }` is
@@ -2721,6 +2726,11 @@ argument deduction not allowed in function prototype"); the ids
     explicit specialization or instantiation is "forward declaration
     of struct cannot have a nested name specifier" at the qualifier
     ([dcl.type.elab]/1, [dcl.enum]/1), reported before the lookup.
+  - A namespace-qualified non-template tag redeclaration searches the
+    nominated namespace and its inline namespace set. If lookup finds
+    distinct tags, both Clang compatibility modes discard the redeclaration
+    and skip its body if present (WP-4543). An elaborated-type reference
+    to the same ambiguous name still gets the ordinary ambiguity diagnostic.
   - A declaration redeclares the tag in the current scope. A class
     redeclaration `struct N; struct N;` ([class.name]/2) is a new
     CXXRecordDecl in N's chain (clang `ActOnTag`; the dump's `prev`), as

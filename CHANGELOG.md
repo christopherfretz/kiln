@@ -8,6 +8,13 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4543)
+
+- Diagnose ambiguous namespace-qualified variable template redeclarations
+  that find competing declarations through inline namespaces. Discard
+  ambiguous qualified non-template tag definitions and their bodies,
+  matching Clang.
+
 ### Fixed (WP-4483)
 
 - Written-reference keys retain constrained lookup results for each concrete
