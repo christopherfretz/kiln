@@ -304,8 +304,12 @@ What a file that cannot be read does is clang's (19 and 22 agree):
 - one that names itself, directly or through other files, stops the
   driver the same way with `recursive expansion of: '<path>'`, the path
   of the `@file` that would be read again. Files are compared by path
-  (with `.` components dropped; clang compares file identities);
-- a chain exceeding 512 files gets a nesting-limit diagnostic.
+  (with `.` components dropped; clang compares file identities).
+
+Kiln also limits the nesting of distinct response files, which is its
+own limit, not clang's: a chain of more than 512 files stops the driver
+the same way with `response file nesting exceeds 512 files at '<path>'`,
+the path of the `@file` that would be read beyond the limit.
 
 The library API (WP-2826): `rsp::expand_with(argv, dir, read)` asks the
 hook `read` for each response file, its name joined onto `dir` (an

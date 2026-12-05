@@ -34,6 +34,8 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 - Written references record dependent class lookups in pointers to members
   such as `int T::X::*`, including during alias substitution, partial
   specialization matching, default arguments, and constraints.
+- Substitution errors on a dependent member-pointer class now point at
+  its qualifier, matching Clang 19.
 
 ### Added (WP-4488)
 
@@ -50,6 +52,9 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   unread response-file contents when there is no adjacent config candidate.
 - Keep unexpanded response files visible to compiler identity. Refuse
   Windows-quoted response files and the Clang MSVC-compatible driver mode.
+- A chain of more than 512 nested response files stops the driver with
+  `response file nesting exceeds 512 files at '<path>'`, a kiln limit,
+  instead of being reported as a recursive expansion.
 
 ### Fixed (WP-4527)
 

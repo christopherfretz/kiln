@@ -2,11 +2,13 @@
 9:58-9:59  nns  'T' -> T@9:17 in=HasMP@9:28
 9:61-9:62  nns  'X' -> (dependent) q=9:58 in=HasMP@9:28
 9:61-9:62  nns  'X' -> S::X@7:23 spec=HasMP@9:28
+9:61-9:62  nns  'X' -> S::X@7:23 key=sat:HasMP@9:28<S>
 10:33-10:34  type  'S' -> S@7:8 in=required@10:16
 10:27-10:32  concept  'HasMP' -> HasMP@9:28 in=required@10:16
 11:48-11:49  nns  'T' -> T@11:17 in=SizeMP@11:28
 11:51-11:52  nns  'X' -> (dependent) q=11:48 in=SizeMP@11:28
 11:51-11:52  nns  'X' -> S::X@7:23 spec=SizeMP@11:28
+11:51-11:52  nns  'X' -> S::X@7:23 key=sat:SizeMP@11:28<S>
 12:31-12:32  type  'S' -> S@7:8 in=sized@12:16
 12:24-12:30  concept  'SizeMP' -> SizeMP@11:28 in=sized@12:16
 16:20-16:21  type  'T' -> T@15:17 in=has@16:16
@@ -34,6 +36,7 @@
 24:50-24:51  nns  'T' -> T@24:17 in=Standalone@24:68
 24:53-24:54  nns  'X' -> (dependent) q=24:50 in=Standalone@24:68
 24:53-24:54  nns  'X' -> S::X@7:23 spec=Standalone@24:68
+24:53-24:54  nns  'X' -> S::X@7:23 key=default:Standalone@24:68<S>#1
 25:12-25:13  type  'S' -> S@7:8 in=independent@25:15
 25:1-25:11  template  'Standalone' -> Standalone@24:68 in=independent@25:15
 27:40-27:41  nns  'T' -> T@27:17 in=AliasMP@27:26
@@ -57,11 +60,17 @@ keys  key=alias:AliasMP@27:26<S> rows=1 unaccounted=0
 keys  key=alias:AliasMP@27:26<S> root[0]=int S::X::*
 keys  key=default:R@19:58<S>#1 rows=1 unaccounted=0
 keys  key=default:R@19:58<S>#1 root[0]=void_t<int S::X::*>
+keys  key=default:Standalone@24:68<S>#1 rows=1 unaccounted=0
+keys  key=default:Standalone@24:68<S>#1 root[0]=decltype(sizeof(int S::X::*))
 keys  key=partial:P@21:27<S, void> rows=1 unaccounted=0
 keys  key=partial:P@21:27<S, void> root[0]=S
 keys  key=partial:P@21:27<S, void> root[1]=typename R<S>::d
 keys  key=partial:has@16:16<S, void> rows=1 unaccounted=0
 keys  key=partial:has@16:16<S, void> root[0]=S
 keys  key=partial:has@16:16<S, void> root[1]=decltype(void(sizeof(int S::X::*)))
+keys  key=sat:HasMP@9:28<S> rows=1 unaccounted=0
+keys  key=sat:HasMP@9:28<S> root[0]=requires { }
+keys  key=sat:SizeMP@11:28<S> rows=1 unaccounted=0
+keys  key=sat:SizeMP@11:28<S> root[0]=sizeof(int S::X::*) > 0
 token-less  11:59  builtin-conversion -> (builtin) in=SizeMP@11:28 how=builtin
 token-less  28:22  builtin-conversion -> (builtin) in=pointer@28:12 how=builtin
