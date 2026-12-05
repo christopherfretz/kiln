@@ -8,6 +8,11 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4573)
+
+- Carry exported class and variable template partial specializations in
+  native BMI declaration images.
+
 ### Added (WP-3872)
 
 - Query C++ qualified declarator-ids in a finished `kiln_driver::FrontEnd`.

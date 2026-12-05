@@ -2450,6 +2450,63 @@ int main() {
     assert!(errs.contains("m.cppm:8:27: note: previous definition is here"), "{errs}");
 }
 
+/// WP-4573: a partial specialization's head may be in an export scope.
+/// Blank the source to require the native image, then instantiate both
+/// the primary and the partial for the first time in the importer.
+#[test]
+fn declaration_image_exported_partial_specializations() {
+    let d = scratch("image-exported-partials");
+    std::fs::write(
+        d.join("m.cppm"),
+        "\
+export module partials;
+export template<class T> struct S { T primary; };
+export template<class T> struct S<T*>;
+export template<class U> struct S<U*> { U x; };
+export template<class T> constexpr int value = 1;
+export template<class T> constexpr int value<T*> = 2;
+namespace N {
+  export template<class T> struct V { T primary; };
+  export { template<class U> struct V<U*> { U x; }; }
+}
+",
+    )
+    .unwrap();
+    std::fs::write(
+        d.join("u.cpp"),
+        "\
+import partials;
+static_assert(S<int>{5}.primary == 5);
+static_assert(S<int*>{3}.x == 3);
+static_assert(value<int> == 1 && value<int*> == 2);
+static_assert(N::V<int>{4}.primary == 4);
+static_assert(N::V<int*>{6}.x == 6);
+",
+    )
+    .unwrap();
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for refs in [&[][..], &["-fkiln-written-refs"], &["-fkiln-written-ref-keys"]] {
+            let options = [&["-std=c++20", compat], refs].concat();
+            let precompile = ["-v", "-fkiln-bmi-image", "--precompile", "m.cppm", "-o", "m.pcm"];
+            let made = kiln(&d, &[options.as_slice(), &precompile].concat());
+            assert_eq!(made.code, 0, "{options:?}: {}", made.stderr);
+            assert!(
+                made.stderr.contains("with a declaration image of "),
+                "{options:?}: {}",
+                made.stderr
+            );
+            blank_source(&d, "m.pcm", "blank.pcm");
+            let import = ["-fsyntax-only", "-fmodule-file=partials=blank.pcm", "u.cpp"];
+            let notes = image_notes(&d, &[options.as_slice(), &import].concat());
+            assert_eq!(
+                notes,
+                ["note: imported 'partials' from its declaration image"],
+                "{options:?}"
+            );
+        }
+    }
+}
+
 /// WP-1353, spec/modules.md §11.11 "Forms carried by WP-1353": class
 /// templates named through a qualifier in dependent types (an alias, a
 /// base class, a concept, a member) and a deprecated explicit
