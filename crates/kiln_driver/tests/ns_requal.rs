@@ -263,6 +263,65 @@ fn a_later_using_redeclaration_does_not_erase_the_earlier_shadow() {
 }
 
 #[test]
+fn declaration_qualifiers_use_the_written_scope() {
+    for (preamble, short_name, declaration, role) in [
+        (
+            "namespace N { namespace I { namespace J { template<class> int v = 0; } } }",
+            "I::J",
+            "template<> int ::N::I::J::v<int> = 1;",
+            RefRole::SpecTarget,
+        ),
+        ("namespace P { namespace N { struct C; } }", "N", "struct P::N::C {};", RefRole::Redecl),
+        (
+            "namespace app { namespace core { int run(); } }",
+            "core",
+            "int app::core::run() { return 1; }",
+            RefRole::Redecl,
+        ),
+    ] {
+        let src = format!("{preamble}\n{declaration}");
+        parse(&src, |fe, _, _| {
+            let ast = fe.ast;
+            let session =
+                RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+            let prefix =
+                src.rfind(short_name).unwrap() + short_name.rfind("::").map_or(0, |i| i + 2);
+            let tu = NsRef::Real(ast.tu);
+            let terminal = src.rfind("::").unwrap() + 2;
+            for r in [row(fe, prefix, RefRole::Nns), row(fe, terminal, role)] {
+                assert_eq!(
+                    respell_admissible(&session, r, 0, tu, false),
+                    Ok(vec![]),
+                    "{declaration}"
+                );
+                assert_eq!(
+                    respell_admissible(&session, r, 1, tu, false),
+                    Err(RequalReason::QualifierUnstable),
+                    "{declaration}",
+                );
+            }
+        });
+    }
+}
+
+#[test]
+fn declaration_qualifier_can_shorten_when_written_scope_has_the_same_namespace() {
+    for definition in [
+        "using namespace app; int app::core::run() { return 1; }",
+        "namespace app { int app::core::run() { return 1; } }",
+    ] {
+        let src = format!("namespace app {{ namespace core {{ int run(); }} }}\n{definition}");
+        parse(&src, |fe, _, _| {
+            let ast = fe.ast;
+            let session =
+                RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+            let r = row(fe, src.rfind("core::").unwrap(), RefRole::Nns);
+            assert_eq!(respell_admissible(&session, r, 1, NsRef::Real(ast.tu), false), Ok(vec![]));
+        });
+    }
+}
+
+#[test]
 fn replacing_a_prefix_keeps_the_suffix_and_checks_local_shadowing() {
     let src = concat!(
         "namespace library::a { int f(); }\n",

@@ -2671,7 +2671,9 @@ does not compare macro state across possible paste positions.
 
 Lookup of the proposed spelling uses the namespace world after the
 supplied edits and only declarations visible at the site. Relative
-paths start in the written lookup context. Using-directives, aliases and
+paths start in the written lookup context. For a declaration's qualifier,
+including a query on one of its prefix rows, this is the lexical context
+of the declaration (WP-4435). Using-directives, aliases and
 inline namespaces participate in the lookup. The terminal must find the
 same unambiguous set of declarations as the original spelling, including
 overload candidates, as tested before overload resolution. A change gives

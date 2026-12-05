@@ -8,6 +8,11 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4435)
+
+- Look up shortened qualifiers on declaration-prefix rows in the scope
+  where the qualifier is written.
+
 ### Fixed (WP-4384)
 
 - ABI mangling of qualified names and types through a class with a dependent

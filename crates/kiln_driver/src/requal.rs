@@ -354,7 +354,7 @@ fn check_row_spelling(
         check_root_boundary(session, original.start, edit_at, rooted)?;
     }
     let enclosing =
-        if edit_at == original.start { written_context(session.ast, id, row) } else { owner };
+        if edit_at == original.start { written_context(session, id, row) } else { owner };
     for &component in &path {
         match session.ast.macro_state_at(component, edit_at) {
             Some(MacroState::Defined(_)) => return Err(R::QualifierIsMacro(component)),
@@ -588,7 +588,7 @@ fn original_found_set(
         }
         RouteState::Incomplete => Err(R::NoEvidence),
         RouteState::NotInScope => {
-            let enclosing = written_context(session.ast, id, row);
+            let enclosing = declared_name_context(session.ast, id, row);
             let before = session
                 .original_lookup()?
                 .lookup(
@@ -612,7 +612,20 @@ fn original_found_set(
     }
 }
 
-fn written_context(ast: &Ast, id: WrittenRefId, row: &WrittenRef) -> DeclId {
+fn written_context(session: &RequalSession<'_, '_>, id: WrittenRefId, row: &WrittenRef) -> DeclId {
+    let refs = &session.ast.written_refs;
+    // A declaration's qualifier is looked up before entering the
+    // declaration's semantic scope. Its prefix rows carry the enclosing
+    // declaration but only the terminal row records the declaration link.
+    let terminal = if row.role == RefRole::Nns { session.written_terminal(id) } else { id };
+    let head = refs.get(terminal);
+    if matches!(head.role, RefRole::SpecTarget | RefRole::Redecl) {
+        return declared_name_context(session.ast, terminal, head);
+    }
+    row.enclosing.unwrap_or(session.ast.tu)
+}
+
+fn declared_name_context(ast: &Ast, id: WrittenRefId, row: &WrittenRef) -> DeclId {
     let enclosing = row.enclosing.unwrap_or(ast.tu);
     if matches!(row.role, RefRole::SpecTarget | RefRole::Redecl)
         && ast.written_refs.declared(id) == Some(enclosing)
