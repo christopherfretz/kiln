@@ -4996,3 +4996,49 @@ fn member_specifier_routes_round_trip_through_pch_and_module_image() {
     assert_eq!(checked.errors, 0, "{:?}", checked.first_error);
     assert!(checked.value.is_some());
 }
+
+/// WP-4626: both import paths carry the deferred lookup of an unused pattern.
+#[test]
+fn dependent_type_member_pattern_in_module() {
+    let dir = scratch("dependent-type-member");
+    std::fs::write(
+        dir.join("m.cppm"),
+        "export module m;\nexport template<class T> constexpr int value = decltype(T{})::member;\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("use.cpp"), "import m;\n").unwrap();
+    let keys = "-fkiln-written-ref-keys";
+    let made = kiln(
+        &dir,
+        &["-std=c++20", keys, "-fkiln-bmi-image", "--precompile", "m.cppm", "-o", "m.pcm"],
+    );
+    assert_eq!(made.code, 0, "{}", made.stderr);
+    for flag in ["-fkiln-bmi-image", "-fno-kiln-bmi-image"] {
+        let imported = kiln(
+            &dir,
+            &[
+                "-std=c++20",
+                keys,
+                flag,
+                "-v",
+                "-fsyntax-only",
+                "-fkiln-dump-written-refs",
+                "-fmodule-file=m=m.pcm",
+                "use.cpp",
+            ],
+        );
+        assert_eq!(imported.code, 0, "{}", imported.stderr);
+        assert_eq!(
+            imported.stderr.contains("imported 'm' from its declaration image"),
+            flag == "-fkiln-bmi-image",
+            "{}",
+            imported.stderr,
+        );
+        assert!(
+            imported.stdout.lines().any(|line| line.contains("'member' -> (dependent)")
+                && line.contains("dep-lookup=type-member")),
+            "{}",
+            imported.stdout,
+        );
+    }
+}

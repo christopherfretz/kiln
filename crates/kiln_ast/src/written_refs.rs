@@ -13,7 +13,7 @@ use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::num::NonZeroU32;
 
-use kiln_source::fx::FxHashMap;
+use kiln_source::fx::{FxHashMap, FxHashSet};
 use kiln_source::{FileId, Loc, SourceManager, Span};
 
 use crate::ids::{
@@ -333,8 +333,18 @@ pub const REF_WOULD_BE_DEPENDENT: u8 = 1;
 /// [`WrittenRef::extra_flags`]: an `nns` entry for the pack in a
 /// pack-index-specifier used as a qualifier, e.g. `Ts...[0]::member`.
 pub const REF_PACK_INDEX_QUALIFIER: u8 = 2;
+/// [`WrittenRef::extra_flags`]: member lookup through a dependent type qualifier.
+pub const REF_DEPENDENT_TYPE_MEMBER: u8 = 4;
 /// All valid bits of [`WrittenRef::extra_flags`].
-pub const REF_EXTRA_MASK: u8 = REF_WOULD_BE_DEPENDENT | REF_PACK_INDEX_QUALIFIER;
+pub const REF_EXTRA_MASK: u8 =
+    REF_WOULD_BE_DEPENDENT | REF_PACK_INDEX_QUALIFIER | REF_DEPENDENT_TYPE_MEMBER;
+
+/// A lookup deferred until instantiation of a written template pattern.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum DependentLookupKind {
+    /// Member lookup in the scope denoted by a dependent type qualifier.
+    TypeMember,
+}
 
 /// A declarator group of two or more declarators (spec/ast.md §18.3.1):
 /// a run of [`WrittenRefs`]' group declarations, the first of which an
@@ -1014,9 +1024,9 @@ pub struct WrittenRef {
     /// [`REF_REWRITTEN`], [`REF_REVERSED`], [`REF_GROUP`], [`REF_BUILTIN`],
     /// [`REF_INEXACT`].
     pub flags: u8,
-    /// Extra entry flags ([`REF_WOULD_BE_DEPENDENT`], [`REF_PACK_INDEX_QUALIFIER`];
-    /// spec/ast.md §18.9.1,
-    /// WP-3933). Uses the entry's padding byte so `WrittenRef` stays 28 bytes.
+    /// Extra entry flags ([`REF_WOULD_BE_DEPENDENT`], [`REF_PACK_INDEX_QUALIFIER`],
+    /// [`REF_DEPENDENT_TYPE_MEMBER`]; spec/ast.md §§18.4, 18.9.1).
+    /// Uses the entry's padding byte so `WrittenRef` stays 28 bytes.
     pub extra_flags: u8,
     /// How lookup found the name (§18.7.2).
     pub how: RefLookup,
@@ -1096,6 +1106,16 @@ impl WrittenRef {
     /// Whether this component names the pack in a pack-index qualifier.
     pub const fn is_pack_index_qualifier(&self) -> bool {
         self.extra_flags & REF_PACK_INDEX_QUALIFIER != 0
+    }
+
+    /// The kind of deferred lookup known from the pattern. `None` means
+    /// this entry carries no such classification.
+    pub const fn dependent_lookup_kind(&self) -> Option<DependentLookupKind> {
+        if self.extra_flags & REF_DEPENDENT_TYPE_MEMBER != 0 {
+            Some(DependentLookupKind::TypeMember)
+        } else {
+            None
+        }
     }
 
     /// The `how` the entry's other fields imply (spec/ast.md §18.7.5):
@@ -1476,6 +1496,9 @@ pub struct WrittenRefs {
     /// Class scopes of type-valued specifiers, keyed by parse-time links.
     /// The finished route carries the class.
     specifier_classes: FxHashMap<usize, DeclId>,
+    /// The parse-time links proven to denote dependent types. A generic
+    /// dependent splice may denote a namespace and does not establish this.
+    dependent_type_qualifiers: FxHashSet<RefQualifier>,
     /// The declarator groups whose shared names have entries with
     /// [`REF_GROUP`] (§18.3.1), sorted by their first declaration: runs
     /// of `group_decls`.
@@ -2608,6 +2631,18 @@ impl WrittenRefs {
         link.colon().and_then(|key| self.specifier_classes.get(&key).copied())
     }
 
+    /// Records that a parse-time qualifier link denotes a dependent type.
+    pub fn note_dependent_type_qualifier(&mut self, link: RefQualifier) {
+        if self.on && (matches!(link.link(), QualLink::Entry(_)) || link.colon().is_some()) {
+            self.dependent_type_qualifiers.insert(link);
+        }
+    }
+
+    /// Whether the parse-time qualifier link denotes a dependent type.
+    pub fn is_dependent_type_qualifier(&self, link: RefQualifier) -> bool {
+        self.dependent_type_qualifiers.contains(&link)
+    }
+
     /// Notes that entry `id` names a destructor whose `~` is at `tilde`
     /// (its `range` is the class name's, §18.11.2).
     pub fn set_tilde(&mut self, id: WrittenRefId, tilde: Loc) {
@@ -2830,6 +2865,9 @@ impl WrittenRefs {
         r.entity = entity;
         r.found = found;
         r.flags = flags;
+        if flags & REF_DEPENDENT == 0 || entity.is_some() {
+            r.extra_flags &= !REF_DEPENDENT_TYPE_MEMBER;
+        }
         if flags & REF_DEPENDENT == 0 {
             self.drop_found(id);
         }
@@ -2849,6 +2887,7 @@ impl WrittenRefs {
         r.entity = Some(entity);
         r.found = found.filter(|&f| f != entity);
         r.flags &= !(REF_DEPENDENT | REF_UNRESOLVED);
+        r.extra_flags &= !REF_DEPENDENT_TYPE_MEMBER;
         // A callee recorded before its arguments, resolved at the
         // definition: no longer dependent, so no found set (§18.12).
         self.drop_found(id);
@@ -3382,11 +3421,20 @@ impl WrittenRefs {
         s
     }
 
-    /// Gives the dependent entry `id` the found set `s` (replacing one it
-    /// has); nothing when off, or while pattern nodes are not remembered
-    /// (§18.8).
+    /// Gives the dependent entry `id` the found set `s` when pattern
+    /// nodes are recorded (§18.8). A final lookup also clears the entry's
+    /// deferred member lookup classification.
     pub fn set_found(&mut self, id: WrittenRefId, s: FoundSetId) {
-        if !self.on || self.no_nodes {
+        if !self.on {
+            return;
+        }
+        let set = self.found_sets[s.index()];
+        if set.len != 0 && set.flags & (FOUND_DEPENDENT_BASE | FOUND_UNRESOLVED_USING) == 0 {
+            // The template arguments or overload resolution can be
+            // dependent even after member name lookup is finished.
+            self.entries[id.index()].extra_flags &= !REF_DEPENDENT_TYPE_MEMBER;
+        }
+        if self.no_nodes {
             return;
         }
         let at = match self.found_rows.last() {
@@ -4329,6 +4377,12 @@ impl WrittenRefs {
         if n >= self.entries.len() {
             return;
         }
+        if !self.dependent_type_qualifiers.is_empty() {
+            for i in n..self.entries.len() {
+                let link = RefQualifier::entry(WrittenRefId::from_index(i));
+                self.dependent_type_qualifiers.remove(&link);
+            }
+        }
         self.entries.truncate(n);
         self.truncate_marks(n);
         self.truncate_search(n);
@@ -4539,6 +4593,7 @@ impl WrittenRefs {
         let lead = size_of::<RefLead>() as u64;
         let colon = size_of::<Loc>() as u64;
         let spec_ns = (size_of::<(usize, DeclId)>() as u64) * 2;
+        let type_qual = (size_of::<RefQualifier>() as u64) * 2;
         let (prov_live, prov_reserved) = self.provenance_mem();
         let (spec_live, spec_reserved) = self.spec_mem();
         let (found_live, found_reserved) = self.found_mem();
@@ -4557,6 +4612,7 @@ impl WrittenRefs {
                 + self.leads.len() as u64 * lead
                 + self.colons.len() as u64 * colon
                 + (self.specifier_namespaces.len() + self.specifier_classes.len()) as u64 * spec_ns
+                + self.dependent_type_qualifiers.len() as u64 * type_qual
                 + prov_live
                 + spec_live
                 + found_live
@@ -4573,6 +4629,7 @@ impl WrittenRefs {
                 + self.colons.capacity() as u64 * colon
                 + (self.specifier_namespaces.capacity() + self.specifier_classes.capacity()) as u64
                     * spec_ns
+                + self.dependent_type_qualifiers.capacity() as u64 * type_qual
                 + prov_reserved
                 + spec_reserved
                 + found_reserved
@@ -4917,6 +4974,9 @@ impl WrittenRefs {
             }
             if r.would_be_dependent() {
                 out.push_str(" would-be-dep");
+            }
+            if r.dependent_lookup_kind() == Some(DependentLookupKind::TypeMember) {
+                out.push_str(" dep-lookup=type-member");
             }
             dump_rewrite_flags(r.flags, &mut out);
             if r.flags & REF_INEXACT != 0 {

@@ -6,7 +6,7 @@
 14:12-14:13  nns  'W' -> W@7:26 in=pB::C::h@14:35
 14:21-14:22  expr  'V' -> W<int>::V@7:66 q=14:12 in=pB::C::h@14:35
 14:25-14:26  nns  'T' -> T@11:16 in=pB::C::h@14:35
-14:28-14:33  expr  'value' -> (dependent) q=14:25 in=pB::C::h@14:35
+14:28-14:33  expr  'value' -> (dependent) q=14:25 in=pB::C::h@14:35 dep-lookup=type-member
 14:28-14:33  expr  'value' -> A::value@8:33 spec=pB::C<A>@11:26
 14:23-14:24  operator  '+' -> (dependent) in=pB::C::h@14:35 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 14:23-14:24  operator  '+' -> (builtin) spec=pB::C<A>@11:26 how=builtin routes=none
@@ -27,7 +27,7 @@
 18:28-18:29  nns  'W' -> W@7:26 in=pB::C::h@18:72
 18:52-18:53  expr  'V' -> W<int>::V@7:66 q=18:28 in=pB::C::h@18:72
 18:56-18:57  nns  'T' -> T@18:16 in=pB::C::h@18:72
-18:59-18:64  expr  'value' -> (dependent) q=18:56 in=pB::C::h@18:72
+18:59-18:64  expr  'value' -> (dependent) q=18:56 in=pB::C::h@18:72 dep-lookup=type-member
 18:59-18:64  expr  'value' -> A::value@8:33 spec=pB::C<A>::h@18:72
 18:54-18:55  operator  '+' -> (dependent) in=pB::C::h@18:72 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 18:54-18:55  operator  '+' -> (builtin) spec=pB::C<A>::h@18:72 how=builtin routes=none
@@ -84,16 +84,16 @@
 28:44-28:45  member  'x' -> I<4>::x@6:30 in=p3::run@28:5
 32:50-32:51  nns  'C' -> p2::C@32:26 in=p2::C::a@32:62 how=injected
 32:53-32:55  nns  'In' -> p2::C::In@32:37 q=32:50 in=p2::C::a@32:62
-32:57-32:61  type  'type' -> (dependent) q=32:53 in=p2::C::a@32:62
+32:57-32:61  type  'type' -> (dependent) q=32:53 in=p2::C::a@32:62 dep-lookup=type-member
 32:57-32:61  type  'type' -> p2::C<int>::In::type@33:71 spec=p2::C<int>@32:26
 32:69-32:70  nns  'C' -> p2::C@32:26 in=p2::C::c@32:79 how=injected
 32:72-32:74  nns  'In' -> p2::C::In@32:37 q=32:69 in=p2::C::c@32:79
-32:76-32:77  expr  'Q' -> (dependent) q=32:72 in=p2::C::c@32:79
+32:76-32:77  expr  'Q' -> (dependent) q=32:72 in=p2::C::c@32:79 dep-lookup=type-member
 32:76-32:77  expr  'Q' -> p2::C<int>::In::Q@33:58 spec=p2::C<int>@32:26
 32:67-32:68  template  'I' -> I@6:22 in=p2::C::c@32:79
 32:100-32:101  nns  'C' -> p2::C@32:26 in=p2::C::s@32:112 how=injected
 32:103-32:105  nns  'In' -> p2::C::In@32:37 q=32:100 in=p2::C::s@32:112
-32:107-32:111  type  'type' -> (dependent) q=32:103 in=p2::C::s@32:112
+32:107-32:111  type  'type' -> (dependent) q=32:103 in=p2::C::s@32:112 dep-lookup=type-member
 32:107-32:111  type  'type' -> p2::C<int>::In::type@33:71 spec=p2::C<int>@32:26
 33:28-33:29  type  'T' -> T@33:16 in=p2::C::In@33:32
 33:26-33:27  nns  'C' -> p2::C@32:26 in=p2::C::In@33:32
@@ -101,7 +101,7 @@
 34:30-34:31  type  'T' -> T@34:16 in=p2::C::a@34:49
 34:28-34:29  nns  'C' -> p2::C@32:26 in=p2::C::a@34:49
 34:34-34:36  nns  'In' -> p2::C::In@33:32 q=34:28 in=p2::C::a@34:49
-34:38-34:42  type  'type' -> (dependent) q=34:34 in=p2::C::a@34:49
+34:38-34:42  type  'type' -> (dependent) q=34:34 in=p2::C::a@34:49 dep-lookup=type-member
 34:38-34:42  type  'type' -> p2::C<int>::In::type@33:71 spec=p2::C<int>::a@34:49
 34:45-34:46  type  'T' -> T@34:16 in=p2::C::a@34:49
 34:43-34:44  nns  'C' -> p2::C@32:26 in=p2::C::a@34:49
@@ -109,7 +109,7 @@
 35:23-35:24  type  'T' -> T@35:16 in=p2::C::c@35:40
 35:21-35:22  nns  'C' -> p2::C@32:26 in=p2::C::c@35:40
 35:27-35:29  nns  'In' -> p2::C::In@33:32 q=35:21 in=p2::C::c@35:40
-35:31-35:32  expr  'Q' -> (dependent) q=35:27 in=p2::C::c@35:40
+35:31-35:32  expr  'Q' -> (dependent) q=35:27 in=p2::C::c@35:40 dep-lookup=type-member
 35:31-35:32  expr  'Q' -> p2::C<int>::In::Q@33:58 spec=p2::C<int>::c@35:40
 35:19-35:20  template  'I' -> I@6:22 in=p2::C::c@35:40
 35:36-35:37  type  'T' -> T@35:16 in=p2::C::c@35:40
@@ -118,7 +118,7 @@
 36:30-36:31  type  'T' -> T@36:16 in=p2::C::s@36:49
 36:28-36:29  nns  'C' -> p2::C@32:26 in=p2::C::s@36:49
 36:34-36:36  nns  'In' -> p2::C::In@33:32 q=36:28 in=p2::C::s@36:49
-36:38-36:42  type  'type' -> (dependent) q=36:34 in=p2::C::s@36:49
+36:38-36:42  type  'type' -> (dependent) q=36:34 in=p2::C::s@36:49 dep-lookup=type-member
 36:38-36:42  type  'type' -> p2::C<int>::In::type@33:71 spec=p2::C<int>::s@32:112
 36:45-36:46  type  'T' -> T@36:16 in=p2::C::s@36:49
 36:43-36:44  nns  'C' -> p2::C@32:26 in=p2::C::s@36:49
@@ -234,7 +234,7 @@
 64:87-64:91  type  'type' -> p16::NB::In::type@62:59 q=64:83 in=p16::O::C::a@64:92
 64:106-64:107  nns  'C' -> p16::O::C@64:28 in=p16::O::C::b@64:119 how=injected
 64:109-64:112  nns  'Own' -> p16::O::C::Own@64:44 q=64:106 in=p16::O::C::b@64:119
-64:114-64:118  type  'type' -> (dependent) q=64:109 in=p16::O::C::b@64:119
+64:114-64:118  type  'type' -> (dependent) q=64:109 in=p16::O::C::b@64:119 dep-lookup=type-member
 64:114-64:118  type  'type' -> p16::O<int>::C<long>::Own::type@64:56 spec=p16::O<int>::C<long>@64:28
 66:48-66:49  type  'T' -> T@66:16 in=p16::O::C::a@66:88
 66:46-66:47  nns  'O' -> p16::O@63:26 in=p16::O::C::a@66:88
@@ -252,7 +252,7 @@
 67:63-67:64  type  'U' -> U@67:34 in=p16::O::C::b@67:89
 67:61-67:62  nns  'C' -> p16::O::C@64:28 q=67:46 in=p16::O::C::b@67:89
 67:67-67:70  nns  'Own' -> p16::O::C::Own@64:44 q=67:61 in=p16::O::C::b@67:89
-67:72-67:76  type  'type' -> (dependent) q=67:67 in=p16::O::C::b@67:89
+67:72-67:76  type  'type' -> (dependent) q=67:67 in=p16::O::C::b@67:89 dep-lookup=type-member
 67:72-67:76  type  'type' -> p16::O<int>::C<long>::Own::type@64:56 spec=p16::O<int>::C<long>::b@67:89
 67:79-67:80  type  'T' -> T@67:16 in=p16::O::C::b@67:89
 67:77-67:78  nns  'O' -> p16::O@63:26 in=p16::O::C::b@67:89

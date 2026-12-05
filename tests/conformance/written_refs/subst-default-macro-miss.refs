@@ -1,6 +1,6 @@
 spec-miss  9:24 spec=R@13:8
 9:21-9:22  nns  'T' -> T@12:16 in=(lambda at subst-default-macro-miss.cpp:12:45)::p@12:53 exp=12:50
-9:24-9:25  type  'X' -> (dependent) q=9:21 in=(lambda at subst-default-macro-miss.cpp:12:45)::p@12:53 exp=12:50
+9:24-9:25  type  'X' -> (dependent) q=9:21 in=(lambda at subst-default-macro-miss.cpp:12:45)::p@12:53 dep-lookup=type-member exp=12:50
 12:65-12:66  expr  'p' -> (lambda at subst-default-macro-miss.cpp:12:45)::p@12:53 in=(lambda)::operator()@12:45
 12:67-12:68  member  'm' -> (dependent) in=(lambda)::operator()@12:45
 12:67-12:68  member  'm' -> S::X::m@11:27 spec=R@13:8
@@ -13,7 +13,7 @@ spec-miss  9:24 spec=R@13:8
 15:28-15:29  type  'T' -> T@15:16 in=P@15:26
 15:42-15:43  type  'T' -> T@15:16 in=P@15:26
 15:40-15:41  nns  'R' -> R@13:8 in=P@15:26
-15:46-15:47  type  'd' -> (dependent) q=15:40 in=P@15:26
+15:46-15:47  type  'd' -> (dependent) q=15:40 in=P@15:26 dep-lookup=type-member
 15:46-15:47  type  'd' -> R<S>::d@13:18 key=partial:P@15:26<S, void>
 15:26-15:27  spec-target  'P' -> P@14:40 in=P@15:26
 16:11-16:12  type  'S' -> S@11:8 in=r@16:5

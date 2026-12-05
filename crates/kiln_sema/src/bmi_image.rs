@@ -125,7 +125,9 @@ use locs::{FileRec, LocTable, SlocRec};
 /// pack-index qualifier entries.
 /// Version 146 (WP-4533) records attribute placement in namespace headers.
 /// Version 147 (WP-4560) carries the friend binding deferral flag.
-pub(crate) const IMAGE_VERSION: u32 = 147;
+/// Version 148 (WP-4626) requires classification of deferred type member
+/// lookup in written-reference patterns.
+pub(crate) const IMAGE_VERSION: u32 = 148;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

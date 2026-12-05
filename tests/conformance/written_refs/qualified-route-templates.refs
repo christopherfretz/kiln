@@ -25,7 +25,7 @@
 23:65-23:66  expr  't' -> t@23:40 in=dependent_call@23:23
 24:14-24:28  spec-target  'dependent_call' -> dependent_call@23:23 in=(tu)
 25:50-25:51  nns  'T' -> T@25:16 in=dependent_class@25:23
-25:53-25:58  expr  'value' -> (dependent) q=25:50 in=dependent_class@25:23
+25:53-25:58  expr  'value' -> (dependent) q=25:50 in=dependent_class@25:23 dep-lookup=type-member
 25:53-25:58  expr  'value' -> Holder::value@26:38 spec=dependent_class<Holder>@25:23
 27:30-27:36  type  'Holder' -> Holder@26:8 in=(tu)
 27:14-27:29  spec-target  'dependent_class' -> dependent_class@25:23 in=(tu)
@@ -37,7 +37,7 @@
 38:13-38:21  redecl  'function' -> owned::function@33:6 q=38:6 in=owned::function@38:13 routes=qual(owned@29:11,steps=inline:owned::v1@30:18->owned::function@33:6)
 39:53-39:58  nns  'alias' -> alias@16:11 in=explicit_dependent@39:23 routes=ord(::->alias@16:11)
 39:75-39:76  nns  'T' -> T@39:16 in=explicit_dependent@39:23
-39:78-39:83  expr  'value' -> (dependent) q=39:75 in=explicit_dependent@39:23
+39:78-39:83  expr  'value' -> (dependent) q=39:75 in=explicit_dependent@39:23 dep-lookup=type-member
 39:78-39:83  expr  'value' -> Holder::value@26:38 spec=explicit_dependent<Holder>@39:23
 39:60-39:65  expr  'exact' -> (dependent) q=39:53 in=explicit_dependent@39:23 routes=qual(front@12:11->front::exact@14:15),qual(front@12:11->front::exact@14:15) def=2
 39:60-39:65  expr  'exact' def=source::exact@5:23 found=front::exact@14:15

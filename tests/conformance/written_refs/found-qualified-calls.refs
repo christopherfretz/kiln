@@ -129,12 +129,12 @@
 78:5-78:8  expr  'gho' -> gho<int>@51:25 found=gho@51:25 spec=calls<Arg>@59:25 routes=qual(::->gho@51:25),qual(::->gho@52:34)
 78:14-78:15  expr  't' -> t@59:33 in=calls@59:25
 79:3-79:4  nns  'T' -> T@59:17 in=calls@59:25
-79:6-79:7  expr  'f' -> (dependent) q=79:3 in=calls@59:25
+79:6-79:7  expr  'f' -> (dependent) q=79:3 in=calls@59:25 dep-lookup=type-member
 79:6-79:7  expr  'f' -> Arg::f@103:15 spec=calls<Arg>@59:25
 79:8-79:9  expr  't' -> t@59:33 in=calls@59:25
 80:5-80:6  type  'T' -> T@59:17 in=calls@59:25
 80:3-80:4  nns  'B' -> B@54:27 in=calls@59:25
-80:9-80:10  expr  'f' -> (dependent) q=80:3 in=calls@59:25
+80:9-80:10  expr  'f' -> (dependent) q=80:3 in=calls@59:25 dep-lookup=type-member
 80:9-80:10  expr  'f' -> B<Arg>::f@55:15 spec=calls<Arg>@59:25
 80:11-80:12  expr  't' -> t@59:33 in=calls@59:25
 81:3-81:4  nns  'N' -> N@26:11 in=calls@59:25 routes=ord(::->N@26:11)
@@ -192,16 +192,16 @@
 93:10-93:11  type  'T' -> T@92:17 in=t@93:12
 94:7-94:8  type  'T' -> T@92:17 in=D::m@93:8
 94:5-94:6  nns  'B' -> B@54:27 in=D::m@93:8
-94:11-94:12  expr  'f' -> (dependent) q=94:5 in=D::m@93:8
+94:11-94:12  expr  'f' -> (dependent) q=94:5 in=D::m@93:8 dep-lookup=type-member
 94:11-94:12  expr  'f' -> B<Arg>::f@55:15 spec=D<Arg>::m@93:8
 94:13-94:14  expr  't' -> t@93:12 in=D::m@93:8
 95:5-95:6  nns  'T' -> T@92:17 in=D::m@93:8
-95:8-95:9  expr  'f' -> (dependent) q=95:5 in=D::m@93:8
+95:8-95:9  expr  'f' -> (dependent) q=95:5 in=D::m@93:8 dep-lookup=type-member
 95:8-95:9  expr  'f' -> Arg::f@103:15 spec=D<Arg>::m@93:8
 95:10-95:11  expr  't' -> t@93:12 in=D::m@93:8
 96:13-96:14  type  'T' -> T@92:17 in=D::m@93:8
 96:11-96:12  nns  'B' -> B@54:27 in=D::m@93:8
-96:17-96:19  member  'mf' -> (dependent) q=96:11 in=D::m@93:8
+96:17-96:19  member  'mf' -> (dependent) q=96:11 in=D::m@93:8 dep-lookup=type-member
 96:17-96:19  member  'mf' -> B<Arg>::mf@56:8 spec=D<Arg>::m@93:8
 96:20-96:21  expr  't' -> t@93:12 in=D::m@93:8
 103:17-103:20  type  'Arg' -> Arg@100:8 in=(anonymous)@103:20 how=injected

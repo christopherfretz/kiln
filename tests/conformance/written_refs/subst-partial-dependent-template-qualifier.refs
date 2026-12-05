@@ -1,11 +1,11 @@
 11:10-11:11  type  'T' -> T@10:16 in=E@11:8
 11:34-11:35  nns  'T' -> T@10:16 in=E@11:8
-11:37-11:38  type  'X' -> (dependent) q=11:34 in=E@11:8
+11:37-11:38  type  'X' -> (dependent) q=11:34 in=E@11:8 dep-lookup=type-member
 11:37-11:38  type  'X' -> Input::X@8:22 key=partial:E@11:8<Input, int>
 11:22-11:24  nns  'E4' -> E4@5:26 in=E@11:8
-11:50-11:51  nns  'Z' -> (dependent) q=11:22 in=E@11:8
+11:50-11:51  nns  'Z' -> (dependent) q=11:22 in=E@11:8 dep-lookup=type-member
 11:50-11:51  nns  'Z' -> E4<void>::Z@6:28 key=partial:E@11:8<Input, int>
-11:58-11:62  type  'type' -> (dependent) q=11:50 in=E@11:8
+11:58-11:62  type  'type' -> (dependent) q=11:50 in=E@11:8 dep-lookup=type-member
 11:58-11:62  type  'type' -> E4<void>::Z<int>::type@6:38 key=partial:E@11:8<Input, int>
 11:8-11:9  spec-target  'E' -> E@9:33 in=E@11:8
 14:17-14:22  type  'Input' -> Input@8:8 in=static_assert@14:1

@@ -8,7 +8,7 @@
 20:12-20:13  type  'T' -> T@17:17 in=t@20:14
 27:11-27:12  type  'T' -> T@17:17 in=D::bm@27:15
 27:9-27:10  nns  'B' -> B@12:27 in=D::bm@27:15
-27:15-27:17  using-decl  'bm' -> (dependent) q=27:9 in=D::bm@27:15
+27:15-27:17  using-decl  'bm' -> (dependent) q=27:9 in=D::bm@27:15 dep-lookup=type-member
 27:15-27:17  using-decl  'bm' -> B<int>::bm@13:8 spec=D<int>@17:27
 28:13-28:14  type  'T' -> T@17:17 in=t@28:15
 21:11-21:12  member  'a' -> (dependent) in=D::use@20:8 def=2
@@ -32,7 +32,7 @@
 24:17-24:18  expr  't' -> t@20:14 in=D::use@20:8
 25:7-25:8  type  'T' -> T@17:17 in=D::use@20:8
 25:5-25:6  nns  'B' -> B@12:27 in=D::use@20:8
-25:11-25:16  expr  'other' -> (dependent) q=25:5 in=D::use@20:8
+25:11-25:16  expr  'other' -> (dependent) q=25:5 in=D::use@20:8 dep-lookup=type-member
 25:11-25:16  expr  'other' -> B<int>::other@15:8 spec=D<int>::use@20:8
 25:17-25:18  expr  't' -> t@20:14 in=D::use@20:8
 28:20-28:22  expr  'bm' -> (dependent) in=D::use2@28:8 def=1+base+using

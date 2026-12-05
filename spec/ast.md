@@ -5623,7 +5623,7 @@ field `Ast::written_refs`. Built in stages:
 | `role` | `RefRole` (1) | the syntactic role (§18.4) |
 | `flags` | `u8` (1) | `DEPENDENT` (a dependent name in a template pattern: no entity until instantiation), `UNRESOLVED` (lookup or overload resolution failed), `MEMBER` (a member or member template name written after `.` or `->`, §18.7), `REWRITTEN` (8: an operator entry whose function a rewritten comparison candidate selected, [over.match.oper]/3.4), `REVERSED` (16: the reversed synthesized candidate, always with `REWRITTEN`) (§18.13.3), `GROUP` (32: a name of a decl-specifier-seq a declarator group shares, §18.3.1), `INEXACT` (128: the name is not one run of source text in one location space; the range is its first token, §18.2.1) |
 | `how` | `RefLookup` (1) | how lookup found the name (§18.7, WP-2130) |
-| `extra_flags` | `u8` (1) | `REF_WOULD_BE_DEPENDENT` (1, `WrittenRef::would_be_dependent()`, dumped `would-be-dep`, WP-3933): a template-pattern expression or member-initializer (`mem-init`) entry that resolved at definition time (`DEPENDENT` is not set and `entity` is `Some(_)`) whose specialization may still bind to a different entity or specialization — a member of the current instantiation (`this->m`, implicit `m`, `R::m`, `C<T>::m`, constructor member initializer `A() : m(...)`, [temp.dep.type]/1, [temp.dep.expr]/5), a member of a current-instantiation base accessed through the current instantiation, a member of a templated local class ([temp.pre]/8), or a name inside a member template or generic lambda inside a template that depends on an enclosing template's parameters (never a member template's own parameters). Uses the remaining alignment byte so the entry stays 28 bytes |
+| `extra_flags` | `u8` (1) | `REF_WOULD_BE_DEPENDENT` (1, `WrittenRef::would_be_dependent()`, dumped `would-be-dep`, WP-3933): a template-pattern expression or member-initializer (`mem-init`) entry that resolved at definition time (`DEPENDENT` is not set and `entity` is `Some(_)`) whose specialization may still bind to a different entity or specialization — a member of the current instantiation (`this->m`, implicit `m`, `R::m`, `C<T>::m`, constructor member initializer `A() : m(...)`, [temp.dep.type]/1, [temp.dep.expr]/5), a member of a current-instantiation base accessed through the current instantiation, a member of a templated local class ([temp.pre]/8), or a name inside a member template or generic lambda inside a template that depends on an enclosing template's parameters (never a member template's own parameters). `REF_PACK_INDEX_QUALIFIER` (2) identifies a pack named by a pack-index qualifier (§18.4). `REF_DEPENDENT_TYPE_MEMBER` (4) classifies deferred member lookup through a dependent type qualifier (§18.9.1). Uses the remaining alignment byte so the entry stays 28 bytes |
 
 **Failed lookup and dependence (WP-2291).** `UNRESOLVED` and
 `DEPENDENT` never both hold, and an entry with an entity is never
@@ -6984,6 +6984,29 @@ specialization, what each dependent name of the pattern resolved to, in
 a separate table: the main table keeps one entry per written name.
 
 #### 18.9.1 Contract
+
+A dependent pattern entry with no entity can carry
+`WrittenRef::dependent_lookup_kind() == Some(DependentLookupKind::TypeMember)`.
+This says that its qualifier denotes a dependent type, and its member
+lookup is deferred to instantiation. The qualifier can be a
+`decltype(...)::` specifier, a dependent type, class or alias template
+specialization, a pack-index-specifier, or a splice of a direct type
+reflection (`[:^^T:]::`). The classification also
+applies to intermediate dependent names looked up in such a scope
+(`T::type::m`) and to member template names
+(`decltype(...)::template tm<int>`). A namespace qualifier or a
+dependent splice whose category is still unknown does not establish
+type member lookup. A name whose definition-time member lookup is
+final does not carry the classification, even if its overload
+resolution or template arguments depend on instantiation. Absence
+of the classification conveys no lookup kind.
+
+The pattern's dump appends `dep-lookup=type-member`. Its qualifier link,
+`how`, found set, routes and per-specialization rows retain their own
+contracts. The pattern classification is carried in PCH snapshots and
+declaration images. A PCH snapshot without the current dependent-lookup
+policy is replayed. Version 148 of the declaration image requires the
+classification for the supported patterns.
 
 - **The table.** `WrittenRefs::specs()` yields the rows (`SpecRef`, 32
   bytes, a `size_of` unit test), keyed by (pattern entry,

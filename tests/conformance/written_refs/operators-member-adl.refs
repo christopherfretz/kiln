@@ -1,5 +1,5 @@
 10:33-10:34  nns  'R' -> R@9:17 in=std::coroutine_traits::promise_type@10:9
-10:36-10:48  type  'promise_type' -> (dependent) q=10:33 in=std::coroutine_traits::promise_type@10:9
+10:36-10:48  type  'promise_type' -> (dependent) q=10:33 in=std::coroutine_traits::promise_type@10:9 dep-lookup=type-member
 10:36-10:48  type  'promise_type' -> Task::promise_type@71:10 spec=std::coroutine_traits<Task, n1::D1>@9:39
 13:20-13:36  spec-target  'coroutine_handle' -> std::coroutine_handle@12:34 in=std::coroutine_handle@13:20
 14:10-14:26  type  'coroutine_handle' -> std::coroutine_handle@13:20 in=std::coroutine_handle<>::from_address@14:27 how=injected
