@@ -615,7 +615,7 @@ pub(crate) struct TexprState {
     pub(super) req_params: Vec<DeclId>,
     /// WP-1358: the partial specialization each class specialization the
     /// image completes was instantiated from ([`super::psel`]).
-    pub(super) partial_sels: kiln_source::fx::FxHashMap<DeclId, Option<DeclId>>,
+    pub(super) partial_sels: kiln_source::fx::FxHashMap<DeclId, super::psel::PartialChoice>,
     /// WP-1369: `alignas` operands instantiated before they were in
     /// ([`super::alignfix`]).
     pub(crate) aligned: super::alignfix::AlignedFixups,

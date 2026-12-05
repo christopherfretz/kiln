@@ -277,7 +277,7 @@ impl Writer<'_, '_, '_> {
         // The importer names it while it builds the records, before their
         // constraints are in (WP-1284); WP-1344 carries what that cannot
         // change ([`super::constrspec`]).
-        let sel = if var { self.var_partial_sel(&si)? } else { self.partial_sel_of(&si, complete) };
+        let sel = if var || complete { self.partial_sel(&si)? } else { None };
         if let Some(why) = self.constrained_spec_why(si.template, complete, si.from) {
             return Err(why);
         }
@@ -318,8 +318,8 @@ impl Writer<'_, '_, '_> {
             payload: Payload::Spec { template, complete, args },
         });
         self.recs.insert(d, i);
-        if let Some(p) = sel {
-            self.partial_sel_commit(i, p);
+        if let Some((p, args)) = sel {
+            self.partial_sel_commit(i, p, args);
         }
         if complete {
             self.complete_specs.push((d, i));
@@ -634,7 +634,7 @@ pub(super) fn spec_args_ok(
         (Payload::Tttp(_), ArgRec::Template(d, 0)) => {
             (*d as usize) < at && super::tttp::tname_rec(img, *d)
         }
-        (Payload::Nttp { .. }, ArgRec::Value(q, _)) => value_ty_ok(img, *q),
+        (Payload::Nttp { .. }, ArgRec::Value(q, _)) => qref_at(*q, at) && value_ty_ok(img, *q),
         _ => false,
     };
     let mut k = 0;
@@ -677,6 +677,51 @@ impl Sema<'_, '_> {
                 TemplateArg::NULL
             }
         }
+    }
+
+    /// Rebuilds an encoded argument list, keeping each pack as one slot.
+    pub(super) fn image_args_with_packs(
+        &mut self,
+        img: &Image,
+        tys: &mut Vec<QualType>,
+        ids: &[DeclId],
+        recs: &[ArgRec],
+        allow_holes: bool,
+    ) -> Option<kiln_ast::ArgListId> {
+        let mut list = Vec::with_capacity(recs.len());
+        let mut k = 0;
+        while k < recs.len() {
+            if let ArgRec::Pack(n) = recs[k] {
+                let elems = recs[k + 1..].get(..n as usize)?;
+                let mut v = Vec::with_capacity(elems.len());
+                for a in elems {
+                    let ty = self.image_ty(img, tys, ids, a.q());
+                    v.push(self.image_targ(ids, ty, a));
+                }
+                if v.contains(&TemplateArg::NULL) {
+                    return None;
+                }
+                list.push(TemplateArg::pack(self.ast.types.arg_list(&v)));
+                k += 1 + n as usize;
+                continue;
+            }
+            if recs[k] == ArgRec::Hole {
+                if !allow_holes {
+                    return None;
+                }
+                list.push(TemplateArg::NULL);
+                k += 1;
+                continue;
+            }
+            let ty = self.image_ty(img, tys, ids, recs[k].q());
+            let a = self.image_targ(ids, ty, &recs[k]);
+            if a == TemplateArg::NULL {
+                return None;
+            }
+            list.push(a);
+            k += 1;
+        }
+        Some(self.ast.types.arg_list(&list))
     }
 
     /// Resolves specialization reference `r`: finds or makes the
@@ -729,11 +774,11 @@ impl Sema<'_, '_> {
             self.discard_resolved_nttp_exprs(&list);
             // WP-1358: the unit's partial specialization, before any
             // completion matches them.
-            self.image_partial_sel(img, ids, i, spec);
+            self.image_partial_sel(img, tys, ids, i, spec);
             spec
         } else if kind == 3 {
             // WP-1358: the unit's partial specialization.
-            let sel = self.image_var_sel(img, ids, i, tmpl);
+            let sel = self.image_partial_sel(img, tys, ids, i, tmpl);
             let v = self.image_var_template_spec(tmpl, &list, loc);
             if sel {
                 self.image_var_sel_done(tmpl);

@@ -131,7 +131,8 @@ use locs::{FileRec, LocTable, SlocRec};
 /// Version 150 (WP-4562) also requires them for deduced array bounds.
 /// Version 151 (WP-4549) requires validation of decltype operands.
 /// Version 152 (WP-4548) carries explicitly defaulted declarator ends.
-pub(crate) const IMAGE_VERSION: u32 = 152;
+/// Version 153 (WP-4650) carries the deduced arguments of a selected partial.
+pub(crate) const IMAGE_VERSION: u32 = 153;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
@@ -2983,7 +2984,7 @@ fn validate(img: &Image, lookup: &[(u32, u32, u32)]) -> Res<()> {
     fnspec::validate_fn_spec_uses(img)?;
     dedup::validate_dedup(img)?;
     lambdas::validate_lambdas(img, body::param_count(img))?;
-    psel::validate_partial_sels(img)?;
+    psel::validate_partial_sels(img, &qref_at)?;
     fnsugar::validate_fn_sugars(img, &qref_at)?;
     specbase::validate_member_classes(img)?;
     for (i, d) in img.decls.iter().enumerate() {

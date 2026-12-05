@@ -67,6 +67,16 @@ impl Sema<'_, '_> {
         who: DeclId,
         poi: Loc,
     ) -> Result<Option<PartialMatch>, ()> {
+        // A declaration image keeps the producer's selection and deduced
+        // arguments because bodies and constraints are still being loaded.
+        match self.image_partial_choice(who) {
+            Some(PartialChoice::Primary) => return Ok(None),
+            Some(PartialChoice::Partial(partial, args)) => {
+                let (index, p) = self.ast.partial_spec_info(partial).ok_or(())?;
+                return Ok(Some(PartialMatch { partial: p.partial, index, args }));
+            }
+            None => {}
+        }
         let tmpl = self.ast.first(tmpl);
         let candidates: Vec<u32> = self.ast.templates.partials_of(tmpl).to_vec();
         if candidates.is_empty() {
@@ -74,16 +84,6 @@ impl Sema<'_, '_> {
         }
         let canonical = self.ast.types.canonical_args(args);
         let as_: Vec<TemplateArg> = self.ast.types.args(canonical).to_vec();
-        // A declaration image being built recorded the unit's result
-        // before the constraints are in (WP-1358, spec/modules.md §11.11).
-        let mut candidates = candidates;
-        match self.image_partial_choice(who) {
-            Some(PartialChoice::Primary) => return Ok(None),
-            Some(PartialChoice::Partial(p)) => candidates.retain(|&i| {
-                self.ast.templates.partial(i).is_some_and(|x| self.ast.first(x.partial) == p)
-            }),
-            None => {}
-        }
         let mut matched: Vec<PartialMatch> = Vec::new();
         for i in candidates {
             let Some(p) = self.ast.templates.partial(i).copied() else { continue };

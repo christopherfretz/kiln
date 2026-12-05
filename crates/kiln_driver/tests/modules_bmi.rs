@@ -2314,6 +2314,117 @@ const IMGD_RUN: &str =
 const IMGD_ERR: &str =
     include_str!("../../../tests/conformance/module.interface/image-deptypes-errors.cpp");
 
+#[test]
+fn native_partial_matching_keeps_the_producers_concept_result() {
+    // WP-4650, [temp.spec.partial.match]. Loading the completed P<X> must
+    // preserve the producer's choice before HasBar's definition is loaded.
+    let module = r"export module chosen;
+export {
+namespace N { struct X {}; struct Y {}; }
+template<class T> concept HasBar = requires(T t) { bar(t); };
+template<class T> struct Tr { static constexpr bool value = HasBar<T>; };
+template<bool> struct Bv {};
+template<class T, class = Bv<true>> struct P { static constexpr bool value = false; };
+template<class T> struct P<T, Bv<Tr<T>::value>> { static constexpr bool value = true; };
+PROOF_DECLARATION
+constexpr bool warmed = P<N::X>::value;
+}
+";
+    let use_module = "import chosen;\nstatic_assert(warmed == EXPECTED);\n\
+                      static_assert(P<N::X>::value == EXPECTED);\n\
+                      static_assert(!P<N::Y>::value);\n";
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for proof in [false, true] {
+            let d = scratch("image-partial-concept-result");
+            let bar = if proof { "namespace N { void bar(X); }" } else { "" };
+            std::fs::write(d.join("m.cppm"), module.replace("PROOF_DECLARATION", bar)).unwrap();
+            std::fs::write(d.join("u.cpp"), use_module.replace("EXPECTED", &proof.to_string()))
+                .unwrap();
+            for recording in [false, true] {
+                let args = ["-std=c++20", compat, "-v"];
+                let common = || args.into_iter().chain(recording.then_some("-fkiln-written-refs"));
+                let pre = common()
+                    .chain(["-fkiln-bmi-image", "--precompile", "m.cppm", "-o", "m.pcm"])
+                    .collect::<Vec<_>>();
+                let o = kiln(&d, &pre);
+                assert_eq!(o.code, 0, "{compat} {proof} {recording}: {}", o.stderr);
+                let has_image = o.stderr.contains("with a declaration image of ");
+                if !recording {
+                    assert!(has_image, "{compat} {proof}: {}", o.stderr);
+                }
+                let replay = common()
+                    .chain([
+                        "-fno-kiln-bmi-image",
+                        "-fsyntax-only",
+                        "-fmodule-file=chosen=m.pcm",
+                        "u.cpp",
+                    ])
+                    .collect::<Vec<_>>();
+                ok(&d, &replay);
+                let image_file = if has_image {
+                    blank_source(&d, "m.pcm", "blank.pcm");
+                    "-fmodule-file=chosen=blank.pcm"
+                } else {
+                    "-fmodule-file=chosen=m.pcm"
+                };
+                let image = common()
+                    .chain(["-fkiln-bmi-image", "-fsyntax-only", image_file, "u.cpp"])
+                    .collect::<Vec<_>>();
+                let o = kiln(&d, &image);
+                assert_eq!(o.code, 0, "{compat} {proof} {recording}: {}", o.stderr);
+                assert_eq!(
+                    o.stderr.contains("imported 'chosen' from its declaration image"),
+                    has_image,
+                    "{}",
+                    o.stderr
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn native_partial_deduced_arguments_with_written_refs() {
+    // [temp.spec.partial.match]. The member's alias needs the selected
+    // partial's argument int, which differs from the primary's int*.
+    let d = scratch("image-partial-args-with-refs");
+    std::fs::write(
+        d.join("m.cppm"),
+        r"export module selected;
+export {
+template<class T> struct P { static constexpr int value = 1; };
+template<class T> struct P<T*> { using Elem = T; static constexpr int value = sizeof(T); };
+struct Complete { P<int*> field; };
+}
+",
+    )
+    .unwrap();
+    std::fs::write(
+        d.join("u.cpp"),
+        "import selected;\n\
+        static_assert(__is_same(decltype(Complete::field)::Elem, int));\n\
+        static_assert(P<int*>::value == sizeof(int));\n",
+    )
+    .unwrap();
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let common = ["-std=c++20", compat, "-v", "-fkiln-written-ref-keys", "-fkiln-bmi-image"];
+        let args =
+            common.into_iter().chain(["--precompile", "m.cppm", "-o", "m.pcm"]).collect::<Vec<_>>();
+        let o = kiln(&d, &args);
+        assert_eq!(o.code, 0, "{}", o.stderr);
+        assert!(o.stderr.contains("with a declaration image of "), "{}", o.stderr);
+        blank_source(&d, "m.pcm", "blank.pcm");
+        let args = common
+            .into_iter()
+            .chain(["-fsyntax-only", "-fmodule-file=selected=blank.pcm", "u.cpp"])
+            .collect::<Vec<_>>();
+        assert_eq!(
+            image_notes(&d, &args),
+            ["note: imported 'selected' from its declaration image"]
+        );
+    }
+}
+
 /// Builds module `name` from `src` with a declaration image, then checks
 /// that with the unit's source blanked `run` still links and prints
 /// `stdout`, that its IR is the replay's, and that `err`'s diagnostics
