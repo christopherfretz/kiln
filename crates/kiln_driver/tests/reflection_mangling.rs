@@ -1062,6 +1062,24 @@ template<auto P> bool both_pointer_kinds() {
   return pointer_kind<reflect_constant(P)>() == 1
       && pointer_kind<reflect_constant(static_cast<const void*>(P))>() == 2;
 }
+template<class T> constexpr int cv_kind = 0;
+template<class T> constexpr int cv_kind<const T*> = 1;
+template<class T> constexpr int cv_kind<const volatile T*> = 3;
+template<auto P> int deduced_cv_kind() { return cv_kind<decltype(P)>; }
+template<std::meta::info R> int reflected_cv_kind() {
+  return cv_kind<typename [:std::meta::type_of(R):]>;
+}
+template<auto P, class T> bool all_pointer_cv_kinds(const T*) {
+  using std::meta::reflect_constant;
+  constexpr auto volatile_p = static_cast<const volatile T*>(P);
+  constexpr auto mutable_p = const_cast<T*>(P);
+  return deduced_cv_kind<P>() == 1
+      && deduced_cv_kind<volatile_p>() == 3
+      && deduced_cv_kind<mutable_p>() == 0
+      && reflected_cv_kind<reflect_constant(P)>() == 1
+      && reflected_cv_kind<reflect_constant(volatile_p)>() == 3
+      && reflected_cv_kind<reflect_constant(mutable_p)>() == 0;
+}
 constexpr char const* str = std::define_static_string("xy");
 
 struct Pair { int x, y; };
@@ -1079,6 +1097,12 @@ int main() {
   if (!both_pointer_kinds<&pair->y>() || !both_pointer_kinds<&pair[1].x>()) return 8;
   if (!both_pointer_kinds<str>() || !both_pointer_kinds<str + 1>()) return 9;
   if (!both_pointer_kinds<array>()) return 10;
+  if (!all_pointer_cv_kinds<element>(element)) return 11;
+  if (!all_pointer_cv_kinds<element + 1>(element)) return 12;
+  if (!all_pointer_cv_kinds<&pair->y>(&pair->y)) return 13;
+  if (!all_pointer_cv_kinds<static_cast<const Right*>(&both[1])>(
+          static_cast<const Right*>(&both[1]))) return 14;
+  if (!all_pointer_cv_kinds<str>(str) || !all_pointer_cv_kinds<str + 1>(str)) return 15;
 }
 "#,
     )

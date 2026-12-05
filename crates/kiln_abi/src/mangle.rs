@@ -4396,8 +4396,14 @@ impl<'a, 'b> Mangler<'a, 'b> {
                 (Some(dt), Some(pt)) => !ast.types.same_type(dt, pt),
                 _ => false,
             };
-        let frozen_conversion =
-            matches!(base, PtrBase::Const(_)) && context.needs_exact_type() && designated.is_some();
+        // The GCC decay and member/index spellings omit the pointer type.
+        // Preserve conversions even when only the subobject's cv changes.
+        let frozen_conversion = const_ent.is_some()
+            && context.needs_exact_type()
+            && (designated.is_some()
+                || !path.object_ty.zip(pointee).is_some_and(|(object, target)| {
+                    Self::same_const_object_type(ast, object, target)
+                }));
         let conv = frozen_conversion || (top && ((designated.is_some() && !is_ref) || converted));
         let wrap = top && (!is_ref || !whole || conv);
         if wrap {
@@ -4455,6 +4461,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
         let w = kiln_ast::consts::designate(self.ast, obj, offset, pointee, past, sel, false);
         r.nonempty = !w.steps.is_empty();
         r.past_end = w.past;
+        r.object_ty = w.object_ty;
         for s in &w.steps {
             // <union-selector> ::= _ [<number>]
             if let kiln_ast::consts::Step::Field { union_index: Some(i), .. } = *s {
@@ -5741,6 +5748,8 @@ pub fn operator_code(op: OverloadedOperator, arity: usize) -> &'static str {
 /// A subobject designation recovered from a byte offset.
 #[derive(Default)]
 struct LvaluePath {
+    /// Type of the object reached by the designator, including its cv.
+    object_ty: Option<QualType>,
     /// The path has at least one entry.
     nonempty: bool,
     /// One past the end of an array or complete object (`p`).
