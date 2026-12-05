@@ -69,6 +69,84 @@ fn is_identifier(s: &str) -> bool {
 const MAX_INLINE: usize = 64;
 
 impl Sema<'_, '_> {
+    /// Non-default alignment (in bytes) carried by `q` (or its referent, for a
+    /// reference type) through an aligned typedef or `TypeAttrKind::Aligned`
+    /// node; `0` when the type matches its canonical alignment.
+    pub(crate) fn reflection_type_alignment(&self, q: kiln_ast::QualType) -> u32 {
+        use kiln_ast::types::TypeView;
+        let mut target = self.ast.layout_ref_pointee(q).unwrap_or(q);
+        if !self.ast.layout_attributed_typedef(target) {
+            return 0;
+        }
+        if let TypeView::IncompleteArray(elem) = self.ast.types.view(target.ty()) {
+            target = elem;
+        }
+        let Some((_, align)) = self.query_type_size_align_ref(target) else {
+            return 0;
+        };
+        let canonical = self.ast.types.canonical(target);
+        let natural = self.query_type_size_align_ref(canonical).map_or(0, |x| x.1);
+        if align == natural { 0 } else { u32::try_from(align).unwrap_or(0) }
+    }
+
+    /// Re-attaches reflection-carried alignment `alignment` onto canonical type
+    /// `t` (or onto its referent when `t` is a reference) using
+    /// `TypeAttrKind::Aligned`, unless `t` already carries layout alignment
+    /// sugar.
+    pub(crate) fn apply_reflection_alignment(
+        &mut self,
+        t: kiln_ast::QualType,
+        alignment: u32,
+    ) -> kiln_ast::QualType {
+        use kiln_ast::types::TypeView;
+        if alignment == 0 {
+            return t;
+        }
+        match self.ast.types.view(t.ty()) {
+            TypeView::LValueRef(p) => {
+                let p = if self.ast.layout_attributed_typedef(p) {
+                    p
+                } else {
+                    self.ast.types.attributed_aligned(p, alignment)
+                };
+                self.ast.types.lvalue_ref_to(p)
+            }
+            TypeView::RValueRef(p) => {
+                let p = if self.ast.layout_attributed_typedef(p) {
+                    p
+                } else {
+                    self.ast.types.attributed_aligned(p, alignment)
+                };
+                self.ast.types.rvalue_ref_to(p)
+            }
+            _ => {
+                if self.ast.layout_attributed_typedef(t) {
+                    t
+                } else {
+                    self.ast.types.attributed_aligned(t, alignment)
+                }
+            }
+        }
+    }
+
+    /// The `FuncProto` of function type `q` before canonicalizing its return
+    /// and parameter types (peeling only sugar around the function type itself).
+    pub(super) fn written_proto(
+        &self,
+        mut q: kiln_ast::QualType,
+    ) -> Option<&kiln_ast::types::FuncProto> {
+        loop {
+            if let Some(p) = self.ast.types.proto_of(q.ty()) {
+                return Some(p);
+            }
+            let d = self.ast.types.desugar_once(q);
+            if d.ty() == q.ty() {
+                return self.ast.types.proto(q);
+            }
+            q = d;
+        }
+    }
+
     /// Whether `t` (a class type, or an array of one) is a class the
     /// running evaluation completed with `define_aggregate` that the
     /// running nested evaluation does not see (spec/reflection.md §6.2,

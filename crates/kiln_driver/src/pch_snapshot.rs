@@ -310,7 +310,11 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// and captured source spellings for header-unit file ranges (WP-4194);
 /// `InstState::anon_window` (`AnonWindowGraph`: order-independent request
 /// graph for unnamed local class linkage-name suppression, WP-4263).
-pub(crate) const FORMAT_VERSION: u32 = 249;
+/// version 250 (WP-4401 + WP-4402 on top of 249): `TypeAttrKind::Aligned`
+/// (reflection-carried aligned-typedef layout on spliced types and injected
+/// fields) and `MetaState::info_values` (transient scratch for encoded
+/// `info` vector results).
+pub(crate) const FORMAT_VERSION: u32 = 250;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

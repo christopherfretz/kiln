@@ -2128,6 +2128,13 @@ impl Cg<'_> {
         let ast = self.ast;
         let mut q = q;
         loop {
+            if let kiln_ast::types::TypeView::Attributed {
+                kind: kiln_ast::types::TypeAttrKind::Aligned,
+                ..
+            } = ast.types.view(q.ty())
+            {
+                return ast.types.attributed_alignment(q.ty()).map(u64::from);
+            }
             if let kiln_ast::types::TypeView::Typedef { decl, .. } = ast.types.view(q.ty()) {
                 // The named declaration and those before it (WP-2830).
                 let aligned = ast.self_and_prev(decl).any(|r| {

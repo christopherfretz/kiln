@@ -2837,9 +2837,17 @@ impl<'a> AstBuilder<'a> {
         } else {
             self.ast.reflections.intern(key).map_or(0, crate::ids::ReflectionId::index)
         };
-        // The written type can carry alignment sugar that the identity drops.
+        // The written type (or its referent, for a reference) can carry
+        // alignment sugar that the identity drops.
         let stored = match operand {
-            Reflectee::Type(t) if key != operand && self.ast.layout_attributed_typedef(t) => {
+            Reflectee::Type(t)
+                if key != operand
+                    && (self.ast.layout_attributed_typedef(t)
+                        || self
+                            .ast
+                            .layout_ref_pointee(t)
+                            .is_some_and(|p| self.ast.layout_attributed_typedef(p))) =>
+            {
                 operand
             }
             _ => key,

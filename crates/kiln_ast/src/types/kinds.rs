@@ -1292,6 +1292,10 @@ pub enum TypeAttrKind {
     /// `__ptr32`/`__ptr64`/`__sptr`/`__uptr` and other attributes kiln
     /// keeps only for printing.
     Other,
+    /// Alignment carried by a reflection-produced type (splices,
+    /// `define_aggregate` fields) whose aligned-typedef sugar was stripped
+    /// (WP-4401, WP-4402): `aux >> 8` holds `log2(alignment) + 1`.
+    Aligned,
 }
 
 impl TypeAttrKind {
@@ -1306,6 +1310,7 @@ impl TypeAttrKind {
             5 => TypeAttrKind::CallingConv,
             6 => TypeAttrKind::NoReturn,
             7 => TypeAttrKind::LifetimeBound,
+            9 => TypeAttrKind::Aligned,
             _ => TypeAttrKind::Other,
         }
     }

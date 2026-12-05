@@ -615,10 +615,7 @@ impl Oven {
             }
             None => return None,
         };
-        let q = match ast.types.canonical_view(q) {
-            TypeView::LValueRef(r) | TypeView::RValueRef(r) => r,
-            _ => q,
-        };
+        let q = ast.layout_ref_pointee(q).unwrap_or(q);
         match kind {
             TraitKind::SizeOf if !is_vla(ast, q) => {
                 let t = self.types.intern(b, q);

@@ -804,6 +804,99 @@ fn gcc_constant_array_and_string_link() {
     }
 }
 
+const ALIGNED_AGGREGATE_GCC_LINK: &str = r#"#include <cstddef>
+#include <meta>
+
+using namespace std::meta;
+typedef int A8 __attribute__((aligned(16)));
+extern A8 gx;
+
+struct Injected;
+consteval {
+  define_aggregate(^^Injected, {
+      data_member_spec(^^char, {.name = "c"}),
+      data_member_spec(^^const A8, {.name = "a"}),
+      data_member_spec(^^decltype(gx), {.name = "b"}),
+  });
+}
+
+struct Spliced {
+  char c;
+  typename [: ^^const A8 :] a;
+};
+
+struct LayoutInfo {
+  std::size_t sz_inj, al_inj, off_a, off_b;
+  std::size_t sz_spl, al_spl, off_spl;
+};
+
+LayoutInfo kiln_layout();
+Injected kiln_make(char c, int a, int b);
+int kiln_read(const Injected& x, const Spliced& y);
+
+#ifdef KILN_TU
+LayoutInfo kiln_layout() {
+  return {
+      sizeof(Injected), alignof(Injected), offsetof(Injected, a), offsetof(Injected, b),
+      sizeof(Spliced), alignof(Spliced), offsetof(Spliced, a),
+  };
+}
+Injected kiln_make(char c, int a, int b) { return {c, a, b}; }
+int kiln_read(const Injected& x, const Spliced& y) {
+  return int(x.c) + x.a * 10 + x.b * 100 + int(y.c) + y.a * 1000;
+}
+#else
+int main() {
+  LayoutInfo k = kiln_layout();
+  if (k.sz_inj != sizeof(Injected) || k.al_inj != alignof(Injected) ||
+      k.off_a != offsetof(Injected, a) || k.off_b != offsetof(Injected, b)) {
+    return 1;
+  }
+  if (k.sz_spl != sizeof(Spliced) || k.al_spl != alignof(Spliced) ||
+      k.off_spl != offsetof(Spliced, a)) {
+    return 2;
+  }
+  Injected v = kiln_make(3, 4, 5);
+  if (v.c != 3 || v.a != 4 || v.b != 5) return 3;
+  Spliced s{6, 7};
+  if (kiln_read(v, s) != 3 + 40 + 500 + 6 + 7000) return 4;
+  return 0;
+}
+#endif
+"#;
+
+/// WP-4401 + WP-4402: a kiln TU defining layout-dependent functions over a
+/// `define_aggregate` struct and a type-spliced struct containing GNU aligned
+/// typedefs links cleanly against a g++-16 caller TU and agrees on size,
+/// alignment, field offsets, by-value return, and by-reference field reads.
+#[test]
+fn gcc_define_aggregate_aligned_typedef_link() {
+    let Some(gcc) = std::env::var_os("KILN_GCC").filter(|g| !g.is_empty()) else {
+        eprintln!("skipping: KILN_GCC is not set");
+        return;
+    };
+    let Some(toolchain) = gcc_toolchain_of(Path::new(&gcc)) else {
+        eprintln!("skipping: cannot derive --gcc-toolchain from KILN_GCC={gcc:?}");
+        return;
+    };
+    let tc_arg = format!("--gcc-toolchain={}", toolchain.display());
+    let d = scratch("aligned-agg-gcc");
+    std::fs::write(d.join("t.cpp"), ALIGNED_AGGREGATE_GCC_LINK).unwrap();
+    run(Command::new(kilnpp())
+        .args(["-std=c++26", "-freflection", &tc_arg, "-DKILN_TU", "-c", "t.cpp", "-o", "k.o"])
+        .current_dir(&d));
+    let gcc_cmd = || {
+        let mut c = Command::new(&gcc);
+        c.args(["-std=c++26", "-freflection"]).current_dir(&d);
+        c
+    };
+    run(gcc_cmd().args(["-c", "t.cpp", "-o", "main.o"]));
+    run(gcc_cmd().args(["main.o", "k.o", "-o", "a.out"]));
+    let st = Command::new(d.join("a.out")).status().unwrap();
+    assert!(st.success(), "cross-compiler link+run failed: {st:?}");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
 /// Derives `--gcc-toolchain=` from `gcc -print-search-dirs` (matching
 /// `xtask::oracle::gcc_toolchain_of`, handling wrapper scripts).
 fn gcc_toolchain_of(gcc: &Path) -> Option<PathBuf> {

@@ -8,6 +8,39 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4401, WP-4402)
+
+- Reflection layout and alignment propagation for GNU `__attribute__((aligned(N)))`
+  typedefs (`typedef int A8 __attribute__((aligned(16)));`):
+  - Added `TypeAttrKind::Aligned` (`TypeContext::attributed_aligned` /
+    `attributed_alignment`) so reflection-produced types (splices and
+    `define_aggregate`-injected data members) carry aligned-typedef alignment
+    into `kiln_abi` layout, `kiln_oven` `alignof`, and `kiln_codegen` without
+    introducing a synthetic type alias.
+  - `data_member_spec` now validates explicit `.alignment` against the
+    reflected aligned-typedef alignment (throwing `std::meta::exception` when
+    smaller), preserves reflection-carried alignment on the returned
+    data-member description while keeping canonical `Dms` equality, and
+    `define_aggregate` applies that alignment to injected fields (`sizeof 16 /
+    alignof 16`, and `char` + `A8` `sizeof 32 / alignof 16 / offsetof 16`,
+    matching GCC 16.1).
+  - Propagated GNU aligned-typedef alignment through `type_of` (variables,
+    objects, members, parameters, data-member descriptions), `return_type_of`,
+    `dealias`, unary type transforms (`remove_cv`/`const`/`volatile`,
+    `add_const`/`volatile`/`cv`, `remove_reference`/`cvref`,
+    `add_lvalue_reference`/`add_rvalue_reference`, `remove_extent`/`all_extents`,
+    non-array/non-function `decay`, and identity `make_signed`/`make_unsigned`),
+    type splices (`typename [: ^^const A8 :]`, `[: ^^A8& :]`, transformed
+    reflections), `template_arguments_of`, and `substitute`.
+  - Fixed `alignof(T&)` in `kiln_oven` to preserve referent layout sugar via
+    `Ast::layout_ref_pointee`.
+  - Added GCC 16.1 differential conformance coverage
+    (`tests/conformance/meta.reflection.layout/aligned-typedef-propagation.cpp`),
+    cross-TU `kiln` + `g++-16` ABI link-and-run test
+    (`gcc_define_aggregate_aligned_typedef_link`), and PCH snapshot restore
+    coverage. PCH snapshot `FORMAT_VERSION` bumped to 250 (`3a03343fe7089b37`);
+    BMI capsule and BMI image formats unchanged.
+
 ### Fixed (WP-4384)
 
 - ABI mangling of qualified names and types through a class with a dependent

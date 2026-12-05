@@ -4733,13 +4733,15 @@ impl Compiler<'_> {
                 Some(id) => {
                     let operand = self.ast().exprs.reflect_operand(e);
                     let alignment = match operand {
-                        kiln_ast::reflect::Reflectee::Type(q) => self
-                            .typedef_align(q)
-                            .filter(|&a| {
-                                let canonical = self.ast().types.canonical(q);
-                                self.b.opaque_size_align(canonical).1 != a
-                            })
-                            .unwrap_or(0),
+                        kiln_ast::reflect::Reflectee::Type(q) => {
+                            let target = self.ast().layout_ref_pointee(q).unwrap_or(q);
+                            self.typedef_align(target)
+                                .filter(|&a| {
+                                    let canonical = self.ast().types.canonical(target);
+                                    self.b.opaque_size_align(canonical).1 != a
+                                })
+                                .unwrap_or(0)
+                        }
                         _ => 0,
                     };
                     self.konst(dst, u128::from(id.bits_with_alignment(alignment)));
@@ -5068,11 +5070,8 @@ impl Compiler<'_> {
             ast.exprs.get(op).ty()
         };
         // [expr.sizeof]/2, [expr.alignof]/3: of a reference type, the
-        // referenced type's.
-        let q = match ast.types.canonical_view(q) {
-            TypeView::LValueRef(r) | TypeView::RValueRef(r) => r,
-            _ => q,
-        };
+        // referenced type's (keeping layout sugar on the referent).
+        let q = ast.layout_ref_pointee(q).unwrap_or(q);
         // The size of a variable length array (GNU extension) is not a
         // constant: clang's generic note at the `sizeof`.
         if matches!(kind, TraitKind::SizeOf | TraitKind::DataSizeOf) && is_vla(ast, q) {

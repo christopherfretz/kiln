@@ -23,7 +23,7 @@
 
 use crate::Ast;
 use crate::decl::{DeclFlags, DeclKind};
-use crate::types::TypeView;
+use crate::types::{TypeAttrKind, TypeView};
 use crate::{DeclId, QualType};
 
 impl Ast {
@@ -74,6 +74,9 @@ impl Ast {
                 {
                     return true;
                 }
+                TypeView::Attributed { kind: TypeAttrKind::Aligned, .. } => {
+                    return true;
+                }
                 // `desugar_once` of a qualified array is its canonical
                 // type, which drops the typedef in its base.
                 TypeView::QualifiedArray { base, .. } => {
@@ -93,6 +96,25 @@ impl Ast {
             let d = self.layout_desugar_once(x);
             if d.ty() == x.ty() {
                 return false;
+            }
+            x = d;
+        }
+    }
+
+    /// If `q` desugars through layout sugar to a reference type, returns its
+    /// referent type with its sugar preserved (`A8&`, `const A8&`,
+    /// `decltype(ref_to_A8)`).
+    #[must_use]
+    pub fn layout_ref_pointee(&self, q: QualType) -> Option<QualType> {
+        let mut x = q;
+        loop {
+            match self.types.view(x.ty()) {
+                TypeView::LValueRef(p) | TypeView::RValueRef(p) => return Some(p),
+                _ => {}
+            }
+            let d = self.layout_desugar_once(x);
+            if d.ty() == x.ty() {
+                return None;
             }
             x = d;
         }

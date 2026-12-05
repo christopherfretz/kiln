@@ -128,7 +128,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 249)
+u32 FORMAT_VERSION                      little-endian (now 250)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -223,6 +223,12 @@ spellings on header-unit file ranges, and (WP-4263 Stage 2)
 tag sets, and deferred vtable requesters) so tag propagation continues
 identically across PCH boundaries
 (`reproducible::anon_window_tags_round_trip`).
+
+Version 250 (WP-4401, WP-4402) adds `TypeAttrKind::Aligned` (storing
+`log2(alignment) + 1` in `TypeNode.aux >> 8` so reflection splices and
+`define_aggregate` fields carry GNU aligned-typedef alignment without
+creating a synthetic type alias) and the transient `MetaState::info_values`
+scratch buffer in `kiln_oven`.
 
 ### SCHEMA_HASH and SHAPE_HASH
 

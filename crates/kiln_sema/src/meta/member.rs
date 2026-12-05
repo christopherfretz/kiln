@@ -129,7 +129,23 @@ impl Sema<'_, '_> {
             MemberOp::SizeOf => MetaOut::Scalar(u128::from(self.layout_size(r, ctx, oven)?)),
             MemberOp::AlignmentOf => {
                 let natural = self.layout_align(r, ctx, oven)?;
-                let align = if alignment == 0 { natural } else { u64::from(alignment) };
+                let align = match self.ast.reflections.get(r) {
+                    Reflectee::Type(t) if self.ast.types.is_reference(t) => natural,
+                    Reflectee::DataMemberSpec(id) => {
+                        let d = oven.dms(id);
+                        if alignment == 0
+                            || d.is_some_and(|d| {
+                                d.alignment.is_some() || self.ast.types.is_reference(d.ty)
+                            })
+                        {
+                            natural
+                        } else {
+                            u64::from(alignment)
+                        }
+                    }
+                    _ if alignment != 0 => u64::from(alignment),
+                    _ => natural,
+                };
                 MetaOut::Scalar(u128::from(align))
             }
             MemberOp::BitSizeOf => MetaOut::Scalar(u128::from(self.layout_bit_size(r, ctx, oven)?)),

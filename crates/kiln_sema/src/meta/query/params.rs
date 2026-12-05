@@ -12,7 +12,7 @@ use kiln_ast::{DeclId, ReflectionId};
 use kiln_oven::MetaError;
 use kiln_source::Loc;
 
-use super::super::fail;
+use super::super::{ConstantReflection, fail};
 use crate::Sema;
 
 impl Sema<'_, '_> {
@@ -59,7 +59,7 @@ impl Sema<'_, '_> {
         &mut self,
         r: ReflectionId,
         loc: Loc,
-    ) -> Result<ReflectionId, MetaError> {
+    ) -> Result<ConstantReflection, MetaError> {
         let x = self.ast.reflections.get(r);
         let t = match x {
             Reflectee::Type(t) => Some(t),
@@ -73,14 +73,13 @@ impl Sema<'_, '_> {
                 .filter(|&f| !self.undeduced_decl(f))
                 .and_then(|f| self.ast.decls.get(f).ty()),
         };
-        let ret = t.and_then(|t| {
-            let c = self.ast.types.canonical(t);
-            self.ast.types.proto(c).map(kiln_ast::types::FuncProto::ret)
-        });
+        let ret = t.and_then(|t| self.written_proto(t).map(kiln_ast::types::FuncProto::ret));
         match ret {
             Some(ret) if !self.ast.types.is_dependent(ret) => {
+                let alignment = self.reflection_type_alignment(ret);
                 let ret = self.ast.types.canonical(ret);
-                Ok(self.intern_reflection(Reflectee::Type(ret), loc)?)
+                let id = self.intern_reflection(Reflectee::Type(ret), loc)?;
+                Ok(ConstantReflection { id, alignment })
             }
             _ => fail(
                 loc,
