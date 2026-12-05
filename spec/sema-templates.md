@@ -2393,8 +2393,9 @@ silently (`diag = None`) at those sites. S3O lists them.
      non-type parameter differs from that of the corresponding parameter
      of the template named by the enclosing template-id
      ([temp.deduct.type]/20; `nttp_types`, WP-1405, §6.2), so the
-     conversion this check allows only applies to a parameter whose type
-     matches or is dependent;
+     conversion this check allows applies to a parameter whose type
+     matches once substituted, or a value deduced by an array bound
+     or exception specification (WP-4563);
    - finish the deduction: substitute the deduced args into `p.args` and
      require canonical equality with `A`;
    - check `p`'s associated constraints (§8). For a class template, their
@@ -6694,8 +6695,12 @@ recorded mismatch): `template<short s> struct X<A<s>>` does not match
 Z<Arr<N>>` match `Z<Arr<2>>` of `template<unsigned long> struct Arr`,
 while `template<int s> X<CA<s>>` matches `X<CA<1>>` of `template<const
 int> struct CA` (cv-qualifiers do not count), and a parameter whose type
-is dependent (`template<class T, T t> X<V<t> *>`) deduces its type from
-the argument instead. The rules read: [temp.deduct.type]/20, second
+is dependent (`template<class T, T t> X<V<t> *>`) can deduce its type from
+the argument. For a dependent type with a non-deduced part, such as
+`decltype(T{} + 0L)`, the partial match compares the substituted type with
+each template-id argument type that deduced the parameter (WP-4563).
+A value deduced solely from an array bound follows the array-bound rules.
+The rules read: [temp.deduct.type]/20, second
 sentence ("If P has a form that contains <i>, and if the type of i
 differs from the type of the corresponding template parameter of the
 template named by the enclosing simple-template-id, deduction fails";

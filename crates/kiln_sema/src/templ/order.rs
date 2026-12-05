@@ -22,7 +22,7 @@ use kiln_source::Loc;
 
 use crate::Sema;
 use crate::templ::args::LevelMode;
-use crate::templ::deduce::{DeducedArgs, TdfFlags, Tdk};
+use crate::templ::deduce::{DeducedArgs, DeferredNttpType, TdfFlags, Tdk};
 use crate::templ::stack::FrameKind;
 use crate::templ::subst::Substituter;
 
@@ -156,6 +156,7 @@ impl Sema<'_, '_> {
         // `template<short s> X<A<s>>` does not match `X<A<1>>` of
         // `template<int> A` (GCC; clang 19 and 22 match; §6.2).
         d.nttp_types = true;
+        d.deferred_nttp_types = Some(Vec::new());
         let mut ok = self.deduce_args(&ps, as_, true, &mut d, poi) == Tdk::Success;
         ok &= d.nttp_mismatch.is_none();
         if ok && p.has_pack {
@@ -207,10 +208,8 @@ impl Sema<'_, '_> {
                 .check_deduced_template_template_args(partial, list.depth, &params, &d.args, poi);
             let mut nttp_roots = Vec::new();
             let roots = key.filter(|&k| self.key_scope_records(k)).map(|_| &mut nttp_roots);
-            let nttp_ok = ttp_ok
-                && self.check_deduced_partial_nttp_types(
-                    partial, list.depth, &params, &d.args, poi, roots,
-                );
+            let nttp_ok =
+                ttp_ok && self.check_deduced_partial_nttp_types(partial, &params, &d, poi, roots);
             let matched = nttp_ok
                 && self.partial_args_match(&p, list.depth, deduced, canonical, false, poi, key);
             if matched && let Some(k) = key {
@@ -306,23 +305,26 @@ impl Sema<'_, '_> {
     /// (WP-4210): substitutes each instantiation-dependent non-type template
     /// parameter type of partial specialization `partial` with its prior
     /// deduced arguments (including empty and pack-expansion NTTP packs),
-    /// and verifies that the deduced value(s) bind the substituted type
-    /// (`value_fits_param_type`). Runs inside the `PartialMatch` key scope so
+    /// and checks both the type of a template-id deduction and whether the
+    /// deduced value binds the substituted type. Runs inside the
+    /// `PartialMatch` key scope so
     /// resolved dependent names in the head (e.g. `void_t<typename T::X> *`)
     /// record keyed written-reference rows through the ordinary substitution
     /// path. Records the substituted type before parameter adjustment.
     fn check_deduced_partial_nttp_types(
         &mut self,
         partial: DeclId,
-        depth: u16,
         params: &[DeclId],
-        deduced: &[TemplateArg],
+        deduced: &DeducedArgs,
         poi: Loc,
         mut roots: Option<&mut Vec<RootSlot>>,
     ) -> bool {
         use crate::templ::pack::{Expansion, type_pattern};
 
-        for (j, (&pd, &a)) in params.iter().zip(deduced).enumerate() {
+        let deferred = deduced.deferred_nttp_types.as_deref().unwrap_or_default();
+        let depth = deduced.depth;
+        let args = &deduced.args;
+        for (j, (&pd, &a)) in params.iter().zip(args).enumerate() {
             if self.kind_of(pd) != DeclKind::NonTypeTemplateParm {
                 continue;
             }
@@ -345,7 +347,8 @@ impl Sema<'_, '_> {
                 }
                 continue;
             }
-            let prior = &deduced[..j];
+            let mut checks = deferred.iter().filter(|c| usize::from(c.param) == j);
+            let prior = &args[..j];
             let scope = self.nttp_written_scope(pd, params.get(j + 1).copied(), poi);
             if self.is_pack_decl(pd)
                 && let Some(pattern) = type_pattern(self, pty)
@@ -363,11 +366,7 @@ impl Sema<'_, '_> {
                 });
                 match expanded {
                     Ok(Expansion::Elements(elem_tys)) => {
-                        let es: Vec<TemplateArg> = match a.view() {
-                            ArgView::Pack(l) => self.ast.types.args(l).to_vec(),
-                            _ => vec![a],
-                        };
-                        if elem_tys.len() != es.len() {
+                        if !self.check_partial_nttp_pack(&elem_tys, a, checks) {
                             return false;
                         }
                         if let Some(roots) = &mut roots
@@ -375,12 +374,6 @@ impl Sema<'_, '_> {
                         {
                             roots.pop();
                             roots.extend(elem_tys.iter().copied().map(RootSlot::ty));
-                        }
-                        for (et, ea) in elem_tys.into_iter().zip(es) {
-                            let et = self.adjust_nttp_type(et);
-                            if !self.value_fits_param_type(et, ea) {
-                                return false;
-                            }
                         }
                     }
                     Ok(Expansion::Unexpanded(_)) => {
@@ -410,11 +403,43 @@ impl Sema<'_, '_> {
                 *roots.last_mut().expect("slot for the current NTTP") = RootSlot::ty(subst_ty);
             }
             let subst_ty = self.adjust_nttp_type(subst_ty);
-            if !self.value_fits_param_type(subst_ty, a) {
+            if !checks.all(|c| self.substituted_nttp_type_matches(subst_ty, c.ty))
+                || !self.value_fits_param_type(subst_ty, a)
+            {
                 return false;
             }
         }
         true
+    }
+
+    /// Each value and each template-id deduction must fit its own
+    /// substituted pack element type.
+    fn check_partial_nttp_pack<'a>(
+        &mut self,
+        types: &[QualType],
+        arg: TemplateArg,
+        checks: impl Iterator<Item = &'a DeferredNttpType>,
+    ) -> bool {
+        let values = match arg.view() {
+            ArgView::Pack(list) => self.ast.types.args(list).to_vec(),
+            _ => vec![arg],
+        };
+        if types.len() != values.len() {
+            return false;
+        }
+        for check in checks {
+            let Some(&ty) = check.element.and_then(|i| types.get(i as usize)) else {
+                return false;
+            };
+            let ty = self.adjust_nttp_type(ty);
+            if !self.substituted_nttp_type_matches(ty, check.ty) {
+                return false;
+            }
+        }
+        types.iter().zip(values).all(|(&ty, value)| {
+            let ty = self.adjust_nttp_type(ty);
+            self.value_fits_param_type(ty, value)
+        })
     }
 
     /// Whether deduced value `a` binds a non-type template parameter of type

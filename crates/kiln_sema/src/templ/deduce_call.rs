@@ -1736,15 +1736,7 @@ impl Sema<'_, '_> {
             } else {
                 continue;
             };
-            let matches = if self.nttp_type_has_placeholder(pty) {
-                let aty = self.ast.types.canonical(crate::conv::strip_cv(self, aty));
-                self.nttp_placeholder_matches(pty, aty)
-            } else {
-                self.is_error_type(pty)
-                    || self.is_dependent_type(pty)
-                    || self.nttp_types_equivalent(pty, aty)
-            };
-            if !matches {
+            if !self.substituted_nttp_type_matches(pty, aty) {
                 let (x, y) = self.ty_diff(aty, pty);
                 let diag = self.diag(DiagId::sema_deduced_nttp_type_mismatch, loc).arg(x).arg(y);
                 self.emit(diag);

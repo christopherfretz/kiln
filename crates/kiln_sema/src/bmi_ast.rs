@@ -328,10 +328,11 @@ impl Sema<'_, '_> {
     /// Installs the carried constants `bytes` of module file `path` for
     /// the unit being read now (the imported unit just begun, or the main
     /// unit of a `.pcm` input). A malformed section is the module file's
-    /// corrupt-file fatal error at `at`.
+    /// corrupt-file fatal error at `at`. Older sections are validated but
+    /// their results are recomputed from the capsule's source.
     pub fn install_carried_constants(&mut self, path: &str, bytes: &[u8], at: Loc) {
         match decode(bytes) {
-            Ok(Decoded { paths, insts, map }) => {
+            Ok(Decoded { version, paths, insts, map }) if version >= PARTIAL_NTTP_TYPES_VERSION => {
                 let paths = paths.into_iter().enumerate().map(|(i, p)| (p, i as u32)).collect();
                 let unit = self.module_current_unit();
                 self.bmi.tables.push(Table {
@@ -344,6 +345,7 @@ impl Sema<'_, '_> {
                     ix: value::Index::default(),
                 });
             }
+            Ok(_) => {}
             Err(SectionError(why)) => {
                 kiln_diag::Diag::new(
                     kiln_diag::DiagId::pp_module_file_corrupt,
@@ -735,9 +737,11 @@ const VERSIONED: u32 = u32::MAX;
 /// alias template specialization, data member specification and
 /// annotation reflections (WP-1160), 5 a pointer's union path (pointer
 /// flag 4, WP-2200), 6 a reflection with a typedef alignment (WP-4171),
-/// and 7 aligned data member specification reflectees and packed
+/// 7 aligned data member specification reflectees and packed
 /// multi-level pointer/reference reflection alignments (WP-4401, WP-4402).
-const VERSION: u32 = 7;
+/// Version 8 requires the updated partial specialization match (WP-4563).
+const VERSION: u32 = 8;
+const PARTIAL_NTTP_TYPES_VERSION: u32 = 8;
 
 fn put_u32(out: &mut Vec<u8>, v: u32) {
     out.extend_from_slice(&v.to_le_bytes());
@@ -997,23 +1001,28 @@ const MIN_ENTRY: usize = 4 + MIN_ENTRY_V1;
 /// A decoded section.
 #[derive(Debug, PartialEq)]
 struct Decoded {
+    version: u32,
     paths: Vec<String>,
     /// Instantiation key -> [`EvalKey::inst`].
     insts: FxHashMap<Box<[u8]>, u32>,
     map: FxHashMap<EvalKey, Carried>,
 }
 
-/// Decodes a carried-constants section of version 1, 2 or 3. Total: any
+/// Decodes a supported carried-constants section. Total: any
 /// malformed input is a [`SectionError`].
 fn decode(bytes: &[u8]) -> Res<Decoded> {
     let mut r = Rd(bytes);
     let v2 = bytes.get(..4) == Some(&VERSIONED.to_le_bytes()[..]);
-    if v2 {
+    let version = if v2 {
         r.take(4)?;
-        if !(2..=VERSION).contains(&r.u32()?) {
+        let version = r.u32()?;
+        if !(2..=VERSION).contains(&version) {
             return bad("unsupported section version");
         }
-    }
+        version
+    } else {
+        1
+    };
     let npaths = r.count(4)?;
     let mut paths = Vec::with_capacity(npaths);
     for _ in 0..npaths {
@@ -1070,7 +1079,7 @@ fn decode(bytes: &[u8]) -> Res<Decoded> {
     if !r.0.is_empty() {
         return bad("trailing bytes");
     }
-    Ok(Decoded { paths, insts, map })
+    Ok(Decoded { version, paths, insts, map })
 }
 
 impl BmiState {

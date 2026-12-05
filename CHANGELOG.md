@@ -29,6 +29,13 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   earlier argument failed. The census reports dependent names in skipped
   constraint arms.
 
+### Fixed (WP-4563)
+
+- Partial specialization matching checks the substituted type of a
+  dependent non-type template parameter against the type of the
+  template-id argument that deduced it. Previously, some mismatched
+  arguments selected the partial specialization.
+
 ### Fixed (WP-4546)
 
 - Check a deduced non-type template argument against the function template's
