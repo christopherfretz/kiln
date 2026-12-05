@@ -153,9 +153,18 @@ fn inventory_treats_restored_pch_definitions_as_current_unit() {
 #[test]
 fn inventory_leaves_imported_module_definitions_in_their_own_unit() {
     let dir = scratch::scratch("used-undefined-module");
-    std::fs::write(dir.join("m.cppm"), "export module m;\nexport int imported() { return 1; }\n")
-        .unwrap();
-    std::fs::write(dir.join("main.cc"), "import m;\nint use() { return imported(); }\n").unwrap();
+    std::fs::write(
+        dir.join("m.cppm"),
+        "export module m;\nexport int imported() { return 1; }\n\
+         export template<class T> int local_instantiation(T) { return 2; }\n\
+         export template<class T> int local_variable = 3;\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("main.cc"),
+        "import m;\nint use() { return imported() + local_instantiation(0) + local_variable<int>; }\n",
+    )
+    .unwrap();
     kiln(&dir, &["-std=c++20", "--precompile", "m.cppm", "-o", "m.pcm"]);
     let out =
         kiln(&dir, &["-std=c++20", "-fsyntax-only", "-fmodule-file=m=m.pcm", FLAG, "main.cc"]);
