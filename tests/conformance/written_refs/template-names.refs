@@ -50,8 +50,8 @@
 45:21-45:22  type  'T' -> T@44:17 in=app::w@45:50
 45:17-45:20  nns  'Vec' -> lib::Vec@11:27 q=45:12 in=app::w@45:50 routes=qual(lib@10:11->lib::Vec@11:27)
 45:41-45:42  type  'T' -> T@44:17 in=app::w@45:50
-45:34-45:40  nns  'Rebind' -> (dependent) q=45:17 in=app::w@45:50
-45:45-45:49  type  'type' -> (dependent) q=45:34 in=app::w@45:50
+45:34-45:40  nns  'Rebind' -> (dependent) q=45:17 in=app::w@45:50 dep-lookup=type-member
+45:45-45:49  type  'type' -> (dependent) q=45:34 in=app::w@45:50 dep-lookup=type-member
 46:10-46:11  expr  'v' -> v@44:41 in=app::dep@44:24
 46:21-46:23  template  'as' -> (dependent) in=app::dep@44:24
 46:33-46:34  expr  'w' -> app::w@45:50 in=app::dep@44:24

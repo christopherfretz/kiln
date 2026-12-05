@@ -25,7 +25,7 @@
 //! | `marks.directives`, `marks.block` | rebuilt from the declaration arena when the parse ends |
 //! | `subst.not_completed` | the parse's own count, not carried (a restore starts at 0) |
 //! | `adl_index`, `spec_seen`, `spec_miss_seen`, `found_index`, `subst.index`, `search.index` | rebuilt from `adl_sets`, the live rows of `specs`, `found_sets`, `subst.keys` and `search.pool` |
-//! | `inst_target`, `spec_pending`, `spec_last`, `spec_key`, `last_naming`, `colons`, `subst.pending`, `subst.last` | transient: scratch of one declaration or one instantiation, empty at rest |
+//! | `dependent_type_qualifiers`, `inst_target`, `spec_pending`, `spec_last`, `spec_key`, `last_naming`, `colons`, `subst.pending`, `subst.last` | transient: scratch of one declaration or one instantiation, empty at rest |
 //! | `on` | the restoring compilation's own option |
 
 use std::collections::HashMap;
@@ -38,12 +38,12 @@ use super::search::SearchTable;
 use super::{
     AdlSet, AdlSetId, CauseIndices, DeclGroupRec, FoundDecl, FoundKey, FoundSetId, FoundSetRec,
     OperSearch, OperSearchId, OuterBoundEntry, PatternNode, QualLink, QualPath, QualStep,
-    REF_DEPENDENT, REF_EXTRA_MASK, REF_GROUP, REF_WOULD_BE_DEPENDENT, ROUTES_AMBIGUOUS,
-    ROUTES_COMPLETE, RefExtra, RefLead, RefRole, RefUdirPath, RegionSpan, RootSlot, RootTag, Route,
-    RouteKind, RouteSetId, RouteSetKey, RouteSetRec, SPEC_DEAD, SpecMiss, SpecRef, SpecRefId,
-    SubstDelegation, SubstKey, SubstKeyId, SubstKind, SubstOutcome, SubstRef, SubstTable,
-    TOKEN_LESS_DEAD, TokenLessCause, TokenLessKey, TokenLessSelection, UdirChainId, UdirChainRec,
-    UdirPath, Unrecorded, WrittenRef, WrittenRefId, WrittenRefs,
+    REF_DEPENDENT, REF_DEPENDENT_TYPE_MEMBER, REF_EXTRA_MASK, REF_GROUP, REF_WOULD_BE_DEPENDENT,
+    ROUTES_AMBIGUOUS, ROUTES_COMPLETE, RefExtra, RefLead, RefRole, RefUdirPath, RegionSpan,
+    RootSlot, RootTag, Route, RouteKind, RouteSetId, RouteSetKey, RouteSetRec, SPEC_DEAD, SpecMiss,
+    SpecRef, SpecRefId, SubstDelegation, SubstKey, SubstKeyId, SubstKind, SubstOutcome, SubstRef,
+    SubstTable, TOKEN_LESS_DEAD, TokenLessCause, TokenLessKey, TokenLessSelection, UdirChainId,
+    UdirChainRec, UdirPath, Unrecorded, WrittenRef, WrittenRefId, WrittenRefs,
 };
 use crate::Ast;
 use crate::decl::DeclKind;
@@ -469,8 +469,8 @@ impl WrittenRefs {
         Ok(())
     }
 
-    /// Entries: known extra-flag bits, `REF_WOULD_BE_DEPENDENT` only on
-    /// resolved non-dependent entries, and every qualifier before its entry.
+    /// Entries: known extra-flag bits with their required row state,
+    /// and every qualifier before its entry.
     fn validate_entries(entries: &[WrittenRef]) -> Result<(), &'static str> {
         for (i, r) in entries.iter().enumerate() {
             if r.extra_flags & !REF_EXTRA_MASK != 0 {
@@ -485,6 +485,13 @@ impl WrittenRefs {
                 return Err(
                     "a written-reference entry with would-be-dependent on a dependent or entity-less entry",
                 );
+            }
+            if r.extra_flags & REF_DEPENDENT_TYPE_MEMBER != 0
+                && (r.flags & REF_DEPENDENT == 0
+                    || r.entity.is_some()
+                    || !matches!(r.qualifier.link(), QualLink::Specifier | QualLink::Entry(_)))
+            {
+                return Err("a dependent type member lookup without a dependent qualified name");
             }
             if let QualLink::Entry(q) = r.qualifier.link()
                 && q.index() >= i
@@ -1230,6 +1237,38 @@ mod tests {
             WrittenRefs::from_section(no_entity, true).is_err(),
             "would-be-dependent without an entity",
         );
+    }
+
+    #[test]
+    fn dependent_type_member_pattern_round_trips() {
+        use crate::written_refs::DependentLookupKind;
+
+        let mut ast = new_ast();
+        ast.written_refs.set_on(true);
+        let e = WrittenRef {
+            flags: REF_DEPENDENT,
+            extra_flags: REF_DEPENDENT_TYPE_MEMBER,
+            ..entry(RefQualifier::SPECIFIER)
+        };
+        let id = ast.written_refs.push(e).unwrap();
+        let bytes = put(&ast);
+        let mut back = new_ast();
+        back.get_written_refs(&mut Reader::new(&bytes), (true, false), 0).unwrap();
+        assert_eq!(
+            back.written_refs.get(id).dependent_lookup_kind(),
+            Some(DependentLookupKind::TypeMember),
+        );
+
+        for bad in [
+            WrittenRef { flags: 0, ..e },
+            WrittenRef { entity: Some(ast.tu), ..e },
+            WrittenRef { qualifier: RefQualifier::NONE, ..e },
+            WrittenRef { qualifier: RefQualifier::GLOBAL, ..e },
+        ] {
+            let mut section = ast.written_refs.section();
+            section.entries[0] = bad;
+            assert!(WrittenRefs::from_section(section, true).is_err(), "{bad:?}");
+        }
     }
 
     /// spec/ast.md §18.17 (WP-3918): the stored mark word encodes the

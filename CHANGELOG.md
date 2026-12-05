@@ -15,6 +15,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   operator declarators. Refuse edits that change a class or enum
   definition's nominated namespace or rely on unrooted lookup inside
   a namespace reopening through an omitted inline parent.
+### Added (WP-4626)
+
+- Written reference patterns record when member lookup is deferred through
+  a qualifier that denotes a dependent type. The written-reference dump
+  prints `dep-lookup=type-member` before any instantiation, and PCH
+  snapshots and module declaration images preserve the classification.
 
 ### Added (WP-3872)
 

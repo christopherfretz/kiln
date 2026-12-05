@@ -20,12 +20,12 @@
 33:28-33:37  using-decl  'operator=' -> Base::operator=@29:9 q=33:22 in=Derived::operator=@33:28
 36:34-36:35  base  'T' -> T@36:17 in=Wrap@36:27
 37:18-37:19  nns  'T' -> T@36:17 in=Wrap::type@37:21
-37:21-37:25  using-decl  'type' -> (dependent) q=37:18 in=Wrap::type@37:21
+37:21-37:25  using-decl  'type' -> (dependent) q=37:18 in=Wrap::type@37:21 dep-lookup=type-member
 38:9-38:10  nns  'T' -> T@36:17 in=Wrap::get@38:12
-38:12-38:15  using-decl  'get' -> (dependent) q=38:9 in=Wrap::get@38:12
+38:12-38:15  using-decl  'get' -> (dependent) q=38:9 in=Wrap::get@38:12 dep-lookup=type-member
 40:42-40:44  base  'Ts' -> Ts@40:20 in=Overload@40:31
 41:9-41:11  nns  'Ts' -> Ts@40:20 in=Overload::operator()@41:13
-41:13-41:23  using-decl  'operator()' -> (dependent) q=41:9 in=Overload::operator()@41:13
+41:13-41:23  using-decl  'operator()' -> (dependent) q=41:9 in=Overload::operator()@41:13 dep-lookup=type-member
 45:9-45:12  nns  'lib' -> lib@9:11 in=helper@45:22 routes=ord(::->lib@9:11)
 45:14-45:20  nns  'detail' -> lib::detail@15:11 q=45:9 in=helper@45:22 routes=qual(lib@9:11->lib::detail@15:11)
 45:22-45:28  using-decl  'helper' -> lib::detail::helper@16:5 q=45:14 in=helper@45:22 routes=qual(lib::detail@15:11->lib::detail::helper@16:5)

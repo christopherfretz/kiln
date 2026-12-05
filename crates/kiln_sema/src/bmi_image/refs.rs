@@ -35,13 +35,14 @@ use kiln_ast::names::{DeclName, DeclNameView, OverloadedOperator};
 use kiln_ast::types::{TemplateArg, TemplateName};
 use kiln_ast::written_refs::{
     AdlSet, AdlSetId, FoundDecl, FoundSetId, OperSearch, OuterBoundEntry, PatternNode, QualLink,
-    QualPath, QualStep, REF_DEPENDENT, REF_EXTRA_MASK, REF_GROUP, REF_PACK_INDEX_QUALIFIER,
-    REF_WOULD_BE_DEPENDENT, ROUTES_AMBIGUOUS, ROUTES_COMPLETE, RefLookup, RefQualifier, RefRole,
-    RefUdirPath, RegionPart, RegionSpan, RootSlot, RootTag, Route, RouteKind, RouteSetId,
-    SEARCH_ADL, SEARCH_CONVERSIONS, SEARCH_FLAGS, SEARCH_MEMBER, SEARCH_MEMBER_REVERSED,
-    SEARCH_PER_INSTANTIATION, SpecRef, SpecRefId, SubstAccountCommit, SubstDelegation, SubstKind,
-    SubstOutcome, SubstRef, TokenLessCause, TokenLessRole, TokenLessSelection, UdirChainId,
-    UdirPath, Unrecorded, WrittenRef, WrittenRefId, search_names, search_reversible,
+    QualPath, QualStep, REF_DEPENDENT, REF_DEPENDENT_TYPE_MEMBER, REF_EXTRA_MASK, REF_GROUP,
+    REF_PACK_INDEX_QUALIFIER, REF_WOULD_BE_DEPENDENT, ROUTES_AMBIGUOUS, ROUTES_COMPLETE, RefLookup,
+    RefQualifier, RefRole, RefUdirPath, RegionPart, RegionSpan, RootSlot, RootTag, Route,
+    RouteKind, RouteSetId, SEARCH_ADL, SEARCH_CONVERSIONS, SEARCH_FLAGS, SEARCH_MEMBER,
+    SEARCH_MEMBER_REVERSED, SEARCH_PER_INSTANTIATION, SpecRef, SpecRefId, SubstAccountCommit,
+    SubstDelegation, SubstKind, SubstOutcome, SubstRef, TokenLessCause, TokenLessRole,
+    TokenLessSelection, UdirChainId, UdirPath, Unrecorded, WrittenRef, WrittenRefId, search_names,
+    search_reversible,
 };
 use kiln_ast::written_refs::{LookupMark, MARK_IMPORTED};
 use kiln_ast::{ArgListId, DeclId, QualType, RawId as _};
@@ -2055,6 +2056,11 @@ pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
             && (e.extra_flags & !REF_EXTRA_MASK == 0)
             && (e.extra_flags & REF_PACK_INDEX_QUALIFIER == 0
                 || e.role == RefRole::Nns as u8 && entity != NONE)
+            && (e.extra_flags & REF_DEPENDENT_TYPE_MEMBER == 0
+                || e.flags & REF_DEPENDENT != 0
+                    && entity == NONE
+                    && qual != NONE
+                    && qual != Q_GLOBAL)
             && (e.extra_flags & REF_WOULD_BE_DEPENDENT == 0
                 || (e.flags & REF_DEPENDENT == 0 && entity != NONE))
             && RefLookup::from_u8(e.how).is_some()
@@ -4077,6 +4083,30 @@ mod tests {
         table(&mut no_entity).entries[0].words[2] = NONE;
         assert!(decode(&encode(&no_entity)).is_err(), "would-be-dependent without an entity");
         assert!(decode_with(&encode(&no_entity), false).is_ok());
+    }
+
+    #[test]
+    fn dependent_type_member_pattern_round_trips() {
+        let mut img = with_table();
+        let r = &mut table(&mut img).entries[2];
+        r.extra_flags = REF_DEPENDENT_TYPE_MEMBER;
+        r.flags = REF_DEPENDENT;
+        r.words[2] = NONE;
+        assert_eq!(decode(&encode(&img)).as_ref(), Ok(&img));
+
+        for (flags, entity, qualifier) in [
+            (0, NONE, Q_SPEC),
+            (REF_DEPENDENT, 1, Q_SPEC),
+            (REF_DEPENDENT, NONE, NONE),
+            (REF_DEPENDENT, NONE, Q_GLOBAL),
+        ] {
+            let mut bad = img.clone();
+            let r = &mut table(&mut bad).entries[2];
+            r.flags = flags;
+            r.words[2] = entity;
+            r.words[5] = qualifier;
+            assert!(decode(&encode(&bad)).is_err(), "{flags} {entity} {qualifier}");
+        }
     }
 
     #[test]

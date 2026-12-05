@@ -118,7 +118,7 @@
 78:10-78:11  operator  '+' -> (builtin) spec=Box<Item>::f@72:7 how=builtin routes=none
 78:31-78:32  type  'T' -> T@68:17 in=Box::f@72:7
 78:23-78:30  nns  'DepBase' -> DepBase@40:8 in=Box::f@72:7
-78:35-78:37  expr  'ds' -> (dependent) q=78:23 in=Box::f@72:7
+78:35-78:37  expr  'ds' -> (dependent) q=78:23 in=Box::f@72:7 dep-lookup=type-member
 78:35-78:37  expr  'ds' -> DepBase<Item>::ds@42:24 spec=Box<Item>::f@72:7
 78:21-78:22  operator  '+' -> (dependent) in=Box::f@72:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 78:21-78:22  operator  '+' -> (builtin) spec=Box<Item>::f@72:7 how=builtin routes=none
@@ -128,7 +128,7 @@
 78:38-78:39  operator  '+' -> (dependent) in=Box::f@72:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 78:38-78:39  operator  '+' -> (builtin) spec=Box<Item>::f@72:7 how=builtin routes=none
 78:48-78:49  nns  'T' -> T@68:17 in=Box::f@72:7
-78:51-78:52  expr  'k' -> (dependent) q=78:48 in=Box::f@72:7
+78:51-78:52  expr  'k' -> (dependent) q=78:48 in=Box::f@72:7 dep-lookup=type-member
 78:51-78:52  expr  'k' -> Item::k@105:24 spec=Box<Item>::f@72:7
 78:46-78:47  operator  '+' -> (dependent) in=Box::f@72:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 78:46-78:47  operator  '+' -> (builtin) spec=Box<Item>::f@72:7 how=builtin routes=none

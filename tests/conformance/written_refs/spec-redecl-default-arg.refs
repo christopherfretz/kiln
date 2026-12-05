@@ -1,8 +1,8 @@
 10:39-10:40  nns  'C' -> C@10:17 in=TP@10:58
-10:42-10:50  type  'duration' -> (dependent) q=10:39 in=TP@10:58
+10:42-10:50  type  'duration' -> (dependent) q=10:39 in=TP@10:58 dep-lookup=type-member
 10:42-10:50  type  'duration' -> Clk::duration@9:20 spec=TP@10:58
 11:40-11:41  nns  'C' -> C@11:17 in=U::x@11:52
-11:43-11:51  type  'duration' -> (dependent) q=11:40 in=U::x@11:52
+11:43-11:51  type  'duration' -> (dependent) q=11:40 in=U::x@11:52 dep-lookup=type-member
 11:43-11:51  type  'duration' -> Clk::duration@9:20 spec=U<Clk>@11:27
 12:35-12:37  redecl  'TP' -> TP@10:58 in=TP@12:35
 12:40-12:41  type  'D' -> D@12:26 in=TP::d@12:42

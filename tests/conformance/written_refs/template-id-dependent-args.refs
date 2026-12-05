@@ -69,7 +69,7 @@
 46:55-46:56  operator  '+' -> (dependent) in=calls@46:24 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 46:55-46:56  operator  '+' -> (builtin) spec=calls<int>@46:24 how=builtin routes=none
 47:43-47:44  nns  'T' -> T@47:17 in=keyword@47:24
-47:55-47:56  expr  'x' -> (dependent) q=47:43 in=keyword@47:24
+47:55-47:56  expr  'x' -> (dependent) q=47:43 in=keyword@47:24 dep-lookup=type-member
 47:55-47:56  expr  'x' -> X::x@49:43 found=X::x@49:43 spec=keyword<X>@47:24
 51:9-51:10  expr  'g' -> g<int>@35:24 found=g@35:24 in=z@51:5 adl-ns= routes=ord(::->g@35:24)
 51:20-51:26  expr  'nested' -> nested<int>@36:24 found=nested@36:24 in=z@51:5 adl-ns= routes=ord(::->nested@36:24)

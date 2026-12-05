@@ -15,7 +15,7 @@
 19:13-19:18  member  'count' -> (dependent) in=c@19:7
 19:13-19:18  member  'count' -> user::U::count@25:7 spec=pattern<user::U>@16:24
 19:21-19:22  nns  'T' -> T@16:17 in=c@19:7
-19:24-19:28  expr  'base' -> (dependent) q=19:21 in=c@19:7
+19:24-19:28  expr  'base' -> (dependent) q=19:21 in=c@19:7 dep-lookup=type-member
 19:24-19:28  expr  'base' -> user::U::base@26:20 spec=pattern<user::U>@16:24
 19:19-19:20  operator  '+' -> (dependent) in=c@19:7 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 19:19-19:20  operator  '+' -> (builtin) spec=pattern<user::U>@16:24 how=builtin routes=none

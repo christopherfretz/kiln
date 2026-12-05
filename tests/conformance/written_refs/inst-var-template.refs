@@ -1,9 +1,9 @@
 17:45-17:46  nns  'T' -> T@17:17 in=scale_of@17:34
-17:48-17:53  expr  'scale' -> (dependent) q=17:45 in=scale_of@17:34
+17:48-17:53  expr  'scale' -> (dependent) q=17:45 in=scale_of@17:34 dep-lookup=type-member
 17:48-17:53  expr  'scale' -> Feet::scale@13:24 spec=scale_of<Feet>@17:34
 17:48-17:53  expr  'scale' -> Meters::scale@9:24 spec=scale_of<Meters>@17:34
 18:45-18:46  nns  'T' -> T@18:17 in=unit_of@18:26
-18:48-18:52  type  'unit' -> (dependent) q=18:45 in=unit_of@18:26
+18:48-18:52  type  'unit' -> (dependent) q=18:45 in=unit_of@18:26 dep-lookup=type-member
 18:48-18:52  type  'unit' -> Feet::unit@14:9 spec=unit_of@18:26
 18:48-18:52  type  'unit' -> Meters::unit@10:9 spec=unit_of@18:26
 20:24-20:30  type  'Meters' -> Meters@8:8 in=static_assert@20:1

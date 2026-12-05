@@ -1,52 +1,52 @@
 15:21-15:22  nns  'T' -> T@13:17 in=C::operator typename type-parameter-0-0::X@15:3
-15:24-15:25  type  'X' -> (dependent) q=15:21 in=C::operator typename type-parameter-0-0::X@15:3
+15:24-15:25  type  'X' -> (dependent) q=15:21 in=C::operator typename type-parameter-0-0::X@15:3 dep-lookup=type-member
 15:24-15:25  type  'X' -> S::X@12:19 spec=C<S>@13:27
 14:28-14:29  nns  'T' -> T@13:17 in=C::q@14:33
-14:31-14:32  type  'X' -> (dependent) q=14:28 in=C::q@14:33
+14:31-14:32  type  'X' -> (dependent) q=14:28 in=C::q@14:33 dep-lookup=type-member
 17:86-17:87  nns  'T' -> T@17:17 in=E3::En@17:72
-17:89-17:90  type  'I' -> (dependent) q=17:86 in=E3::En@17:72
+17:89-17:90  type  'I' -> (dependent) q=17:86 in=E3::En@17:72 dep-lookup=type-member
 17:89-17:90  type  'I' -> S::I@12:74 spec=E3<S>@17:27
 17:57-17:58  nns  'T' -> T@17:17 in=E3::q@17:62
-17:60-17:61  type  'I' -> (dependent) q=17:57 in=E3::q@17:62
+17:60-17:61  type  'I' -> (dependent) q=17:57 in=E3::q@17:62 dep-lookup=type-member
 18:77-18:78  nns  'T' -> T@18:17 in=E4::Enumeration_with_a_long_name@18:37
-18:80-18:81  type  'I' -> (dependent) q=18:77 in=E4::Enumeration_with_a_long_name@18:37
+18:80-18:81  type  'I' -> (dependent) q=18:77 in=E4::Enumeration_with_a_long_name@18:37 dep-lookup=type-member
 18:80-18:81  type  'I' -> S::I@12:74 spec=E4<S>@18:27
 18:114-18:115  nns  'T' -> T@18:17 in=E4::q@18:119
-18:117-18:118  type  'I' -> (dependent) q=18:114 in=E4::q@18:119
+18:117-18:118  type  'I' -> (dependent) q=18:114 in=E4::q@18:119 dep-lookup=type-member
 19:51-19:52  nns  'T' -> T@19:17 in=E5::En@19:37
-19:54-19:55  type  'I' -> (dependent) q=19:51 in=E5::En@19:37
+19:54-19:55  type  'I' -> (dependent) q=19:51 in=E5::En@19:37 dep-lookup=type-member
 19:54-19:55  type  'I' -> S::I@12:74 spec=E5<S>@19:27
 19:82-19:83  nns  'T' -> T@19:17 in=E5::q@19:87
-19:85-19:86  type  'I' -> (dependent) q=19:82 in=E5::q@19:87
+19:85-19:86  type  'I' -> (dependent) q=19:82 in=E5::q@19:87 dep-lookup=type-member
 20:27-20:28  type  'T' -> T@20:17 in=(anonymous)@20:28
 20:64-20:65  nns  'T' -> T@20:17 in=a@20:69
-20:67-20:68  type  'I' -> (dependent) q=20:64 in=a@20:69
+20:67-20:68  type  'I' -> (dependent) q=20:64 in=a@20:69 dep-lookup=type-member
 20:83-20:84  nns  'T' -> T@20:17 in=f@20:90
-20:86-20:87  type  'X' -> (dependent) q=20:83 in=f@20:90
+20:86-20:87  type  'X' -> (dependent) q=20:83 in=f@20:90 dep-lookup=type-member
 20:86-20:87  type  'X' -> S::X@12:19 spec=g6<S>@20:24
 20:102-20:103  nns  'T' -> T@20:17 in=(anonymous)@20:106
-20:105-20:106  type  'X' -> (dependent) q=20:102 in=(anonymous)@20:106
+20:105-20:106  type  'X' -> (dependent) q=20:102 in=(anonymous)@20:106 dep-lookup=type-member
 20:105-20:106  type  'X' -> S::X@12:19 spec=g6<S>@20:24
 21:37-21:38  nns  'T' -> T@21:17 in=(anonymous)@21:41
-21:40-21:41  type  'X' -> (dependent) q=21:37 in=(anonymous)@21:41
+21:40-21:41  type  'X' -> (dependent) q=21:37 in=(anonymous)@21:41 dep-lookup=type-member
 21:40-21:41  type  'X' -> S::X@12:19 spec=f3<S>@21:25
 21:52-21:53  nns  'T' -> T@21:17 in=(anonymous)@21:56
-21:55-21:56  type  'X' -> (dependent) q=21:52 in=(anonymous)@21:56
+21:55-21:56  type  'X' -> (dependent) q=21:52 in=(anonymous)@21:56 dep-lookup=type-member
 21:55-21:56  type  'X' -> S::X@12:19 spec=f3<S>@21:25
 21:67-21:68  nns  'T' -> T@21:17 in=(anonymous)@21:71
-21:70-21:71  type  'X' -> (dependent) q=21:67 in=(anonymous)@21:71
+21:70-21:71  type  'X' -> (dependent) q=21:67 in=(anonymous)@21:71 dep-lookup=type-member
 21:70-21:71  type  'X' -> S::X@12:19 spec=f3<S>@21:25
 22:37-22:38  nns  'T' -> T@22:17 in=(anonymous)@22:41
-22:40-22:41  type  'X' -> (dependent) q=22:37 in=(anonymous)@22:41
+22:40-22:41  type  'X' -> (dependent) q=22:37 in=(anonymous)@22:41 dep-lookup=type-member
 22:40-22:41  type  'X' -> S::X@12:19 spec=e2<S>@22:25
 22:52-22:53  nns  'T' -> T@22:17 in=(anonymous)@22:56
-22:55-22:56  type  'X' -> (dependent) q=22:52 in=(anonymous)@22:56
+22:55-22:56  type  'X' -> (dependent) q=22:52 in=(anonymous)@22:56 dep-lookup=type-member
 22:55-22:56  type  'X' -> S::X@12:19 spec=e2<S>@22:25
 23:37-23:38  nns  'T' -> T@23:17 in=(anonymous)@23:41
-23:40-23:41  type  'X' -> (dependent) q=23:37 in=(anonymous)@23:41
+23:40-23:41  type  'X' -> (dependent) q=23:37 in=(anonymous)@23:41 dep-lookup=type-member
 23:40-23:41  type  'X' -> S::X@12:19 spec=e1<S>@23:25
 23:54-23:55  nns  'T' -> T@23:17 in=c@23:59
-23:57-23:58  type  'X' -> (dependent) q=23:54 in=c@23:59
+23:57-23:58  type  'X' -> (dependent) q=23:54 in=c@23:59 dep-lookup=type-member
 23:57-23:58  type  'X' -> S::X@12:19 spec=e1<S>@23:25
 24:11-24:12  type  'S' -> S@12:8 in=a@24:5
 24:9-24:10  template  'C' -> C@13:27 in=a@24:5
