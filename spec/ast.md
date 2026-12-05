@@ -12659,6 +12659,8 @@ significant spelling evidence. `DESIGNATED` marks a semantic sublist
 opened by a designator without braces. When encoding a dependent
 expression, the ABI traversal takes the designators and explicit braces
 from the associated syntactic list (spec/abi.md §8.15, WP-4552).
+`DESIGNATED` has no ABI accessor: a hash that includes
+`syntactic_list` may omit it; otherwise it must always be hashed.
 The operand roles for `a`, `b` and `aux` continue to describe how to
 read those fields.
 

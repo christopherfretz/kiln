@@ -2516,6 +2516,9 @@ containing unknown attributes also gets this error. The parser drops the
 alias attributes, suppresses their unknown-attribute warnings, and parses
 the alias target at namespace or block scope. Namespace definitions still
 report unknown attributes.
+With clang 19 compatibility and attributes in both positions, before and
+after the alias name, the only error is the one at the attributes after
+the name.
 
 - **Syntax:** `[[ ]]` (with `using ns:`), `alignas(…)`, and GNU
   `__attribute__((…))` are all collected as scope, name and arguments.

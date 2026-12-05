@@ -34,6 +34,9 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 - Preserve field, array-index, and array-range designators when mangling
   dependent expressions. Nested designators and explicitly braced
   subobject initializers retain their distinct Clang encodings.
+- The public `kiln_ast::roles` `flag_roles` masks changed: the
+  `InitListExpr` flag `DESIGNATED` moved from `spelling_only` to
+  `conditional_abi`.
 
 ### Fixed (WP-4558)
 
@@ -51,9 +54,11 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ### Added (WP-4560)
 
-- Friend bindings identify unqualified class and function friends that
-  await matching at instantiation. The status is available without a
-  written friend form and survives PCH and module declaration images.
+- Friend bindings identify the friends that await matching at
+  instantiation: unqualified class and function friends, and qualified
+  dependent function friends with no match. The status is available
+  without a written friend form and survives PCH and module declaration
+  images.
 
 ### Fixed (WP-4580)
 
