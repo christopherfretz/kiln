@@ -3822,14 +3822,14 @@ mod tests {
         let off = encode(&img);
         assert_eq!(decode(&off).as_ref(), Ok(&img));
         assert!(off.len() < encode(&with_table()).len());
-        // An unknown root slot tag: the one byte a not-reached and a
-        // failed slot differ in, set to a tag no slot has.
-        let mut failed = with_table();
-        table(&mut failed).keys[0].root[1] = SlotRec::Failed;
-        let (mut bytes, other) = (encode(&with_table()), encode(&failed));
+        // An unknown root slot tag. A not-reached slot and an expression
+        // slot have the same width and can differ in only the tag byte.
+        let mut expr_slot = with_table();
+        table(&mut expr_slot).keys[0].root[1] = SlotRec::Expr(0);
+        let (mut bytes, other) = (encode(&with_table()), encode(&expr_slot));
         assert_eq!(bytes.len(), other.len());
         let at: Vec<usize> = (0..bytes.len()).filter(|&i| bytes[i] != other[i]).collect();
-        assert_eq!((at.len(), bytes[at[0]], other[at[0]]), (1, 0, 1));
+        assert_eq!((at.len(), bytes[at[0]], other[at[0]]), (1, 0, 2));
         bytes[at[0]] = 9;
         assert!(decode(&bytes).is_err());
         assert!(decode_with(&bytes, false).is_ok());
