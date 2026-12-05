@@ -10637,9 +10637,15 @@ Over-reporting is acceptable; under-reporting is a defect.
   pattern. During constant evaluation, a call can contribute a miss when
   substituting its constexpr function's pattern body can need dependent
   lookup, or when the instantiated body has no pattern body to check.
-  This includes evaluation of nested requirements and template
-  arguments. The account counts one miss per affected lookup row or
-  potentially evaluated call expression (WP-4635).
+  This also covers lambda call operators, constructor bodies, written
+  mem-initializers, and default member initializers that an aggregate or
+  constructor uses. The check uses the source initializer when substitution
+  has removed its dependence. This includes evaluation of nested
+  requirements and template arguments. The account counts one miss per
+  affected lookup row or potentially evaluated call, construction, or
+  default initializer expression (WP-4635). Transitive dependence through
+  non-templated callee code, virtual dispatch, or a function pointer is
+  outside this check (WP-4641).
   A potentially evaluated reference to a variable template specialization
   can delegate to the Satisfaction account of its direct dependent
   concept-id initializer (WP-4629). This also covers a definition-time
