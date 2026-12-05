@@ -2489,6 +2489,7 @@ unit tests/conformance/temp.friend/constrained-friend-member-qualifier-ir.cpp fc
 unit tests/conformance/temp.friend/constrained-friend-of-member-class-of-template-run.cpp d162d1a5b9dc1e6f CXXConstructExpr=4/8
 unit tests/conformance/temp.friend/constrained-friend-template-redeclares-namespace-template.cpp 266207c5127a5f44 CXXConstructExpr=1/1 ConceptSpecializationExpr=5/8
 unit tests/conformance/temp.friend/constrained-hidden-friend-enclosing-names.cpp baeb5fc1d502da61
+unit tests/conformance/temp.friend/deferred-binding-patterns.cpp a71af090a15da69f
 unit tests/conformance/temp.friend/enclosing-member-friend-nontemplate-s-valid.cpp 588d4e050d9c8baa CXXConstructExpr=4/4 ConceptSpecializationExpr=4/4
 unit tests/conformance/temp.friend/enclosing-member-friend-requires-concrete-arg-valid.cpp f96ecd9ed1906004 CXXConstructExpr=1/1
 unit tests/conformance/temp.friend/enclosing-member-friend-requires-nttp-valid.cpp b1e26bfd8772a2e6 CXXConstructExpr=1/1
@@ -3264,6 +3265,7 @@ unit tests/conformance/written_refs/qualified-route-friend.cpp 1352751ffdfa1e07
 unit tests/conformance/written_refs/qualified-route-inline-v1.cpp cbfc3c25644d2013
 unit tests/conformance/written_refs/qualified-route-inline-v2.cpp 1e4fa3cd51425a9d
 unit tests/conformance/written_refs/qualified-route-paths.cpp 753e989d7f0db1d2
+unit tests/conformance/written_refs/qualified-route-special-redecl.cpp 34f9b0c807c24fe0
 unit tests/conformance/written_refs/qualified-route-templates.cpp 1216a50985bebd8a CXXConstructExpr=1/1
 unit tests/conformance/written_refs/qualified-routes.cpp 0da640dda704cd0d CXXConstructExpr=1/1
 unit tests/conformance/written_refs/qualifiers.cpp c090a74e8b93ea61
