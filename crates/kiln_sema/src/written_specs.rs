@@ -13,7 +13,7 @@ use kiln_ast::types::Nns;
 use kiln_ast::written_refs::{
     AdlSet, PatternNode, PendingSpec, QualLink, REF_DEPENDENT, REF_MEMBER, REF_UNRESOLVED,
     RefLookup, RefRole, RouteSetId, SPEC_BUILTIN, ScopeRef, SpecMiss, SpecRef, SpecRefId,
-    SubstKind, SubstRef, WrittenRefId,
+    SpecUnkeyedKind, SubstRef, WrittenRefId,
 };
 use kiln_ast::{DeclId, ExprId, NnsId, QualType};
 use kiln_source::Loc;
@@ -35,7 +35,7 @@ pub(crate) struct WrittenPush {
 
 #[derive(Clone, Copy, Debug)]
 enum WrittenSpecContext {
-    Rows(DeclId, Option<SubstKind>),
+    Rows(DeclId, Option<SpecUnkeyedKind>),
     GuideMiss(DeclId),
 }
 
@@ -85,7 +85,7 @@ impl Sema<'_, '_> {
         self.written_spec_row().map(|(spec, _)| spec)
     }
 
-    pub(crate) fn written_spec_row(&self) -> Option<(DeclId, Option<SubstKind>)> {
+    pub(crate) fn written_spec_row(&self) -> Option<(DeclId, Option<SpecUnkeyedKind>)> {
         match self.written_spec_context()? {
             WrittenSpecContext::Rows(spec, kind) => Some((spec, kind)),
             WrittenSpecContext::GuideMiss(_) => None,
@@ -281,13 +281,14 @@ impl Sema<'_, '_> {
                     // A dependent alias expansion belongs to the enclosing
                     // pattern. The key contract starts at concrete arguments.
                     let concrete = self.templ.dependent_subst_frame != Some(i + 1);
-                    return Some(Rows(f.template, concrete.then_some(SubstKind::Alias)));
+                    return Some(Rows(f.template, concrete.then_some(SpecUnkeyedKind::Alias)));
                 }
                 FrameKind::DefaultTemplateArg => {
-                    return Some(Rows(f.template, Some(SubstKind::DefaultArg)));
+                    return Some(Rows(f.template, Some(SpecUnkeyedKind::DefaultArg)));
                 }
                 FrameKind::PriorArgSubstitution => {
-                    return Some(Rows(self.prior_arg_spec_key(f.entity, f.template), None));
+                    let (spec, kind) = self.prior_arg_spec_row(f.entity, f.template);
+                    return Some(Rows(spec, Some(kind)));
                 }
                 k if k.is_constraint_substitution() || k.is_satisfaction_check() => {
                     match self.kind_of(f.entity) {
@@ -297,7 +298,7 @@ impl Sema<'_, '_> {
                         _ => {
                             return Some(Rows(
                                 self.constraint_spec_key(f.entity),
-                                Some(SubstKind::Satisfaction),
+                                Some(SpecUnkeyedKind::Satisfaction),
                             ));
                         }
                     }
@@ -418,10 +419,14 @@ impl Sema<'_, '_> {
     /// `deduce_spec` for a function template, as for a default template
     /// argument).
     pub(crate) fn prior_arg_spec_key(&self, parm: DeclId, template: DeclId) -> DeclId {
+        self.prior_arg_spec_row(parm, template).0
+    }
+
+    fn prior_arg_spec_row(&self, parm: DeclId, template: DeclId) -> (DeclId, SpecUnkeyedKind) {
         if self.ast.template_parm(parm).is_some_and(|i| i.constraint.is_some()) {
-            self.constraint_spec_key(template)
+            (self.constraint_spec_key(template), SpecUnkeyedKind::Satisfaction)
         } else {
-            template
+            (template, SpecUnkeyedKind::NttpType)
         }
     }
 
@@ -1515,7 +1520,7 @@ impl Sema<'_, '_> {
         let found = found.filter(|&d| Some(d) != entity);
         if keys.spec.is_none() && keys.key.is_none() {
             let concrete = entity.is_some() || builtin;
-            if concrete && self.has_committed_written_row(w, entity, found, builtin) {
+            if concrete && self.has_covered_written_row(w, entity, found, builtin) {
                 return WrittenPush::default();
             }
             if concrete && let Some(owner) = keys.miss {
@@ -1587,11 +1592,11 @@ impl Sema<'_, '_> {
             None => None,
         };
         let spec = keys.spec.map(|_| {
-            if keys.key.is_none()
+            if key.is_none()
                 && let Some(kind) = keys.template_kind
-                && !self.has_committed_written_row(w, entity, found, builtin)
+                && !self.has_covered_written_row(w, entity, found, builtin)
             {
-                row.unkeyed = 1 << (kind as u8);
+                row.unkeyed = kind as u8;
             }
             let id = self.ast.written_refs.push_spec(row);
             self.capture_written_memo_row(id);
@@ -1694,13 +1699,11 @@ impl Sema<'_, '_> {
     /// True when the context being built is itself a template pattern (a
     /// generic lambda's call operator rebuilt inside an instantiation),
     /// whose overload sets are resolved by its own instantiations. For a
-    /// key scope alone (no per-specialization key) the context the scope
-    /// opened in is the substitution's own (spec/ast.md §18.14.3).
-    pub(crate) fn written_ctx_dependent(&self, keys: RowKeys) -> bool {
+    /// key scope alone or a concrete alias, the context the scope opened in
+    /// is the substitution's own (spec/ast.md §18.14.3).
+    fn written_ctx_dependent(&self, keys: RowKeys) -> bool {
         let c = self.ctx;
-        if keys.spec.is_none()
-            && let Some(k) = keys.key
-            && self.key_scopes.home_ctx(k) == Some(c)
+        if keys.key.is_some_and(|k| self.key_scopes.records_in_home_ctx(k, c, keys.spec.is_some()))
         {
             return false;
         }

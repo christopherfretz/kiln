@@ -24,8 +24,8 @@
 use kiln_ast::written_refs::{
     OuterBoundEntry, PatternNode, QualLink, REF_DEPENDENT, REF_UNRESOLVED, RootSlot, SPEC_BUILTIN,
     SPEC_DEAD, SUBST_DEPENDENT, SUBST_EXPANDED, SUBST_NO_ACCOUNT, SUBST_UNACCOUNTED_MAX, ScopeRef,
-    SpecMiss, SubstAccountCommit, SubstDelegation, SubstKeyId, SubstKind, SubstOutcome, SubstRef,
-    WrittenRefId, WrittenRefs,
+    SpecMiss, SpecUnkeyedKind, SubstAccountCommit, SubstDelegation, SubstKeyId, SubstKind,
+    SubstOutcome, SubstRef, WrittenRefId, WrittenRefs,
 };
 use kiln_ast::{ArgListId, DeclId, ExprId, RawId};
 use kiln_source::fx::FxHashMap;
@@ -220,11 +220,11 @@ impl KeyScopes {
         self.recording(r)?.rows.get(index as usize).copied()
     }
 
-    /// The declaration context the scope `r` names was opened in, while
-    /// it is open.
-    pub(crate) fn home_ctx(&self, r: ScopeRef) -> Option<DeclId> {
-        let s = self.scopes.get(r.index as usize)?;
-        (s.serial == r.serial).then_some(s.home_ctx)
+    /// A scope can resolve names in the context where it opened, even
+    /// when it is dependent. An alias also records its ordinary rows.
+    pub(crate) fn records_in_home_ctx(&self, r: ScopeRef, ctx: DeclId, has_spec: bool) -> bool {
+        self.recording(r)
+            .is_some_and(|s| s.home_ctx == ctx && (!has_spec || s.kind == SubstKind::Alias))
     }
 }
 
@@ -244,7 +244,7 @@ pub(crate) struct RowKeys {
     pub(crate) spec: Option<DeclId>,
     pub(crate) key: Option<ScopeRef>,
     pub(crate) miss: Option<DeclId>,
-    pub(crate) template_kind: Option<SubstKind>,
+    pub(crate) template_kind: Option<SpecUnkeyedKind>,
 }
 
 impl Sema<'_, '_> {
@@ -1086,7 +1086,7 @@ impl Sema<'_, '_> {
         None
     }
 
-    pub(crate) fn has_committed_written_row(
+    pub(crate) fn has_covered_written_row(
         &self,
         entry: WrittenRefId,
         entity: Option<DeclId>,
@@ -1095,16 +1095,22 @@ impl Sema<'_, '_> {
     ) -> bool {
         let Some(owner) = self.written_key_owner() else { return false };
         let s = &self.key_scopes.scopes[owner.0 as usize];
-        let t = &self.ast.written_refs;
-        let Some(key) = t.subst_key_of(s.kind, s.template, s.args, s.extra) else {
-            return false;
-        };
-        t.subst_rows(key).iter().any(|r| {
+        let matches = |r: &SubstRef| {
             r.entry == entry
                 && r.entity == entity
                 && r.found == found
                 && (r.flags & SPEC_BUILTIN != 0) == builtin
-        })
+        };
+        // A one-candidate call can finish its keyed row before its
+        // ordinary row is restored from the conversion check.
+        if self.key_scope_records(owner) && s.rows.iter().any(matches) {
+            return true;
+        }
+        let t = &self.ast.written_refs;
+        let Some(key) = t.subst_key_of(s.kind, s.template, s.args, s.extra) else {
+            return false;
+        };
+        t.subst_rows(key).iter().any(matches)
     }
 
     /// The row targets of a name resolved now: [`Self::written_spec_key`]
@@ -1122,9 +1128,7 @@ impl Sema<'_, '_> {
     ) -> RowKeys {
         let owner = self.written_key_owner();
         let (spec, template_kind) = self.written_spec_row().map_or((None, None), |(spec, kind)| {
-            let unkeyed = self.ast.written_refs.subst_keys_on()
-                && owner.is_none_or(|id| id.0 < self.key_scopes.silenced());
-            (Some(spec), kind.filter(|_| unkeyed))
+            (Some(spec), kind.filter(|_| self.ast.written_refs.subst_keys_on()))
         });
         let key = if let Some(owner) = owner {
             if self.key_scope_records(owner) {

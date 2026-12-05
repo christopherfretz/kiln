@@ -1468,15 +1468,50 @@ impl Sema<'_, '_> {
     }
 
     fn verify_completed_written_aliases(&self) {
+        use kiln_ast::written_refs::SubstKind;
+
         let Some(completed) = &self.key_scopes.completed_aliases else { return };
         let refs = &self.ast.written_refs;
         for &alias in completed {
-            if !refs.is_delegation_linked(&self.ast, alias) {
+            if let Some(id) = refs.subst_key_of(SubstKind::Alias, alias.template, alias.args, 0) {
+                self.verify_unaccounted_alias_rows(id);
+            } else if !refs.is_delegation_trivial(&self.ast, alias) {
                 let at = self.ast.decls.get(alias.template).loc();
                 let name = self.decl_name(alias.template);
                 let msg = format!("completed substitution of alias '{name}' has no Alias key");
                 self.diag(DiagId::drv_verify_written_refs, at).arg(msg).emit(self.diags);
             }
+        }
+    }
+
+    fn verify_unaccounted_alias_rows(&self, id: kiln_ast::written_refs::SubstKeyId) {
+        use kiln_ast::written_refs::{RegionPart, SpecUnkeyedKind};
+
+        let refs = &self.ast.written_refs;
+        let key = refs.subst_key(id);
+        if key.unaccounted() == Some(0) {
+            return;
+        }
+        // An unlinked delegation can make the whole key incomplete. A
+        // written row also needs its own evidence when the key missed it.
+        for (entry, part, _) in refs.subst_unaccounted_region_entries(&self.ast, id) {
+            let mut rows =
+                refs.specs_of(entry).filter(|(_, r)| self.ast.first(r.spec) == key.template);
+            let Some((_, first)) = rows.next() else { continue };
+            let kind = match part {
+                RegionPart::NttpType | RegionPart::TtpParams => SpecUnkeyedKind::NttpType,
+                _ => SpecUnkeyedKind::Alias,
+            };
+            if first.was_unkeyed(kind) || rows.any(|(_, row)| row.was_unkeyed(kind)) {
+                continue;
+            }
+            let at = refs.get(entry).range.lo;
+            let name = self.decl_name(key.template);
+            let mark = kind.spelling();
+            let msg = format!(
+                "incomplete Alias key for '{name}' has an uncovered row without a {mark} mark"
+            );
+            self.diag(DiagId::drv_verify_written_refs, at).arg(msg).emit(self.diags);
         }
     }
 
