@@ -8175,9 +8175,9 @@ tool that reports on a call) finds the entry of its name by location.
      specialization the compiler instantiated, or a default argument or
      default member initializer used at a call or a construction (the
      children of `CXXDefaultArgExpr` and `CXXDefaultInitExpr`), a default
-     argument inherited by a written explicit specialization of a member
-     of an instantiated class, the elements of an expanded expansion
-     statement (`template for`, one
+     argument inherited by an explicit specialization of a function
+     template or of a member of an instantiated class, the elements of
+     an expanded expansion statement (`template for`, one
      instantiation of its body per element; its pattern is joined), or
      the body of a defaulted function (`= default`, synthesized): their
      names are the pattern's, joined there, and a specialization's
@@ -12706,7 +12706,9 @@ and initializer (function bodies; variable, field, enumerator, parameter
 and template-parameter initializers; constraint and `noexcept`
 expressions; template patterns, not instantiations; pattern parts of
 expanded `CXXExpansionStmt`s, not their desugared `prelude`/`expansions`;
-no implicit members), in the order of the AST dump walk (`kiln_ast::dump::
+no implicit members). Written walks visit the default arguments inherited by
+an explicit function-template specialization at their original spelling in
+the primary template. The dump uses AST child order (`kiln_ast::dump::
 written_exprs`): `<kind> TAB <file> TAB <begin> TAB <end>`, byte offsets
 of `ExprExtents::written_range`, `end` exclusive. A `None` has `-` for
 `end`, and for `begin` the offset of the node's own location when that
@@ -12718,6 +12720,7 @@ a valid file range by construction (`ExprExtents::written_range`).
 `crates/kiln_parse/tests/expr_extents.rs` (every kind of 21.2,
 `explicit_object_member_calls_begin_at_the_object`,
 `instantiated_expressions_keep_pattern_written_extents`,
+`inherited_specialization_default_keeps_its_pattern_extent`,
 `dependent_construct_instantiations_keep_extents`,
 `rewritten_comparison_semantic_forms_cover_written_extent`,
 `expansion_statement_expression_extents`, and the

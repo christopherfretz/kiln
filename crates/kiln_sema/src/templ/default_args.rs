@@ -9,9 +9,11 @@
 
 use kiln_ast::DeclId;
 use kiln_ast::expr::ExprKind;
+use kiln_diag::DiagId;
 use kiln_source::Loc;
 
 use crate::Sema;
+use crate::templ::args::LevelMode;
 use crate::templ::stack::FrameKind;
 use crate::templ::subst::Substituter;
 
@@ -33,11 +35,27 @@ impl Sema<'_, '_> {
     /// Instantiates the default argument of parameter `p` of `f` if it
     /// was deferred, for a use at `poi`. Returns `false` when the
     /// instantiation failed with an error (the caller then reports
-    /// nothing more, as clang drops the call).
+    /// nothing more, as clang drops the call). A use before class replay
+    /// diagnoses the call and keeps the default pending.
     pub(crate) fn instantiate_lazy_default(&mut self, f: DeclId, p: DeclId, poi: Loc) -> bool {
         let Some((pat, a)) = self.inst.lazy_defaults.remove(&p) else { return true };
         if self.ast.decls.param(p).is_some_and(|x| x.default_arg.is_some()) {
             return true;
+        }
+        if self.unparsed_default_args.contains_key(&a) {
+            let loc = self.decl_loc(p);
+            let starts = &self.ast.decls.cold.begin_loc;
+            // A synthesized parameter keeps the pattern's name location.
+            let at = starts
+                .get(p)
+                .or_else(|| (loc == self.decl_loc(a)).then(|| starts.get(a)).flatten())
+                .copied()
+                .unwrap_or(loc);
+            let note = self.diag(DiagId::note_default_arg_used_here, poi);
+            let msg = self.diag(DiagId::sema_default_arg_recursive, at);
+            self.emit(msg.with_note(note));
+            self.inst.lazy_defaults.insert(p, (pat, a));
+            return false;
         }
         let _ = self.instantiate_lazy_default_inner(f, p, pat, a, poi);
         let ok = self.ast.decls.param(p).and_then(|x| x.default_arg).is_some_and(|e| {
@@ -67,6 +85,14 @@ impl Sema<'_, '_> {
             self.deferred_signature_levels(tmpl, pat, &mut args);
             let pairs = self.inst_context_pairs(self.spec_pairs_ctx(f, tmpl));
             let fa = self.ast.spec_info(f).map(|(_, i)| i.args);
+            // The in-class specialization body has no function template
+            // parameters. Its inherited default was written on the
+            // primary member template and still needs that argument level.
+            if let Some(a) = fa
+                && self.ast.class_scope_specialization_pattern(f).is_some()
+            {
+                args.push(a, tmpl, LevelMode::Substitute);
+            }
             (f, args, pairs, fa)
         } else {
             // A written out-of-line redeclaration inherits the default

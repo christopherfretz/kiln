@@ -21,6 +21,15 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   Clang's extension diagnostics.
 - Bumps PCH snapshot `FORMAT_VERSION` to 250 (the new diagnostic ids); the
   BMI capsule and BMI image formats are unchanged.
+### Fixed (WP-4059, WP-4060)
+
+- In-class explicit specializations of member function templates inherit
+  defaults whose parsing waits for class completion.
+- Itanium local names preserve enclosing prototype depth when mangling a
+  function's signature. Parameter references inside that encoding now use
+  the corresponding `fL` level.
+- Bumps PCH snapshot `FORMAT_VERSION` to 250 (the new diagnostic ids, shared
+  with WP-4112); the BMI capsule and BMI image formats are unchanged.
 ### Fixed (WP-4384)
 
 - ABI mangling of qualified names and types through a class with a dependent

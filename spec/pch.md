@@ -226,7 +226,9 @@ identically across PCH boundaries
 
 Version 250 (batch51) carries (WP-4112) the diagnostics for pre-C++20
 pointer-to-member calls on rvalues through `const &` and for casts that
-drop qualifiers through unrelated levels.
+drop qualifiers through unrelated levels, and (WP-4059) the diagnostic ids
+for a use of a template default argument whose parsing waits for class
+completion.
 
 ### SCHEMA_HASH and SHAPE_HASH
 

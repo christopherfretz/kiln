@@ -120,6 +120,21 @@ fn extents(p: &Parsed) -> (Vec<(String, String)>, Vec<String>) {
 }
 
 #[test]
+fn inherited_specialization_default_keeps_its_pattern_extent() {
+    let p = parse_src(include_str!(
+        "../../../tests/conformance/temp.expl.spec/member-template-delayed-defaults-run.cpp"
+    ));
+    let (some, _) = extents(&p);
+    let mut kinds: Vec<_> = some
+        .iter()
+        .filter(|(_, text)| matches!(text.as_str(), "sizeof" | "sizeof...(Ts)"))
+        .map(|(kind, text)| (kind.as_str(), text.as_str()))
+        .collect();
+    kinds.sort_unstable();
+    assert_eq!(kinds, [("ImplicitCastExpr", "sizeof...(Ts)"), ("SizeOfPackExpr", "sizeof...(Ts)")]);
+}
+
+#[test]
 fn every_kind_has_its_text() {
     let p = parse();
     let (some, none) = extents(&p);

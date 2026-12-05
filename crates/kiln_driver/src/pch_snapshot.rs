@@ -312,7 +312,8 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// graph for unnamed local class linkage-name suppression, WP-4263).
 /// version 250 (batch51 on top of 249): diagnostics for pre-C++20
 /// pointer-to-member calls and casts that drop qualifiers through unrelated
-/// levels (WP-4112).
+/// levels (WP-4112); diagnostic IDs for a use of an unparsed template
+/// default (WP-4059).
 pub(crate) const FORMAT_VERSION: u32 = 250;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
