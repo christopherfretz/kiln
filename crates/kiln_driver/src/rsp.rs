@@ -6,12 +6,12 @@
 //! (clang's expansion over a virtual file system) and reports the files it
 //! read; [`expand`] and [`expand_in`] read the host's file system.
 
+use std::borrow::Cow;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-/// A nesting depth no chain of distinct files reaches: past it, the
-/// expansion is reported as recursive (a hook that answers each read with
-/// new names would otherwise never end; clang has no such bound).
+/// Bound expansion even for read hooks that return ever-new paths.
+/// Clang has no such bound.
 const MAX_DEPTH: usize = 512;
 
 /// What a read hook answers for one response file.
@@ -39,7 +39,7 @@ pub struct Expansion {
     pub files: Vec<PathBuf>,
 }
 
-/// Why an expansion stopped (clang prints the text and exits with 1).
+/// Why an expansion stopped. The executable prints the error and exits with 1.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RspError {
     /// A response file exists but could not be read.
@@ -54,6 +54,21 @@ pub enum RspError {
         /// The path of the `@file` that would be read again.
         path: PathBuf,
     },
+    /// A chain of distinct response files exceeded the nesting limit.
+    NestingLimit {
+        /// The path of the first response file beyond the limit.
+        path: PathBuf,
+    },
+    /// A response file with a UTF-16 byte-order mark did not decode.
+    InvalidUtf16 {
+        /// The path the hook was asked for.
+        path: PathBuf,
+    },
+    /// A response file's bytes cannot be represented by UTF-8 arguments.
+    InvalidUtf8 {
+        /// The path the hook was asked for.
+        path: PathBuf,
+    },
 }
 
 impl fmt::Display for RspError {
@@ -65,6 +80,13 @@ impl fmt::Display for RspError {
             }
             RspError::Recursive { path } => {
                 write!(f, "recursive expansion of: '{}'", path.display())
+            }
+            RspError::NestingLimit { path } => {
+                write!(f, "response file nesting exceeds {MAX_DEPTH} files at '{}'", path.display())
+            }
+            RspError::InvalidUtf16 { .. } => f.write_str("Could not convert UTF16 to UTF8"),
+            RspError::InvalidUtf8 { path } => {
+                write!(f, "response file '{}' is not valid UTF-8", path.display())
             }
         }
     }
@@ -104,10 +126,72 @@ pub fn expand_checked(
     expand_with(argv, &dir, &mut |p: &Path| read_host(work_dir, p))
 }
 
+/// The command words and whether GNU expansion established their provenance.
+pub(crate) struct DriverArgs {
+    pub(crate) words: Vec<String>,
+    pub(crate) expanded: bool,
+}
+
+/// Response preparation for a compiler command, including library callers
+/// that can supply the name of a renamed Clang executable.
+pub(crate) fn expand_driver_args(
+    argv0: &str,
+    argv: &[String],
+    work_dir: &kiln_source::WorkDir,
+) -> Result<DriverArgs, RspError> {
+    // Even an explicit POSIX override leaves CL-mode line markers and
+    // environment injection that the GCC-compatible driver cannot replay.
+    if has_response_file(argv) && (windows_quoting(argv0, argv) || clang_cl_mode(argv0, argv)) {
+        return Ok(DriverArgs { words: argv.to_vec(), expanded: false });
+    }
+    expand_gnu_args(argv, work_dir)
+}
+
+/// Response preparation for the executable's command dispatch. The Linux
+/// scanner expands its command line with GNU quoting.
+pub(crate) fn expand_cli_args(
+    argv0: &str,
+    argv: &[String],
+    work_dir: &kiln_source::WorkDir,
+) -> Result<DriverArgs, RspError> {
+    if crate::scan_deps::is_scanner_name(crate::args::program_basename(argv0)) {
+        expand_gnu_args(argv, work_dir)
+    } else {
+        expand_driver_args(argv0, argv, work_dir)
+    }
+}
+
+fn expand_gnu_args(
+    argv: &[String],
+    work_dir: &kiln_source::WorkDir,
+) -> Result<DriverArgs, RspError> {
+    Ok(DriverArgs { words: expand_checked(argv, work_dir)?.words, expanded: true })
+}
+
+pub(crate) fn clang_cl_mode(argv0: &str, argv: &[String]) -> bool {
+    use crate::compiler_identity::{clang_driver_name, raw_driver_mode};
+    raw_driver_mode(argv).or_else(|| clang_driver_name(argv0, None).and_then(|name| name.mode))
+        == Some("cl")
+}
+
+/// Clang's tokenizer selection scans the original words before option parsing.
+pub(crate) fn windows_quoting(argv0: &str, argv: &[String]) -> bool {
+    argv.iter()
+        .rev()
+        .map(String::as_str)
+        .chain(std::iter::once(argv0))
+        .find_map(|arg| match arg {
+            "--rsp-quoting=windows" => Some(true),
+            "--rsp-quoting=posix" => Some(false),
+            _ => None,
+        })
+        .unwrap_or_else(|| clang_cl_mode(argv0, argv))
+}
+
 /// Whether some argument of `argv` is an `@file`.
 #[must_use]
 pub fn has_response_file(argv: &[String]) -> bool {
-    argv.iter().any(|a| a.len() > 1 && a.starts_with('@'))
+    argv.iter().any(|a| a.starts_with('@'))
 }
 
 /// One response file from the host's file system: clang keeps an `@file`
@@ -136,12 +220,13 @@ fn strerror(e: &std::io::Error) -> String {
 /// (`ExpansionContext` with `RelativeNames` off): a relative name,
 /// nested ones too, is joined onto `dir` (an empty `dir` joins nothing),
 /// and `read` is asked for that path. A [`RspFile::Missing`] file stays
-/// as written; an empty `@` is no response file.
+/// as written. A bare `@` names the working directory.
 ///
 /// # Errors
 /// The first file `read` answers [`RspFile::Unreadable`] for, or a file
 /// that names itself, directly or through others (compared by path, `.`
-/// components aside).
+/// components aside), a chain beyond the nesting limit, or a file that
+/// cannot be decoded.
 pub fn expand_with(
     argv: &[String],
     dir: &Path,
@@ -163,21 +248,32 @@ struct Expander<'a> {
 impl Expander<'_> {
     fn expand(&mut self, argv: &[String]) -> Result<(), RspError> {
         for a in argv {
-            let Some(name) = a.strip_prefix('@').filter(|p| !p.is_empty()) else {
+            let Some(name) = a.strip_prefix('@') else {
                 self.out.words.push(a.clone());
                 continue;
             };
-            let path = self.dir.join(name);
+            let path = if name.is_empty() {
+                if self.dir.as_os_str().is_empty() {
+                    PathBuf::from(".")
+                } else {
+                    self.dir.to_owned()
+                }
+            } else {
+                self.dir.join(name)
+            };
             let key: PathBuf = path.components().collect();
-            if self.stack.contains(&key) || self.stack.len() >= MAX_DEPTH {
+            if self.stack.contains(&key) {
                 return Err(RspError::Recursive { path });
+            }
+            if self.stack.len() >= MAX_DEPTH {
+                return Err(RspError::NestingLimit { path });
             }
             match (self.read)(&path) {
                 RspFile::Missing => self.out.words.push(a.clone()),
                 RspFile::Unreadable(reason) => return Err(RspError::Unreadable { path, reason }),
                 RspFile::Bytes(bytes) => {
+                    let words = tokenize_gnu(&decode(&bytes, &path)?);
                     self.out.files.push(path);
-                    let words = tokenize_gnu(&String::from_utf8_lossy(&bytes));
                     self.stack.push(key);
                     self.expand(&words)?;
                     self.stack.pop();
@@ -188,31 +284,40 @@ impl Expander<'_> {
     }
 }
 
-/// Splits `s` as `llvm::cl::TokenizeGNUCommandLine`: whitespace separates
-/// arguments; `'` and `"` quote (an empty pair is an empty argument); a
-/// backslash takes the next character literally, inside quotes too.
+fn decode<'b>(bytes: &'b [u8], path: &Path) -> Result<Cow<'b, str>, RspError> {
+    if let [0xff, 0xfe, encoded @ ..] | [0xfe, 0xff, encoded @ ..] = bytes {
+        let error = || RspError::InvalidUtf16 { path: path.to_owned() };
+        let (pairs, tail) = encoded.as_chunks();
+        if !tail.is_empty() {
+            return Err(error());
+        }
+        let code_unit = if bytes[0] == 0xff { u16::from_le_bytes } else { u16::from_be_bytes };
+        return char::decode_utf16(pairs.iter().copied().map(code_unit))
+            .collect::<Result<String, _>>()
+            .map(Cow::Owned)
+            .map_err(|_| error());
+    }
+    let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
+    std::str::from_utf8(bytes)
+        .map(Cow::Borrowed)
+        .map_err(|_| RspError::InvalidUtf8 { path: path.to_owned() })
+}
+
+/// Splits `s` as `llvm::cl::TokenizeGNUCommandLine`. Spaces, tabs, carriage
+/// returns and line feeds separate arguments. Single and double quotes
+/// protect their contents, and a backslash takes the next character
+/// literally, including inside quotes. Only nonempty tokens are emitted.
+/// LLVM passes them onward as C strings, truncating each at its first NUL.
 #[must_use]
 pub fn tokenize_gnu(s: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut tok = String::new();
-    let mut in_tok = false;
     let mut chars = s.chars();
     while let Some(c) = chars.next() {
         match c {
-            c if c.is_whitespace() => {
-                if in_tok {
-                    out.push(std::mem::take(&mut tok));
-                    in_tok = false;
-                }
-            }
-            '\\' => {
-                in_tok = true;
-                if let Some(n) = chars.next() {
-                    tok.push(n);
-                }
-            }
+            ' ' | '\t' | '\r' | '\n' => emit(&mut tok, &mut out),
+            '\\' => tok.push(chars.next().unwrap_or(c)),
             '\'' | '"' => {
-                in_tok = true;
                 while let Some(n) = chars.next() {
                     if n == c {
                         break;
@@ -226,16 +331,20 @@ pub fn tokenize_gnu(s: &str) -> Vec<String> {
                     tok.push(n);
                 }
             }
-            c => {
-                in_tok = true;
-                tok.push(c);
-            }
+            c => tok.push(c),
         }
     }
-    if in_tok {
-        out.push(tok);
-    }
+    emit(&mut tok, &mut out);
     out
+}
+
+fn emit(tok: &mut String, out: &mut Vec<String>) {
+    if !tok.is_empty() {
+        if let Some(end) = tok.find('\0') {
+            tok.truncate(end);
+        }
+        out.push(std::mem::take(tok));
+    }
 }
 
 #[cfg(test)]
@@ -262,11 +371,63 @@ mod tests {
 
     #[test]
     fn tokenizes_like_gnu() {
-        assert_eq!(tokenize_gnu("a b\n\tc"), ["a", "b", "c"]);
+        assert_eq!(tokenize_gnu("a b\r\n\tc"), ["a", "b", "c"]);
+        assert_eq!(tokenize_gnu("a\u{b}b\u{c}c\u{a0}d"), ["a\u{b}b\u{c}c\u{a0}d"]);
         assert_eq!(tokenize_gnu("'a b' \"c d\" e\\ f"), ["a b", "c d", "e f"]);
-        assert_eq!(tokenize_gnu("x\"\" '' y"), ["x", "", "y"]);
+        assert_eq!(tokenize_gnu("x\"\" '' y"), ["x", "y"]);
         assert_eq!(tokenize_gnu("\"a\\\"b\" -DX=\\\"s\\\""), ["a\"b", "-DX=\"s\""]);
+        assert_eq!(tokenize_gnu("terminal\\"), ["terminal\\"]);
+        assert_eq!(tokenize_gnu("-o\0out '\0x y' --flag\0value"), ["-o", "", "--flag"]);
         assert!(tokenize_gnu("  \n").is_empty());
+    }
+
+    #[test]
+    fn driver_quoting_uses_raw_words_and_last_recognized_selectors() {
+        assert!(windows_quoting("/bin/x86_64-linux-gnu-clang-cl-22", &[]));
+        assert!(windows_quoting("cl.exe", &[]));
+        assert!(windows_quoting("--rsp-quoting=windows", &[]));
+        assert!(!windows_quoting("clang-cl", &words(&["-o", "--driver-mode=gcc"])));
+        assert!(!windows_quoting("clang-cl", &words(&["--rsp-quoting=posix"])));
+        assert!(windows_quoting("clang++", &words(&["-o", "--driver-mode=cl"])));
+        assert!(windows_quoting(
+            "clang++",
+            &words(&["--rsp-quoting=posix", "-o", "--rsp-quoting=windows", "--rsp-quoting=bad"])
+        ));
+        assert!(!windows_quoting(
+            "clang++",
+            &words(&["-o", "--rsp-quoting=windows", "--", "--rsp-quoting=posix"])
+        ));
+    }
+
+    #[test]
+    fn nesting_limit_is_not_a_cycle() {
+        let mut next = 0;
+        let error = expand_with(&words(&["@0"]), Path::new("/w"), &mut |_| {
+            next += 1;
+            RspFile::Bytes(format!("@{next}").into_bytes())
+        })
+        .unwrap_err();
+        assert_eq!(next, MAX_DEPTH);
+        assert_eq!(error, RspError::NestingLimit { path: Path::new("/w").join(next.to_string()) });
+        assert!(error.to_string().contains("response file nesting exceeds"));
+    }
+
+    #[test]
+    fn rejects_undecodable_response_files() {
+        let path = PathBuf::from("/w/flags.rsp");
+        for bytes in [b"\xff\xfe!".as_slice(), b"\xfe\xff\xd8\x00"] {
+            let e = expand_with(&words(&["@flags.rsp"]), Path::new("/w"), &mut |_| {
+                RspFile::Bytes(bytes.to_vec())
+            })
+            .unwrap_err();
+            assert_eq!(e.to_string(), "Could not convert UTF16 to UTF8");
+            assert_eq!(e, RspError::InvalidUtf16 { path: path.clone() });
+        }
+        let e = expand_with(&words(&["@flags.rsp"]), Path::new("/w"), &mut |_| {
+            RspFile::Bytes(b"@\xff".to_vec())
+        })
+        .unwrap_err();
+        assert_eq!(e, RspError::InvalidUtf8 { path });
     }
 
     #[test]
@@ -286,8 +447,8 @@ mod tests {
     }
 
     #[test]
-    fn missing_file_and_plain_at_stay() {
-        let v = vec!["@".to_owned(), "@/nonexistent/kiln-rsp".to_owned(), "-c".to_owned()];
+    fn missing_file_stays() {
+        let v = words(&["@/nonexistent/kiln-rsp", "-c"]);
         assert_eq!(expand(&v), v);
         let e = expand_checked(&v, &kiln_source::WorkDir::process()).unwrap();
         assert_eq!(e.words, v);
@@ -299,14 +460,16 @@ mod tests {
     fn host_directory_is_unreadable() {
         let dir = std::env::temp_dir();
         let wd = kiln_source::WorkDir::at(&dir).unwrap();
-        let v = words(&["-c", "@."]);
-        let e = expand_checked(&v, &wd).unwrap_err();
-        assert_eq!(
-            e.to_string(),
-            format!("cannot not open file '{}': Is a directory", dir.join(".").display())
-        );
-        // The lenient wrapper keeps the command line as it was.
-        assert_eq!(expand_in(&v, &wd), v);
+        for (operand, path) in [("@", dir.clone()), ("@.", dir.join("."))] {
+            let v = words(&["-c", operand]);
+            let e = expand_checked(&v, &wd).unwrap_err();
+            assert_eq!(
+                e.to_string(),
+                format!("cannot not open file '{}': Is a directory", path.display())
+            );
+            // The lenient wrapper keeps the command line as it was.
+            assert_eq!(expand_in(&v, &wd), v);
+        }
     }
 
     /// Through the hook: nested files are relative to `dir`, not to the
@@ -324,12 +487,9 @@ mod tests {
         .collect();
         let mut asked = Vec::new();
         let mut hook = tree(&files, &mut asked);
-        let v = words(&["@sub/outer.rsp", "t.cpp", "@/abs.rsp", "@gone.rsp", "@"]);
+        let v = words(&["@sub/outer.rsp", "t.cpp", "@/abs.rsp", "@gone.rsp"]);
         let e = expand_with(&v, Path::new("/w"), &mut hook).unwrap();
-        assert_eq!(
-            e.words,
-            ["-DA=1", "-DTOP", "-DQ=\"s\"", "x y", "t.cpp", "-c", "@gone.rsp", "@"]
-        );
+        assert_eq!(e.words, ["-DA=1", "-DTOP", "-DQ=\"s\"", "x y", "t.cpp", "-c", "@gone.rsp"]);
         let read: Vec<_> = e.files.iter().map(|p| p.to_string_lossy().into_owned()).collect();
         assert_eq!(read, ["/w/sub/outer.rsp", "/w/inner.rsp", "/w/sub/last.rsp", "/abs.rsp"]);
         drop(hook);

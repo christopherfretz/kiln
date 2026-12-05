@@ -128,7 +128,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 256)
+u32 FORMAT_VERSION                      little-endian (now 257)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -249,6 +249,8 @@ Version 255 (WP-4467) adds function attribute index diagnostics.
 
 Version 256 (WP-4246) requires non-type parameter type slots in partial
 match roots.
+
+Version 257 (WP-4488) adds the Clang configuration diagnostics.
 
 ### SCHEMA_HASH and SHAPE_HASH
 

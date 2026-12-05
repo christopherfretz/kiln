@@ -260,17 +260,34 @@ part of the PCH compatibility key (spec/pch.md).
 ### Response files (WP-799)
 
 An argument `@file` is replaced by the arguments read from `file`
-before anything else is parsed (`rsp::expand`, both in `main` and in
-`run_as`; in the front-end library entry unless its `response_files`
-option is off, and never in an evaluation session's command line,
-WP-2411), as clang's driver (`ExpansionContext::expandResponseFiles`,
-GNU tokenizer, `RelativeNames` off): whitespace separates arguments, `'`
-and `"` quote (an empty pair is an empty argument), and a backslash
-takes the next character literally, also inside quotes. A nested
+before parsing a GNU driver command. The executable uses these same words
+to size the compiler thread and start the compilation. The front-end
+library expands them unless its `response_files` option is off. An
+evaluation session uses the words as supplied (WP-2411). With the GNU
+tokenizer from clang's `ExpansionContext::expandResponseFiles` and
+`RelativeNames` off, space, tab, carriage return and line
+feed separate arguments. Single and double quotes protect their contents,
+and a backslash takes the next character literally, also inside quotes.
+An empty token is discarded, and a final backslash is literal. A token
+containing a NUL is truncated at the first NUL before it is passed as an
+argument, including when truncation leaves an empty argument. A leading
+UTF-8 byte-order mark is removed, and a UTF-16 byte-order mark selects
+strict decoding in the specified byte order. Checked expansion rejects
+files that cannot be decoded as UTF-8 or marked UTF-16. A nested
 `@file` is expanded in turn, relative to the current directory (not to
-the file naming it). An `@` alone is no response file. CMake's Makefile
-generator links through `@CMakeFiles/<target>.dir/objects1.rsp` when a
-target has many objects.
+the file naming it). An `@` alone names the working directory and fails
+with `Is a directory`. CMake's Makefile generator links through
+`@CMakeFiles/<target>.dir/objects1.rsp` when a target has many objects.
+
+The compiler entry points choose quoting from the original arguments,
+including option operands and words after `--`. The last
+`--rsp-quoting=posix` or `--rsp-quoting=windows` wins. Without one,
+Clang selects Windows quoting for CL mode, from the last raw
+`--driver-mode=` or the invocation name. Kiln leaves response files
+unexpanded for Windows quoting and refuses the command. It also refuses
+Clang's MSVC-compatible driver mode, including a `clang-cl` invocation,
+even with POSIX quoting. The Linux dependency scanner expands its
+command line and database commands using the GNU tokenizer.
 
 What a file that cannot be read does is clang's (19 and 22 agree):
 
@@ -286,8 +303,8 @@ What a file that cannot be read does is clang's (19 and 22 agree):
 - one that names itself, directly or through other files, stops the
   driver the same way with `recursive expansion of: '<path>'`, the path
   of the `@file` that would be read again. Files are compared by path
-  (with `.` components dropped; clang compares file identities), and a
-  chain 512 files deep counts as recursive.
+  (with `.` components dropped; clang compares file identities);
+- a chain exceeding 512 files gets a nesting-limit diagnostic.
 
 The library API (WP-2826): `rsp::expand_with(argv, dir, read)` asks the
 hook `read` for each response file, its name joined onto `dir` (an
@@ -295,15 +312,15 @@ empty `dir` joins nothing); the hook answers `RspFile::Bytes`,
 `RspFile::Missing` (left as written) or `RspFile::Unreadable(reason)`
 (the error above). It returns an `Expansion`: the words, and the
 response files read, in the order read (a nested one after the file
-naming it), as the paths the hook was asked for; or the `RspError`
-(`Unreadable { path, reason }`, `Recursive { path }`, whose text is
-clang's). `rsp::expand_checked(argv, work_dir)` is it over the host's
-file system, the working directory made absolute; `run_as` prints its
-error and exits with 1, and the front-end library entry returns
+naming it), as the paths the hook was asked for, or an `RspError` for a
+failed read, cycle, nesting limit or decoding error. `rsp::expand_checked(argv, work_dir)`
+uses the host's file system and an absolute working directory.
+`run_as` prints its error and exits with 1, and the front-end library entry returns
 `FrontEndError::ResponseFile`. `rsp::expand` and `rsp::expand_in` are
-the lenient wrappers (an error gives back the words unexpanded), for
-callers that report nothing (the crash reproducer, the scanner's
-compile commands, `main`'s stack-size probe, which `run_as` follows). A
+lenient wrappers that return the original words on an error. The
+compilation-database scanner also retains the raw words after an
+expansion error. With no adjacent config candidate, its normal checks
+continue without the unread response-file contents. A
 caller that supplies the files (an edited tree) expands with the hook
 and turns the library entry's `response_files` off.
 
@@ -1863,6 +1880,62 @@ compares the Clang executable with that installation's resolved
 `bin/clang++`. The query performs no LLVM discovery. The
 `compat_for_command()` accessor returns a proven Clang major. It leaves
 the parsed command's `-fclang-compat` setting and default intact.
+
+### Clang configuration files (WP-4488)
+
+Kiln checks the directory containing the resolved Clang executable for
+default configuration files. This matches Clang's `Driver::Dir`, the
+parent of `ClangExecutable` that its config search uses, including in
+Clang 16–18. The command's launch directory and environment identify the
+executable, following symbolic links as in WP-4485. The check applies to
+Clang 16 or later and to a proven Clang executable whose version is
+unknown. It uses filesystem metadata and leaves config contents unread.
+If the check finds a candidate,
+`drv_clang_default_config` names it and the driver refuses the command
+before preparing a job. If the check fails, `drv_clang_config_search`
+names the path and error. The executable, library front end and
+dependency scanner share the check.
+
+The check uses Clang's default candidate order for an explicit supported
+Linux target. It tries `<triple>-<mode>.cfg` using the effective mode
+and then the invoked executable's suffix. It then tries `<mode>.cfg`
+using the same mode and suffix order, followed by `<triple>.cfg`. If
+the effective target is unavailable from the command, the check can
+refuse on a possible target-specific candidate in the driver directory.
+The Clang executable's compiled-in target and registered
+targets are unavailable from the filesystem identity.
+
+`--no-default-config` or a nonempty `CLANG_NO_DEFAULT_CONFIG` disables
+the default search. Kiln forwards `--no-default-config` to delegated
+Clang assembler, linker and probe commands. `--config=<file>`, `--config <file>`,
+`--config-user-dir=`, `--config-system-dir=`, a final
+`-no-canonical-prefixes` and `-ccc-install-dir` are refused with
+`drv_clang_config_option`, including with defaults disabled. A later
+`-canonical-prefixes` restores the canonical search. `drv_clang_config_environment`
+refuses a proven Clang command with `CCC_OVERRIDE_OPTIONS` set, including
+an empty value, or with nonempty `CL` or `_CL_` in `clang-cl` mode. These
+variables can inject configuration flags.
+
+The executable, library front end and dependency scanner treat surviving
+`@word` operands as literals after successful response-file expansion.
+The library front end with `response_files` off and the evaluation
+session parse raw arguments without reading response files. With raw
+`Args::parse_as` input that has an unexpanded response file, the
+effective configuration search of a proven Clang 16 or newer or
+version-unknown Clang is uncertain. Kiln conservatively refuses if any
+`*.cfg` entry exists in the resolved driver's directory. A command
+whose response file was left unread because it selects Windows quoting
+or CL mode takes this path before the unsupported-command diagnostic.
+
+`Args::clang_config_assessment(identity)` reports the result for
+an already identified compiler. `DriverDirectoryOnly` records the
+directory searched and the optional candidate. Clang's build-time
+system and user configuration directories are outside the check.
+`NotApplicable` identifies a known compiler outside the check.
+`Unknown` records why the executable or search is unproven, including
+wrapped or missing executables and unexpanded response files when no
+candidate was found. The executable, library front end and dependency
+scanner proceed with their normal checks on this result.
 
 ### Front-end library entry (WP-2120 for tooling clients)
 

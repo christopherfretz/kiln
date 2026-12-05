@@ -8,6 +8,22 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Added (WP-4488)
+
+- Refuse compile commands when their resolved Clang driver can supply an
+  unsupported default configuration. Honor `--no-default-config` and diagnose
+  explicit configuration overrides.
+
+### Changed (WP-4488)
+
+- Match Clang's GNU response-file token boundaries, byte-order mark
+  decoding and NUL truncation. Checked expansion refuses invalid UTF-8
+  and reports a bare `@` as a directory read. The compilation-database
+  scanner uses raw arguments after an expansion error, leaving out the
+  unread response-file contents when there is no adjacent config candidate.
+- Keep unexpanded response files visible to compiler identity. Refuse
+  Windows-quoted response files and the Clang MSVC-compatible driver mode.
+
 ### Fixed (WP-4527)
 
 - Refuse namespace qualifier edits that name an inline parent on a
