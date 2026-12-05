@@ -89,7 +89,7 @@ pub struct PlacementIndex {
     /// declaration extent to the includer's source gap.
     included: FxHashMap<(DeclId, Loc), Vec<IncludedMembers>>,
     /// Changes to the innermost containing scope in raw location order.
-    scopes: Vec<(Loc, Option<PlacementScope>)>,
+    scopes: Vec<ScopeChange>,
     macros: Vec<Macro>,
 }
 
@@ -177,6 +177,16 @@ impl PlacementIndex {
 
     /// Innermost scope at the file position.
     pub fn scope_at(&self, at: Loc) -> Option<PlacementScope> {
+        self.opening_at(at).map(|(_, scope)| scope)
+    }
+
+    /// The innermost namespace or linkage/export opening at a written
+    /// position. This also identifies openings where a paste is refused.
+    pub fn lexical_opening_at(&self, at: Loc) -> Option<DeclId> {
+        self.opening_at(at).map(|(decl, _)| decl)
+    }
+
+    fn opening_at(&self, at: Loc) -> Option<(DeclId, PlacementScope)> {
         let n = self.scopes.partition_point(|&(pos, _)| pos <= at);
         n.checked_sub(1).and_then(|i| self.scopes[i].1)
     }
@@ -404,6 +414,7 @@ fn included_members(
 }
 
 type Body = (Span, DeclId, PlacementScope);
+type ScopeChange = (Loc, Option<(DeclId, PlacementScope)>);
 
 fn namespace_bodies(
     ast: &Ast,
@@ -570,7 +581,7 @@ fn wrapper(
     found
 }
 
-fn scope_changes(ast: &Ast, bodies: &[Body]) -> Vec<(Loc, Option<PlacementScope>)> {
+fn scope_changes(ast: &Ast, bodies: &[Body]) -> Vec<ScopeChange> {
     let mut events = Vec::with_capacity(bodies.len() * 2);
     let mut depth: FxHashMap<DeclId, usize> = FxHashMap::default();
     for (i, &(span, decl, _)) in bodies.iter().enumerate() {
@@ -599,7 +610,7 @@ fn scope_changes(ast: &Ast, bodies: &[Body]) -> Vec<(Loc, Option<PlacementScope>
                 active.remove(&key);
             }
         }
-        out.push((group[0].0, active.last().map(|&(_, _, i)| bodies[i].2)));
+        out.push((group[0].0, active.last().map(|&(_, decl, i)| (decl, bodies[i].2))));
     }
     out
 }
