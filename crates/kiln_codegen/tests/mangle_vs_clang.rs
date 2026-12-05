@@ -1169,6 +1169,13 @@ fn aggregate_list_spelling_matches_clang_19_and_22() {
     mangling_matches_both_oracles("aggregate_list_spelling.cpp", 5);
 }
 
+/// WP-4582: a resolved parenthesized aggregate contributes the outer
+/// conversion or allocation spelling, with no initializer operands.
+#[test]
+fn parenthesized_aggregates_match_clang_19_and_22() {
+    mangling_matches_both_oracles("parenthesized_aggregate.cpp", 8);
+}
+
 /// WP-4405: scoped enum numbering and concept-ids with an injected class name.
 #[test]
 fn enum_lambda_and_injected_class_match_clang_19_and_22() {

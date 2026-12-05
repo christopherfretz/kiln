@@ -8,6 +8,11 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4582)
+
+- Emit Clang-compatible symbols for template expressions containing
+  parenthesized aggregate initialization.
+
 ### Added (WP-4544)
 
 - Expose `kiln_abi::call_spelling_uses_dependent_lookup` and classify the

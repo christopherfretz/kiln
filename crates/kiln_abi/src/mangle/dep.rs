@@ -1273,6 +1273,10 @@ impl Mangler<'_, '_> {
             | ExprKind::CoawaitExpr
             | ExprKind::DependentCoawaitExpr
             | ExprKind::CoyieldExpr => return self.operator_expression(e, converted),
+            // Clang 19 and 22 emit no operand for a resolved
+            // parenthesized aggregate initializer. Its enclosing cast
+            // or new-expression supplies the type and framing.
+            ExprKind::CXXParenListInitExpr => {}
             // clang has no encoding for these either and reports "cannot
             // yet mangle expression type {kind}" (`mangleExpression`, the
             // "invent manglings for all these" group), the GNU `?:` with
@@ -1319,7 +1323,6 @@ impl Mangler<'_, '_> {
             | ExprKind::ParenListExpr
             | ExprKind::ImplicitValueInitExpr
             | ExprKind::CXXInheritedCtorInitExpr
-            | ExprKind::CXXParenListInitExpr
             | ExprKind::ArrayInitLoopExpr
             | ExprKind::ArrayInitIndexExpr
             | ExprKind::NoInitExpr
