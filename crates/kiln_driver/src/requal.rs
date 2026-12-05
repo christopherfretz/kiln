@@ -7,7 +7,7 @@ use std::fmt;
 use kiln_ast::decl::{DeclFlags, DeclKind, FriendTarget};
 use kiln_ast::exact_map::is_before_in_tu;
 use kiln_ast::lookup::{LookupKind, NsLookupResult};
-use kiln_ast::names::DeclName;
+use kiln_ast::names::{DeclName, DeclNameView};
 use kiln_ast::ns_lookup::{
     DeclarativeOwnership, DeclarativeSpelling, NamespaceLookupAt, NsCounterfactual, NsRef,
     NsViewError, RequalTag,
@@ -511,7 +511,7 @@ fn check_edit_site(
         &leaders,
     )?;
     if (rooted || !qualifier.is_empty())
-        && (is_deduction_guide_name(session.ast, row)
+        && (is_deduction_guide_name(session, row, original.start)?
             || declared_head.is_some() && session.ast.decls.get(scopes.first).kind().is_function())
     {
         return Err(R::DeclaratorId);
@@ -536,14 +536,39 @@ fn check_edit_site(
     Ok(scopes)
 }
 
-fn is_deduction_guide_name(ast: &Ast, row: &WrittenRef) -> bool {
-    row.role == RefRole::Template
-        && row.enclosing.is_some_and(|d| {
-            let pattern = ast.template_info(d).and_then(|t| t.pattern).unwrap_or(d);
-            let decl = ast.decls.get(pattern);
-            // The guide's template-id after `->` also has role Template.
-            decl.kind() == DeclKind::CXXDeductionGuide && decl.loc() == row.range.lo
-        })
+fn is_deduction_guide_name(
+    session: &RequalSession<'_, '_>,
+    row: &WrittenRef,
+    start: Loc,
+) -> Result<bool, RequalReason> {
+    use RequalReason as R;
+    let Some(owner) = row.enclosing.filter(|_| row.role == RefRole::Template) else {
+        return Ok(false);
+    };
+    let ast = session.ast;
+    let pattern = ast.template_info(owner).and_then(|t| t.pattern).unwrap_or(owner);
+    let decl = ast.decls.get(pattern);
+    if decl.kind() != DeclKind::CXXDeductionGuide {
+        return Ok(false);
+    }
+    if decl.loc() == row.range.lo {
+        return Ok(true);
+    }
+    let DeclNameView::DeductionGuide(template) = ast.names.view(decl.name()) else {
+        return Err(R::NoEvidence);
+    };
+    if row.entity.is_none_or(|entity| ast.first(entity) != ast.first(template)) {
+        return Ok(false);
+    }
+    // The result's simple-template-id starts after `->`. A nested template
+    // name can denote the same template but starts at a different token.
+    let (_, prev) = written_token_neighbors(session, start)?;
+    let prev = prev.ok_or(R::NoEvidence)?;
+    let source = session.source_index()?;
+    if source.macro_position(prev.span.lo) != source.macro_position(start) {
+        return Err(R::NoEvidence);
+    }
+    Ok(prev.kind == TokKind::Punct(Punct::Arrow))
 }
 
 fn check_target_namespace(
@@ -630,15 +655,7 @@ fn declarative_spelling(
         let template = ast.described_template(declared).unwrap_or(declared);
         return match ast.decls.get(template).kind() {
             DeclKind::FunctionTemplate => DeclarativeSpelling::FunctionTemplateRedeclaration,
-            DeclKind::VarTemplate => {
-                let pattern =
-                    ast.template_info(declared).and_then(|t| t.pattern).unwrap_or(declared);
-                if ast.is_var_definition(pattern) {
-                    DeclarativeSpelling::VariableTemplateDefinition
-                } else {
-                    DeclarativeSpelling::VariableTemplateRedeclaration
-                }
-            }
+            DeclKind::VarTemplate => DeclarativeSpelling::VariableTemplateRedeclaration,
             _ => DeclarativeSpelling::Ordinary,
         };
     }
@@ -726,7 +743,6 @@ fn check_declarative_ownership(
             DeclarativeSpelling::Ordinary
                 | DeclarativeSpelling::OrdinaryFunctionDefinition
                 | DeclarativeSpelling::VariableTemplateRedeclaration
-                | DeclarativeSpelling::VariableTemplateDefinition
         ) && lookup
             .owns_at(at, enclosing, None, entity, kind, spelling)
             .map_err(|_| R::NoEvidence)?
@@ -1105,28 +1121,12 @@ fn check_root_boundary(
     adding: bool,
 ) -> Result<(), RequalReason> {
     use RequalReason as R;
-    let (file, offset) = session.sm.offset_of(start).ok_or(R::NoEvidence)?;
-    let base = Loc::from_raw(start.to_raw() - offset);
-    let len = session.sm.file_len(file).ok_or(R::NoEvidence)?;
-    let opts = session.ast.placement_lex_options.ok_or(R::NoEvidence)?;
-    let mut cache = session.boundary_tokens.borrow_mut();
-    let tokens =
-        cache.entry(base).or_insert_with(|| lex_boundary_tokens(session, file, base, len, opts));
-    let pos = tokens.partition_point(|t| t.span.lo < start);
-    let current = tokens.get(pos).filter(|t| t.span.lo == start).ok_or(R::NoEvidence)?;
+    let (current, prev) = written_token_neighbors(session, start)?;
     let separated = current.has(TokFlags::LEADING_SPACE) || current.has(TokFlags::START_OF_LINE);
     if !adding && separated {
         return Ok(());
     }
-    // Even at the start of the main buffer, a forced include can supply
-    // the preceding token.
-    let prev = pos.checked_sub(1).and_then(|i| tokens.get(i)).ok_or(R::NoEvidence)?;
-    if prev.span.hi > start
-        || prev.kind == TokKind::Eod
-        || !is_live(session.sm, session.pp, base, prev.span.lo)
-    {
-        return Err(R::NoEvidence);
-    }
+    let prev = prev.ok_or(R::NoEvidence)?;
     if !adding {
         return match prev.kind {
             TokKind::Identifier(_)
@@ -1189,6 +1189,31 @@ fn check_root_boundary(
         TokKind::Other(_) | TokKind::Unknown => Err(R::NoEvidence),
         _ => Ok(()),
     }
+}
+
+/// Finds the edit token and, when the file proves it, its preceding token.
+fn written_token_neighbors(
+    session: &RequalSession<'_, '_>,
+    start: Loc,
+) -> Result<(Token, Option<Token>), RequalReason> {
+    use RequalReason as R;
+    let (file, offset) = session.sm.offset_of(start).ok_or(R::NoEvidence)?;
+    let base = Loc::from_raw(start.to_raw() - offset);
+    let len = session.sm.file_len(file).ok_or(R::NoEvidence)?;
+    let opts = session.ast.placement_lex_options.ok_or(R::NoEvidence)?;
+    let mut cache = session.boundary_tokens.borrow_mut();
+    let tokens =
+        cache.entry(base).or_insert_with(|| lex_boundary_tokens(session, file, base, len, opts));
+    let pos = tokens.partition_point(|t| t.span.lo < start);
+    let current = tokens.get(pos).filter(|t| t.span.lo == start).ok_or(R::NoEvidence)?;
+    // Even at the start of the main buffer, a forced include can supply
+    // the preceding token.
+    let prev = pos.checked_sub(1).and_then(|i| tokens.get(i)).filter(|t| {
+        t.span.hi <= start
+            && t.kind != TokKind::Eod
+            && is_live(session.sm, session.pp, base, t.span.lo)
+    });
+    Ok((*current, prev.copied()))
 }
 
 fn lex_boundary_tokens(

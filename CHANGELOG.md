@@ -12,9 +12,10 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 - Refuse qualifiers on non-template redeclarations in the entity's own
   namespace where GCC rejects explicit qualification. Non-defining function
-  and variable template redeclarations can name a stable inline parent from
-  an enclosing scope. Definitions still require direct ownership.
-- Refuse adding a qualifier to the leading name of a deduction guide.
+  template redeclarations can name a stable inline parent from an enclosing
+  scope. Variable template redeclarations require direct ownership.
+- Refuse adding a qualifier to the leading name or result template-id of a
+  deduction guide.
 
 ### Added (WP-4516, WP-4517)
 

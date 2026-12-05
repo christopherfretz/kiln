@@ -2064,6 +2064,24 @@ namespace N { inline namespace I { template<class T> extern int vt; } } namespac
 namespace N { inline namespace I { template<class T> extern int vt; } } namespace A = N::I; namespace B = N; template<class T> extern int /* qualifier */ A::vt; template<class T> int N::I::vt = 1; int use() { return N::vt<int>; }
 // case wp4532/vt-extern-alias/::N:: stable A:: ::N::
 namespace N { inline namespace I { template<class T> extern int vt; } } namespace A = N::I; namespace B = N; template<class T> extern int /* qualifier */ A::vt; template<class T> int N::I::vt = 1; int use() { return N::vt<int>; }
+// case wp4532/vt-extern-mixed/N::/N:: gcc16 N::I:: N::
+namespace N { inline namespace I { template<class T> extern int vt; } } namespace A = N::I; namespace B = N; template<class T> extern int /* qualifier */ N::I::vt; template<class T> extern int N::vt; template<class T> int N::I::vt = 1; int use() { return N::vt<int>; }
+// case wp4532/vt-extern-mixed/N::/::N:: gcc16 N::I:: ::N::
+namespace N { inline namespace I { template<class T> extern int vt; } } namespace A = N::I; namespace B = N; template<class T> extern int /* qualifier */ N::I::vt; template<class T> extern int N::vt; template<class T> int N::I::vt = 1; int use() { return N::vt<int>; }
+// case wp4532/vt-extern-mixed/N::/B:: gcc16 N::I:: B::
+namespace N { inline namespace I { template<class T> extern int vt; } } namespace A = N::I; namespace B = N; template<class T> extern int /* qualifier */ N::I::vt; template<class T> extern int N::vt; template<class T> int N::I::vt = 1; int use() { return N::vt<int>; }
+// case wp4532/vt-extern-mixed/::N::/N:: gcc16 N::I:: N::
+namespace N { inline namespace I { template<class T> extern int vt; } } namespace A = N::I; namespace B = N; template<class T> extern int /* qualifier */ N::I::vt; template<class T> extern int ::N::vt; template<class T> int N::I::vt = 1; int use() { return N::vt<int>; }
+// case wp4532/vt-extern-mixed/::N::/::N:: gcc16 N::I:: ::N::
+namespace N { inline namespace I { template<class T> extern int vt; } } namespace A = N::I; namespace B = N; template<class T> extern int /* qualifier */ N::I::vt; template<class T> extern int ::N::vt; template<class T> int N::I::vt = 1; int use() { return N::vt<int>; }
+// case wp4532/vt-extern-mixed/::N::/B:: gcc16 N::I:: B::
+namespace N { inline namespace I { template<class T> extern int vt; } } namespace A = N::I; namespace B = N; template<class T> extern int /* qualifier */ N::I::vt; template<class T> extern int ::N::vt; template<class T> int N::I::vt = 1; int use() { return N::vt<int>; }
+// case wp4532/vt-extern-mixed/B::/N:: gcc16 N::I:: N::
+namespace N { inline namespace I { template<class T> extern int vt; } } namespace A = N::I; namespace B = N; template<class T> extern int /* qualifier */ N::I::vt; template<class T> extern int B::vt; template<class T> int N::I::vt = 1; int use() { return N::vt<int>; }
+// case wp4532/vt-extern-mixed/B::/::N:: gcc16 N::I:: ::N::
+namespace N { inline namespace I { template<class T> extern int vt; } } namespace A = N::I; namespace B = N; template<class T> extern int /* qualifier */ N::I::vt; template<class T> extern int B::vt; template<class T> int N::I::vt = 1; int use() { return N::vt<int>; }
+// case wp4532/vt-extern-mixed/B::/B:: gcc16 N::I:: B::
+namespace N { inline namespace I { template<class T> extern int vt; } } namespace A = N::I; namespace B = N; template<class T> extern int /* qualifier */ N::I::vt; template<class T> extern int B::vt; template<class T> int N::I::vt = 1; int use() { return N::vt<int>; }
 // case wp4532/ft-decl-global/N:: stable N::I:: N::
 namespace N { inline namespace I { template<class T> int g(T); } } template<class T> int /* qualifier */ N::I::g(T); template<class T> int N::I::g(T) { return 1; } int use() { return N::g(1); }
 // case wp4532/ft-decl-global/::N:: stable N::I:: ::N::
@@ -2094,7 +2112,21 @@ namespace O { namespace N { inline namespace I { template<class T> extern const 
 namespace N { template<class T> struct S { S(int); }; /* qualifier */ S(int) -> S<long>; static_assert(__is_same(decltype(S(1)), S<long>)); }
 // case wp4532/deduction-guide/::N:: clang19,clang22,gcc16 - ::N::
 namespace N { template<class T> struct S { S(int); }; /* qualifier */ S(int) -> S<long>; static_assert(__is_same(decltype(S(1)), S<long>)); }
+// case wp4532/deduction-guide/result/N:: clang19,clang22 - N::
+namespace N { template<class T> struct S { S(int); }; S(int) -> /* qualifier */ S<long>; static_assert(__is_same(decltype(S(1)), S<long>)); }
+// case wp4532/deduction-guide/result/::N:: clang19,clang22 - ::N::
+namespace N { template<class T> struct S { S(int); }; S(int) -> /* qualifier */ S<long>; static_assert(__is_same(decltype(S(1)), S<long>)); }
+// case wp4532/deduction-guide/inline-result/N:: clang19,clang22 - N::
+namespace N { inline namespace I { template<class T> struct S { S(int); }; S(int) -> /* qualifier */ S<long>; static_assert(__is_same(decltype(S(1)), S<long>)); } }
+// case wp4532/deduction-guide/inline-result/::N::I:: clang19,clang22 - ::N::I::
+namespace N { inline namespace I { template<class T> struct S { S(int); }; S(int) -> /* qualifier */ S<long>; static_assert(__is_same(decltype(S(1)), S<long>)); } }
+// case wp4532/deduction-guide/global-result clang19,clang22 - ::
+template<class T> struct S { S(int); }; S(int) -> /* qualifier */ S<long>; static_assert(__is_same(decltype(S(1)), S<long>));
 // case wp4532/deduction-guide-result-argument/N:: stable - N::
 namespace N { struct Tag {}; template<class T> struct S { S(int); }; S(int) -> S</* qualifier */ Tag>; static_assert(__is_same(decltype(S(1)), S<Tag>)); }
 // case wp4532/deduction-guide-result-argument/::N:: stable - ::N::
 namespace N { struct Tag {}; template<class T> struct S { S(int); }; S(int) -> S</* qualifier */ Tag>; static_assert(__is_same(decltype(S(1)), S<Tag>)); }
+// case wp4532/deduction-guide-result-nested-template/N:: stable - N::
+namespace N { template<class T> struct S { S(int); }; S(int) -> S</* qualifier */ S<long>>; static_assert(__is_same(decltype(S(1)), S<S<long>>)); }
+// case wp4532/deduction-guide-result-nested-template/::N:: stable - ::N::
+namespace N { template<class T> struct S { S(int); }; S(int) -> S</* qualifier */ S<long>>; static_assert(__is_same(decltype(S(1)), S<S<long>>)); }

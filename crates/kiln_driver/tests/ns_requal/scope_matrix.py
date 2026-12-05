@@ -174,6 +174,10 @@ GUIDE = ("namespace N { template<class T> struct S { S(int); }; {site}S(int) -> 
          "static_assert(__is_same(decltype(S(1)), S<long>)); }")
 GUIDE_ARG = ("namespace N { struct Tag {}; template<class T> struct S { S(int); }; "
              "S(int) -> S<{site}Tag>; static_assert(__is_same(decltype(S(1)), S<Tag>)); }")
+GUIDE_RESULT = ("template<class T> struct S { S(int); }; S(int) -> {site}S<long>; "
+                "static_assert(__is_same(decltype(S(1)), S<long>));")
+GUIDE_NESTED = ("namespace N { template<class T> struct S { S(int); }; "
+                "S(int) -> S<{site}S<long>>; static_assert(__is_same(decltype(S(1)), S<S<long>>)); }")
 
 OWN_NAMESPACE_CASES = [
     ("function", "namespace N { int f(int); int {site}f(int); int f(int) { return 1; } }", "N::"),
@@ -202,6 +206,10 @@ REDECL_CASES = [
       for target in ("N::", "::N::", "::N::I::")),
     *(explicit(f"wp4532/vt-extern-alias/{target}", f"{VT_DECL} {ALIASES} template<class T> extern int {{site}}vt; {VT_DEF}", "A::", target)
       for target in ("B::", "N::", "::N::")),
+    *(explicit(f"wp4532/vt-extern-mixed/{second}/{target}",
+               f"{VT_DECL} {ALIASES} template<class T> extern int {{site}}vt; template<class T> extern int {second}vt; {VT_DEF}",
+               "N::I::", target)
+      for second in ("N::", "::N::", "B::") for target in ("N::", "::N::", "B::")),
     *(explicit(f"wp4532/ft-decl-global/{target}", f"{FT_DECL} template<class T> int {{site}}g(T); {FT_DEF}", "N::I::", target)
       for target in ("N::", "::N::")),
     *(explicit(f"wp4532/ft-decl-alias/{target}", f"{FT_DECL} {ALIASES} template<class T> int {{site}}g(T); {FT_DEF}", "A::", target)
@@ -214,7 +222,14 @@ REDECL_CASES = [
       for target in ("O::N::", "::O::N::", "::O::N::I::")),
     *(explicit(f"wp4532/deduction-guide/{target}", GUIDE, "", target)
       for target in ("N::", "::N::")),
+    *(explicit(f"wp4532/deduction-guide/result/{target}", f"namespace N {{ {GUIDE_RESULT} }}", "", target)
+      for target in ("N::", "::N::")),
+    *(explicit(f"wp4532/deduction-guide/inline-result/{target}", f"namespace N {{ inline namespace I {{ {GUIDE_RESULT} }} }}", "", target)
+      for target in ("N::", "::N::I::")),
+    explicit("wp4532/deduction-guide/global-result", GUIDE_RESULT, "", "::"),
     *(explicit(f"wp4532/deduction-guide-result-argument/{target}", GUIDE_ARG, "", target)
+      for target in ("N::", "::N::")),
+    *(explicit(f"wp4532/deduction-guide-result-nested-template/{target}", GUIDE_NESTED, "", target)
       for target in ("N::", "::N::")),
 ]
 

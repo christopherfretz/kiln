@@ -2699,23 +2699,24 @@ does not determine the directive's lexical scope.
 
 An unqualified declarative head uses its own written opening, including
 its function for a block-scope declaration. A block-scope declarator-id
-or the leading name of a deduction guide cannot acquire a qualifier
-(`DeclaratorId`, [temp.deduct.guide]). Names in the guide's template
-arguments still use the ordinary lookup checks. A qualified non-template redeclaration in
-the entity's own namespace gives `GccPortability`, including an `extern`
-redeclaration and a definition. A non-template redeclaration may name
+or the leading name or result template-id of a deduction guide cannot
+acquire a qualifier (`DeclaratorId`, [temp.deduct.guide]). The query uses
+the written `->` to identify the result template-id. Names in its template
+arguments still use the ordinary lookup checks. A qualified non-template
+redeclaration in the entity's own namespace gives `GccPortability`,
+including an `extern` redeclaration and a definition. A non-template redeclaration may name
 the enclosing namespace of its inline namespace from that enclosing
-namespace. A primary function or variable template definition and a friend
-function template declaration require a qualifier that directly owns the
-template. A non-defining primary function or variable template
-redeclaration also requires direct ownership when
-the qualifier names the lexical namespace or one in its inline set. In
+namespace. A primary function template definition, a primary variable
+template redeclaration, and a friend function template declaration require
+a qualifier that directly owns the template. GCC can reject a primary variable
+template redeclaration through an inline parent when another redeclaration
+names the same inline parent. A non-defining primary function template
+redeclaration also requires direct ownership when the qualifier names the
+lexical namespace or one in its inline set. In
 these cases GCC can treat an inline parent's spelling as a separate
 template or fail to grant friendship to the template in the inline
 namespace. A qualified primary function template definition or variable
 template redeclaration in its own namespace also gives `GccPortability`.
-For a variable template, the query tests the variable pattern written at
-the edit with `Ast::is_var_definition` (WP-4532).
 Ordinary friends and friends naming a function template specialization
 can still name an inline parent when the lookup and ownership checks
 pass. An explicit function specialization can qualify its template-id

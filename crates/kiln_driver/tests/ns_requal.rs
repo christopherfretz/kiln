@@ -2257,7 +2257,14 @@ fn generated_declarator_scope_matrix() {
         }
         for result in edited {
             if label.starts_with("wp4532/") {
-                if verdict == "stable" {
+                // A single variable-template redeclaration can appear safe.
+                // The mixed-redeclaration cases show why it requires the
+                // template's direct owner in the general case.
+                let inline_parent_var =
+                    label.starts_with("wp4532/vt-extern-") && !label.ends_with("/::N::I::");
+                if inline_parent_var {
+                    assert_eq!(result, Err(RequalReason::GccPortability), "{label}");
+                } else if verdict == "stable" {
                     assert!(result.is_ok(), "{label}: stable edit refused: {result:?}");
                 } else if label.starts_with("wp4532/deduction-guide/") {
                     assert_eq!(result, Err(RequalReason::DeclaratorId), "{label}");
@@ -2289,30 +2296,32 @@ fn generated_declarator_scope_matrix() {
 }
 
 #[test]
-fn deduction_guide_names_cannot_gain_qualifiers() {
+fn deduction_guide_heads_and_results_cannot_gain_qualifiers() {
     // [temp.deduct.guide]: the guide's name is a simple identifier.
-    for guide in ["S(int) -> S<Tag>;", "template<class U> S(U*) -> S<Tag>;"] {
-        let src = format!(
-            "namespace N {{ struct Tag {{}}; template<class T> struct S {{ S(T); }}; {guide} }}"
-        );
+    for guide in ["S(int) -> S<S<long>>;", "template<class U> S(U*) -> S<S<long>>;"] {
+        let src = format!("namespace N {{ template<class T> struct S {{ S(T); }}; {guide} }}");
         parse(&src, |fe, _, _| {
             let ast = fe.ast;
             let session =
                 RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
             let head =
                 row(fe, src.find(guide).unwrap() + guide.find("S(").unwrap(), RefRole::Template);
-            let argument = row(fe, src.find("S<Tag>").unwrap() + "S<".len(), RefRole::Type);
+            let result_at = src.find("S<S<long>>").unwrap();
+            let result = row(fe, result_at, RefRole::Template);
+            let argument = row(fe, result_at + "S<".len(), RefRole::Template);
             assert_eq!(
                 respell_admissible(&session, head, 0, NsRef::Real(ast.tu), false),
                 Ok(vec![])
             );
             let target = NsRef::Real(ns(ast, &["N"]));
             for rooted in [false, true] {
-                assert_eq!(
-                    requal_admissible(&session, head, target, rooted),
-                    Err(RequalReason::DeclaratorId),
-                    "{guide}, rooted={rooted}"
-                );
+                for id in [head, result] {
+                    assert_eq!(
+                        requal_admissible(&session, id, target, rooted),
+                        Err(RequalReason::DeclaratorId),
+                        "{guide}, rooted={rooted}"
+                    );
+                }
                 assert_eq!(
                     requal_admissible(&session, argument, target, rooted),
                     Ok(vec![ast.symbols().intern("N")]),
@@ -2321,6 +2330,23 @@ fn deduction_guide_names_cannot_gain_qualifiers() {
             }
         });
     }
+}
+
+#[test]
+fn deduction_guide_result_after_a_macro_arrow_lacks_qualifier_evidence() {
+    let src = "#define RESULT() ->\n\
+               namespace N { template<class T> struct S { S(int); }; S(int) RESULT() S<long>; }";
+    parse(src, |fe, _, _| {
+        let ast = fe.ast;
+        let session =
+            RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+        let result = row(fe, src.find("S<long>").unwrap(), RefRole::Template);
+        let target = NsRef::Real(ns(ast, &["N"]));
+        assert_eq!(
+            requal_admissible(&session, result, target, false),
+            Err(RequalReason::NoEvidence)
+        );
+    });
 }
 
 #[test]

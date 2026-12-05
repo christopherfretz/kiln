@@ -39,13 +39,9 @@ pub enum DeclarativeSpelling {
     /// A non-defining primary function template redeclaration. A qualifier
     /// in the lexical namespace or its inline set must directly own it.
     FunctionTemplateRedeclaration,
-    /// A non-defining primary variable template redeclaration.
-    /// A qualifier in the lexical namespace or its inline set must directly
-    /// own it.
+    /// A primary variable template redeclaration, including a definition.
+    /// Its qualifier must name the namespace that directly owns the template.
     VariableTemplateRedeclaration,
-    /// A primary variable template definition. Its qualifier must name
-    /// the namespace that directly owns the template.
-    VariableTemplateDefinition,
     /// A friend declaration.
     Friend,
     /// A friend function template declaration. Its qualifier must name
@@ -578,11 +574,10 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
             DeclarativeSpelling::OrdinaryFunctionDefinition => {
                 ast.decls.get(entity).kind() == DeclKind::FunctionTemplate || template.is_some()
             }
-            DeclarativeSpelling::FunctionTemplateRedeclaration
-            | DeclarativeSpelling::VariableTemplateRedeclaration => {
+            DeclarativeSpelling::FunctionTemplateRedeclaration => {
                 view.holds(owner, scope).is_some()
             }
-            DeclarativeSpelling::VariableTemplateDefinition
+            DeclarativeSpelling::VariableTemplateRedeclaration
             | DeclarativeSpelling::FriendFunctionTemplate => true,
             _ => false,
         };
