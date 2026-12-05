@@ -19607,7 +19607,7 @@ impl Sema<'_, '_> {
         }
         if written {
             self.ast.attrs.set_args(attr, indices[0], indices[1]);
-            self.ast.attrs.set_flags(attr, node.flags & !AttrNode::WRITTEN_PARAMETER_INDICES);
+            self.ast.attrs.clear_flags(attr, AttrNode::WRITTEN_PARAMETER_INDICES);
         }
         true
     }
@@ -19627,7 +19627,13 @@ impl Sema<'_, '_> {
             return false;
         };
         let a = self.attr_index_literal(index, node.loc).raw();
-        let operand = AttrNode { a, flags: node.flags & !AttrNode::CHECKED, ..node };
+        // Recheck the normalized index against the instantiated signature.
+        // The copied operand only changes the diagnostic location.
+        let operand = AttrNode {
+            a,
+            flags: node.flags & !(AttrNode::CHECKED | AttrNode::WRITTEN_PARAMETER_INDICES),
+            ..node
+        };
         self.check_alloc_attr(d, attr, operand)
     }
 
@@ -19731,7 +19737,7 @@ impl Sema<'_, '_> {
         }
         if written {
             self.ast.attrs.set_args(attr, node.a, f.min(0xffff) | first.min(0xffff) << 16);
-            self.ast.attrs.set_flags(attr, node.flags & !AttrNode::WRITTEN_PARAMETER_INDICES);
+            self.ast.attrs.clear_flags(attr, AttrNode::WRITTEN_PARAMETER_INDICES);
         }
         true
     }

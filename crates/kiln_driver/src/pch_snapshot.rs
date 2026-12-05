@@ -518,6 +518,10 @@ const SATISFACTION_KEY_POLICY: &str = "3";
 const DESIGNATED_INIT_PROFILES: &str = "designated initializer profiles";
 const DESIGNATED_INIT_PROFILES_POLICY: &str = "1";
 
+/// The producer cleared the temporary parameter-index flag after normalization.
+const ATTRIBUTE_PARAMETER_INDICES: &str = "attribute parameter indices";
+const ATTRIBUTE_PARAMETER_INDEX_POLICY: &str = "1";
+
 /// [`identity`] and the search list it describes.
 fn identity_and_list(
     args: &Args,
@@ -534,6 +538,7 @@ fn identity_and_list(
     add(USED_MARKING, USED_MARKING_POLICY.to_owned());
     add(SATISFACTION_KEYS, SATISFACTION_KEY_POLICY.to_owned());
     add(DESIGNATED_INIT_PROFILES, DESIGNATED_INIT_PROFILES_POLICY.to_owned());
+    add(ATTRIBUTE_PARAMETER_INDICES, ATTRIBUTE_PARAMETER_INDEX_POLICY.to_owned());
     add("kiln build", format!("kiln {} {}", bmi::KILN_VERSION, bmi::kiln_sha()));
     // The job's working directory (spec/driver.md "Working directory").
     add(WORKING_DIRECTORY, args.work_dir.current().unwrap_or_default().display().to_string());
