@@ -12122,9 +12122,17 @@ inline`, `#define NS namespace foo {`) is a macro location whose
 and a multi-file namespace (e.g. `namespace` in `b.h`, `other {` in `n1.h`,
 `}` in `b.h`) keeps each token's exact raw `Loc` without ever repairing a
 location into another file. The parser records the openings of a definition
-together, before its body, reads the flags by looking ahead from the
-header's first token to its `{` (no token is consumed, no event fires
-early), and records `rbrace` when closing the body.
+together, before its body. It obtains `HAS_ATTRS` and `NOT_SPELLED` by looking
+ahead from the header's first token to its `{` without consuming a token or
+firing an event early. It records `rbrace` when closing the body.
+
+WP-4533 also records `ATTRS_BEFORE_NAME` and `ATTRS_AFTER_NAME` in the
+header flags. `ATTRS_BEFORE_NAME` records specifiers before the first name,
+including on an unnamed namespace. `ATTRS_AFTER_NAME` records any tokens
+consumed between the last name and the opening `{`. Both flags imply
+`HAS_ATTRS`, including for empty specifiers or attributes that sema
+drops. Clause extents, when enabled, give each parsed specifier's
+raw token locations and declaration target (§27).
 
 **Namespace-definition view (`NamespaceDef`, WP-3875).**
 `DeclExtents::namespace_def(ast, d)` / `Ast::namespace_def(d)` (and the
@@ -12146,6 +12154,8 @@ declaration order, assembled on demand from `ns_heads`, the opening's
 | `component_count` | `u32` | component count of the nested-namespace-definition (`1` when non-nested) |
 | `first_decl` | `DeclId` | first component's `DeclId` (`decl` when `component_index == 0`) |
 | `has_attrs` | `bool` | `NamespaceHead::HAS_ATTRS` |
+| `attrs_before_name` | `bool` | `NamespaceHead::ATTRS_BEFORE_NAME` |
+| `attrs_after_name` | `bool` | `NamespaceHead::ATTRS_AFTER_NAME` |
 | `not_spelled` | `bool` | `NamespaceHead::NOT_SPELLED` |
 
 **Invariant** (checked by `DeclExtents::verify_namespace_defs(ast)`): when
@@ -12187,8 +12197,9 @@ dump (§19.7) appends ` ns=<L:C>` (` ns-exp=<L:C>` from a macro),
 ` inline=<L:C>` (` inline-exp=<L:C>` from a macro), ` rbrace=<L:C|none>`
 (` rbrace-exp=<L:C>` from a macro), ` nested=<i>/<n>`
 (when `component_count > 1`), ` parent=LinkageSpec|Export` (when lexically
-inside a transparent `LinkageSpec` or `Export`), ` header-attrs` and
-` header-unspelled` to a namespace's row.
+inside a transparent `LinkageSpec` or `Export`), ` header-attrs`,
+` attrs-before-name`, ` attrs-after-name` and ` header-unspelled` to a
+namespace's row when their flags are set.
 
 ### 19.5 Declarator groups
 
@@ -12249,7 +12260,8 @@ way.
   the rows' written attributes of §19.2, 117 since WP-3850, which
   carries the namespace openings' headers of §19.4, 121 since WP-3875,
   which adds `rbrace` to each namespace header entry and carries each
-  extent row's pre-computed file-range verdict of §19.10). A
+  extent row's pre-computed file-range verdict of §19.10, and 146 since
+  WP-4533, which adds the namespace attribute placement flags). A
   module unit parsed with the
   table on carries a row
   per record that has one and per parameter of a function record,
@@ -12286,7 +12298,7 @@ row (`iter()`): by declaration in `DeclId` order, a declaration written
 more than once under one `DeclId` (§19.1) once per row in source order:
 
 ```
-<Kind> '<name>'  full=<L:C>-<L:C> <;|}|-> [own=..] [name=<L:C>-<L:C> '<text>'] [qual=<L:C>] [body=..] [specs-end=<L:C>] [exp=<L:C>] [ns=<L:C> [ns-exp=<L:C>] [inline=<L:C> [inline-exp=<L:C>]] rbrace=<L:C|none> [rbrace-exp=<L:C>] [nested=<i>/<n>] [parent=LinkageSpec|Export] [header-attrs] [header-unspelled]]
+<Kind> '<name>'  full=<L:C>-<L:C> <;|}|-> [own=..] [name=<L:C>-<L:C> '<text>'] [qual=<L:C>] [body=..] [specs-end=<L:C>] [exp=<L:C>] [ns=<L:C> [ns-exp=<L:C>] [inline=<L:C> [inline-exp=<L:C>]] rbrace=<L:C|none> [rbrace-exp=<L:C>] [nested=<i>/<n>] [parent=LinkageSpec|Export] [header-attrs] [attrs-before-name] [attrs-after-name] [header-unspelled]]
 ```
 
 Positions are spelling locations, prefixed with the file's base name and

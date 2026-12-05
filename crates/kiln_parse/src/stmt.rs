@@ -307,7 +307,8 @@ impl Parser<'_, '_> {
         let name = self.ident()?;
         let nl = self.bump().span.lo;
         let name_span = kiln_source::Span::new(nl, self.prev_end());
-        self.bump();
+        self.parse_namespace_alias_attrs(None);
+        self.expect(Punct::Equal)?;
         let d = self.parse_namespace_alias(name, nl)?;
         self.ext_name_span(d, Loc::INVALID, name_span);
         self.ext_finish(&[d], lead_loc.unwrap_or(loc));
@@ -609,7 +610,8 @@ impl Parser<'_, '_> {
                 }
                 Kw::Using => return self.parse_block_using(&lead_attrs, lead_loc, ext_lead, loc),
                 Kw::Namespace
-                    if self.ident_of(self.peek(1)).is_some() && self.peek_is(2, Punct::Equal) =>
+                    if self.ident_of(self.peek(1)).is_some()
+                        && self.namespace_alias_follows(self.pos() + 1) =>
                 {
                     return self.parse_block_namespace_alias(lead_loc, loc);
                 }

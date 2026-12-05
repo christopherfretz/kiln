@@ -123,7 +123,8 @@ use locs::{FileRec, LocTable, SlocRec};
 /// Version 144 (WP-4550) requires normalized parameter-index attribute flags.
 /// Version 145 (WP-4537) carries class-member route tag 5 and the flag for
 /// pack-index qualifier entries.
-pub(crate) const IMAGE_VERSION: u32 = 145;
+/// Version 146 (WP-4533) records attribute placement in namespace headers.
+pub(crate) const IMAGE_VERSION: u32 = 146;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
