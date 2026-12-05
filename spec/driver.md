@@ -1789,6 +1789,81 @@ A codegen job (`-c`, `-S`, `-emit-llvm`, a link) writes the
 record-layout, vtable-layout and CFG dumps to standard output after the
 parse, in the order above, before its IR or object (WP-1745).
 
+### Compiler identity of a compile command (WP-4485)
+
+`Args::parse_as` retains the original compiler spelling as `argv0`.
+`Args::compiler_identity(command_directory, selected)` identifies that
+executable using the compile command's launch directory and `Args::env`.
+Clients that only have a program name can call
+`compiler_identity::identify_compiler` with an environment of their own.
+The query uses filesystem operations and does not execute a compiler,
+wrapper, or discovery tool.
+
+A name containing a slash resolves directly against the launch directory.
+For a bare name the query reads `PATH` from the command's environment and
+chooses the first executable regular file. Relative and empty PATH components
+resolve against the launch directory. An unset PATH gives `PathUnset`.
+`driver_real` follows every symbolic link.
+
+With canonical prefixes, Clang 19 and newer take `installed_dir` from the
+resolved executable. Clang 18 and older use the invocation directory made
+absolute, preserving symlinks. The query requires a proven Clang major to
+choose this rule. Through LLVM 18 the driver looks up a bare invocation
+name again for `SetInstallDir`, skipping empty PATH components. If this
+lookup finds no executable, the launch directory is used. LLVM 19 removed
+that call and leaves the directory to the `Driver` constructor. The last
+prefix flag wins. A final `-no-canonical-prefixes` gives
+`NonCanonicalPrefixes`. An explicit `-ccc-install-dir` or an unexpanded
+response file gives its own reason. The prefix state still governs mode
+inference when an installed-directory override is present.
+
+For Clang, the last explicit `--driver-mode=` in the original arguments
+wins. Clang scans those tokens before parsing options, including operands
+and tokens after `--`. Without an explicit option, Clang tries its ordered
+driver suffixes against the invocation basename, then retries after
+removing `.exe`, a trailing numeric version, and a final dash-delimited
+component in that order. A suffix that supplies no mode flag falls back to
+the executable's basename, using the resolved path with canonical prefixes.
+The query represents `g++` and `gcc` modes. Other explicit values and suffix
+modes give `UnsupportedDriverMode`. An unexpanded response file leaves
+driver mode unknown. Callers with expanded arguments can use
+`Args::parse_expanded_as`. The driver, library and dependency scanner
+preserve surviving `@word` arguments as literals after expansion.
+A set `CCC_OVERRIDE_OPTIONS`, including an empty
+value, leaves both `driver_mode` and `installed_dir` unknown with reason
+`ClangOverrideOptions`. For GCC, the resolved basename establishes the mode
+independently of the invocation symlink. GCC preprocessor names give
+`UnsupportedDriverMode`.
+
+The query reads Linux ELF64 executables. A defined Clang driver entry point
+establishes the family for an ordinary executable. A resolved `llvm` or
+`llvm-driver` multicall executable also requires an invocation name with a recognized
+Clang driver suffix. The Clang or LLVM shared-library dependencies in the
+executable establish their respective major versions when present. For a
+proven static Clang driver the query trusts a single resource installation
+in `<prefix>/lib/clang/N` beside it, verified by its `include/stddef.h`.
+Conflicting evidence leaves the major unknown. A stripped static driver
+without an entry-point symbol the query recognizes leaves its family
+unknown. GCC is identified by its driver data. Its version requires both
+the version adjacent to the banner format and a matching major suffix on
+the resolved GCC executable. Scripts, wrappers, missing programs and other
+unrecognized executables give an unknown family. Each field is a
+`Fact::Known` with its evidence or a `Fact::Unknown` with its reason.
+
+The ELF section table is limited to 65,535 entries of 64 bytes, and each
+section read to 64 MiB. The lookup tries the dynamic symbol table first and
+can inspect the full symbol table, the dynamic section, their linked string
+tables, and the read-only data section. A symbol table over the cap cannot
+prove the driver family. On a Linux AArch64 development build, 21 warm
+calls took a median of 46 ms on a 29 MiB unrecognized `lto-dump` ELF and
+1.03 s on a synthetic ELF with a 64 MiB read-only data section.
+
+When the caller supplies an already selected `LlvmInstall`, the query
+compares the Clang executable with that installation's resolved
+`bin/clang++`. The query performs no LLVM discovery. The
+`compat_for_command()` accessor returns a proven Clang major. It leaves
+the parsed command's `-fclang-compat` setting and default intact.
+
 ### Front-end library entry (WP-2120 for tooling clients)
 
 `kiln_driver::front_end::run_front_end(argv0, command_line, options, f)`

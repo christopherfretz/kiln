@@ -96,6 +96,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   trigger the anonymous type's linkage warning. Later class members can
   still determine the warning and its note.
 
+### Added (WP-4485)
+
+- Expose the filesystem identity of a compile command's compiler to driver
+  clients, including the resolved driver, proven versions and the evidence
+  for each field.
+
 ### Fixed (WP-4401, WP-4402)
 
 - Reflection layout and alignment propagation for GNU `__attribute__((aligned(N)))`
