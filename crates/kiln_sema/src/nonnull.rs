@@ -45,14 +45,14 @@ impl Sema<'_, '_> {
             let at = expr.map_or(node.loc, |e| self.ast.exprs.get(e).loc());
             indices.push(self.attr_index_literal(u32::try_from(n).unwrap_or(u32::MAX), at));
         }
-        self.store_nonnull_operands(attr, node, &indices);
+        self.store_nonnull_operands(attr, &indices);
         true
     }
 
-    fn store_nonnull_operands(&mut self, attr: AttrId, node: AttrNode, indices: &[ExprId]) {
+    fn store_nonnull_operands(&mut self, attr: AttrId, indices: &[ExprId]) {
         let list = self.ast.lists.push(indices);
         self.ast.attrs.set_args(attr, list.raw(), 0);
-        self.ast.attrs.set_flags(attr, node.flags & !AttrNode::WRITTEN_PARAMETER_INDICES);
+        self.ast.attrs.clear_flags(attr, AttrNode::WRITTEN_PARAMETER_INDICES);
     }
 
     /// clang `handleNonNullAttr` for `nonnull` attribute `a` on
@@ -157,7 +157,7 @@ impl Sema<'_, '_> {
             let msg = self.diag(DiagId::sema_attribute_nonnull_no_pointers, node.loc);
             self.emit(msg);
         }
-        self.store_nonnull_operands(a, node, &kept);
+        self.store_nonnull_operands(a, &kept);
         true
     }
 

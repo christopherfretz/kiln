@@ -12450,6 +12450,11 @@ promise that comes with them.
   attribute shares) and `COLD_MAPS` (every side map keyed by a node id:
   its owner, name, key and value). The lookups are `type_roles`,
   `expr_roles`, `stmt_roles` and `attr_roles`.
+- On index-taking allocation attributes, `format`, and `nonnull`, bit 5
+  (`WRITTEN_PARAMETER_INDICES`) marks operands still in their written form.
+  Normalizing the operands consumes the bit. A checked attribute whose
+  operands have been converted to parameter indices has the bit clear
+  (WP-4550).
 - The module-image writer and reader derive their per-attribute word
   checks from `ATTR_ROLES` (`bmi_image::attrs::op_of`), so the image and
   the table cannot drift; a golden copy of the earlier hand-written

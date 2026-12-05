@@ -232,7 +232,7 @@ impl Sema<'_, '_> {
             indices[i] = self.attr_index_literal(value, at).raw();
         }
         self.ast.attrs.set_args(attr, indices[0], indices[1]);
-        self.ast.attrs.set_flags(attr, node.flags & !AttrNode::WRITTEN_PARAMETER_INDICES);
+        self.ast.attrs.clear_flags(attr, AttrNode::WRITTEN_PARAMETER_INDICES);
         true
     }
 
@@ -300,7 +300,7 @@ impl Sema<'_, '_> {
         let msg = self.diag(DiagId::sema_attribute_form_ignored, node.loc).arg(name);
         self.emit(msg);
         self.ast.attrs.set_args(attr, 0, 0);
-        self.ast.attrs.set_flags(attr, node.flags & !AttrNode::WRITTEN_PARAMETER_INDICES);
+        self.ast.attrs.clear_flags(attr, AttrNode::WRITTEN_PARAMETER_INDICES);
         true
     }
 

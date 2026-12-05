@@ -799,7 +799,9 @@ const VIS_B: Role = Role::Cond {
 };
 const TYPE_VIS_B: Role = Role::Cond { when: VIS_UNCHECKED, then: &VIS_ARG, otherwise: &Z };
 const MSG: Role = Role::Opt(&Role::Expr);
-/// Every attribute kind, by number.
+/// Every attribute kind, by number. On index-taking attributes,
+/// `WRITTEN_PARAMETER_INDICES` (bit 5) is consumed when the written
+/// operands become normalized indices.
 pub static ATTR_ROLES: &[AttrRoles] = {
     use AttrKind as K;
     &[
