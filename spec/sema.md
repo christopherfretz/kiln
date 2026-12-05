@@ -1081,6 +1081,11 @@ translation unit that fails costs about what it costs clang:
   makes ordinary classification select a non-template. The parser checks
   the body of an ambiguous class specialization in an invalid recovery
   class independent of the candidates.
+  An explicit function template specialization that spells a qualified
+  template-id also checks for competing class and alias templates before
+  matching the signature (WP-4593). Its definition is checked in an
+  invalid function after the ambiguity diagnostic. Candidate notes for
+  alias templates point to the `using` keyword.
   Redeclaration lookup leaves out using-shadows
   (`current_scope_shadows` returns those, for §4.8's conflict checks). If the current scope is the outermost block of a
   control statement (a Block directly above a Control scope), it also
