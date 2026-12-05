@@ -1936,7 +1936,7 @@ impl Sema<'_, '_> {
             return Tdk::Success;
         }
         let mut types = vec![None; params.len()];
-        for bound in bounds.iter().filter(|b| b.kind.deduces_type() && b.element.is_none()) {
+        for bound in bounds.iter().filter(|b| b.element.is_none()) {
             let Some(&param) = params.get(usize::from(bound.param)) else { continue };
             let Some(ty) = self.ast.decls.get(param).ty() else { continue };
             let TypeView::CanonTemplateTypeParm { depth, index, pack: false } =
@@ -1950,18 +1950,21 @@ impl Sema<'_, '_> {
             {
                 continue;
             }
-            match types[i] {
-                Some(prior) if prior != bound.ty => {
+            // An int-backed width can disagree with an array or GNU
+            // vector bound. Retain its inference at the normal finish.
+            match &mut types[i] {
+                Some((prior, _)) if *prior != bound.ty => {
                     d.info.param = u16::try_from(index).ok();
-                    d.info.first = Some(TemplateArg::ty(prior));
+                    d.info.first = Some(TemplateArg::ty(*prior));
                     d.info.second = Some(TemplateArg::ty(bound.ty));
                     return Tdk::Inconsistent;
                 }
-                _ => types[i] = Some(bound.ty),
+                Some((_, deduces)) => *deduces |= bound.kind.deduces_type(),
+                entry @ None => *entry = Some((bound.ty, bound.kind.deduces_type())),
             }
         }
         for (arg, ty) in d.args.iter_mut().zip(types) {
-            if let Some(ty) = ty {
+            if let Some((ty, true)) = ty {
                 *arg = TemplateArg::ty(ty);
             }
         }
