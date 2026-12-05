@@ -1,0 +1,70 @@
+9:1-9:2  type  'S' -> detail::S@8:8 in=detail::operator+=@9:4
+9:15-9:16  type  'S' -> detail::S@8:8 in=(anonymous)@9:17
+10:1-10:2  type  'S' -> detail::S@8:8 in=detail::operator+=@10:4
+10:15-10:16  type  'S' -> detail::S@8:8 in=(anonymous)@10:17
+11:14-11:15  type  'S' -> detail::S@8:8 in=(anonymous)@11:15
+12:14-12:15  type  'S' -> detail::S@8:8 in=(anonymous)@12:15
+16:1-16:7  nns  'detail' -> detail@7:11 in=detail::operator+=@16:20 routes=ord(::->detail@7:11)
+16:9-16:10  type  'S' -> detail::S@8:8 q=16:1 in=detail::operator+=@16:20 routes=qual(detail@7:11->detail::S@8:8)
+16:12-16:18  nns  'detail' -> detail@7:11 in=detail::operator+=@16:20 routes=ord(::->detail@7:11)
+16:31-16:32  type  'S' -> detail::S@8:8 in=a@16:34
+16:56-16:57  expr  'a' -> a@16:34 in=detail::operator+=@16:20
+16:20-16:30  redecl  'operator+=' -> detail::operator+=@10:4 q=16:12 in=detail::operator+=@16:20 routes=qual(detail@7:11->detail::operator+=@9:4),qual(detail@7:11->detail::operator+=@10:4)
+17:5-17:11  nns  'detail' -> detail@7:11 in=detail::ordinary@17:13 routes=ord(::->detail@7:11)
+17:22-17:23  type  'S' -> detail::S@8:8 in=(anonymous)@17:23
+17:13-17:21  redecl  'ordinary' -> detail::ordinary@12:5 q=17:5 in=detail::ordinary@17:13 routes=qual(detail@7:11->detail::ordinary@11:5),qual(detail@7:11->detail::ordinary@12:5)
+18:13-18:19  nns  'detail' -> detail@7:11 in=detail::operator""_rtest@18:21 routes=ord(::->detail@7:11)
+18:62-18:63  expr  'n' -> n@18:50 in=detail::operator""_rtest@18:21
+18:21-18:37  redecl  'operator""_rtest' -> detail::operator""_rtest@14:13 q=18:13 in=detail::operator""_rtest@18:21 routes=qual(detail@7:11->detail::operator""_rtest@13:20),qual(detail@7:11->detail::operator""_rtest@14:13)
+27:14-27:20  type  'Result' -> outer::provider::detail2::Result@23:7 in=outer::provider::detail2::T::operator int@27:5
+30:1-30:2  type  'T' -> outer::provider::detail2::T@24:8 in=outer::provider::detail2::operator<<@30:4
+30:15-30:16  type  'T' -> outer::provider::detail2::T@24:8 in=(anonymous)@30:17
+31:14-31:15  type  'T' -> outer::provider::detail2::T@24:8 in=(anonymous)@31:16
+35:17-35:25  using-directive  'provider' -> outer::provider@21:11 in=using-directive@35:1 routes=ord(outer@20:11->outer::provider@21:11)
+37:1-37:6  nns  'outer' -> outer@20:11 in=outer::provider::detail2::operator<<@37:36 routes=ord(::->outer@20:11)
+37:8-37:15  nns  'detail2' -> outer::provider::detail2@22:11 q=37:1 in=outer::provider::detail2::operator<<@37:36 udir=outer::provider@35:1 routes=qual(outer@20:11,steps=udir:outer::provider@35:1->outer::provider::detail2@22:11)
+37:17-37:18  type  'T' -> outer::provider::detail2::T@24:8 q=37:8 in=outer::provider::detail2::operator<<@37:36 routes=qual(outer::provider::detail2@22:11->outer::provider::detail2::T@24:8)
+37:20-37:25  nns  'outer' -> outer@20:11 in=outer::provider::detail2::operator<<@37:36 routes=ord(::->outer@20:11)
+37:27-37:34  nns  'detail2' -> outer::provider::detail2@22:11 q=37:20 in=outer::provider::detail2::operator<<@37:36 udir=outer::provider@35:1 routes=qual(outer@20:11,steps=udir:outer::provider@35:1->outer::provider::detail2@22:11)
+37:47-37:48  type  'T' -> outer::provider::detail2::T@24:8 in=a@37:50
+37:67-37:68  expr  'a' -> a@37:50 in=outer::provider::detail2::operator<<@37:36
+37:36-37:46  redecl  'operator<<' -> outer::provider::detail2::operator<<@30:4 q=37:27 in=outer::provider::detail2::operator<<@37:36 routes=qual(outer::provider::detail2@22:11->outer::provider::detail2::operator<<@30:4)
+38:5-38:10  nns  'outer' -> outer@20:11 in=outer::provider::detail2::ordinary@38:21 routes=ord(::->outer@20:11)
+38:12-38:19  nns  'detail2' -> outer::provider::detail2@22:11 q=38:5 in=outer::provider::detail2::ordinary@38:21 udir=outer::provider@35:1 routes=qual(outer@20:11,steps=udir:outer::provider@35:1->outer::provider::detail2@22:11)
+38:30-38:31  type  'T' -> outer::provider::detail2::T@24:8 in=(anonymous)@38:32
+38:21-38:29  redecl  'ordinary' -> outer::provider::detail2::ordinary@31:5 q=38:12 in=outer::provider::detail2::ordinary@38:21 routes=qual(outer::provider::detail2@22:11->outer::provider::detail2::ordinary@31:5)
+39:20-39:25  nns  'outer' -> outer@20:11 in=outer::provider::detail2::operator""_directed@39:36 routes=ord(::->outer@20:11)
+39:27-39:34  nns  'detail2' -> outer::provider::detail2@22:11 q=39:20 in=outer::provider::detail2::operator""_directed@39:36 udir=outer::provider@35:1 routes=qual(outer@20:11,steps=udir:outer::provider@35:1->outer::provider::detail2@22:11)
+39:87-39:88  expr  'n' -> n@39:75 in=outer::provider::detail2::operator""_directed@39:36
+39:36-39:55  redecl  'operator""_directed' -> outer::provider::detail2::operator""_directed@32:20 q=39:27 in=outer::provider::detail2::operator""_directed@39:36 routes=qual(outer::provider::detail2@22:11->outer::provider::detail2::operator""_directed@32:20)
+40:1-40:6  nns  'outer' -> outer@20:11 in=outer::provider::detail2::T::T@40:20 routes=ord(::->outer@20:11)
+40:8-40:15  nns  'detail2' -> outer::provider::detail2@22:11 q=40:1 in=outer::provider::detail2::T::T@40:20 udir=outer::provider@35:1 routes=qual(outer@20:11,steps=udir:outer::provider@35:1->outer::provider::detail2@22:11)
+40:17-40:18  nns  'T' -> outer::provider::detail2::T@24:8 q=40:8 in=outer::provider::detail2::T::T@40:20 routes=qual(outer::provider::detail2@22:11->outer::provider::detail2::T@24:8)
+40:20-40:21  redecl  'T' -> outer::provider::detail2::T::T@25:5 q=40:17 in=outer::provider::detail2::T::T@40:20
+41:1-41:6  nns  'outer' -> outer@20:11 in=outer::provider::detail2::T::~T@41:20 routes=ord(::->outer@20:11)
+41:8-41:15  nns  'detail2' -> outer::provider::detail2@22:11 q=41:1 in=outer::provider::detail2::T::~T@41:20 udir=outer::provider@35:1 routes=qual(outer@20:11,steps=udir:outer::provider@35:1->outer::provider::detail2@22:11)
+41:17-41:18  nns  'T' -> outer::provider::detail2::T@24:8 q=41:8 in=outer::provider::detail2::T::~T@41:20 routes=qual(outer::provider::detail2@22:11->outer::provider::detail2::T@24:8)
+41:21-41:22  redecl  'T' -> outer::provider::detail2::T::~T@26:5 q=41:17 tilde=41:20 in=outer::provider::detail2::T::~T@41:20
+42:1-42:6  nns  'outer' -> outer@20:11 in=outer::provider::detail2::T::operator int@42:20 routes=ord(::->outer@20:11)
+42:8-42:15  nns  'detail2' -> outer::provider::detail2@22:11 q=42:1 in=outer::provider::detail2::T::operator int@42:20 udir=outer::provider@35:1 routes=qual(outer@20:11,steps=udir:outer::provider@35:1->outer::provider::detail2@22:11)
+42:17-42:18  nns  'T' -> outer::provider::detail2::T@24:8 q=42:8 in=outer::provider::detail2::T::operator int@42:20 routes=qual(outer::provider::detail2@22:11->outer::provider::detail2::T@24:8)
+42:29-42:34  nns  'outer' -> outer@20:11 in=outer::provider::detail2::T::operator int@42:20 routes=ord(::->outer@20:11)
+42:36-42:43  nns  'detail2' -> outer::provider::detail2@22:11 q=42:29 in=outer::provider::detail2::T::operator int@42:20 udir=outer::provider@35:1 routes=qual(outer@20:11,steps=udir:outer::provider@35:1->outer::provider::detail2@22:11)
+42:45-42:51  type  'Result' -> outer::provider::detail2::Result@23:7 q=42:36 in=outer::provider::detail2::T::operator int@42:20 routes=qual(outer::provider::detail2@22:11->outer::provider::detail2::Result@23:7)
+42:20-42:51  redecl  'operator outer::detail2::Result' -> outer::provider::detail2::T::operator int@27:5 q=42:17 in=outer::provider::detail2::T::operator int@42:20
+43:5-43:10  nns  'outer' -> outer@20:11 in=outer::provider::detail2::T::ordinary@43:24 routes=ord(::->outer@20:11)
+43:12-43:19  nns  'detail2' -> outer::provider::detail2@22:11 q=43:5 in=outer::provider::detail2::T::ordinary@43:24 udir=outer::provider@35:1 routes=qual(outer@20:11,steps=udir:outer::provider@35:1->outer::provider::detail2@22:11)
+43:21-43:22  nns  'T' -> outer::provider::detail2::T@24:8 q=43:12 in=outer::provider::detail2::T::ordinary@43:24 routes=qual(outer::provider::detail2@22:11->outer::provider::detail2::T@24:8)
+43:24-43:32  redecl  'ordinary' -> outer::provider::detail2::T::ordinary@28:9 q=43:21 in=outer::provider::detail2::T::ordinary@43:24
+48:1-48:2  type  'U' -> inline_parent::U@47:8 in=inline_parent::operator+=@48:4
+48:15-48:16  type  'U' -> inline_parent::U@47:8 in=(anonymous)@48:17
+49:14-49:15  type  'U' -> inline_parent::U@47:8 in=(anonymous)@49:15
+52:1-52:14  nns  'inline_parent' -> inline_parent@45:11 in=inline_parent::operator+=@52:34 routes=ord(::->inline_parent@45:11)
+52:16-52:17  type  'U' -> inline_parent::U@47:8 q=52:1 in=inline_parent::operator+=@52:34 routes=qual(inline_parent@45:11,steps=inline:inline_parent::v1@46:18->inline_parent::U@47:8)
+52:19-52:32  nns  'inline_parent' -> inline_parent@45:11 in=inline_parent::operator+=@52:34 routes=ord(::->inline_parent@45:11)
+52:45-52:46  type  'U' -> inline_parent::U@47:8 in=a@52:48
+52:66-52:67  expr  'a' -> a@52:48 in=inline_parent::operator+=@52:34
+52:34-52:44  redecl  'operator+=' -> inline_parent::operator+=@48:4 q=52:19 in=inline_parent::operator+=@52:34 routes=qual(inline_parent@45:11,steps=inline:inline_parent::v1@46:18->inline_parent::operator+=@48:4)
+53:5-53:18  nns  'inline_parent' -> inline_parent@45:11 in=inline_parent::ordinary@53:20 routes=ord(::->inline_parent@45:11)
+53:29-53:30  type  'U' -> inline_parent::U@47:8 in=(anonymous)@53:30
+53:20-53:28  redecl  'ordinary' -> inline_parent::ordinary@49:5 q=53:5 in=inline_parent::ordinary@53:20 routes=qual(inline_parent@45:11,steps=inline:inline_parent::v1@46:18->inline_parent::ordinary@49:5)
