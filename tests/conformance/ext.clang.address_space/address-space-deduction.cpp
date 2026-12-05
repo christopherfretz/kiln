@@ -115,6 +115,8 @@ static_assert(__is_same(decltype(ded_ptr(&g))::type, AS1 int));
 template <class T> Id<T> ded_cptr(const T *);
 static_assert(__is_same(decltype(ded_cptr(&g))::type, AS1 int));
 static_assert(__is_same(decltype(ded_cptr(&cg))::type, AS1 int));
+template <class T, T N> T ded_space(int __attribute__((address_space(N))) *);
+static_assert(__is_same(decltype(ded_space(&g)), int));
 template <class T> Id<T> ded_arr_cref(const T (&)[3]);
 static_assert(__is_same(decltype(ded_arr_cref(arr))::type, AS1 int));
 template <class T> Id<T> ded_cref_arr(const T &);

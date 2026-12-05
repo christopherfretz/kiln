@@ -1779,6 +1779,7 @@ impl Sema<'_, '_> {
         // packs need not share an index.
         d.expansions = true;
         d.ordering = true;
+        d.deferred_nttp_bounds = Some(Vec::new());
         // [temp.deduct.type]/20: `template<int E> f(V<E>)` does not deduce
         // from a synthesized `auto E` (its unique type is not `int`).
         d.nttp_types = true;
@@ -1830,6 +1831,9 @@ impl Sema<'_, '_> {
         if d.nttp_mismatch.is_some() || d.nttp_narrowed.is_some() {
             ok = false;
         }
+        if ok && !self.complete_ordering_bound_types(&params, &mut d) {
+            ok = false;
+        }
         if ok && d.first_undeduced().is_some() && !self.undeduced_params_unused(b, &d, pb) {
             ok = false;
         }
@@ -1838,6 +1842,25 @@ impl Sema<'_, '_> {
         }
         let failed = self.pop_sfinae_state().errors > 0;
         ok && !failed
+    }
+
+    /// A fixed address-space number or BitInt width can deduce an otherwise
+    /// unknown parameter type during partial ordering, as in call deduction.
+    fn complete_ordering_bound_types(&self, params: &[DeclId], d: &mut DeducedArgs) -> bool {
+        if d.deferred_nttp_bounds.as_deref().is_none_or(<[_]>::is_empty) {
+            return true;
+        }
+        for i in 0..params.len() {
+            if !matches!(d.args[i].view(), ArgView::Null) {
+                continue;
+            }
+            match self.bound_value_type(params, i, d.depth, d) {
+                Ok(Some(ty)) => d.args[i] = TemplateArg::ty(ty),
+                Ok(None) => {}
+                Err(_) => return false,
+            }
+        }
+        true
     }
 
     /// Under `-fclang-compat=22`, verifies non-deduced dependent

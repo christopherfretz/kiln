@@ -141,6 +141,14 @@ pub(crate) struct DeferredNttpBound {
     pub(crate) ty: QualType,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BoundKind {
+    Array,
+    Vector,
+    BitInt,
+    AddressSpace,
+}
+
 /// The arguments deduced so far for the parameters of one template
 /// (one depth, §6.2). An undeduced parameter holds [`TemplateArg::NULL`].
 #[derive(Clone, Debug, PartialEq, Eq, kiln_snap::Snap)]
@@ -1580,7 +1588,7 @@ impl Sema<'_, '_> {
         if r != Tdk::Success {
             return r;
         }
-        self.deduce_bound(space, Some(asize), d, true)
+        self.deduce_bound(space, Some(asize), d, BoundKind::AddressSpace)
     }
 
     /// The structural cases of [`Self::deduce_ty`] once `P` is neither
@@ -1673,10 +1681,17 @@ impl Sema<'_, '_> {
             TypeView::DependentBitInt { signed, width } => {
                 let w = match av {
                     TypeView::BitInt { signed: s, width: n, .. } if s == signed => Ok(u64::from(n)),
-                    TypeView::DependentBitInt { signed: s, width: aw } if s == signed => Err(aw),
+                    TypeView::DependentBitInt { signed: s, width: aw } if s == signed => {
+                        // Clang compares signedness when both widths are
+                        // dependent. The width supplies no ordering deduction.
+                        if d.ordering {
+                            return Tdk::Success;
+                        }
+                        Err(aw)
+                    }
                     _ => return mismatch(d),
                 };
-                self.deduce_bound(width, Some(w), d, true)
+                self.deduce_bound(width, Some(w), d, BoundKind::BitInt)
             }
             TypeView::Function(pf) => {
                 let TypeView::Function(af) = av else { return mismatch(d) };
@@ -1757,7 +1772,7 @@ impl Sema<'_, '_> {
                 if r != Tdk::Success {
                     return r;
                 }
-                self.deduce_array_bound(size, asize, d)
+                self.deduce_bound(size, asize, d, BoundKind::Vector)
             }
             // A pack substituted earlier into a partially substituted
             // pattern (§7.2): its element for the element being deduced
@@ -1822,7 +1837,7 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// An array bound or vector size `size` against `A`'s (a value or a
+    /// An array bound `size` against `A`'s (a value or a
     /// dependent expression) ([temp.deduct.type]/8: `T[i]`).
     pub(super) fn deduce_array_bound(
         &mut self,
@@ -1830,17 +1845,17 @@ impl Sema<'_, '_> {
         asize: Option<Result<u64, ExprOperand>>,
         d: &mut DeducedArgs,
     ) -> Tdk {
-        self.deduce_bound(size, asize, d, false)
+        self.deduce_bound(size, asize, d, BoundKind::Array)
     }
 
     /// [`Self::deduce_array_bound`]; an undeduced parameter type takes
-    /// `int` (a `_BitInt` width) if `int_bound`, else `size_t`.
+    /// `int` for a `_BitInt` width or an address space, else `size_t`.
     fn deduce_bound(
         &mut self,
         size: ExprOperand,
         asize: Option<Result<u64, ExprOperand>>,
         d: &mut DeducedArgs,
-        int_bound: bool,
+        kind: BoundKind,
     ) -> Tdk {
         let e = match size {
             ExprOperand::Expr(e) => Some(e),
@@ -1860,8 +1875,12 @@ impl Sema<'_, '_> {
                     .filter(|&t| {
                         !self.ast.types.is_dependent(t) && !self.contains_undeduced_auto(t)
                     })
-                    .unwrap_or_else(|| if int_bound { QualType::INT } else { self.size_type() });
+                    .unwrap_or_else(|| match kind {
+                        BoundKind::BitInt | BoundKind::AddressSpace => QualType::INT,
+                        BoundKind::Array | BoundKind::Vector => self.size_type(),
+                    });
                 if let Some(bounds) = &mut d.deferred_nttp_bounds
+                    && (!d.ordering || matches!(kind, BoundKind::AddressSpace | BoundKind::BitInt))
                     && declared.is_some_and(|t| {
                         self.ast.types.is_dependent(t) && !self.contains_undeduced_auto(t)
                     })
@@ -1887,7 +1906,15 @@ impl Sema<'_, '_> {
             Some(Err(ExprOperand::Expr(e))) => self.ast.builder().template_arg_expr(e),
             None => return Tdk::Success,
         };
-        self.record_deduction(parm.index, parm.pack, a, d)
+        let result = self.record_deduction(parm.index, parm.pack, a, d);
+        if result == Tdk::Success
+            && d.ordering
+            && kind == BoundKind::AddressSpace
+            && matches!(asize, Some(Err(_)))
+        {
+            return self.deduce_nttp_type(e, a, d);
+        }
+        result
     }
 
     /// `noexcept(b)` of a function type `P` ([temp.deduct.type]/8).

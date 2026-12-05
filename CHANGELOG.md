@@ -8,6 +8,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4585)
+
+- Deduce `int` for an otherwise undeduced template parameter type when
+  its value comes from a `_BitInt` width. Older PCH snapshots and module
+  capsules replay to recompute overload selection.
+
 ### Fixed (WP-4563)
 
 - Partial specialization matching checks the substituted type of a
