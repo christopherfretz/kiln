@@ -8,6 +8,11 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4608)
+
+- Require matching nested qualifiers when deducing a placeholder non-type
+  template parameter from a corresponding fixed-type parameter.
+
 ### Fixed (WP-4590)
 
 - Deduce value types for bare `auto` and preserve reference types for

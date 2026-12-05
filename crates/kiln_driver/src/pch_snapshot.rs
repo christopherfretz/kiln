@@ -517,7 +517,7 @@ const PARTIAL_NTTP_TYPES_POLICY: &str = "1";
 
 /// Whether placeholder deduction distinguishes reference and value arguments.
 const PLACEHOLDER_NTTP_DEDUCTION: &str = "placeholder non-type template argument deduction";
-const PLACEHOLDER_NTTP_DEDUCTION_POLICY: &str = "2";
+const PLACEHOLDER_NTTP_DEDUCTION_POLICY: &str = "3";
 
 /// [`identity`] and the search list it describes.
 fn identity_and_list(

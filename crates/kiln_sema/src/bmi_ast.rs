@@ -742,8 +742,9 @@ const VERSIONED: u32 = u32::MAX;
 /// Version 8 requires the updated partial specialization match (WP-4563).
 /// Version 9 requires distinct deduction of `auto` and `decltype(auto)` NTTPs (WP-4590).
 /// Version 10 also requires the corresponding template-id parameter's type in ordering.
-const VERSION: u32 = 10;
-const NTTP_DEDUCTION_VERSION: u32 = 10;
+/// Version 11 requires exact nested qualifiers in placeholder NTTP matching (WP-4608).
+const VERSION: u32 = 11;
+const NTTP_DEDUCTION_VERSION: u32 = 11;
 
 fn put_u32(out: &mut Vec<u8>, v: u32) {
     out.extend_from_slice(&v.to_le_bytes());

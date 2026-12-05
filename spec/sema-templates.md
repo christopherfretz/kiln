@@ -6696,6 +6696,14 @@ in E, F and G. They report ambiguity for G's value argument. GCC 16.1
 accepts bare `auto` against the references in E and G when it is the only
 candidate and selects `decltype(auto)` for G's value argument and the
 fixed-type competitions.
+For `const auto &` and `const auto *`, the deduced type must reproduce a
+corresponding fixed parameter's nested qualifiers. A non-const `int &`
+or `int *` parameter therefore fails that match. A `const int &` or
+`const int *` parameter matches. This applies to function deduction
+and class and variable partial specialization matching in both compats
+([temp.deduct.type]/20, CWG2900, WP-4608). When the corresponding
+parameter itself has a placeholder type, the converted value can still
+qualify-convert to the partial specialization's parameter as in WP-4224.
 An array bound deduces a value of the parameter's type; one that type cannot
 represent is recorded (`DeducedArgs::nttp_narrowed`) and fails the same
 way, as clang's conversion of the `std::size_t` bound narrows: "non-type
