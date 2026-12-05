@@ -307,8 +307,9 @@ fn defaulted_body_anchor(ast: &Ast, d: DeclId, defaulted: Defaulted, body_loc: L
         )
     );
     if comparison && decl.has(DeclFlags::IMPLICIT) && defaulted == Defaulted::Explicit {
-        // The implicit equality comparison shares the default location
-        // of the three-way comparison that declared it.
+        // Sema builds the implicit equality comparison's body at the
+        // `default` token of the three-way comparison that declared it, so
+        // the anchor is that body's own location, not a declarator end.
         return Some(body_loc);
     }
     let special = matches!(decl.kind(), DeclKind::CXXConstructor | DeclKind::CXXDestructor)
