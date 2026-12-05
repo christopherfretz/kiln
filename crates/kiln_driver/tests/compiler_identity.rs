@@ -315,6 +315,67 @@ fn clang_driver_mode_matches_the_name_and_last_original_override() {
 }
 
 #[test]
+fn clang_prefix_mode_is_independent_of_the_install_override_and_literal_at_words() {
+    let scratch = Scratch::new();
+    let cwd = WorkDir::at(&scratch.0).unwrap();
+    let env = Environment::fixed([("PATH", ".")]);
+    let real = scratch.0.join("clang++");
+    let farm = scratch.0.join("foo");
+    symlink("clang++", farm).unwrap();
+
+    for major in [19, 22] {
+        executable(&real, &clang_elf(major));
+        let query = |flags: &[&str], expanded| {
+            let flags = flags.iter().map(|arg| (*arg).to_owned()).collect::<Vec<_>>();
+            let mut args = if expanded {
+                Args::parse_expanded_as("foo", &flags)
+            } else {
+                Args::parse_as("foo", &flags)
+            };
+            args.env = env.clone();
+            args.compiler_identity(&cwd, None)
+        };
+
+        let both = query(&["-no-canonical-prefixes", "-ccc-install-dir", "dir"], false);
+        assert_eq!(both.installed_dir, Fact::Unknown(UnknownReason::InstallDirectoryOverride));
+        assert_eq!(both.driver_mode.value(), Some(&DriverMode::Gcc));
+        let restored = query(
+            &["-no-canonical-prefixes", "-ccc-install-dir=dir", "-canonical-prefixes"],
+            false,
+        );
+        assert_eq!(restored.installed_dir, Fact::Unknown(UnknownReason::InstallDirectoryOverride));
+        assert_eq!(restored.driver_mode.value(), Some(&DriverMode::Gxx));
+
+        let flags = ["-Xlinker", "@missing.rsp", "-no-canonical-prefixes"];
+        let raw = query(&flags, false);
+        assert_eq!(raw.driver_mode, Fact::Unknown(UnknownReason::UnexpandedResponseFile));
+        let literal = query(&flags, true);
+        assert_eq!(literal.installed_dir, Fact::Unknown(UnknownReason::NonCanonicalPrefixes));
+        assert_eq!(literal.driver_mode.value(), Some(&DriverMode::Gcc));
+        let output = query(&["-o", "@out"], true);
+        assert_eq!(output.driver_mode.value(), Some(&DriverMode::Gxx));
+        assert_eq!(output.installed_dir.value(), Some(&scratch.0));
+    }
+}
+
+#[test]
+fn renamed_clang_uses_elf_evidence_and_rejects_a_conflicting_resource_major() {
+    let scratch = Scratch::new();
+    let cwd = WorkDir::at(&scratch.0).unwrap();
+    let env = Environment::fixed([] as [(&str, &str); 0]);
+    let bin = scratch.0.join("bin");
+    fs::create_dir(&bin).unwrap();
+    executable(&bin.join("renamed"), &clang_elf(22));
+    let alias = || identify_compiler("bin/renamed", &cwd, &env, None);
+    assert_eq!(alias().major, Fact::Known { value: 22, evidence: Evidence::ClangLibrary });
+    let resource = scratch.0.join("lib/clang/19/include");
+    fs::create_dir_all(&resource).unwrap();
+    fs::write(resource.join("stddef.h"), b"").unwrap();
+    assert_eq!(alias().major, Fact::Unknown(UnknownReason::ConflictingVersions));
+    assert_eq!(alias().llvm_major.value(), Some(&22));
+}
+
+#[test]
 fn gcc_driver_mode_uses_the_resolved_binary_name() {
     let scratch = Scratch::new();
     let cwd = WorkDir::at(&scratch.0).unwrap();

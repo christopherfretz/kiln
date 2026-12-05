@@ -885,7 +885,7 @@ pub(crate) fn entry_args(
     env: &Environment,
     work_dir: &WorkDir,
 ) -> Args {
-    let mut args = Args::parse_as(argv0, command_line);
+    let mut args = Args::parse_expanded_as(argv0, command_line);
     args.env = env.clone();
     args.no_side_outputs = true;
     args.resolve_work_dir(work_dir);

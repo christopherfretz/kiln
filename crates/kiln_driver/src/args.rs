@@ -755,6 +755,8 @@ pub struct Args {
     /// Whether Clang's installed directory needs facts outside the
     /// canonical executable and invocation paths.
     pub clang_install_dir_option: Option<crate::compiler_identity::ClangInstallDirOption>,
+    /// Clang's last original `-canonical-prefixes` / `-no-canonical-prefixes` option.
+    pub clang_no_canonical_prefixes: bool,
     /// Clang's driver mode option from the original, unspliced command.
     pub clang_driver_mode_option: Option<crate::compiler_identity::ClangDriverModeOption>,
     /// The program name driver diagnostics carry (`kiln`, `kiln++`).
@@ -1631,18 +1633,41 @@ impl Args {
 
     /// Parses `argv` (without the program name) for the program `argv0`,
     /// which sets [`Args::program`] and the default [`Args::mode`].
-    #[allow(clippy::too_many_lines, reason = "one pass over argv, in clang's order")]
     pub fn parse_as(argv0: &str, argv: &[String]) -> Args {
-        let clang_install_dir_option =
-            crate::compiler_identity::ClangInstallDirOption::from_args(argv);
-        let clang_driver_mode_option =
-            crate::compiler_identity::ClangDriverModeOption::from_args(argv);
+        Self::parse_as_impl(argv0, argv, false)
+    }
+
+    /// Like [`Self::parse_as`] for words already expanded by the caller, or
+    /// supplied literally by an entry point that does not read response files.
+    /// A surviving `@word` is a literal argument.
+    pub fn parse_expanded_as(argv0: &str, argv: &[String]) -> Args {
+        Self::parse_as_impl(argv0, argv, true)
+    }
+
+    #[allow(clippy::too_many_lines, reason = "one pass over argv, in clang's order")]
+    fn parse_as_impl(argv0: &str, argv: &[String], response_files_expanded: bool) -> Args {
+        let unexpanded_response_file =
+            !response_files_expanded && argv.iter().any(|arg| arg.starts_with('@'));
+        let clang_install_dir_option = crate::compiler_identity::ClangInstallDirOption::from_args(
+            argv,
+            unexpanded_response_file,
+        );
+        let clang_driver_mode_option = crate::compiler_identity::ClangDriverModeOption::from_args(
+            argv,
+            unexpanded_response_file,
+        );
+        let clang_no_canonical_prefixes = argv
+            .iter()
+            .rev()
+            .find(|arg| matches!(arg.as_str(), "-canonical-prefixes" | "-no-canonical-prefixes"))
+            .is_some_and(|arg| arg == "-no-canonical-prefixes");
         let spliced = crate::codegen_flags::splice_preprocessor_args(argv);
         let argv = spliced.as_slice();
         let mut a = Args {
             argv: argv.to_vec(),
             argv0: argv0.to_owned(),
             clang_install_dir_option,
+            clang_no_canonical_prefixes,
             clang_driver_mode_option,
             program: program_basename(argv0).to_owned(),
             mode: DriverMode::from_program_name(argv0),
