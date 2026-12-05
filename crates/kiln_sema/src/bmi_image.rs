@@ -135,7 +135,9 @@ use locs::{FileRec, LocTable, SlocRec};
 /// lookup in written-reference patterns.
 /// Version 154 (WP-4529) requires Satisfaction accounts to include constraint
 /// entries that would have been dependent with unknown enclosing arguments.
-pub(crate) const IMAGE_VERSION: u32 = 154;
+/// Version 155 (WP-4618) requires Satisfaction accounts to track resolved
+/// variable rows with value-dependent initializers.
+pub(crate) const IMAGE_VERSION: u32 = 155;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

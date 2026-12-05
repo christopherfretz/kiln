@@ -471,6 +471,13 @@ impl Sema<'_, '_> {
                 SubstKind::PartialMatch => s.payload.map_or(0, RawId::raw),
                 _ => s.extra,
             };
+            if s.kind == SubstKind::Satisfaction {
+                for row in &s.rows {
+                    if row.entity.is_some_and(|d| self.has_dependent_initializer(d)) {
+                        s.misses = s.misses.saturating_add(1);
+                    }
+                }
+            }
             let (unaccounted, foreign, not_reached_list, reach_short_list) =
                 self.compute_key_account(&s, pending_left);
             let region_decl = (s.region_decl != s.template).then_some(s.region_decl);
@@ -510,6 +517,28 @@ impl Sema<'_, '_> {
         self.key_scopes.deleg_pool.push(std::mem::take(&mut s.delegations));
         self.key_scopes.pending_pool.push(std::mem::take(&mut s.pending_exprs));
         key
+    }
+
+    /// A resolved variable can supply a value from a different substitution
+    /// than the constraint's. Its initializer's dependencies may be gone
+    /// from the instantiated expression, so inspect the source pattern.
+    fn has_dependent_initializer(&self, mut var: DeclId) -> bool {
+        if self.ast.decls.var(var).is_none() {
+            return false;
+        }
+        while let Some(pattern) = self.ast.instantiated_from(var).filter(|&p| p != var) {
+            if self.ast.redecls_of(pattern).any(|d| {
+                self.ast
+                    .decls
+                    .var(d)
+                    .and_then(|v| v.init)
+                    .is_some_and(|init| self.expr_is_value_dependent(init))
+            }) {
+                return true;
+            }
+            var = pattern;
+        }
+        false
     }
 
     /// Computes `(unaccounted, foreign, not_reached, reach_short)` at close of

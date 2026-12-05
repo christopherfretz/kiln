@@ -1714,6 +1714,47 @@ fn indirect_member_constraints_keep_their_missing_lookup_on_linked_keys() {
     }
 }
 
+#[test]
+fn dependent_initializer_misses_are_reachable_from_callers() {
+    use kiln_ast::written_refs::{SubstKind, SubstOutcome};
+
+    let pattern = include_str!(
+        "../../../tests/conformance/written_refs/Inputs/constraint-dependent-initializer.h"
+    );
+    for compat in [19, 22] {
+        for (prefix, outcome) in
+            [("", SubstOutcome::Unsatisfied), ("#define PROOF\n", SubstOutcome::Substituted)]
+        {
+            with_keys_in_compat(&format!("{prefix}{pattern}"), compat, |ast, _| {
+                let refs = &ast.written_refs;
+                let mut checked = 0;
+                for (id, key) in
+                    refs.subst_keys().filter(|(_, key)| key.kind == SubstKind::Satisfaction)
+                {
+                    let Some(name) = ast.decls.get(key.template).name().as_ident() else {
+                        continue;
+                    };
+                    if !matches!(ast.symbols().as_str(name), "D" | "DT" | "T1" | "FT") {
+                        continue;
+                    }
+                    let [edge] = refs.subst_delegations(id) else {
+                        panic!("expected one constraint delegation for {name:?}");
+                    };
+                    let target = refs.subst_delegation_key(*edge).expect("constraint key");
+                    assert!(refs.is_delegation_linked(ast, *edge));
+                    assert_eq!(key.unaccounted(), Some(0));
+                    assert_eq!(refs.subst_key(target).outcome, outcome);
+                    assert_eq!(refs.subst_key(target).unaccounted(), Some(1));
+                    assert_eq!(refs.subst_rows(target).len(), 1);
+                    assert_eq!(refs.subst_misses(target), 1);
+                    checked += 1;
+                }
+                assert_eq!(checked, 4);
+            });
+        }
+    }
+}
+
 /// [temp.alias]/2, WP-4482. The keyed root keeps the alias's own
 /// decltype expression and resolves it with canonical arguments.
 #[test]
