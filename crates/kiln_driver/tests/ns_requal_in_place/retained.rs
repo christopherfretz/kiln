@@ -418,6 +418,102 @@ fn retaining_a_definition_cannot_supply_a_missing_or_split_owner() {
 }
 
 #[test]
+fn retained_namespace_forms_reenter_the_projected_owner() {
+    use kiln_driver::respell_namespace_declarator_admissible;
+
+    let source = "template<class> struct Box {int n;}; struct Local {};
+      namespace legacy::route { Box<Local> make(); }
+      namespace legacy { namespace route {} namespace tools { struct Local {}; } }
+      namespace legacy::route { int anchor; }
+      using namespace legacy;
+      Box<Local> route::make() { return {37}; }
+    ";
+    let sources = Sources::new("", source);
+    for compat in ["19", "22"] {
+        sources.check(compat, |fe| {
+            let ast = fe.ast;
+            let intern = |text| ast.symbols().intern(text);
+            let legacy = intern("legacy");
+            let mason = intern("mason");
+            let tools = intern("tools");
+            let roots = ast
+                .namespace_defs()
+                .filter(|n| ast.decls.get(n.decl).name().as_ident() == Some(legacy))
+                .collect::<Vec<_>>();
+            let target = NsRef::Real(roots[0].decl);
+            let added = AddedUsingDirective {
+                at: loc(fe, source, "using namespace legacy;"),
+                written: &[mason],
+                rooted: true,
+                target: &[mason],
+            };
+            let conflict = AddedUsingDirective {
+                at: loc(fe, source, "int anchor"),
+                written: &[mason, tools],
+                rooted: true,
+                target: &[mason, tools],
+            };
+            let session = retained_session(fe, roots[1].decl, &[added]).unwrap();
+            let shadow_session = retained_session(fe, roots[1].decl, &[added, conflict]).unwrap();
+            let terminal = row(fe, source, "route::make");
+            let check = |session, form| {
+                respell_namespace_declarator_admissible(session, terminal, 0, target, form)
+            };
+            assert_eq!(check(&shadow_session, TrailingReturn), Err(R::TrailingReturnLookup));
+            assert_eq!(
+                check(&shadow_session, ParenthesizedRooted).unwrap().namespace_prefix,
+                [legacy]
+            );
+            for (form, output) in [
+                (Unrooted, "Box<Local> legacy::route::make()"),
+                (ParenthesizedRooted, "Box<Local> (::legacy::route::make)()"),
+                (TrailingReturn, "auto ::legacy::route::make() -> Box<Local>"),
+            ] {
+                let edit =
+                    check(&session, form).unwrap_or_else(|r| panic!("c{compat}, {form:?}: {r:?}"));
+                assert_eq!(edit.namespace_prefix, [legacy]);
+                assert_eq!(edit.trailing_return.is_some(), form == TrailingReturn);
+                let byte = |loc| fe.sm.offset_of(loc).unwrap().1 as usize;
+                let range = |span: kiln_source::Span| byte(span.lo)..byte(span.hi);
+                let id = range(edit.declarator_id);
+                let path = edit
+                    .namespace_prefix
+                    .iter()
+                    .map(|s| s.as_str(ast.symbols()))
+                    .collect::<Vec<_>>()
+                    .join("::");
+                let declarator = match form {
+                    Unrooted => format!("{path}::{}", &source[id.clone()]),
+                    ParenthesizedRooted => format!("(::{path}::{})", &source[id.clone()]),
+                    TrailingReturn => format!("::{path}::{}", &source[id.clone()]),
+                };
+                let mut applied = source.to_owned();
+                if let Some((ty, at)) = edit.trailing_return {
+                    applied.insert_str(byte(at), &format!(" -> {}", &source[range(ty)]));
+                }
+                applied.replace_range(id, &declarator);
+                if let Some((ty, _)) = edit.trailing_return {
+                    applied.replace_range(range(ty), "auto");
+                }
+                assert!(applied.contains(output), "{applied}");
+                let program = applied.replace("namespace legacy {", "namespace mason {").replace(
+                    "using namespace legacy;",
+                    "using namespace ::mason; using namespace legacy;",
+                );
+                let program =
+                    format!("{program}\nint main() {{ return ::legacy::route::make().n != 37; }}");
+                clang(&sources, compat, &program, None);
+                if form == TrailingReturn {
+                    let ambiguous = program
+                        .replace("int anchor;", "using namespace ::mason::tools; int anchor;");
+                    clang(&sources, compat, &ambiguous, Some("ambiguous"));
+                }
+            }
+        });
+    }
+}
+
+#[test]
 fn unnamed_namespace_renamed_side_carries_its_own_implicit_directive() {
     // Renaming the second unnamed opening gives the renamed side its own
     // implicit using-directive, making `sys::g` ambiguous after `using namespace ::mason;`.
