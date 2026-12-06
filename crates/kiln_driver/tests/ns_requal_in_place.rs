@@ -280,3 +280,5 @@ fn in_place_qualification_checks_the_new_root_at_the_opening_token() {
 
 #[path = "ns_requal_in_place/member.rs"]
 mod member;
+#[path = "ns_requal_in_place/retained.rs"]
+mod retained;

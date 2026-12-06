@@ -2695,7 +2695,9 @@ WP-3994.
 `kiln_driver::RequalSession::new(ast, sm, pp, cf)` uses the original
 unit's written references, source, preprocessing record and a proposed
 namespace view. `requal_admissible(&session, row, target, rooted)` checks
-an insertion before an unqualified name. `respell_admissible(&session,
+an insertion before an unqualified name, including the leading `::`
+token boundary. It refuses declarator-id terminal rows as
+`DeclarativeRow`. `respell_admissible(&session,
 row, replaced, target, rooted)` replaces the first `replaced` named
 components of a qualified name. Its domain includes declarative rows
 such as using-declarators and explicit-specialization targets. Both take
@@ -2746,6 +2748,20 @@ evidence.
 The caller checks other names in the retained signature and body
 independently (WP-4671).
 
+`respell_namespace_declarator_admissible(&session, terminal, replaced,
+target, form)` checks a kept qualified namespace function or variable
+declarator under the supplied view (WP-4694). It uses the same
+`MemberDeclaratorForm` and edit record. The requested forms are
+independent. Unrooted lookup begins at the exact original lexical
+site, with the normal shadowing and ambiguity checks. A parenthesized
+rooted spelling such as `Box<int> (::ns::f)()` or `int (::ns::v) = 1`
+uses the parenthesis as its token boundary and checks the preceding
+token for macro invocation. A trailing return uses a rooted
+declarator after `auto` and checks each relocated type or template name
+and qualifier in the re-entered owner, including shadowing by
+parameters. The class member queries use the same return-type rules.
+A variable gives `TrailingReturnForm`.
+
 For a class-head name, request an unrooted spelling so the query checks
 that spelling in its written context. Clang 19 and 22 accept
 `struct ::N::S {}` for an earlier declaration of `N::S`. GCC 16.1
@@ -2774,6 +2790,16 @@ component of a nested-namespace-definition. The caller replaces the
 name of that outermost opening with the fresh root name. The query
 returns the revised path, which the caller writes with a leading `::`
 in place of the definition's qualifier.
+
+`respell_namespace_declarator_in_place(&session, terminal, openings,
+new_root, form)` checks the same original-site opening rename and
+returns the source edits for one requested namespace member form.
+It proves the unrooted leading component has a unique binding at
+the site and checks the parenthesized and trailing forms independently.
+The return-type lookup can use a proved lookup through the selected
+openings and names directly owned by an unchanged namespace.
+Unproved names, including possible contributions from a projected
+using-directive, give `TrailingReturnLookup`.
 
 The query reads each declaration at its original translation-unit
 position. A prior ordinary declaration in a selected opening must own
@@ -2999,6 +3025,57 @@ the file location. Missing tag evidence gives `NoEvidence`. The exact
 path certifies the program produced by applying all of the proposed
 edits, including effects on preprocessing
 and declaration identity.
+
+###### Retained openings after a namespace split (WP-4697)
+
+`RequalSession::with_retained_openings` projects the retained side of an in-place
+namespace split. The plan identifies the renamed lexical openings as for
+WP-4645 and a fresh destination root that exists only in the projection.
+The session uses the empty `NsCounterfactual`. The other openings of the
+source namespace and their declarations keep their original namespace path
+and translation-unit positions. Declarations in the renamed openings contribute
+at the destination path. Each reopening is partitioned by its lexical opening,
+including nested namespace definitions. Each side's first unnamed-namespace
+opening carries its own implicit using-directive.
+Lookup compares the projected candidate set and declarator ownership against
+the original unit's evidence.
+
+The plan can include added namespace-scope using-directives. Each addition
+supplies its insertion site, the path to write, whether the spelling is rooted
+and the intended namespace's canonical path from global scope. The site must
+be at a declaration boundary within one namespace opening or at file scope.
+A site within a declaration, within a braced linkage-specification or export
+block, a macro expansion or a different source file from the opening is
+refused. Look up the written path at
+the directive's site in its projected lexical namespace under the namespace-name
+lookup rules of [namespace.udir]. In a renamed opening this lookup starts in
+the destination namespace. It must find the specified projected namespace.
+A missing, ambiguous, or differently bound nomination gives
+`DirectiveNomination`. A site whose lexical namespace or translation-unit
+order cannot be established gives `DirectiveSite`.
+Added directives participate in qualified and unqualified lookup with the same
+visibility, transitive closure, inline-namespace and nearest-common-namespace
+rules as written directives. They take effect at their supplied position,
+before an existing token at that position, in input order for coincident sites.
+Each directive's name is resolved after earlier additions and before its own
+edge takes effect.
+
+The ordinary insertion and replacement queries and the declarator form queries
+use this projected lookup for a retained declaration. Unrooted and rooted
+forms are checked independently at the written site. The projected lexical
+namespace must still enclose the declarator's owner, and an earlier owning
+declaration must remain in the retained namespace ([namespace.memdef]/2,
+[dcl.meaning]). A root-qualified spelling can avoid ambiguity induced by a
+using-directive and still require a parenthesized declarator-id or trailing
+return to separate it from a leading type. Trailing return certification also
+compares the return-type lookup after re-entering the projected owner. Macro,
+source-boundary and declarator-shape refusals still apply. An affected lookup
+or ownership that cannot be proved from exact evidence refuses certification.
+The caller checks other names in the declaration and body, the remaining edits
+and any later lookups the added directives can affect, including references
+whose spelling stays in place — for example, an unqualified leading return type
+such as `Local legacy::route::make()` when an added directive makes `::Local`
+and `mason::Local` ambiguous.
 
 ### 4.4 Redeclaration chains
 `RedeclGroup { first: DeclId, latest: DeclId, definition: Option<DeclId> }`

@@ -7,6 +7,9 @@ use std::process::Command;
 
 use MemberDeclaratorForm::{ParenthesizedRooted, TrailingReturn, Unrooted};
 
+#[path = "namespace_declarators.rs"]
+mod namespace_declarators;
+
 fn clang_compile_and_check(
     scratch: &Scratch,
     label: &str,
@@ -57,10 +60,21 @@ fn spelling_edits(
     form: MemberDeclaratorForm,
     written_id: &str,
 ) -> Vec<(Range<usize>, String)> {
+    spelling_edits_after(fe, src, edit, form, written_id, 0)
+}
+
+fn spelling_edits_after(
+    fe: &FrontEnd<'_, '_>,
+    src: &str,
+    edit: &kiln_driver::MemberDeclaratorEdit,
+    form: MemberDeclaratorForm,
+    written_id: &str,
+    skip: usize,
+) -> Vec<(Range<usize>, String)> {
     let id = offsets(fe, edit.declarator_id);
     assert_eq!(&src[id.clone()], written_id);
     let prefix = spell(fe.ast, &edit.namespace_prefix, form != Unrooted);
-    let mut qualified = format!("{prefix}{written_id}");
+    let mut qualified = format!("{prefix}{}", &written_id[skip..]);
     if form == ParenthesizedRooted {
         qualified = format!("({qualified})");
     }
@@ -524,5 +538,80 @@ fn synthetic_destination_overlapping_an_inline_namespace_reports_conflict() {
             compat,
             Some("reference to 'mason' is ambiguous"),
         );
+    }
+}
+
+#[test]
+fn class_member_form_replays_each_template_id_return_name_after_reentry() {
+    let class = "struct X { Box<int> f(); types::Ptr<types::Tag> g() const; };";
+    let source = format!(
+        "template<class T> struct Box {{ int value; }};
+         namespace types {{ struct Tag {{}}; template<class T> using Ptr = Box<T>; }}
+         namespace legacy {{}}
+         namespace legacy {{ {class} }}
+         namespace mason {{ }}
+         using namespace legacy;
+         Box<int> X::f() {{ return {{7}}; }}
+         types::Ptr<types::Tag> X::g() const {{ return {{13}}; }}\n"
+    );
+    let scratch = Scratch::new();
+    let path = scratch.write("class-template-id.cpp", &source);
+    for compat in [19, 22] {
+        let applied = parse_at_compat(&path, &source, compat, |fe, _, _| {
+            let ast = fe.ast;
+            let class_decl = lookup(ast, ns(ast, &["legacy"]), "X");
+            let selected = ast.decls.lexical_ctx(class_decl).unwrap();
+            let opening = ast.namespace_def(selected).unwrap();
+            let renamed = ast.symbols().intern("renamed");
+            let base =
+                RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+            with_moved_class(fe, &source, false, |session, target| {
+                [Unrooted, ParenthesizedRooted, TrailingReturn].map(|form| {
+                    let mut moved = Vec::new();
+                    let mut in_place =
+                        vec![(offsets(fe, opening.name.unwrap()), "renamed".to_owned())];
+                    for written in ["X::f", "X::g"] {
+                        let id = row(fe, source.find(written).unwrap() + 3, RefRole::Redecl);
+                        let edit =
+                            respell_member_declarator_admissible(session, id, 0, target, form)
+                                .unwrap();
+                        moved.extend(spelling_edits(fe, &source, &edit, form, written));
+                        let edit = kiln_driver::respell_member_declarator_in_place(
+                            &base,
+                            id,
+                            &[selected],
+                            renamed,
+                            form,
+                        )
+                        .unwrap();
+                        in_place.extend(spelling_edits(
+                            fe,
+                            &source,
+                            &edit.declarator,
+                            form,
+                            written,
+                        ));
+                    }
+                    (
+                        move_class_text(&apply_edits(&source, moved), class),
+                        apply_edits(&source, in_place),
+                    )
+                })
+            })
+        });
+        for (index, (moved, in_place)) in applied.iter().enumerate() {
+            for (dest, edited) in [("mason", moved), ("renamed", in_place)] {
+                let program = format!(
+                    "{edited}int main() {{ {dest}::X x; return !(x.f().value == 7 && x.g().value == 13); }}\n"
+                );
+                clang_compile_and_check(
+                    &scratch,
+                    &format!("class-{index}-{dest}"),
+                    &program,
+                    compat,
+                    None,
+                );
+            }
+        }
     }
 }
