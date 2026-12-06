@@ -32,7 +32,9 @@ mod member;
 mod position;
 mod scopes;
 mod signature;
-pub use in_place::respell_out_of_line_in_place;
+pub use in_place::{
+    InPlaceMemberDeclaratorEdit, respell_member_declarator_in_place, respell_out_of_line_in_place,
+};
 pub use member::{
     MemberDeclaratorEdit, MemberDeclaratorForm, respell_member_declarator_admissible,
 };

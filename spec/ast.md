@@ -2786,14 +2786,40 @@ and using-declarations whose contributed set it cannot prove. The
 original lookup can reach the definition's namespace through a
 using-directive.
 
-Only the selected opening name tokens and the written declarator-id
-need editable file text. Directives and macro expansions in an opening's
-body, including an unrelated reopening, do not invoke the cut-and-paste
-rules. The query uses the unit's declaration identities and types to
-certify the definition's declarator-id. Check references in the signature
-and body and uses elsewhere separately, including argument-dependent
-lookup from retained associated namespaces and uses through the old
-namespace path.
+`respell_member_declarator_in_place(&session, terminal, openings,
+new_root, form)` uses the same opening plan for an out-of-line class
+member definition (WP-4688). It returns the member declarator edit and
+the exact range of its old namespace prefix, including a written root
+when present. Replace that range with the new path and retain the class
+qualifier and member name. For an unqualified class component the range
+is empty. Apply the parenthesized and trailing-return edits using the
+returned declarator-id and return-type ranges.
+
+Lookup compares the class found in the renamed openings at the original
+position with the written class. The member definition may appear at
+file scope or in a selected opening that encloses its renamed owner. A
+definition in a retained sibling opening gives `QualifierUnstable`.
+Class redeclarations left in the old namespace give
+`KeptClassRedeclaration`. The class-template proof allows separate edits
+to explicit member specializations and refuses kept explicit
+instantiations. Friends require separate evidence.
+
+Request each form independently. An unrooted path needs the fresh root
+to be free of shadows at the use. Adding a root after a return type uses
+parentheses or a trailing return. A named trailing return must keep the
+original type after entering the class and the selected namespace
+openings. A type binding through a using-directive that the projection
+cannot prove gives `TrailingReturnLookup`.
+
+The ordinary namespace query needs editable file text for the selected
+opening names and the written declarator-id. The member query also checks
+the boundaries and return-type text of its additional edits. Directives
+and macro expansions in an opening's body, including an unrelated
+reopening, do not invoke the cut-and-paste rules. The queries use the
+unit's declaration identities and types to certify the definition's
+declarator-id. Check references in the signature and body and uses
+elsewhere separately, including argument-dependent lookup from retained
+associated namespaces and uses through the old namespace path.
 
 The query checks preprocessing at the real edit offset in the unique
 live file instance. A component to be written that is an active macro
