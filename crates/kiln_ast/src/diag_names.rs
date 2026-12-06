@@ -76,6 +76,10 @@ impl<'s> DiagNames<'s> {
         Self { key_arguments: true, ..self }
     }
 
+    pub(crate) fn key_decl_origin(&self, decl: DeclId) -> DeclId {
+        self.key_expression_names().subst_friend_origin(decl).map_or(decl, |(r, _)| r)
+    }
+
     fn key_expression_names(&self) -> crate::dump::AstNames<'s> {
         let names = match self.sources {
             Some(sm) => crate::dump::AstNames::with_sources(self.ast, sm),

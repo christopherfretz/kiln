@@ -251,19 +251,14 @@ impl<'a> AstNames<'a> {
     /// substitution key. An instantiated friend can belong to a namespace,
     /// with the class supplying its enclosing arguments as its lexical owner.
     pub(crate) fn write_subst_scoped_decl(&self, d: DeclId, out: &mut String) -> bool {
-        let n = self.ast.decls.get(d);
-        if (n.kind().is_function() || n.kind() == DeclKind::FunctionTemplate)
-            && let Some(owner) = self.ast.decls.lexical_ctx(d)
-            && n.ctx() != Some(owner)
-            && self.ast.decls.record(owner).is_some()
-            && self.ast.spec_info(owner).is_some()
-        {
+        if let Some((origin, owner)) = self.subst_friend_origin(d) {
+            let n = self.ast.decls.get(origin);
             let names = AstNames { key: true, ..*self };
-            names.write_key_scope(Some(owner), 0, out);
+            names.write_key_scope(owner.or(n.ctx()), 0, out);
             if n.kind().is_function() {
-                names.write_key_function(d, out);
+                names.write_key_function(origin, out);
             } else {
-                names.write_key_component(d, out);
+                names.write_key_component(origin, out);
             }
             return true;
         }
@@ -277,6 +272,44 @@ impl<'a> AstNames<'a> {
             cur = node.ctx();
         }
         false
+    }
+
+    /// Find the friend declaration supplying its stable written origin.
+    /// A namespace redeclaration can precede or follow the instantiation.
+    /// Only the defining friend takes its scope from the instantiating class.
+    pub(crate) fn subst_friend_origin(&self, d: DeclId) -> Option<(DeclId, Option<DeclId>)> {
+        let ast = self.ast;
+        let n = ast.decls.get(d);
+        if !matches!(n.kind(), DeclKind::Function | DeclKind::FunctionTemplate) {
+            return None;
+        }
+        let friends = ast.redecls_of(d).filter_map(|r| {
+            let owner = ast.decls.lexical_ctx(r)?;
+            (ast.decls.get(r).ctx() != Some(owner) && ast.decls.record(owner).is_some())
+                .then_some((r, owner))
+        });
+        let mut declaration = None;
+        for (r, owner) in friends {
+            let pattern = ast.template_info(r).and_then(|t| t.pattern).unwrap_or(r);
+            let is_definition = |f| ast.decls.get(f).misc().is_definition();
+            if is_definition(pattern) || ast.instantiated_from(pattern).is_some_and(is_definition) {
+                let specialized =
+                    ast.spec_info(owner).is_some() || ast.instantiated_from(owner).is_some();
+                return Some((r, specialized.then_some(owner)));
+            }
+            // Several classes may befriend the same namespace function. The
+            // written positions give those declarations an order independent
+            // of which class the unit instantiated first.
+            let loc = ast.decls.get(r).loc();
+            let position = self.sources.and_then(|sm| {
+                let p = sm.presumed_line_col(loc)?;
+                Some((p.file_name, p.line, p.col))
+            });
+            if declaration.as_ref().is_none_or(|&(_, p)| position < p) {
+                declaration = Some((r, position));
+            }
+        }
+        declaration.map(|(r, _)| (r, None))
     }
 
     /// A resolved reference in an argument names the declaration, even
