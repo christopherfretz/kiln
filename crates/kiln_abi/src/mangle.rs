@@ -27,7 +27,10 @@ use kiln_source::fx::{FxHashMap, FxHashSet};
 
 mod constraint;
 mod dep;
-pub use dep::call_spelling_uses_dependent_lookup;
+pub use dep::{
+    CallSpellingContext, call_spelling_is_adl_open, call_spelling_uses_dependent_lookup,
+    call_spelling_uses_dependent_lookup_in,
+};
 mod reflect;
 
 pub use reflect::ReflectionMangling;

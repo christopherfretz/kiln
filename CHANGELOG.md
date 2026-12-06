@@ -8,6 +8,20 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Added (WP-4703)
+
+- Extend `kiln_abi::call_spelling_uses_dependent_lookup` with
+  `CallSpellingContext` and `call_spelling_uses_dependent_lookup_in` so
+  recorded non-signature contexts (such as class- or namespace-scope
+  `static_assert` and non-template variable initializers) return `false`,
+  signature owners return the exact mangler decision, and unknown owners
+  keep the conservative fallback.
+- Add `kiln_abi::call_spelling_is_adl_open` to report whether qualifying a
+  call could change its candidate set through ADL at definition or
+  instantiation, returning `false` only when ADL is already disabled by
+  exact AST evidence or when no written argument is type-dependent and no
+  written argument type has associated namespaces, classes, or enumerations.
+
 ### Fixed (WP-4655)
 
 - Resolve block-scope using-directives in out-of-line definitions using
