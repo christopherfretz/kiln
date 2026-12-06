@@ -168,6 +168,32 @@ pub(crate) struct WrittenNamespaceWalk {
     pub walk: Option<WalkProvenance>,
 }
 
+/// How an explicit destructor call's written type-name (`p->~T()`,
+/// `p->N::~T()`, `p->~X<args>()`, `p->F::~Q()`) was resolved at parse time
+/// (WP-4668).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DtorLookupOrigin {
+    /// Qualified lookup in the written qualifier (`q.ctx`).
+    InQual,
+    /// Qualified lookup in the prefix of the written qualifier (`N` in
+    /// `p->N::S::~Alias()`).
+    InPrefix,
+    /// Class member lookup in the object's class (`obj.def`, or `F` in a
+    /// pseudo-destructor).
+    InObjectClass,
+    /// Unqualified lexical lookup (`lookup_name`).
+    Lexical,
+}
+
+/// Parse-time destructor type-name lookup provenance carried from
+/// `member_expr.rs` to written-reference recording (WP-4668).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct DtorTypeLookup {
+    pub destroyed: QualType,
+    pub shadow: Option<DeclId>,
+    pub origin: DtorLookupOrigin,
+}
+
 /// Transient ordinary-lookup provenance carried from the original lookup to
 /// written-reference route recording (WP-3885), populated only when
 /// `Sema::records_written_refs()` is on and never serialized.
@@ -194,6 +220,15 @@ pub(crate) struct WrittenWalkScratch {
     /// Resolved non-member operator lookups (`oper_set` -> `finish_operator`),
     /// consumed by `note_written_oper_call`.
     pub opers: FxHashMap<kiln_ast::ExprId, Vec<OperWalkEntry>>,
+    /// Parse-time destructor type-name lookup provenance, keyed by the built
+    /// destructor expression and consumed by written-reference recording
+    /// (WP-4668).
+    pub dtor_lookup: FxHashMap<kiln_ast::ExprId, DtorTypeLookup>,
+    /// Destructor template-name lookup origin and using-shadow captured by
+    /// `classify_member_destructor_template` before parsing `<args>`, keyed
+    /// by the template-name token location and consumed by
+    /// `act_on_member_destructor_type_q` (WP-4668).
+    pub dtor_template_lookup: FxHashMap<kiln_source::Loc, (Option<DeclId>, DtorLookupOrigin)>,
     /// The namespace-scope using-directives of each scanned holder
     /// namespace (primary), keyed by nominated namespace (spec/ast.md
     /// §18.16.4, WP-3961): filled by one scan of the holder's members,

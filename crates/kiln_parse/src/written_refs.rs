@@ -49,6 +49,7 @@ impl Parser<'_, '_> {
             && tilde.is_valid()
         {
             self.s.ast.written_refs.set_tilde(id, tilde);
+            self.s.note_written_dtor_type(r, id, range, q, tilde);
         }
         self.wname = outer;
         self.wname_role = outer_role;

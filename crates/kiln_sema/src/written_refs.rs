@@ -221,11 +221,16 @@ impl Sema<'_, '_> {
             Target::Type(_) => RefRole::Type,
             _ => role,
         };
+        let peeled_expr = e.map(|x| self.peel_written_expr(x));
+        let (q, dtor_shadow, dtor_member) = self.take_pseudo_dtor_lookup(target, peeled_expr, q);
         let (entity, found, flags, pending) = match target {
             // `p->~T()` of a scalar type names the type `T` (a typedef or
             // template parameter), not a destructor (spec/ast.md §18.4).
             Target::Type(t) => match self.written_type_entity(t, 0) {
-                Some((d, f)) => (Some(d), f.filter(|&f| f != d), 0, None),
+                Some((d, f)) => {
+                    let f = f.or(dtor_shadow).filter(|&f| f != d);
+                    (Some(d), f, if dtor_member { REF_MEMBER } else { 0 }, None)
+                }
                 None => (None, None, REF_DEPENDENT, None),
             },
             Target::Concept(c) => (Some(c), None, 0, None),
@@ -242,6 +247,7 @@ impl Sema<'_, '_> {
         let node = match target {
             Target::Dependent(x) => Some(x),
             Target::Overloaded(x) if flags & REF_DEPENDENT != 0 => Some(x),
+            Target::Type(_) if flags & REF_DEPENDENT != 0 => peeled_expr,
             _ => None,
         };
         // A member (or member template) name after `.`/`->` is found by
@@ -282,6 +288,123 @@ impl Sema<'_, '_> {
             self.ast.written_refs.note_pattern_node(PatternNode::Expr(x), id);
         }
         Some(id)
+    }
+
+    /// Consumes parse-time lookup provenance for a pseudo-destructor
+    /// (`Target::Type`), returning the resolved qualifier, using-shadow, and
+    /// whether the type-name was found in an object class (WP-4668).
+    fn take_pseudo_dtor_lookup(
+        &mut self,
+        target: Target,
+        peeled_expr: Option<ExprId>,
+        q: RefQualifier,
+    ) -> (RefQualifier, Option<DeclId>, bool) {
+        let dtor_pseudo = if matches!(target, Target::Type(_)) {
+            peeled_expr.and_then(|x| self.written_walk_prov.dtor_lookup.remove(&x))
+        } else {
+            None
+        };
+        let shadow = dtor_pseudo.and_then(|l| l.shadow);
+        match dtor_pseudo.map(|l| l.origin) {
+            Some(crate::lookup::DtorLookupOrigin::InPrefix) => {
+                (self.prefix_qualifier_of(q), shadow, false)
+            }
+            Some(crate::lookup::DtorLookupOrigin::InObjectClass) => {
+                (RefQualifier::NONE, shadow, true)
+            }
+            Some(crate::lookup::DtorLookupOrigin::Lexical) => (RefQualifier::NONE, shadow, false),
+            _ => (q, shadow, false),
+        }
+    }
+
+    /// Records the written destructor type-name row (`RefRole::Type`, with
+    /// `tilde` and the same lookup mark as `member_id`) alongside the tilde
+    /// `Member` (or `Expr` for `X::~X()`) row of a class destructor
+    /// `MemberExpr` (spec/ast.md §18.4, WP-4668).
+    pub fn note_written_dtor_type(
+        &mut self,
+        e: Option<ExprId>,
+        member_id: WrittenRefId,
+        range: Span,
+        q: RefQualifier,
+        tilde: Loc,
+    ) {
+        if !self.records_written_refs() || !self.inst.stack.is_empty() {
+            return;
+        }
+        let Some(e) = e else { return };
+        let x = self.peel_written_expr(e);
+        let lookup = self.written_walk_prov.dtor_lookup.remove(&x);
+        let n = self.ast.exprs.get(x);
+        if n.kind() != ExprKind::MemberExpr
+            || self.kind_of(self.ast.exprs.decl(x)) != DeclKind::CXXDestructor
+        {
+            return;
+        }
+        let Some(destroyed) =
+            lookup.map(|l| l.destroyed).or_else(|| self.ast.exprs.dtor_written_type(x))
+        else {
+            return;
+        };
+        let (entity, found) = match self.written_type_entity(destroyed, 0) {
+            Some((d, f)) => {
+                let f = f.or_else(|| lookup.and_then(|l| l.shadow)).filter(|&f| f != d);
+                (Some(d), f)
+            }
+            None => (None, None),
+        };
+        if entity.is_none() {
+            return;
+        }
+        let origin = lookup.map_or(
+            if q == RefQualifier::NONE {
+                crate::lookup::DtorLookupOrigin::Lexical
+            } else {
+                crate::lookup::DtorLookupOrigin::InQual
+            },
+            |l| l.origin,
+        );
+        let (type_q, type_flags) = match origin {
+            crate::lookup::DtorLookupOrigin::InQual => (q, 0),
+            crate::lookup::DtorLookupOrigin::InPrefix => (self.prefix_qualifier_of(q), 0),
+            crate::lookup::DtorLookupOrigin::InObjectClass => (RefQualifier::NONE, REF_MEMBER),
+            crate::lookup::DtorLookupOrigin::Lexical => (RefQualifier::NONE, 0),
+        };
+        let Some(type_id) =
+            self.push_written_ref(range, entity, found, RefRole::Type, type_q, type_flags)
+        else {
+            return;
+        };
+        if let QualLink::Entry(prev) = q.link()
+            && origin == crate::lookup::DtorLookupOrigin::InPrefix
+            && let Some(ns) = self.ast.written_refs.specifier_namespace(prev)
+        {
+            self.ast.written_refs.set_specifier_namespace(type_id, ns);
+        }
+        self.ast.written_refs.set_tilde(type_id, tilde);
+        self.ast.written_refs.copy_mark(member_id, type_id);
+    }
+
+    /// The qualifier immediately before the last component `q` (`N` for
+    /// `N::S::`, `::` for `::S::`), preserving its lead token so a name
+    /// resolved in the prefix of a destructor's qualifier records its true
+    /// lookup scope (WP-4668).
+    fn prefix_qualifier_of(&mut self, q: RefQualifier) -> RefQualifier {
+        let QualLink::Entry(prev) = q.link() else {
+            return RefQualifier::NONE;
+        };
+        let parent = self.ast.written_refs.get(prev).qualifier;
+        match parent.link() {
+            QualLink::Global => match self.ast.written_refs.global_colon(prev) {
+                Some(colon) => self.ast.written_refs.global_link(colon),
+                None => RefQualifier::GLOBAL,
+            },
+            QualLink::Specifier => match self.ast.written_refs.specifier_lo(prev) {
+                Some(spec) => self.ast.written_refs.specifier_link(spec),
+                None => RefQualifier::SPECIFIER,
+            },
+            QualLink::Entry(_) | QualLink::None => parent,
+        }
     }
 
     /// Marks definition-resolved expression entry `id` (built from `e`) with
