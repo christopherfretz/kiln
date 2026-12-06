@@ -10253,6 +10253,8 @@ substitution in progress, each with a private row buffer
   buffer is dropped. A scope with dependent prior arguments withholds
   its key if any buffered row is `SUBST_DEPENDENT` or if any region
   entry is silent. Withheld runs have their own parse-local count.
+  The calling key delegates to a dependent child default after the child
+  closes. A child that withholds therefore contributes no delegation.
   When a default substitution completes without committing, every
   template-keyed ordinary row that bound under the scope retains or
   receives the `DefaultArg` mark. Skipping key creation for a

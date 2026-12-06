@@ -1473,6 +1473,52 @@ fn dependent_defaults_commit_only_when_their_lookups_settle() {
     }
 }
 
+#[test]
+fn a_default_delegates_only_when_the_dependent_child_does_not_withhold() {
+    use kiln_ast::written_refs::{SpecUnkeyedKind, SubstKind};
+
+    const SOURCE: &str =
+        include_str!("../../../tests/conformance/written_refs/default-dependent-delegation.cpp");
+    for clang_compat in [19, 22] {
+        let opts = ParseOptions {
+            written_refs: true,
+            written_ref_keys: true,
+            verify_written_refs: true,
+            clang_compat,
+            ..ParseOptions::default()
+        };
+        with_ast_options(SOURCE, &opts, 0, |ast, _| {
+            let refs = &ast.written_refs;
+            let name = |d| ast.decls.get(d).name().as_ident().unwrap().as_str(ast.symbols());
+            let mut expected = Vec::new();
+            for (id, key) in refs.subst_keys().filter(|(_, k)| k.kind == SubstKind::DefaultArg) {
+                assert_eq!(key.unaccounted(), Some(0));
+                let edges = refs.subst_delegations(id);
+                let template = name(key.template);
+                expected.push(template);
+                if template == "SettledParent" {
+                    let [edge] = edges else { panic!("expected one committed child: {edges:?}") };
+                    assert_eq!(name(edge.template), "Settled");
+                    assert!(refs.subst_delegation_key(*edge).is_some());
+                } else {
+                    assert!(edges.is_empty(), "{template}: {edges:?}");
+                }
+            }
+            expected.sort_unstable();
+            assert_eq!(
+                expected,
+                ["Callable", "Callable", "MixedParent", "Settled", "SettledParent"]
+            );
+            let marked: Vec<_> = refs
+                .specs()
+                .filter(|(_, r)| r.was_unkeyed(SpecUnkeyedKind::DefaultArg))
+                .map(|(_, r)| name(r.spec))
+                .collect();
+            assert_eq!(marked, ["Mixed"]);
+        });
+    }
+}
+
 /// Parses `src` with the table on and the substitution keys `keys`, and
 /// returns the dump, the keyed table's bytes and its memory row.
 fn run_keys(src: &str, keys: bool) -> (String, (u64, u64), Option<kiln_ast::mem::MemRow>) {

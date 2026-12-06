@@ -2469,6 +2469,14 @@ impl Sema<'_, '_> {
                 DeclKind::ClassTemplate | DeclKind::VarTemplate | DeclKind::TypeAliasTemplate
             );
             let delegation = self.default_arg_delegation(tmpl, source, so_far, owns_key);
+            let parent = delegation.and_then(|d| {
+                if self.default_arg_prior_is_dependent(d.args) {
+                    self.written_key_scope()
+                } else {
+                    self.key_scope_delegate(d.kind, d.template, d.args, d.extra);
+                    None
+                }
+            });
             if owns_key {
                 expected_key = delegation;
             }
@@ -2486,6 +2494,9 @@ impl Sema<'_, '_> {
                     default_key = self.key_scope_open_with_region(
                         d.kind, d.template, source, d.args, d.extra, None,
                     );
+                    if let Some(key) = default_key {
+                        self.key_scope_defer_parent(key, parent);
+                    }
                 }
             }
             self.set_frame_args(so_far);
@@ -2630,14 +2641,12 @@ impl Sema<'_, '_> {
         {
             return None;
         }
-        let d = SubstDelegation {
+        Some(SubstDelegation {
             kind: SubstKind::DefaultArg,
             template: self.ast.first(tmpl),
             args: self.ast.types.canonical_args(args),
             extra: source.raw(),
-        };
-        self.key_scope_delegate(d.kind, d.template, d.args, d.extra);
-        Some(d)
+        })
     }
 
     fn default_arg_prior_is_dependent(&self, args: ArgListId) -> bool {
