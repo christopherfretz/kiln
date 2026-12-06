@@ -98,13 +98,16 @@ fn with_moved_class<T>(
     let legacy = ns(ast, &["legacy"]);
     let class = lookup(ast, legacy, "X");
     let moved = if keep_forward { ast.definition(class).unwrap() } else { class };
-    let target = NsRef::Real(ns(ast, &["mason"]));
+    let opening = src.find("namespace mason { }").unwrap();
+    let destination = fe.sm.loc(fe.main_file.unwrap(), u32::try_from(opening).unwrap());
+    let target =
+        NsRef::Real(ast.namespace_defs().find(|n| n.namespace_kw == destination).unwrap().decl);
     let cf = NsCounterfactual {
         remove: &[(NsRef::Real(legacy), moved)],
         add: &[(target, moved)],
         ..NsCounterfactual::NONE
     };
-    let paste = src.find("namespace mason { }").unwrap() + "namespace mason { ".len();
+    let paste = opening + "namespace mason { ".len();
     let loc = fe.sm.loc(fe.main_file.unwrap(), u32::try_from(paste).unwrap());
     let placements = [(moved, loc)];
     let session =
