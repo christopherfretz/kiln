@@ -394,14 +394,16 @@ impl Sema<'_, '_> {
             return None;
         }
         let extra = if kind == SubstKind::DefaultArg { extra } else { 0 };
-        let dependent_args = kind == SubstKind::DefaultArg
+        let dependent_args = matches!(kind, SubstKind::DefaultArg | SubstKind::Alias)
             && self
                 .ast
                 .types
                 .arg_list_flags(args)
                 .intersects(TypeFlags::DEPENDENT_INSTANTIATION | TypeFlags::UNEXPANDED_PACK);
         let committed = self.ast.written_refs.subst_key_of(kind, template, args, extra).is_some();
-        let shadow = dependent_args && self.key_scopes.completed_substitutions.is_some();
+        let shadow = kind == SubstKind::DefaultArg
+            && dependent_args
+            && self.key_scopes.completed_substitutions.is_some();
         let open = self.key_scopes.scopes.iter().any(|s| {
             s.kind == kind && s.template == template && s.args == args && s.extra == extra
         });
@@ -488,6 +490,12 @@ impl Sema<'_, '_> {
         if self.key_scope_records(id) {
             self.key_scopes.scopes[id.0 as usize].root.extend_from_slice(slots);
         }
+    }
+
+    /// A substitution completed, but its canonical root could not be replayed.
+    pub(crate) fn key_scope_poison_missing_root(&mut self, id: KeyScopeId) {
+        debug_assert!(self.key_scope_records(id));
+        self.key_scopes.scopes[id.0 as usize].poisoned = true;
     }
 
     /// Closes scope `id` (scopes close in stack order), the substitution
@@ -1181,11 +1189,25 @@ impl Sema<'_, '_> {
             }
             let (unaccounted, foreign, not_reached, reach_short, silent) =
                 self.compute_key_account(s, pending_left);
-            withheld = s.dependent_args
-                && (silent || s.rows.iter().any(|r| r.flags & SUBST_DEPENDENT != 0));
-            // A complete account explains every lookup. Withholding this run
-            // means only that one or more of its names are still dependent.
-            omit_parent_edge = withheld && unaccounted == 0;
+            if s.dependent_args {
+                let unsettled = s.rows.iter().any(|r| r.flags & SUBST_DEPENDENT != 0);
+                withheld = if s.kind == SubstKind::Alias {
+                    unaccounted != 0
+                        || unsettled
+                        || !(s
+                            .rows
+                            .iter()
+                            .any(|r| r.entity.is_some() || r.flags & SPEC_BUILTIN != 0)
+                            || s.delegations
+                                .iter()
+                                .any(|&d| self.ast.written_refs.subst_delegation_key(d).is_some()))
+                } else {
+                    silent || unsettled
+                };
+                // A complete default account means withholding can only
+                // mean one or more of its names are still dependent.
+                omit_parent_edge = s.kind == SubstKind::DefaultArg && withheld && unaccounted == 0;
+            }
             if let Some(existing) =
                 self.ast.written_refs.subst_key_of(s.kind, s.template, s.args, s.extra)
             {
@@ -1220,9 +1242,9 @@ impl Sema<'_, '_> {
         }
         if key.is_none() {
             let refs = &mut self.ast.written_refs;
-            if withheld {
+            if withheld && s.kind == SubstKind::DefaultArg {
                 refs.note_subst_withheld_default();
-            } else {
+            } else if !withheld {
                 refs.note_subst_not_completed(s.kind);
             }
             if ok {

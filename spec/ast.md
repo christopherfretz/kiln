@@ -10171,14 +10171,12 @@ sorted):
 
 A key's **identity** is (kind, template, arguments, and the parameter of
 a `DefaultArg`); `outcome` and a `PartialMatch`'s deduced list are not
-part of it. One identity has one key. Keys are formed for **concrete
-arguments only**: a substitution with a dependent argument is part of
-parsing the enclosing pattern, and its names are resolved again by a
-later substitution with a key of its own. A key exists for a
-substitution that **completed**, whether or not any row was recorded
-under it, and for no substitution that failed: a satisfaction check that
-completed unsatisfied has a key (`Unsatisfied`), a partial specialization
-that did not match has none.
+part of it. One identity has one key. Keys generally use concrete
+arguments. Default and alias substitutions can also record a completed
+definition-time run with dependent arguments. A later concrete
+substitution records its own key. Only completed substitutions can have
+a key. A satisfaction check that completed unsatisfied can have an
+`Unsatisfied` key. A partial specialization that did not match has none.
 
 **Which substitutions get a key.** The general rule, for every kind: a
 completed substitution with concrete arguments whose pattern is
@@ -10217,6 +10215,16 @@ trivial for this purpose when its recorded region proves it requires
 neither a dependent lookup nor a nested substitution (§18.14.11). The
 differential verifier checks completed semantic alias substitutions
 against the committed keys or the trivial region proof.
+
+A non-trivial alias substitution with dependent canonical arguments
+also opens an `Alias` scope if the template name is settled. It commits
+only when its canonical root agrees with the ordinary substitution, its
+completeness account is zero, no buffered row is `SUBST_DEPENDENT`, and
+it records a qualifying binding or a delegation to a committed key. A
+dependent alias contributes a delegation to its caller only when its
+key exists.
+Bound ordinary rows of a completed run without a key retain or receive
+the `Alias` mark, including when a memo replays those rows (WP-4658).
 
 For `DefaultArg`, every completed substitution of a non-trivial
 dependent default template argument of a class, variable or alias
@@ -10407,13 +10415,16 @@ substitution in progress, each with a private row buffer
   the outcome is known. The buffer is committed as the key's run, also
   when empty, when the substitution completed, the scope records, it is
   not poisoned and no error was diagnosed since the open; otherwise the
-  buffer is dropped. A scope with dependent prior arguments withholds
-  its key if any buffered row is `SUBST_DEPENDENT` or if any region
-  entry is silent. Withheld runs have their own parse-local count.
+  buffer is dropped. A default scope with dependent prior arguments
+  withholds its key if any buffered row is `SUBST_DEPENDENT` or if any
+  region entry is silent. These withheld defaults have their own
+  parse-local count.
   The calling key delegates to a dependent child default after the child
   closes. It omits the edge only when the child withholds because it has
   `SUBST_DEPENDENT` rows and its completeness account is zero. A failed
   child or a child with an incomplete account keeps the edge.
+  A dependent alias scope uses the complete-account
+  and binding rules of §18.14.1.
   When a default substitution completes without committing, every
   template-keyed ordinary row that bound under the scope retains or
   receives the `DefaultArg` mark. Skipping key creation for a
