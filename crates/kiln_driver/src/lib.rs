@@ -54,11 +54,11 @@ pub use designator::{
 };
 mod requal;
 pub use requal::{
-    AddedUsingDirective, InPlaceMemberDeclaratorEdit, MemberDeclaratorEdit, MemberDeclaratorForm,
-    RequalReason, RequalSession, requal_admissible, respell_admissible,
-    respell_member_declarator_admissible, respell_member_declarator_in_place,
-    respell_namespace_declarator_admissible, respell_namespace_declarator_in_place,
-    respell_out_of_line_in_place,
+    AddedUsingDirective, BoundarySide, InPlaceMemberDeclaratorEdit, MemberDeclaratorEdit,
+    MemberDeclaratorForm, OpeningWrapSegment, RequalReason, RequalSession, SplitSegmentRefusal,
+    SplitSide, requal_admissible, respell_admissible, respell_member_declarator_admissible,
+    respell_member_declarator_in_place, respell_namespace_declarator_admissible,
+    respell_namespace_declarator_in_place, respell_out_of_line_in_place,
 };
 pub mod rsp;
 pub mod sanitize;
