@@ -555,6 +555,9 @@ pub enum NsViewError {
     PositionBuiltin,
     /// The unit or a destination lacks reliable preprocessing evidence.
     MacroStateUnknown,
+    /// A new or re-homed namespace collides with a namespace in an
+    /// inline namespace set or one of its inline ancestors.
+    InlineNamespaceCollision(DeclId),
     /// Refused: kiln cannot answer exactly under the view, because of
     /// this declaration the lookup met. It is a using-directive, a
     /// using-declaration or a namespace alias whose written name the view
@@ -607,6 +610,9 @@ impl std::fmt::Display for NsViewError {
             }
             NsViewError::PositionBuiltin => write!(f, "position-dependent builtin in edited text"),
             NsViewError::MacroStateUnknown => write!(f, "macro-state history is unavailable"),
+            NsViewError::InlineNamespaceCollision(d) => {
+                write!(f, "edited namespace overlaps inline namespace member {}", d.index())
+            }
             NsViewError::Unanswerable(d) => {
                 write!(f, "declaration {} makes the lookup unanswerable under the view", d.index())
             }
@@ -1607,7 +1613,7 @@ impl<'a, 'c> View<'a, 'c> {
         Ok(())
     }
 
-    /// Refuses ([`NsViewError::Unanswerable`]) a namespace the view
+    /// Refuses a namespace the view
     /// re-homes or creates that would be one namespace with another, or
     /// make the program ill-formed ([namespace.def.general]/2, whose
     /// lookup searches the parent and its inline namespace set): its new
@@ -1664,17 +1670,22 @@ impl<'a, 'c> View<'a, 'c> {
                 && let Some(collision) = self.inline_ancestor_namespace_collision(p, name)
             {
                 tally(rule::INLINE_ANCESTOR);
-                return Err(NsViewError::Unanswerable(collision));
+                return Err(NsViewError::InlineNamespaceCollision(collision));
             }
             for h in std::iter::once(p).chain(self.inline_set(p)) {
                 if h != p && by_key.contains_key(&(h, name)) {
-                    return Err(NsViewError::Unanswerable(blame(me)));
+                    return Err(NsViewError::InlineNamespaceCollision(blame(me)));
                 }
                 if let NsRef::Real(hd) = h {
                     for x in ast.lookup.lookup_local(hd, name).iter() {
                         let same = ast.decls.get(x).kind() == DeclKind::Namespace
                             && NsRef::Real(self.ns_primary(x)) == me;
                         if !same && !self.removed(x) {
+                            if ast.decls.get(x).kind() == DeclKind::Namespace
+                                && self.parent(NsRef::Real(self.ns_primary(x))) != Some(p)
+                            {
+                                return Err(NsViewError::InlineNamespaceCollision(x));
+                            }
                             return Err(NsViewError::Unanswerable(x));
                         }
                     }
@@ -2015,8 +2026,18 @@ impl<'a, 'c> View<'a, 'c> {
     /// with [`Friends::Detached`], friend declarations left behind do not
     /// count (WP-4001).
     pub(crate) fn partial_move(&self, d: DeclId, friends: Friends) -> bool {
+        self.partial_move_with_owner(d, friends, None)
+    }
+
+    fn partial_move_with_owner(
+        &self,
+        d: DeclId,
+        friends: Friends,
+        member_owner: Option<DeclId>,
+    ) -> bool {
         let ast = self.ast;
-        if self.friends().out_of_line.contains(&d) {
+        let editable_members = member_owner == Some(ast.first(d));
+        if !editable_members && self.friends().out_of_line.contains(&d) {
             return true;
         }
         if ast.redecls_of(d).any(|r| {
@@ -2058,7 +2079,8 @@ impl<'a, 'c> View<'a, 'c> {
             _ => false,
         }) || t.partials_of(template).iter().any(|&i| t.partial(i).is_some_and(|p| kept(p.partial)))
             || (ast.decls.get(template).kind() == DeclKind::ClassTemplate
-                && (self.member_explicit_left(template) || self.guide_left(template)))
+                && (self.member_explicit_left(template, editable_members)
+                    || self.guide_left(template)))
     }
 
     /// True when a declaration of class template `template`'s members
@@ -2069,11 +2091,11 @@ impl<'a, 'c> View<'a, 'c> {
     /// of such a member (`template void C<int>::m();`), or an explicit
     /// specialization or instantiation, or a partial specialization, of
     /// a member template of one of its specializations
-    /// ([temp.expl.spec]/2, [temp.explicit]/3). None of them is a
-    /// declaration the view can remove (a class member, like a member
-    /// defined outside its class), so such a template never moves whole.
+    /// ([temp.expl.spec]/2, [temp.explicit]/3). These class members cannot
+    /// be removed by the view. An exact member query treats the owner's
+    /// out-of-line explicit specializations as independently editable.
     /// Linear in the members of the template's specializations.
-    fn member_explicit_left(&self, template: DeclId) -> bool {
+    fn member_explicit_left(&self, template: DeclId, editable_members: bool) -> bool {
         let ast = self.ast;
         let outside = |r: DeclId| {
             ast.decls.lexical_ctx(r).is_some_and(|c| {
@@ -2086,14 +2108,6 @@ impl<'a, 'c> View<'a, 'c> {
                 )
             })
         };
-        let explicit = |k: SpecKind| {
-            matches!(
-                k,
-                SpecKind::ExplicitSpecialization
-                    | SpecKind::ExplicitInstantiationDeclaration
-                    | SpecKind::ExplicitInstantiationDefinition
-            )
-        };
         let t = &ast.templates;
         for &s in t.specs_of(template) {
             if ast.decls.member_list(s).is_none() {
@@ -2104,7 +2118,9 @@ impl<'a, 'c> View<'a, 'c> {
                     match i.kind {
                         SpecKind::ExplicitInstantiationDeclaration
                         | SpecKind::ExplicitInstantiationDefinition => return true,
-                        SpecKind::ExplicitSpecialization if ast.redecls_of(m).any(outside) => {
+                        SpecKind::ExplicitSpecialization
+                            if !editable_members && ast.redecls_of(m).any(outside) =>
+                        {
                             return true;
                         }
                         _ => {}
@@ -2115,10 +2131,14 @@ impl<'a, 'c> View<'a, 'c> {
                     DeclKind::FunctionTemplate | DeclKind::ClassTemplate | DeclKind::VarTemplate
                 ) {
                     let mt = ast.first(m);
-                    if t.specs_of(mt)
-                        .iter()
-                        .any(|&x| ast.spec_info(x).is_some_and(|(_, i)| explicit(i.kind)))
-                        || !t.partials_of(mt).is_empty()
+                    if t.specs_of(mt).iter().any(|&x| {
+                        ast.spec_info(x).is_some_and(|(_, i)| match i.kind {
+                            SpecKind::ExplicitInstantiationDeclaration
+                            | SpecKind::ExplicitInstantiationDefinition => true,
+                            SpecKind::ExplicitSpecialization => !editable_members,
+                            _ => false,
+                        })
+                    }) || !t.partials_of(mt).is_empty()
                     {
                         return true;
                     }
@@ -6794,6 +6814,10 @@ impl<'a, 'c> View<'a, 'c> {
         step(positions.len());
         // The using-declarations already read (an add lists each shadow).
         let mut uds: HashSet<DeclId> = HashSet::new();
+        let member_owner = match limit {
+            Some(LookupLimit::Site(site)) => site.member_owner,
+            _ => None,
+        };
         for pos in positions {
             let (t, d) = self.cf.add[pos as usize];
             let t = self.norm(t);
@@ -6836,7 +6860,7 @@ impl<'a, 'c> View<'a, 'c> {
                 _ if let Some(r) = self.added_regroup(d, t) => {
                     self.refuse(NsViewError::Unanswerable(r));
                 }
-                _ if self.partial_move(d, friends)
+                _ if self.partial_move_with_owner(d, friends, member_owner)
                     || self.dest_conflict(t, name, d, &[d], Side::Decl) =>
                 {
                     self.refuse(NsViewError::Unanswerable(d));

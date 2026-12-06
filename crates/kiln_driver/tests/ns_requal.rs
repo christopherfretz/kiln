@@ -20,7 +20,10 @@ use kiln_driver::exact_path::{
     run_exact_path,
 };
 use kiln_driver::front_end::{FrontEnd, FrontEndOptions, run_front_end};
-use kiln_driver::{RequalReason, RequalSession, requal_admissible, respell_admissible};
+use kiln_driver::{
+    MemberDeclaratorForm, RequalReason, RequalSession, requal_admissible, respell_admissible,
+    respell_member_declarator_admissible,
+};
 use kiln_source::symbol::Symbol;
 
 struct Scratch(PathBuf);
@@ -3291,7 +3294,7 @@ fn conversion_declarator_respelling_preserves_the_written_class_and_type() {
         let edited = RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &cf);
         assert_eq!(
             respell_admissible(&edited, terminal, 2, owner, true),
-            Err(RequalReason::NoEvidence)
+            Err(RequalReason::ConversionTypeLookup)
         );
         src.replace("outer::detail::T::operator", "::outer::provider::detail::T::operator")
     });
@@ -3343,3 +3346,326 @@ fn literal_operator_declarator_respelling_uses_the_suffix_lookup() {
         assert_eq!(spell(ast, &path, true), "::N::");
     });
 }
+
+fn parse_member_declarators(src: &str, check: impl Fn(&FrontEnd<'_, '_>) + Sync) {
+    let scratch = Scratch::new();
+    let path = scratch.write("member.cpp", src);
+    for compat in [19, 22] {
+        parse_at_compat(&path, src, compat, |fe, _, _| check(fe));
+    }
+}
+
+#[test]
+fn moved_member_declarator_has_exact_class_placement() {
+    let src = concat!(
+        "using StringRef = int;\n",
+        "namespace legacy { struct X { StringRef get(); void nop(); }; }\n",
+        "namespace mason { }\n",
+        "using namespace legacy;\n",
+        "StringRef X::get() { return 7; }\n",
+        "void X::nop() {}\n",
+        "namespace mason { }\n",
+    );
+    parse_member_declarators(src, |fe| {
+        let ast = fe.ast;
+        let legacy = ns(ast, &["legacy"]);
+        let destination = ns(ast, &["mason"]);
+        let class = lookup(ast, legacy, "X");
+        let target = NsRef::Real(destination);
+        let cf = NsCounterfactual {
+            remove: &[(NsRef::Real(legacy), class)],
+            add: &[(target, class)],
+            ..NsCounterfactual::NONE
+        };
+        let paste = src.find("mason {").unwrap() + "mason {".len() + 1;
+        let at = src.find("X::get").unwrap() + "X::".len();
+        let id = row(fe, at, RefRole::Redecl);
+        let base = fe.sm.entry_bounds(ast.written_refs.get(id).range.lo).unwrap().0;
+        let places = [(class, base.with_offset(u32::try_from(paste).unwrap()))];
+        let unknown = RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &cf);
+        assert_eq!(
+            respell_admissible(&unknown, id, 0, target, false),
+            Err(RequalReason::NoEvidence)
+        );
+        let late_at = src.rfind("mason { ").unwrap() + "mason { ".len();
+        let late_paste = [(class, base.with_offset(u32::try_from(late_at).unwrap()))];
+        let late =
+            RequalSession::with_placements(ast, fe.sm, fe.pp.record().unwrap(), &cf, &late_paste)
+                .unwrap();
+        assert_eq!(
+            respell_admissible(&late, id, 0, target, false),
+            Err(RequalReason::QualifierUnstable)
+        );
+        let session =
+            RequalSession::with_placements(ast, fe.sm, fe.pp.record().unwrap(), &cf, &places)
+                .unwrap();
+        let mason = ast.symbols().intern("mason");
+        assert_eq!(respell_admissible(&session, id, 0, target, false), Ok(vec![mason]));
+        assert_eq!(
+            respell_admissible(&session, id, 0, target, true),
+            Err(RequalReason::QualifierGlues)
+        );
+        for member_name in ["X::get", "X::nop"] {
+            let at = src.find(member_name).unwrap();
+            let id = row(fe, at + "X::".len(), RefRole::Redecl);
+            for form in [
+                MemberDeclaratorForm::Unrooted,
+                MemberDeclaratorForm::ParenthesizedRooted,
+                MemberDeclaratorForm::TrailingReturn,
+            ] {
+                let edit = respell_member_declarator_admissible(&session, id, 0, target, form)
+                    .unwrap_or_else(|reason| panic!("{member_name} {form:?}: {reason:?}"));
+                assert_eq!(edit.namespace_prefix, [mason]);
+                let offset = |loc| usize::try_from(fe.sm.offset_of(loc).unwrap().1).unwrap();
+                assert_eq!(
+                    &src[offset(edit.declarator_id.lo)..offset(edit.declarator_id.hi)],
+                    member_name,
+                );
+                if let Some((return_type, insert)) = edit.trailing_return {
+                    assert_eq!(form, MemberDeclaratorForm::TrailingReturn);
+                    assert_eq!(
+                        &src[offset(return_type.lo)..offset(return_type.hi)],
+                        if member_name == "X::get" { "StringRef" } else { "void" },
+                    );
+                    assert_eq!(&src[offset(insert) - 2..offset(insert)], "()");
+                } else {
+                    assert_ne!(form, MemberDeclaratorForm::TrailingReturn);
+                }
+            }
+        }
+    });
+}
+
+#[test]
+fn moved_member_owner_can_use_a_fresh_namespace() {
+    let src = concat!(
+        "using StringRef = int;\n",
+        "namespace legacy { struct X { StringRef get(); }; }\n",
+        "using namespace legacy;\n",
+        "StringRef X::get() { return 7; }\n",
+    );
+    parse_member_declarators(src, |fe| {
+        let ast = fe.ast;
+        let legacy = ns(ast, &["legacy"]);
+        let class = lookup(ast, legacy, "X");
+        let target = NsRef::New(0);
+        let mason = ast.symbols().intern("mason");
+        let cf = NsCounterfactual {
+            new_ns: &[NewNs { parent: NsRef::Real(ast.tu), name: mason, inline: false }],
+            remove: &[(NsRef::Real(legacy), class)],
+            add: &[(target, class)],
+            ..NsCounterfactual::NONE
+        };
+        let paste = src.find("using namespace").unwrap();
+        let at = src.find("X::get").unwrap() + "X::".len();
+        let id = row(fe, at, RefRole::Redecl);
+        let base = fe.sm.entry_bounds(ast.written_refs.get(id).range.lo).unwrap().0;
+        let places = [(class, base.with_offset(u32::try_from(paste).unwrap()))];
+        let session =
+            RequalSession::with_placements(ast, fe.sm, fe.pp.record().unwrap(), &cf, &places)
+                .unwrap();
+        for form in [
+            MemberDeclaratorForm::Unrooted,
+            MemberDeclaratorForm::ParenthesizedRooted,
+            MemberDeclaratorForm::TrailingReturn,
+        ] {
+            let edit = respell_member_declarator_admissible(&session, id, 0, target, form)
+                .unwrap_or_else(|reason| panic!("{form:?}: {reason:?}"));
+            assert_eq!(edit.namespace_prefix, [mason]);
+        }
+    });
+}
+
+#[test]
+fn moved_member_owner_spelling_changes_with_shadowing() {
+    // The first qualifier starts at the declarator's lexical namespace.
+    // The trailing-return alias starts in the moved class.
+    for (shadow_namespace, shadow_type) in [(false, false), (true, false), (false, true)] {
+        let namespace_shadow = if shadow_namespace { "using namespace poison;" } else { "" };
+        let class_shadow = if shadow_type { "using Result = long;" } else { "" };
+        let src = format!(
+            "using Result = int;\n\
+             namespace poison {{ namespace mason {{ struct X {{ Result get(); }}; }} }}\n\
+             namespace legacy {{ struct X {{ {class_shadow} ::Result get(); }}; }}\n\
+             namespace mason {{ }}\n\
+             using namespace legacy; {namespace_shadow}\n\
+             Result X::get() {{ return 17; }}\n"
+        );
+        parse_member_declarators(&src, |fe| {
+            let ast = fe.ast;
+            let legacy = ns(ast, &["legacy"]);
+            let class = lookup(ast, legacy, "X");
+            let target = NsRef::Real(ns(ast, &["mason"]));
+            let cf = NsCounterfactual {
+                remove: &[(NsRef::Real(legacy), class)],
+                add: &[(target, class)],
+                ..NsCounterfactual::NONE
+            };
+            let paste = src.rfind("mason { }").unwrap() + "mason { ".len();
+            let at = src.rfind("X::get").unwrap() + "X::".len();
+            let id = row(fe, at, RefRole::Redecl);
+            let base = fe.sm.entry_bounds(ast.written_refs.get(id).range.lo).unwrap().0;
+            let places = [(class, base.with_offset(u32::try_from(paste).unwrap()))];
+            let session =
+                RequalSession::with_placements(ast, fe.sm, fe.pp.record().unwrap(), &cf, &places)
+                    .unwrap();
+            let check = |form| {
+                respell_member_declarator_admissible(&session, id, 0, target, form).map(|_| ())
+            };
+            assert_eq!(
+                check(MemberDeclaratorForm::Unrooted),
+                if shadow_namespace { Err(RequalReason::QualifierUnstable) } else { Ok(()) },
+            );
+            assert_eq!(check(MemberDeclaratorForm::ParenthesizedRooted), Ok(()));
+            assert_eq!(
+                check(MemberDeclaratorForm::TrailingReturn),
+                if shadow_type { Err(RequalReason::TrailingReturnLookup) } else { Ok(()) },
+            );
+        });
+    }
+}
+
+#[test]
+fn moved_member_forms_keep_separate_source_boundaries() {
+    for (returning, directive) in [("auto", ""), ("decltype(1)", ""), ("R", "#define R(...) short")]
+    {
+        let src = format!(
+            "using R = int;\n\
+             namespace legacy {{ struct X {{ {returning} get(); }}; }}\n\
+             namespace mason {{ }}\n\
+             using namespace legacy;\n{directive}\n\
+             {returning} X::get() {{ return 7; }}\n"
+        );
+        parse_member_declarators(&src, |fe| {
+            let ast = fe.ast;
+            let legacy = ns(ast, &["legacy"]);
+            let class = lookup(ast, legacy, "X");
+            let target = NsRef::Real(ns(ast, &["mason"]));
+            let cf = NsCounterfactual {
+                remove: &[(NsRef::Real(legacy), class)],
+                add: &[(target, class)],
+                ..NsCounterfactual::NONE
+            };
+            let paste = src.find("mason { }").unwrap() + "mason { ".len();
+            let at = src.find("X::get").unwrap() + "X::".len();
+            let id = row(fe, at, RefRole::Redecl);
+            let base = fe.sm.entry_bounds(ast.written_refs.get(id).range.lo).unwrap().0;
+            let places = [(class, base.with_offset(u32::try_from(paste).unwrap()))];
+            let session =
+                RequalSession::with_placements(ast, fe.sm, fe.pp.record().unwrap(), &cf, &places)
+                    .unwrap();
+            let check = |form| {
+                respell_member_declarator_admissible(&session, id, 0, target, form).map(|_| ())
+            };
+            let can_expand = RequalReason::QualifierIsMacro(ast.symbols().intern("R"));
+            assert_eq!(check(MemberDeclaratorForm::Unrooted), Ok(()));
+            assert_eq!(
+                check(MemberDeclaratorForm::ParenthesizedRooted),
+                if directive.is_empty() { Ok(()) } else { Err(can_expand) },
+            );
+            assert_eq!(
+                check(MemberDeclaratorForm::TrailingReturn),
+                Err(if directive.is_empty() {
+                    RequalReason::TrailingReturnForm
+                } else {
+                    can_expand
+                }),
+            );
+        });
+    }
+}
+
+#[test]
+fn moved_member_unrooted_path_checks_enclosing_namespace_and_template_shadows() {
+    let shadow = "namespace top { namespace site::mason {} }";
+    for (outer, inner, parameter, stable) in [
+        ("", "", "T", true),
+        (shadow, "", "T", false),
+        ("", shadow, "T", false),
+        ("", "", "top", false),
+    ] {
+        let src = format!(
+            "namespace top {{ {outer}\n\
+             namespace site {{ {inner}\n\
+             namespace legacy {{ template<class T> struct X {{ int get(); }}; }}\n\
+             namespace mason {{ }}\n\
+             using namespace legacy;\n\
+             template<class {parameter}> int X<{parameter}>::get() {{ return 7; }}\n\
+             }} }}\n"
+        );
+        parse_member_declarators(&src, |fe| {
+            let ast = fe.ast;
+            let legacy = ns(ast, &["top", "site", "legacy"]);
+            let class = lookup(ast, legacy, "X");
+            let target = NsRef::Real(ns(ast, &["top", "site", "mason"]));
+            let cf = NsCounterfactual {
+                remove: &[(NsRef::Real(legacy), class)],
+                add: &[(target, class)],
+                ..NsCounterfactual::NONE
+            };
+            let paste = src.find("mason { }").unwrap() + "mason { ".len();
+            let at = src.rfind("::get").unwrap() + "::".len();
+            let id = row(fe, at, RefRole::Redecl);
+            let base = fe.sm.entry_bounds(ast.written_refs.get(id).range.lo).unwrap().0;
+            let places = [(class, base.with_offset(u32::try_from(paste).unwrap()))];
+            let session =
+                RequalSession::with_placements(ast, fe.sm, fe.pp.record().unwrap(), &cf, &places)
+                    .unwrap();
+            let check = |form| {
+                respell_member_declarator_admissible(&session, id, 0, target, form).map(|_| ())
+            };
+            assert_eq!(
+                check(MemberDeclaratorForm::Unrooted),
+                if stable { Ok(()) } else { Err(RequalReason::QualifierUnstable) }
+            );
+            assert_eq!(check(MemberDeclaratorForm::ParenthesizedRooted), Ok(()));
+            assert_eq!(check(MemberDeclaratorForm::TrailingReturn), Ok(()));
+        });
+    }
+}
+
+#[test]
+fn moved_template_and_nested_member_owner_spellings_use_inline_namespace_lookup() {
+    let src = concat!(
+        "namespace outer {\n",
+        "namespace legacy {\n",
+        "  template<class T> struct Box { struct Nested { int get(); }; };\n",
+        "}\n",
+        "namespace mason { inline namespace abi { } }\n",
+        "using namespace legacy;\n",
+        "template<class T> int Box<T>::Nested::get() { return 7; }\n",
+        "}\n",
+    );
+    parse_member_declarators(src, |fe| {
+        let ast = fe.ast;
+        let legacy = ns(ast, &["outer", "legacy"]);
+        let class_template = lookup(ast, legacy, "Box");
+        let actual = NsRef::Real(ns(ast, &["outer", "mason", "abi"]));
+        let target = NsRef::Real(ns(ast, &["outer", "mason"]));
+        let cf = NsCounterfactual {
+            remove: &[(NsRef::Real(legacy), class_template)],
+            add: &[(actual, class_template)],
+            ..NsCounterfactual::NONE
+        };
+        let paste = src.find("namespace abi {").unwrap() + "namespace abi { ".len();
+        let at = src.find("Nested::get").unwrap() + "Nested::".len();
+        let id = row(fe, at, RefRole::Redecl);
+        let base = fe.sm.entry_bounds(ast.written_refs.get(id).range.lo).unwrap().0;
+        let places = [(class_template, base.with_offset(u32::try_from(paste).unwrap()))];
+        let session =
+            RequalSession::with_placements(ast, fe.sm, fe.pp.record().unwrap(), &cf, &places)
+                .unwrap();
+        for form in [
+            MemberDeclaratorForm::Unrooted,
+            MemberDeclaratorForm::ParenthesizedRooted,
+            MemberDeclaratorForm::TrailingReturn,
+        ] {
+            let edit = respell_member_declarator_admissible(&session, id, 0, target, form)
+                .unwrap_or_else(|reason| panic!("{form:?}: {reason:?}"));
+            assert_eq!(spell(ast, &edit.namespace_prefix, false), "outer::mason::");
+        }
+    });
+}
+
+#[path = "ns_requal/member_declarators.rs"]
+mod member_declarators;

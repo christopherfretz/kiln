@@ -323,7 +323,7 @@ fn scope_reaches(ast: &Ast, mut context: DeclId, target: DeclId) -> bool {
 /// Index each written parameter from its declaration locus to the end of
 /// the declaration bearing its head. This includes the distinct names of
 /// outer heads on an out-of-line redeclaration.
-fn written_parameter_shadow(
+pub(super) fn written_parameter_shadow(
     session: &RequalSession<'_, '_>,
     at: Loc,
     leaders: &[Option<Symbol>],

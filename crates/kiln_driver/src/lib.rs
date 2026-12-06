@@ -54,8 +54,8 @@ pub use designator::{
 };
 mod requal;
 pub use requal::{
-    RequalReason, RequalSession, requal_admissible, respell_admissible,
-    respell_out_of_line_in_place,
+    MemberDeclaratorEdit, MemberDeclaratorForm, RequalReason, RequalSession, requal_admissible,
+    respell_admissible, respell_member_declarator_admissible, respell_out_of_line_in_place,
 };
 pub mod rsp;
 pub mod sanitize;

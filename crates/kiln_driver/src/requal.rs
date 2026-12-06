@@ -10,7 +10,7 @@ use kiln_ast::lookup::{LookupKind, NsLookupResult};
 use kiln_ast::names::{DeclName, DeclNameKind, DeclNameView};
 use kiln_ast::ns_lookup::{
     DeclarativeOwnership, DeclarativeSpelling, NamespaceLookupAt, NsCounterfactual, NsRef,
-    NsViewError, RequalTag,
+    NsViewError, PositionedLookup, RequalTag,
 };
 use kiln_ast::ns_placement::PlacementIndex;
 use kiln_ast::templates::SpecKind;
@@ -28,10 +28,14 @@ use kiln_source::{FileId, Loc, SourceManager, Span};
 use crate::placement::{is_live, placement_admissible, precedes_line_splice, source_instances};
 
 mod in_place;
+mod member;
 mod position;
 mod scopes;
 mod signature;
 pub use in_place::respell_out_of_line_in_place;
+pub use member::{
+    MemberDeclaratorEdit, MemberDeclaratorForm, respell_member_declarator_admissible,
+};
 use position::Positions;
 use scopes::{Frame, ScopeSet, scope_set};
 use signature::SignaturePositions;
@@ -144,7 +148,10 @@ impl<'a, 'c> RequalSession<'a, 'c> {
                 Ok(lookup)
             })
             .as_ref()
-            .map_err(|_| RequalReason::NoEvidence)
+            .map_err(|error| match error {
+                NsViewError::InlineNamespaceCollision(_) => RequalReason::QualifierUnstable,
+                _ => RequalReason::NoEvidence,
+            })
     }
 
     fn original_lookup(&self) -> Result<&NamespaceLookupAt<'a, 'static>, RequalReason> {
@@ -240,6 +247,14 @@ pub enum RequalReason {
     DeclaratorId,
     /// The name is a friend declaration that introduces an entity.
     FriendDeclares,
+    /// A class move does not certify the retained member friend declaration.
+    FriendMemberDeclarator,
+    /// Another declaration of the moved class stays in its old namespace.
+    KeptClassRedeclaration,
+    /// The class move lacks exact evidence for a member specialization.
+    MemberSpecialization,
+    /// The class move cannot certify lookup within a conversion type-id.
+    ConversionTypeLookup,
     /// Use the replacement query to certify a declarative reference.
     DeclarativeRow,
     /// The spelling resolves a different name or yields a different found set.
@@ -254,6 +269,10 @@ pub enum RequalReason {
     TriviaInExtent,
     /// The source form is outside the supported spelling grammar.
     UnsupportedForm,
+    /// The function's written return or declarator cannot be rewritten as a trailing return.
+    TrailingReturnForm,
+    /// Moving the return text after the declarator-id cannot preserve its name bindings.
+    TrailingReturnLookup,
     /// The unit lacks reliable evidence of the edit position or its lookup.
     NoEvidence,
 }
@@ -399,6 +418,7 @@ fn check_row_spelling(
                 let ast = session.ast;
                 ast.decls.get(ast.strip_shadow(d)).name().kind() == DeclNameKind::Conversion
             })
+            && (session.cf.is_empty() || !written_builtin_conversion_type(session, row)?)
         {
             return check_namespace_spelling(session, id, replaced, target, rooted, true);
         }
@@ -415,7 +435,19 @@ fn check_row_spelling(
                     return Err(RequalReason::GccPortability);
                 }
             }
-            return check_namespace_spelling(session, class, replaced, target, rooted, true);
+            let member = (!session.cf.is_empty()
+                && matches!(row.role, RefRole::Redecl | RefRole::SpecTarget))
+            .then(|| session.ast.written_refs.declared(terminal))
+            .flatten()
+            .filter(|&d| is_member_declarator_kind(session.ast.decls.get(d).kind()));
+            return check_namespace_spelling_impl(
+                session,
+                class,
+                replaced,
+                target,
+                rooted,
+                NamespaceSpelling::Member { member, boundary: true },
+            );
         }
     }
     check_namespace_spelling(session, id, replaced, target, rooted, declarative)
@@ -429,7 +461,41 @@ fn check_namespace_spelling(
     rooted: bool,
     declarative: bool,
 ) -> Result<Vec<Symbol>, RequalReason> {
+    check_namespace_spelling_impl(
+        session,
+        id,
+        replaced,
+        target,
+        rooted,
+        NamespaceSpelling::Ordinary { declarative },
+    )
+}
+
+#[derive(Clone, Copy)]
+enum NamespaceSpelling {
+    Ordinary {
+        declarative: bool,
+    },
+    /// A surrounding syntax edit can supply its own root token boundary.
+    Member {
+        member: Option<DeclId>,
+        boundary: bool,
+    },
+}
+
+fn check_namespace_spelling_impl(
+    session: &RequalSession<'_, '_>,
+    id: WrittenRefId,
+    replaced: u8,
+    target: NsRef,
+    rooted: bool,
+    spelling: NamespaceSpelling,
+) -> Result<Vec<Symbol>, RequalReason> {
     use RequalReason as R;
+    let (declarative, member, check_boundary) = match spelling {
+        NamespaceSpelling::Ordinary { declarative } => (declarative, None, true),
+        NamespaceSpelling::Member { member, boundary } => (true, member, boundary),
+    };
     let refs = &session.ast.written_refs;
     let row = refs.slice(id.index()..id.index() + 1).first().ok_or(R::NoNameToken)?;
     let original = written_name(session, id, row)?;
@@ -440,12 +506,7 @@ fn check_namespace_spelling(
         return check_conversion_spelling(session, row, &original, replaced, target, rooted);
     }
     let (mut kind, needs_ownership) = lookup_kind(session.ast, id, row, declarative)?;
-    if session.ast.macro_state_at(original.terminal, original.start).is_none() {
-        return Err(R::NoEvidence);
-    }
-    if !declarative && (original.rooted || !original.qualifier.is_empty()) {
-        return Err(R::NotLeader);
-    }
+    check_namespace_token(session.ast, &original, declarative)?;
     let suffix = original.qualifier.get(usize::from(replaced)..).ok_or(R::UnsupportedForm)?;
     let lookup = session.edited_lookup()?;
     if row.role == RefRole::Type
@@ -465,50 +526,53 @@ fn check_namespace_spelling(
         return Err(reason);
     }
     let qualifier: Vec<_> = path.iter().chain(suffix).copied().collect();
-    let scopes = check_edit_site(session, id, row, &original, &qualifier, &path, rooted)?;
+    let scopes = check_edit_site_with_boundary(
+        session,
+        id,
+        row,
+        &original,
+        &qualifier,
+        &path,
+        rooted,
+        check_boundary,
+    )?;
     let name = original.name;
     let original_lookup = session.original_lookup()?;
     let expected = original_found_set(session, id, row, &original, (scopes.first, kind))?;
     if expected.is_empty() {
         return Err(R::QualifierUnstable);
     }
-    let ownership = needs_ownership
-        .then(|| {
-            let entity = row.entity.ok_or(R::DeclaratorId)?;
-            let spelling =
-                declarative_spelling(session.ast, id, row, unchanged, rooted, &qualifier);
-            Ok((entity, spelling))
-        })
-        .transpose()?;
+    let ownership = if needs_ownership {
+        let entity = row.entity.ok_or(R::DeclaratorId)?;
+        Some((entity, declarative_spelling(session.ast, id, row, unchanged, rooted, &qualifier)))
+    } else {
+        None
+    };
     let recorded_scope = scopes.is_only(row.enclosing.unwrap_or(session.ast.tu));
     for (i, enclosing) in scopes.iter().enumerate() {
         if !recorded_scope && (i == 0 || !original.rooted) {
-            let before = original_lookup
-                .lookup(original.start, enclosing, &original.qualifier, original.rooted, name, kind)
-                .map_err(|_| R::NoEvidence)?
-                .ok_or(R::QualifierUnstable)?;
-            if found_set(session.ast, original_lookup, kind, &before.found).as_ref()
-                != Some(&expected)
-            {
-                return Err(R::QualifierUnstable);
-            }
+            check_original_namespace_found(
+                session.ast,
+                original_lookup,
+                &original,
+                enclosing,
+                kind,
+                &expected,
+            )?;
         }
         if i != 0 && rooted {
             continue;
         }
-        let after = lookup
-            .lookup(original.start, enclosing, &qualifier, rooted, name, kind)
-            .map_err(|_| R::NoEvidence)?
-            .ok_or(R::QualifierUnstable)?;
-        check_target_namespace(
+        let after = lookup_edited_namespace(
             lookup,
             (original.start, enclosing),
-            &path,
-            suffix.is_empty(),
-            target,
+            &qualifier,
             rooted,
-            after.namespace,
-        )?;
+            (name, kind),
+            member,
+            (&path, suffix.is_empty(), target),
+        )
+        .map_err(|reason| member_lookup_refusal(session.ast, member, reason))?;
         if found_set(session.ast, lookup, kind, &after.found).as_ref() != Some(&expected) {
             return Err(R::QualifierUnstable);
         }
@@ -525,6 +589,87 @@ fn check_namespace_spelling(
         }
     }
     Ok(path)
+}
+
+fn member_lookup_refusal(ast: &Ast, member: Option<DeclId>, reason: RequalReason) -> RequalReason {
+    if reason == RequalReason::NoEvidence
+        && member
+            .and_then(|d| ast.member_spec_info(d))
+            .is_some_and(|(_, info)| info.kind == SpecKind::ExplicitSpecialization)
+    {
+        RequalReason::MemberSpecialization
+    } else {
+        reason
+    }
+}
+
+fn check_namespace_token(
+    ast: &Ast,
+    written: &WrittenName,
+    declarative: bool,
+) -> Result<(), RequalReason> {
+    if ast.macro_state_at(written.terminal, written.start).is_none() {
+        return Err(RequalReason::NoEvidence);
+    }
+    if !declarative && (written.rooted || !written.qualifier.is_empty()) {
+        return Err(RequalReason::NotLeader);
+    }
+    Ok(())
+}
+
+fn check_original_namespace_found(
+    ast: &Ast,
+    lookup: &NamespaceLookupAt<'_, '_>,
+    original: &WrittenName,
+    enclosing: DeclId,
+    kind: LookupKind,
+    expected: &[(DeclId, DeclId)],
+) -> Result<(), RequalReason> {
+    use RequalReason as R;
+    let before = lookup
+        .lookup(
+            original.start,
+            enclosing,
+            &original.qualifier,
+            original.rooted,
+            original.name,
+            kind,
+        )
+        .map_err(|_| R::NoEvidence)?
+        .ok_or(R::QualifierUnstable)?;
+    if found_set(ast, lookup, kind, &before.found).as_deref() != Some(expected) {
+        return Err(R::QualifierUnstable);
+    }
+    Ok(())
+}
+
+fn lookup_edited_namespace(
+    lookup: &NamespaceLookupAt<'_, '_>,
+    (at, enclosing): (Loc, DeclId),
+    qualifier: &[Symbol],
+    rooted: bool,
+    (name, kind): (DeclName, LookupKind),
+    member: Option<DeclId>,
+    (path, no_suffix, target): (&[Symbol], bool, NsRef),
+) -> Result<PositionedLookup, RequalReason> {
+    let after = match member {
+        Some(member) => {
+            lookup.lookup_member_declarator(member, at, enclosing, qualifier, rooted, name)
+        }
+        None => lookup.lookup(at, enclosing, qualifier, rooted, name, kind),
+    }
+    .map_err(|_| RequalReason::NoEvidence)?
+    .ok_or(RequalReason::QualifierUnstable)?;
+    check_target_namespace(
+        lookup,
+        (at, enclosing),
+        path,
+        no_suffix,
+        target,
+        rooted,
+        after.namespace,
+    )?;
+    Ok(after)
 }
 
 /// A member declarator keeps its class qualifier and every later component.
@@ -571,8 +716,14 @@ fn member_declarator_class(
         }
         class = parent;
     }
+    let at = refs.get(class).range.lo;
+    if !at.is_file() {
+        return Err(
+            written_macro(session, at).map_or(R::InsideMacroInvocation, R::QualifierIsMacro)
+        );
+    }
     if !session.cf.is_empty() {
-        check_member_class_placement(session, owner, refs.get(class).range.lo, friend)?;
+        check_member_class_placement(session, owner, at, friend)?;
     }
     Ok(Some(class))
 }
@@ -582,45 +733,71 @@ fn check_member_class_placement(
     owner: DeclId,
     at: Loc,
     friend: bool,
-) -> Result<(), RequalReason> {
+) -> Result<NsRef, RequalReason> {
     use RequalReason as R;
     let ast = session.ast;
-    if !friend {
-        let lookup = session.edited_lookup()?;
-        let lexical = lexical_opening(session, at)?;
-        let edited = lookup.edit_namespace(at, lexical).map_err(|_| R::NoEvidence)?;
-        let owner_ns = ast.enclosing_namespace_by_ctx(owner);
-        let owner_ns = lookup.namespace(NsRef::Real(owner_ns)).map_err(|_| R::NoEvidence)?;
-        let path =
-            |namespace| lookup.path(namespace).map_err(|_| R::NoEvidence)?.ok_or(R::NoEvidence);
-        if !path(owner_ns)?.starts_with(&path(edited)?) {
-            return Err(R::QualifierUnstable);
-        }
-    }
+    let lookup = session.edited_lookup()?;
+    let mut owner_ns = NsRef::Real(ast.enclosing_namespace_by_ctx(owner));
     let mut scope = Some(owner);
-    while let Some(ctx) = scope {
-        let record = ast.first(ctx);
+    while let Some(ctx) = scope.filter(|&d| ast.decls.record(d).is_some()) {
+        let rec = ast.first(ctx);
         let template = ast
             .described_template(ctx)
             .or_else(|| ast.spec_info(ctx).map(|(_, info)| info.template))
             .or_else(|| ast.partial_spec_info(ctx).map(|(_, info)| info.template))
             .map(|t| ast.first(t));
-        if session
-            .cf
-            .add
-            .iter()
-            .map(|&(_, d)| d)
-            .chain(session.cf.remove.iter().map(|&(_, d)| d))
-            .any(|d| {
-                let d = ast.first(d);
-                d == record || Some(d) == template
-            })
-        {
-            return Err(R::NoEvidence);
+        let matches = |d| {
+            let d = ast.first(d);
+            d == rec || Some(d) == template
+        };
+        if session.cf.add.iter().chain(session.cf.remove).any(|&(_, d)| matches(d)) {
+            if friend {
+                return Err(R::FriendMemberDeclarator);
+            }
+            let mut places = session.cf.add.iter().filter(|&&(_, d)| matches(d));
+            let &(to, moved) = places.next().ok_or(R::NoEvidence)?;
+            if !session.cf.remove.iter().any(|&(_, d)| matches(d)) {
+                return Err(R::NoEvidence);
+            }
+            if ast.redecls_of(moved).any(|d| !session.cf.remove.iter().any(|&(_, r)| r == d)) {
+                return Err(R::KeptClassRedeclaration);
+            }
+            let pattern = match ast.spec_info(ctx) {
+                None => ctx,
+                Some((_, s))
+                    if matches!(s.kind, SpecKind::Undeclared | SpecKind::ImplicitInstantiation)
+                        && s.from_args.is_none() =>
+                {
+                    ast.template_info(s.template)
+                        .and_then(|t| t.pattern)
+                        .ok_or(R::MemberSpecialization)?
+                }
+                Some(_) => return Err(R::MemberSpecialization),
+            };
+            let definition = ast.definition(pattern).ok_or(R::NoEvidence)?;
+            let extent = ast.decl_extent(definition).ok_or(R::NoEvidence)?;
+            owner_ns = lookup.namespace(to).map_err(|_| R::NoEvidence)?;
+            if places.any(|&(to, _)| lookup.namespace(to) != Ok(owner_ns)) {
+                return Err(R::NoEvidence);
+            }
+            let pasted = lookup.edit_site(extent.full.lo, definition).map_err(|_| R::NoEvidence)?;
+            if lookup.edit_namespace(extent.full.lo, definition).map_err(|_| R::NoEvidence)?
+                != owner_ns
+                || pasted != at && !is_before_in_tu(session.sm, pasted, at)
+            {
+                return Err(R::QualifierUnstable);
+            }
         }
         scope = ast.decls.get(ctx).ctx();
     }
-    Ok(())
+    if !friend {
+        let lexical = lexical_opening(session, at)?;
+        let edited = lookup.edit_namespace(at, lexical).map_err(|_| R::NoEvidence)?;
+        if !lookup.namespace_encloses(edited, owner_ns).map_err(|_| R::NoEvidence)? {
+            return Err(R::QualifierUnstable);
+        }
+    }
+    Ok(owner_ns)
 }
 
 /// Proves that the edit site, preprocessing context and lookup scopes
@@ -633,6 +810,20 @@ fn check_edit_site(
     qualifier: &[Symbol],
     path: &[Symbol],
     rooted: bool,
+) -> Result<ScopeSet, RequalReason> {
+    check_edit_site_with_boundary(session, id, row, original, qualifier, path, rooted, true)
+}
+
+#[expect(clippy::too_many_arguments, reason = "all inputs belong to this exact spelling check")]
+fn check_edit_site_with_boundary(
+    session: &RequalSession<'_, '_>,
+    id: WrittenRefId,
+    row: &WrittenRef,
+    original: &WrittenName,
+    qualifier: &[Symbol],
+    path: &[Symbol],
+    rooted: bool,
+    check_boundary: bool,
 ) -> Result<ScopeSet, RequalReason> {
     use RequalReason as R;
     let first = |parts: &[Symbol]| parts.first().copied().unwrap_or(original.terminal);
@@ -677,7 +868,7 @@ fn check_edit_site(
     {
         return Err(R::NoEvidence);
     }
-    if rooted != original.rooted {
+    if check_boundary && rooted != original.rooted {
         check_root_boundary(session, original.start, edit_at, rooted)?;
     }
     for &component in path {
@@ -710,7 +901,7 @@ fn check_conversion_spelling(
     // An edited namespace could change a name inside the retained type-id.
     // The class lookup alone proves stability only with the original namespace view.
     if !session.cf.is_empty() {
-        return Err(R::NoEvidence);
+        return Err(R::ConversionTypeLookup);
     }
     let ast = session.ast;
     let refs = &ast.written_refs;
@@ -728,6 +919,45 @@ fn check_conversion_spelling(
         return Err(R::NoEvidence);
     }
     check_row_spelling(session, class_ref, replaced, target, rooted, true)
+}
+
+fn written_builtin_conversion_type(
+    session: &RequalSession<'_, '_>,
+    row: &WrittenRef,
+) -> Result<bool, RequalReason> {
+    let ast = session.ast;
+    let tokens = lex_written_name(session, row.range, row.range.hi)?;
+    Ok(tokens.len() > 1
+        && tokens[1..].iter().all(|t| match t.kind {
+            TokKind::Identifier(word) => {
+                builtin_type_word(word.as_str(ast.symbols()))
+                    && ast.macro_state_at(word, t.span.lo) == Some(MacroState::Undefined)
+            }
+            TokKind::Punct(Punct::Star | Punct::Amp | Punct::AmpAmp) => true,
+            _ => false,
+        }))
+}
+
+fn builtin_type_word(word: &str) -> bool {
+    matches!(
+        word,
+        "void"
+            | "bool"
+            | "char"
+            | "char8_t"
+            | "char16_t"
+            | "char32_t"
+            | "wchar_t"
+            | "short"
+            | "int"
+            | "long"
+            | "signed"
+            | "unsigned"
+            | "float"
+            | "double"
+            | "const"
+            | "volatile"
+    )
 }
 
 fn is_deduction_guide_name(
@@ -1388,6 +1618,10 @@ fn written_macro(session: &RequalSession<'_, '_>, at: Loc) -> Option<Symbol> {
 
 fn is_function_name(kind: DeclKind) -> bool {
     kind.is_function() || kind == DeclKind::FunctionTemplate
+}
+
+fn is_member_declarator_kind(kind: DeclKind) -> bool {
+    is_function_name(kind) || kind == DeclKind::Var
 }
 
 fn can_unqualify_to_adl(
