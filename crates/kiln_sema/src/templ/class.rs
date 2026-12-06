@@ -611,14 +611,22 @@ impl Sema<'_, '_> {
         // `'Ptr<Ptr<T>>':'Ptr<T> *'`), so the cache is per written list.
         let sugared = self.clang_compat >= 22;
         let key = (tmpl, if sugared { conv.sugared } else { conv.canonical });
-        if !need_alias_key
+        // A dependent alias's cache is part of ordinary substitution.
+        // Re-running a cached expansion just to try for a missing key can
+        // change later deduction and the declarations left by substitution.
+        if (!need_alias_key || dependent_args)
             && !shadow
             && let Some(&u) = self.inst.alias_cache.get(&key)
         {
-            if let Some(facts) = self.written_memos.rhs.get(&key).cloned() {
-                self.replay_alias_written_memo(&facts, tmpl);
-            }
-            if has_alias_key && let (Some(parent), Some(d)) = (parent, deleg) {
+            let withheld_complete = self
+                .written_memos
+                .rhs
+                .get(&key)
+                .cloned()
+                .is_some_and(|facts| self.replay_alias_written_memo(&facts, tmpl));
+            if (has_alias_key || need_alias_key && !withheld_complete)
+                && let (Some(parent), Some(d)) = (parent, deleg)
+            {
                 self.key_scope_delegate_to(parent, d.kind, d.template, d.args, d.extra);
             }
             self.note_completed_alias_substitution(deleg, dependent_args);
@@ -629,11 +637,12 @@ impl Sema<'_, '_> {
         let mut args = Self::outer_levels(tmpl, depth);
         // clang 19 substitutes an alias with the canonical arguments: the
         // aliased type of `Ptr<I>` is `int *`, not `I *`.
-        let subst_args = if sugared { conv.sugared } else { self.alias_subst_args(conv.sugared) };
+        let unconverted_args =
+            if sugared { conv.sugared } else { self.alias_subst_args(conv.sugared) };
         let subst_args = if dependent {
-            self.convert_dependent_class_nttp_args(tmpl, subst_args, loc)
+            self.convert_dependent_class_nttp_args(tmpl, unconverted_args, loc)
         } else {
-            subst_args
+            unconverted_args
         };
         args.push(subst_args, tmpl, LevelMode::Substitute);
         if !self.push_inst_frame(FrameKind::AliasTemplate, pattern, tmpl, loc) {
@@ -734,27 +743,29 @@ impl Sema<'_, '_> {
         let cacheable = self.access_checks == checks
             && self.sfinae_errors() == trapped
             && self.ast.exprs.lambdas.len() == lambdas;
+        let mut withheld_complete = false;
         if let Some(k) = alias_key {
             if let Ok(u) = r
                 && self.key_scope_records(k)
             {
-                let root = if subst_args == conv.canonical {
+                let root = if dependent_args {
+                    // Replaying dependent arguments can substitute the same
+                    // requires-expression and change its declarations or
+                    // consult a different cache. Use the ordinary run's
+                    // canonical result for definition-time evidence.
+                    // A dependent class-value conversion can carry facts
+                    // outside the canonical argument profile. Keep the
+                    // bound rows marked when that conversion was needed.
+                    (subst_args == unconverted_args).then(|| self.ast.types.canonical(u))
+                } else if subst_args == conv.canonical {
                     Some(u)
                 } else {
                     self.replay_alias_key_root(|s| {
-                        let canonical = if dependent_args {
-                            s.convert_dependent_class_nttp_args(tmpl, conv.canonical, loc)
-                        } else {
-                            conv.canonical
-                        };
                         let _ = args.levels.pop();
-                        args.push(canonical, tmpl, LevelMode::Substitute);
+                        args.push(conv.canonical, tmpl, LevelMode::Substitute);
                         substitute(s, &args)
                     })
                 };
-                let root = root.filter(|&root| {
-                    !dependent_args || self.ast.types.canonical(root) == self.ast.types.canonical(u)
-                });
                 if let Some(root) = root {
                     self.replay_member_alias_type_rows(k, &pairs);
                     self.key_scope_set_root(k, &[kiln_ast::written_refs::RootSlot::ty(root)]);
@@ -762,9 +773,13 @@ impl Sema<'_, '_> {
                     self.key_scope_poison_missing_root(k);
                 }
             }
-            let _ = self.key_scope_close(k, r.is_ok());
+            (_, withheld_complete) = self.key_scope_close_with_omission(
+                k,
+                r.is_ok(),
+                kiln_ast::written_refs::SubstOutcome::Substituted,
+            );
         }
-        let facts = self.finish_alias_written_memo(memo);
+        let facts = self.finish_alias_written_memo(memo, withheld_complete);
         self.templ.dependent_subst_frame = saved_dep;
         let availability_checked =
             self.inst.stack.frames.last().is_some_and(|f| f.availability_checked);
@@ -784,6 +799,8 @@ impl Sema<'_, '_> {
             let _ = self.inst.alias_cache.insert(key, u);
             if let Some(facts) = facts {
                 self.written_memos.rhs.insert(key, facts);
+            } else {
+                self.written_memos.rhs.remove(&key);
             }
         }
         Ok(self.alias_spec_type(name, list, u, conv, dependent))

@@ -128,7 +128,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 262)
+u32 FORMAT_VERSION                      little-endian (now 263)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -269,6 +269,10 @@ and retain any resulting diagnostic.
 Version 262 (WP-4562) adds the transient array bounds checked against
 substituted non-type template parameter types. The bounds are also
 omitted from snapshots.
+
+Version 263 (WP-4658) carries a complete withholding decision in each
+alias memo that proved it. A restored alias can reuse that proof at a
+cache hit (spec/ast.md §18.14.1).
 
 ### SCHEMA_HASH and SHAPE_HASH
 

@@ -13,16 +13,16 @@
 33:25-33:31  nns  'Choice' -> Choice@24:23 in=Select@33:7
 33:52-33:57  type  'First' -> First@32:24 in=Select@33:7
 33:59-33:65  type  'Second' -> Second@32:37 in=Select@33:7
-33:45-33:51  template  'Select' -> (dependent) q=33:25 in=Select@33:7
+33:45-33:51  template  'Select' -> (dependent) q=33:25 in=Select@33:7 dep-lookup=type-member
 33:45-33:51  template  'Select' -> Choice<false>::Select@29:39 spec=Select@33:7
 33:45-33:51  template  'Select' -> Choice<false>::Select@29:39 key=alias:Select@33:7<false, type-parameter-0-0, int>
 34:45-34:46  type  'T' -> T@34:16 in=(anonymous)@34:52
 34:31-34:37  template  'Select' -> Select@33:7 in=(anonymous)@34:52
 38:58-38:59  nns  'R' -> R@38:25 in=Waiting@38:34
-38:61-38:65  type  'type' -> (dependent) q=38:58 in=Waiting@38:34
+38:61-38:65  type  'type' -> (dependent) q=38:58 in=Waiting@38:34 dep-lookup=type-member
 38:61-38:65  type  'type' -> Fixed::type@14:9 spec=Waiting@38:34
 38:76-38:77  nns  'T' -> T@38:16 in=Waiting@38:34
-38:79-38:92  type  'still_waiting' -> (dependent) q=38:76 in=Waiting@38:34
+38:79-38:92  type  'still_waiting' -> (dependent) q=38:76 in=Waiting@38:34 dep-lookup=type-member
 38:44-38:48  template  'Pair' -> Pair@37:31 in=Waiting@38:34
 40:11-40:12  type  'T' -> T@39:16 in=W::first@40:21
 40:14-40:19  type  'Fixed' -> Fixed@10:8 in=W::first@40:21
@@ -31,6 +31,6 @@
 41:14-41:19  type  'Fixed' -> Fixed@10:8 in=W::second@41:21
 41:3-41:10  template  'Waiting' -> Waiting@38:34 in=W::second@41:21
 keys  key=alias:A@17:34<type-parameter-0-0, Fixed> rows=1 unaccounted=0
-keys  key=alias:A@17:34<type-parameter-0-0, Fixed> root[0]=typename Fixed::type
+keys  key=alias:A@17:34<type-parameter-0-0, Fixed> root[0]=long
 keys  key=alias:Select@33:7<false, type-parameter-0-0, int> rows=1 unaccounted=0
-keys  key=alias:Select@33:7<false, type-parameter-0-0, int> root[0]=typename Choice<false>::template Select<type-parameter-0-0, int>
+keys  key=alias:Select@33:7<false, type-parameter-0-0, int> root[0]=long

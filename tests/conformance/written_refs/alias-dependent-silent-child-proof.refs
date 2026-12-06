@@ -1,15 +1,15 @@
 alias-dependent-silent-child.cpp:13:29-13:33  type  'True' -> True@alias-dependent-silent-child.cpp:9:8 in=Fixed::W@alias-dependent-silent-child.cpp:13:25
 alias-dependent-silent-child.cpp:18:46-18:47  nns  'B' -> B@alias-dependent-silent-child.cpp:18:25 in=Child@alias-dependent-silent-child.cpp:18:34
 alias-dependent-silent-child.cpp:18:60-18:61  type  'A' -> A@alias-dependent-silent-child.cpp:18:16 in=Child@alias-dependent-silent-child.cpp:18:34
-alias-dependent-silent-child.cpp:18:58-18:59  nns  'W' -> (dependent) q=alias-dependent-silent-child.cpp:18:46 in=Child@alias-dependent-silent-child.cpp:18:34
-alias-dependent-silent-child.cpp:18:64-18:69  expr  'value' -> (dependent) q=alias-dependent-silent-child.cpp:18:58 in=Child@alias-dependent-silent-child.cpp:18:34
+alias-dependent-silent-child.cpp:18:58-18:59  nns  'W' -> (dependent) q=alias-dependent-silent-child.cpp:18:46 in=Child@alias-dependent-silent-child.cpp:18:34 dep-lookup=type-member
+alias-dependent-silent-child.cpp:18:64-18:69  expr  'value' -> (dependent) q=alias-dependent-silent-child.cpp:18:58 in=Child@alias-dependent-silent-child.cpp:18:34 dep-lookup=type-member
 alias-dependent-silent-child.cpp:18:42-18:45  template  'Box' -> Box@alias-dependent-silent-child.cpp:8:22 in=Child@alias-dependent-silent-child.cpp:18:34
 alias-dependent-silent-child.cpp:19:49-19:50  type  'A' -> A@alias-dependent-silent-child.cpp:19:16 in=Parent@alias-dependent-silent-child.cpp:19:34
 alias-dependent-silent-child.cpp:19:61-19:62  nns  'B' -> B@alias-dependent-silent-child.cpp:19:25 in=Parent@alias-dependent-silent-child.cpp:19:34
-alias-dependent-silent-child.cpp:19:64-19:68  type  'type' -> (dependent) q=alias-dependent-silent-child.cpp:19:61 in=Parent@alias-dependent-silent-child.cpp:19:34
+alias-dependent-silent-child.cpp:19:64-19:68  type  'type' -> (dependent) q=alias-dependent-silent-child.cpp:19:61 in=Parent@alias-dependent-silent-child.cpp:19:34 dep-lookup=type-member
 alias-dependent-silent-child.cpp:19:43-19:48  template  'Child' -> Child@alias-dependent-silent-child.cpp:18:34 in=Parent@alias-dependent-silent-child.cpp:19:34
 alias-dependent-silent-child.cpp:20:64-20:65  nns  'B' -> B@alias-dependent-silent-child.cpp:20:25 in=Parent2@alias-dependent-silent-child.cpp:20:34
-alias-dependent-silent-child.cpp:20:67-20:71  type  'type' -> (dependent) q=alias-dependent-silent-child.cpp:20:64 in=Parent2@alias-dependent-silent-child.cpp:20:34
+alias-dependent-silent-child.cpp:20:67-20:71  type  'type' -> (dependent) q=alias-dependent-silent-child.cpp:20:64 in=Parent2@alias-dependent-silent-child.cpp:20:34 dep-lookup=type-member
 alias-dependent-silent-child.cpp:20:67-20:71  type  'type' -> Fixed::type@alias-dependent-silent-child.cpp:11:9 spec=Parent2@alias-dependent-silent-child.cpp:20:34
 alias-dependent-silent-child.cpp:20:44-20:47  template  'Box' -> Box@alias-dependent-silent-child.cpp:8:22 in=Parent2@alias-dependent-silent-child.cpp:20:34
 alias-dependent-silent-child.cpp:20:84-20:85  type  'A' -> A@alias-dependent-silent-child.cpp:20:16 in=(anonymous)@alias-dependent-silent-child.cpp:20:89

@@ -10221,12 +10221,17 @@ region proof.
 A non-trivial alias substitution with dependent canonical arguments
 opens an `Alias` scope if the template name is settled and no argument
 names a template-template parameter, including inside a pack. It commits
-only when its canonical root agrees with the ordinary substitution, its
-completeness account is zero, no buffered row is `SUBST_DEPENDENT`, and
-it records a qualifying binding or a delegation to a committed key. A
-dependent alias contributes a delegation to its caller when it commits
-or its account is incomplete. A withheld run can omit that edge only
-when every entry in its region is accounted for. The verifier repeats
+only when its completeness account is zero, no buffered row is
+`SUBST_DEPENDENT`, and it records a qualifying binding or a delegation
+to a committed key. Its root uses the ordinary substitution's canonical
+result (§18.14.10). A run that converts a dependent class-value argument
+keeps its ordinary-row marks without a key. A dependent alias contributes
+a delegation to its caller when it commits or its account is incomplete.
+A withheld run can omit that edge only
+when every entry in its region is accounted for. A cached result reuses
+the type and replays its written rows and any complete withholding
+decision. Without that decision, a committed key or a region proof of
+triviality, the caller retains a delegation. The verifier repeats
 recording when dependent arguments match a committed alias identity.
 An uncovered binding on the repeat keeps its ordinary-row mark.
 Bound ordinary rows of a completed run without a key retain or receive
@@ -10846,9 +10851,11 @@ a valid declaration, reachable from the root. A root is built from the
 canonical deduced arguments, so it holds nothing of how any use spelled
 its arguments; it keeps the partial specialization's own sugar (an alias
 template-id with its written arguments, a `decltype` with its operand).
-An alias root likewise keeps types and expressions written in the alias's
-type-id. The ordinary alias specialization retains the argument sugar of
-its compatibility mode.
+A concrete alias root likewise keeps types and expressions written in
+the alias's type-id. A definition-time alias root takes the canonical
+type of the ordinary result. Producing that root does not re-substitute
+dependent arguments such as a requires-expression. The ordinary alias
+specialization retains the argument sugar of its compatibility mode.
 The root of a key is that of its first completed run (§18.14.3).
 
 #### 18.14.11 Completeness account (WP-4245)

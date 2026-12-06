@@ -514,6 +514,17 @@ impl Sema<'_, '_> {
         ok: bool,
         outcome: SubstOutcome,
     ) -> Option<SubstKeyId> {
+        self.key_scope_close_with_omission(id, ok, outcome).0
+    }
+
+    /// Also returns whether a complete account justifies omitting a
+    /// withheld key from its caller's delegations.
+    pub(crate) fn key_scope_close_with_omission(
+        &mut self,
+        id: KeyScopeId,
+        ok: bool,
+        outcome: SubstOutcome,
+    ) -> (Option<SubstKeyId>, bool) {
         let index = id.0 as usize;
         debug_assert_eq!(
             index + 1,
@@ -525,7 +536,7 @@ impl Sema<'_, '_> {
             let inner = KeyScopeId((self.key_scopes.scopes.len() - 1) as u32);
             let _ = self.key_scope_close_as(inner, false, SubstOutcome::Substituted);
         }
-        let mut s = self.key_scopes.scopes.pop()?;
+        let Some(mut s) = self.key_scopes.scopes.pop() else { return (None, false) };
         if let Some(f) = self.inst.stack.frames.get_mut(s.frame as usize)
             && f.key_scope == id.0 + 1
         {
@@ -553,7 +564,7 @@ impl Sema<'_, '_> {
         self.key_scopes.event_pool.push(std::mem::take(&mut s.events));
         self.key_scopes.deleg_pool.push(std::mem::take(&mut s.delegations));
         self.key_scopes.pending_pool.push(std::mem::take(&mut s.pending_exprs));
-        key
+        (key, omit_parent_edge)
     }
 
     /// Resolving a name records its binding. Getting the result used by

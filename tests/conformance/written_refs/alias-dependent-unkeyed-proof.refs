@@ -1,5 +1,5 @@
 11:47-11:48  nns  'R' -> R@11:25 in=A@11:34
-11:50-11:54  type  'type' -> (dependent) q=11:47 in=A@11:34
+11:50-11:54  type  'type' -> (dependent) q=11:47 in=A@11:34 dep-lookup=type-member
 11:50-11:54  type  'type' -> Fixed::type@10:22 spec=A@11:34
 11:50-11:54  type  'type' -> Fixed::type@10:22 key=alias:A@11:34<type-parameter-0-0, Fixed>
 13:5-13:6  type  'U' -> U@12:16 in=S::x@13:15
@@ -14,13 +14,13 @@
 23:25-23:31  nns  'Choice' -> Choice@18:23 in=Select@23:7
 23:52-23:57  type  'First' -> First@22:24 in=Select@23:7
 23:59-23:65  type  'Second' -> Second@22:37 in=Select@23:7
-23:45-23:51  template  'Select' -> (dependent) q=23:25 in=Select@23:7
+23:45-23:51  template  'Select' -> (dependent) q=23:25 in=Select@23:7 dep-lookup=type-member
 23:45-23:51  template  'Select' -> Choice<false>::Select@20:39 spec=Select@23:7
 23:45-23:51  template  'Select' -> Choice<false>::Select@20:39 key=alias:Select@23:7<false, type-parameter-0-0, int>
 24:45-24:46  type  'T' -> T@24:16 in=(anonymous)@24:52
 24:31-24:37  template  'Select' -> Select@23:7 in=(anonymous)@24:52
 25:24-25:30  redecl  'choose' -> choose@24:24 in=choose@25:24
 keys  key=alias:A@11:34<type-parameter-0-0, Fixed> rows=1 unaccounted=0
-keys  key=alias:A@11:34<type-parameter-0-0, Fixed> root[0]=typename Fixed::type
+keys  key=alias:A@11:34<type-parameter-0-0, Fixed> root[0]=int
 keys  key=alias:Select@23:7<false, type-parameter-0-0, int> rows=1 unaccounted=0
-keys  key=alias:Select@23:7<false, type-parameter-0-0, int> root[0]=typename Choice<false>::template Select<type-parameter-0-0, int>
+keys  key=alias:Select@23:7<false, type-parameter-0-0, int> root[0]=int

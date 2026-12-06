@@ -1,6 +1,6 @@
 7:40-7:41  expr  'I' -> I@7:14 in=A@7:32
 7:48-7:49  nns  'L' -> L@7:23 in=A@7:32
-7:51-7:55  expr  'size' -> (dependent) q=7:48 in=A@7:32
+7:51-7:55  expr  'size' -> (dependent) q=7:48 in=A@7:32 dep-lookup=type-member
 7:51-7:55  expr  'size' -> List::size@6:36 spec=A@7:32
 7:51-7:55  expr  'size' -> List::size@6:36 key=alias:A@7:32<(int)value-parameter-0-0, List>
 7:46-7:47  operator  '+' -> (dependent) in=A@7:32 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
