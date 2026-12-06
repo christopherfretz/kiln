@@ -69,3 +69,10 @@ LAMBDAS
 UNNAMED
 using UnnamedA = TypeKey<decltype(unnamed_a)>;
 using UnnamedB = TypeKey<decltype(unnamed_b)>;
+
+#line 10 "repeated.h"
+struct {} mapped_a;
+#line 10 "repeated.h"
+struct {} mapped_b;
+using MappedA = TypeKey<decltype(mapped_a)>;
+using MappedB = TypeKey<decltype(mapped_b)>;

@@ -10455,7 +10455,7 @@ of its spelling. Resolved names include
 their semantic scope, with the declaration position for a function.
 Non-type arguments display their canonical types, and an argument pack
 displays as `pack<...>...`. Unnamed classes and closures carry their
-source position, including the replacement and invocation sites of
+physical source position, including the replacement and invocation sites of
 their macro expansion. A closure also carries its owner and numbered
 instance when present. Enclosing template specializations include their
 canonical arguments. A friend uses its written friend declaration as a

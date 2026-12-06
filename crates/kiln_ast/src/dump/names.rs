@@ -307,8 +307,8 @@ impl<'a> AstNames<'a> {
             // of which class the unit instantiated first.
             let loc = ast.decls.get(r).loc();
             let position = self.sources.and_then(|sm| {
-                let p = sm.presumed_line_col(loc)?;
-                Some((p.file_name, p.line, p.col))
+                let p = sm.line_col(loc)?;
+                Some((sm.file_name(p.file), p.line, p.col))
             });
             if declaration.as_ref().is_none_or(|&(_, p)| position < p) {
                 declaration = Some((r, position));
@@ -1193,7 +1193,18 @@ impl<'a> AstNames<'a> {
         } else {
             out.push_str("unnamed enum");
         }
-        if let Some(sm) = self.sources
+        if self.subst_key_args {
+            if let Some(sm) = self.sources {
+                self.write_key_location(sm.expansion_loc(n.loc()), " at ", out);
+            }
+            self.write_key_macro_path(n.loc(), out);
+            if let Some(lambda) = self.ast.closure_lambda(d) {
+                let number = self.ast.exprs.lambdas.get(lambda).mangling.number;
+                if number > 0 {
+                    let _ = write!(out, " #{number}");
+                }
+            }
+        } else if let Some(sm) = self.sources
             && let Some(p) = sm.presumed_line_col(n.loc())
         {
             if let Some(obs) = self.pos_observer {
@@ -1214,15 +1225,6 @@ impl<'a> AstNames<'a> {
                     .unwrap_or_else(|| p.file_name.to_string())
             };
             let _ = write!(out, " at {}:{}:{}", file, p.line, p.col);
-        }
-        if self.subst_key_args {
-            self.write_key_macro_path(n.loc(), out);
-            if let Some(lambda) = self.ast.closure_lambda(d) {
-                let number = self.ast.exprs.lambdas.get(lambda).mangling.number;
-                if number > 0 {
-                    let _ = write!(out, " #{number}");
-                }
-            }
         }
         out.push(')');
     }
@@ -1251,8 +1253,7 @@ impl<'a> AstNames<'a> {
     fn write_key_macro_path(&self, mut loc: Loc, out: &mut String) {
         let Some(sm) = self.sources else { return };
         let mut prefix = " via ";
-        for _ in 0..MAX_DEPTH {
-            let Some(info) = sm.expansion_info(loc) else { break };
+        while let Some(info) = sm.expansion_info(loc) {
             self.write_key_location(loc, prefix, out);
             loc = info.expansion.lo;
             prefix = "/";
