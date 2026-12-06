@@ -2712,8 +2712,39 @@ retains every token of the operator-function-id. For a conversion
 redeclaration, the query can replace only the namespace components before
 the class. It proves that the retained class name still denotes the same
 class and keeps its member lookup and conversion-type-id. A conversion
-with an edited namespace view gives `NoEvidence` because the view may
+with an edited namespace view gives `ConversionTypeLookup` because the view may
 change lookup inside the retained type-id (WP-4645).
+
+For a kept out-of-line member definition whose enclosing class moves,
+the class definition must be pasted before the member declarator, in a
+namespace the declarator's lexical namespace encloses. Lookup at that
+exact declarator must still find the same first class component. The
+same proof applies when a class template or an enclosing class carries
+the member. Only this owner's out-of-line declarations are treated as
+separately editable. Ordinary namespace lookups still refuse a class
+move that leaves an out-of-line declaration.
+
+`respell_member_declarator_admissible` checks one requested form of an
+out-of-line member declarator. Each result carries the namespace
+components and the affected source locations, or a reason for refusing
+the form. Unrooted qualification uses the ordinary replacement query
+for any declarator shape. Its lookup starts in the declarator's lexical
+context and can be shadowed by an enclosing namespace or a using-directive.
+A parenthesized rooted declarator-id such as `R (::ns::X::f)(...)` or
+`R (::ns::X::count) = 7` requires supported syntax and a safe macro
+boundary. A rooted declarator-id and trailing return
+`auto ::ns::X::f(...) -> R` also requires the same return-type binding
+after re-entering the class and its namespace. A class member, parameter,
+or destination-namespace name can change that binding.
+The caller writes the leading `::` for the rooted forms.
+
+The exact class lookup treats an owner's explicit member specializations
+as separately editable when the class comes from the moved primary.
+A kept class redeclaration, class specialization, or explicit instantiation
+still blocks the class move. Member friend declarations require separate
+evidence.
+The caller checks other names in the retained signature and body
+independently (WP-4671).
 
 For a class-head name, request an unrooted spelling so the query checks
 that spelling in its written context. Clang 19 and 22 accept
@@ -8924,6 +8955,14 @@ each visible to a client through public `Ast` and `WrittenRefs` APIs:
   still-dependent node rebuilt inside an instantiation (such as a
   generic lambda's body) becomes a further pattern node of the same
   entry (§18.9.4) and obeys the invariant.
+- **Built-in unary operator on an arithmetic template parameter.** A
+  partial substitution can rebuild a built-in operation such as
+  `!Self` with a type-dependent `SubstNonTypeTemplateParmExpr` operand
+  when `Self` has a fixed arithmetic type and a dependent argument.
+  This unwritten copy can carry a candidate set. Its original operator
+  is built-in and has no `operator` entry. Clients can identify the
+  copy by matching the operator kind and location and the substituted
+  operand's parameter and location to the original `DeclRefExpr`.
 - **Constraint normalization spine (`&&` / `||`, WP-3775).** Every `&&`
   and `||` on a constraint's normalization spine ([temp.constr.normal]/1:
   the normal form of `(E)` is that of `E`, of `E1 || E2` a disjunction,
@@ -10090,12 +10129,14 @@ The keyed table preserves the resolutions, row identities and dump lines
 of `specs()`. With keys on, `SpecRef::was_unkeyed(kind)` marks an
 alias, default-argument, constraint or non-type template parameter type
 row recorded at least once without an owning key scope (WP-4480).
-`SpecUnkeyedKind` names the four marks. The alias mark only applies to
-concrete arguments. Deduplication preserves the union of marks. When a
-provisional template key is replaced by a concrete specialization, the
-mark is removed.
+`SpecUnkeyedKind` names the four marks. The alias mark includes bound
+rows of dependent expansions. Deduplication preserves the union of
+marks. When a provisional template key is replaced by a concrete
+specialization, the mark is removed.
 A reader may use a mark as conservative evidence
 that the keyed table does not cover all occurrences of that row.
+A `DefaultArg` mark is a unit-level refusal for comparisons that require
+complete binding evidence.
 Completed alias substitutions, concrete defaults of class, variable and
 alias templates, and concrete satisfaction checks are covered by their
 own keys (WP-4479, WP-4481, WP-4483). A repeated substitution reuses the
@@ -10192,6 +10233,14 @@ keep their specialization rows under §18.9.2. Existing key-to-key
 delegation handling still applies (WP-4465). The differential verifier
 checks successful concrete substitutions against their keys or the
 trivial region proof.
+
+An owning class, variable or alias template also opens a `DefaultArg`
+scope when its default is substituted with dependent prior arguments.
+A template-template parameter as the named template or as a prior
+argument excludes this definition-time key. The key retains the same
+identity fields and stores the canonical dependent prior arguments.
+It describes the substitution at that use. A later concrete
+substitution records its own key from the written default.
 
 For `Satisfaction`, a completed non-trivial check of a concept or a
 declaration's associated constraints records a key whether checked
@@ -10358,8 +10407,25 @@ substitution in progress, each with a private row buffer
   the outcome is known. The buffer is committed as the key's run, also
   when empty, when the substitution completed, the scope records, it is
   not poisoned and no error was diagnosed since the open; otherwise the
-  buffer is dropped and nothing is written to the table. A committed
-  identity is never recorded again: later runs open `Skip`.
+  buffer is dropped. A scope with dependent prior arguments withholds
+  its key if any buffered row is `SUBST_DEPENDENT` or if any region
+  entry is silent. Withheld runs have their own parse-local count.
+  The calling key delegates to a dependent child default after the child
+  closes. It omits the edge only when the child withholds because it has
+  `SUBST_DEPENDENT` rows and its completeness account is zero. A failed
+  child or a child with an incomplete account keeps the edge.
+  When a default substitution completes without committing, every
+  template-keyed ordinary row that bound under the scope retains or
+  receives the `DefaultArg` mark. Skipping key creation for a
+  template-template parameter leaves the mark on its bound rows.
+  The same re-marking applies to concrete scopes that complete and
+  discard their rows. A committed identity is kept once: later runs
+  open `Skip`. Equal canonical prior arguments can yield different
+  bindings in a repeated dependent default, for example when
+  point-of-use ADL finds a better candidate. The verifier shadows
+  these runs and compares their buffered bindings against the committed
+  rows. In either mode, a bound ordinary row that the committed key
+  does not cover receives the `DefaultArg` mark.
 - **Suspended** (`key_scope_suspend`/`resume`): a check run inside a
   substitution that is not part of it records into no scope. A
   suspension is a depth: it silences the scopes open when it began (the
@@ -10536,8 +10602,31 @@ key=alias:A@2:26<n::S>
 
 `-> (dependent)` for a `SUBST_DEPENDENT` row, ` unsatisfied` after a row
 of an `Unsatisfied` key and a trailing ` expanded` for `SUBST_EXPANDED`.
-Arguments print canonical, as §18.9.5's. Every key prints, after the
-entries, in the `keys` block: one line
+Key headers print canonical arguments, including defaulted class
+template arguments. A default argument key uses the declaration that
+writes the default as its source anchor. Other template keys use the
+definition when available and choose a declaration by physical source
+position otherwise. A partial-specialization scope includes both its
+argument pattern and definition position. Template and function
+parameters display their depth and index, including references within
+expression arguments. A contract result uses the same name regardless
+of its spelling. Resolved names include their semantic scope. Function
+names include canonical parameter types and cv- and ref-qualifiers.
+A function template also includes its pattern's return type, template
+head and associated requires-clauses, and a specialization includes
+its converted arguments.
+Non-type arguments display their canonical types, and an argument pack
+displays as `pack<...>...`. An unnamed tag identifies its first
+declarator or enumerator when available. A closure identifies its owner
+and numbered instance. An owner distinguishes repeated declarations in
+the same scope by their ordinal. When the owner does not identify the
+type, the header uses the written-reference position format, including
+macro locations when applicable. Numbers for closures in default
+arguments follow instantiation order. Enclosing template specializations
+include their canonical arguments. A friend defined in a class carries the
+defining class, including its canonical arguments in a specialization. The verifier checks that the printed headers of committed
+keys are unique. Every key prints, after the entries,
+in the `keys` block: one line
 `keys  key=<...> rows=<n> unaccounted=<k>[ foreign=<f>]` (with
 `unaccounted=?` when `unaccounted()` is `None`, `foreign=<f>` only when
 non-zero, and ` unsatisfied` for an `Unsatisfied` key), then one line per
@@ -10606,6 +10695,11 @@ unchanged. A partial-specialization match with no ordinary row owner may
 replace its `SpecMiss` with a keyed row for the same resolution or a miss
 on its `PartialMatch` key (§18.14.11). A lookup with an ordinary row
 owner retains its `SpecMiss` even if a substitution key counts it.
+
+With keys enabled, a bound row owned by a dependent alias expansion
+carries the `Alias` mark when the expansion has no key (WP-4658). A
+written name that already binds in the alias definition keeps its
+ordinary definition row.
 
 **WP-4255 and WP-4256** (both keep `specs()` identical with keys on and
 keys off):
@@ -10896,8 +10990,9 @@ Over-reporting is acceptable; under-reporting is a defect.
     when the cache reuses the answer.
     Non-trivial alias substitutions commit their own key (§18.14.1), which also
     satisfies any parent delegation.
-    A non-trivial dependent default commits a `SubstKind::DefaultArg`
-    key after successful substitution and argument checking (§18.14.1).
+    A non-trivial dependent default can commit a `SubstKind::DefaultArg`
+    key after successful substitution and argument checking
+    (§18.14.1, §18.14.3).
     An active parent key records its delegation to that default.
     Inherited defaults and instantiated member-template defaults account
     for the original parameter that wrote the default.
@@ -10955,7 +11050,9 @@ counted per kind, `subst_not_completed(kind)` and the memory row
 `written_refs.subst.not_completed` (count: the sum; no bytes). It counts
 runs, not identities; it is this parse's own and is not carried. A match
 rejected before any substitution (the shape prefilter or deduction) is
-not counted.
+not counted. Completed dependent defaults withheld by §18.14.3 instead
+increment `subst_withheld_defaults()` and the memory report's
+`written_refs.subst.withheld_defaults` count. That count is parse-local.
 
 ### 18.15 Token-less selections (WP-3706)
 
@@ -11488,12 +11585,15 @@ table holds `found`. The rules:
 - **Scope ([namespace.udir]/2, [basic.lookup.unqual]/3).** `scope` is the
   nearest namespace (or the translation unit) enclosing both the
   nominated namespace holding `found` and the namespace that stands for
-  the first directive's scope (that namespace, or the innermost
-  namespace enclosing a block scope): for a chain, the first directive's
-  scope counts, not the scopes of the later directives (a directive
-  reached transitively is active in the scope of the first). A path
-  counts only when the namespace scope where lookup stopped encloses its
-  `scope`; one whose names appear farther out was never searched.
+  the first directive's scope. For a block-scope directive, that is the
+  innermost namespace lexically enclosing the directive, including in an
+  out-of-line definition whose body also searches its semantic namespace.
+  A lambda in the declarator or initializer of a qualified namespace
+  member uses the qualifier as its innermost namespace.
+  For a chain, a directive reached transitively is active in the scope of
+  the first directive. A path counts only when the namespace scope where
+  lookup stopped encloses its `scope`. A path whose names appear farther
+  out was never searched.
 - **Order.** Routes without directives come first, in lookup order;
   then the directive routes, sorted by their paths compared directive by
   directive in declaration order (the order the directives were

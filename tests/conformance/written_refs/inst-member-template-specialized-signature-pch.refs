@@ -40,15 +40,15 @@ member-specialized-signature.h:12:30-12:39  template  'Signature' -> Signature@m
 member-specialized-signature.h:16:41-16:42  nns  'U' -> U@member-specialized-signature.h:15:18 in=Member::constrained@member-specialized-signature.h:15:33
 member-specialized-signature.h:16:44-16:45  type  'Z' -> (dependent) q=member-specialized-signature.h:16:41 in=Member::constrained@member-specialized-signature.h:15:33 dep-lookup=type-member
 member-specialized-signature.h:16:44-16:45  type  'Z' -> In2::Z@member-specialized-signature.h:5:20 spec=Member<Input>::constrained@member-specialized-signature.h:15:33
-member-specialized-signature.h:16:44-16:45  type  'Z' -> In2::Z@member-specialized-signature.h:5:20 key=sat:Member<Input>::constrained@member-specialized-signature.h:15:33<In2>
+member-specialized-signature.h:16:44-16:45  type  'Z' -> In2::Z@member-specialized-signature.h:5:20 key=sat:Member<Input>::constrained@member-specialized-signature.h:34:21<In2>
 member-specialized-signature.h:16:56-16:57  nns  'U' -> U@member-specialized-signature.h:15:18 in=Member::constrained@member-specialized-signature.h:15:33
 member-specialized-signature.h:16:59-16:60  type  'Z' -> (dependent) q=member-specialized-signature.h:16:56 in=Member::constrained@member-specialized-signature.h:15:33 dep-lookup=type-member
 member-specialized-signature.h:16:59-16:60  type  'Z' -> In2::Z@member-specialized-signature.h:5:20 spec=Member<Input>::constrained@member-specialized-signature.h:15:33
-member-specialized-signature.h:16:59-16:60  type  'Z' -> In2::Z@member-specialized-signature.h:5:20 key=sat:Member<Input>::constrained@member-specialized-signature.h:15:33<In2>
+member-specialized-signature.h:16:59-16:60  type  'Z' -> In2::Z@member-specialized-signature.h:5:20 key=sat:Member<Input>::constrained@member-specialized-signature.h:34:21<In2>
 member-specialized-signature.h:16:71-16:72  nns  'U' -> U@member-specialized-signature.h:15:18 in=Member::constrained@member-specialized-signature.h:15:33
 member-specialized-signature.h:16:74-16:75  type  'Z' -> (dependent) q=member-specialized-signature.h:16:71 in=Member::constrained@member-specialized-signature.h:15:33 dep-lookup=type-member
 member-specialized-signature.h:16:74-16:75  type  'Z' -> In2::Z@member-specialized-signature.h:5:20 spec=Member<Input>::constrained@member-specialized-signature.h:15:33
-member-specialized-signature.h:16:74-16:75  type  'Z' -> In2::Z@member-specialized-signature.h:5:20 key=sat:Member<Input>::constrained@member-specialized-signature.h:15:33<In2>
+member-specialized-signature.h:16:74-16:75  type  'Z' -> In2::Z@member-specialized-signature.h:5:20 key=sat:Member<Input>::constrained@member-specialized-signature.h:34:21<In2>
 member-specialized-signature.h:16:22-16:31  template  'Signature' -> Signature@member-specialized-signature.h:3:44 in=Member::constrained@member-specialized-signature.h:15:33
 member-specialized-signature.h:14:40-14:41  nns  'U' -> U@member-specialized-signature.h:13:18 in=Member::exception@member-specialized-signature.h:13:33
 member-specialized-signature.h:14:43-14:44  type  'Z' -> (dependent) q=member-specialized-signature.h:14:40 in=Member::exception@member-specialized-signature.h:13:33 dep-lookup=type-member
@@ -240,8 +240,8 @@ member-specialized-signature.h:51:25-51:31  redecl  'params' -> Packed<int, long
 19:30-19:42  expr  'with_default' -> Member<Input>::with_default<In2>@member-specialized-signature.h:37:30 found=Member<Input>::with_default@member-specialized-signature.h:37:30 q=19:15 in=static_assert@19:1
 19:70-19:73  type  'In2' -> In2@member-specialized-signature.h:5:8 in=static_assert@19:1
 19:60-19:69  template  'Signature' -> Signature@member-specialized-signature.h:3:44 in=static_assert@19:1
-keys  key=sat:Member<Input>::constrained@member-specialized-signature.h:15:33<In2> rows=3 unaccounted=?
-keys  key=sat:Member<Input>::constrained@member-specialized-signature.h:15:33<In2> root[0]=sizeof(Signature<typename In2::Z, typename In2::Z, typename In2::Z>) > 0
+keys  key=sat:Member<Input>::constrained@member-specialized-signature.h:34:21<In2> rows=3 unaccounted=?
+keys  key=sat:Member<Input>::constrained@member-specialized-signature.h:34:21<In2> root[0]=sizeof(Signature<typename In2::Z, typename In2::Z, typename In2::Z>) > 0
 token-less  10:34  builtin-conversion -> (builtin) in=use@9:6 how=builtin
 token-less  15:37  builtin-conversion -> (builtin) in=use@9:6 how=builtin
 token-less  17:42  conversion-function -> Member<Input>::operator Signature<In2, short, short><In2>@member-specialized-signature.h:29:16 found=Member<Input>::operator Signature<type-parameter-0-0, typename type-parameter-0-0::Z, typename type-parameter-0-0::Z>@member-specialized-signature.h:12:21 in=converted@17:30 how=member

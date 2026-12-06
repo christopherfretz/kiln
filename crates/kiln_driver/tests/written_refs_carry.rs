@@ -59,6 +59,56 @@ fn kiln(dir: &Path, args: &[&str]) -> Out {
     }
 }
 
+#[test]
+fn substitution_keys_use_the_same_header_identity_across_working_directories() {
+    let d = scratch("written-ref-key-header-path");
+    let include = d.join("inc");
+    let other = d.join("other");
+    std::fs::create_dir(&include).unwrap();
+    std::fs::create_dir(&other).unwrap();
+    std::fs::copy(corpus().join("Inputs/subst-key-r6/inc/key-r6.h"), include.join("key-r6.h"))
+        .unwrap();
+    let source = "#include <key-r6.h>\n";
+    std::fs::write(d.join("first.cpp"), source).unwrap();
+    std::fs::write(other.join("second.cpp"), source).unwrap();
+
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let headers = |cwd: &Path, search_dir: &str, input: &str| {
+            let out = kiln(
+                cwd,
+                &[
+                    "-std=c++20",
+                    compat,
+                    "-fsyntax-only",
+                    "-fkiln-written-ref-keys",
+                    "-fkiln-dump-written-refs",
+                    "-I",
+                    search_dir,
+                    input,
+                ],
+            );
+            assert_eq!(out.code, 0, "{}", out.stderr);
+            let headers: Vec<_> = out
+                .stdout
+                .lines()
+                .filter(|line| {
+                    line.starts_with("keys  key=default:") && line.ends_with("rows=1 unaccounted=0")
+                })
+                .map(str::to_owned)
+                .collect();
+            assert_eq!(headers.len(), 2, "{}", out.stdout);
+            assert!(
+                headers.iter().any(|line| line.contains("enumerator") || line.contains("object"))
+            );
+            assert!(headers.iter().any(|line| line.contains("lambda_owner")));
+            headers
+        };
+        let relative = headers(&d, "./inc", "first.cpp");
+        let absolute = headers(&other, include.to_str().unwrap(), "second.cpp");
+        assert_eq!(relative, absolute);
+    }
+}
+
 /// The public key spellings stay distinct across libstdc++'s written
 /// forward declaration and definition of `basic_string` ([temp.param]/12).
 #[cfg(target_os = "linux")]
@@ -115,20 +165,15 @@ fn libstdcxx_basic_string_has_unique_substitution_keys() {
                 }
                 let owner = fe.ast.decls.get(row.spec);
                 let name = owner.name().as_ident().map(|n| n.as_str(fe.ast.symbols()));
-                // These class defaults are substituted while their prior
-                // arguments are still dependent (libstdc++ type_traits).
-                match (owner.kind(), name) {
-                    (DeclKind::ClassTemplate, Some("__select" | "__is_invocable_impl")) => {}
-                    (
+                assert!(
+                    !matches!(
+                        owner.kind(),
                         DeclKind::ClassTemplate
-                        | DeclKind::VarTemplate
-                        | DeclKind::TypeAliasTemplate,
-                        _,
-                    ) => {
-                        panic!("unexpected unkeyed default for {name:?}");
-                    }
-                    _ => {}
-                }
+                            | DeclKind::VarTemplate
+                            | DeclKind::TypeAliasTemplate
+                    ),
+                    "unexpected unkeyed default for {name:?}"
+                );
             }
         })
         .unwrap();

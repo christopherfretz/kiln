@@ -445,6 +445,23 @@ static_assert(alignof(typename [: saved :]) == 16);
         }
     }
 
+    /// [namespace.udir]/2, WP-4655. A prefix can carry a call bound using a
+    /// semantic namespace even though the directive is written outside it.
+    #[test]
+    fn old_block_using_directive_lookup_replays() {
+        let d = built("old-block-using-directive-lookup", &[]);
+        let path = d.join("h.pch");
+        let pch = std::fs::read(&path).unwrap();
+        let old = with_identity_component(&pch, "block using-directive lookup", None);
+        for flags in [&[][..], &["-Xclang", "-fno-validate-pch"][..]] {
+            let args = consume(flags);
+            std::fs::write(&path, &pch).unwrap();
+            assert_eq!(note(&ok(&d, &args)), USED);
+            std::fs::write(&path, &old).unwrap();
+            assert_eq!(note(&ok(&d, &args)), "not used: block using-directive lookup differs");
+        }
+    }
+
     /// WP-4626: carry the deferred lookup and replay an old producer's prefix.
     #[test]
     fn dependent_type_member_pattern_in_pch() {
@@ -533,19 +550,24 @@ static_assert(alignof(typename [: saved :]) == 16);
     }
 
     /// WP-4651: an old snapshot can carry a key for each redeclaration's
-    /// copy of one default, even with the same layout.
+    /// copy of one default, even with the same layout. Policy 1 also predates definition-time keys.
     #[test]
     fn old_default_argument_key_origins_replay() {
         let d = built("old-default-argument-key-origins", &[]);
         let path = d.join("h.pch");
         let pch = std::fs::read(&path).unwrap();
-        let old = with_identity_component(&pch, "default argument key origins", None);
+        let old = [
+            with_identity_component(&pch, "default argument key origins", None),
+            with_identity_component(&pch, "default argument key origins", Some("1")),
+        ];
         for flags in [&[][..], &["-Xclang", "-fno-validate-pch"][..]] {
             let args = consume(flags);
             std::fs::write(&path, &pch).unwrap();
             assert_eq!(note(&ok(&d, &args)), USED);
-            std::fs::write(&path, &old).unwrap();
-            assert_eq!(note(&ok(&d, &args)), "not used: default argument key origins differ",);
+            for old in &old {
+                std::fs::write(&path, old).unwrap();
+                assert_eq!(note(&ok(&d, &args)), "not used: default argument key origins differ");
+            }
         }
     }
 
@@ -583,6 +605,21 @@ static_assert(alignof(typename [: saved :]) == 16);
                     && line.contains("rows=1 unaccounted=0"))
                 .count(),
             10,
+        );
+    }
+
+    /// WP-4658: a snapshot without the alias coverage policy can omit
+    /// marks for its definition-time bindings.
+    #[test]
+    fn old_dependent_alias_coverage_replays() {
+        let d = built("old-dependent-alias-coverage", &[]);
+        let path = d.join("h.pch");
+        let pch = std::fs::read(&path).unwrap();
+        let old = with_identity_component(&pch, "dependent alias coverage marks", None);
+        std::fs::write(&path, old).unwrap();
+        assert_eq!(
+            note(&ok(&d, &consume(&["-Xclang", "-fno-validate-pch"]))),
+            "not used: dependent alias coverage marks differ"
         );
     }
 

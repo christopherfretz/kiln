@@ -218,6 +218,9 @@ pub(crate) struct LambdaScope {
     /// belong to the enclosing context.
     pub(crate) depth: usize,
     pub(crate) saved_ctx: DeclId,
+    /// Where a re-entered qualified declarator was written, until the
+    /// lambda can be reached through its written owner.
+    declarator_lexical_ctx: Option<DeclId>,
     saved_pending_odr: Vec<ExprId>,
     saved_potential_caps: Vec<ExprId>,
     saved_cleanup: crate::class::CleanupState,
@@ -317,7 +320,41 @@ impl Sema<'_, '_> {
     /// ([expr.prim.lambda.closure]/1-2), and starts its definition.
     pub fn act_on_lambda_start(&mut self, intro: &LambdaIntroducer) -> LambdaId {
         self.check_non_local_capture_default(intro);
-        self.act_on_lambda_start_in(intro, false, false, None)
+        let lexical = self
+            .declarator_records
+            .last()
+            .filter(|scope| scope.ctx == self.ctx && self.kind_of(scope.ctx) == DeclKind::CXXRecord)
+            .map(|scope| scope.saved_ctx);
+        let id = self.act_on_lambda_start_in(intro, false, false, None);
+        self.lambdas.last_mut().expect("open lambda").declarator_lexical_ctx = lexical;
+        id
+    }
+
+    /// The next lexical context for a block directive inside a closure.
+    /// A class-qualified declarator's lambda uses the saved lexical context
+    /// while it is being parsed. A namespace-qualified declarator enters
+    /// the namespace, which the closure keeps after parsing and across PCH
+    /// or BMI. A lambda in a function body reaches the written namespace
+    /// through its owner.
+    pub(crate) fn block_using_closure_parent(&self, closure: DeclId) -> Option<DeclId> {
+        let owner = self.ast.closure_owner(closure)?;
+        self.lambdas
+            .iter()
+            .rev()
+            .find(|l| l.closure == closure)
+            .and_then(|l| l.declarator_lexical_ctx)
+            .or_else(|| {
+                if self.ast.decls.get(closure).has(DeclFlags::HAS_LEXICAL_CTX) {
+                    self.ast.decls.lexical_ctx(closure)
+                } else {
+                    self.ast
+                        .decls
+                        .get(closure)
+                        .ctx()
+                        .filter(|&ctx| self.kind_of(ctx) == DeclKind::Namespace)
+                        .or(Some(owner))
+                }
+            })
     }
 
     /// Marks the innermost open lambda as past its parameter-declaration-clause
@@ -443,6 +480,7 @@ impl Sema<'_, '_> {
             call_op: None,
             depth: self.scopes.len(),
             saved_ctx: self.ctx,
+            declarator_lexical_ctx: None,
             saved_pending_odr: Vec::new(),
             saved_potential_caps: Vec::new(),
             saved_cleanup: crate::class::CleanupState::default(),

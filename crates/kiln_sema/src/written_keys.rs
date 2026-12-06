@@ -29,7 +29,7 @@ use kiln_ast::types::{ArgView, Nns, TypeFlags, TypeView};
 use kiln_ast::written_refs::{
     DependentLookupKind, OuterBoundEntry, PatternNode, QualLink, REF_DEPENDENT, REF_UNRESOLVED,
     RegionPart, RootSlot, SPEC_BUILTIN, SPEC_DEAD, SUBST_DEPENDENT, SUBST_EXPANDED,
-    SUBST_NO_ACCOUNT, SUBST_UNACCOUNTED_MAX, ScopeRef, SpecMiss, SpecUnkeyedKind,
+    SUBST_NO_ACCOUNT, SUBST_UNACCOUNTED_MAX, ScopeRef, SpecMiss, SpecRefId, SpecUnkeyedKind,
     SubstAccountCommit, SubstDelegation, SubstKeyId, SubstKind, SubstOutcome, SubstRef,
     WrittenRefId, WrittenRefs,
 };
@@ -77,6 +77,8 @@ pub(crate) enum ScopeEvent {
     Reach(WrittenRefId),
     /// A qualifying keyed row was pushed for this entry (counted before dedup).
     Credit(WrittenRefId),
+    /// Ordinary twin of a bound row whose mark depends on key commit.
+    Twin(SpecRefId, SpecUnkeyedKind),
     /// An overload set for this entry was deferred to `subst.pending`.
     Defer(WrittenRefId),
     /// Positively marked not-reached (e.g. `EmptySweep`).
@@ -143,6 +145,9 @@ pub(crate) struct KeyScope {
     /// ([`Sema::written_ctx_dependent`]).
     pub(crate) home_ctx: DeclId,
     pub(crate) mode: KeyMode,
+    /// A definition-time default substitution with dependent prior arguments.
+    dependent_args: bool,
+    deferred_parent: Option<KeyScopeId>,
     /// A name of the pattern failed to resolve: the substitution fails.
     pub(crate) poisoned: bool,
     /// The error count at the open: an error diagnosed inside the scope
@@ -283,6 +288,21 @@ pub(crate) fn is_qualifying_subst_row(row: &SubstRef) -> bool {
     row.entity.is_some() || row.flags & (SPEC_BUILTIN | SUBST_DEPENDENT | REF_UNRESOLVED) != 0
 }
 
+fn rows_cover_written_binding(
+    rows: &[SubstRef],
+    entry: WrittenRefId,
+    entity: Option<DeclId>,
+    found: Option<DeclId>,
+    builtin: bool,
+) -> bool {
+    rows.iter().any(|row| {
+        row.entry == entry
+            && row.entity == entity
+            && row.found == found
+            && (row.flags & SPEC_BUILTIN != 0) == builtin
+    })
+}
+
 /// Where the rows of a dependent name resolved now go (§18.14.3): the
 /// per-specialization table's key (§18.9.2) and the key scope that
 /// records, either or both.
@@ -374,12 +394,20 @@ impl Sema<'_, '_> {
             return None;
         }
         let extra = if kind == SubstKind::DefaultArg { extra } else { 0 };
+        let dependent_args = kind == SubstKind::DefaultArg
+            && self
+                .ast
+                .types
+                .arg_list_flags(args)
+                .intersects(TypeFlags::DEPENDENT_INSTANTIATION | TypeFlags::UNEXPANDED_PACK);
         let committed = self.ast.written_refs.subst_key_of(kind, template, args, extra).is_some();
+        let shadow = dependent_args && self.key_scopes.completed_substitutions.is_some();
         let open = self.key_scopes.scopes.iter().any(|s| {
             s.kind == kind && s.template == template && s.args == args && s.extra == extra
         });
         let image = self.key_scopes.image_builds != 0;
-        let mode = if committed || open || image { KeyMode::Skip } else { KeyMode::Record };
+        let mode =
+            if (committed && !shadow) || open || image { KeyMode::Skip } else { KeyMode::Record };
         let index = self.key_scopes.scopes.len();
         let id = u32::try_from(index).expect("key scope stack exhausted");
         let frame = match self.inst.stack.frames.last_mut() {
@@ -406,6 +434,8 @@ impl Sema<'_, '_> {
             frame,
             home_ctx: self.ctx,
             mode,
+            dependent_args,
+            deferred_parent: None,
             poisoned: false,
             errors: self.diags.error_count(),
             serial,
@@ -417,6 +447,12 @@ impl Sema<'_, '_> {
             pending_exprs,
         });
         Some(KeyScopeId(id))
+    }
+
+    /// Records the parent's edge at close unless the child only waits on dependent names.
+    pub(crate) fn key_scope_defer_parent(&mut self, id: KeyScopeId, parent: Option<KeyScopeId>) {
+        debug_assert!(parent.is_none_or(|p| p.0 < id.0));
+        self.key_scopes.scopes[id.0 as usize].deferred_parent = parent;
     }
 
     /// Reattaches an open default-argument key to the checking frame after
@@ -491,69 +527,15 @@ impl Sema<'_, '_> {
         }
         let scope_ref = ScopeRef { index: id.0, serial: s.serial, flags: 0 };
         let pending_left = self.ast.written_refs.drain_subst_pending_for(scope_ref);
-        let commit =
-            ok && s.mode == KeyMode::Record && !s.poisoned && self.diags.error_count() == s.errors;
-        let key = if commit {
-            let extra = match s.kind {
-                SubstKind::PartialMatch => s.payload.map_or(0, RawId::raw),
-                _ => s.extra,
-            };
-            if accounts_for_dependent_values(s.kind) {
-                let evaluated: FxHashSet<_> = s
-                    .events
-                    .iter()
-                    .filter_map(|event| match event {
-                        ScopeEvent::ConstexprLookup(expr) => Some(*expr),
-                        _ => None,
-                    })
-                    .collect();
-                s.misses =
-                    s.misses.saturating_add(u16::try_from(evaluated.len()).unwrap_or(u16::MAX));
-                for row in &s.rows {
-                    if row
-                        .entity
-                        .is_some_and(|d| self.binding_may_need_other_lookup(d, row.naming_class))
-                    {
-                        s.misses = s.misses.saturating_add(1);
-                    }
-                }
-                if s.misses == 0
-                    && s.rows.iter().any(|row| {
-                        row.entity.is_some_and(|d| {
-                            self.binding_uses_incomplete_partial(d, row.naming_class)
-                        })
-                    })
-                {
-                    s.misses = 1;
-                }
-            }
-            let (unaccounted, foreign, not_reached_list, reach_short_list) =
-                self.compute_key_account(&s, pending_left);
-            let region_decl = (s.region_decl != s.template).then_some(s.region_decl);
-            self.ast.written_refs.commit_subst_with_account(
-                s.kind,
-                outcome,
-                s.template,
-                s.args,
-                extra,
-                &s.rows,
-                &s.root,
-                SubstAccountCommit {
-                    unaccounted,
-                    foreign,
-                    misses: s.misses,
-                    region_decl,
-                    delegations: &s.delegations,
-                    not_reached: &not_reached_list,
-                    reach_short: &reach_short_list,
-                },
-            )
+        let (key, omit_parent_edge) = if s.mode == KeyMode::Record {
+            self.finish_recorded_key(&mut s, ok, outcome, pending_left)
         } else {
-            None
+            (None, false)
         };
-        // A recording run that committed nothing (§18.14.10).
-        if s.mode == KeyMode::Record && key.is_none() {
-            self.ast.written_refs.note_subst_not_completed(s.kind);
+        if let Some(parent) = s.deferred_parent
+            && !omit_parent_edge
+        {
+            self.key_scope_delegate_to(parent, s.kind, s.template, s.args, s.extra);
         }
         s.rows.clear();
         s.root.clear();
@@ -1182,16 +1164,147 @@ impl Sema<'_, '_> {
         enumerator.init.or_else(previous).is_some_and(|e| self.expr_is_value_dependent(e))
     }
 
-    /// Computes `(unaccounted, foreign, not_reached, reach_short)` at close of
-    /// recording scope `s` (WP-4245 §5.2, §6.1, D1a, D7, D8, D9).
+    fn finish_recorded_key(
+        &mut self,
+        s: &mut KeyScope,
+        ok: bool,
+        outcome: SubstOutcome,
+        pending_left: usize,
+    ) -> (Option<SubstKeyId>, bool) {
+        let complete = ok && !s.poisoned && self.diags.error_count() == s.errors;
+        let mut withheld = false;
+        let mut omit_parent_edge = false;
+        let mut key = None;
+        if complete {
+            if accounts_for_dependent_values(s.kind) {
+                self.add_dependent_value_misses(s);
+            }
+            let (unaccounted, foreign, not_reached, reach_short, silent) =
+                self.compute_key_account(s, pending_left);
+            withheld = s.dependent_args
+                && (silent || s.rows.iter().any(|r| r.flags & SUBST_DEPENDENT != 0));
+            // A complete account explains every lookup. Withholding this run
+            // means only that one or more of its names are still dependent.
+            omit_parent_edge = withheld && unaccounted == 0;
+            if let Some(existing) =
+                self.ast.written_refs.subst_key_of(s.kind, s.template, s.args, s.extra)
+            {
+                debug_assert!(s.dependent_args, "only dependent defaults shadow a committed run");
+                self.mark_uncovered_repeated_default_rows(s, existing, withheld);
+                return (None, false);
+            }
+            if !withheld {
+                let extra = match s.kind {
+                    SubstKind::PartialMatch => s.payload.map_or(0, RawId::raw),
+                    _ => s.extra,
+                };
+                key = self.ast.written_refs.commit_subst_with_account(
+                    s.kind,
+                    outcome,
+                    s.template,
+                    s.args,
+                    extra,
+                    &s.rows,
+                    &s.root,
+                    SubstAccountCommit {
+                        unaccounted,
+                        foreign,
+                        misses: s.misses,
+                        region_decl: (s.region_decl != s.template).then_some(s.region_decl),
+                        delegations: &s.delegations,
+                        not_reached: &not_reached,
+                        reach_short: &reach_short,
+                    },
+                );
+            }
+        }
+        if key.is_none() {
+            let refs = &mut self.ast.written_refs;
+            if withheld {
+                refs.note_subst_withheld_default();
+            } else {
+                refs.note_subst_not_completed(s.kind);
+            }
+            if ok {
+                for &event in &s.events {
+                    if let ScopeEvent::Twin(id, kind) = event {
+                        refs.update_spec(id, |r| r.unkeyed |= kind as u8);
+                    }
+                }
+            }
+        }
+        (key, omit_parent_edge)
+    }
+
+    /// Counts the dependent value lookups a completed run reached
+    /// (constant evaluation, initializers, incomplete partials).
+    fn add_dependent_value_misses(&self, s: &mut KeyScope) {
+        let evaluated: FxHashSet<_> = s
+            .events
+            .iter()
+            .filter_map(|event| match event {
+                ScopeEvent::ConstexprLookup(expr) => Some(*expr),
+                _ => None,
+            })
+            .collect();
+        s.misses = s.misses.saturating_add(u16::try_from(evaluated.len()).unwrap_or(u16::MAX));
+        for row in &s.rows {
+            if row.entity.is_some_and(|d| self.binding_may_need_other_lookup(d, row.naming_class)) {
+                s.misses = s.misses.saturating_add(1);
+            }
+        }
+        if s.misses == 0
+            && s.rows.iter().any(|row| {
+                row.entity
+                    .is_some_and(|d| self.binding_uses_incomplete_partial(d, row.naming_class))
+            })
+        {
+            s.misses = 1;
+        }
+    }
+
+    fn mark_uncovered_repeated_default_rows(
+        &mut self,
+        s: &KeyScope,
+        existing: SubstKeyId,
+        withheld: bool,
+    ) {
+        let refs = &mut self.ast.written_refs;
+        let previous = refs.subst_rows(existing);
+        if !withheld
+            && s.rows.len() == previous.len()
+            && s.rows.iter().all(|r| previous.contains(r))
+        {
+            return;
+        }
+        // Point-of-use ADL can select another binding for the same canonical
+        // arguments. Match Skip-mode coverage against the first run's key.
+        for &event in &s.events {
+            if let ScopeEvent::Twin(id, kind) = event {
+                let row = refs.spec(id);
+                if !rows_cover_written_binding(
+                    refs.subst_rows(existing),
+                    row.entry,
+                    row.entity,
+                    row.found,
+                    row.flags & SPEC_BUILTIN != 0,
+                ) {
+                    refs.update_spec(id, |r| r.unkeyed |= kind as u8);
+                }
+            }
+        }
+    }
+
+    /// Computes the close account and whether a region entry is silent
+    /// (WP-4245 §5.2, §6.1, D1a, D7, D8, D9).
     #[allow(clippy::too_many_lines, reason = "key close completeness accounting")]
     fn compute_key_account(
         &mut self,
         s: &KeyScope,
         pending_left: usize,
-    ) -> (u16, u16, Vec<WrittenRefId>, Vec<WrittenRefId>) {
+    ) -> (u16, u16, Vec<WrittenRefId>, Vec<WrittenRefId>, bool) {
         let Some(region_key) = self.written_key_pattern_region(s.region_decl) else {
-            return (SUBST_NO_ACCOUNT, 0, Vec::new(), Vec::new());
+            return (SUBST_NO_ACCOUNT, 0, Vec::new(), Vec::new(), false);
         };
         // Lazily memoize sorted `R` per `(region_key, kind)`.
         let region_entries =
@@ -1253,7 +1366,7 @@ impl Sema<'_, '_> {
                         reach_short_flag[i] = true;
                     }
                 }
-                ScopeEvent::Defer(_) | ScopeEvent::ConstexprLookup(_) => {}
+                ScopeEvent::Defer(_) | ScopeEvent::ConstexprLookup(_) | ScopeEvent::Twin(_, _) => {}
             }
         }
         let ob = {
@@ -1298,7 +1411,8 @@ impl Sema<'_, '_> {
             .saturating_add(if unacc_region == 0 { pending_left } else { 0 });
         let unaccounted =
             u16::try_from(total).unwrap_or(SUBST_UNACCOUNTED_MAX).min(SUBST_UNACCOUNTED_MAX);
-        (unaccounted, foreign, nr_out, rs_out)
+        let silent = unacc_region > rs_out.len();
+        (unaccounted, foreign, nr_out, rs_out, silent)
     }
 
     /// Copies the dependent lookups already performed when the
@@ -1463,6 +1577,35 @@ impl Sema<'_, '_> {
         }
         s.rows.push(row);
         u32::try_from(s.rows.len() - 1).ok()
+    }
+
+    pub(crate) fn note_key_scope_twin(
+        &mut self,
+        key: Option<ScopeRef>,
+        id: SpecRefId,
+        kind: SpecUnkeyedKind,
+    ) {
+        // A deferred overload can resolve while another scope is active.
+        let owner = key.map(|k| KeyScopeId(k.index)).or_else(|| self.written_key_scope());
+        if let Some(owner) = owner {
+            self.key_scopes.scopes[owner.0 as usize].events.push(ScopeEvent::Twin(id, kind));
+        }
+    }
+
+    /// An overload's ordinary twin can merge into an existing row.
+    pub(crate) fn rekey_scope_twin(&mut self, old: SpecRefId, new: SpecRefId) {
+        if old == new {
+            return;
+        }
+        for scope in &mut self.key_scopes.scopes {
+            for event in &mut scope.events {
+                if let ScopeEvent::Twin(id, _) = event
+                    && *id == old
+                {
+                    *id = new;
+                }
+            }
+        }
     }
 
     /// Records that overload set `x` for entry `w` was deferred under `scope`.
@@ -1762,9 +1905,10 @@ impl Sema<'_, '_> {
         }
         let touched_entry = |ev: ScopeEvent| match ev {
             ScopeEvent::Credit(w) | ScopeEvent::NotReached(w) | ScopeEvent::Defer(w) => Some(w),
-            ScopeEvent::Reach(_) | ScopeEvent::ReachShort(_) | ScopeEvent::ConstexprLookup(_) => {
-                None
-            }
+            ScopeEvent::Reach(_)
+            | ScopeEvent::ReachShort(_)
+            | ScopeEvent::ConstexprLookup(_)
+            | ScopeEvent::Twin(_, _) => None,
         };
         let mut all_entries: Vec<WrittenRefId> =
             s.events[first..last].iter().copied().filter_map(touched_entry).collect();
@@ -2106,22 +2250,18 @@ impl Sema<'_, '_> {
     ) -> bool {
         let Some(owner) = self.written_key_owner() else { return false };
         let s = &self.key_scopes.scopes[owner.0 as usize];
-        let matches = |r: &SubstRef| {
-            r.entry == entry
-                && r.entity == entity
-                && r.found == found
-                && (r.flags & SPEC_BUILTIN != 0) == builtin
-        };
         // A one-candidate call can finish its keyed row before its
         // ordinary row is restored from the conversion check.
-        if self.key_scope_records(owner) && s.rows.iter().any(matches) {
+        if self.key_scope_records(owner)
+            && rows_cover_written_binding(&s.rows, entry, entity, found, builtin)
+        {
             return true;
         }
         let t = &self.ast.written_refs;
         let Some(key) = t.subst_key_of(s.kind, s.template, s.args, s.extra) else {
             return false;
         };
-        t.subst_rows(key).iter().any(matches)
+        rows_cover_written_binding(t.subst_rows(key), entry, entity, found, builtin)
     }
 
     /// The row targets of a name resolved now: [`Self::written_spec_key`]
@@ -2243,7 +2383,7 @@ mod tests {
         REF_DEPENDENT, RefLookup, RefQualifier, RefRole, ScopeRef, SpecMiss, SubstKind, SubstRef,
         WrittenRef, WrittenRefId,
     };
-    use kiln_ast::{ArgListId, DeclId};
+    use kiln_ast::{ArgListId, DeclId, RawId};
     use kiln_source::{Loc, Span};
 
     fn with_sema(f: impl FnOnce(&mut Sema<'_, '_>)) {
@@ -2480,6 +2620,84 @@ mod tests {
             assert_eq!(s.ast.written_refs.subst_rows(k), &[row(w, t)]);
             assert!(s.key_scopes.at_rest());
         });
+    }
+
+    /// §18.14.3: a successful concrete substitution can poison its
+    /// recording scope. The ordinary row still needs its coverage mark.
+    #[test]
+    fn completed_poisoned_key_marks_its_ordinary_twin() {
+        use kiln_ast::written_refs::{SpecRef, SpecUnkeyedKind};
+
+        with_sema(|s| {
+            let t = s.ast.tu;
+            let w = entry(s);
+            let id = s
+                .key_scope_open(SubstKind::DefaultArg, t, ArgListId::EMPTY, t.raw(), None)
+                .unwrap();
+            let scope = sref(s, id.0);
+            let ordinary = s.ast.written_refs.push_spec(SpecRef {
+                entry: w,
+                spec: t,
+                entity: Some(t),
+                found: None,
+                adl: None,
+                routes: None,
+                udir: None,
+                naming_class: None,
+                flags: 0,
+                how: RefLookup::Unqualified,
+                unkeyed: 0,
+            });
+            s.key_scope_push(scope, row(w, t)).unwrap();
+            s.key_scopes.scopes[id.0 as usize]
+                .events
+                .push(super::ScopeEvent::Twin(ordinary, SpecUnkeyedKind::DefaultArg));
+            assert!(!s.ast.written_refs.spec(ordinary).was_unkeyed(SpecUnkeyedKind::DefaultArg));
+            s.key_scope_poison(scope);
+            assert_eq!(s.key_scope_close(id, true), None);
+            assert!(s.ast.written_refs.spec(ordinary).was_unkeyed(SpecUnkeyedKind::DefaultArg));
+        });
+    }
+
+    #[test]
+    fn a_failed_or_poisoned_dependent_child_keeps_its_parent_edge() {
+        use kiln_ast::types::TemplateArg;
+
+        for complete in [false, true] {
+            with_sema(|s| {
+                let t = s.ast.tu;
+                let parameter = s.ast.types.canon_template_type_parm(0, 0, false);
+                let args =
+                    s.ast.types.arg_list(&[TemplateArg::ty(kiln_ast::QualType::unqual(parameter))]);
+                let w = entry(s).index() as u32;
+                s.ast.written_refs.set_subst_region(
+                    t,
+                    &[kiln_ast::written_refs::RegionSpan {
+                        lo: w,
+                        hi: w + 1,
+                        part: kiln_ast::written_refs::RegionPart::DefaultArg,
+                        index: 0,
+                    }],
+                );
+                let parent =
+                    s.key_scope_open(SubstKind::Alias, t, ArgListId::EMPTY, 0, None).unwrap();
+                let child =
+                    s.key_scope_open(SubstKind::DefaultArg, t, args, t.raw(), None).unwrap();
+                s.key_scope_defer_parent(child, Some(parent));
+                if complete {
+                    s.key_scope_poison(sref(s, child.0));
+                }
+                assert_eq!(s.key_scope_close(child, complete), None);
+                let key = s.key_scope_close(parent, true).unwrap();
+                let refs = &s.ast.written_refs;
+                let [edge] = refs.subst_delegations(key) else {
+                    panic!("missing dependent child edge")
+                };
+                assert_eq!(edge.args, args);
+                assert!(refs.subst_delegation_key(*edge).is_none());
+                assert_eq!(refs.subst_key(key).unaccounted(), Some(1));
+            });
+        }
     }
 
     /// §18.14.10: the root the opening site sets is committed with the

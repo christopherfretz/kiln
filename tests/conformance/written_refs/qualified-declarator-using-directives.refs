@@ -1,0 +1,44 @@
+9:11-9:17  type  'Result' -> legacy::fs::Result@8:8 in=legacy::fs::choose@9:18
+13:14-13:16  nns  'fs' -> legacy::fs@6:11 in=legacy::h3@13:6 routes=ord(legacy@5:11->legacy::fs@6:11)
+13:18-13:24  type  'Result' -> legacy::fs::Result@8:8 q=13:14 in=legacy::h3@13:6 routes=qual(legacy::fs@6:11->legacy::fs::Result@8:8)
+19:11-19:17  type  'Global' -> Global@18:8 in=choose@19:18
+21:15-21:21  nns  'legacy' -> legacy@5:11 in=legacy::x@21:23 routes=ord(::->legacy@5:11)
+21:23-21:24  redecl  'x' -> legacy::x@11:18 q=21:15 in=legacy::x@21:23 routes=qual(legacy@5:11->legacy::x@11:18)
+21:48-21:50  using-directive  'fs' -> legacy::fs@6:11 in=using-directive@21:32 routes=ord(legacy@5:11->legacy::fs@6:11)
+21:59-21:63  expr  'pick' -> legacy::fs::pick@7:15 in=legacy::(lambda)::operator()@21:27 udir=legacy::fs@21:32 adl-ns= routes=ord(legacy@5:11,udir=legacy::fs@21:32->legacy::fs::pick@7:15)
+21:69-21:70  operator  '(' -> legacy::(lambda)::operator()@21:27 close=21:70 in=legacy::x@21:23 how=member routes=none search=operator():member+conversions
+22:15-22:21  nns  'legacy' -> legacy@5:11 in=legacy::h2@22:23 routes=ord(::->legacy@5:11)
+22:55-22:57  using-directive  'fs' -> legacy::fs@6:11 in=using-directive@22:39 routes=ord(legacy@5:11->legacy::fs@6:11)
+22:66-22:70  expr  'pick' -> legacy::fs::pick@7:15 in=legacy::(lambda)::operator()@22:34 udir=legacy::fs@22:39 adl-ns= routes=ord(legacy@5:11,udir=legacy::fs@22:39->legacy::fs::pick@7:15)
+22:76-22:77  operator  '(' -> legacy::(lambda)::operator()@22:34 close=22:77 in=a@22:30 how=member routes=none search=operator():member+conversions
+22:89-22:90  expr  'a' -> a@22:30 in=legacy::h2@22:23
+22:23-22:25  redecl  'h2' -> legacy::h2@12:15 q=22:15 in=legacy::h2@22:23 routes=qual(legacy@5:11->legacy::h2@12:15)
+23:6-23:12  nns  'legacy' -> legacy@5:11 in=legacy::h3@23:14 routes=ord(::->legacy@5:11)
+23:52-23:54  using-directive  'fs' -> legacy::fs@6:11 in=using-directive@23:36 routes=ord(legacy@5:11->legacy::fs@6:11)
+23:63-23:69  expr  'choose' -> legacy::fs::choose@9:18 in=legacy::(lambda)::operator()@23:31 udir=legacy::fs@23:36 adl-ns= routes=ord(legacy@5:11,udir=legacy::fs@23:36->legacy::fs::choose@9:18)
+23:75-23:76  operator  '(' -> legacy::(lambda)::operator()@23:31 close=23:76 in=legacy::h3@23:14 how=member routes=none search=operator():member+conversions
+23:14-23:16  redecl  'h3' -> legacy::h3@13:6 q=23:6 in=legacy::h3@23:14 routes=qual(legacy@5:11->legacy::h3@13:6)
+25:15-25:21  nns  'legacy' -> legacy@5:11 in=legacy::vt@25:23 routes=ord(::->legacy@5:11)
+25:23-25:25  redecl  'vt' -> legacy::vt@14:36 q=25:15 in=legacy::vt@25:23 routes=qual(legacy@5:11->legacy::vt@14:36)
+25:57-25:59  using-directive  'fs' -> legacy::fs@6:11 in=using-directive@25:41 routes=ord(legacy@5:11->legacy::fs@6:11)
+25:68-25:72  expr  'pick' -> (dependent) in=legacy::(lambda)::operator()@25:28 def=1+adl
+25:68-25:72  expr  'pick' def=legacy::fs::pick@7:15 udir=legacy::fs@25:41
+25:68-25:72  expr  'pick' -> legacy::fs::pick@7:15 spec=legacy::(lambda)::operator()<int>@25:28 udir=legacy::fs@25:41 adl-ns= routes=ord(legacy@5:11,udir=legacy::fs@25:41->legacy::fs::pick@7:15)
+25:68-25:72  expr  'pick' -> legacy::fs::pick@7:15 spec=legacy::(lambda)::operator()<long>@25:28 udir=legacy::fs@25:41 adl-ns= routes=ord(legacy@5:11,udir=legacy::fs@25:41->legacy::fs::pick@7:15)
+25:73-25:74  expr  'q' -> q@25:36 in=legacy::(lambda)::operator()@25:28
+25:79-25:80  type  'T' -> T@24:16 in=legacy::vt@25:23
+25:78-25:79  operator  '(' -> (dependent) close=25:82 in=legacy::vt@25:23 search=operator():per-instantiation(member,conversions)
+25:78-25:79  operator  '(' -> legacy::(lambda)::operator()<int>@25:28 found=legacy::(lambda)::operator()@25:28 spec=legacy::vt<int>@14:36 how=member routes=none search=operator():member+conversions
+25:78-25:79  operator  '(' -> legacy::(lambda)::operator()<long>@25:28 found=legacy::(lambda)::operator()@25:28 spec=legacy::vt<long>@14:36 how=member routes=none search=operator():member+conversions
+27:15-27:21  nns  'legacy' -> legacy@5:11 in=static_assert@27:1 routes=ord(::->legacy@5:11)
+27:23-27:24  expr  'x' -> legacy::x@21:23 q=27:15 in=static_assert@27:1 routes=qual(legacy@5:11->legacy::x@21:23)
+28:15-28:21  nns  'legacy' -> legacy@5:11 in=static_assert@28:1 routes=ord(::->legacy@5:11)
+28:23-28:25  expr  'h2' -> legacy::h2@22:23 q=28:15 in=static_assert@28:1 routes=qual(legacy@5:11->legacy::h2@22:23)
+29:15-29:21  nns  'legacy' -> legacy@5:11 in=static_assert@29:1 routes=ord(::->legacy@5:11)
+29:23-29:25  expr  'vt' -> legacy::vt@14:36 found=legacy::vt@14:36 q=29:15 in=static_assert@29:1 routes=qual(legacy@5:11->legacy::vt@25:23)
+30:15-30:21  nns  'legacy' -> legacy@5:11 in=static_assert@30:1 routes=ord(::->legacy@5:11)
+30:23-30:25  expr  'vt' -> legacy::vt@14:36 found=legacy::vt@14:36 q=30:15 in=static_assert@30:1 routes=qual(legacy@5:11->legacy::vt@25:23)
+token-less  21:64  builtin-conversion -> (builtin) in=legacy::(lambda)::operator()@21:27 how=builtin
+token-less  22:71  builtin-conversion -> (builtin) in=legacy::(lambda)::operator()@22:34 how=builtin
+token-less  23:70  builtin-conversion -> (builtin) in=legacy::(lambda)::operator()@23:31 how=builtin
+token-less  25:73  builtin-conversion -> (builtin) in=legacy::(lambda)::operator()@25:28 spec=legacy::(lambda)::operator()<int>@25:28 how=builtin

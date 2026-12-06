@@ -17,6 +17,7 @@ use crate::ids::DeclId;
 use crate::lookup::{LookupEdgeProvider, LookupKind, NsLookupResult};
 use crate::modules::ModuleVisibility;
 use crate::names::DeclName;
+use crate::templates::SpecKind;
 use crate::written_refs::{ElaboratedOutcome, ElaboratedUse, NsLayout};
 
 /// Why changing an elaborated type-specifier to a qualified name is unsafe.
@@ -104,6 +105,7 @@ pub(crate) struct ExactSite {
     at: Loc,
     written: Loc,
     moved: Option<DeclId>,
+    pub(super) member_owner: Option<DeclId>,
 }
 
 pub(super) struct ExactPositions<'a> {
@@ -318,6 +320,14 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         self.view.check_ns(target)
     }
 
+    /// Whether `scope` is `owner` or lexically encloses it in this view.
+    ///
+    /// # Errors
+    /// A namespace is outside the view or its alias binding is uncertain.
+    pub fn namespace_encloses(&self, scope: NsRef, owner: NsRef) -> Result<bool, NsViewError> {
+        Ok(self.view.encloses_in_view(self.namespace(scope)?, self.namespace(owner)?))
+    }
+
     /// The nearest existing namespace in which a paste creates `target`.
     /// For an existing target, returns that target itself.
     ///
@@ -435,9 +445,75 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         name: DeclName,
         kind: LookupKind,
     ) -> Result<Option<PositionedLookup>, NsViewError> {
+        self.lookup_with_owner(at, enclosing, qualifier, rooted, (name, kind), None)
+    }
+
+    /// Replays the first class qualifier of a written out-of-line member
+    /// declarator while that class is being moved. The lookup checks
+    /// partial redeclaration moves and destination conflicts while allowing
+    /// separate edits to this owner's out-of-line declarators, including
+    /// explicit member specializations.
+    ///
+    /// # Errors
+    /// The declarator or its enclosing class is unavailable at this site,
+    /// or exact lookup is unavailable in this view.
+    pub fn lookup_member_declarator(
+        &self,
+        member: DeclId,
+        at: Loc,
+        enclosing: DeclId,
+        qualifier: &[Symbol],
+        rooted: bool,
+        name: DeclName,
+    ) -> Result<Option<PositionedLookup>, NsViewError> {
+        let ast = self.view.ast;
+        self.view.check_decl(member)?;
+        let refuse = NsViewError::Unanswerable(member);
+        let extent = ast.decl_extent(member).ok_or(refuse)?;
+        let decl = ast.decls.get(member);
+        if !(decl.kind().is_function()
+            || matches!(decl.kind(), DeclKind::FunctionTemplate | DeclKind::Var))
+            || !extent.qual.is_valid()
+            || at != extent.qual
+        {
+            return Err(refuse);
+        }
+        let owner = decl.ctx().filter(|&d| ast.decls.record(d).is_some());
+        let mut outer = owner.ok_or(refuse)?;
+        while let Some(parent) =
+            ast.decls.get(outer).ctx().filter(|&d| ast.decls.record(d).is_some())
+        {
+            outer = parent;
+        }
+        let owner = ast.described_template(outer).or_else(|| {
+            let (_, spec) = ast.spec_info(outer)?;
+            (matches!(spec.kind, SpecKind::Undeclared | SpecKind::ImplicitInstantiation)
+                && spec.from_args.is_none())
+            .then_some(spec.template)
+        });
+        self.lookup_with_owner(
+            at,
+            enclosing,
+            qualifier,
+            rooted,
+            (name, LookupKind::Nested),
+            Some(ast.first(owner.unwrap_or(outer))),
+        )
+    }
+
+    fn lookup_with_owner(
+        &self,
+        at: Loc,
+        enclosing: DeclId,
+        qualifier: &[Symbol],
+        rooted: bool,
+        (name, kind): (DeclName, LookupKind),
+        member_owner: Option<DeclId>,
+    ) -> Result<Option<PositionedLookup>, NsViewError> {
         let view = &self.view;
         view.take_fail();
-        let (scope, lookup_at) = self.edit_scope(at, enclosing)?;
+        let (scope, mut lookup_at) = self.edit_scope(at, enclosing)?;
+        lookup_at.member_owner = member_owner;
         let limit = LookupLimit::Site(lookup_at);
         let mut current = rooted.then_some(NsRef::Real(view.ast.tu));
         for &part in qualifier {
@@ -466,6 +542,37 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
             .new
             .is_empty()
             .then_some(PositionedLookup { namespace: current, found: found.found }))
+    }
+
+    /// Unqualified lookup in a re-entered member declarator at a kept
+    /// lexical site. Class and parameter shadowing must be ruled out
+    /// before looking in the owning namespace of the class.
+    ///
+    /// # Errors
+    /// The location or namespace cannot be resolved, or a local scope may
+    /// affect the name.
+    pub fn lookup_reentered_member_type(
+        &self,
+        at: Loc,
+        lexical: DeclId,
+        member: DeclId,
+        owner_namespace: NsRef,
+        name: DeclName,
+    ) -> Result<NsLookupResult, NsViewError> {
+        let view = &self.view;
+        view.take_fail();
+        let (_, site) = self.edit_scope(at, lexical)?;
+        let scope = self.namespace(owner_namespace)?;
+        view.check_decl(member)?;
+        let kind = LookupKind::Ordinary;
+        self.prove_no_local_shadow(member, at, name, kind)?;
+        let found = self.unqualified(scope, name, kind, LookupLimit::Site(site));
+        view.moved_block_externs(name);
+        let found = view.finish(found)?;
+        if !found.new.is_empty() {
+            return Err(NsViewError::Unanswerable(member));
+        }
+        Ok(found.found)
     }
 
     /// Whether this declarative spelling's namespace owns `entity` at the
@@ -645,7 +752,10 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
                 return Err(NsViewError::Unanswerable(moved));
             };
             let paste = exact.placement(moved).ok_or(NsViewError::Unanswerable(moved))?;
-            return Ok((*scope, ExactSite { at: paste, written: at, moved: Some(moved) }));
+            return Ok((
+                *scope,
+                ExactSite { at: paste, written: at, moved: Some(moved), member_owner: None },
+            ));
         }
         let anchor = view.anchor(enclosing);
         if view.in_remove(anchor) || view.is_moved(anchor) {
@@ -653,13 +763,21 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
                 .place_of(anchor)
                 .zip(exact.placement(anchor))
                 .map(|(scope, paste)| {
-                    (scope, ExactSite { at: paste, written: at, moved: Some(anchor) })
+                    (
+                        scope,
+                        ExactSite {
+                            at: paste,
+                            written: at,
+                            moved: Some(anchor),
+                            member_owner: None,
+                        },
+                    )
                 })
                 .ok_or(NsViewError::Unanswerable(anchor));
         }
         Ok((
             NsRef::Real(view.ast.enclosing_namespace_by_ctx(enclosing)),
-            ExactSite { at, written: at, moved: None },
+            ExactSite { at, written: at, moved: None, member_owner: None },
         ))
     }
 

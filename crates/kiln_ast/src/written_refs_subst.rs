@@ -13,14 +13,14 @@
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 
-use kiln_source::{Loc, SourceManager};
+use kiln_source::{FileId, Loc, SourceManager};
 
 use super::{
     AdlSet, OuterBoundEntry, PatternNode, REF_DEPENDENT, REF_UNRESOLVED, ROUTES_COMPLETE, RefMark,
     RegionPart, RegionSpan, RootSlot, RootTag, Route, RouteState, SPEC_BUILTIN, SUBST_DEPENDENT,
     SUBST_EXPANDED, SpecUnkeyedKind, SubstAccountCommit, SubstDelegation, SubstIdentity, SubstKey,
     SubstKeyId, SubstKind, SubstOutcome, SubstRef, Unrecorded, WrittenRef, WrittenRefId,
-    WrittenRefs, dump_adl, dump_rewrite_flags, dump_udir,
+    WrittenRefs, dump_adl, dump_names, dump_position, dump_rewrite_flags, dump_udir,
 };
 use crate::decl::DeclKind;
 use crate::ids::{ArgListId, DeclId};
@@ -914,10 +914,19 @@ impl WrittenRefs {
         )
     }
 
+    /// Counts completed dependent default runs withheld by the coverage policy.
+    pub fn subst_withheld_defaults(&self) -> u32 {
+        self.subst.withheld_defaults
+    }
+
+    /// Records one withheld dependent default run. The count is parse-local.
+    pub fn note_subst_withheld_default(&mut self) {
+        self.subst.withheld_defaults = self.subst.withheld_defaults.saturating_add(1);
+    }
+
     /// The memory rows `written_refs.roots` (count: slots) and
-    /// `written_refs.subst.not_completed` (count: the runs of every kind
-    /// that did not complete; no bytes), only when keys are recorded.
-    pub fn roots_mem_rows(&self) -> Option<[MemRow; 2]> {
+    /// the two close counters (counts only), when keys are recorded.
+    pub fn roots_mem_rows(&self) -> Option<[MemRow; 3]> {
         if !self.subst_keys_on() {
             return None;
         }
@@ -927,6 +936,12 @@ impl WrittenRefs {
         Some([
             MemRow::new("written_refs.roots", slots, live, reserved),
             MemRow::new("written_refs.subst.not_completed", failed, 0, 0),
+            MemRow::new(
+                "written_refs.subst.withheld_defaults",
+                u64::from(self.subst_withheld_defaults()),
+                0,
+                0,
+            ),
         ])
     }
 
@@ -937,6 +952,49 @@ impl WrittenRefs {
             m.entry(r.entry).or_default().push((id, r));
         }
         m
+    }
+
+    /// Find distinct committed identities that share one public dump header.
+    pub fn duplicate_subst_headers(
+        &self,
+        ast: &crate::Ast,
+        sm: &SourceManager,
+        main: Option<FileId>,
+    ) -> Vec<(DeclId, String)> {
+        if self.subst_key_len() == 0 {
+            return Vec::new();
+        }
+        let subst_names = crate::diag_names::SubstKeyNames::new(ast, main);
+        let names = dump_names(ast, sm).canonical_args().with_subst_names(Some(&subst_names));
+        let pos = |loc| {
+            let (file, position) = dump_position(sm, main, loc);
+            file + &position
+        };
+        let headers = self.subst_headers(ast, &names, &pos);
+        let mut seen = HashSet::new();
+        self.subst_keys()
+            .zip(headers)
+            .filter_map(|((_, key), header)| {
+                (!seen.insert(header.clone())).then_some((key.template, header))
+            })
+            .collect()
+    }
+
+    /// Precompute the same semantic spelling for every reference to a
+    /// committed key, in the key table's order.
+    pub(super) fn subst_headers(
+        &self,
+        ast: &crate::Ast,
+        names: &crate::diag_names::DiagNames<'_>,
+        pos: &dyn Fn(Loc) -> String,
+    ) -> Vec<String> {
+        self.subst_keys()
+            .map(|(_, key)| {
+                let mut header = String::new();
+                Self::write_key(key, ast, names, pos, &mut header);
+                header
+            })
+            .collect()
     }
 
     /// The dump's name of key `k` (§18.14.6): `<kind>:<template>@<pos>`
@@ -968,6 +1026,7 @@ impl WrittenRefs {
             }
             _ => template,
         };
+        let names = names.for_key_arguments();
         let mut s = String::new();
         names.write_decl_name(shown, true, &mut s);
         if s.is_empty() {
@@ -975,8 +1034,8 @@ impl WrittenRefs {
         }
         out.push_str(&s);
         out.push('@');
-        out.push_str(&pos(ast.decls.get(template).loc()));
-        crate::types::write_arg_list_scoped_of(&ast.types, names, shown, args, out);
+        out.push_str(&pos(ast.decls.get(names.key_decl_origin(template, parameter)).loc()));
+        crate::types::write_arg_list_scoped_of(&ast.types, &names, shown, args, out);
         if let Some(p) = parameter {
             let i = ast.template_parm(p).map_or(0, |i| i.index);
             let _ = write!(out, "#{i}");
@@ -993,11 +1052,12 @@ impl WrittenRefs {
         rows: &[(SubstKeyId, &SubstRef)],
         head: &str,
         ast: &crate::Ast,
-        names: &crate::diag_names::DiagNames<'_>,
+        keys: (&crate::diag_names::DiagNames<'_>, &[String]),
         pos: &dyn Fn(Loc) -> String,
         decl: &dyn Fn(DeclId, &mut String),
         out: &mut String,
     ) {
+        let (names, headers) = keys;
         let mut lines: Vec<String> = rows
             .iter()
             .map(|&(id, sr)| {
@@ -1014,7 +1074,7 @@ impl WrittenRefs {
                     decl(f, &mut l);
                 }
                 l.push_str(" key=");
-                Self::write_key(k, ast, names, pos, &mut l);
+                l.push_str(&headers[id.index()]);
                 Self::dump_naming_class(sr.entity, sr.naming_class, ast, names, pos, &mut l);
                 dump_rewrite_flags(sr.flags, &mut l);
                 if sr.how != sr.default_how(r) {
@@ -1056,16 +1116,16 @@ impl WrittenRefs {
         &self,
         ast: &crate::Ast,
         sm: &SourceManager,
-        canon: &crate::diag_names::DiagNames<'_>,
+        keys: (&crate::diag_names::DiagNames<'_>, &[String]),
         written: &crate::diag_names::DiagNames<'_>,
         pos: &dyn Fn(Loc) -> String,
         out: &mut String,
     ) {
+        let (canon, headers) = keys;
         let mut blocks: Vec<(String, String)> = self
             .subst_keys()
             .map(|(id, k)| {
-                let mut key = String::from("key=");
-                Self::write_key(k, ast, canon, pos, &mut key);
+                let key = format!("key={}", headers[id.index()]);
                 let mut l = format!("keys  {key} rows={}", k.rows.1);
                 match k.unaccounted() {
                     Some(u) => {
@@ -1106,13 +1166,17 @@ impl WrittenRefs {
                             continue;
                         }
                         let _ = write!(body, "keys  {key} unaccounted-delegation=");
-                        Self::write_key_identity(
-                            (d.kind, d.template, d.args, d.parameter()),
-                            ast,
-                            canon,
-                            pos,
-                            &mut body,
-                        );
+                        if let Some(other) = self.subst_delegation_key(d) {
+                            body.push_str(&headers[other.index()]);
+                        } else {
+                            Self::write_key_identity(
+                                (d.kind, d.template, d.args, d.parameter()),
+                                ast,
+                                canon,
+                                pos,
+                                &mut body,
+                            );
+                        }
                         body.push('\n');
                         named += 1;
                     }

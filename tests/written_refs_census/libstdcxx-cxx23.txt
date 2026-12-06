@@ -1,13 +1,13 @@
 files=1
 spec-misses=105
-kind=alias keys=2101 complete=2082 no-account=0 rows=1726 unkeyed=0
+kind=alias keys=2101 complete=2082 no-account=0 rows=1726 unkeyed=38
   unaccounted by role:   none
   unaccounted by reason: silent 0  miss 23  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0
   foreign: 0  expanded: 0
-kind=default keys=518 complete=204 no-account=0 rows=445 unkeyed=50
+kind=default keys=678 complete=355 no-account=0 rows=456 unkeyed=40
   unaccounted by role:   none
-  unaccounted by reason: silent 0  miss 379  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
+  unaccounted by reason: silent 0  miss 388  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0
   foreign: 0  expanded: 0
 kind=nttp-type keys=0 complete=0 no-account=0 rows=0 unkeyed=0

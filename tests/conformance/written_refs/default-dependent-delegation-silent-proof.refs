@@ -1,0 +1,18 @@
+default-dependent-delegation-silent.cpp:14:29-14:33  type  'True' -> True@default-dependent-delegation-silent.cpp:11:8 in=Fixed::W@default-dependent-delegation-silent.cpp:14:25
+default-dependent-delegation-silent.cpp:19:37-19:38  nns  'B' -> B@default-dependent-delegation-silent.cpp:19:25 in=Child@default-dependent-delegation-silent.cpp:19:68
+default-dependent-delegation-silent.cpp:19:51-19:52  type  'A' -> A@default-dependent-delegation-silent.cpp:19:16 in=Child@default-dependent-delegation-silent.cpp:19:68
+default-dependent-delegation-silent.cpp:19:49-19:50  nns  'W' -> (dependent) q=default-dependent-delegation-silent.cpp:19:37 in=Child@default-dependent-delegation-silent.cpp:19:68 dep-lookup=type-member
+default-dependent-delegation-silent.cpp:19:55-19:60  expr  'value' -> (dependent) q=default-dependent-delegation-silent.cpp:19:49 in=Child@default-dependent-delegation-silent.cpp:19:68 dep-lookup=type-member
+default-dependent-delegation-silent.cpp:19:80-19:81  expr  'S' -> S@default-dependent-delegation-silent.cpp:19:33 in=Child@default-dependent-delegation-silent.cpp:19:68
+default-dependent-delegation-silent.cpp:19:76-19:79  template  'Box' -> Box@default-dependent-delegation-silent.cpp:10:23 in=Child@default-dependent-delegation-silent.cpp:19:68
+default-dependent-delegation-silent.cpp:20:35-20:36  type  'T' -> T@default-dependent-delegation-silent.cpp:20:16 in=Parent@default-dependent-delegation-silent.cpp:20:53
+default-dependent-delegation-silent.cpp:20:38-20:43  type  'Fixed' -> Fixed@default-dependent-delegation-silent.cpp:12:8 in=Parent@default-dependent-delegation-silent.cpp:20:53
+default-dependent-delegation-silent.cpp:20:29-20:34  template  'Child' -> Child@default-dependent-delegation-silent.cpp:19:68 in=Parent@default-dependent-delegation-silent.cpp:20:53
+default-dependent-delegation-silent.cpp:21:33-21:34  type  'T' -> T@default-dependent-delegation-silent.cpp:21:16 in=(anonymous)@default-dependent-delegation-silent.cpp:21:35
+default-dependent-delegation-silent.cpp:21:26-21:32  template  'Parent' -> Parent@default-dependent-delegation-silent.cpp:20:53 in=(anonymous)@default-dependent-delegation-silent.cpp:21:35
+default-dependent-delegation-silent.cpp:22:33-22:34  type  'T' -> T@default-dependent-delegation-silent.cpp:22:16 in=(anonymous)@default-dependent-delegation-silent.cpp:22:46
+default-dependent-delegation-silent.cpp:22:36-22:39  template  'Box' -> Box@default-dependent-delegation-silent.cpp:10:23 in=(anonymous)@default-dependent-delegation-silent.cpp:22:46
+default-dependent-delegation-silent.cpp:22:26-22:32  template  'Parent' -> Parent@default-dependent-delegation-silent.cpp:20:53 in=(anonymous)@default-dependent-delegation-silent.cpp:22:46
+keys  key=default:Parent@default-dependent-delegation-silent.cpp:20:53<type-parameter-0-0>#1 rows=0 unaccounted=1
+keys  key=default:Parent@default-dependent-delegation-silent.cpp:20:53<type-parameter-0-0>#1 root[0]=Child<T, Fixed>
+keys  key=default:Parent@default-dependent-delegation-silent.cpp:20:53<type-parameter-0-0>#1 unaccounted-delegation=default:Child@default-dependent-delegation-silent.cpp:19:68<type-parameter-0-0, Fixed>#2

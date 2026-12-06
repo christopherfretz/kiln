@@ -332,7 +332,7 @@ impl Sema<'_, '_> {
     /// their results are recomputed from the capsule's source.
     pub fn install_carried_constants(&mut self, path: &str, bytes: &[u8], at: Loc) {
         match decode(bytes) {
-            Ok(Decoded { version, paths, insts, map }) if version >= NTTP_DEDUCTION_VERSION => {
+            Ok(Decoded { version, paths, insts, map }) if version >= EVAL_POLICY_VERSION => {
                 let paths = paths.into_iter().enumerate().map(|(i, p)| (p, i as u32)).collect();
                 let unit = self.module_current_unit();
                 self.bmi.tables.push(Table {
@@ -742,8 +742,10 @@ const VERSIONED: u32 = u32::MAX;
 /// Version 8 requires the substituted NTTP type check for partial
 /// specialization matching (WP-4563). Version 9 also requires the
 /// substituted type check for deduced array bounds (WP-4562).
-const VERSION: u32 = 9;
-const NTTP_DEDUCTION_VERSION: u32 = 9;
+/// Version 10 also requires lexical namespace lookup for block-scope
+/// using-directives (WP-4655).
+const VERSION: u32 = 10;
+const EVAL_POLICY_VERSION: u32 = 10;
 
 fn put_u32(out: &mut Vec<u8>, v: u32) {
     out.extend_from_slice(&v.to_le_bytes());
