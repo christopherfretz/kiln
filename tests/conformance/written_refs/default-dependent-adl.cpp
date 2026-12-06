@@ -2,6 +2,7 @@
 // With -DPROOF=1 both function templates have the same signature.
 //@ std: c++20
 //@ args: -fkiln-written-ref-keys
+//@ written-refs: default-dependent-adl.refs
 
 namespace n {
 struct List {};
