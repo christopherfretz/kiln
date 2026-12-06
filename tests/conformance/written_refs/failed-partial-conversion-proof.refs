@@ -89,8 +89,7 @@ failed-partial-conversion.cpp:90:76-90:77  nns  'T' -> T@failed-partial-conversi
 failed-partial-conversion.cpp:90:79-90:83  type  'conv' -> (dependent) q=failed-partial-conversion.cpp:90:76 in=PFixedVoid@failed-partial-conversion.cpp:90:8 dep-lookup=type-member
 failed-partial-conversion.cpp:90:79-90:83  type  'conv' -> X::conv@failed-partial-conversion.cpp:19:9 key=partial:PFixedVoid@failed-partial-conversion.cpp:90:8<X, void>
 failed-partial-conversion.cpp:90:60-90:66  template  'void_t' -> void_t@failed-partial-conversion.cpp:9:26 in=PFixedVoid@failed-partial-conversion.cpp:90:8
-failed-partial-conversion.cpp:90:51-90:85  member  'operator void_t<typename T::conv>*' -> (dependent) in=PFixedVoid@failed-partial-conversion.cpp:90:8
-failed-partial-conversion.cpp:90:51-90:85  member  'operator void_t<typename T::conv>*' -> Fixed::operator void *@failed-partial-conversion.cpp:36:3 key=partial:PFixedVoid@failed-partial-conversion.cpp:90:8<X, void>
+failed-partial-conversion.cpp:90:51-90:85  member  'operator void_t<typename T::conv>*' -> Fixed::operator void *@failed-partial-conversion.cpp:36:3 in=PFixedVoid@failed-partial-conversion.cpp:90:8
 failed-partial-conversion.cpp:90:22-90:28  template  'void_t' -> void_t@failed-partial-conversion.cpp:9:26 in=PFixedVoid@failed-partial-conversion.cpp:90:8
 failed-partial-conversion.cpp:90:8-90:18  spec-target  'PFixedVoid' -> PFixedVoid@failed-partial-conversion.cpp:88:40 in=PFixedVoid@failed-partial-conversion.cpp:90:8
 failed-partial-conversion.cpp:94:41-94:42  type  'T' -> T@failed-partial-conversion.cpp:94:16 in=CQual@failed-partial-conversion.cpp:94:27
@@ -174,7 +173,7 @@ keys  key=partial:PDepTmpl@failed-partial-conversion.cpp:70:8<X, void> root[1]=v
 keys  key=partial:PFixedQual@failed-partial-conversion.cpp:84:8<X, void> rows=3 unaccounted=0
 keys  key=partial:PFixedQual@failed-partial-conversion.cpp:84:8<X, void> root[0]=X
 keys  key=partial:PFixedQual@failed-partial-conversion.cpp:84:8<X, void> root[1]=void_t<decltype(&Fixed::operator int)>
-keys  key=partial:PFixedVoid@failed-partial-conversion.cpp:90:8<X, void> rows=2 unaccounted=0
+keys  key=partial:PFixedVoid@failed-partial-conversion.cpp:90:8<X, void> rows=1 unaccounted=0
 keys  key=partial:PFixedVoid@failed-partial-conversion.cpp:90:8<X, void> root[0]=X
 keys  key=partial:PFixedVoid@failed-partial-conversion.cpp:90:8<X, void> root[1]=void_t<decltype((*(Fixed *)0).operator void *())>
 keys  key=partial:PMemArrow@failed-partial-conversion.cpp:56:8<TypedefOnly, void> rows=2 unaccounted=0

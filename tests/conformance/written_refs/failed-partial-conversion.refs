@@ -73,7 +73,7 @@
 90:79-90:83  type  'conv' -> (dependent) q=90:76 in=PFixedVoid@90:8 dep-lookup=type-member
 90:79-90:83  type  'conv' -> (unresolved) key=partial:PFixedVoid@90:8<X, void> naming=X@13:8 failed
 90:60-90:66  template  'void_t' -> void_t@9:26 in=PFixedVoid@90:8
-90:51-90:85  member  'operator void_t<typename T::conv>*' -> (dependent) in=PFixedVoid@90:8
+90:51-90:85  member  'operator void_t<typename T::conv>*' -> Fixed::operator void *@36:3 in=PFixedVoid@90:8
 90:22-90:28  template  'void_t' -> void_t@9:26 in=PFixedVoid@90:8
 90:8-90:18  spec-target  'PFixedVoid' -> PFixedVoid@88:40 in=PFixedVoid@90:8
 94:41-94:42  type  'T' -> T@94:16 in=CQual@94:27
@@ -165,7 +165,6 @@ keys  key=partial:PFixedQual@84:8<X, void> root[0]=X
 keys  key=partial:PFixedQual@84:8<X, void> root[1]=failed
 keys  key=partial:PFixedVoid@90:8<X, void> rows=1 unaccounted=0 failed
 keys  key=partial:PFixedVoid@90:8<X, void> fail=sema_typename_nested_not_found at=90:79
-keys  key=partial:PFixedVoid@90:8<X, void> not-reached=after-failure at=90:51
 keys  key=partial:PFixedVoid@90:8<X, void> root[0]=X
 keys  key=partial:PFixedVoid@90:8<X, void> root[1]=failed
 keys  key=partial:PMemArrow@56:8<TypedefOnly, void> rows=2 unaccounted=0 failed

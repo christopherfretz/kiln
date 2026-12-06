@@ -4164,6 +4164,7 @@ written", is an interface change (docs/AGENTS.md rule 4).
 | `typeid` type operand | `CXXTypeidExpr` | `ExprArena::typeid_operand(e)` (`TypeidOperand::Type`) |
 | `new`'s allocated type | `CXXNewExpr` | `ExprArena::new_extra(e).allocated_ty` (an array new's element type; its first bound is `array_size`, an expression, §5.7); when a placeholder or CTAD type (`new C<f(1L)> auto(0)`) carried written expressions before deduction, `ExprArena::cast_written_type(e)` keeps the pre-deduction written type (WP-3784) |
 | a destructor call's written destroyed type | `MemberExpr` | `ExprArena::dtor_written_type(e)` (`ColdExprData::dtor_written_type`, WP-3784), recorded only when the destroyed type (`p->~X<f(1L)>()`, `p->~decltype(f(1L))()`) contains a written expression; AST dumps stay unchanged |
+| a conversion-function-id's written target type | `MemberExpr`, `DeclRefExpr`, `CXXDependentScopeMemberExpr`, `DependentScopeDeclRefExpr`, `UnresolvedLookupExpr`, `CXXReflectExpr` | `ExprArena::conv_written_type(e)` (`ColdExprData::conv_written_type`, WP-4704), recorded when the target type (`s.operator void_t<typename T::conv>*()`, `&S::operator ptr<T>`) is instantiation-dependent so `DeclNameView::Conversion` stays canonical (§3) |
 | a compound literal's type | `CompoundLiteralExpr` | `ExprArena::compound_literal_written_type(e)` |
 | a name's explicit template arguments | `DeclRefExpr`, `MemberExpr`; in a pattern `UnresolvedLookupExpr`, `CXXDependentScopeMemberExpr`, `DependentScopeDeclRefExpr` | `ExprArena::decl_ref_extra(e).template_args`; an overloaded member access's `Ast::member_access_name(e).template_args` (§5.10); a dependent name's `TemplateTables::expr_targs` |
 | a concept-id's arguments | `ConceptSpecializationExpr` | `ExprArena::concept_spec_args(e)` |
@@ -11223,9 +11224,10 @@ accounts the reached prefix of the region. Uncovered reached occurrences,
 unlinked delegations and pending lookups still count against the key.
 An attempt discarded before reaching any evidence needs no key. An
 unattributed SFINAE lookup failure (such as a missing pattern node or a
-distance-guessed occurrence) and a poisoned partial match still record a
-miss on the active key scope and deduction attempt so the caller never
-reports `unaccounted=0` without evidence (WP-4704). A repeat
+distance-guessed occurrence) records a miss on the active key scope and
+marks the active deduction attempt, and a poisoned partial match marks the
+active deduction attempt, so the caller never reports `unaccounted=0`
+without evidence (WP-4704). A repeat
 of the same partial identity that produces a different outcome marks the
 committed key as diverged.
 

@@ -10,16 +10,20 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ### Fixed (WP-4704)
 
-- Keep instantiation-dependent conversion-function-id target types sugared
-  through parsing and module image replay so substitution matches their
-  written-reference pattern nodes in qualified-ids, member accesses,
-  requires-expressions, aliases, and SFINAE deductions.
+- Keep `DeclNameView::Conversion` canonical while carrying
+  instantiation-dependent conversion-function-id written target types in
+  `ColdExprData::conv_written_type` through PCH snapshots and module
+  images (`COLD_CONV_WRITTEN`), so substitution matches their written
+  pattern nodes and SFINAE behavior across member accesses, qualified-ids,
+  reflections, aliases, and requirements without breaking template
+  redeclaration matching or definition-time lookup diagnostics.
 - Register pattern nodes for dependent pseudo-destructor names, record
   failed dependent template-template argument lookups outside requirements,
   scope member partial argument substitution to the partial's written
-  argument range, and charge unattributed SFINAE failures or poisoned
-  partial matches against the active key scope and deduction attempt so
-  callers fail closed instead of reporting `unaccounted=0` without evidence.
+  argument range, and record unattributed SFINAE failures on the active key
+  scope and deduction attempt (and poisoned partial matches on the active
+  deduction attempt) so callers fail closed instead of reporting
+  `unaccounted=0` without evidence.
 
 ### Fixed (WP-4655)
 

@@ -573,7 +573,12 @@ impl Substituter<'_, '_, '_> {
                     let begin = self.sema.ast.templates.expr_begin.get(e).copied().unwrap_or(loc);
                     let nns = self.written_expr_scope_from(e, (loc, begin), |s| s.nns(q, loc))?;
                     let name = self.sema.ast.decls.get(d).name();
-                    return Ok(self.sema.act_dependent_scope_ref(nns, name, None, begin, loc));
+                    let (name, conv_written) = self.expr_member_name(e, name, loc)?;
+                    let r = self.sema.act_dependent_scope_ref(nns, name, None, begin, loc);
+                    if let Some(w) = conv_written {
+                        self.sema.note_conv_written_type(r, w);
+                    }
+                    return Ok(r);
                 }
                 // An unqualified member of a class template pattern this
                 // substitution leaves dependent (`B(A1<X>, V)` in the guide
@@ -592,11 +597,18 @@ impl Substituter<'_, '_, '_> {
                     Some(q) => Some(self.written_qualifier(e, q, loc)?),
                     None => None,
                 };
+                let conv_written = self.subst_conv_written_type(e, loc)?;
                 if let Some(r) = self.respecialized_member_template(d, nns, loc)? {
+                    if let Some(w) = conv_written {
+                        self.sema.note_conv_written_type(r, w);
+                    }
                     return Ok(r);
                 }
                 let i = self.find_instantiated_decl(d, loc)?;
                 let r = self.sema.build_decl_ref_qualified(i, loc, None, nns);
+                if let Some(w) = conv_written {
+                    self.sema.note_conv_written_type(r, w);
+                }
                 if n.has(ExprFlags::IMMEDIATE_ESCALATING)
                     && self.sema.ast.exprs.get(r).kind() == ExprKind::DeclRefExpr
                 {
@@ -935,7 +947,16 @@ impl Substituter<'_, '_, '_> {
                         .sema
                         .rebuild_member_destructor(base, ty, qualified, loc, op, arrow));
                 }
-                let name = self.written_expr_scope(e, loc, |s| s.member_name(name, loc))?;
+                // `this->B::f()` keeps its qualifier (no virtual call).
+                let q = ex(self)
+                    .decl_ref_extra(e)
+                    .and_then(|x| x.qualifier)
+                    .or_else(|| self.sema.ovl.members.get(&e).and_then(|m| m.nns));
+                let qual = match q {
+                    Some(q) => Some(self.member_qualifier(q, base, arrow, loc)?),
+                    None => None,
+                };
+                let (name, conv_written) = self.expr_member_name(e, name, loc)?;
                 // A member template-id `x.f<args>` (§6.4): the arguments
                 // as written, kept on the resolved access too (the pattern
                 // may have selected the specialization at the definition,
@@ -954,21 +975,15 @@ impl Substituter<'_, '_, '_> {
                     Some(l) => Some(self.args(l, loc)?),
                     None => None,
                 };
-                // `this->B::f()` keeps its qualifier (no virtual call).
-                let q = ex(self)
-                    .decl_ref_extra(e)
-                    .and_then(|x| x.qualifier)
-                    .or_else(|| self.sema.ovl.members.get(&e).and_then(|m| m.nns));
-                let qual = match q {
-                    Some(q) => Some(self.member_qualifier(q, base, arrow, loc)?),
-                    None => None,
-                };
                 let op = self.sema.ast.templates.member_op_loc.get(e).copied().unwrap_or(loc);
                 self.sema.pattern_member_access = true;
                 let r = self
                     .sema
                     .act_on_template_member_q(base, qual, name, targs, false, loc, op, arrow);
                 self.sema.pattern_member_access = false;
+                if let Some(w) = conv_written {
+                    self.sema.note_conv_written_type(r, w);
+                }
                 self.note_deferred_this(Some(r), this_at);
                 Ok(r)
             }
@@ -1024,8 +1039,8 @@ impl Substituter<'_, '_, '_> {
                     None => None,
                 };
                 let name = self.sema.ast.dependent_member_name(e);
-                let name = match self.written_expr_scope(e, loc, |s| s.member_name(name, loc)) {
-                    Ok(name) => name,
+                let (name, conv_written) = match self.expr_member_name(e, name, loc) {
+                    Ok(v) => v,
                     Err(err) => {
                         if let Some(q) = qual
                             && self.pack.found.is_none()
@@ -1071,6 +1086,9 @@ impl Substituter<'_, '_, '_> {
                 let op = self.sema.ast.templates.member_op_loc.get(e).copied().unwrap_or(loc);
                 let r =
                     self.sema.act_on_template_member_q(base, qual, name, targs, kw, loc, op, arrow);
+                if let Some(w) = conv_written {
+                    self.sema.note_conv_written_type(r, w);
+                }
                 self.note_deferred_this(Some(r), this_at);
                 Ok(r)
             }
@@ -1082,8 +1100,11 @@ impl Substituter<'_, '_, '_> {
                 let name = self.sema.ast.dependent_scope_ref_name(e);
                 let begin = self.sema.ast.templates.expr_begin.get(e).copied().unwrap_or(loc);
                 if let Some(qual) = self.ci_rebuild {
-                    let name = self.written_expr_scope(e, loc, |s| s.member_name(name, loc))?;
+                    let (name, conv_written) = self.expr_member_name(e, name, loc)?;
                     if let Some(r) = self.ci_member_ref(e, qual, nns, name, (begin, loc), callee)? {
+                        if let Some(w) = conv_written {
+                            self.sema.note_conv_written_type(r, w);
+                        }
                         return Ok(r);
                     }
                     if let Some(l) = self.sema.ast.templates.expr_targs.get(e).copied() {
@@ -1091,6 +1112,9 @@ impl Substituter<'_, '_, '_> {
                         if nl != l {
                             let r =
                                 self.sema.act_dependent_scope_ref(nns, name, Some(nl), begin, loc);
+                            if let Some(w) = conv_written {
+                                self.sema.note_conv_written_type(r, w);
+                            }
                             self.keep_template_kw(e, r);
                             return Ok(r);
                         }
@@ -1117,8 +1141,8 @@ impl Substituter<'_, '_, '_> {
                 if self.sema.ast.written_refs.has_pattern_nodes() {
                     self.subst_expr_nns = Some((e, nns));
                 }
-                let name = match self.written_expr_scope(e, loc, |s| s.member_name(name, loc)) {
-                    Ok(name) => name,
+                let (name, conv_written) = match self.expr_member_name(e, name, loc) {
+                    Ok(v) => v,
                     Err(err) => {
                         if self.pack.found.is_none() {
                             self.sema.note_written_spec_nns_failed(
@@ -1132,7 +1156,7 @@ impl Substituter<'_, '_, '_> {
                         return Err(err);
                     }
                 };
-                if self.nns_still_dependent(nns) {
+                if self.nns_still_dependent(nns) || self.sema.is_dependent_conversion_name(name) {
                     // Substituted with dependent arguments (an alias
                     // template named in a template): still dependent.
                     let targs = match self.sema.ast.templates.expr_targs.get(e).copied() {
@@ -1152,7 +1176,11 @@ impl Substituter<'_, '_, '_> {
                         },
                         None => None,
                     };
-                    return Ok(self.sema.act_dependent_scope_ref(nns, name, targs, begin, loc));
+                    let r = self.sema.act_dependent_scope_ref(nns, name, targs, begin, loc);
+                    if let Some(w) = conv_written {
+                        self.sema.note_conv_written_type(r, w);
+                    }
+                    return Ok(r);
                 }
                 // `T::template x<args>` ([temp.names]/5, /6): the member
                 // template the name finds after substitution.
@@ -1262,7 +1290,11 @@ impl Substituter<'_, '_, '_> {
                     return Ok(self.sema.recover_err(&[], loc));
                 }
                 let q = crate::using::Qualifier { ctx, nns, loc: begin };
-                Ok(self.sema.act_on_id_expression_dn(name, loc, Some(q)))
+                let r = self.sema.act_on_id_expression_dn(name, loc, Some(q));
+                if let Some(w) = conv_written {
+                    self.sema.note_conv_written_type(r, w);
+                }
+                Ok(r)
             }
             ExprKind::CXXThisExpr => {
                 let implicit = ex(self).this_is_implicit(e);
@@ -1542,8 +1574,16 @@ impl Substituter<'_, '_, '_> {
                         q.map(|q| self.sema.act_on_reflect_type_substituted(q, loc, end))
                     }
                     Reflectee::Decl(d) | Reflectee::Namespace(d) | Reflectee::NamespaceAlias(d) => {
-                        self.find_instantiated_decl(d, loc)
-                            .map(|d| self.sema.reflect_entity(d, loc, loc, end))
+                        let conv_written = self.subst_conv_written_type(e, loc);
+                        conv_written.and_then(|conv_written| {
+                            self.find_instantiated_decl(d, loc).map(|d| {
+                                let r = self.sema.reflect_entity(d, loc, loc, end);
+                                if let Some(w) = conv_written {
+                                    self.sema.note_conv_written_type(r, w);
+                                }
+                                r
+                            })
+                        })
                     }
                     Reflectee::Template(n) => self.template_name(n, loc).map(|n| {
                         let n = self.sema.ast.types.canonical_template_name(n);
@@ -2018,20 +2058,21 @@ impl Substituter<'_, '_, '_> {
         let nns = self.written_expr_scope(e, begin, |s| s.nns(nns, begin))?;
         // A destructor name keeps its (substituted) type to check against
         // the class the qualifier names.
-        let (name, destroyed) = match self.sema.ast.names.view(name) {
-            DeclNameView::Destructor(t) => {
+        let (name, destroyed, conv_written) =
+            if let DeclNameView::Destructor(t) = self.sema.ast.names.view(name) {
                 let t = self.ty(QualType::unqual(t), name_loc)?;
                 let canon = self.sema.ast.types.canonical(t).ty();
-                (self.sema.ast.names.destructor(canon), Some(t))
-            }
-            _ => (self.written_expr_scope(e, name_loc, |s| s.member_name(name, name_loc))?, None),
-        };
+                (self.sema.ast.names.destructor(canon), Some(t), None)
+            } else {
+                let (name, conv_written) = self.expr_member_name(e, name, name_loc)?;
+                (name, None, conv_written)
+            };
         if self.nns_still_dependent(nns) {
             let targs = match targs {
                 Some(l) => Some(self.args(l, loc)?),
                 None => None,
             };
-            return Ok(self.sema.act_on_reflect_dependent(
+            let r = self.sema.act_on_reflect_dependent(
                 (nns, begin),
                 name,
                 targs,
@@ -2039,7 +2080,11 @@ impl Substituter<'_, '_, '_> {
                 name_loc,
                 loc,
                 end,
-            ));
+            );
+            if let Some(w) = conv_written {
+                self.sema.note_conv_written_type(r, w);
+            }
+            return Ok(r);
         }
         // `^^T::template m<args>` ([temp.names]/5): the member template's
         // specialization, as `^^C::m<args>` reflects it.
@@ -2089,7 +2134,43 @@ impl Substituter<'_, '_, '_> {
         let q = crate::using::Qualifier { ctx, nns, loc: begin };
         let r = self.sema.act_on_reflect_dn(Some(q), name, name_loc, loc, end);
         let template_kw = template_kw.is_some();
-        Ok(self.sema.check_reflect_dependent_kind(r, ctx, name, template_kw, name_loc, loc))
+        let r = self.sema.check_reflect_dependent_kind(r, ctx, name, template_kw, name_loc, loc);
+        if let Some(w) = conv_written {
+            self.sema.note_conv_written_type(r, w);
+        }
+        Ok(r)
+    }
+
+    /// Substitutes the written conversion target type carried in
+    /// [`kiln_ast::expr::ColdExprData::conv_written_type`] on `e`, if any,
+    /// returning the substituted written type when it remains
+    /// instantiation-dependent (nested template partial substitution).
+    fn subst_conv_written_type(&mut self, e: ExprId, loc: Loc) -> SubstResult<Option<QualType>> {
+        let Some(written) = self.sema.ast.exprs.conv_written_type(e) else {
+            return Ok(None);
+        };
+        let t = self.written_expr_scope(e, loc, |s| s.ty(written, loc))?;
+        Ok(self.sema.is_instantiation_dependent_type(t).then_some(t))
+    }
+
+    /// Substitutes member/qualified-id name `name` of expression `e`, using
+    /// `ColdExprData::conv_written_type(e)` when present so written pattern
+    /// nodes and SFINAE on aliases (`operator void_t<...>*`) are preserved
+    /// while `DeclNameView::Conversion` stays canonical (WP-4704).
+    fn expr_member_name(
+        &mut self,
+        e: ExprId,
+        name: DeclName,
+        loc: Loc,
+    ) -> SubstResult<(DeclName, Option<QualType>)> {
+        if let Some(written) = self.sema.ast.exprs.conv_written_type(e) {
+            let t = self.written_expr_scope(e, loc, |s| s.ty(written, loc))?;
+            let c = self.sema.ast.types.canonical(t);
+            let still_written = self.sema.is_instantiation_dependent_type(t).then_some(t);
+            return Ok((self.sema.ast.names.conversion(c), still_written));
+        }
+        let name = self.written_expr_scope(e, loc, |s| s.member_name(name, loc))?;
+        Ok((name, None))
     }
 
     pub(super) fn member_name(&mut self, name: DeclName, loc: Loc) -> SubstResult<DeclName> {
@@ -2700,8 +2781,12 @@ impl Substituter<'_, '_, '_> {
         if let Some(l) = self.sema.ast.templates.expr_targs.get(e).copied()
             && self.sema.ast.templates.expr_nns.get(e).is_none()
         {
-            let name = self.written_expr_scope(e, loc, |s| s.member_name(name, loc))?;
-            return self.implicit_member_template_id(name, l, loc, callee);
+            let (name, conv_written) = self.expr_member_name(e, name, loc)?;
+            let r = self.implicit_member_template_id(name, l, loc, callee)?;
+            if let Some(w) = conv_written {
+                self.sema.note_conv_written_type(r, w);
+            }
+            return Ok(r);
         }
         let qual = match self.sema.ast.templates.expr_nns.get(e).copied() {
             Some(q) => {
@@ -2716,8 +2801,8 @@ impl Substituter<'_, '_, '_> {
                     }
                 };
                 if self.nns_still_dependent(nns) {
-                    let name = match self.written_expr_scope(e, loc, |s| s.member_name(name, loc)) {
-                        Ok(name) => name,
+                    let (name, conv_written) = match self.expr_member_name(e, name, loc) {
+                        Ok(v) => v,
                         Err(err) => {
                             self.poison_req_key();
                             return Err(err);
@@ -2740,6 +2825,9 @@ impl Substituter<'_, '_, '_> {
                     if let Some(at) = at {
                         let _ = self.sema.ast.templates.expr_begin.insert(r, at);
                     }
+                    if let Some(w) = conv_written {
+                        self.sema.note_conv_written_type(r, w);
+                    }
                     return Ok(r);
                 }
                 let at = at.unwrap_or(loc);
@@ -2752,8 +2840,8 @@ impl Substituter<'_, '_, '_> {
             }
             None => None,
         };
-        let name = match self.written_expr_scope(e, loc, |s| s.member_name(name, loc)) {
-            Ok(name) => name,
+        let (name, conv_written) = match self.expr_member_name(e, name, loc) {
+            Ok(v) => v,
             Err(err) => {
                 if let Some(q) = qual
                     && self.pack.found.is_none()
@@ -2774,14 +2862,19 @@ impl Substituter<'_, '_, '_> {
         // `operator T()` in a member function ([temp.dep.expr]/3): an
         // implicit `this->operator U`, whose conversion templates are
         // found by deduction rather than by name ([temp.mem]/6).
-        if qual.is_none()
+        let r = if qual.is_none()
             && matches!(self.sema.ast.names.view(name), DeclNameView::Conversion(_))
             && self.sema.current_this().is_some()
         {
             let this = self.this_expr(true, loc);
-            return Ok(self.sema.act_on_member_q(this, None, name, loc, loc, true));
+            self.sema.act_on_member_q(this, None, name, loc, loc, true)
+        } else {
+            self.sema.act_on_id_expression_dn(name, loc, qual)
+        };
+        if let Some(w) = conv_written {
+            self.sema.note_conv_written_type(r, w);
         }
-        Ok(self.sema.act_on_id_expression_dn(name, loc, qual))
+        Ok(r)
     }
 
     /// `f<args>` naming the members of the instantiated class that a
@@ -3268,6 +3361,20 @@ impl Substituter<'_, '_, '_> {
             return Ok(r);
         }
         let name = self.sema.ast.unresolved_name(c);
+        let (name, conv_written) = self.expr_member_name(c, name, n.loc())?;
+        let r = self.unresolved_callee(c, &n, name)?;
+        if let Some(w) = conv_written {
+            self.sema.note_conv_written_type(r, w);
+        }
+        Ok(r)
+    }
+
+    fn unresolved_callee(
+        &mut self,
+        c: ExprId,
+        n: &ExprNode,
+        name: DeclName,
+    ) -> SubstResult<ExprId> {
         let decls = self.sema.ast.unresolved_decls(c);
         let adl = n.aux() != 0;
         // Explicit template arguments (`f<T>(x)`): substituted, and kept
@@ -3283,7 +3390,7 @@ impl Substituter<'_, '_, '_> {
             // `N::g(p)` keeps its written begin (the qualifier) for the
             // call-site notes that report it ([expr.const]).
             let begin = self.sema.ast.templates.expr_begin.get(c).copied();
-            let r = self.qualified_callee(c, &n, name, &decls, targs);
+            let r = self.qualified_callee(c, n, name, &decls, targs);
             if let (Ok(r), Some(b)) = (&r, begin) {
                 let _ = self.sema.ast.templates.expr_begin.insert(*r, b);
             }
@@ -3295,17 +3402,11 @@ impl Substituter<'_, '_, '_> {
         if decls.is_empty() {
             // `get<0>(c)` assumed a template-name ([temp.names]/3): ADL at
             // the call finds it, with the explicit arguments.
-            if let Some(t) = targs {
-                return Ok(self.sema.builder().unresolved_lookup(
-                    name,
-                    &[],
-                    true,
-                    None,
-                    Some(t),
-                    n.loc(),
-                ));
-            }
-            return Ok(self.sema.act_on_undeclared_call_name_dn(name, n.loc()));
+            return Ok(if let Some(t) = targs {
+                self.sema.builder().unresolved_lookup(name, &[], true, None, Some(t), n.loc())
+            } else {
+                self.sema.act_on_undeclared_call_name_dn(name, n.loc())
+            });
         }
         if decls.iter().all(|&d| self.namespace_scope_decl(d)) {
             // [temp.dep.candidate]/1 (§3.5): the declarations unqualified

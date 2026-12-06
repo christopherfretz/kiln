@@ -264,14 +264,13 @@ impl Sema<'_, '_> {
         self.ast.types.is_dependent(t)
     }
 
-    /// True if `name` is a conversion-function-id naming a dependent or
-    /// instantiation-dependent type (`operator T`, `operator void_t<...>*`):
-    /// the id-expression must be substituted at instantiation
-    /// ([temp.dep.expr]/3).
+    /// True if `name` is a conversion-function-id naming a dependent type
+    /// (`operator T`): the id-expression is type-dependent
+    /// ([temp.dep.expr]/3) and is looked up at instantiation.
     pub fn is_dependent_conversion_name(&self, name: DeclName) -> bool {
         matches!(
             self.ast.names.view(name),
-            kiln_ast::names::DeclNameView::Conversion(t) if self.is_instantiation_dependent_type(t)
+            kiln_ast::names::DeclNameView::Conversion(t) if self.ast.types.is_dependent(t)
         )
     }
 

@@ -332,7 +332,8 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// Version 262 (WP-4562) adds the transient deduced array-bound checks.
 /// Version 263 (WP-4670) carries failed substitution evidence.
 /// Version 264 (WP-4658) carries complete dependent alias withholding decisions.
-pub(crate) const FORMAT_VERSION: u32 = 264;
+/// Version 265 (WP-4704) adds `ColdExprData::conv_written_type`.
+pub(crate) const FORMAT_VERSION: u32 = 265;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
