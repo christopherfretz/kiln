@@ -10058,8 +10058,10 @@ specializations, aliases reached by a real instantiation, and nested
 aliases. A cache entry without a key does not stand in for a key. An
 alias is trivial for this purpose when its recorded region proves it
 requires neither a dependent lookup nor a nested substitution
-(§18.14.11). The differential verifier checks completed semantic alias
-substitutions against the committed keys or the trivial region proof.
+(§18.14.11). The key uses the first declaration's written type-id and
+region when the alias is redeclared. The differential verifier checks
+completed semantic alias substitutions against the committed keys or
+the trivial region proof.
 
 A non-trivial alias substitution with dependent canonical arguments
 also opens an `Alias` scope if the template name is settled. It commits
@@ -10070,6 +10072,8 @@ dependent alias contributes a delegation to its caller only when its
 key exists.
 Bound ordinary rows of a completed run without a key retain or receive
 the `Alias` mark, including when a memo replays those rows (WP-4658).
+Equal ordinary rows from different expansions share one entry. Its
+mark persists when any of those expansions leaves the binding unkeyed.
 
 For `DefaultArg`, every completed substitution of a non-trivial
 dependent default template argument of a class, variable or alias
