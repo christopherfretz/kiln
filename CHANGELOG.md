@@ -8,6 +8,16 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Added (WP-4670)
+
+- Record failed alias template substitutions and failed class, variable,
+  and alias default template argument substitutions as `Failed`
+  written-reference substitution keys, with their failure points,
+  `Skip` divergence checks, and caller delegations (spec/ast.md
+  §18.14.12). Carried across PCH snapshots (`written-reference attempt
+  evidence` policy `2`, `FORMAT_VERSION` unchanged at 265) and C++20
+  module declaration images (`IMAGE_VERSION` 171).
+
 ### Added (WP-4668)
 
 - Record the written destroyed type (`ExprArena::dtor_written_type`) and

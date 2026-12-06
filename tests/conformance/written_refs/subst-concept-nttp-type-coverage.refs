@@ -84,6 +84,7 @@
 39:30-39:32  expr  'mk' -> mk<n::A>@10:21 found=mk@10:21 key=sat:DefaultHole@42:27<n::A> adl-ns= routes=ord(::->mk@10:21)
 39:66-39:67  nns  'T' -> T@39:16 in=detail::DefaultBeforeHole@40:9
 39:69-39:76  type  'missing' -> (dependent) q=39:66 in=detail::DefaultBeforeHole@40:9 dep-lookup=type-member
+39:69-39:76  type  'missing' -> (unresolved) key=default:detail::DefaultBeforeHole@40:9<n::A, 0>#2 naming=n::A@12:8 failed
 40:36-40:37  expr  'N' -> N@39:40 in=detail::DefaultBeforeHole@40:9
 40:64-40:65  type  'U' -> U@39:53 in=detail::DefaultBeforeHole@40:9
 42:41-42:47  nns  'detail' -> detail@20:11 in=DefaultHole@42:27 routes=ord(::->detail@38:11)
@@ -110,15 +111,17 @@
 49:60-49:61  nns  'n' -> n@11:11 in=static_assert@49:1 routes=ord(::->n@11:11)
 49:63-49:64  type  'A' -> n::A@12:8 q=49:60 in=static_assert@49:1 routes=qual(n@11:11->n::A@12:8)
 49:52-49:59  concept  'FnAgain' -> FnAgain@36:27 in=static_assert@49:1
+keys  key=default:detail::DefaultBeforeHole@40:9<n::A, 0>#2 rows=1 unaccounted=0 failed
+keys  key=default:detail::DefaultBeforeHole@40:9<n::A, 0>#2 fail=sema_typename_nested_not_found at=39:69
 keys  key=sat:BeforeHole@28:27<n::A> rows=1 unaccounted=1
 keys  key=sat:BeforeHole@28:27<n::A> root[0]=true
 keys  key=sat:BeforeHole@28:27<n::A> unaccounted-misses=1
 keys  key=sat:ClassCheck@34:27<n::A> rows=4 unaccounted=1 foreign=2
 keys  key=sat:ClassCheck@34:27<n::A> root[0]=Class<A, 0>::width == sizeof(int)
 keys  key=sat:ClassCheck@34:27<n::A> unaccounted-misses=1
-keys  key=sat:DefaultHole@42:27<n::A> rows=2 unaccounted=2 foreign=2
+keys  key=sat:DefaultHole@42:27<n::A> rows=2 unaccounted=1 foreign=2
+keys  key=sat:DefaultHole@42:27<n::A> delegation=default:detail::DefaultBeforeHole@40:9<n::A, 0>#2
 keys  key=sat:DefaultHole@42:27<n::A> root[0]=true
-keys  key=sat:DefaultHole@42:27<n::A> unaccounted-delegation=default:detail::DefaultBeforeHole@40:9<n::A, 0>#2
 keys  key=sat:DefaultHole@42:27<n::A> unaccounted-misses=1
 keys  key=sat:FnAgain@36:27<n::A> rows=1 unaccounted=1
 keys  key=sat:FnAgain@36:27<n::A> root[0]=sizeof (Fn<n::A, 0>()) == sizeof(int)

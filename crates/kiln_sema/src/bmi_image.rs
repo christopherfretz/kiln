@@ -163,7 +163,8 @@ use locs::{FileRec, LocTable, SlocRec};
 /// Version 169 (WP-4668) records written destructor type names and `COLD_DTOR_WRITTEN`
 /// for explicit destructor calls when written references are enabled.
 /// Version 170 (WP-4702) carries function-prototype `ParmVar`s and their canonical text owners in `refs`.
-pub(crate) const IMAGE_VERSION: u32 = 170;
+/// Version 171 (WP-4670) records failed alias and default-argument attempts.
+pub(crate) const IMAGE_VERSION: u32 = 171;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

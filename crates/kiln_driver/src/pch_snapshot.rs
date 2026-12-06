@@ -564,7 +564,7 @@ const REJECTED_SUBSTITUTION_POLICY: &str = "2";
 
 /// The producer's policy for evidence from failed substitution attempts.
 const ATTEMPT_EVIDENCE: &str = "written-reference attempt evidence";
-const ATTEMPT_EVIDENCE_POLICY: &str = "1";
+const ATTEMPT_EVIDENCE_POLICY: &str = "2";
 
 /// The producer always recorded origins of instantiated member-template defaults.
 const MEMBER_TEMPLATE_DEFAULT_ORIGINS: &str = "member template default origins";
