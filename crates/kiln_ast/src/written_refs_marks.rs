@@ -220,6 +220,17 @@ impl WrittenRefs {
         }
     }
 
+    /// Copies the stored lookup-time mark of `from` onto `to` (used when two
+    /// entries share one lookup at the same token, e.g. a destructor `Member`
+    /// row and its written destructor `Type` row, WP-4668).
+    pub fn copy_mark(&mut self, from: WrittenRefId, to: WrittenRefId) {
+        if let Some(&w) = self.marks.rows.get(from.index())
+            && let Some(m) = self.marks.rows.get_mut(to.index())
+        {
+            *m = w;
+        }
+    }
+
     /// The instantiation's argument-dependent lookup mark of
     /// per-specialization row `id` (spec/ast.md §18.17.1 case (b)):
     /// `NoContext` when it ran none, or marks are off.

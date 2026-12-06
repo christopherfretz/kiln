@@ -60,6 +60,42 @@ const STD_HEADERS: &str = r"
 #include <functional>
 ";
 
+const DESTRUCTOR_WRITTEN_TYPES: &str = r"
+struct Impl {
+  using self_type = Impl;
+  ~Impl() {}
+};
+template <typename T>
+struct Expected {
+  using error_type = Impl;
+  Impl *get();
+  ~Expected() { get()->~error_type(); }
+};
+namespace ns {
+struct Node { ~Node() {} };
+using NodeAlias = Node;
+template <typename T> struct Wrap { ~Wrap() {} };
+template <typename T> using WrapAlias = Wrap<T>;
+using IntAlias = int;
+}
+using ns::IntAlias;
+template <typename T> void destroy_t(T *p) { p->~T(); }
+void use_dtors(Impl *ip, ns::Node *np, ns::Wrap<int> *wp, int *xp, Expected<int> *ep) {
+  using namespace ns;
+  Impl iv;
+  ip->~Impl();
+  ip->~self_type();
+  np->ns::Node::~Node();
+  np->ns::Node::~NodeAlias();
+  wp->~WrapAlias<int>();
+  iv.~decltype(iv)();
+  xp->~IntAlias();
+  destroy_t(ip);
+  destroy_t(xp);
+  ep->~Expected();
+}
+";
+
 type Position = Option<(String, u32)>;
 
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -236,6 +272,7 @@ fn declaration_digest_is_independent_of_written_reference_recording() {
         ("templates.cpp", TEMPLATES),
         ("partial-argument-range.cpp", PARTIAL_ARGUMENT_RANGE),
         ("dependent-alias-requires.cpp", DEPENDENT_ALIAS_REQUIRES),
+        ("destructor-written-types.cpp", DESTRUCTOR_WRITTEN_TYPES),
         ("std-headers.cpp", STD_HEADERS),
     ] {
         let path = dir.join(file);

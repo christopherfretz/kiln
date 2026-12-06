@@ -8502,3 +8502,139 @@ int main() {
     let run = Command::new(d.join("use_all")).output().unwrap();
     assert!(run.status.success(), "use_all failed: {:?}", run.status.code());
 }
+
+/// WP-4668: native BMI declaration images carry both `COLD_DTOR_WRITTEN`
+/// (`ExprArena::dtor_written_type`) and the companion `RefRole::Type`
+/// written-reference entries for explicit destructor calls.
+#[test]
+#[allow(clippy::too_many_lines, reason = "end-to-end BMI image precompile + import + AST test")]
+fn destructor_written_types_round_trip_through_bmi_image() {
+    use kiln_ast::decl::DeclKind;
+    use kiln_ast::expr::ExprKind;
+    use kiln_ast::types::TypeView;
+    use kiln_ast::written_refs::RefRole;
+    use kiln_driver::front_end::{FrontEndOptions, run_front_end};
+
+    const MOD: &str = "\
+export module dtor_mod;
+export struct Impl { ~Impl() {} };
+export template <typename T>
+struct Expected {
+  using error_type = Impl;
+  Impl *get();
+  ~Expected() { get()->~error_type(); }
+};
+export namespace detail {
+struct Box { ~Box() {} };
+using BoxAlias = Box;
+}
+export inline void destroy_alias(detail::Box *bp) {
+  using namespace detail;
+  bp->~BoxAlias();
+}
+";
+    const IMP: &str = "\
+import dtor_mod;
+void force(Expected<int> *e, detail::Box *b) {
+  e->~Expected();
+  destroy_alias(b);
+}
+";
+    let d = scratch("dtor-written-types-bmi");
+    let mod_path = d.join("dtor_mod.cppm");
+    let pcm_path = d.join("dtor_mod.pcm");
+    let imp_path = d.join("imp.cpp");
+    std::fs::write(&mod_path, MOD).unwrap();
+    std::fs::write(&imp_path, IMP).unwrap();
+
+    let pre = kiln(
+        &d,
+        &[
+            "-std=c++20",
+            "-v",
+            "-fkiln-written-refs",
+            "-fkiln-bmi-image",
+            "--precompile",
+            "-x",
+            "c++-module",
+            "dtor_mod.cppm",
+            "-o",
+            "dtor_mod.pcm",
+        ],
+    );
+    assert_eq!(pre.code, 0, "precompile failed:\n{}", pre.stderr);
+    assert!(
+        pre.stderr.contains("with a declaration image"),
+        "expected declaration image:\n{}",
+        pre.stderr
+    );
+
+    let check_imp = kiln(
+        &d,
+        &[
+            "-std=c++20",
+            "-v",
+            "-fsyntax-only",
+            "-fkiln-written-refs",
+            "-fkiln-bmi-image",
+            "-fmodule-file=dtor_mod=dtor_mod.pcm",
+            "imp.cpp",
+        ],
+    );
+    assert_eq!(check_imp.code, 0, "importer failed:\n{}", check_imp.stderr);
+    assert!(
+        check_imp.stderr.contains("imported 'dtor_mod' from its declaration image"),
+        "expected import from declaration image:\n{}",
+        check_imp.stderr
+    );
+
+    let args = vec![
+        "-std=c++20".to_owned(),
+        "-fsyntax-only".to_owned(),
+        "-fkiln-written-refs".to_owned(),
+        "-fkiln-bmi-image".to_owned(),
+        format!("-fmodule-file=dtor_mod={}", pcm_path.to_str().unwrap()),
+        imp_path.to_str().unwrap().to_owned(),
+    ];
+    let rep = run_front_end("kiln++", &args, FrontEndOptions::default(), |fe| {
+        let ast = fe.ast;
+        let error_sym = ast.symbols().intern("error_type");
+        let mut typedef_decls = Vec::new();
+        for i in 1..=ast.exprs.len() {
+            let e = kiln_ast::ExprId::new(i as u32);
+            if ast.exprs.get(e).kind() == ExprKind::MemberExpr
+                && ast.decls.get(ast.exprs.decl(e)).kind() == DeclKind::CXXDestructor
+                && let Some(qt) = ast.exprs.dtor_written_type(e)
+                && let TypeView::Typedef { decl, .. } = ast.types.view(qt.ty())
+                && ast.decls.get(decl).name().as_ident() == Some(error_sym)
+            {
+                typedef_decls.push(decl);
+            }
+        }
+        assert_eq!(
+            typedef_decls.len(),
+            2,
+            "expected imported pattern + Expected<int> instantiation dtor_written_type"
+        );
+        assert_ne!(typedef_decls[0], typedef_decls[1]);
+
+        let refs = &ast.written_refs;
+        let has_error_type_row = refs.iter().any(|(id, r)| {
+            r.role == RefRole::Type
+                && refs.tilde(id).is_some()
+                && r.entity.is_some_and(|e| ast.decls.get(e).name().as_ident() == Some(error_sym))
+        });
+        assert!(has_error_type_row, "missing companion Type row for ~error_type after BMI import");
+        let box_alias_sym = ast.symbols().intern("BoxAlias");
+        let has_box_alias_route = refs.iter().any(|(id, r)| {
+            r.role == RefRole::Type
+                && refs.tilde(id).is_some()
+                && r.entity
+                    .is_some_and(|e| ast.decls.get(e).name().as_ident() == Some(box_alias_sym))
+                && refs.using_directive(id).is_some()
+        });
+        assert!(has_box_alias_route, "missing BoxAlias udir route after BMI import");
+    })
+    .unwrap();
+    assert_eq!(rep.errors, 0, "{:?}", rep.first_error);
+}

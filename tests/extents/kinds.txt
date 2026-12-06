@@ -29,8 +29,13 @@ map ConstantExpr *
 map BinaryOperator CXXOperatorCallExpr
 map UnaryOperator CXXOperatorCallExpr
 map CompoundAssignOperator CXXOperatorCallExpr
-# A member of an overload set, or of a dependent object.
-map MemberExpr UnresolvedMemberExpr,CXXDependentScopeMemberExpr
+# A member of an overload set, or of a dependent object. An explicit
+# destructor call on the result of a member call of the current
+# instantiation (`get()->~Alias()` in a template) is resolved in kiln's
+# pattern (a member access and a member call); clang keeps the object
+# type-dependent and builds a pseudo-destructor in a plain call there.
+map MemberExpr UnresolvedMemberExpr,CXXDependentScopeMemberExpr,CXXPseudoDestructorExpr
+map CXXMemberCallExpr CallExpr
 # A name of a dependent scope or an overload set kiln has resolved.
 map DeclRefExpr DependentScopeDeclRefExpr,UnresolvedLookupExpr
 # The other way: kiln keeps a name unresolved in a template where clang
@@ -138,3 +143,6 @@ quirk tests/conformance/stmt.pre/p2360-for-alias.cpp:919 clang 19 ends `for (usi
 quirk tests/conformance/stmt.pre/p2360-for-probe.cpp:261 clang 19 ends `for (using T = int; ...)` DeclStmt one token past `;`
 quirk tests/conformance/stmt.pre/p2360-probe.cpp:283 clang 19 gives `if (using U = long; ...)` DeclStmt an invalid end
 quirk tests/conformance/stmt.pre/p2360-probe.cpp:334 clang 19 gives `switch (using V = int; ...)` DeclStmt an invalid end
+# A `~decltype(...)` destructor name: clang 19 ends the member access
+# at the `~`.
+quirk tests/conformance/written_refs/destructor-written-types.cpp:1917 clang 19 ends `iv.~decltype (iv)` at the `~`

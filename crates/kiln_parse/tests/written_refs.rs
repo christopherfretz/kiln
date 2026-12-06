@@ -12223,3 +12223,221 @@ fn local_extern_var_same_block_chain_and_written_refs() {
         assert_eq!(dumps[0], dumps[1], "{name}: dump differed between keys off and keys on");
     }
 }
+
+/// WP-4668: explicit destructor calls record `ExprArena::dtor_written_type`
+/// (gated by `has_written_exprs || records_written_refs`) and a companion
+/// `RefRole::Type` written-reference entry with alias/typedef entity,
+/// using-shadow `found`, qualifier/routes, `tilde`, and matching lookup mark.
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "end-to-end gate + written-refs checks for all dtor forms"
+)]
+fn destructor_written_types_and_gate() {
+    use kiln_ast::decl::DeclKind;
+    use kiln_ast::expr::ExprKind;
+    use kiln_ast::types::TypeView;
+    use kiln_ast::written_refs::{REF_MEMBER, RefLookup};
+    use kiln_lex::Std;
+
+    const SRC: &str = "\
+struct Impl {
+  using self_type = Impl;
+  ~Impl() {}
+};
+template <typename T>
+struct Expected {
+  using error_type = Impl;
+  Impl *get();
+  ~Expected() { get()->~error_type(); }
+};
+namespace detail {
+struct Box { ~Box() {} };
+using BoxAlias = Box;
+using ShadowAlias = Box;
+using IntAlias = int;
+template <int N> struct X { ~X() {} };
+template <int N> using XAlias = X<N>;
+template <class T> struct Wrap { ~Wrap() {} };
+template <class T> using WrapAlias = Wrap<T>;
+} // namespace detail
+using detail::IntAlias;
+using detail::ShadowAlias;
+constexpr int four() { return 4; }
+struct SelfDtor {
+  ~SelfDtor() {}
+  void kill() { SelfDtor::~SelfDtor(); }
+};
+template <typename T> void dep_param(T *p) { p->~T(); }
+void run(Impl *ip, detail::Box *bp, detail::X<4> *xp, detail::Wrap<int> *wp, int *ip2, Expected<int> *ep) {
+  using namespace detail;
+  Impl iv;
+  ip->~Impl();
+  ip->~self_type();
+  bp->~BoxAlias();
+  xp->~X<four()>();
+  xp->~XAlias<4>();
+  wp->~WrapAlias<int>();
+  iv.~decltype(iv)();
+  ip2->~IntAlias();
+  dep_param(ip);
+  dep_param(ip2);
+  ep->~Expected();
+}
+void shadows(detail::Box *bp, int *ip2) {
+  bp->~ShadowAlias();
+  ip2->~IntAlias();
+}
+";
+
+    let parse = |written_refs: bool| {
+        let sm = SourceManager::new();
+        let file = sm.add_virtual("dtor.cpp", SRC.to_owned()).expect("location space");
+        let interner = Arc::new(Interner::new());
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let opts = ParseOptions {
+            std: Std::Cxx20,
+            written_refs,
+            written_ref_marks: written_refs,
+            ..ParseOptions::default()
+        };
+        let tu = parse_tu(
+            &sm,
+            &interner,
+            file,
+            &engine,
+            Target::for_arch(Arch::X86_64),
+            &opts,
+            ConstexprLimits::default(),
+        );
+        assert_eq!(engine.error_count(), 0);
+        drop(engine);
+        (tu, sm, interner, file)
+    };
+
+    // Flags OFF: `ColdExprData::dtor_written_type` only stores types with
+    // written expressions (`~X<four()>()`, `~decltype(iv)()`), while
+    // `CXXPseudoDestructorExpr` returns its resolved destroyed type via the
+    // accessor without cold storage.
+    let (tu_off, sm_off, _, _) = parse(false);
+    let ast_off = &tu_off.ast;
+    let dtor_member_exprs =
+        |ast: &kiln_ast::Ast, sm: &SourceManager| -> Vec<(u32, kiln_ast::ExprId)> {
+            let mut out = Vec::new();
+            for i in 1..=ast.exprs.len() {
+                let e = kiln_ast::ExprId::new(i as u32);
+                let n = ast.exprs.get(e);
+                if n.kind() == ExprKind::MemberExpr
+                    && ast.decls.get(ast.exprs.decl(e)).kind() == DeclKind::CXXDestructor
+                {
+                    out.push((line_col(sm, n.loc()).0, e));
+                }
+            }
+            out
+        };
+    let off_members = dtor_member_exprs(ast_off, &sm_off);
+    let off_at = |line: u32| -> Vec<Option<kiln_ast::QualType>> {
+        off_members
+            .iter()
+            .filter(|&&(l, _)| l == line)
+            .map(|&(_, e)| ast_off.exprs.dtor_written_type(e))
+            .collect()
+    };
+    // `get()->~error_type()` (line 9): pattern + Expected<int> instantiation are both None with flags off.
+    assert_eq!(off_at(9), vec![None, None], "flags-off Expected::~Expected has no cold dtor type");
+    // `ip->~Impl()` (line 32), `bp->~BoxAlias()` (line 34), `wp->~WrapAlias<int>()` (line 37): None with flags off.
+    assert_eq!(off_at(32), vec![None]);
+    assert_eq!(off_at(34), vec![None]);
+    assert_eq!(off_at(37), vec![None]);
+    // `xp->~X<four()>()` (line 35), `xp->~XAlias<4>()` (line 36, NTTP literal), and `iv.~decltype(iv)()` (line 38): Some with flags off.
+    assert!(off_at(35).iter().all(Option::is_some), "written-expr template-id stays recorded");
+    assert!(off_at(36).iter().all(Option::is_some), "NTTP alias template-id stays recorded");
+    assert!(off_at(38).iter().all(Option::is_some), "decltype stays recorded");
+    // Pseudo-destructors (`p->~T()` line 26, `ip2->~IntAlias()` line 36): Some via accessor.
+    let mut pseudo_count = 0usize;
+    for i in 1..=ast_off.exprs.len() {
+        let e = kiln_ast::ExprId::new(i as u32);
+        if ast_off.exprs.get(e).kind() == ExprKind::CXXPseudoDestructorExpr {
+            assert!(ast_off.exprs.dtor_written_type(e).is_some());
+            pseudo_count += 1;
+        }
+    }
+    assert!(pseudo_count >= 3, "expected pseudo-destructors, got {pseudo_count}");
+
+    // Flags ON: every destructor MemberExpr has `dtor_written_type`, including
+    // both the pattern and instantiated `Expected<int>::~Expected()`, and
+    // `WrittenRefs` has both the tilde Member/Expr row and the companion Type row.
+    let (tu_on, sm_on, _, file_on) = parse(true);
+    let ast = &tu_on.ast;
+    let on_members = dtor_member_exprs(ast, &sm_on);
+    let expected_dtors: Vec<_> = on_members.iter().copied().filter(|&(l, _)| l == 9).collect();
+    assert_eq!(expected_dtors.len(), 2, "pattern and Expected<int> instantiation");
+    let mut typedef_decls = Vec::new();
+    for &(_, e) in &expected_dtors {
+        let qt = ast.exprs.dtor_written_type(e).expect("dtor_written_type on Expected::~Expected");
+        match ast.types.view(qt.ty()) {
+            TypeView::Typedef { decl, .. } => {
+                assert_eq!(ast.decls.get(decl).kind(), DeclKind::TypeAlias);
+                typedef_decls.push(decl);
+            }
+            other => panic!("expected Typedef(error_type), got {other:?}"),
+        }
+    }
+    assert_ne!(
+        typedef_decls[0], typedef_decls[1],
+        "pattern and Expected<int> instantiation carry distinct error_type alias decls"
+    );
+
+    // Check `WrittenRefs` rows for `get()->~error_type()` (line 9), `SelfDtor::~SelfDtor()` (line 24),
+    // `ip->~self_type()` (line 31), `bp->~BoxAlias()` (line 32), `bp->~ShadowAlias()` (line 42).
+    let refs = &ast.written_refs;
+    let dump = refs.dump(ast, &sm_on, Some(file_on));
+    let only_at_line = |line: u32, role: RefRole| {
+        let rows: Vec<_> = refs
+            .iter()
+            .filter(|(_, r)| line_col(&sm_on, r.range.lo).0 == line && r.role == role)
+            .map(|(id, r)| (id, *r))
+            .collect();
+        assert_eq!(rows.len(), 1, "expected one {role:?} row on line {line}:\n{dump}");
+        rows[0]
+    };
+
+    // Line 9: `get()->~error_type()` has both Member (Impl::~Impl) and Type (Expected::error_type) with matching tilde and mark.
+    let (expected_mem_id, expected_mem) = only_at_line(9, RefRole::Member);
+    let (expected_ty_id, expected_ty) = only_at_line(9, RefRole::Type);
+    assert_eq!(ast.decls.get(expected_mem.entity.unwrap()).kind(), DeclKind::CXXDestructor);
+    assert_eq!(ast.decls.get(expected_ty.entity.unwrap()).kind(), DeclKind::TypeAlias);
+    assert_eq!(refs.tilde(expected_mem_id), refs.tilde(expected_ty_id));
+    assert!(refs.tilde(expected_ty_id).is_some());
+    assert_eq!(refs.mark_of(expected_mem_id), refs.mark_of(expected_ty_id));
+    assert_eq!(expected_ty.how, RefLookup::Unqualified);
+
+    // Line 26: `SelfDtor::~SelfDtor()` (implicit `this` qualified-id) has Expr + Type.
+    let (self_dtor_expr_id, _) = only_at_line(26, RefRole::Expr);
+    let (self_dtor_ty_id, self_dtor_ty) = only_at_line(26, RefRole::Type);
+    assert_eq!(refs.tilde(self_dtor_expr_id), refs.tilde(self_dtor_ty_id));
+    assert_eq!(self_dtor_ty.how, RefLookup::Injected);
+
+    // Line 33: `ip->~self_type()` found in object's class (`REF_MEMBER`, `how=Member`, no udir).
+    let (self_alias_id, self_alias) = only_at_line(33, RefRole::Type);
+    assert_eq!(self_alias.flags & REF_MEMBER, REF_MEMBER);
+    assert_eq!(self_alias.how, RefLookup::Member);
+    assert!(refs.using_directive(self_alias_id).is_none());
+
+    // Line 34: `bp->~BoxAlias()` found via `using namespace detail;`.
+    let (box_alias_id, box_alias) = only_at_line(34, RefRole::Type);
+    assert_eq!(box_alias.how, RefLookup::Unqualified);
+    assert!(refs.using_directive(box_alias_id).is_some());
+    assert!(!refs.routes(box_alias_id).is_empty());
+
+    // Line 37: `wp->~WrapAlias<int>()` has `dtor_written_type` with flags on.
+    assert!(on_members.iter().any(|&(l, e)| l == 37 && ast.exprs.dtor_written_type(e).is_some()));
+
+    // Line 45: `bp->~ShadowAlias()` carries `found = UsingShadow`.
+    let (_, shadow_alias) = only_at_line(45, RefRole::Type);
+    assert!(shadow_alias.found.is_some_and(|f| ast.decls.get(f).kind() == DeclKind::UsingShadow));
+
+    // Line 46: `ip2->~IntAlias()` (scalar pseudo-destructor) also carries `found = UsingShadow`.
+    let (_, int_alias) = only_at_line(46, RefRole::Type);
+    assert!(int_alias.found.is_some_and(|f| ast.decls.get(f).kind() == DeclKind::UsingShadow));
+}
