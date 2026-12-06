@@ -703,8 +703,8 @@ impl Sema<'_, '_> {
         let owner = scope
             .map(|owner| owner.0 as usize)
             .filter(|&i| accounts_for_dependent_values(self.key_scopes.scopes[i].kind));
-        let satisfaction = scope
-            .filter(|s| self.key_scopes.scopes[s.0 as usize].kind == SubstKind::Satisfaction);
+        let satisfaction =
+            scope.filter(|s| self.key_scopes.scopes[s.0 as usize].kind == SubstKind::Satisfaction);
         if owner.is_none() && !self.in_deduced_default_attempt() {
             return;
         }
