@@ -506,6 +506,32 @@ static_assert(alignof(typename [: saved :]) == 16);
         }
     }
 
+    /// WP-4646: this producer evidence is required before an old C++ AST
+    /// can supply partial argument boundaries or any instantiation sites.
+    #[test]
+    fn old_partial_argument_ranges_replay() {
+        let d = built("old-partial-argument-ranges", &[]);
+        let path = d.join("h.pch");
+        let pch = std::fs::read(&path).unwrap();
+        let old_versions = [None, Some("0")].map(|policy| {
+            with_identity_component(&pch, "partial specialization argument ranges", policy)
+        });
+        for flags in [&[][..], &["-Xclang", "-fno-validate-pch"][..]] {
+            let args = consume(flags);
+            std::fs::write(&path, &pch).unwrap();
+            assert_eq!(note(&ok(&d, &args)), USED);
+            for old in &old_versions {
+                std::fs::write(&path, old).unwrap();
+                let replay = ok(&d, &args);
+                assert_eq!(
+                    note(&replay),
+                    "not used: partial specialization argument ranges differ"
+                );
+                assert!(replay.stderr.contains("[-Wpch-snapshot-unused]"), "{}", replay.stderr);
+            }
+        }
+    }
+
     /// WP-4651: an old snapshot can carry a key for each redeclaration's
     /// copy of one default, even with the same layout.
     #[test]

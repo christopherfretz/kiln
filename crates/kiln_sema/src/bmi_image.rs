@@ -151,7 +151,9 @@ use locs::{FileRec, LocTable, SlocRec};
 /// template initializers.
 /// Version 162 (WP-4647) includes default member initializers reached through
 /// implicit subobject construction.
-pub(crate) const IMAGE_VERSION: u32 = 162;
+/// Version 163 (WP-4646) requires partial specialization argument bounds in
+/// all recording modes.
+pub(crate) const IMAGE_VERSION: u32 = 163;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
