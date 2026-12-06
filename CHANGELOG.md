@@ -16,7 +16,8 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   for projecting namespace splits that close and reopen a physical lexical
   opening in place, including an explicit `edited_openings` completeness check,
   nested openings, C++17 nested namespace definitions, per-side unnamed-namespace
-  edges, and `at_boundary` disambiguation on `AddedUsingDirective`.
+  edges, refusals for cuts reopening inline or attributed namespaces, and
+  `at_boundary` disambiguation on `AddedUsingDirective`.
   `RequalSession::with_retained_openings` delegates to the same segmented
   projection as the single-segment case.
 

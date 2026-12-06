@@ -3098,16 +3098,25 @@ refuses with a `SplitSegmentRefusal` naming `opening: Some(op)` when any
 opening in `edited_openings` is invalid or missing from `segments`, and refuses
 naming both the offending segment index and opening when any opening in
 `segments` is not covered by `edited_openings`. Every opening not listed in
-either set is treated as wholly `Retained`. `with_retained_openings` lowers
-each selected top-level opening to one whole-opening `Moved` segment
-(`start: None, end: None`), passes that deduplicated set as both
+either set is treated as wholly `Retained`. `with_retained_openings` accepts
+either top-level or nested openings (including components of a
+nested-namespace-definition), resolves each selected opening to its enclosing
+top-level opening, lowers that deduplicated set to one whole-opening `Moved`
+segment (`start: None, end: None`) per root opening, passes it as both
 `edited_openings` and `segments`, and delegates to the same projection.
 
 Half-open containment `[start, end)` applies to every segment: a boundary at a
 declaration's `decl_extent.full.lo` places that declaration in the later segment
 `[boundary, ...)`, and a boundary at `decl_extent.full.hi` places it in the
 earlier segment `[..., boundary)`. Gap material (comments and written
-`using namespace` directives) belongs to the segment containing it.
+`using namespace` directives) belongs to the segment containing it. Adjacent
+segments on the same side (`Retained` to `Retained` or `Moved` to `Moved`) are
+accepted as explicit close/reopen boundaries and remain subject to every
+boundary, no-straddle, reopen-chain, and `at_boundary` check. A plan with no
+`Moved` segments (every segment `Retained`) is also accepted as a valid
+projection in which no destination namespace is opened and every declaration
+stays in its original namespace, while still validating `new_root`,
+`edited_openings`, and any explicit cut boundaries.
 
 A close/reopen at boundary `loc` closes and reopens the entire root-to-run
 physical brace chain from the top-level opening down to the innermost opening
@@ -3126,13 +3135,21 @@ tiling). Any non-namespace declaration or unsegmented nested opening whose
 `decl_extent.full` straddles a boundary, lacks an extent, or cannot be ordered
 against the opening's boundaries is refused. Every boundary is also refused if
 it cuts a declaration, lies inside a macro expansion, lies inside a braced
-linkage-specification (`extern "C" { ... }`) or `export { ... }` block, lies in
-a different source file from the opening, or relies on a macro-expanded
-close/reopen token (`namespace`, `inline`, or any reopened path identifier).
-Every refusal from `RequalSession::with_split_segments` returns a
-`SplitSegmentRefusal` naming the offending segment index, opening `DeclId`,
-boundary `Loc`, and declaration `DeclId` where applicable, together with the
-closed `RequalReason`.
+linkage-specification (`extern "C" { ... }` / `extern "C++" { ... }`) or
+`export { ... }` block (including namespaces lexically nested under one, naming
+the enclosing `LinkageSpec` or `Export` declaration in `decl`), lies in a
+different source file from the opening, relies on a macro-expanded close/reopen
+token (`namespace` or any reopened path identifier), or reopens any opening in
+its root-to-run brace chain that is inline (whether written `inline` or
+reopening an earlier `inline` namespace) or carries attributes
+(`NamespaceDef::has_attrs`, on the cut opening or any enclosing opening in the
+reopen chain, including C++17 nested-namespace-definition components sharing a
+brace). Whole-opening renames (`start: None, end: None`
+with no cuts) keep their original header and still accept attributed openings
+and nested inline openings. Every refusal from
+`RequalSession::with_split_segments` returns a `SplitSegmentRefusal` naming the
+offending segment index, opening `DeclId`, boundary `Loc`, and declaration
+`DeclId` where applicable, together with the closed `RequalReason`.
 
 In the projected lookup (`NamespaceLookupAt::with_split_segments`), each
 declaration and written `UsingDirective` resolves in the projected `NsRef`
@@ -3144,7 +3161,8 @@ exists at a lookup limit iff at least one opening or segment of that namespace
 that limit and is module-visible. Each projected parent carries an implicit
 using-directive edge to its projected unnamed child starting at that side's
 earliest unnamed opening or segment start, and inline namespaces require each
-side's first opening or segment to be written `inline`.
+side's first opening to be written `inline` and cannot be reopened at a cut
+boundary.
 
 `AddedUsingDirective` carries `at_boundary: Option<BoundarySide>`
 (`EndsSegment` or `StartsSegment`). When `at` coincides with a segment boundary

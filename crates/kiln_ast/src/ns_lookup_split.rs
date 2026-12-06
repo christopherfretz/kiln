@@ -344,7 +344,7 @@ impl OpeningSplit {
                     let op = start.opening_decl();
                     let written_inline =
                         ast.namespace_def(op).is_some_and(|d| d.inline_kw.is_some());
-                    if !first_inline && (written_inline || matches!(start, NsStart::Reopen { .. }))
+                    if matches!(start, NsStart::Reopen { .. }) || (!first_inline && written_inline)
                     {
                         return Err(NsViewError::Unanswerable(op));
                     }

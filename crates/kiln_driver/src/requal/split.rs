@@ -181,7 +181,7 @@ fn validate_edited_openings(
                 Some(idx),
                 Some(seg.opening),
                 seg.start.or(seg.end),
-                None,
+                enclosing_linkage_or_export(ast, seg.opening),
                 R::UnsupportedForm,
             ));
         }
@@ -216,7 +216,15 @@ fn collect_and_propagate_segments(
             )
         };
         let def = ast.namespace_def(seg.opening).ok_or_else(|| seg_err(R::UnsupportedForm))?;
-        let root = outer_opening(ast, seg.opening).map_err(seg_err)?;
+        let root = outer_opening(ast, seg.opening).map_err(|reason| {
+            SplitSegmentRefusal::new(
+                Some(idx),
+                Some(seg.opening),
+                seg.start.or(seg.end),
+                enclosing_linkage_or_export(ast, seg.opening),
+                reason,
+            )
+        })?;
         let root_name = ast
             .decls
             .get(root.decl)
@@ -617,7 +625,10 @@ fn validate_cut_boundary(
             return Err(refuse(decl, R::UnsupportedForm));
         }
         Err(PlacementReason::InsideLinkageOrExport) => {
-            let decl = session.source_index().ok().and_then(|index| index.lexical_opening_at(b));
+            let decl = session.source_index().ok().and_then(|index| {
+                let lexical = index.lexical_opening_at(b)?;
+                enclosing_linkage_or_export(ast, lexical).or(Some(lexical))
+            });
             return Err(refuse(decl, R::UnsupportedForm));
         }
         Err(
@@ -678,7 +689,14 @@ fn validate_reopen_chain(
                 R::InsideMacroInvocation,
             ));
         }
-        if def.not_spelled {
+        if def.not_spelled
+            || def.has_attrs
+            || def.inline_kw.is_some()
+            || ast
+                .decls
+                .namespace(ast.primary_context(def.decl))
+                .is_some_and(NamespaceData::is_inline)
+        {
             return Err(SplitSegmentRefusal::new(
                 seg_idx,
                 Some(def.decl),
@@ -693,16 +711,6 @@ fn validate_reopen_chain(
     chain.reverse();
 
     let mut words = vec![ast.symbols().intern("namespace")];
-    let needs_inline = chain.iter().any(|def| {
-        def.inline_kw.is_some()
-            || ast
-                .decls
-                .namespace(ast.primary_context(def.decl))
-                .is_some_and(NamespaceData::is_inline)
-    });
-    if needs_inline {
-        words.push(ast.symbols().intern("inline"));
-    }
     words.push(match next_side {
         SplitSide::Moved => new_root,
         SplitSide::Retained => old_root,
@@ -974,6 +982,19 @@ fn is_opening_or_descendant(ast: &Ast, mut cur: DeclId, ancestor: DeclId) -> boo
             return false;
         }
         cur = def.parent;
+    }
+}
+
+fn enclosing_linkage_or_export(ast: &Ast, mut d: DeclId) -> Option<DeclId> {
+    loop {
+        if matches!(ast.decls.get(d).kind(), DeclKind::LinkageSpec | DeclKind::Export) {
+            return Some(d);
+        }
+        let parent = ast.decls.lexical_ctx(d)?;
+        if parent == d {
+            return None;
+        }
+        d = parent;
     }
 }
 

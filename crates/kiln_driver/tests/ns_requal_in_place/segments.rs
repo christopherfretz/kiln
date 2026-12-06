@@ -1301,3 +1301,338 @@ int legacy::dup() { return 1; }
         });
     }
 }
+
+fn assert_whole_rename_ok(fe: &FrontEnd<'_, '_>, root: DeclId) {
+    let mason = fe.ast.symbols().intern("mason");
+    RequalSession::with_split_segments(
+        fe.ast,
+        fe.sm,
+        fe.pp.record().unwrap(),
+        &[root],
+        &[seg(root, None, None, SplitSide::Moved)],
+        mason,
+        &[],
+    )
+    .unwrap();
+    RequalSession::with_retained_openings(
+        fe.ast,
+        fe.sm,
+        fe.pp.record().unwrap(),
+        &[root],
+        mason,
+        &[],
+    )
+    .unwrap();
+}
+
+#[test]
+fn split_segment_refusal_for_inline_reopen_chain_and_whole_opening_control() {
+    const SRC: &str = "\
+namespace legacy {
+inline namespace v1 {
+int a();
+int b();
+namespace inner { int x(); int y(); }
+}
+namespace v1 {
+int c();
+int d();
+}
+}
+";
+    let sources = Sources::new("", SRC);
+    for compat in ["19", "22"] {
+        sources.check(compat, |fe| {
+            let ast = fe.ast;
+            let mason = ast.symbols().intern("mason");
+            let v1_sym = ast.symbols().intern("v1");
+            let root = opening(fe, "main.cpp", "legacy");
+            let v1_openings: Vec<_> = ast
+                .namespace_defs()
+                .filter(|n| ast.decls.get(n.decl).name().as_ident() == Some(v1_sym))
+                .map(|n| n.decl)
+                .collect();
+            assert_eq!(v1_openings.len(), 2);
+            let (v1_inline, v1_reopen) = (v1_openings[0], v1_openings[1]);
+            let inner = opening(fe, "main.cpp", "inner");
+            let fid = fe.main_file.unwrap();
+            let run = |edited: &[DeclId], segs: &[OpeningWrapSegment]| {
+                RequalSession::with_split_segments(
+                    ast,
+                    fe.sm,
+                    fe.pp.record().unwrap(),
+                    edited,
+                    segs,
+                    mason,
+                    &[],
+                )
+                .unwrap_err()
+            };
+            let expect = |op, cut| SplitSegmentRefusal {
+                segment: Some(0),
+                opening: Some(op),
+                boundary: Some(cut),
+                decl: Some(op),
+                reason: R::UnsupportedForm,
+            };
+
+            let direct_cut = find_loc(fe, fid, SRC, "int b();");
+            assert_eq!(
+                run(
+                    &[root, v1_inline],
+                    &[
+                        seg(root, None, Some(direct_cut), SplitSide::Moved),
+                        seg(root, Some(direct_cut), None, SplitSide::Retained),
+                        seg(v1_inline, None, Some(direct_cut), SplitSide::Moved),
+                        seg(v1_inline, Some(direct_cut), None, SplitSide::Retained),
+                    ],
+                ),
+                expect(v1_inline, direct_cut)
+            );
+
+            let nested_cut = find_loc(fe, fid, SRC, "int y();");
+            assert_eq!(
+                run(
+                    &[root, v1_inline, inner],
+                    &[
+                        seg(root, None, Some(nested_cut), SplitSide::Moved),
+                        seg(root, Some(nested_cut), None, SplitSide::Retained),
+                        seg(v1_inline, None, Some(nested_cut), SplitSide::Moved),
+                        seg(v1_inline, Some(nested_cut), None, SplitSide::Retained),
+                        seg(inner, None, Some(nested_cut), SplitSide::Moved),
+                        seg(inner, Some(nested_cut), None, SplitSide::Retained),
+                    ],
+                ),
+                expect(v1_inline, nested_cut)
+            );
+
+            let reopen_cut = find_loc(fe, fid, SRC, "int d();");
+            assert_eq!(
+                run(
+                    &[root, v1_reopen],
+                    &[
+                        seg(root, None, Some(reopen_cut), SplitSide::Moved),
+                        seg(root, Some(reopen_cut), None, SplitSide::Retained),
+                        seg(v1_reopen, None, Some(reopen_cut), SplitSide::Moved),
+                        seg(v1_reopen, Some(reopen_cut), None, SplitSide::Retained),
+                    ],
+                ),
+                expect(v1_reopen, reopen_cut)
+            );
+
+            // Control: whole-opening rename without cuts still accepts inline namespaces.
+            assert_whole_rename_ok(fe, root);
+        });
+    }
+}
+
+#[test]
+fn split_segment_refusal_for_attributed_reopen_chain_and_whole_opening_control() {
+    const DEPRECATED_SRC: &str = "namespace [[deprecated]] legacy {\nint a();\nint b();\n}\n";
+    const VISIBILITY_SRC: &str = "namespace legacy {\nnamespace __attribute__((visibility(\"hidden\"))) vfs {\nint a();\nint b();\n}\n}\n";
+    const ANCESTOR_ATTR_SRC: &str =
+        "namespace [[deprecated]] legacy {\nnamespace vfs::sub {\nint a();\nint b();\n}\n}\n";
+
+    let check_refusal = |src: &str, nested: Option<&str>, offending_name: &str, whole_ok: bool| {
+        let sources = Sources::new("", src);
+        for compat in ["19", "22"] {
+            sources.check(compat, |fe| {
+                let ast = fe.ast;
+                let mason = ast.symbols().intern("mason");
+                let root = opening(fe, "main.cpp", "legacy");
+                let offending = opening(fe, "main.cpp", offending_name);
+                let cut = find_loc(fe, fe.main_file.unwrap(), src, "int b();");
+                let mut edited = vec![root];
+                let mut segs = vec![
+                    seg(root, None, Some(cut), SplitSide::Moved),
+                    seg(root, Some(cut), None, SplitSide::Retained),
+                ];
+                if let Some(child_name) = nested {
+                    let child = opening(fe, "main.cpp", child_name);
+                    edited.push(child);
+                    segs.push(seg(child, None, Some(cut), SplitSide::Moved));
+                    segs.push(seg(child, Some(cut), None, SplitSide::Retained));
+                }
+                let err = RequalSession::with_split_segments(
+                    ast,
+                    fe.sm,
+                    fe.pp.record().unwrap(),
+                    &edited,
+                    &segs,
+                    mason,
+                    &[],
+                )
+                .unwrap_err();
+                assert_eq!(
+                    err,
+                    SplitSegmentRefusal {
+                        segment: Some(0),
+                        opening: Some(offending),
+                        boundary: Some(cut),
+                        decl: Some(offending),
+                        reason: R::UnsupportedForm,
+                    }
+                );
+                if whole_ok {
+                    assert_whole_rename_ok(fe, root);
+                }
+            });
+        }
+    };
+
+    check_refusal(DEPRECATED_SRC, None, "legacy", true);
+    check_refusal(VISIBILITY_SRC, Some("vfs"), "vfs", true);
+    check_refusal(ANCESTOR_ATTR_SRC, Some("sub"), "legacy", true);
+}
+
+#[test]
+fn split_segment_refusal_names_enclosing_linkage_or_export_for_nested_namespaces() {
+    const OUTER_LINKAGE_SRC: &str =
+        "extern \"C++\" {\nnamespace legacy {\nint a();\nint b();\n}\n}\n";
+    const INNER_LINKAGE_SRC: &str =
+        "namespace legacy {\nextern \"C++\" {\nnamespace vfs {\nint a();\nint b();\n}\n}\n}\n";
+    const OUTER_EXPORT_SRC: &str =
+        "export module m;\nexport {\nnamespace legacy {\nint a();\nint b();\n}\n}\n";
+
+    for (src, kind) in
+        [(OUTER_LINKAGE_SRC, DeclKind::LinkageSpec), (OUTER_EXPORT_SRC, DeclKind::Export)]
+    {
+        let sources = Sources::new("", src);
+        for compat in ["19", "22"] {
+            sources.check(compat, |fe| {
+                let ast = fe.ast;
+                let mason = ast.symbols().intern("mason");
+                let root = opening(fe, "main.cpp", "legacy");
+                let wrapper =
+                    ast.members(ast.tu).find(|&d| ast.decls.get(d).kind() == kind).unwrap();
+                let cut = find_loc(fe, fe.main_file.unwrap(), src, "int b();");
+                assert_eq!(
+                    RequalSession::with_split_segments(
+                        ast,
+                        fe.sm,
+                        fe.pp.record().unwrap(),
+                        &[root],
+                        &[
+                            seg(root, None, Some(cut), SplitSide::Moved),
+                            seg(root, Some(cut), None, SplitSide::Retained),
+                        ],
+                        mason,
+                        &[],
+                    )
+                    .unwrap_err(),
+                    SplitSegmentRefusal {
+                        segment: Some(0),
+                        opening: Some(root),
+                        boundary: Some(cut),
+                        decl: Some(wrapper),
+                        reason: R::UnsupportedForm,
+                    }
+                );
+            });
+        }
+    }
+
+    let inner_sources = Sources::new("", INNER_LINKAGE_SRC);
+    for compat in ["19", "22"] {
+        inner_sources.check(compat, |fe| {
+            let ast = fe.ast;
+            let mason = ast.symbols().intern("mason");
+            let root = opening(fe, "main.cpp", "legacy");
+            let vfs = opening(fe, "main.cpp", "vfs");
+            let linkage = ast
+                .members(root)
+                .find(|&d| ast.decls.get(d).kind() == DeclKind::LinkageSpec)
+                .unwrap();
+            let cut = find_loc(fe, fe.main_file.unwrap(), INNER_LINKAGE_SRC, "int b();");
+            for (edited, segs, expected_op) in [
+                (
+                    vec![root],
+                    vec![
+                        seg(root, None, Some(cut), SplitSide::Moved),
+                        seg(root, Some(cut), None, SplitSide::Retained),
+                    ],
+                    root,
+                ),
+                (
+                    vec![root, vfs],
+                    vec![
+                        seg(vfs, None, Some(cut), SplitSide::Moved),
+                        seg(vfs, Some(cut), None, SplitSide::Retained),
+                        seg(root, None, Some(cut), SplitSide::Moved),
+                        seg(root, Some(cut), None, SplitSide::Retained),
+                    ],
+                    vfs,
+                ),
+            ] {
+                assert_eq!(
+                    RequalSession::with_split_segments(
+                        ast,
+                        fe.sm,
+                        fe.pp.record().unwrap(),
+                        &edited,
+                        &segs,
+                        mason,
+                        &[],
+                    )
+                    .unwrap_err(),
+                    SplitSegmentRefusal {
+                        segment: Some(0),
+                        opening: Some(expected_op),
+                        boundary: Some(cut),
+                        decl: Some(linkage),
+                        reason: R::UnsupportedForm,
+                    }
+                );
+            }
+        });
+    }
+}
+
+#[test]
+fn nothing_moved_and_same_side_cuts_are_accepted() {
+    const SRC: &str = "\
+namespace legacy {
+int first() { return 1; }
+int second() { return 2; }
+}
+int main() { return legacy::first() + legacy::second() - 3; }
+";
+    let sources = Sources::new("", SRC);
+    for compat in ["19", "22"] {
+        sources.check(compat, |fe| {
+            let ast = fe.ast;
+            let mason = ast.symbols().intern("mason");
+            let root = opening(fe, "main.cpp", "legacy");
+            let cut = find_loc(fe, fe.main_file.unwrap(), SRC, "int second()");
+            let tu = NsRef::Real(ast.tu);
+            let first_ref = expr_at(fe, SRC, "legacy::first()", "legacy::".len());
+
+            // Whole opening retained (nothing moved).
+            let none_moved = RequalSession::with_split_segments(
+                ast,
+                fe.sm,
+                fe.pp.record().unwrap(),
+                &[root],
+                &[seg(root, None, None, SplitSide::Retained)],
+                mason,
+                &[],
+            )
+            .unwrap();
+            assert_eq!(respell_admissible(&none_moved, first_ref, 0, tu, false), Ok(vec![]));
+
+            // Same-side cuts (Retained -> Retained and Moved -> Moved).
+            for side in [SplitSide::Retained, SplitSide::Moved] {
+                RequalSession::with_split_segments(
+                    ast,
+                    fe.sm,
+                    fe.pp.record().unwrap(),
+                    &[root],
+                    &[seg(root, None, Some(cut), side), seg(root, Some(cut), None, side)],
+                    mason,
+                    &[],
+                )
+                .unwrap();
+            }
+        });
+    }
+}

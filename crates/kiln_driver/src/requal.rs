@@ -137,8 +137,10 @@ impl<'a, 'c> RequalSession<'a, 'c> {
     /// Checks retained declarations against an in-place opening split and
     /// using-directives inserted into the resulting namespace layout.
     /// `openings` and the fresh `new_root` follow [`respell_out_of_line_in_place`].
-    /// Each selected top-level opening lowers to one whole-opening `Moved`
-    /// segment and delegates to [`Self::with_split_segments`].
+    /// Each selected opening (top-level or nested, including a component of a
+    /// nested-namespace-definition) resolves to its enclosing top-level opening,
+    /// lowers to one whole-opening `Moved` segment, and delegates to
+    /// [`Self::with_split_segments`].
     /// At one insertion offset, directives are written in input order.
     /// Other names in an edited declaration and the remaining edits require
     /// their own checks.
