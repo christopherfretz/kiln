@@ -22,6 +22,27 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   snapshots (`destructor written types` policy `1`) and native BMI
   declaration images (`IMAGE_VERSION = 169`).
 
+### Changed (WP-4703)
+
+- `kiln_abi::call_spelling_uses_dependent_lookup` (introduced in WP-4544)
+  now returns `false` for recorded non-signature owner declarations (such
+  as class- or namespace-scope `static_assert`, `consteval` blocks,
+  enumerators, fields, and plain non-template variables), instead of the
+  previous conservative `true`. Signature owners continue to return the
+  exact mangler decision, and unknown owners (`None`) keep the conservative
+  fallback.
+
+### Added (WP-4703)
+
+- Add `kiln_abi::CallSpellingContext` and
+  `kiln_abi::call_spelling_uses_dependent_lookup_in` so callers can
+  distinguish `Owner(DeclId)`, `NonSignature`, and `Unknown` contexts.
+- Add `kiln_abi::call_spelling_is_adl_open` to report whether qualifying a
+  call could change its candidate set through ADL at definition or
+  instantiation, returning `false` only when ADL is already disabled by
+  exact AST evidence or when no written argument is type-dependent and no
+  written argument type has associated namespaces, classes, or enumerations.
+
 ### Fixed (WP-4655)
 
 - Resolve block-scope using-directives in out-of-line definitions using

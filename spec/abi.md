@@ -1922,19 +1922,60 @@ clang 19's mangling of C++20 constraints (cxx-abi #24, #47), checked by
   when the partial specialization has a dependent base (WP-4561).
   Semantic lookup and overload resolution still use the non-dependent
   bases found by standard lookup.
-  `kiln_abi::call_spelling_uses_dependent_lookup` (WP-4544) exposes
+  `kiln_abi::call_spelling_uses_dependent_lookup` (WP-4544) and
+  `kiln_abi::call_spelling_uses_dependent_lookup_in` (WP-4703) expose
   the mangler's decision for `CallExpr::DEPENDENT_CALLEE_LOOKUP`. The
   bit contributes to the spelling when it is set, the callee after
   transparent wrappers is a `DeclRefExpr`, and an argument other than a
-  default argument is type-dependent through a dependent base. Pass the
-  function pattern or specialization being encoded as the owner and use
-  the target Clang compatibility. The owner supplies the current
-  instantiation for partial specializations. An unknown owner (`None`)
-  conservatively returns true for a flagged call with a `DeclRefExpr`
-  callee after transparent wrappers. Verifiers hash this evidence for
-  the conditional ABI bit (spec/ast.md §20.1). Calls with the same
-  ordinary binding encode `f()` and `::f()` identically when the
-  encoding uses the resolved callee in both forms.
+  default argument is type-dependent through a dependent base.
+  `CallSpellingContext` distinguishes three cases:
+  - `Owner(decl)` (the `Some(decl)` case of
+    `call_spelling_uses_dependent_lookup`): recorded declarations known
+    to contribute no ABI signature bytes (`StaticAssert`,
+    `ConstevalBlock`, `EnumConstant`, `Field`, `IndirectField`,
+    `Binding`, `LifetimeExtendedTemporary`, plain non-template `Var`,
+    and non-value declarative forms) return `false`; declarations that
+    may contribute to a mangled signature — including closure call
+    operators (such as a lambda inside a field or static-member
+    initializer, or the synthesized closure of a `consteval` block) —
+    run the mangler's exact decision using the owner's enclosing class
+    scope and partial specializations.
+  - `NonSignature`: returns `false` directly when the caller knows the
+    occurrence contributes no ABI signature bytes (for example a
+    `static_assert`, variable initializer, or a context whose innermost
+    holder contributes no signature bytes).
+  - `Unknown` (the `None` case of
+    `call_spelling_uses_dependent_lookup`): conservatively returns
+    `true` for a flagged call with a `DeclRefExpr` callee after
+    transparent wrappers.
+  Verifiers hash this evidence for the conditional ABI bit
+  (spec/ast.md §20.1). Calls with the same ordinary binding encode
+  `f()` and `::f()` identically when the encoding uses the resolved
+  callee in both forms.
+  `kiln_abi::call_spelling_is_adl_open` (WP-4703) provides the paired
+  semantic query: whether qualifying a `CallExpr` could change its
+  candidate set through argument-dependent lookup
+  (`[basic.lookup.argdep]`, `[temp.dep.candidate]`), whether at the
+  point of definition or at instantiation. Callers must pass the
+  template-definition (pattern) `CallExpr` to evaluate a source
+  spelling across all instantiations; passing an instantiated
+  `CallExpr` answers for that single instantiation only (for example,
+  in `template<auto N> bool f() { return isPow2(N); }`, the pattern
+  call returns `true` while the instantiated call in `f<8>()` returns
+  `false`). It returns `false` only when kiln proves qualifying cannot
+  change the candidate set through ADL — either ADL is already
+  suppressed by exact AST evidence (member syntax, parenthesized
+  callee, qualified callee, non-function / member / builtin callee, or
+  an `UnresolvedLookupExpr` whose recorded ADL flag is clear), or no
+  written argument is type-dependent (nor an unexpanded pack, braced
+  initializer list, overload set, function or member-function
+  template-id, or error) and no written argument type has associated
+  namespaces, classes, or enumerations. Both type-dependent arguments
+  and non-dependent arguments whose types or template-id arguments have
+  associated namespaces/classes/enumerations (including class/enum
+  types, `std::meta::info`, member pointers, compound types built from
+  them, and function/method template-ids) return `true`, failing closed
+  (`true`) when unsure. Non-`CallExpr` expressions return `false`.
 - **Constrained placeholders** `Dk`/`DK <type-constraint>` (`C auto`,
   `C decltype(auto)`); never substitution candidates.
 - **Member-like constrained friends** (a non-template friend with a
