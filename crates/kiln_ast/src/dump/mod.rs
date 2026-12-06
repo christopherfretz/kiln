@@ -436,6 +436,7 @@ impl<'a, W: io::Write> Dumper<'a, W> {
                 local_scopes: false,
                 key: false,
                 subst_key_args: false,
+                positional_template_parms: false,
                 spans: None,
                 plain_ast: false,
                 exact_floats: false,

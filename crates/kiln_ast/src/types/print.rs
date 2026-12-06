@@ -146,6 +146,11 @@ pub trait TypeNames {
         self.write_expr(expr, out);
     }
 
+    /// Prints an expression argument that has a canonical profile.
+    fn write_profiled_arg_expr(&self, expr: ExprId, out: &mut String) {
+        self.write_expr(expr, out);
+    }
+
     /// Writes constant value `value` of type `ty` as a template argument
     /// (spec/ast.md §9.3).
     fn write_value(&self, ty: QualType, value: ConstValueId, out: &mut String);
@@ -2679,15 +2684,21 @@ impl Printer<'_> {
             ArgView::Expr { expr, .. } if self.names.key_arguments() => {
                 self.names.write_key_arg_expr(expr, &mut self.out);
             }
-            ArgView::Expr { expr, .. } => self.expr(expr),
-            ArgView::Profile(p) if self.names.key_arguments() => {
+            ArgView::Expr { expr, profile: Some(_) } => {
+                self.names.write_profiled_arg_expr(expr, &mut self.out);
+            }
+            ArgView::Expr { expr, profile: None } => self.expr(expr),
+            ArgView::Profile(p) => {
                 if let Some(expr) = self.ctx.profile_expr(p) {
-                    self.names.write_key_arg_expr(expr, &mut self.out);
+                    if self.names.key_arguments() {
+                        self.names.write_key_arg_expr(expr, &mut self.out);
+                    } else {
+                        self.names.write_profiled_arg_expr(expr, &mut self.out);
+                    }
                 } else {
-                    self.profile(p);
+                    self.push("<expr>");
                 }
             }
-            ArgView::Profile(p) => self.profile(p),
             ArgView::Pack(l) if self.names.key_arguments() => {
                 self.push("pack");
                 self.arg_list(l, false);
