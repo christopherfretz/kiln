@@ -1,0 +1,1 @@
+enum {} from_a;
