@@ -986,6 +986,9 @@ impl Sema<'_, '_> {
             let text = self.ast.symbols().as_str(name).to_owned();
             let msg = self.diag(DiagId::sema_dtor_name_undeclared, loc).arg(text);
             self.emit(msg);
+            if let Some(naming) = qual.map(|q| q.ctx).or(f_def).or(obj.def) {
+                return self.recover_member_lookup(obj.base, loc, naming);
+            }
             return self.recover_err(&[obj.base], loc);
         };
         self.mark_type_referenced(td);
@@ -1021,6 +1024,9 @@ impl Sema<'_, '_> {
             // clang `getDestructorName` finds nothing in any object type.
             let msg = self.diag(DiagId::sema_dtor_name_undeclared, loc).arg(text);
             self.emit(msg);
+            if let Some(def) = obj.def {
+                return self.recover_member_lookup(obj.base, loc, def);
+            }
             return self.recover_err(&[obj.base], loc);
         };
         self.finish_member_destructor(obj, destroyed, Some(td), DtorQual::None, loc, loc, op_loc)
@@ -1089,11 +1095,17 @@ impl Sema<'_, '_> {
             return match self.act_template_id(tn, &list, loc, loc) {
                 Ok(crate::templ::actions::TemplateIdRef::Type(ty)) => self
                     .act_on_member_destructor_type_q(obj.base, None, ty, loc, loc, op_loc, arrow),
-                _ => self.recover_err(&[obj.base], loc),
+                _ => match obj.def {
+                    Some(def) => self.recover_member_lookup(obj.base, loc, def),
+                    None => self.recover_err(&[obj.base], loc),
+                },
             };
         }
         self.diagnose_destructor_non_template(obj.base, arrow, false, class, name, loc);
-        self.recover_err(&[obj.base], loc)
+        match obj.def {
+            Some(def) => self.recover_member_lookup(obj.base, loc, def),
+            None => self.recover_err(&[obj.base], loc),
+        }
     }
 
     /// The first type-name `F` and the dependent prefix `S` of a
@@ -1406,11 +1418,16 @@ impl Sema<'_, '_> {
             // `p->T::Inner::~Inner()`: `F` and `Q` are both looked up in
             // the dependent `S` at instantiation (4.2), as the
             // typename-specifiers `S::F` and `S::Q` (WP-1155).
-            let first = fty
-                .unwrap_or_else(|| self.ast.types.dependent_name(TagKeyword::None, sq.nns, fname));
+            let first = fty.unwrap_or_else(|| {
+                let t = self.ast.types.dependent_name(TagKeyword::None, sq.nns, fname);
+                self.note_written_loc(crate::templ::written::WrittenKey::Type(t), floc);
+                t
+            });
             let destroyed = match q {
                 PseudoDtorName::Ident(n) => {
-                    self.ast.types.dependent_name(TagKeyword::None, sq.nns, n)
+                    let t = self.ast.types.dependent_name(TagKeyword::None, sq.nns, n);
+                    self.note_written_loc(crate::templ::written::WrittenKey::Type(t), loc);
+                    t
                 }
                 PseudoDtorName::Type(t) => t,
             };

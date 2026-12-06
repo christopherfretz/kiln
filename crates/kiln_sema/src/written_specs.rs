@@ -46,6 +46,7 @@ pub(crate) struct WrittenLookupAttempt {
     owner: DeclId,
     depth: usize,
     pub(crate) occurrences: Vec<WrittenRefId>,
+    pub(crate) missed_locs: Vec<Loc>,
     caller: Option<crate::written_keys::KeyScopeMark>,
 }
 
@@ -736,6 +737,7 @@ impl Sema<'_, '_> {
             return;
         }
         let Some(w) = self.ast.written_refs.pattern_entry(PatternNode::Expr(pattern)) else {
+            self.note_failed_sfinae_lookup_miss(self.ast.exprs.get(pattern).loc());
             return;
         };
         if self.ast.written_refs.get(w).flags & REF_DEPENDENT == 0 {
@@ -816,8 +818,12 @@ impl Sema<'_, '_> {
             self.poison_failed_lookup_prefix();
             return;
         };
-        let keys = self.written_row_keys(qid, Some(node));
-        if let Some(k) = keys.key
+        let key = if mark_unresolved {
+            self.written_row_keys(qid, Some(node)).key
+        } else {
+            self.written_key_scope().map(|id| self.key_scope_ref(id, qid, Some(node)))
+        };
+        if let Some(k) = key
             && self.records_unresolved_prefix(k)
         {
             if mark_unresolved {
@@ -979,6 +985,7 @@ impl Sema<'_, '_> {
             owner,
             depth,
             occurrences: Vec::new(),
+            missed_locs: Vec::new(),
             caller,
         });
         true
@@ -1007,14 +1014,16 @@ impl Sema<'_, '_> {
             let k = *self.ast.written_refs.subst_key(key);
             self.note_partial_attempt_edge(caller, k.template, k.args);
         }
-        let Some(WrittenLookupAttempt { owner: spec, occurrences, caller, .. }) = attempt else {
+        let Some(WrittenLookupAttempt { owner: spec, occurrences, missed_locs, caller, .. }) =
+            attempt
+        else {
             return;
         };
-        if key.is_none() && !occurrences.is_empty() {
+        if key.is_none() && (!occurrences.is_empty() || !missed_locs.is_empty()) {
             self.note_rejected_deduction_miss(caller);
         }
         let refs = &mut self.ast.written_refs;
-        for w in occurrences {
+        for &w in &occurrences {
             if key.is_some_and(|k| {
                 refs.subst_key(k).outcome == SubstOutcome::Failed
                     && attempt_rows_cover(refs.subst_rows(k), w)
@@ -1022,6 +1031,11 @@ impl Sema<'_, '_> {
                 continue;
             }
             refs.note_spec_miss(SpecMiss { spec, at: refs.get(w).range.lo });
+        }
+        if key.is_none() && occurrences.is_empty() {
+            for at in missed_locs {
+                refs.note_spec_miss(SpecMiss { spec, at });
+            }
         }
     }
 
@@ -1132,6 +1146,47 @@ impl Sema<'_, '_> {
                 occurrences.push(w);
             }
         }
+    }
+
+    /// Keep an unattributed SFINAE failure location on the active deduction
+    /// attempt so a discarded partial or function deduction cannot fail open
+    /// without charging its caller (WP-4704).
+    pub(crate) fn note_attempted_written_miss(&mut self, at: Loc) {
+        let Some(&WrittenLookupAttempt { owner, depth, .. }) =
+            self.key_scopes.substitution_attempts.last()
+        else {
+            return;
+        };
+        let Some(frames) = self.inst.stack.frames.get(depth..) else { return };
+        if !self.in_written_resolution_trial()
+            && !frames.iter().any(|f| f.kind.is_satisfaction_check())
+            && (frames.is_empty() || Self::attempt_dependent_lookup(frames))
+        {
+            let at = if at.is_valid() { at } else { self.ast.decls.get(owner).loc() };
+            if at.is_valid() {
+                let misses = &mut self
+                    .key_scopes
+                    .substitution_attempts
+                    .last_mut()
+                    .expect("active attempt")
+                    .missed_locs;
+                if misses.last() != Some(&at) {
+                    misses.push(at);
+                }
+            }
+        }
+    }
+
+    /// Fail-closed backstop when a SFINAE dependent lookup fails without a
+    /// matching pattern entry (or at a distance-guessed occurrence): counts a
+    /// miss on the active key scope and marks any active deduction attempt so
+    /// the caller never reports `unaccounted=0` without evidence (WP-4704).
+    pub(crate) fn note_failed_sfinae_lookup_miss(&mut self, at: Loc) {
+        if !self.records_written_refs() || self.in_written_resolution_trial() {
+            return;
+        }
+        let _ = self.note_key_scope_miss();
+        self.note_attempted_written_miss(at);
     }
 
     /// Aliases and default arguments can perform lookups on behalf of
@@ -1275,9 +1330,13 @@ impl Sema<'_, '_> {
     ) {
         let Some(w) = self.ast.written_refs.pattern_entry(node) else {
             let (PatternNode::Type(_, loc) | PatternNode::Template(_, loc)) = node else { return };
-            // Failed SFINAE lookups have no specialization row (§18.9.3).
+            // Failed SFINAE lookups have no specialization row (§18.9.3),
+            // but an unattributed failure must still mark the active key scope
+            // and deduction attempt fail-closed (WP-4704).
             if entity.is_some() || !self.inst.stack.is_sfinae() {
                 self.note_written_spec_miss(loc, entity.is_some());
+            } else {
+                self.note_failed_sfinae_lookup_miss(loc);
             }
             return;
         };
@@ -1907,7 +1966,7 @@ impl Sema<'_, '_> {
 
     /// Peels implicit casts, constant wrappers and parens around `e` as
     /// [`Sema::written_target`] does, to match [`WrittenRefs::take_last_naming`].
-    fn written_target_peeled(&self, mut e: ExprId) -> ExprId {
+    pub(crate) fn written_target_peeled(&self, mut e: ExprId) -> ExprId {
         let exprs = &self.ast.exprs;
         for _ in 0..16 {
             match exprs.get(e).kind() {

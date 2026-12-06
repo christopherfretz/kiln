@@ -239,11 +239,7 @@ impl Sema<'_, '_> {
         };
         // The pattern node a dependent name is rebuilt from, for its
         // per-specialization entries (stage 4, spec/ast.md §18.9.4).
-        let node = match target {
-            Target::Dependent(x) => Some(x),
-            Target::Overloaded(x) if flags & REF_DEPENDENT != 0 => Some(x),
-            _ => None,
-        };
+        let (node, dtor_dep_ty) = self.written_name_pattern_node(target, flags, e);
         // A member (or member template) name after `.`/`->` is found by
         // class member lookup (spec/ast.md §18.7.2); a pseudo-destructor's
         // type name is not.
@@ -280,8 +276,35 @@ impl Sema<'_, '_> {
             self.note_pattern_found(id, x);
         } else if let Some(x) = resolved_dep_node {
             self.ast.written_refs.note_pattern_node(PatternNode::Expr(x), id);
+        } else if let Some(t) = dtor_dep_ty {
+            self.note_written_type_pattern_node(id, t, range.lo);
+            self.note_written_loc(
+                crate::templ::written::WrittenKey::Type(t.without_quals()),
+                range.lo,
+            );
         }
         Some(id)
+    }
+
+    fn written_name_pattern_node(
+        &self,
+        target: Target,
+        flags: u8,
+        e: Option<ExprId>,
+    ) -> (Option<ExprId>, Option<QualType>) {
+        match target {
+            Target::Dependent(x) => (Some(x), None),
+            Target::Overloaded(x) if flags & REF_DEPENDENT != 0 => (Some(x), None),
+            Target::Type(t) if flags & REF_DEPENDENT != 0 => {
+                let x = e.map(|x| self.written_target_peeled(x));
+                if x.is_some_and(|x| self.ast.templates.pseudo_dtor_name.get(x).is_some()) {
+                    (x, None)
+                } else {
+                    (None, Some(t))
+                }
+            }
+            _ => (None, None),
+        }
     }
 
     /// Marks definition-resolved expression entry `id` (built from `e`) with

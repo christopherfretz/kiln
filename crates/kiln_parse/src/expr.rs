@@ -2377,7 +2377,15 @@ impl Parser<'_, '_> {
             Some((SpecialName::Operator(op), _)) => Some(DeclName::operator(op)),
             Some((SpecialName::LiteralOperator(s), _)) => Some(DeclName::literal_operator(s)),
             Some((SpecialName::Conversion(t), _)) => {
-                let c = self.s.ast.types.canonical(t);
+                // Keep instantiation-dependent conversion types sugared so
+                // substitution matches their written pattern nodes and
+                // locations (WP-4704); `member_name` canonicalizes after
+                // substitution.
+                let c = if self.s.is_instantiation_dependent_type(t) {
+                    t
+                } else {
+                    self.s.ast.types.canonical(t)
+                };
                 Some(self.s.ast.names.conversion(c))
             }
             _ => None,
@@ -3069,7 +3077,10 @@ impl Parser<'_, '_> {
         if self.at_operator_template_args(name, Some(q), template_kw) {
             return self.parse_operator_template_id(name, nl, Some((q, begin)), template_kw);
         }
-        if self.s.is_dependent_ctx(q.ctx) || self.s.is_unentered_dependent_member_qualifier(q.ctx) {
+        if self.s.is_dependent_ctx(q.ctx)
+            || self.s.is_unentered_dependent_member_qualifier(q.ctx)
+            || self.s.is_dependent_conversion_name(name)
+        {
             return Some(self.s.act_dependent_scope_ref(q.nns, name, None, begin, nl));
         }
         // `::operator+<int>(a, b)` with `operator+` no template: as for a

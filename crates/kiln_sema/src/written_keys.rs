@@ -2184,7 +2184,13 @@ impl Sema<'_, '_> {
                 // lookup. Keep the key incomplete if the site lost its row.
                 s.misses = s.misses.saturating_add(1);
             } else {
+                let partial = s.kind == SubstKind::PartialMatch;
                 s.poisoned = true;
+                if partial {
+                    // A poisoned partial commits no key; mark the attempt so
+                    // a failed match still charges its caller fail-closed.
+                    self.note_attempted_written_miss(kiln_source::Loc::INVALID);
+                }
             }
         }
     }

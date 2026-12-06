@@ -401,6 +401,7 @@ impl Sema<'_, '_> {
             return None;
         }
         if self.is_dependent_ctx(q.ctx)
+            || self.is_dependent_conversion_name(name)
             || self
                 .ast
                 .types
@@ -415,10 +416,17 @@ impl Sema<'_, '_> {
             // ([temp.dep.type]/1, clang `LookupQualifiedName`): a name it
             // does not declare (dependent bases aside) is "no member
             // named" at the definition, and the declaration is dropped.
+            let lookup_name = match self.ast.names.view(name) {
+                kiln_ast::names::DeclNameView::Conversion(t) => {
+                    let c = self.ast.types.canonical(t);
+                    self.ast.names.conversion(c)
+                }
+                _ => name,
+            };
             if !inheriting
                 && self.ast.first(q.ctx) == self.ast.first(class)
                 && self.has_dependent_bases(class)
-                && self.lookup_in_dn(q.ctx, name, LookupKind::All).is_empty()
+                && self.lookup_in_dn(q.ctx, lookup_name, LookupKind::All).is_empty()
             {
                 let msg = self
                     .diag(DiagId::sema_no_member, name_loc)

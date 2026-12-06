@@ -3890,7 +3890,11 @@ impl Sema<'_, '_> {
                 } else if w[0] & NAME_CONV != 0 {
                     let q = QRef { ty: (w[0] & !NAME_CONV) >> 3, quals: (w[0] & 7) as u8 };
                     let t = self.image_ty(img, tys, ids, q);
-                    let c = self.ast.types.canonical(t);
+                    let c = if self.is_instantiation_dependent_type(t) {
+                        t
+                    } else {
+                        self.ast.types.canonical(t)
+                    };
                     self.ast.names.conversion(c).to_raw()
                 } else {
                     let n = img.pnames.get(w[0] as usize).map_or("", String::as_str);

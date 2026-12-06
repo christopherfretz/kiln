@@ -252,7 +252,11 @@ impl Substituter<'_, '_, '_> {
         self.open_substituted_head(params)?;
         let r = (|| {
             let list = self.sema.templ.heads.last().and_then(|h| h.list).ok_or(SubstFail)?;
-            let args = self.args(args, n.loc())?;
+            let arg_scope = self.sema.partial_arg_scope(m, n.loc());
+            let args = match arg_scope {
+                Some(scope) => self.with_partial_written_scope(scope, |s| s.args(args, n.loc()))?,
+                None => self.args(args, n.loc())?,
+            };
             // An argument naming an enclosing template's non-type
             // parameter (`inner<C, S>` in `outer<bool C>`) is now that
             // parameter's value as an expression: converted again, as
@@ -307,10 +311,14 @@ impl Substituter<'_, '_, '_> {
             // are (clang's `InstantiateClassTemplatePartialSpecialization`
             // substitutes `getTemplateArgsAsWritten`; spec/ast.md §8.3,
             // WP-3102): `In<T, f(1)>` in `Outer<int>` keeps `f(1)`.
-            if let Some(w) = self.sema.ast.templates.args_as_written(m)
-                && let Ok(w) = self.args(w, n.loc())
-            {
-                self.sema.ast.templates.set_args_as_written(p, w, false);
+            if let Some(w) = self.sema.ast.templates.args_as_written(m) {
+                let sub = match arg_scope {
+                    Some(scope) => self.with_partial_written_scope(scope, |s| s.args(w, n.loc())),
+                    None => self.args(w, n.loc()),
+                };
+                if let Ok(w) = sub {
+                    self.sema.ast.templates.set_args_as_written(p, w, false);
+                }
             }
             if let Some(before) = spec_before {
                 self.sema.capture_member_partial_outer_bound(p, m, before);

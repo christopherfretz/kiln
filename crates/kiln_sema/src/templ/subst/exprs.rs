@@ -935,7 +935,7 @@ impl Substituter<'_, '_, '_> {
                         .sema
                         .rebuild_member_destructor(base, ty, qualified, loc, op, arrow));
                 }
-                let name = self.member_name(name, loc)?;
+                let name = self.written_expr_scope(e, loc, |s| s.member_name(name, loc))?;
                 // A member template-id `x.f<args>` (§6.4): the arguments
                 // as written, kept on the resolved access too (the pattern
                 // may have selected the specialization at the definition,
@@ -983,16 +983,6 @@ impl Substituter<'_, '_, '_> {
                 let Some(base) = ExprId::from_raw(n.a()) else {
                     return self.implicit_dependent_member(e, loc);
                 };
-                let name = self.sema.ast.dependent_member_name(e);
-                let name = match self.member_name(name, loc) {
-                    Ok(name) => name,
-                    Err(err) => {
-                        if self.sema.ast.templates.expr_nns.get(e).is_some() {
-                            self.poison_req_key();
-                        }
-                        return Err(err);
-                    }
-                };
                 let arrow = n.aux() & 1 != 0;
                 let relook = self.pattern_object_dependent(base, arrow);
                 let (base, this_at) = self.member_base_deferred(base)?;
@@ -1006,6 +996,7 @@ impl Substituter<'_, '_, '_> {
                                 Err(err) => {
                                     self.failed_nns = saved_nns;
                                     self.poison_req_key();
+                                    self.sema.poison_failed_lookup_prefix();
                                     return Err(err);
                                 }
                             }
@@ -1031,6 +1022,26 @@ impl Substituter<'_, '_, '_> {
                         }
                     }
                     None => None,
+                };
+                let name = self.sema.ast.dependent_member_name(e);
+                let name = match self.written_expr_scope(e, loc, |s| s.member_name(name, loc)) {
+                    Ok(name) => name,
+                    Err(err) => {
+                        if let Some(q) = qual
+                            && self.pack.found.is_none()
+                        {
+                            self.sema.note_written_spec_nns_failed(
+                                kiln_ast::written_refs::PatternNode::Expr(e),
+                                None,
+                                Some(q.nns),
+                                false,
+                            );
+                        }
+                        if self.sema.ast.templates.expr_nns.get(e).is_some() {
+                            self.poison_req_key();
+                        }
+                        return Err(err);
+                    }
                 };
                 let targs = match self.sema.ast.templates.expr_targs.get(e).copied() {
                     Some(l) => match self.args(l, loc) {
@@ -1069,15 +1080,9 @@ impl Substituter<'_, '_, '_> {
                     return Err(SubstFail);
                 };
                 let name = self.sema.ast.dependent_scope_ref_name(e);
-                let name = match self.member_name(name, loc) {
-                    Ok(name) => name,
-                    Err(err) => {
-                        self.poison_req_key();
-                        return Err(err);
-                    }
-                };
                 let begin = self.sema.ast.templates.expr_begin.get(e).copied().unwrap_or(loc);
                 if let Some(qual) = self.ci_rebuild {
+                    let name = self.written_expr_scope(e, loc, |s| s.member_name(name, loc))?;
                     if let Some(r) = self.ci_member_ref(e, qual, nns, name, (begin, loc), callee)? {
                         return Ok(r);
                     }
@@ -1112,6 +1117,21 @@ impl Substituter<'_, '_, '_> {
                 if self.sema.ast.written_refs.has_pattern_nodes() {
                     self.subst_expr_nns = Some((e, nns));
                 }
+                let name = match self.written_expr_scope(e, loc, |s| s.member_name(name, loc)) {
+                    Ok(name) => name,
+                    Err(err) => {
+                        if self.pack.found.is_none() {
+                            self.sema.note_written_spec_nns_failed(
+                                kiln_ast::written_refs::PatternNode::Expr(e),
+                                None,
+                                Some(nns),
+                                false,
+                            );
+                        }
+                        self.poison_req_key();
+                        return Err(err);
+                    }
+                };
                 if self.nns_still_dependent(nns) {
                     // Substituted with dependent arguments (an alias
                     // template named in a template): still dependent.
@@ -2004,7 +2024,7 @@ impl Substituter<'_, '_, '_> {
                 let canon = self.sema.ast.types.canonical(t).ty();
                 (self.sema.ast.names.destructor(canon), Some(t))
             }
-            _ => (self.member_name(name, name_loc)?, None),
+            _ => (self.written_expr_scope(e, name_loc, |s| s.member_name(name, name_loc))?, None),
         };
         if self.nns_still_dependent(nns) {
             let targs = match targs {
@@ -2438,6 +2458,7 @@ impl Substituter<'_, '_, '_> {
                 }
                 let (_, n) = self.member_nns(nns, base, arrow, root_at)?;
                 let t = self.sema.ast.types.dependent_name(keyword, n, name);
+                self.alias_pattern_type(q, loc, t);
                 self.ty(t, loc)
             }
             // `Self::template TI<int>` (WP-1192).
@@ -2452,6 +2473,7 @@ impl Substituter<'_, '_, '_> {
                 let (_, n) = self.member_nns(nns, base, arrow, root_at)?;
                 let t =
                     self.sema.ast.types.dependent_template_specialization(keyword, n, name, args);
+                self.alias_pattern_type(q, loc, t);
                 self.ty(t, loc)
             }
             _ => self.ty(q, loc),
@@ -2541,37 +2563,7 @@ impl Substituter<'_, '_, '_> {
         // up now, in the object's class (clang
         // `TransformCXXPseudoDestructorExpr` → `getDestructorName`).
         if let Some(&name) = self.sema.ast.templates.pseudo_dtor_name.get(e) {
-            // `p->NS::X<T>::~Q()`, `p.T::~Q()`: the qualifier and the first
-            // type-name substituted (a member-rooted one looked up in the
-            // object's class), then `Q` looked up as
-            // [basic.lookup.qual.general]/4 says (WP-1737).
-            let nns = self.sema.ast.templates.expr_nns.get(e).copied();
-            let first = self.sema.ast.templates.pseudo_dtor_first.get(e).copied();
-            if nns.is_some() || first.is_some() {
-                let begin = self.sema.ast.templates.expr_begin.get(e).copied();
-                let qual = match nns {
-                    Some(q) => Some(self.member_qualifier(q, base, arrow, begin.unwrap_or(loc))?),
-                    None => None,
-                };
-                let first = match first {
-                    Some((f, fl)) => Some((
-                        self.member_rooted_type(f, base, arrow, (begin.unwrap_or(fl), fl))?,
-                        fl,
-                    )),
-                    None => None,
-                };
-                return Ok(self.sema.act_on_dependent_destructor_name_late(
-                    base, qual, first, name, loc, op, arrow,
-                ));
-            }
-            // `p->~C<args>()` (WP-1173).
-            if let Some(&l) = self.sema.ast.templates.expr_targs.get(e) {
-                let l = self.args(l, loc)?;
-                return Ok(self
-                    .sema
-                    .act_on_member_destructor_template_late(base, name, l, loc, op, arrow));
-            }
-            return Ok(self.sema.act_on_member_destructor_late(base, name, loc, op, arrow));
+            return self.pseudo_destructor_late_expr(e, base, arrow, name, loc, op);
         }
         // `p->S::F::~Q<args>()`: `S::template Q<args>`, written without
         // `template`; a member-rooted `S` is looked up at the qualifier, and
@@ -2583,14 +2575,29 @@ impl Substituter<'_, '_, '_> {
             self.sema.ast.types.view(destroyed.ty()),
             kiln_ast::types::TypeView::DependentTemplateSpecialization { .. }
         );
+        // `p->T::F::~Q()`: substitute `F` in source order before `Q` (WP-1155, WP-4704).
+        let first_sub = match first {
+            Some((f, fl)) => {
+                let scope = crate::templ::written::WrittenScope {
+                    anchor: fl,
+                    side: crate::templ::written::WrittenSide::After,
+                    bound: fl,
+                    limit: fl,
+                };
+                let f = self.with_written_expr_scope(scope, |s| {
+                    s.member_rooted_type(f, base, arrow, (begin.unwrap_or(fl), fl))
+                })?;
+                Some((f, fl))
+            }
+            None => None,
+        };
         self.dtor_template_name = first.is_some();
-        let destroyed =
-            self.member_rooted_type(destroyed, base, arrow, (begin.unwrap_or(loc), loc));
+        let destroyed = self.written_expr_scope(e, loc, |s| {
+            s.member_rooted_type(destroyed, base, arrow, (begin.unwrap_or(loc), loc))
+        });
         self.dtor_template_name = false;
         let destroyed = destroyed?;
-        // `p->T::F::~Q()`: the first type-name `T::F` too (WP-1155).
-        if let Some((first, fl)) = first {
-            let first = self.member_rooted_type(first, base, arrow, (begin.unwrap_or(fl), fl))?;
+        if let Some((first, fl)) = first_sub {
             let at = if tid { begin.unwrap_or(loc) } else { loc };
             return Ok(self.sema.rebuild_pseudo_destructor_first(
                 base,
@@ -2604,18 +2611,86 @@ impl Substituter<'_, '_, '_> {
         Ok(self.sema.rebuild_member_destructor(base, destroyed, qualified, loc, op, arrow))
     }
 
+    fn pseudo_destructor_late_expr(
+        &mut self,
+        e: ExprId,
+        base: ExprId,
+        arrow: bool,
+        name: kiln_source::symbol::Symbol,
+        loc: Loc,
+        op: Loc,
+    ) -> SubstResult<ExprId> {
+        // `p->NS::X<T>::~Q()`, `p.T::~Q()`: the qualifier and the first
+        // type-name substituted (a member-rooted one looked up in the
+        // object's class), then `Q` looked up as
+        // [basic.lookup.qual.general]/4 says (WP-1737).
+        let nns = self.sema.ast.templates.expr_nns.get(e).copied();
+        let first = self.sema.ast.templates.pseudo_dtor_first.get(e).copied();
+        if nns.is_some() || first.is_some() {
+            let begin = self.sema.ast.templates.expr_begin.get(e).copied();
+            let qual = match nns {
+                Some(q) => {
+                    let at = begin.unwrap_or(loc);
+                    let saved_nns = self.take_failed_nns();
+                    match self.member_qualifier(q, base, arrow, at) {
+                        Ok(qual) => {
+                            self.failed_nns = saved_nns;
+                            Some(qual)
+                        }
+                        Err(err) => {
+                            self.flush_failed_nns(
+                                kiln_ast::written_refs::PatternNode::Expr(e),
+                                saved_nns,
+                            );
+                            return Err(err);
+                        }
+                    }
+                }
+                None => None,
+            };
+            if let Some(q) = qual
+                && self.sema.ast.written_refs.has_pattern_nodes()
+            {
+                self.subst_expr_nns = Some((e, q.nns));
+            }
+            let first = match first {
+                Some((f, fl)) => {
+                    match self.member_rooted_type(f, base, arrow, (begin.unwrap_or(fl), fl)) {
+                        Ok(f) => Some((f, fl)),
+                        Err(err) => {
+                            if let Some(q) = qual
+                                && self.pack.found.is_none()
+                            {
+                                self.sema.note_written_spec_nns_failed(
+                                    kiln_ast::written_refs::PatternNode::Expr(e),
+                                    None,
+                                    Some(q.nns),
+                                    false,
+                                );
+                            }
+                            return Err(err);
+                        }
+                    }
+                }
+                None => None,
+            };
+            return Ok(self
+                .sema
+                .act_on_dependent_destructor_name_late(base, qual, first, name, loc, op, arrow));
+        }
+        // `p->~C<args>()` (WP-1173).
+        if let Some(&l) = self.sema.ast.templates.expr_targs.get(e) {
+            let l = self.args(l, loc)?;
+            return Ok(self
+                .sema
+                .act_on_member_destructor_template_late(base, name, l, loc, op, arrow));
+        }
+        Ok(self.sema.act_on_member_destructor_late(base, name, loc, op, arrow))
+    }
+
     fn implicit_dependent_member(&mut self, e: ExprId, loc: Loc) -> SubstResult<ExprId> {
         let callee = std::mem::take(&mut self.as_callee);
         let name = self.sema.ast.dependent_member_name(e);
-        let name = match self.member_name(name, loc) {
-            Ok(name) => name,
-            Err(err) => {
-                if self.sema.ast.templates.expr_nns.get(e).is_some() {
-                    self.poison_req_key();
-                }
-                return Err(err);
-            }
-        };
         // Formed by `Sema::act_on_id_expression_dn` (a dependent
         // conversion-function-id or a name a dependent using-declarator
         // introduces), and with template arguments by
@@ -2625,6 +2700,7 @@ impl Substituter<'_, '_, '_> {
         if let Some(l) = self.sema.ast.templates.expr_targs.get(e).copied()
             && self.sema.ast.templates.expr_nns.get(e).is_none()
         {
+            let name = self.written_expr_scope(e, loc, |s| s.member_name(name, loc))?;
             return self.implicit_member_template_id(name, l, loc, callee);
         }
         let qual = match self.sema.ast.templates.expr_nns.get(e).copied() {
@@ -2635,10 +2711,18 @@ impl Substituter<'_, '_, '_> {
                     Ok(nns) => nns,
                     Err(err) => {
                         self.poison_req_key();
+                        self.sema.poison_failed_lookup_prefix();
                         return Err(err);
                     }
                 };
                 if self.nns_still_dependent(nns) {
+                    let name = match self.written_expr_scope(e, loc, |s| s.member_name(name, loc)) {
+                        Ok(name) => name,
+                        Err(err) => {
+                            self.poison_req_key();
+                            return Err(err);
+                        }
+                    };
                     // `L::m` in a local class of a generic lambda (`struct L
                     // : B<decltype(x)> { using B<decltype(x)>::m; ... }`)
                     // instantiated with the lambda's own level retained:
@@ -2661,11 +2745,31 @@ impl Substituter<'_, '_, '_> {
                 let at = at.unwrap_or(loc);
                 let Ok(ctx) = self.nns_context(nns, at) else {
                     self.poison_req_key();
+                    self.sema.poison_failed_lookup_prefix();
                     return Err(SubstFail);
                 };
                 Some(crate::using::Qualifier { ctx, nns, loc: at })
             }
             None => None,
+        };
+        let name = match self.written_expr_scope(e, loc, |s| s.member_name(name, loc)) {
+            Ok(name) => name,
+            Err(err) => {
+                if let Some(q) = qual
+                    && self.pack.found.is_none()
+                {
+                    self.sema.note_written_spec_nns_failed(
+                        kiln_ast::written_refs::PatternNode::Expr(e),
+                        None,
+                        Some(q.nns),
+                        false,
+                    );
+                }
+                if qual.is_some() {
+                    self.poison_req_key();
+                }
+                return Err(err);
+            }
         };
         // `operator T()` in a member function ([temp.dep.expr]/3): an
         // implicit `this->operator U`, whose conversion templates are

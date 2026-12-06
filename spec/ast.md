@@ -11221,7 +11221,11 @@ use a `Failed` root slot and `NotReached` slots for the remainder.
 suffix of `subst_not_reached` skipped after the failure. A failed lookup
 accounts the reached prefix of the region. Uncovered reached occurrences,
 unlinked delegations and pending lookups still count against the key.
-An attempt discarded before reaching any evidence needs no key. A repeat
+An attempt discarded before reaching any evidence needs no key. An
+unattributed SFINAE lookup failure (such as a missing pattern node or a
+distance-guessed occurrence) and a poisoned partial match still record a
+miss on the active key scope and deduction attempt so the caller never
+reports `unaccounted=0` without evidence (WP-4704). A repeat
 of the same partial identity that produces a different outcome marks the
 committed key as diverged.
 

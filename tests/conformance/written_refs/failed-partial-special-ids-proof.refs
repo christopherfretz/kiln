@@ -1,0 +1,264 @@
+failed-partial-special-ids.cpp:20:12-20:13  type  'X' -> X@failed-partial-special-ids.cpp:18:8 in=X@failed-partial-special-ids.cpp:18:8 how=injected
+failed-partial-special-ids.cpp:20:7-20:11  base  'Base' -> Base@failed-partial-special-ids.cpp:12:26 in=X@failed-partial-special-ids.cpp:18:8
+failed-partial-special-ids.cpp:20:16-20:30  nns  'DtorTmplHolder' -> DtorTmplHolder@failed-partial-special-ids.cpp:14:8 in=X@failed-partial-special-ids.cpp:18:8
+failed-partial-special-ids.cpp:20:32-20:33  base  'M' -> DtorTmplHolder::M@failed-partial-special-ids.cpp:15:26 q=failed-partial-special-ids.cpp:20:16 in=X@failed-partial-special-ids.cpp:18:8
+failed-partial-special-ids.cpp:20:40-20:54  base  'DtorTmplHolder' -> DtorTmplHolder@failed-partial-special-ids.cpp:14:8 in=X@failed-partial-special-ids.cpp:18:8
+failed-partial-special-ids.cpp:24:13-24:14  type  'X' -> X@failed-partial-special-ids.cpp:18:8 in=X::D@failed-partial-special-ids.cpp:24:9 how=injected
+failed-partial-special-ids.cpp:26:13-26:14  type  'X' -> X@failed-partial-special-ids.cpp:18:8 in=X::Q@failed-partial-special-ids.cpp:26:9 how=injected
+failed-partial-special-ids.cpp:32:25-32:26  type  'X' -> X@failed-partial-special-ids.cpp:18:8 in=(anonymous)@failed-partial-special-ids.cpp:32:27 how=injected
+failed-partial-special-ids.cpp:40:22-40:23  type  'T' -> T@failed-partial-special-ids.cpp:39:16 in=PDtorDecltype@failed-partial-special-ids.cpp:40:8
+failed-partial-special-ids.cpp:40:43-40:44  type  'T' -> T@failed-partial-special-ids.cpp:39:16 in=PDtorDecltype@failed-partial-special-ids.cpp:40:8
+failed-partial-special-ids.cpp:40:69-40:70  nns  'T' -> T@failed-partial-special-ids.cpp:39:16 in=PDtorDecltype@failed-partial-special-ids.cpp:40:8
+failed-partial-special-ids.cpp:40:72-40:73  type  'D' -> (dependent) q=failed-partial-special-ids.cpp:40:69 in=PDtorDecltype@failed-partial-special-ids.cpp:40:8 dep-lookup=type-member
+failed-partial-special-ids.cpp:40:72-40:73  type  'D' -> X::D@failed-partial-special-ids.cpp:24:9 key=partial:PDtorDecltype@failed-partial-special-ids.cpp:40:8<X, void>
+failed-partial-special-ids.cpp:40:25-40:31  template  'void_t' -> void_t@failed-partial-special-ids.cpp:9:26 in=PDtorDecltype@failed-partial-special-ids.cpp:40:8
+failed-partial-special-ids.cpp:40:8-40:21  spec-target  'PDtorDecltype' -> PDtorDecltype@failed-partial-special-ids.cpp:38:40 in=PDtorDecltype@failed-partial-special-ids.cpp:40:8
+failed-partial-special-ids.cpp:46:18-46:19  type  'T' -> T@failed-partial-special-ids.cpp:45:16 in=PDtorWrap@failed-partial-special-ids.cpp:46:8
+failed-partial-special-ids.cpp:46:44-46:45  type  'T' -> T@failed-partial-special-ids.cpp:45:16 in=PDtorWrap@failed-partial-special-ids.cpp:46:8
+failed-partial-special-ids.cpp:46:39-46:43  template  'Wrap' -> Wrap@failed-partial-special-ids.cpp:10:24 in=PDtorWrap@failed-partial-special-ids.cpp:46:8
+failed-partial-special-ids.cpp:46:67-46:68  nns  'T' -> T@failed-partial-special-ids.cpp:45:16 in=PDtorWrap@failed-partial-special-ids.cpp:46:8
+failed-partial-special-ids.cpp:46:70-46:71  type  'D' -> (dependent) q=failed-partial-special-ids.cpp:46:67 in=PDtorWrap@failed-partial-special-ids.cpp:46:8 dep-lookup=type-member
+failed-partial-special-ids.cpp:46:70-46:71  type  'D' -> X::D@failed-partial-special-ids.cpp:24:9 key=partial:PDtorWrap@failed-partial-special-ids.cpp:46:8<X, void>
+failed-partial-special-ids.cpp:46:53-46:57  type  'Wrap' -> Wrap@failed-partial-special-ids.cpp:10:24 tilde=failed-partial-special-ids.cpp:46:52 in=PDtorWrap@failed-partial-special-ids.cpp:46:8
+failed-partial-special-ids.cpp:46:21-46:27  template  'void_t' -> void_t@failed-partial-special-ids.cpp:9:26 in=PDtorWrap@failed-partial-special-ids.cpp:46:8
+failed-partial-special-ids.cpp:46:8-46:17  spec-target  'PDtorWrap' -> PDtorWrap@failed-partial-special-ids.cpp:44:40 in=PDtorWrap@failed-partial-special-ids.cpp:46:8
+failed-partial-special-ids.cpp:52:18-52:19  type  'T' -> T@failed-partial-special-ids.cpp:51:16 in=PDtorLate@failed-partial-special-ids.cpp:52:8
+failed-partial-special-ids.cpp:52:40-52:41  type  'T' -> T@failed-partial-special-ids.cpp:51:16 in=PDtorLate@failed-partial-special-ids.cpp:52:8
+failed-partial-special-ids.cpp:52:47-52:48  type  'Q' -> (dependent) tilde=failed-partial-special-ids.cpp:52:46 in=PDtorLate@failed-partial-special-ids.cpp:52:8
+failed-partial-special-ids.cpp:52:47-52:48  type  'Q' -> X::~X@failed-partial-special-ids.cpp:18:8 key=partial:PDtorLate@failed-partial-special-ids.cpp:52:8<X, void>
+failed-partial-special-ids.cpp:52:21-52:27  template  'void_t' -> void_t@failed-partial-special-ids.cpp:9:26 in=PDtorLate@failed-partial-special-ids.cpp:52:8
+failed-partial-special-ids.cpp:52:8-52:17  spec-target  'PDtorLate' -> PDtorLate@failed-partial-special-ids.cpp:50:40 in=PDtorLate@failed-partial-special-ids.cpp:52:8
+failed-partial-special-ids.cpp:58:18-58:19  type  'T' -> T@failed-partial-special-ids.cpp:57:16 in=PDtorQual@failed-partial-special-ids.cpp:58:8
+failed-partial-special-ids.cpp:58:48-58:49  nns  'T' -> T@failed-partial-special-ids.cpp:57:16 in=PDtorQual@failed-partial-special-ids.cpp:58:8
+failed-partial-special-ids.cpp:58:51-58:52  type  'F' -> (dependent) q=failed-partial-special-ids.cpp:58:48 in=PDtorQual@failed-partial-special-ids.cpp:58:8 dep-lookup=type-member
+failed-partial-special-ids.cpp:58:51-58:52  type  'F' -> X::F@failed-partial-special-ids.cpp:27:9 key=partial:PDtorQual@failed-partial-special-ids.cpp:58:8<X, void>
+failed-partial-special-ids.cpp:58:55-58:57  type  'SF' -> (dependent) q=failed-partial-special-ids.cpp:58:48 tilde=failed-partial-special-ids.cpp:58:54 in=PDtorQual@failed-partial-special-ids.cpp:58:8 dep-lookup=type-member
+failed-partial-special-ids.cpp:58:55-58:57  type  'SF' -> X::SF@failed-partial-special-ids.cpp:28:9 key=partial:PDtorQual@failed-partial-special-ids.cpp:58:8<X, void>
+failed-partial-special-ids.cpp:58:21-58:27  template  'void_t' -> void_t@failed-partial-special-ids.cpp:9:26 in=PDtorQual@failed-partial-special-ids.cpp:58:8
+failed-partial-special-ids.cpp:58:8-58:17  spec-target  'PDtorQual' -> PDtorQual@failed-partial-special-ids.cpp:56:40 in=PDtorQual@failed-partial-special-ids.cpp:58:8
+failed-partial-special-ids.cpp:64:22-64:23  type  'T' -> T@failed-partial-special-ids.cpp:63:16 in=PDtorLateTmpl@failed-partial-special-ids.cpp:64:8
+failed-partial-special-ids.cpp:64:44-64:45  type  'T' -> T@failed-partial-special-ids.cpp:63:16 in=PDtorLateTmpl@failed-partial-special-ids.cpp:64:8
+failed-partial-special-ids.cpp:64:51-64:52  type  'M' -> (dependent) tilde=failed-partial-special-ids.cpp:64:50 in=PDtorLateTmpl@failed-partial-special-ids.cpp:64:8
+failed-partial-special-ids.cpp:64:51-64:52  type  'M' -> DtorTmplHolder::M<int>::~M@failed-partial-special-ids.cpp:15:26 key=partial:PDtorLateTmpl@failed-partial-special-ids.cpp:64:8<X, void>
+failed-partial-special-ids.cpp:64:25-64:31  template  'void_t' -> void_t@failed-partial-special-ids.cpp:9:26 in=PDtorLateTmpl@failed-partial-special-ids.cpp:64:8
+failed-partial-special-ids.cpp:64:8-64:21  spec-target  'PDtorLateTmpl' -> PDtorLateTmpl@failed-partial-special-ids.cpp:62:40 in=PDtorLateTmpl@failed-partial-special-ids.cpp:64:8
+failed-partial-special-ids.cpp:71:16-71:17  type  'T' -> T@failed-partial-special-ids.cpp:70:16 in=POpPlus@failed-partial-special-ids.cpp:71:8
+failed-partial-special-ids.cpp:71:36-71:37  nns  'T' -> T@failed-partial-special-ids.cpp:70:16 in=POpPlus@failed-partial-special-ids.cpp:71:8
+failed-partial-special-ids.cpp:71:39-71:48  expr  'operator+' -> (dependent) q=failed-partial-special-ids.cpp:71:36 in=POpPlus@failed-partial-special-ids.cpp:71:8 dep-lookup=type-member
+failed-partial-special-ids.cpp:71:39-71:48  expr  'operator+' -> X::operator+@failed-partial-special-ids.cpp:30:7 key=partial:POpPlus@failed-partial-special-ids.cpp:71:8<X, void>
+failed-partial-special-ids.cpp:71:35-71:36  operator  '&' -> (dependent) in=POpPlus@failed-partial-special-ids.cpp:71:8 search=operator&:unqualified+per-instantiation(member,adl) def=0+adl
+failed-partial-special-ids.cpp:71:35-71:36  operator  '&' -> (builtin) key=partial:POpPlus@failed-partial-special-ids.cpp:71:8<X, void> how=builtin
+failed-partial-special-ids.cpp:71:19-71:25  template  'void_t' -> void_t@failed-partial-special-ids.cpp:9:26 in=POpPlus@failed-partial-special-ids.cpp:71:8
+failed-partial-special-ids.cpp:71:8-71:15  spec-target  'POpPlus' -> POpPlus@failed-partial-special-ids.cpp:69:40 in=POpPlus@failed-partial-special-ids.cpp:71:8
+failed-partial-special-ids.cpp:77:15-77:16  type  'T' -> T@failed-partial-special-ids.cpp:76:16 in=POpNew@failed-partial-special-ids.cpp:77:8
+failed-partial-special-ids.cpp:77:35-77:36  nns  'T' -> T@failed-partial-special-ids.cpp:76:16 in=POpNew@failed-partial-special-ids.cpp:77:8
+failed-partial-special-ids.cpp:77:38-77:50  expr  'operator new' -> (dependent) q=failed-partial-special-ids.cpp:77:35 in=POpNew@failed-partial-special-ids.cpp:77:8 dep-lookup=type-member
+failed-partial-special-ids.cpp:77:38-77:50  expr  'operator new' -> X::operator new@failed-partial-special-ids.cpp:31:16 key=partial:POpNew@failed-partial-special-ids.cpp:77:8<X, void>
+failed-partial-special-ids.cpp:77:34-77:35  operator  '&' -> (dependent) in=POpNew@failed-partial-special-ids.cpp:77:8 search=operator&:unqualified+per-instantiation(member,adl) def=0+adl
+failed-partial-special-ids.cpp:77:34-77:35  operator  '&' -> (builtin) key=partial:POpNew@failed-partial-special-ids.cpp:77:8<X, void> how=builtin routes=none
+failed-partial-special-ids.cpp:77:18-77:24  template  'void_t' -> void_t@failed-partial-special-ids.cpp:9:26 in=POpNew@failed-partial-special-ids.cpp:77:8
+failed-partial-special-ids.cpp:77:8-77:14  spec-target  'POpNew' -> POpNew@failed-partial-special-ids.cpp:75:40 in=POpNew@failed-partial-special-ids.cpp:77:8
+failed-partial-special-ids.cpp:83:14-83:15  type  'T' -> T@failed-partial-special-ids.cpp:82:16 in=POpEq@failed-partial-special-ids.cpp:83:8
+failed-partial-special-ids.cpp:83:36-83:37  type  'T' -> T@failed-partial-special-ids.cpp:82:16 in=POpEq@failed-partial-special-ids.cpp:83:8
+failed-partial-special-ids.cpp:83:42-83:43  nns  'T' -> T@failed-partial-special-ids.cpp:82:16 in=POpEq@failed-partial-special-ids.cpp:83:8
+failed-partial-special-ids.cpp:83:45-83:55  member  'operator==' -> (dependent) q=failed-partial-special-ids.cpp:83:42 in=POpEq@failed-partial-special-ids.cpp:83:8 dep-lookup=type-member
+failed-partial-special-ids.cpp:83:45-83:55  member  'operator==' -> X::operator==@failed-partial-special-ids.cpp:32:8 key=partial:POpEq@failed-partial-special-ids.cpp:83:8<X, void>
+failed-partial-special-ids.cpp:83:58-83:59  type  'T' -> T@failed-partial-special-ids.cpp:82:16 in=POpEq@failed-partial-special-ids.cpp:83:8
+failed-partial-special-ids.cpp:83:17-83:23  template  'void_t' -> void_t@failed-partial-special-ids.cpp:9:26 in=POpEq@failed-partial-special-ids.cpp:83:8
+failed-partial-special-ids.cpp:83:8-83:13  spec-target  'POpEq' -> POpEq@failed-partial-special-ids.cpp:81:40 in=POpEq@failed-partial-special-ids.cpp:83:8
+failed-partial-special-ids.cpp:89:16-89:17  type  'T' -> T@failed-partial-special-ids.cpp:88:16 in=POpBase@failed-partial-special-ids.cpp:89:8
+failed-partial-special-ids.cpp:89:38-89:39  type  'T' -> T@failed-partial-special-ids.cpp:88:16 in=POpBase@failed-partial-special-ids.cpp:89:8
+failed-partial-special-ids.cpp:89:49-89:50  type  'T' -> T@failed-partial-special-ids.cpp:88:16 in=POpBase@failed-partial-special-ids.cpp:89:8
+failed-partial-special-ids.cpp:89:44-89:48  nns  'Base' -> Base@failed-partial-special-ids.cpp:12:26 in=POpBase@failed-partial-special-ids.cpp:89:8
+failed-partial-special-ids.cpp:89:53-89:62  member  'operator+' -> (dependent) q=failed-partial-special-ids.cpp:89:44 in=POpBase@failed-partial-special-ids.cpp:89:8 dep-lookup=type-member
+failed-partial-special-ids.cpp:89:53-89:62  member  'operator+' -> Base<X>::operator+@failed-partial-special-ids.cpp:12:37 key=partial:POpBase@failed-partial-special-ids.cpp:89:8<X, void>
+failed-partial-special-ids.cpp:89:19-89:25  template  'void_t' -> void_t@failed-partial-special-ids.cpp:9:26 in=POpBase@failed-partial-special-ids.cpp:89:8
+failed-partial-special-ids.cpp:89:8-89:15  spec-target  'POpBase' -> POpBase@failed-partial-special-ids.cpp:87:40 in=POpBase@failed-partial-special-ids.cpp:89:8
+failed-partial-special-ids.cpp:95:16-95:17  type  'T' -> T@failed-partial-special-ids.cpp:94:16 in=POpTmpl@failed-partial-special-ids.cpp:95:8
+failed-partial-special-ids.cpp:95:36-95:37  nns  'T' -> T@failed-partial-special-ids.cpp:94:16 in=POpTmpl@failed-partial-special-ids.cpp:95:8
+failed-partial-special-ids.cpp:95:48-95:57  expr  'operator-' -> (dependent) q=failed-partial-special-ids.cpp:95:36 in=POpTmpl@failed-partial-special-ids.cpp:95:8 dep-lookup=type-member
+failed-partial-special-ids.cpp:95:48-95:57  expr  'operator-' -> X::operator-<int>@failed-partial-special-ids.cpp:33:23 found=X::operator-@failed-partial-special-ids.cpp:33:23 key=partial:POpTmpl@failed-partial-special-ids.cpp:95:8<X, void>
+failed-partial-special-ids.cpp:95:35-95:36  operator  '&' -> (dependent) in=POpTmpl@failed-partial-special-ids.cpp:95:8 search=operator&:unqualified+per-instantiation(member,adl) def=0+adl
+failed-partial-special-ids.cpp:95:35-95:36  operator  '&' -> (builtin) key=partial:POpTmpl@failed-partial-special-ids.cpp:95:8<X, void> how=builtin
+failed-partial-special-ids.cpp:95:19-95:25  template  'void_t' -> void_t@failed-partial-special-ids.cpp:9:26 in=POpTmpl@failed-partial-special-ids.cpp:95:8
+failed-partial-special-ids.cpp:95:8-95:15  spec-target  'POpTmpl' -> POpTmpl@failed-partial-special-ids.cpp:93:40 in=POpTmpl@failed-partial-special-ids.cpp:95:8
+failed-partial-special-ids.cpp:101:19-101:20  type  'T' -> T@failed-partial-special-ids.cpp:100:16 in=PMemOpTmpl@failed-partial-special-ids.cpp:101:8
+failed-partial-special-ids.cpp:101:41-101:42  type  'T' -> T@failed-partial-special-ids.cpp:100:16 in=PMemOpTmpl@failed-partial-special-ids.cpp:101:8
+failed-partial-special-ids.cpp:101:56-101:65  template  'operator-' -> (dependent) in=PMemOpTmpl@failed-partial-special-ids.cpp:101:8
+failed-partial-special-ids.cpp:101:56-101:65  template  'operator-' -> X::operator-<int>@failed-partial-special-ids.cpp:33:23 found=X::operator-@failed-partial-special-ids.cpp:33:23 key=partial:PMemOpTmpl@failed-partial-special-ids.cpp:101:8<X, void>
+failed-partial-special-ids.cpp:101:22-101:28  template  'void_t' -> void_t@failed-partial-special-ids.cpp:9:26 in=PMemOpTmpl@failed-partial-special-ids.cpp:101:8
+failed-partial-special-ids.cpp:101:8-101:18  spec-target  'PMemOpTmpl' -> PMemOpTmpl@failed-partial-special-ids.cpp:99:40 in=PMemOpTmpl@failed-partial-special-ids.cpp:101:8
+failed-partial-special-ids.cpp:108:12-108:13  type  'T' -> T@failed-partial-special-ids.cpp:107:16 in=PTT@failed-partial-special-ids.cpp:108:8
+failed-partial-special-ids.cpp:108:28-108:29  nns  'T' -> T@failed-partial-special-ids.cpp:107:16 in=PTT@failed-partial-special-ids.cpp:108:8
+failed-partial-special-ids.cpp:108:40-108:43  template  'Box' -> (dependent) q=failed-partial-special-ids.cpp:108:28 in=PTT@failed-partial-special-ids.cpp:108:8 dep-lookup=type-member
+failed-partial-special-ids.cpp:108:40-108:43  template  'Box' -> X::Box@failed-partial-special-ids.cpp:29:26 key=partial:PTT@failed-partial-special-ids.cpp:108:8<X, void>
+failed-partial-special-ids.cpp:108:22-108:27  template  'UseTT' -> UseTT@failed-partial-special-ids.cpp:11:40 in=PTT@failed-partial-special-ids.cpp:108:8
+failed-partial-special-ids.cpp:108:15-108:21  template  'void_t' -> void_t@failed-partial-special-ids.cpp:9:26 in=PTT@failed-partial-special-ids.cpp:108:8
+failed-partial-special-ids.cpp:108:8-108:11  spec-target  'PTT' -> PTT@failed-partial-special-ids.cpp:106:40 in=PTT@failed-partial-special-ids.cpp:108:8
+failed-partial-special-ids.cpp:117:16-117:17  type  'U' -> U@failed-partial-special-ids.cpp:116:18 in=Holder::Inner@failed-partial-special-ids.cpp:117:10
+failed-partial-special-ids.cpp:117:35-117:36  nns  'U' -> U@failed-partial-special-ids.cpp:116:18 in=Holder::Inner@failed-partial-special-ids.cpp:117:10
+failed-partial-special-ids.cpp:117:38-117:39  type  'Y' -> (dependent) q=failed-partial-special-ids.cpp:117:35 in=Holder::Inner@failed-partial-special-ids.cpp:117:10 dep-lookup=type-member
+failed-partial-special-ids.cpp:117:38-117:39  type  'Y' -> X::Y@failed-partial-special-ids.cpp:25:9 key=partial:Holder<int>::Inner@failed-partial-special-ids.cpp:117:10<X, void>
+failed-partial-special-ids.cpp:117:19-117:25  template  'void_t' -> void_t@failed-partial-special-ids.cpp:9:26 in=Holder::Inner@failed-partial-special-ids.cpp:117:10
+failed-partial-special-ids.cpp:117:10-117:15  spec-target  'Inner' -> Holder::Inner@failed-partial-special-ids.cpp:115:42 in=Holder::Inner@failed-partial-special-ids.cpp:117:10
+failed-partial-special-ids.cpp:118:27-118:28  nns  'U' -> U@failed-partial-special-ids.cpp:116:18 in=Holder::Inner::type@failed-partial-special-ids.cpp:118:11
+failed-partial-special-ids.cpp:118:30-118:31  type  'Y' -> (dependent) q=failed-partial-special-ids.cpp:118:27 in=Holder::Inner::type@failed-partial-special-ids.cpp:118:11 dep-lookup=type-member
+failed-partial-special-ids.cpp:118:30-118:31  type  'Y' -> X::Y@failed-partial-special-ids.cpp:25:9 spec=Holder<int>::Inner<X>@failed-partial-special-ids.cpp:117:10
+failed-partial-special-ids.cpp:123:57-123:58  type  'T' -> T@failed-partial-special-ids.cpp:123:16 in=CDtorDecltype@failed-partial-special-ids.cpp:123:27
+failed-partial-special-ids.cpp:123:43-123:56  nns  'PDtorDecltype' -> PDtorDecltype@failed-partial-special-ids.cpp:38:40 in=CDtorDecltype@failed-partial-special-ids.cpp:123:27
+failed-partial-special-ids.cpp:123:61-123:62  expr  'v' -> (dependent) q=failed-partial-special-ids.cpp:123:43 in=CDtorDecltype@failed-partial-special-ids.cpp:123:27 dep-lookup=type-member
+failed-partial-special-ids.cpp:123:61-123:62  expr  'v' -> PDtorDecltype<X>::v@failed-partial-special-ids.cpp:41:25 spec=CDtorDecltype@failed-partial-special-ids.cpp:123:27
+failed-partial-special-ids.cpp:123:61-123:62  expr  'v' -> PDtorDecltype<X>::v@failed-partial-special-ids.cpp:41:25 key=sat:CDtorDecltype@failed-partial-special-ids.cpp:123:27<X>
+failed-partial-special-ids.cpp:124:49-124:50  type  'T' -> T@failed-partial-special-ids.cpp:124:16 in=CDtorWrap@failed-partial-special-ids.cpp:124:27
+failed-partial-special-ids.cpp:124:39-124:48  nns  'PDtorWrap' -> PDtorWrap@failed-partial-special-ids.cpp:44:40 in=CDtorWrap@failed-partial-special-ids.cpp:124:27
+failed-partial-special-ids.cpp:124:53-124:54  expr  'v' -> (dependent) q=failed-partial-special-ids.cpp:124:39 in=CDtorWrap@failed-partial-special-ids.cpp:124:27 dep-lookup=type-member
+failed-partial-special-ids.cpp:124:53-124:54  expr  'v' -> PDtorWrap<X>::v@failed-partial-special-ids.cpp:47:25 spec=CDtorWrap@failed-partial-special-ids.cpp:124:27
+failed-partial-special-ids.cpp:124:53-124:54  expr  'v' -> PDtorWrap<X>::v@failed-partial-special-ids.cpp:47:25 key=sat:CDtorWrap@failed-partial-special-ids.cpp:124:27<X>
+failed-partial-special-ids.cpp:125:49-125:50  type  'T' -> T@failed-partial-special-ids.cpp:125:16 in=CDtorLate@failed-partial-special-ids.cpp:125:27
+failed-partial-special-ids.cpp:125:39-125:48  nns  'PDtorLate' -> PDtorLate@failed-partial-special-ids.cpp:50:40 in=CDtorLate@failed-partial-special-ids.cpp:125:27
+failed-partial-special-ids.cpp:125:53-125:54  expr  'v' -> (dependent) q=failed-partial-special-ids.cpp:125:39 in=CDtorLate@failed-partial-special-ids.cpp:125:27 dep-lookup=type-member
+failed-partial-special-ids.cpp:125:53-125:54  expr  'v' -> PDtorLate<X>::v@failed-partial-special-ids.cpp:53:25 spec=CDtorLate@failed-partial-special-ids.cpp:125:27
+failed-partial-special-ids.cpp:125:53-125:54  expr  'v' -> PDtorLate<X>::v@failed-partial-special-ids.cpp:53:25 key=sat:CDtorLate@failed-partial-special-ids.cpp:125:27<X>
+failed-partial-special-ids.cpp:126:49-126:50  type  'T' -> T@failed-partial-special-ids.cpp:126:16 in=CDtorQual@failed-partial-special-ids.cpp:126:27
+failed-partial-special-ids.cpp:126:39-126:48  nns  'PDtorQual' -> PDtorQual@failed-partial-special-ids.cpp:56:40 in=CDtorQual@failed-partial-special-ids.cpp:126:27
+failed-partial-special-ids.cpp:126:53-126:54  expr  'v' -> (dependent) q=failed-partial-special-ids.cpp:126:39 in=CDtorQual@failed-partial-special-ids.cpp:126:27 dep-lookup=type-member
+failed-partial-special-ids.cpp:126:53-126:54  expr  'v' -> PDtorQual<X>::v@failed-partial-special-ids.cpp:59:25 spec=CDtorQual@failed-partial-special-ids.cpp:126:27
+failed-partial-special-ids.cpp:126:53-126:54  expr  'v' -> PDtorQual<X>::v@failed-partial-special-ids.cpp:59:25 key=sat:CDtorQual@failed-partial-special-ids.cpp:126:27<X>
+failed-partial-special-ids.cpp:127:57-127:58  type  'T' -> T@failed-partial-special-ids.cpp:127:16 in=CDtorLateTmpl@failed-partial-special-ids.cpp:127:27
+failed-partial-special-ids.cpp:127:43-127:56  nns  'PDtorLateTmpl' -> PDtorLateTmpl@failed-partial-special-ids.cpp:62:40 in=CDtorLateTmpl@failed-partial-special-ids.cpp:127:27
+failed-partial-special-ids.cpp:127:61-127:62  expr  'v' -> (dependent) q=failed-partial-special-ids.cpp:127:43 in=CDtorLateTmpl@failed-partial-special-ids.cpp:127:27 dep-lookup=type-member
+failed-partial-special-ids.cpp:127:61-127:62  expr  'v' -> PDtorLateTmpl<X>::v@failed-partial-special-ids.cpp:65:25 spec=CDtorLateTmpl@failed-partial-special-ids.cpp:127:27
+failed-partial-special-ids.cpp:127:61-127:62  expr  'v' -> PDtorLateTmpl<X>::v@failed-partial-special-ids.cpp:65:25 key=sat:CDtorLateTmpl@failed-partial-special-ids.cpp:127:27<X>
+failed-partial-special-ids.cpp:128:45-128:46  type  'T' -> T@failed-partial-special-ids.cpp:128:16 in=COpPlus@failed-partial-special-ids.cpp:128:27
+failed-partial-special-ids.cpp:128:37-128:44  nns  'POpPlus' -> POpPlus@failed-partial-special-ids.cpp:69:40 in=COpPlus@failed-partial-special-ids.cpp:128:27
+failed-partial-special-ids.cpp:128:49-128:50  expr  'v' -> (dependent) q=failed-partial-special-ids.cpp:128:37 in=COpPlus@failed-partial-special-ids.cpp:128:27 dep-lookup=type-member
+failed-partial-special-ids.cpp:128:49-128:50  expr  'v' -> POpPlus<X>::v@failed-partial-special-ids.cpp:72:25 spec=COpPlus@failed-partial-special-ids.cpp:128:27
+failed-partial-special-ids.cpp:128:49-128:50  expr  'v' -> POpPlus<X>::v@failed-partial-special-ids.cpp:72:25 key=sat:COpPlus@failed-partial-special-ids.cpp:128:27<X>
+failed-partial-special-ids.cpp:129:43-129:44  type  'T' -> T@failed-partial-special-ids.cpp:129:16 in=COpNew@failed-partial-special-ids.cpp:129:27
+failed-partial-special-ids.cpp:129:36-129:42  nns  'POpNew' -> POpNew@failed-partial-special-ids.cpp:75:40 in=COpNew@failed-partial-special-ids.cpp:129:27
+failed-partial-special-ids.cpp:129:47-129:48  expr  'v' -> (dependent) q=failed-partial-special-ids.cpp:129:36 in=COpNew@failed-partial-special-ids.cpp:129:27 dep-lookup=type-member
+failed-partial-special-ids.cpp:129:47-129:48  expr  'v' -> POpNew<X>::v@failed-partial-special-ids.cpp:78:25 spec=COpNew@failed-partial-special-ids.cpp:129:27
+failed-partial-special-ids.cpp:129:47-129:48  expr  'v' -> POpNew<X>::v@failed-partial-special-ids.cpp:78:25 key=sat:COpNew@failed-partial-special-ids.cpp:129:27<X>
+failed-partial-special-ids.cpp:130:41-130:42  type  'T' -> T@failed-partial-special-ids.cpp:130:16 in=COpEq@failed-partial-special-ids.cpp:130:27
+failed-partial-special-ids.cpp:130:35-130:40  nns  'POpEq' -> POpEq@failed-partial-special-ids.cpp:81:40 in=COpEq@failed-partial-special-ids.cpp:130:27
+failed-partial-special-ids.cpp:130:45-130:46  expr  'v' -> (dependent) q=failed-partial-special-ids.cpp:130:35 in=COpEq@failed-partial-special-ids.cpp:130:27 dep-lookup=type-member
+failed-partial-special-ids.cpp:130:45-130:46  expr  'v' -> POpEq<X>::v@failed-partial-special-ids.cpp:84:25 spec=COpEq@failed-partial-special-ids.cpp:130:27
+failed-partial-special-ids.cpp:130:45-130:46  expr  'v' -> POpEq<X>::v@failed-partial-special-ids.cpp:84:25 key=sat:COpEq@failed-partial-special-ids.cpp:130:27<X>
+failed-partial-special-ids.cpp:131:45-131:46  type  'T' -> T@failed-partial-special-ids.cpp:131:16 in=COpBase@failed-partial-special-ids.cpp:131:27
+failed-partial-special-ids.cpp:131:37-131:44  nns  'POpBase' -> POpBase@failed-partial-special-ids.cpp:87:40 in=COpBase@failed-partial-special-ids.cpp:131:27
+failed-partial-special-ids.cpp:131:49-131:50  expr  'v' -> (dependent) q=failed-partial-special-ids.cpp:131:37 in=COpBase@failed-partial-special-ids.cpp:131:27 dep-lookup=type-member
+failed-partial-special-ids.cpp:131:49-131:50  expr  'v' -> POpBase<X>::v@failed-partial-special-ids.cpp:90:25 spec=COpBase@failed-partial-special-ids.cpp:131:27
+failed-partial-special-ids.cpp:131:49-131:50  expr  'v' -> POpBase<X>::v@failed-partial-special-ids.cpp:90:25 key=sat:COpBase@failed-partial-special-ids.cpp:131:27<X>
+failed-partial-special-ids.cpp:132:45-132:46  type  'T' -> T@failed-partial-special-ids.cpp:132:16 in=COpTmpl@failed-partial-special-ids.cpp:132:27
+failed-partial-special-ids.cpp:132:37-132:44  nns  'POpTmpl' -> POpTmpl@failed-partial-special-ids.cpp:93:40 in=COpTmpl@failed-partial-special-ids.cpp:132:27
+failed-partial-special-ids.cpp:132:49-132:50  expr  'v' -> (dependent) q=failed-partial-special-ids.cpp:132:37 in=COpTmpl@failed-partial-special-ids.cpp:132:27 dep-lookup=type-member
+failed-partial-special-ids.cpp:132:49-132:50  expr  'v' -> POpTmpl<X>::v@failed-partial-special-ids.cpp:96:25 spec=COpTmpl@failed-partial-special-ids.cpp:132:27
+failed-partial-special-ids.cpp:132:49-132:50  expr  'v' -> POpTmpl<X>::v@failed-partial-special-ids.cpp:96:25 key=sat:COpTmpl@failed-partial-special-ids.cpp:132:27<X>
+failed-partial-special-ids.cpp:133:51-133:52  type  'T' -> T@failed-partial-special-ids.cpp:133:16 in=CMemOpTmpl@failed-partial-special-ids.cpp:133:27
+failed-partial-special-ids.cpp:133:40-133:50  nns  'PMemOpTmpl' -> PMemOpTmpl@failed-partial-special-ids.cpp:99:40 in=CMemOpTmpl@failed-partial-special-ids.cpp:133:27
+failed-partial-special-ids.cpp:133:55-133:56  expr  'v' -> (dependent) q=failed-partial-special-ids.cpp:133:40 in=CMemOpTmpl@failed-partial-special-ids.cpp:133:27 dep-lookup=type-member
+failed-partial-special-ids.cpp:133:55-133:56  expr  'v' -> PMemOpTmpl<X>::v@failed-partial-special-ids.cpp:102:25 spec=CMemOpTmpl@failed-partial-special-ids.cpp:133:27
+failed-partial-special-ids.cpp:133:55-133:56  expr  'v' -> PMemOpTmpl<X>::v@failed-partial-special-ids.cpp:102:25 key=sat:CMemOpTmpl@failed-partial-special-ids.cpp:133:27<X>
+failed-partial-special-ids.cpp:134:37-134:38  type  'T' -> T@failed-partial-special-ids.cpp:134:16 in=CTT@failed-partial-special-ids.cpp:134:27
+failed-partial-special-ids.cpp:134:33-134:36  nns  'PTT' -> PTT@failed-partial-special-ids.cpp:106:40 in=CTT@failed-partial-special-ids.cpp:134:27
+failed-partial-special-ids.cpp:134:41-134:42  expr  'v' -> (dependent) q=failed-partial-special-ids.cpp:134:33 in=CTT@failed-partial-special-ids.cpp:134:27 dep-lookup=type-member
+failed-partial-special-ids.cpp:134:41-134:42  expr  'v' -> PTT<X>::v@failed-partial-special-ids.cpp:109:25 spec=CTT@failed-partial-special-ids.cpp:134:27
+failed-partial-special-ids.cpp:134:41-134:42  expr  'v' -> PTT<X>::v@failed-partial-special-ids.cpp:109:25 key=sat:CTT@failed-partial-special-ids.cpp:134:27<X>
+failed-partial-special-ids.cpp:135:44-135:50  nns  'Holder' -> Holder@failed-partial-special-ids.cpp:114:8 in=CMemberPartial@failed-partial-special-ids.cpp:135:27
+failed-partial-special-ids.cpp:135:63-135:64  type  'T' -> T@failed-partial-special-ids.cpp:135:16 in=CMemberPartial@failed-partial-special-ids.cpp:135:27
+failed-partial-special-ids.cpp:135:57-135:62  nns  'Inner' -> Holder<int>::Inner@failed-partial-special-ids.cpp:115:42 q=failed-partial-special-ids.cpp:135:44 in=CMemberPartial@failed-partial-special-ids.cpp:135:27
+failed-partial-special-ids.cpp:135:67-135:68  expr  'v' -> (dependent) q=failed-partial-special-ids.cpp:135:57 in=CMemberPartial@failed-partial-special-ids.cpp:135:27 dep-lookup=type-member
+failed-partial-special-ids.cpp:135:67-135:68  expr  'v' -> Holder<int>::Inner<X>::v@failed-partial-special-ids.cpp:119:27 spec=CMemberPartial@failed-partial-special-ids.cpp:135:27
+failed-partial-special-ids.cpp:135:67-135:68  expr  'v' -> Holder<int>::Inner<X>::v@failed-partial-special-ids.cpp:119:27 key=sat:CMemberPartial@failed-partial-special-ids.cpp:135:27<X>
+failed-partial-special-ids.cpp:138:29-138:30  type  'X' -> X@failed-partial-special-ids.cpp:18:8 in=static_assert@failed-partial-special-ids.cpp:138:1
+failed-partial-special-ids.cpp:138:15-138:28  concept  'CDtorDecltype' -> CDtorDecltype@failed-partial-special-ids.cpp:123:27 in=static_assert@failed-partial-special-ids.cpp:138:1
+failed-partial-special-ids.cpp:138:45-138:46  type  'X' -> X@failed-partial-special-ids.cpp:18:8 in=static_assert@failed-partial-special-ids.cpp:138:1
+failed-partial-special-ids.cpp:138:35-138:44  concept  'CDtorWrap' -> CDtorWrap@failed-partial-special-ids.cpp:124:27 in=static_assert@failed-partial-special-ids.cpp:138:1
+failed-partial-special-ids.cpp:138:61-138:62  type  'X' -> X@failed-partial-special-ids.cpp:18:8 in=static_assert@failed-partial-special-ids.cpp:138:1
+failed-partial-special-ids.cpp:138:51-138:60  concept  'CDtorLate' -> CDtorLate@failed-partial-special-ids.cpp:125:27 in=static_assert@failed-partial-special-ids.cpp:138:1
+failed-partial-special-ids.cpp:138:77-138:78  type  'X' -> X@failed-partial-special-ids.cpp:18:8 in=static_assert@failed-partial-special-ids.cpp:138:1
+failed-partial-special-ids.cpp:138:67-138:76  concept  'CDtorQual' -> CDtorQual@failed-partial-special-ids.cpp:126:27 in=static_assert@failed-partial-special-ids.cpp:138:1
+failed-partial-special-ids.cpp:138:97-138:98  type  'X' -> X@failed-partial-special-ids.cpp:18:8 in=static_assert@failed-partial-special-ids.cpp:138:1
+failed-partial-special-ids.cpp:138:83-138:96  concept  'CDtorLateTmpl' -> CDtorLateTmpl@failed-partial-special-ids.cpp:127:27 in=static_assert@failed-partial-special-ids.cpp:138:1
+failed-partial-special-ids.cpp:139:23-139:24  type  'X' -> X@failed-partial-special-ids.cpp:18:8 in=static_assert@failed-partial-special-ids.cpp:139:1
+failed-partial-special-ids.cpp:139:15-139:22  concept  'COpPlus' -> COpPlus@failed-partial-special-ids.cpp:128:27 in=static_assert@failed-partial-special-ids.cpp:139:1
+failed-partial-special-ids.cpp:139:36-139:37  type  'X' -> X@failed-partial-special-ids.cpp:18:8 in=static_assert@failed-partial-special-ids.cpp:139:1
+failed-partial-special-ids.cpp:139:29-139:35  concept  'COpNew' -> COpNew@failed-partial-special-ids.cpp:129:27 in=static_assert@failed-partial-special-ids.cpp:139:1
+failed-partial-special-ids.cpp:139:48-139:49  type  'X' -> X@failed-partial-special-ids.cpp:18:8 in=static_assert@failed-partial-special-ids.cpp:139:1
+failed-partial-special-ids.cpp:139:42-139:47  concept  'COpEq' -> COpEq@failed-partial-special-ids.cpp:130:27 in=static_assert@failed-partial-special-ids.cpp:139:1
+failed-partial-special-ids.cpp:139:62-139:63  type  'X' -> X@failed-partial-special-ids.cpp:18:8 in=static_assert@failed-partial-special-ids.cpp:139:1
+failed-partial-special-ids.cpp:139:54-139:61  concept  'COpBase' -> COpBase@failed-partial-special-ids.cpp:131:27 in=static_assert@failed-partial-special-ids.cpp:139:1
+failed-partial-special-ids.cpp:139:76-139:77  type  'X' -> X@failed-partial-special-ids.cpp:18:8 in=static_assert@failed-partial-special-ids.cpp:139:1
+failed-partial-special-ids.cpp:139:68-139:75  concept  'COpTmpl' -> COpTmpl@failed-partial-special-ids.cpp:132:27 in=static_assert@failed-partial-special-ids.cpp:139:1
+failed-partial-special-ids.cpp:139:93-139:94  type  'X' -> X@failed-partial-special-ids.cpp:18:8 in=static_assert@failed-partial-special-ids.cpp:139:1
+failed-partial-special-ids.cpp:139:82-139:92  concept  'CMemOpTmpl' -> CMemOpTmpl@failed-partial-special-ids.cpp:133:27 in=static_assert@failed-partial-special-ids.cpp:139:1
+failed-partial-special-ids.cpp:140:19-140:20  type  'X' -> X@failed-partial-special-ids.cpp:18:8 in=static_assert@failed-partial-special-ids.cpp:140:1
+failed-partial-special-ids.cpp:140:15-140:18  concept  'CTT' -> CTT@failed-partial-special-ids.cpp:134:27 in=static_assert@failed-partial-special-ids.cpp:140:1
+failed-partial-special-ids.cpp:140:40-140:41  type  'X' -> X@failed-partial-special-ids.cpp:18:8 in=static_assert@failed-partial-special-ids.cpp:140:1
+failed-partial-special-ids.cpp:140:25-140:39  concept  'CMemberPartial' -> CMemberPartial@failed-partial-special-ids.cpp:135:27 in=static_assert@failed-partial-special-ids.cpp:140:1
+keys  key=partial:Holder<int>::Inner@failed-partial-special-ids.cpp:117:10<X, void> rows=1 unaccounted=0
+keys  key=partial:Holder<int>::Inner@failed-partial-special-ids.cpp:117:10<X, void> root[0]=X
+keys  key=partial:Holder<int>::Inner@failed-partial-special-ids.cpp:117:10<X, void> root[1]=void_t<typename X::Y>
+keys  key=partial:PDtorDecltype@failed-partial-special-ids.cpp:40:8<X, void> rows=1 unaccounted=0
+keys  key=partial:PDtorDecltype@failed-partial-special-ids.cpp:40:8<X, void> root[0]=X
+keys  key=partial:PDtorDecltype@failed-partial-special-ids.cpp:40:8<X, void> root[1]=void_t<decltype(((X *)0)->~X())>
+keys  key=partial:PDtorLate@failed-partial-special-ids.cpp:52:8<X, void> rows=1 unaccounted=0
+keys  key=partial:PDtorLate@failed-partial-special-ids.cpp:52:8<X, void> root[0]=X
+keys  key=partial:PDtorLate@failed-partial-special-ids.cpp:52:8<X, void> root[1]=void_t<decltype((*(X *)0).~X())>
+keys  key=partial:PDtorLateTmpl@failed-partial-special-ids.cpp:64:8<X, void> rows=1 unaccounted=0
+keys  key=partial:PDtorLateTmpl@failed-partial-special-ids.cpp:64:8<X, void> root[0]=X
+keys  key=partial:PDtorLateTmpl@failed-partial-special-ids.cpp:64:8<X, void> root[1]=void_t<decltype((*(X *)0).~M())>
+keys  key=partial:PDtorQual@failed-partial-special-ids.cpp:58:8<X, void> rows=2 unaccounted=0
+keys  key=partial:PDtorQual@failed-partial-special-ids.cpp:58:8<X, void> root[0]=X
+keys  key=partial:PDtorQual@failed-partial-special-ids.cpp:58:8<X, void> root[1]=void_t<decltype(((int *)0)->~X::SF())>
+keys  key=partial:PDtorWrap@failed-partial-special-ids.cpp:46:8<X, void> rows=1 unaccounted=0
+keys  key=partial:PDtorWrap@failed-partial-special-ids.cpp:46:8<X, void> root[0]=X
+keys  key=partial:PDtorWrap@failed-partial-special-ids.cpp:46:8<X, void> root[1]=void_t<decltype(((Wrap<X> *)0)->~Wrap())>
+keys  key=partial:PMemOpTmpl@failed-partial-special-ids.cpp:101:8<X, void> rows=1 unaccounted=0
+keys  key=partial:PMemOpTmpl@failed-partial-special-ids.cpp:101:8<X, void> root[0]=X
+keys  key=partial:PMemOpTmpl@failed-partial-special-ids.cpp:101:8<X, void> root[1]=void_t<decltype((*(X *)0).operator-<int>())>
+keys  key=partial:POpBase@failed-partial-special-ids.cpp:89:8<X, void> rows=1 unaccounted=0
+keys  key=partial:POpBase@failed-partial-special-ids.cpp:89:8<X, void> root[0]=X
+keys  key=partial:POpBase@failed-partial-special-ids.cpp:89:8<X, void> root[1]=void_t<decltype((*(X *)0).operator+())>
+keys  key=partial:POpEq@failed-partial-special-ids.cpp:83:8<X, void> rows=1 unaccounted=0
+keys  key=partial:POpEq@failed-partial-special-ids.cpp:83:8<X, void> root[0]=X
+keys  key=partial:POpEq@failed-partial-special-ids.cpp:83:8<X, void> root[1]=void_t<decltype((*(X *)0).operator==(*(X *)0))>
+keys  key=partial:POpNew@failed-partial-special-ids.cpp:77:8<X, void> rows=2 unaccounted=0
+keys  key=partial:POpNew@failed-partial-special-ids.cpp:77:8<X, void> root[0]=X
+keys  key=partial:POpNew@failed-partial-special-ids.cpp:77:8<X, void> root[1]=void_t<decltype(&X::operator new)>
+keys  key=partial:POpPlus@failed-partial-special-ids.cpp:71:8<X, void> rows=2 unaccounted=0
+keys  key=partial:POpPlus@failed-partial-special-ids.cpp:71:8<X, void> root[0]=X
+keys  key=partial:POpPlus@failed-partial-special-ids.cpp:71:8<X, void> root[1]=void_t<decltype(&X::operator+)>
+keys  key=partial:POpTmpl@failed-partial-special-ids.cpp:95:8<X, void> rows=2 unaccounted=0
+keys  key=partial:POpTmpl@failed-partial-special-ids.cpp:95:8<X, void> root[0]=X
+keys  key=partial:POpTmpl@failed-partial-special-ids.cpp:95:8<X, void> root[1]=void_t<decltype(&X::operator-)>
+keys  key=partial:PTT@failed-partial-special-ids.cpp:108:8<X, void> rows=1 unaccounted=0
+keys  key=partial:PTT@failed-partial-special-ids.cpp:108:8<X, void> root[0]=X
+keys  key=partial:PTT@failed-partial-special-ids.cpp:108:8<X, void> root[1]=void_t<UseTT<X::template X::Box>>
+keys  key=sat:CDtorDecltype@failed-partial-special-ids.cpp:123:27<X> rows=1 unaccounted=0
+keys  key=sat:CDtorDecltype@failed-partial-special-ids.cpp:123:27<X> root[0]=PDtorDecltype<X>::v
+keys  key=sat:CDtorLate@failed-partial-special-ids.cpp:125:27<X> rows=1 unaccounted=0
+keys  key=sat:CDtorLate@failed-partial-special-ids.cpp:125:27<X> root[0]=PDtorLate<X>::v
+keys  key=sat:CDtorLateTmpl@failed-partial-special-ids.cpp:127:27<X> rows=1 unaccounted=0
+keys  key=sat:CDtorLateTmpl@failed-partial-special-ids.cpp:127:27<X> root[0]=PDtorLateTmpl<X>::v
+keys  key=sat:CDtorQual@failed-partial-special-ids.cpp:126:27<X> rows=1 unaccounted=0
+keys  key=sat:CDtorQual@failed-partial-special-ids.cpp:126:27<X> root[0]=PDtorQual<X>::v
+keys  key=sat:CDtorWrap@failed-partial-special-ids.cpp:124:27<X> rows=1 unaccounted=0
+keys  key=sat:CDtorWrap@failed-partial-special-ids.cpp:124:27<X> root[0]=PDtorWrap<X>::v
+keys  key=sat:CMemOpTmpl@failed-partial-special-ids.cpp:133:27<X> rows=1 unaccounted=0
+keys  key=sat:CMemOpTmpl@failed-partial-special-ids.cpp:133:27<X> root[0]=PMemOpTmpl<X>::v
+keys  key=sat:CMemberPartial@failed-partial-special-ids.cpp:135:27<X> rows=1 unaccounted=0
+keys  key=sat:CMemberPartial@failed-partial-special-ids.cpp:135:27<X> root[0]=Holder<int>::Inner<X>::v
+keys  key=sat:COpBase@failed-partial-special-ids.cpp:131:27<X> rows=1 unaccounted=0
+keys  key=sat:COpBase@failed-partial-special-ids.cpp:131:27<X> root[0]=POpBase<X>::v
+keys  key=sat:COpEq@failed-partial-special-ids.cpp:130:27<X> rows=1 unaccounted=0
+keys  key=sat:COpEq@failed-partial-special-ids.cpp:130:27<X> root[0]=POpEq<X>::v
+keys  key=sat:COpNew@failed-partial-special-ids.cpp:129:27<X> rows=1 unaccounted=0
+keys  key=sat:COpNew@failed-partial-special-ids.cpp:129:27<X> root[0]=POpNew<X>::v
+keys  key=sat:COpPlus@failed-partial-special-ids.cpp:128:27<X> rows=1 unaccounted=0
+keys  key=sat:COpPlus@failed-partial-special-ids.cpp:128:27<X> root[0]=POpPlus<X>::v
+keys  key=sat:COpTmpl@failed-partial-special-ids.cpp:132:27<X> rows=1 unaccounted=0
+keys  key=sat:COpTmpl@failed-partial-special-ids.cpp:132:27<X> root[0]=POpTmpl<X>::v
+keys  key=sat:CTT@failed-partial-special-ids.cpp:134:27<X> rows=1 unaccounted=0
+keys  key=sat:CTT@failed-partial-special-ids.cpp:134:27<X> root[0]=PTT<X>::v
+token-less  failed-partial-special-ids.cpp:58:44  builtin-conversion -> (builtin) in=PDtorQual@failed-partial-special-ids.cpp:58:8 how=builtin

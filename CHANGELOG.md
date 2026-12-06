@@ -8,6 +8,19 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4704)
+
+- Keep instantiation-dependent conversion-function-id target types sugared
+  through parsing and module image replay so substitution matches their
+  written-reference pattern nodes in qualified-ids, member accesses,
+  requires-expressions, aliases, and SFINAE deductions.
+- Register pattern nodes for dependent pseudo-destructor names, record
+  failed dependent template-template argument lookups outside requirements,
+  scope member partial argument substitution to the partial's written
+  argument range, and charge unattributed SFINAE failures or poisoned
+  partial matches against the active key scope and deduction attempt so
+  callers fail closed instead of reporting `unaccounted=0` without evidence.
+
 ### Fixed (WP-4655)
 
 - Resolve block-scope using-directives in out-of-line definitions using

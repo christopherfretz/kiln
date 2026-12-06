@@ -878,6 +878,7 @@ impl Substituter<'_, '_, '_> {
                             if self.guessed(at) {
                                 self.failed_nns = saved_nns;
                                 self.poison_req_key();
+                                self.sema.poison_failed_lookup_prefix();
                             } else {
                                 self.flush_failed_nns(
                                     kiln_ast::written_refs::PatternNode::Type(
@@ -1241,6 +1242,7 @@ impl Substituter<'_, '_, '_> {
                                 if self.guessed(at) {
                                     self.failed_nns = saved_nns;
                                     self.poison_req_key();
+                                    self.sema.poison_failed_lookup_prefix();
                                 } else {
                                     self.flush_failed_nns(
                                         kiln_ast::written_refs::PatternNode::Type(
@@ -1269,6 +1271,7 @@ impl Substituter<'_, '_, '_> {
                                 let pat_at = self.pattern_loc(q, at);
                                 if self.guessed(pat_at) {
                                     self.poison_req_key();
+                                    self.sema.poison_failed_lookup_prefix();
                                 } else {
                                     self.sema.note_written_spec_nns_failed(
                                         kiln_ast::written_refs::PatternNode::Type(
