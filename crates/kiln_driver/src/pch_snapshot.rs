@@ -561,6 +561,10 @@ const DEPENDENT_LOOKUP_POLICY: &str = "type member";
 const REJECTED_SUBSTITUTIONS: &str = "written-reference rejected substitutions";
 const REJECTED_SUBSTITUTION_POLICY: &str = "2";
 
+/// The producer's policy for evidence from failed substitution attempts.
+const ATTEMPT_EVIDENCE: &str = "written-reference attempt evidence";
+const ATTEMPT_EVIDENCE_POLICY: &str = "1";
+
 /// The producer always recorded origins of instantiated member-template defaults.
 const MEMBER_TEMPLATE_DEFAULT_ORIGINS: &str = "member template default origins";
 const MEMBER_TEMPLATE_DEFAULT_ORIGINS_POLICY: &str = "1";
@@ -607,6 +611,7 @@ fn identity_and_list(
     add(WORKING_DIRECTORY, args.work_dir.current().unwrap_or_default().display().to_string());
     add("language", format!("{std:?}"));
     if std.cplusplus {
+        add(ATTEMPT_EVIDENCE, ATTEMPT_EVIDENCE_POLICY.to_owned());
         add(MEMBER_TEMPLATE_DEFAULT_ORIGINS, MEMBER_TEMPLATE_DEFAULT_ORIGINS_POLICY.to_owned());
         add(DEFAULT_ARGUMENT_KEY_ORIGINS, DEFAULT_ARGUMENT_KEY_ORIGINS_POLICY.to_owned());
         add(PARTIAL_ARGUMENT_RANGES, PARTIAL_ARGUMENT_RANGES_POLICY.to_owned());
@@ -962,6 +967,11 @@ fn cxx_policy_difference(
         && component(id, "language").is_some_and(|producer| producer == format!("{std:?}"))
     {
         for (name, policy, why) in [
+            (
+                ATTEMPT_EVIDENCE,
+                ATTEMPT_EVIDENCE_POLICY,
+                "written-reference attempt evidence differs",
+            ),
             (
                 MEMBER_TEMPLATE_DEFAULT_ORIGINS,
                 MEMBER_TEMPLATE_DEFAULT_ORIGINS_POLICY,

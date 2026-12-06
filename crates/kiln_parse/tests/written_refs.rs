@@ -2314,15 +2314,8 @@ fn rejected_substitutions_preserve_lookup_misses() {
 
     let src =
         include_str!("../../../tests/conformance/written_refs/failed-substitution-lookups.cpp");
-    let expected = [
-        "call::K",
-        "call::pick",
-        "qualifier::Q",
-        "qualifier::M",
-        "qualifier::pick",
-        "qualifier::member",
-        "indirect::K",
-    ];
+    let unkeyed = ["call::K", "qualifier::Q", "qualifier::M"];
+    let uncovered = ["call::pick", "qualifier::pick", "qualifier::member", "indirect::K"];
     for clang_compat in [19, 22] {
         for proof in [false, true] {
             for keys in [false, true] {
@@ -2352,7 +2345,12 @@ fn rejected_substitutions_preserve_lookup_misses() {
                 let refs = &tu.ast.written_refs;
                 let dump = refs.dump(&tu.ast, &sm, Some(file));
                 let misses = refs.spec_misses();
-                assert_eq!(misses.len(), if proof { 0 } else { expected.len() }, "{dump}");
+                let expected = uncovered.iter().chain(unkeyed.iter().filter(|_| !keys));
+                assert_eq!(
+                    misses.len(),
+                    if proof { 0 } else { expected.clone().count() },
+                    "{dump}"
+                );
                 if !proof {
                     for owner in expected {
                         assert!(
@@ -2373,15 +2371,63 @@ fn rejected_substitutions_preserve_lookup_misses() {
                             .lines()
                             .filter(|line| line.starts_with(&prefix) && line.contains(" rows="))
                             .collect();
-                        assert_eq!(accounts.len(), if proof { 2 } else { 1 }, "{dump}");
+                        assert_eq!(accounts.len(), 2, "{dump}");
+                        let failed = accounts.iter().find(|line| line.ends_with(" failed"));
+                        if proof {
+                            assert!(failed.is_none(), "{dump}");
+                        } else {
+                            let account = if owner == "indirect::K" { 2 } else { 0 };
+                            assert!(
+                                failed.is_some_and(|line| {
+                                    line.ends_with(&format!(" unaccounted={account} failed"))
+                                }),
+                                "{dump}"
+                            );
+                        }
                         assert!(
-                            accounts.iter().all(|line| line.ends_with(" unaccounted=0")),
+                            accounts
+                                .iter()
+                                .filter(|line| !line.ends_with(" failed"))
+                                .all(|line| line.ends_with(" unaccounted=0")),
                             "{dump}"
                         );
                     }
                 }
             }
         }
+    }
+}
+
+#[test]
+fn failed_partial_member_rows_keep_the_search_class() {
+    use kiln_ast::written_refs::{REF_UNRESOLVED, SubstKind, SubstOutcome};
+
+    let src = r"
+template<class...> using Void = void;
+struct X { void f(int); void f(char*); };
+template<class T, class = void> constexpr bool has_member = false;
+template<class T> constexpr bool has_member<T, Void<decltype(T{}.member)>> = true;
+template<class T, class = void> constexpr bool call_matches = false;
+template<class T> constexpr bool call_matches<T, Void<decltype(T{}.f(1, 2))>> = true;
+static_assert(!has_member<X>);
+static_assert(!call_matches<X>);
+";
+    for compat in [19, 22] {
+        with_keys_in_compat(src, compat, |ast, sm| {
+            let refs = &ast.written_refs;
+            let keys: Vec<_> =
+                refs.subst_keys().filter(|(_, k)| k.kind == SubstKind::PartialMatch).collect();
+            assert_eq!(keys.len(), 2);
+            for (id, key) in keys {
+                assert_eq!(key.outcome, SubstOutcome::Failed);
+                assert_eq!(key.unaccounted(), Some(0));
+                let [row] = refs.subst_rows(id) else { panic!("one negative lookup per match") };
+                assert_ne!(row.flags & REF_UNRESOLVED, 0);
+                assert_eq!(row.naming_class, Some(decl_at(ast, sm, (3, 8))));
+                assert_eq!(refs.subst_fail(id).unwrap().entry, Some(row.entry));
+            }
+            assert!(refs.spec_misses().is_empty());
+        });
     }
 }
 
@@ -2524,7 +2570,7 @@ fn accepted_dependent_values_keep_partial_and_default_misses() {
                             (
                                 SubstKind::PartialMatch,
                                 "P" | "Member" | "TypeSource" | "ValueSource",
-                            ) => {
+                            ) if key.outcome == SubstOutcome::Substituted => {
                                 assert!(accepted);
                                 assert_eq!(key.unaccounted(), Some(1));
                                 assert_eq!(refs.subst_misses(id), 1);
@@ -2849,7 +2895,18 @@ fn variable_template_initializer_accounts_cover_forwarding_and_misses() {
                             | "ProjectedPure" | "Impure" | "Unrelated" | "LocalDestructible" => {
                                 assert_eq!(key.unaccounted(), Some(1), "{name}");
                                 assert_eq!(refs.subst_misses(id), 1, "{name}");
-                                assert!(refs.subst_delegations(id).is_empty(), "{name}");
+                                if name == "LocalDestructible"
+                                    && key.outcome == SubstOutcome::Unsatisfied
+                                {
+                                    let [edge] = refs.subst_delegations(id) else {
+                                        panic!("failed partial edge")
+                                    };
+                                    let child = refs.subst_delegation_key(*edge).unwrap();
+                                    assert_eq!(refs.subst_key(child).kind, SubstKind::PartialMatch);
+                                    assert_eq!(refs.subst_key(child).outcome, SubstOutcome::Failed);
+                                } else {
+                                    assert!(refs.subst_delegations(id).is_empty(), "{name}");
+                                }
                                 missed += 1;
                             }
                             "Pure" => {
@@ -2909,7 +2966,10 @@ static_assert(__is_same(decltype(f(N::X{})), long));
                 if outcome == SubstOutcome::Unsatisfied {
                     assert_eq!(refs.subst_misses(id), 1);
                     assert_eq!(key.unaccounted(), Some(1));
-                    assert!(refs.subst_delegations(id).is_empty());
+                    let [edge] = refs.subst_delegations(id) else { panic!("flag partial edge") };
+                    let child = refs.subst_delegation_key(*edge).unwrap();
+                    assert_eq!(refs.subst_key(child).kind, SubstKind::PartialMatch);
+                    assert_eq!(refs.subst_key(child).outcome, SubstOutcome::Failed);
                 }
             });
         }
@@ -2923,15 +2983,7 @@ fn rejected_deductions_charge_the_key_that_used_the_result() {
 
     let src =
         include_str!("../../../tests/conformance/written_refs/rejected-deduction-account.cpp");
-    let expected = [
-        ("pick", "h"),
-        ("pick", "g"),
-        ("Names", "s"),
-        ("Names", "missing"),
-        ("Pointers", "result"),
-        ("Pointers", "make"),
-        ("matched_value", "find_value"),
-    ];
+    let expected = [("pick", "h"), ("pick", "g")];
     for compat in [19, 22] {
         for (proof, warm) in [(false, false), (false, true), (true, false), (true, true)] {
             let proof_flag = if proof { "#define PROOF 1\n" } else { "" };
@@ -2956,15 +3008,15 @@ fn rejected_deductions_charge_the_key_that_used_the_result() {
                         );
                     }
                 }
-                for (owner, charge) in [
-                    ("ViaOverload", 1),
-                    ("ViaNames", 1),
-                    ("ViaMismatch", 1),
-                    ("ViaCachedMismatch", 1),
-                    ("ViaValue", 1),
-                    ("ViaCachedValue", 1),
-                    ("ViaConstraint", 0),
-                    ("Constraints", 0),
+                for (owner, partial) in [
+                    ("ViaOverload", None),
+                    ("ViaNames", Some("Names")),
+                    ("ViaMismatch", Some("Pointers")),
+                    ("ViaCachedMismatch", Some("Pointers")),
+                    ("ViaValue", Some("matched_value")),
+                    ("ViaCachedValue", Some("matched_value")),
+                    ("ViaConstraint", Some("Constraints")),
+                    ("Constraints", None),
                 ] {
                     let (id, key) = refs
                         .subst_keys()
@@ -2972,13 +3024,26 @@ fn rejected_deductions_charge_the_key_that_used_the_result() {
                             k.kind == SubstKind::Satisfaction && name(k.template) == owner
                         })
                         .unwrap_or_else(|| panic!("no Satisfaction key for {owner}"));
-                    let charge = if proof { 0 } else { charge };
+                    let charge = u16::from(!proof && owner == "ViaOverload");
                     assert_eq!(key.unaccounted(), Some(charge), "{owner}");
                     assert_eq!(refs.subst_misses(id), charge, "{owner}");
                     if !proof {
                         assert_eq!(key.outcome, SubstOutcome::Unsatisfied, "{owner}");
                         if owner == "Constraints" {
                             assert!(refs.subst_rows(id).iter().any(|row| row.entity.is_none()));
+                        }
+                        if let Some(partial) = partial {
+                            let edge = refs
+                                .subst_delegations(id)
+                                .iter()
+                                .find(|edge| {
+                                    edge.kind == SubstKind::PartialMatch
+                                        && name(edge.template) == partial
+                                })
+                                .expect("caller delegates to the rejected partial");
+                            let failed = refs.subst_delegation_key(*edge).expect("linked attempt");
+                            assert_eq!(refs.subst_key(failed).outcome, SubstOutcome::Failed);
+                            assert_eq!(refs.subst_key(failed).unaccounted(), Some(0));
                         }
                     }
                 }
@@ -2988,8 +3053,8 @@ fn rejected_deductions_charge_the_key_that_used_the_result() {
 }
 
 #[test]
-fn cached_partial_selection_keeps_misses_from_an_earlier_declaration() {
-    use kiln_ast::written_refs::SubstKind;
+fn cached_partial_selection_reuses_failed_key_from_an_earlier_declaration() {
+    use kiln_ast::written_refs::{SubstKind, SubstOutcome};
     with_keys(
         "\
 struct X {};
@@ -3005,8 +3070,13 @@ static_assert(!After<X>);
             let refs = &ast.written_refs;
             let (id, key) =
                 refs.subst_keys().find(|(_, k)| k.kind == SubstKind::Satisfaction).unwrap();
-            assert_eq!(refs.subst_misses(id), 1);
-            assert_eq!(key.unaccounted(), Some(1));
+            assert!(refs.spec_misses().is_empty());
+            assert_eq!(refs.subst_misses(id), 0);
+            assert_eq!(key.unaccounted(), Some(0));
+            let [edge] = refs.subst_delegations(id) else { panic!("one failed match edge") };
+            let failed = refs.subst_delegation_key(*edge).expect("linked attempt");
+            assert_eq!(refs.subst_key(failed).outcome, SubstOutcome::Failed);
+            assert_eq!(refs.subst_key(failed).unaccounted(), Some(0));
         },
     );
 }
@@ -3493,7 +3563,7 @@ fn assert_root_resolved(ast: &kiln_ast::Ast, slot: kiln_ast::written_refs::RootS
 #[test]
 fn partial_match_roots_reach_substituted_nttp_types() {
     use kiln_ast::written_refs::{
-        RootTag::{Args, NotReached, Type},
+        RootTag::{Args, Failed, NotReached, Type},
         SubstKind,
     };
 
@@ -3505,6 +3575,7 @@ fn partial_match_roots_reach_substituted_nttp_types() {
         let expected = [
             (vec![Args, Args, Type], vec![a]),
             (vec![Args, Args, Type], vec![b]),
+            (vec![NotReached, NotReached, Failed], vec![]),
             (vec![Args, Args, Args, Args, NotReached, Type, NotReached], vec![a]),
             (vec![Args, Args, Type, Type], vec![a, b]),
             (vec![Args, Args, NotReached], vec![]),
@@ -3545,9 +3616,12 @@ const PARTIAL_ADL: &str = "namespace n { struct S {}; void swap(S &, S &); struc
 /// root has one slot per written argument, and walking slot 1 (the alias
 /// template-id, its written argument, the `decltype`, its operand)
 /// reaches the call of `n::swap`, every name resolved. `can_swap<n::U>`
-/// has no key. The uses in the other order give the same.
+/// has a failed key with the incompatible lookup and a failed root slot.
+/// The uses in the other order give the same.
 #[test]
 fn partial_match_keys_through_the_api() {
+    use kiln_ast::written_refs::{RootTag, SubstOutcome};
+
     let swapped = PARTIAL_ADL.replace(
         "bool s = can_swap<n::S>::value;\nbool u = can_swap<n::U>::value;\n",
         "bool u = can_swap<n::U>::value;\nbool s = can_swap<n::S>::value;\n",
@@ -3557,7 +3631,10 @@ fn partial_match_keys_through_the_api() {
         with_keys(src, |ast, sm| {
             let t = &ast.written_refs;
             let swap = decl_at(ast, sm, (1, 33));
-            let named: Vec<_> = t.subst_rows_naming(swap).collect();
+            let named: Vec<_> = t
+                .subst_rows_naming(swap)
+                .filter(|(k, _)| t.subst_key(*k).outcome == SubstOutcome::Substituted)
+                .collect();
             let [(key, row)] = named[..] else { panic!("one row naming n::swap: {named:?}") };
             assert_eq!(line_col(sm, t.get(row.entry).range.lo), (5, 55));
             let k = t.subst_key(key);
@@ -3599,7 +3676,14 @@ fn partial_match_keys_through_the_api() {
             for &slot in root {
                 assert_root_resolved(ast, slot);
             }
-            assert_eq!(t.subst_key_len(), 1, "no key for can_swap<n::U>");
+            assert_eq!(t.subst_key_len(), 2);
+            let (failed, attempt) = t
+                .subst_keys()
+                .find(|(_, k)| k.outcome == SubstOutcome::Failed)
+                .expect("failed can_swap<n::U>");
+            assert_eq!(attempt.unaccounted(), Some(0));
+            assert_eq!(t.subst_root(failed)[1].tag, RootTag::Failed);
+            assert!(t.subst_fail(failed).is_some());
         });
     }
 }
@@ -8398,27 +8482,14 @@ int run() {
 }
 
 /// §18.9.1, WP-4192: a concrete lookup gets a row or a miss. A
-/// still-dependent call during guide synthesis records no miss. A failed
-/// partial match reports its attempted lookups. A successful partial match
-/// is a keyed outcome when enabled and the temporary exemption otherwise.
+/// still-dependent call during guide synthesis records no miss.
 #[test]
-fn concrete_guide_and_partial_match_outcomes() {
+fn concrete_guide_lookup_outcomes() {
     use kiln_ast::decl::DeclKind;
-    use kiln_ast::written_refs::{SpecMiss, SubstKind};
     const GUIDES: &str =
         include_str!("../../../tests/conformance/written_refs/spec-concrete-coverage.cpp");
     const ALIASES: &str =
         include_str!("../../../tests/conformance/written_refs/alias-ctad-pre-key.cpp");
-    const PARTIAL: &str =
-        include_str!("../../../tests/conformance/written_refs/subst-partial-off.cpp");
-
-    const PARTIAL_REPEATED: &str =
-        include_str!("../../../tests/conformance/written_refs/spec-partial-missing-occurrence.cpp");
-    // Put the final angle in a different expansion range. The match
-    // still succeeds, but the enclosing file interval cannot identify
-    // the occurrence in the template-id.
-    let partial_without_bounds =
-        format!("#define CLOSE >\n{}", PARTIAL_REPEATED.replace("T::type>> {", "T::type> CLOSE {"));
 
     for keys in [false, true] {
         let opts =
@@ -8462,6 +8533,27 @@ fn concrete_guide_and_partial_match_outcomes() {
             assert_eq!(ast.decls.get(row.spec).kind(), DeclKind::TypeAliasTemplate);
             assert_eq!(line_col(sm, ast.decls.get(row.spec).loc()), (10, 26));
         });
+    }
+}
+
+/// A failed partial match reports its attempted lookups. A successful
+/// partial match records its outcome in the key when keys are enabled.
+#[test]
+fn concrete_partial_match_outcomes() {
+    use kiln_ast::written_refs::{SpecMiss, SubstKind, SubstOutcome};
+    const PARTIAL: &str =
+        include_str!("../../../tests/conformance/written_refs/subst-partial-off.cpp");
+    const PARTIAL_REPEATED: &str =
+        include_str!("../../../tests/conformance/written_refs/spec-partial-missing-occurrence.cpp");
+    // Put the final angle in a different expansion range. The match
+    // still succeeds, but the enclosing file interval cannot identify
+    // the occurrence in the template-id.
+    let partial_without_bounds =
+        format!("#define CLOSE >\n{}", PARTIAL_REPEATED.replace("T::type>> {", "T::type> CLOSE {"));
+
+    for keys in [false, true] {
+        let opts =
+            ParseOptions { written_refs: true, written_ref_keys: keys, ..ParseOptions::default() };
         with_ast_options(&partial_without_bounds, &opts, 0, |ast, sm| {
             let refs = &ast.written_refs;
             let (failed, completed): (Vec<&SpecMiss>, Vec<&SpecMiss>) = refs
@@ -8469,17 +8561,20 @@ fn concrete_guide_and_partial_match_outcomes() {
                 .iter()
                 .partition(|miss| ast.decls.get(miss.spec).loc() != miss.at);
             let failed: Vec<_> = failed.iter().map(|miss| line_col(sm, miss.at)).collect();
-            assert_eq!(failed, [(16, 48), (16, 66)]);
             if keys {
+                assert!(failed.is_empty(), "{failed:?}");
                 assert!(completed.is_empty(), "{completed:?}");
-                let [(id, key)] = refs.subst_keys().collect::<Vec<_>>()[..] else {
-                    panic!("expected one completed partial match");
-                };
+                let (id, key) = refs
+                    .subst_keys()
+                    .find(|(_, key)| key.outcome == SubstOutcome::Substituted)
+                    .expect("one completed partial match");
+                assert_eq!(refs.subst_key_len(), 2);
                 assert_eq!(key.kind, SubstKind::PartialMatch);
                 assert_eq!(refs.subst_misses(id), 1);
                 assert!(key.unaccounted().unwrap() >= 1);
                 return;
             }
+            assert_eq!(failed, [(16, 48), (16, 66)]);
             let [miss] = completed.as_slice() else {
                 panic!("expected one completed partial match miss: {completed:?}");
             };
@@ -8492,12 +8587,18 @@ fn concrete_guide_and_partial_match_outcomes() {
             let refs = &ast.written_refs;
             let misses: Vec<_> =
                 refs.spec_misses().iter().map(|miss| line_col(sm, miss.at)).collect();
-            assert_eq!(misses, [(20, 29), (20, 34), (20, 50)]);
+            if keys {
+                assert!(misses.is_empty(), "{misses:?}");
+            } else {
+                assert_eq!(misses, [(20, 29), (20, 34), (20, 50)]);
+            }
             let selects_swap = |entry| sm.span_text(refs.get(entry).range) == Some("swap");
             assert!(!refs.specs().any(|(_, r)| selects_swap(r.entry)));
             let concrete = refs
                 .subst_keys()
-                .filter(|(_, key)| key.kind == SubstKind::PartialMatch)
+                .filter(|(_, key)| {
+                    key.kind == SubstKind::PartialMatch && key.outcome == SubstOutcome::Substituted
+                })
                 .flat_map(|(id, _)| refs.subst_rows(id))
                 .filter(|r| r.entity.is_some() && selects_swap(r.entry))
                 .count();
@@ -10546,10 +10647,10 @@ static_assert(HostT<int>::mv_ok<n::S *> == 2);
 /// partial-specialization heads (non-pack, empty/non-empty pack, pack-expansion,
 /// and member partial specializations) record `type 'X' -> n::S::X` rows under
 /// `SubstKind::PartialMatch` through the ordinary substitution path, while
-/// `T::Nope` twins SFINAE-reject with misses and no keys or rows.
+/// `T::Nope` twins record failed keys with unresolved rows.
 #[test]
 fn cwg1558_partial_spec_head_rows_from_substitution() {
-    use kiln_ast::written_refs::{REF_DEPENDENT, SubstKind};
+    use kiln_ast::written_refs::{REF_DEPENDENT, REF_UNRESOLVED, SubstKind, SubstOutcome};
 
     let src = CWG1558_PARTIAL_SPEC_SRC;
     let check_misses = |ast: &kiln_ast::Ast, sm: &SourceManager| {
@@ -10559,11 +10660,10 @@ fn cwg1558_partial_spec_head_rows_from_substitution() {
         assert_eq!(lines, [6, 10, 14, 18, 22, 26]);
     };
     with_ast(src, check_misses);
-    // With keys: every matched partial specialization records `type 'X' -> n::S::X`
-    // under `SubstKind::PartialMatch`; every `Nope` twin records no rows.
+    // Without keys, the affected occurrences are ordinary misses.
     with_keys(src, |ast, sm| {
         let t = &ast.written_refs;
-        check_misses(ast, sm);
+        assert!(t.spec_misses().is_empty());
         let (mut ok_entries, mut nope_entries) = (0usize, 0usize);
         for (id, r) in t.iter() {
             if r.flags & REF_DEPENDENT == 0 {
@@ -10596,10 +10696,12 @@ fn cwg1558_partial_spec_head_rows_from_substitution() {
                 }
                 6 | 10 | 14 | 18 | 22 | 26 => {
                     nope_entries += 1;
-                    assert!(
-                        keyed.is_empty(),
-                        "line {line}: SFINAE-rejected Nope partial spec must record no keyed rows, got {keyed:?}"
-                    );
+                    assert!(!keyed.is_empty(), "line {line}: missing failure evidence");
+                    for (key, row) in keyed {
+                        assert_eq!(t.subst_key(key).outcome, SubstOutcome::Failed);
+                        assert_eq!(t.subst_key(key).unaccounted(), Some(0));
+                        assert_ne!(row.flags & REF_UNRESOLVED, 0);
+                    }
                 }
                 _ => {}
             }
@@ -10619,6 +10721,15 @@ fn parse_written_refs_keys_parity_with_misses(
     name: &str,
     src: &str,
     expected_misses: &[&str],
+) -> (kiln_ast::Ast, SourceManager, String) {
+    parse_written_refs_keys_parity_with_distinct_misses(name, src, expected_misses, expected_misses)
+}
+
+fn parse_written_refs_keys_parity_with_distinct_misses(
+    name: &str,
+    src: &str,
+    off_misses: &[&str],
+    on_misses: &[&str],
 ) -> (kiln_ast::Ast, SourceManager, String) {
     let run = |keys: bool| {
         let sm = SourceManager::new();
@@ -10646,7 +10757,8 @@ fn parse_written_refs_keys_parity_with_misses(
         drop(engine);
         let dump = tu.ast.written_refs.dump(&tu.ast, &sm, Some(file));
         let misses: Vec<_> = dump.lines().filter(|line| line.starts_with("spec-miss  ")).collect();
-        assert_eq!(misses, expected_misses, "{name} keys={keys}\n{dump}");
+        let expected = if keys { on_misses } else { off_misses };
+        assert_eq!(misses, expected, "{name} keys={keys}\n{dump}");
         (tu.ast, sm, dump)
     };
     let (ast_off, sm_off, dump_off) = run(false);
@@ -11014,11 +11126,11 @@ S6<T1> s6;
 /// instantiation-dependent placeholder function-pointer NTTP types in partial
 /// specialization heads (`auto (*P)(void_t<typename T::X> *)`,
 /// `auto (*P)(typename T::X)`) record keyed `PartialMatch` rows for `n::S::X`
-/// with zero `spec_misses`, while `T::Nope` twins SFINAE-reject cleanly with
-/// no keyed rows.
+/// with zero `spec_misses`, while `T::Nope` twins record failed keys with
+/// unresolved rows.
 #[test]
 fn placeholder_fn_ptr_partial_spec_head_rows() {
-    use kiln_ast::written_refs::{REF_DEPENDENT, SubstKind};
+    use kiln_ast::written_refs::{REF_DEPENDENT, REF_UNRESOLVED, SubstKind, SubstOutcome};
 
     let src = "\
 struct Base { struct X { int m; }; };
@@ -11075,10 +11187,10 @@ static_assert(v_ok<n::S, &f_vp> == 2);
                 }
                 7 => {
                     nope_entries += 1;
-                    assert!(
-                        keyed.is_empty(),
-                        "line {line}: SFINAE-rejected Nope partial spec must record no keyed rows"
-                    );
+                    let [(key, row)] = keyed[..] else { panic!("expected one failure row") };
+                    assert_eq!(t.subst_key(key).outcome, SubstOutcome::Failed);
+                    assert_eq!(t.subst_key(key).unaccounted(), Some(0));
+                    assert_ne!(row.flags & REF_UNRESOLVED, 0);
                 }
                 _ => {}
             }
@@ -11093,7 +11205,8 @@ static_assert(v_ok<n::S, &f_vp> == 2);
 ///   aliases already present in `alias_cache` from an earlier top-level use)
 ///   commits a linked `SubstKind::Alias` key (`unaccounted == 0`,
 ///   `RootTag::Type`), leaving the enclosing `PartialMatch` key with
-///   `unaccounted == 0`. SFINAE-rejected alias NTTPs commit no keys.
+///   `unaccounted == 0`. A failed alias leaves the enclosing failed match
+///   with unlinked evidence.
 /// - WP-4433: every macro-written NTTP-type occurrence
 ///   (`void_t<MX(typename T::X)> *Q, void_t<MX(typename T::X)> *R`, two
 ///   occurrences in one NTTP, two separate partial specializations, whole-type
@@ -11106,7 +11219,7 @@ static_assert(v_ok<n::S, &f_vp> == 2);
     reason = "pins WP-4432 alias keys/delegations and WP-4433 macro NTTP occurrences"
 )]
 fn partial_spec_nttp_alias_delegation_and_macro_occurrences() {
-    use kiln_ast::written_refs::{REF_DEPENDENT, RootTag, SubstKind};
+    use kiln_ast::written_refs::{REF_DEPENDENT, RootTag, SubstKind, SubstOutcome};
 
     let src = "\
 struct Base { struct X { int m; }; };
@@ -11163,10 +11276,11 @@ static_assert(WMacB<n::S, (void *)0>::v == 2);
 static_assert(WMacWhole<n::S, (void *)0, (void *)0>::v == 2);
 static_assert(v_mac<n::S, (void *)0, (void *)0> == 2);
 ";
-    let (ast, sm, dump) = parse_written_refs_keys_parity_with_misses(
+    let (ast, sm, dump) = parse_written_refs_keys_parity_with_distinct_misses(
         "wp4432_wp4433.cpp",
         src,
         &["spec-miss  21:51 spec=WAliasFalse@21:66", "spec-miss  6:67 spec=WAliasFalse@21:66"],
+        &["spec-miss  6:67 spec=WAliasFalse@21:66"],
     );
     let wr = &ast.written_refs;
 
@@ -11175,11 +11289,24 @@ static_assert(v_mac<n::S, (void *)0, (void *)0> == 2);
     let partial_keys: Vec<_> =
         wr.subst_keys().filter(|(_, k)| k.kind == SubstKind::PartialMatch).collect();
     let alias_keys: Vec<_> = wr.subst_keys().filter(|(_, k)| k.kind == SubstKind::Alias).collect();
-    assert_eq!(partial_keys.len(), 10, "expected 10 PartialMatch keys\n{dump}");
+    assert_eq!(partial_keys.len(), 11, "expected 10 matches and one failed attempt\n{dump}");
     assert_eq!(alias_keys.len(), 2, "expected 2 Alias keys (EI_t and EI_t2)\n{dump}");
 
-    // Every committed key (PartialMatch and Alias) must be complete (`unaccounted == 0`).
     for (kid, k) in wr.subst_keys() {
+        if k.outcome == SubstOutcome::Failed {
+            assert_eq!(line_col(&sm, ast.decls.get(k.template).loc()).0, 21);
+            assert_eq!(k.unaccounted(), Some(2));
+            assert_eq!(wr.subst_misses(kid), 1);
+            let unlinked: Vec<_> = wr
+                .subst_delegations(kid)
+                .iter()
+                .copied()
+                .filter(|&edge| !wr.is_delegation_linked(&ast, edge))
+                .collect();
+            let [edge] = unlinked[..] else { panic!("one unlinked alias edge") };
+            assert_eq!(edge.kind, SubstKind::Alias);
+            continue;
+        }
         assert_eq!(
             k.unaccounted(),
             Some(0),
@@ -11248,12 +11375,10 @@ static_assert(v_mac<n::S, (void *)0, (void *)0> == 2);
         }
         let rows: Vec<_> = wr.subst_rows_of(id).collect();
         if line == 21 {
-            // SFINAE-rejected `EI_t<false, void_t<typename T::X>>` commits no key.
             false_alias_entries += 1;
-            assert!(
-                rows.is_empty(),
-                "line 21 SFINAE-rejected partial must have no keyed rows\n{dump}"
-            );
+            let [(kid, row)] = rows[..] else { panic!("one reached lookup in the partial") };
+            assert_eq!(wr.subst_key(kid).outcome, SubstOutcome::Failed);
+            assert!(row.entity.is_some());
             continue;
         }
         assert_eq!(
@@ -11349,6 +11474,8 @@ static_assert(Enclosing<int>::MP<S, IntHolder<nullptr>>::v == 1);
 /// and keys off (under both clang-22 and clang-19 compatibility).
 #[test]
 fn partial_ttp_params_keyed_and_keys_parity() {
+    use kiln_ast::written_refs::SubstOutcome;
+
     for compat in [22u32, 19u32] {
         let run = |keys: bool| {
             let sm = SourceManager::new();
@@ -11372,16 +11499,17 @@ fn partial_ttp_params_keyed_and_keys_parity() {
             let dump = tu.ast.written_refs.dump(&tu.ast, &sm, Some(file));
             let misses: Vec<_> =
                 dump.lines().filter(|line| line.starts_with("spec-miss  ")).collect();
-            assert_eq!(
-                misses,
-                [
+            let expected = if keys {
+                &[][..]
+            } else {
+                &[
                     "spec-miss  13:42 spec=PP@14:8",
                     "spec-miss  13:62 spec=PP@14:8",
                     "spec-miss  17:42 spec=var_pp@18:15",
                     "spec-miss  17:62 spec=var_pp@18:15",
-                ],
-                "compat={compat} keys={keys}\n{dump}"
-            );
+                ][..]
+            };
+            assert_eq!(misses, expected, "compat={compat} keys={keys}\n{dump}");
             (tu.ast, sm, dump)
         };
         let (ast_off, sm_off, dump_off) = run(false);
@@ -11416,7 +11544,7 @@ fn partial_ttp_params_keyed_and_keys_parity() {
             );
         }
         let keys: Vec<_> = t.subst_keys().collect();
-        assert_eq!(keys.len(), 6, "compat={compat}: expected 6 PartialMatch keys\n{dump_on}");
+        assert_eq!(keys.len(), 10, "compat={compat}: expected 6 matches and 4 failures\n{dump_on}");
         for (kid, k) in keys {
             assert_eq!(
                 k.unaccounted(),
@@ -11426,6 +11554,12 @@ fn partial_ttp_params_keyed_and_keys_parity() {
             );
             let tpl_line = line_col(&sm_on, ast_on.decls.get(k.template).loc()).0;
             let n_rows = t.subst_rows(kid).len();
+            if k.outcome == SubstOutcome::Failed {
+                assert!(matches!(tpl_line, 14 | 18));
+                assert!(matches!(n_rows, 1 | 3));
+                assert!(t.subst_fail(kid).is_some());
+                continue;
+            }
             match tpl_line {
                 14 | 18 | 22 | 36 => {
                     assert_eq!(n_rows, 3, "compat={compat} line {tpl_line}\n{dump_on}");
