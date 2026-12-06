@@ -352,10 +352,16 @@ impl<'a> AstNames<'a> {
     }
 
     fn key_context(&self, d: DeclId) -> Option<DeclId> {
-        if self.subst_key_args
-            && let Some(owner) = self.ast.closure_owner(d)
-        {
-            return Some(owner);
+        if self.subst_key_args {
+            if let Some(owner) = self.ast.closure_owner(d) {
+                return Some(owner);
+            }
+            if self.ast.decls.get(d).kind() == DeclKind::Function {
+                let pattern = self.ast.spec_info(d).map_or(d, |(_, info)| info.template);
+                if let Some((_, Some(owner))) = self.subst_friend_origin(pattern) {
+                    return Some(owner);
+                }
+            }
         }
         self.ast.decls.get(d).ctx()
     }
@@ -523,7 +529,10 @@ impl<'a> AstNames<'a> {
         self.write_key_component(c, out);
         if self.subst_key_args {
             let anchor = self.ast.spec_info(c).map_or(c, |(_, s)| s.template);
-            self.write_key_decl_position(self.ast.first(anchor), out);
+            let origin = self
+                .subst_friend_origin(anchor)
+                .map_or_else(|| self.ast.first(anchor), |(origin, _)| origin);
+            self.write_key_decl_position(origin, out);
         }
         if let Some((_, info)) = self.ast.spec_info(c) {
             let args = self.ast.types.canonical_args(info.args);

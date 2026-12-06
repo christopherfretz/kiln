@@ -10450,17 +10450,19 @@ Key headers print canonical arguments, including defaulted class
 template arguments. A partial-specialization scope includes both its
 argument pattern and declaration position. Template and function
 parameters display their depth and index, including references within
-expression arguments. A contract result
-uses the same name regardless of its spelling. Resolved names include
+expression arguments. A contract result uses the same name regardless
+of its spelling. Resolved names include
 their semantic scope, with the declaration position for a function.
 Non-type arguments display their canonical types, and an argument pack
 displays as `pack<...>...`. Unnamed classes and closures carry their
 source position, including the replacement and invocation sites of
 their macro expansion. A closure also carries its owner and numbered
 instance when present. Enclosing template specializations include their
-canonical arguments. An instantiated friend template carries the class
-specialization that owns its declaration. The verifier checks that the
-printed headers of committed keys are unique. Every key prints, after the entries,
+canonical arguments. A friend uses its written friend declaration as a
+position anchor regardless of when its namespace redeclarations appear.
+A definition instantiated from a friend carries its enclosing class
+specialization. The verifier checks that the printed headers of committed
+keys are unique. Every key prints, after the entries,
 in the `keys` block: one line
 `keys  key=<...> rows=<n> unaccounted=<k>[ foreign=<f>]` (with
 `unaccounted=?` when `unaccounted()` is `None`, `foreign=<f>` only when
