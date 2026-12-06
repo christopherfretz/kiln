@@ -12274,7 +12274,12 @@ fn pure_dependent_values_and_bases_close_key_accounts() {
                         dtor_unsat += 1;
                     }
                     (SubstKind::Satisfaction, Some("BoxFour" | "ViaWrapper"), _)
-                    | (SubstKind::Satisfaction, None, Some("DtorBox"))
+                    | (
+                        SubstKind::Satisfaction,
+                        None,
+                        Some("DtorBox" | "DtOr" | "DtNeg" | "DtEq" | "DtCmp"),
+                    )
+                    | (SubstKind::DefaultArg, Some("UseOr" | "UseNeg" | "UseEq" | "UseCmp"), _)
                     | (SubstKind::PartialMatch, Some("MatchSibling"), _) => {
                         assert_eq!(key.unaccounted(), Some(1), "{name:?}/{ctx_name:?}");
                         assert_eq!(refs.subst_misses(id), 1, "{name:?}/{ctx_name:?}");
@@ -12285,9 +12290,99 @@ fn pure_dependent_values_and_bases_close_key_accounts() {
             }
             assert_eq!(
                 (pure_partial, pure_defaults, dtor_sat, dtor_unsat, impure_missed),
-                (1, 7, 1, 1, 4),
+                (1, 7, 1, 1, 12),
                 "compat {compat}"
             );
         });
     }
+}
+
+#[test]
+fn pure_dependent_base_chain_memoized_stress() {
+    use std::fmt::Write as _;
+    use std::time::Instant;
+
+    use kiln_ast::written_refs::SubstKind;
+
+    let mut src = String::new();
+    let _ = writeln!(src, "template<class T> struct Leaf {{ static constexpr int value = 1; }};");
+    for p in 0..25 {
+        let _ = writeln!(src, "template<class T> struct Tag{p} {{}};");
+    }
+    let _ = writeln!(src, "template<class T> struct L0 {{ using type = Leaf<T>; }};");
+    for p in 0..25 {
+        let _ =
+            writeln!(src, "template<class T> struct L0<Tag{p}<T>> {{ using type = Leaf<T>; }};");
+    }
+    for layer in 1..5 {
+        let prev = layer - 1;
+        let _ = writeln!(src, "template<class T> struct L{layer} : L{prev}<T> {{}};");
+        for p in 0..25 {
+            let _ =
+                writeln!(src, "template<class T> struct L{layer}<Tag{p}<T>> : L{prev}<T> {{}};");
+        }
+    }
+    let _ = writeln!(src, "template<class T> struct Chain : L4<T>::type {{}};");
+    let _ = writeln!(
+        src,
+        "template<class T, int = Chain<T>::value> struct Use {{ static constexpr int v = 1; }};"
+    );
+    for k in 0..24 {
+        let _ = writeln!(src, "struct K{k} {{}};");
+        let _ = writeln!(src, "static_assert(Use<Tag{k}<K{k}>>::v == 1);");
+    }
+    // Verify purity cache invalidation when a constrained partial is added later.
+    let _ = writeln!(
+        src,
+        "template<class T> concept HasBar = requires(T t) {{ bar(t); }};\n\
+         template<class T> struct Late {{ using type = Leaf<T>; }};\n\
+         template<class T> struct LateChain : Late<T>::type {{}};\n\
+         template<class T, int = LateChain<T>::value> struct UseLate {{ static constexpr int v = 1; }};\n\
+         struct Before {{}};\n\
+         static_assert(UseLate<Before>::v == 1);\n\
+         template<class T> requires HasBar<T> struct Late<T*> {{ using type = Leaf<T>; }};\n\
+         struct After {{}};\n\
+         static_assert(UseLate<After*>::v == 1);"
+    );
+
+    let start = Instant::now();
+    with_keys_in_compat(&src, 22, |ast, _| {
+        let elapsed = start.elapsed();
+        let refs = &ast.written_refs;
+        let mut pure_use = 0;
+        let mut late_before = 0;
+        let mut late_after = 0;
+        for (id, key) in refs.subst_keys() {
+            if key.kind != SubstKind::DefaultArg {
+                continue;
+            }
+            let name =
+                ast.decls.get(key.template).name().as_ident().map(|n| ast.symbols().as_str(n));
+            match name {
+                Some("Use") => {
+                    assert_eq!(key.unaccounted(), Some(0));
+                    assert_eq!(refs.subst_misses(id), 0);
+                    pure_use += 1;
+                }
+                Some("UseLate") => {
+                    if refs.subst_misses(id) == 0 {
+                        assert_eq!(key.unaccounted(), Some(0));
+                        late_before += 1;
+                    } else {
+                        assert_eq!(key.unaccounted(), Some(1));
+                        assert_eq!(refs.subst_misses(id), 1);
+                        late_after += 1;
+                    }
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(pure_use, 24);
+        assert_eq!(late_before, 1);
+        assert_eq!(late_after, 1);
+        assert!(
+            elapsed.as_secs_f64() < 5.0,
+            "5x25 memoized purity stress took too long: {elapsed:?}"
+        );
+    });
 }

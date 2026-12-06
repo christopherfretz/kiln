@@ -85,8 +85,22 @@ static_assert(BitWidth<Flags> == 2);
 }
 
 // Soundness controls (must stay fail-closed with unaccounted-misses=1).
+namespace std {
+struct strong_ordering {
+  signed char v;
+  static const strong_ordering less, equal, greater;
+  friend constexpr bool operator==(strong_ordering a, int) { return a.v == 0; }
+};
+inline constexpr strong_ordering strong_ordering::less{-1};
+inline constexpr strong_ordering strong_ordering::equal{0};
+inline constexpr strong_ordering strong_ordering::greater{1};
+}
+
 namespace soundness {
-namespace N { struct X {}; }
+namespace N {
+struct X {};
+enum E { a = 1, b = 2 };
+}
 template<class T> concept HasBar = requires(T t) { bar(t); };
 template<class T> struct Box { char a[HasBar<T> ? 4 : 8]; };
 template<class T> struct SizeOf { static constexpr unsigned value = sizeof(T); };
@@ -106,8 +120,35 @@ template<class T> struct MatchSibling<T, typename SiblingImpure<T>::X> {
   static constexpr int v = 1;
 };
 
+// Enum-operand builtin operators are subject to ADL ([over.match.oper]/1)
+// and must stay fail-closed even when resolved to a builtin operator.
+template<class T, T V> struct OrV { static constexpr int value = V | V; };
+template<class T, int = OrV<T, T::a>::value> struct UseOr { static constexpr int v = 1; };
+template<class T, T V> struct NegV { static constexpr int value = -V; };
+template<class T, int = NegV<T, T::a>::value> struct UseNeg { static constexpr int v = 1; };
+template<class T, T V> struct EqV { static constexpr bool value = V == V; };
+template<class T, bool = EqV<T, T::a>::value> struct UseEq { static constexpr int v = 1; };
+template<class T, T V> struct CmpV { static constexpr bool value = (V <=> V) == 0; };
+template<class T, bool = CmpV<T, T::a>::value> struct UseCmp { static constexpr int v = 1; };
+template<class T, T V> constexpr int orv = V | V;
+template<class T> struct DtOr { ~DtOr() requires (orv<T, T::a> == 1); ~DtOr(); };
+template<class T, T V> constexpr int negv = -V;
+template<class T> struct DtNeg { ~DtNeg() requires (negv<T, T::a> == -1); ~DtNeg(); };
+template<class T, T V> constexpr bool eqv = V == V;
+template<class T> struct DtEq { ~DtEq() requires (eqv<T, T::a>); ~DtEq(); };
+template<class T, T V> constexpr bool cmpv = (V <=> V) == 0;
+template<class T> struct DtCmp { ~DtCmp() requires (cmpv<T, T::a>); ~DtCmp(); };
+
 static_assert(!BoxFour<N::X>);
 static_assert(!ViaWrapper<N::X>);
 static_assert(MatchSibling<N::X>::v == 1);
 static_assert(sizeof(DtorBox<Box<N::X>>) == 1);
+static_assert(UseOr<N::E>::v == 1);
+static_assert(UseNeg<N::E>::v == 1);
+static_assert(UseEq<N::E>::v == 1);
+static_assert(UseCmp<N::E>::v == 1);
+static_assert(sizeof(DtOr<N::E>) == 1);
+static_assert(sizeof(DtNeg<N::E>) == 1);
+static_assert(sizeof(DtEq<N::E>) == 1);
+static_assert(sizeof(DtCmp<N::E>) == 1);
 }
