@@ -490,6 +490,12 @@ fn first_using_directive(ast: &Ast, path: &[&str]) -> DeclId {
         .unwrap_or_else(|| panic!("missing using-directive in {path:?}"))
 }
 
+fn first_type_alias(ast: &Ast, path: &[&str]) -> DeclId {
+    ast.members(ns(ast, path))
+        .find(|&d| ast.decls.get(d).kind() == DeclKind::TypeAlias)
+        .unwrap_or_else(|| panic!("missing type alias in {path:?}"))
+}
+
 fn respell_id_edit(
     fe: &FrontEnd<'_, '_>,
     src: &str,
@@ -1303,4 +1309,750 @@ fn namespace_declarator_counterfactual_existing_overloads_exact_front() {
             clang_compile_and_check_cxx2c(&scratch, label, edited, compat, None);
         }
     }
+}
+
+fn assert_signature_unstable_all_forms(
+    session: &RequalSession<'_, '_>,
+    (tu, owner): (NsRef, NsRef),
+    (id, nns_id): (WrittenRefId, Option<WrittenRefId>),
+    replaced: u8,
+    plain_rooted_glues: bool,
+    label: &str,
+) {
+    assert_eq!(
+        respell_admissible(session, id, 0, tu, false),
+        Err(RequalReason::SignatureUnstable),
+        "{label} plain keep"
+    );
+    assert_eq!(
+        respell_admissible(session, id, replaced, owner, false),
+        Err(RequalReason::SignatureUnstable),
+        "{label} plain rooted=false"
+    );
+    let expected_rooted = if plain_rooted_glues {
+        RequalReason::QualifierGlues
+    } else {
+        RequalReason::SignatureUnstable
+    };
+    assert_eq!(
+        respell_admissible(session, id, replaced, owner, true),
+        Err(expected_rooted),
+        "{label} plain rooted=true"
+    );
+    if let Some(nns) = nns_id {
+        assert_eq!(
+            respell_admissible(session, nns, 0, tu, false),
+            Err(RequalReason::SignatureUnstable),
+            "{label} nns keep"
+        );
+        assert_eq!(
+            respell_admissible(session, nns, 0, tu, true),
+            Err(RequalReason::SignatureUnstable),
+            "{label} nns rooted"
+        );
+    }
+    for form in [Unrooted, ParenthesizedRooted, TrailingReturn] {
+        assert_eq!(
+            respell_namespace_declarator_admissible(session, id, replaced, owner, form),
+            Err(RequalReason::SignatureUnstable),
+            "{label} {form:?}"
+        );
+    }
+}
+
+fn check_param_rebind_silent_hide(scratch: &Scratch) {
+    let hide_src = concat!(
+        "int g;\n",
+        "using T = int;\n",
+        "namespace N {\n",
+        "  namespace D { using T = long; }\n",
+        "  namespace plan_alias { using T = long; }\n",
+        "  namespace plan_hide { using namespace D; }\n",
+        "  void f(int);\n",
+        "  void f(long);\n",
+        "  /*Q*/\n",
+        "}\n",
+        "void N::f(T x) { g = static_cast<int>(x); }\n",
+        "int main() { N::f(5); return g != 5; }\n",
+    );
+    let hide_file = scratch.write("sig-param-hide.cpp", hide_src);
+    for compat in [19, 22] {
+        let bad_edits = parse_at_compat(&hide_file, hide_src, compat, |fe, _, _| {
+            let ast = fe.ast;
+            let tu = NsRef::Real(ast.tu);
+            let owner = NsRef::Real(ns(ast, &["N"]));
+            let q = hide_src.find("/*Q*/").unwrap();
+            let q_loc = fe.sm.loc(fe.main_file.unwrap(), u32::try_from(q).unwrap());
+            let f_id = terminal(fe, (&hide_file, hide_src), "N::f");
+            let QualLink::Entry(f_nns) = ast.written_refs.get(f_id).qualifier.link() else {
+                panic!("missing Nns for N::f");
+            };
+            let alias_decl = first_type_alias(ast, &["N", "plan_alias"]);
+            let alias_cf =
+                NsCounterfactual { add: &[(owner, alias_decl)], ..NsCounterfactual::NONE };
+            let alias_places = [(alias_decl, q_loc)];
+            let alias_session = RequalSession::with_placements(
+                ast,
+                fe.sm,
+                fe.pp.record().unwrap(),
+                &alias_cf,
+                &alias_places,
+            )
+            .unwrap();
+            assert_signature_unstable_all_forms(
+                &alias_session,
+                (tu, owner),
+                (f_id, Some(f_nns)),
+                1,
+                false,
+                "param-T-direct-alias",
+            );
+
+            let hide_udir = first_using_directive(ast, &["N", "plan_hide"]);
+            let cf = NsCounterfactual { add: &[(owner, hide_udir)], ..NsCounterfactual::NONE };
+            let places = [(hide_udir, q_loc)];
+            let session =
+                RequalSession::with_placements(ast, fe.sm, fe.pp.record().unwrap(), &cf, &places)
+                    .unwrap();
+            assert_signature_unstable_all_forms(
+                &session,
+                (tu, owner),
+                (f_id, Some(f_nns)),
+                1,
+                false,
+                "param-T-silent-hide",
+            );
+            [
+                (
+                    "sig-param-alias-link",
+                    apply_edits(hide_src, vec![(q..q, "using T = long; ".to_owned())]),
+                ),
+                (
+                    "sig-param-hide-link",
+                    apply_edits(hide_src, vec![(q..q, "using namespace D; ".to_owned())]),
+                ),
+            ]
+        });
+        for (label, bad_edited) in &bad_edits {
+            clang_compile_and_check_cxx2c(
+                scratch,
+                label,
+                bad_edited,
+                compat,
+                Some("undefined reference"),
+            );
+        }
+    }
+}
+
+fn check_param_rebind_transitive_alias(scratch: &Scratch) {
+    let alias_src = concat!(
+        "using U = int;\n",
+        "namespace D { using U = long; }\n",
+        "namespace plan_bad { using namespace ::D; }\n",
+        "/*P*/\n",
+        "using T = U;\n",
+        "namespace N { void f(int); void f(long); }\n",
+        "void N::f(T x) { (void)x; }\n",
+    );
+    let alias_file = scratch.write("sig-transitive-alias.cpp", alias_src);
+    for compat in [19, 22] {
+        parse_at_compat(&alias_file, alias_src, compat, |fe, _, _| {
+            let ast = fe.ast;
+            let tu = NsRef::Real(ast.tu);
+            let owner = NsRef::Real(ns(ast, &["N"]));
+            let p = alias_src.find("/*P*/").unwrap();
+            let p_loc = fe.sm.loc(fe.main_file.unwrap(), u32::try_from(p).unwrap());
+            let bad_udir = first_using_directive(ast, &["plan_bad"]);
+            let cf = NsCounterfactual { add: &[(tu, bad_udir)], ..NsCounterfactual::NONE };
+            let places = [(bad_udir, p_loc)];
+            let session =
+                RequalSession::with_placements(ast, fe.sm, fe.pp.record().unwrap(), &cf, &places)
+                    .unwrap();
+            let id = terminal(fe, (&alias_file, alias_src), "N::f");
+            assert_signature_unstable_all_forms(
+                &session,
+                (tu, owner),
+                (id, None),
+                1,
+                false,
+                "transitive-alias-after-front",
+            );
+        });
+    }
+}
+
+#[test]
+fn namespace_declarator_counterfactual_own_signature_param_rebind() {
+    let scratch = Scratch::new();
+    let src = concat!(
+        "int g;\n",
+        "using T = int;\n",
+        "struct S { using Inner = int; };\n",
+        "namespace harmless { int other; }\n",
+        "namespace D { using T = long; struct S { using Inner = long; }; }\n",
+        "namespace plan_ok { using namespace ::harmless; }\n",
+        "namespace plan_bad { using namespace ::D; }\n",
+        "namespace N {\n",
+        "  void f(int);\n",
+        "  void f(long);\n",
+        "  void h(int);\n",
+        "  void h(long);\n",
+        "  /*Q*/\n",
+        "}\n",
+        "void N::f(T x) { g = static_cast<int>(x); }\n",
+        "void N::h(S::Inner x) { g += static_cast<int>(x); }\n",
+        "int main() { N::f(5); N::h(7); return g != 12; }\n",
+    );
+    let file = scratch.write("sig-param.cpp", src);
+    for compat in [19, 22] {
+        let compiled = parse_at_compat(&file, src, compat, |fe, _, _| {
+            let ast = fe.ast;
+            let tu = NsRef::Real(ast.tu);
+            let owner = NsRef::Real(ns(ast, &["N"]));
+            let q = src.find("/*Q*/").unwrap();
+            let q_loc = fe.sm.loc(fe.main_file.unwrap(), u32::try_from(q).unwrap());
+            let f_id = terminal(fe, (&file, src), "N::f");
+            let h_id = terminal(fe, (&file, src), "N::h");
+            let QualLink::Entry(f_nns) = ast.written_refs.get(f_id).qualifier.link() else {
+                panic!("missing Nns for N::f");
+            };
+
+            let bad_udir = first_using_directive(ast, &["plan_bad"]);
+            let bad_cf = NsCounterfactual { add: &[(owner, bad_udir)], ..NsCounterfactual::NONE };
+            let bad_places = [(bad_udir, q_loc)];
+            let bad_session = RequalSession::with_placements(
+                ast,
+                fe.sm,
+                fe.pp.record().unwrap(),
+                &bad_cf,
+                &bad_places,
+            )
+            .unwrap();
+            assert_signature_unstable_all_forms(
+                &bad_session,
+                (tu, owner),
+                (f_id, Some(f_nns)),
+                1,
+                false,
+                "param-T-rebind",
+            );
+            assert_signature_unstable_all_forms(
+                &bad_session,
+                (tu, owner),
+                (h_id, None),
+                1,
+                false,
+                "param-S-Inner-rebind",
+            );
+
+            let ok_udir = first_using_directive(ast, &["plan_ok"]);
+            let ok_cf = NsCounterfactual { add: &[(owner, ok_udir)], ..NsCounterfactual::NONE };
+            let ok_places = [(ok_udir, q_loc)];
+            let ok_session = RequalSession::with_placements(
+                ast,
+                fe.sm,
+                fe.pp.record().unwrap(),
+                &ok_cf,
+                &ok_places,
+            )
+            .unwrap();
+            let mut outputs = Vec::new();
+            let base_edit = (q..q, "using namespace ::harmless; ".to_owned());
+            check_declarator_forms(
+                fe,
+                &ok_session,
+                (&file, src),
+                &[("N::f", false), ("N::h", false)],
+                1,
+                owner,
+                true,
+                Some(&base_edit),
+                "sig-param-ok",
+                &mut outputs,
+            );
+            outputs.push((
+                "sig-param-bad-ambig".to_owned(),
+                apply_edits(src, vec![(q..q, "using namespace ::D; ".to_owned())]),
+                Some("ambiguous"),
+            ));
+            outputs
+        });
+        for (label, edited, expected_err) in &compiled {
+            clang_compile_and_check_cxx2c(&scratch, label, edited, compat, *expected_err);
+        }
+    }
+    check_param_rebind_silent_hide(&scratch);
+    check_param_rebind_transitive_alias(&scratch);
+}
+
+fn check_return_and_trailing_for_compat(
+    fe: &FrontEnd<'_, '_>,
+    (file, src): (&Path, &str),
+    compat: u8,
+) -> Vec<(String, String)> {
+    let ast = fe.ast;
+    let tu = NsRef::Real(ast.tu);
+    let owner = NsRef::Real(ns(ast, &["N"]));
+    let q = src.find("/*Q*/").unwrap();
+    let q_loc = fe.sm.loc(fe.main_file.unwrap(), u32::try_from(q).unwrap());
+    let t = src.find("/*T*/").unwrap();
+    let t_loc = fe.sm.loc(fe.main_file.unwrap(), u32::try_from(t).unwrap());
+    let f_id = terminal(fe, (file, src), "N::f");
+    let g_id = terminal(fe, (file, src), "N::g");
+    let bad_udir = first_using_directive(ast, &["plan_bad"]);
+    let ok_udir = first_using_directive(ast, &["plan_ok"]);
+
+    let tu_bad_cf = NsCounterfactual { add: &[(tu, bad_udir)], ..NsCounterfactual::NONE };
+    let tu_bad_places = [(bad_udir, t_loc)];
+    let tu_bad_session = RequalSession::with_placements(
+        ast,
+        fe.sm,
+        fe.pp.record().unwrap(),
+        &tu_bad_cf,
+        &tu_bad_places,
+    )
+    .unwrap();
+    assert_signature_unstable_all_forms(
+        &tu_bad_session,
+        (tu, owner),
+        (f_id, None),
+        1,
+        true,
+        "leading-R-in-TU",
+    );
+
+    let n_bad_cf = NsCounterfactual { add: &[(owner, bad_udir)], ..NsCounterfactual::NONE };
+    let n_bad_places = [(bad_udir, q_loc)];
+    let n_bad_session = RequalSession::with_placements(
+        ast,
+        fe.sm,
+        fe.pp.record().unwrap(),
+        &n_bad_cf,
+        &n_bad_places,
+    )
+    .unwrap();
+    let mut outputs = Vec::new();
+    for form in [Unrooted, ParenthesizedRooted] {
+        let edit = respell_namespace_declarator_admissible(&n_bad_session, f_id, 1, owner, form)
+            .unwrap_or_else(|r| panic!("{compat} leading-R-in-N {form:?}: {r:?}"));
+        let mut edits = spelling_edits_after(fe, src, &edit, form, "N::f", prefix_len("N::f"));
+        edits.push((q..q, "using namespace ::D; ".to_owned()));
+        let edited = apply_edits(src, edits).replace("-> R", "-> ::R");
+        outputs.push((format!("leading-R-in-N-{form:?}"), edited));
+    }
+    assert_eq!(
+        respell_namespace_declarator_admissible(&n_bad_session, f_id, 1, owner, TrailingReturn),
+        Err(RequalReason::TrailingReturnLookup),
+    );
+    assert_eq!(
+        respell_admissible(&n_bad_session, g_id, 1, owner, false),
+        Err(RequalReason::SignatureUnstable),
+    );
+    assert_eq!(
+        respell_namespace_declarator_admissible(&n_bad_session, g_id, 1, owner, Unrooted),
+        Err(RequalReason::SignatureUnstable),
+    );
+
+    let n_ok_cf = NsCounterfactual { add: &[(owner, ok_udir)], ..NsCounterfactual::NONE };
+    let n_ok_places = [(ok_udir, q_loc)];
+    let n_ok_session =
+        RequalSession::with_placements(ast, fe.sm, fe.pp.record().unwrap(), &n_ok_cf, &n_ok_places)
+            .unwrap();
+    let g_edit =
+        respell_namespace_declarator_admissible(&n_ok_session, g_id, 1, owner, Unrooted).unwrap();
+    let mut edits = spelling_edits_after(fe, src, &g_edit, Unrooted, "N::g", prefix_len("N::g"));
+    edits.push((q..q, "using namespace ::harmless; ".to_owned()));
+    outputs.push(("trailing-R-harmless".to_owned(), apply_edits(src, edits)));
+    outputs
+}
+
+#[test]
+fn namespace_declarator_counterfactual_own_signature_return_and_trailing() {
+    let scratch = Scratch::new();
+    let src = concat!(
+        "using R = int;\n",
+        "namespace harmless { int other; }\n",
+        "namespace D { using R = long; }\n",
+        "namespace plan_ok { using namespace ::harmless; }\n",
+        "namespace plan_bad { using namespace ::D; }\n",
+        "namespace N {\n",
+        "  int f();\n",
+        "  int g();\n",
+        "  /*Q*/\n",
+        "}\n",
+        "/*T*/\n",
+        "R N::f() { return 11; }\n",
+        "auto N::g() -> R { return 31; }\n",
+        "int main() { return (N::f() + N::g()) != 42; }\n",
+    );
+    let file = scratch.write("sig-return.cpp", src);
+    for compat in [19, 22] {
+        let compiled = parse_at_compat(&file, src, compat, |fe, _, _| {
+            check_return_and_trailing_for_compat(fe, (&file, src), compat)
+        });
+        for (label, edited) in &compiled {
+            clang_compile_and_check_cxx2c(&scratch, label, edited, compat, None);
+        }
+    }
+}
+
+fn check_sig_extra_cases(
+    fe: &FrontEnd<'_, '_>,
+    (file, src): (&Path, &str),
+) -> Vec<(String, String, Option<&'static str>)> {
+    let ast = fe.ast;
+    let tu = NsRef::Real(ast.tu);
+    let owner = NsRef::Real(ns(ast, &["N"]));
+    let q = src.find("/*Q*/").unwrap();
+    let q_loc = fe.sm.loc(fe.main_file.unwrap(), u32::try_from(q).unwrap());
+    let t = src.find("/*T*/").unwrap();
+    let t_loc = fe.sm.loc(fe.main_file.unwrap(), u32::try_from(t).unwrap());
+    let bad_udir = first_using_directive(ast, &["plan_bad"]);
+    let ok_udir = first_using_directive(ast, &["plan_ok"]);
+
+    let ft_id = terminal(fe, (file, src), "N::ft");
+    let nttp_id = terminal(fe, (file, src), "N::ft_nttp");
+    let ne_id = terminal(fe, (file, src), "N::fn_ne");
+    let req_id = terminal(fe, (file, src), "N::ft_req");
+    let dt_id = terminal(fe, (file, src), "N::fn_decltype");
+
+    let n_bad_cf = NsCounterfactual { add: &[(owner, bad_udir)], ..NsCounterfactual::NONE };
+    let n_bad_places = [(bad_udir, q_loc)];
+    let n_bad = RequalSession::with_placements(
+        ast,
+        fe.sm,
+        fe.pp.record().unwrap(),
+        &n_bad_cf,
+        &n_bad_places,
+    )
+    .unwrap();
+    assert_signature_unstable_all_forms(&n_bad, (tu, owner), (ft_id, None), 1, false, "ft-param-T");
+    assert_signature_unstable_all_forms(
+        &n_bad,
+        (tu, owner),
+        (ne_id, None),
+        1,
+        false,
+        "fn-noexcept-flag",
+    );
+    assert_eq!(
+        respell_admissible(&n_bad, req_id, 1, owner, false),
+        Err(RequalReason::SignatureUnstable),
+    );
+    assert_eq!(
+        respell_namespace_declarator_admissible(&n_bad, req_id, 1, owner, Unrooted),
+        Err(RequalReason::SignatureUnstable),
+    );
+
+    let tu_bad_cf = NsCounterfactual { add: &[(tu, bad_udir)], ..NsCounterfactual::NONE };
+    let tu_bad_places = [(bad_udir, t_loc)];
+    let tu_bad = RequalSession::with_placements(
+        ast,
+        fe.sm,
+        fe.pp.record().unwrap(),
+        &tu_bad_cf,
+        &tu_bad_places,
+    )
+    .unwrap();
+    assert_signature_unstable_all_forms(
+        &tu_bad,
+        (tu, owner),
+        (nttp_id, None),
+        1,
+        false,
+        "ft-nttp-T",
+    );
+
+    let n_ok_cf = NsCounterfactual { add: &[(owner, ok_udir)], ..NsCounterfactual::NONE };
+    let n_ok_places = [(ok_udir, q_loc)];
+    let n_ok =
+        RequalSession::with_placements(ast, fe.sm, fe.pp.record().unwrap(), &n_ok_cf, &n_ok_places)
+            .unwrap();
+    assert_signature_unstable_all_forms(
+        &n_ok,
+        (tu, owner),
+        (dt_id, None),
+        1,
+        false,
+        "fn-decltype-fail-closed",
+    );
+    let mut outputs = Vec::new();
+    let base_edit = (q..q, "using namespace ::harmless; ".to_owned());
+    check_declarator_forms(
+        fe,
+        &n_ok,
+        (file, src),
+        &[("N::ft", false), ("N::ft_nttp", false), ("N::fn_ne", false)],
+        1,
+        owner,
+        true,
+        Some(&base_edit),
+        "sig-extra-ok",
+        &mut outputs,
+    );
+    assert!(respell_admissible(&n_ok, req_id, 1, owner, false).is_ok());
+    assert!(respell_admissible(&n_ok, req_id, 1, owner, true).is_ok());
+    assert!(respell_namespace_declarator_admissible(&n_ok, req_id, 1, owner, Unrooted).is_ok());
+    outputs
+}
+
+#[test]
+fn namespace_declarator_counterfactual_own_signature_templates_noexcept_requires() {
+    let scratch = Scratch::new();
+    let src = concat!(
+        "int g_i = 10;\n",
+        "using T = int;\n",
+        "constexpr bool flag = true;\n",
+        "template<class X> concept C = sizeof(X) > 0;\n",
+        "namespace harmless { int other; }\n",
+        "namespace D {\n",
+        "  using T = long;\n",
+        "  constexpr bool flag = false;\n",
+        "  template<class X> concept C = sizeof(X) > 100;\n",
+        "}\n",
+        "namespace plan_ok { using namespace ::harmless; }\n",
+        "namespace plan_bad { using namespace ::D; }\n",
+        "namespace N {\n",
+        "  template<class U> int ft(int, U);\n",
+        "  template<class U> int ft(long, U);\n",
+        "  template<int* P> int ft_nttp();\n",
+        "  template<long* P> int ft_nttp();\n",
+        "  int fn_ne() noexcept(true);\n",
+        "  template<class U> int ft_req(U) requires C<U>;\n",
+        "  int fn_decltype(int);\n",
+        "  /*Q*/\n",
+        "}\n",
+        "/*T*/\n",
+        "template<class U> int N::ft(T x, U y) { return x + static_cast<int>(y); }\n",
+        "template<T* P> int N::ft_nttp() { return *P; }\n",
+        "int N::fn_ne() noexcept(flag) { return 10; }\n",
+        "template<class U> int N::ft_req(U x) requires C<U> { return static_cast<int>(x); }\n",
+        "int N::fn_decltype(decltype(1) x) { return x; }\n",
+        "int main() {\n",
+        "  return (N::ft(10, 2) + N::ft_nttp<&g_i>() + N::fn_ne() + N::ft_req(10)) != 42;\n",
+        "}\n",
+    );
+    let file = scratch.write("sig-extra.cpp", src);
+    for compat in [19, 22] {
+        let compiled =
+            parse_at_compat(&file, src, compat, |fe, _, _| check_sig_extra_cases(fe, (&file, src)));
+        for (label, edited, expected_err) in &compiled {
+            clang_compile_and_check_cxx2c(&scratch, label, edited, compat, *expected_err);
+        }
+    }
+}
+
+fn check_param_rebind_in_parent(scratch: &Scratch) {
+    let src = concat!(
+        "int g;\n",
+        "using T = int;\n",
+        "namespace harmless { int other; }\n",
+        "namespace plan_ok { using namespace ::harmless; }\n",
+        "namespace P {\n",
+        "  namespace D { using T = long; }\n",
+        "  namespace plan_bad { using namespace D; }\n",
+        "  namespace N {\n",
+        "    void f(int);\n",
+        "    void f(long);\n",
+        "  }\n",
+        "  /*Q*/\n",
+        "  void N::f(T x) { g = static_cast<int>(x); }\n",
+        "}\n",
+        "int main() { P::N::f(5); return g != 5; }\n",
+    );
+    let file = scratch.write("sig-parent-p.cpp", src);
+    for compat in [19, 22] {
+        let compiled = parse_at_compat(&file, src, compat, |fe, _, _| {
+            let ast = fe.ast;
+            let tu = NsRef::Real(ast.tu);
+            let parent = NsRef::Real(ns(ast, &["P"]));
+            let owner = NsRef::Real(ns(ast, &["P", "N"]));
+            let q = src.find("/*Q*/").unwrap();
+            let q_loc = fe.sm.loc(fe.main_file.unwrap(), u32::try_from(q).unwrap());
+            let f_id = terminal(fe, (&file, src), "N::f");
+            let QualLink::Entry(f_nns) = ast.written_refs.get(f_id).qualifier.link() else {
+                panic!("missing Nns for N::f");
+            };
+
+            let bad_udir = first_using_directive(ast, &["P", "plan_bad"]);
+            let bad_cf = NsCounterfactual { add: &[(parent, bad_udir)], ..NsCounterfactual::NONE };
+            let bad_places = [(bad_udir, q_loc)];
+            let bad_session = RequalSession::with_placements(
+                ast,
+                fe.sm,
+                fe.pp.record().unwrap(),
+                &bad_cf,
+                &bad_places,
+            )
+            .unwrap();
+            assert_signature_unstable_all_forms(
+                &bad_session,
+                (tu, owner),
+                (f_id, None),
+                1,
+                false,
+                "parent-P-param-T-rebind",
+            );
+            assert_eq!(
+                respell_admissible(&bad_session, f_nns, 0, tu, false),
+                Err(RequalReason::SignatureUnstable),
+                "parent-P-param-T-rebind nns keep"
+            );
+            assert_eq!(
+                respell_admissible(&bad_session, f_nns, 0, parent, true),
+                Err(RequalReason::SignatureUnstable),
+                "parent-P-param-T-rebind nns rooted"
+            );
+
+            let ok_udir = first_using_directive(ast, &["plan_ok"]);
+            let ok_cf = NsCounterfactual { add: &[(parent, ok_udir)], ..NsCounterfactual::NONE };
+            let ok_places = [(ok_udir, q_loc)];
+            let ok_session = RequalSession::with_placements(
+                ast,
+                fe.sm,
+                fe.pp.record().unwrap(),
+                &ok_cf,
+                &ok_places,
+            )
+            .unwrap();
+            let mut outputs = Vec::new();
+            let base_edit = (q..q, "using namespace ::harmless; ".to_owned());
+            check_declarator_forms(
+                fe,
+                &ok_session,
+                (&file, src),
+                &[("N::f", false)],
+                1,
+                owner,
+                true,
+                Some(&base_edit),
+                "sig-parent-ok",
+                &mut outputs,
+            );
+            outputs.push((
+                "sig-parent-bad-link".to_owned(),
+                apply_edits(src, vec![(q..q, "using namespace D; ".to_owned())]),
+                Some("undefined reference"),
+            ));
+            outputs
+        });
+        for (label, edited, expected_err) in &compiled {
+            clang_compile_and_check_cxx2c(scratch, label, edited, compat, *expected_err);
+        }
+    }
+}
+
+fn assert_add_rebind_refused(
+    fe: &FrontEnd<'_, '_>,
+    (owner, donor, at): (NsRef, DeclId, kiln_source::Loc),
+    (f_id, f_nns): (WrittenRefId, WrittenRefId),
+    label: &str,
+) {
+    let cf = NsCounterfactual { add: &[(owner, donor)], ..NsCounterfactual::NONE };
+    let places = [(donor, at)];
+    let session =
+        RequalSession::with_placements(fe.ast, fe.sm, fe.pp.record().unwrap(), &cf, &places)
+            .unwrap();
+    assert_signature_unstable_all_forms(
+        &session,
+        (NsRef::Real(fe.ast.tu), owner),
+        (f_id, Some(f_nns)),
+        1,
+        false,
+        label,
+    );
+}
+
+fn check_param_rebind_single_overload(scratch: &Scratch) {
+    let src = concat!(
+        "int g;\n",
+        "using T = int;\n",
+        "namespace harmless { int other; }\n",
+        "namespace plan_ok { using namespace ::harmless; }\n",
+        "namespace N {\n",
+        "  namespace D { using T = long; }\n",
+        "  namespace plan_alias { using T = long; }\n",
+        "  namespace plan_udir { using namespace D; }\n",
+        "  void f(int);\n",
+        "  /*Q*/\n",
+        "}\n",
+        "void N::f(T x) { g = static_cast<int>(x); }\n",
+        "int main() { N::f(5); return g != 5; }\n",
+    );
+    let file = scratch.write("sig-single-overload.cpp", src);
+    for compat in [19, 22] {
+        let compiled = parse_at_compat(&file, src, compat, |fe, _, _| {
+            let ast = fe.ast;
+            let owner = NsRef::Real(ns(ast, &["N"]));
+            let q = src.find("/*Q*/").unwrap();
+            let q_loc = fe.sm.loc(fe.main_file.unwrap(), u32::try_from(q).unwrap());
+            let f_id = terminal(fe, (&file, src), "N::f");
+            let QualLink::Entry(f_nns) = ast.written_refs.get(f_id).qualifier.link() else {
+                panic!("missing Nns for N::f");
+            };
+
+            let alias_decl = first_type_alias(ast, &["N", "plan_alias"]);
+            assert_add_rebind_refused(
+                fe,
+                (owner, alias_decl, q_loc),
+                (f_id, f_nns),
+                "single-overload-alias-T",
+            );
+            let bad_udir = first_using_directive(ast, &["N", "plan_udir"]);
+            assert_add_rebind_refused(
+                fe,
+                (owner, bad_udir, q_loc),
+                (f_id, f_nns),
+                "single-overload-udir-D",
+            );
+
+            let ok_udir = first_using_directive(ast, &["plan_ok"]);
+            let ok_cf = NsCounterfactual { add: &[(owner, ok_udir)], ..NsCounterfactual::NONE };
+            let ok_places = [(ok_udir, q_loc)];
+            let ok_session = RequalSession::with_placements(
+                ast,
+                fe.sm,
+                fe.pp.record().unwrap(),
+                &ok_cf,
+                &ok_places,
+            )
+            .unwrap();
+            let mut outputs = Vec::new();
+            let base_edit = (q..q, "using namespace ::harmless; ".to_owned());
+            check_declarator_forms(
+                fe,
+                &ok_session,
+                (&file, src),
+                &[("N::f", false)],
+                1,
+                owner,
+                true,
+                Some(&base_edit),
+                "sig-single-ok",
+                &mut outputs,
+            );
+            outputs.push((
+                "sig-single-alias-err".to_owned(),
+                apply_edits(src, vec![(q..q, "using T = long; ".to_owned())]),
+                Some("does not match"),
+            ));
+            outputs.push((
+                "sig-single-udir-err".to_owned(),
+                apply_edits(src, vec![(q..q, "using namespace D; ".to_owned())]),
+                Some("does not match"),
+            ));
+            outputs
+        });
+        for (label, edited, expected_err) in &compiled {
+            clang_compile_and_check_cxx2c(scratch, label, edited, compat, *expected_err);
+        }
+    }
+}
+
+#[test]
+fn namespace_declarator_counterfactual_own_signature_parent_and_single_overload() {
+    let scratch = Scratch::new();
+    check_param_rebind_in_parent(&scratch);
+    check_param_rebind_single_overload(&scratch);
 }

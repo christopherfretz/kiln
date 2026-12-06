@@ -1357,7 +1357,7 @@ type TagNames = RefCell<HashMap<(DeclId, DeclName), std::rc::Rc<Vec<DeclId>>>>;
 /// [`View::dir_index`]'s type.
 type DirIndex = RefCell<HashMap<(NsRef, Option<LookupLimit>), HashMap<NsRef, Option<DeclId>>>>;
 /// [`View::regroup_memo`]'s type.
-type RegroupMemo = RefCell<HashMap<(DeclId, DeclName, Option<LookupLimit>), Option<DeclId>>>;
+type RegroupMemo = RefCell<HashMap<(DeclId, DeclName, Option<LookupLimit>), Option<NsViewError>>>;
 /// [`View::base_hierarchies`]'s type.
 type BaseHierarchyMemo =
     RefCell<HashMap<(DeclId, Friends), Result<std::rc::Rc<BaseHierarchy>, &'static str>>>;
@@ -1509,13 +1509,18 @@ impl<'a, 'c> View<'a, 'c> {
         Self::new_with_positions(ast, cf, None)
     }
 
-    fn new_with_positions(
+    #[cfg(test)]
+    fn new_for_test(ast: &'a Ast, cf: &'c NsCounterfactual<'c>) -> Self {
+        Self::init(ast, cf, None)
+    }
+
+    fn init(
         ast: &'a Ast,
         cf: &'c NsCounterfactual<'c>,
         exact: Option<Box<ExactPositions<'a>>>,
-    ) -> Result<Self, NsViewError> {
+    ) -> Self {
         let layout = !cf.new_ns.is_empty() || !cf.rehome_ns.is_empty();
-        let v = View {
+        View {
             ast,
             cf,
             exact,
@@ -1567,7 +1572,16 @@ impl<'a, 'c> View<'a, 'c> {
             explicit_specs: RefCell::default(),
             node_open_using: RefCell::default(),
             ns_name_presence: OnceCell::new(),
-        };
+        }
+    }
+
+    fn new_with_positions(
+        ast: &'a Ast,
+        cf: &'c NsCounterfactual<'c>,
+        exact: Option<Box<ExactPositions<'a>>>,
+    ) -> Result<Self, NsViewError> {
+        let v = Self::init(ast, cf, exact);
+        let layout = v.layout;
         if cf.is_empty() {
             return Ok(v);
         }
@@ -3494,7 +3508,7 @@ impl<'a, 'c> View<'a, 'c> {
 
     /// True when kept declaration `d` precedes the view's edit front (by
     /// declaration order, or by exact cut/paste positions when available).
-    fn before_edit_front(&self, d: DeclId) -> bool {
+    pub(super) fn before_edit_front(&self, d: DeclId) -> bool {
         d.index() < self.edit_front() || self.before_exact_front(d)
     }
 
@@ -3580,7 +3594,7 @@ impl<'a, 'c> View<'a, 'c> {
     /// No written-reference table or extent, a nesting deeper than
     /// [`STABLE_DEPTH`], or a question met while answering it: not stable.
     /// Cached per query; each answer is counted in [`view_tally`].
-    fn stable(&self, d: DeclId, place: NsRef) -> bool {
+    pub(super) fn stable(&self, d: DeclId, place: NsRef) -> bool {
         self.stable_result(d, place, StableOpts::LOOKUP).is_ok()
     }
 
@@ -6658,22 +6672,19 @@ impl<'a, 'c> View<'a, 'c> {
     /// [`View::dest_conflict`]. Memoized per `(namespace, name, limit)`.
     fn check_regrouping(&self, xd: DeclId, name: DeclName, limit: Option<LookupLimit>) {
         let key = (xd, name, limit);
-        if let Some(&refusal) = self.regroup_memo.borrow().get(&key) {
-            if let Some(r) = refusal {
-                self.refuse(NsViewError::Unanswerable(r));
+        if let Some(&err) = self.regroup_memo.borrow().get(&key) {
+            if let Some(e) = err {
+                self.refuse(e);
             }
             return;
         }
-        let had_fail = self.fail.borrow().is_some();
+        let saved_fail = self.fail.take();
         let refusal = self.regrouping_refusal(xd, name, limit);
-        let new_fail = !had_fail && self.fail.borrow().is_some();
-        if !new_fail {
-            self.regroup_memo.borrow_mut().insert(key, refusal);
-        } else if let Some(NsViewError::Unanswerable(r)) = *self.fail.borrow() {
-            self.regroup_memo.borrow_mut().insert(key, Some(r));
-        }
-        if let Some(r) = refusal {
-            self.refuse(NsViewError::Unanswerable(r));
+        let inner_fail = self.fail.replace(saved_fail);
+        let err = inner_fail.or_else(|| refusal.map(NsViewError::Unanswerable));
+        self.regroup_memo.borrow_mut().insert(key, err);
+        if let Some(e) = err {
+            self.refuse(e);
         }
     }
 
@@ -8155,4 +8166,62 @@ fn directive_decls_by_target(ast: &Ast, n: DeclId) -> HashMap<DeclId, DeclId> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use kiln_source::Loc;
+    use kiln_source::symbol::Interner;
+
+    use super::*;
+    use crate::QualType;
+    use crate::builder::{AstBuilder, DeclHead};
+    use crate::decl::FnSpec;
+    use crate::types::{ExcSpec, FuncInfo, TargetTypes, TypeContext};
+
+    #[test]
+    fn regroup_memo_preserves_inner_refusal_when_another_fail_is_pending() {
+        let interner = Arc::new(Interner::new());
+        let mut ast = Ast::new(Arc::clone(&interner), TypeContext::new(TargetTypes::default()));
+        let tu = ast.tu;
+        let fn_ty = ast.types.function(QualType::VOID, &[], FuncInfo::new(), ExcSpec::None);
+        let n_sym = interner.intern("N");
+        let m_sym = interner.intern("M");
+        let f_sym = interner.intern("f");
+        let f_name = DeclName::ident(f_sym);
+
+        let (n, m, f1) = {
+            let mut b = AstBuilder::new(&mut ast);
+            let n =
+                b.namespace(DeclHead::new(tu, DeclName::ident(n_sym), Loc::INVALID), false, None);
+            let m =
+                b.namespace(DeclHead::new(tu, DeclName::ident(m_sym), Loc::INVALID), false, None);
+            let f1 = b.function(
+                DeclHead::new(n, f_name, Loc::INVALID),
+                DeclKind::Function,
+                fn_ty,
+                FnSpec::new(),
+                None,
+            );
+            (n, m, f1)
+        };
+
+        let cf = NsCounterfactual { rehome_ns: &[(n, NsRef::Real(m))], ..NsCounterfactual::NONE };
+        let view = View::new_for_test(&ast, &cf);
+        let limit = Some(LookupLimit::Site(exact::ExactSite::test_site(Loc::INVALID)));
+
+        // Trigger check_regrouping while another refusal is already pending.
+        // `before_limit` refuses `Unanswerable(f1)` because `n` is rehomed
+        // and returns `false`, so `regrouping_refusal` returns `None`.
+        view.refuse(NsViewError::UsingNamesNothing(m));
+        view.check_regrouping(n, f_name, limit);
+        assert_eq!(view.finish(()), Err(NsViewError::UsingNamesNothing(m)));
+
+        // A subsequent check for the same `(n, f_name, limit)` must replay
+        // the inner refusal rather than reading a dropped `None` from the memo.
+        view.check_regrouping(n, f_name, limit);
+        assert_eq!(view.finish(()), Err(NsViewError::Unanswerable(f1)));
+    }
 }

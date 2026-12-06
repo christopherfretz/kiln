@@ -1369,7 +1369,14 @@ pub enum MacroState { Undefined, Defined(u32) }
     (`View::stable`). The *edit front* is the first declaration (in
     declaration order) the view removes or the first opening of a
     namespace it adds to (the start of the unit when it creates or
-    re-homes a namespace). *ΔNames* is every name the view adds or
+    re-homes a namespace). In an exact-position view
+    (`NamespaceLookupAt`) with no `new_ns` or `rehome_ns` where every
+    cut and paste has a known file location, the *exact edit front*
+    (`exact_edit_front`) is the earliest cut or paste location in
+    translation-unit order, and `before_edit_front` accepts a kept
+    declaration either by declaration order (`< edit_front`) or when its
+    enclosing main-unit namespace-member extent ends at or before
+    `exact_edit_front` (`before_exact_front`, WP-4707). *ΔNames* is every name the view adds or
     removes anywhere: an added or removed declaration's own name and the
     names it carries (an unscoped enumeration's enumerators, a
     using-declaration's shadows', the classes its
@@ -1385,8 +1392,10 @@ pub enum MacroState { Undefined, Defined(u32) }
     A declaration is stable when one of these holds, and unstable
     otherwise:
     - R0, frozen prefix: a declaration the view does not move that
-      precedes the edit front (nothing before the first edit can bind
-      differently).
+      precedes the edit front (`before_edit_front`: either before
+      `edit_front` in declaration order, or `before_exact_front` when an
+      exact edit front is available; nothing before the first edit can
+      bind differently).
     - After the front (kept) or moved: a function or typedef (a function
       template is not: its template-head also decides redeclaration)
       whose signature passes table B, rule K, the elaborated rule E2,
@@ -2761,7 +2770,14 @@ token for macro invocation. A trailing return uses a rooted
 declarator after `auto` and checks each relocated type or template name
 and qualifier in the re-entered owner, including shadowing by
 parameters. The class member queries use the same return-type rules.
-A variable gives `TrailingReturnForm`.
+A variable gives `TrailingReturnForm`. Under a non-empty counterfactual,
+both `respell_admissible` and `respell_namespace_declarator_admissible`
+also fail closed with `SignatureUnstable` when any name or construct in
+a kept namespace-scope function or function-template declarator's own
+signature (template head, return type, parameter types, trailing return,
+exception specification, or requires-clauses; outside default arguments
+and the body) cannot be proved to keep its exact binding and meaning
+(WP-4707).
 
 For a class-head name, request an unrooted spelling so the query checks
 that spelling in its written context. Clang 19 and 22 accept

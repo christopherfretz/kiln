@@ -114,6 +114,13 @@ pub(crate) struct ExactSite {
     before_boundary: bool,
 }
 
+#[cfg(test)]
+impl ExactSite {
+    pub(super) fn test_site(at: Loc) -> Self {
+        Self { at, written: at, moved: None, member_owner: None, before_boundary: false }
+    }
+}
+
 pub(super) struct ExactPositions<'a> {
     sm: &'a SourceManager,
     added: HashMap<DeclId, usize>,
@@ -413,6 +420,31 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         let Some(split) = &self.split else { return Ok(false) };
         let exact = self.view.exact.as_ref().ok_or(NsViewError::Unanswerable(decl))?;
         Ok(matches!(split.decl_scope(self.view.ast, exact.sm, decl)?, NsRef::New(_)))
+    }
+
+    /// True when kept declaration `decl` precedes the view's edit front (by
+    /// declaration order, or by exact cut/paste positions when available).
+    pub fn before_edit_front(&self, decl: DeclId) -> bool {
+        self.view.before_edit_front(decl)
+    }
+
+    /// True when kept source location `end` is at or before the view's exact
+    /// edit front (every edit has a known placement and none precedes `end`).
+    pub fn ends_before_edit_front(&self, end: Loc) -> bool {
+        let Some(exact) = self.view.exact.as_ref() else { return false };
+        let Some(front) = self.view.exact_edit_front() else { return false };
+        end.is_file()
+            && exact.sm.entry_bounds(end).is_some()
+            && (end == front || is_before_in_tu(exact.sm, end, front))
+    }
+
+    /// True when declaration `decl` is stable where it stands in the view
+    /// without leaving a refusal pending on the lookup view.
+    pub fn decl_stable(&self, decl: DeclId) -> bool {
+        let saved = self.view.fail.take();
+        let ok = self.view.place_of(decl).is_some_and(|place| self.view.stable(decl, place));
+        let failed = self.view.fail.replace(saved).is_some();
+        ok && !failed
     }
 
     /// Spells the named namespaces from the translation unit down to

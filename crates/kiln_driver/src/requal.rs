@@ -352,6 +352,9 @@ pub enum RequalReason {
     DeclarativeRow,
     /// The spelling resolves a different name or yields a different found set.
     QualifierUnstable,
+    /// A name or construct in the declarator's own signature cannot be proved
+    /// to keep its binding under the counterfactual.
+    SignatureUnstable,
     /// GCC can reject this qualifier or assign a different entity to the declaration.
     GccPortability,
     /// Adding or removing a leading global qualifier changes the token boundary.
@@ -446,10 +449,13 @@ fn check_spelling(
         && (declarator || is_friend_function_template(session.ast, terminal))
     {
         // A qualifier's own lookup does not certify a changed declarator.
-        // Keep checking GCC portability for friend and identity queries.
+        // Keep checking GCC portability and signature stability for friend and identity queries.
         let complete = check_row_spelling(session, terminal, replaced, target, rooted, true);
         if declarator && (replaced != 0 || rooted || !path.is_empty())
-            || matches!(complete, Err(RequalReason::GccPortability))
+            || matches!(
+                complete,
+                Err(RequalReason::GccPortability | RequalReason::SignatureUnstable)
+            )
         {
             complete?;
         }
@@ -704,6 +710,7 @@ fn check_namespace_spelling_impl(
             )?;
         }
     }
+    namespace_declarator::check_declarator_own_signature(session, lookup, member, id, row)?;
     Ok(path)
 }
 

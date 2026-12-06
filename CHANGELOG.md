@@ -12,15 +12,22 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 - Restrict exact-site function regrouping checks in `NamespaceLookupAt`
   (`View::check_regrouping`) to declarations visible before the lookup
-  limit (and active inline members), extend the frozen-prefix check (R0)
-  to exact cut/paste positions when every counterfactual edit has a
-  known placement, and verify added `using`-directive and namespace-alias
-  target paths at their exact paste location rather than the destination
-  namespace's first opening. Out-of-line namespace-scope function and
-  function-template declarators now certify (or refuse with a specific
-  named reason such as `QualifierUnstable`) under counterfactuals
-  touching the translation unit, owner, or owner's parent in both
-  `respell_admissible` and `respell_namespace_declarator_admissible`.
+  limit (and active inline members), preserve inner refusals in
+  `regroup_memo` when another refusal is pending, extend the frozen-prefix
+  check (R0) to exact cut/paste positions when every counterfactual edit
+  has a known placement, and verify added `using`-directive and
+  namespace-alias target paths at their exact paste location rather than
+  the destination namespace's first opening. Add a fail-closed
+  own-signature check (`RequalReason::SignatureUnstable`) for kept
+  namespace-scope function and function-template declarators under
+  non-empty counterfactuals so a rebinding parameter type, return type,
+  trailing return, template-head type, exception specification, or
+  requires-clause cannot certify a mismatched definition. Out-of-line
+  namespace-scope function and function-template declarators now certify
+  (or refuse with a specific named reason such as `QualifierUnstable` or
+  `SignatureUnstable`) under counterfactuals touching the translation
+  unit, owner, or owner's parent in both `respell_admissible` and
+  `respell_namespace_declarator_admissible`.
 
 ### Added (WP-4725)
 
