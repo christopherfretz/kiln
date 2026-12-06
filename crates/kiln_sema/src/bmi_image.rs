@@ -160,7 +160,8 @@ use locs::{FileRec, LocTable, SlocRec};
 /// Version 166 (WP-4670) carries failed attempts in the written-reference keys.
 /// Version 167 (WP-4658) keys settled dependent aliases and preserves their first regions.
 /// Version 168 (WP-4670) records failed partial specialization matches.
-pub(crate) const IMAGE_VERSION: u32 = 168;
+/// Version 169 (WP-4670) records failed alias and default-argument attempts.
+pub(crate) const IMAGE_VERSION: u32 = 169;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

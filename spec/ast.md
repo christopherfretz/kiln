@@ -10451,17 +10451,19 @@ substitution in progress, each with a private row buffer
 - **Failure inside.** Under a scope, a name that resolves to nothing (an
   unresolved name, a failed call, a substitution failure the table
   records nothing for, §18.9.3) normally poisons the scope. Requirements
-  and failed partial matches can record unresolved keyed rows
-  (§18.14.2, §18.14.12).
+  and failed `PartialMatch`, `Alias`, and `DefaultArg` attempts can record
+  unresolved keyed rows (§18.14.2, §18.14.12); failing sites that cannot
+  record their failing name or qualifier prefix still poison the scope.
 - **Closing** (`key_scope_close(id, completed)`), in stack order, where
   the outcome is known. The buffer is committed as the key's run, also
   when empty, when the substitution completed, the scope records, it is
   not poisoned and no error was diagnosed since the open. A discarded
-  partial match can also commit its buffer (§18.14.12). Other closes
+  `PartialMatch`, `Alias`, or `DefaultArg` substitution can also commit its
+  buffer as a `Failed` attempt key (§18.14.12). Other closes
   discard the buffer. A default scope with dependent prior arguments
   withholds its key if any buffered row is `SUBST_DEPENDENT` or if any
-  region entry is silent. These withheld defaults have their own
-  parse-local count.
+  region entry is silent (and always withholds on failure). These withheld
+  defaults have their own parse-local count.
   The calling key delegates to a dependent child default after the child
   closes. It omits the edge only when the child withholds because it has
   `SUBST_DEPENDENT` rows and its completeness account is zero. A failed
@@ -11123,11 +11125,15 @@ increment `subst_withheld_defaults()` and the memory report's
 #### 18.14.12 Attempt records (WP-4670)
 
 The table represents discarded substitutions with outcome `Failed` or
-`Rejected`. Partial specialization matching commits a `Failed` key when
-deduction found concrete arguments and the match reached a lookup,
-delegation or miss before failing in SFINAE. An unsupported lookup that
-poisons its scope, a newly created closure in the attempt, and a diagnosed
-error prevent committing the key. A `Failed` key carries its reached rows
+`Rejected`. Partial specialization matching, alias template substitution,
+and class/variable/alias default template argument substitution commit a
+`Failed` key when the substitution has concrete arguments and reached at
+least one lookup, delegation or miss before failing in SFINAE. An
+unsupported lookup that poisons its scope, a newly created closure in the
+attempt, a diagnosed error, the instantiation depth limit, a canonical-root
+replay failure on a semantically completed alias, dependent arguments, or a
+`SubstFail::child` index at or above `SubstFail::NO_CHILD` prevent
+committing a `Failed` key. A `Failed` key carries its reached rows
 and, for a failed name lookup, an unresolved row. Its `naming_class`
 identifies the class searched for a qualified or member name. An
 unqualified call can carry its ADL set. The `found` field can identify a
@@ -11137,16 +11143,22 @@ declaration lookup reached but could not use.
 `SubstFail` holds the failing dependent entry when available, the index of
 a failed child in the key's delegations or `NO_CHILD`, and a `FailReason`.
 The reason is a diagnostic identifier or one of `Mismatch`, `Constraint`,
-`Child` and `Memo`. Rejection of a deduced template template argument
-uses `Mismatch` across compatibility modes. A failed partial match can
-use a `Failed` root slot and `NotReached` slots for the remainder.
-`subst_after_failure` gives the
-suffix of `subst_not_reached` skipped after the failure. A failed lookup
-accounts the reached prefix of the region. Uncovered reached occurrences,
-unlinked delegations and pending lookups still count against the key.
-An attempt discarded before reaching any evidence needs no key. A repeat
-of the same partial identity that produces a different outcome marks the
-committed key as diverged.
+`Child` and `Memo`. When a child `Alias` or `DefaultArg` fails directly
+under a recording attempt scope (outside a `requires`-expression
+requirement) with a committed or matched `Failed` key, the parent records
+`FailReason::CHILD` and links `child` to that delegation. Rejection of a
+deduced template template argument uses `Mismatch` across compatibility
+modes. A failed partial match can use a `Failed` root slot and `NotReached`
+slots for the remainder; failed `Alias` and `DefaultArg` keys carry an
+empty root. `subst_after_failure` gives the suffix of `subst_not_reached`
+skipped after the failure. A failed attempt accounts the reached prefix of
+its region. Uncovered reached occurrences, unlinked delegations and pending
+lookups still count against the key. An attempt discarded before reaching
+any evidence needs no key. A repeat of the same `PartialMatch`, `Alias`, or
+`DefaultArg` identity whose outcome class or failure point disagrees marks
+the committed key as diverged. When a replayed written-lookup memo carries
+a miss uniquely covered by a committed `Failed` key, the replay records a
+delegation to that failed key in place of the miss.
 
 A `Deduction` key uses the function template and the canonical arguments
 known at the step that ended the attempt. Its `extra` is

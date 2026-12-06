@@ -1521,13 +1521,16 @@ impl Sema<'_, '_> {
     }
 
     fn verify_completed_written_substitutions(&self) {
-        use kiln_ast::written_refs::SubstKind;
+        use kiln_ast::written_refs::{SubstKind, SubstOutcome};
 
         let Some(completed) = &self.key_scopes.completed_substitutions else { return };
         let refs = &self.ast.written_refs;
         for &d in completed {
             let key = refs.subst_key_of(d.kind, d.template, d.args, d.extra);
             if let Some(id) = key {
+                if refs.subst_key(id).outcome == SubstOutcome::Failed && refs.subst_diverged(id) {
+                    continue;
+                }
                 if d.kind == SubstKind::Alias {
                     self.verify_unaccounted_alias_rows(id);
                 }
@@ -1808,21 +1811,27 @@ impl Sema<'_, '_> {
                 })
                 .count();
             let misses = usize::from(wr.subst_misses(id));
-            let recomputed =
-                u16::try_from(unacc_region.saturating_add(misses).saturating_add(unlinked))
-                    .unwrap_or(SUBST_UNACCOUNTED_MAX)
-                    .min(SUBST_UNACCOUNTED_MAX);
+            let diverged = usize::from(wr.subst_diverged(id));
+            let recomputed = u16::try_from(
+                unacc_region
+                    .saturating_add(misses)
+                    .saturating_add(unlinked)
+                    .saturating_add(diverged),
+            )
+            .unwrap_or(SUBST_UNACCOUNTED_MAX)
+            .min(SUBST_UNACCOUNTED_MAX);
             if stored != recomputed {
                 emit_err(
                     at,
                     format!(
-                        "key {} unaccounted mismatch: stored {} != recomputed {} (region={}, misses={}, unlinked={})",
+                        "key {} unaccounted mismatch: stored {} != recomputed {} (region={}, misses={}, unlinked={}, diverged={})",
                         id.index(),
                         stored,
                         recomputed,
                         unacc_region,
                         misses,
-                        unlinked
+                        unlinked,
+                        diverged
                     ),
                 );
             }

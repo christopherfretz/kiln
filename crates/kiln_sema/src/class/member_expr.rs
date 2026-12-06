@@ -555,8 +555,8 @@ impl Sema<'_, '_> {
     fn recover_member_lookup(&mut self, base: ExprId, loc: Loc, naming: DeclId) -> ExprId {
         let expr = self.recover_err(&[base], loc);
         // The recovery expression has no qualifier or naming class of its
-        // own. Pass the actual search context to the failed partial's row.
-        if self.ast.written_refs.subst_keys_on() && self.in_partial_spec_deduction() {
+        // own. Pass the actual search context to the failed attempt's row.
+        if self.ast.written_refs.subst_keys_on() && self.in_failed_attempt_scope() {
             self.note_last_naming(expr, naming);
         }
         expr

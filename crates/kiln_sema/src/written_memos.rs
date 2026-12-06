@@ -7,13 +7,15 @@ use std::sync::Arc;
 use kiln_ast::DeclId;
 use kiln_ast::ids::ArgListId;
 use kiln_ast::written_refs::{
-    LookupMark, MARK_IMPORTED, MARK_NO_CONTEXT, OperSearch, REF_DEPENDENT, SPEC_DEAD, SpecMiss,
-    SpecRef, SpecRefId, WrittenRefs,
+    LookupMark, MARK_IMPORTED, MARK_NO_CONTEXT, OperSearch, REF_DEPENDENT, SPEC_DEAD,
+    SUBST_DEPENDENT, SpecMiss, SpecRef, SpecRefId, SubstDelegation, SubstKeyId, SubstKind,
+    SubstOutcome, WrittenRefs,
 };
 use kiln_source::{Loc, fx::FxHashMap};
 
 use crate::Sema;
 use crate::templ::concepts::AtomKey;
+use crate::written_keys::is_qualifying_subst_row;
 
 #[derive(Clone, Copy, Debug, kiln_snap::Snap)]
 enum Lookup {
@@ -33,6 +35,13 @@ pub(crate) struct WrittenMemoFact {
     /// the alias or constraint whose memo is being replayed.
     owner: Option<DeclId>,
     lookup: Lookup,
+}
+
+#[cfg(test)]
+impl WrittenMemoFact {
+    pub(crate) fn miss(owner: Option<DeclId>, at: Loc) -> Self {
+        Self { owner, lookup: Lookup::Miss(at) }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -173,6 +182,18 @@ impl Sema<'_, '_> {
         facts: &[WrittenMemoFact],
         owner: DeclId,
     ) -> bool {
+        self.replay_alias_written_memo_with_args(facts, owner, None)
+    }
+
+    /// Replays the written rows, delegating replayed misses to uniquely
+    /// matching committed failed keys when available, and reports whether the
+    /// memo carries a complete withholding decision for this alias.
+    pub(crate) fn replay_alias_written_memo_with_args(
+        &mut self,
+        facts: &[WrittenMemoFact],
+        owner: DeclId,
+        args: Option<ArgListId>,
+    ) -> bool {
         if !self.records_written_refs() {
             return false;
         }
@@ -194,6 +215,11 @@ impl Sema<'_, '_> {
                     self.capture_written_memo(natural, Event::Row(id));
                 }
                 Lookup::Miss(at) => {
+                    let hint_args = fact.owner.is_none().then_some(args).flatten();
+                    if let Some(d) = self.failed_key_for_memo_miss(natural, hint_args, at) {
+                        self.key_scope_delegate(d.kind, d.template, d.args, d.extra);
+                        continue;
+                    }
                     self.ast.written_refs.note_spec_miss(SpecMiss { spec, at });
                     self.capture_written_memo(natural, Event::Miss(at));
                 }
@@ -201,6 +227,57 @@ impl Sema<'_, '_> {
             }
         }
         withheld
+    }
+
+    /// Resolves a replayed memo miss to a committed failed attempt key when one
+    /// uniquely covers `(owner, at)`. Ambiguous or absent failed keys fall back
+    /// to keeping the ordinary miss.
+    fn failed_key_for_memo_miss(
+        &self,
+        owner: DeclId,
+        args: Option<ArgListId>,
+        at: Loc,
+    ) -> Option<SubstDelegation> {
+        let refs = &self.ast.written_refs;
+        if !refs.subst_keys_on() {
+            return None;
+        }
+        let template = self.ast.first(owner);
+        let covers = |id: SubstKeyId| {
+            refs.subst_key(id).outcome == SubstOutcome::Failed
+                && refs.subst_rows(id).iter().any(|row| {
+                    refs.get(row.entry).range.lo == at
+                        && row.flags & SUBST_DEPENDENT == 0
+                        && is_qualifying_subst_row(row)
+                })
+        };
+        if let Some(args) = args
+            && let Some(id) = refs.subst_key_of(SubstKind::Alias, template, args, 0)
+            && covers(id)
+        {
+            return Some(SubstDelegation { kind: SubstKind::Alias, template, args, extra: 0 });
+        }
+        let mut matched = None;
+        for (id, key) in refs.subst_keys() {
+            if !matches!(
+                key.kind,
+                SubstKind::Alias | SubstKind::DefaultArg | SubstKind::PartialMatch
+            ) || self.ast.first(key.template) != template
+                || !covers(id)
+            {
+                continue;
+            }
+            if matched.is_some() {
+                return None;
+            }
+            matched = Some(SubstDelegation {
+                kind: key.kind,
+                template: key.template,
+                args: key.args,
+                extra: if key.kind == SubstKind::DefaultArg { key.extra } else { 0 },
+            });
+        }
+        matched
     }
 
     pub(crate) fn capture_written_memo_row(&mut self, id: SpecRefId) {
