@@ -10780,9 +10780,15 @@ Over-reporting is acceptable; under-reporting is a defect.
   has removed its dependence. This includes evaluation of nested
   requirements and template arguments. The account counts one miss per
   affected lookup row or potentially evaluated call, construction, or
-  default initializer expression (WP-4635). Transitive dependence through
-  non-templated callee code, virtual dispatch, or a function pointer is
-  outside this check (WP-4641).
+  default initializer expression (WP-4635). For a construction, the check
+  follows both implicit and written initializer expressions, including
+  member and base-class initialization. It checks the written initializers
+  and body of each reached constexpr constructor for dependent lookup and
+  follows its instantiated initializers for dependent default member
+  initializers. The evaluated construction counts one miss even if several
+  subobject initializations need dependent lookup (WP-4647).
+  Transitive dependence through non-templated callee code, virtual
+  dispatch, or a function pointer is outside this check (WP-4641).
   A committed PartialMatch or DefaultArg key also accounts for these
   dependent value uses. A key that binds a name supplied by an accepted
   partial with a miss records a miss of its own. It looks up the actual

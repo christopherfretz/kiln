@@ -149,7 +149,9 @@ use locs::{FileRec, LocTable, SlocRec};
 /// Version 161 (WP-4629) links direct variable template initializers to their
 /// concept Satisfaction accounts and covers other value-dependent variable
 /// template initializers.
-pub(crate) const IMAGE_VERSION: u32 = 161;
+/// Version 162 (WP-4647) includes default member initializers reached through
+/// implicit subobject construction.
+pub(crate) const IMAGE_VERSION: u32 = 162;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

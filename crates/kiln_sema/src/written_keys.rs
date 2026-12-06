@@ -1011,10 +1011,7 @@ impl Sema<'_, '_> {
         }
         let definition = self.ast.definition(function).unwrap_or(function);
         if self.kind_of(function) == DeclKind::CXXConstructor
-            && self.ast.ctor_inits(definition).any(|init| {
-                self.ast.exprs.get(init.init).kind() == ExprKind::CXXDefaultInitExpr
-                    && self.has_dependent_default_member_init(init.init)
-            })
+            && self.ctor_init_may_need_dependent_lookup(definition)
         {
             return true;
         }
@@ -1027,6 +1024,71 @@ impl Sema<'_, '_> {
                 || self.ast.decls.function(definition).is_some_and(|f| f.body.is_some()),
                 |body| self.body_may_need_dependent_lookup(body),
             )
+    }
+
+    /// Follows initializer expressions through constexpr constructions.
+    /// The selected constructor can contribute lookup from its written
+    /// pattern or reach another dependent default member initializer.
+    fn ctor_init_may_need_dependent_lookup(&self, definition: DeclId) -> bool {
+        let ast = &self.ast;
+        let mut pending = vec![definition];
+        let mut seen = FxHashSet::default();
+        let mut exprs = Vec::new();
+        while let Some(ctor) = pending.pop() {
+            if !seen.insert(ctor) {
+                continue;
+            }
+            if ctor != definition && self.ctor_pattern_may_need_dependent_lookup(ctor) {
+                return true;
+            }
+            for init in ast.ctor_inits(ctor) {
+                exprs.push(init.init);
+                while let Some(e) = exprs.pop() {
+                    match ast.exprs.get(e).kind() {
+                        ExprKind::CXXDefaultInitExpr => {
+                            if self.has_dependent_default_member_init(e) {
+                                return true;
+                            }
+                            continue;
+                        }
+                        ExprKind::RequiresExpr
+                        | ExprKind::CXXNoexceptExpr
+                        | ExprKind::UnaryExprOrTypeTraitExpr
+                        | ExprKind::ExpressionTraitExpr => continue,
+                        ExprKind::CXXConstructExpr
+                        | ExprKind::CXXTemporaryObjectExpr
+                        | ExprKind::CXXInheritedCtorInitExpr => {
+                            let child = ast.exprs.constructor(e);
+                            if ast
+                                .decls
+                                .function(child)
+                                .is_some_and(|f| f.spec.constexpr_kind() != ConstexprKind::None)
+                            {
+                                pending.push(ast.definition(child).unwrap_or(child));
+                            }
+                        }
+                        _ => {}
+                    }
+                    ast.exprs.children_into(e, &ast.lists, &mut exprs);
+                }
+            }
+        }
+        false
+    }
+
+    fn ctor_pattern_may_need_dependent_lookup(&self, ctor: DeclId) -> bool {
+        let pattern = self.ast.function_pattern(ctor);
+        if self.ast.first(pattern) == self.ast.first(ctor) {
+            return false;
+        }
+        let pattern = self.ast.definition(pattern).unwrap_or(pattern);
+        self.ctor_pattern_has_dependent_init(pattern)
+            || self
+                .ast
+                .decls
+                .function(pattern)
+                .and_then(|f| f.body)
+                .is_some_and(|body| self.body_may_need_dependent_lookup(body))
     }
 
     fn ctor_pattern_has_dependent_init(&self, pattern: DeclId) -> bool {

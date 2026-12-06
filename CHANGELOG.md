@@ -45,6 +45,11 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   account of its direct or forwarded concept initializer. Count a miss
   for a value-dependent initializer whose lookup cannot be accounted for.
 
+### Fixed (WP-4647)
+
+- Count constraint completeness misses when a constexpr construction reaches
+  dependent lookups through member or base-class initialization.
+
 ### Fixed (WP-4635)
 
 - Count constraint completeness misses for dependent enumerator values,

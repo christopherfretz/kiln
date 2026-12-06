@@ -2042,6 +2042,111 @@ fn dependent_construction_misses_are_reachable_from_callers() {
 }
 
 #[test]
+fn implicit_subobject_initializers_count_once_on_the_constructing_constraint() {
+    use kiln_ast::written_refs::{SubstKind, SubstOutcome};
+
+    let source = include_str!(
+        "../../../tests/conformance/written_refs/Inputs/constraint-implicit-subobject.h"
+    );
+    for compat in [19, 22] {
+        for (proof, outcome) in
+            [("", SubstOutcome::Unsatisfied), ("#define PROOF\n", SubstOutcome::Substituted)]
+        {
+            for warm in ["", "#define WARM\n"] {
+                with_keys_in_compat(&format!("{proof}{warm}{source}"), compat, |ast, _| {
+                    let refs = &ast.written_refs;
+                    let mut checked = 0;
+                    let mut stable = 0;
+                    for (id, key) in
+                        refs.subst_keys().filter(|(_, key)| key.kind == SubstKind::Satisfaction)
+                    {
+                        let Some(name) = ast.decls.get(key.template).name().as_ident() else {
+                            continue;
+                        };
+                        let name = ast.symbols().as_str(name);
+                        match name {
+                            "Stable" | "Unevaluated" => {
+                                assert_eq!(key.unaccounted(), Some(0), "{name}");
+                                assert_eq!(refs.subst_misses(id), 0, "{name}");
+                                stable += 1;
+                            }
+                            "F" | "G" | "H" | "J" => {
+                                let [edge] = refs.subst_delegations(id) else {
+                                    panic!("expected one constraint delegation for {name}");
+                                };
+                                let target =
+                                    refs.subst_delegation_key(*edge).expect("constraint key");
+                                assert!(refs.is_delegation_linked(ast, *edge));
+                                assert_eq!(key.unaccounted(), Some(0), "{name}");
+                                assert_eq!(refs.subst_key(target).outcome, outcome, "{name}");
+                                assert_eq!(refs.subst_key(target).unaccounted(), Some(1), "{name}");
+                                assert_eq!(refs.subst_misses(target), 1, "{name}");
+                                checked += 1;
+                            }
+                            _ => {}
+                        }
+                    }
+                    assert_eq!(checked, 4);
+                    assert_eq!(stable, 2);
+                });
+            }
+        }
+    }
+}
+
+#[test]
+fn subobject_construction_paths_count_one_miss_each() {
+    use kiln_ast::written_refs::{SubstKind, SubstOutcome};
+
+    // [class.base.init], [temp.constr.atomic]. Each PROOF world changes
+    // ADL and therefore the value of the constructed subobject.
+    let source =
+        include_str!("../../../tests/conformance/written_refs/Inputs/constraint-subobject-paths.h");
+    let affected = [
+        "UserProvided",
+        "UserChain",
+        "DirectBase",
+        "NestedBase",
+        "Parens",
+        "Braces",
+        "AnonymousMember",
+        "ChildInitializer",
+        "ChildBody",
+        "TwoSources",
+    ];
+    for compat in [19, 22] {
+        for (proof, outcome) in
+            [("", SubstOutcome::Unsatisfied), ("#define PROOF\n", SubstOutcome::Substituted)]
+        {
+            with_keys_in_compat(&format!("{proof}{source}"), compat, |ast, _| {
+                let refs = &ast.written_refs;
+                let mut seen = std::collections::BTreeSet::new();
+                for (id, key) in
+                    refs.subst_keys().filter(|(_, key)| key.kind == SubstKind::Satisfaction)
+                {
+                    let Some(name) = ast.decls.get(key.template).name().as_ident() else {
+                        continue;
+                    };
+                    let name = ast.symbols().as_str(name);
+                    let (misses, outcome) = if affected.contains(&name) {
+                        (1, outcome)
+                    } else if matches!(name, "Stable" | "Unevaluated") {
+                        (0, SubstOutcome::Substituted)
+                    } else {
+                        continue;
+                    };
+                    assert_eq!(refs.subst_misses(id), misses, "{name} at compat {compat}");
+                    assert_eq!(key.unaccounted(), Some(misses), "{name} at compat {compat}");
+                    assert_eq!(key.outcome, outcome, "{name} at compat {compat}");
+                    assert!(seen.insert(name), "duplicate key for {name} at compat {compat}");
+                }
+                assert_eq!(seen.len(), affected.len() + 2, "keys at compat {compat}");
+            });
+        }
+    }
+}
+
+#[test]
 fn variable_template_initializers_link_their_concept_accounts() {
     use kiln_ast::written_refs::{SubstKind, SubstOutcome};
 
