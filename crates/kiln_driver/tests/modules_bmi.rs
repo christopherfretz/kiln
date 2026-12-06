@@ -2549,6 +2549,39 @@ fn kind2_declaration_image_lambdas() {
     assert!(errs.contains(want), "{errs}");
 }
 
+/// WP-4655: a qualified initializer's lexical lookup context must not
+/// change the closure context carried by a declaration image.
+#[test]
+fn kind2_declaration_image_lambda_in_qualified_initializer() {
+    let src = "\
+export module m;
+export struct C { static int s; };
+int C::s = [] { return 13; }();
+export int value() { return C::s; }
+constexpr int pick(int) { return 41; }
+namespace legacy {
+  namespace fs { template<class U> constexpr int pick(U) { return 13; } }
+  template<class T> struct D { static const int result; };
+}
+template<class T> const int legacy::D<T>::result = [] {
+  using namespace fs;
+  return pick(T{});
+}();
+export template<class T> constexpr int probe() { return legacy::D<T>::result; }
+";
+    let run = "\
+import m;
+extern \"C\" int printf(const char *, ...);
+static_assert(probe<int>() == 41);
+static_assert(probe<long>() == 13);
+int main() { printf(\"%d\\n\", value()); }
+";
+    let err = "import m;\nstatic_assert(sizeof(C::s) == 0);\n";
+    let (_, errs) =
+        image_round_trip("image-qualified-initializer-lambda", "m", src, run, err, "13\n");
+    assert!(errs.contains("static assertion failed"), "{errs}");
+}
+
 /// WP-4050: a carried call with a function-template default argument
 /// instantiates the numbered closure from the pattern, as replay does.
 #[test]

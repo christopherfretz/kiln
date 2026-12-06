@@ -1294,6 +1294,9 @@ impl Sema<'_, '_> {
                 DeclKind::UsingDirective => {
                     self.ast.instantiated_from(c).or_else(|| self.ast.decls.lexical_ctx(c))
                 }
+                DeclKind::CXXRecord => {
+                    self.block_using_closure_parent(c).or_else(|| self.ast.decls.lexical_ctx(c))
+                }
                 _ => self.ast.decls.lexical_ctx(c),
             };
         }
