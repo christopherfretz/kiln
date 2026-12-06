@@ -2097,11 +2097,23 @@ impl ExprArena {
         self.cold.cast_written.get(e).copied()
     }
 
-    /// The destroyed type as written of a destructor `MemberExpr`, when it
-    /// contains a written expression ([`ColdExprData::dtor_written_type`],
-    /// spec/ast.md §5.11, WP-3784).
+    /// The destroyed type as written of a destructor `MemberExpr` (recorded
+    /// when it contains a written expression or when written references are
+    /// enabled; [`ColdExprData::dtor_written_type`], spec/ast.md §5.11,
+    /// WP-3784, WP-4668), or the resolved destroyed type of a
+    /// `CXXPseudoDestructorExpr` (when not a deferred `QualType::DEPENDENT`
+    /// identifier).
     pub fn dtor_written_type(&self, e: ExprId) -> Option<QualType> {
-        self.cold.dtor_written_type.get(e).copied()
+        if let Some(&ty) = self.cold.dtor_written_type.get(e) {
+            return Some(ty);
+        }
+        if self.get(e).kind() == ExprKind::CXXPseudoDestructorExpr {
+            let ty = self.pseudo_destructor(e).2;
+            if ty != QualType::DEPENDENT {
+                return Some(ty);
+            }
+        }
+        None
     }
 
     /// The type as written of `CXXUnresolvedConstructExpr` `e`: the

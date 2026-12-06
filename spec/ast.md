@@ -4086,7 +4086,7 @@ written", is an interface change (docs/AGENTS.md rule 4).
 | type trait operands | `TypeTraitExpr` | `ExprArena::type_trait_args(e)` (a `ListId` of `QualType`s) |
 | `typeid` type operand | `CXXTypeidExpr` | `ExprArena::typeid_operand(e)` (`TypeidOperand::Type`) |
 | `new`'s allocated type | `CXXNewExpr` | `ExprArena::new_extra(e).allocated_ty` (an array new's element type; its first bound is `array_size`, an expression, §5.7); when a placeholder or CTAD type (`new C<f(1L)> auto(0)`) carried written expressions before deduction, `ExprArena::cast_written_type(e)` keeps the pre-deduction written type (WP-3784) |
-| a destructor call's written destroyed type | `MemberExpr` | `ExprArena::dtor_written_type(e)` (`ColdExprData::dtor_written_type`, WP-3784), recorded only when the destroyed type (`p->~X<f(1L)>()`, `p->~decltype(f(1L))()`) contains a written expression; AST dumps stay unchanged |
+| a destructor call's written destroyed type | `MemberExpr`, `CXXPseudoDestructorExpr` | `ExprArena::dtor_written_type(e)` (`ColdExprData::dtor_written_type`, WP-3784, WP-4668): on a destructor `MemberExpr`, stored when the destroyed type contains a written expression (`p->~X<f(1L)>()`, `p->~decltype(f(1L))()`) or when written references are enabled (`has_written_exprs(destroyed) || records_written_refs()`) and preserved across template instantiation without mutating declaration flags; on a `CXXPseudoDestructorExpr`, reads its resolved destroyed type directly (not `QualType::DEPENDENT`); AST dumps stay unchanged |
 | a compound literal's type | `CompoundLiteralExpr` | `ExprArena::compound_literal_written_type(e)` |
 | a name's explicit template arguments | `DeclRefExpr`, `MemberExpr`; in a pattern `UnresolvedLookupExpr`, `CXXDependentScopeMemberExpr`, `DependentScopeDeclRefExpr` | `ExprArena::decl_ref_extra(e).template_args`; an overloaded member access's `Ast::member_access_name(e).template_args` (§5.10); a dependent name's `TemplateTables::expr_targs` |
 | a concept-id's arguments | `ConceptSpecializationExpr` | `ExprArena::concept_spec_args(e)` |
@@ -6232,12 +6232,24 @@ Stage-2 recording sites (WP-1931; all in `kiln_parse`, entries made by
   `friend class Y;` are also stage 3;
 - a pseudo-destructor's type name (`p->~T()` with `T` a scalar typedef
   or a template parameter; from the built `CXXPseudoDestructorExpr`),
-  role `type`, entity the typedef or template parameter; in a qualified
+  role `type`, entity the typedef or template parameter (with any
+  using-shadow in `found`, and a `SpecRef` when a dependent destructor
+  name resolves at instantiation, WP-4668); in a qualified
   pseudo-destructor-name `p->[S::]F::~Q()` (WP-1934) both `F` (a
   type-name, not a nested-name-specifier: looked up as the access looks
   it up, `Sema::pseudo_destructor_first_type`) and `Q` are role `type`,
   qualified by `S`'s last component (or `::`), a simple-template-id's
   template name as the entity, both dependent under a dependent `S`;
+- a class destructor call's written type name (`p->~X()`, `p->~error_type()`,
+  `p->N::~X()`, `p->N::S::~Alias()`, `p->~X<args>()`, `X::~X()`,
+  WP-4668): alongside the tilde `member` (or `expr` for `X::~X()`) row
+  naming the `CXXDestructor` (which remains first and keeps the §18.11.1
+  `MemberExpr` join unchanged), a companion `type` row at the same range
+  and `tilde` lead carrying the written type's entity (typedef, alias,
+  class, or template), any using-shadow `found`, the qualifier and
+  `REF_MEMBER` flag matching the lookup step that found the type
+  (qualifier, qualifier prefix, object class, or lexical scope), lookup
+  provenance (`how`, `udir`, routes), and the same lookup-time mark;
 - a pack-index-specifier that begins a nested-name-specifier
   (`typename Ts...[0]::type`, WP-1934): the pack's name, role `nns`,
   entity the pack, qualifying the next component;

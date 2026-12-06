@@ -497,7 +497,21 @@ impl Sema<'_, '_> {
                 self.defer_written_spec(w, keys, x);
             }
             Target::Decl(d, f) => {
-                self.push_written_spec(w, keys, Some(d), f, last_naming.or(nns_class));
+                if r.role == RefRole::Type
+                    && self.kind_of(d) == DeclKind::CXXDestructor
+                    && let Some(dt) = self.ast.exprs.dtor_written_type(peeled)
+                {
+                    let e = self.written_type_entity(dt, 0);
+                    self.push_written_spec(
+                        w,
+                        keys,
+                        e.map(|x| x.0),
+                        e.and_then(|x| x.1),
+                        last_naming.or(nns_class),
+                    );
+                } else {
+                    self.push_written_spec(w, keys, Some(d), f, last_naming.or(nns_class));
+                }
             }
             Target::Concept(c) => {
                 self.push_written_spec(w, keys, Some(c), None, nns_class);

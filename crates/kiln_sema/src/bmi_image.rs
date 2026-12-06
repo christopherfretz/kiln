@@ -159,7 +159,9 @@ use locs::{FileRec, LocTable, SlocRec};
 /// Version 165 (WP-4655) requires lexical scope for block using-directives.
 /// Version 166 (WP-4670) carries failed attempts in the written-reference keys.
 /// Version 167 (WP-4658) keys settled dependent aliases and preserves their first regions.
-pub(crate) const IMAGE_VERSION: u32 = 167;
+/// Version 168 (WP-4668) records written destructor type names and `COLD_DTOR_WRITTEN`
+/// for explicit destructor calls when written references are enabled.
+pub(crate) const IMAGE_VERSION: u32 = 168;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

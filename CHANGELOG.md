@@ -8,6 +8,20 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Added (WP-4668)
+
+- Record the written destroyed type (`ExprArena::dtor_written_type`) and
+  companion written-reference `type` entry (resolved type/alias/typedef
+  entity, using-shadow `found`, lookup qualifier/routes, and `tilde` lead)
+  for every explicit destructor call — including member aliases/typedefs,
+  qualified `p->N::~X()` and prefix-resolved `p->N::S::~Alias()`,
+  template-ids, `~decltype(...)`, and pseudo-destructors — while keeping
+  `ColdExprData::dtor_written_type` gated on
+  `has_written_exprs || records_written_refs()` so default builds retain
+  zero extra cost and unchanged declaration digests. Carried across PCH
+  snapshots (`destructor written types` policy `1`) and native BMI
+  declaration images (`IMAGE_VERSION = 168`).
+
 ### Fixed (WP-4655)
 
 - Resolve block-scope using-directives in out-of-line definitions using

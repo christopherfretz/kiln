@@ -577,6 +577,11 @@ const MEMBER_ALIAS_KEY_POLICY: &str = "2";
 const BLOCK_DIRECTIVE_LOOKUP: &str = "block using-directive lookup";
 const BLOCK_DIRECTIVE_LOOKUP_POLICY: &str = "1";
 
+/// The producer recorded written destructor type names and `dtor_written_type`
+/// when written references are enabled (WP-4668).
+const DESTRUCTOR_WRITTEN_TYPES: &str = "destructor written types";
+const DESTRUCTOR_WRITTEN_TYPES_POLICY: &str = "1";
+
 /// [`identity`] and the search list it describes.
 fn identity_and_list(
     args: &Args,
@@ -613,6 +618,7 @@ fn identity_and_list(
         add(MEMBER_ALIAS_KEYS, MEMBER_ALIAS_KEY_POLICY.to_owned());
         add(DEPENDENT_ALIAS_MARKS, DEPENDENT_ALIAS_MARKS_POLICY.to_owned());
         add(BLOCK_DIRECTIVE_LOOKUP, BLOCK_DIRECTIVE_LOOKUP_POLICY.to_owned());
+        add(DESTRUCTOR_WRITTEN_TYPES, DESTRUCTOR_WRITTEN_TYPES_POLICY.to_owned());
     }
     let (features, _) = crate::features::resolve(args, &tc.target);
     add("target", format!("{}\n{features:?}", tc.target.triple));
@@ -991,6 +997,11 @@ fn cxx_policy_difference(
                 BLOCK_DIRECTIVE_LOOKUP,
                 BLOCK_DIRECTIVE_LOOKUP_POLICY,
                 "block using-directive lookup differs",
+            ),
+            (
+                DESTRUCTOR_WRITTEN_TYPES,
+                DESTRUCTOR_WRITTEN_TYPES_POLICY,
+                "destructor written types differ",
             ),
         ] {
             if component(id, name) != Some(policy) {
