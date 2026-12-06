@@ -23,7 +23,7 @@ use crate::written_refs::{ElaboratedOutcome, ElaboratedUse, NsLayout};
 #[path = "ns_lookup_split.rs"]
 mod split;
 use split::OpeningSplit;
-pub use split::SplitUsingDirective;
+pub use split::{BoundarySide, SplitSegment, SplitSide, SplitUsingDirective};
 
 /// Why changing an elaborated type-specifier to a qualified name is unsafe.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -111,6 +111,7 @@ pub(crate) struct ExactSite {
     written: Loc,
     moved: Option<DeclId>,
     pub(super) member_owner: Option<DeclId>,
+    before_boundary: bool,
 }
 
 pub(super) struct ExactPositions<'a> {
@@ -332,7 +333,26 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         directives: &[SplitUsingDirective<'_>],
     ) -> Result<Self, NsViewError> {
         let mut lookup = Self::new(ast, sm, &NsCounterfactual::NONE)?;
-        lookup.split = Some(Box::new(OpeningSplit::new(ast, openings, new_root)?));
+        lookup.split = Some(Box::new(OpeningSplit::new(ast, sm, openings, new_root)?));
+        lookup.add_split_directives(sm, directives)?;
+        Ok(lookup)
+    }
+
+    /// Projects an in-place split partitioned into ordered wrap segments per
+    /// lexical opening, with a fresh destination root and directive insertions.
+    /// The caller certifies every cut boundary and insertion boundary in file text.
+    ///
+    /// # Errors
+    /// The segment partition or a directive's namespace binding is uncertain.
+    pub fn with_split_segments(
+        ast: &'a Ast,
+        sm: &'a SourceManager,
+        segments: &[SplitSegment],
+        new_root: Symbol,
+        directives: &[SplitUsingDirective<'_>],
+    ) -> Result<Self, NsViewError> {
+        let mut lookup = Self::new(ast, sm, &NsCounterfactual::NONE)?;
+        lookup.split = Some(Box::new(OpeningSplit::with_segments(ast, sm, segments, new_root)?));
         lookup.add_split_directives(sm, directives)?;
         Ok(lookup)
     }
@@ -382,16 +402,15 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         self.edit_scope(at, enclosing).map(|(namespace, _)| namespace)
     }
 
-    /// Whether a declaration is lexically within a renamed opening.
+    /// Whether a declaration is lexically within a renamed opening or moved segment.
     ///
     /// # Errors
-    /// The declaration does not exist in this unit.
+    /// The declaration does not exist in this unit or its segment is uncertain.
     pub fn in_renamed_opening(&self, decl: DeclId) -> Result<bool, NsViewError> {
         self.view.check_decl(decl)?;
-        Ok(self
-            .split
-            .as_ref()
-            .is_some_and(|split| matches!(split.decl_scope(self.view.ast, decl), NsRef::New(_))))
+        let Some(split) = &self.split else { return Ok(false) };
+        let exact = self.view.exact.as_ref().ok_or(NsViewError::Unanswerable(decl))?;
+        Ok(matches!(split.decl_scope(self.view.ast, exact.sm, decl)?, NsRef::New(_)))
     }
 
     /// Spells the named namespaces from the translation unit down to
@@ -434,10 +453,13 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         };
         let ast = view.ast;
         let entity = ast.strip_shadow(found);
-        if let Some(split) = &self.split
-            && ast.redecls_of(entity).any(|d| matches!(split.decl_scope(ast, d), NsRef::New(_)))
-        {
-            return Err(NsViewError::Unanswerable(entity));
+        if let Some(split) = &self.split {
+            let exact = view.exact.as_ref().ok_or(NsViewError::Unanswerable(entity))?;
+            for d in ast.redecls_of(entity) {
+                if matches!(split.decl_scope(ast, exact.sm, d)?, NsRef::New(_)) {
+                    return Err(NsViewError::Unanswerable(entity));
+                }
+            }
         }
         let edits = view.tag_edits(table);
         let moved_elaborated_decl = |d: DeclId| {
@@ -885,8 +907,14 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         }
         if let Some(split) = &self.split {
             return Ok((
-                split.site_scope(view.ast, exact.sm, enclosing, at),
-                ExactSite { at, written: at, moved: None, member_owner: None },
+                split.site_scope(view.ast, exact.sm, enclosing, at)?,
+                ExactSite {
+                    at,
+                    written: at,
+                    moved: None,
+                    member_owner: None,
+                    before_boundary: false,
+                },
             ));
         }
         // A template and its pattern can supply distinct declaration IDs
@@ -899,7 +927,13 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
             let paste = exact.placement(moved).ok_or(NsViewError::Unanswerable(moved))?;
             return Ok((
                 *scope,
-                ExactSite { at: paste, written: at, moved: Some(moved), member_owner: None },
+                ExactSite {
+                    at: paste,
+                    written: at,
+                    moved: Some(moved),
+                    member_owner: None,
+                    before_boundary: false,
+                },
             ));
         }
         let anchor = view.anchor(enclosing);
@@ -915,6 +949,7 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
                             written: at,
                             moved: Some(anchor),
                             member_owner: None,
+                            before_boundary: false,
                         },
                     )
                 })
@@ -922,7 +957,7 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         }
         Ok((
             NsRef::Real(view.ast.enclosing_namespace_by_ctx(enclosing)),
-            ExactSite { at, written: at, moved: None, member_owner: None },
+            ExactSite { at, written: at, moved: None, member_owner: None, before_boundary: false },
         ))
     }
 

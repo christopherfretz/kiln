@@ -25,7 +25,7 @@ failed-partial-special-ids.cpp:46:8-46:17  spec-target  'PDtorWrap' -> PDtorWrap
 failed-partial-special-ids.cpp:52:18-52:19  type  'T' -> T@failed-partial-special-ids.cpp:51:16 in=PDtorLate@failed-partial-special-ids.cpp:52:8
 failed-partial-special-ids.cpp:52:40-52:41  type  'T' -> T@failed-partial-special-ids.cpp:51:16 in=PDtorLate@failed-partial-special-ids.cpp:52:8
 failed-partial-special-ids.cpp:52:47-52:48  type  'Q' -> (dependent) tilde=failed-partial-special-ids.cpp:52:46 in=PDtorLate@failed-partial-special-ids.cpp:52:8
-failed-partial-special-ids.cpp:52:47-52:48  type  'Q' -> X::~X@failed-partial-special-ids.cpp:18:8 key=partial:PDtorLate@failed-partial-special-ids.cpp:52:8<X, void>
+failed-partial-special-ids.cpp:52:47-52:48  type  'Q' -> X::Q@failed-partial-special-ids.cpp:26:9 key=partial:PDtorLate@failed-partial-special-ids.cpp:52:8<X, void>
 failed-partial-special-ids.cpp:52:21-52:27  template  'void_t' -> void_t@failed-partial-special-ids.cpp:9:26 in=PDtorLate@failed-partial-special-ids.cpp:52:8
 failed-partial-special-ids.cpp:52:8-52:17  spec-target  'PDtorLate' -> PDtorLate@failed-partial-special-ids.cpp:50:40 in=PDtorLate@failed-partial-special-ids.cpp:52:8
 failed-partial-special-ids.cpp:58:18-58:19  type  'T' -> T@failed-partial-special-ids.cpp:57:16 in=PDtorQual@failed-partial-special-ids.cpp:58:8
@@ -39,7 +39,7 @@ failed-partial-special-ids.cpp:58:8-58:17  spec-target  'PDtorQual' -> PDtorQual
 failed-partial-special-ids.cpp:64:22-64:23  type  'T' -> T@failed-partial-special-ids.cpp:63:16 in=PDtorLateTmpl@failed-partial-special-ids.cpp:64:8
 failed-partial-special-ids.cpp:64:44-64:45  type  'T' -> T@failed-partial-special-ids.cpp:63:16 in=PDtorLateTmpl@failed-partial-special-ids.cpp:64:8
 failed-partial-special-ids.cpp:64:51-64:52  type  'M' -> (dependent) tilde=failed-partial-special-ids.cpp:64:50 in=PDtorLateTmpl@failed-partial-special-ids.cpp:64:8
-failed-partial-special-ids.cpp:64:51-64:52  type  'M' -> DtorTmplHolder::M<int>::~M@failed-partial-special-ids.cpp:15:26 key=partial:PDtorLateTmpl@failed-partial-special-ids.cpp:64:8<X, void>
+failed-partial-special-ids.cpp:64:51-64:52  type  'M' -> DtorTmplHolder::M@failed-partial-special-ids.cpp:15:26 key=partial:PDtorLateTmpl@failed-partial-special-ids.cpp:64:8<X, void>
 failed-partial-special-ids.cpp:64:25-64:31  template  'void_t' -> void_t@failed-partial-special-ids.cpp:9:26 in=PDtorLateTmpl@failed-partial-special-ids.cpp:64:8
 failed-partial-special-ids.cpp:64:8-64:21  spec-target  'PDtorLateTmpl' -> PDtorLateTmpl@failed-partial-special-ids.cpp:62:40 in=PDtorLateTmpl@failed-partial-special-ids.cpp:64:8
 failed-partial-special-ids.cpp:71:16-71:17  type  'T' -> T@failed-partial-special-ids.cpp:70:16 in=POpPlus@failed-partial-special-ids.cpp:71:8

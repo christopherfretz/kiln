@@ -3189,7 +3189,16 @@ impl Parser<'_, '_> {
             self.tag_link = link;
             self.tag_mark = qmark;
             self.parse_class_template_id_tag(
-                ds, keyword, t, qual, nloc, kw_loc, &attrs, tag_amark, ctx,
+                ds,
+                keyword,
+                t,
+                qual,
+                nloc,
+                kw_loc,
+                &attrs,
+                tag_amark,
+                decls_before as u32,
+                ctx,
             );
             return;
         }
@@ -3208,7 +3217,16 @@ impl Parser<'_, '_> {
             self.tag_link = link;
             self.tag_mark = qmark;
             self.parse_class_template_id_tag(
-                ds, keyword, t, None, nloc, kw_loc, &attrs, tag_amark, ctx,
+                ds,
+                keyword,
+                t,
+                None,
+                nloc,
+                kw_loc,
+                &attrs,
+                tag_amark,
+                decls_before as u32,
+                ctx,
             );
             return;
         }
@@ -3362,7 +3380,7 @@ impl Parser<'_, '_> {
             if let Some(q) = qmark
                 && use_ != TagUse::Friend
             {
-                self.s.ast.written_refs.claim(q, d);
+                self.s.claim_written_names(Some(q), Some(d));
             }
         }
         self.s.end_declarator_ref();
@@ -3405,6 +3423,9 @@ impl Parser<'_, '_> {
                 tag_amark_end,
                 kiln_ast::clause_extents::AttrTarget::Decl(d),
             );
+        }
+        if !matches!(use_, TagUse::Reference | TagUse::Friend) {
+            self.s.claim_written_proto_params(decls_before as u32, Some(d));
         }
         if use_ == TagUse::Definition && self.s.tag_body_skipped(d) {
             self.skip_redefined_tag_body(ds, keyword, kw_loc);
@@ -3593,6 +3614,7 @@ impl Parser<'_, '_> {
         kw_loc: Loc,
         attrs: &[AttrId],
         tag_amark: u32,
+        tag_proto_decls: u32,
         ctx: DeclaratorContext,
     ) {
         let qualifier = qual.map(|q| q.ctx);
@@ -3669,7 +3691,7 @@ impl Parser<'_, '_> {
                 self.s.ast.written_refs.set_declared(id, owner);
             }
             if let (Some(q), Some(d), RefRole::SpecTarget) = (qmark, named, role) {
-                self.s.ast.written_refs.claim(q, d);
+                self.s.claim_written_names(Some(q), Some(d));
             }
         }
         // Each written occurrence has its own extent, including a
@@ -3696,6 +3718,9 @@ impl Parser<'_, '_> {
                     kiln_ast::clause_extents::AttrTarget::Decl(d),
                 );
                 self.s.act_on_tag_attrs(d, &attrs, use_, explicit_inst);
+            }
+            if !matches!(use_, TagUse::Reference | TagUse::Friend) {
+                self.s.claim_written_proto_params(tag_proto_decls, named);
             }
             if use_ == TagUse::Definition {
                 match rec {
@@ -5253,6 +5278,9 @@ impl Parser<'_, '_> {
             // The point of declaration: before the default argument
             // ([basic.scope.pdecl]/1).
             self.s.act_on_prototype_param(&mut p);
+            if !fn_decl && let Some(decl) = p.decl {
+                self.s.note_written_proto_param(decl);
+            }
             if let Some(decl) = p.decl
                 && self.s.ast.clause_extents.is_on()
             {
@@ -6185,6 +6213,9 @@ impl Parser<'_, '_> {
             self.prohibit_free_standing_lead_attrs(&mut ds, ctx);
             self.bump();
             decls.extend(self.s.act_on_decl_spec_only(&ds));
+            if let (Some(m), Some(&d)) = (wmark, decls.first()) {
+                self.s.claim_written_proto_params(m.decls, Some(d));
+            }
             self.s.end_delayed_access_to(level, ds.tag);
             let group = Self::ext_group(&ds, &decls);
             self.ext_finish(&group, begin);
@@ -6311,7 +6342,8 @@ impl Parser<'_, '_> {
                 // An explicit instantiation of a function or variable
                 // declares nothing: its names are enclosed by the context
                 // around it, whose scope the declarator-id's qualifier
-                // entered (spec/ast.md §18.3).
+                // entered (spec/ast.md §18.3). Prototype parameters inside it
+                // stay unowned (§18.3.2).
                 let ctx = self.s.context();
                 self.s.ast.written_refs.claim(m, ctx);
             }

@@ -557,6 +557,15 @@ impl Sema<'_, '_> {
         if let Some(p) = self.current_instantiation(tmpl, ty) {
             return Some((p, n));
         }
+        // [temp.alias]/2, [temp.dep.type]/1: an alias template specialization
+        // naming the current instantiation (`SelfT<T>::A`) nests as that
+        // class itself, as `typedef E<T> Self; Self::A` does.
+        if self.kind_of(tmpl) == DeclKind::TypeAliasTemplate
+            && !self.templ.entering_context
+            && let Some(p) = self.nns_current_instantiation(ty)
+        {
+            return Some((self.ast.definition(p).unwrap_or(p), n));
+        }
         if let Some(p) = self.entered_partial_by_converted_args(tmpl, ty, loc) {
             return Some((p, n));
         }

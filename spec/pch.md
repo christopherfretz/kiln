@@ -128,7 +128,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 264)
+u32 FORMAT_VERSION                      little-endian (now 265)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -276,6 +276,10 @@ Version 264 (WP-4658) carries a complete withholding decision in each
 alias memo that proved it. A restored alias can reuse that proof at a
 cache hit (spec/ast.md §18.14.1).
 
+Version 265 (WP-4702) carries `WrittenRefsSection::proto_param_owners`,
+linking each function-prototype `ParmVar` to its canonical non-`ParmVar`
+text-owning declaration (spec/ast.md §18.3.2), validated on restore.
+
 ### SCHEMA_HASH and SHAPE_HASH
 
 `Snap::SCHEMA_HASH` is a compile-time constant per type (spec/snap.md
@@ -394,7 +398,7 @@ same state agree (`tests/pch_snapshot.rs` `identity_components`;
 | attribute parameter indices | `1` since WP-4550 | the flag state of normalized parameter indices in stored attributes (spec/ast.md §20.1), including when the producer lacks a commit ID |
 | written-reference dependent lookup | `type member` since WP-4626 | the classification of deferred member lookup through dependent type qualifiers in stored written-reference patterns (spec/ast.md §18.9.1), including when the producer lacks a commit ID |
 | written-reference rejected substitutions | `2` since WP-4530 | occurrence misses and caller key accounts for failed partial matches and function deductions (spec/ast.md §18.9.3) |
-| written-reference attempt evidence | `1` since WP-4670 | failed partial specialization match keys, their failure points and caller delegations (spec/ast.md §18.14.12) |
+| written-reference attempt evidence | `2` since WP-4670 (`1` added failed partial matches) | failed partial specialization match, alias, and default-argument keys, their failure points, `Skip` divergence checks, and caller delegations (spec/ast.md §18.14.12) |
 | block using-directive lookup | `1` since WP-4655, present in C++ | the lexical-namespace lookup policy for block-scope using-directives and their written-reference routes (spec/sema.md §3 and spec/ast.md §18.16.4) |
 | kiln build | `kiln <version> <commit>` | the build that wrote it |
 | working directory | the current directory; not compared when the prefix does not depend on it (below) | relative paths: the header, `-I`, `__FILE__` |
@@ -404,6 +408,7 @@ same state agree (`tests/pch_snapshot.rs` `identity_components`;
 | partial specialization argument ranges | `1` since WP-4646, present for C++ | the partial's template-id bound used to choose source locations during substitution in every recording mode (spec/ast.md §18.14.3) |
 | written-reference member alias keys | `2` since WP-4657, for C++ | member alias keys include dependent type-id bindings already resolved by the enclosing instantiation (spec/ast.md §18.14.1) |
 | dependent alias coverage marks | `2` since WP-4658, present in C++ (`1` added alias marks) | settled dependent alias substitutions have keys. Bound rows of expansions without a key carry the Alias mark (spec/ast.md §18.14.1, §18.14.8) |
+| destructor written types | `1` since WP-4668, present in C++ | explicit destructor calls record `ColdExprData::dtor_written_type` and companion written destructor `type` rows when written references are enabled (spec/ast.md §5.11, §18.4) |
 | target | the triple and the resolved target features | `--target`, `-march`, `-mcpu`, `-m<feature>`, `-target-feature` |
 | include search path | the resolved search list (each directory with its characteristic: `-v`'s text does not tell `-I` from `-isystem`) and the `--embed-dir` list; equal text is the fast path, other text is compared by the prefix's lookups (below) | `-I`, `-iquote`, `-isystem`, `-idirafter`, `-cxx-isystem`, `--sysroot`, `-isysroot`, `--gcc-toolchain`, `--gcc-install-dir`, the GCC installation found, `-stdlib`, `--llvm-dir`, `-resource-dir`, `-nostdinc*` |
 | -D/-U list | `-D`/`-U` in order | the command-line macros |

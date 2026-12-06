@@ -2128,21 +2128,26 @@ Nttp<n1::A, 0> argument;
 /// default add no keys.
 #[test]
 fn concrete_default_args_keep_distinct_adl_keys() {
-    use kiln_ast::written_refs::{RootTag, SpecUnkeyedKind, SubstKind};
+    use kiln_ast::written_refs::{RootTag, SpecUnkeyedKind, SubstKind, SubstOutcome};
 
     let src = include_str!("../../../tests/conformance/written_refs/subst-concrete-defaults.cpp");
-    let (ast, _, dump) = parse_written_refs_keys_parity_with_misses(
+    let (ast, _, dump) = parse_written_refs_keys_parity_with_distinct_misses(
         "subst-concrete-defaults.cpp",
         src,
         &["spec-miss  31:30 spec=HasValue@34:34"],
+        &[],
     );
     let refs = &ast.written_refs;
     let keys: Vec<_> = refs.subst_keys().filter(|(_, k)| k.kind == SubstKind::DefaultArg).collect();
-    assert_eq!(keys.len(), 6, "{dump}");
+    assert_eq!(keys.len(), 7, "{dump}");
     for (id, key) in keys {
         assert_eq!(key.unaccounted(), Some(0), "{dump}");
-        assert_eq!(refs.subst_root(id).len(), 1, "{dump}");
-        assert_eq!(refs.subst_root(id)[0].tag, RootTag::Args, "{dump}");
+        if key.outcome == SubstOutcome::Failed {
+            assert!(refs.subst_root(id).is_empty(), "{dump}");
+        } else {
+            assert_eq!(refs.subst_root(id).len(), 1, "{dump}");
+            assert_eq!(refs.subst_root(id)[0].tag, RootTag::Args, "{dump}");
+        }
     }
     for (tmpl, arg, ns) in [
         ("DD", "n1::A", "n1"),
@@ -2166,11 +2171,14 @@ fn concrete_default_args_keep_distinct_adl_keys() {
         "converted default: {dump}"
     );
     assert!(
-        !dump
-            .lines()
-            .any(|line| line.starts_with("keys  key=default:Value@")
-                && line.contains("<NonConstant>")),
-        "conversion failure: {dump}"
+        dump.lines().any(|line| line.starts_with("keys  key=default:Value@")
+            && line.contains("<NonConstant>#1 rows=1 unaccounted=0 failed")),
+        "conversion failure commits failed key: {dump}"
+    );
+    assert!(
+        dump.lines().any(|line| line.starts_with("keys  key=default:Value@")
+            && line.contains("<NonConstant>#1 fail=sema_expr_not_cce")),
+        "conversion failure records fail reason: {dump}"
     );
     assert!(refs.specs().all(|(_, row)| !row.was_unkeyed(SpecUnkeyedKind::DefaultArg)), "{dump}");
 }
@@ -2314,8 +2322,8 @@ fn rejected_substitutions_preserve_lookup_misses() {
 
     let src =
         include_str!("../../../tests/conformance/written_refs/failed-substitution-lookups.cpp");
-    let unkeyed = ["call::K", "qualifier::Q", "qualifier::M"];
-    let uncovered = ["call::pick", "qualifier::pick", "qualifier::member", "indirect::K"];
+    let unkeyed = ["call::K", "qualifier::Q", "qualifier::M", "indirect::K"];
+    let uncovered = ["call::pick", "qualifier::pick", "qualifier::member"];
     for clang_compat in [19, 22] {
         for proof in [false, true] {
             for keys in [false, true] {
@@ -2376,10 +2384,9 @@ fn rejected_substitutions_preserve_lookup_misses() {
                         if proof {
                             assert!(failed.is_none(), "{dump}");
                         } else {
-                            let account = if owner == "indirect::K" { 2 } else { 0 };
                             assert!(
                                 failed.is_some_and(|line| {
-                                    line.ends_with(&format!(" unaccounted={account} failed"))
+                                    line.ends_with(" unaccounted=0 failed")
                                 }),
                                 "{dump}"
                             );
@@ -2395,6 +2402,93 @@ fn rejected_substitutions_preserve_lookup_misses() {
                 }
             }
         }
+    }
+}
+
+#[test]
+fn failed_alias_and_default_arg_keys_through_the_api() {
+    use kiln_ast::written_refs::{FailReason, REF_UNRESOLVED, SubstFail, SubstKind, SubstOutcome};
+
+    let src = r"
+template<bool B, class T = void> struct enable_if {};
+template<class T> struct enable_if<true, T> { using type = T; };
+template<bool B, class T = void> using En = typename enable_if<B, T>::type;
+struct Empty { static constexpr bool ok = false; using first = int; };
+template<class T, class = void> struct ByAlias { static constexpr int v = 0; };
+template<class T> struct ByAlias<T, En<T::ok>> { static constexpr int v = 1; };
+template<class T, class U = typename T::missing> struct W { using type = U; };
+template<class T, class = void> struct ByDefault { static constexpr int v = 0; };
+template<class T> struct ByDefault<T, decltype((W<T>*)nullptr)> { static constexpr int v = 1; };
+template<class T> using AfterFail = decltype(sizeof(typename T::first) + sizeof(typename T::missing) + sizeof(typename T::after));
+template<class T> concept HasAfter = requires { typename AfterFail<T>; };
+static_assert(ByAlias<Empty>::v == 0);
+static_assert(ByDefault<Empty>::v == 0);
+static_assert(!HasAfter<Empty>);
+";
+    for compat in [19, 22] {
+        with_keys_in_compat(src, compat, |ast, sm| {
+            let refs = &ast.written_refs;
+            assert!(refs.spec_misses().is_empty());
+
+            // Failed alias `En<false, void>` is linked as child of `ByAlias<Empty, void>`.
+            let mut saw_en = false;
+            let mut saw_by_alias = false;
+            let mut saw_w = false;
+            let mut saw_by_default = false;
+            let mut saw_after_fail = false;
+            for (id, key) in refs.subst_keys() {
+                assert_eq!(key.unaccounted(), Some(0), "key {id:?} ({:?})", key.kind);
+                let line = line_col(sm, ast.decls.get(key.template).loc()).0;
+                match (key.kind, key.outcome, line) {
+                    (SubstKind::Alias, SubstOutcome::Failed, 4) => {
+                        saw_en = true;
+                        let [row] = refs.subst_rows(id) else { panic!("one unresolved row") };
+                        assert_ne!(row.flags & REF_UNRESOLVED, 0);
+                        let fail = refs.subst_fail(id).unwrap();
+                        assert_eq!(fail.entry, Some(row.entry));
+                        assert_eq!(fail.child, SubstFail::NO_CHILD);
+                    }
+                    (SubstKind::PartialMatch, SubstOutcome::Failed, 7) => {
+                        saw_by_alias = true;
+                        let fail = refs.subst_fail(id).unwrap();
+                        assert_eq!(fail.reason, FailReason::CHILD);
+                        assert_eq!(fail.entry, None);
+                        assert_ne!(fail.child, SubstFail::NO_CHILD);
+                        let child = refs.subst_delegations(id)[usize::from(fail.child)];
+                        assert_eq!(child.kind, SubstKind::Alias);
+                        assert!(refs.is_delegation_linked(ast, child));
+                    }
+                    (SubstKind::DefaultArg, SubstOutcome::Failed, 8) => {
+                        saw_w = true;
+                        let [row] = refs.subst_rows(id) else { panic!("one unresolved row") };
+                        assert_ne!(row.flags & REF_UNRESOLVED, 0);
+                        assert_eq!(row.naming_class, Some(decl_at(ast, sm, (5, 8))));
+                        let fail = refs.subst_fail(id).unwrap();
+                        assert_eq!(fail.entry, Some(row.entry));
+                        assert_eq!(fail.child, SubstFail::NO_CHILD);
+                    }
+                    (SubstKind::PartialMatch, SubstOutcome::Failed, 10) => {
+                        saw_by_default = true;
+                        let fail = refs.subst_fail(id).unwrap();
+                        assert_eq!(fail.reason, FailReason::CHILD);
+                        assert_ne!(fail.child, SubstFail::NO_CHILD);
+                        let child = refs.subst_delegations(id)[usize::from(fail.child)];
+                        assert_eq!(child.kind, SubstKind::DefaultArg);
+                        assert!(refs.is_delegation_linked(ast, child));
+                    }
+                    (SubstKind::Alias, SubstOutcome::Failed, 11) => {
+                        saw_after_fail = true;
+                        assert_eq!(refs.subst_rows(id).len(), 2);
+                        assert_eq!(refs.subst_after_failure(id).len(), 1);
+                    }
+                    _ => {}
+                }
+            }
+            assert!(
+                saw_en && saw_by_alias && saw_w && saw_by_default && saw_after_fail,
+                "missing expected failed keys: en={saw_en} by_alias={saw_by_alias} w={saw_w} by_default={saw_by_default} after={saw_after_fail}"
+            );
+        });
     }
 }
 
@@ -11280,33 +11374,19 @@ static_assert(v_mac<n::S, (void *)0, (void *)0> == 2);
         "wp4432_wp4433.cpp",
         src,
         &["spec-miss  21:51 spec=WAliasFalse@21:66", "spec-miss  6:67 spec=WAliasFalse@21:66"],
-        &["spec-miss  6:67 spec=WAliasFalse@21:66"],
+        &[],
     );
     let wr = &ast.written_refs;
 
-    // 10 matching PartialMatch keys (9 test partials + `EI<false, void>`)
-    // + 2 Alias keys (`EI_t<true, void>` and `EI_t2<true, void>`).
+    // 10 matching PartialMatch keys + 1 failed attempt (`WAliasFalse`)
+    // + 3 Alias keys (`EI_t<true, void>`, `EI_t2<true, void>`, and failed `EI_t<false, void>`).
     let partial_keys: Vec<_> =
         wr.subst_keys().filter(|(_, k)| k.kind == SubstKind::PartialMatch).collect();
     let alias_keys: Vec<_> = wr.subst_keys().filter(|(_, k)| k.kind == SubstKind::Alias).collect();
     assert_eq!(partial_keys.len(), 11, "expected 10 matches and one failed attempt\n{dump}");
-    assert_eq!(alias_keys.len(), 2, "expected 2 Alias keys (EI_t and EI_t2)\n{dump}");
+    assert_eq!(alias_keys.len(), 3, "expected 3 Alias keys (2 succeeded, 1 failed)\n{dump}");
 
     for (kid, k) in wr.subst_keys() {
-        if k.outcome == SubstOutcome::Failed {
-            assert_eq!(line_col(&sm, ast.decls.get(k.template).loc()).0, 21);
-            assert_eq!(k.unaccounted(), Some(2));
-            assert_eq!(wr.subst_misses(kid), 1);
-            let unlinked: Vec<_> = wr
-                .subst_delegations(kid)
-                .iter()
-                .copied()
-                .filter(|&edge| !wr.is_delegation_linked(&ast, edge))
-                .collect();
-            let [edge] = unlinked[..] else { panic!("one unlinked alias edge") };
-            assert_eq!(edge.kind, SubstKind::Alias);
-            continue;
-        }
         assert_eq!(
             k.unaccounted(),
             Some(0),
@@ -11322,12 +11402,22 @@ static_assert(v_mac<n::S, (void *)0, (void *)0> == 2);
         }
     }
 
-    // Pin the Alias keys: `EI_t` resolves `EI<true, void>::type` (1 row, Type root);
+    // Pin the Alias keys: `EI_t` resolves `EI<true, void>::type` (1 row, Type root)
+    // and fails for `EI<false, void>` (1 unresolved row, empty root);
     // `EI_t2` delegates to `EI_t` (0 rows, Type root, linked non-trivial delegation).
     let mut saw_ei_t = false;
+    let mut saw_ei_t_failed = false;
     let mut saw_ei_t2 = false;
     for &(kid, k) in &alias_keys {
         let tpl_line = line_col(&sm, ast.decls.get(k.template).loc()).0;
+        if k.outcome == SubstOutcome::Failed {
+            assert_eq!(tpl_line, 6, "failed alias is EI_t on line 6\n{dump}");
+            saw_ei_t_failed = true;
+            assert!(wr.subst_root(kid).is_empty(), "failed alias root is empty\n{dump}");
+            let [row] = wr.subst_rows(kid) else { panic!("one unresolved row\n{dump}") };
+            assert!(row.entity.is_none());
+            continue;
+        }
         let root = wr.subst_root(kid);
         assert_eq!(root.len(), 1, "alias key root len\n{dump}");
         assert_eq!(root[0].tag, RootTag::Type, "alias key root tag\n{dump}");
@@ -11355,7 +11445,10 @@ static_assert(v_mac<n::S, (void *)0, (void *)0> == 2);
             other => panic!("unexpected alias key template line {other}\n{dump}"),
         }
     }
-    assert!(saw_ei_t && saw_ei_t2, "expected both EI_t and EI_t2 alias keys\n{dump}");
+    assert!(
+        saw_ei_t && saw_ei_t_failed && saw_ei_t2,
+        "expected EI_t, failed EI_t, and EI_t2 alias keys\n{dump}"
+    );
 
     // Pin every `T::X` occurrence across all alias and macro NTTP partial specs.
     let mut keyed_counts: std::collections::BTreeMap<u32, usize> =
@@ -11367,10 +11460,17 @@ static_assert(v_mac<n::S, (void *)0, (void *)0> == 2);
         }
         let line = line_col(&sm, r.range.lo).0;
         if line == 6 {
-            // `typename EI<B, T>::type` inside `EI_t` is keyed under `SubstKind::Alias`.
+            // `typename EI<B, T>::type` inside `EI_t` is keyed under `SubstKind::Alias`
+            // (resolved for `<true, void>` and unresolved/failed for `<false, void>`).
             let rows: Vec<_> = wr.subst_rows_of(id).collect();
-            assert_eq!(rows.len(), 1, "line 6 EI::type row\n{dump}");
-            assert_eq!(wr.subst_key(rows[0].0).kind, SubstKind::Alias);
+            assert_eq!(rows.len(), 2, "line 6 EI::type rows\n{dump}");
+            assert!(rows.iter().all(|&(kid, _)| wr.subst_key(kid).kind == SubstKind::Alias));
+            assert!(rows.iter().any(|&(kid, row)| {
+                wr.subst_key(kid).outcome == SubstOutcome::Substituted && row.entity.is_some()
+            }));
+            assert!(rows.iter().any(|&(kid, row)| {
+                wr.subst_key(kid).outcome == SubstOutcome::Failed && row.entity.is_none()
+            }));
             continue;
         }
         let rows: Vec<_> = wr.subst_rows_of(id).collect();
@@ -12221,5 +12321,977 @@ fn local_extern_var_same_block_chain_and_written_refs() {
             dumps.push(dump);
         }
         assert_eq!(dumps[0], dumps[1], "{name}: dump differed between keys off and keys on");
+    }
+}
+
+/// WP-4668: explicit destructor calls record `ExprArena::dtor_written_type`
+/// (gated by `has_written_exprs || records_written_refs`) and a companion
+/// `RefRole::Type` written-reference entry with alias/typedef entity,
+/// using-shadow `found`, qualifier/routes, `tilde`, and matching lookup mark.
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "end-to-end gate + written-refs checks for all dtor forms"
+)]
+fn destructor_written_types_and_gate() {
+    use kiln_ast::decl::DeclKind;
+    use kiln_ast::expr::ExprKind;
+    use kiln_ast::types::TypeView;
+    use kiln_ast::written_refs::{REF_MEMBER, RefLookup};
+    use kiln_lex::Std;
+
+    const SRC: &str = "\
+struct Impl {
+  using self_type = Impl;
+  ~Impl() {}
+};
+template <typename T>
+struct Expected {
+  using error_type = Impl;
+  Impl *get();
+  ~Expected() { get()->~error_type(); }
+};
+namespace detail {
+struct Box { ~Box() {} };
+using BoxAlias = Box;
+using ShadowAlias = Box;
+using IntAlias = int;
+template <int N> struct X { ~X() {} };
+template <int N> using XAlias = X<N>;
+template <class T> struct Wrap { ~Wrap() {} };
+template <class T> using WrapAlias = Wrap<T>;
+} // namespace detail
+using detail::IntAlias;
+using detail::ShadowAlias;
+constexpr int four() { return 4; }
+struct SelfDtor {
+  ~SelfDtor() {}
+  void kill() { SelfDtor::~SelfDtor(); }
+};
+template <typename T> void dep_param(T *p) { p->~T(); }
+void run(Impl *ip, detail::Box *bp, detail::X<4> *xp, detail::Wrap<int> *wp, int *ip2, Expected<int> *ep) {
+  using namespace detail;
+  Impl iv;
+  ip->~Impl();
+  ip->~self_type();
+  bp->~BoxAlias();
+  xp->~X<four()>();
+  xp->~XAlias<4>();
+  wp->~WrapAlias<int>();
+  iv.~decltype(iv)();
+  ip2->~IntAlias();
+  dep_param(ip);
+  dep_param(ip2);
+  ep->~Expected();
+}
+void shadows(detail::Box *bp, int *ip2) {
+  bp->~ShadowAlias();
+  ip2->~IntAlias();
+}
+";
+
+    let parse = |written_refs: bool| {
+        let sm = SourceManager::new();
+        let file = sm.add_virtual("dtor.cpp", SRC.to_owned()).expect("location space");
+        let interner = Arc::new(Interner::new());
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let opts = ParseOptions {
+            std: Std::Cxx20,
+            written_refs,
+            written_ref_marks: written_refs,
+            ..ParseOptions::default()
+        };
+        let tu = parse_tu(
+            &sm,
+            &interner,
+            file,
+            &engine,
+            Target::for_arch(Arch::X86_64),
+            &opts,
+            ConstexprLimits::default(),
+        );
+        assert_eq!(engine.error_count(), 0);
+        drop(engine);
+        (tu, sm, interner, file)
+    };
+
+    // Flags OFF: `ColdExprData::dtor_written_type` only stores types with
+    // written expressions (`~X<four()>()`, `~decltype(iv)()`), while
+    // `CXXPseudoDestructorExpr` returns its resolved destroyed type via the
+    // accessor without cold storage.
+    let (tu_off, sm_off, _, _) = parse(false);
+    let ast_off = &tu_off.ast;
+    let dtor_member_exprs =
+        |ast: &kiln_ast::Ast, sm: &SourceManager| -> Vec<(u32, kiln_ast::ExprId)> {
+            let mut out = Vec::new();
+            for i in 1..=ast.exprs.len() {
+                let e = kiln_ast::ExprId::new(i as u32);
+                let n = ast.exprs.get(e);
+                if n.kind() == ExprKind::MemberExpr
+                    && ast.decls.get(ast.exprs.decl(e)).kind() == DeclKind::CXXDestructor
+                {
+                    out.push((line_col(sm, n.loc()).0, e));
+                }
+            }
+            out
+        };
+    let off_members = dtor_member_exprs(ast_off, &sm_off);
+    let off_at = |line: u32| -> Vec<Option<kiln_ast::QualType>> {
+        off_members
+            .iter()
+            .filter(|&&(l, _)| l == line)
+            .map(|&(_, e)| ast_off.exprs.dtor_written_type(e))
+            .collect()
+    };
+    // `get()->~error_type()` (line 9): pattern + Expected<int> instantiation are both None with flags off.
+    assert_eq!(off_at(9), vec![None, None], "flags-off Expected::~Expected has no cold dtor type");
+    // `ip->~Impl()` (line 32), `bp->~BoxAlias()` (line 34), `wp->~WrapAlias<int>()` (line 37): None with flags off.
+    assert_eq!(off_at(32), vec![None]);
+    assert_eq!(off_at(34), vec![None]);
+    assert_eq!(off_at(37), vec![None]);
+    // `xp->~X<four()>()` (line 35), `xp->~XAlias<4>()` (line 36, NTTP literal), and `iv.~decltype(iv)()` (line 38): Some with flags off.
+    assert!(off_at(35).iter().all(Option::is_some), "written-expr template-id stays recorded");
+    assert!(off_at(36).iter().all(Option::is_some), "NTTP alias template-id stays recorded");
+    assert!(off_at(38).iter().all(Option::is_some), "decltype stays recorded");
+    // Pseudo-destructors (`p->~T()` line 26, `ip2->~IntAlias()` line 36): Some via accessor.
+    let mut pseudo_count = 0usize;
+    for i in 1..=ast_off.exprs.len() {
+        let e = kiln_ast::ExprId::new(i as u32);
+        if ast_off.exprs.get(e).kind() == ExprKind::CXXPseudoDestructorExpr {
+            assert!(ast_off.exprs.dtor_written_type(e).is_some());
+            pseudo_count += 1;
+        }
+    }
+    assert!(pseudo_count >= 3, "expected pseudo-destructors, got {pseudo_count}");
+
+    // Flags ON: every destructor MemberExpr has `dtor_written_type`, including
+    // both the pattern and instantiated `Expected<int>::~Expected()`, and
+    // `WrittenRefs` has both the tilde Member/Expr row and the companion Type row.
+    let (tu_on, sm_on, _, file_on) = parse(true);
+    let ast = &tu_on.ast;
+    let on_members = dtor_member_exprs(ast, &sm_on);
+    let expected_dtors: Vec<_> = on_members.iter().copied().filter(|&(l, _)| l == 9).collect();
+    assert_eq!(expected_dtors.len(), 2, "pattern and Expected<int> instantiation");
+    let mut typedef_decls = Vec::new();
+    for &(_, e) in &expected_dtors {
+        let qt = ast.exprs.dtor_written_type(e).expect("dtor_written_type on Expected::~Expected");
+        match ast.types.view(qt.ty()) {
+            TypeView::Typedef { decl, .. } => {
+                assert_eq!(ast.decls.get(decl).kind(), DeclKind::TypeAlias);
+                typedef_decls.push(decl);
+            }
+            other => panic!("expected Typedef(error_type), got {other:?}"),
+        }
+    }
+    assert_ne!(
+        typedef_decls[0], typedef_decls[1],
+        "pattern and Expected<int> instantiation carry distinct error_type alias decls"
+    );
+
+    // Check `WrittenRefs` rows for `get()->~error_type()` (line 9), `SelfDtor::~SelfDtor()` (line 24),
+    // `ip->~self_type()` (line 31), `bp->~BoxAlias()` (line 32), `bp->~ShadowAlias()` (line 42).
+    let refs = &ast.written_refs;
+    let dump = refs.dump(ast, &sm_on, Some(file_on));
+    let only_at_line = |line: u32, role: RefRole| {
+        let rows: Vec<_> = refs
+            .iter()
+            .filter(|(_, r)| line_col(&sm_on, r.range.lo).0 == line && r.role == role)
+            .map(|(id, r)| (id, *r))
+            .collect();
+        assert_eq!(rows.len(), 1, "expected one {role:?} row on line {line}:\n{dump}");
+        rows[0]
+    };
+
+    // Line 9: `get()->~error_type()` has both Member (Impl::~Impl) and Type (Expected::error_type) with matching tilde and mark.
+    let (expected_mem_id, expected_mem) = only_at_line(9, RefRole::Member);
+    let (expected_ty_id, expected_ty) = only_at_line(9, RefRole::Type);
+    assert_eq!(ast.decls.get(expected_mem.entity.unwrap()).kind(), DeclKind::CXXDestructor);
+    assert_eq!(ast.decls.get(expected_ty.entity.unwrap()).kind(), DeclKind::TypeAlias);
+    assert_eq!(refs.tilde(expected_mem_id), refs.tilde(expected_ty_id));
+    assert!(refs.tilde(expected_ty_id).is_some());
+    assert_eq!(refs.mark_of(expected_mem_id), refs.mark_of(expected_ty_id));
+    assert_eq!(expected_ty.how, RefLookup::Unqualified);
+
+    // Line 26: `SelfDtor::~SelfDtor()` (implicit `this` qualified-id) has Expr + Type.
+    let (self_dtor_expr_id, _) = only_at_line(26, RefRole::Expr);
+    let (self_dtor_ty_id, self_dtor_ty) = only_at_line(26, RefRole::Type);
+    assert_eq!(refs.tilde(self_dtor_expr_id), refs.tilde(self_dtor_ty_id));
+    assert_eq!(self_dtor_ty.how, RefLookup::Injected);
+
+    // Line 33: `ip->~self_type()` found in object's class (`REF_MEMBER`, `how=Member`, no udir).
+    let (self_alias_id, self_alias) = only_at_line(33, RefRole::Type);
+    assert_eq!(self_alias.flags & REF_MEMBER, REF_MEMBER);
+    assert_eq!(self_alias.how, RefLookup::Member);
+    assert!(refs.using_directive(self_alias_id).is_none());
+
+    // Line 34: `bp->~BoxAlias()` found via `using namespace detail;`.
+    let (box_alias_id, box_alias) = only_at_line(34, RefRole::Type);
+    assert_eq!(box_alias.how, RefLookup::Unqualified);
+    assert!(refs.using_directive(box_alias_id).is_some());
+    assert!(!refs.routes(box_alias_id).is_empty());
+
+    // Line 37: `wp->~WrapAlias<int>()` has `dtor_written_type` with flags on.
+    assert!(on_members.iter().any(|&(l, e)| l == 37 && ast.exprs.dtor_written_type(e).is_some()));
+
+    // Line 45: `bp->~ShadowAlias()` carries `found = UsingShadow`.
+    let (_, shadow_alias) = only_at_line(45, RefRole::Type);
+    assert!(shadow_alias.found.is_some_and(|f| ast.decls.get(f).kind() == DeclKind::UsingShadow));
+
+    // Line 46: `ip2->~IntAlias()` (scalar pseudo-destructor) also carries `found = UsingShadow`.
+    let (_, int_alias) = only_at_line(46, RefRole::Type);
+    assert!(int_alias.found.is_some_and(|f| ast.decls.get(f).kind() == DeclKind::UsingShadow));
+}
+
+/// WP-4702: every function-prototype `ParmVar` receives an explicit canonical
+/// non-`ParmVar` text-owning declaration via `WrittenRefs::prototype_param_owner`
+/// (and `text_owner`), covering all prototype shapes at both compat 19 and 22,
+/// and allocating nothing when `written_refs` is off.
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "covers all 12 prototype-parameter shapes at compat 19 & 22"
+)]
+fn prototype_param_text_owner_all_shapes() {
+    use kiln_ast::decl::DeclKind;
+    use kiln_ast::written_refs::{RefRole, RouteKind};
+    use kiln_lex::Std;
+
+    let src = r"
+namespace legacy {
+struct Num {};
+struct Tag {};
+struct Arg {};
+struct Ret {};
+constexpr int operator*(Num) { return 5; }
+template<class T> T value();
+
+// 1. Default template argument with dependent operator in nested prototype.
+template<class T, typename Pred = bool (*)(const decltype(*value<T>()) &)>
+bool has() { return true; }
+
+// 2. Function-template default template arg AND function-parameter default.
+template<class T, class Pred = bool (*)(const T &)>
+bool has_default(Pred = static_cast<bool (*)(const T &)>(nullptr)) { return true; }
+
+struct LateHost {
+  template<class T, class Pred = bool (*)(const T &)>
+  bool member_has(Pred = static_cast<bool (*)(const T &)>(nullptr));
+};
+
+// 3. Alias targets (non-template and alias template).
+using PlainAlias = bool (*)(const Num &);
+template<class T>
+using PredAlias = bool (*)(const decltype(*value<T>()) &);
+
+// 4. Template-parameter types (function template and class template).
+template<class T, bool (*P)(const decltype(*value<T>()) &)>
+void tmpl_param_fn() {}
+template<void (*P)(const Num &)>
+struct TmplParamStruct {};
+
+// 5. Callback field in a class template.
+template<class R, class... Params>
+struct FnRef {
+  R (*callback)(long, Params...);
+};
+
+// 6. Nested callback types inside function parameters (named, unnamed, block-scope).
+template<class T>
+void sort_named(T *, T *, int (*cmp)(const T *, const T *));
+template<class T>
+void sort_unnamed(T *, T *, int (*)(const T *, const T *));
+void outer_block() {
+  void local_sort(int (*cmp)(const Num *, const Num *));
+}
+
+// 7. Class-template partial-specialization patterns.
+template<class T>
+struct Traits;
+template<class R, class... A>
+struct Traits<R (*)(A...)> {};
+template<class T, class Sig>
+struct OpTraits;
+template<class T, class R>
+struct OpTraits<T, R (*)(const decltype(*value<T>()) &)> {};
+
+// 8. Doubly-nested prototypes (void (*(*)(Num))(Tag)) in alias & field.
+using DoubleAlias = void (*(*)(const Num &))(const Tag &);
+struct DoubleHost {
+  void (*(*double_field)(const Num &))(const Tag &);
+};
+
+// 9-12. Function type nested as a template argument: Fn<R(Arg&)>.
+template<class Sig>
+struct Fn {};
+struct Holder {
+  Fn<Ret(Arg &)> member_handler;
+  Fn<void(Fn<int(Arg &)>)> nested_member_handler;
+};
+Fn<Ret(Arg &)> ns_handler;
+Fn<void(Fn<int(Arg &)>)> nested_ns_handler;
+void param_handler_named(Fn<Ret(Arg &)> handler);
+void param_handler_unnamed(Fn<Ret(Arg &)>);
+void param_nested_handler(Fn<void(Fn<int(Arg &)>)> handler);
+
+// 13. Non-template class head attributes (alignas after class-key and GNU aligned before).
+struct alignas(sizeof(void (*)(Num))) AL {};
+struct __attribute__((aligned(sizeof(void (*)(Num))))) AL2 {};
+
+// 14. Explicit function instantiation (declares nothing -> prototype params unowned).
+template<class F>
+void hi(F) {}
+template void hi<void (*)(Tag)>(void (*)(Tag));
+struct ExplHost {
+  template<class F>
+  void member_hi(F) {}
+};
+template void ExplHost::member_hi<void (*)(Tag)>(void (*)(Tag));
+} // namespace legacy
+";
+
+    for clang_compat in [19, 22] {
+        // Flags-off check: zero prototype-owner entries and no written_refs mem_row.
+        {
+            let sm = SourceManager::new();
+            let file = sm.add_virtual("wp4702_off.cpp", src.to_owned()).expect("file");
+            let interner = Arc::new(Interner::new());
+            let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+            let opts = ParseOptions {
+                std: Std::Cxx20,
+                clang_compat,
+                written_refs: false,
+                ..ParseOptions::default()
+            };
+            let tu = parse_tu(
+                &sm,
+                &interner,
+                file,
+                &engine,
+                Target::for_arch(Arch::X86_64),
+                &opts,
+                ConstexprLimits::default(),
+            );
+            assert_eq!(engine.error_count(), 0, "compat={clang_compat} off: unexpected errors");
+            assert!(tu.ast.written_refs.prototype_param_owners().is_empty());
+            assert!(tu.ast.written_refs.mem_row().is_none());
+        }
+
+        let sm = SourceManager::new();
+        let file = sm.add_virtual("wp4702_shapes.cpp", src.to_owned()).expect("file");
+        let interner = Arc::new(Interner::new());
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let opts = ParseOptions {
+            std: Std::Cxx20,
+            clang_compat,
+            written_refs: true,
+            ..ParseOptions::default()
+        };
+        let tu = parse_tu(
+            &sm,
+            &interner,
+            file,
+            &engine,
+            Target::for_arch(Arch::X86_64),
+            &opts,
+            ConstexprLimits::default(),
+        );
+        assert_eq!(engine.error_count(), 0, "compat={clang_compat}: unexpected errors");
+        let ast = &tu.ast;
+        let refs = &ast.written_refs;
+        let dump = refs.dump(ast, &sm, Some(file));
+
+        // Global invariants on the entire table.
+        let pairs = refs.prototype_param_owners();
+        assert!(!pairs.is_empty(), "compat={clang_compat}: expected prototype param owners");
+        assert!(
+            pairs.windows(2).all(|w| w[0].0 < w[1].0),
+            "compat={clang_compat}: prototype_param_owners not strictly sorted"
+        );
+        for &(param, owner) in pairs {
+            assert_eq!(
+                ast.decls.get(param).kind(),
+                DeclKind::ParmVar,
+                "compat={clang_compat}: key {param:?} is not ParmVar"
+            );
+            assert!(
+                kiln_ast::written_refs::WrittenRefs::is_valid_prototype_param_owner_kind(
+                    ast.decls.get(owner).kind()
+                ),
+                "compat={clang_compat}: prototype param {param:?} pointed to invalid owner {owner:?} ({:?})",
+                ast.decls.get(owner).kind()
+            );
+            assert_eq!(refs.prototype_param_owner(param), Some(owner));
+            assert_eq!(refs.text_owner(param), owner);
+        }
+
+        let find_decl = |name: &str, kind: DeclKind| -> kiln_ast::DeclId {
+            let sym = interner.intern(name);
+            ast.decls
+                .ids()
+                .find(|&d| {
+                    let n = ast.decls.get(d);
+                    n.kind() == kind && n.name().as_ident() == Some(sym)
+                })
+                .unwrap_or_else(|| panic!("compat={clang_compat}: missing {kind:?} '{name}'"))
+        };
+        let find_partial = |template_name: &str| -> kiln_ast::DeclId {
+            let tmpl = find_decl(template_name, DeclKind::ClassTemplate);
+            let &idx = ast.templates.partials_of(tmpl).first().unwrap_or_else(|| {
+                panic!("compat={clang_compat}: missing partial spec '{template_name}'")
+            });
+            ast.templates.partial(idx).expect("partial info").partial
+        };
+
+        // Helper: collect text owners of all rows matching `role` and `text` on lines matching `needle`.
+        let owners_on_line = |line_needle: &str,
+                              role: RefRole,
+                              text: &str|
+         -> Vec<kiln_ast::DeclId> {
+            let line_no =
+                src.lines().enumerate().find(|(_, l)| l.contains(line_needle)).map_or_else(
+                    || panic!("missing source line containing '{line_needle}'"),
+                    |(i, _)| i as u32 + 1,
+                );
+            let mut out = Vec::new();
+            for (_, r) in refs.iter() {
+                if r.role == role
+                    && line_col(&sm, r.range.lo).0 == line_no
+                    && sm.span_text(r.range) == Some(text)
+                {
+                    let enc = r.enclosing.expect("row has enclosing");
+                    assert_eq!(
+                        ast.decls.get(enc).kind(),
+                        DeclKind::ParmVar,
+                        "compat={clang_compat}: expected prototype ParmVar enclosing on '{line_needle}' for '{text}'\n{dump}"
+                    );
+                    let owner = refs.prototype_param_owner(enc).unwrap_or_else(|| {
+                        panic!(
+                            "compat={clang_compat}: missing prototype_param_owner on '{line_needle}' for '{text}' ({enc:?})\n{dump}"
+                        )
+                    });
+                    assert_eq!(refs.text_owner(enc), owner);
+                    out.push(owner);
+                }
+            }
+            assert!(
+                !out.is_empty(),
+                "compat={clang_compat}: no {role:?} '{text}' row found on '{line_needle}'\n{dump}"
+            );
+            out
+        };
+
+        // 1. Exact repro: `has()` default template arg dependent `*` operator.
+        let legacy_ns = find_decl("legacy", DeclKind::Namespace);
+        let has_fn = find_decl("has", DeclKind::Function);
+        let has_line = src
+            .lines()
+            .enumerate()
+            .find(|(_, l)| l.contains("typename Pred = bool (*)(const decltype(*value<T>()) &)"))
+            .map(|(i, _)| i as u32 + 1)
+            .unwrap();
+        let (op_id, op_row) = refs
+            .iter()
+            .find(|(_, r)| {
+                r.role == RefRole::Operator
+                    && line_col(&sm, r.range.lo).0 == has_line
+                    && sm.span_text(r.range) == Some("*")
+            })
+            .unwrap_or_else(|| panic!("compat={clang_compat}: missing '*' row in has()\n{dump}"));
+        let op_star = ast
+            .decls
+            .ids()
+            .find(|&d| {
+                let n = ast.decls.get(d);
+                n.kind() == DeclKind::Function
+                    && n.name().as_operator() == Some(kiln_ast::names::OverloadedOperator::Star)
+            })
+            .expect("legacy::operator*");
+        let (_, op_route_set) = refs
+            .pattern_ord_routes_iter()
+            .find(|&((id, cand), _)| id == op_id && cand == ast.first(op_star))
+            .unwrap_or_else(|| {
+                panic!("compat={clang_compat}: missing pattern ordinary route for '*'\n{dump}")
+            });
+        assert_eq!(
+            refs.route_state_of(Some(op_route_set)),
+            kiln_ast::written_refs::RouteState::Complete,
+            "compat={clang_compat}: '*' route set must be complete"
+        );
+        assert!(
+            refs.routes_of(op_route_set)
+                .iter()
+                .any(|rt| matches!(rt.kind, RouteKind::Ordinary { .. })),
+            "compat={clang_compat}: '*' must carry an Ordinary route"
+        );
+        let op_enc = op_row.enclosing.expect("'*' has enclosing");
+        assert_eq!(ast.decls.get(op_enc).kind(), DeclKind::ParmVar);
+        assert_eq!(ast.decls.get(op_enc).ctx(), Some(legacy_ns));
+        assert_eq!(refs.prototype_param_owner(op_enc), Some(has_fn));
+        assert_eq!(refs.text_owner(op_enc), has_fn);
+
+        // 2. Function-template default template arg AND function-parameter default (inline + late).
+        let has_default_fn = find_decl("has_default", DeclKind::Function);
+        assert_eq!(
+            owners_on_line(
+                "template<class T, class Pred = bool (*)(const T &)>",
+                RefRole::Type,
+                "T"
+            ),
+            vec![has_default_fn]
+        );
+        assert_eq!(
+            owners_on_line("bool has_default(Pred =", RefRole::Type, "T"),
+            vec![has_default_fn]
+        );
+        let member_has_fn = find_decl("member_has", DeclKind::CXXMethod);
+        assert_eq!(
+            owners_on_line("bool member_has(Pred =", RefRole::Type, "T"),
+            vec![member_has_fn]
+        );
+
+        // 3. Alias targets (non-template and template).
+        let plain_alias = find_decl("PlainAlias", DeclKind::TypeAlias);
+        assert_eq!(owners_on_line("using PlainAlias =", RefRole::Type, "Num"), vec![plain_alias]);
+        let pred_alias = find_decl("PredAlias", DeclKind::TypeAlias);
+        assert_eq!(owners_on_line("using PredAlias =", RefRole::Operator, "*"), vec![pred_alias]);
+
+        // 4. Template-parameter types (function template and class template).
+        let tmpl_param_fn = find_decl("tmpl_param_fn", DeclKind::Function);
+        assert_eq!(
+            owners_on_line("template<class T, bool (*P)(", RefRole::Operator, "*"),
+            vec![tmpl_param_fn]
+        );
+        let tmpl_param_struct = find_decl("TmplParamStruct", DeclKind::CXXRecord);
+        assert_eq!(
+            owners_on_line("template<void (*P)(const Num &)>", RefRole::Type, "Num"),
+            vec![tmpl_param_struct]
+        );
+
+        // 5. Callback field in a class template.
+        let callback_field = find_decl("callback", DeclKind::Field);
+        assert_eq!(
+            owners_on_line("R (*callback)(long, Params...);", RefRole::Type, "Params"),
+            vec![callback_field]
+        );
+        // Both prototype params (`long` and `Params...`) must point to `callback_field`.
+        let cb_proto_count = pairs.iter().filter(|&&(_, o)| o == callback_field).count();
+        assert_eq!(cb_proto_count, 2, "compat={clang_compat}: expected 2 proto params on callback");
+
+        // 6. Nested callback types inside function parameters (named, unnamed, block-scope).
+        let sort_named_fn = find_decl("sort_named", DeclKind::Function);
+        let sort_named_line = src
+            .lines()
+            .enumerate()
+            .find(|(_, l)| l.contains("void sort_named("))
+            .map(|(i, _)| i as u32 + 1)
+            .unwrap();
+        let sort_named_t_rows: Vec<_> = refs
+            .iter()
+            .filter(|(_, r)| {
+                r.role == RefRole::Type
+                    && line_col(&sm, r.range.lo).0 == sort_named_line
+                    && sm.span_text(r.range) == Some("T")
+            })
+            .collect();
+        assert_eq!(sort_named_t_rows.len(), 4, "compat={clang_compat}: 2 real + 2 proto T rows");
+        // First two `T *` are real parameters of `sort_named` (ctx == sort_named, no proto link).
+        for (_, r) in &sort_named_t_rows[..2] {
+            let enc = r.enclosing.unwrap();
+            assert_eq!(ast.decls.get(enc).kind(), DeclKind::ParmVar);
+            assert_eq!(ast.decls.get(enc).ctx(), Some(sort_named_fn));
+            assert_eq!(refs.prototype_param_owner(enc), None);
+        }
+        // Last two `const T *` are prototype parameters inside `cmp` (linked to `sort_named`).
+        for (_, r) in &sort_named_t_rows[2..] {
+            let enc = r.enclosing.unwrap();
+            assert_eq!(ast.decls.get(enc).kind(), DeclKind::ParmVar);
+            assert_eq!(ast.decls.get(enc).ctx(), Some(legacy_ns));
+            assert_eq!(refs.prototype_param_owner(enc), Some(sort_named_fn));
+        }
+        // Real outer parameter `cmp` is NOT a prototype param; its ctx is `sort_named`.
+        let cmp_param = ast
+            .decls
+            .ids()
+            .find(|&d| {
+                let n = ast.decls.get(d);
+                n.kind() == DeclKind::ParmVar
+                    && n.name().as_ident() == Some(interner.intern("cmp"))
+                    && n.ctx() == Some(sort_named_fn)
+            })
+            .expect("cmp param of sort_named");
+        assert_eq!(refs.prototype_param_owner(cmp_param), None);
+
+        let sort_unnamed_fn = find_decl("sort_unnamed", DeclKind::Function);
+        assert_eq!(
+            pairs.iter().filter(|&&(_, o)| o == sort_unnamed_fn).count(),
+            2,
+            "compat={clang_compat}: expected 2 proto params on sort_unnamed"
+        );
+        let local_sort_fn = find_decl("local_sort", DeclKind::Function);
+        assert_eq!(
+            owners_on_line("void local_sort(", RefRole::Type, "Num"),
+            vec![local_sort_fn, local_sort_fn]
+        );
+
+        // 7. Class-template partial-specialization patterns.
+        let traits_partial = find_partial("Traits");
+        assert_eq!(
+            owners_on_line("struct Traits<R (*)(A...)>", RefRole::Type, "A"),
+            vec![traits_partial]
+        );
+        let op_traits_partial = find_partial("OpTraits");
+        assert_eq!(
+            owners_on_line("struct OpTraits<T, R (*)(", RefRole::Operator, "*"),
+            vec![op_traits_partial]
+        );
+
+        // 8. Doubly-nested prototypes (`void (*(*)(Num))(Tag)`).
+        let double_alias = find_decl("DoubleAlias", DeclKind::TypeAlias);
+        assert_eq!(owners_on_line("using DoubleAlias =", RefRole::Type, "Num"), vec![double_alias]);
+        assert_eq!(owners_on_line("using DoubleAlias =", RefRole::Type, "Tag"), vec![double_alias]);
+        let double_field = find_decl("double_field", DeclKind::Field);
+        assert_eq!(
+            owners_on_line("void (*(*double_field)", RefRole::Type, "Num"),
+            vec![double_field]
+        );
+        assert_eq!(
+            owners_on_line("void (*(*double_field)", RefRole::Type, "Tag"),
+            vec![double_field]
+        );
+
+        // 9-12. Function type nested as a template argument (`Fn<R(Arg&)>` + nested `Fn<void(Fn<int(Arg&)>)>`).
+        let member_handler = find_decl("member_handler", DeclKind::Field);
+        assert_eq!(
+            owners_on_line("Fn<Ret(Arg &)> member_handler;", RefRole::Type, "Arg"),
+            vec![member_handler]
+        );
+        let nested_member_handler = find_decl("nested_member_handler", DeclKind::Field);
+        assert_eq!(
+            owners_on_line("Fn<void(Fn<int(Arg &)>)> nested_member_handler;", RefRole::Type, "Arg"),
+            vec![nested_member_handler]
+        );
+        assert_eq!(
+            pairs.iter().filter(|&&(_, o)| o == nested_member_handler).count(),
+            2,
+            "compat={clang_compat}: expected 2 proto params (outer + inner) on nested_member_handler"
+        );
+        let ns_handler = find_decl("ns_handler", DeclKind::Var);
+        assert_eq!(
+            owners_on_line("Fn<Ret(Arg &)> ns_handler;", RefRole::Type, "Arg"),
+            vec![ns_handler]
+        );
+        let nested_ns_handler = find_decl("nested_ns_handler", DeclKind::Var);
+        assert_eq!(
+            owners_on_line("Fn<void(Fn<int(Arg &)>)> nested_ns_handler;", RefRole::Type, "Arg"),
+            vec![nested_ns_handler]
+        );
+        assert_eq!(
+            pairs.iter().filter(|&&(_, o)| o == nested_ns_handler).count(),
+            2,
+            "compat={clang_compat}: expected 2 proto params (outer + inner) on nested_ns_handler"
+        );
+        let param_handler_named = find_decl("param_handler_named", DeclKind::Function);
+        assert_eq!(
+            owners_on_line("void param_handler_named(", RefRole::Type, "Arg"),
+            vec![param_handler_named]
+        );
+        let param_handler_unnamed = find_decl("param_handler_unnamed", DeclKind::Function);
+        assert_eq!(
+            owners_on_line("void param_handler_unnamed(", RefRole::Type, "Arg"),
+            vec![param_handler_unnamed]
+        );
+        let param_nested_handler = find_decl("param_nested_handler", DeclKind::Function);
+        assert_eq!(
+            owners_on_line("void param_nested_handler(", RefRole::Type, "Arg"),
+            vec![param_nested_handler]
+        );
+        assert_eq!(
+            pairs.iter().filter(|&&(_, o)| o == param_nested_handler).count(),
+            2,
+            "compat={clang_compat}: expected 2 proto params (outer + inner) on param_nested_handler"
+        );
+
+        // 13. Non-template class head attributes claim their prototype params for the class.
+        let al_cls = find_decl("AL", DeclKind::CXXRecord);
+        assert_eq!(
+            owners_on_line("struct alignas(sizeof(void (*)(Num))) AL {};", RefRole::Type, "Num"),
+            vec![al_cls]
+        );
+        let gnu_aligned_cls = find_decl("AL2", DeclKind::CXXRecord);
+        assert_eq!(
+            owners_on_line(
+                "struct __attribute__((aligned(sizeof(void (*)(Num))))) AL2 {};",
+                RefRole::Type,
+                "Num"
+            ),
+            vec![gnu_aligned_cls]
+        );
+
+        // 14. Explicit function instantiations (namespace-scope and out-of-line member)
+        // declare nothing: their prototype parameters stay unowned (`None`), never
+        // publishing a Namespace, TranslationUnit, or qualifier CXXRecord as owner.
+        for line_needle in [
+            "template void hi<void (*)(Tag)>(void (*)(Tag));",
+            "template void ExplHost::member_hi<void (*)(Tag)>(void (*)(Tag));",
+        ] {
+            let line_no =
+                src.lines().enumerate().find(|(_, l)| l.contains(line_needle)).map_or_else(
+                    || panic!("missing source line '{line_needle}'"),
+                    |(i, _)| i as u32 + 1,
+                );
+            let mut found_unowned = 0usize;
+            for (_, r) in refs.iter() {
+                if r.role == RefRole::Type
+                    && line_col(&sm, r.range.lo).0 == line_no
+                    && sm.span_text(r.range) == Some("Tag")
+                {
+                    let enc = r.enclosing.expect("Tag row has enclosing");
+                    assert_eq!(
+                        ast.decls.get(enc).kind(),
+                        DeclKind::ParmVar,
+                        "compat={clang_compat}: expected prototype ParmVar enclosing on '{line_needle}'\n{dump}"
+                    );
+                    assert_eq!(
+                        refs.prototype_param_owner(enc),
+                        None,
+                        "compat={clang_compat}: explicit instantiation prototype param must be unowned on '{line_needle}'\n{dump}"
+                    );
+                    assert_eq!(refs.text_owner(enc), enc);
+                    found_unowned += 1;
+                }
+            }
+            assert_eq!(
+                found_unowned, 2,
+                "compat={clang_compat}: expected 2 unowned prototype Tag rows on '{line_needle}'\n{dump}"
+            );
+        }
+    }
+}
+
+/// WP-4711 + WP-4715: base-qualified destructor calls reached through a
+/// derived object (`p->Base::~Base()`, `p->B::~B()`, `p->B::~Base()`,
+/// `p->Base::~B()`) preserve `ExprArena::dtor_written_type` across the
+/// derived-to-base object conversion (non-template, template pattern, and
+/// template instantiation), and current-instantiation prefix destructor calls
+/// (`p->E::A::~A()`, `p->E<T>::A::~A()`) record both `dtor_written_type` and
+/// the prefix-qualified companion `Type` row.
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "flags-off + flags-on checks for base-qualified and CI-prefix dtors"
+)]
+fn destructor_written_types_base_qualified_and_ci_prefix() {
+    use kiln_ast::decl::DeclKind;
+    use kiln_ast::expr::ExprKind;
+    use kiln_ast::types::TypeView;
+    use kiln_ast::written_refs::{QualLink, RefLookup};
+    use kiln_lex::Std;
+
+    const SRC: &str = "\
+struct Other { ~Other() {} };
+struct Impl { ~Impl() {} };
+struct Base { ~Base() {} };
+struct Derived : Base { ~Derived() {} };
+using B = Base;
+void non_tmpl(Derived *p) {
+  p->Base::~Base();
+  p->B::~B();
+  p->B::~Base();
+  p->Base::~B();
+}
+template <class T>
+void tmpl(Derived *p) {
+  p->Base::~Base();
+  p->B::~B();
+  p->B::~Base();
+  p->Base::~B();
+}
+template <class T>
+struct E {
+  using A = Impl;
+  void f(Impl *p) {
+    using A = Other;
+    p->E::A::~A();
+    p->E<T>::A::~A();
+  }
+};
+void use(Derived *d, Impl *p) {
+  non_tmpl(d);
+  tmpl<int>(d);
+  E<int> e;
+  e.f(p);
+}
+";
+
+    let parse = |written_refs: bool| {
+        let sm = SourceManager::new();
+        let file = sm.add_virtual("dtor_base.cpp", SRC.to_owned()).expect("location space");
+        let interner = Arc::new(Interner::new());
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let opts = ParseOptions {
+            std: Std::Cxx20,
+            written_refs,
+            written_ref_marks: written_refs,
+            ..ParseOptions::default()
+        };
+        let tu = parse_tu(
+            &sm,
+            &interner,
+            file,
+            &engine,
+            Target::for_arch(Arch::X86_64),
+            &opts,
+            ConstexprLimits::default(),
+        );
+        assert_eq!(engine.error_count(), 0);
+        drop(engine);
+        (tu, sm, file)
+    };
+
+    let dtor_members = |ast: &kiln_ast::Ast, sm: &SourceManager| -> Vec<(u32, kiln_ast::ExprId)> {
+        let mut out = Vec::new();
+        for i in 1..=ast.exprs.len() {
+            let e = kiln_ast::ExprId::new(i as u32);
+            let n = ast.exprs.get(e);
+            if n.kind() == ExprKind::MemberExpr
+                && ast.decls.get(ast.exprs.decl(e)).kind() == DeclKind::CXXDestructor
+            {
+                out.push((line_col(sm, n.loc()).0, e));
+            }
+        }
+        out
+    };
+
+    // Flags OFF: none of these have written expressions, so all are `None`.
+    let (tu_off, sm_off, _) = parse(false);
+    let off = dtor_members(&tu_off.ast, &sm_off);
+    for &(line, expect_count) in
+        &[(7, 1), (8, 1), (9, 1), (10, 1), (14, 2), (15, 2), (16, 2), (17, 2), (24, 2), (25, 2)]
+    {
+        let got: Vec<_> = off
+            .iter()
+            .filter(|&&(l, _)| l == line)
+            .map(|&(_, e)| tu_off.ast.exprs.dtor_written_type(e))
+            .collect();
+        // `member_call_object` rebuilds a new MemberExpr on derived-to-base
+        // cast, leaving the pre-cast expr in the arena alongside the cast one.
+        assert!(got.len() >= expect_count, "line {line}: expected >= {expect_count} exprs");
+        assert!(got.iter().all(Option::is_none), "line {line}: flags-off must be None");
+    }
+
+    // Flags ON: every CXXMemberCallExpr's callee MemberExpr carries the
+    // exact written destroyed type (both non-template and pattern+instantiation).
+    let (tu_on, sm_on, file_on) = parse(true);
+    let ast = &tu_on.ast;
+    let call_callees = |line: u32| -> Vec<kiln_ast::ExprId> {
+        let mut out = Vec::new();
+        for i in 1..=ast.exprs.len() {
+            let e = kiln_ast::ExprId::new(i as u32);
+            if ast.exprs.get(e).kind() == ExprKind::CXXMemberCallExpr {
+                let callee = ast.exprs.callee(e);
+                let cn = ast.exprs.get(callee);
+                if cn.kind() == ExprKind::MemberExpr
+                    && ast.decls.get(ast.exprs.decl(callee)).kind() == DeclKind::CXXDestructor
+                    && line_col(&sm_on, cn.loc()).0 == line
+                {
+                    out.push(callee);
+                }
+            }
+        }
+        out
+    };
+
+    // Lines 7, 9 (non_tmpl) and 14, 16 (tmpl): `~Base()` -> Record(Base).
+    for &(line, count) in &[(7, 1), (9, 1), (14, 2), (16, 2)] {
+        let callees = call_callees(line);
+        assert_eq!(callees.len(), count, "line {line}: expected {count} destructor call callees");
+        for callee in callees {
+            let qt = ast
+                .exprs
+                .dtor_written_type(callee)
+                .unwrap_or_else(|| panic!("line {line}: missing dtor_written_type on callee"));
+            assert!(
+                matches!(ast.types.view(qt.ty()), TypeView::Record(_)),
+                "line {line}: expected Record(Base), got {:?}",
+                ast.types.view(qt.ty())
+            );
+        }
+    }
+
+    // Lines 8, 10 (non_tmpl) and 15, 17 (tmpl): `~B()` -> Typedef(B).
+    for &(line, count) in &[(8, 1), (10, 1), (15, 2), (17, 2)] {
+        let callees = call_callees(line);
+        assert_eq!(callees.len(), count, "line {line}: expected {count} destructor call callees");
+        for callee in callees {
+            let qt = ast
+                .exprs
+                .dtor_written_type(callee)
+                .unwrap_or_else(|| panic!("line {line}: missing dtor_written_type on callee"));
+            assert!(
+                matches!(ast.types.view(qt.ty()), TypeView::Typedef { decl, .. } if ast.decls.get(decl).kind() == DeclKind::TypeAlias),
+                "line {line}: expected Typedef(B), got {:?}",
+                ast.types.view(qt.ty())
+            );
+        }
+    }
+
+    // Lines 24 (`p->E::A::~A()`) and 25 (`p->E<T>::A::~A()`): pattern + E<int>
+    // instantiation both carry distinct `E::A` / `E<int>::A` alias decls.
+    for line in [24u32, 25] {
+        let callees = call_callees(line);
+        assert_eq!(callees.len(), 2, "line {line}: pattern + E<int> instantiation");
+        let decls: Vec<_> = callees
+            .iter()
+            .map(|&c| {
+                let qt = ast.exprs.dtor_written_type(c).expect("dtor_written_type on CI prefix");
+                match ast.types.view(qt.ty()) {
+                    TypeView::Typedef { decl, .. } => {
+                        assert_eq!(ast.decls.get(decl).kind(), DeclKind::TypeAlias);
+                        decl
+                    }
+                    other => panic!("line {line}: expected Typedef(E::A), got {other:?}"),
+                }
+            })
+            .collect();
+        assert_ne!(decls[0], decls[1], "line {line}: pattern and E<int> alias decls differ");
+    }
+
+    // Check companion written-ref rows on lines 24 and 25 (`q=<E>`, matching tilde & mark).
+    let refs = &ast.written_refs;
+    let dump = refs.dump(ast, &sm_on, Some(file_on));
+    for line in [24u32, 25] {
+        let mems: Vec<_> = refs
+            .iter()
+            .filter(|(_, r)| line_col(&sm_on, r.range.lo).0 == line && r.role == RefRole::Member)
+            .collect();
+        let tys: Vec<_> = refs
+            .iter()
+            .filter(|(id, r)| {
+                line_col(&sm_on, r.range.lo).0 == line
+                    && r.role == RefRole::Type
+                    && refs.tilde(*id).is_some()
+            })
+            .collect();
+        assert_eq!(mems.len(), 1, "line {line} member row:\n{dump}");
+        assert_eq!(tys.len(), 1, "line {line} tilde type row:\n{dump}");
+        let (mem_id, mem) = mems[0];
+        let (ty_id, ty) = tys[0];
+        assert_eq!(ast.decls.get(mem.entity.unwrap()).kind(), DeclKind::CXXDestructor);
+        assert_eq!(ast.decls.get(ty.entity.unwrap()).kind(), DeclKind::TypeAlias);
+        assert_eq!(refs.tilde(mem_id), refs.tilde(ty_id));
+        assert_eq!(refs.mark_of(mem_id), refs.mark_of(ty_id));
+        assert_eq!(ty.how, RefLookup::Qualified);
+        let QualLink::Entry(prefix_id) = ty.qualifier.link() else {
+            panic!("line {line}: expected Entry qualifier pointing to E:\n{dump}");
+        };
+        let prefix_ent = refs.get(prefix_id).entity.unwrap();
+        assert!(
+            matches!(
+                ast.decls.get(prefix_ent).kind(),
+                DeclKind::CXXRecord | DeclKind::ClassTemplate
+            ),
+            "line {line}: prefix qualifier should name E, got {:?}",
+            ast.decls.get(prefix_ent).kind()
+        );
     }
 }

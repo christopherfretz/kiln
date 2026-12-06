@@ -939,7 +939,10 @@ impl Substituter<'_, '_, '_> {
                         return Err(SubstFail);
                     };
                     let cls = self.find_instantiated_decl(cls, loc)?;
-                    let ty = self.sema.tag_type(cls);
+                    let ty = match ex(self).dtor_written_type(e) {
+                        Some(wt) => self.subst_dtor_written_type(wt, cls, loc)?,
+                        None => self.sema.tag_type(cls),
+                    };
                     let qualified = ex(self).decl_ref_extra(e).and_then(|x| x.qualifier).is_some();
                     let op = self.sema.ast.templates.member_op_loc.get(e).copied().unwrap_or(loc);
                     self.note_deferred_this(None, this_at);
@@ -990,7 +993,7 @@ impl Substituter<'_, '_, '_> {
             ExprKind::CXXPseudoDestructorExpr => {
                 let r = self.pseudo_destructor_expr(e, loc);
                 if r.is_err() || r.is_ok_and(|x| self.sema.is_err_expr(x)) {
-                    self.poison_req_key();
+                    self.poison_req_only_key();
                 }
                 r
             }
@@ -1053,7 +1056,7 @@ impl Substituter<'_, '_, '_> {
                             );
                         }
                         if self.sema.ast.templates.expr_nns.get(e).is_some() {
-                            self.poison_req_key();
+                            self.poison_req_only_key();
                         }
                         return Err(err);
                     }
@@ -1152,7 +1155,7 @@ impl Substituter<'_, '_, '_> {
                                 false,
                             );
                         }
-                        self.poison_req_key();
+                        self.poison_req_only_key();
                         return Err(err);
                     }
                 };
@@ -2633,6 +2636,76 @@ impl Substituter<'_, '_, '_> {
         self.sema.recover_err(&[], loc)
     }
 
+    /// Substitutes `ColdExprData::dtor_written_type` on a pattern `MemberExpr`
+    /// naming a `CXXDestructor` (WP-4668). When `wt` carries written
+    /// expressions (present regardless of written-reference flags) it uses
+    /// normal type substitution; otherwise it maps member/local typedefs and
+    /// aliases without mutating `DeclFlags::USED` so flags-on and flags-off
+    /// declaration facts stay identical.
+    fn subst_dtor_written_type(
+        &mut self,
+        wt: QualType,
+        cls: DeclId,
+        loc: Loc,
+    ) -> SubstResult<QualType> {
+        use kiln_ast::types::{TemplateName, TypeView};
+        if self.sema.ast.types.has_written_exprs(wt) {
+            return self.ty(wt, loc);
+        }
+        let quals = wt.quals_bits();
+        let inner = match self.sema.ast.types.view(wt.ty()) {
+            TypeView::Typedef { decl, .. } => {
+                let ctx_is_record = self
+                    .sema
+                    .ast
+                    .decls
+                    .get(decl)
+                    .ctx()
+                    .is_some_and(|c| self.sema.kind_of(c) == DeclKind::CXXRecord);
+                if ctx_is_record
+                    || self.locals.contains_key(&decl)
+                    || self.failed_locals.contains(&decl)
+                {
+                    let d = self.find_instantiated_decl(decl, loc)?;
+                    if d != decl {
+                        let t = self.decl_type(d);
+                        return Ok(QualType::new(t.ty(), t.quals_bits() | quals));
+                    }
+                }
+                wt
+            }
+            TypeView::Record(_) | TypeView::InjectedClassName { .. } => self.sema.tag_type(cls),
+            TypeView::TemplateSpecialization { name, args, alias, .. } => {
+                if let TemplateName::Template(t) = self.sema.ast.types.template_name_view(name)
+                    && self
+                        .sema
+                        .ast
+                        .decls
+                        .get(t)
+                        .ctx()
+                        .is_some_and(|c| self.sema.kind_of(c) == DeclKind::CXXRecord)
+                {
+                    let d = self.find_instantiated_decl(t, loc)?;
+                    if d != t {
+                        let tn = self.sema.template_name_for(d);
+                        let underlying = self.sema.tag_type(cls);
+                        let t = self.sema.ast.types.template_specialization(
+                            tn,
+                            args,
+                            Some(underlying),
+                            alias,
+                        );
+                        return Ok(QualType::new(t.ty(), t.quals_bits() | quals));
+                    }
+                }
+                wt
+            }
+            _ if !self.sema.is_dependent_type(wt) => wt,
+            _ => self.sema.tag_type(cls),
+        };
+        Ok(QualType::new(inner.ty(), inner.quals_bits() | quals))
+    }
+
     /// Substitutes a `CXXPseudoDestructorExpr`; failures inside a requirement
     /// poison the key scope (fail-closed, WP-4254).
     fn pseudo_destructor_expr(&mut self, e: ExprId, loc: Loc) -> SubstResult<ExprId> {
@@ -2854,7 +2927,7 @@ impl Substituter<'_, '_, '_> {
                     );
                 }
                 if qual.is_some() {
-                    self.poison_req_key();
+                    self.poison_req_only_key();
                 }
                 return Err(err);
             }

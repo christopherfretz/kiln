@@ -565,6 +565,10 @@ impl Sema<'_, '_> {
         let name_flags = self.ast.types.template_name_flags(name);
         let dependent = (self.ast.types.arg_list_flags(conv.sugared) | name_flags)
             .intersects(TypeFlags::DEPENDENT_INSTANTIATION);
+        if !dependent && self.ensure_template_constraints(tmpl, conv.sugared, 3, loc).is_err() {
+            self.discard_resolved_nttp_exprs(written);
+            return Err(());
+        }
         let dependence = TypeFlags::DEPENDENT_INSTANTIATION | TypeFlags::UNEXPANDED_PACK;
         let dependent_args = self.ast.types.arg_list_flags(conv.canonical).intersects(dependence);
         // A dependent qualifier can denote another template after
@@ -579,6 +583,7 @@ impl Sema<'_, '_> {
             args: conv.canonical,
             extra: 0,
         });
+        let parent_owner = deleg.and_then(|_| self.written_key_owner());
         let parent = deleg.and_then(|d| {
             if dependent_args {
                 self.written_key_scope()
@@ -596,10 +601,6 @@ impl Sema<'_, '_> {
         // the cached result and its first run's lookup facts.
         let shadow =
             has_alias_key && dependent_args && self.key_scopes.completed_substitutions.is_some();
-        if !dependent && self.ensure_template_constraints(tmpl, conv.sugared, 3, loc).is_err() {
-            self.discard_resolved_nttp_exprs(written);
-            return Err(());
-        }
         let Some(pattern) = self.ast.template_info(tmpl).and_then(|i| i.pattern) else {
             return Err(());
         };
@@ -618,12 +619,10 @@ impl Sema<'_, '_> {
             && !shadow
             && let Some(&u) = self.inst.alias_cache.get(&key)
         {
-            let withheld_complete = self
-                .written_memos
-                .rhs
-                .get(&key)
-                .cloned()
-                .is_some_and(|facts| self.replay_alias_written_memo(&facts, tmpl));
+            let withheld_complete =
+                self.written_memos.rhs.get(&key).cloned().is_some_and(|facts| {
+                    self.replay_alias_written_memo_with_args(&facts, tmpl, Some(conv.canonical))
+                });
             if (has_alias_key || need_alias_key && !withheld_complete)
                 && let (Some(parent), Some(d)) = (parent, deleg)
             {
@@ -716,6 +715,12 @@ impl Sema<'_, '_> {
         };
         let checks = self.access_checks;
         let trapped = self.sfinae_errors();
+        let saved_first = if alias_key.is_some() && self.inst.stack.is_sfinae() {
+            self.save_outer_sfinae_first(trapped)
+        } else {
+            None
+        };
+        let attempt_mark = alias_key.and_then(|_| self.written_substitution_attempt_mark());
         let lambdas = self.ast.exprs.lambdas.len();
         // Dependent arguments (`AT<T>` in a template definition): the
         // aliased type is still a pattern, so a lambda in it gets a
@@ -740,13 +745,15 @@ impl Sema<'_, '_> {
             })
         };
         let r = substitute(self, &args);
+        let sfinae_trapped = self.sfinae_errors() > trapped;
         let cacheable = self.access_checks == checks
-            && self.sfinae_errors() == trapped
+            && !sfinae_trapped
             && self.ast.exprs.lambdas.len() == lambdas;
-        let mut withheld_complete = false;
-        if let Some(k) = alias_key {
+        if let Some(k) = alias_key
+            && self.key_scope_records(k)
+        {
             if let Ok(u) = r
-                && self.key_scope_records(k)
+                && !sfinae_trapped
             {
                 let root = if dependent_args {
                     // Replaying dependent arguments can substitute the same
@@ -767,28 +774,68 @@ impl Sema<'_, '_> {
                     })
                 };
                 if let Some(root) = root {
-                    self.replay_member_alias_type_rows(k, &pairs);
+                    self.replay_member_alias_type_rows(k, &pairs, false);
                     self.key_scope_set_root(k, &[kiln_ast::written_refs::RootSlot::ty(root)]);
                 } else {
                     self.key_scope_poison_missing_root(k);
                 }
+            } else if (r.is_err() || sfinae_trapped) && self.inst.stack.is_sfinae() {
+                self.replay_member_alias_type_rows(k, &pairs, true);
             }
-            (_, withheld_complete) = self.key_scope_close_with_omission(
-                k,
-                r.is_ok(),
-                kiln_ast::written_refs::SubstOutcome::Substituted,
-            );
         }
-        let facts = self.finish_alias_written_memo(memo, withheld_complete);
         self.templ.dependent_subst_frame = saved_dep;
         let availability_checked =
             self.inst.stack.frames.last().is_some_and(|f| f.availability_checked);
         self.pop_inst_frame();
+        let failed_reason = self.finish_nested_sfinae_reason(saved_first);
+        let mut withheld_complete = false;
+        if let Some(k) = alias_key {
+            let subst_failed = r.is_err() || sfinae_trapped;
+            let close = if subst_failed {
+                if self.inst.stack.is_sfinae() && !self.inst.fatal {
+                    crate::written_keys::CloseKind::Failed {
+                        reason: failed_reason,
+                        reached: &[],
+                        stable: self.ast.exprs.lambdas.len() == lambdas,
+                    }
+                } else {
+                    crate::written_keys::CloseKind::Aborted
+                }
+            } else {
+                crate::written_keys::CloseKind::Completed(
+                    kiln_ast::written_refs::SubstOutcome::Substituted,
+                )
+            };
+            let committed;
+            (committed, withheld_complete) = self.close_attempt_key_with_omission(k, close);
+            let covered_key = committed.or_else(|| {
+                (!subst_failed)
+                    .then(|| {
+                        deleg.and_then(|d| {
+                            self.ast.written_refs.subst_key_of(d.kind, d.template, d.args, d.extra)
+                        })
+                    })
+                    .flatten()
+            });
+            if let Some(key_id) = covered_key {
+                self.cover_attempt_occurrences_with_key(attempt_mark, key_id);
+                if subst_failed
+                    && let Some(d) = deleg
+                    && self.ast.written_refs.subst_key(key_id).outcome
+                        == kiln_ast::written_refs::SubstOutcome::Failed
+                {
+                    self.note_failed_child_delegation(parent_owner, d);
+                }
+            }
+        }
+        let facts = self.finish_alias_written_memo(memo, withheld_complete);
         let Ok(u) = r else {
             self.enable_if_alias_failure(tmpl, written.first().copied());
             return Err(());
         };
-        self.note_completed_alias_substitution(deleg, dependent_args);
+        if !sfinae_trapped {
+            self.note_completed_alias_substitution(deleg, dependent_args);
+        }
         // A substitution that checked access or availability depends on
         // the context of the use, so redo it on each use, as clang does. One whose
         // error a SFINAE context captured (a narrowing list element in a

@@ -2462,6 +2462,12 @@ impl Sema<'_, '_> {
         let written_at = self.templ.default_locs.get(&source).copied().unwrap_or(at);
         let mut default_key = None;
         let mut expected_key = None;
+        let mut default_deleg = None;
+        let mut parent_owner = None;
+        let mut trapped = 0;
+        let mut saved_first = None;
+        let mut attempt_mark = None;
+        let mut lambdas = 0;
         let a = if dependent {
             let so_far = self.ast.types.arg_list(prior);
             let owns_key = matches!(
@@ -2469,6 +2475,8 @@ impl Sema<'_, '_> {
                 DeclKind::ClassTemplate | DeclKind::VarTemplate | DeclKind::TypeAliasTemplate
             );
             let delegation = self.default_arg_delegation(tmpl, source, so_far, owns_key);
+            parent_owner = delegation.and_then(|_| self.written_key_owner());
+            default_deleg = delegation;
             let parent = delegation.and_then(|d| {
                 if self.default_arg_prior_is_dependent(d.args) {
                     self.written_key_scope()
@@ -2486,11 +2494,10 @@ impl Sema<'_, '_> {
             if let Some(d) = delegation {
                 let refs = &self.ast.written_refs;
                 let committed = refs.subst_key_of(d.kind, d.template, d.args, d.extra).is_some();
-                // A repeated completed substitution holds a Skip scope, so
-                // its ordinary rows are still recognized as keyed.
-                if (owns_key || !committed)
-                    && (committed || !refs.is_delegation_trivial(&self.ast, d))
-                {
+                // A repeated substitution holds a Skip scope so its rows stay
+                // keyed, its outcome is checked for divergence, and failed
+                // child defaults link to enclosing attempts.
+                if committed || !refs.is_delegation_trivial(&self.ast, d) {
                     default_key = self.key_scope_open_with_region(
                         d.kind, d.template, source, d.args, d.extra, None,
                     );
@@ -2499,6 +2506,12 @@ impl Sema<'_, '_> {
                     }
                 }
             }
+            trapped = self.sfinae_errors();
+            if default_key.is_some() && self.inst.stack.is_sfinae() {
+                saved_first = self.save_outer_sfinae_first(trapped);
+            }
+            attempt_mark = default_key.and_then(|_| self.written_substitution_attempt_mark());
+            lambdas = self.ast.exprs.lambdas.len();
             self.set_frame_args(so_far);
             let args = self.prior_levels(tmpl, depth, prior);
             // A declarator error names the parameter, at the default's
@@ -2560,16 +2573,39 @@ impl Sema<'_, '_> {
                     }
                     res
                 });
-                self.finish_default_arg_key(default_key, expected_key, r);
                 self.pop_inst_frame();
+                self.finish_default_arg_key(
+                    default_key,
+                    expected_key,
+                    default_deleg,
+                    parent_owner,
+                    r,
+                    trapped,
+                    saved_first,
+                    attempt_mark,
+                    lambdas,
+                    false,
+                );
                 return r;
-            }
-            if r.is_err() {
-                self.finish_default_arg_key(default_key, expected_key, r);
             }
             // Substituted: the instantiation frame ends here (clang
             // `SubstDefaultTemplateArgument`).
             self.pop_inst_frame();
+            if r.is_err() {
+                self.finish_default_arg_key(
+                    default_key,
+                    expected_key,
+                    default_deleg,
+                    parent_owner,
+                    r,
+                    trapped,
+                    saved_first,
+                    attempt_mark,
+                    lambdas,
+                    false,
+                );
+                return Err(());
+            }
             r?
         } else {
             def
@@ -2581,7 +2617,18 @@ impl Sema<'_, '_> {
         if let Some(r_angle) = checking
             && !self.push_inst_frame(FrameKind::DefaultArgChecking, p, tmpl, r_angle)
         {
-            self.finish_default_arg_key(default_key, expected_key, Err(()));
+            self.finish_default_arg_key(
+                default_key,
+                expected_key,
+                default_deleg,
+                parent_owner,
+                Err(()),
+                trapped,
+                saved_first,
+                attempt_mark,
+                lambdas,
+                true,
+            );
             return Err(());
         }
         if let Some(id) = default_key {
@@ -2596,10 +2643,21 @@ impl Sema<'_, '_> {
             self.nttp_resolve.capture.push(crate::templ::NttpCapture::for_expr(expr, inst_depth));
         }
         let r = self.check_template_arg(tmpl, depth, p, a, at, prior);
-        self.finish_default_arg_key(default_key, expected_key, r);
         if checking.is_some() {
             self.pop_inst_frame();
         }
+        self.finish_default_arg_key(
+            default_key,
+            expected_key,
+            default_deleg,
+            parent_owner,
+            r,
+            trapped,
+            saved_first,
+            attempt_mark,
+            lambdas,
+            false,
+        );
         if cap_expr.is_some()
             && let Some(cap) = self.nttp_resolve.capture.pop()
             && r.is_ok()
@@ -2668,22 +2726,73 @@ impl Sema<'_, '_> {
         })
     }
 
+    #[allow(clippy::too_many_arguments, reason = "closes default-argument key with attempt state")]
     fn finish_default_arg_key(
         &mut self,
         key: Option<crate::written_keys::KeyScopeId>,
         expected: Option<SubstDelegation>,
+        deleg: Option<SubstDelegation>,
+        parent: Option<crate::written_keys::KeyScopeId>,
         result: Result<TemplateArg, ()>,
+        trapped: u32,
+        saved_first: Option<kiln_diag::Diag>,
+        attempt_mark: Option<(usize, usize)>,
+        lambdas: usize,
+        aborted: bool,
     ) {
+        let sfinae_trapped = self.sfinae_errors() > trapped;
+        let failed_reason = self.finish_nested_sfinae_reason(saved_first);
+        let subst_failed = result.is_err() || sfinae_trapped;
         if let Some(key) = key {
             if let Ok(arg) = result
+                && !sfinae_trapped
+                && !aborted
                 && self.key_scope_records(key)
             {
                 let args = self.ast.types.arg_list(&[arg]);
                 self.key_scope_set_root(key, &[RootSlot::args(args)]);
             }
-            let _ = self.key_scope_close(key, result.is_ok());
+            let close = if aborted {
+                crate::written_keys::CloseKind::Aborted
+            } else if subst_failed {
+                if self.inst.stack.is_sfinae() && !self.inst.fatal {
+                    crate::written_keys::CloseKind::Failed {
+                        reason: failed_reason,
+                        reached: &[],
+                        stable: self.ast.exprs.lambdas.len() == lambdas,
+                    }
+                } else {
+                    crate::written_keys::CloseKind::Aborted
+                }
+            } else {
+                crate::written_keys::CloseKind::Completed(
+                    kiln_ast::written_refs::SubstOutcome::Substituted,
+                )
+            };
+            let committed = self.close_attempt_key(key, close);
+            let covered_key = committed.or_else(|| {
+                (!subst_failed && !aborted)
+                    .then(|| {
+                        deleg.and_then(|d| {
+                            self.ast.written_refs.subst_key_of(d.kind, d.template, d.args, d.extra)
+                        })
+                    })
+                    .flatten()
+            });
+            if let Some(key_id) = covered_key {
+                self.cover_attempt_occurrences_with_key(attempt_mark, key_id);
+                if subst_failed
+                    && !aborted
+                    && let Some(d) = deleg
+                    && self.ast.written_refs.subst_key(key_id).outcome
+                        == kiln_ast::written_refs::SubstOutcome::Failed
+                {
+                    self.note_failed_child_delegation(parent, d);
+                }
+            }
         }
-        if result.is_ok()
+        if !subst_failed
+            && !aborted
             && let Some(d) = expected
             && (!self.default_arg_prior_is_dependent(d.args)
                 || self

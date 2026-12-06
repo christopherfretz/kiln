@@ -578,7 +578,8 @@ fn compare_keys_dump(off: &str, on: &str) -> Result<(), String> {
             && !still_missing.contains(line)
         {
             if !on.lines().any(|l| {
-                keyed_row_covers_miss(l, at, owner) || keyed_partial_accounts_for_miss(l, at, owner)
+                keyed_row_covers_miss(on, l, at, owner)
+                    || keyed_partial_accounts_for_miss(l, at, owner)
             }) {
                 return Err(format!(
                     "miss disappeared without a matching keyed row or miss account: {line}"
@@ -595,25 +596,36 @@ fn compare_keys_dump(off: &str, on: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn keyed_row_covers_miss(line: &str, at: &str, owner: &str) -> bool {
+fn keyed_row_covers_miss(dump: &str, line: &str, at: &str, owner: &str) -> bool {
     if !line.strip_prefix(at).is_some_and(|after| after.starts_with('-')) {
         return false;
     }
     let Some((row, key)) = line.split_once(" key=") else { return false };
     let Some((_, target)) = row.split_once(" -> ") else { return false };
-    let Some((kind, key)) = key.split_once(':') else { return false };
-    let failed_partial = kind == "partial" && key.ends_with(" failed");
-    if target == "(dependent)" || (target == "(unresolved)" && !failed_partial) {
+    let Some((kind, rest)) = key.split_once(':') else { return false };
+    let failed = rest.ends_with(" failed");
+    let failed_partial = kind == "partial" && failed;
+    let failed_child = matches!(kind, "alias" | "default") && failed;
+    if target == "(dependent)" || (target == "(unresolved)" && !failed_partial && !failed_child) {
         return false;
     }
+    if failed_child {
+        // A failed alias or default-argument key owns its own occurrence even
+        // when keys-off attributed the miss to an enclosing partial or deduction.
+        let header = rest.split_whitespace().next().unwrap_or_default();
+        let summary = format!("keys  key={kind}:{header} ");
+        return dump
+            .lines()
+            .any(|l| l.starts_with(&summary) && l.contains(" rows=") && l.ends_with(" failed"));
+    }
     // The key's kind precedes the owner and its arguments follow it.
-    if key.strip_prefix(owner).is_some_and(|args| args.starts_with('<')) {
+    if rest.strip_prefix(owner).is_some_and(|args| args.starts_with('<')) {
         return true;
     }
     // An instantiated member partial's key also names its outer arguments.
     let Some((name, loc)) = owner.rsplit_once('@') else { return false };
     failed_partial
-        && key.split_once(&format!("@{loc}<")).is_some_and(|(specialized, _)| {
+        && rest.split_once(&format!("@{loc}<")).is_some_and(|(specialized, _)| {
             let mut depth = 0;
             let pattern: String = specialized
                 .chars()
@@ -718,6 +730,16 @@ fn keys_can_cover_only_a_matching_miss() {
 
     let negative = row.trim_end().replace("A::type@7:18", "(unresolved)") + " failed\n";
     assert_eq!(compare_keys_dump(&off, &format!("{ordinary}{negative}")), Ok(()));
+    let failed_alias = format!(
+        "{ordinary}{}keys  key=alias:En@5:8<false> rows=1 unaccounted=0 failed\n",
+        negative.replace("key=partial:P@5:8<A, void>", "key=alias:En@5:8<false>")
+    );
+    assert_eq!(compare_keys_dump(&off, &failed_alias), Ok(()));
+    let failed_default = format!(
+        "{ordinary}{}keys  key=default:W@5:8<A>#1 rows=1 unaccounted=0 failed\n",
+        negative.replace("key=partial:P@5:8<A, void>", "key=default:W@5:8<A>#1")
+    );
+    assert_eq!(compare_keys_dump(&off, &failed_default), Ok(()));
     let member_off = off.replace("P@5:8", "Owner::P@5:8");
     let member_on = format!("{ordinary}{negative}")
         .replace("in=P@5:8", "in=Owner::P@5:8")
@@ -1201,6 +1223,80 @@ static_assert(!First<X> && !Second<X>);
             recorded,
         );
     }
+}
+
+/// WP-4670 PR3: failed `Alias` and `DefaultArg` keys, along with a parent
+/// partial's `fail=child` link, round-trip cleanly through PCH snapshots and
+/// native BMI images.
+#[test]
+fn failed_alias_and_default_round_trip_through_pch_and_image() {
+    let dir = scratch("failed-alias-default-carry");
+    let header = "\
+template<class...> using void_t = void;
+template<class T> using AliasT = typename T::missing;
+struct Empty {};
+template<class T, class = void> struct ByAlias { static constexpr int v = 0; };
+template<class T> struct ByAlias<T, void_t<AliasT<T>>> { static constexpr int v = 1; };
+template<class T, class U = typename T::missing> struct W { using type = U; };
+template<class T, class = void> struct ByDef { static constexpr int v = 0; };
+template<class T> struct ByDef<T, void_t<W<T>>> { static constexpr int v = 1; };
+inline constexpr int alias_v = ByAlias<Empty>::v;
+inline constexpr int def_v = ByDef<Empty>::v;
+";
+    let consumer = "static_assert(alias_v == 0 && def_v == 0);\nint consumer() { return ByAlias<Empty>::v + ByDef<Empty>::v; }\n";
+    std::fs::write(dir.join("h.h"), header).unwrap();
+    std::fs::write(dir.join("use.cpp"), consumer).unwrap();
+    std::fs::write(dir.join("m.cppm"), format!("export module m;\nexport {{\n{header}}}\n"))
+        .unwrap();
+    std::fs::write(dir.join("import.cpp"), format!("import m;\n{consumer}")).unwrap();
+
+    let check = |o: Out, receipt: &str| {
+        assert_eq!(o.code, 0, "{}", o.stderr);
+        assert!(o.stderr.contains(receipt), "{}", o.stderr);
+        assert!(!o.stdout.lines().any(|l| l.starts_with("spec-miss  ")), "{}", o.stdout);
+        assert!(
+            o.stdout.lines().any(|l| l.starts_with("keys  key=alias:AliasT@")
+                && l.ends_with("<Empty> rows=1 unaccounted=0 failed")),
+            "{}",
+            o.stdout
+        );
+        assert!(
+            o.stdout.lines().any(|l| l.starts_with("keys  key=partial:ByAlias@")
+                && l.contains(" fail=child child=alias:AliasT@")),
+            "{}",
+            o.stdout
+        );
+        assert!(
+            o.stdout.lines().any(|l| l.starts_with("keys  key=default:W@")
+                && l.ends_with("<Empty>#1 rows=1 unaccounted=0 failed")),
+            "{}",
+            o.stdout
+        );
+        assert!(
+            o.stdout.lines().any(|l| l.starts_with("keys  key=partial:ByDef@")
+                && l.contains(" fail=child child=default:W@")),
+            "{}",
+            o.stdout
+        );
+    };
+
+    let std = "-std=c++20";
+    let keys = "-fkiln-written-ref-keys";
+    let dump = [std, keys, "-fsyntax-only", "-fkiln-dump-written-refs", "-v"];
+    let pch = kiln(&dir, &[std, keys, "-x", "c++-header", "h.h", "-o", "h.pch"]);
+    assert_eq!(pch.code, 0, "{}", pch.stderr);
+    check(
+        kiln(&dir, &[&dump[..], &["-include-pch", "h.pch", "use.cpp"]].concat()),
+        "snapshot matches; restoring it",
+    );
+
+    let image = "-fkiln-bmi-image";
+    let bmi = kiln(&dir, &[std, keys, image, "--precompile", "m.cppm", "-o", "m.pcm"]);
+    assert_eq!(bmi.code, 0, "{}", bmi.stderr);
+    check(
+        kiln(&dir, &[&dump[..], &[image, "-fmodule-file=m=m.pcm", "import.cpp"]].concat()),
+        "imported 'm' from its declaration image",
+    );
 }
 
 /// spec/ast.md §18.9.1, §18.14.2 (WP-3695): `SpecRef::naming_class` and

@@ -402,12 +402,23 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
     }
 
     /// Poisons the active recording key scope when evaluating a requirement
-    /// of a `requires`-expression (WP-4254), skipped during pack-probing sweeps
-    /// (`pack.found.is_some()`).
+    /// of a `requires`-expression or a failed attempt (WP-4254 / WP-4670),
+    /// skipped during pack-probing sweeps (`pack.found.is_some()`).
     #[inline]
     pub(crate) fn poison_req_key(&mut self) {
         if self.pack.found.is_none() {
             self.sema.poison_requirement_key_scope();
+        }
+    }
+
+    /// Poisons the active recording key scope only when evaluating a
+    /// requirement of a `requires`-expression (WP-4254), skipped during
+    /// pack-probing sweeps (`pack.found.is_some()`), for sites whose failed
+    /// attempts already record their lookups and qualifier prefixes (WP-4704).
+    #[inline]
+    pub(crate) fn poison_req_only_key(&mut self) {
+        if self.pack.found.is_none() {
+            self.sema.poison_requirement_only_key_scope();
         }
     }
 

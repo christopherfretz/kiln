@@ -462,6 +462,47 @@ static_assert(alignof(typename [: saved :]) == 16);
         }
     }
 
+    /// WP-4670 PR3: snapshots from older attempt-evidence policies (missing
+    /// or policy 1) replay even with `-fno-validate-pch`.
+    #[test]
+    fn old_attempt_evidence_policy_replays() {
+        let d = scratch("old-attempt-evidence");
+        std::fs::write(
+            d.join("h.h"),
+            "template<class T> using A = typename T::missing;\n\
+             struct X {};\n\
+             template<class T> concept C = requires { typename A<T>; };\n\
+             static_assert(!C<X>);\n",
+        )
+        .unwrap();
+        std::fs::write(d.join("t.cpp"), "").unwrap();
+        let written = "-fkiln-written-ref-keys";
+        ok(&d, &["-std=c++20", written, "-x", "c++-header", "h.h", "-o", "h.pch"]);
+        let pch = std::fs::read(d.join("h.pch")).unwrap();
+        let missing = with_identity_component(&pch, "written-reference attempt evidence", None);
+        let policy1 =
+            with_identity_component(&pch, "written-reference attempt evidence", Some("1"));
+        for (bytes, why) in [
+            (&pch, USED),
+            (&missing, "not used: written-reference attempt evidence differs"),
+            (&policy1, "not used: written-reference attempt evidence differs"),
+        ] {
+            std::fs::write(d.join("h.pch"), bytes).unwrap();
+            let o = ok(
+                &d,
+                &consume(&["-Xclang", "-fno-validate-pch", written, "-fkiln-dump-written-refs"]),
+            );
+            assert_eq!(note(&o), why);
+            assert!(
+                o.stdout
+                    .lines()
+                    .any(|l| l.starts_with("keys  key=alias:A@") && l.ends_with(" failed")),
+                "{}",
+                o.stdout
+            );
+        }
+    }
+
     /// WP-4626: carry the deferred lookup and replay an old producer's prefix.
     #[test]
     fn dependent_type_member_pattern_in_pch() {
@@ -950,6 +991,147 @@ static_assert(alignof(typename [: saved :]) == 16);
         let marked =
             o.stdout.lines().filter(|l| l.contains("subst-failed=function-signature")).count();
         assert_eq!(marked, 2, "{}", o.stdout);
+    }
+
+    /// WP-4668: PCH snapshots carry both `ColdExprData::dtor_written_type` and
+    /// the companion `RefRole::Type` written-reference entries for explicit
+    /// destructor calls (including member alias `Expected<T>::~Expected()`),
+    /// matching replay and direct include, and older C++ snapshots without the
+    /// `destructor written types` policy component replay.
+    #[test]
+    #[allow(clippy::too_many_lines, reason = "end-to-end PCH snapshot + replay + old-policy test")]
+    fn destructor_written_types_round_trip() {
+        const HDR: &str = "\
+struct Impl { ~Impl() {} };
+template <typename T>
+struct Expected {
+  using error_type = Impl;
+  Impl *get();
+  ~Expected() { get()->~error_type(); }
+};
+namespace detail {
+struct Box { ~Box() {} };
+using BoxAlias = Box;
+}
+inline void destroy_alias(detail::Box *bp) {
+  using namespace detail;
+  bp->~BoxAlias();
+}
+";
+        const MAIN: &str = "\
+void force(Expected<int> *e, detail::Box *b) {
+  e->~Expected();
+  destroy_alias(b);
+}
+";
+        let d = scratch("dtor-written-types-pch");
+        std::fs::write(d.join("h.h"), HDR).unwrap();
+        std::fs::write(d.join("t.cpp"), MAIN).unwrap();
+
+        let pre = ok(
+            &d,
+            &[
+                "-std=c++20",
+                "-fkiln-written-refs",
+                "-fkiln-pch-snapshot",
+                "-v",
+                "-x",
+                "c++-header",
+                "h.h",
+                "-o",
+                "h.pch",
+            ],
+        );
+        assert_eq!(note(&pre), "written", "{}", pre.stderr);
+
+        let pch = std::fs::read(d.join("h.pch")).unwrap();
+        let old = with_identity_component(&pch, "destructor written types", None);
+
+        let direct = ok(
+            &d,
+            &[
+                "-std=c++20",
+                "-fsyntax-only",
+                "-fkiln-written-refs",
+                "-fkiln-dump-written-refs",
+                "-include",
+                "h.h",
+                "t.cpp",
+            ],
+        );
+        let replay = ok(
+            &d,
+            &[
+                "-std=c++20",
+                "-fsyntax-only",
+                "-fkiln-written-refs",
+                "-fno-kiln-pch-snapshot",
+                "-fkiln-dump-written-refs",
+                "-include-pch",
+                "h.pch",
+                "t.cpp",
+            ],
+        );
+        let restored = ok(
+            &d,
+            &[
+                "-std=c++20",
+                "-fsyntax-only",
+                "-fkiln-written-refs",
+                "-fkiln-pch-snapshot",
+                "-v",
+                "-fkiln-dump-written-refs",
+                "-include-pch",
+                "h.pch",
+                "t.cpp",
+            ],
+        );
+        assert_eq!(note(&restored), USED, "{}", restored.stderr);
+        assert_eq!(restored.stdout, direct.stdout, "restored PCH dump differs from direct");
+        assert_eq!(restored.stdout, replay.stdout, "restored PCH dump differs from replay");
+        assert!(
+            restored
+                .stdout
+                .lines()
+                .any(|l| l.contains("type  'error_type' -> Expected::error_type")
+                    && l.contains("tilde=")),
+            "missing ~error_type companion Type row:\n{}",
+            restored.stdout
+        );
+        assert!(
+            restored.stdout.lines().any(|l| l.contains("type  'BoxAlias' -> detail::BoxAlias")
+                && l.contains("tilde=")
+                && l.contains("udir=")),
+            "missing ~BoxAlias companion Type row with udir:\n{}",
+            restored.stdout
+        );
+
+        // Older C++ snapshot without the `destructor written types` policy component replays.
+        std::fs::write(d.join("h.pch"), &old).unwrap();
+        let old_run = ok(
+            &d,
+            &[
+                "-std=c++20",
+                "-fsyntax-only",
+                "-Xclang",
+                "-fno-validate-pch",
+                "-fkiln-written-refs",
+                "-fkiln-pch-snapshot",
+                "-v",
+                "-fkiln-dump-written-refs",
+                "-include-pch",
+                "h.pch",
+                "t.cpp",
+            ],
+        );
+        assert_eq!(
+            note(&old_run),
+            "not used: destructor written types differ",
+            "{}",
+            old_run.stderr
+        );
+        assert_eq!(old_run.stdout, direct.stdout);
+        let _ = std::fs::remove_dir_all(&d);
     }
 }
 

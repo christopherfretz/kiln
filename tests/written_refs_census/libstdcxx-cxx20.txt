@@ -1,8 +1,8 @@
 files=1
-spec-misses=95
-kind=alias keys=1866 complete=1857 no-account=0 rows=1545 unkeyed=36
+spec-misses=34
+kind=alias keys=2006 complete=1971 no-account=0 rows=1691 unkeyed=36 failed=140 rejected=0 diverged=0
   unaccounted by role:   none
-  unaccounted by reason: silent 0  miss 9  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
+  unaccounted by reason: silent 0  miss 35  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0
   foreign: 0  expanded: 0
 kind=default keys=638 complete=318 no-account=0 rows=438 unkeyed=40
@@ -15,13 +15,13 @@ kind=nttp-type keys=0 complete=0 no-account=0 rows=0 unkeyed=0
   unaccounted by reason: silent 0  miss 0  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0
   foreign: 0  expanded: 0
-kind=partial keys=1560 complete=1529 no-account=0 rows=41 unkeyed=0 failed=277 rejected=0 diverged=0
+kind=partial keys=1560 complete=1541 no-account=0 rows=41 unkeyed=0 failed=277 rejected=0 diverged=0
   unaccounted by role:   none
-  unaccounted by reason: silent 0  miss 45  delegation:alias 12  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
+  unaccounted by reason: silent 0  miss 19  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0  after-failure 6
   foreign: 0  expanded: 0
-kind=sat keys=2382 complete=1707 no-account=2 rows=1718 unkeyed=0
+kind=sat keys=2382 complete=1709 no-account=2 rows=1718 unkeyed=0
   unaccounted by role:   expr 101  operator 163  type 92
-  unaccounted by reason: silent 356  miss 1056  delegation:alias 2  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
+  unaccounted by reason: silent 356  miss 1056  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 310
   foreign: 0  expanded: 0

@@ -221,11 +221,16 @@ impl Sema<'_, '_> {
             Target::Type(_) => RefRole::Type,
             _ => role,
         };
+        let peeled_expr = e.map(|x| self.peel_written_expr(x));
+        let (q, dtor_shadow, dtor_member) = self.take_pseudo_dtor_lookup(target, peeled_expr, q);
         let (entity, found, flags, pending) = match target {
             // `p->~T()` of a scalar type names the type `T` (a typedef or
             // template parameter), not a destructor (spec/ast.md §18.4).
             Target::Type(t) => match self.written_type_entity(t, 0) {
-                Some((d, f)) => (Some(d), f.filter(|&f| f != d), 0, None),
+                Some((d, f)) => {
+                    let f = f.or(dtor_shadow).filter(|&f| f != d);
+                    (Some(d), f, if dtor_member { REF_MEMBER } else { 0 }, None)
+                }
                 None => (None, None, REF_DEPENDENT, None),
             },
             Target::Concept(c) => (Some(c), None, 0, None),
@@ -237,9 +242,6 @@ impl Sema<'_, '_> {
             Target::Dependent(_) => (None, None, REF_DEPENDENT, None),
             Target::Unresolved => (None, None, REF_UNRESOLVED, None),
         };
-        // The pattern node a dependent name is rebuilt from, for its
-        // per-specialization entries (stage 4, spec/ast.md §18.9.4).
-        let (node, dtor_dep_ty) = self.written_name_pattern_node(target, flags, e);
         // A member (or member template) name after `.`/`->` is found by
         // class member lookup (spec/ast.md §18.7.2); a pseudo-destructor's
         // type name is not.
@@ -271,39 +273,166 @@ impl Sema<'_, '_> {
             }
             self.note_function_name_routes(id, x, None);
         }
+        self.note_written_name_pattern_node(
+            id,
+            target,
+            flags,
+            peeled_expr,
+            resolved_dep_node,
+            range.lo,
+        );
+        Some(id)
+    }
+
+    /// Registers the pattern node a dependent name is rebuilt from, for its
+    /// per-specialization entries (stage 4, spec/ast.md §18.9.4).
+    fn note_written_name_pattern_node(
+        &mut self,
+        id: WrittenRefId,
+        target: Target,
+        flags: u8,
+        peeled_expr: Option<ExprId>,
+        resolved_dep_node: Option<ExprId>,
+        at: Loc,
+    ) {
+        let (node, dtor_dep_ty) = match target {
+            Target::Dependent(x) => (Some(x), None),
+            Target::Overloaded(x) if flags & REF_DEPENDENT != 0 => (Some(x), None),
+            Target::Type(t) if flags & REF_DEPENDENT != 0 => {
+                if peeled_expr.is_some_and(|x| self.ast.templates.pseudo_dtor_name.get(x).is_some())
+                {
+                    (peeled_expr, None)
+                } else {
+                    (None, Some(t))
+                }
+            }
+            _ => (None, None),
+        };
         if let Some(x) = node {
             self.ast.written_refs.note_pattern_node(PatternNode::Expr(x), id);
             self.note_pattern_found(id, x);
         } else if let Some(x) = resolved_dep_node {
             self.ast.written_refs.note_pattern_node(PatternNode::Expr(x), id);
         } else if let Some(t) = dtor_dep_ty {
-            self.note_written_type_pattern_node(id, t, range.lo);
-            self.note_written_loc(
-                crate::templ::written::WrittenKey::Type(t.without_quals()),
-                range.lo,
-            );
+            self.note_written_type_pattern_node(id, t, at);
+            self.note_written_loc(crate::templ::written::WrittenKey::Type(t.without_quals()), at);
         }
-        Some(id)
     }
 
-    fn written_name_pattern_node(
-        &self,
+    /// Consumes parse-time lookup provenance for a pseudo-destructor
+    /// (`Target::Type`), returning the resolved qualifier, using-shadow, and
+    /// whether the type-name was found in an object class (WP-4668).
+    fn take_pseudo_dtor_lookup(
+        &mut self,
         target: Target,
-        flags: u8,
-        e: Option<ExprId>,
-    ) -> (Option<ExprId>, Option<QualType>) {
-        match target {
-            Target::Dependent(x) => (Some(x), None),
-            Target::Overloaded(x) if flags & REF_DEPENDENT != 0 => (Some(x), None),
-            Target::Type(t) if flags & REF_DEPENDENT != 0 => {
-                let x = e.map(|x| self.written_target_peeled(x));
-                if x.is_some_and(|x| self.ast.templates.pseudo_dtor_name.get(x).is_some()) {
-                    (x, None)
-                } else {
-                    (None, Some(t))
-                }
+        peeled_expr: Option<ExprId>,
+        q: RefQualifier,
+    ) -> (RefQualifier, Option<DeclId>, bool) {
+        let dtor_pseudo = if matches!(target, Target::Type(_)) {
+            peeled_expr.and_then(|x| self.written_walk_prov.dtor_lookup.remove(&x))
+        } else {
+            None
+        };
+        let shadow = dtor_pseudo.and_then(|l| l.shadow);
+        match dtor_pseudo.map(|l| l.origin) {
+            Some(crate::lookup::DtorLookupOrigin::InPrefix) => {
+                (self.prefix_qualifier_of(q), shadow, false)
             }
-            _ => (None, None),
+            Some(crate::lookup::DtorLookupOrigin::InObjectClass) => {
+                (RefQualifier::NONE, shadow, true)
+            }
+            Some(crate::lookup::DtorLookupOrigin::Lexical) => (RefQualifier::NONE, shadow, false),
+            _ => (q, shadow, false),
+        }
+    }
+
+    /// Records the written destructor type-name row (`RefRole::Type`, with
+    /// `tilde` and the same lookup mark as `member_id`) alongside the tilde
+    /// `Member` (or `Expr` for `X::~X()`) row of a class destructor
+    /// `MemberExpr` (spec/ast.md §18.4, WP-4668).
+    pub fn note_written_dtor_type(
+        &mut self,
+        e: Option<ExprId>,
+        member_id: WrittenRefId,
+        range: Span,
+        q: RefQualifier,
+        tilde: Loc,
+    ) {
+        if !self.records_written_refs() || !self.inst.stack.is_empty() {
+            return;
+        }
+        let Some(e) = e else { return };
+        let x = self.peel_written_expr(e);
+        let lookup = self.written_walk_prov.dtor_lookup.remove(&x);
+        let n = self.ast.exprs.get(x);
+        if n.kind() != ExprKind::MemberExpr
+            || self.kind_of(self.ast.exprs.decl(x)) != DeclKind::CXXDestructor
+        {
+            return;
+        }
+        let Some(destroyed) =
+            lookup.map(|l| l.destroyed).or_else(|| self.ast.exprs.dtor_written_type(x))
+        else {
+            return;
+        };
+        let (entity, found) = match self.written_type_entity(destroyed, 0) {
+            Some((d, f)) => {
+                let f = f.or_else(|| lookup.and_then(|l| l.shadow)).filter(|&f| f != d);
+                (Some(d), f)
+            }
+            None => (None, None),
+        };
+        if entity.is_none() {
+            return;
+        }
+        let origin = lookup.map_or(
+            if q == RefQualifier::NONE {
+                crate::lookup::DtorLookupOrigin::Lexical
+            } else {
+                crate::lookup::DtorLookupOrigin::InQual
+            },
+            |l| l.origin,
+        );
+        let (type_q, type_flags) = match origin {
+            crate::lookup::DtorLookupOrigin::InQual => (q, 0),
+            crate::lookup::DtorLookupOrigin::InPrefix => (self.prefix_qualifier_of(q), 0),
+            crate::lookup::DtorLookupOrigin::InObjectClass => (RefQualifier::NONE, REF_MEMBER),
+            crate::lookup::DtorLookupOrigin::Lexical => (RefQualifier::NONE, 0),
+        };
+        let Some(type_id) =
+            self.push_written_ref(range, entity, found, RefRole::Type, type_q, type_flags)
+        else {
+            return;
+        };
+        if let QualLink::Entry(prev) = q.link()
+            && origin == crate::lookup::DtorLookupOrigin::InPrefix
+            && let Some(ns) = self.ast.written_refs.specifier_namespace(prev)
+        {
+            self.ast.written_refs.set_specifier_namespace(type_id, ns);
+        }
+        self.ast.written_refs.set_tilde(type_id, tilde);
+        self.ast.written_refs.copy_mark(member_id, type_id);
+    }
+
+    /// The qualifier immediately before the last component `q` (`N` for
+    /// `N::S::`, `::` for `::S::`), preserving its lead token so a name
+    /// resolved in the prefix of a destructor's qualifier records its true
+    /// lookup scope (WP-4668).
+    fn prefix_qualifier_of(&mut self, q: RefQualifier) -> RefQualifier {
+        let QualLink::Entry(prev) = q.link() else {
+            return RefQualifier::NONE;
+        };
+        let parent = self.ast.written_refs.get(prev).qualifier;
+        match parent.link() {
+            QualLink::Global => match self.ast.written_refs.global_colon(prev) {
+                Some(colon) => self.ast.written_refs.global_link(colon),
+                None => RefQualifier::GLOBAL,
+            },
+            QualLink::Specifier => match self.ast.written_refs.specifier_lo(prev) {
+                Some(spec) => self.ast.written_refs.specifier_link(spec),
+                None => RefQualifier::SPECIFIER,
+            },
+            QualLink::Entry(_) | QualLink::None => parent,
         }
     }
 
@@ -1544,13 +1673,16 @@ impl Sema<'_, '_> {
     }
 
     fn verify_completed_written_substitutions(&self) {
-        use kiln_ast::written_refs::SubstKind;
+        use kiln_ast::written_refs::{SubstKind, SubstOutcome};
 
         let Some(completed) = &self.key_scopes.completed_substitutions else { return };
         let refs = &self.ast.written_refs;
         for &d in completed {
             let key = refs.subst_key_of(d.kind, d.template, d.args, d.extra);
             if let Some(id) = key {
+                if refs.subst_key(id).outcome == SubstOutcome::Failed && refs.subst_diverged(id) {
+                    continue;
+                }
                 if d.kind == SubstKind::Alias {
                     self.verify_unaccounted_alias_rows(id);
                 }
@@ -1831,21 +1963,27 @@ impl Sema<'_, '_> {
                 })
                 .count();
             let misses = usize::from(wr.subst_misses(id));
-            let recomputed =
-                u16::try_from(unacc_region.saturating_add(misses).saturating_add(unlinked))
-                    .unwrap_or(SUBST_UNACCOUNTED_MAX)
-                    .min(SUBST_UNACCOUNTED_MAX);
+            let diverged = usize::from(wr.subst_diverged(id));
+            let recomputed = u16::try_from(
+                unacc_region
+                    .saturating_add(misses)
+                    .saturating_add(unlinked)
+                    .saturating_add(diverged),
+            )
+            .unwrap_or(SUBST_UNACCOUNTED_MAX)
+            .min(SUBST_UNACCOUNTED_MAX);
             if stored != recomputed {
                 emit_err(
                     at,
                     format!(
-                        "key {} unaccounted mismatch: stored {} != recomputed {} (region={}, misses={}, unlinked={})",
+                        "key {} unaccounted mismatch: stored {} != recomputed {} (region={}, misses={}, unlinked={}, diverged={})",
                         id.index(),
                         stored,
                         recomputed,
                         unacc_region,
                         misses,
-                        unlinked
+                        unlinked,
+                        diverged
                     ),
                 );
             }
@@ -3739,6 +3877,78 @@ impl Sema<'_, '_> {
         Some(self.ast.written_ref_mark())
     }
 
+    /// Initial canonical owner for a function-prototype `ParmVar` parsed at
+    /// the current lexical context, or `None` when inside a non-owning scope
+    /// (`TranslationUnit`, `Namespace`, `LinkageSpec`, `Export`) or an
+    /// out-of-line declarator qualifier scope (`S::f`), so the parameter stays
+    /// pending until a real declaration claims it (spec/ast.md §18.3.2).
+    fn proto_param_initial_owner(&self) -> Option<DeclId> {
+        let mut ctx = self.written_holder_ctx();
+        for dr in self.declarator_records.iter().rev() {
+            if ctx == dr.ctx {
+                ctx = dr.saved_ctx;
+            }
+        }
+        kiln_ast::written_refs::WrittenRefs::is_valid_prototype_param_owner_kind(self.kind_of(ctx))
+            .then_some(ctx)
+    }
+
+    /// Records a function-prototype `ParmVar` (one created for a function type
+    /// that does not declare a function or lambda) so the enclosing
+    /// declaration's claim attaches its canonical text owner (spec/ast.md
+    /// §18.3.2, WP-4702).
+    #[inline]
+    pub fn note_written_proto_param(&mut self, param: DeclId) {
+        if self.records_written_refs() && self.inst.stack.is_empty() {
+            let owner = self.proto_param_initial_owner();
+            self.ast.written_refs.note_prototype_param(param, owner);
+        }
+    }
+
+    /// Resolves `d` to a real non-`ParmVar`, non-scope canonical text owner
+    /// and claims any function-prototype `ParmVar`s created after `decls` that
+    /// are pending or whose current owner existed at or before `decls`
+    /// (spec/ast.md §18.3.2, WP-4702).
+    fn claim_proto_params_for(&mut self, decls: u32, d: DeclId) {
+        let d = match self.ast.template_info(d) {
+            Some(i) => i.pattern.unwrap_or(d),
+            None => d,
+        };
+        let owner = if self.kind_of(d) == DeclKind::ParmVar {
+            // Only an already-adopted function or friend parameter (e.g. a
+            // late-parsed default argument) forwards to its owning declaration;
+            // an unadopted parameter waits for the enclosing non-ParmVar
+            // declaration so nested prototypes never link to a ParmVar.
+            if !self.unowned_params.contains(&d)
+                && let Some(ctx) = self.ast.decls.get(d).ctx()
+                && (self.kind_of(ctx).is_function() || self.kind_of(ctx) == DeclKind::Friend)
+            {
+                ctx
+            } else {
+                return;
+            }
+        } else if kiln_ast::written_refs::WrittenRefs::is_valid_prototype_param_owner_kind(
+            self.kind_of(d),
+        ) {
+            d
+        } else {
+            return;
+        };
+        self.ast.written_refs.claim_prototype_params(decls, owner);
+    }
+
+    /// Claims function-prototype `ParmVar`s created after `decls` for
+    /// declaration `d` without changing `WrittenRef::enclosing` rows (e.g.
+    /// non-template tag head attributes; spec/ast.md §18.3.2, WP-4702).
+    #[inline]
+    pub fn claim_written_proto_params(&mut self, decls: u32, d: Option<DeclId>) {
+        if let Some(d) = d
+            && self.records_written_refs()
+        {
+            self.claim_proto_params_for(decls, d);
+        }
+    }
+
     /// Declaration `d` claims the names recorded since `m` (spec/ast.md
     /// §18.3) and the closures created since (§5.9).
     #[inline]
@@ -3746,6 +3956,7 @@ impl Sema<'_, '_> {
         if let (Some(m), Some(d)) = (m, d) {
             if self.records_written_refs() {
                 self.ast.written_refs.claim(m, d);
+                self.claim_proto_params_for(m.decls, d);
             }
             self.claim_closures(m.decls, d);
         }
@@ -3766,6 +3977,7 @@ impl Sema<'_, '_> {
             && self.records_written_refs()
         {
             self.ast.written_refs.claim_range(entries, token_less, decls, d);
+            self.claim_proto_params_for(decls, d);
         }
     }
 
@@ -3778,6 +3990,7 @@ impl Sema<'_, '_> {
             && self.records_written_refs()
         {
             self.ast.written_refs.claim(m, d);
+            self.claim_proto_params_for(m.decls, d);
         }
     }
 
@@ -3811,6 +4024,7 @@ impl Sema<'_, '_> {
                 let o = self.template_head_owner(m.decls).or_else(|| parsed.map(templated));
                 if let Some(o) = o {
                     self.ast.written_refs.claim(m, o);
+                    self.claim_proto_params_for(m.decls, o);
                 }
             }
         }

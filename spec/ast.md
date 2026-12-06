@@ -3077,6 +3077,102 @@ whose spelling stays in place — for example, an unqualified leading return typ
 such as `Local legacy::route::make()` when an added directive makes `::Local`
 and `mason::Local` ambiguous.
 
+###### In-place wrap segments within a namespace split (WP-4710)
+
+`RequalSession::with_split_segments` generalizes `with_retained_openings` when a
+single physical lexical namespace opening is split in place by close/reopen wraps
+into ordered half-open segments `[start, end)`. The caller supplies both
+`edited_openings: &[DeclId]` (the set of physical lexical namespace openings the
+plan edits — renames or splits) and `segments: &[OpeningWrapSegment]`. Each
+`OpeningWrapSegment` names a physical lexical namespace opening (a top-level
+opening of the old root or a nested namespace opening inside one, including
+C++17 nested-namespace-definition components and unnamed namespaces), optional
+`start` (`None` = opening's `{`) and `end` (`None` = opening's `}`) boundary
+locations, and a `SplitSide` (`Retained` or `Moved`).
+
+Completeness obligation: every opening listed in `edited_openings` must be a
+valid namespace opening described in `segments`, and every opening in
+`segments` must either be listed in `edited_openings` or be a nested opening
+whose enclosing top-level opening is listed in `edited_openings`. Construction
+refuses with a `SplitSegmentRefusal` naming `opening: Some(op)` when any
+opening in `edited_openings` is invalid or missing from `segments`, and refuses
+naming both the offending segment index and opening when any opening in
+`segments` is not covered by `edited_openings`. Every opening not listed in
+either set is treated as wholly `Retained`. `with_retained_openings` accepts
+either top-level or nested openings (including components of a
+nested-namespace-definition), resolves each selected opening to its enclosing
+top-level opening, lowers that deduplicated set to one whole-opening `Moved`
+segment (`start: None, end: None`) per root opening, passes it as both
+`edited_openings` and `segments`, and delegates to the same projection.
+
+Half-open containment `[start, end)` applies to every segment: a boundary at a
+declaration's `decl_extent.full.lo` places that declaration in the later segment
+`[boundary, ...)`, and a boundary at `decl_extent.full.hi` places it in the
+earlier segment `[..., boundary)`. Gap material (comments and written
+`using namespace` directives) belongs to the segment containing it. Adjacent
+segments on the same side (`Retained` to `Retained` or `Moved` to `Moved`) are
+accepted as explicit close/reopen boundaries and remain subject to every
+boundary, no-straddle, reopen-chain, and `at_boundary` check. A plan with no
+`Moved` segments (every segment `Retained`) is also accepted as a valid
+projection in which no destination namespace is opened and every declaration
+stays in its original namespace, while still validating `new_root`,
+`edited_openings`, and any explicit cut boundaries.
+
+A close/reopen at boundary `loc` closes and reopens the entire root-to-run
+physical brace chain from the top-level opening down to the innermost opening
+containing `loc` (including C++17 nested-namespace-definition prefix components
+sharing that brace group). For a segmented nested opening `C` inside parent `P`,
+both styles of parent tiling are accepted: (i) `P` repeats `C`'s inner boundaries
+with identical offsets and side transitions, or (ii) `P` splits only outside `C`
+while `C`'s initial and final segment sides match `P`'s active side immediately
+before and after `C`. The nested split stack invariant requires `C`'s initial
+segment side to match `P`'s active side at `C`'s entry and `C`'s final segment
+side to match `P`'s active side at `C`'s exit.
+
+The no-straddle rule applies to leaf/text-owning declarations and unsegmented
+nested namespace openings (segmented nested openings may straddle their parent's
+tiling). Any non-namespace declaration or unsegmented nested opening whose
+`decl_extent.full` straddles a boundary, lacks an extent, or cannot be ordered
+against the opening's boundaries is refused. Every boundary is also refused if
+it cuts a declaration, lies inside a macro expansion, lies inside a braced
+linkage-specification (`extern "C" { ... }` / `extern "C++" { ... }`) or
+`export { ... }` block (including namespaces lexically nested under one, naming
+the enclosing `LinkageSpec` or `Export` declaration in `decl`), lies in a
+different source file from the opening, relies on a macro-expanded close/reopen
+token (`namespace` or any reopened path identifier), or reopens any opening in
+its root-to-run brace chain that is inline (whether written `inline` or
+reopening an earlier `inline` namespace) or carries attributes
+(`NamespaceDef::has_attrs`, on the cut opening or any enclosing opening in the
+reopen chain, including C++17 nested-namespace-definition components sharing a
+brace). Whole-opening renames (`start: None, end: None`
+with no cuts) keep their original header and still accept attributed openings
+and nested inline openings. Every refusal from
+`RequalSession::with_split_segments` returns a `SplitSegmentRefusal` naming the
+offending segment index, opening `DeclId`, boundary `Loc`, and declaration
+`DeclId` where applicable, together with the closed `RequalReason`.
+
+In the projected lookup (`NamespaceLookupAt::with_split_segments`), each
+declaration and written `UsingDirective` resolves in the projected `NsRef`
+(`Real` or `New`) of the unique segment containing its extent while keeping its
+original translation-unit position; splitting redeclarations of one entity
+across `Real` and `New` refuses with `SplitRedeclaration`. A projected namespace
+exists at a lookup limit iff at least one opening or segment of that namespace
+(or of a descendant reopening it along its root-to-run brace chain) starts before
+that limit and is module-visible. Each projected parent carries an implicit
+using-directive edge to its projected unnamed child starting at that side's
+earliest unnamed opening or segment start, and inline namespaces require each
+side's first opening to be written `inline` and cannot be reopened at a cut
+boundary.
+
+`AddedUsingDirective` carries `at_boundary: Option<BoundarySide>`
+(`EndsSegment` or `StartsSegment`). When `at` coincides with a segment boundary
+inside a split opening, `at_boundary: None` refuses with `DirectiveSite` naming
+the offending segment, `Some(BoundarySide::EndsSegment)` resolves the directive
+in the segment ending at `at` (before the close/reopen takes effect), and
+`Some(BoundarySide::StartsSegment)` resolves it in the segment starting at `at`
+(after the close/reopen takes effect). When `at` is not on a segment boundary,
+any `Some(...)` value refuses with `DirectiveSite`.
+
 ### 4.4 Redeclaration chains
 `RedeclGroup { first: DeclId, latest: DeclId, definition: Option<DeclId> }`
 (12 B), shared by all redeclarations; each redeclarable payload stores
@@ -4163,7 +4259,7 @@ written", is an interface change (docs/AGENTS.md rule 4).
 | type trait operands | `TypeTraitExpr` | `ExprArena::type_trait_args(e)` (a `ListId` of `QualType`s) |
 | `typeid` type operand | `CXXTypeidExpr` | `ExprArena::typeid_operand(e)` (`TypeidOperand::Type`) |
 | `new`'s allocated type | `CXXNewExpr` | `ExprArena::new_extra(e).allocated_ty` (an array new's element type; its first bound is `array_size`, an expression, §5.7); when a placeholder or CTAD type (`new C<f(1L)> auto(0)`) carried written expressions before deduction, `ExprArena::cast_written_type(e)` keeps the pre-deduction written type (WP-3784) |
-| a destructor call's written destroyed type | `MemberExpr` | `ExprArena::dtor_written_type(e)` (`ColdExprData::dtor_written_type`, WP-3784), recorded only when the destroyed type (`p->~X<f(1L)>()`, `p->~decltype(f(1L))()`) contains a written expression; AST dumps stay unchanged |
+| a destructor call's written destroyed type | `MemberExpr`, `CXXPseudoDestructorExpr` | `ExprArena::dtor_written_type(e)` (`ColdExprData::dtor_written_type`, WP-3784, WP-4668, WP-4715): on a destructor `MemberExpr`, stored when the destroyed type contains a written expression (`p->~X<f(1L)>()`, `p->~decltype(f(1L))()`) or when written references are enabled (`has_written_exprs(destroyed) || records_written_refs()`), preserved across derived-to-base/qualification `MemberExpr` rebuilds (`bind_object_argument`) and template instantiation without mutating declaration flags; on a `CXXPseudoDestructorExpr`, reads its resolved destroyed type directly (not `QualType::DEPENDENT`); AST dumps stay unchanged |
 | a conversion-function-id's written target type | `MemberExpr`, `DeclRefExpr`, `CXXDependentScopeMemberExpr`, `DependentScopeDeclRefExpr`, `UnresolvedLookupExpr`, `CXXReflectExpr` | `ExprArena::conv_written_type(e)` (`ColdExprData::conv_written_type`, WP-4704), recorded when the target type (`s.operator void_t<typename T::conv>*()`, `&S::operator ptr<T>`) is instantiation-dependent so `DeclNameView::Conversion` stays canonical (§3) |
 | a compound literal's type | `CompoundLiteralExpr` | `ExprArena::compound_literal_written_type(e)` |
 | a name's explicit template arguments | `DeclRefExpr`, `MemberExpr`; in a pattern `UnresolvedLookupExpr`, `CXXDependentScopeMemberExpr`, `DependentScopeDeclRefExpr` | `ExprArena::decl_ref_extra(e).template_args`; an overloaded member access's `Ast::member_access_name(e).template_args` (§5.10); a dependent name's `TemplateTables::expr_targs` |
@@ -6127,6 +6223,86 @@ the declaration-extent table, another opt-in table (§19.5). Carried:
 the snapshot section's `groups` and `group_decls` (§18.10.1) and the
 module image `refs` section's trailing groups (§18.10.2).
 
+#### 18.3.2 Function-prototype parameter text owners (WP-4702)
+
+A parameter of a function type that does not declare a function or lambda —
+for example, in a default template argument (`template<class T, typename
+Pred = bool (*)(const decltype(*value<T>()) &)> bool has();`), a template
+parameter type (`template<bool (*P)(...)>`), an alias target (`using F =
+...`), a `typedef`, a callback field (`Ret (*callback)(...)`), a nested
+callback inside a function parameter (`void sort(T *, T *, int (*cmp)(const
+T *, const T *))`), a class-template partial-specialization pattern
+(`template<class R, class... A> struct traits<R (*)(A...)>`), a function
+type nested as a template argument (`Fn<R(Arg &)>` as a field, variable,
+function parameter, or nested inside another `Fn<...>`), or a doubly-nested
+prototype (`void (*(*)(A))(B)`) — is still represented as a `ParmVar` and
+still claims the written-reference rows inside its own parameter-declaration
+(preserving `enclosing` and all existing dumps). Because no function
+declaration adopts it, its AST `ctx` remains the surrounding lexical scope
+(often a namespace or class), which does not identify the declaration whose
+source text holds the prototype.
+
+To publish the canonical text-owning declaration without changing row
+ownership, `WrittenRefs` keeps a sparse sorted side table
+`proto_param_owners: Vec<(DeclId, DeclId)>` mapping each claimed
+function-prototype `ParmVar` to its canonical real text-owning declaration:
+
+- `WrittenRefs::prototype_param_owner(param: DeclId) -> Option<DeclId>`
+  returns `Some(owner)` for a recorded, claimed function-prototype
+  `ParmVar` and `None` for non-prototype declarations (including real
+  function and lambda parameters, whose AST `ctx` is already their owning
+  function), for unowned prototype parameters, or when recording is off.
+- `WrittenRefs::prototype_param_owners() -> &[(DeclId, DeclId)]` returns
+  all recorded `(param, owner)` pairs sorted by `param`.
+- `WrittenRefs::text_owner(decl: DeclId) -> DeclId` returns
+  `prototype_param_owner(decl).unwrap_or(decl)`.
+
+**Invariants and ownership rules.** Every key is a `DeclKind::ParmVar` and
+every value is a real declaration — never another `ParmVar` and never a
+non-owning lexical scope (`TranslationUnit`, `Namespace`, `LinkageSpec`,
+`Export`, `RequiresExprBody`). Prototype parameters parsed inside a
+non-owning scope (or inside an out-of-line declarator qualifier scope such
+as `S::f`) are held in a parse-time pending list until a real declaration
+claims them; if no declaration claims them they are never published
+(`prototype_param_owner` returns `None`, `text_owner` returns `param`).
+
+- **Templates, control-flow declarations, and friend classes.** For a
+  template, the owner is its templated pattern declaration (matching
+  `enclosing`). For template heads (template-parameter defaults and
+  non-type template parameter types), `catch` and range-`for` variables,
+  and friend class declarations, the owner is the outermost claiming
+  declaration (the template pattern, the enclosing function, or the
+  befriending class), not an inner declaration. For a late-parsed default
+  argument of an adopted function or friend parameter, the owner is the
+  owning function or friend.
+- **Lambdas.** For a prototype inside a lambda (parameters, return type,
+  or body), the owner is the closure's call operator (`CXXMethod`), which
+  has no `decl_extent` (consistent with real lambda parameters).
+- **Non-template tag head attributes.** Non-template class and enumeration
+  declarations claim prototype parameters in their head attributes (for
+  example `struct alignas(sizeof(void (*)(Num))) AL {};`) for the
+  declared tag without changing `WrittenRef::enclosing` rows.
+- **Unowned shapes.** Explicit instantiations of function and variable
+  templates (`template void hi<void (*)(Tag)>(void (*)(Tag));`,
+  `template int v<void (*)(Tag)>;`) declare nothing (§18.3), so prototype
+  parameters inside them stay unowned (`prototype_param_owner` returns
+  `None`).
+
+Nested prototypes never chain to another `ParmVar`: an outer declaration's
+claim assigns every prototype `ParmVar` created after its mark that is
+pending or whose current owner existed at or before the mark.
+`has_unclaimed` inspects both pending prototype parameters and
+`proto_param_owners` alongside `entries` and `token_less` so template-head
+claims run even when every reference in the template head was claimed by a
+prototype parameter. `truncate` drops both claimed and pending prototype
+parameters created after its mark. When recording is off,
+`proto_param_owners` stays empty with zero allocation and no AST or digest
+change. Carried in PCH snapshots
+(`WrittenRefsSection::proto_param_owners`, §18.10.1, `FORMAT_VERSION` 265)
+and module declaration images (`RefsRec::proto_params` and the
+`PROTO_PARAM` word tag, §18.10.2, `IMAGE_VERSION` 170), validated on
+restore.
+
 ### 18.4 Roles
 
 `RefRole` is `#[repr(u8)]` and covers the full set; stage 1 fills
@@ -6310,12 +6486,24 @@ Stage-2 recording sites (WP-1931; all in `kiln_parse`, entries made by
   `friend class Y;` are also stage 3;
 - a pseudo-destructor's type name (`p->~T()` with `T` a scalar typedef
   or a template parameter; from the built `CXXPseudoDestructorExpr`),
-  role `type`, entity the typedef or template parameter; in a qualified
+  role `type`, entity the typedef or template parameter (with any
+  using-shadow in `found`, and a `SpecRef` when a dependent destructor
+  name resolves at instantiation, WP-4668); in a qualified
   pseudo-destructor-name `p->[S::]F::~Q()` (WP-1934) both `F` (a
   type-name, not a nested-name-specifier: looked up as the access looks
   it up, `Sema::pseudo_destructor_first_type`) and `Q` are role `type`,
   qualified by `S`'s last component (or `::`), a simple-template-id's
   template name as the entity, both dependent under a dependent `S`;
+- a class destructor call's written type name (`p->~X()`, `p->~error_type()`,
+  `p->N::~X()`, `p->N::S::~Alias()`, `p->~X<args>()`, `X::~X()`,
+  WP-4668): alongside the tilde `member` (or `expr` for `X::~X()`) row
+  naming the `CXXDestructor` (which remains first and keeps the §18.11.1
+  `MemberExpr` join unchanged), a companion `type` row at the same range
+  and `tilde` lead carrying the written type's entity (typedef, alias,
+  class, or template), any using-shadow `found`, the qualifier and
+  `REF_MEMBER` flag matching the lookup step that found the type
+  (qualifier, qualifier prefix, object class, or lexical scope), lookup
+  provenance (`how`, `udir`, routes), and the same lookup-time mark;
 - a pack-index-specifier that begins a nested-name-specifier
   (`typename Ts...[0]::type`, WP-1934): the pack's name, role `nns`,
   entity the pack, qualifying the next component;
@@ -8380,7 +8568,11 @@ names to be carried.
   (`REF_WOULD_BE_DEPENDENT`, §18.2, §18.9.1, WP-3933, PCH
   `FORMAT_VERSION` 236, validated against `REF_EXTRA_MASK` and rejecting
   entries that combine `REF_WOULD_BE_DEPENDENT` with `REF_DEPENDENT` or
-  lack an entity on restore). Maps are
+  lack an entity on restore); and `proto_param_owners` (sorted
+  `(DeclId, DeclId)` links from function-prototype `ParmVar`s to their
+  canonical non-`ParmVar`, non-scope text-owning declarations, §18.3.2,
+  WP-4702, PCH `FORMAT_VERSION` 265, validated for strict ordering,
+  `ParmVar` key kind, and non-`ParmVar`/non-scope owner kind on restore). Maps are
   written as their entries sorted by key, so the bytes do not depend on
   hashing.
   **Rebuilt** on read: the set index, the found-set index and the row
@@ -8433,7 +8625,10 @@ names to be carried.
   (`REF_WOULD_BE_DEPENDENT`, §18.2, §18.9.1, WP-3933, `IMAGE_VERSION`
   130, validated against `REF_EXTRA_MASK` and rejecting entries that
   combine `REF_WOULD_BE_DEPENDENT` with `REF_DEPENDENT` or lack an
-  entity on import). The
+  entity on import), and `proto_params` (carried function-prototype
+  `ParmVar`s with their canonical non-`ParmVar`, non-scope text owners,
+  referenced via the `PROTO_PARAM` declaration word tag, §18.3.2, WP-4702,
+  `IMAGE_VERSION` 170, validated on import). The
   preamble's names (the
   module declaration, the imports, and with them the names the imported
   units' replays recorded) are not carried: the importer replays the
@@ -10529,17 +10724,19 @@ substitution in progress, each with a private row buffer
 - **Failure inside.** Under a scope, a name that resolves to nothing (an
   unresolved name, a failed call, a substitution failure the table
   records nothing for, §18.9.3) normally poisons the scope. Requirements
-  and failed partial matches can record unresolved keyed rows
-  (§18.14.2, §18.14.12).
+  and failed `PartialMatch`, `Alias`, and `DefaultArg` attempts can record
+  unresolved keyed rows (§18.14.2, §18.14.12); failing sites that cannot
+  record their failing name or qualifier prefix still poison the scope.
 - **Closing** (`key_scope_close(id, completed)`), in stack order, where
   the outcome is known. The buffer is committed as the key's run, also
   when empty, when the substitution completed, the scope records, it is
   not poisoned and no error was diagnosed since the open. A discarded
-  partial match can also commit its buffer (§18.14.12). Other closes
+  `PartialMatch`, `Alias`, or `DefaultArg` substitution can also commit its
+  buffer as a `Failed` attempt key (§18.14.12). Other closes
   discard the buffer. A default scope with dependent prior arguments
   withholds its key if any buffered row is `SUBST_DEPENDENT` or if any
-  region entry is silent. These withheld defaults have their own
-  parse-local count.
+  region entry is silent (and always withholds on failure). These withheld
+  defaults have their own parse-local count.
   The calling key delegates to a dependent child default after the child
   closes. It omits the edge only when the child withholds because it has
   `SUBST_DEPENDENT` rows and its completeness account is zero. A failed
@@ -11201,11 +11398,15 @@ increment `subst_withheld_defaults()` and the memory report's
 #### 18.14.12 Attempt records (WP-4670)
 
 The table represents discarded substitutions with outcome `Failed` or
-`Rejected`. Partial specialization matching commits a `Failed` key when
-deduction found concrete arguments and the match reached a lookup,
-delegation or miss before failing in SFINAE. An unsupported lookup that
-poisons its scope, a newly created closure in the attempt, and a diagnosed
-error prevent committing the key. A `Failed` key carries its reached rows
+`Rejected`. Partial specialization matching, alias template substitution,
+and class/variable/alias default template argument substitution commit a
+`Failed` key when the substitution has concrete arguments and reached at
+least one lookup, delegation or miss before failing in SFINAE. An
+unsupported lookup that poisons its scope, a newly created closure in the
+attempt, a diagnosed error, the instantiation depth limit, a canonical-root
+replay failure on a semantically completed alias, dependent arguments, or a
+`SubstFail::child` index at or above `SubstFail::NO_CHILD` prevent
+committing a `Failed` key. A `Failed` key carries its reached rows
 and, for a failed name lookup, an unresolved row. Its `naming_class`
 identifies the class searched for a qualified or member name. An
 unqualified call can carry its ADL set. The `found` field can identify a
@@ -11215,21 +11416,27 @@ declaration lookup reached but could not use.
 `SubstFail` holds the failing dependent entry when available, the index of
 a failed child in the key's delegations or `NO_CHILD`, and a `FailReason`.
 The reason is a diagnostic identifier or one of `Mismatch`, `Constraint`,
-`Child` and `Memo`. Rejection of a deduced template template argument
-uses `Mismatch` across compatibility modes. A failed partial match can
-use a `Failed` root slot and `NotReached` slots for the remainder.
-`subst_after_failure` gives the
-suffix of `subst_not_reached` skipped after the failure. A failed lookup
-accounts the reached prefix of the region. Uncovered reached occurrences,
-unlinked delegations and pending lookups still count against the key.
-An attempt discarded before reaching any evidence needs no key. An
-unattributed SFINAE lookup failure (such as a missing pattern node or a
-distance-guessed occurrence) records a miss on the active key scope and
-marks the active deduction attempt, and a poisoned partial match marks the
-active deduction attempt, so the caller never reports `unaccounted=0`
-without evidence (WP-4704). A repeat
-of the same partial identity that produces a different outcome marks the
-committed key as diverged.
+`Child` and `Memo`. When a child `Alias` or `DefaultArg` fails directly
+under a recording attempt scope (outside a `requires`-expression
+requirement) with a committed or matched `Failed` key, the parent records
+`FailReason::CHILD` and links `child` to that delegation. Rejection of a
+deduced template template argument uses `Mismatch` across compatibility
+modes. A failed partial match can use a `Failed` root slot and `NotReached`
+slots for the remainder; failed `Alias` and `DefaultArg` keys carry an
+empty root. `subst_after_failure` gives the suffix of `subst_not_reached`
+skipped after the failure. A failed attempt accounts the reached prefix of
+its region. Uncovered reached occurrences, unlinked delegations and pending
+lookups still count against the key. An attempt discarded before reaching
+any evidence needs no key. An unattributed SFINAE lookup failure (such as a
+missing pattern node or a distance-guessed occurrence) records a miss on
+the active key scope and marks the active deduction attempt, and a poisoned
+partial match marks the active deduction attempt, so the caller never
+reports `unaccounted=0` without evidence (WP-4704). A repeat of the same
+`PartialMatch`, `Alias`, or `DefaultArg` identity whose outcome class or
+failure point disagrees marks the committed key as diverged. When a
+replayed written-lookup memo carries a miss uniquely covered by a committed
+`Failed` key, the replay records a delegation to that failed key in place
+of the miss.
 
 A `Deduction` key uses the function template and the canonical arguments
 known at the step that ended the attempt. Its `extra` is
@@ -13201,9 +13408,24 @@ A semantic digest can mask the header with `semantic` and account for source
 spelling and lookup provenance through the written-reference evidence. It
 incorporates conditional ABI evidence through the corresponding ABI accessor.
 For `DEPENDENT_CALLEE_LOOKUP`, use
-`kiln_abi::call_spelling_uses_dependent_lookup` with the encoding owner and
-Clang compatibility (spec/abi.md §8.16). An unknown owner keeps potentially
-significant spelling evidence. `DESIGNATED` marks a semantic sublist
+`kiln_abi::call_spelling_uses_dependent_lookup` or
+`kiln_abi::call_spelling_uses_dependent_lookup_in` with the encoding context
+(`CallSpellingContext::Owner`, `NonSignature`, or `Unknown`) and Clang
+compatibility (spec/abi.md §8.16, WP-4703). Recorded non-signature contexts
+(a context whose innermost holder contributes no signature bytes) and
+non-signature declarations (such as class- or namespace-scope `static_assert`
+and non-template variable initializers) return `false`; signature owners
+run the mangler's exact decision; an unknown owner keeps potentially
+significant spelling evidence. For the paired semantic check — whether
+qualifying a `CallExpr` could change its candidate set through ADL at
+definition or instantiation — use `kiln_abi::call_spelling_is_adl_open`
+(spec/abi.md §8.16), passing the template-definition (pattern) `CallExpr`
+to evaluate a source spelling across all instantiations (an instantiated
+`CallExpr` answers for that single instantiation only). It answers `false`
+only when ADL is already off by exact AST evidence or when no written
+argument is type-dependent (nor an unexpanded pack, braced initializer list,
+overload set, function or member-function template-id, or error) and no
+written argument type has associated namespaces, classes, or enumerations. `DESIGNATED` marks a semantic sublist
 opened by a designator without braces. When encoding a dependent
 expression, the ABI traversal takes the designators and explicit braces
 from the associated syntactic list (spec/abi.md §8.15, WP-4552).

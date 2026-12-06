@@ -20,7 +20,7 @@ use crate::conv::bases::{
 use crate::conv::{self};
 use crate::expr::CallCallee;
 use crate::init::InitList;
-use crate::lookup::LookupKind;
+use crate::lookup::{DtorLookupOrigin, DtorTypeLookup, LookupKind};
 use crate::type_diff::DiffArgs as _;
 
 /// The object of a destructor member access (`x.~T`, `p->~T`).
@@ -44,7 +44,7 @@ struct DtorObject {
 #[derive(Clone, Copy)]
 enum PseudoDtorName {
     Ident(kiln_source::symbol::Symbol),
-    Type(QualType),
+    Type(QualType, kiln_source::symbol::Symbol),
 }
 
 /// How a destructor name in a member access was qualified.
@@ -555,8 +555,8 @@ impl Sema<'_, '_> {
     fn recover_member_lookup(&mut self, base: ExprId, loc: Loc, naming: DeclId) -> ExprId {
         let expr = self.recover_err(&[base], loc);
         // The recovery expression has no qualifier or naming class of its
-        // own. Pass the actual search context to the failed partial's row.
-        if self.ast.written_refs.subst_keys_on() && self.in_partial_spec_deduction() {
+        // own. Pass the actual search context to the failed attempt's row.
+        if self.ast.written_refs.subst_keys_on() && self.in_failed_attempt_scope() {
             self.note_last_naming(expr, naming);
         }
         expr
@@ -845,14 +845,21 @@ impl Sema<'_, '_> {
         // The type-name after `~`: in the object's class, then here.
         let in_class = obj.def.and_then(|d| {
             let found = self.lookup_in_class(d, name, LookupKind::Ordinary);
-            self.type_named_by(&found)
+            let (ty, td) = self.type_named_by(&found)?;
+            let shadow = self.found_using_shadow(&found, td);
+            Some((ty, td, shadow, DtorLookupOrigin::InObjectClass))
         });
         let named = in_class.or_else(|| {
             let found = self.lookup_name(name, LookupKind::Ordinary);
-            self.type_named_by(&found)
+            let (ty, td) = self.type_named_by(&found)?;
+            let shadow = self.found_using_shadow(&found, td);
+            Some((ty, td, shadow, DtorLookupOrigin::Lexical))
         });
-        let named = self.injected_named(named);
-        let Some((destroyed, td)) = named else {
+        let named = named.map(|(ty, td, shadow, origin)| {
+            let (ty, td) = self.injected_named(Some((ty, td))).unwrap_or((ty, td));
+            (ty, td, shadow, origin)
+        });
+        let Some((destroyed, td, shadow, origin)) = named else {
             let text = self.ast.symbols().as_str(name).to_owned();
             let msg = if self.ast.types.is_dependent(obj.ty) {
                 // Looked up in the object's class at instantiation
@@ -870,7 +877,7 @@ impl Sema<'_, '_> {
         // clang's destructor name starts at the `~` (`GetNameFromUnqualifiedId`):
         // a use of a deleted destructor is diagnosed there.
         let name_loc = if tilde.is_valid() { tilde } else { loc };
-        self.finish_member_destructor(
+        let e = self.finish_member_destructor(
             obj,
             destroyed,
             Some(td),
@@ -878,7 +885,9 @@ impl Sema<'_, '_> {
             loc,
             name_loc,
             op_loc,
-        )
+        );
+        self.note_dtor_lookup(e, destroyed, shadow, origin);
+        e
     }
 
     /// `p->~N()` on a dependent object where `N` names no type yet: a
@@ -1283,7 +1292,7 @@ impl Sema<'_, '_> {
         op_loc: Loc,
         arrow: bool,
     ) -> ExprId {
-        let q = destroyed.map_or(PseudoDtorName::Ident(name), PseudoDtorName::Type);
+        let q = destroyed.map_or(PseudoDtorName::Ident(name), |t| PseudoDtorName::Type(t, name));
         self.pseudo_destructor_named(
             base,
             qual,
@@ -1429,7 +1438,7 @@ impl Sema<'_, '_> {
                     self.note_written_loc(crate::templ::written::WrittenKey::Type(t), loc);
                     t
                 }
-                PseudoDtorName::Type(t) => t,
+                PseudoDtorName::Type(t, _) => t,
             };
             let e = self.builder().pseudo_destructor_q(obj.b, obj.arrow, true, destroyed, loc);
             if op_loc != loc {
@@ -1445,32 +1454,52 @@ impl Sema<'_, '_> {
                 Some(c) => s.lookup_qualified(c, n, LookupKind::Ordinary),
                 None => s.lookup_name(n, LookupKind::Ordinary),
             };
-            s.type_named_by(&found)
+            let (ty, td) = s.type_named_by(&found)?;
+            let shadow = s.found_using_shadow(&found, td);
+            Some((ty, td, shadow))
         };
         let dependent = self.ast.types.is_dependent(obj.ty);
         let t1 = if let Some(t) = fty {
             Some((t, None))
         } else {
-            let t1 = look(self, fname);
+            let t1 = look(self, fname).map(|(t, d, _)| (t, d));
             self.injected_named(t1).map(|(t, d)| (t, Some(d)))
         };
         // `Q` where the destructor name appears; then in the class `F`
         // names (`p->T::~T` where only `T`'s scope declares `T`).
+        let mut dtor_shadow = None;
+        let mut dtor_origin =
+            if scope.is_some() { DtorLookupOrigin::InQual } else { DtorLookupOrigin::Lexical };
         let named: Option<(QualType, Option<DeclId>)> = match q {
             PseudoDtorName::Ident(name) => {
-                let named = look(self, name).or_else(|| {
+                let in_scope = look(self, name).map(|(t, d, s)| (t, d, s, dtor_origin));
+                let found_q = in_scope.or_else(|| {
                     let d = t1.and_then(|(t, _)| self.ast.types.as_record(t))?;
                     let d = self.ast.definition(d)?;
                     let found = self.lookup_in_class(d, name, LookupKind::Ordinary);
-                    self.type_named_by(&found)
+                    let (ty, td) = self.type_named_by(&found)?;
+                    let shadow = self.found_using_shadow(&found, td);
+                    Some((ty, td, shadow, DtorLookupOrigin::InObjectClass))
                 });
-                self.injected_named(named).map(|(t, d)| (t, Some(d)))
+                found_q.map(|(t, d, s, o)| {
+                    dtor_shadow = s;
+                    dtor_origin = o;
+                    let (t, d) = self.injected_named(Some((t, d))).unwrap_or((t, d));
+                    (t, Some(d))
+                })
             }
-            PseudoDtorName::Type(t) => Some((t, None)),
+            PseudoDtorName::Type(t, qname) => {
+                if self.records_written_refs() && self.inst.stack.is_empty() {
+                    dtor_shadow = self
+                        .written_type_entity(t, 0)
+                        .and_then(|(d, _)| self.written_template_shadow(qname, scope, d));
+                }
+                Some((t, None))
+            }
         };
         let name = match q {
             PseudoDtorName::Ident(n) => n,
-            PseudoDtorName::Type(_) => fname,
+            PseudoDtorName::Type(_, _) => fname,
         };
         // `p.F::~T()` with `p` a pointer to `T`: "use '->'" and the access
         // goes on as `p->F::~T()`, the scope type then checked against
@@ -1570,6 +1599,7 @@ impl Sema<'_, '_> {
         {
             let _ = self.ast.templates.pseudo_dtor_first.insert(r, (f, floc));
         }
+        self.note_dtor_lookup(r, destroyed, dtor_shadow, dtor_origin);
         r
     }
 
@@ -1601,33 +1631,12 @@ impl Sema<'_, '_> {
             let destroyed = self.ast.types.dependent_name(TagKeyword::None, prefix, name);
             return self.dependent_prefix_pseudo_destructor(&obj, q, first, destroyed, loc, op_loc);
         }
-        let in_qual = || {
-            let found = self.lookup_qualified(q.ctx, name, LookupKind::Ordinary);
-            self.type_named_by(&found)
-        };
-        // `p->N::T::~TT()` / `p->N::TT::~TT()` with `TT` a member of `N`
-        // only: a qualifier `S::C::` looks `Q` up in `S`
-        // ([basic.lookup.qual.general]/4; clang's `getDestructorName`
-        // looks in the prefix of the specifier).
-        let in_prefix = || {
-            let c = self.nns_prefix_ctx(q.nns)?;
-            let found = self.lookup_qualified(c, name, LookupKind::Ordinary);
-            self.type_named_by(&found)
-        };
-        let named = (!self.is_dependent_ctx(q.ctx))
-            .then(in_qual)
-            .flatten()
-            .or_else(in_prefix)
-            .or_else(|| {
-                let found = self.lookup_in_class(obj.def?, name, LookupKind::Ordinary);
-                self.type_named_by(&found)
-            })
-            .or_else(|| {
-                let found = self.lookup_name(name, LookupKind::Ordinary);
-                self.type_named_by(&found)
+        let named =
+            self.lookup_qualified_dtor_type(obj.def, q, name).map(|(ty, td, shadow, origin)| {
+                let (ty, td) = self.injected_named(Some((ty, td))).unwrap_or((ty, td));
+                (ty, td, shadow, origin)
             });
-        let named = self.injected_named(named);
-        let Some((destroyed, td)) = named else {
+        let Some((destroyed, td, shadow, origin)) = named else {
             // `p->Base<T>::~Base()` with a dependent qualifier: `~Base`
             // names the class the qualifier denotes ([basic.lookup.qual]/
             // 4 — the injected-class-name of the same class template),
@@ -1686,7 +1695,7 @@ impl Sema<'_, '_> {
             return self.recover_err(&[obj.base], loc);
         };
         let name_loc = if tilde.is_valid() { tilde } else { loc };
-        self.finish_member_destructor(
+        let e = self.finish_member_destructor(
             obj,
             destroyed,
             Some(td),
@@ -1694,7 +1703,9 @@ impl Sema<'_, '_> {
             loc,
             name_loc,
             op_loc,
-        )
+        );
+        self.note_dtor_lookup(e, destroyed, shadow, origin);
+        e
     }
 
     /// True if `ty` is written as a specialization of an alias template.
@@ -1702,22 +1713,118 @@ impl Sema<'_, '_> {
         matches!(self.ast.types.view(ty.ty()), TypeView::TemplateSpecialization { alias: true, .. })
     }
 
+    /// Looks up the destructor type-name `name` after a qualifier `q`
+    /// (`[basic.lookup.qual.general]/4.2`): in `q`'s prefix `S` first
+    /// (preferring `q.ctx`'s injected-class-name when `S` finds `q.ctx`
+    /// directly without a typedef or using-shadow so written-ref provenance
+    /// keeps `InQual` + `how=injected`, WP-4668), then in `q.ctx`, then
+    /// (when `q` has no dependent prefix) in the object's class, then in
+    /// lexical scope (WP-4711).
+    fn lookup_qualified_dtor_type(
+        &self,
+        obj_def: Option<DeclId>,
+        q: crate::using::Qualifier,
+        name: kiln_source::symbol::Symbol,
+    ) -> Option<(QualType, DeclId, Option<DeclId>, DtorLookupOrigin)> {
+        let lookup_in = |found: &crate::lookup::Found, origin: DtorLookupOrigin| {
+            let (ty, td) = self.type_named_by(found)?;
+            let shadow = self.found_using_shadow(found, td);
+            Some((ty, td, shadow, origin))
+        };
+        let prefix_ctx = self.nns_prefix_ctx(q.nns);
+        let prefix_res = prefix_ctx.and_then(|c| {
+            let found = self.lookup_qualified(c, name, LookupKind::Ordinary);
+            lookup_in(&found, DtorLookupOrigin::InPrefix)
+        });
+        let qual_res = (!self.is_dependent_ctx(q.ctx))
+            .then(|| {
+                let found = self.lookup_qualified(q.ctx, name, LookupKind::Ordinary);
+                lookup_in(&found, DtorLookupOrigin::InQual)
+            })
+            .flatten();
+        // A dependent prefix (`Base<T>::A::`, `U::A::`) must defer `~name`
+        // to instantiation ([basic.lookup.qual.general]/4.2) rather than
+        // falling back to the object's class or lexical scope here.
+        let dep_prefix = self.ast.types.nns_prefix(q.nns).is_some() && prefix_ctx.is_none();
+        match (prefix_res, qual_res) {
+            (Some((_, ptd, None, _)), Some(qr))
+                if self.kind_of(ptd) == DeclKind::CXXRecord
+                    && self.ast.first(ptd) == self.ast.first(q.ctx) =>
+            {
+                Some(qr)
+            }
+            (Some(pr), _) => Some(pr),
+            (None, Some(qr)) => Some(qr),
+            (None, None) => None,
+        }
+        .or_else(|| {
+            if dep_prefix {
+                return None;
+            }
+            let found = self.lookup_in_class(obj_def?, name, LookupKind::Ordinary);
+            lookup_in(&found, DtorLookupOrigin::InObjectClass)
+        })
+        .or_else(|| {
+            if dep_prefix {
+                return None;
+            }
+            let found = self.lookup_name(name, LookupKind::Ordinary);
+            lookup_in(&found, DtorLookupOrigin::Lexical)
+        })
+    }
+
     /// The context the prefix `S` of a nested-name-specifier `S::C::`
-    /// names, when it is a namespace or a non-dependent class or
-    /// enumeration (`None` without a prefix).
+    /// names, when it is a namespace, a non-dependent class or enumeration,
+    /// or the current instantiation ([temp.dep.type]/1,
+    /// [basic.lookup.qual.general]/4.2; `None` without a prefix or for any
+    /// other dependent prefix).
     fn nns_prefix_ctx(&self, nns: kiln_ast::ids::NnsId) -> Option<DeclId> {
         use kiln_ast::types::Nns;
         let p = self.ast.types.nns_prefix(nns)?;
         match self.ast.types.nns_view(p) {
             Nns::Global => Some(self.ast.tu),
             Nns::Namespace { ns, .. } | Nns::NamespaceAlias { ns, .. } => Some(ns),
-            Nns::Type { ty, .. } if !self.is_dependent_type(ty) => {
-                let t = &self.ast.types;
-                let r = t.as_record(ty).or_else(|| t.as_enum(ty))?;
+            Nns::Type { ty, .. } => {
+                let r = if self.is_dependent_type(ty) {
+                    self.nns_current_instantiation(ty)?
+                } else {
+                    let t = &self.ast.types;
+                    t.as_record(ty).or_else(|| t.as_enum(ty))?
+                };
                 Some(self.ast.definition(r).unwrap_or(r))
             }
             _ => None,
         }
+    }
+
+    /// The class pattern `ty` names when `ty` is a dependent type naming
+    /// the current instantiation ([temp.dep.type]/1): an injected-class-name
+    /// (`E`), a current-instantiation specialization (`E<T>`, `E<T*>`), an
+    /// enclosing nested or local class (`Outer<T>::Inner`), or an alias or
+    /// typedef to one.
+    pub(crate) fn nns_current_instantiation(&self, ty: QualType) -> Option<DeclId> {
+        let mut q = ty;
+        for _ in 0..16 {
+            match self.ast.types.view(q.ty()) {
+                TypeView::InjectedClassName { pattern, .. } => {
+                    return (!self.is_unentered_dependent_class(pattern)).then_some(pattern);
+                }
+                TypeView::Record(r) => {
+                    return (!self.is_unentered_dependent_class(r)).then_some(r);
+                }
+                TypeView::TemplateSpecialization { name, alias: false, .. } => {
+                    let tmpl = self.ast.types.template_decl(name)?;
+                    return self.current_instantiation(tmpl, q);
+                }
+                _ => {}
+            }
+            let n = self.ast.types.desugar_once(q);
+            if n == q {
+                return None;
+            }
+            q = n;
+        }
+        None
     }
 
     /// The template-name `name` of a destructor name `~name<args>` in a
@@ -1743,14 +1850,14 @@ impl Sema<'_, '_> {
         let mut scopes = Vec::with_capacity(3);
         if let Some(q) = qual {
             if !self.is_dependent_ctx(q.ctx) {
-                scopes.push(q.ctx);
+                scopes.push((q.ctx, DtorLookupOrigin::InQual));
             }
             if let Some(s) = self.nns_prefix_ctx(q.nns) {
                 // `p->S::C<int>::~Q<int>()`: `Q` is looked up in `S` only
                 // (4.2; the qualifier's own class first, as clang), not in
                 // the object's class nor here (WP-1173).
-                scopes.push(s);
-                return self.classify_destructor_template_in(q, &scopes, name);
+                scopes.push((s, DtorLookupOrigin::InPrefix));
+                return self.classify_destructor_template_in(q, &scopes, name, loc);
             }
         }
         if !self.is_err_expr(base) {
@@ -1765,22 +1872,36 @@ impl Sema<'_, '_> {
             if let Some(r) = obj.and_then(|o| self.ast.types.as_record(o))
                 && !self.is_dependent_type(self.tag_type(r))
             {
-                scopes.push(self.ast.definition(r).unwrap_or(r));
+                scopes.push((self.ast.definition(r).unwrap_or(r), DtorLookupOrigin::InObjectClass));
             } else if let Some(t) = obj.and_then(|o| self.dependent_spec_template(o))
                 && self.ast.decls.get(t).name().as_ident() == Some(name)
             {
                 // `c->~C<X>()` on a `C<X>*` in a template: the
                 // injected-class-name of the (dependent) specialization.
+                self.note_dtor_template_lookup(loc, None, DtorLookupOrigin::InObjectClass);
                 return NameClass::TypeTemplate(t);
             }
         }
-        for c in scopes {
+        for (c, origin) in scopes {
             let found = self.classify_name(name, Some(c));
-            if matches!(found, NameClass::TypeTemplate(_)) {
+            if let NameClass::TypeTemplate(t) = found {
+                let shadow = self
+                    .records_written_refs()
+                    .then(|| self.written_template_shadow(name, Some(c), t))
+                    .flatten();
+                self.note_dtor_template_lookup(loc, shadow, origin);
                 return found;
             }
         }
-        self.classify_name(name, None)
+        let found = self.classify_name(name, None);
+        if let NameClass::TypeTemplate(t) = found {
+            let shadow = self
+                .records_written_refs()
+                .then(|| self.written_template_shadow(name, None, t))
+                .flatten();
+            self.note_dtor_template_lookup(loc, shadow, DtorLookupOrigin::Lexical);
+        }
+        found
     }
 
     /// The template-name `name` of `~name<args>` after a qualifier `q`
@@ -1793,19 +1914,30 @@ impl Sema<'_, '_> {
     fn classify_destructor_template_in(
         &mut self,
         q: crate::using::Qualifier,
-        scopes: &[DeclId],
+        scopes: &[(DeclId, DtorLookupOrigin)],
         name: kiln_source::symbol::Symbol,
+        loc: Loc,
     ) -> crate::decl::NameClass {
         use crate::decl::NameClass;
-        for &c in scopes {
+        for &(c, origin) in scopes {
             let found = self.classify_name(name, Some(c));
-            if matches!(found, NameClass::TypeTemplate(_)) {
+            if let NameClass::TypeTemplate(t) = found {
+                let shadow = self
+                    .records_written_refs()
+                    .then(|| self.written_template_shadow(name, Some(c), t))
+                    .flatten();
+                self.note_dtor_template_lookup(loc, shadow, origin);
                 return found;
             }
         }
         // A non-template is diagnosed by the caller as before.
         let here = self.classify_name(name, None);
         let NameClass::TypeTemplate(t) = here else { return here };
+        let shadow = self
+            .records_written_refs()
+            .then(|| self.written_template_shadow(name, None, t))
+            .flatten();
+        self.note_dtor_template_lookup(loc, shadow, DtorLookupOrigin::Lexical);
         let text = self.ast.symbols().as_str(name).to_owned();
         let note = self
             .diag(DiagId::note_entity_declared_here, self.typo_note_loc(t))
@@ -1920,6 +2052,11 @@ impl Sema<'_, '_> {
         op_loc: Loc,
         arrow: bool,
     ) -> ExprId {
+        let tpl_lookup = self.written_walk_prov.dtor_template_lookup.remove(&loc);
+        let (shadow, origin) = tpl_lookup.unwrap_or((
+            None,
+            if qual.is_some() { DtorLookupOrigin::InQual } else { DtorLookupOrigin::Lexical },
+        ));
         let obj = match self.destructor_object(base, loc, op_loc, arrow) {
             Ok(o) => o,
             Err(e) => return e,
@@ -1943,19 +2080,56 @@ impl Sema<'_, '_> {
             let dn = self.ast.names.destructor(canon);
             let DtorObject { base, b, ty, arrow, .. } = obj;
             let e = self.member_access(base, b, ty, def, arrow, dn, None, name_loc);
-            return self.note_dtor_written_type(e, destroyed);
+            let e = self.note_dtor_written_type(e, destroyed);
+            self.note_dtor_lookup(e, destroyed, shadow, origin);
+            return e;
         }
         let q = qual.map_or(DtorQual::None, DtorQual::Written);
-        self.finish_member_destructor(obj, destroyed, None, q, loc, name_loc, op_loc)
+        let e = self.finish_member_destructor(obj, destroyed, None, q, loc, name_loc, op_loc);
+        self.note_dtor_lookup(e, destroyed, shadow, origin);
+        e
     }
 
     fn note_dtor_written_type(&mut self, e: ExprId, destroyed: QualType) -> ExprId {
         if self.ast.exprs.get(e).kind() == ExprKind::MemberExpr
-            && self.ast.types.has_written_exprs(destroyed)
+            && (self.ast.types.has_written_exprs(destroyed) || self.records_written_refs())
         {
             self.builder().set_dtor_written_type(e, destroyed);
         }
         e
+    }
+
+    fn found_using_shadow(&self, found: &crate::lookup::Found, entity: DeclId) -> Option<DeclId> {
+        let key = self.ast.first(self.ast.strip_shadow(entity));
+        found.found.first().copied().filter(|&s| {
+            self.kind_of(s) == DeclKind::UsingShadow
+                && self.ast.first(self.ast.strip_shadow(s)) == key
+        })
+    }
+
+    fn note_dtor_lookup(
+        &mut self,
+        e: ExprId,
+        destroyed: QualType,
+        shadow: Option<DeclId>,
+        origin: DtorLookupOrigin,
+    ) {
+        if self.records_written_refs() && self.inst.stack.is_empty() && !self.is_err_expr(e) {
+            self.written_walk_prov
+                .dtor_lookup
+                .insert(e, DtorTypeLookup { destroyed, shadow, origin });
+        }
+    }
+
+    fn note_dtor_template_lookup(
+        &mut self,
+        loc: Loc,
+        shadow: Option<DeclId>,
+        origin: DtorLookupOrigin,
+    ) {
+        if self.records_written_refs() && self.inst.stack.is_empty() && loc.is_valid() {
+            self.written_walk_prov.dtor_template_lookup.insert(loc, (shadow, origin));
+        }
     }
 
     /// True if `a` and `b` are the same type ignoring top-level cv.
@@ -2178,7 +2352,13 @@ impl Sema<'_, '_> {
             && has_def
             && !self.ast.types.is_dependent(destroyed)
             && self.is_dependent_ctx(q.ctx)
-            && let kiln_ast::types::Nns::Type { ty: first, .. } = self.ast.types.nns_view(q.nns)
+            && let Some(first) = match self.ast.types.nns_view(q.nns) {
+                kiln_ast::types::Nns::Type { ty, .. } => Some(ty),
+                kiln_ast::types::Nns::Identifier { prefix: Some(p), name } => {
+                    Some(self.ast.types.dependent_name(TagKeyword::None, p, name))
+                }
+                _ => None,
+            }
         {
             // Diagnosed at the `~` as the destructor member is.
             let e = self.builder().pseudo_destructor_q(b, arrow, true, destroyed, name_loc);
@@ -3175,6 +3355,11 @@ impl Sema<'_, '_> {
         // A member splice stays one (substituted from its member).
         if n.has(ExprFlags::SPLICED) {
             self.ast.exprs.set_member_spliced(r);
+        }
+        // Preserve a destructor's written destroyed type across derived-to-base
+        // or qualification object conversions (WP-4715).
+        if let Some(ty) = self.ast.exprs.dtor_written_type(x) {
+            self.builder().set_dtor_written_type(r, ty);
         }
         // The name's written extent (`a.operator==`, `B::f`).
         self.keep_template_id_end(x, r);

@@ -12,11 +12,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 - Keep `DeclNameView::Conversion` canonical while carrying
   instantiation-dependent conversion-function-id written target types in
-  `ColdExprData::conv_written_type` through PCH snapshots and module
-  images (`COLD_CONV_WRITTEN`), so substitution matches their written
-  pattern nodes and SFINAE behavior across member accesses, qualified-ids,
-  reflections, aliases, and requirements without breaking template
-  redeclaration matching or definition-time lookup diagnostics.
+  `ColdExprData::conv_written_type` through PCH snapshots (`FORMAT_VERSION`
+  266) and module images (`COLD_CONV_WRITTEN`, `IMAGE_VERSION` 172), so
+  substitution matches their written pattern nodes and SFINAE behavior
+  across member accesses, qualified-ids, reflections, aliases, and
+  requirements without breaking template redeclaration matching or
+  definition-time lookup diagnostics.
 - Register pattern nodes for dependent pseudo-destructor names, record
   failed dependent template-template argument lookups outside requirements,
   scope member partial argument substitution to the partial's written
@@ -24,6 +25,106 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   scope and deduction attempt (and poisoned partial matches on the active
   deduction attempt) so callers fail closed instead of reporting
   `unaccounted=0` without evidence.
+
+### Added (WP-4670)
+
+- Record failed alias template substitutions and failed class, variable,
+  and alias default template argument substitutions as `Failed`
+  written-reference substitution keys, with their failure points,
+  `Skip` divergence checks, and caller delegations (spec/ast.md
+  §18.14.12). Carried across PCH snapshots (`written-reference attempt
+  evidence` policy `2`, `FORMAT_VERSION` unchanged at 265) and C++20
+  module declaration images (`IMAGE_VERSION` 171).
+
+### Fixed (WP-4711, WP-4715)
+
+- Resolve destructor-name lookup after a current-instantiation prefix
+  (`[basic.lookup.qual.general]/4.2`, `[temp.dep.type]/1`): `nns_prefix_ctx`
+  now yields the current-instantiation class pattern for injected-class-name
+  (`E::`), template-specialization (`E<T>::`, `E<T*>::`), enclosing nested
+  or local class (`Outer<T>::Inner::`), and alias/typedef prefixes, and
+  `act_on_nested_name_template` resolves alias-template specializations
+  naming the current instantiation. Qualified destructor lookup checks the
+  prefix before non-injected members of the terminal qualifier and defers
+  lookup to instantiation when the prefix is dependent rather than falling
+  back to the object's class or lexical scope. Companion written-reference
+  `type` rows bind to the prefix qualifier (`InPrefix`) with accurate
+  using-shadow and `how` provenance (WP-4711).
+- Preserve `ColdExprData::dtor_written_type` when `bind_object_argument`
+  rebuilds a destructor `MemberExpr` for a derived-to-base or qualification
+  conversion (`p->Base::~Base()`, `p->B::~B()`, `p->B::~Base()`,
+  `p->Base::~B()` through a `Derived*`), for both non-templates and
+  templates (pattern and instantiation; WP-4715).
+
+### Added (WP-4668)
+
+- Record the written destroyed type (`ExprArena::dtor_written_type`) and
+  companion written-reference `type` entry (resolved type/alias/typedef
+  entity, using-shadow `found`, lookup qualifier/routes, and `tilde` lead)
+  for every explicit destructor call — including member aliases/typedefs,
+  qualified `p->N::~X()` and prefix-resolved `p->N::S::~Alias()`,
+  template-ids, `~decltype(...)`, and pseudo-destructors — while keeping
+  `ColdExprData::dtor_written_type` gated on
+  `has_written_exprs || records_written_refs()` so default builds retain
+  zero extra cost and unchanged declaration digests. Carried across PCH
+  snapshots (`destructor written types` policy `1`) and native BMI
+  declaration images (`IMAGE_VERSION = 169`).
+
+### Changed (WP-4703)
+
+- `kiln_abi::call_spelling_uses_dependent_lookup` (introduced in WP-4544)
+  now returns `false` for recorded non-signature owner declarations (such
+  as class- or namespace-scope `static_assert`, `consteval` blocks,
+  enumerators, fields, and plain non-template variables), instead of the
+  previous conservative `true`. Signature owners continue to return the
+  exact mangler decision, and unknown owners (`None`) keep the conservative
+  fallback.
+
+### Added (WP-4703)
+
+- Add `kiln_abi::CallSpellingContext` and
+  `kiln_abi::call_spelling_uses_dependent_lookup_in` so callers can
+  distinguish `Owner(DeclId)`, `NonSignature`, and `Unknown` contexts.
+- Add `kiln_abi::call_spelling_is_adl_open` to report whether qualifying a
+  call could change its candidate set through ADL at definition or
+  instantiation, returning `false` only when ADL is already disabled by
+  exact AST evidence or when no written argument is type-dependent and no
+  written argument type has associated namespaces, classes, or enumerations.
+
+### Added (WP-4702)
+
+- Record canonical non-`ParmVar` text-owning declaration links for
+  function-prototype `ParmVar`s in `WrittenRefs`
+  (`prototype_param_owner`, `prototype_param_owners`, `text_owner`),
+  covering prototypes in default template arguments, template parameter
+  types, alias targets, typedefs, callback fields, nested function-pointer
+  parameters, class-template partial-specialization patterns, and function
+  types nested as template arguments. Carried and validated across PCH
+  snapshots (`FORMAT_VERSION` 265) and C++20 module declaration images
+  (`IMAGE_VERSION` 170), with zero overhead when written references are
+  disabled.
+
+### Fixed (WP-4706)
+
+- Let template parameters of an out-of-line namespace-qualified template
+  definition hide members of the re-entered namespace(s) and their
+  using-directives (`[temp.local]/7-8`), covering function templates,
+  class-template members, nested namespaces, variable templates, and
+  non-type and template template parameters while preserving class-member
+  hiding of enclosing class-template parameters inside class scope.
+
+### Added (WP-4710)
+
+- Support ordered half-open in-place wrap segments (`OpeningWrapSegment`,
+  `SplitSide`, `BoundarySide`, `SplitSegmentRefusal`, and
+  `RequalSession::with_split_segments` / `NamespaceLookupAt::with_split_segments`)
+  for projecting namespace splits that close and reopen a physical lexical
+  opening in place, including an explicit `edited_openings` completeness check,
+  nested openings, C++17 nested namespace definitions, per-side unnamed-namespace
+  edges, refusals for cuts reopening inline or attributed namespaces, and
+  `at_boundary` disambiguation on `AddedUsingDirective`.
+  `RequalSession::with_retained_openings` delegates to the same segmented
+  projection as the single-segment case.
 
 ### Fixed (WP-4655)
 
