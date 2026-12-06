@@ -2355,6 +2355,7 @@ fn keys_ok(
             && match SubstOutcome::from_u8(k.outcome) {
                 Some(SubstOutcome::Substituted) => true,
                 Some(SubstOutcome::Unsatisfied) => kind == Some(SubstKind::Satisfaction),
+                Some(SubstOutcome::Failed | SubstOutcome::Rejected) => false,
                 None => false,
             }
             && word_ok(k.template)
@@ -3041,6 +3042,8 @@ impl Sema<'_, '_> {
                         region_decl,
                         delegations: &delegations,
                         not_reached: &not_reached,
+                        after_failure: &[],
+                        failure: None,
                         reach_short: &reach_short,
                     },
                 );
