@@ -519,9 +519,13 @@ const USED_MARKING_POLICY: &str = "2";
 const SATISFACTION_KEYS: &str = "written-reference satisfaction keys";
 const SATISFACTION_KEY_POLICY: &str = "11";
 
-/// The producer keyed inherited defaults by the parameter that wrote them.
+/// The producer keys written defaults and preserves incomplete child delegations.
 const DEFAULT_ARGUMENT_KEY_ORIGINS: &str = "default argument key origins";
-const DEFAULT_ARGUMENT_KEY_ORIGINS_POLICY: &str = "1";
+const DEFAULT_ARGUMENT_KEY_ORIGINS_POLICY: &str = "2";
+
+/// The producer marks bound rows of dependent alias expansions without keys.
+const DEPENDENT_ALIAS_MARKS: &str = "dependent alias coverage marks";
+const DEPENDENT_ALIAS_MARKS_POLICY: &str = "1";
 
 /// Whether partial matching checks the substituted types of deduced NTTPs.
 const PARTIAL_NTTP_TYPES: &str = "partial specialization parameter types";
@@ -601,6 +605,7 @@ fn identity_and_list(
         add(DEFAULT_ARGUMENT_KEY_ORIGINS, DEFAULT_ARGUMENT_KEY_ORIGINS_POLICY.to_owned());
         add(PARTIAL_ARGUMENT_RANGES, PARTIAL_ARGUMENT_RANGES_POLICY.to_owned());
         add(MEMBER_ALIAS_KEYS, MEMBER_ALIAS_KEY_POLICY.to_owned());
+        add(DEPENDENT_ALIAS_MARKS, DEPENDENT_ALIAS_MARKS_POLICY.to_owned());
     }
     let (features, _) = crate::features::resolve(args, &tc.target);
     add("target", format!("{}\n{features:?}", tc.target.triple));
@@ -1181,6 +1186,12 @@ fn snapshot_head(
         && component(&id, "language").is_some_and(|producer| producer == format!("{std:?}"))
     {
         return Err((Refusal::configuration("written-reference member alias keys differ"), false));
+    }
+    if std.cplusplus
+        && component(&id, DEPENDENT_ALIAS_MARKS) != Some(DEPENDENT_ALIAS_MARKS_POLICY)
+        && component(&id, "language").is_some_and(|producer| producer == format!("{std:?}"))
+    {
+        return Err((Refusal::configuration("dependent alias coverage marks differ"), false));
     }
     let lookups: kiln_pp::LookupLog = r.get().map_err(decode)?;
     // WP-1396: a damaged log is a section that cannot be read (`-v`

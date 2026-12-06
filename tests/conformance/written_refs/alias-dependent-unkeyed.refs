@@ -1,0 +1,9 @@
+17:47-17:48  nns  'R' -> R@17:25 in=A@17:34
+17:50-17:54  type  'type' -> (dependent) q=17:47 in=A@17:34
+17:50-17:54  type  'type' -> Fixed::type@14:9 spec=A@17:34
+19:5-19:6  type  'U' -> U@18:16 in=S::x@19:15
+19:8-19:13  type  'Fixed' -> Fixed@10:8 in=S::x@19:15
+19:3-19:4  template  'A' -> A@17:34 in=S::x@19:15
+20:37-20:38  type  'U' -> U@18:16 in=(anonymous)@20:46
+20:40-20:45  type  'Fixed' -> Fixed@10:8 in=(anonymous)@20:46
+20:35-20:36  template  'A' -> A@17:34 in=(anonymous)@20:46

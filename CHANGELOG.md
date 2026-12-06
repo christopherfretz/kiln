@@ -97,12 +97,18 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 - Preserve the producer's partial specialization deduction results in
   native module images so import can use them while concept definitions
   and initializers are still being loaded.
+### Fixed (WP-4658)
+
+- Mark fixed bindings from dependent alias expansions when the expansion
+  has no substitution key.
 
 ### Fixed (WP-4651)
 
 - Reuse a default template argument's substitution key when later
   redeclarations inherit the default. The key identifies the parameter
   that wrote the default, so its completeness account is reported once.
+- Record definition-time default substitutions whose lookups settle.
+  Keep ordinary rows marked when a substitution completes without a key.
 
 ### Added (WP-3872)
 

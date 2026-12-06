@@ -2,9 +2,9 @@
 11:48-11:50  type  'Ts' -> Ts@11:29 in=PA@11:40
 11:46-11:47  template  'L' -> L@8:28 in=PA@11:40
 11:75-11:76  nns  'T' -> T@11:17 in=PA@11:40
-11:78-11:79  type  'X' -> (dependent) q=11:75 in=PA@11:40 dep-lookup=type-member
-11:78-11:79  type  'X' -> S::X@14:18 key=partial:PA@11:40<S, L<char, long>, void>
-11:78-11:79  type  'X' -> S::X@14:18 key=partial:PA@11:40<S, L<short>, void>
+11:78-11:79  type  'X' -> (dependent) q=11:75 in=PA@11:40
+11:78-11:79  type  'X' -> S::X@14:18 key=partial:PA@11:40<S, L<pack<char, long>...>, void>
+11:78-11:79  type  'X' -> S::X@14:18 key=partial:PA@11:40<S, L<pack<short>...>, void>
 11:81-11:83  type  'Ts' -> Ts@11:29 in=PA@11:40
 11:63-11:65  template  'F2' -> F2@9:32 in=PA@11:40
 11:56-11:62  template  'void_t' -> void_t@7:27 in=PA@11:40
@@ -14,9 +14,9 @@
 13:46-13:47  template  'L' -> L@8:28 in=PB@13:40
 13:66-13:68  type  'Ts' -> Ts@13:29 in=PB@13:40
 13:79-13:80  nns  'T' -> T@13:17 in=PB@13:40
-13:82-13:83  type  'X' -> (dependent) q=13:79 in=PB@13:40 dep-lookup=type-member
-13:82-13:83  type  'X' -> S::X@14:18 key=partial:PB@13:40<S, L<char, long>, void>
-13:82-13:83  type  'X' -> S::X@14:18 key=partial:PB@13:40<S, L<short>, void>
+13:82-13:83  type  'X' -> (dependent) q=13:79 in=PB@13:40
+13:82-13:83  type  'X' -> S::X@14:18 key=partial:PB@13:40<S, L<pack<char, long>...>, void>
+13:82-13:83  type  'X' -> S::X@14:18 key=partial:PB@13:40<S, L<pack<short>...>, void>
 13:63-13:65  template  'F2' -> F2@9:32 in=PB@13:40
 13:56-13:62  template  'void_t' -> void_t@7:27 in=PB@13:40
 13:40-13:42  spec-target  'PB' -> PB@12:50 in=PB@13:40
@@ -54,14 +54,14 @@
 26:50-26:52  type  'Ts' -> Ts@26:29 in=Tail@26:40
 26:48-26:49  template  'L' -> L@8:28 in=Tail@26:40
 26:77-26:78  nns  'T' -> T@26:17 in=Tail@26:40
-26:80-26:81  type  'X' -> (dependent) q=26:77 in=Tail@26:40 dep-lookup=type-member
-26:80-26:81  type  'X' -> S::X@14:18 key=partial:Tail@26:40<S, L<short>, void>
+26:80-26:81  type  'X' -> (dependent) q=26:77 in=Tail@26:40
+26:80-26:81  type  'X' -> S::X@14:18 key=partial:Tail@26:40<S, L<pack<short>...>, void>
 26:83-26:85  type  'Ts' -> Ts@26:29 in=Tail@26:40
 26:65-26:67  template  'F2' -> F2@9:32 in=Tail@26:40
 26:100-26:101  nns  'T' -> T@26:17 in=Tail@26:40
-26:103-26:104  type  'X' -> (dependent) q=26:100 in=Tail@26:40 dep-lookup=type-member
-26:103-26:104  type  'X' -> S::X@14:18 key=partial:Tail@26:40<S, L<>, void>
-26:103-26:104  type  'X' -> S::X@14:18 key=partial:Tail@26:40<S, L<short>, void>
+26:103-26:104  type  'X' -> (dependent) q=26:100 in=Tail@26:40
+26:103-26:104  type  'X' -> S::X@14:18 key=partial:Tail@26:40<S, L<pack<>...>, void>
+26:103-26:104  type  'X' -> S::X@14:18 key=partial:Tail@26:40<S, L<pack<short>...>, void>
 26:58-26:64  template  'void_t' -> void_t@7:27 in=Tail@26:40
 26:40-26:44  spec-target  'Tail' -> Tail@25:50 in=Tail@26:40
 27:20-27:21  type  'S' -> S@14:8 in=static_assert@27:1
@@ -76,13 +76,13 @@
 34:51-34:53  type  'Ts' -> Ts@34:29 in=DeepA@34:40
 34:49-34:50  template  'L' -> L@8:28 in=DeepA@34:40
 34:78-34:79  nns  'T' -> T@34:17 in=DeepA@34:40
-34:81-34:82  nns  'X' -> (dependent) q=34:78 in=DeepA@34:40 dep-lookup=type-member
-34:81-34:82  nns  'X' -> Nested::X@32:24 key=partial:DeepA@34:40<Nested, L<short>, void>
-34:84-34:85  type  'Y' -> (dependent) q=34:81 in=DeepA@34:40 dep-lookup=type-member
-34:84-34:85  type  'Y' -> Nested::X::Y@32:34 key=partial:DeepA@34:40<Nested, L<short>, void>
+34:81-34:82  nns  'X' -> (dependent) q=34:78 in=DeepA@34:40
+34:81-34:82  nns  'X' -> Nested::X@32:24 key=partial:DeepA@34:40<Nested, L<pack<short>...>, void>
+34:84-34:85  type  'Y' -> (dependent) q=34:81 in=DeepA@34:40
+34:84-34:85  type  'Y' -> Nested::X::Y@32:34 key=partial:DeepA@34:40<Nested, L<pack<short>...>, void>
 34:96-34:97  nns  'T' -> T@34:17 in=DeepA@34:40
-34:99-34:100  type  'X' -> (dependent) q=34:96 in=DeepA@34:40 dep-lookup=type-member
-34:99-34:100  type  'X' -> Nested::X@32:24 key=partial:DeepA@34:40<Nested, L<short>, void>
+34:99-34:100  type  'X' -> (dependent) q=34:96 in=DeepA@34:40
+34:99-34:100  type  'X' -> Nested::X@32:24 key=partial:DeepA@34:40<Nested, L<pack<short>...>, void>
 34:102-34:104  type  'Ts' -> Ts@34:29 in=DeepA@34:40
 34:66-34:68  template  'F3' -> F3@31:39 in=DeepA@34:40
 34:59-34:65  template  'void_t' -> void_t@7:27 in=DeepA@34:40
@@ -92,13 +92,13 @@
 36:49-36:50  template  'L' -> L@8:28 in=DeepB@36:40
 36:69-36:71  type  'Ts' -> Ts@36:29 in=DeepB@36:40
 36:82-36:83  nns  'T' -> T@36:17 in=DeepB@36:40
-36:85-36:86  type  'X' -> (dependent) q=36:82 in=DeepB@36:40 dep-lookup=type-member
-36:85-36:86  type  'X' -> Nested::X@32:24 key=partial:DeepB@36:40<Nested, L<short>, void>
+36:85-36:86  type  'X' -> (dependent) q=36:82 in=DeepB@36:40
+36:85-36:86  type  'X' -> Nested::X@32:24 key=partial:DeepB@36:40<Nested, L<pack<short>...>, void>
 36:97-36:98  nns  'T' -> T@36:17 in=DeepB@36:40
-36:100-36:101  nns  'X' -> (dependent) q=36:97 in=DeepB@36:40 dep-lookup=type-member
-36:100-36:101  nns  'X' -> Nested::X@32:24 key=partial:DeepB@36:40<Nested, L<short>, void>
-36:103-36:104  type  'Y' -> (dependent) q=36:100 in=DeepB@36:40 dep-lookup=type-member
-36:103-36:104  type  'Y' -> Nested::X::Y@32:34 key=partial:DeepB@36:40<Nested, L<short>, void>
+36:100-36:101  nns  'X' -> (dependent) q=36:97 in=DeepB@36:40
+36:100-36:101  nns  'X' -> Nested::X@32:24 key=partial:DeepB@36:40<Nested, L<pack<short>...>, void>
+36:103-36:104  type  'Y' -> (dependent) q=36:100 in=DeepB@36:40
+36:103-36:104  type  'Y' -> Nested::X::Y@32:34 key=partial:DeepB@36:40<Nested, L<pack<short>...>, void>
 36:66-36:68  template  'F3' -> F3@31:39 in=DeepB@36:40
 36:59-36:65  template  'void_t' -> void_t@7:27 in=DeepB@36:40
 36:40-36:45  spec-target  'DeepB' -> DeepB@35:50 in=DeepB@36:40
@@ -124,67 +124,67 @@
 42:29-42:30  template  'L' -> L@8:28 in=static_assert@42:1
 42:15-42:20  nns  'DeepB' -> DeepB@35:50 in=static_assert@42:1
 42:40-42:41  expr  'v' -> DeepB<Nested, L<short>>::v@36:134 q=42:15 in=static_assert@42:1
-keys  key=partial:DeepA@34:40<Nested, L<short>, void> rows=3 unaccounted=0
-keys  key=partial:DeepA@34:40<Nested, L<short>, void> root[0]=Nested
-keys  key=partial:DeepA@34:40<Nested, L<short>, void> root[1]=L<short>
-keys  key=partial:DeepA@34:40<Nested, L<short>, void> root[2]=void_t<F3<typename Nested::X::Y, typename Nested::X, short>>
-keys  key=partial:DeepA@34:40<S, L<>, void> rows=0 unaccounted=0
-keys  key=partial:DeepA@34:40<S, L<>, void> root[0]=S
-keys  key=partial:DeepA@34:40<S, L<>, void> root[1]=L<>
-keys  key=partial:DeepA@34:40<S, L<>, void> root[2]=void_t<>
-keys  key=partial:DeepA@34:40<int, L<>, void> rows=0 unaccounted=0
-keys  key=partial:DeepA@34:40<int, L<>, void> root[0]=int
-keys  key=partial:DeepA@34:40<int, L<>, void> root[1]=L<>
-keys  key=partial:DeepA@34:40<int, L<>, void> root[2]=void_t<>
-keys  key=partial:DeepB@36:40<Nested, L<short>, void> rows=3 unaccounted=0
-keys  key=partial:DeepB@36:40<Nested, L<short>, void> root[0]=Nested
-keys  key=partial:DeepB@36:40<Nested, L<short>, void> root[1]=L<short>
-keys  key=partial:DeepB@36:40<Nested, L<short>, void> root[2]=void_t<F3<short, typename Nested::X, typename Nested::X::Y>>
-keys  key=partial:DeepB@36:40<S, L<>, void> rows=0 unaccounted=0
-keys  key=partial:DeepB@36:40<S, L<>, void> root[0]=S
-keys  key=partial:DeepB@36:40<S, L<>, void> root[1]=L<>
-keys  key=partial:DeepB@36:40<S, L<>, void> root[2]=void_t<>
-keys  key=partial:DeepB@36:40<int, L<>, void> rows=0 unaccounted=0
-keys  key=partial:DeepB@36:40<int, L<>, void> root[0]=int
-keys  key=partial:DeepB@36:40<int, L<>, void> root[1]=L<>
-keys  key=partial:DeepB@36:40<int, L<>, void> root[2]=void_t<>
-keys  key=partial:PA@11:40<S, L<>, void> rows=0 unaccounted=0
-keys  key=partial:PA@11:40<S, L<>, void> root[0]=S
-keys  key=partial:PA@11:40<S, L<>, void> root[1]=L<>
-keys  key=partial:PA@11:40<S, L<>, void> root[2]=void_t<>
-keys  key=partial:PA@11:40<S, L<char, long>, void> rows=1 unaccounted=0
-keys  key=partial:PA@11:40<S, L<char, long>, void> root[0]=S
-keys  key=partial:PA@11:40<S, L<char, long>, void> root[1]=L<char, long>
-keys  key=partial:PA@11:40<S, L<char, long>, void> root[2]=void_t<F2<typename S::X, char>, F2<typename S::X, long>>
-keys  key=partial:PA@11:40<S, L<short>, void> rows=1 unaccounted=0
-keys  key=partial:PA@11:40<S, L<short>, void> root[0]=S
-keys  key=partial:PA@11:40<S, L<short>, void> root[1]=L<short>
-keys  key=partial:PA@11:40<S, L<short>, void> root[2]=void_t<F2<typename S::X, short>>
-keys  key=partial:PA@11:40<int, L<>, void> rows=0 unaccounted=0
-keys  key=partial:PA@11:40<int, L<>, void> root[0]=int
-keys  key=partial:PA@11:40<int, L<>, void> root[1]=L<>
-keys  key=partial:PA@11:40<int, L<>, void> root[2]=void_t<>
-keys  key=partial:PB@13:40<S, L<>, void> rows=0 unaccounted=0
-keys  key=partial:PB@13:40<S, L<>, void> root[0]=S
-keys  key=partial:PB@13:40<S, L<>, void> root[1]=L<>
-keys  key=partial:PB@13:40<S, L<>, void> root[2]=void_t<>
-keys  key=partial:PB@13:40<S, L<char, long>, void> rows=1 unaccounted=0
-keys  key=partial:PB@13:40<S, L<char, long>, void> root[0]=S
-keys  key=partial:PB@13:40<S, L<char, long>, void> root[1]=L<char, long>
-keys  key=partial:PB@13:40<S, L<char, long>, void> root[2]=void_t<F2<char, typename S::X>, F2<long, typename S::X>>
-keys  key=partial:PB@13:40<S, L<short>, void> rows=1 unaccounted=0
-keys  key=partial:PB@13:40<S, L<short>, void> root[0]=S
-keys  key=partial:PB@13:40<S, L<short>, void> root[1]=L<short>
-keys  key=partial:PB@13:40<S, L<short>, void> root[2]=void_t<F2<short, typename S::X>>
-keys  key=partial:PB@13:40<int, L<>, void> rows=0 unaccounted=0
-keys  key=partial:PB@13:40<int, L<>, void> root[0]=int
-keys  key=partial:PB@13:40<int, L<>, void> root[1]=L<>
-keys  key=partial:PB@13:40<int, L<>, void> root[2]=void_t<>
-keys  key=partial:Tail@26:40<S, L<>, void> rows=1 unaccounted=0
-keys  key=partial:Tail@26:40<S, L<>, void> root[0]=S
-keys  key=partial:Tail@26:40<S, L<>, void> root[1]=L<>
-keys  key=partial:Tail@26:40<S, L<>, void> root[2]=void_t<typename S::X>
-keys  key=partial:Tail@26:40<S, L<short>, void> rows=2 unaccounted=0
-keys  key=partial:Tail@26:40<S, L<short>, void> root[0]=S
-keys  key=partial:Tail@26:40<S, L<short>, void> root[1]=L<short>
-keys  key=partial:Tail@26:40<S, L<short>, void> root[2]=void_t<F2<typename S::X, short>, typename S::X>
+keys  key=partial:DeepA@34:40<Nested, L<pack<short>...>, void> rows=3 unaccounted=0
+keys  key=partial:DeepA@34:40<Nested, L<pack<short>...>, void> root[0]=Nested
+keys  key=partial:DeepA@34:40<Nested, L<pack<short>...>, void> root[1]=L<short>
+keys  key=partial:DeepA@34:40<Nested, L<pack<short>...>, void> root[2]=void_t<F3<typename Nested::X::Y, typename Nested::X, short>>
+keys  key=partial:DeepA@34:40<S, L<pack<>...>, void> rows=0 unaccounted=0
+keys  key=partial:DeepA@34:40<S, L<pack<>...>, void> root[0]=S
+keys  key=partial:DeepA@34:40<S, L<pack<>...>, void> root[1]=L<>
+keys  key=partial:DeepA@34:40<S, L<pack<>...>, void> root[2]=void_t<>
+keys  key=partial:DeepA@34:40<int, L<pack<>...>, void> rows=0 unaccounted=0
+keys  key=partial:DeepA@34:40<int, L<pack<>...>, void> root[0]=int
+keys  key=partial:DeepA@34:40<int, L<pack<>...>, void> root[1]=L<>
+keys  key=partial:DeepA@34:40<int, L<pack<>...>, void> root[2]=void_t<>
+keys  key=partial:DeepB@36:40<Nested, L<pack<short>...>, void> rows=3 unaccounted=0
+keys  key=partial:DeepB@36:40<Nested, L<pack<short>...>, void> root[0]=Nested
+keys  key=partial:DeepB@36:40<Nested, L<pack<short>...>, void> root[1]=L<short>
+keys  key=partial:DeepB@36:40<Nested, L<pack<short>...>, void> root[2]=void_t<F3<short, typename Nested::X, typename Nested::X::Y>>
+keys  key=partial:DeepB@36:40<S, L<pack<>...>, void> rows=0 unaccounted=0
+keys  key=partial:DeepB@36:40<S, L<pack<>...>, void> root[0]=S
+keys  key=partial:DeepB@36:40<S, L<pack<>...>, void> root[1]=L<>
+keys  key=partial:DeepB@36:40<S, L<pack<>...>, void> root[2]=void_t<>
+keys  key=partial:DeepB@36:40<int, L<pack<>...>, void> rows=0 unaccounted=0
+keys  key=partial:DeepB@36:40<int, L<pack<>...>, void> root[0]=int
+keys  key=partial:DeepB@36:40<int, L<pack<>...>, void> root[1]=L<>
+keys  key=partial:DeepB@36:40<int, L<pack<>...>, void> root[2]=void_t<>
+keys  key=partial:PA@11:40<S, L<pack<>...>, void> rows=0 unaccounted=0
+keys  key=partial:PA@11:40<S, L<pack<>...>, void> root[0]=S
+keys  key=partial:PA@11:40<S, L<pack<>...>, void> root[1]=L<>
+keys  key=partial:PA@11:40<S, L<pack<>...>, void> root[2]=void_t<>
+keys  key=partial:PA@11:40<S, L<pack<char, long>...>, void> rows=1 unaccounted=0
+keys  key=partial:PA@11:40<S, L<pack<char, long>...>, void> root[0]=S
+keys  key=partial:PA@11:40<S, L<pack<char, long>...>, void> root[1]=L<char, long>
+keys  key=partial:PA@11:40<S, L<pack<char, long>...>, void> root[2]=void_t<F2<typename S::X, char>, F2<typename S::X, long>>
+keys  key=partial:PA@11:40<S, L<pack<short>...>, void> rows=1 unaccounted=0
+keys  key=partial:PA@11:40<S, L<pack<short>...>, void> root[0]=S
+keys  key=partial:PA@11:40<S, L<pack<short>...>, void> root[1]=L<short>
+keys  key=partial:PA@11:40<S, L<pack<short>...>, void> root[2]=void_t<F2<typename S::X, short>>
+keys  key=partial:PA@11:40<int, L<pack<>...>, void> rows=0 unaccounted=0
+keys  key=partial:PA@11:40<int, L<pack<>...>, void> root[0]=int
+keys  key=partial:PA@11:40<int, L<pack<>...>, void> root[1]=L<>
+keys  key=partial:PA@11:40<int, L<pack<>...>, void> root[2]=void_t<>
+keys  key=partial:PB@13:40<S, L<pack<>...>, void> rows=0 unaccounted=0
+keys  key=partial:PB@13:40<S, L<pack<>...>, void> root[0]=S
+keys  key=partial:PB@13:40<S, L<pack<>...>, void> root[1]=L<>
+keys  key=partial:PB@13:40<S, L<pack<>...>, void> root[2]=void_t<>
+keys  key=partial:PB@13:40<S, L<pack<char, long>...>, void> rows=1 unaccounted=0
+keys  key=partial:PB@13:40<S, L<pack<char, long>...>, void> root[0]=S
+keys  key=partial:PB@13:40<S, L<pack<char, long>...>, void> root[1]=L<char, long>
+keys  key=partial:PB@13:40<S, L<pack<char, long>...>, void> root[2]=void_t<F2<char, typename S::X>, F2<long, typename S::X>>
+keys  key=partial:PB@13:40<S, L<pack<short>...>, void> rows=1 unaccounted=0
+keys  key=partial:PB@13:40<S, L<pack<short>...>, void> root[0]=S
+keys  key=partial:PB@13:40<S, L<pack<short>...>, void> root[1]=L<short>
+keys  key=partial:PB@13:40<S, L<pack<short>...>, void> root[2]=void_t<F2<short, typename S::X>>
+keys  key=partial:PB@13:40<int, L<pack<>...>, void> rows=0 unaccounted=0
+keys  key=partial:PB@13:40<int, L<pack<>...>, void> root[0]=int
+keys  key=partial:PB@13:40<int, L<pack<>...>, void> root[1]=L<>
+keys  key=partial:PB@13:40<int, L<pack<>...>, void> root[2]=void_t<>
+keys  key=partial:Tail@26:40<S, L<pack<>...>, void> rows=1 unaccounted=0
+keys  key=partial:Tail@26:40<S, L<pack<>...>, void> root[0]=S
+keys  key=partial:Tail@26:40<S, L<pack<>...>, void> root[1]=L<>
+keys  key=partial:Tail@26:40<S, L<pack<>...>, void> root[2]=void_t<typename S::X>
+keys  key=partial:Tail@26:40<S, L<pack<short>...>, void> rows=2 unaccounted=0
+keys  key=partial:Tail@26:40<S, L<pack<short>...>, void> root[0]=S
+keys  key=partial:Tail@26:40<S, L<pack<short>...>, void> root[1]=L<short>
+keys  key=partial:Tail@26:40<S, L<pack<short>...>, void> root[2]=void_t<F2<typename S::X, short>, typename S::X>

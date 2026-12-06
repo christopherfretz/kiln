@@ -762,6 +762,7 @@ fn finish_tu<'a, 'sm>(
     }
     if opts.verify_written_refs {
         s.report_written_ref_faults();
+        s.report_duplicate_written_key_headers(src.preprocessor().main_file());
     }
     if opts.decl_order_verify {
         s.report_decl_order_violations(src.source_manager());

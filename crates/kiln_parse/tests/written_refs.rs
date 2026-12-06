@@ -1382,6 +1382,352 @@ fn default_template_arguments_and_one_candidate_calls() {
     });
 }
 
+/// [temp.alias]/2, WP-4658: a fixed binding in a dependent alias
+/// expansion retains evidence when no Alias key is committed.
+#[test]
+fn a_dependent_alias_marks_its_bound_row() {
+    use kiln_ast::written_refs::{SpecUnkeyedKind, SubstKind};
+
+    const SOURCE: &str =
+        include_str!("../../../tests/conformance/written_refs/alias-dependent-unkeyed.cpp");
+    let proof = format!("#define PROOF 1\n{SOURCE}");
+    for clang_compat in [19, 22] {
+        let opts = ParseOptions {
+            written_refs: true,
+            written_ref_keys: true,
+            verify_written_refs: true,
+            clang_compat,
+            ..ParseOptions::default()
+        };
+        for (source, errors) in [(SOURCE, 0), (&proof, 1)] {
+            with_ast_options(source, &opts, errors, |ast, sm| {
+                let refs = &ast.written_refs;
+                assert!(!refs.subst_keys().any(|(_, key)| key.kind == SubstKind::Alias));
+                let [(id, row)] = refs.specs().collect::<Vec<_>>()[..] else {
+                    panic!("expected the definition-time alias binding");
+                };
+                assert!(row.was_unkeyed(SpecUnkeyedKind::Alias), "{id:?}");
+                assert_eq!(sm.span_text(refs.get(row.entry).range), Some("type"));
+                assert!(row.entity.is_some());
+            });
+        }
+    }
+}
+
+/// §18.14.3: dependent default runs own settled lookups. A run with
+/// waiting lookups leaves its ordinary rows marked when it withholds.
+#[test]
+fn dependent_defaults_commit_only_when_their_lookups_settle() {
+    use kiln_ast::types::TypeFlags;
+    use kiln_ast::written_refs::{SpecUnkeyedKind, SubstKind};
+
+    const SOURCE: &str =
+        include_str!("../../../tests/conformance/written_refs/default-argument-dependent.cpp");
+    let proof = format!("#define PROOF 1\n{SOURCE}");
+    for clang_compat in [19, 22] {
+        let opts = ParseOptions {
+            written_refs: true,
+            written_ref_keys: true,
+            verify_written_refs: true,
+            clang_compat,
+            ..ParseOptions::default()
+        };
+        for (source, errors) in [(SOURCE, 0), (&proof, 3)] {
+            with_ast_options(source, &opts, errors, |ast, sm| {
+                let refs = &ast.written_refs;
+                let name =
+                    |decl| ast.decls.get(decl).name().as_ident().unwrap().as_str(ast.symbols());
+                let mut names: Vec<_> = refs
+                    .subst_keys()
+                    .filter(|(_, k)| {
+                        k.kind == SubstKind::DefaultArg
+                            && ast
+                                .types
+                                .arg_list_flags(k.args)
+                                .intersects(TypeFlags::DEPENDENT_INSTANTIATION)
+                    })
+                    .map(|(id, k)| {
+                        assert_eq!(k.unaccounted(), Some(0));
+                        assert_eq!(refs.subst_rows(id).len(), 1);
+                        name(k.template)
+                    })
+                    .collect();
+                names.sort_unstable();
+                assert_eq!(names, ["Divide", "Impl", "Select", "Select", "WithPack"]);
+                let mut marked: Vec<_> = refs
+                    .specs()
+                    .filter(|(_, r)| r.was_unkeyed(SpecUnkeyedKind::DefaultArg))
+                    .map(|(_, r)| name(r.spec))
+                    .collect();
+                marked.sort_unstable();
+                assert_eq!(marked, ["DivideBoth", "Ttp"]);
+                assert_eq!(refs.subst_withheld_defaults(), 1);
+                assert_eq!(refs.subst_not_completed(SubstKind::DefaultArg), 0);
+                let dump = refs.dump(ast, sm, None);
+                assert!(dump.contains("(long)value-parameter-0-0, List>"));
+                assert!(dump.contains("(unsigned int)value-parameter-0-0, List>"));
+                assert!(dump.contains("Types<type-parameter-0-0[pack]...>"));
+                assert!(dump.contains("Types<pack<>...>"));
+            });
+        }
+    }
+}
+
+#[test]
+fn substitution_headers_distinguish_parameter_positions_inside_expressions() {
+    let source = "struct List { using type = int; };\n\
+        template<int N, class L, class R = typename L::type> struct S {};\n\
+        template<int N> using Shallow = S<N+1,List>;\n\
+        template<class T> struct Outer {\n\
+          template<int N> using Deep = S<N+1,List>;\n\
+        };\n";
+    for compat in [19, 22] {
+        with_keys_in_compat(source, compat, |ast, sm| {
+            let refs = &ast.written_refs;
+            let dump = refs.dump(ast, sm, None);
+            let headers: Vec<_> = dump
+                .lines()
+                .filter(|line| line.starts_with("keys  key=default:S@") && line.contains(" rows="))
+                .collect();
+            assert_eq!(headers.len(), 2);
+            for depth in [0, 1] {
+                assert!(
+                    headers.iter().any(|s| s.contains(&format!("value-parameter-{depth}-0 + 1")))
+                );
+            }
+            assert!(headers.iter().all(|s| !s.contains('~')));
+            assert!(refs.duplicate_subst_headers(ast, sm, None).is_empty());
+        });
+    }
+}
+
+#[test]
+fn substitution_headers_distinguish_resolved_names_inside_expressions() {
+    let source = "struct List { using type = int; };\n\
+        template<int N, class L, class R = typename L::type> struct S {};\n\
+        namespace a {\n\
+          constexpr int i = 1; template<int N> concept C = N == i;\n\
+          template<int N> using X = S<N+i,List>;\n\
+          template<int N> using Y = S<C<N>,List>;\n\
+        }\n\
+        namespace b {\n\
+          constexpr int i = 2; template<int N> concept C = N == i;\n\
+          template<int N> using X = S<N+i,List>;\n\
+          template<int N> using Y = S<C<N>,List>;\n\
+        }\n";
+    for compat in [19, 22] {
+        with_keys_in_compat(source, compat, |ast, sm| {
+            let refs = &ast.written_refs;
+            let dump = refs.dump(ast, sm, None);
+            for name in ["a::i, List>", "b::i, List>", "a::C<", "b::C<"] {
+                assert!(dump.lines().any(|s| s.starts_with("keys  key=default:S@")
+                    && s.contains(name)
+                    && s.contains(" rows=")));
+            }
+            assert!(refs.duplicate_subst_headers(ast, sm, None).is_empty());
+        });
+    }
+}
+
+#[test]
+fn substitution_headers_distinguish_head_and_trailing_constraints() {
+    let source = "struct Fixed { using type = int; };\n\
+        template<class T, class F, class D = typename F::type> struct Key {};\n\
+        template<class T> requires (sizeof(T) > 1)\n\
+        int f(T) { struct L {}; using X = Key<L, Fixed>; return 0; }\n\
+        template<class T>\n\
+        int f(T) requires (sizeof(T) > 1) { struct L {}; using X = Key<L, Fixed>; return 0; }\n";
+    for compat in [19, 22] {
+        with_keys_in_compat(source, compat, |ast, sm| {
+            let refs = &ast.written_refs;
+            assert_eq!(refs.subst_keys().count(), 2);
+            assert!(refs.duplicate_subst_headers(ast, sm, None).is_empty());
+        });
+    }
+}
+
+#[test]
+fn substitution_headers_keep_instantiated_friend_context() {
+    let source = "struct A {}; struct B {};\n\
+        namespace n {\n\
+          template<class L, class Tag> struct Iter {\n\
+            L value;\n\
+            template<class R> friend bool compare(const Iter& l, const Iter<R, Tag>& r)\n\
+              requires requires { l.value == r.value; } { return l.value == r.value; }\n\
+          };\n\
+        }\n\
+        bool use(n::Iter<int,A> a, n::Iter<int,B> b) { return compare(a, a) && compare(b, b); }\n";
+    for compat in [19, 22] {
+        with_keys_in_compat(source, compat, |ast, sm| {
+            let refs = &ast.written_refs;
+            let dump = refs.dump(ast, sm, None);
+            for prefix in ["keys  key=sat:n::Iter<int, A>::", "keys  key=sat:n::Iter<int, B>::"] {
+                assert!(
+                    dump.lines().any(|s| s.starts_with(prefix)
+                        && s.contains("::compare@")
+                        && s.contains("<int> rows=")),
+                    "{dump}"
+                );
+            }
+            assert!(refs.duplicate_subst_headers(ast, sm, None).is_empty());
+        });
+    }
+}
+
+#[test]
+fn substitution_headers_keep_local_type_specialization_context() {
+    let source = "template<class T> struct LValue;\n\
+        template<class T> struct LValue<T&> {};\n\
+        template<class T> void use() {\n\
+          auto closure = [] {};\n\
+          LValue<decltype((closure))> lambda;\n\
+          struct Local {};\n\
+          LValue<Local&> local;\n\
+        }\n";
+    let int = "template void use<int>();\n";
+    let long = "template void use<long>();\n";
+    for compat in [19, 22] {
+        let headers = |first, second| {
+            let mut headers = Vec::new();
+            with_keys_in_compat(&format!("{source}{first}{second}"), compat, |ast, sm| {
+                let refs = &ast.written_refs;
+                let dump = refs.dump(ast, sm, None);
+                headers = dump
+                    .lines()
+                    .filter(|line| line.starts_with("keys  key=partial:LValue@"))
+                    .filter_map(|line| line.split_once(" rows=").map(|(head, _)| head.to_owned()))
+                    .collect();
+                assert!(refs.duplicate_subst_headers(ast, sm, None).is_empty());
+            });
+            headers.sort_unstable();
+            assert_eq!(headers.len(), 4);
+            for ty in ["int", "long"] {
+                let scope = format!("use<{ty}>() -> void template<type-parameter-0-0>::");
+                assert!(headers.iter().any(|s| s.contains(&format!("{scope}(lambda"))));
+                assert!(headers.iter().any(|s| s.contains(&format!("{scope}Local"))));
+            }
+            assert!(headers.iter().all(|s| !s.contains('~')));
+            headers
+        };
+        assert_eq!(headers(int, long), headers(long, int));
+    }
+}
+
+#[test]
+fn substitution_headers_distinguish_unnamed_tags_in_sibling_blocks() {
+    let source = "struct Fixed { using type = int; };\n\
+        template<class T, class F = Fixed, class D = typename F::type> struct Key {};\n\
+        void local() {\n\
+          { struct {} x; using K = Key<decltype(x)>; }\n\
+          { struct {} x; using K = Key<decltype(x)>; }\n\
+          { enum { e }; using K = Key<decltype(e)>; }\n\
+          { enum { e }; using K = Key<decltype(e)>; }\n\
+          { typedef struct {} A; using K = Key<A>; }\n\
+          { typedef struct {} A; using K = Key<A>; }\n\
+        }\n";
+    for compat in [19, 22] {
+        with_keys_in_compat(source, compat, |ast, sm| {
+            let refs = &ast.written_refs;
+            assert_eq!(refs.subst_keys().count(), 6);
+            assert!(refs.duplicate_subst_headers(ast, sm, None).is_empty());
+        });
+    }
+}
+
+#[test]
+fn a_default_omits_edges_for_accounted_dependent_children() {
+    use kiln_ast::written_refs::{SpecUnkeyedKind, SubstKind};
+
+    const SOURCE: &str =
+        include_str!("../../../tests/conformance/written_refs/default-dependent-delegation.cpp");
+    for clang_compat in [19, 22] {
+        let opts = ParseOptions {
+            written_refs: true,
+            written_ref_keys: true,
+            verify_written_refs: true,
+            clang_compat,
+            ..ParseOptions::default()
+        };
+        with_ast_options(SOURCE, &opts, 0, |ast, _| {
+            let refs = &ast.written_refs;
+            let name = |d| ast.decls.get(d).name().as_ident().unwrap().as_str(ast.symbols());
+            let mut expected = Vec::new();
+            for (id, key) in refs.subst_keys().filter(|(_, k)| k.kind == SubstKind::DefaultArg) {
+                assert_eq!(key.unaccounted(), Some(0));
+                let edges = refs.subst_delegations(id);
+                let template = name(key.template);
+                expected.push(template);
+                if template == "SettledParent" {
+                    let [edge] = edges else { panic!("expected one committed child: {edges:?}") };
+                    assert_eq!(name(edge.template), "Settled");
+                    assert!(refs.subst_delegation_key(*edge).is_some());
+                } else {
+                    assert!(edges.is_empty(), "{template}: {edges:?}");
+                }
+            }
+            expected.sort_unstable();
+            assert_eq!(
+                expected,
+                ["Callable", "Callable", "MixedParent", "Settled", "SettledParent"]
+            );
+            let marked: Vec<_> = refs
+                .specs()
+                .filter(|(_, r)| r.was_unkeyed(SpecUnkeyedKind::DefaultArg))
+                .map(|(_, r)| name(r.spec))
+                .collect();
+            assert_eq!(marked, ["Mixed"]);
+        });
+    }
+}
+
+/// §18.14.3: repeated dependent defaults can bind different ADL candidates
+/// with the same key identity.
+#[test]
+fn repeated_dependent_defaults_mark_only_uncovered_adl_bindings() {
+    use kiln_ast::written_refs::{RefLookup, SpecUnkeyedKind, SubstKind};
+
+    const SOURCE: &str =
+        include_str!("../../../tests/conformance/written_refs/default-dependent-adl.cpp");
+    let proof = format!("#define PROOF 1\n{SOURCE}");
+    for clang_compat in [19, 22] {
+        for verify_written_refs in [false, true] {
+            let opts = ParseOptions {
+                written_refs: true,
+                written_ref_keys: true,
+                verify_written_refs,
+                clang_compat,
+                ..ParseOptions::default()
+            };
+            for (source, errors, expected_marked) in [(SOURCE, 0, 1), (&proof, 1, 0)] {
+                with_ast_options(source, &opts, errors, |ast, sm| {
+                    let refs = &ast.written_refs;
+                    let mut keys =
+                        refs.subst_keys().filter(|(_, k)| k.kind == SubstKind::DefaultArg);
+                    let (id, key) = keys.next().expect("the first dependent default commits");
+                    assert!(keys.next().is_none());
+                    assert_eq!(key.unaccounted(), Some(0));
+                    let rows = refs.subst_rows(id);
+                    assert_eq!(rows.len(), 2);
+                    assert!(rows.iter().all(|row| row.how == RefLookup::Adl));
+                    let mut marked = 0;
+                    assert_eq!(refs.specs().count(), rows.len() + expected_marked);
+                    for (_, row) in refs.specs() {
+                        let covered = rows
+                            .iter()
+                            .any(|keyed| keyed.entry == row.entry && keyed.entity == row.entity);
+                        assert_eq!(row.was_unkeyed(SpecUnkeyedKind::DefaultArg), !covered);
+                        if !covered {
+                            assert_eq!(sm.span_text(refs.get(row.entry).range), Some("f"));
+                            marked += 1;
+                        }
+                    }
+                    assert_eq!(marked, expected_marked);
+                });
+            }
+        }
+    }
+}
+
 /// Parses `src` with the table on and the substitution keys `keys`, and
 /// returns the dump, the keyed table's bytes and its memory row.
 fn run_keys(src: &str, keys: bool) -> (String, (u64, u64), Option<kiln_ast::mem::MemRow>) {
@@ -2731,7 +3077,7 @@ fn inherited_default_keys_name_the_parameter_that_wrote_the_default() {
             assert_eq!(
                 counts,
                 [
-                    ("Box", 4),
+                    ("Box", 6),
                     ("Impl", 1),
                     ("Late", 1),
                     ("Member", 1),

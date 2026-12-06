@@ -1623,6 +1623,7 @@ struct SubstTable {
     /// Per kind (`SubstKind as usize - 1`), the recording runs that
     /// closed without committing (this parse's own, never carried).
     not_completed: [u32; 4],
+    withheld_defaults: u32,
     /// The keys by identity (rebuilt after a restore).
     index: HashMap<SubstIdentity, SubstKeyId>,
     /// The pattern nodes reached through an alias template-id kept only
@@ -2372,6 +2373,30 @@ impl RootSlot {
     /// The raw auxiliary word, zero except for short-circuit census counts.
     pub fn reserved(&self) -> u32 {
         self.b
+    }
+}
+
+fn dump_names<'a>(ast: &'a crate::Ast, sm: &'a SourceManager) -> crate::diag_names::DiagNames<'a> {
+    crate::diag_names::DiagNames::new(ast, Some(sm), 22)
+        .closures_as_lambda()
+        .exact_floats()
+        .basename_locations()
+}
+
+#[expect(clippy::disallowed_methods, reason = "position: written-refs dump output")]
+pub(crate) fn dump_position(
+    sm: &SourceManager,
+    main: Option<FileId>,
+    loc: Loc,
+) -> (String, String) {
+    match sm.line_col(sm.spelling_loc(loc)) {
+        Some(lc) if Some(lc.file) == main => (String::new(), format!("{}:{}", lc.line, lc.col)),
+        Some(lc) => {
+            let name = sm.file_name(lc.file);
+            let base = name.rsplit(['/', '\\']).next().unwrap_or(name);
+            (format!("{base}:"), format!("{}:{}", lc.line, lc.col))
+        }
+        None => (String::new(), "?".to_owned()),
     }
 }
 
@@ -4925,26 +4950,9 @@ impl WrittenRefs {
 
     /// The dump (spec/ast.md §18.6): one line per entry.
     #[allow(clippy::too_many_lines, reason = "one block per kind of line, in the dump's order")]
-    #[expect(clippy::disallowed_methods, reason = "position: written-refs dump output")]
     pub fn dump(&self, ast: &crate::Ast, sm: &SourceManager, main: Option<FileId>) -> String {
-        let names = crate::diag_names::DiagNames::new(ast, Some(sm), 22)
-            .closures_as_lambda()
-            .exact_floats()
-            .basename_locations();
-        // (file prefix outside the main file, `line:col`) of a spelling.
-        let pos2 = |loc: Loc| -> (String, String) {
-            match sm.line_col(sm.spelling_loc(loc)) {
-                Some(lc) if Some(lc.file) == main => {
-                    (String::new(), format!("{}:{}", lc.line, lc.col))
-                }
-                Some(lc) => {
-                    let n = sm.file_name(lc.file);
-                    let base = n.rsplit(['/', '\\']).next().unwrap_or(n);
-                    (format!("{base}:"), format!("{}:{}", lc.line, lc.col))
-                }
-                None => (String::new(), "?".to_string()),
-            }
-        };
+        let names = dump_names(ast, sm);
+        let pos2 = |loc| dump_position(sm, main, loc);
         let pos = |loc: Loc| -> String {
             let (f, lc) = pos2(loc);
             f + &lc
@@ -4985,7 +4993,11 @@ impl WrittenRefs {
         // A per-specialization line prints its specializations with their
         // canonical arguments, whichever spelling instantiated them
         // first (§18.9.5).
-        let canon = names.canonical_args();
+        let subst_names =
+            (self.subst_key_len() != 0).then(|| crate::diag_names::SubstKeyNames::new(ast, main));
+        let canon = names.canonical_args().with_subst_names(subst_names.as_ref());
+        let key_headers = self.subst_headers(ast, &canon, &pos);
+        let keys = (&canon, key_headers.as_slice());
         let canon_decl = |d: DeclId, out: &mut String| decl_in(&canon, d, out);
         let mut out = String::new();
         let marks = marks::MarkPrinter::new(self, ast, sm);
@@ -5087,10 +5099,10 @@ impl WrittenRefs {
             // Its keyed rows (§18.14.6), sorted.
             if let Some(v) = keyed.get(&id) {
                 let head = format!("{lo}-{hi}  {}  '{text}' -> ", r.role.spelling());
-                self.dump_keyed(r, v, &head, ast, &canon, &pos, &canon_decl, &mut out);
+                self.dump_keyed(r, v, &head, ast, keys, &pos, &canon_decl, &mut out);
             }
         }
-        self.dump_key_blocks(ast, sm, &canon, &names, &pos, &mut out);
+        self.dump_key_blocks(ast, sm, keys, &names, &pos, &mut out);
         self.dump_token_less(ast, sm, main, &names, &canon, &pos, &decl, &canon_decl, &mut out);
         self.dump_directives(ast, &pos, &decl, &mut out);
         out

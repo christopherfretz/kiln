@@ -1,0 +1,54 @@
+7:31-7:32  type  'T' -> T@7:16 in=Same@7:26
+7:34-7:35  type  'T' -> T@7:16 in=Same@7:26
+7:26-7:30  spec-target  'Same' -> Same@6:31 in=Same@7:26
+9:37-9:38  type  'T' -> T@9:16 in=Gate@9:26
+9:26-9:30  spec-target  'Gate' -> Gate@8:30 in=Gate@9:26
+9:55-9:56  type  'T' -> T@9:16 in=Gate::type@9:48
+12:38-12:39  type  'F' -> F@12:18 in=Function::Decay@13:9
+12:41-12:49  type  'Function' -> Function@11:26 in=Function::Decay@13:9 how=injected
+12:33-12:37  nns  'Same' -> Same@6:31 in=Function::Decay@13:9
+12:52-12:57  expr  'value' -> (dependent) q=12:33 in=Function::Decay@13:9
+13:32-13:36  expr  'Self' -> Self@12:26 in=Function::Decay@13:9
+13:38-13:39  type  'F' -> F@12:18 in=Function::Decay@13:9
+13:26-13:30  nns  'Gate' -> Gate@8:30 in=Function::Decay@13:9
+13:42-13:46  type  'type' -> (dependent) q=13:26 in=Function::Decay@13:9
+14:37-14:38  type  'F' -> F@14:18 in=Function::Callable@15:10
+14:31-14:36  template  'Decay' -> Function::Decay@13:9 in=Function::Callable@15:10
+14:58-14:59  type  'D' -> D@14:27 in=Function::Callable@15:10
+14:62-14:63  type  'R' -> R@11:16 in=Function::Callable@15:10
+14:51-14:57  template  'Invoke' -> Invoke@10:31 in=Function::Callable@15:10
+16:38-16:39  type  'F' -> F@16:18 in=Function::Function<R>@16:42
+16:29-16:37  template  'Callable' -> Function::Callable@15:10 in=Function::Function<R>@16:42
+16:51-16:52  type  'F' -> F@16:18 in=(anonymous)@16:52
+21:52-21:53  nns  'R' -> R@21:25 in=Mixed@22:7
+21:55-21:59  type  'type' -> (dependent) q=21:52 in=Mixed@22:7
+21:55-21:59  type  'type' -> Fixed::type@19:22 spec=Mixed@22:7
+21:70-21:71  nns  'T' -> T@21:16 in=Mixed@22:7
+21:73-21:77  type  'type' -> (dependent) q=21:70 in=Mixed@22:7
+21:38-21:42  template  'Pair' -> Pair@20:31 in=Mixed@22:7
+22:15-22:16  type  'V' -> V@21:34 in=Mixed@22:7
+23:35-23:36  type  'T' -> T@23:16 in=MixedParent@23:53
+23:38-23:43  type  'Fixed' -> Fixed@19:8 in=MixedParent@23:53
+23:29-23:34  template  'Mixed' -> Mixed@22:7 in=MixedParent@23:53
+25:47-25:48  nns  'R' -> R@25:25 in=Settled@25:62
+25:50-25:54  type  'type' -> (dependent) q=25:47 in=Settled@25:62
+25:50-25:54  type  'type' -> Fixed::type@19:22 spec=Settled@25:62
+25:50-25:54  type  'type' -> Fixed::type@19:22 key=default:Settled@25:62<type-parameter-0-0, Fixed>#2
+25:72-25:73  type  'V' -> V@25:34 in=Settled@25:62
+26:37-26:38  type  'T' -> T@26:16 in=SettledParent@26:55
+26:40-26:45  type  'Fixed' -> Fixed@19:8 in=SettledParent@26:55
+26:29-26:36  template  'Settled' -> Settled@25:62 in=SettledParent@26:55
+28:15-28:16  type  'T' -> T@27:16 in=Use::mixed@28:18
+28:3-28:14  template  'MixedParent' -> MixedParent@23:53 in=Use::mixed@28:18
+29:17-29:18  type  'T' -> T@27:16 in=Use::settled@29:20
+29:3-29:16  template  'SettledParent' -> SettledParent@26:55 in=Use::settled@29:20
+keys  key=default:Function::Callable@15:10<type-parameter-1-0, typename Gate<(<dependent type>)!Same<type-parameter-1-0, Function<type-parameter-0-0>>::value, type-parameter-1-0>::type>#2 rows=0 unaccounted=0
+keys  key=default:Function::Callable@15:10<type-parameter-1-0, typename Gate<(<dependent type>)!Same<type-parameter-1-0, Function<type-parameter-0-0>>::value, type-parameter-1-0>::type>#2 root[0]=Invoke<Function::Decay<F> &, R>
+keys  key=default:Function::Callable@15:10<type-parameter-1-0>#1 rows=0 unaccounted=0
+keys  key=default:Function::Callable@15:10<type-parameter-1-0>#1 root[0]=Function::Decay<F>
+keys  key=default:MixedParent@23:53<type-parameter-0-0>#1 rows=0 unaccounted=0
+keys  key=default:MixedParent@23:53<type-parameter-0-0>#1 root[0]=Mixed<T, Fixed>
+keys  key=default:Settled@25:62<type-parameter-0-0, Fixed>#2 rows=1 unaccounted=0
+keys  key=default:Settled@25:62<type-parameter-0-0, Fixed>#2 root[0]=typename Fixed::type
+keys  key=default:SettledParent@26:55<type-parameter-0-0>#1 rows=0 unaccounted=0
+keys  key=default:SettledParent@26:55<type-parameter-0-0>#1 root[0]=Settled<T, Fixed>

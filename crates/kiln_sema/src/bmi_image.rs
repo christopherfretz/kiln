@@ -153,7 +153,10 @@ use locs::{FileRec, LocTable, SlocRec};
 /// implicit subobject construction.
 /// Version 163 (WP-4646) requires partial specialization argument bounds in
 /// all recording modes.
-pub(crate) const IMAGE_VERSION: u32 = 163;
+/// Version 164 (WP-4651, WP-4658) records fully bound definition-time defaults,
+/// preserves coverage gaps in repeated or delegated defaults and requires
+/// marks for unkeyed dependent alias bindings.
+pub(crate) const IMAGE_VERSION: u32 = 164;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
