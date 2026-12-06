@@ -17,6 +17,7 @@ use crate::ids::DeclId;
 use crate::lookup::{LookupEdgeProvider, LookupKind, NsLookupResult};
 use crate::modules::ModuleVisibility;
 use crate::names::DeclName;
+use crate::templates::SpecKind;
 use crate::written_refs::{ElaboratedOutcome, ElaboratedUse, NsLayout};
 
 /// Why changing an elaborated type-specifier to a qualified name is unsafe.
@@ -104,7 +105,7 @@ pub(crate) struct ExactSite {
     at: Loc,
     written: Loc,
     moved: Option<DeclId>,
-    pub(super) member_declarator_owner: Option<DeclId>,
+    pub(super) member_declarator: Option<(DeclId, DeclId)>,
 }
 
 pub(super) struct ExactPositions<'a> {
@@ -478,14 +479,19 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         {
             outer = parent;
         }
-        let owner = ast.described_template(outer).unwrap_or(outer);
+        let owner = ast.described_template(outer).or_else(|| {
+            let (_, spec) = ast.spec_info(outer)?;
+            (matches!(spec.kind, SpecKind::Undeclared | SpecKind::ImplicitInstantiation)
+                && spec.from_args.is_none())
+            .then_some(spec.template)
+        });
         self.lookup_with_owner(
             at,
             enclosing,
             qualifier,
             rooted,
             (name, LookupKind::Nested),
-            Some(ast.first(owner)),
+            Some((ast.first(owner.unwrap_or(outer)), member)),
         )
     }
 
@@ -496,12 +502,12 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         qualifier: &[Symbol],
         rooted: bool,
         (name, kind): (DeclName, LookupKind),
-        owner: Option<DeclId>,
+        member_declarator: Option<(DeclId, DeclId)>,
     ) -> Result<Option<PositionedLookup>, NsViewError> {
         let view = &self.view;
         view.take_fail();
         let (scope, mut lookup_at) = self.edit_scope(at, enclosing)?;
-        lookup_at.member_declarator_owner = owner;
+        lookup_at.member_declarator = member_declarator;
         let limit = LookupLimit::Site(lookup_at);
         let mut current = rooted.then_some(NsRef::Real(view.ast.tu));
         for &part in qualifier {
@@ -742,12 +748,7 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
             let paste = exact.placement(moved).ok_or(NsViewError::Unanswerable(moved))?;
             return Ok((
                 *scope,
-                ExactSite {
-                    at: paste,
-                    written: at,
-                    moved: Some(moved),
-                    member_declarator_owner: None,
-                },
+                ExactSite { at: paste, written: at, moved: Some(moved), member_declarator: None },
             ));
         }
         let anchor = view.anchor(enclosing);
@@ -762,7 +763,7 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
                             at: paste,
                             written: at,
                             moved: Some(anchor),
-                            member_declarator_owner: None,
+                            member_declarator: None,
                         },
                     )
                 })
@@ -770,7 +771,7 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         }
         Ok((
             NsRef::Real(view.ast.enclosing_namespace_by_ctx(enclosing)),
-            ExactSite { at, written: at, moved: None, member_declarator_owner: None },
+            ExactSite { at, written: at, moved: None, member_declarator: None },
         ))
     }
 
