@@ -1,0 +1,93 @@
+20:40-20:42  using-directive  'fs' -> legacy::fs@6:11 in=using-directive@20:24 routes=ord(legacy@5:11->legacy::fs@6:11)
+23:17-23:23  using-directive  'nearer' -> legacy::nearer@22:11 in=using-directive@23:1 routes=ord(legacy@5:11->legacy::nearer@22:11)
+27:5-27:11  nns  'legacy' -> legacy@5:11 in=legacy::W::f@27:16 routes=ord(::->legacy@5:11)
+27:13-27:14  nns  'W' -> legacy::W@7:8 q=27:5 in=legacy::W::f@27:16 routes=qual(legacy@5:11->legacy::W@7:8)
+27:38-27:40  using-directive  'fs' -> legacy::fs@6:11 in=using-directive@27:22 routes=ord(legacy@5:11->legacy::fs@6:11)
+27:49-27:53  expr  'None' -> legacy::fs::None@6:28 in=legacy::W::f@27:16 udir=legacy::fs@27:22 routes=ord(::,udir=legacy::fs@27:22->legacy::fs::None@6:28)
+27:16-27:17  redecl  'f' -> legacy::W::f@8:14 q=27:13 in=legacy::W::f@27:16
+28:5-28:11  nns  'legacy' -> legacy@5:11 in=legacy::W::X::f@28:19 routes=ord(::->legacy@5:11)
+28:13-28:14  nns  'W' -> legacy::W@7:8 q=28:5 in=legacy::W::X::f@28:19 routes=qual(legacy@5:11->legacy::W@7:8)
+28:16-28:17  nns  'X' -> legacy::W::X@13:10 q=28:13 in=legacy::W::X::f@28:19
+28:41-28:43  using-directive  'fs' -> legacy::fs@6:11 in=using-directive@28:25 routes=ord(legacy@5:11->legacy::fs@6:11)
+28:52-28:56  expr  'None' -> legacy::fs::None@6:28 in=legacy::W::X::f@28:19 udir=legacy::fs@28:25 routes=ord(::,udir=legacy::fs@28:25->legacy::fs::None@6:28)
+28:19-28:20  redecl  'f' -> legacy::W::X::f@13:25 q=28:16 in=legacy::W::X::f@28:19
+29:5-29:11  nns  'legacy' -> legacy@5:11 in=legacy::f@29:13 routes=ord(::->legacy@5:11)
+29:35-29:37  using-directive  'fs' -> legacy::fs@6:11 in=using-directive@29:19 routes=ord(legacy@5:11->legacy::fs@6:11)
+29:46-29:50  expr  'None' -> legacy::fs::None@6:28 in=legacy::f@29:13 udir=legacy::fs@29:19 routes=ord(::,udir=legacy::fs@29:19->legacy::fs::None@6:28)
+29:13-29:14  redecl  'f' -> legacy::f@15:5 q=29:5 in=legacy::f@29:13 routes=qual(legacy@5:11->legacy::f@15:5)
+30:5-30:11  nns  'legacy' -> legacy@5:11 in=legacy::W::block@30:16 routes=ord(::->legacy@5:11)
+30:13-30:14  nns  'W' -> legacy::W@7:8 q=30:5 in=legacy::W::block@30:16 routes=qual(legacy@5:11->legacy::W@7:8)
+30:44-30:46  using-directive  'fs' -> legacy::fs@6:11 in=using-directive@30:28 routes=ord(legacy@5:11->legacy::fs@6:11)
+30:55-30:59  expr  'None' -> legacy::fs::None@6:28 in=legacy::W::block@30:16 udir=legacy::fs@30:28 routes=ord(::,udir=legacy::fs@30:28->legacy::fs::None@6:28)
+30:16-30:21  redecl  'block' -> legacy::W::block@9:14 q=30:13 in=legacy::W::block@30:16
+31:5-31:11  nns  'legacy' -> legacy@5:11 in=legacy::W::lambda@31:16 routes=ord(::->legacy@5:11)
+31:13-31:14  nns  'W' -> legacy::W@7:8 q=31:5 in=legacy::W::lambda@31:16 routes=qual(legacy@5:11->legacy::W@7:8)
+31:55-31:57  using-directive  'fs' -> legacy::fs@6:11 in=using-directive@31:39 routes=ord(legacy@5:11->legacy::fs@6:11)
+31:66-31:70  expr  'None' -> legacy::fs::None@6:28 in=legacy::W::lambda()::(lambda)::operator()@31:34 udir=legacy::fs@31:39 routes=ord(::,udir=legacy::fs@31:39->legacy::fs::None@6:28)
+31:73-31:74  operator  '(' -> legacy::W::lambda()::(lambda)::operator()@31:34 close=31:74 in=legacy::W::lambda@31:16 how=member routes=none search=operator():member+conversions
+31:16-31:22  redecl  'lambda' -> legacy::W::lambda@10:14 q=31:13 in=legacy::W::lambda@31:16
+32:5-32:11  nns  'legacy' -> legacy@5:11 in=legacy::I::f@32:16 routes=ord(::->legacy@5:11)
+32:13-32:14  nns  'I' -> legacy::I@18:8 q=32:5 in=legacy::I::f@32:16 routes=qual(legacy@5:11,steps=inline:legacy::v1@16:18->legacy::I@18:8)
+32:38-32:43  using-directive  'files' -> legacy::files@17:11 in=using-directive@32:22 routes=ord(legacy::v1@16:18->legacy::files@17:11)
+32:52-32:59  expr  'Version' -> legacy::files::Version@17:31 in=legacy::I::f@32:16 udir=legacy::files@32:22 routes=ord(::,udir=legacy::files@32:22->legacy::files::Version@17:31)
+32:16-32:17  redecl  'f' -> legacy::I::f@18:23 q=32:13 in=legacy::I::f@32:16
+33:5-33:11  nns  'legacy' -> legacy@5:11 in=legacy::chain@33:13 routes=ord(::->legacy@5:11)
+33:39-33:49  using-directive  'transitive' -> legacy::transitive@20:11 in=using-directive@33:23 routes=ord(legacy@5:11->legacy::transitive@20:11)
+33:58-33:62  expr  'None' -> legacy::fs::None@6:28 in=legacy::chain@33:13 udir=legacy::fs@20:24 routes=ord(::,udir=legacy::transitive@33:23>legacy::fs@20:24->legacy::fs::None@6:28)
+33:13-33:18  redecl  'chain' -> legacy::chain@21:5 q=33:5 in=legacy::chain@33:13 routes=qual(legacy@5:11->legacy::chain@21:5)
+36:5-36:11  nns  'legacy' -> legacy@5:11 in=legacy::duplicate@36:13 routes=ord(::->legacy@5:11)
+37:19-37:25  using-directive  'nearer' -> legacy::nearer@22:11 in=using-directive@37:3 routes=ord(legacy@5:11->legacy::nearer@22:11)
+38:17-38:21  expr  'Near' -> legacy::nearer::Near@22:32 in=static_assert@38:3 udir=legacy::nearer@23:1 routes=ord(legacy@5:11,udir=legacy::nearer@23:1->legacy::nearer::Near@22:32)
+38:22-38:24  operator  '==' -> (builtin) in=static_assert@38:3 how=builtin adl-ns=legacy::nearer@22:11 adl-enum=legacy::nearer::Flag@22:25 adl-bring=legacy::nearer@22:11<-legacy::nearer::Flag@22:25 routes=none search=operator==:unqualified+adl()
+39:10-39:14  expr  'Near' -> legacy::nearer::Near@22:32 in=legacy::duplicate@36:13 udir=legacy::nearer@23:1 routes=ord(legacy@5:11,udir=legacy::nearer@23:1->legacy::nearer::Near@22:32)
+36:13-36:22  redecl  'duplicate' -> legacy::duplicate@24:5 q=36:5 in=legacy::duplicate@36:13 routes=qual(legacy@5:11->legacy::duplicate@24:5)
+43:5-43:6  nns  'W' -> legacy::W@7:8 in=legacy::W::nested@43:8
+44:19-44:21  using-directive  'fs' -> legacy::fs@6:11 in=using-directive@44:3 routes=ord(legacy@5:11->legacy::fs@6:11)
+45:17-45:21  expr  'None' -> legacy::fs::None@6:28 in=static_assert@45:3 udir=legacy::fs@44:3 routes=ord(legacy@5:11,udir=legacy::fs@44:3->legacy::fs::None@6:28)
+45:22-45:24  operator  '==' -> (builtin) in=static_assert@45:3 how=builtin adl-ns=legacy::fs@6:11 adl-enum=legacy::fs::Flag@6:21 adl-bring=legacy::fs@6:11<-legacy::fs::Flag@6:21 routes=none search=operator==:unqualified+adl()
+46:10-46:14  expr  'None' -> legacy::fs::None@6:28 in=legacy::W::nested@43:8 udir=legacy::fs@44:3 routes=ord(legacy@5:11,udir=legacy::fs@44:3->legacy::fs::None@6:28)
+43:8-43:14  redecl  'nested' -> legacy::W::nested@12:14 q=43:5 in=legacy::W::nested@43:8
+48:5-48:6  nns  'W' -> legacy::W@7:8 in=legacy::W::external@48:8
+48:39-48:46  using-directive  'outside' -> outside@4:11 q=::48:37 in=using-directive@48:21 routes=qual(::->outside@4:11)
+48:55-48:63  expr  'External' -> outside::External@4:33 in=legacy::W::external@48:8 udir=outside@48:21 routes=ord(::,udir=outside@48:21->outside::External@4:33)
+48:8-48:16  redecl  'external' -> legacy::W::external@11:14 q=48:5 in=legacy::W::external@48:8
+49:5-49:6  nns  'I' -> legacy::I@18:8 in=legacy::I::local@49:8
+50:19-50:24  using-directive  'files' -> legacy::files@17:11 in=using-directive@50:3 routes=ord(legacy::v1@16:18->legacy::files@17:11)
+51:17-51:24  expr  'Version' -> legacy::files::Version@17:31 in=static_assert@51:3 udir=legacy::files@50:3 routes=ord(legacy@5:11,udir=legacy::files@50:3->legacy::files::Version@17:31)
+51:25-51:27  operator  '==' -> (builtin) in=static_assert@51:3 how=builtin adl-ns=legacy::files@17:11 adl-enum=legacy::files::Flag@17:24 adl-bring=legacy::files@17:11<-legacy::files::Flag@17:24 routes=none search=operator==:unqualified+adl()
+52:10-52:17  expr  'Version' -> legacy::files::Version@17:31 in=legacy::I::local@49:8 udir=legacy::files@50:3 routes=ord(legacy@5:11,udir=legacy::files@50:3->legacy::files::Version@17:31)
+49:8-49:13  redecl  'local' -> legacy::I::local@18:39 q=49:5 in=legacy::I::local@49:8
+55:5-55:6  nns  'I' -> legacy::I@18:8 in=legacy::I::home@55:8
+56:19-56:24  using-directive  'files' -> legacy::files@17:11 in=using-directive@56:3 routes=ord(legacy::v1@16:18->legacy::files@17:11)
+57:17-57:24  expr  'Version' -> legacy::files::Version@17:31 in=static_assert@57:3 udir=legacy::files@56:3 routes=ord(legacy::v1@16:18,udir=legacy::files@56:3->legacy::files::Version@17:31)
+57:25-57:27  operator  '==' -> (builtin) in=static_assert@57:3 how=builtin adl-ns=legacy::files@17:11 adl-enum=legacy::files::Flag@17:24 adl-bring=legacy::files@17:11<-legacy::files::Flag@17:24 routes=none search=operator==:unqualified+adl()
+58:10-58:17  expr  'Version' -> legacy::files::Version@17:31 in=legacy::I::home@55:8 udir=legacy::files@56:3 routes=ord(legacy::v1@16:18,udir=legacy::files@56:3->legacy::files::Version@17:31)
+55:8-55:12  redecl  'home' -> legacy::I::home@18:59 q=55:5 in=legacy::I::home@55:8
+67:5-67:11  nns  'legacy' -> legacy@5:11 in=legacy::InitHolder::value@67:25 routes=ord(::->legacy@63:11)
+67:13-67:23  nns  'InitHolder' -> legacy::InitHolder@65:8 q=67:5 in=legacy::InitHolder::value@67:25 routes=qual(legacy@5:11->legacy::InitHolder@65:8)
+67:25-67:30  redecl  'value' -> legacy::InitHolder::value@65:32 q=67:13 in=legacy::InitHolder::value@67:25
+67:54-67:64  using-directive  'init_names' -> legacy::init_names@64:11 in=using-directive@67:38 routes=ord(legacy@5:11->legacy::init_names@64:11)
+67:73-67:77  expr  'Init' -> legacy::init_names::Init@64:36 in=legacy::InitHolder::(lambda)::operator()@67:33 udir=legacy::init_names@67:38 routes=ord(::,udir=legacy::init_names@67:38->legacy::init_names::Init@64:36)
+67:80-67:81  operator  '(' -> legacy::InitHolder::(lambda)::operator()@67:33 close=67:81 in=legacy::InitHolder::value@67:25 how=member routes=none search=operator():member+conversions
+token-less  4:44  builtin-conversion -> (builtin) in=outside@4:11 how=builtin
+token-less  6:35  builtin-conversion -> (builtin) in=legacy::fs@6:11 how=builtin
+token-less  17:41  builtin-conversion -> (builtin) in=legacy::files@17:11 how=builtin
+token-less  22:39  builtin-conversion -> (builtin) in=legacy::nearer@22:11 how=builtin
+token-less  27:49  builtin-conversion -> (builtin) in=legacy::W::f@27:16 how=builtin
+token-less  28:52  builtin-conversion -> (builtin) in=legacy::W::X::f@28:19 how=builtin
+token-less  29:46  builtin-conversion -> (builtin) in=legacy::f@29:13 how=builtin
+token-less  30:55  builtin-conversion -> (builtin) in=legacy::W::block@30:16 how=builtin
+token-less  31:73  builtin-conversion -> (builtin) in=legacy::W::lambda@31:16 how=builtin
+token-less  32:52  builtin-conversion -> (builtin) in=legacy::I::f@32:16 how=builtin
+token-less  33:58  builtin-conversion -> (builtin) in=legacy::chain@33:13 how=builtin
+token-less  38:17  builtin-conversion -> (builtin) in=static_assert@38:3 how=builtin
+token-less  39:10  builtin-conversion -> (builtin) in=legacy::duplicate@36:13 how=builtin
+token-less  45:17  builtin-conversion -> (builtin) in=static_assert@45:3 how=builtin
+token-less  46:10  builtin-conversion -> (builtin) in=legacy::W::nested@43:8 how=builtin
+token-less  48:55  builtin-conversion -> (builtin) in=legacy::W::external@48:8 how=builtin
+token-less  51:17  builtin-conversion -> (builtin) in=static_assert@51:3 how=builtin
+token-less  52:10  builtin-conversion -> (builtin) in=legacy::I::local@49:8 how=builtin
+token-less  57:17  builtin-conversion -> (builtin) in=static_assert@57:3 how=builtin
+token-less  58:10  builtin-conversion -> (builtin) in=legacy::I::home@55:8 how=builtin
+token-less  64:43  builtin-conversion -> (builtin) in=legacy::init_names@64:11 how=builtin
+token-less  67:80  builtin-conversion -> (builtin) in=legacy::InitHolder::value@67:25 how=builtin

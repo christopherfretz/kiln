@@ -8,6 +8,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4655)
+
+- Resolve block-scope using-directives in out-of-line definitions using
+  their lexical namespace. Unqualified lookup and written-reference routes
+  now agree on where the nominated declarations appear.
+
 ### Fixed (WP-4512)
 
 - Require full declarator-id evidence for namespace qualifier edits

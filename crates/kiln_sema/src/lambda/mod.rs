@@ -317,7 +317,15 @@ impl Sema<'_, '_> {
     /// ([expr.prim.lambda.closure]/1-2), and starts its definition.
     pub fn act_on_lambda_start(&mut self, intro: &LambdaIntroducer) -> LambdaId {
         self.check_non_local_capture_default(intro);
-        self.act_on_lambda_start_in(intro, false, false, None)
+        // A qualified declarator's suffix and initializer re-enter its
+        // semantic context. A lambda there is still written in the
+        // saved lexical context.
+        let lexical = self
+            .declarator_records
+            .last()
+            .filter(|scope| scope.ctx == self.ctx)
+            .map(|scope| scope.saved_ctx);
+        self.act_on_lambda_start_in(intro, false, false, lexical)
     }
 
     /// Marks the innermost open lambda as past its parameter-declaration-clause

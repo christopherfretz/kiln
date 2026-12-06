@@ -445,6 +445,23 @@ static_assert(alignof(typename [: saved :]) == 16);
         }
     }
 
+    /// [namespace.udir]/2, WP-4655. A prefix can carry a call bound using a
+    /// semantic namespace even though the directive is written outside it.
+    #[test]
+    fn old_block_using_directive_lookup_replays() {
+        let d = built("old-block-using-directive-lookup", &[]);
+        let path = d.join("h.pch");
+        let pch = std::fs::read(&path).unwrap();
+        let old = with_identity_component(&pch, "block using-directive lookup", None);
+        for flags in [&[][..], &["-Xclang", "-fno-validate-pch"][..]] {
+            let args = consume(flags);
+            std::fs::write(&path, &pch).unwrap();
+            assert_eq!(note(&ok(&d, &args)), USED);
+            std::fs::write(&path, &old).unwrap();
+            assert_eq!(note(&ok(&d, &args)), "not used: block using-directive lookup differs");
+        }
+    }
+
     /// WP-4626: carry the deferred lookup and replay an old producer's prefix.
     #[test]
     fn dependent_type_member_pattern_in_pch() {

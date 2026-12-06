@@ -882,9 +882,12 @@ translation unit that fails costs about what it costs clang:
   directives of the scopes on the stack, then closes them transitively
   over the nominated namespaces' own directives; each nominated
   namespace `N` is searched at the nearest enclosing namespace that
-  contains both the directive's scope and `N` (`common_namespace`). At
-  that level its members are *joined* with the namespace's own (clang's
-  `CppNamespaceLookup`): `k(0L)` sees both `S::k(int)` and
+  contains both the directive's scope and `N` (`common_namespace`). A
+  block-scope directive uses its innermost lexical namespace. Scopes
+  re-entered for an out-of-line definition still supply their own
+  declarations and namespace-scope directives to unqualified lookup.
+  At the common namespace, the nominated members are *joined* with the
+  namespace's own (clang's `CppNamespaceLookup`): `k(0L)` sees both `S::k(int)` and
   `S::T::k(long)` from inside `S::U` with `using namespace T;`. Literal
   operators ([lex.ext]/3-8) are found the same way, through
   `std::literals::chrono_literals` and `std::chrono`'s directive.
