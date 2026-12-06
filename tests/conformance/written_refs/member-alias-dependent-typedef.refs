@@ -25,34 +25,87 @@
 33:50-33:57  type  'pointer' -> Fallback::pointer@8:9 spec=FromBase<Traits>@31:26 naming=Base<Traits>@30:26
 33:50-33:57  type  'pointer' -> Fallback::pointer@8:9 key=alias:FromBase<Traits>::Pointer@33:27<int> naming=Base<Traits>@30:26 routes=member(Base<Traits>@30:26->Fallback::pointer@8:9)
 34:3-34:10  template  'Pointer' -> FromBase::Pointer@33:27 in=FromBase::p@34:16
-37:6-37:12  type  'Traits' -> Traits@10:8 in=obj@37:14
-37:1-37:5  template  'Node' -> Node@19:26 in=obj@37:14
-38:9-38:15  type  'Traits' -> Traits@10:8 in=chain@38:17
-38:1-38:8  template  'Chained' -> Chained@24:26 in=chain@38:17
-39:10-39:16  type  'Traits' -> Traits@10:8 in=base@39:18
-39:1-39:9  template  'FromBase' -> FromBase@31:26 in=base@39:18
-40:6-40:11  type  'Other' -> Other@15:8 in=other@40:13
-40:1-40:5  template  'Node' -> Node@19:26 in=other@40:13
-41:19-41:25  type  'Traits' -> Traits@10:8 in=Late@41:7
-41:14-41:18  nns  'Node' -> Node@19:26 in=Late@41:7
-41:28-41:35  template  'Pointer' -> Node<Traits>::Pointer@21:27 q=41:14 in=Late@41:7
-47:34-47:37  expr  'obj' -> obj@37:14 in=static_assert@47:1
-47:38-47:39  member  'p' -> Node<Traits>::p@22:16 in=static_assert@47:1
-47:42-47:50  type  'Expected' -> Expected@45:7 in=static_assert@47:1
-48:34-48:39  expr  'chain' -> chain@38:17 in=static_assert@48:1
-48:40-48:41  member  'p' -> Chained<Traits>::p@28:16 in=static_assert@48:1
-48:44-48:52  type  'Expected' -> Expected@45:7 in=static_assert@48:1
-49:34-49:38  expr  'base' -> base@39:18 in=static_assert@49:1
-49:39-49:40  member  'p' -> FromBase<Traits>::p@34:16 in=static_assert@49:1
-49:43-49:51  type  'Expected' -> Expected@45:7 in=static_assert@49:1
-50:25-50:29  type  'Late' -> Late@41:7 in=static_assert@50:1
-50:31-50:39  type  'Expected' -> Expected@45:7 in=static_assert@50:1
-51:34-51:39  expr  'other' -> other@40:13 in=static_assert@51:1
-51:40-51:41  member  'p' -> Node<Other>::p@22:16 in=static_assert@51:1
+37:46-37:47  nns  'A' -> A@36:16 in=Direct::Pointer@37:27
+37:49-37:56  type  'pointer' -> (dependent) q=37:46 in=Direct::Pointer@37:27 dep-lookup=type-member
+37:49-37:56  type  'pointer' -> Fallback::pointer@8:9 spec=Direct<Traits>@36:26 naming=Traits@10:8
+37:49-37:56  type  'pointer' -> Other::pointer@16:9 spec=Direct<Other>@36:26
+37:49-37:56  type  'pointer' -> Fallback::pointer@8:9 key=alias:Direct<Traits>::Pointer@37:27<int> naming=Traits@10:8 routes=member(Traits@10:8->Fallback::pointer@8:9)
+37:49-37:56  type  'pointer' -> Fallback::pointer@8:9 key=alias:Direct<Traits>::Pointer@37:27<long> naming=Traits@10:8 routes=member(Traits@10:8->Fallback::pointer@8:9)
+37:49-37:56  type  'pointer' -> Other::pointer@16:9 key=alias:Direct<Other>::Pointer@37:27<int> routes=member(Other@15:8->Other::pointer@16:9)
+38:3-38:10  template  'Pointer' -> Direct::Pointer@37:27 in=Direct::p@38:16
+41:51-41:52  type  'A' -> A@40:16 in=FromTemplate::Pointer@41:27
+41:46-41:50  nns  'Base' -> Base@30:26 in=FromTemplate::Pointer@41:27
+41:55-41:62  type  'pointer' -> (dependent) q=41:46 in=FromTemplate::Pointer@41:27 dep-lookup=type-member
+41:55-41:62  type  'pointer' -> Fallback::pointer@8:9 spec=FromTemplate<Traits>@40:26 naming=Base<Traits>@30:26
+41:55-41:62  type  'pointer' -> Fallback::pointer@8:9 key=alias:FromTemplate<Traits>::Pointer@41:27<int> naming=Base<Traits>@30:26 routes=member(Base<Traits>@30:26->Fallback::pointer@8:9)
+42:3-42:10  template  'Pointer' -> FromTemplate::Pointer@41:27 in=FromTemplate::p@42:16
+45:55-45:56  type  'A' -> A@44:16 in=FromDecltype::Pointer@45:27
+45:61-45:68  type  'pointer' -> (dependent) q=specifier:45:46 in=FromDecltype::Pointer@45:27 dep-lookup=type-member
+45:61-45:68  type  'pointer' -> Fallback::pointer@8:9 spec=FromDecltype<Traits>@44:26 naming=Traits@10:8 routes=member(Traits@10:8->Fallback::pointer@8:9)
+45:61-45:68  type  'pointer' -> Fallback::pointer@8:9 key=alias:FromDecltype<Traits>::Pointer@45:27<int> naming=Traits@10:8 routes=member(Traits@10:8->Fallback::pointer@8:9)
+46:3-46:10  template  'Pointer' -> FromDecltype::Pointer@45:27 in=FromDecltype::p@46:16
+49:6-49:12  type  'Traits' -> Traits@10:8 in=obj@49:14
+49:1-49:5  template  'Node' -> Node@19:26 in=obj@49:14
+50:9-50:15  type  'Traits' -> Traits@10:8 in=chain@50:17
+50:1-50:8  template  'Chained' -> Chained@24:26 in=chain@50:17
+51:10-51:16  type  'Traits' -> Traits@10:8 in=base@51:18
+51:1-51:9  template  'FromBase' -> FromBase@31:26 in=base@51:18
+52:6-52:11  type  'Other' -> Other@15:8 in=other@52:13
+52:1-52:5  template  'Node' -> Node@19:26 in=other@52:13
+53:19-53:25  type  'Traits' -> Traits@10:8 in=Late@53:7
+53:14-53:18  nns  'Node' -> Node@19:26 in=Late@53:7
+53:28-53:35  template  'Pointer' -> Node<Traits>::Pointer@21:27 q=53:14 in=Late@53:7
+54:8-54:14  type  'Traits' -> Traits@10:8 in=direct@54:16
+54:1-54:7  template  'Direct' -> Direct@36:26 in=direct@54:16
+55:8-55:13  type  'Other' -> Other@15:8 in=direct_other@55:15
+55:1-55:7  template  'Direct' -> Direct@36:26 in=direct_other@55:15
+56:14-56:20  type  'Traits' -> Traits@10:8 in=from_template@56:22
+56:1-56:13  template  'FromTemplate' -> FromTemplate@40:26 in=from_template@56:22
+57:14-57:20  type  'Traits' -> Traits@10:8 in=from_decltype@57:22
+57:1-57:13  template  'FromDecltype' -> FromDecltype@44:26 in=from_decltype@57:22
+58:27-58:33  type  'Traits' -> Traits@10:8 in=DirectLate@58:7
+58:20-58:26  nns  'Direct' -> Direct@36:26 in=DirectLate@58:7
+58:36-58:43  template  'Pointer' -> Direct<Traits>::Pointer@37:27 q=58:20 in=DirectLate@58:7
+64:34-64:37  expr  'obj' -> obj@49:14 in=static_assert@64:1
+64:38-64:39  member  'p' -> Node<Traits>::p@22:16 in=static_assert@64:1
+64:42-64:50  type  'Expected' -> Expected@62:7 in=static_assert@64:1
+65:34-65:39  expr  'chain' -> chain@50:17 in=static_assert@65:1
+65:40-65:41  member  'p' -> Chained<Traits>::p@28:16 in=static_assert@65:1
+65:44-65:52  type  'Expected' -> Expected@62:7 in=static_assert@65:1
+66:34-66:38  expr  'base' -> base@51:18 in=static_assert@66:1
+66:39-66:40  member  'p' -> FromBase<Traits>::p@34:16 in=static_assert@66:1
+66:43-66:51  type  'Expected' -> Expected@62:7 in=static_assert@66:1
+67:25-67:29  type  'Late' -> Late@53:7 in=static_assert@67:1
+67:31-67:39  type  'Expected' -> Expected@62:7 in=static_assert@67:1
+68:34-68:39  expr  'other' -> other@52:13 in=static_assert@68:1
+68:40-68:41  member  'p' -> Node<Other>::p@22:16 in=static_assert@68:1
+69:34-69:40  expr  'direct' -> direct@54:16 in=static_assert@69:1
+69:41-69:42  member  'p' -> Direct<Traits>::p@38:16 in=static_assert@69:1
+69:45-69:53  type  'Expected' -> Expected@62:7 in=static_assert@69:1
+70:34-70:46  expr  'direct_other' -> direct_other@55:15 in=static_assert@70:1
+70:47-70:48  member  'p' -> Direct<Other>::p@38:16 in=static_assert@70:1
+71:34-71:47  expr  'from_template' -> from_template@56:22 in=static_assert@71:1
+71:48-71:49  member  'p' -> FromTemplate<Traits>::p@42:16 in=static_assert@71:1
+71:52-71:60  type  'Expected' -> Expected@62:7 in=static_assert@71:1
+72:34-72:47  expr  'from_decltype' -> from_decltype@57:22 in=static_assert@72:1
+72:48-72:49  member  'p' -> FromDecltype<Traits>::p@46:16 in=static_assert@72:1
+72:52-72:60  type  'Expected' -> Expected@62:7 in=static_assert@72:1
+73:25-73:35  type  'DirectLate' -> DirectLate@58:7 in=static_assert@73:1
+73:37-73:45  type  'Expected' -> Expected@62:7 in=static_assert@73:1
 keys  key=alias:Chained<Traits>::Pointer@27:27<int> rows=1 unaccounted=0
 keys  key=alias:Chained<Traits>::Pointer@27:27<int> root[0]=typename AT::pointer
+keys  key=alias:Direct<Other>::Pointer@37:27<int> rows=1 unaccounted=0
+keys  key=alias:Direct<Other>::Pointer@37:27<int> root[0]=typename Other::pointer
+keys  key=alias:Direct<Traits>::Pointer@37:27<int> rows=1 unaccounted=0
+keys  key=alias:Direct<Traits>::Pointer@37:27<int> root[0]=typename Traits::pointer
+keys  key=alias:Direct<Traits>::Pointer@37:27<long> rows=1 unaccounted=0
+keys  key=alias:Direct<Traits>::Pointer@37:27<long> root[0]=typename Traits::pointer
 keys  key=alias:FromBase<Traits>::Pointer@33:27<int> rows=1 unaccounted=0
 keys  key=alias:FromBase<Traits>::Pointer@33:27<int> root[0]=typename AT::pointer
+keys  key=alias:FromDecltype<Traits>::Pointer@45:27<int> rows=1 unaccounted=0
+keys  key=alias:FromDecltype<Traits>::Pointer@45:27<int> root[0]=typename decltype(Traits())::pointer
+keys  key=alias:FromTemplate<Traits>::Pointer@41:27<int> rows=1 unaccounted=0
+keys  key=alias:FromTemplate<Traits>::Pointer@41:27<int> root[0]=typename Base<Traits>::pointer
 keys  key=alias:Node<Other>::Pointer@21:27<int> rows=1 unaccounted=0
 keys  key=alias:Node<Other>::Pointer@21:27<int> root[0]=typename AT::pointer
 keys  key=alias:Node<Traits>::Pointer@21:27<int> rows=1 unaccounted=0

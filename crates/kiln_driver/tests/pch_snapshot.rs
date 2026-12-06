@@ -493,14 +493,16 @@ static_assert(alignof(typename [: saved :]) == 16);
         let keys = "-fkiln-written-ref-keys";
         ok(&d, &["-std=c++20", keys, "-x", "c++-header", "h.h", "-o", "h.pch"]);
         let pch = std::fs::read(d.join("h.pch")).unwrap();
-        let old = with_identity_component(&pch, "written-reference member alias keys", None);
         let args = consume(&["-Xclang", "-fno-validate-pch", keys, "-fkiln-dump-written-refs"]);
         let restored = ok(&d, &args);
         assert_eq!(note(&restored), USED);
-        std::fs::write(d.join("h.pch"), old).unwrap();
-        let replayed = ok(&d, &args);
-        assert_eq!(note(&replayed), "not used: written-reference member alias keys differ");
-        assert_eq!(restored.stdout, replayed.stdout);
+        for policy in [None, Some("1")] {
+            let old = with_identity_component(&pch, "written-reference member alias keys", policy);
+            std::fs::write(d.join("h.pch"), old).unwrap();
+            let replayed = ok(&d, &args);
+            assert_eq!(note(&replayed), "not used: written-reference member alias keys differ");
+            assert_eq!(restored.stdout, replayed.stdout);
+        }
         assert_eq!(
             restored
                 .stdout
@@ -508,7 +510,7 @@ static_assert(alignof(typename [: saved :]) == 16);
                 .filter(|line| line.starts_with("keys  key=alias:")
                     && line.contains("rows=1 unaccounted=0"))
                 .count(),
-            5,
+            10,
         );
     }
 

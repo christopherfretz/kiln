@@ -553,7 +553,7 @@ const REJECTED_SUBSTITUTION_POLICY: &str = "2";
 
 /// The producer carried enclosing-class bindings on concrete member alias keys.
 const MEMBER_ALIAS_KEYS: &str = "written-reference member alias keys";
-const MEMBER_ALIAS_KEY_POLICY: &str = "1";
+const MEMBER_ALIAS_KEY_POLICY: &str = "2";
 
 /// [`identity`] and the search list it describes.
 fn identity_and_list(

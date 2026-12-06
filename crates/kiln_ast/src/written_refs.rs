@@ -1362,6 +1362,8 @@ struct SpecWatch {
     key: Option<(ScopeRef, u32)>,
 }
 
+type SpecOccurrenceIndex = FxHashMap<(WrittenRefId, DeclId), Vec<SpecRefId>>;
+
 /// The table (spec/ast.md §18). Transient in snapshots (§17).
 #[derive(Clone, Debug, Default)]
 pub struct WrittenRefs {
@@ -1453,6 +1455,9 @@ pub struct WrittenRefs {
     /// The live per-specialization entries by content, so one resolution
     /// is kept once (§18.9.1).
     spec_seen: HashMap<SpecRef, u32>,
+    /// Rows by written occurrence and specialization, built on the first
+    /// lookup. This index is not carried in snapshots or declaration images.
+    spec_occurrences: Option<SpecOccurrenceIndex>,
     /// The per-specialization entry the last overload-resolution patch
     /// made, with the overload set it resolved.
     spec_last: Option<(ExprId, SpecRefId)>,
@@ -3571,7 +3576,11 @@ impl WrittenRefs {
         self.specs.push(r);
         self.push_spec_mark();
         self.spec_seen.insert(identity, i as u32);
-        SpecRefId::from_index(i)
+        let id = SpecRefId::from_index(i);
+        if let Some(index) = &mut self.spec_occurrences {
+            index.entry((r.entry, r.spec)).or_default().push(id);
+        }
+        id
     }
 
     /// Changes entry `id` by `f`; when another live entry then has the
@@ -3604,6 +3613,14 @@ impl WrittenRefs {
         }
         self.specs[i] = new;
         self.spec_seen.insert(new_identity, i as u32);
+        if (old.entry, old.spec) != (new.entry, new.spec)
+            && let Some(index) = &mut self.spec_occurrences
+        {
+            let ids = index.entry((new.entry, new.spec)).or_default();
+            if let Err(at) = ids.binary_search(&id) {
+                ids.insert(at, id);
+            }
+        }
         id
     }
 
@@ -3906,6 +3923,31 @@ impl WrittenRefs {
     /// The per-specialization entries of specialization `d`.
     pub fn specs_for(&self, d: DeclId) -> impl Iterator<Item = (SpecRefId, &SpecRef)> + '_ {
         self.specs().filter(move |(_, r)| r.spec == d)
+    }
+
+    /// Live rows for one written occurrence and one exact specialization,
+    /// in recording order. A rekeyed or dropped row can leave an older
+    /// index entry, so the lookup checks its current owner and liveness.
+    pub fn specs_at(
+        &mut self,
+        entry: WrittenRefId,
+        spec: DeclId,
+    ) -> impl Iterator<Item = (SpecRefId, &SpecRef)> + '_ {
+        let specs = &self.specs;
+        let index = self.spec_occurrences.get_or_insert_with(|| {
+            crate::expr::note_search_steps(specs.len() as u64);
+            let mut index = SpecOccurrenceIndex::default();
+            for (i, r) in specs.iter().enumerate().filter(|(_, r)| r.flags & SPEC_DEAD == 0) {
+                index.entry((r.entry, r.spec)).or_default().push(SpecRefId::from_index(i));
+            }
+            index
+        });
+        let ids = index.get(&(entry, spec)).map_or(&[][..], Vec::as_slice);
+        crate::expr::note_search_steps(1 + ids.len() as u64);
+        ids.iter().filter_map(move |&id| {
+            let r = &specs[id.index()];
+            (r.flags & SPEC_DEAD == 0 && r.entry == entry && r.spec == spec).then_some((id, r))
+        })
     }
 
     /// The per-specialization entries that name `d`, as their entity or
@@ -4413,6 +4455,9 @@ impl WrittenRefs {
             }
         }
         self.spec_seen.retain(|r, _| r.entry.index() < n);
+        if let Some(index) = &mut self.spec_occurrences {
+            index.retain(|(entry, _), _| entry.index() < n);
+        }
         // A group whose first declaration the dropped text made.
         if !self.groups.is_empty() {
             let decls = &self.group_decls;
@@ -4651,7 +4696,7 @@ impl WrittenRefs {
     }
 
     /// The bytes (live, reserved) of stage 4 (§18.9.6): the entries, the
-    /// pattern-node map, the pending overload sets and the content index
+    /// pattern-node map, the pending overload sets and the indexes
     /// (a hash map slot counted twice its pair, as in
     /// [`provenance_mem`](Self::provenance_mem)).
     pub fn spec_mem(&self) -> (u64, u64) {
@@ -4665,7 +4710,18 @@ impl WrittenRefs {
         let miss = (size_of::<SpecMiss>() as u64) * 3;
         let miss_owner = (size_of::<DeclId>() as u64) * 2;
         let ord = (size_of::<((WrittenRefId, DeclId), RouteSetId)>() as u64) * 2;
-        let live = self.specs.len() as u64 * row
+        let (index_live, index_reserved) = self.spec_occurrences.as_ref().map_or((0, 0), |index| {
+            let slot = (size_of::<((WrittenRefId, DeclId), Vec<SpecRefId>)>() * 2) as u64;
+            let id = size_of::<SpecRefId>() as u64;
+            let lengths = index.values().map(Vec::len).sum::<usize>() as u64;
+            let capacities = index.values().map(Vec::capacity).sum::<usize>() as u64;
+            (
+                index.len() as u64 * slot + lengths * id,
+                index.capacity() as u64 * slot + capacities * id,
+            )
+        });
+        let live = index_live
+            + self.specs.len() as u64 * row
             + self.spec_udirs.len() as u64 * udir
             + self.pattern_udir_paths.len() as u64 * path
             + self.spec_ord_routes.len() as u64 * ord
@@ -4674,7 +4730,8 @@ impl WrittenRefs {
             + self.spec_seen.len() as u64 * seen
             + self.spec_misses.len() as u64 * miss
             + self.spec_miss_owners.len() as u64 * miss_owner;
-        let reserved = self.specs.capacity() as u64 * row
+        let reserved = index_reserved
+            + self.specs.capacity() as u64 * row
             + self.spec_udirs.capacity() as u64 * udir
             + self.pattern_udir_paths.capacity() as u64 * path
             + self.spec_ord_routes.capacity() as u64 * ord
@@ -6229,6 +6286,23 @@ mod tests {
             n1
         );
         assert_eq!(t.spec_len(), 3);
+    }
+
+    #[test]
+    fn spec_occurrences_follow_rekeys_and_drops() {
+        let mut t = WrittenRefs::default();
+        t.set_on(true);
+        let w = t.push(entry(None)).expect("on");
+        let from = DeclId::new(10);
+        let to = DeclId::new(11);
+        let a = t.push_spec(spec_row(w, 10, 20));
+        assert_eq!(t.specs_at(w, from).map(|(id, _)| id).collect::<Vec<_>>(), [a]);
+        let b = t.push_spec(spec_row(w, 11, 21));
+        t.rekey_specs_since(0, from, to);
+        assert_eq!(t.specs_at(w, from).count(), 0);
+        assert_eq!(t.specs_at(w, to).map(|(id, _)| id).collect::<Vec<_>>(), [a, b]);
+        t.drop_specs_since(1, |spec| spec == to);
+        assert_eq!(t.specs_at(w, to).map(|(id, _)| id).collect::<Vec<_>>(), [a]);
     }
 
     /// spec/ast.md §18.13.6: an operator token is its own pattern node,
