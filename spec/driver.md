@@ -1990,6 +1990,30 @@ declaration IDs (spec/ast.md §4.3.1, "Designator lookup on the finished
 unit"). `with_designator_session(frontend, f)` copies the finished
 semantic state once and gives `f` a reusable `DesignatorSession`.
 
+`kiln_driver::UsingDirectiveOpeningIndex::new(ast, sm, pp)` indexes the
+lexical namespace openings of one parsed translation unit (WP-4680).
+Enable written references, declaration extents and the preprocessing
+record for that parse. Query with the `WrittenRefId` of the directive's
+terminal `UsingDirective` reference (spec/ast.md §18). The result gives
+the directive's `DeclId`, any leading `::`, the written qualifier
+components in source order, and the nominated namespace. Each name
+has its written declaration, which may be a namespace alias, and its
+canonical namespace. Each opening has its own declaration and extent
+(spec/ast.md §19.4). This includes each component introduced by a
+nested namespace definition.
+
+The site and each opening must have enough source or artifact
+provenance to establish reachability at that point. Textual inclusions
+are ordered in their entered instances, and a native PCH identifies
+its restored source prefix. An exported named-module opening carried
+by a native BMI requires a proven import site in that same source
+stream. The result excludes openings strictly after the site, including
+reopenings of a namespace the directive could already name. A named
+error reports incomplete evidence, including an unproved module
+import, a macro-spelled name, an unresolved or ambiguous binding, or
+a block-scope directive. A result describes the original translation
+unit at this site.
+
 One code path with the executable. The command line goes through the
 same argument parser and the same stages as `kiln -fsyntax-only`, the
 functions `run_as` / `run_jobs` call (`lib.rs`): `command_line_checks`,

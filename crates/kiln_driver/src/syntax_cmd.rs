@@ -733,6 +733,8 @@ impl SyntaxJob<'_> {
         };
         let pp_record_row = crate::pp_record_row(&pp);
         let lex_options = *pp.lex_options();
+        #[cfg(test)]
+        crate::snap_tests::observe_pp(&tu.ast, sm, pp.record());
         drop(pp);
         result.dep_list = deps;
         job.write_image_reports(sm, tu.image_census.as_ref(), engine);
