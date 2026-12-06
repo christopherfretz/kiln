@@ -1,0 +1,35 @@
+failed-partial-lookup.cpp:18:10-18:11  type  'T' -> T@failed-partial-lookup.cpp:17:16 in=S@failed-partial-lookup.cpp:18:8
+failed-partial-lookup.cpp:18:29-18:30  nns  'T' -> T@failed-partial-lookup.cpp:17:16 in=S@failed-partial-lookup.cpp:18:8
+failed-partial-lookup.cpp:18:32-18:37  type  'other' -> (dependent) q=failed-partial-lookup.cpp:18:29 in=S@failed-partial-lookup.cpp:18:8 dep-lookup=type-member
+failed-partial-lookup.cpp:18:32-18:37  type  'other' -> X::other@failed-partial-lookup.cpp:8:9 key=partial:S@failed-partial-lookup.cpp:18:8<X, void, void>
+failed-partial-lookup.cpp:18:48-18:49  nns  'T' -> T@failed-partial-lookup.cpp:17:16 in=S@failed-partial-lookup.cpp:18:8
+failed-partial-lookup.cpp:18:51-18:55  type  'type' -> (dependent) q=failed-partial-lookup.cpp:18:48 in=S@failed-partial-lookup.cpp:18:8 dep-lookup=type-member
+failed-partial-lookup.cpp:18:51-18:55  type  'type' -> X::type@failed-partial-lookup.cpp:10:9 key=partial:S@failed-partial-lookup.cpp:18:8<X, void, void>
+failed-partial-lookup.cpp:18:13-18:19  template  'void_t' -> void_t@failed-partial-lookup.cpp:6:26 in=S@failed-partial-lookup.cpp:18:8
+failed-partial-lookup.cpp:19:29-19:30  nns  'T' -> T@failed-partial-lookup.cpp:17:16 in=S@failed-partial-lookup.cpp:18:8
+failed-partial-lookup.cpp:19:32-19:37  type  'later' -> (dependent) q=failed-partial-lookup.cpp:19:29 in=S@failed-partial-lookup.cpp:18:8 dep-lookup=type-member
+failed-partial-lookup.cpp:19:32-19:37  type  'later' -> X::later@failed-partial-lookup.cpp:12:9 key=partial:S@failed-partial-lookup.cpp:18:8<X, void, void>
+failed-partial-lookup.cpp:19:13-19:19  template  'void_t' -> void_t@failed-partial-lookup.cpp:6:26 in=S@failed-partial-lookup.cpp:18:8
+failed-partial-lookup.cpp:18:8-18:9  spec-target  'S' -> S@failed-partial-lookup.cpp:16:8 in=S@failed-partial-lookup.cpp:18:8
+failed-partial-lookup.cpp:21:39-21:40  type  'T' -> T@failed-partial-lookup.cpp:21:16 in=Selects@failed-partial-lookup.cpp:21:27
+failed-partial-lookup.cpp:21:37-21:38  nns  'S' -> S@failed-partial-lookup.cpp:16:8 in=Selects@failed-partial-lookup.cpp:21:27
+failed-partial-lookup.cpp:21:43-21:51  expr  'selected' -> (dependent) q=failed-partial-lookup.cpp:21:37 in=Selects@failed-partial-lookup.cpp:21:27 dep-lookup=type-member
+failed-partial-lookup.cpp:21:43-21:51  expr  'selected' -> S<X>::selected@failed-partial-lookup.cpp:19:64 spec=Selects@failed-partial-lookup.cpp:21:27
+failed-partial-lookup.cpp:21:43-21:51  expr  'selected' -> S<X>::selected@failed-partial-lookup.cpp:19:64 key=sat:Selects@failed-partial-lookup.cpp:21:27<X>
+failed-partial-lookup.cpp:22:44-22:45  type  'T' -> T@failed-partial-lookup.cpp:22:16 in=SelectsAgain@failed-partial-lookup.cpp:22:27
+failed-partial-lookup.cpp:22:42-22:43  nns  'S' -> S@failed-partial-lookup.cpp:16:8 in=SelectsAgain@failed-partial-lookup.cpp:22:27
+failed-partial-lookup.cpp:22:48-22:56  expr  'selected' -> (dependent) q=failed-partial-lookup.cpp:22:42 in=SelectsAgain@failed-partial-lookup.cpp:22:27 dep-lookup=type-member
+failed-partial-lookup.cpp:22:48-22:56  expr  'selected' -> S<X>::selected@failed-partial-lookup.cpp:19:64 spec=SelectsAgain@failed-partial-lookup.cpp:22:27
+failed-partial-lookup.cpp:22:48-22:56  expr  'selected' -> S<X>::selected@failed-partial-lookup.cpp:19:64 key=sat:SelectsAgain@failed-partial-lookup.cpp:22:27<X>
+failed-partial-lookup.cpp:24:23-24:24  type  'X' -> X@failed-partial-lookup.cpp:7:8 in=static_assert@failed-partial-lookup.cpp:24:1
+failed-partial-lookup.cpp:24:15-24:22  concept  'Selects' -> Selects@failed-partial-lookup.cpp:21:27 in=static_assert@failed-partial-lookup.cpp:24:1
+failed-partial-lookup.cpp:24:42-24:43  type  'X' -> X@failed-partial-lookup.cpp:7:8 in=static_assert@failed-partial-lookup.cpp:24:1
+failed-partial-lookup.cpp:24:29-24:41  concept  'SelectsAgain' -> SelectsAgain@failed-partial-lookup.cpp:22:27 in=static_assert@failed-partial-lookup.cpp:24:1
+keys  key=partial:S@failed-partial-lookup.cpp:18:8<X, void, void> rows=3 unaccounted=0
+keys  key=partial:S@failed-partial-lookup.cpp:18:8<X, void, void> root[0]=X
+keys  key=partial:S@failed-partial-lookup.cpp:18:8<X, void, void> root[1]=void_t<typename X::other, typename X::type>
+keys  key=partial:S@failed-partial-lookup.cpp:18:8<X, void, void> root[2]=void_t<typename X::later>
+keys  key=sat:Selects@failed-partial-lookup.cpp:21:27<X> rows=1 unaccounted=0
+keys  key=sat:Selects@failed-partial-lookup.cpp:21:27<X> root[0]=S<X>::selected
+keys  key=sat:SelectsAgain@failed-partial-lookup.cpp:22:27<X> rows=1 unaccounted=0
+keys  key=sat:SelectsAgain@failed-partial-lookup.cpp:22:27<X> root[0]=S<X>::selected

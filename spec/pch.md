@@ -354,6 +354,7 @@ correct compile either way (`tests/pch_snapshot.rs` `cross_version`):
 | another or missing attribute parameter index policy | warning `-Wpch-snapshot-unused`, replay even with `-fno-validate-pch` |
 | another or missing written-reference dependent lookup policy | warning `-Wpch-snapshot-unused` (`written-reference dependent lookup differs`), replay even with `-fno-validate-pch` |
 | another or missing rejected substitution policy | warning `-Wpch-snapshot-unused` (`written-reference rejected substitutions differ`), replay even with `-fno-validate-pch` |
+| another or missing attempt evidence policy | warning `-Wpch-snapshot-unused` (`written-reference attempt evidence differs`), replay even with `-fno-validate-pch` |
 | another or missing member-template default origin policy in C++ | warning `-Wpch-snapshot-unused` (`member template default origins differ`), replay even with `-fno-validate-pch` |
 | another or missing partial specialization argument range policy in C++ | warning `-Wpch-snapshot-unused` (`partial specialization argument ranges differ`), replay even with `-fno-validate-pch` |
 | another or missing block using-directive lookup policy in C++ | warning `-Wpch-snapshot-unused` (`block using-directive lookup differs`), replay even with `-fno-validate-pch` |
@@ -387,6 +388,7 @@ same state agree (`tests/pch_snapshot.rs` `identity_components`;
 | attribute parameter indices | `1` since WP-4550 | the flag state of normalized parameter indices in stored attributes (spec/ast.md §20.1), including when the producer lacks a commit ID |
 | written-reference dependent lookup | `type member` since WP-4626 | the classification of deferred member lookup through dependent type qualifiers in stored written-reference patterns (spec/ast.md §18.9.1), including when the producer lacks a commit ID |
 | written-reference rejected substitutions | `2` since WP-4530 | occurrence misses and caller key accounts for failed partial matches and function deductions (spec/ast.md §18.9.3) |
+| written-reference attempt evidence | `1` since WP-4670 | failed partial specialization match keys, their failure points and caller delegations (spec/ast.md §18.14.12) |
 | block using-directive lookup | `1` since WP-4655, present in C++ | the lexical-namespace lookup policy for block-scope using-directives and their written-reference routes (spec/sema.md §3 and spec/ast.md §18.16.4) |
 | kiln build | `kiln <version> <commit>` | the build that wrote it |
 | working directory | the current directory; not compared when the prefix does not depend on it (below) | relative paths: the header, `-I`, `__FILE__` |

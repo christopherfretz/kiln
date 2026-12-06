@@ -552,6 +552,16 @@ impl Sema<'_, '_> {
         }
     }
 
+    fn recover_member_lookup(&mut self, base: ExprId, loc: Loc, naming: DeclId) -> ExprId {
+        let expr = self.recover_err(&[base], loc);
+        // The recovery expression has no qualifier or naming class of its
+        // own. Pass the actual search context to the failed partial's row.
+        if self.ast.written_refs.subst_keys_on() && self.in_partial_spec_deduction() {
+            self.note_last_naming(expr, naming);
+        }
+        expr
+    }
+
     /// `base.name` / `base->name` once the object type is known
     /// ([expr.ref]/2-7): class member lookup in `def` (the object's
     /// complete class), ambiguity and access checks, then the access.
@@ -576,7 +586,7 @@ impl Sema<'_, '_> {
         let mut found = self.member_lookup(qual, def, look, name, loc);
         self.drop_invalid_members(&mut found);
         if self.diagnose_member_ambiguity(&found, name, loc) {
-            return self.recover_err(&[base], loc);
+            return self.recover_member_lookup(base, loc, look);
         }
         let Some(&m) = found.decls.first() else {
             // The class is named without the object's cv-qualifiers
@@ -590,7 +600,7 @@ impl Sema<'_, '_> {
             let msg =
                 self.diag(DiagId::sema_no_member, loc).arg(self.decl_name_str(name)).arg(desc);
             self.emit(msg);
-            return self.recover_err(&[base], loc);
+            return self.recover_member_lookup(base, loc, look);
         };
         if let Some(q) = qual
             && !self.qualifier_names_base(q.ctx, def)

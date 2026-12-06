@@ -1267,10 +1267,11 @@ impl WrittenRefs {
                 }
                 for &d in self.subst_delegations(id) {
                     if let Some(other) = self.subst_delegation_key(d)
-                        && matches!(
-                            self.subst_key(other).outcome,
-                            SubstOutcome::Failed | SubstOutcome::Rejected
-                        )
+                        && (matches!(k.outcome, SubstOutcome::Failed | SubstOutcome::Rejected)
+                            || matches!(
+                                self.subst_key(other).outcome,
+                                SubstOutcome::Failed | SubstOutcome::Rejected
+                            ))
                     {
                         let _ = write!(body, "keys  {key} delegation=");
                         Self::write_key(self.subst_key(other), ast, canon, pos, &mut body);

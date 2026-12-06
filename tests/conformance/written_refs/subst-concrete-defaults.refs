@@ -104,6 +104,12 @@ keys  key=default:Variable@19:65<n2::C>#1 root[0]=decltype(f(mk<n2::C>()))
 keys  key=partial:HasValue@34:34<Constant, void> rows=0 unaccounted=0
 keys  key=partial:HasValue@34:34<Constant, void> root[0]=Constant
 keys  key=partial:HasValue@34:34<Constant, void> root[1]=Void<Value<Constant>>
+keys  key=partial:HasValue@34:34<NonConstant, void> rows=0 unaccounted=2 failed
+keys  key=partial:HasValue@34:34<NonConstant, void> fail=sema_expr_not_cce
+keys  key=partial:HasValue@34:34<NonConstant, void> root[0]=NonConstant
+keys  key=partial:HasValue@34:34<NonConstant, void> root[1]=failed
+keys  key=partial:HasValue@34:34<NonConstant, void> unaccounted-delegation=default:Value@31:44<NonConstant>#1
+keys  key=partial:HasValue@34:34<NonConstant, void> unaccounted-misses=1
 token-less  12:40  builtin-conversion -> (builtin) in=DD@12:58 spec=DD@12:58 how=builtin
 token-less  19:40  builtin-conversion -> (builtin) in=Variable@19:65 spec=Variable@19:65 how=builtin
 token-less  19:76  builtin-conversion -> (builtin) in=Variable@19:65 how=builtin

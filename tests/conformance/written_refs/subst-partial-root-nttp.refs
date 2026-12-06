@@ -1,6 +1,6 @@
-spec-miss  11:31 spec=PP@11:44
 11:28-11:29  nns  'T' -> T@11:16 in=PP@11:44
 11:31-11:32  expr  'k' -> (dependent) q=11:28 in=PP@11:44 dep-lookup=type-member
+11:31-11:32  expr  'k' -> (unresolved) key=partial:PP@11:44<NoK *, 1> naming=NoK@9:8 failed
 11:31-11:32  expr  'k' -> A::k@7:33 key=partial:PP@11:44<A *, 1>
 11:31-11:32  expr  'k' -> B::k@8:35 key=partial:PP@11:44<B *, (short)2>
 11:47-11:48  type  'T' -> T@11:16 in=PP@11:44
@@ -50,6 +50,11 @@ keys  key=partial:PP@11:44<B *, (short)2> rows=1 unaccounted=0
 keys  key=partial:PP@11:44<B *, (short)2> root[0]=B *
 keys  key=partial:PP@11:44<B *, (short)2> root[1]=2
 keys  key=partial:PP@11:44<B *, (short)2> root[2]=decltype(B::k)
+keys  key=partial:PP@11:44<NoK *, 1> rows=1 unaccounted=0 failed
+keys  key=partial:PP@11:44<NoK *, 1> fail=sema_no_member at=11:31
+keys  key=partial:PP@11:44<NoK *, 1> root[0]=-
+keys  key=partial:PP@11:44<NoK *, 1> root[1]=-
+keys  key=partial:PP@11:44<NoK *, 1> root[2]=failed
 keys  key=partial:Pack@24:8<Types<pack<>...>, pack<>...> rows=0 unaccounted=0
 keys  key=partial:Pack@24:8<Types<pack<>...>, pack<>...> root[0]=Types<>
 keys  key=partial:Pack@24:8<Types<pack<>...>, pack<>...> root[1]=<empty>

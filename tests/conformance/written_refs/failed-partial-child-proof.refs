@@ -1,0 +1,31 @@
+failed-partial-child.cpp:7:42-7:43  type  'T' -> T@failed-partial-child.cpp:7:16 in=enable_if@failed-partial-child.cpp:7:26
+failed-partial-child.cpp:7:26-7:35  spec-target  'enable_if' -> enable_if@failed-partial-child.cpp:6:39 in=enable_if@failed-partial-child.cpp:7:26
+failed-partial-child.cpp:7:60-7:61  type  'T' -> T@failed-partial-child.cpp:7:16 in=enable_if::type@failed-partial-child.cpp:7:53
+failed-partial-child.cpp:8:48-8:49  expr  'B' -> B@failed-partial-child.cpp:8:15 in=En@failed-partial-child.cpp:8:24
+failed-partial-child.cpp:8:38-8:47  nns  'enable_if' -> enable_if@failed-partial-child.cpp:6:39 in=En@failed-partial-child.cpp:8:24
+failed-partial-child.cpp:8:52-8:56  type  'type' -> (dependent) q=failed-partial-child.cpp:8:38 in=En@failed-partial-child.cpp:8:24 dep-lookup=type-member
+failed-partial-child.cpp:8:52-8:56  type  'type' -> enable_if<true>::type@failed-partial-child.cpp:7:53 spec=En@failed-partial-child.cpp:8:24
+failed-partial-child.cpp:8:52-8:56  type  'type' -> enable_if<true>::type@failed-partial-child.cpp:7:53 key=alias:En@failed-partial-child.cpp:8:24<true>
+failed-partial-child.cpp:17:28-17:29  type  'T' -> T@failed-partial-child.cpp:17:16 in=S@failed-partial-child.cpp:17:26
+failed-partial-child.cpp:17:34-17:35  nns  'T' -> T@failed-partial-child.cpp:17:16 in=S@failed-partial-child.cpp:17:26
+failed-partial-child.cpp:17:37-17:39  expr  'ok' -> (dependent) q=failed-partial-child.cpp:17:34 in=S@failed-partial-child.cpp:17:26 dep-lookup=type-member
+failed-partial-child.cpp:17:37-17:39  expr  'ok' -> X::ok@failed-partial-child.cpp:11:25 key=partial:S@failed-partial-child.cpp:17:26<X, void>
+failed-partial-child.cpp:17:31-17:33  template  'En' -> En@failed-partial-child.cpp:8:24 in=S@failed-partial-child.cpp:17:26
+failed-partial-child.cpp:17:26-17:27  spec-target  'S' -> S@failed-partial-child.cpp:16:40 in=S@failed-partial-child.cpp:17:26
+failed-partial-child.cpp:19:39-19:40  type  'T' -> T@failed-partial-child.cpp:19:16 in=Selects@failed-partial-child.cpp:19:27
+failed-partial-child.cpp:19:37-19:38  nns  'S' -> S@failed-partial-child.cpp:16:40 in=Selects@failed-partial-child.cpp:19:27
+failed-partial-child.cpp:19:43-19:51  expr  'selected' -> (dependent) q=failed-partial-child.cpp:19:37 in=Selects@failed-partial-child.cpp:19:27 dep-lookup=type-member
+failed-partial-child.cpp:19:43-19:51  expr  'selected' -> S<X>::selected@failed-partial-child.cpp:17:66 spec=Selects@failed-partial-child.cpp:19:27
+failed-partial-child.cpp:19:43-19:51  expr  'selected' -> S<X>::selected@failed-partial-child.cpp:17:66 key=sat:Selects@failed-partial-child.cpp:19:27<X>
+failed-partial-child.cpp:21:23-21:24  type  'X' -> X@failed-partial-child.cpp:9:8 in=static_assert@failed-partial-child.cpp:21:1
+failed-partial-child.cpp:21:15-21:22  concept  'Selects' -> Selects@failed-partial-child.cpp:19:27 in=static_assert@failed-partial-child.cpp:21:1
+keys  key=alias:En@failed-partial-child.cpp:8:24<true> rows=1 unaccounted=0
+keys  key=alias:En@failed-partial-child.cpp:8:24<true> root[0]=typename enable_if<true>::type
+keys  key=partial:S@failed-partial-child.cpp:17:26<X, void> rows=1 unaccounted=0
+keys  key=partial:S@failed-partial-child.cpp:17:26<X, void> root[0]=X
+keys  key=partial:S@failed-partial-child.cpp:17:26<X, void> root[1]=En<X::ok>
+keys  key=partial:enable_if@failed-partial-child.cpp:7:26<true, void> rows=0 unaccounted=0
+keys  key=partial:enable_if@failed-partial-child.cpp:7:26<true, void> root[0]=true
+keys  key=partial:enable_if@failed-partial-child.cpp:7:26<true, void> root[1]=void
+keys  key=sat:Selects@failed-partial-child.cpp:19:27<X> rows=1 unaccounted=0
+keys  key=sat:Selects@failed-partial-child.cpp:19:27<X> root[0]=S<X>::selected

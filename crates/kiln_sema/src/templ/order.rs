@@ -16,7 +16,7 @@ use kiln_ast::types::{
     ArgView, ExcSpec, ExprOperand, Nns, NoexceptValue, Quals, TemplateArg, TemplateName, TypeFlags,
     TypeOfOperand, TypeView,
 };
-use kiln_ast::written_refs::RootSlot;
+use kiln_ast::written_refs::{FailReason, RootSlot};
 use kiln_diag::DiagId;
 use kiln_source::Loc;
 
@@ -128,6 +128,7 @@ impl Sema<'_, '_> {
     /// `index`) from specialization arguments `as_` (canonical list
     /// `canonical`) in a SFINAE context ([temp.spec.partial.match]/2,
     /// [temp.deduct.type]): `None` when it does not match.
+    #[allow(clippy::too_many_lines, reason = "one partial deduction and its evidence scope")]
     fn deduce_partial(
         &mut self,
         partial: DeclId,
@@ -187,9 +188,11 @@ impl Sema<'_, '_> {
         }
         // The match's key scope (spec/ast.md §18.14.3), opened once the
         // deduced arguments are set and closed exactly once below, after
-        // the frame is gone: completed only when the arguments match and
-        // the constraints are satisfied.
+        // the frame is gone. A match commits successful evidence and a
+        // rejected substitution can commit the evidence it reached.
         let mut key = None;
+        let mut template_argument_mismatch = false;
+        let lambdas = self.ast.exprs.lambdas.len();
         let r = if ok {
             let deduced = self.ast.types.arg_list(&d.args);
             self.set_frame_args(deduced);
@@ -208,35 +211,61 @@ impl Sema<'_, '_> {
             // (WP-4255).
             let ttp_ok = self
                 .check_deduced_template_template_args(partial, list.depth, &params, &d.args, poi);
+            template_argument_mismatch = !ttp_ok;
             let mut nttp_roots = Vec::new();
             let roots = key.filter(|&k| self.key_scope_records(k)).map(|_| &mut nttp_roots);
             let nttp_ok =
                 ttp_ok && self.check_deduced_partial_nttp_types(partial, &params, &d, poi, roots);
             let matched = nttp_ok
                 && self.partial_args_match(&p, list.depth, deduced, canonical, false, poi, key);
-            if matched && let Some(k) = key {
+            if let Some(k) = key {
+                if !nttp_ok && self.key_scope_records(k) {
+                    let (written, _) = self.partial_written_args(&p);
+                    self.key_scope_set_root(k, &vec![RootSlot::NOT_REACHED; written.len()]);
+                    if !ttp_ok {
+                        self.skip_partial_nttp_roots(&mut nttp_roots, &params);
+                    }
+                }
                 self.key_scope_append_root(k, &nttp_roots);
             }
             matched.then_some(deduced)
         } else {
             None
         };
-        let failed = self.pop_sfinae_state().errors > 0;
+        let sfinae = self.pop_sfinae_state();
         self.pop_inst_frame();
         // The constraints have their own Satisfaction evidence, even if
         // they fail after the partial deduction has matched the arguments.
         let lookup = self.end_written_substitution_attempt(written_lookup);
-        let r = r.filter(|_| !failed);
+        let r = r.filter(|_| sfinae.errors == 0);
+        let matched_args = r.is_some();
         let r = match r {
             Some(deduced) => self.partial_constraints_ok(partial, &p, list, deduced, who, poi, key),
             None => None,
         };
-        if let Some(k) = key {
-            let _ = self.key_scope_close(k, r.is_some());
-        }
+        let key = key.and_then(|k| {
+            let failure = r.is_none().then(|| {
+                let reason = if matched_args {
+                    FailReason::CONSTRAINT
+                } else if template_argument_mismatch {
+                    // Compatibility modes diagnose different internal steps
+                    // of checking a template template argument.
+                    FailReason::MISMATCH
+                } else {
+                    sfinae
+                        .first
+                        .as_ref()
+                        .and_then(kiln_diag::Diag::id)
+                        .map_or(FailReason::MISMATCH, FailReason::diagnostic)
+                };
+                let reached = lookup.as_ref().map_or(&[][..], |a| a.occurrences.as_slice());
+                (reason, reached)
+            });
+            self.close_partial_match_key(k, failure, self.ast.exprs.lambdas.len() == lambdas)
+        });
         self.end_written_partial_attempt(written_attempt, r.is_some());
         if r.is_none() {
-            self.record_rejected_substitution(lookup);
+            self.record_discarded_partial(lookup, key, caller);
         }
         r
     }
@@ -339,6 +368,15 @@ impl Sema<'_, '_> {
             if let Some(roots) = &mut roots {
                 roots.push(RootSlot::NOT_REACHED);
             }
+            let reject = |s: &Self, roots: Option<&mut Vec<RootSlot>>, failed_type| {
+                if let Some(roots) = roots {
+                    if failed_type {
+                        *roots.last_mut().expect("slot for the current NTTP") = RootSlot::FAILED;
+                    }
+                    s.skip_partial_nttp_roots(roots, &params[j + 1..]);
+                }
+                false
+            };
             let Some(pty) = self.ast.decls.get(pd).ty() else { continue };
             if !self.is_instantiation_dependent_type(pty) {
                 continue;
@@ -351,7 +389,7 @@ impl Sema<'_, '_> {
                 TypeView::Auto { .. }
             ) {
                 if !self.value_fits_param_type(pty, a) {
-                    return false;
+                    return reject(self, roots, false);
                 }
                 continue;
             }
@@ -374,28 +412,28 @@ impl Sema<'_, '_> {
                 });
                 match expanded {
                     Ok(Expansion::Elements(elem_tys)) => {
-                        if !self.check_partial_nttp_pack(&elem_tys, a, checks) {
-                            return false;
-                        }
                         if let Some(roots) = &mut roots
                             && !elem_tys.is_empty()
                         {
                             roots.pop();
                             roots.extend(elem_tys.iter().copied().map(RootSlot::ty));
                         }
+                        if !self.check_partial_nttp_pack(&elem_tys, a, checks) {
+                            return reject(self, roots, false);
+                        }
                     }
                     Ok(Expansion::Unexpanded(_)) => {
                         if !self.value_fits_param_type(pty, a) {
-                            return false;
+                            return reject(self, roots, false);
                         }
                     }
-                    Err(_) => return false,
+                    Err(_) => return reject(self, roots, true),
                 }
                 continue;
             }
             if self.ast.types.qflags(pty).contains(TypeFlags::UNEXPANDED_PACK) {
                 if !self.value_fits_param_type(pty, a) {
-                    return false;
+                    return reject(self, roots, false);
                 }
                 continue;
             }
@@ -406,7 +444,7 @@ impl Sema<'_, '_> {
                 sub.final_subst = true;
                 sub.with_written_scope(scope, |sub| sub.ty(pty, poi))
             });
-            let Ok(subst_ty) = subst_ty else { return false };
+            let Ok(subst_ty) = subst_ty else { return reject(self, roots, true) };
             if let Some(roots) = &mut roots {
                 *roots.last_mut().expect("slot for the current NTTP") = RootSlot::ty(subst_ty);
             }
@@ -414,10 +452,16 @@ impl Sema<'_, '_> {
             if !checks.all(|c| self.substituted_nttp_type_matches(subst_ty, c.ty))
                 || !self.value_fits_param_type(subst_ty, a)
             {
-                return false;
+                return reject(self, roots, false);
             }
         }
         true
+    }
+
+    fn skip_partial_nttp_roots(&self, roots: &mut Vec<RootSlot>, params: &[DeclId]) {
+        let skipped =
+            params.iter().filter(|&&p| self.kind_of(p) == DeclKind::NonTypeTemplateParm).count();
+        roots.resize(roots.len() + skipped, RootSlot::NOT_REACHED);
     }
 
     /// Each value and each template-id deduction must fit its own
@@ -694,20 +738,24 @@ impl Sema<'_, '_> {
             subst(&mut sub);
         }
         self.ast.templates.dependent_depth = saved;
-        if failed {
-            return false;
-        }
         // The root (spec/ast.md §18.14.10): one slot per written argument
         // (a written pack group element by element), each the substituted
         // argument as written, before any conversion below; a pack
         // expansion's elements in order; a bare non-type parameter's
         // deduced value.
         if let Some(k) = key {
-            let slots: Vec<RootSlot> = bounds
+            let mut slots: Vec<RootSlot> = bounds
                 .iter()
                 .map(|&(lo, hi)| RootSlot::args(self.ast.types.arg_list(&out[lo..hi])))
                 .collect();
+            if failed {
+                slots.push(RootSlot::FAILED);
+                slots.resize(written.len(), RootSlot::NOT_REACHED);
+            }
             self.key_scope_set_root(k, &slots);
+        }
+        if failed {
+            return false;
         }
         let types = &self.ast.types;
         let want = types.args(canonical);
