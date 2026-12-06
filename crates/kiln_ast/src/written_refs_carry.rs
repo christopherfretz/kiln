@@ -2074,6 +2074,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::too_many_lines, reason = "exercise an entire attempt graph in one snapshot")]
     fn attempt_evidence_pch_round_trip() {
         use crate::written_refs::{DeductionStep, REF_UNRESOLVED, SubstAccountCommit};
 

@@ -1567,6 +1567,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::too_many_lines, reason = "one graph pins the attempt dump contract")]
     fn attempt_headers_and_failures() {
         use crate::types::TemplateArg;
         use crate::written_refs::{DeductionStep, FailReason};
@@ -1942,14 +1943,8 @@ mod tests {
                 SubstAccountCommit {
                     unaccounted: 0,
                     foreign: 1,
-                    misses: 0,
-                    region_decl: None,
                     delegations: &[deleg],
-                    not_reached: &[],
-                    after_failure: &[],
-                    failure: None,
-                    diverged: false,
-                    reach_short: &[],
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -1963,18 +1958,7 @@ mod tests {
                 0,
                 &[],
                 &[],
-                SubstAccountCommit {
-                    unaccounted: 2,
-                    foreign: 0,
-                    misses: 1,
-                    region_decl: None,
-                    delegations: &[],
-                    not_reached: &[],
-                    after_failure: &[],
-                    failure: None,
-                    diverged: false,
-                    reach_short: &[],
-                },
+                SubstAccountCommit { unaccounted: 2, misses: 1, ..Default::default() },
             )
             .unwrap();
         // Key with no account (`0xFFFF`).
