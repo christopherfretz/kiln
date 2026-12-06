@@ -5115,3 +5115,59 @@ fn dependent_type_member_pattern_in_module() {
         );
     }
 }
+
+/// [temp.alias]/2, [associative.reqmts], [unord.req]. Instantiating each
+/// standard container's `node_type` reaches libstdc++'s member alias.
+#[test]
+fn libstdcxx_node_handles_record_member_alias_pointer() {
+    use kiln_ast::written_refs::SubstKind;
+
+    let dir = scratch("node-handle-alias-keys");
+    for (header, container) in [("map", "map"), ("unordered_map", "unordered_map")] {
+        let path = dir.join("node.cpp");
+        std::fs::write(
+            &path,
+            format!(
+                "#if __has_include(<{header}>)\n#include <{header}>\n\
+                 #if _GLIBCXX_RELEASE >= 14\n\
+                 std::{container}<unsigned, unsigned>::node_type node_handle_alias_test_instance;\n\
+                 #endif\n#endif\n"
+            ),
+        )
+        .unwrap();
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            let args = [
+                "-std=c++20",
+                "-stdlib=libstdc++",
+                "-fsyntax-only",
+                "-fkiln-written-ref-keys",
+                compat,
+                path.to_str().unwrap(),
+            ]
+            .map(str::to_owned);
+            let result = run_front_end("kiln++", &args, FrontEndOptions::default(), |fe| {
+                let ast = fe.ast;
+                let name = |d| ast.decls.get(d).name().as_ident().map(|n| ast.symbols().as_str(n));
+                if !ast.decls.ids().any(|d| name(d) == Some("node_handle_alias_test_instance")) {
+                    return;
+                }
+                let refs = &ast.written_refs;
+                let (id, key) = refs
+                    .subst_keys()
+                    .find(|&(_, k)| {
+                        k.kind == SubstKind::Alias
+                            && name(k.template) == Some("__pointer")
+                            && ast.decls.get(k.template).ctx().and_then(name)
+                                == Some("_Node_handle")
+                    })
+                    .expect("libstdc++ node handle uses a concrete __pointer alias");
+                assert_eq!(key.unaccounted(), Some(0));
+                assert!(refs.subst_rows(id).iter().any(|row| {
+                    row.entity.and_then(name) == Some("pointer") && refs.subst_routes_complete(row)
+                }));
+            })
+            .unwrap();
+            assert_eq!((result.errors, result.value), (0, Some(())), "{:?}", result.first_error);
+        }
+    }
+}

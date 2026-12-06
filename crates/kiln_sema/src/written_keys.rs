@@ -22,10 +22,10 @@
 //! committed with the rows.
 
 use kiln_ast::written_refs::{
-    OuterBoundEntry, PatternNode, QualLink, REF_DEPENDENT, REF_UNRESOLVED, RootSlot, SPEC_BUILTIN,
-    SPEC_DEAD, SUBST_DEPENDENT, SUBST_EXPANDED, SUBST_NO_ACCOUNT, SUBST_UNACCOUNTED_MAX, ScopeRef,
-    SpecMiss, SpecUnkeyedKind, SubstAccountCommit, SubstDelegation, SubstKeyId, SubstKind,
-    SubstOutcome, SubstRef, WrittenRefId, WrittenRefs,
+    OuterBoundEntry, PatternNode, QualLink, REF_DEPENDENT, REF_UNRESOLVED, RefRole, RegionPart,
+    RootSlot, SPEC_BUILTIN, SPEC_DEAD, SUBST_DEPENDENT, SUBST_EXPANDED, SUBST_NO_ACCOUNT,
+    SUBST_UNACCOUNTED_MAX, ScopeRef, SpecMiss, SpecUnkeyedKind, SubstAccountCommit,
+    SubstDelegation, SubstKeyId, SubstKind, SubstOutcome, SubstRef, WrittenRefId, WrittenRefs,
 };
 use kiln_ast::{ArgListId, DeclId, ExprId, RawId};
 use kiln_source::Span;
@@ -662,6 +662,98 @@ impl Sema<'_, '_> {
         let unaccounted =
             u16::try_from(total).unwrap_or(SUBST_UNACCOUNTED_MAX).min(SUBST_UNACCOUNTED_MAX);
         (unaccounted, foreign, nr_out, rs_out)
+    }
+
+    /// Copies the dependent type lookups already performed when the
+    /// enclosing class instantiated a member alias template's type-id.
+    /// An ordinary row for the exact enclosing specialization supplies
+    /// the target and naming class even when the alias no longer sees
+    /// the original dependent type.
+    pub(crate) fn replay_member_alias_type_rows(
+        &mut self,
+        id: KeyScopeId,
+        context_pairs: &[(DeclId, DeclId)],
+    ) {
+        if context_pairs.is_empty() || !self.key_scope_records(id) {
+            return;
+        }
+        let scope = &self.key_scopes.scopes[id.0 as usize];
+        let Some(region) = self.written_key_pattern_region(scope.region_decl) else { return };
+        let refs = &self.ast.written_refs;
+        let covered = |rows: &[SubstRef], entry| {
+            rows.iter().any(|row| {
+                row.entry == entry
+                    && row.flags & SUBST_EXPANDED == 0
+                    && is_qualifying_subst_row(row)
+            })
+        };
+        let mut entries: Vec<_> = refs
+            .subst_region_for(region, SubstKind::Alias)
+            .filter_map(|(entry, part, _)| {
+                let w = refs.get(entry);
+                (part == RegionPart::AliasType
+                    && matches!(w.role, RefRole::Type | RefRole::Nns)
+                    && self.qualifier_uses_dependent_typedef(w.qualifier)
+                    && !covered(&scope.rows, entry))
+                .then_some(entry)
+            })
+            .collect();
+        if entries.is_empty() {
+            return;
+        }
+        entries.sort_unstable();
+        entries.dedup();
+        let outer: Vec<_> = refs
+            .specs()
+            .filter_map(|(_, row)| {
+                (row.entity.is_some()
+                    && entries.binary_search(&row.entry).is_ok()
+                    && context_pairs
+                        .iter()
+                        .any(|&(_, class)| self.ast.first(class) == self.ast.first(row.spec)))
+                .then_some(SubstRef::of_spec(row))
+            })
+            .collect();
+        let mut routed = Vec::new();
+        for mut row in outer {
+            if row.routes.is_none()
+                && let Some(class) = row.naming_class
+            {
+                let role = self.ast.written_refs.get(row.entry).role;
+                row.routes = self.specifier_member_routes(class, role, row.entity, row.found, None);
+            }
+            let scope = self.key_scope_ref(id, row.entry, None);
+            if self.key_scope_push(scope, row).is_some()
+                && self.ast.written_refs.subst_routes_complete(&row)
+            {
+                routed.push(row.entry);
+            }
+        }
+        let scope = &mut self.key_scopes.scopes[id.0 as usize];
+        for entry in entries {
+            if !routed.contains(&entry) {
+                scope.misses = scope.misses.saturating_add(1);
+            }
+        }
+    }
+
+    fn qualifier_uses_dependent_typedef(
+        &self,
+        mut qualifier: kiln_ast::written_refs::RefQualifier,
+    ) -> bool {
+        for _ in 0..64 {
+            let QualLink::Entry(entry) = qualifier.link() else { break };
+            let row = self.ast.written_refs.get(entry);
+            if row
+                .entity
+                .and_then(|d| self.ast.decls.typedef(d))
+                .is_some_and(|t| self.ast.types.is_dependent(t.underlying))
+            {
+                return true;
+            }
+            qualifier = row.qualifier;
+        }
+        false
     }
 
     /// Captures explicit `(entry, enclosing_spec)` outer-bound records for

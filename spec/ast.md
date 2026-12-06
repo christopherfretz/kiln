@@ -10118,11 +10118,17 @@ template's type-id with concrete arguments has a committed `Alias` key
 (WP-4479). This includes aliases first expanded under a suspended
 trial and then reused from the cache, member aliases of class template
 specializations, aliases reached by a real instantiation, and nested
-aliases. A cache entry without a key does not stand in for a key. An
-alias is trivial for this purpose when its recorded region proves it
-requires neither a dependent lookup nor a nested substitution
-(§18.14.11). The differential verifier checks completed semantic alias
-substitutions against the committed keys or the trivial region proof.
+aliases. When instantiating the enclosing class already resolved a
+member alias's type through a dependent typedef qualifier, the
+concrete alias key records that binding from the exact enclosing
+specialization. It preserves the written qualifier link and records the
+substituted naming class and member route. A missing binding or route
+adds a key-scoped miss (WP-4657). A cache entry without a key does not
+stand in for a key. An alias is trivial for this purpose when its
+recorded region proves it requires neither a dependent lookup nor a
+nested substitution (§18.14.11). The differential verifier checks
+completed semantic alias substitutions against the committed keys or
+the trivial region proof.
 
 For `DefaultArg`, every completed substitution of a non-trivial
 dependent default template argument of a class, variable or alias

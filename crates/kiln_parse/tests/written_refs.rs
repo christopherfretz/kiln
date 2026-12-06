@@ -2006,6 +2006,52 @@ fn alias_key_root_uses_canonical_arguments_and_keeps_pattern_sugar() {
     }
 }
 
+/// [temp.mem], [temp.alias]/2. The alias uses the lookup from its exact
+/// enclosing specialization, with the typedef's resolved naming class.
+#[test]
+fn member_alias_key_keeps_outer_typedef_lookup_routes() {
+    use kiln_ast::written_refs::{QualLink, Route, RouteKind, SubstKind};
+
+    let src =
+        include_str!("../../../tests/conformance/written_refs/member-alias-dependent-typedef.cpp");
+    for compat in [19, 22] {
+        for (proof, target) in [("", "Fallback"), ("#define PROOF\n", "Traits")] {
+            with_keys_in_compat(&format!("{proof}{src}"), compat, |ast, sm| {
+                let refs = &ast.written_refs;
+                let name = |d| ast.decls.get(d).name().as_ident().map(|n| ast.symbols().as_str(n));
+                let keys = refs.subst_keys().filter(|&(_, k)| k.kind == SubstKind::Alias);
+                let mut count = 0;
+                for (id, key) in keys {
+                    let [row] = refs.subst_rows(id) else { panic!("one member lookup per key") };
+                    assert_eq!(key.unaccounted(), Some(0));
+                    assert_eq!(refs.subst_misses(id), 0);
+                    let occurrence = refs.get(row.entry);
+                    assert_eq!(sm.span_text(occurrence.range), Some("pointer"));
+                    let QualLink::Entry(qualifier) = occurrence.qualifier.link() else {
+                        panic!("the pointer occurrence retains its written qualifier");
+                    };
+                    assert_eq!(name(refs.get(qualifier).entity.unwrap()), Some("AT"));
+                    let class = row.naming_class.unwrap();
+                    let entity = row.entity.unwrap();
+                    let owner = name(ast.decls.get(entity).ctx().unwrap());
+                    match name(class) {
+                        Some("Other") => assert_eq!(owner, Some("Other")),
+                        Some("Base" | "Traits") => assert_eq!(owner, Some(target)),
+                        class => panic!("unexpected naming class {class:?}"),
+                    }
+                    assert!(refs.subst_routes_complete(row));
+                    assert_eq!(
+                        refs.subst_routes(row),
+                        &[Route { kind: RouteKind::Member { class }, found: entity }]
+                    );
+                    count += 1;
+                }
+                assert_eq!(count, 5);
+            });
+        }
+    }
+}
+
 /// Concrete aliases first reached during function constraint substitution
 /// record their own lookups, including in a dependent function context.
 #[test]

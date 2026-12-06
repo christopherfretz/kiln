@@ -1,0 +1,61 @@
+10:17-10:25  base  'Fallback' -> Fallback@7:8 in=Traits@10:8
+20:14-20:15  type  'A' -> A@19:16 in=Node::AT@20:9
+21:46-21:48  nns  'AT' -> Node::AT@20:9 in=Node::Pointer@21:27
+21:50-21:57  type  'pointer' -> (dependent) q=21:46 in=Node::Pointer@21:27 dep-lookup=type-member
+21:50-21:57  type  'pointer' -> Fallback::pointer@8:9 spec=Node<Traits>@19:26 naming=Traits@10:8
+21:50-21:57  type  'pointer' -> Other::pointer@16:9 spec=Node<Other>@19:26
+21:50-21:57  type  'pointer' -> Fallback::pointer@8:9 key=alias:Node<Traits>::Pointer@21:27<int> naming=Traits@10:8 routes=member(Traits@10:8->Fallback::pointer@8:9)
+21:50-21:57  type  'pointer' -> Fallback::pointer@8:9 key=alias:Node<Traits>::Pointer@21:27<long> naming=Traits@10:8 routes=member(Traits@10:8->Fallback::pointer@8:9)
+21:50-21:57  type  'pointer' -> Other::pointer@16:9 key=alias:Node<Other>::Pointer@21:27<int> routes=member(Other@15:8->Other::pointer@16:9)
+22:3-22:10  template  'Pointer' -> Node::Pointer@21:27 in=Node::p@22:16
+25:17-25:18  type  'A' -> A@24:16 in=Chained::First@25:9
+26:11-26:16  type  'First' -> Chained::First@25:9 in=Chained::AT@26:17
+27:46-27:48  nns  'AT' -> Chained::AT@26:17 in=Chained::Pointer@27:27
+27:50-27:57  type  'pointer' -> (dependent) q=27:46 in=Chained::Pointer@27:27 dep-lookup=type-member
+27:50-27:57  type  'pointer' -> Fallback::pointer@8:9 spec=Chained<Traits>@24:26 naming=Traits@10:8
+27:50-27:57  type  'pointer' -> Fallback::pointer@8:9 key=alias:Chained<Traits>::Pointer@27:27<int> naming=Traits@10:8 routes=member(Traits@10:8->Fallback::pointer@8:9)
+28:3-28:10  template  'Pointer' -> Chained::Pointer@27:27 in=Chained::p@28:16
+30:33-30:34  base  'A' -> A@30:16 in=Base@30:26
+31:42-31:43  type  'A' -> A@31:16 in=FromBase@31:26
+31:37-31:41  base  'Base' -> Base@30:26 in=FromBase@31:26
+32:19-32:20  type  'A' -> A@31:16 in=FromBase::AT@32:9
+32:14-32:18  template  'Base' -> Base@30:26 in=FromBase::AT@32:9
+33:46-33:48  nns  'AT' -> FromBase::AT@32:9 in=FromBase::Pointer@33:27
+33:50-33:57  type  'pointer' -> (dependent) q=33:46 in=FromBase::Pointer@33:27 dep-lookup=type-member
+33:50-33:57  type  'pointer' -> Fallback::pointer@8:9 spec=FromBase<Traits>@31:26 naming=Base<Traits>@30:26
+33:50-33:57  type  'pointer' -> Fallback::pointer@8:9 key=alias:FromBase<Traits>::Pointer@33:27<int> naming=Base<Traits>@30:26 routes=member(Base<Traits>@30:26->Fallback::pointer@8:9)
+34:3-34:10  template  'Pointer' -> FromBase::Pointer@33:27 in=FromBase::p@34:16
+37:6-37:12  type  'Traits' -> Traits@10:8 in=obj@37:14
+37:1-37:5  template  'Node' -> Node@19:26 in=obj@37:14
+38:9-38:15  type  'Traits' -> Traits@10:8 in=chain@38:17
+38:1-38:8  template  'Chained' -> Chained@24:26 in=chain@38:17
+39:10-39:16  type  'Traits' -> Traits@10:8 in=base@39:18
+39:1-39:9  template  'FromBase' -> FromBase@31:26 in=base@39:18
+40:6-40:11  type  'Other' -> Other@15:8 in=other@40:13
+40:1-40:5  template  'Node' -> Node@19:26 in=other@40:13
+41:19-41:25  type  'Traits' -> Traits@10:8 in=Late@41:7
+41:14-41:18  nns  'Node' -> Node@19:26 in=Late@41:7
+41:28-41:35  template  'Pointer' -> Node<Traits>::Pointer@21:27 q=41:14 in=Late@41:7
+47:34-47:37  expr  'obj' -> obj@37:14 in=static_assert@47:1
+47:38-47:39  member  'p' -> Node<Traits>::p@22:16 in=static_assert@47:1
+47:42-47:50  type  'Expected' -> Expected@45:7 in=static_assert@47:1
+48:34-48:39  expr  'chain' -> chain@38:17 in=static_assert@48:1
+48:40-48:41  member  'p' -> Chained<Traits>::p@28:16 in=static_assert@48:1
+48:44-48:52  type  'Expected' -> Expected@45:7 in=static_assert@48:1
+49:34-49:38  expr  'base' -> base@39:18 in=static_assert@49:1
+49:39-49:40  member  'p' -> FromBase<Traits>::p@34:16 in=static_assert@49:1
+49:43-49:51  type  'Expected' -> Expected@45:7 in=static_assert@49:1
+50:25-50:29  type  'Late' -> Late@41:7 in=static_assert@50:1
+50:31-50:39  type  'Expected' -> Expected@45:7 in=static_assert@50:1
+51:34-51:39  expr  'other' -> other@40:13 in=static_assert@51:1
+51:40-51:41  member  'p' -> Node<Other>::p@22:16 in=static_assert@51:1
+keys  key=alias:Chained<Traits>::Pointer@27:27<int> rows=1 unaccounted=0
+keys  key=alias:Chained<Traits>::Pointer@27:27<int> root[0]=typename AT::pointer
+keys  key=alias:FromBase<Traits>::Pointer@33:27<int> rows=1 unaccounted=0
+keys  key=alias:FromBase<Traits>::Pointer@33:27<int> root[0]=typename AT::pointer
+keys  key=alias:Node<Other>::Pointer@21:27<int> rows=1 unaccounted=0
+keys  key=alias:Node<Other>::Pointer@21:27<int> root[0]=typename AT::pointer
+keys  key=alias:Node<Traits>::Pointer@21:27<int> rows=1 unaccounted=0
+keys  key=alias:Node<Traits>::Pointer@21:27<int> root[0]=typename AT::pointer
+keys  key=alias:Node<Traits>::Pointer@21:27<long> rows=1 unaccounted=0
+keys  key=alias:Node<Traits>::Pointer@21:27<long> root[0]=typename AT::pointer

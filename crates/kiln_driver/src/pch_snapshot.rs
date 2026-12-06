@@ -551,6 +551,10 @@ const DEPENDENT_LOOKUP_POLICY: &str = "type member";
 const REJECTED_SUBSTITUTIONS: &str = "written-reference rejected substitutions";
 const REJECTED_SUBSTITUTION_POLICY: &str = "2";
 
+/// The producer carried enclosing-class bindings on concrete member alias keys.
+const MEMBER_ALIAS_KEYS: &str = "written-reference member alias keys";
+const MEMBER_ALIAS_KEY_POLICY: &str = "1";
+
 /// [`identity`] and the search list it describes.
 fn identity_and_list(
     args: &Args,
@@ -576,6 +580,9 @@ fn identity_and_list(
     add(ATTRIBUTE_PARAMETER_INDICES, ATTRIBUTE_PARAMETER_INDEX_POLICY.to_owned());
     add(DEPENDENT_LOOKUP, DEPENDENT_LOOKUP_POLICY.to_owned());
     add(REJECTED_SUBSTITUTIONS, REJECTED_SUBSTITUTION_POLICY.to_owned());
+    if std.cplusplus {
+        add(MEMBER_ALIAS_KEYS, MEMBER_ALIAS_KEY_POLICY.to_owned());
+    }
     add("kiln build", format!("kiln {} {}", bmi::KILN_VERSION, bmi::kiln_sha()));
     // The job's working directory (spec/driver.md "Working directory").
     add(WORKING_DIRECTORY, args.work_dir.current().unwrap_or_default().display().to_string());
@@ -1131,6 +1138,9 @@ fn snapshot_head(
             Refusal::configuration("written-reference rejected substitutions differ"),
             false,
         ));
+    }
+    if std.cplusplus && component(&id, MEMBER_ALIAS_KEYS) != Some(MEMBER_ALIAS_KEY_POLICY) {
+        return Err((Refusal::configuration("written-reference member alias keys differ"), false));
     }
     let lookups: kiln_pp::LookupLog = r.get().map_err(decode)?;
     // WP-1396: a damaged log is a section that cannot be read (`-v`
