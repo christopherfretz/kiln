@@ -117,6 +117,61 @@ fn dumpversion_is_the_clang_compat_version() {
     }
 }
 
+/// WP-4725: invoking kiln through a versioned clang symlink (`clang++-19`)
+/// infers `-fclang-compat=19` unless `-fclang-compat=` is passed explicitly,
+/// and `-v` reports the compat level and its source.
+#[test]
+fn clang_compat_inferred_from_program_name_symlink() {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    let d = scratch("compat-symlink");
+    let link = d.join("clang++-19");
+    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_kiln"), &link).unwrap();
+
+    let run_stdin = |exe: &Path, args: &[&str], stdin: &str| {
+        let mut child = Command::new(exe)
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(stdin.as_bytes()).unwrap();
+        let out = child.wait_with_output().unwrap();
+        (
+            out.status.code().unwrap_or(-1),
+            String::from_utf8(out.stdout).unwrap(),
+            String::from_utf8(out.stderr).unwrap(),
+        )
+    };
+
+    // Inferred compat 19 via clang++-19 symlink.
+    let (code, stdout, stderr) = run_stdin(&link, &["-E", "-P", "-"], "__clang_major__\n");
+    assert_eq!((code, stdout.trim(), stderr.as_str()), (0, "19", ""));
+    let (code, stdout, stderr) = run_stdin(&link, &["-v"], "");
+    assert_eq!((code, stdout.as_str()), (0, ""));
+    assert!(stderr.contains("Clang compat: 19 (program name)\n"), "{stderr}");
+
+    // Explicit -fclang-compat=22 overrides the symlink name.
+    let (code, stdout, stderr) =
+        run_stdin(&link, &["-E", "-P", "-", "-fclang-compat=22"], "__clang_major__\n");
+    assert_eq!((code, stdout.trim(), stderr.as_str()), (0, "22", ""));
+    let (code, _, stderr) = run_stdin(&link, &["-v", "-fclang-compat=22"], "");
+    assert_eq!(code, 0);
+    assert!(stderr.contains("Clang compat: 22 (flag)\n"), "{stderr}");
+
+    // Unversioned kiln++ keeps default 22; --version omits the verbose-only compat line.
+    let o = kiln(&["-v"], "");
+    assert_eq!(o.code, 0);
+    assert!(o.stderr.contains("Clang compat: 22 (default)\n"), "{}", o.stderr);
+    let o = kiln(&["--version"], "");
+    assert_eq!(o.code, 0);
+    assert!(!o.stdout.contains("Clang compat:"), "{}", o.stdout);
+
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
 /// spec/driver.md "Toolchain probes": the target probes answer from the
 /// target kiln compiles for, without a compile; the first probe in clang's
 /// order (`HandleImmediateArgs`) wins.

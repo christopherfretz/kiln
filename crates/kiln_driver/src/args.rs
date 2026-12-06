@@ -340,6 +340,49 @@ pub struct PrintArgs {
 /// (`ClangCompat::default()`, WP-413) is the same.
 pub const DEFAULT_CLANG_COMPAT: ClangCompat = ClangCompat::Clang22;
 
+/// Where [`PredefArgs::clang_compat`] came from (WP-4725).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ClangCompatSource {
+    /// Neither `-fclang-compat=` nor a versioned clang program name selected a
+    /// level; [`DEFAULT_CLANG_COMPAT`] applies.
+    #[default]
+    Default,
+    /// Inferred from a versioned clang driver name (`clang-NN`, `clang++-NN`,
+    /// or `clang-cpp-NN`).
+    ProgramName,
+    /// Set explicitly by `-fclang-compat=<major>`.
+    Flag,
+}
+
+impl ClangCompatSource {
+    /// Short label for `-v` output.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Default => "default",
+            Self::ProgramName => "program name",
+            Self::Flag => "flag",
+        }
+    }
+}
+
+/// The clang compatibility level inferred from a versioned clang driver name
+/// (`argv[0]`, WP-4725): take the basename, strip `.exe`, match `clang-NN`,
+/// `clang++-NN`, or `clang-cpp-NN` where `NN` is all ASCII digits, and parse
+/// via [`ClangCompat::from_major`]. Unversioned names, non-clang names
+/// (`kiln++-0.1`, `c++-14`), and unsupported majors return `None`.
+pub fn clang_compat_from_program_name(argv0: &str) -> Option<ClangCompat> {
+    let base = program_basename(argv0);
+    let base = base.strip_suffix(".exe").unwrap_or(base);
+    let suffix = base
+        .strip_prefix("clang++-")
+        .or_else(|| base.strip_prefix("clang-cpp-"))
+        .or_else(|| base.strip_prefix("clang-"))?;
+    if suffix.is_empty() || !suffix.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    suffix.parse().ok().and_then(ClangCompat::from_major)
+}
+
 /// Flags that change predefined macros; `None` keeps clang's default.
 #[allow(clippy::struct_excessive_bools)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -414,6 +457,8 @@ pub struct PredefArgs {
     /// `-fclang-compat=<major>`: whose predefined macros and feature-query
     /// answers kiln reproduces (spec/pp.md "clang compatibility level").
     pub clang_compat: ClangCompat,
+    /// Where [`Self::clang_compat`] came from (WP-4725).
+    pub clang_compat_source: ClangCompatSource,
 }
 
 impl PredefArgs {
@@ -1917,6 +1962,14 @@ impl Args {
         if let Some(m) = quiet_from.take() {
             a.claim_no_unused(m, &argv[m.0..]);
         }
+        // WP-4725: infer `-fclang-compat` from a versioned clang driver name
+        // only when no explicit `-fclang-compat=` appeared on the command line.
+        if a.predef.clang_compat_source != ClangCompatSource::Flag
+            && let Some(c) = clang_compat_from_program_name(argv0)
+        {
+            a.predef.clang_compat = c;
+            a.predef.clang_compat_source = ClangCompatSource::ProgramName;
+        }
         a.verify = verify.finish(&mut a.errors);
         // WP-1745: `-fdump-ast` is the job's action, as clang's `-cc1
         // -ast-dump` replaces `-E`, `-M`, `-c`, `-S` and a link's compile
@@ -3027,6 +3080,7 @@ impl Args {
             return true;
         }
         if let Some(v) = arg.strip_prefix("-fclang-compat=") {
+            self.predef.clang_compat_source = ClangCompatSource::Flag;
             match v.parse().ok().and_then(ClangCompat::from_major) {
                 Some(c) => self.predef.clang_compat = c,
                 None => self
@@ -3382,16 +3436,93 @@ mod tests {
 
     #[test]
     fn clang_compat_level() {
-        assert_eq!(parse("t.cpp").predef.clang_compat, ClangCompat::Clang22);
+        let def = parse("t.cpp");
+        assert_eq!(def.predef.clang_compat, ClangCompat::Clang22);
+        assert_eq!(def.predef.clang_compat_source, ClangCompatSource::Default);
         let a = parse("-fclang-compat=22 t.cpp");
         assert_eq!(a.predef.clang_compat, ClangCompat::Clang22);
+        assert_eq!(a.predef.clang_compat_source, ClangCompatSource::Flag);
         assert_eq!(a.errors, []);
-        assert_eq!(
-            parse("-fclang-compat=22 -fclang-compat=19 t.cpp").predef.clang_compat,
-            ClangCompat::Clang19
-        );
+        let b = parse("-fclang-compat=22 -fclang-compat=19 t.cpp");
+        assert_eq!(b.predef.clang_compat, ClangCompat::Clang19);
+        assert_eq!(b.predef.clang_compat_source, ClangCompatSource::Flag);
         let bad = parse("-fclang-compat=20 t.cpp");
         assert_eq!(bad.errors, [ArgError::UnsupportedValue("-fclang-compat=".into(), "20".into())]);
+    }
+
+    #[test]
+    fn clang_compat_inferred_from_program_name() {
+        let p = |argv0: &str, args: &[&str]| {
+            Args::parse_as(argv0, &args.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>())
+        };
+        for (argv0, want) in [
+            ("clang-19", ClangCompat::Clang19),
+            ("clang++-19", ClangCompat::Clang19),
+            ("clang-cpp-19", ClangCompat::Clang19),
+            ("/usr/bin/clang++-19", ClangCompat::Clang19),
+            ("x/clang-19.exe", ClangCompat::Clang19),
+            ("clang++-19.exe", ClangCompat::Clang19),
+            ("clang-cpp-19.exe", ClangCompat::Clang19),
+            ("clang-22", ClangCompat::Clang22),
+            ("clang++-22", ClangCompat::Clang22),
+            ("/usr/lib/llvm-22/bin/clang-cpp-22", ClangCompat::Clang22),
+        ] {
+            assert_eq!(clang_compat_from_program_name(argv0), Some(want), "{argv0}");
+            let a = p(argv0, &["t.cpp"]);
+            assert_eq!(a.errors, [], "{argv0}");
+            assert_eq!(a.predef.clang_compat, want, "{argv0}");
+            assert_eq!(a.predef.clang_compat_source, ClangCompatSource::ProgramName, "{argv0}");
+        }
+        // Unversioned, non-clang, non-major, and unsupported majors stay 22 silently.
+        for argv0 in [
+            "clang",
+            "clang++",
+            "clang-cpp",
+            "kiln",
+            "kiln++",
+            "kiln++-0.1",
+            "kiln++-19",
+            "c++-14",
+            "clang-18",
+            "clang++-20",
+            "clang-cpp-21",
+            "clang++-99",
+            "clang-19.1",
+            "clang-+19",
+            "clang-scan-deps-19",
+            "clang-c++-19",
+        ] {
+            assert_eq!(clang_compat_from_program_name(argv0), None, "{argv0}");
+            let a = p(argv0, &["t.cpp"]);
+            assert_eq!(a.errors, [], "{argv0}");
+            assert_eq!(a.predef.clang_compat, ClangCompat::Clang22, "{argv0}");
+            assert_eq!(a.predef.clang_compat_source, ClangCompatSource::Default, "{argv0}");
+        }
+        // Explicit flag always wins regardless of position.
+        for args in [
+            &["-fclang-compat=22", "t.cpp"][..],
+            &["t.cpp", "-fclang-compat=22"][..],
+            &["-O2", "-fclang-compat=22", "-Wall", "t.cpp"][..],
+            &["-Xclang", "-fclang-compat=22", "t.cpp"][..],
+        ] {
+            let a = p("/usr/bin/clang++-19", args);
+            assert_eq!(a.errors, [], "{args:?}");
+            assert_eq!(a.predef.clang_compat, ClangCompat::Clang22, "{args:?}");
+            assert_eq!(a.predef.clang_compat_source, ClangCompatSource::Flag, "{args:?}");
+        }
+        let a = p("clang++-22", &["t.cpp", "-fclang-compat=19"]);
+        assert_eq!(a.errors, []);
+        assert_eq!(a.predef.clang_compat, ClangCompat::Clang19);
+        assert_eq!(a.predef.clang_compat_source, ClangCompatSource::Flag);
+        // Compat-19 driver checks observe inferred compat 19, and explicit 22 overrides them.
+        let c19 = p("clang++-19", &["-fsanitize-merge=undefined", "t.cpp"]);
+        assert!(
+            c19.errors
+                .iter()
+                .any(|e| matches!(e, ArgError::Unknown(s) if s == "-fsanitize-merge=undefined"))
+        );
+        let c22 = p("clang++-19", &["-fsanitize-merge=undefined", "-fclang-compat=22", "t.cpp"]);
+        assert_eq!(c22.errors, []);
     }
 
     /// WP-2121: `-working-directory <dir>` / `=<dir>` (clang's driver

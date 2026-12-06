@@ -1027,7 +1027,7 @@ pub fn compile(
         crate::cdb::write(args, tc, &jobs, &drv);
     }
     if args.print_commands {
-        print_version(&mut io.stderr, tc, false);
+        print_version(&mut io.stderr, tc, None);
         let mut err = io.stderr.clone();
         for step in &plan {
             let _ = err.write_all(render(step, true).as_bytes());
