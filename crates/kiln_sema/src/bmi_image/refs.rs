@@ -2443,12 +2443,10 @@ fn keys_ok(
         }
         if kind == SubstKind::PartialMatch {
             let failed = outcome == SubstOutcome::Failed;
-            if k.root
-                .iter()
-                .filter(|x| !failed || !matches!(x, SlotRec::Failed | SlotRec::NotReached(0)))
-                .skip_while(|x| matches!(x, SlotRec::Args(_)))
-                .any(|x| !matches!(x, SlotRec::Type(_) | SlotRec::NotReached(0)))
-            {
+            if k.root.iter().skip_while(|x| matches!(x, SlotRec::Args(_))).any(|x| {
+                !matches!(x, SlotRec::Type(_) | SlotRec::NotReached(0))
+                    && (!failed || !matches!(x, SlotRec::Failed))
+            }) {
                 return false;
             }
         }
