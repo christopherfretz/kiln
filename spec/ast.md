@@ -10460,15 +10460,15 @@ A function template also includes its pattern's return type, template
 head and associated requires-clauses, and a specialization includes
 its converted arguments.
 Non-type arguments display their canonical types, and an argument pack
-displays as `pack<...>...`. Unnamed tags and closures carry their full
-physical filename and source position, including the replacement and
-invocation sites of their macro expansion. An unnamed tag includes the
-name of its first declarator or enumerator when available. A closure also
-carries its owner and numbered instance when present. Numbers for closures
-in default arguments follow instantiation order. Enclosing template
-specializations include their canonical arguments. A friend definition
-instantiated from a class template carries its enclosing class
-specialization. The verifier checks that the printed headers of committed
+displays as `pack<...>...`. An unnamed tag identifies its first
+declarator or enumerator when available. A closure identifies its owner
+and numbered instance. An owner distinguishes repeated declarations in
+the same scope by their ordinal. When the owner does not identify the
+type, the header uses the written-reference position format, including
+macro locations when applicable. Numbers for closures in default
+arguments follow instantiation order. Enclosing template specializations
+include their canonical arguments. A friend defined in a class carries the
+defining class, including its canonical arguments in a specialization. The verifier checks that the printed headers of committed
 keys are unique. Every key prints, after the entries,
 in the `keys` block: one line
 `keys  key=<...> rows=<n> unaccounted=<k>[ foreign=<f>]` (with
