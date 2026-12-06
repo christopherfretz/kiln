@@ -10627,15 +10627,17 @@ substitution in progress, each with a private row buffer
 - **Failure inside.** Under a scope, a name that resolves to nothing (an
   unresolved name, a failed call, a substitution failure the table
   records nothing for, §18.9.3) normally poisons the scope. Requirements
-  and failed `PartialMatch`, `Alias`, and `DefaultArg` attempts can record
-  unresolved keyed rows (§18.14.2, §18.14.12); failing sites that cannot
-  record their failing name or qualifier prefix still poison the scope.
+  and failed `PartialMatch`, `Alias`, `DefaultArg`, and `Deduction`
+  attempts can record unresolved keyed rows (§18.14.2, §18.14.12); failing
+  sites that cannot record their failing name or qualifier prefix still
+  poison the scope.
 - **Closing** (`key_scope_close(id, completed)`), in stack order, where
   the outcome is known. The buffer is committed as the key's run, also
   when empty, when the substitution completed, the scope records, it is
   not poisoned and no error was diagnosed since the open. A discarded
-  `PartialMatch`, `Alias`, or `DefaultArg` substitution can also commit its
-  buffer as a `Failed` attempt key (§18.14.12). Other closes
+  `PartialMatch`, `Alias`, `DefaultArg`, or `Deduction` substitution can
+  also commit its buffer as a `Failed` or `Rejected` attempt key
+  (§18.14.12). Other closes
   discard the buffer. A default scope with dependent prior arguments
   withholds its key if any buffered row is `SUBST_DEPENDENT` or if any
   region entry is silent (and always withholds on failure). These withheld
@@ -10744,6 +10746,7 @@ Where each kind's scope opens and closes:
 | `Satisfaction` | after the check's arguments are set in `satisfy` (`templ/concepts/sat.rs`), including concrete partial mappings. Checks with dependent levels, translation-unit and requires-expression body entities, or unexpanded packs in the displayed arguments open no key | the check produced an answer, satisfied or not |
 | `DefaultArg` | in `default_template_arg_in` (`templ/args.rs`), for a non-trivial dependent default with concrete prior arguments in a class, variable or alias template, or for an existing delegation | substituted and converted |
 | `Alias` | after the alias template's frame is pushed in `alias_template_type` (`templ/class.rs`), arguments not dependent | the type-id substituted |
+| `Deduction` | lazily on the first SFINAE frame in `deduce_spec` (`templ/deduce_call.rs`) for a written `FunctionTemplate`, detached between frames and closed when deduction ends | commits nothing on success (`Succeeded`); discarded attempts commit `Failed` or `Rejected` (§18.14.12) |
 
 #### 18.14.4 Row order
 
@@ -11302,14 +11305,17 @@ increment `subst_withheld_defaults()` and the memory report's
 
 The table represents discarded substitutions with outcome `Failed` or
 `Rejected`. Partial specialization matching, alias template substitution,
-and class/variable/alias default template argument substitution commit a
-`Failed` key when the substitution has concrete arguments and reached at
-least one lookup, delegation or miss before failing in SFINAE. An
+class/variable/alias default template argument substitution, and function
+template deduction commit a `Failed` key (or, for deduction, a `Rejected`
+key) when the substitution has concrete arguments and reached at least one
+lookup, delegation or miss before failing in SFINAE or being rejected. An
 unsupported lookup that poisons its scope, a newly created closure in the
 attempt, a diagnosed error, the instantiation depth limit, a canonical-root
-replay failure on a semantically completed alias, dependent arguments, or a
-`SubstFail::child` index at or above `SubstFail::NO_CHILD` prevent
-committing a `Failed` key. A `Failed` key carries its reached rows
+replay failure on a semantically completed alias, dependent arguments, a
+`SubstFail::child` index at or above `SubstFail::NO_CHILD`, or reaching the
+per-translation-unit attempt-key table limit (`ATTEMPT_KEY_LIMIT`,
+`1 << 20`, counted parse-locally in `written_refs.subst.attempt_limit`)
+prevent committing an attempt key. A `Failed` key carries its reached rows
 and, for a failed name lookup, an unresolved row. Its `naming_class`
 identifies the class searched for a qualified or member name. An
 unqualified call can carry its ADL set. The `found` field can identify a
@@ -11325,26 +11331,51 @@ requirement) with a committed or matched `Failed` key, the parent records
 `FailReason::CHILD` and links `child` to that delegation. Rejection of a
 deduced template template argument uses `Mismatch` across compatibility
 modes. A failed partial match can use a `Failed` root slot and `NotReached`
-slots for the remainder; failed `Alias` and `DefaultArg` keys carry an
-empty root. `subst_after_failure` gives the suffix of `subst_not_reached`
-skipped after the failure. A failed attempt accounts the reached prefix of
-its region. Uncovered reached occurrences, unlinked delegations and pending
-lookups still count against the key. An attempt discarded before reaching
-any evidence needs no key. A repeat of the same `PartialMatch`, `Alias`, or
-`DefaultArg` identity whose outcome class or failure point disagrees marks
-the committed key as diverged. When a replayed written-lookup memo carries
-a miss uniquely covered by a committed `Failed` key, the replay records a
-delegation to that failed key in place of the miss.
+slots for the remainder; failed `Alias`, `DefaultArg`, and `Deduction` keys
+carry an empty root. `subst_after_failure` gives the suffix of
+`subst_not_reached` skipped after the failure. A failed attempt accounts
+the reached prefix of its region (or, for `Deduction`, its reached
+occurrences and delegations). Uncovered reached occurrences, unlinked
+delegations and pending lookups still count against the key. An attempt
+discarded before reaching any evidence needs no key. A repeat of the same
+`PartialMatch`, `Alias`, `DefaultArg`, or `Deduction` identity compares its
+outcome class and failure point (`entry`, `reason`, and child delegation
+target; `Skip` repeats track their first failed lookup entry and child
+delegation, and `Deduction` repeats also compare buffered rows and
+delegations). Any disagreement marks the committed key as diverged. When a
+replayed written-lookup memo carries a miss covered by the committed
+`Failed` `Alias` key matching the exact `(template, canonical args)`
+identity, the replay records a delegation to that failed key in place of
+the miss; absent or non-matching identities retain the ordinary miss.
 
-A `Deduction` key uses the function template and the canonical arguments
-known at the step that ended the attempt. Its `extra` is
-`step << 24 | explicit_count << 16 | index`. The steps are Explicit (1),
-Deduce (2), Default (3), Signature (4) and Post (5). Explicit and Default
-use a zero-based parameter index. The other steps use index zero. The
-count of explicitly supplied arguments saturates at 255. A `Deduction`
-key has an empty root and a numeric account. A `Rejected` key records
-the substituted evidence up to rejection. Call resolution decides
-whether a candidate is viable.
+A `Deduction` key uses the function template's first declaration and the
+canonical arguments known at the step that ended the attempt. Its scope
+opens lazily on the first SFINAE frame of `deduce_spec` when the template
+is a written `FunctionTemplate` (synthesized implicit deduction guides,
+partial ordering, resolution trials, and image builds open no `Deduction`
+key), stays open across the deduction's frames including the function
+template's own default template-argument frames, and commits nothing when
+a specialization forms (`Succeeded`). Its `extra` is
+`step << 24 | explicit_count << 16 | index`. The steps are `Explicit` (1),
+`Deduce` (2), `Default` (3), `Signature` (4) and `Post` (5). `Explicit` and
+`Default` use a zero-based parameter index; `DeductionExtra::try_new`
+returns `None` when an indexed step's parameter index overflows `u16`, and
+either overflow or an index at or above the template's parameter count
+withholds the key (`not_completed`). The other steps use index zero. The
+count of explicitly supplied arguments saturates at 255. A `Deduction` key
+has an empty root, zero foreign rows, and a numeric completeness account
+(`reach_short + misses + unlinked_delegations + diverged`). A `Failed`
+`Deduction` key records its failure point (including `FailReason::CONSTRAINT`
+with a `Satisfaction` delegation when associated constraints fail after
+earlier evidence, `FailReason::CHILD` when a child attempt key failed, and
+`FailReason::MEMO` for a memoized failure). Replaying a memoized signature
+failure from `fn_spec_failures`, or a cached specialization rejected at
+`Post` without re-substituting its signature or `explicit`-specifier,
+delegates to the already committed matching `Deduction` key without
+marking divergence. A `Rejected` key records the substituted evidence up
+to rejection (arity, deduction mismatch, conversion, or incomplete
+deduction) with no failure point. Call resolution decides whether a
+candidate is viable.
 
 A caller delegation uses the target identity. `subst_delegation_key`
 resolves it to a committed key, and an unlinked edge remains incomplete.
