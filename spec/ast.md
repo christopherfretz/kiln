@@ -10446,14 +10446,19 @@ key=alias:A@2:26<n::S>
 
 `-> (dependent)` for a `SUBST_DEPENDENT` row, ` unsatisfied` after a row
 of an `Unsatisfied` key and a trailing ` expanded` for `SUBST_EXPANDED`.
-Key headers print canonical arguments. Template parameters display
-their depth and index, including references within an expression
-argument. Resolved names in expressions include their semantic scope.
+Key headers print canonical arguments, including defaulted class
+template arguments. A partial-specialization scope includes both its
+argument pattern and declaration position. Template and function
+parameters display their depth and index, including references within
+expression arguments. A contract result
+uses the same name regardless of its spelling. Resolved names include
+their semantic scope, with the declaration position for a function.
 Non-type arguments display their canonical types, and an argument pack
-displays as `pack<...>...`. A lambda type carries its
-source position. Lambda and function-local types carry their semantic
-enclosing scope, including the arguments of enclosing template
-specializations. An instantiated friend template carries the class
+displays as `pack<...>...`. Unnamed classes and closures carry their
+source position, including the replacement and invocation sites of
+their macro expansion. A closure also carries its owner and numbered
+instance when present. Enclosing template specializations include their
+canonical arguments. An instantiated friend template carries the class
 specialization that owns its declaration. The verifier checks that the
 printed headers of committed keys are unique. Every key prints, after the entries,
 in the `keys` block: one line

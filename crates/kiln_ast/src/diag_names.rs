@@ -377,7 +377,7 @@ impl<'s> DiagNames<'s> {
                 DeclKind::CXXRecord | DeclKind::Enum => {
                     let mut s = String::new();
                     self.write_unscoped(c, &mut s);
-                    if let Some(args) = self.ast.spec_print_args(c).map(|l| self.args(l)) {
+                    if let Some(args) = self.specialization_args(c) {
                         // clang `AppendScope` / `printNestedNameSpecifier`
                         // print a specialization's canonical arguments,
                         // which carry no sugar to suppress their scope
@@ -528,7 +528,7 @@ impl DiagNames<'_> {
             return;
         }
         self.write_unscoped(c, s);
-        if let Some(args) = self.ast.spec_print_args(c) {
+        if let Some(args) = self.specialization_args(c) {
             self.write_spec_args(self, c, args, s);
         }
     }
@@ -544,10 +544,16 @@ impl TypeNames for DiagNames<'_> {
     }
 
     fn specialization_args(&self, decl: DeclId) -> Option<crate::ids::ArgListId> {
+        if self.key_arguments {
+            return self.key_expression_names().key_spec_args(decl);
+        }
         self.ast.spec_print_args(decl).map(|l| self.args(l))
     }
 
     fn preferred_name(&self, decl: DeclId) -> Option<QualType> {
+        if self.key_arguments {
+            return None;
+        }
         self.ast.preferred_name_of(decl)
     }
 
