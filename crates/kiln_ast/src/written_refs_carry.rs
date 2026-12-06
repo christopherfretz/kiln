@@ -103,6 +103,12 @@ pub struct WrittenRefsSection {
     subst_key_foreign: Vec<(SubstKeyId, u16)>,
     /// Sparse per-key miss counts (sorted by `SubstKeyId`).
     subst_key_misses: Vec<(SubstKeyId, u16)>,
+    /// Failed attempts, sorted by key id.
+    subst_key_failures: Vec<(SubstKeyId, SubstFail)>,
+    /// Keys whose recorded attempts diverged, sorted by key id.
+    subst_key_diverged: Vec<SubstKeyId>,
+    /// After-failure suffix lengths of not-reached runs, sorted by key id.
+    subst_key_after_failure: Vec<(SubstKeyId, u32)>,
     /// Sparse per-key not-reached runs (sorted by `SubstKeyId`).
     subst_key_not_reached_spans: Vec<(SubstKeyId, (u32, u32))>,
     subst_key_not_reached: Vec<WrittenRefId>,
@@ -209,6 +215,13 @@ impl WrittenRefs {
             subst_key_region_decl: sorted(&self.subst.key_region_decl),
             subst_key_foreign: sorted(&self.subst.key_foreign),
             subst_key_misses: sorted(&self.subst.key_misses),
+            subst_key_failures: sorted(&self.subst.key_failures),
+            subst_key_diverged: {
+                let mut keys: Vec<_> = self.subst.key_diverged.iter().copied().collect();
+                keys.sort_unstable();
+                keys
+            },
+            subst_key_after_failure: sorted(&self.subst.key_after_failure),
             subst_key_not_reached_spans: sorted(&self.subst.key_not_reached_spans),
             subst_key_not_reached: self.subst.key_not_reached.clone(),
             subst_key_reach_short_spans: sorted(&self.subst.key_reach_short_spans),
@@ -248,8 +261,8 @@ impl WrittenRefs {
             if end > s.subst_rows.len() {
                 return Err("a substitution key's rows out of range");
             }
-            if k.outcome == SubstOutcome::Unsatisfied && k.kind != SubstKind::Satisfaction {
-                return Err("an unsatisfied substitution key that is no satisfaction check");
+            if !k.outcome.allows(k.kind) {
+                return Err("a substitution key has an outcome incompatible with its kind");
             }
         }
         if end != s.subst_rows.len() {
@@ -269,11 +282,14 @@ impl WrittenRefs {
             let Some(slots) = s.subst_root_slots.get(lo as usize..end) else {
                 return Err("a root's slots out of range");
             };
+            if k.kind == SubstKind::Deduction && (!slots.is_empty() || k.unaccounted().is_none()) {
+                return Err("a deduction key has a root or no account");
+            }
             if k.kind == SubstKind::PartialMatch
-                && slots
-                    .iter()
-                    .skip_while(|x| x.tag == RootTag::Args)
-                    .any(|x| !matches!(x.tag, RootTag::Type | RootTag::NotReached))
+                && slots.iter().skip_while(|x| x.tag == RootTag::Args).any(|x| {
+                    !matches!(x.tag, RootTag::Type | RootTag::NotReached)
+                        && !(k.outcome == SubstOutcome::Failed && x.tag == RootTag::Failed)
+                })
             {
                 return Err(
                     "a partial specialization match's argument or parameter type slots are invalid",
@@ -393,6 +409,7 @@ impl WrittenRefs {
         {
             return Err("a substitution key reach-short run out of order or out of range");
         }
+        Self::check_subst_attempts(s)?;
         Ok(SubstTable {
             on: s.keys_on,
             keys: std::mem::take(&mut s.subst_keys),
@@ -412,9 +429,9 @@ impl WrittenRefs {
             key_not_reached: std::mem::take(&mut s.subst_key_not_reached),
             key_reach_short_spans: s.subst_key_reach_short_spans.drain(..).collect(),
             key_reach_short: std::mem::take(&mut s.subst_key_reach_short),
-            key_failures: HashMap::new(),
-            key_diverged: Default::default(),
-            key_after_failure: HashMap::new(),
+            key_failures: s.subst_key_failures.drain(..).collect(),
+            key_diverged: s.subst_key_diverged.drain(..).collect(),
+            key_after_failure: s.subst_key_after_failure.drain(..).collect(),
             not_completed: [0; SubstKind::ALL.len()],
             withheld_defaults: 0,
             index,
@@ -422,6 +439,56 @@ impl WrittenRefs {
             pending: HashMap::new(),
             last: None,
         })
+    }
+
+    /// The sparse evidence of failed or divergent attempts. The common
+    /// key, row and delegation ranges were checked by the caller.
+    fn check_subst_attempts(s: &WrittenRefsSection) -> Result<(), &'static str> {
+        let key = |id: SubstKeyId| s.subst_keys.get(id.index());
+        let failures = &s.subst_key_failures;
+        let failed = |id| key(id).is_some_and(|k| k.outcome == SubstOutcome::Failed);
+        if !failures.windows(2).all(|w| w[0].0 < w[1].0)
+            || failures.len()
+                != s.subst_keys.iter().filter(|k| k.outcome == SubstOutcome::Failed).count()
+            || !failures.iter().all(|&(id, fail)| {
+                failed(id)
+                    && FailReason::from_raw(fail.reason.raw()).is_some()
+                    && fail.entry.is_none_or(|e| {
+                        s.entries.get(e.index()).is_some_and(|r| r.flags & REF_DEPENDENT != 0)
+                    })
+                    && (fail.child == SubstFail::NO_CHILD
+                        || u32::from(fail.child) < s.subst_delegation_spans[id.index()].1)
+            })
+        {
+            return Err("invalid or missing substitution failure point");
+        }
+        let diverged = &s.subst_key_diverged;
+        if !diverged.windows(2).all(|w| w[0] < w[1])
+            || !diverged.iter().all(|&id| key(id).is_some_and(|k| k.unaccounted() != Some(0)))
+        {
+            return Err(
+                "a diverged substitution key out of range, unordered, or with zero account",
+            );
+        }
+        let after = &s.subst_key_after_failure;
+        if !after.windows(2).all(|w| w[0].0 < w[1].0)
+            || !after.iter().all(|&(id, count)| {
+                if !failed(id) || count == 0 {
+                    return false;
+                }
+                let spans = &s.subst_key_not_reached_spans;
+                let Ok(i) = spans.binary_search_by_key(&id, |&(k, _)| k) else { return false };
+                let (_, (lo, len)) = spans[i];
+                let hi = lo as usize + len as usize;
+                count <= len
+                    && s.subst_key_not_reached[hi - count as usize..hi]
+                        .iter()
+                        .all(|e| s.entries[e.index()].flags & REF_DEPENDENT != 0)
+            })
+        {
+            return Err("invalid after-failure substitution range");
+        }
+        Ok(())
     }
 
     /// The table a section decodes to, checked against itself (every
@@ -1031,6 +1098,19 @@ impl Ast {
         Ok(())
     }
 
+    fn check_deduction_extra(&self, template: DeclId, extra: Option<DeductionExtra>) -> bool {
+        if self.decls.get(template).kind() != DeclKind::FunctionTemplate {
+            return false;
+        }
+        let Some(head) = self.template_info(template).map(|t| self.templates.param_list(t.params))
+        else {
+            return false;
+        };
+        extra.is_some_and(|extra| {
+            !extra.step.has_index() || usize::from(extra.index) < self.lists.get(head.params).len()
+        })
+    }
+
     /// The untyped payload of each carried substitution key (§18.14.5): a
     /// `DefaultArg`'s parameter is a declaration, a `PartialMatch`'s
     /// deduced list 0 or an argument list, both in this AST's arenas; and
@@ -1044,7 +1124,7 @@ impl Ast {
             SubstKind::DefaultArg => k.extra != 0 && k.extra as usize <= self.decls.len(),
             SubstKind::PartialMatch => k.extra as usize <= args,
             SubstKind::Satisfaction | SubstKind::Alias => k.extra == 0,
-            SubstKind::Deduction => k.deduction().is_some(),
+            SubstKind::Deduction => self.check_deduction_extra(k.template, k.deduction()),
         });
         if !ok {
             return Err("a substitution key's payload out of range");
@@ -1054,8 +1134,8 @@ impl Ast {
         let deleg_ok = s.subst_delegations.iter().all(|d| match d.kind {
             SubstKind::DefaultArg => d.extra != 0 && d.extra as usize <= self.decls.len(),
             SubstKind::Satisfaction | SubstKind::Alias => d.extra == 0,
-            SubstKind::PartialMatch => false,
-            SubstKind::Deduction => d.deduction().is_some(),
+            SubstKind::PartialMatch => d.extra == 0,
+            SubstKind::Deduction => self.check_deduction_extra(d.template, d.deduction()),
         });
         if !deleg_ok {
             return Err("a substitution delegation payload out of range");
@@ -1922,6 +2002,7 @@ mod tests {
                     not_reached: &[e1],
                     after_failure: &[],
                     failure: None,
+                    diverged: false,
                     reach_short: &[e0],
                 },
             )
