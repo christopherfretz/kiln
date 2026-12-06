@@ -563,6 +563,10 @@ const MEMBER_TEMPLATE_DEFAULT_ORIGINS_POLICY: &str = "1";
 const PARTIAL_ARGUMENT_RANGES: &str = "partial specialization argument ranges";
 const PARTIAL_ARGUMENT_RANGES_POLICY: &str = "1";
 
+/// The producer carried enclosing-class bindings on concrete member alias keys.
+const MEMBER_ALIAS_KEYS: &str = "written-reference member alias keys";
+const MEMBER_ALIAS_KEY_POLICY: &str = "2";
+
 /// [`identity`] and the search list it describes.
 fn identity_and_list(
     args: &Args,
@@ -588,6 +592,9 @@ fn identity_and_list(
     add(ATTRIBUTE_PARAMETER_INDICES, ATTRIBUTE_PARAMETER_INDEX_POLICY.to_owned());
     add(DEPENDENT_LOOKUP, DEPENDENT_LOOKUP_POLICY.to_owned());
     add(REJECTED_SUBSTITUTIONS, REJECTED_SUBSTITUTION_POLICY.to_owned());
+    if std.cplusplus {
+        add(MEMBER_ALIAS_KEYS, MEMBER_ALIAS_KEY_POLICY.to_owned());
+    }
     add("kiln build", format!("kiln {} {}", bmi::KILN_VERSION, bmi::kiln_sha()));
     // The job's working directory (spec/driver.md "Working directory").
     add(WORKING_DIRECTORY, args.work_dir.current().unwrap_or_default().display().to_string());
@@ -1170,6 +1177,9 @@ fn snapshot_head(
         && component(&id, "language").is_some_and(|producer| producer == format!("{std:?}"))
     {
         return Err((Refusal::configuration("default argument key origins differ"), false));
+    }
+    if std.cplusplus && component(&id, MEMBER_ALIAS_KEYS) != Some(MEMBER_ALIAS_KEY_POLICY) {
+        return Err((Refusal::configuration("written-reference member alias keys differ"), false));
     }
     let lookups: kiln_pp::LookupLog = r.get().map_err(decode)?;
     // WP-1396: a damaged log is a section that cannot be read (`-v`

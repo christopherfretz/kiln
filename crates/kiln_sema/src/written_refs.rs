@@ -3042,7 +3042,7 @@ impl Sema<'_, '_> {
         self.specifier_member_routes(class, row.role, Some(entity?), found, None)
     }
 
-    fn specifier_member_routes(
+    pub(crate) fn specifier_member_routes(
         &mut self,
         class: DeclId,
         role: RefRole,

@@ -27,10 +27,11 @@ use kiln_ast::ids::ListId;
 use kiln_ast::templates::{PatternMemInitArgs, PatternMemInitId, SpecKind};
 use kiln_ast::types::{ArgView, Nns, TypeFlags, TypeView};
 use kiln_ast::written_refs::{
-    OuterBoundEntry, PatternNode, QualLink, REF_DEPENDENT, REF_UNRESOLVED, RootSlot, SPEC_BUILTIN,
-    SPEC_DEAD, SUBST_DEPENDENT, SUBST_EXPANDED, SUBST_NO_ACCOUNT, SUBST_UNACCOUNTED_MAX, ScopeRef,
-    SpecMiss, SpecUnkeyedKind, SubstAccountCommit, SubstDelegation, SubstKeyId, SubstKind,
-    SubstOutcome, SubstRef, WrittenRefId, WrittenRefs,
+    DependentLookupKind, OuterBoundEntry, PatternNode, QualLink, REF_DEPENDENT, REF_UNRESOLVED,
+    RegionPart, RootSlot, SPEC_BUILTIN, SPEC_DEAD, SUBST_DEPENDENT, SUBST_EXPANDED,
+    SUBST_NO_ACCOUNT, SUBST_UNACCOUNTED_MAX, ScopeRef, SpecMiss, SpecUnkeyedKind,
+    SubstAccountCommit, SubstDelegation, SubstKeyId, SubstKind, SubstOutcome, SubstRef,
+    WrittenRefId, WrittenRefs,
 };
 use kiln_ast::{ArgListId, DeclId, ExprId, NnsId, QualType, RawId};
 use kiln_source::Span;
@@ -1298,6 +1299,90 @@ impl Sema<'_, '_> {
         let unaccounted =
             u16::try_from(total).unwrap_or(SUBST_UNACCOUNTED_MAX).min(SUBST_UNACCOUNTED_MAX);
         (unaccounted, foreign, nr_out, rs_out)
+    }
+
+    /// Copies the dependent lookups already performed when the
+    /// enclosing class instantiated a member alias template's type-id.
+    /// An ordinary row for the exact enclosing specialization supplies
+    /// the target and naming class even when the alias no longer sees
+    /// the original dependent type.
+    pub(crate) fn replay_member_alias_type_rows(
+        &mut self,
+        id: KeyScopeId,
+        context_pairs: &[(DeclId, DeclId)],
+    ) {
+        if context_pairs.is_empty() || !self.key_scope_records(id) {
+            return;
+        }
+        let scope = &self.key_scopes.scopes[id.0 as usize];
+        let Some(region) = self.written_key_pattern_region(scope.region_decl) else { return };
+        let refs = &self.ast.written_refs;
+        let covered: FxHashSet<_> = scope
+            .rows
+            .iter()
+            .filter(|row| row.flags & SUBST_EXPANDED == 0 && is_qualifying_subst_row(row))
+            .map(|row| row.entry)
+            .chain(scope.events.iter().filter_map(|event| match *event {
+                ScopeEvent::NotReached(entry) => Some(entry),
+                _ => None,
+            }))
+            .collect();
+        let mut entries: Vec<_> = refs
+            .subst_region_for(region, SubstKind::Alias)
+            .filter_map(|(entry, part, _)| {
+                (part == RegionPart::AliasType && !covered.contains(&entry)).then_some(entry)
+            })
+            .collect();
+        if entries.is_empty() {
+            return;
+        }
+        entries.sort_unstable();
+        entries.dedup();
+        // An uncovered dependent type-member lookup needs a binding or a
+        // miss. Other occurrences, such as an operator on an alias's own
+        // parameter, may be reached only during the alias substitution.
+        let mut needs_route: FxHashSet<_> = entries
+            .iter()
+            .copied()
+            .filter(|&entry| {
+                refs.get(entry).dependent_lookup_kind() == Some(DependentLookupKind::TypeMember)
+            })
+            .collect();
+        let enclosing: Vec<_> =
+            context_pairs.iter().flat_map(|&(_, class)| self.ast.redecls_of(class)).collect();
+        let mut outer = Vec::new();
+        for &entry in &entries {
+            for &class in &enclosing {
+                outer.extend(
+                    self.ast
+                        .written_refs
+                        .specs_at(entry, class)
+                        .filter(|(_, row)| row.entity.is_some() || row.flags & SPEC_BUILTIN != 0)
+                        .map(|(id, row)| (id, SubstRef::of_spec(row))),
+                );
+            }
+        }
+        outer.sort_unstable_by_key(|&(id, _)| id);
+        let mut routed = FxHashSet::default();
+        for (_, mut row) in outer {
+            needs_route.insert(row.entry);
+            if row.routes.is_none()
+                && let Some(class) = row.naming_class
+            {
+                let role = self.ast.written_refs.get(row.entry).role;
+                row.routes = self.specifier_member_routes(class, role, row.entity, row.found, None);
+            }
+            let scope = self.key_scope_ref(id, row.entry, None);
+            if self.key_scope_push(scope, row).is_some()
+                && (row.flags & SPEC_BUILTIN != 0
+                    || self.ast.written_refs.subst_routes_complete(&row))
+            {
+                routed.insert(row.entry);
+            }
+        }
+        let scope = &mut self.key_scopes.scopes[id.0 as usize];
+        let misses = u16::try_from(needs_route.difference(&routed).count()).unwrap_or(u16::MAX);
+        scope.misses = scope.misses.saturating_add(misses);
     }
 
     /// Captures explicit `(entry, enclosing_spec)` outer-bound records for

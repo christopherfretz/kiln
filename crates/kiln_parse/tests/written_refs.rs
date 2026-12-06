@@ -2496,6 +2496,100 @@ fn alias_key_root_uses_canonical_arguments_and_keeps_pattern_sugar() {
     }
 }
 
+/// [temp.mem], [temp.alias]/2. The alias uses the lookup from its exact
+/// enclosing specialization, with the typedef's resolved naming class.
+#[test]
+fn member_alias_key_keeps_outer_lookup_routes() {
+    use kiln_ast::written_refs::{QualLink, Route, RouteKind, SubstKind};
+
+    let src =
+        include_str!("../../../tests/conformance/written_refs/member-alias-dependent-typedef.cpp");
+    for compat in [19, 22] {
+        for (proof, target) in [("", "Fallback"), ("#define PROOF\n", "Traits")] {
+            with_keys_in_compat(&format!("{proof}{src}"), compat, |ast, sm| {
+                let refs = &ast.written_refs;
+                let name = |d| ast.decls.get(d).name().as_ident().map(|n| ast.symbols().as_str(n));
+                let keys = refs.subst_keys().filter(|&(_, k)| k.kind == SubstKind::Alias);
+                let mut count = 0;
+                for (id, key) in keys {
+                    let [row] = refs.subst_rows(id) else { panic!("one member lookup per key") };
+                    assert_eq!(key.unaccounted(), Some(0));
+                    assert_eq!(refs.subst_misses(id), 0);
+                    let occurrence = refs.get(row.entry);
+                    assert_eq!(sm.span_text(occurrence.range), Some("pointer"));
+                    let alias_class = name(ast.decls.get(key.template).ctx().unwrap()).unwrap();
+                    match (alias_class, occurrence.qualifier.link()) {
+                        ("FromDecltype", QualLink::Specifier) => {}
+                        (_, QualLink::Entry(qualifier)) => {
+                            let written = match alias_class {
+                                "Direct" => "A",
+                                "FromTemplate" => "Base",
+                                "Node" | "Chained" | "FromBase" => "AT",
+                                class => panic!("unexpected alias class {class}"),
+                            };
+                            assert_eq!(name(refs.get(qualifier).entity.unwrap()), Some(written));
+                        }
+                        (_, link) => panic!("unexpected qualifier {link:?} for {alias_class}"),
+                    }
+                    let class = row.naming_class.unwrap();
+                    let entity = row.entity.unwrap();
+                    let owner = name(ast.decls.get(entity).ctx().unwrap());
+                    match name(class) {
+                        Some("Other") => assert_eq!(owner, Some("Other")),
+                        Some("Base" | "Traits") => assert_eq!(owner, Some(target)),
+                        class => panic!("unexpected naming class {class:?}"),
+                    }
+                    assert!(refs.subst_routes_complete(row));
+                    assert_eq!(
+                        refs.subst_routes(row),
+                        &[Route { kind: RouteKind::Member { class }, found: entity }]
+                    );
+                    count += 1;
+                }
+                assert_eq!(count, 10);
+            });
+        }
+    }
+}
+
+/// [temp.mem], [temp.alias]/2. Looking up one binding on each distinct
+/// enclosing specialization takes linear work in the number of aliases.
+#[test]
+fn member_alias_outer_lookup_scales_with_specializations() {
+    use std::fmt::Write as _;
+
+    let cost = |n| {
+        let mut src = String::from(
+            "template<int> struct Arg { using pointer = char *; };\n\
+             template<class A> struct Node {\n\
+                 template<class T> using Pointer = typename A::pointer;\n\
+                 Pointer<int> value;\n\
+             };\n",
+        );
+        for i in 0..n {
+            writeln!(src, "Node<Arg<{i}>> node{i};").unwrap();
+        }
+        let before = kiln_ast::expr::search_steps();
+        with_keys_in_compat(&src, 22, |ast, _| {
+            let refs = &ast.written_refs;
+            let mut count = 0;
+            for (id, key) in refs.subst_keys() {
+                if key.kind == kiln_ast::written_refs::SubstKind::Alias {
+                    assert_eq!(key.unaccounted(), Some(0));
+                    assert_eq!(refs.subst_rows(id).len(), 1);
+                    count += 1;
+                }
+            }
+            assert_eq!(count, n);
+        });
+        before.zip(kiln_ast::expr::search_steps()).map(|(before, after)| after - before)
+    };
+    if let (Some(small), Some(large)) = (cost(64), cost(256)) {
+        assert!(small > 0);
+        assert!(large <= 5 * small, "4× the specializations grew from {small} to {large} steps");
+    }
+}
+
 /// Concrete aliases first reached during function constraint substitution
 /// record their own lookups, including in a dependent function context.
 #[test]

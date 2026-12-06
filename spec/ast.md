@@ -7358,7 +7358,8 @@ classification for the supported patterns.
   recorded; §18.9.6 measures it.
 - **Read access**: `specs()` (live rows with their `SpecRefId`),
   `spec(id)`, `spec_len()`, `specs_of(entry)` (an entry's rows),
-  `specs_for(spec)` (a specialization's rows), `specs_naming(d)` (rows
+  `specs_for(spec)` (a specialization's rows), `specs_at(entry, spec)` (rows
+  for one occurrence and specialization, indexed on first use), `specs_naming(d)` (rows
   whose `entity` or `found` is `d`), `specs_by_entry()` (one pass, for
   clients that query many entries), `spec_adl_set(&row)`,
   `spec_misses()` (the misses, §18.9.4, in recording order). A rename of
@@ -10160,11 +10161,21 @@ template's type-id with concrete arguments has a committed `Alias` key
 (WP-4479). This includes aliases first expanded under a suspended
 trial and then reused from the cache, member aliases of class template
 specializations, aliases reached by a real instantiation, and nested
-aliases. A cache entry without a key does not stand in for a key. An
-alias is trivial for this purpose when its recorded region proves it
-requires neither a dependent lookup nor a nested substitution
-(§18.14.11). The differential verifier checks completed semantic alias
-substitutions against the committed keys or the trivial region proof.
+aliases. When instantiating the enclosing class already resolved a
+dependent name in a member alias's type-id, the concrete alias key
+records that binding from the exact enclosing specialization. It preserves
+the written qualifier link and the substituted naming class and route.
+An uncovered dependent type-member lookup with no outer binding, or an
+outer binding whose route cannot be recorded, adds a key-scoped miss
+(WP-4657). Other occurrences without an outer binding use the ordinary
+region account. The specialization table indexes these rows by written
+occurrence and exact specialization, so each key visits only the rows
+relevant to its class.
+A cache entry without a key does not stand in for a key. An alias is
+trivial for this purpose when its recorded region proves it requires
+neither a dependent lookup nor a nested substitution (§18.14.11). The
+differential verifier checks completed semantic alias substitutions
+against the committed keys or the trivial region proof.
 
 For `DefaultArg`, every completed substitution of a non-trivial
 dependent default template argument of a class, variable or alias

@@ -549,6 +549,43 @@ static_assert(alignof(typename [: saved :]) == 16);
         }
     }
 
+    /// [temp.alias]/2, WP-4657. A prefix with an older coverage policy
+    /// may contain silent member alias keys, even with the same layout.
+    #[test]
+    fn old_member_alias_key_policy_replays() {
+        let d = scratch("old-member-alias-keys");
+        std::fs::write(
+            d.join("h.h"),
+            include_str!(
+                "../../../tests/conformance/written_refs/member-alias-dependent-typedef.cpp"
+            ),
+        )
+        .unwrap();
+        std::fs::write(d.join("t.cpp"), "").unwrap();
+        let keys = "-fkiln-written-ref-keys";
+        ok(&d, &["-std=c++20", keys, "-x", "c++-header", "h.h", "-o", "h.pch"]);
+        let pch = std::fs::read(d.join("h.pch")).unwrap();
+        let args = consume(&["-Xclang", "-fno-validate-pch", keys, "-fkiln-dump-written-refs"]);
+        let restored = ok(&d, &args);
+        assert_eq!(note(&restored), USED);
+        for policy in [None, Some("1")] {
+            let old = with_identity_component(&pch, "written-reference member alias keys", policy);
+            std::fs::write(d.join("h.pch"), old).unwrap();
+            let replayed = ok(&d, &args);
+            assert_eq!(note(&replayed), "not used: written-reference member alias keys differ");
+            assert_eq!(restored.stdout, replayed.stdout);
+        }
+        assert_eq!(
+            restored
+                .stdout
+                .lines()
+                .filter(|line| line.starts_with("keys  key=alias:")
+                    && line.contains("rows=1 unaccounted=0"))
+                .count(),
+            10,
+        );
+    }
+
     /// WP-4107: a delayed member exception spec and a lambda declarator's
     /// exception spec share the corresponding body's numbering stream.
     #[test]
