@@ -2695,7 +2695,9 @@ WP-3994.
 `kiln_driver::RequalSession::new(ast, sm, pp, cf)` uses the original
 unit's written references, source, preprocessing record and a proposed
 namespace view. `requal_admissible(&session, row, target, rooted)` checks
-an insertion before an unqualified name. `respell_admissible(&session,
+an insertion before an unqualified name, including the leading `::`
+token boundary. It refuses declarator-id terminal rows as
+`DeclarativeRow`. `respell_admissible(&session,
 row, replaced, target, rooted)` replaces the first `replaced` named
 components of a qualified name. Its domain includes declarative rows
 such as using-declarators and explicit-specialization targets. Both take
@@ -2746,6 +2748,20 @@ evidence.
 The caller checks other names in the retained signature and body
 independently (WP-4671).
 
+`respell_namespace_declarator_admissible(&session, terminal, replaced,
+target, form)` checks a kept qualified namespace function or variable
+declarator under the supplied view (WP-4694). It uses the same
+`MemberDeclaratorForm` and edit record. The requested forms are
+independent. Unrooted lookup begins at the exact original lexical
+site, with the normal shadowing and ambiguity checks. A parenthesized
+rooted spelling such as `Box<int> (::ns::f)()` or `int (::ns::v) = 1`
+uses the parenthesis as its token boundary and checks the preceding
+token for macro invocation. A trailing return uses a rooted
+declarator after `auto` and checks each relocated type or template name
+and qualifier in the re-entered owner, including shadowing by
+parameters. The class member queries use the same return-type rules.
+A variable gives `TrailingReturnForm`.
+
 For a class-head name, request an unrooted spelling so the query checks
 that spelling in its written context. Clang 19 and 22 accept
 `struct ::N::S {}` for an earlier declaration of `N::S`. GCC 16.1
@@ -2774,6 +2790,16 @@ component of a nested-namespace-definition. The caller replaces the
 name of that outermost opening with the fresh root name. The query
 returns the revised path, which the caller writes with a leading `::`
 in place of the definition's qualifier.
+
+`respell_namespace_declarator_in_place(&session, terminal, openings,
+new_root, form)` checks the same original-site opening rename and
+returns the source edits for one requested namespace member form.
+It proves the unrooted leading component has a unique binding at
+the site and checks the parenthesized and trailing forms independently.
+The return-type lookup can use a proved lookup through the selected
+openings and names directly owned by an unchanged namespace.
+Unproved names, including possible contributions from a projected
+using-directive, give `TrailingReturnLookup`.
 
 The query reads each declaration at its original translation-unit
 position. A prior ordinary declaration in a selected opening must own
