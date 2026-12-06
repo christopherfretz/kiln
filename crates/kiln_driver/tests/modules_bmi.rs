@@ -330,10 +330,10 @@ fn kind2_falls_back_to_kind1() {
     assert_eq!(o.code, 1, "{}", o.stderr);
 }
 
-/// WP-4563: decoding older constants still validates the capsule, but the
-/// importer re-evaluates its source instead of trusting their results.
+/// WP-4563, WP-4655. The importer validates older constant sections
+/// and re-evaluates their source under the current policy.
 #[test]
-fn old_nttp_deduction_policies_recompute_capsule_constants() {
+fn old_evaluation_policies_recompute_capsule_constants() {
     use kiln_pp::bmi;
 
     let d = scratch("old-nttp-deduction-constants");
@@ -352,7 +352,7 @@ fn old_nttp_deduction_policies_recompute_capsule_constants() {
     assert_eq!(fresh.code, 1, "the importer should use the cached value: {}", fresh.stderr);
     assert!(fresh.stderr.contains("static assertion failed"), "{}", fresh.stderr);
 
-    for version in [7u32, 8] {
+    for version in [7u32, 8, 9] {
         let constants = capsule.sections.iter_mut().find(|s| s.tag == bmi::SECTION_CONSTS).unwrap();
         assert_eq!(&constants.bytes[..4], &u32::MAX.to_le_bytes());
         constants.bytes[4..8].copy_from_slice(&version.to_le_bytes());
@@ -2658,6 +2658,47 @@ fn kind2_declaration_image_lambdas() {
     let (_dir, errs) = image_round_trip("image-lf", "imglf", IMGLF, IMGLF_RUN, err, "");
     let want = "cannot be assigned because its copy assignment operator is implicitly deleted";
     assert!(errs.contains(want), "{errs}");
+}
+
+/// WP-4655: a qualified initializer's lexical lookup context must not
+/// change the closure context carried by a declaration image.
+#[test]
+fn kind2_declaration_image_lambda_in_qualified_initializer() {
+    let src = "\
+export module m;
+export struct C { static int s; };
+int C::s = [] { return 13; }();
+export int value() { return C::s; }
+constexpr int pick(int) { return 41; }
+namespace legacy {
+  namespace fs { template<class U> constexpr int pick(U) { return 13; } }
+  template<class T> struct D { static const int result; };
+  template<class T> extern const int ns_result;
+}
+template<class T> const int legacy::D<T>::result = [] {
+  using namespace fs;
+  return pick(T{});
+}();
+template<class T> const int legacy::ns_result = [](auto q) {
+  using namespace fs;
+  return pick(q);
+}(T{});
+export template<class T> constexpr int probe() { return legacy::D<T>::result; }
+export template<class T> constexpr int probe_ns() { return legacy::ns_result<T>; }
+";
+    let run = "\
+import m;
+extern \"C\" int printf(const char *, ...);
+static_assert(probe<int>() == 41);
+static_assert(probe<long>() == 13);
+static_assert(probe_ns<int>() == 13);
+static_assert(probe_ns<long>() == 13);
+int main() { printf(\"%d\\n\", value()); }
+";
+    let err = "import m;\nstatic_assert(sizeof(C::s) == 0);\n";
+    let (_, errs) =
+        image_round_trip("image-qualified-initializer-lambda", "m", src, run, err, "13\n");
+    assert!(errs.contains("static assertion failed"), "{errs}");
 }
 
 /// WP-4050: a carried call with a function-template default argument

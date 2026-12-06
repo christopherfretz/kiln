@@ -85,7 +85,7 @@ pub(crate) enum UdirFrom {
     /// A directive active in a scope of the lookup: `via` names it (a
     /// block-scope directive) or its namespace, and `eff` is the namespace
     /// the directive's scope counts as ([namespace.udir]/2: the scope's
-    /// namespace, or the innermost enclosing one of a block).
+    /// namespace, or the innermost lexically enclosing one of a block).
     Root {
         /// Where the directive lives.
         via: UdirVia,
@@ -1185,7 +1185,8 @@ impl Sema<'_, '_> {
     /// nearest enclosing namespace of the nominated namespace and of the
     /// innermost namespace containing the directive's scope (clang's
     /// `UnqualUsingDirectiveSet`). A block-scope directive counts as in
-    /// the innermost enclosing namespace of the lookup. Each namespace
+    /// its innermost lexical namespace, even when a qualified definition
+    /// re-enters a more deeply nested namespace for lookup. Each namespace
     /// appears once; the trailing `bool` is true when the namespace was
     /// reached transitively (chain length >= 2) or via more than one
     /// directive path (deduplicated). With `graph`, every edge explored
@@ -1203,29 +1204,35 @@ impl Sema<'_, '_> {
         if tables.has_no_using_directives() && !has_local {
             return out;
         }
-        let innermost_ns = self
-            .scopes
-            .walk()
-            .map(|(_, s)| s)
-            .filter(|s| matches!(s.kind, ScopeKind::Namespace | ScopeKind::TranslationUnit))
-            .find_map(|s| s.entity)
-            .unwrap_or(self.ast.tu);
+        let mut local: FxHashMap<DeclId, Vec<(DeclId, DeclId)>> = FxHashMap::default();
         let mut work: Vec<(DeclId, DeclId, UdirVia, bool)> = Vec::new();
         // `out`'s index by namespace once it is long (a linear search made a
         // file of N directives O(N^2) per lookup; WP-3961).
         let mut index: FxHashMap<DeclId, usize> = FxHashMap::default();
         for (_, s) in self.scopes.walk() {
             if s.is_local() {
-                work.extend(s.using_dirs.iter().rev().filter_map(|&d| {
-                    let n = self.ast.using_target(d)?;
-                    Some((n, innermost_ns, UdirVia::Directive(d), false))
-                }));
+                for &d in &s.using_dirs {
+                    if let Some(n) = self.ast.using_target(d) {
+                        let holder = self.local_using_lexical_namespace(d);
+                        local.entry(holder).or_default().push((n, d));
+                    }
+                }
             } else if matches!(s.kind, ScopeKind::Namespace | ScopeKind::TranslationUnit)
                 && let Some(e) = s.entity
             {
                 let holder = self.ast.primary_context(e);
                 let dirs = tables.using_directives(holder);
                 work.extend(dirs.iter().rev().map(|&n| (n, e, UdirVia::Namespace(holder), false)));
+                // Process local directives at their lexical namespace's
+                // turn. A directive in a re-entered namespace can reach
+                // the same nominee at a nearer lookup level.
+                if let Some(dirs) = local.remove(&holder) {
+                    work.extend(
+                        dirs.into_iter()
+                            .rev()
+                            .map(|(n, d)| (n, holder, UdirVia::Directive(d), false)),
+                    );
+                }
             }
             while let Some((n, eff, via, transitive)) = work.pop() {
                 // The parse_scaling regression counts these steps to catch
@@ -1273,6 +1280,27 @@ impl Sema<'_, '_> {
             }
         }
         out
+    }
+
+    fn local_using_lexical_namespace(&self, d: DeclId) -> DeclId {
+        let mut cur = Some(d);
+        for _ in 0..10_000 {
+            let Some(c) = cur else { break };
+            cur = match self.kind_of(c) {
+                DeclKind::Namespace | DeclKind::TranslationUnit => {
+                    return self.ast.primary_context(c);
+                }
+                // A rebuilt directive still belongs to its written block.
+                DeclKind::UsingDirective => {
+                    self.ast.instantiated_from(c).or_else(|| self.ast.decls.lexical_ctx(c))
+                }
+                DeclKind::CXXRecord => {
+                    self.block_using_closure_parent(c).or_else(|| self.ast.decls.lexical_ctx(c))
+                }
+                _ => self.ast.decls.lexical_ctx(c),
+            };
+        }
+        self.ast.tu
     }
 
     /// True when namespace `child` (primary) is nested inside `ancestor`

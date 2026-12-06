@@ -11546,12 +11546,15 @@ table holds `found`. The rules:
 - **Scope ([namespace.udir]/2, [basic.lookup.unqual]/3).** `scope` is the
   nearest namespace (or the translation unit) enclosing both the
   nominated namespace holding `found` and the namespace that stands for
-  the first directive's scope (that namespace, or the innermost
-  namespace enclosing a block scope): for a chain, the first directive's
-  scope counts, not the scopes of the later directives (a directive
-  reached transitively is active in the scope of the first). A path
-  counts only when the namespace scope where lookup stopped encloses its
-  `scope`; one whose names appear farther out was never searched.
+  the first directive's scope. For a block-scope directive, that is the
+  innermost namespace lexically enclosing the directive, including in an
+  out-of-line definition whose body also searches its semantic namespace.
+  A lambda in the declarator or initializer of a qualified namespace
+  member uses the qualifier as its innermost namespace.
+  For a chain, a directive reached transitively is active in the scope of
+  the first directive. A path counts only when the namespace scope where
+  lookup stopped encloses its `scope`. A path whose names appear farther
+  out was never searched.
 - **Order.** Routes without directives come first, in lookup order;
   then the directive routes, sorted by their paths compared directive by
   directive in declaration order (the order the directives were

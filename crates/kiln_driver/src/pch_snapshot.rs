@@ -571,6 +571,10 @@ const PARTIAL_ARGUMENT_RANGES_POLICY: &str = "1";
 const MEMBER_ALIAS_KEYS: &str = "written-reference member alias keys";
 const MEMBER_ALIAS_KEY_POLICY: &str = "2";
 
+/// The producer located block-scope directives in their lexical namespace.
+const BLOCK_DIRECTIVE_LOOKUP: &str = "block using-directive lookup";
+const BLOCK_DIRECTIVE_LOOKUP_POLICY: &str = "1";
+
 /// [`identity`] and the search list it describes.
 fn identity_and_list(
     args: &Args,
@@ -596,6 +600,9 @@ fn identity_and_list(
     add(ATTRIBUTE_PARAMETER_INDICES, ATTRIBUTE_PARAMETER_INDEX_POLICY.to_owned());
     add(DEPENDENT_LOOKUP, DEPENDENT_LOOKUP_POLICY.to_owned());
     add(REJECTED_SUBSTITUTIONS, REJECTED_SUBSTITUTION_POLICY.to_owned());
+    if std.cplusplus {
+        add(BLOCK_DIRECTIVE_LOOKUP, BLOCK_DIRECTIVE_LOOKUP_POLICY.to_owned());
+    }
     add("kiln build", format!("kiln {} {}", bmi::KILN_VERSION, bmi::kiln_sha()));
     // The job's working directory (spec/driver.md "Working directory").
     add(WORKING_DIRECTORY, args.work_dir.current().unwrap_or_default().display().to_string());
@@ -1192,6 +1199,11 @@ fn snapshot_head(
         && component(&id, "language").is_some_and(|producer| producer == format!("{std:?}"))
     {
         return Err((Refusal::configuration("dependent alias coverage marks differ"), false));
+    }
+    if std.cplusplus
+        && component(&id, BLOCK_DIRECTIVE_LOOKUP) != Some(BLOCK_DIRECTIVE_LOOKUP_POLICY)
+    {
+        return Err((Refusal::configuration("block using-directive lookup differs"), false));
     }
     let lookups: kiln_pp::LookupLog = r.get().map_err(decode)?;
     // WP-1396: a damaged log is a section that cannot be read (`-v`
