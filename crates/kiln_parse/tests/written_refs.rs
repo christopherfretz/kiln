@@ -1382,10 +1382,10 @@ fn default_template_arguments_and_one_candidate_calls() {
     });
 }
 
-/// [temp.alias]/2, WP-4658: a fixed binding in a dependent alias
-/// expansion retains evidence when no Alias key is committed.
+/// [temp.alias]/2, WP-4658: each dependent alias expansion keeps
+/// its settled key or marks the ordinary rows that already bound.
 #[test]
-fn a_dependent_alias_marks_its_bound_row() {
+fn dependent_aliases_commit_only_when_their_lookups_settle() {
     use kiln_ast::written_refs::{SpecUnkeyedKind, SubstKind};
 
     const SOURCE: &str =
@@ -1399,18 +1399,74 @@ fn a_dependent_alias_marks_its_bound_row() {
             clang_compat,
             ..ParseOptions::default()
         };
-        for (source, errors) in [(SOURCE, 0), (&proof, 1)] {
+        for (source, errors) in [(SOURCE, 0), (&proof, 2)] {
             with_ast_options(source, &opts, errors, |ast, sm| {
                 let refs = &ast.written_refs;
-                assert!(!refs.subst_keys().any(|(_, key)| key.kind == SubstKind::Alias));
-                let [(id, row)] = refs.specs().collect::<Vec<_>>()[..] else {
-                    panic!("expected the definition-time alias binding");
+                let name = |decl: kiln_ast::DeclId| {
+                    ast.decls.get(decl).name().as_ident().unwrap().as_str(ast.symbols())
                 };
-                assert!(row.was_unkeyed(SpecUnkeyedKind::Alias), "{id:?}");
-                assert_eq!(sm.span_text(refs.get(row.entry).range), Some("type"));
-                assert!(row.entity.is_some());
+                let mut keys = Vec::new();
+                for (id, key) in refs.subst_keys().filter(|(_, key)| key.kind == SubstKind::Alias) {
+                    assert_eq!(key.unaccounted(), Some(0));
+                    let [row] = refs.subst_rows(id) else { panic!("one bound row per key") };
+                    assert!(row.entity.is_some());
+                    keys.push((name(key.template), sm.span_text(refs.get(row.entry).range)));
+                }
+                keys.sort_unstable();
+                assert_eq!(keys, [("A", Some("type")), ("Select", Some("Select"))]);
+
+                let mut marked = Vec::new();
+                for (_, row) in
+                    refs.specs().filter(|(_, row)| row.was_unkeyed(SpecUnkeyedKind::Alias))
+                {
+                    assert!(row.entity.is_some());
+                    marked.push((name(row.spec), sm.span_text(refs.get(row.entry).range)));
+                }
+                assert_eq!(marked, [("Waiting", Some("type"))]);
             });
         }
+    }
+}
+
+/// The declaration does not identify a use through a dependent
+/// qualifier. A dependent expression profile may also lack a canonical
+/// root that can reproduce the converted class-type argument.
+#[test]
+fn aliases_without_a_settled_identity_or_root_keep_their_marks() {
+    use kiln_ast::written_refs::{SpecUnkeyedKind, SubstKind};
+
+    let source = "
+        struct Fixed { using type = long; };
+        struct Number { constexpr Number(int x) : value(x) {} int value; };
+        template<class, class> struct Pair {};
+        template<Number N, class R> using ClassNttp = Pair<decltype(N.value), typename R::type>;
+        template<int N> using Test = ClassNttp<N, Fixed>;
+        template<class O> struct Owner {
+          template<class T, class R> using Member = typename R::type;
+          template<class T> using Use = Owner<O>::template Member<T, Fixed>;
+        };
+    ";
+    for clang_compat in [19, 22] {
+        let opts = ParseOptions {
+            written_refs: true,
+            written_ref_keys: true,
+            verify_written_refs: true,
+            clang_compat,
+            ..ParseOptions::default()
+        };
+        with_ast_options(source, &opts, 0, |ast, sm| {
+            let refs = &ast.written_refs;
+            assert!(!refs.subst_keys().any(|(_, key)| key.kind == SubstKind::Alias));
+            let mut marked = Vec::new();
+            for (_, row) in refs.specs().filter(|(_, row)| row.was_unkeyed(SpecUnkeyedKind::Alias))
+            {
+                assert!(row.entity.is_some());
+                let name = ast.decls.get(row.spec).name().as_ident().unwrap().as_str(ast.symbols());
+                marked.push((name, sm.span_text(refs.get(row.entry).range)));
+            }
+            marked.sort_unstable();
+            assert_eq!(marked, [("ClassNttp", Some("type")), ("Member", Some("type"))]);
+        });
     }
 }
 
