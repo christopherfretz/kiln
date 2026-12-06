@@ -18,6 +18,26 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   evidence` policy `2`, `FORMAT_VERSION` unchanged at 265) and C++20
   module declaration images (`IMAGE_VERSION` 171).
 
+### Fixed (WP-4711, WP-4715)
+
+- Resolve destructor-name lookup after a current-instantiation prefix
+  (`[basic.lookup.qual.general]/4.2`, `[temp.dep.type]/1`): `nns_prefix_ctx`
+  now yields the current-instantiation class pattern for injected-class-name
+  (`E::`), template-specialization (`E<T>::`, `E<T*>::`), enclosing nested
+  or local class (`Outer<T>::Inner::`), and alias/typedef prefixes, and
+  `act_on_nested_name_template` resolves alias-template specializations
+  naming the current instantiation. Qualified destructor lookup checks the
+  prefix before non-injected members of the terminal qualifier and defers
+  lookup to instantiation when the prefix is dependent rather than falling
+  back to the object's class or lexical scope. Companion written-reference
+  `type` rows bind to the prefix qualifier (`InPrefix`) with accurate
+  using-shadow and `how` provenance (WP-4711).
+- Preserve `ColdExprData::dtor_written_type` when `bind_object_argument`
+  rebuilds a destructor `MemberExpr` for a derived-to-base or qualification
+  conversion (`p->Base::~Base()`, `p->B::~B()`, `p->B::~Base()`,
+  `p->Base::~B()` through a `Derived*`), for both non-templates and
+  templates (pattern and instantiation; WP-4715).
+
 ### Added (WP-4668)
 
 - Record the written destroyed type (`ExprArena::dtor_written_type`) and

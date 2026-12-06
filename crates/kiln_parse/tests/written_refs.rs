@@ -13067,3 +13067,231 @@ template void ExplHost::member_hi<void (*)(Tag)>(void (*)(Tag));
         }
     }
 }
+
+/// WP-4711 + WP-4715: base-qualified destructor calls reached through a
+/// derived object (`p->Base::~Base()`, `p->B::~B()`, `p->B::~Base()`,
+/// `p->Base::~B()`) preserve `ExprArena::dtor_written_type` across the
+/// derived-to-base object conversion (non-template, template pattern, and
+/// template instantiation), and current-instantiation prefix destructor calls
+/// (`p->E::A::~A()`, `p->E<T>::A::~A()`) record both `dtor_written_type` and
+/// the prefix-qualified companion `Type` row.
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "flags-off + flags-on checks for base-qualified and CI-prefix dtors"
+)]
+fn destructor_written_types_base_qualified_and_ci_prefix() {
+    use kiln_ast::decl::DeclKind;
+    use kiln_ast::expr::ExprKind;
+    use kiln_ast::types::TypeView;
+    use kiln_ast::written_refs::{QualLink, RefLookup};
+    use kiln_lex::Std;
+
+    const SRC: &str = "\
+struct Other { ~Other() {} };
+struct Impl { ~Impl() {} };
+struct Base { ~Base() {} };
+struct Derived : Base { ~Derived() {} };
+using B = Base;
+void non_tmpl(Derived *p) {
+  p->Base::~Base();
+  p->B::~B();
+  p->B::~Base();
+  p->Base::~B();
+}
+template <class T>
+void tmpl(Derived *p) {
+  p->Base::~Base();
+  p->B::~B();
+  p->B::~Base();
+  p->Base::~B();
+}
+template <class T>
+struct E {
+  using A = Impl;
+  void f(Impl *p) {
+    using A = Other;
+    p->E::A::~A();
+    p->E<T>::A::~A();
+  }
+};
+void use(Derived *d, Impl *p) {
+  non_tmpl(d);
+  tmpl<int>(d);
+  E<int> e;
+  e.f(p);
+}
+";
+
+    let parse = |written_refs: bool| {
+        let sm = SourceManager::new();
+        let file = sm.add_virtual("dtor_base.cpp", SRC.to_owned()).expect("location space");
+        let interner = Arc::new(Interner::new());
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let opts = ParseOptions {
+            std: Std::Cxx20,
+            written_refs,
+            written_ref_marks: written_refs,
+            ..ParseOptions::default()
+        };
+        let tu = parse_tu(
+            &sm,
+            &interner,
+            file,
+            &engine,
+            Target::for_arch(Arch::X86_64),
+            &opts,
+            ConstexprLimits::default(),
+        );
+        assert_eq!(engine.error_count(), 0);
+        drop(engine);
+        (tu, sm, file)
+    };
+
+    let dtor_members = |ast: &kiln_ast::Ast, sm: &SourceManager| -> Vec<(u32, kiln_ast::ExprId)> {
+        let mut out = Vec::new();
+        for i in 1..=ast.exprs.len() {
+            let e = kiln_ast::ExprId::new(i as u32);
+            let n = ast.exprs.get(e);
+            if n.kind() == ExprKind::MemberExpr
+                && ast.decls.get(ast.exprs.decl(e)).kind() == DeclKind::CXXDestructor
+            {
+                out.push((line_col(sm, n.loc()).0, e));
+            }
+        }
+        out
+    };
+
+    // Flags OFF: none of these have written expressions, so all are `None`.
+    let (tu_off, sm_off, _) = parse(false);
+    let off = dtor_members(&tu_off.ast, &sm_off);
+    for &(line, expect_count) in
+        &[(7, 1), (8, 1), (9, 1), (10, 1), (14, 2), (15, 2), (16, 2), (17, 2), (24, 2), (25, 2)]
+    {
+        let got: Vec<_> = off
+            .iter()
+            .filter(|&&(l, _)| l == line)
+            .map(|&(_, e)| tu_off.ast.exprs.dtor_written_type(e))
+            .collect();
+        // `member_call_object` rebuilds a new MemberExpr on derived-to-base
+        // cast, leaving the pre-cast expr in the arena alongside the cast one.
+        assert!(got.len() >= expect_count, "line {line}: expected >= {expect_count} exprs");
+        assert!(got.iter().all(Option::is_none), "line {line}: flags-off must be None");
+    }
+
+    // Flags ON: every CXXMemberCallExpr's callee MemberExpr carries the
+    // exact written destroyed type (both non-template and pattern+instantiation).
+    let (tu_on, sm_on, file_on) = parse(true);
+    let ast = &tu_on.ast;
+    let call_callees = |line: u32| -> Vec<kiln_ast::ExprId> {
+        let mut out = Vec::new();
+        for i in 1..=ast.exprs.len() {
+            let e = kiln_ast::ExprId::new(i as u32);
+            if ast.exprs.get(e).kind() == ExprKind::CXXMemberCallExpr {
+                let callee = ast.exprs.callee(e);
+                let cn = ast.exprs.get(callee);
+                if cn.kind() == ExprKind::MemberExpr
+                    && ast.decls.get(ast.exprs.decl(callee)).kind() == DeclKind::CXXDestructor
+                    && line_col(&sm_on, cn.loc()).0 == line
+                {
+                    out.push(callee);
+                }
+            }
+        }
+        out
+    };
+
+    // Lines 7, 9 (non_tmpl) and 14, 16 (tmpl): `~Base()` -> Record(Base).
+    for &(line, count) in &[(7, 1), (9, 1), (14, 2), (16, 2)] {
+        let callees = call_callees(line);
+        assert_eq!(callees.len(), count, "line {line}: expected {count} destructor call callees");
+        for callee in callees {
+            let qt = ast
+                .exprs
+                .dtor_written_type(callee)
+                .unwrap_or_else(|| panic!("line {line}: missing dtor_written_type on callee"));
+            assert!(
+                matches!(ast.types.view(qt.ty()), TypeView::Record(_)),
+                "line {line}: expected Record(Base), got {:?}",
+                ast.types.view(qt.ty())
+            );
+        }
+    }
+
+    // Lines 8, 10 (non_tmpl) and 15, 17 (tmpl): `~B()` -> Typedef(B).
+    for &(line, count) in &[(8, 1), (10, 1), (15, 2), (17, 2)] {
+        let callees = call_callees(line);
+        assert_eq!(callees.len(), count, "line {line}: expected {count} destructor call callees");
+        for callee in callees {
+            let qt = ast
+                .exprs
+                .dtor_written_type(callee)
+                .unwrap_or_else(|| panic!("line {line}: missing dtor_written_type on callee"));
+            assert!(
+                matches!(ast.types.view(qt.ty()), TypeView::Typedef { decl, .. } if ast.decls.get(decl).kind() == DeclKind::TypeAlias),
+                "line {line}: expected Typedef(B), got {:?}",
+                ast.types.view(qt.ty())
+            );
+        }
+    }
+
+    // Lines 24 (`p->E::A::~A()`) and 25 (`p->E<T>::A::~A()`): pattern + E<int>
+    // instantiation both carry distinct `E::A` / `E<int>::A` alias decls.
+    for line in [24u32, 25] {
+        let callees = call_callees(line);
+        assert_eq!(callees.len(), 2, "line {line}: pattern + E<int> instantiation");
+        let decls: Vec<_> = callees
+            .iter()
+            .map(|&c| {
+                let qt = ast.exprs.dtor_written_type(c).expect("dtor_written_type on CI prefix");
+                match ast.types.view(qt.ty()) {
+                    TypeView::Typedef { decl, .. } => {
+                        assert_eq!(ast.decls.get(decl).kind(), DeclKind::TypeAlias);
+                        decl
+                    }
+                    other => panic!("line {line}: expected Typedef(E::A), got {other:?}"),
+                }
+            })
+            .collect();
+        assert_ne!(decls[0], decls[1], "line {line}: pattern and E<int> alias decls differ");
+    }
+
+    // Check companion written-ref rows on lines 24 and 25 (`q=<E>`, matching tilde & mark).
+    let refs = &ast.written_refs;
+    let dump = refs.dump(ast, &sm_on, Some(file_on));
+    for line in [24u32, 25] {
+        let mems: Vec<_> = refs
+            .iter()
+            .filter(|(_, r)| line_col(&sm_on, r.range.lo).0 == line && r.role == RefRole::Member)
+            .collect();
+        let tys: Vec<_> = refs
+            .iter()
+            .filter(|(id, r)| {
+                line_col(&sm_on, r.range.lo).0 == line
+                    && r.role == RefRole::Type
+                    && refs.tilde(*id).is_some()
+            })
+            .collect();
+        assert_eq!(mems.len(), 1, "line {line} member row:\n{dump}");
+        assert_eq!(tys.len(), 1, "line {line} tilde type row:\n{dump}");
+        let (mem_id, mem) = mems[0];
+        let (ty_id, ty) = tys[0];
+        assert_eq!(ast.decls.get(mem.entity.unwrap()).kind(), DeclKind::CXXDestructor);
+        assert_eq!(ast.decls.get(ty.entity.unwrap()).kind(), DeclKind::TypeAlias);
+        assert_eq!(refs.tilde(mem_id), refs.tilde(ty_id));
+        assert_eq!(refs.mark_of(mem_id), refs.mark_of(ty_id));
+        assert_eq!(ty.how, RefLookup::Qualified);
+        let QualLink::Entry(prefix_id) = ty.qualifier.link() else {
+            panic!("line {line}: expected Entry qualifier pointing to E:\n{dump}");
+        };
+        let prefix_ent = refs.get(prefix_id).entity.unwrap();
+        assert!(
+            matches!(
+                ast.decls.get(prefix_ent).kind(),
+                DeclKind::CXXRecord | DeclKind::ClassTemplate
+            ),
+            "line {line}: prefix qualifier should name E, got {:?}",
+            ast.decls.get(prefix_ent).kind()
+        );
+    }
+}
