@@ -11016,12 +11016,20 @@ Over-reporting is acceptable; under-reporting is a defect.
   For example, a row resolving `Trait<T>::value` records its binding
   while evaluating that variable's initializer can perform dependent
   lookup outside the key's region. The miss is charged whether or not
-  the variable's initializer has been instantiated yet.
+  the variable's initializer has been instantiated yet, except when the
+  source initializer is a pure constant expression over template
+  parameters that cannot perform lookup, invoke a function, or
+  instantiate a template record to determine layout (such as a bare
+  non-type template parameter in `integral_constant<T, V>::value`, or
+  `sizeof(T)` for a fixed-layout concrete type; WP-4696, WP-4712).
   A resolved enumerator follows
   the same rule, including an implicit value that counts up from an
   earlier dependent initializer. An inherited declaration contributes a
-  miss when the naming class has a dependent base in its instantiation
-  pattern. During constant evaluation, a call can contribute a miss when
+  miss when the naming class or a concrete base has a dependent
+  base-specifier in its instantiation pattern that is not provably pure
+  (pack-expansion bases, constrained templates, non-structural partial
+  specializations, or dependent arguments/members outside pure
+  structural template chains still charge a miss; WP-4696). During constant evaluation, a call can contribute a miss when
   substituting its constexpr function's pattern body can need dependent
   lookup, or when the instantiated body has no pattern body to check.
   This also covers lambda call operators, constructor bodies, written
@@ -11071,9 +11079,12 @@ Over-reporting is acceptable; under-reporting is a defect.
   unconstrained primary without partial specializations.
   A reference with a value-dependent initializer adds a miss when the
   account cannot link it this way. A primary initializer consisting of a
-  pure builtin trait can be exempt when the variable template has no
-  partial specializations and the operands name its bare type parameters
-  and substitute to the key's own type arguments. The exempt traits are
+  pure builtin expression (pure identity/category type traits,
+  fixed-layout `sizeof`/`alignof`, literals, safe builtin casts, and
+  builtin operators) can be exempt when the variable template has no
+  partial specializations and every type operand names its bare type
+  parameters and substitutes to the key's own type arguments (WP-4629,
+  WP-4712). The exempt traits are
   `__is_same`, `__is_void`, `__is_nullptr`,
   `__is_integral`, `__is_floating_point`, `__is_arithmetic`, `__is_array`,
   `__is_bounded_array`, `__is_unbounded_array`, `__is_pointer`,

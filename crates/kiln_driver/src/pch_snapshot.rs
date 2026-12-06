@@ -519,7 +519,7 @@ const USED_MARKING_POLICY: &str = "2";
 
 /// The producer's policy for the Satisfaction coverage stored in the AST.
 const SATISFACTION_KEYS: &str = "written-reference satisfaction keys";
-const SATISFACTION_KEY_POLICY: &str = "11";
+const SATISFACTION_KEY_POLICY: &str = "12";
 
 /// The producer keys written defaults and preserves incomplete child delegations.
 const DEFAULT_ARGUMENT_KEY_ORIGINS: &str = "default argument key origins";

@@ -12223,3 +12223,71 @@ fn local_extern_var_same_block_chain_and_written_refs() {
         assert_eq!(dumps[0], dumps[1], "{name}: dump differed between keys off and keys on");
     }
 }
+
+#[test]
+fn pure_dependent_values_and_bases_close_key_accounts() {
+    use kiln_ast::written_refs::{SubstKind, SubstOutcome};
+
+    let source =
+        include_str!("../../../tests/conformance/written_refs/subst-pure-dependent-values.cpp");
+    for compat in [19, 22] {
+        with_keys_in_compat(source, compat, |ast, _| {
+            let refs = &ast.written_refs;
+            let mut pure_partial = 0;
+            let mut pure_defaults = 0;
+            let mut dtor_sat = 0;
+            let mut dtor_unsat = 0;
+            let mut impure_missed = 0;
+            for (id, key) in refs.subst_keys() {
+                let decl = ast.decls.get(key.template);
+                let name = decl.name().as_ident().map(|n| ast.symbols().as_str(n));
+                let ctx_name = decl
+                    .ctx()
+                    .and_then(|c| ast.decls.get(c).name().as_ident())
+                    .map(|n| ast.symbols().as_str(n));
+                match (key.kind, name, ctx_name) {
+                    (SubstKind::PartialMatch, Some("MatchPureBase"), _) => {
+                        assert_eq!(key.unaccounted(), Some(0), "compat {compat}");
+                        assert_eq!(refs.subst_misses(id), 0, "compat {compat}");
+                        assert_eq!(refs.subst_rows(id).len(), 1, "compat {compat}");
+                        pure_partial += 1;
+                    }
+                    (
+                        SubstKind::DefaultArg,
+                        Some("BitWidth" | "match_cv" | "selector" | "pick"),
+                        _,
+                    ) => {
+                        assert_eq!(key.unaccounted(), Some(0), "{name:?} compat {compat}");
+                        assert_eq!(refs.subst_misses(id), 0, "{name:?} compat {compat}");
+                        pure_defaults += 1;
+                    }
+                    (SubstKind::Satisfaction, None, Some("DtorSat")) => {
+                        assert_eq!(key.outcome, SubstOutcome::Substituted, "compat {compat}");
+                        assert_eq!(key.unaccounted(), Some(0), "compat {compat}");
+                        assert_eq!(refs.subst_misses(id), 0, "compat {compat}");
+                        dtor_sat += 1;
+                    }
+                    (SubstKind::Satisfaction, None, Some("DtorUnsat")) => {
+                        assert_eq!(key.outcome, SubstOutcome::Unsatisfied, "compat {compat}");
+                        assert_eq!(key.unaccounted(), Some(0), "compat {compat}");
+                        assert_eq!(refs.subst_misses(id), 0, "compat {compat}");
+                        dtor_unsat += 1;
+                    }
+                    (SubstKind::Satisfaction, Some("BoxFour" | "ViaWrapper"), _)
+                    | (SubstKind::Satisfaction, None, Some("DtorBox"))
+                    | (SubstKind::PartialMatch, Some("MatchSibling"), _) => {
+                        assert_eq!(key.unaccounted(), Some(1), "{name:?}/{ctx_name:?}");
+                        assert_eq!(refs.subst_misses(id), 1, "{name:?}/{ctx_name:?}");
+                        impure_missed += 1;
+                    }
+                    _ => {}
+                }
+            }
+            assert_eq!(
+                (pure_partial, pure_defaults, dtor_sat, dtor_unsat, impure_missed),
+                (1, 7, 1, 1, 4),
+                "compat {compat}"
+            );
+        });
+    }
+}

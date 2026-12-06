@@ -5,9 +5,9 @@ kind=alias keys=1866 complete=1857 no-account=0 rows=1545 unkeyed=36
   unaccounted by reason: silent 0  miss 9  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0
   foreign: 0  expanded: 0
-kind=default keys=638 complete=318 no-account=0 rows=438 unkeyed=40
+kind=default keys=638 complete=526 no-account=0 rows=438 unkeyed=40
   unaccounted by role:   none
-  unaccounted by reason: silent 0  miss 374  delegation:alias 10  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
+  unaccounted by reason: silent 0  miss 166  delegation:alias 10  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0
   foreign: 0  expanded: 0
 kind=nttp-type keys=0 complete=0 no-account=0 rows=0 unkeyed=0

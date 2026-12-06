@@ -5,9 +5,9 @@ kind=alias keys=572 complete=553 no-account=0 rows=389 unkeyed=0
   unaccounted by reason: silent 1  miss 60  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0
   foreign: 0  expanded: 0
-kind=default keys=400 complete=299 no-account=0 rows=165 unkeyed=0
+kind=default keys=400 complete=360 no-account=0 rows=165 unkeyed=0
   unaccounted by role:   none
-  unaccounted by reason: silent 0  miss 117  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
+  unaccounted by reason: silent 0  miss 56  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0
   foreign: 0  expanded: 0
 kind=nttp-type keys=0 complete=0 no-account=0 rows=0 unkeyed=0
@@ -20,8 +20,8 @@ kind=partial keys=480 complete=469 no-account=0 rows=212 unkeyed=0 failed=82 rej
   unaccounted by reason: silent 0  miss 36  delegation:alias 9  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0  after-failure 22
   foreign: 0  expanded: 0
-kind=sat keys=796 complete=536 no-account=0 rows=517 unkeyed=0
+kind=sat keys=796 complete=583 no-account=0 rows=517 unkeyed=0
   unaccounted by role:   expr 46  member 6  operator 55  type 4
-  unaccounted by reason: silent 111  miss 245  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
+  unaccounted by reason: silent 111  miss 198  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 82
   foreign: 0  expanded: 0
