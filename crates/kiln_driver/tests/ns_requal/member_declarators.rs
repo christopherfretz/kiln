@@ -150,6 +150,20 @@ X::operator int() const { return n + 12; }
 template<> int X::get<int>(int value) { return value + 2; }
 ";
 
+const MEMBER_ROWS: [(&str, &str, RefRole); 11] = [
+    ("X::X", "X", RefRole::Redecl),
+    ("X::~X", "X", RefRole::Redecl),
+    ("X::pointer", "pointer", RefRole::Redecl),
+    ("X::reference", "reference", RefRole::Redecl),
+    ("X::function_pointer", "function_pointer", RefRole::Redecl),
+    ("X::array_reference", "array_reference", RefRole::Redecl),
+    ("X::parenthesized", "parenthesized", RefRole::Redecl),
+    ("X::data", "data", RefRole::Redecl),
+    ("X::operator()", "operator()", RefRole::Redecl),
+    ("X::operator int", "operator int", RefRole::Redecl),
+    ("X::get<int>", "get<int>", RefRole::SpecTarget),
+];
+
 const USE_MEMBERS: &str = "
 int main() {
     using OWNER::X;
@@ -179,22 +193,9 @@ fn moved_member_declarator_edits_compile_and_keep_their_members() {
     for compat in [19, 22] {
         let (unrooted, rooted_data) = parse_at_compat(&path, &src, compat, |fe, _, _| {
             with_moved_class(fe, &src, false, |session, target| {
-                let decls = [
-                    ("X::X", "X", RefRole::Redecl),
-                    ("X::~X", "X", RefRole::Redecl),
-                    ("X::pointer", "pointer", RefRole::Redecl),
-                    ("X::reference", "reference", RefRole::Redecl),
-                    ("X::function_pointer", "function_pointer", RefRole::Redecl),
-                    ("X::array_reference", "array_reference", RefRole::Redecl),
-                    ("X::parenthesized", "parenthesized", RefRole::Redecl),
-                    ("X::data", "data", RefRole::Redecl),
-                    ("X::operator()", "operator()", RefRole::Redecl),
-                    ("X::operator int", "operator int", RefRole::Redecl),
-                    ("X::get<int>", "get<int>", RefRole::SpecTarget),
-                ];
                 let mut unrooted = Vec::new();
                 let mut rooted_data = Vec::new();
-                for (declarator, name, role) in decls {
+                for (declarator, name, role) in MEMBER_ROWS {
                     let at = src.find(declarator).unwrap() + declarator.len() - name.len();
                     let id = row(fe, at, role);
                     let get = |form| {
