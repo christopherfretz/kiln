@@ -11093,7 +11093,11 @@ key. Restores validate the outcome and kind, the presence of a failure
 point on exactly the failed keys, its dependent entry and child bounds,
 the after-failure suffix, and the deduction step and parameter index.
 A native image that cannot carry a failure point leaves its whole key
-out and counts it. A carried caller retains its edge to an omitted key.
+out and counts it. A carried caller retains its edge to an omitted
+attempt. If a previously accounted target is lost during image import
+or rollback, the caller charges one for that edge. An image that carries
+a diagnostic failure reason validates the ordered diagnostic table
+before interpreting its identifier.
 
 Attempt records add `failed` or `rejected` to the row and key summary.
 The summary shows `diverged` when set. An unresolved row prints its
