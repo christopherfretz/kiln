@@ -1428,6 +1428,88 @@ fn dependent_aliases_commit_only_when_their_lookups_settle() {
     }
 }
 
+#[test]
+fn dependent_alias_exclusions_keep_their_bound_rows_marked() {
+    use kiln_ast::written_refs::{SpecUnkeyedKind, SubstKind};
+
+    const TTP: &str =
+        include_str!("../../../tests/conformance/written_refs/alias-dependent-ttp-excluded.cpp");
+    const SILENT: &str =
+        include_str!("../../../tests/conformance/written_refs/alias-dependent-silent-child.cpp");
+    let proof = format!("#define PROOF 1\n{SILENT}");
+    for clang_compat in [19, 22] {
+        let opts = ParseOptions {
+            written_refs: true,
+            written_ref_keys: true,
+            verify_written_refs: true,
+            clang_compat,
+            ..ParseOptions::default()
+        };
+        for (source, expected) in
+            [(TTP, &["A", "B"][..]), (SILENT, &["Parent2"]), (&proof, &["Parent2"])]
+        {
+            with_ast_options(source, &opts, 0, |ast, sm| {
+                let refs = &ast.written_refs;
+                let name = |d| ast.decls.get(d).name().as_ident().unwrap().as_str(ast.symbols());
+                for wanted in expected {
+                    assert!(
+                        !refs.subst_keys().any(|(_, key)| {
+                            key.kind == SubstKind::Alias && name(key.template) == *wanted
+                        }),
+                        "an excluded alias {wanted} must not commit a key"
+                    );
+                    assert!(
+                        refs.specs().any(|(_, row)| {
+                            name(row.spec) == *wanted
+                                && row.entity.is_some()
+                                && row.was_unkeyed(SpecUnkeyedKind::Alias)
+                                && sm.span_text(refs.get(row.entry).range) == Some("type")
+                        }),
+                        "the bound row for {wanted} must retain its mark"
+                    );
+                }
+            });
+        }
+    }
+}
+
+#[test]
+fn dependent_alias_root_is_stable_after_renaming_a_prior_argument() {
+    use kiln_ast::written_refs::SubstKind;
+
+    const SOURCE: &str =
+        include_str!("../../../tests/conformance/written_refs/alias-dependent-canonical-root.cpp");
+    let renamed = SOURCE.replace("int M", "int N").replace("A<M,", "A<N,");
+    for clang_compat in [19, 22] {
+        let opts = ParseOptions {
+            written_refs: true,
+            written_ref_keys: true,
+            verify_written_refs: true,
+            clang_compat,
+            ..ParseOptions::default()
+        };
+        let result = |source: &str| {
+            let mut lines = Vec::new();
+            with_ast_options(source, &opts, 0, |ast, sm| {
+                let refs = &ast.written_refs;
+                let mut keys = refs.subst_keys().filter(|(_, key)| key.kind == SubstKind::Alias);
+                let (_, key) = keys.next().expect("one dependent Alias key");
+                assert!(keys.next().is_none());
+                assert_eq!(key.unaccounted(), Some(0));
+                lines = refs
+                    .dump(ast, sm, None)
+                    .lines()
+                    .filter(|line| line.starts_with("keys  key=alias:A@"))
+                    .map(str::to_owned)
+                    .collect();
+            });
+            assert_eq!(lines.len(), 2);
+            lines
+        };
+        assert_eq!(result(SOURCE), result(&renamed));
+    }
+}
+
 /// The declaration does not identify a use through a dependent
 /// qualifier. A dependent expression profile may also lack a canonical
 /// root that can reproduce the converted class-type argument.
