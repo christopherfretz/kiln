@@ -1930,6 +1930,58 @@ fn implicit_subobject_initializers_count_once_on_the_constructing_constraint() {
     }
 }
 
+#[test]
+fn subobject_construction_paths_count_one_miss_each() {
+    use kiln_ast::written_refs::{SubstKind, SubstOutcome};
+
+    // [class.base.init], [temp.constr.atomic]. Each PROOF world changes
+    // ADL and therefore the value of the constructed subobject.
+    let source =
+        include_str!("../../../tests/conformance/written_refs/Inputs/constraint-subobject-paths.h");
+    let affected = [
+        "UserProvided",
+        "UserChain",
+        "DirectBase",
+        "NestedBase",
+        "Parens",
+        "Braces",
+        "AnonymousMember",
+        "ChildInitializer",
+        "ChildBody",
+        "TwoSources",
+    ];
+    for compat in [19, 22] {
+        for (proof, outcome) in
+            [("", SubstOutcome::Unsatisfied), ("#define PROOF\n", SubstOutcome::Substituted)]
+        {
+            with_keys_in_compat(&format!("{proof}{source}"), compat, |ast, _| {
+                let refs = &ast.written_refs;
+                let mut seen = std::collections::BTreeSet::new();
+                for (id, key) in
+                    refs.subst_keys().filter(|(_, key)| key.kind == SubstKind::Satisfaction)
+                {
+                    let Some(name) = ast.decls.get(key.template).name().as_ident() else {
+                        continue;
+                    };
+                    let name = ast.symbols().as_str(name);
+                    let (misses, outcome) = if affected.contains(&name) {
+                        (1, outcome)
+                    } else if matches!(name, "Stable" | "Unevaluated") {
+                        (0, SubstOutcome::Substituted)
+                    } else {
+                        continue;
+                    };
+                    assert_eq!(refs.subst_misses(id), misses, "{name} at compat {compat}");
+                    assert_eq!(key.unaccounted(), Some(misses), "{name} at compat {compat}");
+                    assert_eq!(key.outcome, outcome, "{name} at compat {compat}");
+                    assert!(seen.insert(name), "duplicate key for {name} at compat {compat}");
+                }
+                assert_eq!(seen.len(), affected.len() + 2, "keys at compat {compat}");
+            });
+        }
+    }
+}
+
 /// [temp.alias]/2, WP-4482. The keyed root keeps the alias's own
 /// decltype expression and resolves it with canonical arguments.
 #[test]

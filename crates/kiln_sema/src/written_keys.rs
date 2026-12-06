@@ -21,7 +21,7 @@
 //! scope also holds its key's root (§18.14.10), set once by the site and
 //! committed with the rows.
 
-use kiln_ast::decl::{ConstexprKind, CtorInitKind, Defaulted};
+use kiln_ast::decl::ConstexprKind;
 use kiln_ast::expr::ExprKind;
 use kiln_ast::templates::{PatternMemInitArgs, PatternMemInitId};
 use kiln_ast::written_refs::{
@@ -594,7 +594,7 @@ impl Sema<'_, '_> {
         }
         let definition = self.ast.definition(function).unwrap_or(function);
         if self.kind_of(function) == kiln_ast::decl::DeclKind::CXXConstructor
-            && self.ctor_uses_dependent_default_init(definition)
+            && self.ctor_init_may_need_dependent_lookup(definition)
         {
             return true;
         }
@@ -609,42 +609,69 @@ impl Sema<'_, '_> {
             )
     }
 
-    /// Follows implicit initialization of members of instantiated classes.
-    /// A defaulted subobject constructor can read its own default member
-    /// initializer even when neither constructor has a written initializer.
-    fn ctor_uses_dependent_default_init(&self, definition: DeclId) -> bool {
+    /// Follows initializer expressions through constexpr constructions.
+    /// The selected constructor can contribute lookup from its written
+    /// pattern or reach another dependent default member initializer.
+    fn ctor_init_may_need_dependent_lookup(&self, definition: DeclId) -> bool {
         let ast = &self.ast;
-        let mut next = Some(definition);
-        let mut pending = Vec::new();
+        let mut pending = vec![definition];
         let mut seen = FxHashSet::default();
-        while let Some(ctor) = next.take().or_else(|| pending.pop()) {
+        let mut exprs = Vec::new();
+        while let Some(ctor) = pending.pop() {
+            if !seen.insert(ctor) {
+                continue;
+            }
+            if ctor != definition && self.ctor_pattern_may_need_dependent_lookup(ctor) {
+                return true;
+            }
             for init in ast.ctor_inits(ctor) {
-                let kind = ast.exprs.get(init.init).kind();
-                if kind == ExprKind::CXXDefaultInitExpr
-                    && self.has_dependent_default_member_init(init.init)
-                {
-                    return true;
-                }
-                if init.is_written()
-                    || init.kind != CtorInitKind::Field
-                    || !matches!(
-                        kind,
-                        ExprKind::CXXConstructExpr | ExprKind::CXXTemporaryObjectExpr
-                    )
-                    || ast.instantiated_from(DeclId::new(init.target)).is_none()
-                {
-                    continue;
-                }
-                let child = ast.exprs.constructor(init.init);
-                let child = ast.definition(child).unwrap_or(child);
-                if ast.decls.function(child).is_some_and(|f| f.spec.defaulted() != Defaulted::No)
-                    && seen.insert(child)
-                {
-                    pending.push(child);
+                exprs.push(init.init);
+                while let Some(e) = exprs.pop() {
+                    match ast.exprs.get(e).kind() {
+                        ExprKind::CXXDefaultInitExpr => {
+                            if self.has_dependent_default_member_init(e) {
+                                return true;
+                            }
+                            continue;
+                        }
+                        ExprKind::RequiresExpr
+                        | ExprKind::CXXNoexceptExpr
+                        | ExprKind::UnaryExprOrTypeTraitExpr
+                        | ExprKind::ExpressionTraitExpr => continue,
+                        ExprKind::CXXConstructExpr
+                        | ExprKind::CXXTemporaryObjectExpr
+                        | ExprKind::CXXInheritedCtorInitExpr => {
+                            let child = ast.exprs.constructor(e);
+                            if ast
+                                .decls
+                                .function(child)
+                                .is_some_and(|f| f.spec.constexpr_kind() != ConstexprKind::None)
+                            {
+                                pending.push(ast.definition(child).unwrap_or(child));
+                            }
+                        }
+                        _ => {}
+                    }
+                    ast.exprs.children_into(e, &ast.lists, &mut exprs);
                 }
             }
         }
         false
+    }
+
+    fn ctor_pattern_may_need_dependent_lookup(&self, ctor: DeclId) -> bool {
+        let pattern = self.ast.function_pattern(ctor);
+        if self.ast.first(pattern) == self.ast.first(ctor) {
+            return false;
+        }
+        let pattern = self.ast.definition(pattern).unwrap_or(pattern);
+        self.ctor_pattern_has_dependent_init(pattern)
+            || self
+                .ast
+                .decls
+                .function(pattern)
+                .and_then(|f| f.body)
+                .is_some_and(|body| self.body_may_need_dependent_lookup(body))
     }
 
     fn ctor_pattern_has_dependent_init(&self, pattern: DeclId) -> bool {

@@ -10,8 +10,8 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ### Fixed (WP-4647)
 
-- Count constraint completeness misses when a defaulted subobject constructor
-  reads a dependent default member initializer.
+- Count constraint completeness misses when a constexpr construction reaches
+  dependent lookups through member or base-class initialization.
 
 ### Fixed (WP-4635)
 
