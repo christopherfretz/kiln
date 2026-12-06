@@ -491,7 +491,7 @@ impl Sema<'_, '_> {
         false
     }
 
-    fn decl_class_owner(&self, mut d: DeclId) -> Option<DeclId> {
+    pub(crate) fn decl_class_owner(&self, mut d: DeclId) -> Option<DeclId> {
         if matches!(
             self.kind_of(d),
             DeclKind::TemplateTypeParm

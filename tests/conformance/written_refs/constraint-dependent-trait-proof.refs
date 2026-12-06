@@ -1,0 +1,204 @@
+constraint-dependent-trait.h:2:45-2:46  type  'T' -> T@constraint-dependent-trait.h:2:16 in=HasBar@constraint-dependent-trait.h:2:27
+constraint-dependent-trait.h:2:52-2:55  expr  'bar' -> (dependent) in=HasBar@constraint-dependent-trait.h:2:27 def=0+adl
+constraint-dependent-trait.h:2:52-2:55  expr  'bar' -> N::bar@constraint-dependent-trait.h:23:20 spec=HasBar@constraint-dependent-trait.h:2:27 how=adl adl-ns=N@constraint-dependent-trait.h:1:11 adl-cls=N::X@constraint-dependent-trait.h:1:22 adl-bring=N@constraint-dependent-trait.h:1:11<-N::X@constraint-dependent-trait.h:1:22 routes=adl-ns(N@constraint-dependent-trait.h:1:11->N::bar@constraint-dependent-trait.h:23:20)
+constraint-dependent-trait.h:2:52-2:55  expr  'bar' -> N::bar@constraint-dependent-trait.h:23:20 key=sat:HasBar@constraint-dependent-trait.h:2:27<N::X> how=adl adl-ns=N@constraint-dependent-trait.h:1:11 adl-cls=N::X@constraint-dependent-trait.h:1:22 adl-bring=N@constraint-dependent-trait.h:1:11<-N::X@constraint-dependent-trait.h:1:22 routes=adl-ns(N@constraint-dependent-trait.h:1:11->N::bar@constraint-dependent-trait.h:23:20)
+constraint-dependent-trait.h:2:56-2:57  expr  't' -> t@constraint-dependent-trait.h:2:47 in=HasBar@constraint-dependent-trait.h:2:27
+constraint-dependent-trait.h:4:25-4:26  type  'T' -> T@constraint-dependent-trait.h:3:16 in=EnumTrait::value@constraint-dependent-trait.h:4:10
+constraint-dependent-trait.h:4:18-4:24  concept  'HasBar' -> HasBar@constraint-dependent-trait.h:2:27 in=EnumTrait::value@constraint-dependent-trait.h:4:10
+constraint-dependent-trait.h:7:25-7:26  type  'T' -> T@constraint-dependent-trait.h:6:16 in=ImplicitTrait::first@constraint-dependent-trait.h:7:10
+constraint-dependent-trait.h:7:18-7:24  concept  'HasBar' -> HasBar@constraint-dependent-trait.h:2:27 in=ImplicitTrait::first@constraint-dependent-trait.h:7:10
+constraint-dependent-trait.h:10:45-10:46  type  'T' -> T@constraint-dependent-trait.h:9:16 in=FunctionTrait::f@constraint-dependent-trait.h:10:25
+constraint-dependent-trait.h:10:38-10:44  concept  'HasBar' -> HasBar@constraint-dependent-trait.h:2:27 in=FunctionTrait::f@constraint-dependent-trait.h:10:25
+constraint-dependent-trait.h:12:64-12:66  type  'No' -> No@constraint-dependent-trait.h:12:33 in=Cond::type@constraint-dependent-trait.h:12:57
+constraint-dependent-trait.h:13:49-13:52  type  'Yes' -> Yes@constraint-dependent-trait.h:13:16 in=Cond@constraint-dependent-trait.h:13:38
+constraint-dependent-trait.h:13:54-13:56  type  'No' -> No@constraint-dependent-trait.h:13:27 in=Cond@constraint-dependent-trait.h:13:38
+constraint-dependent-trait.h:13:38-13:42  spec-target  'Cond' -> Cond@constraint-dependent-trait.h:12:44 in=Cond@constraint-dependent-trait.h:13:38
+constraint-dependent-trait.h:13:73-13:76  type  'Yes' -> Yes@constraint-dependent-trait.h:13:16 in=Cond::type@constraint-dependent-trait.h:13:66
+constraint-dependent-trait.h:16:50-16:51  type  'T' -> T@constraint-dependent-trait.h:16:16 in=BaseTrait@constraint-dependent-trait.h:16:26
+constraint-dependent-trait.h:16:43-16:49  concept  'HasBar' -> HasBar@constraint-dependent-trait.h:2:27 in=BaseTrait@constraint-dependent-trait.h:16:26
+constraint-dependent-trait.h:16:54-16:57  type  'Yes' -> Yes@constraint-dependent-trait.h:14:8 in=BaseTrait@constraint-dependent-trait.h:16:26
+constraint-dependent-trait.h:16:59-16:61  type  'No' -> No@constraint-dependent-trait.h:15:8 in=BaseTrait@constraint-dependent-trait.h:16:26
+constraint-dependent-trait.h:16:38-16:42  nns  'Cond' -> Cond@constraint-dependent-trait.h:12:44 in=BaseTrait@constraint-dependent-trait.h:16:26
+constraint-dependent-trait.h:16:64-16:68  base  'type' -> (dependent) q=constraint-dependent-trait.h:16:38 in=BaseTrait@constraint-dependent-trait.h:16:26
+constraint-dependent-trait.h:16:64-16:68  base  'type' -> Cond<true, Yes, No>::type@constraint-dependent-trait.h:13:66 spec=BaseTrait<N::X>@constraint-dependent-trait.h:16:26
+constraint-dependent-trait.h:18:57-18:58  type  'T' -> T@constraint-dependent-trait.h:18:16 in=e@constraint-dependent-trait.h:18:73
+constraint-dependent-trait.h:18:47-18:56  nns  'EnumTrait' -> EnumTrait@constraint-dependent-trait.h:3:26 in=e@constraint-dependent-trait.h:18:73
+constraint-dependent-trait.h:18:61-18:66  expr  'value' -> (dependent) q=constraint-dependent-trait.h:18:47 in=e@constraint-dependent-trait.h:18:73
+constraint-dependent-trait.h:18:61-18:66  expr  'value' -> EnumTrait<N::X>::value@constraint-dependent-trait.h:4:10 spec=e@constraint-dependent-trait.h:18:73 naming=EnumTrait<N::X>@constraint-dependent-trait.h:3:26
+constraint-dependent-trait.h:18:61-18:66  expr  'value' -> EnumTrait<N::X>::value@constraint-dependent-trait.h:4:10 key=sat:e@constraint-dependent-trait.h:18:73<N::X> naming=EnumTrait<N::X>@constraint-dependent-trait.h:3:26
+constraint-dependent-trait.h:18:75-18:76  type  'T' -> T@constraint-dependent-trait.h:18:16 in=(anonymous)@constraint-dependent-trait.h:18:76
+constraint-dependent-trait.h:19:43-19:44  type  'T' -> T@constraint-dependent-trait.h:19:16 in=i@constraint-dependent-trait.h:19:63
+constraint-dependent-trait.h:19:29-19:42  nns  'ImplicitTrait' -> ImplicitTrait@constraint-dependent-trait.h:6:26 in=i@constraint-dependent-trait.h:19:63
+constraint-dependent-trait.h:19:47-19:52  expr  'value' -> (dependent) q=constraint-dependent-trait.h:19:29 in=i@constraint-dependent-trait.h:19:63
+constraint-dependent-trait.h:19:47-19:52  expr  'value' -> ImplicitTrait<N::X>::value@constraint-dependent-trait.h:7:29 spec=i@constraint-dependent-trait.h:19:63 naming=ImplicitTrait<N::X>@constraint-dependent-trait.h:6:26
+constraint-dependent-trait.h:19:47-19:52  expr  'value' -> ImplicitTrait<N::X>::value@constraint-dependent-trait.h:7:29 key=sat:i@constraint-dependent-trait.h:19:63<N::X> naming=ImplicitTrait<N::X>@constraint-dependent-trait.h:6:26
+constraint-dependent-trait.h:19:53-19:55  operator  '==' -> (dependent) in=i@constraint-dependent-trait.h:19:63 search=operator==:unqualified+per-instantiation(member,member-rev,adl,ne-search) def=0+adl
+constraint-dependent-trait.h:19:53-19:55  operator  '==' -> (builtin) spec=i@constraint-dependent-trait.h:19:63 how=builtin adl-ns=:: adl-cls=ImplicitTrait@constraint-dependent-trait.h:6:26 adl-enum=(anonymous)@constraint-dependent-trait.h:7:3 adl-bring=::<-ImplicitTrait@constraint-dependent-trait.h:6:26,(anonymous)@constraint-dependent-trait.h:7:3 routes=none search=operator==:unqualified+adl()
+constraint-dependent-trait.h:19:53-19:55  operator  '==' -> (builtin) key=sat:i@constraint-dependent-trait.h:19:63<N::X> how=builtin adl-ns=:: adl-cls=ImplicitTrait@constraint-dependent-trait.h:6:26 adl-enum=(anonymous)@constraint-dependent-trait.h:7:3 adl-bring=::<-ImplicitTrait@constraint-dependent-trait.h:6:26,(anonymous)@constraint-dependent-trait.h:7:3 routes=none
+constraint-dependent-trait.h:19:65-19:66  type  'T' -> T@constraint-dependent-trait.h:19:16 in=(anonymous)@constraint-dependent-trait.h:19:66
+constraint-dependent-trait.h:20:43-20:44  type  'T' -> T@constraint-dependent-trait.h:20:16 in=f@constraint-dependent-trait.h:20:56
+constraint-dependent-trait.h:20:29-20:42  nns  'FunctionTrait' -> FunctionTrait@constraint-dependent-trait.h:9:26 in=f@constraint-dependent-trait.h:20:56
+constraint-dependent-trait.h:20:47-20:48  expr  'f' -> (dependent) q=constraint-dependent-trait.h:20:29 in=f@constraint-dependent-trait.h:20:56
+constraint-dependent-trait.h:20:47-20:48  expr  'f' -> FunctionTrait<N::X>::f@constraint-dependent-trait.h:10:25 spec=f@constraint-dependent-trait.h:20:56
+constraint-dependent-trait.h:20:47-20:48  expr  'f' -> FunctionTrait<N::X>::f@constraint-dependent-trait.h:10:25 key=sat:f@constraint-dependent-trait.h:20:56<N::X>
+constraint-dependent-trait.h:20:58-20:59  type  'T' -> T@constraint-dependent-trait.h:20:16 in=(anonymous)@constraint-dependent-trait.h:20:59
+constraint-dependent-trait.h:21:39-21:40  type  'T' -> T@constraint-dependent-trait.h:21:16 in=b@constraint-dependent-trait.h:21:54
+constraint-dependent-trait.h:21:29-21:38  nns  'BaseTrait' -> BaseTrait@constraint-dependent-trait.h:16:26 in=b@constraint-dependent-trait.h:21:54
+constraint-dependent-trait.h:21:43-21:48  expr  'value' -> (dependent) q=constraint-dependent-trait.h:21:29 in=b@constraint-dependent-trait.h:21:54
+constraint-dependent-trait.h:21:43-21:48  expr  'value' -> Yes::value@constraint-dependent-trait.h:14:36 spec=b@constraint-dependent-trait.h:21:54 naming=BaseTrait<N::X>@constraint-dependent-trait.h:16:26
+constraint-dependent-trait.h:21:43-21:48  expr  'value' -> Yes::value@constraint-dependent-trait.h:14:36 key=sat:b@constraint-dependent-trait.h:21:54<N::X> naming=BaseTrait<N::X>@constraint-dependent-trait.h:16:26
+constraint-dependent-trait.h:21:56-21:57  type  'T' -> T@constraint-dependent-trait.h:21:16 in=(anonymous)@constraint-dependent-trait.h:21:57
+constraint-dependent-trait.h:23:24-23:25  type  'X' -> N::X@constraint-dependent-trait.h:1:22 in=(anonymous)@constraint-dependent-trait.h:23:25
+constraint-dependent-trait.h:29:40-29:41  type  'T' -> T@constraint-dependent-trait.h:29:16 in=E@constraint-dependent-trait.h:29:27
+constraint-dependent-trait.h:29:47-29:48  expr  'e' -> (dependent) in=E@constraint-dependent-trait.h:29:27 def=1+adl
+constraint-dependent-trait.h:29:47-29:48  expr  'e' def=e@constraint-dependent-trait.h:18:73
+constraint-dependent-trait.h:29:47-29:48  expr  'e' -> e<N::X>@constraint-dependent-trait.h:18:73 found=e@constraint-dependent-trait.h:18:73 spec=E@constraint-dependent-trait.h:29:27 adl-ns=N@constraint-dependent-trait.h:1:11 adl-cls=N::X@constraint-dependent-trait.h:1:22 adl-bring=N@constraint-dependent-trait.h:1:11<-N::X@constraint-dependent-trait.h:1:22 routes=ord(::->e@constraint-dependent-trait.h:18:73)
+constraint-dependent-trait.h:29:47-29:48  expr  'e' -> e<N::X>@constraint-dependent-trait.h:18:73 found=e@constraint-dependent-trait.h:18:73 key=sat:E@constraint-dependent-trait.h:29:27<N::X> adl-ns=N@constraint-dependent-trait.h:1:11 adl-cls=N::X@constraint-dependent-trait.h:1:22 adl-bring=N@constraint-dependent-trait.h:1:11<-N::X@constraint-dependent-trait.h:1:22 routes=ord(::->e@constraint-dependent-trait.h:18:73)
+constraint-dependent-trait.h:29:49-29:50  expr  't' -> t@constraint-dependent-trait.h:29:42 in=E@constraint-dependent-trait.h:29:27
+constraint-dependent-trait.h:30:40-30:41  type  'T' -> T@constraint-dependent-trait.h:30:16 in=I@constraint-dependent-trait.h:30:27
+constraint-dependent-trait.h:30:47-30:48  expr  'i' -> (dependent) in=I@constraint-dependent-trait.h:30:27 def=1+adl
+constraint-dependent-trait.h:30:47-30:48  expr  'i' def=i@constraint-dependent-trait.h:19:63
+constraint-dependent-trait.h:30:47-30:48  expr  'i' -> i<N::X>@constraint-dependent-trait.h:19:63 found=i@constraint-dependent-trait.h:19:63 spec=I@constraint-dependent-trait.h:30:27 adl-ns=N@constraint-dependent-trait.h:1:11 adl-cls=N::X@constraint-dependent-trait.h:1:22 adl-bring=N@constraint-dependent-trait.h:1:11<-N::X@constraint-dependent-trait.h:1:22 routes=ord(::->i@constraint-dependent-trait.h:19:63)
+constraint-dependent-trait.h:30:47-30:48  expr  'i' -> i<N::X>@constraint-dependent-trait.h:19:63 found=i@constraint-dependent-trait.h:19:63 key=sat:I@constraint-dependent-trait.h:30:27<N::X> adl-ns=N@constraint-dependent-trait.h:1:11 adl-cls=N::X@constraint-dependent-trait.h:1:22 adl-bring=N@constraint-dependent-trait.h:1:11<-N::X@constraint-dependent-trait.h:1:22 routes=ord(::->i@constraint-dependent-trait.h:19:63)
+constraint-dependent-trait.h:30:49-30:50  expr  't' -> t@constraint-dependent-trait.h:30:42 in=I@constraint-dependent-trait.h:30:27
+constraint-dependent-trait.h:31:40-31:41  type  'T' -> T@constraint-dependent-trait.h:31:16 in=F@constraint-dependent-trait.h:31:27
+constraint-dependent-trait.h:31:47-31:48  expr  'f' -> (dependent) in=F@constraint-dependent-trait.h:31:27 def=1+adl
+constraint-dependent-trait.h:31:47-31:48  expr  'f' def=f@constraint-dependent-trait.h:20:56
+constraint-dependent-trait.h:31:47-31:48  expr  'f' -> f<N::X>@constraint-dependent-trait.h:20:56 found=f@constraint-dependent-trait.h:20:56 spec=F@constraint-dependent-trait.h:31:27 adl-ns=N@constraint-dependent-trait.h:1:11 adl-cls=N::X@constraint-dependent-trait.h:1:22 adl-bring=N@constraint-dependent-trait.h:1:11<-N::X@constraint-dependent-trait.h:1:22 routes=ord(::->f@constraint-dependent-trait.h:20:56)
+constraint-dependent-trait.h:31:47-31:48  expr  'f' -> f<N::X>@constraint-dependent-trait.h:20:56 found=f@constraint-dependent-trait.h:20:56 key=sat:F@constraint-dependent-trait.h:31:27<N::X> adl-ns=N@constraint-dependent-trait.h:1:11 adl-cls=N::X@constraint-dependent-trait.h:1:22 adl-bring=N@constraint-dependent-trait.h:1:11<-N::X@constraint-dependent-trait.h:1:22 routes=ord(::->f@constraint-dependent-trait.h:20:56)
+constraint-dependent-trait.h:31:49-31:50  expr  't' -> t@constraint-dependent-trait.h:31:42 in=F@constraint-dependent-trait.h:31:27
+constraint-dependent-trait.h:32:40-32:41  type  'T' -> T@constraint-dependent-trait.h:32:16 in=B@constraint-dependent-trait.h:32:27
+constraint-dependent-trait.h:32:47-32:48  expr  'b' -> (dependent) in=B@constraint-dependent-trait.h:32:27 def=1+adl
+constraint-dependent-trait.h:32:47-32:48  expr  'b' def=b@constraint-dependent-trait.h:21:54
+constraint-dependent-trait.h:32:47-32:48  expr  'b' -> b<N::X>@constraint-dependent-trait.h:21:54 found=b@constraint-dependent-trait.h:21:54 spec=B@constraint-dependent-trait.h:32:27 adl-ns=N@constraint-dependent-trait.h:1:11 adl-cls=N::X@constraint-dependent-trait.h:1:22 adl-bring=N@constraint-dependent-trait.h:1:11<-N::X@constraint-dependent-trait.h:1:22 routes=ord(::->b@constraint-dependent-trait.h:21:54)
+constraint-dependent-trait.h:32:47-32:48  expr  'b' -> b<N::X>@constraint-dependent-trait.h:21:54 found=b@constraint-dependent-trait.h:21:54 key=sat:B@constraint-dependent-trait.h:32:27<N::X> adl-ns=N@constraint-dependent-trait.h:1:11 adl-cls=N::X@constraint-dependent-trait.h:1:22 adl-bring=N@constraint-dependent-trait.h:1:11<-N::X@constraint-dependent-trait.h:1:22 routes=ord(::->b@constraint-dependent-trait.h:21:54)
+constraint-dependent-trait.h:32:49-32:50  expr  't' -> t@constraint-dependent-trait.h:32:42 in=B@constraint-dependent-trait.h:32:27
+constraint-dependent-trait.h:33:70-33:71  type  'T' -> T@constraint-dependent-trait.h:33:16 in=Nested@constraint-dependent-trait.h:33:27
+constraint-dependent-trait.h:33:56-33:69  nns  'FunctionTrait' -> FunctionTrait@constraint-dependent-trait.h:9:26 in=Nested@constraint-dependent-trait.h:33:27
+constraint-dependent-trait.h:33:74-33:75  expr  'f' -> (dependent) q=constraint-dependent-trait.h:33:56 in=Nested@constraint-dependent-trait.h:33:27
+constraint-dependent-trait.h:33:74-33:75  expr  'f' -> FunctionTrait<N::X>::f@constraint-dependent-trait.h:10:25 spec=Nested@constraint-dependent-trait.h:33:27
+constraint-dependent-trait.h:33:74-33:75  expr  'f' -> FunctionTrait<N::X>::f@constraint-dependent-trait.h:10:25 key=sat:Nested@constraint-dependent-trait.h:33:27<N::X>
+constraint-dependent-trait.h:35:19-35:27  spec-target  'OnlyTrue' -> OnlyTrue@constraint-dependent-trait.h:34:23 in=OnlyTrue@constraint-dependent-trait.h:35:19
+constraint-dependent-trait.h:37:35-37:36  type  'T' -> T@constraint-dependent-trait.h:36:16 in=TypeArg@constraint-dependent-trait.h:36:27
+constraint-dependent-trait.h:37:21-37:34  nns  'FunctionTrait' -> FunctionTrait@constraint-dependent-trait.h:9:26 in=TypeArg@constraint-dependent-trait.h:36:27
+constraint-dependent-trait.h:37:39-37:40  expr  'f' -> (dependent) q=constraint-dependent-trait.h:37:21 in=TypeArg@constraint-dependent-trait.h:36:27
+constraint-dependent-trait.h:37:39-37:40  expr  'f' -> FunctionTrait<N::X>::f@constraint-dependent-trait.h:10:25 spec=TypeArg@constraint-dependent-trait.h:36:27
+constraint-dependent-trait.h:37:39-37:40  expr  'f' -> FunctionTrait<N::X>::f@constraint-dependent-trait.h:10:25 key=sat:TypeArg@constraint-dependent-trait.h:36:27<N::X>
+constraint-dependent-trait.h:37:12-37:20  nns  'OnlyTrue' -> OnlyTrue@constraint-dependent-trait.h:34:23 in=TypeArg@constraint-dependent-trait.h:36:27
+constraint-dependent-trait.h:37:45-37:49  type  'type' -> (dependent) q=constraint-dependent-trait.h:37:12 in=TypeArg@constraint-dependent-trait.h:36:27
+constraint-dependent-trait.h:37:45-37:49  type  'type' -> OnlyTrue<true>::type@constraint-dependent-trait.h:35:42 spec=TypeArg@constraint-dependent-trait.h:36:27
+constraint-dependent-trait.h:37:45-37:49  type  'type' -> OnlyTrue<true>::type@constraint-dependent-trait.h:35:42 key=sat:TypeArg@constraint-dependent-trait.h:36:27<N::X>
+constraint-dependent-trait.h:39:66-39:67  type  'T' -> T@constraint-dependent-trait.h:39:16 in=Unevaluated@constraint-dependent-trait.h:39:27
+constraint-dependent-trait.h:39:52-39:65  nns  'FunctionTrait' -> FunctionTrait@constraint-dependent-trait.h:9:26 in=Unevaluated@constraint-dependent-trait.h:39:27
+constraint-dependent-trait.h:39:70-39:71  expr  'f' -> (dependent) q=constraint-dependent-trait.h:39:52 in=Unevaluated@constraint-dependent-trait.h:39:27
+constraint-dependent-trait.h:39:70-39:71  expr  'f' -> FunctionTrait<N::X>::f@constraint-dependent-trait.h:10:25 spec=Unevaluated@constraint-dependent-trait.h:39:27
+constraint-dependent-trait.h:39:70-39:71  expr  'f' -> FunctionTrait<N::X>::f@constraint-dependent-trait.h:10:25 key=sat:Unevaluated@constraint-dependent-trait.h:39:27<N::X>
+constraint-dependent-trait.h:40:27-40:28  nns  'N' -> N@constraint-dependent-trait.h:1:11 in=static_assert@constraint-dependent-trait.h:40:1 routes=ord(::->N@constraint-dependent-trait.h:23:11)
+constraint-dependent-trait.h:40:30-40:31  type  'X' -> N::X@constraint-dependent-trait.h:1:22 q=constraint-dependent-trait.h:40:27 in=static_assert@constraint-dependent-trait.h:40:1 routes=qual(N@constraint-dependent-trait.h:1:11->N::X@constraint-dependent-trait.h:1:22)
+constraint-dependent-trait.h:40:15-40:26  concept  'Unevaluated' -> Unevaluated@constraint-dependent-trait.h:39:27 in=static_assert@constraint-dependent-trait.h:40:1
+constraint-dependent-trait.h:42:17-42:18  nns  'N' -> N@constraint-dependent-trait.h:1:11 in=static_assert@constraint-dependent-trait.h:42:1 routes=ord(::->N@constraint-dependent-trait.h:23:11)
+constraint-dependent-trait.h:42:20-42:21  type  'X' -> N::X@constraint-dependent-trait.h:1:22 q=constraint-dependent-trait.h:42:17 in=static_assert@constraint-dependent-trait.h:42:1 routes=qual(N@constraint-dependent-trait.h:1:11->N::X@constraint-dependent-trait.h:1:22)
+constraint-dependent-trait.h:42:15-42:16  concept  'E' -> E@constraint-dependent-trait.h:29:27 in=static_assert@constraint-dependent-trait.h:42:1
+constraint-dependent-trait.h:42:28-42:29  nns  'N' -> N@constraint-dependent-trait.h:1:11 in=static_assert@constraint-dependent-trait.h:42:1 routes=ord(::->N@constraint-dependent-trait.h:23:11)
+constraint-dependent-trait.h:42:31-42:32  type  'X' -> N::X@constraint-dependent-trait.h:1:22 q=constraint-dependent-trait.h:42:28 in=static_assert@constraint-dependent-trait.h:42:1 routes=qual(N@constraint-dependent-trait.h:1:11->N::X@constraint-dependent-trait.h:1:22)
+constraint-dependent-trait.h:42:26-42:27  concept  'I' -> I@constraint-dependent-trait.h:30:27 in=static_assert@constraint-dependent-trait.h:42:1
+constraint-dependent-trait.h:42:39-42:40  nns  'N' -> N@constraint-dependent-trait.h:1:11 in=static_assert@constraint-dependent-trait.h:42:1 routes=ord(::->N@constraint-dependent-trait.h:23:11)
+constraint-dependent-trait.h:42:42-42:43  type  'X' -> N::X@constraint-dependent-trait.h:1:22 q=constraint-dependent-trait.h:42:39 in=static_assert@constraint-dependent-trait.h:42:1 routes=qual(N@constraint-dependent-trait.h:1:11->N::X@constraint-dependent-trait.h:1:22)
+constraint-dependent-trait.h:42:37-42:38  concept  'F' -> F@constraint-dependent-trait.h:31:27 in=static_assert@constraint-dependent-trait.h:42:1
+constraint-dependent-trait.h:42:50-42:51  nns  'N' -> N@constraint-dependent-trait.h:1:11 in=static_assert@constraint-dependent-trait.h:42:1 routes=ord(::->N@constraint-dependent-trait.h:23:11)
+constraint-dependent-trait.h:42:53-42:54  type  'X' -> N::X@constraint-dependent-trait.h:1:22 q=constraint-dependent-trait.h:42:50 in=static_assert@constraint-dependent-trait.h:42:1 routes=qual(N@constraint-dependent-trait.h:1:11->N::X@constraint-dependent-trait.h:1:22)
+constraint-dependent-trait.h:42:48-42:49  concept  'B' -> B@constraint-dependent-trait.h:32:27 in=static_assert@constraint-dependent-trait.h:42:1
+constraint-dependent-trait.h:43:22-43:23  nns  'N' -> N@constraint-dependent-trait.h:1:11 in=static_assert@constraint-dependent-trait.h:43:1 routes=ord(::->N@constraint-dependent-trait.h:23:11)
+constraint-dependent-trait.h:43:25-43:26  type  'X' -> N::X@constraint-dependent-trait.h:1:22 q=constraint-dependent-trait.h:43:22 in=static_assert@constraint-dependent-trait.h:43:1 routes=qual(N@constraint-dependent-trait.h:1:11->N::X@constraint-dependent-trait.h:1:22)
+constraint-dependent-trait.h:43:15-43:21  concept  'Nested' -> Nested@constraint-dependent-trait.h:33:27 in=static_assert@constraint-dependent-trait.h:43:1
+constraint-dependent-trait.h:43:39-43:40  nns  'N' -> N@constraint-dependent-trait.h:1:11 in=static_assert@constraint-dependent-trait.h:43:1 routes=ord(::->N@constraint-dependent-trait.h:23:11)
+constraint-dependent-trait.h:43:42-43:43  type  'X' -> N::X@constraint-dependent-trait.h:1:22 q=constraint-dependent-trait.h:43:39 in=static_assert@constraint-dependent-trait.h:43:1 routes=qual(N@constraint-dependent-trait.h:1:11->N::X@constraint-dependent-trait.h:1:22)
+constraint-dependent-trait.h:43:31-43:38  concept  'TypeArg' -> TypeArg@constraint-dependent-trait.h:36:27 in=static_assert@constraint-dependent-trait.h:43:1
+constraint-dependent-trait.h:49:40-49:43  base  'Yes' -> Yes@constraint-dependent-trait.h:14:8 in=StableTrait@constraint-dependent-trait.h:49:26
+constraint-dependent-trait.h:53:12-53:18  expr  'result' -> StableTrait::result@constraint-dependent-trait.h:52:10 in=StableTrait::f@constraint-dependent-trait.h:51:25
+constraint-dependent-trait.h:56:55-56:56  type  'T' -> T@constraint-dependent-trait.h:56:16 in=OwnMemberTrait@constraint-dependent-trait.h:56:26
+constraint-dependent-trait.h:56:48-56:54  concept  'HasBar' -> HasBar@constraint-dependent-trait.h:2:27 in=OwnMemberTrait@constraint-dependent-trait.h:56:26
+constraint-dependent-trait.h:56:59-56:62  type  'Yes' -> Yes@constraint-dependent-trait.h:14:8 in=OwnMemberTrait@constraint-dependent-trait.h:56:26
+constraint-dependent-trait.h:56:64-56:66  type  'No' -> No@constraint-dependent-trait.h:15:8 in=OwnMemberTrait@constraint-dependent-trait.h:56:26
+constraint-dependent-trait.h:56:43-56:47  nns  'Cond' -> Cond@constraint-dependent-trait.h:12:44 in=OwnMemberTrait@constraint-dependent-trait.h:56:26
+constraint-dependent-trait.h:56:69-56:73  base  'type' -> (dependent) q=constraint-dependent-trait.h:56:43 in=OwnMemberTrait@constraint-dependent-trait.h:56:26
+constraint-dependent-trait.h:56:69-56:73  base  'type' -> Cond<true, Yes, No>::type@constraint-dependent-trait.h:13:66 spec=OwnMemberTrait<N::X>@constraint-dependent-trait.h:56:26
+constraint-dependent-trait.h:60:35-60:36  type  'T' -> T@constraint-dependent-trait.h:59:16 in=Stable@constraint-dependent-trait.h:59:27
+constraint-dependent-trait.h:60:23-60:34  nns  'StableTrait' -> StableTrait@constraint-dependent-trait.h:49:26 in=Stable@constraint-dependent-trait.h:59:27
+constraint-dependent-trait.h:60:39-60:44  expr  'fixed' -> (dependent) q=constraint-dependent-trait.h:60:23 in=Stable@constraint-dependent-trait.h:59:27
+constraint-dependent-trait.h:60:39-60:44  expr  'fixed' -> StableTrait<N::X>::fixed@constraint-dependent-trait.h:50:10 spec=Stable@constraint-dependent-trait.h:59:27 naming=StableTrait<N::X>@constraint-dependent-trait.h:49:26
+constraint-dependent-trait.h:60:39-60:44  expr  'fixed' -> StableTrait<N::X>::fixed@constraint-dependent-trait.h:50:10 key=sat:Stable@constraint-dependent-trait.h:59:27<N::X> naming=StableTrait<N::X>@constraint-dependent-trait.h:49:26
+constraint-dependent-trait.h:60:61-60:62  type  'T' -> T@constraint-dependent-trait.h:59:16 in=Stable@constraint-dependent-trait.h:59:27
+constraint-dependent-trait.h:60:49-60:60  nns  'StableTrait' -> StableTrait@constraint-dependent-trait.h:49:26 in=Stable@constraint-dependent-trait.h:59:27
+constraint-dependent-trait.h:60:65-60:66  expr  'f' -> (dependent) q=constraint-dependent-trait.h:60:49 in=Stable@constraint-dependent-trait.h:59:27
+constraint-dependent-trait.h:60:65-60:66  expr  'f' -> StableTrait<N::X>::f@constraint-dependent-trait.h:51:25 spec=Stable@constraint-dependent-trait.h:59:27
+constraint-dependent-trait.h:60:65-60:66  expr  'f' -> StableTrait<N::X>::f@constraint-dependent-trait.h:51:25 key=sat:Stable@constraint-dependent-trait.h:59:27<N::X>
+constraint-dependent-trait.h:61:17-61:18  type  'T' -> T@constraint-dependent-trait.h:59:16 in=Stable@constraint-dependent-trait.h:59:27
+constraint-dependent-trait.h:61:5-61:16  nns  'StableTrait' -> StableTrait@constraint-dependent-trait.h:49:26 in=Stable@constraint-dependent-trait.h:59:27
+constraint-dependent-trait.h:61:21-61:26  expr  'value' -> (dependent) q=constraint-dependent-trait.h:61:5 in=Stable@constraint-dependent-trait.h:59:27
+constraint-dependent-trait.h:61:21-61:26  expr  'value' -> Yes::value@constraint-dependent-trait.h:14:36 spec=Stable@constraint-dependent-trait.h:59:27 naming=StableTrait<N::X>@constraint-dependent-trait.h:49:26
+constraint-dependent-trait.h:61:21-61:26  expr  'value' -> Yes::value@constraint-dependent-trait.h:14:36 key=sat:Stable@constraint-dependent-trait.h:59:27<N::X> naming=StableTrait<N::X>@constraint-dependent-trait.h:49:26
+constraint-dependent-trait.h:61:45-61:46  type  'T' -> T@constraint-dependent-trait.h:59:16 in=Stable@constraint-dependent-trait.h:59:27
+constraint-dependent-trait.h:61:30-61:44  nns  'OwnMemberTrait' -> OwnMemberTrait@constraint-dependent-trait.h:56:26 in=Stable@constraint-dependent-trait.h:59:27
+constraint-dependent-trait.h:61:49-61:52  expr  'own' -> (dependent) q=constraint-dependent-trait.h:61:30 in=Stable@constraint-dependent-trait.h:59:27
+constraint-dependent-trait.h:61:49-61:52  expr  'own' -> OwnMemberTrait<N::X>::own@constraint-dependent-trait.h:57:25 spec=Stable@constraint-dependent-trait.h:59:27
+constraint-dependent-trait.h:61:49-61:52  expr  'own' -> OwnMemberTrait<N::X>::own@constraint-dependent-trait.h:57:25 key=sat:Stable@constraint-dependent-trait.h:59:27<N::X>
+constraint-dependent-trait.h:61:71-61:72  type  'T' -> T@constraint-dependent-trait.h:59:16 in=Stable@constraint-dependent-trait.h:59:27
+constraint-dependent-trait.h:61:57-61:70  nns  'ImplicitTrait' -> ImplicitTrait@constraint-dependent-trait.h:6:26 in=Stable@constraint-dependent-trait.h:59:27
+constraint-dependent-trait.h:61:75-61:80  expr  'fixed' -> (dependent) q=constraint-dependent-trait.h:61:57 in=Stable@constraint-dependent-trait.h:59:27
+constraint-dependent-trait.h:61:75-61:80  expr  'fixed' -> ImplicitTrait<N::X>::fixed@constraint-dependent-trait.h:7:36 spec=Stable@constraint-dependent-trait.h:59:27 naming=ImplicitTrait<N::X>@constraint-dependent-trait.h:6:26
+constraint-dependent-trait.h:61:75-61:80  expr  'fixed' -> ImplicitTrait<N::X>::fixed@constraint-dependent-trait.h:7:36 key=sat:Stable@constraint-dependent-trait.h:59:27<N::X> naming=ImplicitTrait<N::X>@constraint-dependent-trait.h:6:26
+constraint-dependent-trait.h:61:81-61:83  operator  '==' -> (dependent) in=Stable@constraint-dependent-trait.h:59:27 search=operator==:unqualified+per-instantiation(member,member-rev,adl,ne-search) def=0+adl
+constraint-dependent-trait.h:61:81-61:83  operator  '==' -> (builtin) spec=Stable@constraint-dependent-trait.h:59:27 how=builtin adl-ns=:: adl-cls=ImplicitTrait@constraint-dependent-trait.h:6:26 adl-enum=(anonymous)@constraint-dependent-trait.h:7:3 adl-bring=::<-ImplicitTrait@constraint-dependent-trait.h:6:26,(anonymous)@constraint-dependent-trait.h:7:3 routes=none search=operator==:unqualified+adl()
+constraint-dependent-trait.h:61:81-61:83  operator  '==' -> (builtin) key=sat:Stable@constraint-dependent-trait.h:59:27<N::X> how=builtin adl-ns=:: adl-cls=ImplicitTrait@constraint-dependent-trait.h:6:26 adl-enum=(anonymous)@constraint-dependent-trait.h:7:3 adl-bring=::<-ImplicitTrait@constraint-dependent-trait.h:6:26,(anonymous)@constraint-dependent-trait.h:7:3 routes=none
+constraint-dependent-trait.h:62:22-62:23  nns  'N' -> N@constraint-dependent-trait.h:1:11 in=static_assert@constraint-dependent-trait.h:62:1 routes=ord(::->N@constraint-dependent-trait.h:23:11)
+constraint-dependent-trait.h:62:25-62:26  type  'X' -> N::X@constraint-dependent-trait.h:1:22 q=constraint-dependent-trait.h:62:22 in=static_assert@constraint-dependent-trait.h:62:1 routes=qual(N@constraint-dependent-trait.h:1:11->N::X@constraint-dependent-trait.h:1:22)
+constraint-dependent-trait.h:62:15-62:21  concept  'Stable' -> Stable@constraint-dependent-trait.h:59:27 in=static_assert@constraint-dependent-trait.h:62:1
+keys  key=partial:Cond@constraint-dependent-trait.h:13:38<true, Yes, No> rows=0 unaccounted=0
+keys  key=partial:Cond@constraint-dependent-trait.h:13:38<true, Yes, No> root[0]=true
+keys  key=partial:Cond@constraint-dependent-trait.h:13:38<true, Yes, No> root[1]=Yes
+keys  key=partial:Cond@constraint-dependent-trait.h:13:38<true, Yes, No> root[2]=No
+keys  key=sat:B@constraint-dependent-trait.h:32:27<N::X> rows=1 unaccounted=0
+keys  key=sat:B@constraint-dependent-trait.h:32:27<N::X> root[0]=requires (N::X t) { }
+keys  key=sat:E@constraint-dependent-trait.h:29:27<N::X> rows=1 unaccounted=0
+keys  key=sat:E@constraint-dependent-trait.h:29:27<N::X> root[0]=requires (N::X t) { }
+keys  key=sat:F@constraint-dependent-trait.h:31:27<N::X> rows=1 unaccounted=0
+keys  key=sat:F@constraint-dependent-trait.h:31:27<N::X> root[0]=requires (N::X t) { }
+keys  key=sat:HasBar@constraint-dependent-trait.h:2:27<N::X> rows=1 unaccounted=0
+keys  key=sat:HasBar@constraint-dependent-trait.h:2:27<N::X> root[0]=requires (N::X t) { }
+keys  key=sat:I@constraint-dependent-trait.h:30:27<N::X> rows=1 unaccounted=0
+keys  key=sat:I@constraint-dependent-trait.h:30:27<N::X> root[0]=requires (N::X t) { }
+keys  key=sat:Nested@constraint-dependent-trait.h:33:27<N::X> rows=1 unaccounted=1
+keys  key=sat:Nested@constraint-dependent-trait.h:33:27<N::X> root[0]=requires { }
+keys  key=sat:Nested@constraint-dependent-trait.h:33:27<N::X> unaccounted-misses=1
+keys  key=sat:Stable@constraint-dependent-trait.h:59:27<N::X> rows=6 unaccounted=0
+keys  key=sat:Stable@constraint-dependent-trait.h:59:27<N::X> root[0]=static_cast<bool>(StableTrait<X>::fixed)
+keys  key=sat:Stable@constraint-dependent-trait.h:59:27<N::X> root[1]=StableTrait<X>::f()
+keys  key=sat:Stable@constraint-dependent-trait.h:59:27<N::X> root[2]=StableTrait<N::X>::value
+keys  key=sat:Stable@constraint-dependent-trait.h:59:27<N::X> root[3]=OwnMemberTrait<N::X>::own
+keys  key=sat:Stable@constraint-dependent-trait.h:59:27<N::X> root[4]=ImplicitTrait<X>::fixed == 1
+keys  key=sat:TypeArg@constraint-dependent-trait.h:36:27<N::X> rows=2 unaccounted=1
+keys  key=sat:TypeArg@constraint-dependent-trait.h:36:27<N::X> root[0]=requires { }
+keys  key=sat:TypeArg@constraint-dependent-trait.h:36:27<N::X> unaccounted-misses=1
+keys  key=sat:Unevaluated@constraint-dependent-trait.h:39:27<N::X> rows=1 unaccounted=0
+keys  key=sat:Unevaluated@constraint-dependent-trait.h:39:27<N::X> root[0]=requires { }
+keys  key=sat:b@constraint-dependent-trait.h:21:54<N::X> rows=1 unaccounted=1
+keys  key=sat:b@constraint-dependent-trait.h:21:54<N::X> root[0]=BaseTrait<N::X>::value
+keys  key=sat:b@constraint-dependent-trait.h:21:54<N::X> unaccounted-misses=1
+keys  key=sat:e@constraint-dependent-trait.h:18:73<N::X> rows=1 unaccounted=1
+keys  key=sat:e@constraint-dependent-trait.h:18:73<N::X> root[0]=static_cast<bool>(EnumTrait<X>::value)
+keys  key=sat:e@constraint-dependent-trait.h:18:73<N::X> unaccounted-misses=1
+keys  key=sat:f@constraint-dependent-trait.h:20:56<N::X> rows=1 unaccounted=1
+keys  key=sat:f@constraint-dependent-trait.h:20:56<N::X> root[0]=FunctionTrait<X>::f()
+keys  key=sat:f@constraint-dependent-trait.h:20:56<N::X> unaccounted-misses=1
+keys  key=sat:i@constraint-dependent-trait.h:19:63<N::X> rows=2 unaccounted=1
+keys  key=sat:i@constraint-dependent-trait.h:19:63<N::X> root[0]=ImplicitTrait<X>::value == 2
+keys  key=sat:i@constraint-dependent-trait.h:19:63<N::X> unaccounted-misses=1
+token-less  constraint-dependent-trait.h:4:18  builtin-conversion -> (builtin) in=EnumTrait@constraint-dependent-trait.h:3:26 spec=EnumTrait<N::X>@constraint-dependent-trait.h:3:26 how=builtin
+token-less  constraint-dependent-trait.h:7:18  builtin-conversion -> (builtin) in=ImplicitTrait@constraint-dependent-trait.h:6:26 spec=ImplicitTrait<N::X>@constraint-dependent-trait.h:6:26 how=builtin
+token-less  constraint-dependent-trait.h:7:44  builtin-conversion -> (builtin) in=ImplicitTrait@constraint-dependent-trait.h:6:26 spec=ImplicitTrait<N::X>@constraint-dependent-trait.h:6:26 how=builtin
+token-less  constraint-dependent-trait.h:18:61  builtin-conversion -> (builtin) in=e@constraint-dependent-trait.h:18:73 spec=e@constraint-dependent-trait.h:18:73 how=builtin
+token-less  constraint-dependent-trait.h:19:47  builtin-conversion -> (builtin) in=i@constraint-dependent-trait.h:19:63 spec=i@constraint-dependent-trait.h:19:63 how=builtin
+token-less  constraint-dependent-trait.h:50:18  builtin-conversion -> (builtin) in=StableTrait@constraint-dependent-trait.h:49:26 spec=StableTrait<N::X>@constraint-dependent-trait.h:49:26 how=builtin
+token-less  constraint-dependent-trait.h:60:39  builtin-conversion -> (builtin) in=Stable@constraint-dependent-trait.h:59:27 spec=Stable@constraint-dependent-trait.h:59:27 how=builtin
+token-less  constraint-dependent-trait.h:61:75  builtin-conversion -> (builtin) in=Stable@constraint-dependent-trait.h:59:27 spec=Stable@constraint-dependent-trait.h:59:27 how=builtin

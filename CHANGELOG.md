@@ -30,6 +30,11 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   a qualifier that denotes a dependent type. The written-reference dump
   prints `dep-lookup=type-member` before any instantiation, and PCH
   snapshots and module declaration images preserve the classification.
+### Fixed (WP-4635)
+
+- Count constraint completeness misses for dependent enumerator values,
+  constexpr bodies, constructor and default member initializers, and
+  inherited names selected through dependent bases.
 
 ### Fixed (WP-4618)
 

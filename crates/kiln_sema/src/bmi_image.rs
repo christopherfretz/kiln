@@ -140,7 +140,10 @@ use locs::{FileRec, LocTable, SlocRec};
 /// Version 156 (WP-4530) requires written lookup misses for rejected deduction.
 /// Version 157 (WP-4650) carries the deduced arguments of a selected partial.
 /// Version 158 (WP-4651) keys inherited template defaults by their written parameter.
-pub(crate) const IMAGE_VERSION: u32 = 158;
+/// Version 159 (WP-4635) requires Satisfaction accounts to include dependent
+/// enumerator values, constexpr bodies, dependent construction, default member
+/// initializers and inherited names reached through dependent bases.
+pub(crate) const IMAGE_VERSION: u32 = 159;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

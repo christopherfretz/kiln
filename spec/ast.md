@@ -10767,16 +10767,31 @@ Over-reporting is acceptable; under-reporting is a defect.
   while evaluating that variable's initializer can perform dependent
   lookup outside the key's region. The miss is charged whether or not
   the variable's initializer has been instantiated yet.
-  These two rules are the coverage of dependence that a definition-time
+  A resolved enumerator follows
+  the same rule, including an implicit value that counts up from an
+  earlier dependent initializer. An inherited declaration contributes a
+  miss when the naming class has a dependent base in its instantiation
+  pattern. During constant evaluation, a call can contribute a miss when
+  substituting its constexpr function's pattern body can need dependent
+  lookup, or when the instantiated body has no pattern body to check.
+  This also covers lambda call operators, constructor bodies, written
+  mem-initializers, and default member initializers that an aggregate or
+  constructor uses. The check uses the source initializer when substitution
+  has removed its dependence. This includes evaluation of nested
+  requirements and template arguments. The account counts one miss per
+  affected lookup row or potentially evaluated call, construction, or
+  default initializer expression (WP-4635). Transitive dependence through
+  non-templated callee code, virtual dispatch, or a function pointer is
+  outside this check (WP-4641).
+  These rules are the coverage of dependence that a definition-time
   binding hides: would-be-dependent spellings in constraint regions
-  (WP-4529) and reads of value-dependent variables through resolved
-  dependent references (WP-4618). Other cases are known gaps.
+  (WP-4529), reads of value-dependent variables through resolved
+  dependent references (WP-4618), and the evaluation cases above
+  (WP-4635). Other cases are known gaps.
   A variable template-id with a definition-time binding can have no
   dependent row, as in `flag<T>` in a constraint. Its initializer's
-  evidence is a separate accounting gap (WP-4629). Value dependence
-  through an enumerator (`enum { value = HasBar<T> }`), a static member
-  function call (`Tr<T>::f()`) or a base clause that selects a class is
-  not charged (WP-4635). The value-dependence charge applies only to
+  evidence is a separate accounting gap (WP-4629). The value-dependence
+  charge applies only to
   Satisfaction keys: an accepted partial-specialization match or an
   accepted SFINAE default argument that reads such a variable still
   reports complete (WP-4636); WP-4530 covers only rejected attempts.
