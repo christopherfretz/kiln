@@ -81,6 +81,9 @@ pub struct AstNames<'a> {
     /// Positional template parameters and explicit pack boundaries in a
     /// substitution-key header, including names inside expressions.
     pub subst_key_args: bool,
+    /// Print template parameters inside a canonical expression profile
+    /// by position while keeping the spellings of other names.
+    pub positional_template_parms: bool,
     /// The function-name span recorder (spec/ast.md §24.3): with one,
     /// every declaration name and template argument list is written with
     /// in-band markers. Set only by the function-name funnel.
@@ -133,6 +136,7 @@ impl<'a> AstNames<'a> {
             local_scopes: false,
             key: false,
             subst_key_args: false,
+            positional_template_parms: false,
             spans: None,
             plain_ast: false,
             exact_floats: false,
@@ -156,6 +160,7 @@ impl<'a> AstNames<'a> {
             local_scopes: false,
             key: false,
             subst_key_args: false,
+            positional_template_parms: false,
             spans: None,
             plain_ast: false,
             exact_floats: false,
@@ -654,7 +659,7 @@ impl<'a> AstNames<'a> {
                 return;
             }
         }
-        if self.subst_key_args
+        if (self.subst_key_args || self.positional_template_parms)
             && let Some(p) = self.ast.template_parm(d)
         {
             let kind = match n.kind() {
