@@ -248,7 +248,7 @@ pub enum RequalReason {
     FriendMemberDeclarator,
     /// Another declaration of the moved class stays in its old namespace.
     KeptClassRedeclaration,
-    /// A specialization of a moved class does not have an exact written pattern.
+    /// The class move lacks exact evidence for a member specialization.
     MemberSpecialization,
     /// Use the replacement query to certify a declarative reference.
     DeclarativeRow,
@@ -433,7 +433,8 @@ fn check_row_spelling(
             let member = (!session.cf.is_empty()
                 && matches!(row.role, RefRole::Redecl | RefRole::SpecTarget))
             .then(|| session.ast.written_refs.declared(terminal))
-            .flatten();
+            .flatten()
+            .filter(|&d| is_member_declarator_kind(session.ast.decls.get(d).kind()));
             return check_namespace_spelling_impl(
                 session,
                 class,
@@ -566,20 +567,7 @@ fn check_namespace_spelling_impl(
             member,
             (&path, suffix.is_empty(), target),
         )
-        .map_err(|reason| {
-            if reason == R::NoEvidence
-                && member.is_some_and(|d| {
-                    session
-                        .ast
-                        .member_spec_info(d)
-                        .is_some_and(|(_, info)| info.kind == SpecKind::ExplicitSpecialization)
-                })
-            {
-                R::MemberSpecialization
-            } else {
-                reason
-            }
-        })?;
+        .map_err(|reason| member_lookup_refusal(session.ast, member, reason))?;
         if found_set(session.ast, lookup, kind, &after.found).as_ref() != Some(&expected) {
             return Err(R::QualifierUnstable);
         }
@@ -596,6 +584,18 @@ fn check_namespace_spelling_impl(
         }
     }
     Ok(path)
+}
+
+fn member_lookup_refusal(ast: &Ast, member: Option<DeclId>, reason: RequalReason) -> RequalReason {
+    if reason == RequalReason::NoEvidence
+        && member
+            .and_then(|d| ast.member_spec_info(d))
+            .is_some_and(|(_, info)| info.kind == SpecKind::ExplicitSpecialization)
+    {
+        RequalReason::MemberSpecialization
+    } else {
+        reason
+    }
 }
 
 fn check_namespace_token(
@@ -1613,6 +1613,10 @@ fn written_macro(session: &RequalSession<'_, '_>, at: Loc) -> Option<Symbol> {
 
 fn is_function_name(kind: DeclKind) -> bool {
     kind.is_function() || kind == DeclKind::FunctionTemplate
+}
+
+fn is_member_declarator_kind(kind: DeclKind) -> bool {
+    is_function_name(kind) || kind == DeclKind::Var
 }
 
 fn can_unqualify_to_adl(

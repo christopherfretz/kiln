@@ -2081,9 +2081,9 @@ impl<'a, 'c> View<'a, 'c> {
     /// of such a member (`template void C<int>::m();`), or an explicit
     /// specialization or instantiation, or a partial specialization, of
     /// a member template of one of its specializations
-    /// ([temp.expl.spec]/2, [temp.explicit]/3). None of them is a
-    /// declaration the view can remove (a class member, like a member
-    /// defined outside its class), so such a template never moves whole.
+    /// ([temp.expl.spec]/2, [temp.explicit]/3). These class members cannot
+    /// be removed by the view. An exact member edit can certify the one
+    /// out-of-line declaration it rewrites.
     /// Linear in the members of the template's specializations.
     fn member_explicit_left(&self, template: DeclId, editable_member: Option<DeclId>) -> bool {
         let ast = self.ast;
