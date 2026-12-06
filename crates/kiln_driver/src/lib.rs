@@ -397,7 +397,11 @@ fn delegate(
     i32::from(!ok)
 }
 
-pub(crate) fn print_version(w: &mut dyn Write, tc: &Toolchain, verbose: bool) {
+pub(crate) fn print_version(
+    w: &mut dyn Write,
+    tc: &Toolchain,
+    verbose_compat: Option<(kiln_pp::ClangCompat, args::ClangCompatSource)>,
+) {
     let dir = std::env::current_exe()
         .ok()
         .and_then(|e| e.parent().map(|p| p.display().to_string()))
@@ -414,12 +418,17 @@ pub(crate) fn print_version(w: &mut dyn Write, tc: &Toolchain, verbose: bool) {
         Ok(i) => writeln!(w, "LLVM backend: {} ({})", i.major, i.dir.display()),
         Err(_) => writeln!(w, "LLVM backend: none (kiln supports LLVM {})", llvm::supported_text()),
     };
+    if let Some((compat, source)) = verbose_compat {
+        let _ = writeln!(w, "Clang compat: {} ({})", compat.major(), source.label());
+    }
     // A wrapper with an in-process back end names it (spec/driver.md
     // "In-process back end"); the stock binary sets none.
     if let Some(l) = version::built_in_backend() {
         let _ = writeln!(w, "{l}");
     }
-    if verbose && let Some(g) = &tc.gcc {
+    if verbose_compat.is_some()
+        && let Some(g) = &tc.gcc
+    {
         for c in &tc.gcc_candidates {
             let _ = writeln!(w, "Found candidate GCC installation: {c}");
         }
@@ -1108,8 +1117,10 @@ pub fn run(command_line: &[String], io: Io) -> i32 {
 
 /// Runs the driver on `argv` (without the program name) for the program
 /// `argv0`, whose basename is the driver diagnostics' prefix and whose
-/// name picks the driver mode (`kiln` or `kiln++`; spec/driver.md "Driver
-/// modes"). Returns the exit code as [`run`].
+/// name picks the driver mode (`kiln` or `kiln++`) and default
+/// `-fclang-compat` for versioned clang names (`clang-NN`, `clang++-NN`,
+/// `clang-cpp-NN`; spec/driver.md "Driver modes"). Returns the exit code
+/// as [`run`].
 pub fn run_as(argv0: &str, command_line: &[String], io: Io) -> i32 {
     let prepared = rsp::expand_cli_args(argv0, command_line, &kiln_source::WorkDir::process());
     run_prepared_as(argv0, prepared, io)
@@ -1169,11 +1180,15 @@ pub(crate) fn run_prepared_as(
         return rc;
     }
     if args.version {
-        print_version(&mut io.stdout, &tc, false);
+        print_version(&mut io.stdout, &tc, None);
         let _ = io.stdout.flush();
     }
     if args.verbose {
-        print_version(&mut io.stderr, &tc, true);
+        print_version(
+            &mut io.stderr,
+            &tc,
+            Some((args.predef.clang_compat, args.predef.clang_compat_source)),
+        );
     }
     let inputs = existing_inputs(&args, None, &drv);
     if no_inputs(&args, &inputs)
@@ -1497,7 +1512,7 @@ fn run_jobs(
         // WP-1745: `-###` with `-E`, `-M` or `-fsyntax-only`: the version
         // block, then the in-process step of each input (spec/driver.md
         // "`-###`"); nothing runs.
-        print_version(&mut io.stderr, tc, false);
+        print_version(&mut io.stderr, tc, None);
         let mut err = io.stderr.clone();
         for input in inputs.iter().filter(|i| i.asm != Some(args::AsmKind::Plain)) {
             let line = if args.action == Action::SyntaxOnly && input.asm.is_none() {
