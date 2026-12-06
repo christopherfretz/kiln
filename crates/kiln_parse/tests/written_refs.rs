@@ -2008,6 +2008,55 @@ fn variable_template_initializer_accounts_cover_forwarding_and_misses() {
     }
 }
 
+#[test]
+fn primary_trait_initializer_with_a_partial_specialization_counts_a_miss() {
+    use kiln_ast::written_refs::{SubstKind, SubstOutcome};
+
+    // [temp.constr.atomic], [temp.spec.partial.match]. An ADL candidate
+    // changes which initializer supplies the result (vt30b).
+    let source = r"
+namespace N { struct X {}; }
+template<class T> concept HasBar = requires(T t) { bar(t); };
+template<class T> constexpr bool flag = __is_union(T);
+template<class T> requires HasBar<T> constexpr bool flag<T> = true;
+template<class T> requires (flag<T>) int f(T);
+long f(...);
+#ifdef PROOF
+namespace N { void bar(X); }
+static_assert(__is_same(decltype(f(N::X{})), int));
+#else
+static_assert(__is_same(decltype(f(N::X{})), long));
+#endif
+";
+    for compat in [19, 22] {
+        for (proof, outcome) in
+            [("", SubstOutcome::Unsatisfied), ("#define PROOF\n", SubstOutcome::Substituted)]
+        {
+            with_keys_in_compat(&format!("{proof}{source}"), compat, |ast, _| {
+                let refs = &ast.written_refs;
+                let (id, key) = refs
+                    .subst_keys()
+                    .find(|(_, k)| {
+                        k.kind == SubstKind::Satisfaction
+                            && ast
+                                .decls
+                                .get(k.template)
+                                .name()
+                                .as_ident()
+                                .is_some_and(|name| ast.symbols().as_str(name) == "f")
+                    })
+                    .expect("f has a Satisfaction key");
+                assert_eq!(key.outcome, outcome);
+                if outcome == SubstOutcome::Unsatisfied {
+                    assert_eq!(refs.subst_misses(id), 1);
+                    assert_eq!(key.unaccounted(), Some(1));
+                    assert!(refs.subst_delegations(id).is_empty());
+                }
+            });
+        }
+    }
+}
+
 /// [temp.alias]/2, WP-4482. The keyed root keeps the alias's own
 /// decltype expression and resolves it with canonical arguments.
 #[test]

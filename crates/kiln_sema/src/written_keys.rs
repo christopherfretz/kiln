@@ -616,6 +616,7 @@ impl Sema<'_, '_> {
             }
             let args = self.key_scopes.scopes[owner.0 as usize].args;
             if info.from_args.is_none()
+                && self.ast.templates.partials_of(self.ast.first(info.template)).is_empty()
                 && self.initializer_is_own_type_trait(info.template, args, source, concrete)
             {
                 return;
