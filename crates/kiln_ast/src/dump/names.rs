@@ -78,6 +78,9 @@ pub struct AstNames<'a> {
     /// name with its whole scope, through functions, a null pointer
     /// argument with its type. Never set for diagnostics.
     pub key: bool,
+    /// Positional template parameters and explicit pack boundaries in a
+    /// substitution-key header, including names inside expressions.
+    pub subst_key_args: bool,
     /// The function-name span recorder (spec/ast.md §24.3): with one,
     /// every declaration name and template argument list is written with
     /// in-band markers. Set only by the function-name funnel.
@@ -129,6 +132,7 @@ impl<'a> AstNames<'a> {
             path_prefix_map: &[],
             local_scopes: false,
             key: false,
+            subst_key_args: false,
             spans: None,
             plain_ast: false,
             exact_floats: false,
@@ -151,6 +155,7 @@ impl<'a> AstNames<'a> {
             path_prefix_map: &[],
             local_scopes: false,
             key: false,
+            subst_key_args: false,
             spans: None,
             plain_ast: false,
             exact_floats: false,
@@ -239,6 +244,65 @@ impl<'a> AstNames<'a> {
             self.write_key_function(d, out);
         } else {
             self.write_key_name(d, out);
+        }
+    }
+
+    /// Include the specializing scope of a local type or a friend in a
+    /// substitution key. An instantiated friend can belong to a namespace,
+    /// with the class supplying its enclosing arguments as its lexical owner.
+    pub(crate) fn write_subst_scoped_decl(&self, d: DeclId, out: &mut String) -> bool {
+        let n = self.ast.decls.get(d);
+        if (n.kind().is_function() || n.kind() == DeclKind::FunctionTemplate)
+            && let Some(owner) = self.ast.decls.lexical_ctx(d)
+            && n.ctx() != Some(owner)
+            && self.ast.decls.record(owner).is_some()
+            && self.ast.spec_info(owner).is_some()
+        {
+            let names = AstNames { key: true, ..*self };
+            names.write_key_scope(Some(owner), 0, out);
+            if n.kind().is_function() {
+                names.write_key_function(d, out);
+            } else {
+                names.write_key_component(d, out);
+            }
+            return true;
+        }
+        let mut cur = Some(d);
+        while let Some(c) = cur {
+            let node = self.ast.decls.get(c);
+            if self.ast.closure_lambda(c).is_some() || (c != d && node.kind().is_function()) {
+                AstNames { key: true, ..*self }.write_key_decl(d, out);
+                return true;
+            }
+            cur = node.ctx();
+        }
+        false
+    }
+
+    /// A resolved reference in an argument names the declaration, even
+    /// when a namespace qualifier was absent from the written expression.
+    fn write_key_reference(&self, expr: ExprId, out: &mut String) {
+        let ast = self.ast;
+        let decl = ast.first(ast.exprs.decl(expr));
+        let kind = ast.decls.get(decl).kind();
+        if ast.template_parm(decl).is_some()
+            || matches!(kind, DeclKind::ParmVar | DeclKind::ContractResultName)
+        {
+            self.write_name(decl, out);
+        } else if !self.write_subst_scoped_decl(decl, out) {
+            AstNames { key: true, ..*self }.write_key_decl(decl, out);
+        }
+        let args = ast.exprs.decl_ref_extra(expr).and_then(|r| r.template_args);
+        match ast.spec_info(decl) {
+            Some((_, info)) if !kind.is_function() => {
+                write_arg_list_canonical(&ast.types, self, info.args, out);
+            }
+            Some(_) => {}
+            None => {
+                if let Some(args) = args {
+                    write_arg_list_canonical(&ast.types, self, args, out);
+                }
+            }
         }
     }
 
@@ -456,6 +520,27 @@ impl<'a> AstNames<'a> {
     /// append nothing.
     pub fn write_name(&self, d: DeclId, out: &mut String) {
         let n = self.ast.decls.get(d);
+        if self.subst_key_args
+            && let Some(p) = self.ast.template_parm(d)
+        {
+            let kind = match n.kind() {
+                DeclKind::NonTypeTemplateParm => {
+                    if let Some(ty) = n.ty() {
+                        out.push('(');
+                        write_type(&self.ast.types, self, ty, PrintOptions::CANONICAL, out);
+                        out.push(')');
+                    }
+                    "value"
+                }
+                DeclKind::TemplateTemplateParm => "template",
+                _ => "type",
+            };
+            let _ = write!(out, "{kind}-parameter-{}-{}", p.depth, p.index);
+            if p.pack {
+                out.push_str("[pack]");
+            }
+            return;
+        }
         if let Some(sink) = self.spans {
             return self.write_name_recorded(sink, d, out);
         }
@@ -1530,6 +1615,10 @@ impl<'a> AstNames<'a> {
                     self.write_value(ast.consts.ty(v), v, out);
                     return;
                 }
+                if self.subst_key_args {
+                    self.write_key_reference(e, out);
+                    return;
+                }
                 let extra = exprs.decl_ref_extra(e);
                 if self.expr_types.canonical {
                     // clang's `FailedBooleanConditionPrinterHelper`: a
@@ -2116,6 +2205,14 @@ impl<'a> AstNames<'a> {
             // clang's `ConceptReference::print`: the qualifier as written,
             // the concept's name and its converted arguments.
             ExprKind::ConceptSpecializationExpr if DeclId::from_raw(n.a()).is_some() => {
+                if self.subst_key_args {
+                    let concept = DeclId::new(n.a());
+                    self.write_key_name(concept, out);
+                    if let Some(args) = crate::ids::ArgListId::from_raw(n.b()) {
+                        write_arg_list_canonical(&ast.types, self, args, out);
+                    }
+                    return;
+                }
                 if let Some(&nns) = ast.templates.expr_nns.get(e) {
                     write_nns(&ast.types, self, nns, out);
                 }
@@ -2261,6 +2358,9 @@ impl AstNames<'_> {
             self.write_key_name(decl, out);
             return;
         }
+        if self.subst_key_args && self.write_subst_scoped_decl(decl, out) {
+            return;
+        }
         let n = self.ast.decls.get(decl);
         let tag = matches!(
             n.kind(),
@@ -2370,6 +2470,24 @@ impl TypeNames for AstNames<'_> {
 
     fn write_expr(&self, expr: ExprId, out: &mut String) {
         self.expr(expr, 0, out);
+    }
+
+    fn key_arguments(&self) -> bool {
+        self.subst_key_args
+    }
+
+    fn write_key_arg_expr(&self, expr: ExprId, out: &mut String) {
+        let node = self.ast.exprs.get(expr);
+        if node.kind() == ExprKind::DeclRefExpr
+            && self.ast.template_parm(self.ast.exprs.decl(expr)).is_some()
+        {
+            self.write_name(self.ast.exprs.decl(expr), out);
+            return;
+        }
+        out.push('(');
+        write_type(&self.ast.types, self, node.ty(), PrintOptions::CANONICAL, out);
+        out.push(')');
+        self.write_expr(expr, out);
     }
 
     fn write_value(&self, _ty: QualType, value: ConstValueId, out: &mut String) {

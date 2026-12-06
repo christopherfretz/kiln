@@ -10447,10 +10447,15 @@ key=alias:A@2:26<n::S>
 `-> (dependent)` for a `SUBST_DEPENDENT` row, ` unsatisfied` after a row
 of an `Unsatisfied` key and a trailing ` expanded` for `SUBST_EXPANDED`.
 Key headers print canonical arguments. Template parameters display
-their depth and index, non-type arguments display their canonical
-types, and an argument pack displays as `pack<...>...`. If names and
-positions still render identically, a numeric `~` suffix distinguishes
-the committed keys in commit order. Every key prints, after the entries,
+their depth and index, including references within an expression
+argument. Resolved names in expressions include their semantic scope.
+Non-type arguments display their canonical types, and an argument pack
+displays as `pack<...>...`. A lambda type carries its
+source position. Lambda and function-local types carry their semantic
+enclosing scope, including the arguments of enclosing template
+specializations. An instantiated friend template carries the class
+specialization that owns its declaration. The verifier checks that the
+printed headers of committed keys are unique. Every key prints, after the entries,
 in the `keys` block: one line
 `keys  key=<...> rows=<n> unaccounted=<k>[ foreign=<f>]` (with
 `unaccounted=?` when `unaccounted()` is `None`, `foreign=<f>` only when

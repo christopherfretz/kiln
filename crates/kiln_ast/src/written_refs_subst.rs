@@ -967,37 +967,21 @@ impl WrittenRefs {
             .collect()
     }
 
-    /// Precompute the same spelling for every reference to a committed key.
-    /// A suffix distinguishes otherwise identical spellings, for example
-    /// lambda instantiations originating at the same source position.
+    /// Precompute the same semantic spelling for every reference to a
+    /// committed key, in the key table's order.
     pub(super) fn subst_headers(
         &self,
         ast: &crate::Ast,
         names: &crate::diag_names::DiagNames<'_>,
         pos: &dyn Fn(Loc) -> String,
     ) -> Vec<String> {
-        let mut headers: Vec<_> = self
-            .subst_keys()
+        self.subst_keys()
             .map(|(_, key)| {
                 let mut header = String::new();
                 Self::write_key(key, ast, names, pos, &mut header);
                 header
             })
-            .collect();
-        let mut order: Vec<_> = (0..headers.len()).collect();
-        order.sort_unstable_by(|&i, &j| headers[i].cmp(&headers[j]).then(i.cmp(&j)));
-        let mut start = 0;
-        while start < order.len() {
-            let end =
-                start + order[start..].partition_point(|&i| headers[i] == headers[order[start]]);
-            if end - start > 1 {
-                for (n, &idx) in order[start..end].iter().enumerate() {
-                    let _ = write!(headers[idx], "~{}", n + 1);
-                }
-            }
-            start = end;
-        }
-        headers
+            .collect()
     }
 
     /// The dump's name of key `k` (§18.14.6): `<kind>:<template>@<pos>`
@@ -1029,6 +1013,7 @@ impl WrittenRefs {
             }
             _ => template,
         };
+        let names = names.for_key_arguments();
         let mut s = String::new();
         names.write_decl_name(shown, true, &mut s);
         if s.is_empty() {
@@ -1037,13 +1022,7 @@ impl WrittenRefs {
         out.push_str(&s);
         out.push('@');
         out.push_str(&pos(ast.decls.get(template).loc()));
-        crate::types::write_arg_list_scoped_of(
-            &ast.types,
-            &names.for_key_arguments(),
-            shown,
-            args,
-            out,
-        );
+        crate::types::write_arg_list_scoped_of(&ast.types, &names, shown, args, out);
         if let Some(p) = parameter {
             let i = ast.template_parm(p).map_or(0, |i| i.index);
             let _ = write!(out, "#{i}");

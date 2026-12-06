@@ -1474,6 +1474,128 @@ fn dependent_defaults_commit_only_when_their_lookups_settle() {
 }
 
 #[test]
+fn substitution_headers_distinguish_parameter_positions_inside_expressions() {
+    let source = "struct List { using type = int; };\n\
+        template<int N, class L, class R = typename L::type> struct S {};\n\
+        template<int N> using Shallow = S<N+1,List>;\n\
+        template<class T> struct Outer {\n\
+          template<int N> using Deep = S<N+1,List>;\n\
+        };\n";
+    for compat in [19, 22] {
+        with_keys_in_compat(source, compat, |ast, sm| {
+            let refs = &ast.written_refs;
+            let dump = refs.dump(ast, sm, None);
+            let headers: Vec<_> = dump
+                .lines()
+                .filter(|line| line.starts_with("keys  key=default:S@") && line.contains(" rows="))
+                .collect();
+            assert_eq!(headers.len(), 2);
+            for depth in [0, 1] {
+                assert!(
+                    headers.iter().any(|s| s.contains(&format!("value-parameter-{depth}-0 + 1")))
+                );
+            }
+            assert!(headers.iter().all(|s| !s.contains('~')));
+            assert!(refs.duplicate_subst_headers(ast, sm, None).is_empty());
+        });
+    }
+}
+
+#[test]
+fn substitution_headers_distinguish_resolved_names_inside_expressions() {
+    let source = "struct List { using type = int; };\n\
+        template<int N, class L, class R = typename L::type> struct S {};\n\
+        namespace a {\n\
+          constexpr int i = 1; template<int N> concept C = N == i;\n\
+          template<int N> using X = S<N+i,List>;\n\
+          template<int N> using Y = S<C<N>,List>;\n\
+        }\n\
+        namespace b {\n\
+          constexpr int i = 2; template<int N> concept C = N == i;\n\
+          template<int N> using X = S<N+i,List>;\n\
+          template<int N> using Y = S<C<N>,List>;\n\
+        }\n";
+    for compat in [19, 22] {
+        with_keys_in_compat(source, compat, |ast, sm| {
+            let refs = &ast.written_refs;
+            let dump = refs.dump(ast, sm, None);
+            for name in ["a::i, List>", "b::i, List>", "a::C<", "b::C<"] {
+                assert!(dump.lines().any(|s| s.starts_with("keys  key=default:S@")
+                    && s.contains(name)
+                    && s.contains(" rows=")));
+            }
+            assert!(refs.duplicate_subst_headers(ast, sm, None).is_empty());
+        });
+    }
+}
+
+#[test]
+fn substitution_headers_keep_instantiated_friend_context() {
+    let source = "struct A {}; struct B {};\n\
+        namespace n {\n\
+          template<class L, class Tag> struct Iter {\n\
+            L value;\n\
+            template<class R> friend bool compare(const Iter& l, const Iter<R, Tag>& r)\n\
+              requires requires { l.value == r.value; } { return l.value == r.value; }\n\
+          };\n\
+        }\n\
+        bool use(n::Iter<int,A> a, n::Iter<int,B> b) { return compare(a, a) && compare(b, b); }\n";
+    for compat in [19, 22] {
+        with_keys_in_compat(source, compat, |ast, sm| {
+            let refs = &ast.written_refs;
+            let dump = refs.dump(ast, sm, None);
+            for prefix in ["keys  key=sat:n::Iter<int, A>::", "keys  key=sat:n::Iter<int, B>::"] {
+                assert!(
+                    dump.lines().any(|s| s.starts_with(prefix)
+                        && s.contains("::compare@")
+                        && s.contains("<int> rows=")),
+                    "{dump}"
+                );
+            }
+            assert!(refs.duplicate_subst_headers(ast, sm, None).is_empty());
+        });
+    }
+}
+
+#[test]
+fn substitution_headers_keep_local_type_specialization_context() {
+    let source = "template<class T> struct LValue;\n\
+        template<class T> struct LValue<T&> {};\n\
+        template<class T> void use() {\n\
+          auto closure = [] {};\n\
+          LValue<decltype((closure))> lambda;\n\
+          struct Local {};\n\
+          LValue<Local&> local;\n\
+        }\n";
+    let int = "template void use<int>();\n";
+    let long = "template void use<long>();\n";
+    for compat in [19, 22] {
+        let headers = |first, second| {
+            let mut headers = Vec::new();
+            with_keys_in_compat(&format!("{source}{first}{second}"), compat, |ast, sm| {
+                let refs = &ast.written_refs;
+                let dump = refs.dump(ast, sm, None);
+                headers = dump
+                    .lines()
+                    .filter(|line| line.starts_with("keys  key=partial:LValue@"))
+                    .filter_map(|line| line.split_once(" rows=").map(|(head, _)| head.to_owned()))
+                    .collect();
+                assert!(refs.duplicate_subst_headers(ast, sm, None).is_empty());
+            });
+            headers.sort_unstable();
+            assert_eq!(headers.len(), 4);
+            for ty in ["int", "long"] {
+                assert!(headers.iter().any(|s| s.contains(&format!("use<{ty}>()::(lambda"))));
+                assert!(headers.iter().any(|s| s.contains(&format!("use<{ty}>()::Local"))));
+            }
+            assert!(headers.iter().all(|s| !s.contains('~')));
+            headers
+        };
+        assert_eq!(headers(int, long), headers(long, int));
+    }
+}
+
+#[test]
 fn a_default_omits_edges_for_accounted_dependent_children() {
     use kiln_ast::written_refs::{SpecUnkeyedKind, SubstKind};
 

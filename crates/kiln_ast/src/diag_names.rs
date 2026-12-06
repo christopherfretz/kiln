@@ -76,6 +76,19 @@ impl<'s> DiagNames<'s> {
         Self { key_arguments: true, ..self }
     }
 
+    fn key_expression_names(&self) -> crate::dump::AstNames<'s> {
+        let names = match self.sources {
+            Some(sm) => crate::dump::AstNames::with_sources(self.ast, sm),
+            None => crate::dump::AstNames::new(self.ast),
+        };
+        crate::dump::AstNames {
+            basename_locations: self.basename_locations,
+            exact_floats: self.exact_floats,
+            subst_key_args: true,
+            ..names
+        }
+    }
+
     /// `q` as clang formats a type diagnostic argument
     /// (`ConvertTypeToDiagnosticString` with no modifier and no other
     /// arguments): `'T'`, or `'T' (aka 'U')` when the desugared spelling
@@ -557,6 +570,9 @@ impl TypeNames for DiagNames<'_> {
     }
 
     fn write_decl_name(&self, decl: DeclId, scoped: bool, out: &mut String) {
+        if self.key_arguments && self.key_expression_names().write_subst_scoped_decl(decl, out) {
+            return;
+        }
         let k = self.ast.decls.get(decl).kind();
         let anon_record = !scoped
             && self
@@ -596,31 +612,14 @@ impl TypeNames for DiagNames<'_> {
     }
 
     fn write_key_arg_expr(&self, expr: ExprId, out: &mut String) {
-        use std::fmt::Write as _;
-
-        let node = self.ast.exprs.get(expr);
-        out.push('(');
-        crate::types::write_type(
-            &self.ast.types,
-            self,
-            node.ty(),
-            crate::types::PrintOptions::CANONICAL,
-            out,
-        );
-        out.push(')');
-        if node.kind() == ExprKind::DeclRefExpr
-            && let Some(p) = self.ast.template_parm(self.ast.exprs.decl(expr))
-        {
-            let _ = write!(out, "value-parameter-{}-{}", p.depth, p.index);
-            if p.pack {
-                out.push_str("...");
-            }
-        } else {
-            self.write_expr(expr, out);
-        }
+        self.key_expression_names().write_key_arg_expr(expr, out);
     }
 
     fn write_expr(&self, expr: ExprId, out: &mut String) {
+        if self.key_arguments {
+            self.key_expression_names().write_expr(expr, out);
+            return;
+        }
         if self.ast.templates.pack_index_origin.contains(expr) {
             TypeNames::write_expr(self.ast, expr, out);
             return;

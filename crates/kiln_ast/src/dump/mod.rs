@@ -435,6 +435,7 @@ impl<'a, W: io::Write> Dumper<'a, W> {
                 path_prefix_map: &[],
                 local_scopes: false,
                 key: false,
+                subst_key_args: false,
                 spans: None,
                 plain_ast: false,
                 exact_floats: false,
