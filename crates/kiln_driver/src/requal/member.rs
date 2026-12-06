@@ -1,10 +1,12 @@
 //! Exact namespace respelling of a kept out-of-line member definition.
 
+use kiln_ast::DeclId;
 use kiln_ast::decl::DeclKind;
+use kiln_ast::decl_extents::DeclExtent;
 use kiln_ast::lookup::LookupKind;
 use kiln_ast::names::DeclName;
 use kiln_ast::ns_lookup::NsRef;
-use kiln_ast::written_refs::{RefRole, WrittenRefId};
+use kiln_ast::written_refs::{RefRole, WrittenRef, WrittenRefId};
 use kiln_lex::{Punct, TokKind, Token};
 use kiln_source::macro_history::MacroState;
 use kiln_source::symbol::Symbol;
@@ -59,90 +61,154 @@ pub fn respell_member_declarator_admissible(
     target: NsRef,
     form: MemberDeclaratorForm,
 ) -> Result<MemberDeclaratorEdit, RequalReason> {
-    use RequalReason as R;
-    let ast = session.ast;
-    let refs = &ast.written_refs;
-    let row = refs.slice(id.index()..id.index() + 1).first().ok_or(R::NoNameToken)?;
-    let member = refs.declared(id).ok_or(R::DeclaratorId)?;
-    let member_decl = ast.decls.get(member);
-    if member_decl.kind() == DeclKind::Friend {
-        return Err(R::FriendMemberDeclarator);
-    }
-    if !matches!(row.role, RefRole::Redecl | RefRole::SpecTarget) {
-        return Err(R::DeclarativeRow);
-    }
-    let owner = member_decl.ctx().ok_or(R::DeclaratorId)?;
-    if !is_member_declarator_kind(member_decl.kind()) || ast.decls.record(owner).is_none() {
-        return Err(R::DeclaratorId);
-    }
-    let class = member_declarator_class(session, id, row)?.ok_or(R::DeclaratorId)?;
-    let extent = ast.decl_extent(member).ok_or(R::NoEvidence)?;
-    if !extent.qual.is_valid() {
-        return Err(R::DeclaratorId);
-    }
-    let declarator_id = extent.qualified_name();
-    if form == MemberDeclaratorForm::Unrooted {
-        let namespace_prefix = respell_admissible(session, id, replaced, target, false)?;
-        return Ok(MemberDeclaratorEdit { namespace_prefix, declarator_id, trailing_return: None });
+    let declarator = MemberDeclarator::new(session, id)?;
+    declarator.edit(
+        session,
+        form,
+        || {
+            if form == MemberDeclaratorForm::Unrooted {
+                return respell_admissible(session, id, replaced, target, false);
+            }
+            check_namespace_spelling_impl(
+                session,
+                declarator.class,
+                replaced,
+                target,
+                true,
+                NamespaceSpelling::Member {
+                    member: (!session.cf.is_empty()).then_some(declarator.member),
+                    boundary: false,
+                },
+            )
+        },
+        |at| {
+            let owner_namespace = check_member_class_placement(
+                session,
+                declarator.owner,
+                declarator.extent.qual,
+                false,
+            )?;
+            check_return_type(session, declarator.extent, at, |lexical, name, expected| {
+                let edited = session.edited_lookup()?;
+                let after = edited
+                    .lookup_reentered_member_type(
+                        at,
+                        lexical,
+                        declarator.member,
+                        owner_namespace,
+                        name,
+                    )
+                    .map_err(|_| RequalReason::TrailingReturnLookup)?;
+                if found_set(session.ast, edited, LookupKind::Ordinary, &after).as_deref()
+                    != Some(expected)
+                {
+                    return Err(RequalReason::TrailingReturnLookup);
+                }
+                Ok(())
+            })
+        },
+    )
+}
+
+pub(super) struct MemberDeclarator<'a> {
+    pub(super) member: DeclId,
+    pub(super) owner: DeclId,
+    pub(super) class: WrittenRefId,
+    pub(super) row: &'a WrittenRef,
+    pub(super) extent: DeclExtent,
+}
+
+impl<'a> MemberDeclarator<'a> {
+    pub(super) fn new(
+        session: &RequalSession<'a, '_>,
+        id: WrittenRefId,
+    ) -> Result<Self, RequalReason> {
+        use RequalReason as R;
+        let ast = session.ast;
+        let refs = &ast.written_refs;
+        let row = refs.slice(id.index()..id.index() + 1).first().ok_or(R::NoNameToken)?;
+        let member = refs.declared(id).ok_or(R::DeclaratorId)?;
+        let member_decl = ast.decls.get(member);
+        if member_decl.kind() == DeclKind::Friend {
+            return Err(R::FriendMemberDeclarator);
+        }
+        if !matches!(row.role, RefRole::Redecl | RefRole::SpecTarget) {
+            return Err(R::DeclarativeRow);
+        }
+        let owner = member_decl.ctx().ok_or(R::DeclaratorId)?;
+        if !is_member_declarator_kind(member_decl.kind()) || ast.decls.record(owner).is_none() {
+            return Err(R::DeclaratorId);
+        }
+        let class = member_declarator_class(session, id, row)?.ok_or(R::DeclaratorId)?;
+        let extent = *ast.decl_extent(member).ok_or(R::NoEvidence)?;
+        if !extent.qual.is_valid() {
+            return Err(R::DeclaratorId);
+        }
+        Ok(Self { member, owner, class, row, extent })
     }
 
-    let static_data = member_decl.kind() == DeclKind::Var;
-    if !(static_data || member_decl.kind() == DeclKind::CXXMethod)
-        || extent.own.lo != extent.qual
-        || extent.name.lo != row.range.lo
-        || member_decl.name().as_ident().is_none()
-    {
-        return Err(R::UnsupportedForm);
-    }
-    let suffix = if static_data {
-        if form == MemberDeclaratorForm::TrailingReturn {
-            return Err(R::TrailingReturnForm);
+    pub(super) fn edit(
+        &self,
+        session: &RequalSession<'_, '_>,
+        form: MemberDeclaratorForm,
+        namespace: impl FnOnce() -> Result<Vec<Symbol>, RequalReason>,
+        returning: impl FnOnce(Loc) -> Result<Span, RequalReason>,
+    ) -> Result<MemberDeclaratorEdit, RequalReason> {
+        use RequalReason as R;
+        let extent = self.extent;
+        let declarator_id = extent.qualified_name();
+        if form == MemberDeclaratorForm::Unrooted {
+            return Ok(MemberDeclaratorEdit {
+                namespace_prefix: namespace()?,
+                declarator_id,
+                trailing_return: None,
+            });
         }
-        Vec::new()
-    } else {
-        if !extent.body.is_valid() {
+
+        let member_decl = session.ast.decls.get(self.member);
+        let static_data = member_decl.kind() == DeclKind::Var;
+        if !(static_data || member_decl.kind() == DeclKind::CXXMethod)
+            || extent.own.lo != extent.qual
+            || extent.name.lo != self.row.range.lo
+            || member_decl.name().as_ident().is_none()
+        {
             return Err(R::UnsupportedForm);
         }
-        let tokens =
-            lex_written_name(session, Span::new(declarator_id.hi, extent.body.lo), extent.body.lo)?;
-        if tokens.first().is_none_or(|t| t.kind != TokKind::Punct(Punct::LParen)) {
-            return Err(R::UnsupportedForm);
+        let suffix = if static_data {
+            if form == MemberDeclaratorForm::TrailingReturn {
+                return Err(R::TrailingReturnForm);
+            }
+            Vec::new()
+        } else {
+            if !extent.body.is_valid() {
+                return Err(R::UnsupportedForm);
+            }
+            let tokens = lex_written_name(
+                session,
+                Span::new(declarator_id.hi, extent.body.lo),
+                extent.body.lo,
+            )?;
+            if tokens.first().is_none_or(|t| t.kind != TokKind::Punct(Punct::LParen)) {
+                return Err(R::UnsupportedForm);
+            }
+            tokens
+        };
+        let namespace_prefix = namespace()?;
+        let mut trailing_return = None;
+        if form == MemberDeclaratorForm::ParenthesizedRooted {
+            let (_, previous) = written_token_neighbors(session, declarator_id.lo)?;
+            let previous = previous.ok_or(R::NoEvidence)?;
+            if let TokKind::Identifier(word) = previous.kind {
+                // The inserted parenthesis may start a function-like
+                // macro invocation on the preceding token.
+                check_macro(session, word, previous.span.lo)?;
+            }
+        } else {
+            let at = trailing_return_site(session, &suffix)?;
+            trailing_return = Some((returning(at)?, at));
         }
-        tokens
-    };
-    let namespace_prefix = check_namespace_spelling_impl(
-        session,
-        class,
-        replaced,
-        target,
-        true,
-        NamespaceSpelling::Member {
-            member: (!session.cf.is_empty()).then_some(member),
-            boundary: false,
-        },
-    )?;
-    let mut trailing_return = None;
-    if form == MemberDeclaratorForm::ParenthesizedRooted {
-        let (_, previous) = written_token_neighbors(session, declarator_id.lo)?;
-        let previous = previous.ok_or(R::NoEvidence)?;
-        if let TokKind::Identifier(word) = previous.kind {
-            // The inserted parenthesis may start a function-like macro
-            // invocation on the preceding token.
-            check_macro(session, word, previous.span.lo)?;
-        }
-    } else {
-        let at = trailing_return_site(session, &suffix)?;
-        let owner_namespace =
-            check_member_class_placement(session, owner, declarator_id.lo, false)?;
-        let prefix = lex_written_name(
-            session,
-            Span::new(extent.full.lo, declarator_id.lo),
-            declarator_id.lo,
-        )?;
-        let returning = check_return_type(session, member, owner_namespace, &prefix, at)?;
-        trailing_return = Some((returning, at));
+        Ok(MemberDeclaratorEdit { namespace_prefix, declarator_id, trailing_return })
     }
-    Ok(MemberDeclaratorEdit { namespace_prefix, declarator_id, trailing_return })
 }
 
 fn check_macro(session: &RequalSession<'_, '_>, name: Symbol, at: Loc) -> Result<(), RequalReason> {
@@ -199,16 +265,16 @@ fn after_parens(tokens: &[Token]) -> Option<&[Token]> {
     Some(&tokens[close + 1..])
 }
 
-fn check_return_type(
+pub(super) fn check_return_type(
     session: &RequalSession<'_, '_>,
-    member: kiln_ast::DeclId,
-    owner_namespace: NsRef,
-    tokens: &[Token],
+    extent: DeclExtent,
     at: Loc,
+    reentered: impl FnOnce(DeclId, DeclName, &[(DeclId, DeclId)]) -> Result<(), RequalReason>,
 ) -> Result<Span, RequalReason> {
     use RequalReason as R;
     let ast = session.ast;
-    let words = return_words(session, tokens)?;
+    let tokens = lex_written_name(session, Span::new(extent.full.lo, extent.qual), extent.qual)?;
+    let words = return_words(session, &tokens)?;
     let start = words.first().ok_or(R::TrailingReturnForm)?.1.lo;
     let end = words.last().ok_or(R::TrailingReturnForm)?.1.hi;
     check_macro(session, ast.symbols().intern("auto"), start)?;
@@ -230,7 +296,6 @@ fn check_return_type(
         }
         let lexical = lexical_opening(session, start)?;
         let original = session.original_lookup()?;
-        let edited = session.edited_lookup()?;
         let kind = LookupKind::Ordinary;
         let before = original
             .lookup(start, lexical, &[], false, name, kind)
@@ -246,12 +311,7 @@ fn check_return_type(
         let expected = found_set(ast, original, kind, &before.found)
             .filter(|found| found.len() == 1 && found[0].0 == ast.first(ast.strip_shadow(entity)))
             .ok_or(R::TrailingReturnLookup)?;
-        let after = edited
-            .lookup_reentered_member_type(at, lexical, member, owner_namespace, name)
-            .map_err(|_| R::TrailingReturnLookup)?;
-        if found_set(ast, edited, kind, &after).as_ref() != Some(&expected) {
-            return Err(R::TrailingReturnLookup);
-        }
+        reentered(lexical, name, &expected)?;
     }
     Ok(Span::new(start, end))
 }
