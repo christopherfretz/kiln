@@ -3294,7 +3294,7 @@ fn conversion_declarator_respelling_preserves_the_written_class_and_type() {
         let edited = RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &cf);
         assert_eq!(
             respell_admissible(&edited, terminal, 2, owner, true),
-            Err(RequalReason::NoEvidence)
+            Err(RequalReason::ConversionTypeLookup)
         );
         src.replace("outer::detail::T::operator", "::outer::provider::detail::T::operator")
     });

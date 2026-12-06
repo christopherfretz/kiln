@@ -2712,7 +2712,7 @@ retains every token of the operator-function-id. For a conversion
 redeclaration, the query can replace only the namespace components before
 the class. It proves that the retained class name still denotes the same
 class and keeps its member lookup and conversion-type-id. A conversion
-with an edited namespace view gives `NoEvidence` because the view may
+with an edited namespace view gives `ConversionTypeLookup` because the view may
 change lookup inside the retained type-id (WP-4645).
 
 For a kept out-of-line member definition whose enclosing class moves,
@@ -2738,10 +2738,11 @@ after re-entering the class and its namespace. A class member, parameter,
 or destination-namespace name can change that binding.
 The caller writes the leading `::` for the rooted forms.
 
-The exact class lookup can accommodate the queried declaration of a
-specialized member when its class comes from the moved primary. A kept
-class redeclaration or other explicit specialization still blocks the
-class move. Member friend declarations require separate evidence.
+The exact class lookup treats an owner's explicit member specializations
+as separately editable when the class comes from the moved primary.
+A kept class redeclaration, class specialization, or explicit instantiation
+still blocks the class move. Member friend declarations require separate
+evidence.
 The caller checks other names in the retained signature and body
 independently (WP-4671).
 

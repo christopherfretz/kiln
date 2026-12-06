@@ -148,7 +148,10 @@ impl<'a, 'c> RequalSession<'a, 'c> {
                 Ok(lookup)
             })
             .as_ref()
-            .map_err(|_| RequalReason::NoEvidence)
+            .map_err(|error| match error {
+                NsViewError::InlineNamespaceCollision(_) => RequalReason::QualifierUnstable,
+                _ => RequalReason::NoEvidence,
+            })
     }
 
     fn original_lookup(&self) -> Result<&NamespaceLookupAt<'a, 'static>, RequalReason> {
@@ -250,6 +253,8 @@ pub enum RequalReason {
     KeptClassRedeclaration,
     /// The class move lacks exact evidence for a member specialization.
     MemberSpecialization,
+    /// The class move cannot certify lookup within a conversion type-id.
+    ConversionTypeLookup,
     /// Use the replacement query to certify a declarative reference.
     DeclarativeRow,
     /// The spelling resolves a different name or yields a different found set.
@@ -896,7 +901,7 @@ fn check_conversion_spelling(
     // An edited namespace could change a name inside the retained type-id.
     // The class lookup alone proves stability only with the original namespace view.
     if !session.cf.is_empty() {
-        return Err(R::NoEvidence);
+        return Err(R::ConversionTypeLookup);
     }
     let ast = session.ast;
     let refs = &ast.written_refs;

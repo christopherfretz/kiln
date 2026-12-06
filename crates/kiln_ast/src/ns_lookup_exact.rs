@@ -105,7 +105,7 @@ pub(crate) struct ExactSite {
     at: Loc,
     written: Loc,
     moved: Option<DeclId>,
-    pub(super) member_declarator: Option<(DeclId, DeclId)>,
+    pub(super) member_owner: Option<DeclId>,
 }
 
 pub(super) struct ExactPositions<'a> {
@@ -451,8 +451,8 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
     /// Replays the first class qualifier of a written out-of-line member
     /// declarator while that class is being moved. The lookup checks
     /// partial redeclaration moves and destination conflicts while allowing
-    /// the caller to edit this owner's out-of-line declarator. A member
-    /// specialization exempts only its exact written declaration.
+    /// separate edits to this owner's out-of-line declarators, including
+    /// explicit member specializations.
     ///
     /// # Errors
     /// The declarator or its enclosing class is unavailable at this site,
@@ -497,7 +497,7 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
             qualifier,
             rooted,
             (name, LookupKind::Nested),
-            Some((ast.first(owner.unwrap_or(outer)), member)),
+            Some(ast.first(owner.unwrap_or(outer))),
         )
     }
 
@@ -508,12 +508,12 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         qualifier: &[Symbol],
         rooted: bool,
         (name, kind): (DeclName, LookupKind),
-        member_declarator: Option<(DeclId, DeclId)>,
+        member_owner: Option<DeclId>,
     ) -> Result<Option<PositionedLookup>, NsViewError> {
         let view = &self.view;
         view.take_fail();
         let (scope, mut lookup_at) = self.edit_scope(at, enclosing)?;
-        lookup_at.member_declarator = member_declarator;
+        lookup_at.member_owner = member_owner;
         let limit = LookupLimit::Site(lookup_at);
         let mut current = rooted.then_some(NsRef::Real(view.ast.tu));
         for &part in qualifier {
@@ -754,7 +754,7 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
             let paste = exact.placement(moved).ok_or(NsViewError::Unanswerable(moved))?;
             return Ok((
                 *scope,
-                ExactSite { at: paste, written: at, moved: Some(moved), member_declarator: None },
+                ExactSite { at: paste, written: at, moved: Some(moved), member_owner: None },
             ));
         }
         let anchor = view.anchor(enclosing);
@@ -769,7 +769,7 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
                             at: paste,
                             written: at,
                             moved: Some(anchor),
-                            member_declarator: None,
+                            member_owner: None,
                         },
                     )
                 })
@@ -777,7 +777,7 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         }
         Ok((
             NsRef::Real(view.ast.enclosing_namespace_by_ctx(enclosing)),
-            ExactSite { at, written: at, moved: None, member_declarator: None },
+            ExactSite { at, written: at, moved: None, member_owner: None },
         ))
     }
 

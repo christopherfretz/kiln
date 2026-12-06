@@ -1,6 +1,7 @@
 //! Apply certified edits before checking the resulting declarations with Clang.
 
 use super::*;
+use std::fmt::Write;
 use std::ops::Range;
 use std::process::Command;
 
@@ -274,46 +275,78 @@ fn moved_member_declarator_edits_compile_and_keep_their_members() {
     }
 }
 
+const SPECIALIZED_CLASS: &str = "template<class T> struct X { static int get(); static int h(); template<class U> static int choose(U); };";
+
 #[test]
-fn a_moved_class_templates_explicit_member_specialization_keeps_its_definition() {
-    let class = "template<class T> struct X { static int get(); };";
-    let src = format!(
-        "using Result = int;\n\
-         namespace legacy {{ {class} }}\n\
-         namespace mason {{ }}\n\
-         using namespace legacy;\n\
-         template<> Result X<int>::get() {{ return 37; }}\n"
-    );
+fn a_moved_class_template_can_requalify_each_member_independently() {
+    let members = [
+        ("X<T>::h", "h", "() { return 11; }", "template<class T>", RefRole::Redecl),
+        ("X<int>::get", "get", "() { return 37; }", "template<>", RefRole::Redecl),
+        ("X<char>::get", "get", "() { return 41; }", "template<>", RefRole::Redecl),
+        (
+            "X<int>::choose<long>",
+            "choose<long>",
+            "(long) { return 43; }",
+            "template<> template<>",
+            RefRole::SpecTarget,
+        ),
+    ];
+    let expected = [
+        "mason::X<int>::h() == 11",
+        "mason::X<int>::get() == 37",
+        "mason::X<char>::get() == 41",
+        "mason::X<int>::choose(0L) == 43",
+    ];
     let scratch = Scratch::new();
-    let path = scratch.write("explicit-member.cpp", &src);
-    for compat in [19, 22] {
-        let rewrites = parse_at_compat(&path, &src, compat, |fe, _, _| {
-            with_moved_class(fe, &src, false, |session, target| {
-                let id = row(fe, src.find("::get()").unwrap() + "::".len(), RefRole::Redecl);
-                let ordinary = respell_admissible(session, id, 0, target, false).unwrap();
-                assert_eq!(spell(fe.ast, &ordinary, false), "mason::");
-                [Unrooted, ParenthesizedRooted, TrailingReturn].map(|form| {
-                    let edit = respell_member_declarator_admissible(session, id, 0, target, form)
-                        .unwrap_or_else(|reason| panic!("c{compat} {form:?}: {reason:?}"));
-                    let edits = spelling_edits(fe, &src, &edit, form, "X<int>::get");
-                    let rewritten = apply_edits(&src, edits);
-                    (form, move_class_text(&rewritten, class))
+    for count in 2..=members.len() {
+        let mut src = format!(
+            "using Result = int;\nnamespace legacy {{ {SPECIALIZED_CLASS} }}\n\
+             namespace mason {{ }}\nusing namespace legacy;\n"
+        );
+        for (id, _, suffix, head, _) in &members[..count] {
+            writeln!(src, "{head} Result {id}{suffix}").unwrap();
+        }
+        let path = scratch.write("specialized-members.cpp", &src);
+        for compat in [19, 22] {
+            let rewrites = parse_at_compat(&path, &src, compat, |fe, _, _| {
+                with_moved_class(fe, &src, false, |session, target| {
+                    [Unrooted, ParenthesizedRooted, TrailingReturn].map(|form| {
+                        let mut edits = Vec::new();
+                        for (written, name, _, _, role) in &members[..count] {
+                            let at = src.find(written).unwrap() + written.len() - name.len();
+                            let id = row(fe, at, *role);
+                            let ordinary = respell_admissible(session, id, 0, target, false)
+                                .unwrap_or_else(|reason| panic!("c{compat} {written}: {reason:?}"));
+                            assert_eq!(spell(fe.ast, &ordinary, false), "mason::");
+                            let edit =
+                                respell_member_declarator_admissible(session, id, 0, target, form)
+                                    .unwrap_or_else(|reason| {
+                                        panic!("c{compat} {written} {form:?}: {reason:?}")
+                                    });
+                            edits.extend(spelling_edits(fe, &src, &edit, form, written));
+                        }
+                        (form, move_class_text(&apply_edits(&src, edits), SPECIALIZED_CLASS))
+                    })
                 })
-            })
-        });
-        for (form, rewritten) in rewrites {
-            let program = format!(
-                "{rewritten}\n\
-                 namespace legacy {{ template<class> struct X {{ static int get() {{ return -37; }} }}; }}\n\
-                 int main() {{ return !(mason::X<int>::get() == 37 && legacy::X<int>::get() == -37); }}"
-            );
-            clang_compile_and_check(
-                &scratch,
-                &format!("explicit-{form:?}"),
-                &program,
-                compat,
-                None,
-            );
+            });
+            for (form, rewritten) in rewrites {
+                let checks = expected[..count].join(" && ");
+                let program = format!(
+                    "{rewritten}\n\
+                     namespace legacy {{ template<class> struct X {{\
+                         static int h() {{ return -11; }} static int get() {{ return -37; }}\
+                         template<class U> static int choose(U) {{ return -43; }} }}; }}\n\
+                     int main() {{ return !({checks} && legacy::X<int>::h() == -11\
+                         && legacy::X<int>::get() == -37 && legacy::X<int>::choose(0L) == -43); }}"
+                );
+                clang_compile_and_check(
+                    &scratch,
+                    &format!("specialized-{count}-{form:?}"),
+                    &program,
+                    compat,
+                    None,
+                );
+            }
         }
     }
 }
@@ -404,28 +437,92 @@ fn moved_declarators_report_why_their_class_qualifiers_cannot_be_rewritten() {
 }
 
 #[test]
-fn a_second_kept_explicit_member_specialization_requires_its_own_edit() {
-    let src = "namespace legacy { template<class T> struct X { static int get(); }; }\n\
+fn kept_explicit_member_instantiation_blocks_independent_declarator_edits() {
+    let src = "namespace legacy { template<class T> struct X { static int get(); static int h(); }; }\n\
                namespace mason { }\n\
                using namespace legacy;\n\
-               template<> int X<int>::get() { return 37; }\n\
-               template<> int X<char>::get() { return 41; }\n";
+               template<class T> int X<T>::get() { return 37; }\n\
+               template<class T> int X<T>::h() { return 11; }\n\
+               template int X<int>::get();\n";
     parse_member_declarators(src, |fe| {
         with_moved_class(fe, src, false, |session, target| {
-            for (offset, _) in src.match_indices("::get()") {
-                let id = row(fe, offset + "::".len(), RefRole::Redecl);
-                assert_eq!(
-                    respell_admissible(session, id, 0, target, false),
-                    Err(RequalReason::MemberSpecialization),
+            let id = row(fe, src.find("::h()").unwrap() + "::".len(), RefRole::Redecl);
+            assert!(respell_admissible(session, id, 0, target, false).is_err());
+            for form in [Unrooted, ParenthesizedRooted, TrailingReturn] {
+                assert!(
+                    respell_member_declarator_admissible(session, id, 0, target, form).is_err(),
+                    "{form:?}",
                 );
-                for form in [Unrooted, ParenthesizedRooted, TrailingReturn] {
-                    assert_eq!(
-                        respell_member_declarator_admissible(session, id, 0, target, form),
-                        Err(RequalReason::MemberSpecialization),
-                        "{form:?}",
-                    );
-                }
             }
         });
     });
+}
+
+#[test]
+fn member_conversion_to_a_named_type_reports_lookup_refusal() {
+    let src = "struct Y {};\nnamespace legacy { struct X { operator Y() const; }; }\n\
+               namespace mason { }\nusing namespace legacy;\nX::operator Y() const { return {}; }\n";
+    parse_member_declarators(src, |fe| {
+        with_moved_class(fe, src, false, |session, target| {
+            let id = row(fe, src.rfind("operator Y").unwrap(), RefRole::Redecl);
+            assert_eq!(
+                respell_admissible(session, id, 0, target, false),
+                Err(RequalReason::ConversionTypeLookup),
+            );
+            assert_eq!(
+                respell_member_declarator_admissible(session, id, 0, target, Unrooted),
+                Err(RequalReason::ConversionTypeLookup),
+            );
+        });
+    });
+}
+
+#[test]
+fn synthetic_destination_overlapping_an_inline_namespace_reports_conflict() {
+    let src = "namespace legacy { struct X { static int get(); }; }\n\
+               inline namespace side { namespace mason {} }\n\
+               using namespace legacy;\nint X::get() { return 7; }\n";
+    let scratch = Scratch::new();
+    let path = scratch.write("inline-destination.cpp", src);
+    for compat in [19, 22] {
+        parse_at_compat(&path, src, compat, |fe, _, _| {
+            let ast = fe.ast;
+            let legacy = ns(ast, &["legacy"]);
+            let class = lookup(ast, legacy, "X");
+            let target = NsRef::New(0);
+            let new_ns = [NewNs {
+                parent: NsRef::Real(ast.tu),
+                name: ast.symbols().intern("mason"),
+                inline: false,
+            }];
+            let cf = NsCounterfactual {
+                new_ns: &new_ns,
+                remove: &[(NsRef::Real(legacy), class)],
+                add: &[(target, class)],
+                ..NsCounterfactual::NONE
+            };
+            let session = RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &cf);
+            let id = row(fe, src.rfind("::get").unwrap() + "::".len(), RefRole::Redecl);
+            assert_eq!(
+                respell_admissible(&session, id, 0, target, true),
+                Err(RequalReason::QualifierUnstable),
+            );
+            for form in [ParenthesizedRooted, TrailingReturn] {
+                assert_eq!(
+                    respell_member_declarator_admissible(&session, id, 0, target, form),
+                    Err(RequalReason::QualifierUnstable),
+                );
+            }
+        });
+        let proposed = "namespace mason { struct X { static int get(); }; }\n\
+                        inline namespace side { namespace mason {} }\n\
+                        int (::mason::X::get)() { return 7; }";
+        clang_compile_and_check(
+            &scratch,
+            "inline-destination-conflict",
+            proposed,
+            compat,
+            Some("reference to 'mason' is ambiguous"),
+        );
+    }
 }
