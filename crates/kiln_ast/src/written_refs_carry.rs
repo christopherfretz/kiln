@@ -37,14 +37,15 @@ use kiln_source::fx::{FxHashMap, FxHashSet};
 
 use super::search::SearchTable;
 use super::{
-    AdlSet, AdlSetId, CauseIndices, DeclGroupRec, FoundDecl, FoundKey, FoundSetId, FoundSetRec,
-    OperSearch, OperSearchId, OuterBoundEntry, PatternNode, QualLink, QualPath, QualStep,
-    REF_DEPENDENT, REF_DEPENDENT_TYPE_MEMBER, REF_EXTRA_MASK, REF_GROUP, REF_WOULD_BE_DEPENDENT,
-    ROUTES_AMBIGUOUS, ROUTES_COMPLETE, RefExtra, RefLead, RefRole, RefUdirPath, RegionSpan,
-    RootSlot, RootTag, Route, RouteKind, RouteSetId, RouteSetKey, RouteSetRec, SPEC_DEAD, SpecMiss,
-    SpecRef, SpecRefId, SubstDelegation, SubstKey, SubstKeyId, SubstKind, SubstOutcome, SubstRef,
-    SubstTable, TOKEN_LESS_DEAD, TokenLessCause, TokenLessKey, TokenLessSelection, UdirChainId,
-    UdirChainRec, UdirPath, Unrecorded, WrittenRef, WrittenRefId, WrittenRefs,
+    AdlSet, AdlSetId, CauseIndices, DeclGroupRec, DeductionExtra, FailReason, FoundDecl, FoundKey,
+    FoundSetId, FoundSetRec, OperSearch, OperSearchId, OuterBoundEntry, PatternNode, QualLink,
+    QualPath, QualStep, REF_DEPENDENT, REF_DEPENDENT_TYPE_MEMBER, REF_EXTRA_MASK, REF_GROUP,
+    REF_WOULD_BE_DEPENDENT, ROUTES_AMBIGUOUS, ROUTES_COMPLETE, RefExtra, RefLead, RefRole,
+    RefUdirPath, RegionSpan, RootSlot, RootTag, Route, RouteKind, RouteSetId, RouteSetKey,
+    RouteSetRec, SPEC_DEAD, SpecMiss, SpecRef, SpecRefId, SubstDelegation, SubstFail, SubstKey,
+    SubstKeyId, SubstKind, SubstOutcome, SubstRef, SubstTable, TOKEN_LESS_DEAD, TokenLessCause,
+    TokenLessKey, TokenLessSelection, UdirChainId, UdirChainRec, UdirPath, Unrecorded, WrittenRef,
+    WrittenRefId, WrittenRefs,
 };
 use crate::Ast;
 use crate::decl::DeclKind;
