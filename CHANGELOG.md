@@ -66,6 +66,15 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   (`IMAGE_VERSION` 170), with zero overhead when written references are
   disabled.
 
+### Fixed (WP-4706)
+
+- Let template parameters of an out-of-line namespace-qualified template
+  definition hide members of the re-entered namespace(s) and their
+  using-directives (`[temp.local]/7-8`), covering function templates,
+  class-template members, nested namespaces, variable templates, and
+  non-type and template template parameters while preserving class-member
+  hiding of enclosing class-template parameters inside class scope.
+
 ### Fixed (WP-4655)
 
 - Resolve block-scope using-directives in out-of-line definitions using

@@ -864,6 +864,54 @@ impl Sema<'_, '_> {
         })
     }
 
+    /// A template parameter named `name` in a template parameter scope
+    /// immediately outside re-entered namespace scope `i` ([temp.local]/7-8,
+    /// [basic.lookup.unqual]): in an out-of-line definition of a namespace
+    /// member template (or a member of a class template defined outside its
+    /// namespace), the declaration's template parameter scopes lie below the
+    /// re-entered namespace scope(s) on the scope stack, yet those template
+    /// parameters hide members of the re-entered namespaces.
+    ///
+    /// Stops at any non-namespace scope between `i` and the template
+    /// parameter scopes (such as an enclosing class or block scope of a
+    /// qualified friend declaration), so unrelated outer template parameters
+    /// do not hide members of the qualified namespace. `checked` remembers
+    /// the last template parameter scope index already searched for an inner
+    /// namespace in the same contiguous chain so nested namespaces (`a::b::g`)
+    /// scan the template heads at most once per lookup walk.
+    fn template_param_outside_namespace(
+        &self,
+        i: usize,
+        tparams: &[usize],
+        checked: &mut usize,
+        name: Symbol,
+        kind: LookupKind,
+    ) -> Option<DeclId> {
+        let below = tparams.partition_point(|&j| j < i);
+        if below == 0 {
+            return None;
+        }
+        let last_tp = tparams[below - 1];
+        if *checked == last_tp {
+            return None;
+        }
+        if !self.scopes[last_tp + 1..i].iter().rev().all(|s| s.kind == ScopeKind::Namespace) {
+            return None;
+        }
+        *checked = last_tp;
+        let mut k = last_tp + 1;
+        while k > 0 && self.scopes[k - 1].kind == ScopeKind::TemplateParams {
+            k -= 1;
+            kiln_ast::expr::note_search_steps(1);
+            if let Some(d) = self.scopes[k].find(name, Ns::Ordinary)
+                && self.accept(d, kind)
+            {
+                return Some(d);
+            }
+        }
+        None
+    }
+
     /// The indices of the template parameter scopes, innermost last.
     fn template_param_scopes(&self) -> Vec<usize> {
         self.scopes.template_param_scopes()
@@ -938,9 +986,10 @@ impl Sema<'_, '_> {
         // With provenance: every edge of the directive graph explored
         // (spec/ast.md §18.16.4, WP-3961).
         let mut graph: Vec<UdirArrival> = Vec::new();
-        // The template parameter scopes, found when a class scope is
-        // first reached.
+        // The template parameter scopes, found when a class or namespace
+        // scope is first reached.
         let mut tparams: Option<Vec<usize>> = None;
+        let mut checked_ns_tparams = usize::MAX;
         // The walk skips the local scopes that hold nothing (the scope
         // stack's walk index; an `else if` chain N deep made every lookup
         // O(N)) unless a prototype parameter list or a lambda's
@@ -1086,6 +1135,24 @@ impl Sema<'_, '_> {
             // WP-929).
             if s.kind == ScopeKind::Enum && !self.is_scoped_enum(entity) {
                 continue;
+            }
+            // [temp.local]/7-8: in an out-of-line definition of a template or
+            // class template member outside its namespace, the declaration's
+            // template parameters hide members of the re-entered namespace(s)
+            // (and namespaces nominated by using-directives there), even
+            // though their scopes lie below the re-entered namespace scopes.
+            if s.kind == ScopeKind::Namespace
+                && kind != LookupKind::Tag
+                && ident.is_some()
+                && let Some(d) = self.template_param_outside_namespace(
+                    i,
+                    tparams.get_or_insert_with(|| self.template_param_scopes()),
+                    &mut checked_ns_tparams,
+                    name,
+                    kind,
+                )
+            {
+                return (self.filter(vec![d], kind), p);
             }
             let local = self.ast.lookup_local(entity, dname);
             if !matches!(s.kind, ScopeKind::Namespace | ScopeKind::TranslationUnit) {

@@ -2582,6 +2582,27 @@ in `kiln_sema/src/lookup.rs`; LLVM `AArch64InstPrinter.cpp`
 `printGPRSeqPairsClassOperand<unsigned size>`). Test:
 `temp.local/p7-member-template-param-not-hidden-out-of-line.cpp`.
 
+Out-of-line namespace-qualified template definitions ([temp.local]/7-8,
+[basic.lookup.unqual]; WP-4706): in `template<class T> T legacy::g(T)`
+and `template<class T> T legacy::C<T>::f(T)` (as well as nested
+namespaces `a::b::g`, non-type template parameters, variable template
+initializers, and template template parameters), the declaration's
+template parameters hide members of the re-entered namespace(s) and of
+namespaces nominated by using-directives there, although the template
+parameter scopes sit below the re-entered namespace scopes on the scope
+stack (`template_param_outside_namespace` in `kiln_sema/src/lookup.rs`).
+Because `lookup_name_walk` backs both `lookup_name` and
+`lookup_name_provenance`, lookup provenance and written references agree
+with name lookup. The search stops at any non-namespace scope between
+the re-entered namespace chain and an outer template parameter scope
+(such as an enclosing class or block scope), and checks each contiguous
+template-head block at most once per walk. Members of an enclosing class
+template (or its bases) still hide the class template's own template
+parameters inside class scope, while the leading return type before the
+declarator-id stays outside class scope. Tests:
+`temp.local/p7-template-param-hides-namespace-member-run.cpp`,
+`temp.local/p8-class-member-hides-enclosing-tparam-return.cpp`.
+
 Out-of-line members of a partial specialization whose argument list is
 the primary's own (`template<class V> requires fw<V> class C<V>`;
 [temp.spec.partial.member]/1, [temp.over.link]/6; WP-332): the qualifier
