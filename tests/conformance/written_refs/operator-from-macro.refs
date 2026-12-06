@@ -10,7 +10,7 @@
 22:8-22:9  type  'R' -> R@17:8 in=r@22:11
 22:16-22:17  expr  'r' -> r@22:11 in=e@22:6
 22:22-22:23  member  'R' -> R::~R@17:90 tilde=11:12 in=e@22:6
-22:22-22:23  type  'R' -> R@17:8 tilde=11:12 in=e@22:6
+22:22-22:23  type  'R' -> R@17:8 tilde=11:12 dtor-of=member@22:22 in=e@22:6
 23:10-23:11  type  'R' -> R@17:8 in=f@23:6
 23:14-23:25  member  'operator EQ' -> R::operator==@17:17 in=f@23:6
 23:26-23:27  type  'R' -> R@17:8 in=f@23:6

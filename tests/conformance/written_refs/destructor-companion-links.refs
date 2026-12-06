@@ -1,0 +1,52 @@
+11:25-11:29  nns  'Item' -> legacy::detail::Item@9:8 in=legacy::detail::Item::destroy_self@11:8 how=injected
+11:32-11:36  expr  'Item' -> legacy::detail::Item::~Item@10:3 q=11:25 tilde=11:31 in=legacy::detail::Item::destroy_self@11:8
+11:32-11:36  type  'Item' -> legacy::detail::Item@9:8 q=11:25 tilde=11:31 dtor-of=expr@11:32 in=legacy::detail::Item::destroy_self@11:8 how=injected
+17:3-17:9  nns  'detail' -> legacy::detail@8:19 in=legacy::Wrapper::member@17:16 routes=ord(legacy@8:11->legacy::detail@8:19)
+17:11-17:15  type  'Item' -> legacy::detail::Item@9:8 q=17:3 in=legacy::Wrapper::member@17:16 routes=qual(legacy::detail@8:19->legacy::detail::Item@9:8)
+18:20-18:26  expr  'member' -> legacy::Wrapper::member@17:16 in=legacy::Wrapper::destroy@18:8
+18:27-18:33  nns  'detail' -> legacy::detail@8:19 in=legacy::Wrapper::destroy@18:8 routes=ord(legacy@8:11->legacy::detail@8:19)
+18:35-18:39  nns  'Item' -> legacy::detail::Item@9:8 q=18:27 in=legacy::Wrapper::destroy@18:8 routes=qual(legacy::detail@8:19->legacy::detail::Item@9:8)
+18:42-18:46  member  'Item' -> legacy::detail::Item::~Item@10:3 q=18:35 tilde=18:41 in=legacy::Wrapper::destroy@18:8
+18:42-18:46  type  'Item' -> legacy::detail::Item@9:8 q=18:35 tilde=18:41 dtor-of=member@18:42 in=legacy::Wrapper::destroy@18:8 how=injected
+25:1-25:2  type  'T' -> T@24:17 in=fwd_ns::as@25:3
+26:7-26:10  redecl  'Buf' -> fwd_ns::Buf@23:7 in=fwd_ns::Buf@26:7
+30:28-30:31  type  'Buf' -> fwd_ns::Buf@23:7 in=fwd_ns::destroy_unqual@30:6
+30:25-30:27  expr  'as' -> fwd_ns::as<Buf>@25:3 found=fwd_ns::as@25:3 in=fwd_ns::destroy_unqual@30:6 adl-ns= routes=ord(fwd_ns@22:11->fwd_ns::as@25:3)
+30:36-30:39  member  'Buf' -> fwd_ns::Buf::~Buf@28:3 tilde=30:35 in=fwd_ns::destroy_unqual@30:6
+30:36-30:39  type  'Buf' -> fwd_ns::Buf@23:7 tilde=30:35 dtor-of=member@30:36 in=fwd_ns::destroy_unqual@30:6
+34:19-34:25  nns  'legacy' -> legacy@8:11 in=alias_ns::ItemAlias@34:7 routes=ord(::->legacy@15:11)
+34:27-34:33  nns  'detail' -> legacy::detail@8:19 q=34:19 in=alias_ns::ItemAlias@34:7 routes=qual(legacy@8:11->legacy::detail@8:19)
+34:35-34:39  type  'Item' -> legacy::detail::Item@9:8 q=34:27 in=alias_ns::ItemAlias@34:7 routes=qual(legacy::detail@8:19->legacy::detail::Item@9:8)
+37:20-37:26  nns  'legacy' -> legacy@8:11 in=LocalAlias@37:7 routes=ord(::->legacy@15:11)
+37:28-37:34  nns  'detail' -> legacy::detail@8:19 q=37:20 in=LocalAlias@37:7 routes=qual(legacy@8:11->legacy::detail@8:19)
+37:36-37:40  type  'Item' -> legacy::detail::Item@9:8 q=37:28 in=LocalAlias@37:7 routes=qual(legacy::detail@8:19->legacy::detail::Item@9:8)
+45:15-45:21  nns  'legacy' -> legacy@8:11 in=p@45:37 routes=ord(::->legacy@15:11)
+45:23-45:29  nns  'detail' -> legacy::detail@8:19 q=45:15 in=p@45:37 routes=qual(legacy@8:11->legacy::detail@8:19)
+45:31-45:35  type  'Item' -> legacy::detail::Item@9:8 q=45:23 in=p@45:37 routes=qual(legacy::detail@8:19->legacy::detail::Item@9:8)
+46:9-46:15  nns  'legacy' -> legacy@8:11 in=Item@46:25 routes=ord(::->legacy@15:11)
+46:17-46:23  nns  'detail' -> legacy::detail@8:19 q=46:9 in=Item@46:25 routes=qual(legacy@8:11->legacy::detail@8:19)
+46:25-46:29  using-decl  'Item' -> legacy::detail::Item@9:8 q=46:17 in=Item@46:25 routes=qual(legacy::detail@8:19->legacy::detail::Item@9:8)
+47:3-47:4  expr  'p' -> p@45:37 in=exercise@45:6
+47:6-47:10  nns  'Item' -> legacy::detail::Item@9:8 in=exercise@45:6
+47:13-47:17  member  'Item' -> legacy::detail::Item::~Item@10:3 q=47:6 tilde=47:12 in=exercise@45:6
+47:13-47:17  type  'Item' -> legacy::detail::Item@9:8 q=47:6 tilde=47:12 dtor-of=member@47:13 in=exercise@45:6 how=injected
+48:3-48:4  expr  'p' -> p@45:37 in=exercise@45:6
+48:7-48:11  member  'Item' -> legacy::detail::Item::~Item@10:3 tilde=48:6 in=exercise@45:6
+48:7-48:11  type  'Item' -> legacy::detail::Item@9:8 tilde=48:6 dtor-of=member@48:7 in=exercise@45:6
+49:3-49:4  expr  'p' -> p@45:37 in=exercise@45:6
+49:6-49:16  nns  'LocalAlias' -> LocalAlias@37:7 in=exercise@45:6
+49:19-49:29  member  'LocalAlias' -> legacy::detail::Item::~Item@10:3 q=49:6 tilde=49:18 in=exercise@45:6
+49:19-49:29  type  'LocalAlias' -> LocalAlias@37:7 tilde=49:18 dtor-of=member@49:19 in=exercise@45:6
+50:3-50:4  expr  'p' -> p@45:37 in=exercise@45:6
+50:6-50:14  nns  'alias_ns' -> alias_ns@33:11 in=exercise@45:6 routes=ord(::->alias_ns@33:11)
+50:16-50:25  nns  'ItemAlias' -> alias_ns::ItemAlias@34:7 q=50:6 in=exercise@45:6 routes=qual(alias_ns@33:11->alias_ns::ItemAlias@34:7)
+50:28-50:37  member  'ItemAlias' -> legacy::detail::Item::~Item@10:3 q=50:16 tilde=50:27 in=exercise@45:6
+50:28-50:37  type  'ItemAlias' -> alias_ns::ItemAlias@34:7 q=50:6 tilde=50:27 dtor-of=member@50:28 in=exercise@45:6 routes=qual(alias_ns@33:11->alias_ns::ItemAlias@34:7)
+51:3-51:5  expr  'ip' -> ip@45:45 in=exercise@45:6
+51:8-51:19  type  'LocalScalar' -> LocalScalar@43:7 tilde=51:7 in=exercise@45:6
+52:3-52:5  expr  'ip' -> ip@45:45 in=exercise@45:6
+52:7-52:16  nns  'scalar_ns' -> scalar_ns@39:11 in=exercise@45:6 routes=ord(::->scalar_ns@39:11)
+52:18-52:29  type  'ScalarAlias' -> scalar_ns::ScalarAlias@40:7 q=52:7 in=exercise@45:6 routes=qual(scalar_ns@39:11->scalar_ns::ScalarAlias@40:7)
+52:32-52:43  type  'ScalarAlias' -> scalar_ns::ScalarAlias@40:7 q=52:7 tilde=52:31 in=exercise@45:6 routes=qual(scalar_ns@39:11->scalar_ns::ScalarAlias@40:7)
+55:14-55:20  nns  'legacy' -> legacy@8:11 in=w@55:30 routes=ord(::->legacy@15:11)
+55:22-55:29  type  'Wrapper' -> legacy::Wrapper@16:8 q=55:14 in=w@55:30 routes=qual(legacy@8:11->legacy::Wrapper@16:8)
