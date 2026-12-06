@@ -3152,6 +3152,7 @@ unit tests/conformance/written_refs/dependent-operator-template-routes.cpp ad6dd
 unit tests/conformance/written_refs/dependent-type-member-lookup.cpp 78ff8c7943a6d6aa
 unit tests/conformance/written_refs/dependent.cpp 7d0c506809808567 CXXThisExpr=1/1 ImplicitValueInitExpr=1/1 InitListExpr=1/4
 unit tests/conformance/written_refs/designators.cpp 7debabad3f65b583 ImplicitValueInitExpr=6/6 InitListExpr=7/14
+unit tests/conformance/written_refs/destructor-companion-links.cpp d6bb9d0e1c573f8e CXXConstructExpr=1/1 CXXThisExpr=2/2
 unit tests/conformance/written_refs/destructor-written-types.cpp d4b25a3544f2111f CXXConstructExpr=1/1 CXXThisExpr=1/1
 unit tests/conformance/written_refs/elaborated.cpp d9aa5485b22a33fd
 unit tests/conformance/written_refs/enclosing-alias.cpp f7fc64b92860f601 CXXConstructExpr=1/1

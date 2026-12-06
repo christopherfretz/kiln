@@ -8,6 +8,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Changed (WP-4725)
+
+- Invoking kiln as `clang-NN`, `clang++-NN` or `clang-cpp-NN` (NN a
+  supported clang major) sets `-fclang-compat=NN` unless the flag is given
+  explicitly; `-v` reports the compat level and its source.
+
 ### Added (WP-4670)
 
 - Record failed alias template substitutions and failed class, variable,
