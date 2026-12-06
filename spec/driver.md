@@ -2000,7 +2000,20 @@ components in source order, and the nominated namespace. Each name
 has its written declaration, which may be a namespace alias, and its
 canonical namespace. Each opening has its own declaration and extent
 (spec/ast.md §19.4). This includes each component introduced by a
-nested namespace definition.
+nested namespace definition. `DeclId`, `Loc`, and `Span` are local to
+the translation unit. `NamespaceOpening::source_key` gives a key for
+the same source across parses, using the loaded file identity and the
+component name's byte offsets. It uses the canonical file identity
+from `kiln_ast::exact_map::file_identity_in_sm`.
+
+The query accepts namespace- and block-scope directives. Every
+qualified name must be declared in the preceding namespace, or in
+global scope when the name follows a leading `::`. The initial
+unqualified name must be declared in an enclosing semantic scope.
+For an alias, the query checks where the alias was declared and
+continues lookup in the namespace it denotes. A lookup that needs
+an unwritten using-directive or inline namespace gives
+`UnwrittenLookupPath` (full path evidence is WP-4683).
 
 The site and each opening must have enough source or artifact
 provenance to establish reachability at that point. Textual inclusions
@@ -2010,9 +2023,18 @@ by a native BMI requires a proven import site in that same source
 stream. The result excludes openings strictly after the site, including
 reopenings of a namespace the directive could already name. A named
 error reports incomplete evidence, including an unproved module
-import, a macro-spelled name, an unresolved or ambiguous binding, or
-a block-scope directive. A result describes the original translation
-unit at this site.
+import, a macro-spelled structural namespace token, or an unresolved
+or ambiguous binding. A single-component header can have a
+macro-spelled attribute when the namespace tokens and extent are
+file-spelled. A result describes the original translation unit at
+this site.
+
+The module case with proven reachability is an exported namespace
+from a directly imported primary interface carried by a native BMI.
+Known refusals include partitions, re-exported imports, header units,
+namespace openings with exports inside the body, and a textual
+opening followed by an import when image provenance is unavailable
+(WP-4684).
 
 One code path with the executable. The command line goes through the
 same argument parser and the same stages as `kiln -fsyntax-only`, the

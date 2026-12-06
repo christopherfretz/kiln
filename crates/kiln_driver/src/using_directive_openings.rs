@@ -1,9 +1,11 @@
 //! Exact lexical openings named by a written namespace using-directive.
 
+use std::ops::Range;
+
 use kiln_ast::Ast;
 use kiln_ast::decl::{DeclFlags, DeclKind};
 use kiln_ast::decl_extents::{DeclExtent, NamespaceDef};
-use kiln_ast::exact_map::is_before_in_tu;
+use kiln_ast::exact_map::{FileIdentity, file_identity_in_sm, is_before_in_tu};
 use kiln_ast::ids::DeclId;
 use kiln_ast::written_refs::{
     QualLink, REF_DEPENDENT, REF_INEXACT, REF_UNRESOLVED, RefRole, WrittenRef, WrittenRefId,
@@ -20,6 +22,17 @@ pub struct NamespaceOpening {
     pub definition: NamespaceDef,
     /// The opening's declaration extent in the same source manager.
     pub extent: DeclExtent,
+}
+
+impl NamespaceOpening {
+    /// The loaded file's identity and the component name's byte range.
+    /// Unlike the opening's declaration id and locations, this key can
+    /// be compared across parses of the same source. A nested definition
+    /// has a distinct name range for each opening.
+    pub fn source_key(&self, sm: &SourceManager) -> Option<(FileIdentity, Range<u32>)> {
+        let (file, lo, hi) = sm.editable_file_range(self.definition.name?)?;
+        Some((file_identity_in_sm(sm, file)?, lo..hi))
+    }
 }
 
 /// One name in the directive and the lexical openings of the namespace it names.
@@ -63,8 +76,10 @@ pub enum UsingDirectiveOpeningError {
     UnsupportedDirectiveSpelling,
     /// The directive or a component uses a macro expansion.
     MacroSpelling,
-    /// The directive is in a block rather than at namespace scope.
-    LocalDirective(DeclId),
+    /// A component reaches outside the scope written or directly
+    /// enclosing the directive, for example through a using-directive
+    /// or an omitted inline namespace.
+    UnwrittenLookupPath(WrittenRefId),
     /// The directive's source position or translation unit could not be proved.
     UnprovenSite(DeclId),
     /// A visible opening has no complete, directly spelled extent.
@@ -166,6 +181,7 @@ impl<'a> UsingDirectiveOpeningIndex<'a> {
         };
         qualifier.reverse();
         self.check_spelling(site.loc, global_colon, &qualifier, &nominated)?;
+        self.check_lookup_path(directive, global_colon, &qualifier, &nominated)?;
         Ok(UsingDirectiveOpenings { directive, global_colon, qualifier, nominated })
     }
 
@@ -174,14 +190,6 @@ impl<'a> UsingDirectiveOpeningIndex<'a> {
     }
 
     fn directive_site(&self, directive: DeclId, name: Span) -> Result<SourceStream, Error> {
-        let mut context = directive;
-        while let Some(parent) = self.ast.decls.lexical_ctx(context) {
-            match self.ast.decls.get(parent).kind() {
-                DeclKind::TranslationUnit | DeclKind::Namespace => break,
-                DeclKind::Export | DeclKind::LinkageSpec => context = parent,
-                _ => return Err(Error::LocalDirective(directive)),
-            }
-        }
         let extent = self.ast.decl_extent(directive).ok_or(Error::UnprovenSite(directive))?;
         if extent.name != name {
             return Err(Error::UnprovenSite(directive));
@@ -198,6 +206,36 @@ impl<'a> UsingDirectiveOpeningIndex<'a> {
             return Err(Error::UnprovenSite(directive));
         }
         self.source_stream(site).ok_or(Error::UnprovenSite(directive))
+    }
+
+    fn check_lookup_path(
+        &self,
+        directive: DeclId,
+        global_colon: Option<Loc>,
+        qualifier: &[WrittenNamespaceOpenings],
+        nominated: &WrittenNamespaceOpenings,
+    ) -> Result<(), Error> {
+        let ast = self.ast;
+        let scope_key = |ctx| ast.primary_context(ast.redecl_context(ctx));
+        let mut scope = global_colon.map(|_| ast.tu);
+        for part in qualifier.iter().chain(std::iter::once(nominated)) {
+            // An alias is found where it is declared. The next component
+            // is looked up in the namespace the alias denotes.
+            let parent = ast.decls.get(part.written).ctx().map(scope_key);
+            let direct = if let Some(scope) = scope {
+                parent == Some(scope)
+            } else {
+                std::iter::successors(ast.decls.get(directive).ctx(), |&ctx| {
+                    ast.decls.get(ctx).ctx()
+                })
+                .any(|ctx| Some(scope_key(ctx)) == parent)
+            };
+            if !direct {
+                return Err(Error::UnwrittenLookupPath(part.reference));
+            }
+            scope = Some(part.namespace);
+        }
+        Ok(())
     }
 
     fn check_spelling(
@@ -278,7 +316,21 @@ impl<'a> UsingDirectiveOpeningIndex<'a> {
             {
                 return Err(Error::MacroOpening(id));
             }
-            if definition.not_spelled || definition.rbrace.is_none() || !self.file_span(extent.full)
+            // For a single component, all structural header tokens were
+            // checked above. The parser's broader flag can also be set
+            // by the attribute tokens between them.
+            let attribute_header = definition.component_count == 1
+                && definition.has_attrs
+                && [definition.namespace_kw, point, definition.lbrace]
+                    .into_iter()
+                    .chain(definition.inline_kw)
+                    .all(|loc| {
+                        loc < extent.full.hi
+                            && self.sm.same_entry_distance(extent.full.lo, loc).is_some()
+                    });
+            if definition.not_spelled && !attribute_header
+                || definition.rbrace.is_none()
+                || !self.file_span(extent.full)
             {
                 return Err(Error::MissingOpeningExtent(id));
             }
@@ -300,9 +352,6 @@ impl<'a> UsingDirectiveOpeningIndex<'a> {
         if owner.unit == 0 {
             return self.source_before(loc, site);
         }
-        if self.ast.modules.is_merged_into_main(decl) {
-            return None;
-        }
         let unit = self.ast.modules.units.get(usize::from(owner.unit))?;
         let (file, _) = self.sm.offset_of(loc)?;
         // A file buffer can be shared by several images, so membership
@@ -313,7 +362,10 @@ impl<'a> UsingDirectiveOpeningIndex<'a> {
         let mut unproved = false;
         for anchor in anchors.iter().filter(|anchor| anchor.files.contains(&file)) {
             match self.source_before(anchor.at, site) {
-                Some(true) => return reachable.then_some(true),
+                Some(true) => {
+                    return (reachable && !self.ast.modules.is_merged_into_main(decl))
+                        .then_some(true);
+                }
                 Some(false) => later = true,
                 None => unproved = true,
             }

@@ -6,6 +6,7 @@ use std::path::Path;
 use std::process::Command;
 
 use kiln_ast::decl::DeclKind;
+use kiln_ast::exact_map::file_identity_of_path;
 use kiln_ast::written_refs::RefRole;
 use kiln_driver::front_end::{FrontEnd, FrontEndOptions, run_front_end};
 use kiln_driver::{
@@ -73,6 +74,37 @@ fn file<'a>(fe: &'a FrontEnd<'_, '_>, opening: &NamespaceOpening) -> &'a str {
     fe.sm.file_name(fe.sm.offset_of(opening.definition.namespace_kw).unwrap().0)
 }
 
+fn clang_case(dir: &Path, compat: u8, source: &str, rejection: Option<&str>) {
+    let clang = format!("clang++-{compat}");
+    let executable = Path::new(source).with_extension("run");
+    let output = match Command::new(&clang)
+        .args(["-std=c++20", source, "-o"])
+        .arg(&executable)
+        .current_dir(dir)
+        .output()
+    {
+        Ok(output) => output,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            eprintln!("skipping {clang} for {source}: {error}");
+            return;
+        }
+        Err(error) => panic!("{clang} {source}: {error}"),
+    };
+    let diagnostics = String::from_utf8_lossy(&output.stderr);
+    if let Some(expected) = rejection {
+        assert!(
+            !output.status.success() && diagnostics.contains(expected),
+            "{clang} {source}: {diagnostics}"
+        );
+    } else {
+        assert!(output.status.success(), "{clang} {source}: {diagnostics}");
+        assert!(
+            Command::new(dir.join(executable)).status().unwrap().success(),
+            "{clang} {source}: wrong result"
+        );
+    }
+}
+
 #[test]
 fn textual_headers_count_only_the_openings_in_this_tu_before_the_directive() {
     let dir = scratch("using-openings-headers");
@@ -87,6 +119,7 @@ fn textual_headers_count_only_the_openings_in_this_tu_before_the_directive() {
             assert_eq!(fe.ast.namespace_defs().count(), 2);
         });
         for (file_name, defs) in [("use.cpp", 3), ("separate.cpp", 1)] {
+            let identity = file_identity_of_path(&dir.join("shared.h"));
             compile(&dir, compat, &["-fsyntax-only", file_name], 0, move |fe| {
                 assert_eq!(fe.ast.namespace_defs().count(), defs);
                 let answer = queries(fe).pop().unwrap().unwrap();
@@ -96,6 +129,7 @@ fn textual_headers_count_only_the_openings_in_this_tu_before_the_directive() {
                 };
                 assert!(file(fe, opening).ends_with("shared.h"), "{}", file(fe, opening));
                 assert_eq!(line(fe, opening), 1);
+                assert_eq!(opening.source_key(fe.sm), Some((identity, 10..16)));
                 assert_eq!(fe.ast.first(opening.definition.decl), answer.nominated.namespace);
                 let extent = fe.sm.span_text(opening.extent.full).unwrap();
                 assert!(extent.starts_with("namespace legacy {"), "{extent}");
@@ -158,6 +192,10 @@ fn nested_namespace_openings_keep_written_component_order_and_aliases() {
                 assert_eq!(opening.definition.component_index as usize, index);
                 assert_eq!(opening.definition.component_count, 3);
                 assert_eq!(opening.definition.first_decl, first_decl);
+                let (_, name) = opening.source_key(fe.sm).unwrap();
+                let actual = opening.definition.name.unwrap();
+                assert_eq!(name.start, fe.sm.offset_of(actual.lo).unwrap().1);
+                assert_eq!(name.end, fe.sm.offset_of(actual.hi).unwrap().1);
             }
             assert_eq!(
                 fe.ast.decls.get(child.qualifier[0].written).kind(),
@@ -212,21 +250,16 @@ fn current_and_later_openings_inline_resolution_and_named_refusals() {
     for compat in [19, 22] {
         compile(&dir, compat, &["-fsyntax-only", "use.cpp"], 0, |fe| {
             let answers = queries(fe);
-            let [Ok(inline), Ok(before), Err(name), Err(qual), Err(local), Err(opening)] =
+            let [Err(inline), Ok(before), Err(name), Err(qual), Ok(local), Err(opening)] =
                 answers.as_slice()
             else {
                 panic!("{answers:?}")
             };
-            assert_eq!(inline.qualifier.len(), 1, "the inline namespace was unwritten");
-            assert_eq!(line(fe, &inline.qualifier[0].openings[0]), 1);
-            assert_ne!(
-                inline.nominated.openings[0].definition.parent,
-                inline.qualifier[0].namespace
-            );
+            assert!(matches!(inline, Error::UnwrittenLookupPath(_)), "{inline:?}");
             assert_eq!(before.nominated.openings.len(), 1);
             assert_eq!(*name, Error::MacroSpelling);
             assert_eq!(*qual, Error::MacroSpelling);
-            assert!(matches!(local, Error::LocalDirective(_)), "{local:?}");
+            assert_eq!(local.nominated.openings.len(), 2);
             assert!(matches!(opening, Error::MacroOpening(_)), "{opening:?}");
         });
         compile(&dir, compat, &["-fsyntax-only", "ambiguous.cpp"], 1, |fe| {
@@ -236,6 +269,201 @@ fn current_and_later_openings_inline_resolution_and_named_refusals() {
                 "{answers:?}"
             );
         });
+    }
+}
+
+#[test]
+fn unwritten_namespace_lookup_paths_need_their_own_evidence() {
+    let dir = scratch("using-openings-unwritten");
+    let cases = [
+        (
+            "qualified",
+            "namespace x { namespace target { int value() { return 7; } } }\n\
+             namespace outer {}\nnamespace outer { using namespace x; }\n\
+             using namespace outer::target;\nint main() { return value() != 7; }\n",
+            "namespace outer { using namespace x; }",
+            "namespace moved { using namespace x; }",
+            "outer::target",
+            "x::target",
+            "no namespace named 'target' in namespace 'outer'",
+        ),
+        (
+            "unqualified",
+            "namespace x { namespace target { int value() { return 7; } } }\n\
+             using namespace x;\nusing namespace target;\nint main() { return value() != 7; }\n",
+            "using namespace x;",
+            "namespace moved { using namespace x; }",
+            "target",
+            "x::target",
+            "no namespace named 'target'",
+        ),
+        (
+            "block-unqualified",
+            "namespace x { namespace target { int value() { return 7; } } }\n\
+             int main() { using namespace x; using namespace target; return value() != 7; }\n",
+            "using namespace x;",
+            "{ using namespace x; }",
+            "target",
+            "x::target",
+            "no namespace named 'target'",
+        ),
+        (
+            "inline",
+            "namespace outer {}\nnamespace outer { inline namespace v1 { namespace target {\n\
+               int value() { return 7; } } } }\n\
+             using namespace outer::target;\nint main() { return value() != 7; }\n",
+            "namespace outer { inline namespace v1",
+            "namespace moved { inline namespace v1",
+            "outer::target",
+            "moved::v1::target",
+            "no namespace named 'target' in namespace 'outer'",
+        ),
+    ];
+    for (label, src, old, new, indirect, direct, diagnostic) in cases {
+        let original = format!("{label}.cpp");
+        let moved = format!("{label}-moved.cpp");
+        let respelled = format!("{label}-respelled.cpp");
+        write(&dir, &original, src);
+        let relocated = src.replace(old, new);
+        write(&dir, &moved, &relocated);
+        write(
+            &dir,
+            &respelled,
+            &relocated.replace(
+                &format!("using namespace {indirect};"),
+                &format!("using namespace {direct};"),
+            ),
+        );
+        for compat in [19, 22] {
+            compile(&dir, compat, &["-fsyntax-only", &original], 0, |fe| {
+                let answers = queries(fe);
+                assert!(answers[..answers.len() - 1].iter().all(Result::is_ok));
+                let Err(Error::UnwrittenLookupPath(id)) = answers.last().unwrap() else {
+                    panic!("{answers:?}");
+                };
+                assert_eq!(fe.sm.span_text(fe.ast.written_refs.get(*id).range), Some("target"));
+            });
+            compile(&dir, compat, &["-fsyntax-only", &respelled], 0, |fe| {
+                let answers = queries(fe);
+                assert!(answers.iter().all(Result::is_ok), "{answers:?}");
+            });
+            clang_case(&dir, compat, &original, None);
+            clang_case(&dir, compat, &moved, Some(diagnostic));
+            clang_case(&dir, compat, &respelled, None);
+        }
+    }
+}
+
+#[test]
+fn block_directives_use_semantic_scope_and_original_source_order() {
+    let dir = scratch("using-openings-block");
+    let src = "namespace outer {\n\
+       namespace source { constexpr int value() { return 7; } }\n\
+       namespace nested {\n\
+         int free() { using namespace source; return value(); }\n\
+         struct X { int member() { using namespace source; return value(); } };\n\
+         template<class T> int templated(T) { using namespace source; return value(); }\n\
+         auto lambda = [](auto) { using namespace source; return value(); };\n\
+       }\n\
+       int out();\n\
+     }\n\
+     int outer::out() { namespace Alias = source; using namespace Alias; return value(); }\n\
+     namespace outer::source {}\n\
+     int main() { using namespace outer::nested;\n\
+       return !(free() == 7 && X{}.member() == 7 && templated(0) == 7 && lambda(0) == 7 && outer::out() == 7); }\n";
+    write(&dir, "local.cpp", src);
+    let moved = src
+        .replace("namespace source { constexpr int value() { return 7; } }\n", "")
+        .replace("using namespace source", "using namespace ::destination::source")
+        .replace("namespace Alias = source", "namespace Alias = ::destination::source");
+    write(
+        &dir,
+        "local-moved.cpp",
+        &format!(
+            "namespace destination::source {{ constexpr int value() {{ return 7; }} }}\n{moved}"
+        ),
+    );
+    for compat in [19, 22] {
+        for (source, opening) in [("local.cpp", 2), ("local-moved.cpp", 1)] {
+            compile(&dir, compat, &["-fsyntax-only", source], 0, |fe| {
+                let answers = queries(fe);
+                assert_eq!(answers.len(), 6, "{answers:?}");
+                for answer in &answers[..5] {
+                    let answer = answer.as_ref().unwrap();
+                    let [found] = answer.nominated.openings.as_slice() else {
+                        panic!("{answer:?}");
+                    };
+                    assert_eq!(line(fe, found), opening);
+                }
+                assert!(answers[5].is_ok(), "{answers:?}");
+            });
+            clang_case(&dir, compat, source, None);
+        }
+    }
+}
+
+#[test]
+fn macro_attributes_keep_the_spelled_namespace_opening() {
+    let dir = scratch("using-openings-macro-attribute");
+    let src = "#define API __attribute__((visibility(\"default\")))\n\
+               namespace mine API { constexpr int value() { return 7; } }\n\
+               using namespace mine;\nint main() { return value() != 7; }\n";
+    write(&dir, "attr.cpp", src);
+    write(
+        &dir,
+        "attr-moved.cpp",
+        &src.replace("namespace mine API {", "namespace destination { namespace mine API {")
+            .replace("return 7; } }", "return 7; } } }")
+            .replace("using namespace mine", "using namespace destination::mine"),
+    );
+    for compat in [19, 22] {
+        for source in ["attr.cpp", "attr-moved.cpp"] {
+            compile(&dir, compat, &["-fsyntax-only", source], 0, |fe| {
+                let answer = queries(fe).pop().unwrap().unwrap();
+                let [opening] = answer.nominated.openings.as_slice() else { panic!("{answer:?}") };
+                assert!(opening.definition.not_spelled && opening.definition.has_attrs);
+                assert_eq!(fe.sm.span_text(opening.definition.name.unwrap()), Some("mine"));
+            });
+            clang_case(&dir, compat, source, None);
+        }
+    }
+}
+
+#[test]
+fn libstdcxx_visibility_attributes_allow_using_namespace_std() {
+    let dir = scratch("using-openings-libstdcxx");
+    let src = "#if __has_include(<string>) && __has_include(<vector>) && __has_include(<chrono>)\n\
+               #include <string>\n#include <vector>\n#include <chrono>\n\
+               constexpr bool wp4680_has_libstdcxx = true;\n\
+               using namespace std;\n\
+               int main() { return !(string(\"x\").size() == 1 &&\n\
+                 vector<int>{7}.front() == 7 && chrono::seconds{1}.count() == 1); }\n\
+               #else\nint main() { return 0; }\n#endif\n";
+    write(&dir, "stdlib.cpp", src);
+    for compat in [19, 22] {
+        compile(&dir, compat, &["-stdlib=libstdc++", "-fsyntax-only", "stdlib.cpp"], 0, |fe| {
+            let ast = fe.ast;
+            let sentinel = ast.symbols().intern("wp4680_has_libstdcxx");
+            if !ast.decls.ids().any(|d| ast.decls.get(d).name().as_ident() == Some(sentinel)) {
+                eprintln!("skipping libstdc++ opening census: required headers were not found");
+                return;
+            }
+            let main_directive = fe.ast.written_refs.iter().find_map(|(id, row)| {
+                (row.role == RefRole::UsingDirective
+                    && fe.sm.offset_of(row.range.lo).map(|(file, _)| file) == fe.main_file)
+                    .then_some(id)
+            });
+            let id = main_directive.expect("missing written using-directive in the consumer");
+            let index = UsingDirectiveOpeningIndex::new(fe.ast, fe.sm, fe.pp.record().unwrap());
+            let answer = index.query(id).unwrap();
+            assert!(
+                answer.nominated.openings.iter().any(|opening| {
+                    opening.definition.has_attrs && opening.definition.not_spelled
+                }),
+                "{answer:?}"
+            );
+        });
+        clang_case(&dir, compat, "stdlib.cpp", None);
     }
 }
 
