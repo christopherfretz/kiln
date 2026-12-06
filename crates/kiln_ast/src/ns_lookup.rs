@@ -2015,8 +2015,18 @@ impl<'a, 'c> View<'a, 'c> {
     /// with [`Friends::Detached`], friend declarations left behind do not
     /// count (WP-4001).
     pub(crate) fn partial_move(&self, d: DeclId, friends: Friends) -> bool {
+        self.partial_move_with_owner(d, friends, None)
+    }
+
+    fn partial_move_with_owner(
+        &self,
+        d: DeclId,
+        friends: Friends,
+        member_declarator_owner: Option<DeclId>,
+    ) -> bool {
         let ast = self.ast;
-        if self.friends().out_of_line.contains(&d) {
+        if member_declarator_owner != Some(ast.first(d)) && self.friends().out_of_line.contains(&d)
+        {
             return true;
         }
         if ast.redecls_of(d).any(|r| {
@@ -6794,6 +6804,10 @@ impl<'a, 'c> View<'a, 'c> {
         step(positions.len());
         // The using-declarations already read (an add lists each shadow).
         let mut uds: HashSet<DeclId> = HashSet::new();
+        let member_declarator_owner = match limit {
+            Some(LookupLimit::Site(site)) => site.member_declarator_owner,
+            _ => None,
+        };
         for pos in positions {
             let (t, d) = self.cf.add[pos as usize];
             let t = self.norm(t);
@@ -6836,7 +6850,7 @@ impl<'a, 'c> View<'a, 'c> {
                 _ if let Some(r) = self.added_regroup(d, t) => {
                     self.refuse(NsViewError::Unanswerable(r));
                 }
-                _ if self.partial_move(d, friends)
+                _ if self.partial_move_with_owner(d, friends, member_declarator_owner)
                     || self.dest_conflict(t, name, d, &[d], Side::Decl) =>
                 {
                     self.refuse(NsViewError::Unanswerable(d));

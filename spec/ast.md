@@ -2715,6 +2715,30 @@ class and keeps its member lookup and conversion-type-id. A conversion
 with an edited namespace view gives `NoEvidence` because the view may
 change lookup inside the retained type-id (WP-4645).
 
+For a kept out-of-line member definition whose enclosing class moves,
+the class definition must be pasted before the member declarator, in a
+namespace the declarator's lexical namespace encloses. Lookup at that
+exact declarator must still find the same first class component. The
+same proof applies when a class template or an enclosing class carries
+the member. Only this owner's out-of-line declarations are treated as
+separately editable. Ordinary namespace lookups still refuse a class
+move that leaves an out-of-line declaration.
+
+`respell_member_declarator_admissible` checks one requested form of a
+member-function declarator. It checks unrooted qualification
+`R ns::X::f(...)`, a parenthesized rooted declarator-id
+`R (::ns::X::f)(...)`, or a rooted declarator-id and trailing return
+`auto ::ns::X::f(...) -> R`. Each result carries the namespace prefix
+and the affected source locations, or a reason for refusing the form.
+The unrooted path starts in the declarator's lexical context and can be
+shadowed by an enclosing namespace or a using-directive. The
+parenthesized form requires a safe macro boundary. The trailing form
+requires a supported written return spelling and the same return-type
+binding after re-entering the class and its namespace. A class member,
+parameter, or destination-namespace name can change that binding.
+The caller checks other names in the retained signature and body
+independently (WP-4671).
+
 For a class-head name, request an unrooted spelling so the query checks
 that spelling in its written context. Clang 19 and 22 accept
 `struct ::N::S {}` for an earlier declaration of `N::S`. GCC 16.1
