@@ -244,6 +244,12 @@ pub enum RequalReason {
     DeclaratorId,
     /// The name is a friend declaration that introduces an entity.
     FriendDeclares,
+    /// A class move does not certify the retained member friend declaration.
+    FriendMemberDeclarator,
+    /// Another declaration of the moved class stays in its old namespace.
+    KeptClassRedeclaration,
+    /// A specialization of a moved class does not have an exact written pattern.
+    MemberSpecialization,
     /// Use the replacement query to certify a declarative reference.
     DeclarativeRow,
     /// The spelling resolves a different name or yields a different found set.
@@ -407,6 +413,7 @@ fn check_row_spelling(
                 let ast = session.ast;
                 ast.decls.get(ast.strip_shadow(d)).name().kind() == DeclNameKind::Conversion
             })
+            && (session.cf.is_empty() || !written_builtin_conversion_type(session, row)?)
         {
             return check_namespace_spelling(session, id, replaced, target, rooted, true);
         }
@@ -423,10 +430,10 @@ fn check_row_spelling(
                     return Err(RequalReason::GccPortability);
                 }
             }
-            let member = (!session.cf.is_empty())
-                .then(|| session.ast.written_refs.declared(terminal))
-                .flatten()
-                .filter(|&declared| session.ast.decls.get(declared).kind().is_function());
+            let member = (!session.cf.is_empty()
+                && matches!(row.role, RefRole::Redecl | RefRole::SpecTarget))
+            .then(|| session.ast.written_refs.declared(terminal))
+            .flatten();
             return check_namespace_spelling_impl(
                 session,
                 class,
@@ -558,7 +565,21 @@ fn check_namespace_spelling_impl(
             (name, kind),
             member,
             (&path, suffix.is_empty(), target),
-        )?;
+        )
+        .map_err(|reason| {
+            if reason == R::NoEvidence
+                && member.is_some_and(|d| {
+                    session
+                        .ast
+                        .member_spec_info(d)
+                        .is_some_and(|(_, info)| info.kind == SpecKind::ExplicitSpecialization)
+                })
+            {
+                R::MemberSpecialization
+            } else {
+                reason
+            }
+        })?;
         if found_set(session.ast, lookup, kind, &after.found).as_ref() != Some(&expected) {
             return Err(R::QualifierUnstable);
         }
@@ -690,8 +711,14 @@ fn member_declarator_class(
         }
         class = parent;
     }
+    let at = refs.get(class).range.lo;
+    if !at.is_file() {
+        return Err(
+            written_macro(session, at).map_or(R::InsideMacroInvocation, R::QualifierIsMacro)
+        );
+    }
     if !session.cf.is_empty() {
-        check_member_class_placement(session, owner, refs.get(class).range.lo, friend)?;
+        check_member_class_placement(session, owner, at, friend)?;
     }
     Ok(Some(class))
 }
@@ -720,14 +747,29 @@ fn check_member_class_placement(
         };
         if session.cf.add.iter().chain(session.cf.remove).any(|&(_, d)| matches(d)) {
             if friend {
-                return Err(R::NoEvidence);
+                return Err(R::FriendMemberDeclarator);
             }
             let mut places = session.cf.add.iter().filter(|&&(_, d)| matches(d));
-            let &(to, _) = places.next().ok_or(R::NoEvidence)?;
+            let &(to, moved) = places.next().ok_or(R::NoEvidence)?;
             if !session.cf.remove.iter().any(|&(_, d)| matches(d)) {
                 return Err(R::NoEvidence);
             }
-            let definition = ast.definition(ctx).ok_or(R::NoEvidence)?;
+            if ast.redecls_of(moved).any(|d| !session.cf.remove.iter().any(|&(_, r)| r == d)) {
+                return Err(R::KeptClassRedeclaration);
+            }
+            let pattern = match ast.spec_info(ctx) {
+                None => ctx,
+                Some((_, s))
+                    if matches!(s.kind, SpecKind::Undeclared | SpecKind::ImplicitInstantiation)
+                        && s.from_args.is_none() =>
+                {
+                    ast.template_info(s.template)
+                        .and_then(|t| t.pattern)
+                        .ok_or(R::MemberSpecialization)?
+                }
+                Some(_) => return Err(R::MemberSpecialization),
+            };
+            let definition = ast.definition(pattern).ok_or(R::NoEvidence)?;
             let extent = ast.decl_extent(definition).ok_or(R::NoEvidence)?;
             owner_ns = lookup.namespace(to).map_err(|_| R::NoEvidence)?;
             if places.any(|&(to, _)| lookup.namespace(to) != Ok(owner_ns)) {
@@ -872,6 +914,45 @@ fn check_conversion_spelling(
         return Err(R::NoEvidence);
     }
     check_row_spelling(session, class_ref, replaced, target, rooted, true)
+}
+
+fn written_builtin_conversion_type(
+    session: &RequalSession<'_, '_>,
+    row: &WrittenRef,
+) -> Result<bool, RequalReason> {
+    let ast = session.ast;
+    let tokens = lex_written_name(session, row.range, row.range.hi)?;
+    Ok(tokens.len() > 1
+        && tokens[1..].iter().all(|t| match t.kind {
+            TokKind::Identifier(word) => {
+                builtin_type_word(word.as_str(ast.symbols()))
+                    && ast.macro_state_at(word, t.span.lo) == Some(MacroState::Undefined)
+            }
+            TokKind::Punct(Punct::Star | Punct::Amp | Punct::AmpAmp) => true,
+            _ => false,
+        }))
+}
+
+fn builtin_type_word(word: &str) -> bool {
+    matches!(
+        word,
+        "void"
+            | "bool"
+            | "char"
+            | "char8_t"
+            | "char16_t"
+            | "char32_t"
+            | "wchar_t"
+            | "short"
+            | "int"
+            | "long"
+            | "signed"
+            | "unsigned"
+            | "float"
+            | "double"
+            | "const"
+            | "volatile"
+    )
 }
 
 fn is_deduction_guide_name(

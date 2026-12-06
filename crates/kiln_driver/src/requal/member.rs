@@ -12,9 +12,9 @@ use kiln_source::{Loc, Span};
 
 use super::scopes::written_parameter_shadow;
 use super::{
-    NamespaceSpelling, RequalReason, RequalSession, check_member_class_placement,
-    check_namespace_spelling_impl, found_set, lex_written_name, lexical_opening,
-    member_declarator_class, respell_admissible, written_token_neighbors,
+    NamespaceSpelling, RequalReason, RequalSession, builtin_type_word,
+    check_member_class_placement, check_namespace_spelling_impl, found_set, lex_written_name,
+    lexical_opening, member_declarator_class, respell_admissible, written_token_neighbors,
 };
 
 /// A spelling of the same qualified out-of-line member declarator.
@@ -31,9 +31,9 @@ pub enum MemberDeclaratorForm {
 /// Evidence for one requested spelling of a member declarator.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MemberDeclaratorEdit {
-    /// The replacement namespace components, with a leading `::` for the
-    /// two rooted forms. The caller retains the suffix after the replaced
-    /// components, including the full class qualifier.
+    /// The replacement namespace components. The caller writes a leading
+    /// `::` for the two rooted forms, then retains the suffix after the
+    /// replaced components, including the full class qualifier.
     pub namespace_prefix: Vec<Symbol>,
     /// The original qualified declarator-id. Wrap the edited id in
     /// parentheses for the parenthesized form.
@@ -43,7 +43,7 @@ pub struct MemberDeclaratorEdit {
     pub trailing_return: Option<(Span, Loc)>,
 }
 
-/// Certifies one member-function declarator spelling under the proposed
+/// Certifies one out-of-line member declarator spelling under the proposed
 /// edits. Query each form independently. The first `replaced` named
 /// qualifier components are replaced, as in [`respell_admissible`].
 ///
@@ -62,69 +62,85 @@ pub fn respell_member_declarator_admissible(
     let ast = session.ast;
     let refs = &ast.written_refs;
     let row = refs.slice(id.index()..id.index() + 1).first().ok_or(R::NoNameToken)?;
-    if row.role != RefRole::Redecl {
-        return Err(R::DeclarativeRow);
-    }
     let member = refs.declared(id).ok_or(R::DeclaratorId)?;
     let member_decl = ast.decls.get(member);
+    if member_decl.kind() == DeclKind::Friend {
+        return Err(R::FriendMemberDeclarator);
+    }
+    if !matches!(row.role, RefRole::Redecl | RefRole::SpecTarget) {
+        return Err(R::DeclarativeRow);
+    }
     let owner = member_decl.ctx().ok_or(R::DeclaratorId)?;
-    if member_decl.kind() != DeclKind::CXXMethod || ast.decls.record(owner).is_none() {
-        return Err(R::UnsupportedForm);
+    if ast.decls.record(owner).is_none() {
+        return Err(R::DeclaratorId);
     }
     let class = member_declarator_class(session, id, row)?.ok_or(R::DeclaratorId)?;
     let extent = ast.decl_extent(member).ok_or(R::NoEvidence)?;
-    if !extent.qual.is_valid()
+    if !extent.qual.is_valid() {
+        return Err(R::DeclaratorId);
+    }
+    let declarator_id = extent.qualified_name();
+    if form == MemberDeclaratorForm::Unrooted {
+        let namespace_prefix = respell_admissible(session, id, replaced, target, false)?;
+        return Ok(MemberDeclaratorEdit { namespace_prefix, declarator_id, trailing_return: None });
+    }
+
+    let static_data = member_decl.kind() == DeclKind::Var;
+    if !(static_data || member_decl.kind() == DeclKind::CXXMethod)
         || extent.own.lo != extent.qual
         || extent.name.lo != row.range.lo
-        || !extent.body.is_valid()
         || member_decl.name().as_ident().is_none()
     {
         return Err(R::UnsupportedForm);
     }
-    let declarator_id = extent.qualified_name();
-    let suffix =
-        lex_written_name(session, Span::new(declarator_id.hi, extent.body.lo), extent.body.lo)?;
-    if suffix.first().is_none_or(|t| t.kind != TokKind::Punct(Punct::LParen)) {
-        return Err(R::UnsupportedForm);
-    }
-    let mut trailing_return = None;
-    let namespace_prefix = match form {
-        MemberDeclaratorForm::Unrooted => respell_admissible(session, id, replaced, target, false)?,
-        MemberDeclaratorForm::ParenthesizedRooted | MemberDeclaratorForm::TrailingReturn => {
-            let path = check_namespace_spelling_impl(
-                session,
-                class,
-                replaced,
-                target,
-                true,
-                NamespaceSpelling::Member {
-                    member: (!session.cf.is_empty()).then_some(member),
-                    boundary: false,
-                },
-            )?;
-            if form == MemberDeclaratorForm::ParenthesizedRooted {
-                let (_, previous) = written_token_neighbors(session, declarator_id.lo)?;
-                let previous = previous.ok_or(R::NoEvidence)?;
-                if let TokKind::Identifier(word) = previous.kind {
-                    // The inserted parenthesis may start a function-like
-                    // macro invocation on the preceding token.
-                    check_macro(session, word, previous.span.lo)?;
-                }
-            } else {
-                let at = trailing_return_site(session, &suffix)?;
-                let owner_namespace =
-                    check_member_class_placement(session, owner, declarator_id.lo, false)?;
-                let prefix = lex_written_name(
-                    session,
-                    Span::new(extent.full.lo, declarator_id.lo),
-                    declarator_id.lo,
-                )?;
-                let returning = check_return_type(session, member, owner_namespace, &prefix, at)?;
-                trailing_return = Some((returning, at));
-            }
-            path
+    let suffix = if static_data {
+        if form == MemberDeclaratorForm::TrailingReturn {
+            return Err(R::TrailingReturnForm);
         }
+        Vec::new()
+    } else {
+        if !extent.body.is_valid() {
+            return Err(R::UnsupportedForm);
+        }
+        let tokens =
+            lex_written_name(session, Span::new(declarator_id.hi, extent.body.lo), extent.body.lo)?;
+        if tokens.first().is_none_or(|t| t.kind != TokKind::Punct(Punct::LParen)) {
+            return Err(R::UnsupportedForm);
+        }
+        tokens
     };
+    let namespace_prefix = check_namespace_spelling_impl(
+        session,
+        class,
+        replaced,
+        target,
+        true,
+        NamespaceSpelling::Member {
+            member: (!session.cf.is_empty()).then_some(member),
+            boundary: false,
+        },
+    )?;
+    let mut trailing_return = None;
+    if form == MemberDeclaratorForm::ParenthesizedRooted {
+        let (_, previous) = written_token_neighbors(session, declarator_id.lo)?;
+        let previous = previous.ok_or(R::NoEvidence)?;
+        if let TokKind::Identifier(word) = previous.kind {
+            // The inserted parenthesis may start a function-like macro
+            // invocation on the preceding token.
+            check_macro(session, word, previous.span.lo)?;
+        }
+    } else {
+        let at = trailing_return_site(session, &suffix)?;
+        let owner_namespace =
+            check_member_class_placement(session, owner, declarator_id.lo, false)?;
+        let prefix = lex_written_name(
+            session,
+            Span::new(extent.full.lo, declarator_id.lo),
+            declarator_id.lo,
+        )?;
+        let returning = check_return_type(session, member, owner_namespace, &prefix, at)?;
+        trailing_return = Some((returning, at));
+    }
     Ok(MemberDeclaratorEdit { namespace_prefix, declarator_id, trailing_return })
 }
 
@@ -198,28 +214,7 @@ fn check_return_type(
     for &(word, _) in &words {
         check_macro(session, word, at)?;
     }
-    let builtin = |word: Symbol| {
-        matches!(
-            word.as_str(ast.symbols()),
-            "void"
-                | "bool"
-                | "char"
-                | "char8_t"
-                | "char16_t"
-                | "char32_t"
-                | "wchar_t"
-                | "short"
-                | "int"
-                | "long"
-                | "signed"
-                | "unsigned"
-                | "float"
-                | "double"
-                | "const"
-                | "volatile"
-        )
-    };
-    if !words.iter().all(|&(word, _)| builtin(word)) {
+    if !words.iter().all(|&(word, _)| builtin_type_word(word.as_str(ast.symbols()))) {
         let mut named = words
             .iter()
             .filter(|&&(word, _)| !matches!(word.as_str(ast.symbols()), "const" | "volatile"));
