@@ -157,7 +157,8 @@ use locs::{FileRec, LocTable, SlocRec};
 /// preserves coverage gaps in repeated or delegated defaults and requires
 /// marks for unkeyed dependent alias bindings.
 /// Version 165 (WP-4655) requires lexical scope for block using-directives.
-pub(crate) const IMAGE_VERSION: u32 = 165;
+/// Version 166 (WP-4658) keys settled dependent aliases and preserves their first regions.
+pub(crate) const IMAGE_VERSION: u32 = 166;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
