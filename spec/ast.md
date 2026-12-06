@@ -6126,6 +6126,86 @@ the declaration-extent table, another opt-in table (§19.5). Carried:
 the snapshot section's `groups` and `group_decls` (§18.10.1) and the
 module image `refs` section's trailing groups (§18.10.2).
 
+#### 18.3.2 Function-prototype parameter text owners (WP-4702)
+
+A parameter of a function type that does not declare a function or lambda —
+for example, in a default template argument (`template<class T, typename
+Pred = bool (*)(const decltype(*value<T>()) &)> bool has();`), a template
+parameter type (`template<bool (*P)(...)>`), an alias target (`using F =
+...`), a `typedef`, a callback field (`Ret (*callback)(...)`), a nested
+callback inside a function parameter (`void sort(T *, T *, int (*cmp)(const
+T *, const T *))`), a class-template partial-specialization pattern
+(`template<class R, class... A> struct traits<R (*)(A...)>`), a function
+type nested as a template argument (`Fn<R(Arg &)>` as a field, variable,
+function parameter, or nested inside another `Fn<...>`), or a doubly-nested
+prototype (`void (*(*)(A))(B)`) — is still represented as a `ParmVar` and
+still claims the written-reference rows inside its own parameter-declaration
+(preserving `enclosing` and all existing dumps). Because no function
+declaration adopts it, its AST `ctx` remains the surrounding lexical scope
+(often a namespace or class), which does not identify the declaration whose
+source text holds the prototype.
+
+To publish the canonical text-owning declaration without changing row
+ownership, `WrittenRefs` keeps a sparse sorted side table
+`proto_param_owners: Vec<(DeclId, DeclId)>` mapping each claimed
+function-prototype `ParmVar` to its canonical real text-owning declaration:
+
+- `WrittenRefs::prototype_param_owner(param: DeclId) -> Option<DeclId>`
+  returns `Some(owner)` for a recorded, claimed function-prototype
+  `ParmVar` and `None` for non-prototype declarations (including real
+  function and lambda parameters, whose AST `ctx` is already their owning
+  function), for unowned prototype parameters, or when recording is off.
+- `WrittenRefs::prototype_param_owners() -> &[(DeclId, DeclId)]` returns
+  all recorded `(param, owner)` pairs sorted by `param`.
+- `WrittenRefs::text_owner(decl: DeclId) -> DeclId` returns
+  `prototype_param_owner(decl).unwrap_or(decl)`.
+
+**Invariants and ownership rules.** Every key is a `DeclKind::ParmVar` and
+every value is a real declaration — never another `ParmVar` and never a
+non-owning lexical scope (`TranslationUnit`, `Namespace`, `LinkageSpec`,
+`Export`, `RequiresExprBody`). Prototype parameters parsed inside a
+non-owning scope (or inside an out-of-line declarator qualifier scope such
+as `S::f`) are held in a parse-time pending list until a real declaration
+claims them; if no declaration claims them they are never published
+(`prototype_param_owner` returns `None`, `text_owner` returns `param`).
+
+- **Templates, control-flow declarations, and friend classes.** For a
+  template, the owner is its templated pattern declaration (matching
+  `enclosing`). For template heads (template-parameter defaults and
+  non-type template parameter types), `catch` and range-`for` variables,
+  and friend class declarations, the owner is the outermost claiming
+  declaration (the template pattern, the enclosing function, or the
+  befriending class), not an inner declaration. For a late-parsed default
+  argument of an adopted function or friend parameter, the owner is the
+  owning function or friend.
+- **Lambdas.** For a prototype inside a lambda (parameters, return type,
+  or body), the owner is the closure's call operator (`CXXMethod`), which
+  has no `decl_extent` (consistent with real lambda parameters).
+- **Non-template tag head attributes.** Non-template class and enumeration
+  declarations claim prototype parameters in their head attributes (for
+  example `struct alignas(sizeof(void (*)(Num))) AL {};`) for the
+  declared tag without changing `WrittenRef::enclosing` rows.
+- **Unowned shapes.** Explicit instantiations of function and variable
+  templates (`template void hi<void (*)(Tag)>(void (*)(Tag));`,
+  `template int v<void (*)(Tag)>;`) declare nothing (§18.3), so prototype
+  parameters inside them stay unowned (`prototype_param_owner` returns
+  `None`).
+
+Nested prototypes never chain to another `ParmVar`: an outer declaration's
+claim assigns every prototype `ParmVar` created after its mark that is
+pending or whose current owner existed at or before the mark.
+`has_unclaimed` inspects both pending prototype parameters and
+`proto_param_owners` alongside `entries` and `token_less` so template-head
+claims run even when every reference in the template head was claimed by a
+prototype parameter. `truncate` drops both claimed and pending prototype
+parameters created after its mark. When recording is off,
+`proto_param_owners` stays empty with zero allocation and no AST or digest
+change. Carried in PCH snapshots
+(`WrittenRefsSection::proto_param_owners`, §18.10.1, `FORMAT_VERSION` 265)
+and module declaration images (`RefsRec::proto_params` and the
+`PROTO_PARAM` word tag, §18.10.2, `IMAGE_VERSION` 170), validated on
+restore.
+
 ### 18.4 Roles
 
 `RefRole` is `#[repr(u8)]` and covers the full set; stage 1 fills
@@ -8391,7 +8471,11 @@ names to be carried.
   (`REF_WOULD_BE_DEPENDENT`, §18.2, §18.9.1, WP-3933, PCH
   `FORMAT_VERSION` 236, validated against `REF_EXTRA_MASK` and rejecting
   entries that combine `REF_WOULD_BE_DEPENDENT` with `REF_DEPENDENT` or
-  lack an entity on restore). Maps are
+  lack an entity on restore); and `proto_param_owners` (sorted
+  `(DeclId, DeclId)` links from function-prototype `ParmVar`s to their
+  canonical non-`ParmVar`, non-scope text-owning declarations, §18.3.2,
+  WP-4702, PCH `FORMAT_VERSION` 265, validated for strict ordering,
+  `ParmVar` key kind, and non-`ParmVar`/non-scope owner kind on restore). Maps are
   written as their entries sorted by key, so the bytes do not depend on
   hashing.
   **Rebuilt** on read: the set index, the found-set index and the row
@@ -8444,7 +8528,10 @@ names to be carried.
   (`REF_WOULD_BE_DEPENDENT`, §18.2, §18.9.1, WP-3933, `IMAGE_VERSION`
   130, validated against `REF_EXTRA_MASK` and rejecting entries that
   combine `REF_WOULD_BE_DEPENDENT` with `REF_DEPENDENT` or lack an
-  entity on import). The
+  entity on import), and `proto_params` (carried function-prototype
+  `ParmVar`s with their canonical non-`ParmVar`, non-scope text owners,
+  referenced via the `PROTO_PARAM` declaration word tag, §18.3.2, WP-4702,
+  `IMAGE_VERSION` 170, validated on import). The
   preamble's names (the
   module declaration, the imports, and with them the names the imported
   units' replays recorded) are not carried: the importer replays the

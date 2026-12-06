@@ -3040,3 +3040,245 @@ fn named_module_gmf_keeps_was_entered_while_isolating_hash_import() {
     .unwrap();
     assert_eq!((r_imp.errors, r_imp.value), (0, Some(true)));
 }
+
+/// WP-4702: function-prototype `ParmVar` text-owner links survive a PCH
+/// snapshot round-trip (`FORMAT_VERSION` 265): `-fkiln-pch-snapshot=check`
+/// compares the canonical restored snapshot (including `proto_param_owners`)
+/// against fresh replay, `-fkiln-dump-written-refs` matches `-include`, and
+/// a consumer with written-refs off skips the section cleanly.
+#[test]
+fn prototype_param_owners_pch_round_trip() {
+    let s = Scratch::new("proto-param-owners-pch");
+    let kilnpp = std::path::Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++");
+
+    let hdr = s.write(
+        "h.h",
+        b"namespace legacy {\n\
+          struct Num {};\n\
+          struct Arg {};\n\
+          struct Ret {};\n\
+          constexpr int operator*(Num) { return 5; }\n\
+          template<class T> T value();\n\
+          template<class T, typename Pred = bool (*)(const decltype(*value<T>()) &)>\n\
+          bool has() { return true; }\n\
+          template<class T> using PredAlias = bool (*)(const decltype(*value<T>()) &);\n\
+          template<class Sig> struct Fn {};\n\
+          struct Holder { Fn<Ret(Arg &)> handler; };\n\
+          template<class T> void sort_cb(T *, int (*cmp)(const T *, const T *));\n\
+          }\n",
+    );
+    let pch = s.path("h.pch");
+    let build = Command::new(&kilnpp)
+        .args(["-std=c++20", "-fkiln-written-refs", "-x", "c++-header", &hdr, "-o", &pch])
+        .output()
+        .expect("build pch");
+    assert!(build.status.success(), "pch build failed: {}", String::from_utf8_lossy(&build.stderr));
+
+    let use_pch = s.write("use.cpp", b"bool ok = legacy::has<legacy::Num>();\n");
+
+    // 1. `check` verifies the restored snapshot (including `WrittenRefsSection::proto_param_owners`)
+    //    matches a fresh header parse byte-for-byte.
+    let check_pch = Command::new(&kilnpp)
+        .args([
+            "-std=c++20",
+            "-fkiln-written-refs",
+            "-fkiln-pch-snapshot=check",
+            "-include-pch",
+            &pch,
+            "-fsyntax-only",
+            &use_pch,
+        ])
+        .env("KILN_SNAP_TIMING", "1")
+        .output()
+        .expect("check pch");
+    let check_err = String::from_utf8_lossy(&check_pch.stderr);
+    assert!(check_pch.status.success(), "pch check failed: {check_err}");
+    assert!(
+        check_err.contains("snapshot-timing: restore"),
+        "pch snapshot was not restored: {check_err}"
+    );
+
+    // 2. Restored dump equals direct `-include` dump.
+    let load_dump = Command::new(&kilnpp)
+        .args([
+            "-std=c++20",
+            "-fkiln-dump-written-refs",
+            "-fkiln-pch-snapshot=load",
+            "-include-pch",
+            &pch,
+            "-fsyntax-only",
+            &use_pch,
+        ])
+        .output()
+        .expect("load pch dump");
+    assert!(
+        load_dump.status.success(),
+        "pch load dump failed: {}",
+        String::from_utf8_lossy(&load_dump.stderr)
+    );
+    let direct_dump = Command::new(&kilnpp)
+        .args([
+            "-std=c++20",
+            "-fkiln-dump-written-refs",
+            "-include",
+            &hdr,
+            "-fsyntax-only",
+            &use_pch,
+        ])
+        .output()
+        .expect("direct include dump");
+    assert!(
+        direct_dump.status.success(),
+        "direct include dump failed: {}",
+        String::from_utf8_lossy(&direct_dump.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&load_dump.stdout),
+        String::from_utf8_lossy(&direct_dump.stdout),
+        "restored PCH written-refs dump differed from direct -include"
+    );
+
+    // 3. Consumer with written-refs off skips the written-refs section cleanly.
+    let off_load = Command::new(&kilnpp)
+        .args([
+            "-std=c++20",
+            "-fkiln-pch-snapshot=load",
+            "-include-pch",
+            &pch,
+            "-fsyntax-only",
+            &use_pch,
+        ])
+        .output()
+        .expect("load pch with written-refs off");
+    assert!(
+        off_load.status.success(),
+        "pch load with written-refs off failed: {}",
+        String::from_utf8_lossy(&off_load.stderr)
+    );
+}
+
+/// WP-4702: function-prototype `ParmVar`s and their canonical text-owner links
+/// survive a C++20 module declaration image round-trip (`IMAGE_VERSION` 170)
+/// with `-fkiln-written-refs` on.
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "end-to-end BMI precompile, import, and prototype-owner inspection"
+)]
+fn prototype_param_owners_bmi_round_trip() {
+    use kiln_ast::decl::DeclKind;
+    use kiln_ast::written_refs::RefRole;
+
+    let s = Scratch::new("proto-param-owners-bmi");
+    let kilnpp = std::path::Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++");
+
+    let mod_src = s.write(
+        "m.cppm",
+        b"export module m;\n\
+          export namespace legacy {\n\
+          struct Arg {};\n\
+          struct Ret {};\n\
+          template<class Sig> struct Fn {};\n\
+          using PlainAlias = Ret (*)(const Arg &);\n\
+          struct Holder {\n\
+            Ret (*callback)(long, const Arg &);\n\
+            Fn<Ret(Arg &)> handler;\n\
+          };\n\
+          void sort_cb(int *, int (*cmp)(const Arg *, const Arg *));\n\
+          }\n",
+    );
+    let pcm = s.path("m.pcm");
+    let build_mod = Command::new(&kilnpp)
+        .args([
+            "-v",
+            "-std=c++20",
+            "-fkiln-bmi-image",
+            "-fkiln-written-refs",
+            "--precompile",
+            "-x",
+            "c++-module",
+            &mod_src,
+            "-o",
+            &pcm,
+        ])
+        .output()
+        .expect("build pcm");
+    let build_err = String::from_utf8_lossy(&build_mod.stderr);
+    assert!(build_mod.status.success(), "pcm build failed: {build_err}");
+    assert!(
+        build_err.contains("with a declaration image of "),
+        "no declaration image written: {build_err}"
+    );
+
+    let use_mod = s.write(
+        "use.cpp",
+        b"import m;\n\
+          legacy::PlainAlias p = nullptr;\n\
+          legacy::Holder h{};\n",
+    );
+    let mod_flag = format!("-fmodule-file=m={pcm}");
+    let import_mod = Command::new(&kilnpp)
+        .args([
+            "-v",
+            "-std=c++20",
+            "-fkiln-bmi-image",
+            "-fkiln-written-refs",
+            &mod_flag,
+            "-fsyntax-only",
+            &use_mod,
+        ])
+        .output()
+        .expect("import pcm");
+    let import_err = String::from_utf8_lossy(&import_mod.stderr);
+    assert!(import_mod.status.success(), "pcm import failed: {import_err}");
+    assert!(
+        import_err.contains("imported 'm' from its declaration image"),
+        "did not import from declaration image: {import_err}"
+    );
+
+    let mut fe_opts = quiet();
+    fe_opts.written_refs = true;
+    let res = run_front_end(
+        "kiln++",
+        &argv(&["-std=c++20", "-fkiln-bmi-image", &mod_flag, "-fsyntax-only", &use_mod]),
+        fe_opts,
+        |fe| {
+            let ast = fe.ast;
+            let refs = &ast.written_refs;
+            let find = |name: &str, kind: DeclKind| {
+                ast.decls
+                    .ids()
+                    .find(|&d| {
+                        let n = ast.decls.get(d);
+                        n.kind() == kind
+                            && n.name().as_ident().is_some_and(|s| ast.symbols().as_str(s) == name)
+                    })
+                    .unwrap_or_else(|| panic!("missing {kind:?} '{name}'"))
+            };
+            let plain_alias = find("PlainAlias", DeclKind::TypeAlias);
+            let callback = find("callback", DeclKind::Field);
+            let handler = find("handler", DeclKind::Field);
+            let sort_cb = find("sort_cb", DeclKind::Function);
+
+            let arg_owners: Vec<_> = refs
+                .iter()
+                .filter(|(_, r)| r.role == RefRole::Type && fe.sm.span_text(r.range) == Some("Arg"))
+                .map(|(_, r)| {
+                    let enc = r.enclosing.expect("Arg row has enclosing");
+                    assert_eq!(ast.decls.get(enc).kind(), DeclKind::ParmVar);
+                    refs.prototype_param_owner(enc).expect("imported prototype param has owner")
+                })
+                .collect();
+            assert!(arg_owners.contains(&plain_alias), "missing PlainAlias in {arg_owners:?}");
+            assert!(arg_owners.contains(&callback), "missing callback in {arg_owners:?}");
+            assert!(arg_owners.contains(&handler), "missing handler in {arg_owners:?}");
+            assert_eq!(
+                arg_owners.iter().filter(|&&o| o == sort_cb).count(),
+                2,
+                "expected 2 Arg prototype params owned by sort_cb in {arg_owners:?}"
+            );
+        },
+    )
+    .unwrap();
+    assert_eq!(res.errors, 0, "unexpected error: {:?}", res.first_error);
+}
