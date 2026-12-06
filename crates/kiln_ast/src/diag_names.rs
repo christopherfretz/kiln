@@ -193,6 +193,10 @@ impl<'s> DiagNames<'s> {
             .unwrap_or(decl)
     }
 
+    pub(crate) fn write_key_function(&self, decl: DeclId, out: &mut String) {
+        self.key_expression_names().write_subst_function_decl(decl, out);
+    }
+
     fn key_expression_names(&self) -> crate::dump::AstNames<'s> {
         let names = match self.sources {
             Some(sm) => crate::dump::AstNames::with_sources(self.ast, sm),
