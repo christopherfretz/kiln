@@ -3666,3 +3666,6 @@ fn moved_template_and_nested_member_owner_spellings_use_inline_namespace_lookup(
         }
     });
 }
+
+#[path = "ns_requal/member_declarators.rs"]
+mod member_declarators;
