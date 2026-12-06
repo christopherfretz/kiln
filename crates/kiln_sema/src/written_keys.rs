@@ -500,6 +500,8 @@ impl Sema<'_, '_> {
                     region_decl,
                     delegations: &s.delegations,
                     not_reached: &not_reached_list,
+                    after_failure: &[],
+                    failure: None,
                     reach_short: &reach_short_list,
                 },
             )
