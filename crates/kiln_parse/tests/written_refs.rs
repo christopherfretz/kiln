@@ -1470,6 +1470,112 @@ fn aliases_without_a_settled_identity_or_root_keep_their_marks() {
     }
 }
 
+/// [temp.alias]/2. Later declarations use the first alias type-id and
+/// leave the region of a previously committed key intact.
+#[test]
+fn alias_redeclarations_preserve_the_first_substitution_region() {
+    use kiln_ast::written_refs::SubstKind;
+
+    let source = "\
+        template<class T> using A = typename T::type;\n\
+        struct X { using type = int; };\n\
+        using Before = A<X>;\n\
+        template<class T> using A = typename T::type;\n\
+        struct Y { using type = long; };\n\
+        using After = A<Y>;\n";
+    for clang_compat in [19, 22] {
+        let opts = ParseOptions {
+            written_refs: true,
+            written_ref_keys: true,
+            verify_written_refs: true,
+            clang_compat,
+            ..ParseOptions::default()
+        };
+        with_ast_options(source, &opts, 0, |ast, sm| {
+            let refs = &ast.written_refs;
+            let keys: Vec<_> =
+                refs.subst_keys().filter(|(_, k)| k.kind == SubstKind::Alias).collect();
+            assert_eq!(keys.len(), 2);
+            for (id, key) in keys {
+                assert_eq!(key.unaccounted(), Some(0));
+                assert_eq!(refs.subst_foreign(id), 0);
+                let [row] = refs.subst_rows(id) else { panic!("one bound row per key") };
+                let [(entry, _, _)] = refs.subst_region(ast, id).collect::<Vec<_>>()[..] else {
+                    panic!("one dependent entry in the first type-id");
+                };
+                assert_eq!(row.entry, entry);
+                assert_eq!(line_col(sm, refs.get(entry).range.lo).0, 1);
+            }
+        });
+    }
+}
+
+/// An ordinary binding is shared by dependent and concrete expansions.
+/// Any completed unkeyed expansion marks that shared binding.
+#[test]
+fn alias_marks_survive_merging_partly_keyed_expansions() {
+    use kiln_ast::types::TypeFlags;
+    use kiln_ast::written_refs::{SpecUnkeyedKind, SubstKind};
+
+    let definition = "
+        template<class, class> struct Pair {};
+        struct Fixed { using type = int; };
+        struct Ready { using item = long; };
+        template<class R, class Q, class U>
+        using Mixed = Pair<typename R::type, typename Q::item>;
+    ";
+    let settled = "
+        template<class T> using Settled = Mixed<Fixed, Ready, T>;
+        template<class T> using SettledAgain = Mixed<Fixed, Ready, T>;
+        using Concrete = Mixed<Fixed, Ready, unsigned>;
+    ";
+    let waiting = "template<class T> using Waiting = Mixed<Fixed, T, T>;";
+    for clang_compat in [19, 22] {
+        let opts = ParseOptions {
+            written_refs: true,
+            written_ref_keys: true,
+            verify_written_refs: true,
+            clang_compat,
+            ..ParseOptions::default()
+        };
+        for (before, after) in [("", ""), (waiting, ""), ("", waiting)] {
+            let source = format!("{definition}{before}{settled}{after}");
+            with_ast_options(&source, &opts, 0, |ast, sm| {
+                let refs = &ast.written_refs;
+                let mut dependent = Vec::new();
+                for (id, key) in refs.subst_keys().filter(|(_, key)| key.kind == SubstKind::Alias) {
+                    assert_eq!(key.unaccounted(), Some(0));
+                    assert_eq!(refs.subst_rows(id).len(), 2);
+                    dependent.push(
+                        ast.types
+                            .arg_list_flags(key.args)
+                            .intersects(TypeFlags::DEPENDENT_INSTANTIATION),
+                    );
+                }
+                dependent.sort_unstable();
+                assert_eq!(dependent, [false, true]);
+                let mut ordinary: Vec<_> = refs
+                    .specs()
+                    .map(|(_, row)| {
+                        (
+                            sm.span_text(refs.get(row.entry).range),
+                            row.was_unkeyed(SpecUnkeyedKind::Alias),
+                        )
+                    })
+                    .collect();
+                ordinary.sort_unstable();
+                assert_eq!(
+                    ordinary,
+                    [
+                        (Some("item"), false),
+                        (Some("type"), !before.is_empty() || !after.is_empty())
+                    ],
+                );
+            });
+        }
+    }
+}
+
 /// §18.14.3: dependent default runs own settled lookups. A run with
 /// waiting lookups leaves its ordinary rows marked when it withholds.
 #[test]
