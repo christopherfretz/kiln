@@ -2007,21 +2007,24 @@ component name's byte offsets. It uses the canonical file identity
 from `kiln_ast::exact_map::file_identity_in_sm`. On Unix, ordinary
 files use device and inode, so replacing a file by atomic save can
 change the key. The same header included twice without a guard can
-give distinct openings with the same key. Use the declaration ID
-when distinguishing opening instances within one translation unit.
+give distinct namespace openings or alias declarations with the
+same source key. Use the declaration ID to distinguish instances
+within one translation unit.
 
 The query accepts namespace- and block-scope directives. Every
 qualified name must be declared in the preceding namespace, or in
 global scope when the name follows a leading `::`. The initial
 unqualified name must be declared in an enclosing semantic scope.
 For an alias, the query checks where the alias was declared and
-continues lookup in the namespace it denotes. The alias declaration
-itself is a dependency. The result lists its declaration ID, extent,
-source key, containing lexical namespace opening when present, and
-written target path with the openings established at the alias's
-own declaration site. The same rule applies to aliases used in
-that target path. A lookup that needs
-an unwritten using-directive or inline namespace gives
+continues lookup in the namespace it denotes. Each path component's
+`alias_declarations` lists every declaration of the alias in that scope
+reachable before that component. These declarations are alternatives.
+The alias name survives if any one declaration survives with its own
+target path intact. `UsingDirectiveOpenings::aliases` gives each alias
+declaration's ID, extent, source key, containing lexical namespace
+opening when present, and written target path with the openings and
+alias declarations established at its own declaration site. A lookup
+that needs an unwritten using-directive or inline namespace gives
 `UnwrittenLookupPath` (full path evidence is WP-4683). When a needed
 alias declaration or target has insufficient provenance, the query
 gives a named refusal.

@@ -266,6 +266,133 @@ fn namespace_alias_depends_on_its_exact_opening_and_earlier_target_openings() {
 }
 
 #[test]
+fn namespace_alias_redeclarations_are_alternatives_at_the_directive() {
+    let dir = scratch("using-openings-alias-redeclarations");
+    let variants = [
+        ("alias.cpp", ["outer", "outer"], &[3, 4][..]),
+        ("move-first.cpp", ["moved", "outer"], &[4][..]),
+        ("move-second.cpp", ["outer", "moved"], &[3][..]),
+        ("move-both.cpp", ["moved", "moved"], &[][..]),
+    ];
+    for (file, [first, second], lines) in variants {
+        let source = format!(
+            "namespace real {{ int value() {{ return 7; }} }}\n\
+             namespace outer {{ int keep; }}\n\
+             namespace {first} {{ namespace A = real; }}\n\
+             namespace {second} {{ namespace A = real; }}\n\
+             using namespace outer::A;\n\
+             namespace outer {{ namespace A = real; }}\n\
+             int main() {{ return value() != 7; }}\n"
+        );
+        write(&dir, file, &source);
+        for compat in [19, 22] {
+            if lines.is_empty() {
+                clang_case(&dir, compat, file, Some("no namespace named 'A' in namespace 'outer'"));
+                continue;
+            }
+            let identity = file_identity_of_path(&dir.join(file));
+            compile(&dir, compat, &["-fsyntax-only", file], 0, |fe| {
+                let answer = queries(fe).pop().unwrap().unwrap();
+                assert_eq!(answer.aliases.len(), lines.len());
+                assert_eq!(answer.nominated.alias_declarations.len(), lines.len());
+                assert!(answer.nominated.alias_declarations.contains(&answer.nominated.written));
+                let mut dependencies = answer.aliases.iter().collect::<Vec<_>>();
+                dependencies.sort_by_key(|dep| line(fe, &dep.containing_opening.unwrap()));
+                for (dep, &expected) in dependencies.into_iter().zip(lines) {
+                    let opening = dep.containing_opening.unwrap();
+                    assert_eq!(line(fe, &opening), expected);
+                    assert!(answer.qualifier[0].openings.contains(&opening));
+                    assert!(answer.nominated.alias_declarations.contains(&dep.declaration));
+                    assert_eq!(fe.sm.span_text(dep.extent.full), Some("namespace A = real;"));
+                    let (_, offset) = fe.sm.offset_of(dep.extent.name.lo).unwrap();
+                    assert_eq!(dep.source_key.0, identity);
+                    assert_eq!(dep.source_key.1, offset..offset + 1);
+                }
+            });
+            clang_case(&dir, compat, file, None);
+        }
+    }
+}
+
+#[test]
+fn namespace_alias_chains_keep_redeclarations_at_each_target_site() {
+    let dir = scratch("using-openings-alias-repeated-header");
+    write(&dir, "alias.h", "namespace outer { namespace A = real; }\n");
+    write(
+        &dir,
+        "chain.cpp",
+        "namespace real { int value() { return 7; } }\n\
+         #include \"alias.h\"\nnamespace B = outer::A;\n\
+         #include \"alias.h\"\nnamespace B = outer::A;\n\
+         using namespace B;\n\
+         #include \"alias.h\"\nnamespace B = outer::A;\n\
+         int main() { return value() != 7; }\n",
+    );
+    for compat in [19, 22] {
+        compile(&dir, compat, &["-fsyntax-only", "chain.cpp"], 0, |fe| {
+            let answer = queries(fe).pop().unwrap().unwrap();
+            let [b_early, b_late] = answer.nominated.alias_declarations.as_slice() else {
+                panic!("{answer:?}");
+            };
+            let evidence = |id| answer.aliases.iter().find(|dep| dep.declaration == id).unwrap();
+            let b_early = evidence(*b_early);
+            let b_late = evidence(*b_late);
+            let [a_early] = b_early.target.alias_declarations.as_slice() else {
+                panic!("{b_early:?}");
+            };
+            let [also_early, a_late] = b_late.target.alias_declarations.as_slice() else {
+                panic!("{b_late:?}");
+            };
+            assert_eq!(a_early, also_early);
+            assert_ne!(a_early, a_late);
+            assert_eq!(answer.aliases.len(), 4);
+            let a_early = evidence(*a_early);
+            let a_late = evidence(*a_late);
+            assert_eq!(a_early.source_key, a_late.source_key);
+            assert_ne!(a_early.extent, a_late.extent);
+            assert_ne!(a_early.containing_opening, a_late.containing_opening);
+        });
+        clang_case(&dir, compat, "chain.cpp", None);
+    }
+}
+
+#[test]
+fn namespace_alias_redeclarations_are_scoped_to_their_block() {
+    let dir = scratch("using-openings-alias-block");
+    write(
+        &dir,
+        "block.cpp",
+        "namespace real { int value() { return 7; } }\n\
+         int main() {\n\
+           { namespace A = real; }\n\
+           namespace A = real;\n\
+           label: namespace A = real;\n\
+           { namespace A = real; using namespace A; }\n\
+           using namespace A;\n\
+           return value() != 7;\n\
+         }\n",
+    );
+    for compat in [19, 22] {
+        compile(&dir, compat, &["-fsyntax-only", "block.cpp"], 0, |fe| {
+            let answers = queries(fe);
+            let [Ok(inner), Ok(outer)] = answers.as_slice() else { panic!("{answers:?}") };
+            let lines = |answer: &UsingDirectiveOpenings| {
+                let mut lines = answer
+                    .aliases
+                    .iter()
+                    .map(|dep| fe.sm.line_col(dep.extent.name.lo).unwrap().line)
+                    .collect::<Vec<_>>();
+                lines.sort_unstable();
+                lines
+            };
+            assert_eq!(lines(inner), [6]);
+            assert_eq!(lines(outer), [4, 5]);
+        });
+        clang_case(&dir, compat, "block.cpp", None);
+    }
+}
+
+#[test]
 fn namespace_alias_target_paths_must_be_written_at_every_hop() {
     let dir = scratch("using-openings-alias-path");
     let source = "namespace x::target { int value() { return 7; } }\n\

@@ -6,7 +6,9 @@ use kiln_ast::Ast;
 use kiln_ast::decl::{DeclFlags, DeclKind};
 use kiln_ast::decl_extents::{DeclExtent, NamespaceDef};
 use kiln_ast::exact_map::{FileIdentity, file_identity_in_sm, is_before_in_tu};
-use kiln_ast::ids::DeclId;
+use kiln_ast::ids::{DeclId, StmtId};
+use kiln_ast::names::DeclName;
+use kiln_ast::stmt::StmtKind;
 use kiln_ast::written_refs::{
     QualLink, REF_DEPENDENT, REF_INEXACT, REF_UNRESOLVED, RefRole, WrittenRef, WrittenRefId,
 };
@@ -45,6 +47,11 @@ pub struct WrittenNamespaceOpenings {
     pub namespace: DeclId,
     /// Openings proved reachable at the directive, in declaration table order.
     pub openings: Vec<NamespaceOpening>,
+    /// All reachable declarations of the named alias at this component's
+    /// lookup site, in declaration table order. One surviving declaration
+    /// with a valid target path is enough.
+    /// Each id has a record in [`UsingDirectiveOpenings::aliases`].
+    pub alias_declarations: Vec<DeclId>,
 }
 
 /// Names and lexical opening evidence for a namespace using-directive.
@@ -58,15 +65,15 @@ pub struct UsingDirectiveOpenings {
     pub qualifier: Vec<WrittenNamespaceOpenings>,
     /// The terminal written name and nominated namespace.
     pub nominated: WrittenNamespaceOpenings,
-    /// The written alias declarations required by the path, including
-    /// aliases in other aliases' targets. Each declaration occurs once.
+    /// Evidence for the alias declarations listed by the written path
+    /// and by other aliases' targets. Each declaration occurs once.
     pub aliases: Vec<NamespaceAliasDependency>,
 }
 
 /// An alias declaration and the namespace evidence at its own target site.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NamespaceAliasDependency {
-    /// The alias declaration named by a written path component.
+    /// One declaration of an alias named by a written path component.
     pub declaration: DeclId,
     /// The alias declaration's physical extent.
     pub extent: DeclExtent,
@@ -127,6 +134,8 @@ pub struct UsingDirectiveOpeningIndex<'a> {
     sm: &'a SourceManager,
     pp: &'a PpRecord,
     namespaces: FxHashMap<DeclId, Vec<DeclId>>,
+    alias_declarations: FxHashMap<(AliasScope, DeclName), Vec<DeclId>>,
+    alias_blocks: FxHashMap<DeclId, StmtId>,
     alias_targets: FxHashMap<DeclId, Option<WrittenRefId>>,
     images: FxHashMap<&'a str, Vec<&'a ImageUnit>>,
 }
@@ -137,10 +146,24 @@ impl<'a> UsingDirectiveOpeningIndex<'a> {
     /// Indexes the translation unit's namespace declarations and image origins.
     pub fn new(ast: &'a Ast, sm: &'a SourceManager, pp: &'a PpRecord) -> Self {
         let mut namespaces: FxHashMap<_, Vec<_>> = FxHashMap::default();
+        let mut aliases = Vec::new();
+        let mut has_block_alias = false;
         for id in ast.decls.ids() {
             let decl = ast.decls.get(id);
             if decl.kind() == DeclKind::Namespace && !decl.flags().contains(DeclFlags::IMPLICIT) {
                 namespaces.entry(ast.first(id)).or_default().push(id);
+            }
+            if decl.kind() == DeclKind::NamespaceAlias {
+                aliases.push(id);
+                has_block_alias |= !ast.is_file_context(id);
+            }
+        }
+        // Lookup replaces the preceding alias and does not link redeclarations.
+        let alias_blocks = if has_block_alias { block_aliases(ast) } else { FxHashMap::default() };
+        let mut alias_declarations: FxHashMap<_, Vec<_>> = FxHashMap::default();
+        for id in aliases {
+            if let Some(key) = alias_key(ast, &alias_blocks, id) {
+                alias_declarations.entry(key).or_default().push(id);
             }
         }
         let mut images: FxHashMap<_, Vec<_>> = FxHashMap::default();
@@ -155,7 +178,7 @@ impl<'a> UsingDirectiveOpeningIndex<'a> {
                 alias_targets.entry(alias).and_modify(|target| *target = None).or_insert(Some(id));
             }
         }
-        Self { ast, sm, pp, namespaces, alias_targets, images }
+        Self { ast, sm, pp, namespaces, alias_declarations, alias_blocks, alias_targets, images }
     }
 
     /// Looks up the opening evidence for a directive's terminal written name.
@@ -187,7 +210,7 @@ impl<'a> UsingDirectiveOpeningIndex<'a> {
             return Err(Error::UnresolvedNamespace(id));
         }
         self.check_spelling(site.loc, &path, None)?;
-        let aliases = self.alias_dependencies(&path, site, &mut resolved)?;
+        let aliases = self.alias_dependencies(&path, &mut resolved)?;
         Ok(UsingDirectiveOpenings {
             directive,
             global_colon: path.global_colon,
@@ -335,30 +358,18 @@ impl<'a> UsingDirectiveOpeningIndex<'a> {
     fn alias_dependencies(
         &self,
         path: &NamespacePath,
-        site: SourceStream,
         resolved: &mut FxHashMap<DeclId, DeclId>,
     ) -> Result<Vec<NamespaceAliasDependency>, Error> {
         let ast = self.ast;
-        let aliases_in = |path: &NamespacePath, site| {
-            path.components()
-                .filter_map(|part| {
-                    (ast.decls.get(part.written).kind() == DeclKind::NamespaceAlias)
-                        .then_some((part.written, site))
-                })
-                .collect::<Vec<_>>()
-        };
-        let mut pending = aliases_in(path, site);
+        let mut pending = path.alias_declarations().collect::<Vec<_>>();
         let mut seen = FxHashSet::default();
         let mut aliases = Vec::new();
-        while let Some((decl, use_site)) = pending.pop() {
-            let at = ast.decls.get(decl).loc();
-            let bad = Error::UnprovenAlias(decl);
-            if self.visible_before(decl, at, use_site) != Some(true) {
-                return Err(bad);
-            }
+        while let Some(decl) = pending.pop() {
             if !seen.insert(decl) {
                 continue;
             }
+            let at = ast.decls.get(decl).loc();
+            let bad = Error::UnprovenAlias(decl);
             let extent = *ast.decl_extent(decl).filter(|e| e.name.lo == at).ok_or(bad)?;
             if !self.file_span(extent.full) || !self.file_span(extent.name) {
                 return Err(bad);
@@ -375,7 +386,7 @@ impl<'a> UsingDirectiveOpeningIndex<'a> {
             }
             self.check_spelling(site.loc, &path, Some((decl, extent.name)))?;
             let containing_opening = self.containing_opening(decl, extent)?;
-            pending.extend(aliases_in(&path, site));
+            pending.extend(path.alias_declarations());
             aliases.push(NamespaceAliasDependency {
                 declaration: decl,
                 extent,
@@ -452,7 +463,29 @@ impl<'a> UsingDirectiveOpeningIndex<'a> {
         if openings.is_empty() {
             return Err(Error::NoReachableOpening(namespace));
         }
-        Ok(WrittenNamespaceOpenings { reference, written, namespace, openings })
+        let mut alias_declarations = Vec::new();
+        let ast = self.ast;
+        if ast.decls.get(written).kind() == DeclKind::NamespaceAlias {
+            // An alias in a single-statement block has no compound parent
+            // and is the only declaration in that block.
+            let candidates = alias_key(ast, &self.alias_blocks, written)
+                .and_then(|key| self.alias_declarations.get(&key))
+                .map_or(std::slice::from_ref(&written), Vec::as_slice);
+            for &alias in candidates {
+                let bad = Error::UnprovenAlias(alias);
+                let at = ast.decls.get(alias).loc();
+                if self.visible_before(alias, at, site).ok_or(bad)? {
+                    if self.resolve_namespace(alias, resolved) != Some(namespace) {
+                        return Err(bad);
+                    }
+                    alias_declarations.push(alias);
+                }
+            }
+            if !alias_declarations.contains(&written) {
+                return Err(Error::UnprovenAlias(written));
+            }
+        }
+        Ok(WrittenNamespaceOpenings { reference, written, namespace, openings, alias_declarations })
     }
 
     fn resolve_namespace(
@@ -599,11 +632,65 @@ impl NamespacePath {
     fn components(&self) -> impl Iterator<Item = &WrittenNamespaceOpenings> {
         self.qualifier.iter().chain(std::iter::once(&self.terminal))
     }
+
+    fn alias_declarations(&self) -> impl Iterator<Item = DeclId> + '_ {
+        self.components().flat_map(|part| part.alias_declarations.iter().copied())
+    }
 }
 
 fn source_key(sm: &SourceManager, span: Span) -> Option<(FileIdentity, Range<u32>)> {
     let (file, lo, hi) = sm.editable_file_range(span)?;
     Some((file_identity_in_sm(sm, file)?, lo..hi))
+}
+
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+enum AliasScope {
+    Namespace(DeclId),
+    Block(StmtId),
+}
+
+fn alias_key(
+    ast: &Ast,
+    blocks: &FxHashMap<DeclId, StmtId>,
+    alias: DeclId,
+) -> Option<(AliasScope, DeclName)> {
+    let decl = ast.decls.get(alias);
+    let ctx = ast.redecl_context(decl.ctx()?);
+    let scope = match ast.decls.get(ctx).kind() {
+        DeclKind::TranslationUnit | DeclKind::Namespace => AliasScope::Namespace(ast.first(ctx)),
+        _ => AliasScope::Block(*blocks.get(&alias)?),
+    };
+    Some((scope, decl.name()))
+}
+
+fn block_aliases(ast: &Ast) -> FxHashMap<DeclId, StmtId> {
+    let mut blocks = FxHashMap::default();
+    let stmts = &ast.stmts;
+    for block in (1..=stmts.len() as u32).map(StmtId::new) {
+        if stmts.get(block).kind() != StmtKind::CompoundStmt {
+            continue;
+        }
+        for mut stmt in ast.lists.iter(stmts.compound_body(block)) {
+            // Labels and attributes preserve the containing block. A
+            // substatement with its own scope cannot redeclare the alias.
+            loop {
+                stmt = match stmts.get(stmt).kind() {
+                    StmtKind::LabelStmt | StmtKind::AttributedStmt => stmts.sub_stmt(stmt),
+                    StmtKind::CaseStmt => stmts.case_data(stmt).sub,
+                    StmtKind::DefaultStmt => stmts.default_sub(stmt),
+                    _ => break,
+                };
+            }
+            if stmts.get(stmt).kind() == StmtKind::DeclStmt {
+                for decl in ast.lists.iter(stmts.decl_stmt_decls(stmt)) {
+                    if ast.decls.get(decl).kind() == DeclKind::NamespaceAlias {
+                        blocks.insert(decl, block);
+                    }
+                }
+            }
+        }
+    }
+    blocks
 }
 
 #[derive(Clone, Copy)]

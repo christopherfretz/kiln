@@ -49,7 +49,7 @@ fn using_directive_openings_use_the_native_pch_prefix_before_the_consumer() {
     .unwrap();
     std::fs::write(
         &main,
-        "using namespace legacy::Parent;\nusing namespace Alias;\nnamespace legacy::Parent {}\n",
+        "namespace Alias = legacy::Parent;\nusing namespace legacy::Parent;\nusing namespace Alias;\nnamespace legacy::Parent {}\n",
     )
     .unwrap();
     let (header, pch, main) =
@@ -72,11 +72,23 @@ fn using_directive_openings_use_the_native_pch_prefix_before_the_consumer() {
                         assert!(found.aliases.is_empty());
                         &found.qualifier
                     } else {
-                        let [alias] = found.aliases.as_slice() else { panic!("{found:?}") };
-                        assert!(sm.is_snapshot_prefix_loc(alias.extent.full.lo));
-                        assert_eq!(sm.span_text(alias.extent.name), Some("Alias"));
-                        assert_eq!(alias.target.namespace, found.nominated.namespace);
-                        &alias.qualifier
+                        let prefix = count < 2;
+                        assert_eq!(found.aliases.len(), if prefix { 1 } else { 2 });
+                        assert_eq!(found.nominated.alias_declarations.len(), found.aliases.len());
+                        let mut prefix_count = 0;
+                        for alias in &found.aliases {
+                            prefix_count +=
+                                usize::from(sm.is_snapshot_prefix_loc(alias.extent.full.lo));
+                            assert_eq!(sm.span_text(alias.extent.name), Some("Alias"));
+                            assert_eq!(alias.target.namespace, found.nominated.namespace);
+                            assert_eq!(alias.qualifier.len(), 1);
+                            let [opening] = alias.qualifier[0].openings.as_slice() else {
+                                panic!("{alias:?}");
+                            };
+                            assert!(sm.is_snapshot_prefix_loc(opening.definition.namespace_kw));
+                        }
+                        assert_eq!(prefix_count, 1);
+                        &found.aliases[0].qualifier
                     };
                     assert_eq!(qualifier.len(), 1);
                     for part in [&qualifier[0], &found.nominated] {
