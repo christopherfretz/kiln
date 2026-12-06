@@ -10161,24 +10161,21 @@ sorted):
 
 | field | type | meaning |
 |---|---|---|
-| `kind` | `SubstKind` (1) | `PartialMatch` (1), `Satisfaction` (2), `DefaultArg` (3), `Alias` (4) |
-| `outcome` | `SubstOutcome` (1) | `Substituted` (1): matched, satisfied or substituted; `Unsatisfied` (2), on a `Satisfaction` key only: the check completed with the answer "not satisfied" |
+| `kind` | `SubstKind` (1) | `PartialMatch` (1), `Satisfaction` (2), `DefaultArg` (3), `Alias` (4), `Deduction` (5) |
+| `outcome` | `SubstOutcome` (1) | `Substituted` (1): matched, satisfied or substituted; `Unsatisfied` (2), on a `Satisfaction` key only: the check completed with the answer "not satisfied"; `Failed` (3) for a SFINAE failure on any other kind; `Rejected` (4) for a rejected function template deduction whose recorded steps substituted |
 | `unaccounted` | `u16` (2) | saturating completeness-account count (`0..=0xFFFE`), or `0xFFFF` (`SUBST_NO_ACCOUNT`, read as `None` via `SubstKey::unaccounted()`) when no account is available (§18.14.11, WP-4245) |
-| `template` | `DeclId` (4) | first declaration: the partial specialization; the concept or the constrained declaration as the satisfaction check gets it (a template, a partial specialization, a member of a class template specialization as itself); the template whose parameter has the default; the alias template |
-| `args` | `ArgListId` (4) | the canonical arguments (`Types::canonical_args`): the specialization's being matched; the check's; the arguments before the defaulted parameter; the alias template's converted arguments |
-| `extra` | `u32` (4) | `PartialMatch`: the deduced argument list (`SubstKey::deduced`, a payload); `DefaultArg`: the parameter (`SubstKey::parameter`); else 0 |
+| `template` | `DeclId` (4) | first declaration: the partial specialization; the concept or the constrained declaration as the satisfaction check gets it (a template, a partial specialization, a member of a class template specialization as itself); the template whose parameter has the default; the alias template; the function template |
+| `args` | `ArgListId` (4) | the canonical arguments (`Types::canonical_args`): the specialization's being matched; the check's; the arguments before the defaulted parameter; the alias template's converted arguments; the arguments known at the deduction step |
+| `extra` | `u32` (4) | `PartialMatch`: the deduced argument list (`SubstKey::deduced`, a payload); `DefaultArg`: the parameter (`SubstKey::parameter`); `Deduction`: its step, explicit count and parameter index (§18.14.12); else 0 |
 | (rows) | `(u32, u32)` (8) | the key's run of rows: start and length, which may be 0 |
 
 A key's **identity** is (kind, template, arguments, and the parameter of
-a `DefaultArg`); `outcome` and a `PartialMatch`'s deduced list are not
-part of it. One identity has one key. Keys are formed for **concrete
-arguments only**: a substitution with a dependent argument is part of
-parsing the enclosing pattern, and its names are resolved again by a
-later substitution with a key of its own. A key exists for a
-substitution that **completed**, whether or not any row was recorded
-under it, and for no substitution that failed: a satisfaction check that
-completed unsatisfied has a key (`Unsatisfied`), a partial specialization
-that did not match has none.
+a `DefaultArg` or the `extra` of a `Deduction`). The outcome and a
+`PartialMatch`'s deduced list are payload. One identity has one key.
+The rules below govern completed substitutions, including definition-time
+`DefaultArg` substitutions with dependent prior arguments. A satisfaction
+check that completes unsatisfied has outcome `Unsatisfied`.
+§18.14.12 describes representation for failed or rejected attempts.
 
 **Which substitutions get a key.** The general rule, for every kind: a
 completed substitution with concrete arguments whose pattern is
@@ -10527,37 +10524,44 @@ a cache. (A buffer holds one key's rows in recording order.) The order
 
 #### 18.14.5 Rollback, carriage and gaps
 
-**Rollback.** `WrittenRefs::truncate` drops every key with a row of a
-dropped entry, whole, and compacts the rows; the other keys keep their
-order and are found again by identity. Expanded nodes of dropped entries
-go. A dropped key's root goes with it (its span and slots; the slots of
-the keys kept are compacted). No key is committed inside a tentative
-parse that is then rolled back past its template (debug-asserted).
+**Rollback.** `WrittenRefs::truncate` drops a whole key if rollback
+drops the key's region or the region of its template, or an entry in
+its rows, failure point, not-reached list or reach-short list. The remaining
+keys keep their order and are found again by identity. Their rows,
+root spans and slots, and account data are compacted. Expanded nodes
+of dropped entries also go. An edge to a removed attempt stays in
+its caller and charges one if it was previously accounted (§18.14.12).
+No key is committed inside a tentative parse that is then rolled back
+past its template (debug-asserted).
 
 **PCH snapshot.** The section (§18.10.1) carries `keys_on` (whether the
 producer recorded keys), the keys and rows as they are, the roots (one
 span per key and the slots; whole arenas are carried, so a root's nodes
-are there) and the expanded nodes (sorted); the identity index is
-rebuilt. A restore checks, each an `Invalid` error: the keys' runs tile
-the rows in order (an empty run starts where the next one does), no
-identity twice, `Unsatisfied` only on a `Satisfaction` key, every row's
-entry in range and `DEPENDENT`, every set in range, every expanded node
-a pattern node, one root span per key, the spans contiguous in key order
-and ending at the slot count, a known slot tag, `Args` slots followed by
-`Type` or `NotReached` slots on a `PartialMatch` key, and the typed ids
-against the restored arenas (a `DefaultArg`'s parameter a declaration,
-a `PartialMatch`'s deduced list
-0 or an argument list, the other kinds' `extra` 0, a slot's argument
-list, expression or type in range and its unused payload 0). There is
-no "keys without roots" state: a key is carried with its rows and its
-root, or not at all. A consumer without keys drops what was carried;
+are there), account and attempt fields, and the expanded nodes
+(sorted). The identity index is rebuilt. An invalid restore includes
+key runs that fail to tile the rows in order, a repeated identity, an
+outcome incompatible with its kind (§18.14 and §18.14.12), a row with
+an out-of-range or non-`DEPENDENT` entry, an out-of-range set or an
+expanded node outside the pattern. Each key needs one root span.
+Those spans must tile the slots in key order, and every slot tag must
+be known. A `PartialMatch` root has `Args` slots followed by `Type`
+or `NotReached` slots, with `Failed` also allowed on a failed match.
+A `Deduction` root is empty and its key has a numeric account.
+Typed ids are checked against the restored arenas. `extra` is a
+parameter declaration for `DefaultArg`, zero or a deduced argument
+list for `PartialMatch`, the encoded step, count and index for
+`Deduction`, and zero for the other kinds. A slot's argument list,
+expression or type must be in range and its unused payload zero.
+The failure point and after-failure suffix are checked as in §18.14.12.
+A key is carried as a whole, including its rows and root.
+A consumer without keys drops what was carried;
 a consumer with keys continues the prefix's keys (their ids kept, the
 main file's appended). WP-4246 advances the snapshot format so a prefix
 with earlier partial match roots is replayed with the NTTP type slots.
 
 **Module images.** The `refs` section (spec/modules.md §11.11) carries
 `keys_on`, the keys (kind, outcome, template record, arguments,
-parameter record or deduced list, root slots) and their rows, under the
+`extra`, root slots, account and attempt fields) and their rows, under the
 rules of `specs`, and the counts of the keys it left out. A key is
 carried with its rows and its root, or not at all: one whose template,
 parameter, arguments, a row's entry, entity, set or using-directive, or
@@ -11053,6 +11057,63 @@ rejected before any substitution (the shape prefilter or deduction) is
 not counted. Completed dependent defaults withheld by §18.14.3 instead
 increment `subst_withheld_defaults()` and the memory report's
 `written_refs.subst.withheld_defaults` count. That count is parse-local.
+
+#### 18.14.12 Attempt records (WP-4670)
+
+The table can represent a discarded substitution as a key with outcome
+`Failed` or `Rejected`. Semantic recording of these outcomes is introduced
+in stages. A `Failed` key carries its reached rows and, for a failed name
+lookup, an unresolved row. Its `naming_class` identifies the class searched
+for a qualified or member name. An unqualified call can carry its ADL set;
+`found` can identify a declaration lookup reached but could not use.
+
+`WrittenRefs::subst_fail` returns a failure point on each `Failed` key.
+`SubstFail` holds the failing dependent entry when available, the index of
+a failed child in the key's delegations or `NO_CHILD`, and a `FailReason`.
+The reason is a diagnostic identifier or one of `Mismatch`, `Constraint`,
+`Child` and `Memo`. A failed partial match can use a `Failed` root slot and
+`NotReached` slots for the remainder. `subst_after_failure` gives the
+suffix of `subst_not_reached` skipped after the failure.
+
+A `Deduction` key uses the function template and the canonical arguments
+known at the step that ended the attempt. Its `extra` is
+`step << 24 | explicit_count << 16 | index`. The steps are Explicit (1),
+Deduce (2), Default (3), Signature (4) and Post (5). Explicit and Default
+use a zero-based parameter index. The other steps use index zero. The
+count of explicitly supplied arguments saturates at 255. A `Deduction`
+key has an empty root and a numeric account. A `Rejected` key records
+the substituted evidence up to rejection. Call resolution decides
+whether a candidate is viable.
+
+A caller delegation uses the target identity. `subst_delegation_key`
+resolves it to a committed key, and an unlinked edge remains incomplete.
+`subst_diverged` denotes conflicting evidence for an identity and adds
+one to a numeric account when first set. A comparison covers the whole
+key record, including outcome. Sound comparison requires keys of every
+outcome together with the specialization rows in `specs()`. Downstream
+tools fail closed if a record diverged or if a failed attempt's account
+is not exactly zero.
+
+Snapshots and native images carry these fields with the rest of the
+key. Restores validate the outcome and kind, the presence of a failure
+point on exactly the failed keys, its dependent entry and child bounds,
+the after-failure suffix, and the deduction step and parameter index.
+A native image that cannot carry a failure point leaves its whole key
+out and counts it. A carried caller retains its edge to an omitted
+attempt. If a previously accounted target is lost during image import
+or rollback, the caller charges one for that edge. An image that carries
+a diagnostic failure reason validates the ordered diagnostic table
+before interpreting its identifier.
+
+Attempt records add `failed` or `rejected` to the row and key summary.
+The summary shows `diverged` when set. An unresolved row prints its
+`naming` when available. A failed key prints
+`keys  key=<header> fail=<reason>[ at=<position>][ child=<header>]`.
+Other lines use `not-reached=after-failure at=<position>` for the suffix
+and `delegation=<header>` for an edge to a committed attempt.
+A deduction header uses the function template's semantic signature,
+template head and constraints, followed by the key arguments and
+`#<step>[<index>]/e<count>`.
 
 ### 18.15 Token-less selections (WP-3706)
 

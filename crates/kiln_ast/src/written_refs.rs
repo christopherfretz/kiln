@@ -1610,6 +1610,12 @@ struct SubstTable {
     key_foreign: HashMap<SubstKeyId, u16>,
     /// Sparse count of key-scoped misses per key, stored only when non-zero.
     key_misses: HashMap<SubstKeyId, u16>,
+    /// Failure points, present only on failed keys.
+    key_failures: HashMap<SubstKeyId, SubstFail>,
+    /// Keys for which runs of the same identity disagreed.
+    key_diverged: HashSet<SubstKeyId>,
+    /// Number of entries skipped after failure at the end of a not-reached run.
+    key_after_failure: HashMap<SubstKeyId, u32>,
     /// Sparse runs of region entries positively marked not-reached (e.g. via
     /// `EmptySweep`) on a key, stored only when non-empty.
     key_not_reached_spans: HashMap<SubstKeyId, (u32, u32)>,
@@ -1622,7 +1628,7 @@ struct SubstTable {
     key_reach_short: Vec<WrittenRefId>,
     /// Per kind (`SubstKind as usize - 1`), the recording runs that
     /// closed without committing (this parse's own, never carried).
-    not_completed: [u32; 4],
+    not_completed: [u32; SubstKind::ALL.len()],
     withheld_defaults: u32,
     /// The keys by identity (rebuilt after a restore).
     index: HashMap<SubstIdentity, SubstKeyId>,
@@ -1927,12 +1933,19 @@ pub enum SubstKind {
     DefaultArg = 3,
     /// An alias template's type-id was substituted ([temp.alias]/2).
     Alias = 4,
+    /// An attempt to deduce and substitute a function template.
+    Deduction = 5,
 }
 
 impl SubstKind {
     /// Every kind, in discriminant order.
-    pub const ALL: [SubstKind; 4] =
-        [SubstKind::PartialMatch, SubstKind::Satisfaction, SubstKind::DefaultArg, SubstKind::Alias];
+    pub const ALL: [SubstKind; 5] = [
+        SubstKind::PartialMatch,
+        SubstKind::Satisfaction,
+        SubstKind::DefaultArg,
+        SubstKind::Alias,
+        SubstKind::Deduction,
+    ];
 
     /// The kind of discriminant `b`.
     pub fn from_u8(b: u8) -> Option<SubstKind> {
@@ -1946,6 +1959,7 @@ impl SubstKind {
             SubstKind::Satisfaction => "sat",
             SubstKind::DefaultArg => "default",
             SubstKind::Alias => "alias",
+            SubstKind::Deduction => "deduce",
         }
     }
 }
@@ -1962,6 +1976,10 @@ pub enum SubstOutcome {
     /// A satisfaction check that completed with the answer "not
     /// satisfied" (`Satisfaction` only).
     Unsatisfied = 2,
+    /// Substitution failed without diagnosing an error.
+    Failed = 3,
+    /// Substitution completed and deduction or conversion rejected the candidate.
+    Rejected = 4,
 }
 
 impl SubstOutcome {
@@ -1970,9 +1988,174 @@ impl SubstOutcome {
         match b {
             1 => Some(SubstOutcome::Substituted),
             2 => Some(SubstOutcome::Unsatisfied),
+            3 => Some(SubstOutcome::Failed),
+            4 => Some(SubstOutcome::Rejected),
             _ => None,
         }
     }
+
+    /// Whether this outcome can be written on a key of this kind.
+    pub const fn allows(self, kind: SubstKind) -> bool {
+        match self {
+            Self::Substituted => true,
+            Self::Unsatisfied => matches!(kind, SubstKind::Satisfaction),
+            Self::Failed => !matches!(kind, SubstKind::Satisfaction),
+            Self::Rejected => matches!(kind, SubstKind::Deduction),
+        }
+    }
+
+    /// The outcome suffix shared by a key's rows and summary.
+    pub const fn suffix(self) -> &'static str {
+        match self {
+            Self::Substituted => "",
+            Self::Unsatisfied => " unsatisfied",
+            Self::Failed => " failed",
+            Self::Rejected => " rejected",
+        }
+    }
+}
+
+/// The step where a function-template deduction attempt ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum DeductionStep {
+    /// Substitution of an explicit argument.
+    Explicit = 1,
+    /// Deduction against the call arguments.
+    Deduce = 2,
+    /// Substitution of a default argument.
+    Default = 3,
+    /// Substitution of the function signature.
+    Signature = 4,
+    /// Checks after signature substitution.
+    Post = 5,
+}
+
+impl DeductionStep {
+    /// The header's spelling of the step.
+    pub const fn spelling(self) -> &'static str {
+        match self {
+            Self::Explicit => "explicit",
+            Self::Deduce => "deduce",
+            Self::Default => "default",
+            Self::Signature => "signature",
+            Self::Post => "post",
+        }
+    }
+
+    /// Whether the step carries a zero-based template parameter index.
+    pub const fn has_index(self) -> bool {
+        matches!(self, Self::Explicit | Self::Default)
+    }
+}
+
+/// The identity payload of a [`SubstKind::Deduction`] key or delegation:
+/// `step << 24 | explicit_count << 16 | index`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct DeductionExtra {
+    /// The step where the attempt ended.
+    pub step: DeductionStep,
+    /// The number of explicitly specified arguments, saturated at 255.
+    pub explicit_count: u8,
+    /// The zero-based template parameter index for `Explicit` or `Default`.
+    /// Zero for every other step.
+    pub index: u16,
+}
+
+impl DeductionExtra {
+    /// Construct a deduction payload from the argument count and step.
+    pub fn new(step: DeductionStep, explicit_count: usize, index: u16) -> Self {
+        let explicit_count = u8::try_from(explicit_count).unwrap_or(u8::MAX);
+        let index = if step.has_index() { index } else { 0 };
+        Self { step, explicit_count, index }
+    }
+
+    /// The raw value stored in `extra`.
+    pub const fn encode(self) -> u32 {
+        (self.step as u32) << 24 | (self.explicit_count as u32) << 16 | self.index as u32
+    }
+
+    /// Decode an `extra` value. The caller validates the index against the template.
+    pub const fn decode(extra: u32) -> Option<Self> {
+        let step = match extra >> 24 {
+            1 => DeductionStep::Explicit,
+            2 => DeductionStep::Deduce,
+            3 => DeductionStep::Default,
+            4 => DeductionStep::Signature,
+            5 => DeductionStep::Post,
+            _ => return None,
+        };
+        let index = extra as u16;
+        if index != 0 && !step.has_index() {
+            return None;
+        }
+        Some(Self { step, explicit_count: (extra >> 16) as u8, index })
+    }
+}
+
+/// A failed attempt's diagnostic id or a reason for failure without a diagnostic.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, kiln_snap::Snap)]
+#[repr(transparent)]
+pub struct FailReason(u16);
+
+impl FailReason {
+    /// The substituted arguments of a partial specialization differ.
+    pub const MISMATCH: Self = Self(u16::MAX - 3);
+    /// A constraint was not satisfied.
+    pub const CONSTRAINT: Self = Self(u16::MAX - 2);
+    /// A child substitution failed.
+    pub const CHILD: Self = Self(u16::MAX - 1);
+    /// A cached failure was replayed without its original diagnostic.
+    pub const MEMO: Self = Self(u16::MAX);
+
+    /// The first diagnostic trapped by this substitution.
+    pub const fn diagnostic(diag: kiln_diag::DiagId) -> Self {
+        const { assert!(kiln_diag::DiagId::ALL.len() <= FailReason::MISMATCH.0 as usize) };
+        Self(diag as u16)
+    }
+
+    /// The diagnostic id when the reason records one.
+    pub fn diag(self) -> Option<kiln_diag::DiagId> {
+        kiln_diag::DiagId::ALL.get(usize::from(self.0)).copied()
+    }
+
+    /// Decode a carried diagnostic or reason.
+    pub fn from_raw(raw: u16) -> Option<Self> {
+        let reason = Self(raw);
+        (raw >= Self::MISMATCH.0 || reason.diag().is_some()).then_some(reason)
+    }
+
+    /// The value stored in a carried failure point.
+    pub const fn raw(self) -> u16 {
+        self.0
+    }
+
+    /// The stable diagnostic name or reason as the dump prints it.
+    pub fn spelling(self) -> &'static str {
+        match self {
+            Self::MISMATCH => "mismatch",
+            Self::CONSTRAINT => "constraint",
+            Self::CHILD => "child",
+            Self::MEMO => "memo",
+            _ => self.diag().expect("valid substitution failure reason").name(),
+        }
+    }
+}
+
+/// The point at which a [`SubstOutcome::Failed`] key's attempt failed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, kiln_snap::Snap)]
+pub struct SubstFail {
+    /// The pattern entry of the failing name, when there is one.
+    pub entry: Option<WrittenRefId>,
+    /// A zero-based index into the key's delegations, or [`Self::NO_CHILD`].
+    pub child: u16,
+    /// The diagnostic or reason that ended the attempt.
+    pub reason: FailReason,
+}
+
+impl SubstFail {
+    /// Sentinel for a failure without a failed child.
+    pub const NO_CHILD: u16 = u16::MAX;
 }
 
 /// Sentinel value for [`SubstKey::unaccounted_raw`]: no completeness account
@@ -2030,6 +2213,7 @@ impl RegionPart {
             }
             SubstKind::DefaultArg => matches!(self, RegionPart::DefaultArg),
             SubstKind::Satisfaction => matches!(self, RegionPart::Constraint),
+            SubstKind::Deduction => false,
         }
     }
 }
@@ -2054,14 +2238,14 @@ pub struct RegionSpan {
 /// WP-4245 D1a).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, kiln_snap::Snap)]
 pub struct SubstDelegation {
-    /// Kind of sub-substitution (`Alias`, `DefaultArg`, or `Satisfaction`).
+    /// Kind of the target substitution or attempt.
     pub kind: SubstKind,
     /// Target template (first declaration): alias template, template owning
     /// the default parameter, or concept/constrained declaration.
     pub template: DeclId,
     /// Canonical arguments of the sub-substitution.
     pub args: ArgListId,
-    /// `DefaultArg`'s parameter (`DeclId` raw), else 0.
+    /// `DefaultArg`'s parameter (`DeclId` raw), a `Deduction`'s [`DeductionExtra`], or 0.
     pub extra: u32,
 }
 
@@ -2069,6 +2253,11 @@ impl SubstDelegation {
     /// The key identity of the target sub-substitution.
     pub fn identity(&self) -> SubstIdentity {
         SubstIdentity::new(self.kind, self.template, self.args, self.extra)
+    }
+
+    /// A `Deduction` delegation's identity payload.
+    pub fn deduction(&self) -> Option<DeductionExtra> {
+        if self.kind == SubstKind::Deduction { DeductionExtra::decode(self.extra) } else { None }
     }
 
     /// A `DefaultArg` delegation's template parameter.
@@ -2107,6 +2296,12 @@ pub struct SubstAccountCommit<'a> {
     pub delegations: &'a [SubstDelegation],
     /// Region entries positively marked not-reached on this key.
     pub not_reached: &'a [WrittenRefId],
+    /// Region entries skipped after the failure point.
+    pub after_failure: &'a [WrittenRefId],
+    /// Failure point for a `Failed` key.
+    pub failure: Option<SubstFail>,
+    /// A carried divergence already included in the stored account.
+    pub diverged: bool,
     /// Multi-reach region entries whose qualifying rows fell short of reaches.
     pub reach_short: &'a [WrittenRefId],
 }
@@ -2120,6 +2315,9 @@ impl Default for SubstAccountCommit<'_> {
             region_decl: None,
             delegations: &[],
             not_reached: &[],
+            after_failure: &[],
+            failure: None,
+            diverged: false,
             reach_short: &[],
         }
     }
@@ -2145,7 +2343,7 @@ pub struct SubstKey {
     pub args: ArgListId,
     /// The payload (0 = none): a `PartialMatch`'s deduced argument list
     /// (an [`ArgListId`]'s raw value), a `DefaultArg`'s parameter (a
-    /// [`DeclId`]'s raw value, part of the identity).
+    /// [`DeclId`]'s raw value), or a `Deduction`'s [`DeductionExtra`].
     pub extra: u32,
     /// The key's rows: start and length in the row table (the length
     /// may be 0).
@@ -2153,8 +2351,8 @@ pub struct SubstKey {
 }
 
 impl SubstKey {
-    /// The identity the key is interned by: `extra` counts only for a
-    /// `DefaultArg` (its parameter).
+    /// The identity the key is interned by, including the parameter of
+    /// a `DefaultArg` or the step of a `Deduction`.
     pub fn identity(&self) -> SubstIdentity {
         SubstIdentity::new(self.kind, self.template, self.args, self.extra)
     }
@@ -2183,6 +2381,11 @@ impl SubstKey {
         if self.kind == SubstKind::PartialMatch { ArgListId::try_new(self.extra) } else { None }
     }
 
+    /// A `Deduction` key's identity payload.
+    pub fn deduction(&self) -> Option<DeductionExtra> {
+        if self.kind == SubstKind::Deduction { DeductionExtra::decode(self.extra) } else { None }
+    }
+
     /// A `DefaultArg`'s template parameter (the one whose default was
     /// substituted).
     pub fn parameter(&self) -> Option<DeclId> {
@@ -2191,15 +2394,16 @@ impl SubstKey {
 }
 
 /// The identity of a substitution key: (kind, template, canonical
-/// arguments, the `DefaultArg` parameter or 0).
+/// arguments, the `DefaultArg` parameter, `Deduction` payload, or 0).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct SubstIdentity(u8, DeclId, ArgListId, u32);
 
 impl SubstIdentity {
     /// The identity of a key of `kind` with these fields (`extra` kept
-    /// only for a `DefaultArg`).
+    /// for a `DefaultArg` or `Deduction`).
     pub fn new(kind: SubstKind, template: DeclId, args: ArgListId, extra: u32) -> Self {
-        let extra = if kind == SubstKind::DefaultArg { extra } else { 0 };
+        let extra =
+            if matches!(kind, SubstKind::DefaultArg | SubstKind::Deduction) { extra } else { 0 };
         SubstIdentity(kind as u8, template, args, extra)
     }
 }
