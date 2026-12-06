@@ -13422,6 +13422,85 @@ void use(const Box<int> &a, const Box<int> &b) {
     }
 }
 
+/// WP-4670 PR4: repeating a cached `Post`-rejected or memoised `Signature`-failed
+/// deduction still re-runs explicit-argument and default-argument steps; when
+/// a later overload changes how a row in those steps binds, the committed
+/// `Deduction` key must be marked `diverged` (both on the same-`extra` return
+/// and on the `FailedChild` fall-through).
+#[test]
+fn deduction_cached_replay_marks_diverged_when_default_arg_rebinds() {
+    use kiln_ast::written_refs::{DeductionStep, SubstKind, SubstOutcome};
+
+    // Exact same-extra `Post`-rejected cached replay where ADL default-arg `g` rebinds.
+    let post_src = "\
+namespace n { struct X {}; template<class A> int g(A); }
+template<class T> struct Trait { static constexpr bool flag = true; };
+template<class T> struct Box {
+  Box() = default;
+  Box(const Box &) = default;
+  template<class U, class V = decltype(g(U{}))> explicit(!Trait<U>::flag) Box(Box<U> &&) {}
+};
+void use(const Box<n::X> &a) { Box<n::X> c(static_cast<const Box<n::X> &&>(a)); (void)c; }
+namespace n { int g(X); }
+void use2(const Box<n::X> &b) { Box<n::X> d(static_cast<const Box<n::X> &&>(b)); (void)d; }
+";
+    // Cross-extra (`e0` -> `e1`) cached `Post`-rejected replay (`FailedChild` fall-through):
+    // a valid specialization cached from `e0` is not retired by `decl_gen`, so `e1`
+    // re-runs the default arg (`g` rebinds) and hits `memo_spec` with `ek.extra != s.extra`.
+    let post_cross_src = "\
+namespace n { struct X {}; template<class A> int g(A); }
+template<class T> struct Wrap {};
+template<class W, class U, class V = decltype(g(U{}))> int h(W, Wrap<U> &&);
+template<class W, class U> int h(W, const Wrap<U> &);
+int use1(const Wrap<n::X> &a) { return h(0, static_cast<const Wrap<n::X> &&>(a)); }
+namespace n { int g(X); }
+int use2(const Wrap<n::X> &b) { return h<int>(0, static_cast<const Wrap<n::X> &&>(b)); }
+";
+    for compat in [19, 22] {
+        with_keys_in_compat(post_src, compat, |ast, sm| {
+            let refs = &ast.written_refs;
+            let dump = refs.dump(ast, sm, None);
+            assert!(refs.spec_misses().is_empty(), "compat={compat}\n{dump}");
+            let post_keys: Vec<_> = refs
+                .subst_keys()
+                .filter(|&(_, k)| {
+                    k.kind == SubstKind::Deduction
+                        && k.deduction().is_some_and(|d| d.step == DeductionStep::Post)
+                })
+                .collect();
+            assert_eq!(post_keys.len(), 1, "compat={compat}: expected one Post key\n{dump}");
+            let (id, key) = post_keys[0];
+            assert_eq!(key.outcome, SubstOutcome::Rejected, "compat={compat}\n{dump}");
+            assert!(
+                refs.subst_diverged(id),
+                "compat={compat}: cached Post repeat with rebound default arg must diverge\n{dump}"
+            );
+            assert!(key.unaccounted().is_some_and(|n| n >= 1), "compat={compat}\n{dump}");
+        });
+
+        with_keys_in_compat(post_cross_src, compat, |ast, sm| {
+            let refs = &ast.written_refs;
+            let dump = refs.dump(ast, sm, None);
+            assert!(refs.spec_misses().is_empty(), "compat={compat}\n{dump}");
+            let e0_keys: Vec<_> = refs
+                .subst_keys()
+                .filter(|&(_, k)| {
+                    k.kind == SubstKind::Deduction
+                        && k.deduction()
+                            .is_some_and(|d| d.step == DeductionStep::Post && d.explicit_count == 0)
+                })
+                .collect();
+            assert_eq!(e0_keys.len(), 1, "compat={compat}: expected one e0 Post key\n{dump}");
+            let (id, key) = e0_keys[0];
+            assert_eq!(key.outcome, SubstOutcome::Rejected, "compat={compat}\n{dump}");
+            assert!(
+                refs.subst_diverged(id),
+                "compat={compat}: cached FailedChild replay with rebound default arg must diverge\n{dump}"
+            );
+        });
+    }
+}
+
 /// WP-4711 + WP-4715: base-qualified destructor calls reached through a
 /// derived object (`p->Base::~Base()`, `p->B::~B()`, `p->B::~Base()`,
 /// `p->Base::~B()`) preserve `ExprArena::dtor_written_type` across the

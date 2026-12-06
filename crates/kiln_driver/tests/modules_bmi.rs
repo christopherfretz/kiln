@@ -8638,3 +8638,47 @@ void force(Expected<int> *e, detail::Box *b) {
     .unwrap();
     assert_eq!(rep.errors, 0, "{:?}", rep.first_error);
 }
+
+/// WP-4670: a module interface unit whose valid SFINAE-failed function template
+/// deduction leaves an `INVALID` specialization in its declaration list still
+/// emits a BMI declaration image and imports cleanly with written-reference
+/// flags and substitution keys OFF.
+#[test]
+fn invalid_sfinae_specialization_imports_from_bmi_image_keys_off() {
+    const MOD: &str = "\
+export module m;
+export {
+template<class T> typename T::missing fail_fn(T);
+inline long fail_fn(...) { return 7; }
+struct Empty {};
+inline long trigger() { return fail_fn(Empty{}); }
+}
+";
+    const IMP: &str = "\
+import m;
+long use() { return trigger() + fail_fn(Empty{}); }
+";
+    let d = scratch("invalid-sfinae-spec-bmi-keys-off");
+    std::fs::write(d.join("m.cppm"), MOD).unwrap();
+    std::fs::write(d.join("imp.cpp"), IMP).unwrap();
+
+    let pre = kiln(
+        &d,
+        &["-v", "-fkiln-bmi-image", "--precompile", "-x", "c++-module", "m.cppm", "-o", "m.pcm"],
+    );
+    assert_eq!(pre.code, 0, "precompile failed:\n{}", pre.stderr);
+    assert!(
+        pre.stderr.contains("with a declaration image"),
+        "expected declaration image:\n{}",
+        pre.stderr
+    );
+
+    let imp =
+        kiln(&d, &["-v", "-fsyntax-only", "-fkiln-bmi-image", "-fmodule-file=m=m.pcm", "imp.cpp"]);
+    assert_eq!(imp.code, 0, "importer failed:\n{}", imp.stderr);
+    assert!(
+        imp.stderr.contains("imported 'm' from its declaration image"),
+        "expected import from declaration image:\n{}",
+        imp.stderr
+    );
+}

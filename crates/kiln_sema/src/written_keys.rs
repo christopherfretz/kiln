@@ -940,8 +940,11 @@ impl Sema<'_, '_> {
         s.root.clear();
 
         // Cached specialization or memoised signature failure replayed without
-        // re-substituting: delegate to the already committed matching key
-        // without marking divergence.
+        // re-substituting: delegate to the already committed matching key.
+        // The cached path only skips later steps (it never adds new rows or
+        // delegations), so any buffered evidence from explicit/default steps
+        // must already appear in `existing`; otherwise mark divergence before
+        // both the same-extra return and the `FailedChild` fall-through.
         if memo_spec.is_some()
             && let Some(existing) =
                 self.find_memo_deduction_key(s.template, s.args, step, explicit_count, s.extra)
@@ -951,6 +954,15 @@ impl Sema<'_, '_> {
                 return Some(existing);
             }
             let ek = *self.ast.written_refs.subst_key(existing);
+            let rows_covered =
+                s.rows.iter().all(|r| self.ast.written_refs.subst_rows(existing).contains(r));
+            let delegs_covered = s
+                .delegations
+                .iter()
+                .all(|d| self.ast.written_refs.subst_delegations(existing).contains(d));
+            if !rows_covered || !delegs_covered {
+                self.ast.written_refs.mark_subst_diverged(existing);
+            }
             if ek.extra == s.extra {
                 return Some(existing);
             }

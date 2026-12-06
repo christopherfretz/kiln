@@ -11468,7 +11468,10 @@ earlier evidence, `FailReason::CHILD` when a child attempt key failed, and
 failure from `fn_spec_failures`, or a cached specialization rejected at
 `Post` without re-substituting its signature or `explicit`-specifier,
 delegates to the already committed matching `Deduction` key without
-marking divergence. A `Rejected` key records the substituted evidence up
+marking divergence when every buffered row and delegation from the
+replay's explicit-argument and default-argument steps already appears in
+that committed key; any buffered row or delegation absent from the
+committed key marks it `diverged`. A `Rejected` key records the substituted evidence up
 to rejection (arity, deduction mismatch, conversion, or incomplete
 deduction) with no failure point. Call resolution decides whether a
 candidate is viable.
