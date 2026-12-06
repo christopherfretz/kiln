@@ -62,7 +62,7 @@ spec-miss  52:67 spec=evidence::matched_value@52:34
 57:44-57:57  expr  'matched_value' -> evidence::matched_value@51:48 in=evidence::ViaCachedValue@57:27
 60:37-60:38  type  'T' -> T@60:16 in=evidence::Constraints@61:8
 60:44-60:49  expr  'check' -> (dependent) in=evidence::Constraints@61:8 def=0+adl
-60:44-60:49  expr  'check' -> (unresolved) key=sat:evidence::Constraints@61:8<evidence::X> unsatisfied
+60:44-60:49  expr  'check' -> (unresolved) key=sat:evidence::Constraints@61:8@61:8<evidence::X> unsatisfied
 60:50-60:51  expr  't' -> t@60:39 in=evidence::Constraints@61:8
 61:20-61:21  type  'T' -> T@60:16 in=evidence::Constraints@61:8
 61:8-61:19  spec-target  'Constraints' -> evidence::Constraints@59:40 in=evidence::Constraints@61:8
@@ -83,8 +83,8 @@ spec-miss  52:67 spec=evidence::matched_value@52:34
 69:35-69:49  concept  'ViaCachedValue' -> evidence::ViaCachedValue@57:27 in=static_assert@68:1
 69:71-69:72  type  'X' -> evidence::X@10:8 in=static_assert@68:1
 69:57-69:70  concept  'ViaConstraint' -> evidence::ViaConstraint@62:27 in=static_assert@68:1
-keys  key=sat:evidence::Constraints@61:8<evidence::X> rows=1 unaccounted=0 unsatisfied
-keys  key=sat:evidence::Constraints@61:8<evidence::X> root[0]=requires (evidence::X t) { }
+keys  key=sat:evidence::Constraints@61:8@61:8<evidence::X> rows=1 unaccounted=0 unsatisfied
+keys  key=sat:evidence::Constraints@61:8@61:8<evidence::X> root[0]=requires (evidence::X t) { }
 keys  key=sat:evidence::ViaCachedMismatch@49:27<int> rows=1 unaccounted=1 unsatisfied
 keys  key=sat:evidence::ViaCachedMismatch@49:27<int> root[0]=Pointers<int>::value
 keys  key=sat:evidence::ViaCachedMismatch@49:27<int> unaccounted-misses=1

@@ -1,5 +1,5 @@
 subst-key-friend-order.h:2:44-2:45  nns  'F' -> F@subst-key-friend-order.h:2:24 in=Sel@subst-key-friend-order.h:2:60
-subst-key-friend-order.h:2:47-2:51  type  'Type' -> (dependent) q=subst-key-friend-order.h:2:44 in=Sel@subst-key-friend-order.h:2:60
+subst-key-friend-order.h:2:47-2:51  type  'Type' -> (dependent) q=subst-key-friend-order.h:2:44 in=Sel@subst-key-friend-order.h:2:60 dep-lookup=type-member
 subst-key-friend-order.h:2:47-2:51  type  'Type' -> Fixed::Type@subst-key-friend-order.h:1:22 spec=Sel@subst-key-friend-order.h:2:60
 subst-key-friend-order.h:2:47-2:51  type  'Type' -> Fixed::Type@subst-key-friend-order.h:1:22 key=default:Sel@subst-key-friend-order.h:2:60<(unsigned long)(C<int>::h(C<int>)(C<int>{}) + sizeof(type-parameter-0-0)), Fixed>#2
 subst-key-friend-order.h:5:7-5:8  template  'C' -> C@subst-key-friend-order.h:3:26 in=(anonymous)@subst-key-friend-order.h:5:13

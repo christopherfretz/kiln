@@ -21,7 +21,7 @@
 15:45-15:48  concept  'CP2' -> CP2@14:9 in=Bridge@15:36
 16:43-16:44  type  'T' -> T@16:16 in=Mapped@16:27
 16:55-16:56  nns  'T' -> T@16:16 in=Mapped@16:27
-16:58-16:65  type  'missing' -> (dependent) q=16:55 in=Mapped@16:27
+16:58-16:65  type  'missing' -> (dependent) q=16:55 in=Mapped@16:27 dep-lookup=type-member
 16:58-16:65  type  'missing' -> (unresolved) key=sat:Mapped@16:27<n1::A>
 16:58-16:65  type  'missing' -> (unresolved) key=sat:Mapped@16:27<n2::B> unsatisfied
 16:36-16:42  concept  'Bridge' -> Bridge@15:36 in=Mapped@16:27
@@ -33,7 +33,7 @@
 19:16-19:22  concept  'Mapped' -> Mapped@16:27 in=static_assert@19:1
 22:32-22:33  type  'T' -> T@22:16 in=Select@23:8
 22:44-22:45  nns  'T' -> T@22:16 in=Select@23:8
-22:47-22:54  type  'missing' -> (dependent) q=22:44 in=Select@23:8
+22:47-22:54  type  'missing' -> (dependent) q=22:44 in=Select@23:8 dep-lookup=type-member
 22:47-22:54  type  'missing' -> (unresolved) key=sat:Select@23:8@23:8<n1::A>
 22:47-22:54  type  'missing' -> (unresolved) key=sat:Select@23:8@23:8<n2::B> unsatisfied
 22:28-22:31  concept  'CP2' -> CP2@14:9 in=Select@23:8

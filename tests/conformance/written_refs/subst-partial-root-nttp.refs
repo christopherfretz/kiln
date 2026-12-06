@@ -1,5 +1,6 @@
+spec-miss  11:31 spec=PP@11:44
 11:28-11:29  nns  'T' -> T@11:16 in=PP@11:44
-11:31-11:32  expr  'k' -> (dependent) q=11:28 in=PP@11:44
+11:31-11:32  expr  'k' -> (dependent) q=11:28 in=PP@11:44 dep-lookup=type-member
 11:31-11:32  expr  'k' -> A::k@7:33 key=partial:PP@11:44<A *, 1>
 11:31-11:32  expr  'k' -> B::k@8:35 key=partial:PP@11:44<B *, (short)2>
 11:47-11:48  type  'T' -> T@11:16 in=PP@11:44
@@ -15,7 +16,7 @@
 14:16-14:18  nns  'PP' -> PP@10:30 in=static_assert@14:1
 14:29-14:32  expr  'hit' -> PP<NoK *, 1>::hit@10:57 q=14:16 in=static_assert@14:1
 17:35-17:36  nns  'T' -> T@17:16 in=mixed@18:16
-17:38-17:39  expr  'k' -> (dependent) q=17:35 in=mixed@18:16
+17:38-17:39  expr  'k' -> (dependent) q=17:35 in=mixed@18:16 dep-lookup=type-member
 17:38-17:39  expr  'k' -> A::k@7:33 key=partial:mixed@18:16<A *, 0, 1, true>
 18:22-18:23  type  'T' -> T@17:16 in=mixed@18:16
 18:26-18:27  expr  'N' -> N@17:23 in=mixed@18:16
@@ -25,7 +26,7 @@
 19:21-19:22  type  'A' -> A@7:8 in=static_assert@19:1
 19:15-19:20  expr  'mixed' -> mixed@18:16 found=mixed@16:50 in=static_assert@19:1
 23:32-23:34  nns  'Ts' -> Ts@23:19 in=Pack@24:8
-23:36-23:37  expr  'k' -> (dependent) q=23:32 in=Pack@24:8
+23:36-23:37  expr  'k' -> (dependent) q=23:32 in=Pack@24:8 dep-lookup=type-member
 23:36-23:37  expr  'k' -> A::k@7:33 key=partial:Pack@24:8<Types<pack<A, B>...>, pack<1, (short)2>...>
 23:36-23:37  expr  'k' -> B::k@8:35 key=partial:Pack@24:8<Types<pack<A, B>...>, pack<1, (short)2>...>
 24:19-24:21  type  'Ts' -> Ts@23:19 in=Pack@24:8

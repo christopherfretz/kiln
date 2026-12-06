@@ -600,9 +600,6 @@ fn identity_and_list(
     add(ATTRIBUTE_PARAMETER_INDICES, ATTRIBUTE_PARAMETER_INDEX_POLICY.to_owned());
     add(DEPENDENT_LOOKUP, DEPENDENT_LOOKUP_POLICY.to_owned());
     add(REJECTED_SUBSTITUTIONS, REJECTED_SUBSTITUTION_POLICY.to_owned());
-    if std.cplusplus {
-        add(BLOCK_DIRECTIVE_LOOKUP, BLOCK_DIRECTIVE_LOOKUP_POLICY.to_owned());
-    }
     add("kiln build", format!("kiln {} {}", bmi::KILN_VERSION, bmi::kiln_sha()));
     // The job's working directory (spec/driver.md "Working directory").
     add(WORKING_DIRECTORY, args.work_dir.current().unwrap_or_default().display().to_string());
@@ -613,6 +610,7 @@ fn identity_and_list(
         add(PARTIAL_ARGUMENT_RANGES, PARTIAL_ARGUMENT_RANGES_POLICY.to_owned());
         add(MEMBER_ALIAS_KEYS, MEMBER_ALIAS_KEY_POLICY.to_owned());
         add(DEPENDENT_ALIAS_MARKS, DEPENDENT_ALIAS_MARKS_POLICY.to_owned());
+        add(BLOCK_DIRECTIVE_LOOKUP, BLOCK_DIRECTIVE_LOOKUP_POLICY.to_owned());
     }
     let (features, _) = crate::features::resolve(args, &tc.target);
     add("target", format!("{}\n{features:?}", tc.target.triple));
@@ -952,6 +950,55 @@ fn without<'c>(components: &'c [(String, String)], skip: &[&str]) -> Vec<&'c (St
 }
 
 /// The text of the component `name` of `components`.
+/// The first C++-only producer policy that differs. A snapshot from
+/// another language still diagnoses the language difference.
+fn cxx_policy_difference(
+    id: &[(String, String)],
+    std: crate::toolchain::LangStd,
+) -> Option<&'static str> {
+    if std.cplusplus
+        && component(id, "language").is_some_and(|producer| producer == format!("{std:?}"))
+    {
+        for (name, policy, why) in [
+            (
+                MEMBER_TEMPLATE_DEFAULT_ORIGINS,
+                MEMBER_TEMPLATE_DEFAULT_ORIGINS_POLICY,
+                "member template default origins differ",
+            ),
+            (
+                PARTIAL_ARGUMENT_RANGES,
+                PARTIAL_ARGUMENT_RANGES_POLICY,
+                "partial specialization argument ranges differ",
+            ),
+            (
+                DEFAULT_ARGUMENT_KEY_ORIGINS,
+                DEFAULT_ARGUMENT_KEY_ORIGINS_POLICY,
+                "default argument key origins differ",
+            ),
+            (
+                MEMBER_ALIAS_KEYS,
+                MEMBER_ALIAS_KEY_POLICY,
+                "written-reference member alias keys differ",
+            ),
+            (
+                DEPENDENT_ALIAS_MARKS,
+                DEPENDENT_ALIAS_MARKS_POLICY,
+                "dependent alias coverage marks differ",
+            ),
+            (
+                BLOCK_DIRECTIVE_LOOKUP,
+                BLOCK_DIRECTIVE_LOOKUP_POLICY,
+                "block using-directive lookup differs",
+            ),
+        ] {
+            if component(id, name) != Some(policy) {
+                return Some(why);
+            }
+        }
+    }
+    None
+}
+
 fn component<'c>(components: &'c [(String, String)], name: &str) -> Option<&'c str> {
     components.iter().find(|(n, _)| n == name).map(|(_, t)| t.as_str())
 }
@@ -1166,44 +1213,8 @@ fn snapshot_head(
             false,
         ));
     }
-    // A snapshot from another language still diagnoses the language difference.
-    if std.cplusplus
-        && component(&id, "language").is_some_and(|producer| producer == format!("{std:?}"))
-    {
-        if component(&id, MEMBER_TEMPLATE_DEFAULT_ORIGINS)
-            != Some(MEMBER_TEMPLATE_DEFAULT_ORIGINS_POLICY)
-        {
-            return Err((Refusal::configuration("member template default origins differ"), false));
-        }
-        if component(&id, PARTIAL_ARGUMENT_RANGES) != Some(PARTIAL_ARGUMENT_RANGES_POLICY) {
-            return Err((
-                Refusal::configuration("partial specialization argument ranges differ"),
-                false,
-            ));
-        }
-    }
-    if std.cplusplus
-        && component(&id, DEFAULT_ARGUMENT_KEY_ORIGINS) != Some(DEFAULT_ARGUMENT_KEY_ORIGINS_POLICY)
-        && component(&id, "language").is_some_and(|producer| producer == format!("{std:?}"))
-    {
-        return Err((Refusal::configuration("default argument key origins differ"), false));
-    }
-    if std.cplusplus
-        && component(&id, MEMBER_ALIAS_KEYS) != Some(MEMBER_ALIAS_KEY_POLICY)
-        && component(&id, "language").is_some_and(|producer| producer == format!("{std:?}"))
-    {
-        return Err((Refusal::configuration("written-reference member alias keys differ"), false));
-    }
-    if std.cplusplus
-        && component(&id, DEPENDENT_ALIAS_MARKS) != Some(DEPENDENT_ALIAS_MARKS_POLICY)
-        && component(&id, "language").is_some_and(|producer| producer == format!("{std:?}"))
-    {
-        return Err((Refusal::configuration("dependent alias coverage marks differ"), false));
-    }
-    if std.cplusplus
-        && component(&id, BLOCK_DIRECTIVE_LOOKUP) != Some(BLOCK_DIRECTIVE_LOOKUP_POLICY)
-    {
-        return Err((Refusal::configuration("block using-directive lookup differs"), false));
+    if let Some(why) = cxx_policy_difference(&id, std) {
+        return Err((Refusal::configuration(why), false));
     }
     let lookups: kiln_pp::LookupLog = r.get().map_err(decode)?;
     // WP-1396: a damaged log is a section that cannot be read (`-v`

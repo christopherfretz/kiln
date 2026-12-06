@@ -1,6 +1,6 @@
 key-r6.h:2:29-2:34  type  'Fixed' -> Fixed@key-r6.h:1:8 in=TypeKey@key-r6.h:2:71
 key-r6.h:2:55-2:56  nns  'F' -> F@key-r6.h:2:25 in=TypeKey@key-r6.h:2:71
-key-r6.h:2:58-2:62  type  'type' -> (dependent) q=key-r6.h:2:55 in=TypeKey@key-r6.h:2:71
+key-r6.h:2:58-2:62  type  'type' -> (dependent) q=key-r6.h:2:55 in=TypeKey@key-r6.h:2:71 dep-lookup=type-member
 key-r6.h:2:58-2:62  type  'type' -> Fixed::type@key-r6.h:1:22 spec=TypeKey@key-r6.h:2:71
 key-r6.h:2:58-2:62  type  'type' -> Fixed::type@key-r6.h:1:22 key=default:TypeKey@key-r6.h:2:71<(unnamed enum named by enumerator), Fixed>#2
 key-r6.h:2:58-2:62  type  'type' -> Fixed::type@key-r6.h:1:22 key=default:TypeKey@key-r6.h:2:71<lambda_owner::(lambda #1), Fixed>#2

@@ -2018,6 +2018,7 @@ unit tests/conformance/namespace.udecl/using-requires-hidden-ok.cpp 8bf030064e80
 unit tests/conformance/namespace.udir/block-scope-template.cpp 3be632f7dab0eef3 DeclRefExpr=1/5 ImplicitCastExpr=1/4
 unit tests/conformance/namespace.udir/block-scope.cpp 6d1ced194a29e3f3
 unit tests/conformance/namespace.udir/p1-type-does-not-stop-namespace-lookup.cpp d2e6b50fb232fc99 CXXConstructExpr=2/2
+unit tests/conformance/namespace.udir/qualified-declarator-using-directive.cpp 20dae68a1dd4680e CXXDefaultArgExpr=1/1 DeclRefExpr=4/17 ImplicitCastExpr=4/22
 unit tests/conformance/namespace.udir/transitive.cpp 836556bd664293d2
 unit tests/conformance/namespace.udir/using-directive.cpp 3fde8f4abd1e089a
 unit tests/conformance/over.built/bitint-candidates.cpp 459eb4433b326afb CXXThisExpr=1/1 MemberExpr=2/3
@@ -3219,6 +3220,7 @@ unit tests/conformance/written_refs/inst-var-template.cpp eca356b86c5de033
 unit tests/conformance/written_refs/inst-written-twice.cpp defb8e3bb390c263 CXXConstructExpr=4/4 CXXDefaultArgExpr=4/4 ImplicitValueInitExpr=4/4 InitListExpr=18/60
 unit tests/conformance/written_refs/join.cpp dd9d93f81b3e31b0 CXXThisExpr=2/3 ReturnStmt=1/8
 unit tests/conformance/written_refs/lambda-requires-and-enclosing.cpp 922f67ea1a533a5f CXXConstructExpr=1/1 CXXDefaultArgExpr=1/1 DeclRefExpr=11/81 ImplicitCastExpr=4/23
+unit tests/conformance/written_refs/lexical-using-directives.cpp 6be25c3867fd72c0 DeclRefExpr=2/19 ImplicitCastExpr=2/26
 unit tests/conformance/written_refs/local-extern-var-same-block.cpp db90a0dec9636c0e
 unit tests/conformance/written_refs/macros.cpp c5d916ac6ca31344 BinaryOperator=2/4 DeclRefExpr=3/12 ImplicitCastExpr=3/10
 unit tests/conformance/written_refs/mem-inits.cpp 6e4579407569af2c ImplicitValueInitExpr=1/1
@@ -3265,6 +3267,7 @@ unit tests/conformance/written_refs/provenance-adl.cpp e7328d461a324079 CXXThisE
 unit tests/conformance/written_refs/provenance-how.cpp 8a55332856323c1d CXXConstructExpr=1/4 CXXThisExpr=3/3 DeclRefExpr=2/11 ImplicitCastExpr=4/19
 unit tests/conformance/written_refs/provenance-udir.cpp 2013e969f7ffc492
 unit tests/conformance/written_refs/pseudo-destructors.cpp 516ecaf05ea92ecb
+unit tests/conformance/written_refs/qualified-declarator-using-directives.cpp 28e6c3bf82325faf CXXDefaultArgExpr=1/1 DeclRefExpr=2/10 ImplicitCastExpr=2/14
 unit tests/conformance/written_refs/qualified-route-distinct-aliases.cpp 993561f3febfdf7e
 unit tests/conformance/written_refs/qualified-route-friend.cpp 1352751ffdfa1e07
 unit tests/conformance/written_refs/qualified-route-inline-v1.cpp cbfc3c25644d2013

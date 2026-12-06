@@ -1177,33 +1177,7 @@ impl Sema<'_, '_> {
         let mut key = None;
         if complete {
             if accounts_for_dependent_values(s.kind) {
-                let evaluated: FxHashSet<_> = s
-                    .events
-                    .iter()
-                    .filter_map(|event| match event {
-                        ScopeEvent::ConstexprLookup(expr) => Some(*expr),
-                        _ => None,
-                    })
-                    .collect();
-                s.misses =
-                    s.misses.saturating_add(u16::try_from(evaluated.len()).unwrap_or(u16::MAX));
-                for row in &s.rows {
-                    if row
-                        .entity
-                        .is_some_and(|d| self.binding_may_need_other_lookup(d, row.naming_class))
-                    {
-                        s.misses = s.misses.saturating_add(1);
-                    }
-                }
-                if s.misses == 0
-                    && s.rows.iter().any(|row| {
-                        row.entity.is_some_and(|d| {
-                            self.binding_uses_incomplete_partial(d, row.naming_class)
-                        })
-                    })
-                {
-                    s.misses = 1;
-                }
+                self.add_dependent_value_misses(s);
             }
             let (unaccounted, foreign, not_reached, reach_short, silent) =
                 self.compute_key_account(s, pending_left);
@@ -1260,6 +1234,33 @@ impl Sema<'_, '_> {
             }
         }
         (key, omit_parent_edge)
+    }
+
+    /// Counts the dependent value lookups a completed run reached
+    /// (constant evaluation, initializers, incomplete partials).
+    fn add_dependent_value_misses(&self, s: &mut KeyScope) {
+        let evaluated: FxHashSet<_> = s
+            .events
+            .iter()
+            .filter_map(|event| match event {
+                ScopeEvent::ConstexprLookup(expr) => Some(*expr),
+                _ => None,
+            })
+            .collect();
+        s.misses = s.misses.saturating_add(u16::try_from(evaluated.len()).unwrap_or(u16::MAX));
+        for row in &s.rows {
+            if row.entity.is_some_and(|d| self.binding_may_need_other_lookup(d, row.naming_class)) {
+                s.misses = s.misses.saturating_add(1);
+            }
+        }
+        if s.misses == 0
+            && s.rows.iter().any(|row| {
+                row.entity
+                    .is_some_and(|d| self.binding_uses_incomplete_partial(d, row.naming_class))
+            })
+        {
+            s.misses = 1;
+        }
     }
 
     fn mark_uncovered_repeated_default_rows(

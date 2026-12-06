@@ -1,6 +1,6 @@
 6:29-6:34  type  'Fixed' -> Fixed@5:8 in=TypeKey@6:71
 6:55-6:56  nns  'F' -> F@6:25 in=TypeKey@6:71
-6:58-6:62  type  'type' -> (dependent) q=6:55 in=TypeKey@6:71
+6:58-6:62  type  'type' -> (dependent) q=6:55 in=TypeKey@6:71 dep-lookup=type-member
 6:58-6:62  type  'type' -> Fixed::type@5:22 spec=TypeKey@6:71
 6:58-6:62  type  'type' -> Fixed::type@5:22 key=default:TypeKey@6:71<FA::fr(type-parameter-1-0) -> void template<type-parameter-1-0> requires(Big<type-parameter-0-0>)::L, Fixed>#2
 6:58-6:62  type  'type' -> Fixed::type@5:22 key=default:TypeKey@6:71<FA::z(int)::L, Fixed>#2

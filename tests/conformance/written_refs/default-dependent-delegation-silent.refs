@@ -1,7 +1,7 @@
 19:37-19:38  nns  'B' -> B@19:25 in=Child@19:68
 19:51-19:52  type  'A' -> A@19:16 in=Child@19:68
-19:49-19:50  nns  'W' -> (dependent) q=19:37 in=Child@19:68
-19:55-19:60  expr  'value' -> (dependent) q=19:49 in=Child@19:68
+19:49-19:50  nns  'W' -> (dependent) q=19:37 in=Child@19:68 dep-lookup=type-member
+19:55-19:60  expr  'value' -> (dependent) q=19:49 in=Child@19:68 dep-lookup=type-member
 19:80-19:81  expr  'S' -> S@19:33 in=Child@19:68
 19:76-19:79  template  'Box' -> Box@10:23 in=Child@19:68
 20:35-20:36  type  'T' -> T@20:16 in=Parent@20:53

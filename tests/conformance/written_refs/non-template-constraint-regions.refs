@@ -25,9 +25,9 @@
 9:62-9:63  type  'Q' -> (dependent) q=9:59 in=S::@9:15 dep-lookup=type-member
 9:62-9:63  type  'Q' -> Has::Q@11:20 spec=operator==@9:15
 9:62-9:63  type  'Q' -> Lacks::Q@12:22 spec=operator==@9:15
-9:62-9:63  type  'Q' -> (unresolved) key=sat:operator==@9:15<Missing> unsatisfied
-9:62-9:63  type  'Q' -> Has::Q@11:20 key=sat:operator==@9:15<Has>
-9:62-9:63  type  'Q' -> Lacks::Q@12:22 key=sat:operator==@9:15<Lacks> unsatisfied
+9:62-9:63  type  'Q' -> (unresolved) key=sat:S<Missing>::operator==(S<Missing>, S<Missing>) requires(HasValue<typename type-parameter-0-0::Q>)@9:15<Missing> unsatisfied
+9:62-9:63  type  'Q' -> Has::Q@11:20 key=sat:S<Has>::operator==(S<Has>, S<Has>) requires(HasValue<typename type-parameter-0-0::Q>)@9:15<Has>
+9:62-9:63  type  'Q' -> Lacks::Q@12:22 key=sat:S<Lacks>::operator==(S<Lacks>, S<Lacks>) requires(HasValue<typename type-parameter-0-0::Q>)@9:15<Lacks> unsatisfied
 9:41-9:49  concept  'HasValue' -> HasValue@5:27 in=S::@9:15
 11:24-11:27  type  'Has' -> Has@11:8 in=Has::Q@11:20 how=injected
 12:26-12:31  type  'Lacks' -> Lacks@12:8 in=Lacks::Q@12:22 how=injected
@@ -94,20 +94,20 @@ keys  key=sat:S<Has>::S@7:3<Has> rows=1 unaccounted=0
 keys  key=sat:S<Has>::S@7:3<Has> root[0]=HasValue<typename Has::Q>
 keys  key=sat:S<Has>::begin@8:7<Has> rows=1 unaccounted=0
 keys  key=sat:S<Has>::begin@8:7<Has> root[0]=HasValue<typename Has::Q>
+keys  key=sat:S<Has>::operator==(S<Has>, S<Has>) requires(HasValue<typename type-parameter-0-0::Q>)@9:15<Has> rows=1 unaccounted=0
+keys  key=sat:S<Has>::operator==(S<Has>, S<Has>) requires(HasValue<typename type-parameter-0-0::Q>)@9:15<Has> root[0]=HasValue<typename Has::Q>
 keys  key=sat:S<Lacks>::S@7:3<Lacks> rows=1 unaccounted=0 unsatisfied
 keys  key=sat:S<Lacks>::S@7:3<Lacks> root[0]=HasValue<typename Lacks::Q>
 keys  key=sat:S<Lacks>::begin@8:7<Lacks> rows=1 unaccounted=0 unsatisfied
 keys  key=sat:S<Lacks>::begin@8:7<Lacks> root[0]=HasValue<typename Lacks::Q>
+keys  key=sat:S<Lacks>::operator==(S<Lacks>, S<Lacks>) requires(HasValue<typename type-parameter-0-0::Q>)@9:15<Lacks> rows=1 unaccounted=0 unsatisfied
+keys  key=sat:S<Lacks>::operator==(S<Lacks>, S<Lacks>) requires(HasValue<typename type-parameter-0-0::Q>)@9:15<Lacks> root[0]=HasValue<typename Lacks::Q>
 keys  key=sat:S<Missing>::S@7:3<Missing> rows=1 unaccounted=1 unsatisfied
 keys  key=sat:S<Missing>::S@7:3<Missing> root[0]=false
 keys  key=sat:S<Missing>::S@7:3<Missing> unaccounted-delegation=sat:HasValue@5:27<(no value)>
 keys  key=sat:S<Missing>::begin@8:7<Missing> rows=1 unaccounted=1 unsatisfied
 keys  key=sat:S<Missing>::begin@8:7<Missing> root[0]=false
 keys  key=sat:S<Missing>::begin@8:7<Missing> unaccounted-delegation=sat:HasValue@5:27<(no value)>
-keys  key=sat:operator==@9:15<Has> rows=1 unaccounted=0
-keys  key=sat:operator==@9:15<Has> root[0]=HasValue<typename Has::Q>
-keys  key=sat:operator==@9:15<Lacks> rows=1 unaccounted=0 unsatisfied
-keys  key=sat:operator==@9:15<Lacks> root[0]=HasValue<typename Lacks::Q>
-keys  key=sat:operator==@9:15<Missing> rows=1 unaccounted=1 unsatisfied
-keys  key=sat:operator==@9:15<Missing> root[0]=false
-keys  key=sat:operator==@9:15<Missing> unaccounted-delegation=sat:HasValue@5:27<(no value)>
+keys  key=sat:S<Missing>::operator==(S<Missing>, S<Missing>) requires(HasValue<typename type-parameter-0-0::Q>)@9:15<Missing> rows=1 unaccounted=1 unsatisfied
+keys  key=sat:S<Missing>::operator==(S<Missing>, S<Missing>) requires(HasValue<typename type-parameter-0-0::Q>)@9:15<Missing> root[0]=false
+keys  key=sat:S<Missing>::operator==(S<Missing>, S<Missing>) requires(HasValue<typename type-parameter-0-0::Q>)@9:15<Missing> unaccounted-delegation=sat:HasValue@5:27<(no value)>

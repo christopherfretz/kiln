@@ -1,6 +1,6 @@
 z.h:1:5-1:6  redecl  'f' -> f@x.h:1:5 in=f@z.h:1:5
 equal.h:9:46-9:47  nns  'F' -> F@equal.h:9:24 in=ValueKey@equal.h:9:62
-equal.h:9:49-9:53  type  'type' -> (dependent) q=equal.h:9:46 in=ValueKey@equal.h:9:62
+equal.h:9:49-9:53  type  'type' -> (dependent) q=equal.h:9:46 in=ValueKey@equal.h:9:62 dep-lookup=type-member
 equal.h:9:49-9:53  type  'type' -> Fixed::type@equal.h:8:22 spec=ValueKey@equal.h:9:62
 equal.h:9:49-9:53  type  'type' -> Fixed::type@equal.h:8:22 key=default:ValueKey@equal.h:9:62<(unsigned long)(f(int)(0) + sizeof(type-parameter-0-0)), Fixed>#2
 equal.h:9:49-9:53  type  'type' -> Fixed::type@equal.h:8:22 key=default:ValueKey@equal.h:9:62<(unsigned long)(fx(X)(X{}) + sizeof(type-parameter-0-0)), Fixed>#2
@@ -15,7 +15,7 @@ equal.h:17:65-17:66  type  'T' -> T@equal.h:17:16 in=FromFriend@equal.h:17:25
 equal.h:17:70-17:75  type  'Fixed' -> Fixed@equal.h:8:8 in=FromFriend@equal.h:17:25
 equal.h:17:38-17:46  template  'ValueKey' -> ValueKey@equal.h:9:62 in=FromFriend@equal.h:17:25
 equal.h:22:47-22:48  nns  'F' -> F@equal.h:22:25 in=Fw@equal.h:22:63
-equal.h:22:50-22:54  type  'type' -> (dependent) q=equal.h:22:47 in=Fw@equal.h:22:63
+equal.h:22:50-22:54  type  'type' -> (dependent) q=equal.h:22:47 in=Fw@equal.h:22:63 dep-lookup=type-member
 equal.h:22:50-22:54  type  'type' -> Fixed::type@equal.h:8:22 spec=Fw@equal.h:22:63
 equal.h:22:50-22:54  type  'type' -> Fixed::type@equal.h:8:22 key=default:Fw@equal.h:22:63<type-parameter-0-0, Fixed>#2
 equal.h:24:44-24:46  elaborated  'Fw' -> Fw@equal.h:22:63 in=Fw@equal.h:24:44

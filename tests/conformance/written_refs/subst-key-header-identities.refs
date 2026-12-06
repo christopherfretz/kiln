@@ -1,6 +1,6 @@
 6:29-6:34  type  'Fixed' -> Fixed@5:8 in=TypeKey@6:71
 6:55-6:56  nns  'F' -> F@6:25 in=TypeKey@6:71
-6:58-6:62  type  'type' -> (dependent) q=6:55 in=TypeKey@6:71
+6:58-6:62  type  'type' -> (dependent) q=6:55 in=TypeKey@6:71 dep-lookup=type-member
 6:58-6:62  type  'type' -> Fixed::type@5:22 spec=TypeKey@6:71
 6:58-6:62  type  'type' -> Fixed::type@5:22 key=default:TypeKey@6:71<(unnamed struct named by mapped_a), Fixed>#2
 6:58-6:62  type  'type' -> Fixed::type@5:22 key=default:TypeKey@6:71<(unnamed struct named by mapped_b), Fixed>#2
@@ -25,7 +25,7 @@
 6:58-6:62  type  'type' -> Fixed::type@5:22 key=default:TypeKey@6:71<v<long>::(lambda #1), Fixed>#2
 7:28-7:33  type  'Fixed' -> Fixed@5:8 in=ValueKey@7:70
 7:54-7:55  nns  'F' -> F@7:24 in=ValueKey@7:70
-7:57-7:61  type  'type' -> (dependent) q=7:54 in=ValueKey@7:70
+7:57-7:61  type  'type' -> (dependent) q=7:54 in=ValueKey@7:70 dep-lookup=type-member
 7:57-7:61  type  'type' -> Fixed::type@5:22 spec=ValueKey@7:70
 7:57-7:61  type  'type' -> Fixed::type@5:22 key=default:ValueKey@7:70<(unsigned long)(C::x + sizeof(type-parameter-0-0)), Fixed>#2
 7:57-7:61  type  'type' -> Fixed::type@5:22 key=default:ValueKey@7:70<(unsigned long)(C@14:26<type-parameter-0-0 *>::x + sizeof(type-parameter-0-0)), Fixed>#2
