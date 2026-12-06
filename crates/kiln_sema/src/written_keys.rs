@@ -262,6 +262,21 @@ pub(crate) fn is_qualifying_subst_row(row: &SubstRef) -> bool {
     row.entity.is_some() || row.flags & (SPEC_BUILTIN | SUBST_DEPENDENT | REF_UNRESOLVED) != 0
 }
 
+fn rows_cover_written_binding(
+    rows: &[SubstRef],
+    entry: WrittenRefId,
+    entity: Option<DeclId>,
+    found: Option<DeclId>,
+    builtin: bool,
+) -> bool {
+    rows.iter().any(|row| {
+        row.entry == entry
+            && row.entity == entity
+            && row.found == found
+            && (row.flags & SPEC_BUILTIN != 0) == builtin
+    })
+}
+
 /// Where the rows of a dependent name resolved now go (§18.14.3): the
 /// per-specialization table's key (§18.9.2) and the key scope that
 /// records, either or both.
@@ -532,7 +547,7 @@ impl Sema<'_, '_> {
                 self.ast.written_refs.subst_key_of(s.kind, s.template, s.args, s.extra)
             {
                 debug_assert!(s.dependent_args, "only dependent defaults shadow a committed run");
-                self.verify_repeated_dependent_default(s, existing, withheld);
+                self.mark_uncovered_repeated_default_rows(s, existing, withheld);
                 return (None, false);
             }
             if !withheld {
@@ -578,23 +593,35 @@ impl Sema<'_, '_> {
         (key, omit_parent_edge)
     }
 
-    fn verify_repeated_dependent_default(
-        &self,
+    fn mark_uncovered_repeated_default_rows(
+        &mut self,
         s: &KeyScope,
         existing: SubstKeyId,
         withheld: bool,
     ) {
-        use kiln_diag::DiagId;
-
-        let refs = &self.ast.written_refs;
+        let refs = &mut self.ast.written_refs;
         let previous = refs.subst_rows(existing);
-        if withheld
-            || s.rows.len() != previous.len()
-            || s.rows.iter().any(|r| !previous.contains(r))
+        if !withheld
+            && s.rows.len() == previous.len()
+            && s.rows.iter().all(|r| previous.contains(r))
         {
-            let at = self.ast.decls.get(s.region_decl).loc();
-            let msg = "repeated dependent default substitution differs from its committed key";
-            self.diag(DiagId::drv_verify_written_refs, at).arg(msg).emit(self.diags);
+            return;
+        }
+        // Point-of-use ADL can select another binding for the same canonical
+        // arguments. Match Skip-mode coverage against the first run's key.
+        for &event in &s.events {
+            if let ScopeEvent::Twin(id, kind) = event {
+                let row = refs.spec(id);
+                if !rows_cover_written_binding(
+                    refs.subst_rows(existing),
+                    row.entry,
+                    row.entity,
+                    row.found,
+                    row.flags & SPEC_BUILTIN != 0,
+                ) {
+                    refs.update_spec(id, |r| r.unkeyed |= kind as u8);
+                }
+            }
         }
     }
 
@@ -1431,22 +1458,18 @@ impl Sema<'_, '_> {
     ) -> bool {
         let Some(owner) = self.written_key_owner() else { return false };
         let s = &self.key_scopes.scopes[owner.0 as usize];
-        let matches = |r: &SubstRef| {
-            r.entry == entry
-                && r.entity == entity
-                && r.found == found
-                && (r.flags & SPEC_BUILTIN != 0) == builtin
-        };
         // A one-candidate call can finish its keyed row before its
         // ordinary row is restored from the conversion check.
-        if self.key_scope_records(owner) && s.rows.iter().any(matches) {
+        if self.key_scope_records(owner)
+            && rows_cover_written_binding(&s.rows, entry, entity, found, builtin)
+        {
             return true;
         }
         let t = &self.ast.written_refs;
         let Some(key) = t.subst_key_of(s.kind, s.template, s.args, s.extra) else {
             return false;
         };
-        t.subst_rows(key).iter().any(matches)
+        rows_cover_written_binding(t.subst_rows(key), entry, entity, found, builtin)
     }
 
     /// The row targets of a name resolved now: [`Self::written_spec_key`]

@@ -1519,6 +1519,54 @@ fn a_default_omits_edges_for_accounted_dependent_children() {
     }
 }
 
+/// §18.14.3: repeated dependent defaults can bind different ADL candidates
+/// with the same key identity.
+#[test]
+fn repeated_dependent_defaults_mark_only_uncovered_adl_bindings() {
+    use kiln_ast::written_refs::{RefLookup, SpecUnkeyedKind, SubstKind};
+
+    const SOURCE: &str =
+        include_str!("../../../tests/conformance/written_refs/default-dependent-adl.cpp");
+    let proof = format!("#define PROOF 1\n{SOURCE}");
+    for clang_compat in [19, 22] {
+        for verify_written_refs in [false, true] {
+            let opts = ParseOptions {
+                written_refs: true,
+                written_ref_keys: true,
+                verify_written_refs,
+                clang_compat,
+                ..ParseOptions::default()
+            };
+            for (source, errors, expected_marked) in [(SOURCE, 0, 1), (&proof, 1, 0)] {
+                with_ast_options(source, &opts, errors, |ast, sm| {
+                    let refs = &ast.written_refs;
+                    let mut keys =
+                        refs.subst_keys().filter(|(_, k)| k.kind == SubstKind::DefaultArg);
+                    let (id, key) = keys.next().expect("the first dependent default commits");
+                    assert!(keys.next().is_none());
+                    assert_eq!(key.unaccounted(), Some(0));
+                    let rows = refs.subst_rows(id);
+                    assert_eq!(rows.len(), 2);
+                    assert!(rows.iter().all(|row| row.how == RefLookup::Adl));
+                    let mut marked = 0;
+                    assert_eq!(refs.specs().count(), rows.len() + expected_marked);
+                    for (_, row) in refs.specs() {
+                        let covered = rows
+                            .iter()
+                            .any(|keyed| keyed.entry == row.entry && keyed.entity == row.entity);
+                        assert_eq!(row.was_unkeyed(SpecUnkeyedKind::DefaultArg), !covered);
+                        if !covered {
+                            assert_eq!(sm.span_text(refs.get(row.entry).range), Some("f"));
+                            marked += 1;
+                        }
+                    }
+                    assert_eq!(marked, expected_marked);
+                });
+            }
+        }
+    }
+}
+
 /// Parses `src` with the table on and the substitution keys `keys`, and
 /// returns the dump, the keyed table's bytes and its memory row.
 fn run_keys(src: &str, keys: bool) -> (String, (u64, u64), Option<kiln_ast::mem::MemRow>) {

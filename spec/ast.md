@@ -10265,8 +10265,12 @@ substitution in progress, each with a private row buffer
   template-template parameter leaves the mark on its bound rows.
   The same re-marking applies to concrete scopes that complete and
   discard their rows. A committed identity is kept once: later runs
-  open `Skip`. The verifier shadows repeated dependent default runs
-  and compares their buffered bindings against the committed rows.
+  open `Skip`. Equal canonical prior arguments can yield different
+  bindings in a repeated dependent default, for example when
+  point-of-use ADL finds a better candidate. The verifier shadows
+  these runs and compares their buffered bindings against the committed
+  rows. In either mode, a bound ordinary row that the committed key
+  does not cover receives the `DefaultArg` mark.
 - **Suspended** (`key_scope_suspend`/`resume`): a check run inside a
   substitution that is not part of it records into no scope. A
   suspension is a depth: it silences the scopes open when it began (the
