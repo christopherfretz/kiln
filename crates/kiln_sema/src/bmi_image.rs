@@ -139,7 +139,8 @@ use locs::{FileRec, LocTable, SlocRec};
 /// variable rows with value-dependent initializers.
 /// Version 156 (WP-4530) requires written lookup misses for rejected deduction.
 /// Version 157 (WP-4650) carries the deduced arguments of a selected partial.
-pub(crate) const IMAGE_VERSION: u32 = 157;
+/// Version 158 (WP-4651) keys inherited template defaults by their written parameter.
+pub(crate) const IMAGE_VERSION: u32 = 158;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

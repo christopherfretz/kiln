@@ -195,11 +195,15 @@ impl Sema<'_, '_> {
     fn written_default_param(&self, tmpl: DeclId, p: DeclId) -> DeclId {
         use kiln_ast::written_refs::WrittenRefs;
 
-        if !self.ast.written_refs.has_pattern_nodes() {
+        let ast = &self.ast;
+        if !ast.written_refs.has_pattern_nodes() && !ast.written_refs.subst_keys_on() {
             return p;
         }
-        let p = WrittenRefs::subst_written_decl(&self.ast, p);
-        if self.templ.default_locs.contains_key(&p) {
+        let p = WrittenRefs::subst_written_decl(ast, p);
+        if let Some(&owner) = ast.templates.inherited_defaults.get(p) {
+            return owner;
+        }
+        if ast.templates.defaults.get(p).is_some() || self.templ.default_locs.contains_key(&p) {
             return p;
         }
         let tmpl = WrittenRefs::subst_written_decl(&self.ast, tmpl);
@@ -214,7 +218,7 @@ impl Sema<'_, '_> {
         lists
             .iter()
             .filter_map(|l| l.get(i).copied())
-            .find(|o| self.templ.default_locs.contains_key(o))
+            .find(|&o| ast.templates.defaults.get(o).is_some())
             .unwrap_or(p)
     }
 
@@ -2464,7 +2468,7 @@ impl Sema<'_, '_> {
                 self.kind_of(tmpl),
                 DeclKind::ClassTemplate | DeclKind::VarTemplate | DeclKind::TypeAliasTemplate
             );
-            let delegation = self.default_arg_delegation(tmpl, p, so_far, owns_key);
+            let delegation = self.default_arg_delegation(tmpl, source, so_far, owns_key);
             if owns_key {
                 expected_key = delegation;
             }
@@ -2606,11 +2610,12 @@ impl Sema<'_, '_> {
     }
 
     /// Concrete prior arguments with a template-keyed default, or with an
-    /// enclosing key that delegates its substitution (WP-4465).
+    /// enclosing key that delegates its substitution (WP-4465). The written
+    /// parameter owns the key across redeclarations (WP-4651).
     fn default_arg_delegation(
         &mut self,
         tmpl: DeclId,
-        p: DeclId,
+        source: DeclId,
         args: ArgListId,
         owns_key: bool,
     ) -> Option<SubstDelegation> {
@@ -2628,7 +2633,7 @@ impl Sema<'_, '_> {
             kind: SubstKind::DefaultArg,
             template: self.ast.first(tmpl),
             args: self.ast.types.canonical_args(args),
-            extra: p.raw(),
+            extra: source.raw(),
         };
         self.key_scope_delegate(d.kind, d.template, d.args, d.extra);
         Some(d)

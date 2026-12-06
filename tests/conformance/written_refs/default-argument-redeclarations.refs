@@ -1,0 +1,133 @@
+9:36-9:37  type  'T' -> T@9:16 in=Box@9:67
+9:29-9:35  template  'Traits' -> Traits@7:26 in=Box@9:67
+9:56-9:57  type  'T' -> T@9:16 in=Box@9:67
+9:50-9:55  template  'Alloc' -> Alloc@8:26 in=Box@9:67
+10:38-10:39  type  'T' -> T@10:16 in=BoxUse@10:25
+10:34-10:37  template  'Box' -> Box@9:67 in=BoxUse@10:25
+11:16-11:19  template  'Box' -> Box@9:67 in=Before@11:7
+12:21-12:27  template  'BoxUse' -> BoxUse@10:25 in=BeforeAlias@12:7
+13:44-13:47  elaborated  'Box' -> Box@9:67 in=Box@13:44
+14:16-14:19  template  'Box' -> Box@13:44 in=Middle@14:7
+15:44-15:47  redecl  'Box' -> Box@9:67 in=Box@15:44
+16:15-16:18  template  'Box' -> Box@15:44 in=After@16:7
+17:20-17:26  template  'BoxUse' -> BoxUse@10:25 in=AfterAlias@17:7
+18:25-18:31  type  'Before' -> Before@11:7 in=static_assert@18:1
+18:33-18:39  type  'Middle' -> Middle@14:7 in=static_assert@18:1
+18:54-18:60  type  'Middle' -> Middle@14:7 in=static_assert@18:1
+18:62-18:67  type  'After' -> After@16:7 in=static_assert@18:1
+19:25-19:36  type  'BeforeAlias' -> BeforeAlias@12:7 in=static_assert@19:1
+19:38-19:48  type  'AfterAlias' -> AfterAlias@17:7 in=static_assert@19:1
+22:38-22:39  nns  'T' -> T@22:16 in=Member@22:51
+22:41-22:42  type  'X' -> (dependent) q=22:38 in=Member@22:51
+22:41-22:42  type  'X' -> Bound::X@21:22 spec=Member@22:51
+22:41-22:42  type  'X' -> Bound::X@21:22 key=default:Member@22:51<Bound>#1
+23:29-23:34  type  'Bound' -> Bound@21:8 in=MemberBefore@23:7
+23:22-23:28  template  'Member' -> Member@22:51 in=MemberBefore@23:7
+24:35-24:41  redecl  'Member' -> Member@22:51 in=Member@24:35
+25:28-25:33  type  'Bound' -> Bound@21:8 in=MemberAfter@25:7
+25:21-25:27  template  'Member' -> Member@24:35 in=MemberAfter@25:7
+26:25-26:37  type  'MemberBefore' -> MemberBefore@23:7 in=static_assert@26:1
+26:39-26:50  type  'MemberAfter' -> MemberAfter@25:7 in=static_assert@26:1
+29:27-29:32  type  'Bound' -> Bound@21:8 in=LateExplicit@29:7
+29:22-29:26  template  'Late' -> Late@28:35 in=LateExplicit@29:7
+30:38-30:39  nns  'T' -> T@30:16 in=Late@30:51
+30:41-30:42  type  'X' -> (dependent) q=30:38 in=Late@30:51
+30:41-30:42  type  'X' -> Bound::X@21:22 spec=Late@28:35
+30:41-30:42  type  'X' -> Bound::X@21:22 key=default:Late@28:35<Bound>#1
+30:51-30:55  elaborated  'Late' -> Late@28:35 in=Late@30:51
+31:24-31:29  type  'Bound' -> Bound@21:8 in=LateAdded@31:7
+31:19-31:23  template  'Late' -> Late@30:51 in=LateAdded@31:7
+32:35-32:39  redecl  'Late' -> Late@28:35 in=Late@32:35
+33:28-33:33  type  'Bound' -> Bound@21:8 in=LateInherited@33:7
+33:23-33:27  template  'Late' -> Late@32:35 in=LateInherited@33:7
+34:25-34:37  type  'LateExplicit' -> LateExplicit@29:7 in=static_assert@34:1
+34:39-34:48  type  'LateAdded' -> LateAdded@31:7 in=static_assert@34:1
+34:63-34:72  type  'LateAdded' -> LateAdded@31:7 in=static_assert@34:1
+34:74-34:87  type  'LateInherited' -> LateInherited@33:7 in=static_assert@34:1
+36:38-36:39  nns  'T' -> T@36:16 in=variable@36:53
+36:41-36:42  type  'X' -> (dependent) q=36:38 in=variable@36:53
+36:41-36:42  type  'X' -> Bound::X@21:22 spec=variable@36:53
+36:41-36:42  type  'X' -> Bound::X@21:22 key=default:variable@36:53<Bound>#1
+36:51-36:52  type  'U' -> U@36:25 in=variable@36:53
+37:42-37:47  type  'Bound' -> Bound@21:8 in=VariableBefore@37:7
+37:33-37:41  expr  'variable' -> variable@36:53 found=variable@36:53 in=VariableBefore@37:7
+38:28-38:29  type  'U' -> U@38:25 in=variable@38:30
+38:30-38:38  redecl  'variable' -> variable@36:53 in=variable@38:30
+39:41-39:46  type  'Bound' -> Bound@21:8 in=VariableAfter@39:7
+39:32-39:40  expr  'variable' -> variable@36:53 found=variable@36:53 in=VariableAfter@39:7
+40:25-40:39  type  'VariableBefore' -> VariableBefore@37:7 in=static_assert@40:1
+40:41-40:54  type  'VariableAfter' -> VariableAfter@39:7 in=static_assert@40:1
+42:38-42:39  nns  'T' -> T@42:16 in=function@42:46
+42:41-42:42  type  'X' -> (dependent) q=42:38 in=function@42:46
+42:41-42:42  type  'X' -> Bound::X@21:22 spec=function<Bound, int>@42:46
+42:44-42:45  type  'U' -> U@42:25 in=function@42:46
+42:55-42:56  type  'T' -> T@42:16 in=(anonymous)@42:56
+43:53-43:54  type  'T' -> T@43:16 in=FunctionBefore@43:27
+43:60-43:68  expr  'function' -> (dependent) in=FunctionBefore@43:27 def=1+adl
+43:60-43:68  expr  'function' def=function@42:46
+43:60-43:68  expr  'function' -> function<Bound, int>@42:46 found=function@42:46 spec=FunctionBefore@43:27 how=both adl-ns=:: adl-cls=Bound@21:8 adl-bring=::<-Bound@21:8 routes=ord(::->function@42:46),adl-ns(::->function@42:46)
+43:60-43:68  expr  'function' -> function<Bound, int>@42:46 found=function@42:46 key=sat:FunctionBefore@43:27<Bound> how=both adl-ns=:: adl-cls=Bound@21:8 adl-bring=::<-Bound@21:8 routes=ord(::->function@42:46),adl-ns(::->function@42:46)
+43:69-43:70  expr  't' -> t@43:55 in=FunctionBefore@43:27
+44:30-44:35  type  'Bound' -> Bound@21:8 in=static_assert@44:1
+44:15-44:29  concept  'FunctionBefore' -> FunctionBefore@43:27 in=static_assert@44:1
+45:28-45:29  type  'U' -> U@45:25 in=function@45:30
+45:39-45:40  type  'T' -> T@45:16 in=(anonymous)@45:40
+45:51-45:52  type  'U' -> U@45:25 in=function@45:30
+45:30-45:38  redecl  'function' -> function@42:46 in=function@45:30
+46:52-46:53  type  'T' -> T@46:16 in=FunctionAfter@46:27
+46:59-46:67  expr  'function' -> (dependent) in=FunctionAfter@46:27 def=1+adl
+46:59-46:67  expr  'function' def=function@42:46 found=function@45:30
+46:59-46:67  expr  'function' -> function<Bound, int>@42:46 found=function@45:30 spec=FunctionAfter@46:27 how=both adl-ns=:: adl-cls=Bound@21:8 adl-bring=::<-Bound@21:8 routes=ord(::->function@45:30),adl-ns(::->function@45:30)
+46:59-46:67  expr  'function' -> function<Bound, int>@42:46 found=function@45:30 key=sat:FunctionAfter@46:27<Bound> how=both adl-ns=:: adl-cls=Bound@21:8 adl-bring=::<-Bound@21:8 routes=ord(::->function@45:30),adl-ns(::->function@45:30)
+46:68-46:69  expr  't' -> t@46:54 in=FunctionAfter@46:27
+47:29-47:34  type  'Bound' -> Bound@21:8 in=static_assert@47:1
+47:15-47:28  concept  'FunctionAfter' -> FunctionAfter@46:27 in=static_assert@47:1
+50:39-50:40  expr  'N' -> N@50:19 in=Select@50:61
+50:44-50:45  nns  'L' -> L@50:28 in=Select@50:61
+50:47-50:51  expr  'size' -> (dependent) q=50:44 in=Select@50:61
+50:47-50:51  expr  'size' -> Counted::size@49:44 spec=Select@50:61
+50:47-50:51  expr  'size' -> Counted::size@49:44 key=default:Select@50:61<1, Counted>#2
+50:41-50:43  operator  '<=' -> (dependent) in=Select@50:61 search=operator<=:unqualified+per-instantiation(member,adl) search=operator<=>:unqualified+per-instantiation(member,member-rev,adl) def=0+adl
+50:41-50:43  operator  '<=' -> (builtin) spec=Select@50:61 how=builtin names=operator<=,operator<=> routes=none
+50:41-50:43  operator  '<=' -> (builtin) key=default:Select@50:61<1, Counted>#2 how=builtin names=operator<=,operator<=> routes=none
+51:34-51:41  type  'Counted' -> Counted@49:8 in=ConcreteSelect@51:7
+51:24-51:30  template  'Select' -> Select@50:61 in=ConcreteSelect@51:7
+52:25-52:39  type  'ConcreteSelect' -> ConcreteSelect@51:7 in=static_assert@52:1
+52:51-52:58  type  'Counted' -> Counted@49:8 in=static_assert@52:1
+52:41-52:47  template  'Select' -> Select@50:61 in=static_assert@52:1
+55:19-55:23  spec-target  'Flag' -> Flag@54:26 in=Flag@55:19
+56:40-56:41  type  'R' -> R@56:25 in=Impl@56:58
+56:35-56:39  nns  'Flag' -> Flag@54:26 in=Impl@56:58
+56:44-56:49  expr  'value' -> (dependent) q=56:35 in=Impl@56:58
+56:44-56:49  expr  'value' -> Flag<void>::value@55:54 spec=Impl@56:58
+56:44-56:49  expr  'value' -> Flag<void>::value@55:54 key=default:Impl@56:58<int, void>#2
+57:22-57:26  template  'Impl' -> Impl@56:58 in=ConcreteImpl@57:7
+58:25-58:37  type  'ConcreteImpl' -> ConcreteImpl@57:7 in=static_assert@58:1
+58:39-58:43  template  'Impl' -> Impl@56:58 in=static_assert@58:1
+keys  key=alias:BoxUse@10:25<long> rows=0 unaccounted=0
+keys  key=alias:BoxUse@10:25<long> root[0]=Box<long>
+keys  key=default:Box@9:67<int, Traits<int>>#2 rows=0 unaccounted=0
+keys  key=default:Box@9:67<int, Traits<int>>#2 root[0]=Alloc<int>
+keys  key=default:Box@9:67<int>#1 rows=0 unaccounted=0
+keys  key=default:Box@9:67<int>#1 root[0]=Traits<int>
+keys  key=default:Box@9:67<long, Traits<long>>#2 rows=0 unaccounted=0
+keys  key=default:Box@9:67<long, Traits<long>>#2 root[0]=Alloc<long>
+keys  key=default:Box@9:67<long>#1 rows=0 unaccounted=0
+keys  key=default:Box@9:67<long>#1 root[0]=Traits<long>
+keys  key=default:Impl@56:58<int, void>#2 rows=1 unaccounted=0
+keys  key=default:Impl@56:58<int, void>#2 root[0]=true
+keys  key=default:Late@28:35<Bound>#1 rows=1 unaccounted=0
+keys  key=default:Late@28:35<Bound>#1 root[0]=typename Bound::X
+keys  key=default:Member@22:51<Bound>#1 rows=1 unaccounted=0
+keys  key=default:Member@22:51<Bound>#1 root[0]=typename Bound::X
+keys  key=default:Select@50:61<1, Counted>#2 rows=2 unaccounted=0
+keys  key=default:Select@50:61<1, Counted>#2 root[0]=true
+keys  key=default:variable@36:53<Bound>#1 rows=1 unaccounted=0
+keys  key=default:variable@36:53<Bound>#1 root[0]=typename Bound::X
+keys  key=sat:FunctionAfter@46:27<Bound> rows=1 unaccounted=0
+keys  key=sat:FunctionAfter@46:27<Bound> root[0]=requires (Bound t) { }
+keys  key=sat:FunctionBefore@43:27<Bound> rows=1 unaccounted=0
+keys  key=sat:FunctionBefore@43:27<Bound> root[0]=requires (Bound t) { }
+token-less  49:51  builtin-conversion -> (builtin) in=Counted::size@49:44 how=builtin
+token-less  51:31  builtin-conversion -> (builtin) in=ConcreteSelect@51:7 how=builtin
+token-less  52:48  builtin-conversion -> (builtin) in=static_assert@52:1 how=builtin

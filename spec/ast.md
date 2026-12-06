@@ -10131,7 +10131,10 @@ dependent default template argument of a class, variable or alias
 template with concrete prior arguments has a committed key (WP-4481).
 Both substitution and checking the resulting template argument must
 succeed. The identity uses the canonical prior arguments and the
-defaulted parameter, and the root contains the converted argument.
+parameter that wrote the default. Later redeclarations that inherit it
+reuse that key and its account. A default first supplied on a later
+declaration uses that declaration's parameter (WP-4651). The root
+contains the converted argument.
 A region can establish that a default is trivial by the same proof used
 for linked-trivial delegations (§18.14.11). Function template defaults
 keep their specialization rows under §18.9.2. Existing key-to-key

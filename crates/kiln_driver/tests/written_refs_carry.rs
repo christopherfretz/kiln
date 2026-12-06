@@ -59,6 +59,84 @@ fn kiln(dir: &Path, args: &[&str]) -> Out {
     }
 }
 
+/// The public key spellings stay distinct across libstdc++'s written
+/// forward declaration and definition of `basic_string` ([temp.param]/12).
+#[cfg(target_os = "linux")]
+#[test]
+fn libstdcxx_basic_string_has_unique_substitution_keys() {
+    use kiln_ast::decl::DeclKind;
+    use kiln_ast::written_refs::SpecUnkeyedKind;
+
+    let d = scratch("basic-string-default-keys");
+    std::fs::write(
+        d.join("t.cpp"),
+        "#include <bits/stringfwd.h>\n\
+         using Before = std::basic_string<char>;\n\
+         #include <string>\n\
+         using After = std::basic_string<char>;\n\
+         static_assert(__is_same(Before, After));\n",
+    )
+    .unwrap();
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let o = kiln(
+            &d,
+            &[
+                "-std=c++17",
+                "-stdlib=libstdc++",
+                compat,
+                "-fsyntax-only",
+                "-fkiln-written-ref-keys",
+                "-fkiln-dump-written-refs",
+                "t.cpp",
+            ],
+        );
+        assert_eq!(o.code, 0, "{}", o.stderr);
+        let mut keys = HashSet::new();
+        for (key, _) in o
+            .stdout
+            .lines()
+            .filter_map(|line| line.strip_prefix("keys  key=")?.split_once(" rows="))
+        {
+            assert!(keys.insert(key), "duplicate substitution key {key}");
+        }
+        assert!(keys.iter().any(|key| key.starts_with("default:std::basic_string@")));
+
+        let mut args = ["-std=c++17", "-stdlib=libstdc++", compat, "-fsyntax-only"]
+            .map(str::to_owned)
+            .to_vec();
+        args.push(d.join("t.cpp").to_string_lossy().into_owned());
+        let mut options = FrontEndOptions::default();
+        options.written_refs = true;
+        options.written_ref_keys = true;
+        let report = run_front_end("kiln++", &args, options, |fe| {
+            for (_, row) in fe.ast.written_refs.specs() {
+                if !row.was_unkeyed(SpecUnkeyedKind::DefaultArg) {
+                    continue;
+                }
+                let owner = fe.ast.decls.get(row.spec);
+                let name = owner.name().as_ident().map(|n| n.as_str(fe.ast.symbols()));
+                // These class defaults are substituted while their prior
+                // arguments are still dependent (libstdc++ type_traits).
+                match (owner.kind(), name) {
+                    (DeclKind::ClassTemplate, Some("__select" | "__is_invocable_impl")) => {}
+                    (
+                        DeclKind::ClassTemplate
+                        | DeclKind::VarTemplate
+                        | DeclKind::TypeAliasTemplate,
+                        _,
+                    ) => {
+                        panic!("unexpected unkeyed default for {name:?}");
+                    }
+                    _ => {}
+                }
+            }
+        })
+        .unwrap();
+        assert_eq!(report.errors, 0, "{:?}", report.first_error);
+        assert!(report.value.is_some());
+    }
+}
+
 /// The `-std=` and `args:` flags of a corpus file's directives. A `-I`
 /// directory is relative to the repository root, as for the harness.
 fn flags(src: &str) -> Vec<String> {

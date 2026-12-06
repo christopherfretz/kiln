@@ -506,6 +506,23 @@ static_assert(alignof(typename [: saved :]) == 16);
         }
     }
 
+    /// WP-4651: an old snapshot can carry a key for each redeclaration's
+    /// copy of one default, even with the same layout.
+    #[test]
+    fn old_default_argument_key_origins_replay() {
+        let d = built("old-default-argument-key-origins", &[]);
+        let path = d.join("h.pch");
+        let pch = std::fs::read(&path).unwrap();
+        let old = with_identity_component(&pch, "default argument key origins", None);
+        for flags in [&[][..], &["-Xclang", "-fno-validate-pch"][..]] {
+            let args = consume(flags);
+            std::fs::write(&path, &pch).unwrap();
+            assert_eq!(note(&ok(&d, &args)), USED);
+            std::fs::write(&path, &old).unwrap();
+            assert_eq!(note(&ok(&d, &args)), "not used: default argument key origins differ",);
+        }
+    }
+
     /// WP-4107: a delayed member exception spec and a lambda declarator's
     /// exception spec share the corresponding body's numbering stream.
     #[test]
