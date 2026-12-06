@@ -39,6 +39,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   a type or value from an accepted partial and when that partial is a
   member template.
 
+### Fixed (WP-4629)
+
+- Link a constraint that reads a variable template to the Satisfaction
+  account of its direct or forwarded concept initializer. Count a miss
+  for a value-dependent initializer whose lookup cannot be accounted for.
+
 ### Fixed (WP-4635)
 
 - Count constraint completeness misses for dependent enumerator values,

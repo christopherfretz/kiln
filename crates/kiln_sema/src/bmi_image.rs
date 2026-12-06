@@ -146,7 +146,10 @@ use locs::{FileRec, LocTable, SlocRec};
 /// Version 160 (WP-4636) requires accounts for dependent value lookups in
 /// accepted partial matches and defaults, including accepted member partials
 /// and function defaults that depend on a selected partial.
-pub(crate) const IMAGE_VERSION: u32 = 160;
+/// Version 161 (WP-4629) links direct variable template initializers to their
+/// concept Satisfaction accounts and covers other value-dependent variable
+/// template initializers.
+pub(crate) const IMAGE_VERSION: u32 = 161;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

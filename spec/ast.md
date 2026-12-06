@@ -10801,9 +10801,34 @@ Over-reporting is acceptable; under-reporting is a defect.
   (WP-4529), reads of value-dependent variables through resolved
   dependent references (WP-4618), and the evaluation cases above
   (WP-4635). Other cases are known gaps.
-  A variable template-id with a definition-time binding can have no
-  dependent row, as in `flag<T>` in a constraint. Its initializer's
-  evidence is a separate accounting gap (WP-4629).
+  A potentially evaluated reference to a variable template specialization
+  can delegate to the Satisfaction account of its direct dependent
+  concept-id initializer (WP-4629). This also covers a definition-time
+  binding with no dependent row, as in `K<T> = flag<T>` for
+  `flag<T> = HasBar<T>`. The selected specialization provides the
+  concrete initializer on cold and warm evaluations. A full mapping of
+  plain type parameters or non-dependent types to non-pack type
+  parameters links directly to the concept's key. The same link can run
+  through a variable template id with a definition-time binding, or a
+  qualified reference to a class template's own static data member. Each
+  forwarding template-id needs a full plain type argument list and an
+  unconstrained primary without partial specializations.
+  A reference with a value-dependent initializer adds a miss when the
+  account cannot link it this way. A primary initializer consisting of a
+  pure builtin trait can be exempt when the variable template has no
+  partial specializations and the operands name its bare type parameters
+  and substitute to the key's own type arguments. The exempt traits are
+  `__is_same`, `__is_void`, `__is_nullptr`,
+  `__is_integral`, `__is_floating_point`, `__is_arithmetic`, `__is_array`,
+  `__is_bounded_array`, `__is_unbounded_array`, `__is_pointer`,
+  `__is_lvalue_reference`, `__is_rvalue_reference`, `__is_reference`,
+  `__is_member_pointer`, `__is_member_function_pointer`,
+  `__is_member_object_pointer`, `__is_enum`, `__is_union`, `__is_class`,
+  `__is_function`, `__is_fundamental`, `__is_compound`, `__is_object`,
+  `__is_scalar`, `__is_const`, `__is_volatile`, `__is_signed`, and
+  `__is_unsigned`. WP-4654 tracks the missing account for selecting a
+  constrained variable template partial specialization. A key whose
+  evaluation depends only on that selection can report complete.
   - **Reach counting (multi-reach).** An entry reached once uses the per-entry
     qualifying-row rule (§18.14.2: `entity.is_some()` or
     `SPEC_BUILTIN | SUBST_DEPENDENT | REF_UNRESOLVED`); an entry reached more

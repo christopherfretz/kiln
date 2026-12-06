@@ -1,0 +1,223 @@
+constraint-variable-template-initializer-forms.h:2:29-2:30  nns  'N' -> N@constraint-variable-template-initializer-forms.h:1:11 in=Field::Type@constraint-variable-template-initializer-forms.h:2:22 routes=ord(::->N@constraint-variable-template-initializer-forms.h:1:11)
+constraint-variable-template-initializer-forms.h:2:32-2:33  type  'X' -> N::X@constraint-variable-template-initializer-forms.h:1:22 q=constraint-variable-template-initializer-forms.h:2:29 in=Field::Type@constraint-variable-template-initializer-forms.h:2:22 routes=qual(N@constraint-variable-template-initializer-forms.h:1:11->N::X@constraint-variable-template-initializer-forms.h:1:22)
+constraint-variable-template-initializer-forms.h:4:45-4:46  type  'T' -> T@constraint-variable-template-initializer-forms.h:4:16 in=HasBar@constraint-variable-template-initializer-forms.h:4:27
+constraint-variable-template-initializer-forms.h:4:52-4:55  expr  'bar' -> (dependent) in=HasBar@constraint-variable-template-initializer-forms.h:4:27 def=0+adl
+constraint-variable-template-initializer-forms.h:4:52-4:55  expr  'bar' -> (unresolved) key=sat:HasBar@constraint-variable-template-initializer-forms.h:4:27<N::X> unsatisfied
+constraint-variable-template-initializer-forms.h:4:56-4:57  expr  't' -> t@constraint-variable-template-initializer-forms.h:4:47 in=HasBar@constraint-variable-template-initializer-forms.h:4:27
+constraint-variable-template-initializer-forms.h:5:55-5:56  type  'T' -> T@constraint-variable-template-initializer-forms.h:5:16 in=ok@constraint-variable-template-initializer-forms.h:5:34
+constraint-variable-template-initializer-forms.h:5:48-5:54  concept  'HasBar' -> HasBar@constraint-variable-template-initializer-forms.h:4:27 in=ok@constraint-variable-template-initializer-forms.h:5:34
+constraint-variable-template-initializer-forms.h:6:46-6:47  type  'T' -> T@constraint-variable-template-initializer-forms.h:6:16 in=called@constraint-variable-template-initializer-forms.h:6:34
+constraint-variable-template-initializer-forms.h:6:43-6:45  expr  'ok' -> (dependent) in=called@constraint-variable-template-initializer-forms.h:6:34 def=1+adl
+constraint-variable-template-initializer-forms.h:6:43-6:45  expr  'ok' def=ok@constraint-variable-template-initializer-forms.h:5:34
+constraint-variable-template-initializer-forms.h:6:43-6:45  expr  'ok' -> ok<N::X>@constraint-variable-template-initializer-forms.h:5:34 found=ok@constraint-variable-template-initializer-forms.h:5:34 spec=called<N::X>@constraint-variable-template-initializer-forms.h:6:34 adl-ns= routes=ord(::->ok@constraint-variable-template-initializer-forms.h:5:34)
+constraint-variable-template-initializer-forms.h:7:56-7:57  type  'T' -> T@constraint-variable-template-initializer-forms.h:7:16 in=another_call@constraint-variable-template-initializer-forms.h:7:34
+constraint-variable-template-initializer-forms.h:7:49-7:55  expr  'called' -> called@constraint-variable-template-initializer-forms.h:6:34 in=another_call@constraint-variable-template-initializer-forms.h:7:34
+constraint-variable-template-initializer-forms.h:8:52-8:53  type  'T' -> T@constraint-variable-template-initializer-forms.h:8:16 in=combined@constraint-variable-template-initializer-forms.h:8:34
+constraint-variable-template-initializer-forms.h:8:45-8:51  concept  'HasBar' -> HasBar@constraint-variable-template-initializer-forms.h:4:27 in=combined@constraint-variable-template-initializer-forms.h:8:34
+constraint-variable-template-initializer-forms.h:9:49-9:50  type  'T' -> T@constraint-variable-template-initializer-forms.h:9:16 in=inner@constraint-variable-template-initializer-forms.h:9:34
+constraint-variable-template-initializer-forms.h:9:42-9:48  concept  'HasBar' -> HasBar@constraint-variable-template-initializer-forms.h:4:27 in=inner@constraint-variable-template-initializer-forms.h:9:34
+constraint-variable-template-initializer-forms.h:10:49-10:50  type  'T' -> T@constraint-variable-template-initializer-forms.h:10:16 in=linked@constraint-variable-template-initializer-forms.h:10:34
+constraint-variable-template-initializer-forms.h:10:43-10:48  expr  'inner' -> inner@constraint-variable-template-initializer-forms.h:9:34 in=linked@constraint-variable-template-initializer-forms.h:10:34
+constraint-variable-template-initializer-forms.h:11:68-11:69  type  'T' -> T@constraint-variable-template-initializer-forms.h:11:16 in=Tr::value@constraint-variable-template-initializer-forms.h:11:53
+constraint-variable-template-initializer-forms.h:11:61-11:67  concept  'HasBar' -> HasBar@constraint-variable-template-initializer-forms.h:4:27 in=Tr::value@constraint-variable-template-initializer-forms.h:11:53
+constraint-variable-template-initializer-forms.h:12:50-12:51  type  'T' -> T@constraint-variable-template-initializer-forms.h:12:16 in=from_trait@constraint-variable-template-initializer-forms.h:12:34
+constraint-variable-template-initializer-forms.h:12:47-12:49  nns  'Tr' -> Tr@constraint-variable-template-initializer-forms.h:11:26 in=from_trait@constraint-variable-template-initializer-forms.h:12:34
+constraint-variable-template-initializer-forms.h:12:54-12:59  expr  'value' -> (dependent) q=constraint-variable-template-initializer-forms.h:12:47 in=from_trait@constraint-variable-template-initializer-forms.h:12:34
+constraint-variable-template-initializer-forms.h:12:54-12:59  expr  'value' -> Tr<N::X>::value@constraint-variable-template-initializer-forms.h:11:53 spec=from_trait<N::X>@constraint-variable-template-initializer-forms.h:12:34
+constraint-variable-template-initializer-forms.h:13:64-13:65  nns  'T' -> T@constraint-variable-template-initializer-forms.h:13:16 in=projected_class@constraint-variable-template-initializer-forms.h:13:34
+constraint-variable-template-initializer-forms.h:13:67-13:71  type  'Type' -> (dependent) q=constraint-variable-template-initializer-forms.h:13:64 in=projected_class@constraint-variable-template-initializer-forms.h:13:34
+constraint-variable-template-initializer-forms.h:13:67-13:71  type  'Type' -> Field::Type@constraint-variable-template-initializer-forms.h:2:22 spec=projected_class<Field>@constraint-variable-template-initializer-forms.h:13:34
+constraint-variable-template-initializer-forms.h:13:52-13:54  nns  'Tr' -> Tr@constraint-variable-template-initializer-forms.h:11:26 in=projected_class@constraint-variable-template-initializer-forms.h:13:34
+constraint-variable-template-initializer-forms.h:13:74-13:79  expr  'value' -> (dependent) q=constraint-variable-template-initializer-forms.h:13:52 in=projected_class@constraint-variable-template-initializer-forms.h:13:34
+constraint-variable-template-initializer-forms.h:13:74-13:79  expr  'value' -> Tr<N::X>::value@constraint-variable-template-initializer-forms.h:11:53 spec=projected_class<Field>@constraint-variable-template-initializer-forms.h:13:34
+constraint-variable-template-initializer-forms.h:14:65-14:66  nns  'T' -> T@constraint-variable-template-initializer-forms.h:14:16 in=projected_var@constraint-variable-template-initializer-forms.h:14:34
+constraint-variable-template-initializer-forms.h:14:68-14:72  type  'Type' -> (dependent) q=constraint-variable-template-initializer-forms.h:14:65 in=projected_var@constraint-variable-template-initializer-forms.h:14:34
+constraint-variable-template-initializer-forms.h:14:68-14:72  type  'Type' -> Field::Type@constraint-variable-template-initializer-forms.h:2:22 spec=projected_var<Field>@constraint-variable-template-initializer-forms.h:14:34
+constraint-variable-template-initializer-forms.h:14:50-14:55  expr  'inner' -> inner@constraint-variable-template-initializer-forms.h:9:34 in=projected_var@constraint-variable-template-initializer-forms.h:14:34
+constraint-variable-template-initializer-forms.h:15:38-15:39  nns  'T' -> T@constraint-variable-template-initializer-forms.h:15:16 in=Defaulted@constraint-variable-template-initializer-forms.h:15:54
+constraint-variable-template-initializer-forms.h:15:41-15:45  type  'Type' -> (dependent) q=constraint-variable-template-initializer-forms.h:15:38 in=Defaulted@constraint-variable-template-initializer-forms.h:15:54
+constraint-variable-template-initializer-forms.h:15:41-15:45  type  'Type' -> Field::Type@constraint-variable-template-initializer-forms.h:2:22 spec=Defaulted@constraint-variable-template-initializer-forms.h:15:54
+constraint-variable-template-initializer-forms.h:15:41-15:45  type  'Type' -> Field::Type@constraint-variable-template-initializer-forms.h:2:22 key=default:Defaulted@constraint-variable-template-initializer-forms.h:15:54<Field>#1
+constraint-variable-template-initializer-forms.h:16:40-16:41  type  'U' -> U@constraint-variable-template-initializer-forms.h:15:25 in=Defaulted::value@constraint-variable-template-initializer-forms.h:16:25
+constraint-variable-template-initializer-forms.h:16:33-16:39  concept  'HasBar' -> HasBar@constraint-variable-template-initializer-forms.h:4:27 in=Defaulted::value@constraint-variable-template-initializer-forms.h:16:25
+constraint-variable-template-initializer-forms.h:18:64-18:65  type  'T' -> T@constraint-variable-template-initializer-forms.h:18:16 in=projected_default@constraint-variable-template-initializer-forms.h:18:34
+constraint-variable-template-initializer-forms.h:18:54-18:63  nns  'Defaulted' -> Defaulted@constraint-variable-template-initializer-forms.h:15:54 in=projected_default@constraint-variable-template-initializer-forms.h:18:34
+constraint-variable-template-initializer-forms.h:18:68-18:73  expr  'value' -> (dependent) q=constraint-variable-template-initializer-forms.h:18:54 in=projected_default@constraint-variable-template-initializer-forms.h:18:34
+constraint-variable-template-initializer-forms.h:18:68-18:73  expr  'value' -> Defaulted<Field>::value@constraint-variable-template-initializer-forms.h:16:25 spec=projected_default<Field>@constraint-variable-template-initializer-forms.h:18:34
+constraint-variable-template-initializer-forms.h:19:65-19:66  type  'T' -> T@constraint-variable-template-initializer-forms.h:19:16 in=IsB::value@constraint-variable-template-initializer-forms.h:19:54
+constraint-variable-template-initializer-forms.h:19:62-19:64  expr  'ok' -> (dependent) in=IsB::value@constraint-variable-template-initializer-forms.h:19:54 def=1+adl
+constraint-variable-template-initializer-forms.h:19:62-19:64  expr  'ok' def=ok@constraint-variable-template-initializer-forms.h:5:34
+constraint-variable-template-initializer-forms.h:19:62-19:64  expr  'ok' -> ok<N::X>@constraint-variable-template-initializer-forms.h:5:34 found=ok@constraint-variable-template-initializer-forms.h:5:34 spec=IsB<N::X>::value@constraint-variable-template-initializer-forms.h:19:54 adl-ns= routes=ord(::->ok@constraint-variable-template-initializer-forms.h:5:34)
+constraint-variable-template-initializer-forms.h:20:47-20:48  type  'T' -> T@constraint-variable-template-initializer-forms.h:20:16 in=is_b_v@constraint-variable-template-initializer-forms.h:20:34
+constraint-variable-template-initializer-forms.h:20:43-20:46  nns  'IsB' -> IsB@constraint-variable-template-initializer-forms.h:19:26 in=is_b_v@constraint-variable-template-initializer-forms.h:20:34
+constraint-variable-template-initializer-forms.h:20:51-20:56  expr  'value' -> (dependent) q=constraint-variable-template-initializer-forms.h:20:43 in=is_b_v@constraint-variable-template-initializer-forms.h:20:34
+constraint-variable-template-initializer-forms.h:20:51-20:56  expr  'value' -> IsB<N::X>::value@constraint-variable-template-initializer-forms.h:19:54 spec=is_b_v<N::X>@constraint-variable-template-initializer-forms.h:20:34
+constraint-variable-template-initializer-forms.h:21:52-21:53  type  'T' -> T@constraint-variable-template-initializer-forms.h:21:16 in=pure@constraint-variable-template-initializer-forms.h:21:34
+constraint-variable-template-initializer-forms.h:22:62-22:63  type  'T' -> T@constraint-variable-template-initializer-forms.h:22:16 in=impure@constraint-variable-template-initializer-forms.h:22:34
+constraint-variable-template-initializer-forms.h:23:65-23:66  nns  'T' -> T@constraint-variable-template-initializer-forms.h:23:16 in=unrelated@constraint-variable-template-initializer-forms.h:23:34
+constraint-variable-template-initializer-forms.h:23:68-23:72  type  'Type' -> (dependent) q=constraint-variable-template-initializer-forms.h:23:65 in=unrelated@constraint-variable-template-initializer-forms.h:23:34
+constraint-variable-template-initializer-forms.h:23:68-23:72  type  'Type' -> Field::Type@constraint-variable-template-initializer-forms.h:2:22 spec=unrelated<Field>@constraint-variable-template-initializer-forms.h:23:34
+constraint-variable-template-initializer-forms.h:23:74-23:75  nns  'N' -> N@constraint-variable-template-initializer-forms.h:1:11 in=unrelated@constraint-variable-template-initializer-forms.h:23:34 routes=ord(::->N@constraint-variable-template-initializer-forms.h:1:11)
+constraint-variable-template-initializer-forms.h:23:77-23:78  type  'X' -> N::X@constraint-variable-template-initializer-forms.h:1:22 q=constraint-variable-template-initializer-forms.h:23:74 in=unrelated@constraint-variable-template-initializer-forms.h:23:34 routes=qual(N@constraint-variable-template-initializer-forms.h:1:11->N::X@constraint-variable-template-initializer-forms.h:1:22)
+constraint-variable-template-initializer-forms.h:38:41-38:42  type  'T' -> T@constraint-variable-template-initializer-forms.h:38:16 in=Call@constraint-variable-template-initializer-forms.h:38:27
+constraint-variable-template-initializer-forms.h:38:34-38:40  expr  'called' -> called@constraint-variable-template-initializer-forms.h:6:34 in=Call@constraint-variable-template-initializer-forms.h:38:27
+constraint-variable-template-initializer-forms.h:39:54-39:55  type  'T' -> T@constraint-variable-template-initializer-forms.h:39:16 in=AnotherCall@constraint-variable-template-initializer-forms.h:39:27
+constraint-variable-template-initializer-forms.h:39:41-39:53  expr  'another_call' -> another_call@constraint-variable-template-initializer-forms.h:7:34 in=AnotherCall@constraint-variable-template-initializer-forms.h:39:27
+constraint-variable-template-initializer-forms.h:40:46-40:47  type  'T' -> T@constraint-variable-template-initializer-forms.h:40:16 in=Combine@constraint-variable-template-initializer-forms.h:40:27
+constraint-variable-template-initializer-forms.h:40:37-40:45  expr  'combined' -> combined@constraint-variable-template-initializer-forms.h:8:34 in=Combine@constraint-variable-template-initializer-forms.h:40:27
+constraint-variable-template-initializer-forms.h:41:43-41:44  type  'T' -> T@constraint-variable-template-initializer-forms.h:41:16 in=Linked@constraint-variable-template-initializer-forms.h:41:27
+constraint-variable-template-initializer-forms.h:41:36-41:42  expr  'linked' -> linked@constraint-variable-template-initializer-forms.h:10:34 in=Linked@constraint-variable-template-initializer-forms.h:41:27
+constraint-variable-template-initializer-forms.h:42:50-42:51  type  'T' -> T@constraint-variable-template-initializer-forms.h:42:16 in=FromTrait@constraint-variable-template-initializer-forms.h:42:27
+constraint-variable-template-initializer-forms.h:42:39-42:49  expr  'from_trait' -> from_trait@constraint-variable-template-initializer-forms.h:12:34 in=FromTrait@constraint-variable-template-initializer-forms.h:42:27
+constraint-variable-template-initializer-forms.h:43:60-43:61  type  'T' -> T@constraint-variable-template-initializer-forms.h:43:16 in=ProjectedClass@constraint-variable-template-initializer-forms.h:43:27
+constraint-variable-template-initializer-forms.h:43:44-43:59  expr  'projected_class' -> projected_class@constraint-variable-template-initializer-forms.h:13:34 in=ProjectedClass@constraint-variable-template-initializer-forms.h:43:27
+constraint-variable-template-initializer-forms.h:44:56-44:57  type  'T' -> T@constraint-variable-template-initializer-forms.h:44:16 in=ProjectedVar@constraint-variable-template-initializer-forms.h:44:27
+constraint-variable-template-initializer-forms.h:44:42-44:55  expr  'projected_var' -> projected_var@constraint-variable-template-initializer-forms.h:14:34 in=ProjectedVar@constraint-variable-template-initializer-forms.h:44:27
+constraint-variable-template-initializer-forms.h:45:64-45:65  type  'T' -> T@constraint-variable-template-initializer-forms.h:45:16 in=ProjectedDefault@constraint-variable-template-initializer-forms.h:45:27
+constraint-variable-template-initializer-forms.h:45:46-45:63  expr  'projected_default' -> projected_default@constraint-variable-template-initializer-forms.h:18:34 in=ProjectedDefault@constraint-variable-template-initializer-forms.h:45:27
+constraint-variable-template-initializer-forms.h:46:44-46:45  type  'T' -> T@constraint-variable-template-initializer-forms.h:46:16 in=ReadIsB@constraint-variable-template-initializer-forms.h:46:27
+constraint-variable-template-initializer-forms.h:46:37-46:43  expr  'is_b_v' -> is_b_v@constraint-variable-template-initializer-forms.h:20:34 in=ReadIsB@constraint-variable-template-initializer-forms.h:46:27
+constraint-variable-template-initializer-forms.h:47:63-47:64  type  'T' -> T@constraint-variable-template-initializer-forms.h:47:16 in=ReqIsB@constraint-variable-template-initializer-forms.h:47:27
+constraint-variable-template-initializer-forms.h:47:56-47:62  expr  'is_b_v' -> is_b_v@constraint-variable-template-initializer-forms.h:20:34 in=ReqIsB@constraint-variable-template-initializer-forms.h:47:27
+constraint-variable-template-initializer-forms.h:48:39-48:40  type  'T' -> T@constraint-variable-template-initializer-forms.h:48:16 in=Pure@constraint-variable-template-initializer-forms.h:48:27
+constraint-variable-template-initializer-forms.h:48:34-48:38  expr  'pure' -> pure@constraint-variable-template-initializer-forms.h:21:34 in=Pure@constraint-variable-template-initializer-forms.h:48:27
+constraint-variable-template-initializer-forms.h:49:57-49:58  nns  'T' -> T@constraint-variable-template-initializer-forms.h:49:16 in=ProjectedPure@constraint-variable-template-initializer-forms.h:49:27
+constraint-variable-template-initializer-forms.h:49:60-49:64  type  'Type' -> (dependent) q=constraint-variable-template-initializer-forms.h:49:57 in=ProjectedPure@constraint-variable-template-initializer-forms.h:49:27
+constraint-variable-template-initializer-forms.h:49:60-49:64  type  'Type' -> Field::Type@constraint-variable-template-initializer-forms.h:2:22 spec=ProjectedPure@constraint-variable-template-initializer-forms.h:49:27
+constraint-variable-template-initializer-forms.h:49:60-49:64  type  'Type' -> Field::Type@constraint-variable-template-initializer-forms.h:2:22 key=sat:ProjectedPure@constraint-variable-template-initializer-forms.h:49:27<Field>
+constraint-variable-template-initializer-forms.h:49:43-49:47  expr  'pure' -> pure@constraint-variable-template-initializer-forms.h:21:34 in=ProjectedPure@constraint-variable-template-initializer-forms.h:49:27
+constraint-variable-template-initializer-forms.h:50:43-50:44  type  'T' -> T@constraint-variable-template-initializer-forms.h:50:16 in=Impure@constraint-variable-template-initializer-forms.h:50:27
+constraint-variable-template-initializer-forms.h:50:36-50:42  expr  'impure' -> impure@constraint-variable-template-initializer-forms.h:22:34 in=Impure@constraint-variable-template-initializer-forms.h:50:27
+constraint-variable-template-initializer-forms.h:51:49-51:50  type  'T' -> T@constraint-variable-template-initializer-forms.h:51:16 in=Unrelated@constraint-variable-template-initializer-forms.h:51:27
+constraint-variable-template-initializer-forms.h:51:39-51:48  expr  'unrelated' -> unrelated@constraint-variable-template-initializer-forms.h:23:34 in=Unrelated@constraint-variable-template-initializer-forms.h:51:27
+constraint-variable-template-initializer-forms.h:53:20-53:21  nns  'N' -> N@constraint-variable-template-initializer-forms.h:1:11 in=static_assert@constraint-variable-template-initializer-forms.h:53:1 routes=ord(::->N@constraint-variable-template-initializer-forms.h:1:11)
+constraint-variable-template-initializer-forms.h:53:23-53:24  type  'X' -> N::X@constraint-variable-template-initializer-forms.h:1:22 q=constraint-variable-template-initializer-forms.h:53:20 in=static_assert@constraint-variable-template-initializer-forms.h:53:1 routes=qual(N@constraint-variable-template-initializer-forms.h:1:11->N::X@constraint-variable-template-initializer-forms.h:1:22)
+constraint-variable-template-initializer-forms.h:53:15-53:19  concept  'Call' -> Call@constraint-variable-template-initializer-forms.h:38:27 in=static_assert@constraint-variable-template-initializer-forms.h:53:1
+constraint-variable-template-initializer-forms.h:53:29-53:37  expr  'expected' -> expected@constraint-variable-template-initializer-forms.h:29:16 in=static_assert@constraint-variable-template-initializer-forms.h:53:1
+constraint-variable-template-initializer-forms.h:54:27-54:28  nns  'N' -> N@constraint-variable-template-initializer-forms.h:1:11 in=static_assert@constraint-variable-template-initializer-forms.h:54:1 routes=ord(::->N@constraint-variable-template-initializer-forms.h:1:11)
+constraint-variable-template-initializer-forms.h:54:30-54:31  type  'X' -> N::X@constraint-variable-template-initializer-forms.h:1:22 q=constraint-variable-template-initializer-forms.h:54:27 in=static_assert@constraint-variable-template-initializer-forms.h:54:1 routes=qual(N@constraint-variable-template-initializer-forms.h:1:11->N::X@constraint-variable-template-initializer-forms.h:1:22)
+constraint-variable-template-initializer-forms.h:54:15-54:26  concept  'AnotherCall' -> AnotherCall@constraint-variable-template-initializer-forms.h:39:27 in=static_assert@constraint-variable-template-initializer-forms.h:54:1
+constraint-variable-template-initializer-forms.h:54:36-54:44  expr  'expected' -> expected@constraint-variable-template-initializer-forms.h:29:16 in=static_assert@constraint-variable-template-initializer-forms.h:54:1
+constraint-variable-template-initializer-forms.h:55:23-55:24  nns  'N' -> N@constraint-variable-template-initializer-forms.h:1:11 in=static_assert@constraint-variable-template-initializer-forms.h:55:1 routes=ord(::->N@constraint-variable-template-initializer-forms.h:1:11)
+constraint-variable-template-initializer-forms.h:55:26-55:27  type  'X' -> N::X@constraint-variable-template-initializer-forms.h:1:22 q=constraint-variable-template-initializer-forms.h:55:23 in=static_assert@constraint-variable-template-initializer-forms.h:55:1 routes=qual(N@constraint-variable-template-initializer-forms.h:1:11->N::X@constraint-variable-template-initializer-forms.h:1:22)
+constraint-variable-template-initializer-forms.h:55:15-55:22  concept  'Combine' -> Combine@constraint-variable-template-initializer-forms.h:40:27 in=static_assert@constraint-variable-template-initializer-forms.h:55:1
+constraint-variable-template-initializer-forms.h:55:32-55:40  expr  'expected' -> expected@constraint-variable-template-initializer-forms.h:29:16 in=static_assert@constraint-variable-template-initializer-forms.h:55:1
+constraint-variable-template-initializer-forms.h:56:22-56:23  nns  'N' -> N@constraint-variable-template-initializer-forms.h:1:11 in=static_assert@constraint-variable-template-initializer-forms.h:56:1 routes=ord(::->N@constraint-variable-template-initializer-forms.h:1:11)
+constraint-variable-template-initializer-forms.h:56:25-56:26  type  'X' -> N::X@constraint-variable-template-initializer-forms.h:1:22 q=constraint-variable-template-initializer-forms.h:56:22 in=static_assert@constraint-variable-template-initializer-forms.h:56:1 routes=qual(N@constraint-variable-template-initializer-forms.h:1:11->N::X@constraint-variable-template-initializer-forms.h:1:22)
+constraint-variable-template-initializer-forms.h:56:15-56:21  concept  'Linked' -> Linked@constraint-variable-template-initializer-forms.h:41:27 in=static_assert@constraint-variable-template-initializer-forms.h:56:1
+constraint-variable-template-initializer-forms.h:56:31-56:39  expr  'expected' -> expected@constraint-variable-template-initializer-forms.h:29:16 in=static_assert@constraint-variable-template-initializer-forms.h:56:1
+constraint-variable-template-initializer-forms.h:57:25-57:26  nns  'N' -> N@constraint-variable-template-initializer-forms.h:1:11 in=static_assert@constraint-variable-template-initializer-forms.h:57:1 routes=ord(::->N@constraint-variable-template-initializer-forms.h:1:11)
+constraint-variable-template-initializer-forms.h:57:28-57:29  type  'X' -> N::X@constraint-variable-template-initializer-forms.h:1:22 q=constraint-variable-template-initializer-forms.h:57:25 in=static_assert@constraint-variable-template-initializer-forms.h:57:1 routes=qual(N@constraint-variable-template-initializer-forms.h:1:11->N::X@constraint-variable-template-initializer-forms.h:1:22)
+constraint-variable-template-initializer-forms.h:57:15-57:24  concept  'FromTrait' -> FromTrait@constraint-variable-template-initializer-forms.h:42:27 in=static_assert@constraint-variable-template-initializer-forms.h:57:1
+constraint-variable-template-initializer-forms.h:57:34-57:42  expr  'expected' -> expected@constraint-variable-template-initializer-forms.h:29:16 in=static_assert@constraint-variable-template-initializer-forms.h:57:1
+constraint-variable-template-initializer-forms.h:58:30-58:35  type  'Field' -> Field@constraint-variable-template-initializer-forms.h:2:8 in=static_assert@constraint-variable-template-initializer-forms.h:58:1
+constraint-variable-template-initializer-forms.h:58:15-58:29  concept  'ProjectedClass' -> ProjectedClass@constraint-variable-template-initializer-forms.h:43:27 in=static_assert@constraint-variable-template-initializer-forms.h:58:1
+constraint-variable-template-initializer-forms.h:58:40-58:48  expr  'expected' -> expected@constraint-variable-template-initializer-forms.h:29:16 in=static_assert@constraint-variable-template-initializer-forms.h:58:1
+constraint-variable-template-initializer-forms.h:59:28-59:33  type  'Field' -> Field@constraint-variable-template-initializer-forms.h:2:8 in=static_assert@constraint-variable-template-initializer-forms.h:59:1
+constraint-variable-template-initializer-forms.h:59:15-59:27  concept  'ProjectedVar' -> ProjectedVar@constraint-variable-template-initializer-forms.h:44:27 in=static_assert@constraint-variable-template-initializer-forms.h:59:1
+constraint-variable-template-initializer-forms.h:59:38-59:46  expr  'expected' -> expected@constraint-variable-template-initializer-forms.h:29:16 in=static_assert@constraint-variable-template-initializer-forms.h:59:1
+constraint-variable-template-initializer-forms.h:60:32-60:37  type  'Field' -> Field@constraint-variable-template-initializer-forms.h:2:8 in=static_assert@constraint-variable-template-initializer-forms.h:60:1
+constraint-variable-template-initializer-forms.h:60:15-60:31  concept  'ProjectedDefault' -> ProjectedDefault@constraint-variable-template-initializer-forms.h:45:27 in=static_assert@constraint-variable-template-initializer-forms.h:60:1
+constraint-variable-template-initializer-forms.h:60:42-60:50  expr  'expected' -> expected@constraint-variable-template-initializer-forms.h:29:16 in=static_assert@constraint-variable-template-initializer-forms.h:60:1
+constraint-variable-template-initializer-forms.h:61:23-61:24  nns  'N' -> N@constraint-variable-template-initializer-forms.h:1:11 in=static_assert@constraint-variable-template-initializer-forms.h:61:1 routes=ord(::->N@constraint-variable-template-initializer-forms.h:1:11)
+constraint-variable-template-initializer-forms.h:61:26-61:27  type  'X' -> N::X@constraint-variable-template-initializer-forms.h:1:22 q=constraint-variable-template-initializer-forms.h:61:23 in=static_assert@constraint-variable-template-initializer-forms.h:61:1 routes=qual(N@constraint-variable-template-initializer-forms.h:1:11->N::X@constraint-variable-template-initializer-forms.h:1:22)
+constraint-variable-template-initializer-forms.h:61:15-61:22  concept  'ReadIsB' -> ReadIsB@constraint-variable-template-initializer-forms.h:46:27 in=static_assert@constraint-variable-template-initializer-forms.h:61:1
+constraint-variable-template-initializer-forms.h:61:32-61:40  expr  'expected' -> expected@constraint-variable-template-initializer-forms.h:29:16 in=static_assert@constraint-variable-template-initializer-forms.h:61:1
+constraint-variable-template-initializer-forms.h:62:22-62:23  nns  'N' -> N@constraint-variable-template-initializer-forms.h:1:11 in=static_assert@constraint-variable-template-initializer-forms.h:62:1 routes=ord(::->N@constraint-variable-template-initializer-forms.h:1:11)
+constraint-variable-template-initializer-forms.h:62:25-62:26  type  'X' -> N::X@constraint-variable-template-initializer-forms.h:1:22 q=constraint-variable-template-initializer-forms.h:62:22 in=static_assert@constraint-variable-template-initializer-forms.h:62:1 routes=qual(N@constraint-variable-template-initializer-forms.h:1:11->N::X@constraint-variable-template-initializer-forms.h:1:22)
+constraint-variable-template-initializer-forms.h:62:15-62:21  concept  'ReqIsB' -> ReqIsB@constraint-variable-template-initializer-forms.h:47:27 in=static_assert@constraint-variable-template-initializer-forms.h:62:1
+constraint-variable-template-initializer-forms.h:62:31-62:39  expr  'expected' -> expected@constraint-variable-template-initializer-forms.h:29:16 in=static_assert@constraint-variable-template-initializer-forms.h:62:1
+constraint-variable-template-initializer-forms.h:63:20-63:21  nns  'N' -> N@constraint-variable-template-initializer-forms.h:1:11 in=static_assert@constraint-variable-template-initializer-forms.h:63:1 routes=ord(::->N@constraint-variable-template-initializer-forms.h:1:11)
+constraint-variable-template-initializer-forms.h:63:23-63:24  type  'X' -> N::X@constraint-variable-template-initializer-forms.h:1:22 q=constraint-variable-template-initializer-forms.h:63:20 in=static_assert@constraint-variable-template-initializer-forms.h:63:1 routes=qual(N@constraint-variable-template-initializer-forms.h:1:11->N::X@constraint-variable-template-initializer-forms.h:1:22)
+constraint-variable-template-initializer-forms.h:63:15-63:19  concept  'Pure' -> Pure@constraint-variable-template-initializer-forms.h:48:27 in=static_assert@constraint-variable-template-initializer-forms.h:63:1
+constraint-variable-template-initializer-forms.h:63:43-63:48  type  'Field' -> Field@constraint-variable-template-initializer-forms.h:2:8 in=static_assert@constraint-variable-template-initializer-forms.h:63:1
+constraint-variable-template-initializer-forms.h:63:29-63:42  concept  'ProjectedPure' -> ProjectedPure@constraint-variable-template-initializer-forms.h:49:27 in=static_assert@constraint-variable-template-initializer-forms.h:63:1
+constraint-variable-template-initializer-forms.h:63:60-63:61  nns  'N' -> N@constraint-variable-template-initializer-forms.h:1:11 in=static_assert@constraint-variable-template-initializer-forms.h:63:1 routes=ord(::->N@constraint-variable-template-initializer-forms.h:1:11)
+constraint-variable-template-initializer-forms.h:63:63-63:64  type  'X' -> N::X@constraint-variable-template-initializer-forms.h:1:22 q=constraint-variable-template-initializer-forms.h:63:60 in=static_assert@constraint-variable-template-initializer-forms.h:63:1 routes=qual(N@constraint-variable-template-initializer-forms.h:1:11->N::X@constraint-variable-template-initializer-forms.h:1:22)
+constraint-variable-template-initializer-forms.h:63:53-63:59  concept  'Impure' -> Impure@constraint-variable-template-initializer-forms.h:50:27 in=static_assert@constraint-variable-template-initializer-forms.h:63:1
+constraint-variable-template-initializer-forms.h:63:79-63:84  type  'Field' -> Field@constraint-variable-template-initializer-forms.h:2:8 in=static_assert@constraint-variable-template-initializer-forms.h:63:1
+constraint-variable-template-initializer-forms.h:63:69-63:78  concept  'Unrelated' -> Unrelated@constraint-variable-template-initializer-forms.h:51:27 in=static_assert@constraint-variable-template-initializer-forms.h:63:1
+constraint-variable-template-initializer-forms.h:68:37-68:38  type  'T' -> T@constraint-variable-template-initializer-forms.h:68:16 in=can_end_impl@constraint-variable-template-initializer-forms.h:69:16
+constraint-variable-template-initializer-forms.h:68:47-68:48  expr  't' -> t@constraint-variable-template-initializer-forms.h:68:40 in=can_end_impl@constraint-variable-template-initializer-forms.h:69:16
+constraint-variable-template-initializer-forms.h:68:50-68:51  type  'T' -> T@constraint-variable-template-initializer-forms.h:68:16 tilde=constraint-variable-template-initializer-forms.h:68:49 in=can_end_impl@constraint-variable-template-initializer-forms.h:69:16
+constraint-variable-template-initializer-forms.h:69:29-69:30  type  'T' -> T@constraint-variable-template-initializer-forms.h:68:16 in=can_end_impl@constraint-variable-template-initializer-forms.h:69:16
+constraint-variable-template-initializer-forms.h:69:16-69:28  spec-target  'can_end_impl' -> can_end_impl@constraint-variable-template-initializer-forms.h:67:34 in=can_end_impl@constraint-variable-template-initializer-forms.h:69:16
+constraint-variable-template-initializer-forms.h:70:57-70:58  type  'T' -> T@constraint-variable-template-initializer-forms.h:70:16 in=can_end@constraint-variable-template-initializer-forms.h:70:34
+constraint-variable-template-initializer-forms.h:70:44-70:56  expr  'can_end_impl' -> can_end_impl@constraint-variable-template-initializer-forms.h:67:34 in=can_end@constraint-variable-template-initializer-forms.h:70:34
+constraint-variable-template-initializer-forms.h:71:55-71:56  type  'T' -> T@constraint-variable-template-initializer-forms.h:71:16 in=LocalDestructible@constraint-variable-template-initializer-forms.h:71:27
+constraint-variable-template-initializer-forms.h:71:47-71:54  expr  'can_end' -> can_end@constraint-variable-template-initializer-forms.h:70:34 in=LocalDestructible@constraint-variable-template-initializer-forms.h:71:27
+constraint-variable-template-initializer-forms.h:74:33-74:37  type  'Good' -> Good@constraint-variable-template-initializer-forms.h:72:8 in=static_assert@constraint-variable-template-initializer-forms.h:74:1
+constraint-variable-template-initializer-forms.h:74:15-74:32  concept  'LocalDestructible' -> LocalDestructible@constraint-variable-template-initializer-forms.h:71:27 in=static_assert@constraint-variable-template-initializer-forms.h:74:1
+constraint-variable-template-initializer-forms.h:75:34-75:37  type  'Bad' -> Bad@constraint-variable-template-initializer-forms.h:73:8 in=static_assert@constraint-variable-template-initializer-forms.h:75:1
+constraint-variable-template-initializer-forms.h:75:16-75:33  concept  'LocalDestructible' -> LocalDestructible@constraint-variable-template-initializer-forms.h:71:27 in=static_assert@constraint-variable-template-initializer-forms.h:75:1
+keys  key=default:Defaulted@constraint-variable-template-initializer-forms.h:15:54<Field>#1 rows=1 unaccounted=0
+keys  key=default:Defaulted@constraint-variable-template-initializer-forms.h:15:54<Field>#1 root[0]=typename Field::Type
+keys  key=partial:can_end_impl@constraint-variable-template-initializer-forms.h:69:16<Good> rows=0 unaccounted=0
+keys  key=partial:can_end_impl@constraint-variable-template-initializer-forms.h:69:16<Good> root[0]=Good
+keys  key=sat:AnotherCall@constraint-variable-template-initializer-forms.h:39:27<N::X> rows=0 unaccounted=1 unsatisfied
+keys  key=sat:AnotherCall@constraint-variable-template-initializer-forms.h:39:27<N::X> root[0]=another_call
+keys  key=sat:AnotherCall@constraint-variable-template-initializer-forms.h:39:27<N::X> unaccounted-misses=1
+keys  key=sat:Call@constraint-variable-template-initializer-forms.h:38:27<N::X> rows=0 unaccounted=1 unsatisfied
+keys  key=sat:Call@constraint-variable-template-initializer-forms.h:38:27<N::X> root[0]=called
+keys  key=sat:Call@constraint-variable-template-initializer-forms.h:38:27<N::X> unaccounted-misses=1
+keys  key=sat:Combine@constraint-variable-template-initializer-forms.h:40:27<N::X> rows=0 unaccounted=1 unsatisfied
+keys  key=sat:Combine@constraint-variable-template-initializer-forms.h:40:27<N::X> root[0]=combined
+keys  key=sat:Combine@constraint-variable-template-initializer-forms.h:40:27<N::X> unaccounted-misses=1
+keys  key=sat:FromTrait@constraint-variable-template-initializer-forms.h:42:27<N::X> rows=0 unaccounted=0 unsatisfied
+keys  key=sat:FromTrait@constraint-variable-template-initializer-forms.h:42:27<N::X> root[0]=from_trait
+keys  key=sat:HasBar@constraint-variable-template-initializer-forms.h:4:27<N::X> rows=1 unaccounted=0 unsatisfied
+keys  key=sat:HasBar@constraint-variable-template-initializer-forms.h:4:27<N::X> root[0]=requires (N::X t) { }
+keys  key=sat:Impure@constraint-variable-template-initializer-forms.h:50:27<N::X> rows=0 unaccounted=1
+keys  key=sat:Impure@constraint-variable-template-initializer-forms.h:50:27<N::X> root[0]=impure
+keys  key=sat:Impure@constraint-variable-template-initializer-forms.h:50:27<N::X> unaccounted-misses=1
+keys  key=sat:Linked@constraint-variable-template-initializer-forms.h:41:27<N::X> rows=0 unaccounted=0 unsatisfied
+keys  key=sat:Linked@constraint-variable-template-initializer-forms.h:41:27<N::X> root[0]=linked
+keys  key=sat:LocalDestructible@constraint-variable-template-initializer-forms.h:71:27<Bad> rows=0 unaccounted=1 unsatisfied
+keys  key=sat:LocalDestructible@constraint-variable-template-initializer-forms.h:71:27<Bad> root[0]=can_end
+keys  key=sat:LocalDestructible@constraint-variable-template-initializer-forms.h:71:27<Bad> unaccounted-misses=1
+keys  key=sat:LocalDestructible@constraint-variable-template-initializer-forms.h:71:27<Good> rows=0 unaccounted=1
+keys  key=sat:LocalDestructible@constraint-variable-template-initializer-forms.h:71:27<Good> root[0]=can_end
+keys  key=sat:LocalDestructible@constraint-variable-template-initializer-forms.h:71:27<Good> unaccounted-misses=1
+keys  key=sat:ProjectedClass@constraint-variable-template-initializer-forms.h:43:27<Field> rows=0 unaccounted=1 unsatisfied
+keys  key=sat:ProjectedClass@constraint-variable-template-initializer-forms.h:43:27<Field> root[0]=projected_class
+keys  key=sat:ProjectedClass@constraint-variable-template-initializer-forms.h:43:27<Field> unaccounted-misses=1
+keys  key=sat:ProjectedDefault@constraint-variable-template-initializer-forms.h:45:27<Field> rows=0 unaccounted=1 unsatisfied
+keys  key=sat:ProjectedDefault@constraint-variable-template-initializer-forms.h:45:27<Field> root[0]=projected_default
+keys  key=sat:ProjectedDefault@constraint-variable-template-initializer-forms.h:45:27<Field> unaccounted-misses=1
+keys  key=sat:ProjectedPure@constraint-variable-template-initializer-forms.h:49:27<Field> rows=1 unaccounted=1
+keys  key=sat:ProjectedPure@constraint-variable-template-initializer-forms.h:49:27<Field> root[0]=pure
+keys  key=sat:ProjectedPure@constraint-variable-template-initializer-forms.h:49:27<Field> unaccounted-misses=1
+keys  key=sat:ProjectedVar@constraint-variable-template-initializer-forms.h:44:27<Field> rows=0 unaccounted=1 unsatisfied
+keys  key=sat:ProjectedVar@constraint-variable-template-initializer-forms.h:44:27<Field> root[0]=projected_var
+keys  key=sat:ProjectedVar@constraint-variable-template-initializer-forms.h:44:27<Field> unaccounted-misses=1
+keys  key=sat:Pure@constraint-variable-template-initializer-forms.h:48:27<N::X> rows=0 unaccounted=0
+keys  key=sat:Pure@constraint-variable-template-initializer-forms.h:48:27<N::X> root[0]=pure
+keys  key=sat:ReadIsB@constraint-variable-template-initializer-forms.h:46:27<N::X> rows=0 unaccounted=1 unsatisfied
+keys  key=sat:ReadIsB@constraint-variable-template-initializer-forms.h:46:27<N::X> root[0]=is_b_v
+keys  key=sat:ReadIsB@constraint-variable-template-initializer-forms.h:46:27<N::X> unaccounted-misses=1
+keys  key=sat:ReqIsB@constraint-variable-template-initializer-forms.h:47:27<N::X> rows=0 unaccounted=1 unsatisfied
+keys  key=sat:ReqIsB@constraint-variable-template-initializer-forms.h:47:27<N::X> root[0]=requires { }
+keys  key=sat:ReqIsB@constraint-variable-template-initializer-forms.h:47:27<N::X> unaccounted-misses=1
+keys  key=sat:Unrelated@constraint-variable-template-initializer-forms.h:51:27<Field> rows=0 unaccounted=1
+keys  key=sat:Unrelated@constraint-variable-template-initializer-forms.h:51:27<Field> root[0]=unrelated
+keys  key=sat:Unrelated@constraint-variable-template-initializer-forms.h:51:27<Field> unaccounted-misses=1
+token-less  constraint-variable-template-initializer-forms.h:53:15  builtin-conversion -> (builtin) in=static_assert@constraint-variable-template-initializer-forms.h:53:1 how=builtin
+token-less  constraint-variable-template-initializer-forms.h:53:29  builtin-conversion -> (builtin) in=static_assert@constraint-variable-template-initializer-forms.h:53:1 how=builtin
+token-less  constraint-variable-template-initializer-forms.h:54:15  builtin-conversion -> (builtin) in=static_assert@constraint-variable-template-initializer-forms.h:54:1 how=builtin
+token-less  constraint-variable-template-initializer-forms.h:54:36  builtin-conversion -> (builtin) in=static_assert@constraint-variable-template-initializer-forms.h:54:1 how=builtin
+token-less  constraint-variable-template-initializer-forms.h:55:15  builtin-conversion -> (builtin) in=static_assert@constraint-variable-template-initializer-forms.h:55:1 how=builtin
+token-less  constraint-variable-template-initializer-forms.h:55:32  builtin-conversion -> (builtin) in=static_assert@constraint-variable-template-initializer-forms.h:55:1 how=builtin
+token-less  constraint-variable-template-initializer-forms.h:56:15  builtin-conversion -> (builtin) in=static_assert@constraint-variable-template-initializer-forms.h:56:1 how=builtin
+token-less  constraint-variable-template-initializer-forms.h:56:31  builtin-conversion -> (builtin) in=static_assert@constraint-variable-template-initializer-forms.h:56:1 how=builtin
+token-less  constraint-variable-template-initializer-forms.h:57:15  builtin-conversion -> (builtin) in=static_assert@constraint-variable-template-initializer-forms.h:57:1 how=builtin
+token-less  constraint-variable-template-initializer-forms.h:57:34  builtin-conversion -> (builtin) in=static_assert@constraint-variable-template-initializer-forms.h:57:1 how=builtin
+token-less  constraint-variable-template-initializer-forms.h:58:15  builtin-conversion -> (builtin) in=static_assert@constraint-variable-template-initializer-forms.h:58:1 how=builtin
+token-less  constraint-variable-template-initializer-forms.h:58:40  builtin-conversion -> (builtin) in=static_assert@constraint-variable-template-initializer-forms.h:58:1 how=builtin
+token-less  constraint-variable-template-initializer-forms.h:59:15  builtin-conversion -> (builtin) in=static_assert@constraint-variable-template-initializer-forms.h:59:1 how=builtin
+token-less  constraint-variable-template-initializer-forms.h:59:38  builtin-conversion -> (builtin) in=static_assert@constraint-variable-template-initializer-forms.h:59:1 how=builtin
+token-less  constraint-variable-template-initializer-forms.h:60:15  builtin-conversion -> (builtin) in=static_assert@constraint-variable-template-initializer-forms.h:60:1 how=builtin
+token-less  constraint-variable-template-initializer-forms.h:60:42  builtin-conversion -> (builtin) in=static_assert@constraint-variable-template-initializer-forms.h:60:1 how=builtin
+token-less  constraint-variable-template-initializer-forms.h:61:15  builtin-conversion -> (builtin) in=static_assert@constraint-variable-template-initializer-forms.h:61:1 how=builtin
+token-less  constraint-variable-template-initializer-forms.h:61:32  builtin-conversion -> (builtin) in=static_assert@constraint-variable-template-initializer-forms.h:61:1 how=builtin
+token-less  constraint-variable-template-initializer-forms.h:62:15  builtin-conversion -> (builtin) in=static_assert@constraint-variable-template-initializer-forms.h:62:1 how=builtin
+token-less  constraint-variable-template-initializer-forms.h:62:31  builtin-conversion -> (builtin) in=static_assert@constraint-variable-template-initializer-forms.h:62:1 how=builtin

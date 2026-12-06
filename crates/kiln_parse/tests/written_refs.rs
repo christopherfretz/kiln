@@ -2042,6 +2042,186 @@ fn dependent_construction_misses_are_reachable_from_callers() {
 }
 
 #[test]
+fn variable_template_initializers_link_their_concept_accounts() {
+    use kiln_ast::written_refs::{SubstKind, SubstOutcome};
+
+    let source = include_str!(
+        "../../../tests/conformance/written_refs/Inputs/constraint-variable-template-initializer.h"
+    );
+    for compat in [19, 22] {
+        for (proof, outcome) in
+            [("", SubstOutcome::Unsatisfied), ("#define PROOF\n", SubstOutcome::Substituted)]
+        {
+            for warm in ["", "#define WARM\n"] {
+                with_keys_in_compat(&format!("{proof}{warm}{source}"), compat, |ast, _| {
+                    let refs = &ast.written_refs;
+                    let mut linked = 0;
+                    let mut fallback = 0;
+                    let mut unaffected = 0;
+                    for (id, key) in
+                        refs.subst_keys().filter(|(_, k)| k.kind == SubstKind::Satisfaction)
+                    {
+                        let Some(name) = ast.decls.get(key.template).name().as_ident() else {
+                            continue;
+                        };
+                        match ast.symbols().as_str(name) {
+                            "K" | "Warm" => {
+                                let [edge] = refs.subst_delegations(id) else {
+                                    panic!("expected one initializer delegation for {name:?}");
+                                };
+                                let target =
+                                    refs.subst_delegation_key(*edge).expect("initializer key");
+                                let concept = ast
+                                    .decls
+                                    .get(refs.subst_key(target).template)
+                                    .name()
+                                    .as_ident()
+                                    .unwrap();
+                                assert_eq!(ast.symbols().as_str(concept), "HasBar");
+                                assert_eq!(key.outcome, outcome);
+                                assert_eq!(refs.subst_key(target).outcome, outcome);
+                                assert_eq!(key.unaccounted(), Some(0));
+                                assert!(refs.subst_rows(id).is_empty());
+                                assert_eq!(refs.subst_rows(target).len(), 1);
+                                assert!(refs.is_delegation_linked(ast, *edge));
+                                linked += 1;
+                            }
+                            "Projected" => {
+                                assert_eq!(key.outcome, outcome);
+                                assert_eq!(key.unaccounted(), Some(1));
+                                assert_eq!(refs.subst_misses(id), 1);
+                                assert!(refs.subst_delegations(id).is_empty());
+                                fallback += 1;
+                            }
+                            "ExplicitValue" | "Fixed" | "Unevaluated" => {
+                                assert_eq!(key.unaccounted(), Some(0));
+                                assert!(refs.subst_delegations(id).is_empty());
+                                unaffected += 1;
+                            }
+                            _ => {}
+                        }
+                    }
+                    assert_eq!((linked, fallback, unaffected), (3, 1, 3));
+                });
+            }
+        }
+    }
+}
+
+#[test]
+fn variable_template_initializer_accounts_cover_forwarding_and_misses() {
+    use kiln_ast::written_refs::{SubstKind, SubstOutcome};
+
+    let source = include_str!(
+        "../../../tests/conformance/written_refs/Inputs/constraint-variable-template-initializer-forms.h"
+    );
+    for compat in [19, 22] {
+        for (proof, outcome) in
+            [("", SubstOutcome::Unsatisfied), ("#define PROOF\n", SubstOutcome::Substituted)]
+        {
+            for warm in ["", "#define WARM\n"] {
+                with_keys_in_compat(&format!("{proof}{warm}{source}"), compat, |ast, _| {
+                    let refs = &ast.written_refs;
+                    let mut linked = 0;
+                    let mut missed = 0;
+                    let mut pure = 0;
+                    for (id, key) in
+                        refs.subst_keys().filter(|(_, k)| k.kind == SubstKind::Satisfaction)
+                    {
+                        let Some(name) = ast.decls.get(key.template).name().as_ident() else {
+                            continue;
+                        };
+                        let name = ast.symbols().as_str(name);
+                        match name {
+                            "Linked" | "FromTrait" => {
+                                let [edge] = refs.subst_delegations(id) else {
+                                    panic!("expected one initializer delegation for {name}");
+                                };
+                                let target =
+                                    refs.subst_delegation_key(*edge).expect("initializer key");
+                                let target = refs.subst_key(target);
+                                let concept =
+                                    ast.decls.get(target.template).name().as_ident().unwrap();
+                                assert_eq!(ast.symbols().as_str(concept), "HasBar");
+                                assert_eq!(target.outcome, outcome, "{name}");
+                                assert_eq!(key.outcome, outcome, "{name}");
+                                assert_eq!(key.unaccounted(), Some(0), "{name}");
+                                assert!(refs.is_delegation_linked(ast, *edge));
+                                linked += 1;
+                            }
+                            "Call" | "AnotherCall" | "Combine" | "ProjectedClass"
+                            | "ProjectedVar" | "ProjectedDefault" | "ReadIsB" | "ReqIsB"
+                            | "ProjectedPure" | "Impure" | "Unrelated" | "LocalDestructible" => {
+                                assert_eq!(key.unaccounted(), Some(1), "{name}");
+                                assert_eq!(refs.subst_misses(id), 1, "{name}");
+                                assert!(refs.subst_delegations(id).is_empty(), "{name}");
+                                missed += 1;
+                            }
+                            "Pure" => {
+                                assert_eq!(key.unaccounted(), Some(0));
+                                assert!(refs.subst_delegations(id).is_empty());
+                                pure += 1;
+                            }
+                            _ => {}
+                        }
+                    }
+                    assert_eq!((linked, missed, pure), (2, 13, 1));
+                });
+            }
+        }
+    }
+}
+
+#[test]
+fn primary_trait_initializer_with_a_partial_specialization_counts_a_miss() {
+    use kiln_ast::written_refs::{SubstKind, SubstOutcome};
+
+    // [temp.constr.atomic], [temp.spec.partial.match]. An ADL candidate
+    // changes which initializer supplies the result (vt30b).
+    let source = r"
+namespace N { struct X {}; }
+template<class T> concept HasBar = requires(T t) { bar(t); };
+template<class T> constexpr bool flag = __is_union(T);
+template<class T> requires HasBar<T> constexpr bool flag<T> = true;
+template<class T> requires (flag<T>) int f(T);
+long f(...);
+#ifdef PROOF
+namespace N { void bar(X); }
+static_assert(__is_same(decltype(f(N::X{})), int));
+#else
+static_assert(__is_same(decltype(f(N::X{})), long));
+#endif
+";
+    for compat in [19, 22] {
+        for (proof, outcome) in
+            [("", SubstOutcome::Unsatisfied), ("#define PROOF\n", SubstOutcome::Substituted)]
+        {
+            with_keys_in_compat(&format!("{proof}{source}"), compat, |ast, _| {
+                let refs = &ast.written_refs;
+                let (id, key) = refs
+                    .subst_keys()
+                    .find(|(_, k)| {
+                        k.kind == SubstKind::Satisfaction
+                            && ast
+                                .decls
+                                .get(k.template)
+                                .name()
+                                .as_ident()
+                                .is_some_and(|name| ast.symbols().as_str(name) == "f")
+                    })
+                    .expect("f has a Satisfaction key");
+                assert_eq!(key.outcome, outcome);
+                if outcome == SubstOutcome::Unsatisfied {
+                    assert_eq!(refs.subst_misses(id), 1);
+                    assert_eq!(key.unaccounted(), Some(1));
+                    assert!(refs.subst_delegations(id).is_empty());
+                }
+            });
+        }
+    }
+}
+
+#[test]
 fn rejected_deductions_charge_the_key_that_used_the_result() {
     use kiln_ast::written_refs::{SubstKind, SubstOutcome};
     use kiln_source::Span;
@@ -2138,7 +2318,6 @@ static_assert(!After<X>);
 
 /// [temp.alias]/2, WP-4482. The keyed root keeps the alias's own
 /// decltype expression and resolves it with canonical arguments.
-
 #[test]
 fn alias_key_root_uses_canonical_arguments_and_keeps_pattern_sugar() {
     use kiln_ast::types::{PrintOptions, TypeView, print_type};
