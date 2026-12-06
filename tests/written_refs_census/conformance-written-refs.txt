@@ -1,10 +1,10 @@
-files=289
+files=292
 kind=alias keys=43 complete=40 no-account=0 rows=29 unkeyed=1
   unaccounted by role:   expr 2  template 1  type 1
   unaccounted by reason: silent 0  miss 0  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 4  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0
   foreign: 0  expanded: 0
-kind=default keys=106 complete=102 no-account=0 rows=104 unkeyed=14
+kind=default keys=114 complete=110 no-account=0 rows=112 unkeyed=14
   unaccounted by role:   template 1  type 1
   unaccounted by reason: silent 2  miss 1  delegation:alias 0  delegation:sat 0  delegation:default 2  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0

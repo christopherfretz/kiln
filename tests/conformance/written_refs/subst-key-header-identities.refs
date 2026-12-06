@@ -2,17 +2,17 @@
 6:55-6:56  nns  'F' -> F@6:25 in=TypeKey@6:71
 6:58-6:62  type  'type' -> (dependent) q=6:55 in=TypeKey@6:71
 6:58-6:62  type  'type' -> Fixed::type@5:22 spec=TypeKey@6:71
-6:58-6:62  type  'type' -> Fixed::type@5:22 key=default:TypeKey@6:71<(unnamed struct at tests/conformance/written_refs/subst-key-header-identities.cpp:69:1 via tests/conformance/written_refs/subst-key-header-identities.cpp:67:15/tests/conformance/written_refs/subst-key-header-identities.cpp:68:17 named by unnamed_a), Fixed>#2
-6:58-6:62  type  'type' -> Fixed::type@5:22 key=default:TypeKey@6:71<(unnamed struct at tests/conformance/written_refs/subst-key-header-identities.cpp:69:1 via tests/conformance/written_refs/subst-key-header-identities.cpp:67:15/tests/conformance/written_refs/subst-key-header-identities.cpp:68:34 named by unnamed_b), Fixed>#2
-6:58-6:62  type  'type' -> Fixed::type@5:22 key=default:TypeKey@6:71<(unnamed struct at tests/conformance/written_refs/subst-key-header-identities.cpp:74:1 named by mapped_a), Fixed>#2
-6:58-6:62  type  'type' -> Fixed::type@5:22 key=default:TypeKey@6:71<(unnamed struct at tests/conformance/written_refs/subst-key-header-identities.cpp:76:1 named by mapped_b), Fixed>#2
-6:58-6:62  type  'type' -> Fixed::type@5:22 key=default:TypeKey@6:71<MacroLambda::(lambda at tests/conformance/written_refs/subst-key-header-identities.cpp:65:1 via tests/conformance/written_refs/subst-key-header-identities.cpp:63:18/tests/conformance/written_refs/subst-key-header-identities.cpp:64:59), Fixed>#2
-6:58-6:62  type  'type' -> Fixed::type@5:22 key=default:TypeKey@6:71<MacroLambda::(lambda at tests/conformance/written_refs/subst-key-header-identities.cpp:65:1 via tests/conformance/written_refs/subst-key-header-identities.cpp:63:18/tests/conformance/written_refs/subst-key-header-identities.cpp:64:88), Fixed>#2
-6:58-6:62  type  'type' -> Fixed::type@5:22 key=default:TypeKey@6:71<X<int, type-parameter-0-1@tests/conformance/written_refs/subst-key-header-identities.cpp:57:25::(lambda at tests/conformance/written_refs/subst-key-header-identities.cpp:57:36 #1)>, Fixed>#2
-6:58-6:62  type  'type' -> Fixed::type@5:22 key=default:TypeKey@6:71<X<int, type-parameter-0-1@tests/conformance/written_refs/subst-key-header-identities.cpp:57:25::(lambda at tests/conformance/written_refs/subst-key-header-identities.cpp:57:36 #2)>, Fixed>#2
+6:58-6:62  type  'type' -> Fixed::type@5:22 key=default:TypeKey@6:71<(unnamed struct named by mapped_a), Fixed>#2
+6:58-6:62  type  'type' -> Fixed::type@5:22 key=default:TypeKey@6:71<(unnamed struct named by mapped_b), Fixed>#2
+6:58-6:62  type  'type' -> Fixed::type@5:22 key=default:TypeKey@6:71<(unnamed struct named by unnamed_a), Fixed>#2
+6:58-6:62  type  'type' -> Fixed::type@5:22 key=default:TypeKey@6:71<(unnamed struct named by unnamed_b), Fixed>#2
+6:58-6:62  type  'type' -> Fixed::type@5:22 key=default:TypeKey@6:71<MacroLambda::(lambda #1), Fixed>#2
+6:58-6:62  type  'type' -> Fixed::type@5:22 key=default:TypeKey@6:71<MacroLambda::(lambda #2), Fixed>#2
+6:58-6:62  type  'type' -> Fixed::type@5:22 key=default:TypeKey@6:71<X<int, X::type-parameter-0-1::(lambda #2)>, Fixed>#2
+6:58-6:62  type  'type' -> Fixed::type@5:22 key=default:TypeKey@6:71<X<int, X::type-parameter-0-1::(lambda #3)>, Fixed>#2
 6:58-6:62  type  'type' -> Fixed::type@5:22 key=default:TypeKey@6:71<constrained(type-parameter-0-0) -> int template<type-parameter-0-0> head requires((sizeof(type-parameter-0-0) > 1))::L, Fixed>#2
 6:58-6:62  type  'type' -> Fixed::type@5:22 key=default:TypeKey@6:71<constrained(type-parameter-0-0) -> int template<type-parameter-0-0> head requires((sizeof(type-parameter-0-0) > 2))::L, Fixed>#2
-6:58-6:62  type  'type' -> Fixed::type@5:22 key=default:TypeKey@6:71<decltype(function-parameter-0-0:decltype(closure_parameter(decltype((enclosing function)::function-parameter-0-0@tests/conformance/written_refs/subst-key-header-identities.cpp:48:58::(lambda at tests/conformance/written_refs/subst-key-header-identities.cpp:48:51))) -> void template<type-parameter-0-0>::function-parameter-0-0@tests/conformance/written_refs/subst-key-header-identities.cpp:48:58::(lambda at tests/conformance/written_refs/subst-key-header-identities.cpp:48:51))), Fixed>#2
+6:58-6:62  type  'type' -> Fixed::type@5:22 key=default:TypeKey@6:71<decltype(function-parameter-0-0:decltype(closure_parameter(decltype((enclosing function)::function-parameter-0-0::(lambda #1))) -> void template<type-parameter-0-0>::function-parameter-0-0::(lambda #1))), Fixed>#2
 6:58-6:62  type  'type' -> Fixed::type@5:22 key=default:TypeKey@6:71<decltype(function-parameter-0-0:type-parameter-0-0), Fixed>#2
 6:58-6:62  type  'type' -> Fixed::type@5:22 key=default:TypeKey@6:71<decltype(function-parameter-0-1:type-parameter-0-0), Fixed>#2
 6:58-6:62  type  'type' -> Fixed::type@5:22 key=default:TypeKey@6:71<head(type-parameter-0-0) -> int template<type-parameter-0-0, type-parameter-0-1>::L, Fixed>#2
@@ -21,16 +21,16 @@
 6:58-6:62  type  'type' -> Fixed::type@5:22 key=default:TypeKey@6:71<macro_result(type-parameter-0-0) -> int template<type-parameter-0-0>::L, Fixed>#2
 6:58-6:62  type  'type' -> Fixed::type@5:22 key=default:TypeKey@6:71<result(type-parameter-0-0) -> char template<type-parameter-0-0>::L, Fixed>#2
 6:58-6:62  type  'type' -> Fixed::type@5:22 key=default:TypeKey@6:71<result(type-parameter-0-0) -> int template<type-parameter-0-0>::L, Fixed>#2
-6:58-6:62  type  'type' -> Fixed::type@5:22 key=default:TypeKey@6:71<v<int>::(lambda at tests/conformance/written_refs/subst-key-header-identities.cpp:52:28 #1), Fixed>#2
-6:58-6:62  type  'type' -> Fixed::type@5:22 key=default:TypeKey@6:71<v<long>::(lambda at tests/conformance/written_refs/subst-key-header-identities.cpp:52:28 #1), Fixed>#2
+6:58-6:62  type  'type' -> Fixed::type@5:22 key=default:TypeKey@6:71<v<int>::(lambda #1), Fixed>#2
+6:58-6:62  type  'type' -> Fixed::type@5:22 key=default:TypeKey@6:71<v<long>::(lambda #1), Fixed>#2
 7:28-7:33  type  'Fixed' -> Fixed@5:8 in=ValueKey@7:70
 7:54-7:55  nns  'F' -> F@7:24 in=ValueKey@7:70
 7:57-7:61  type  'type' -> (dependent) q=7:54 in=ValueKey@7:70
 7:57-7:61  type  'type' -> Fixed::type@5:22 spec=ValueKey@7:70
 7:57-7:61  type  'type' -> Fixed::type@5:22 key=default:ValueKey@7:70<(unsigned long)(C::x + sizeof(type-parameter-0-0)), Fixed>#2
-7:57-7:61  type  'type' -> Fixed::type@5:22 key=default:ValueKey@7:70<(unsigned long)(C@tests/conformance/written_refs/subst-key-header-identities.cpp:14:26<type-parameter-0-0 *>::x + sizeof(type-parameter-0-0)), Fixed>#2
-7:57-7:61  type  'type' -> Fixed::type@5:22 key=default:ValueKey@7:70<(unsigned long)(D@tests/conformance/written_refs/subst-key-header-identities.cpp:21:51<type-parameter-0-0 *>::x + sizeof(type-parameter-0-0)), Fixed>#2
-7:57-7:61  type  'type' -> Fixed::type@5:22 key=default:ValueKey@7:70<(unsigned long)(D@tests/conformance/written_refs/subst-key-header-identities.cpp:25:51<type-parameter-0-0 *>::x + sizeof(type-parameter-0-0)), Fixed>#2
+7:57-7:61  type  'type' -> Fixed::type@5:22 key=default:ValueKey@7:70<(unsigned long)(C@14:26<type-parameter-0-0 *>::x + sizeof(type-parameter-0-0)), Fixed>#2
+7:57-7:61  type  'type' -> Fixed::type@5:22 key=default:ValueKey@7:70<(unsigned long)(D@21:51<type-parameter-0-0 *>::x + sizeof(type-parameter-0-0)), Fixed>#2
+7:57-7:61  type  'type' -> Fixed::type@5:22 key=default:ValueKey@7:70<(unsigned long)(D@25:51<type-parameter-0-0 *>::x + sizeof(type-parameter-0-0)), Fixed>#2
 12:25-12:26  expr  'x' -> C::x@11:24 in=C::Use@12:9 would-be-dep
 12:36-12:37  type  'T' -> T@10:16 in=C::Use@12:9
 12:15-12:23  template  'ValueKey' -> ValueKey@7:70 in=C::Use@12:9
@@ -105,28 +105,28 @@
 77:17-77:24  template  'TypeKey' -> TypeKey@6:71 in=MappedA@77:7
 78:34-78:42  expr  'mapped_b' -> mapped_b@76:11 in=MappedB@78:7
 78:17-78:24  template  'TypeKey' -> TypeKey@6:71 in=MappedB@78:7
-keys  key=default:TypeKey@6:71<(unnamed struct at tests/conformance/written_refs/subst-key-header-identities.cpp:69:1 via tests/conformance/written_refs/subst-key-header-identities.cpp:67:15/tests/conformance/written_refs/subst-key-header-identities.cpp:68:17 named by unnamed_a), Fixed>#2 rows=1 unaccounted=0
-keys  key=default:TypeKey@6:71<(unnamed struct at tests/conformance/written_refs/subst-key-header-identities.cpp:69:1 via tests/conformance/written_refs/subst-key-header-identities.cpp:67:15/tests/conformance/written_refs/subst-key-header-identities.cpp:68:17 named by unnamed_a), Fixed>#2 root[0]=typename Fixed::type
-keys  key=default:TypeKey@6:71<(unnamed struct at tests/conformance/written_refs/subst-key-header-identities.cpp:69:1 via tests/conformance/written_refs/subst-key-header-identities.cpp:67:15/tests/conformance/written_refs/subst-key-header-identities.cpp:68:34 named by unnamed_b), Fixed>#2 rows=1 unaccounted=0
-keys  key=default:TypeKey@6:71<(unnamed struct at tests/conformance/written_refs/subst-key-header-identities.cpp:69:1 via tests/conformance/written_refs/subst-key-header-identities.cpp:67:15/tests/conformance/written_refs/subst-key-header-identities.cpp:68:34 named by unnamed_b), Fixed>#2 root[0]=typename Fixed::type
-keys  key=default:TypeKey@6:71<(unnamed struct at tests/conformance/written_refs/subst-key-header-identities.cpp:74:1 named by mapped_a), Fixed>#2 rows=1 unaccounted=0
-keys  key=default:TypeKey@6:71<(unnamed struct at tests/conformance/written_refs/subst-key-header-identities.cpp:74:1 named by mapped_a), Fixed>#2 root[0]=typename Fixed::type
-keys  key=default:TypeKey@6:71<(unnamed struct at tests/conformance/written_refs/subst-key-header-identities.cpp:76:1 named by mapped_b), Fixed>#2 rows=1 unaccounted=0
-keys  key=default:TypeKey@6:71<(unnamed struct at tests/conformance/written_refs/subst-key-header-identities.cpp:76:1 named by mapped_b), Fixed>#2 root[0]=typename Fixed::type
-keys  key=default:TypeKey@6:71<MacroLambda::(lambda at tests/conformance/written_refs/subst-key-header-identities.cpp:65:1 via tests/conformance/written_refs/subst-key-header-identities.cpp:63:18/tests/conformance/written_refs/subst-key-header-identities.cpp:64:59), Fixed>#2 rows=1 unaccounted=0
-keys  key=default:TypeKey@6:71<MacroLambda::(lambda at tests/conformance/written_refs/subst-key-header-identities.cpp:65:1 via tests/conformance/written_refs/subst-key-header-identities.cpp:63:18/tests/conformance/written_refs/subst-key-header-identities.cpp:64:59), Fixed>#2 root[0]=typename Fixed::type
-keys  key=default:TypeKey@6:71<MacroLambda::(lambda at tests/conformance/written_refs/subst-key-header-identities.cpp:65:1 via tests/conformance/written_refs/subst-key-header-identities.cpp:63:18/tests/conformance/written_refs/subst-key-header-identities.cpp:64:88), Fixed>#2 rows=1 unaccounted=0
-keys  key=default:TypeKey@6:71<MacroLambda::(lambda at tests/conformance/written_refs/subst-key-header-identities.cpp:65:1 via tests/conformance/written_refs/subst-key-header-identities.cpp:63:18/tests/conformance/written_refs/subst-key-header-identities.cpp:64:88), Fixed>#2 root[0]=typename Fixed::type
-keys  key=default:TypeKey@6:71<X<int, type-parameter-0-1@tests/conformance/written_refs/subst-key-header-identities.cpp:57:25::(lambda at tests/conformance/written_refs/subst-key-header-identities.cpp:57:36 #1)>, Fixed>#2 rows=1 unaccounted=0
-keys  key=default:TypeKey@6:71<X<int, type-parameter-0-1@tests/conformance/written_refs/subst-key-header-identities.cpp:57:25::(lambda at tests/conformance/written_refs/subst-key-header-identities.cpp:57:36 #1)>, Fixed>#2 root[0]=typename Fixed::type
-keys  key=default:TypeKey@6:71<X<int, type-parameter-0-1@tests/conformance/written_refs/subst-key-header-identities.cpp:57:25::(lambda at tests/conformance/written_refs/subst-key-header-identities.cpp:57:36 #2)>, Fixed>#2 rows=1 unaccounted=0
-keys  key=default:TypeKey@6:71<X<int, type-parameter-0-1@tests/conformance/written_refs/subst-key-header-identities.cpp:57:25::(lambda at tests/conformance/written_refs/subst-key-header-identities.cpp:57:36 #2)>, Fixed>#2 root[0]=typename Fixed::type
+keys  key=default:TypeKey@6:71<(unnamed struct named by mapped_a), Fixed>#2 rows=1 unaccounted=0
+keys  key=default:TypeKey@6:71<(unnamed struct named by mapped_a), Fixed>#2 root[0]=typename Fixed::type
+keys  key=default:TypeKey@6:71<(unnamed struct named by mapped_b), Fixed>#2 rows=1 unaccounted=0
+keys  key=default:TypeKey@6:71<(unnamed struct named by mapped_b), Fixed>#2 root[0]=typename Fixed::type
+keys  key=default:TypeKey@6:71<(unnamed struct named by unnamed_a), Fixed>#2 rows=1 unaccounted=0
+keys  key=default:TypeKey@6:71<(unnamed struct named by unnamed_a), Fixed>#2 root[0]=typename Fixed::type
+keys  key=default:TypeKey@6:71<(unnamed struct named by unnamed_b), Fixed>#2 rows=1 unaccounted=0
+keys  key=default:TypeKey@6:71<(unnamed struct named by unnamed_b), Fixed>#2 root[0]=typename Fixed::type
+keys  key=default:TypeKey@6:71<MacroLambda::(lambda #1), Fixed>#2 rows=1 unaccounted=0
+keys  key=default:TypeKey@6:71<MacroLambda::(lambda #1), Fixed>#2 root[0]=typename Fixed::type
+keys  key=default:TypeKey@6:71<MacroLambda::(lambda #2), Fixed>#2 rows=1 unaccounted=0
+keys  key=default:TypeKey@6:71<MacroLambda::(lambda #2), Fixed>#2 root[0]=typename Fixed::type
+keys  key=default:TypeKey@6:71<X<int, X::type-parameter-0-1::(lambda #2)>, Fixed>#2 rows=1 unaccounted=0
+keys  key=default:TypeKey@6:71<X<int, X::type-parameter-0-1::(lambda #2)>, Fixed>#2 root[0]=typename Fixed::type
+keys  key=default:TypeKey@6:71<X<int, X::type-parameter-0-1::(lambda #3)>, Fixed>#2 rows=1 unaccounted=0
+keys  key=default:TypeKey@6:71<X<int, X::type-parameter-0-1::(lambda #3)>, Fixed>#2 root[0]=typename Fixed::type
 keys  key=default:TypeKey@6:71<constrained(type-parameter-0-0) -> int template<type-parameter-0-0> head requires((sizeof(type-parameter-0-0) > 1))::L, Fixed>#2 rows=1 unaccounted=0
 keys  key=default:TypeKey@6:71<constrained(type-parameter-0-0) -> int template<type-parameter-0-0> head requires((sizeof(type-parameter-0-0) > 1))::L, Fixed>#2 root[0]=typename Fixed::type
 keys  key=default:TypeKey@6:71<constrained(type-parameter-0-0) -> int template<type-parameter-0-0> head requires((sizeof(type-parameter-0-0) > 2))::L, Fixed>#2 rows=1 unaccounted=0
 keys  key=default:TypeKey@6:71<constrained(type-parameter-0-0) -> int template<type-parameter-0-0> head requires((sizeof(type-parameter-0-0) > 2))::L, Fixed>#2 root[0]=typename Fixed::type
-keys  key=default:TypeKey@6:71<decltype(function-parameter-0-0:decltype(closure_parameter(decltype((enclosing function)::function-parameter-0-0@tests/conformance/written_refs/subst-key-header-identities.cpp:48:58::(lambda at tests/conformance/written_refs/subst-key-header-identities.cpp:48:51))) -> void template<type-parameter-0-0>::function-parameter-0-0@tests/conformance/written_refs/subst-key-header-identities.cpp:48:58::(lambda at tests/conformance/written_refs/subst-key-header-identities.cpp:48:51))), Fixed>#2 rows=1 unaccounted=0
-keys  key=default:TypeKey@6:71<decltype(function-parameter-0-0:decltype(closure_parameter(decltype((enclosing function)::function-parameter-0-0@tests/conformance/written_refs/subst-key-header-identities.cpp:48:58::(lambda at tests/conformance/written_refs/subst-key-header-identities.cpp:48:51))) -> void template<type-parameter-0-0>::function-parameter-0-0@tests/conformance/written_refs/subst-key-header-identities.cpp:48:58::(lambda at tests/conformance/written_refs/subst-key-header-identities.cpp:48:51))), Fixed>#2 root[0]=typename Fixed::type
+keys  key=default:TypeKey@6:71<decltype(function-parameter-0-0:decltype(closure_parameter(decltype((enclosing function)::function-parameter-0-0::(lambda #1))) -> void template<type-parameter-0-0>::function-parameter-0-0::(lambda #1))), Fixed>#2 rows=1 unaccounted=0
+keys  key=default:TypeKey@6:71<decltype(function-parameter-0-0:decltype(closure_parameter(decltype((enclosing function)::function-parameter-0-0::(lambda #1))) -> void template<type-parameter-0-0>::function-parameter-0-0::(lambda #1))), Fixed>#2 root[0]=typename Fixed::type
 keys  key=default:TypeKey@6:71<decltype(function-parameter-0-0:type-parameter-0-0), Fixed>#2 rows=1 unaccounted=0
 keys  key=default:TypeKey@6:71<decltype(function-parameter-0-0:type-parameter-0-0), Fixed>#2 root[0]=typename Fixed::type
 keys  key=default:TypeKey@6:71<decltype(function-parameter-0-1:type-parameter-0-0), Fixed>#2 rows=1 unaccounted=0
@@ -143,18 +143,18 @@ keys  key=default:TypeKey@6:71<result(type-parameter-0-0) -> char template<type-
 keys  key=default:TypeKey@6:71<result(type-parameter-0-0) -> char template<type-parameter-0-0>::L, Fixed>#2 root[0]=typename Fixed::type
 keys  key=default:TypeKey@6:71<result(type-parameter-0-0) -> int template<type-parameter-0-0>::L, Fixed>#2 rows=1 unaccounted=0
 keys  key=default:TypeKey@6:71<result(type-parameter-0-0) -> int template<type-parameter-0-0>::L, Fixed>#2 root[0]=typename Fixed::type
-keys  key=default:TypeKey@6:71<v<int>::(lambda at tests/conformance/written_refs/subst-key-header-identities.cpp:52:28 #1), Fixed>#2 rows=1 unaccounted=0
-keys  key=default:TypeKey@6:71<v<int>::(lambda at tests/conformance/written_refs/subst-key-header-identities.cpp:52:28 #1), Fixed>#2 root[0]=typename Fixed::type
-keys  key=default:TypeKey@6:71<v<long>::(lambda at tests/conformance/written_refs/subst-key-header-identities.cpp:52:28 #1), Fixed>#2 rows=1 unaccounted=0
-keys  key=default:TypeKey@6:71<v<long>::(lambda at tests/conformance/written_refs/subst-key-header-identities.cpp:52:28 #1), Fixed>#2 root[0]=typename Fixed::type
+keys  key=default:TypeKey@6:71<v<int>::(lambda #1), Fixed>#2 rows=1 unaccounted=0
+keys  key=default:TypeKey@6:71<v<int>::(lambda #1), Fixed>#2 root[0]=typename Fixed::type
+keys  key=default:TypeKey@6:71<v<long>::(lambda #1), Fixed>#2 rows=1 unaccounted=0
+keys  key=default:TypeKey@6:71<v<long>::(lambda #1), Fixed>#2 root[0]=typename Fixed::type
 keys  key=default:ValueKey@7:70<(unsigned long)(C::x + sizeof(type-parameter-0-0)), Fixed>#2 rows=1 unaccounted=0
 keys  key=default:ValueKey@7:70<(unsigned long)(C::x + sizeof(type-parameter-0-0)), Fixed>#2 root[0]=typename Fixed::type
-keys  key=default:ValueKey@7:70<(unsigned long)(C@tests/conformance/written_refs/subst-key-header-identities.cpp:14:26<type-parameter-0-0 *>::x + sizeof(type-parameter-0-0)), Fixed>#2 rows=1 unaccounted=0
-keys  key=default:ValueKey@7:70<(unsigned long)(C@tests/conformance/written_refs/subst-key-header-identities.cpp:14:26<type-parameter-0-0 *>::x + sizeof(type-parameter-0-0)), Fixed>#2 root[0]=typename Fixed::type
-keys  key=default:ValueKey@7:70<(unsigned long)(D@tests/conformance/written_refs/subst-key-header-identities.cpp:21:51<type-parameter-0-0 *>::x + sizeof(type-parameter-0-0)), Fixed>#2 rows=1 unaccounted=0
-keys  key=default:ValueKey@7:70<(unsigned long)(D@tests/conformance/written_refs/subst-key-header-identities.cpp:21:51<type-parameter-0-0 *>::x + sizeof(type-parameter-0-0)), Fixed>#2 root[0]=typename Fixed::type
-keys  key=default:ValueKey@7:70<(unsigned long)(D@tests/conformance/written_refs/subst-key-header-identities.cpp:25:51<type-parameter-0-0 *>::x + sizeof(type-parameter-0-0)), Fixed>#2 rows=1 unaccounted=0
-keys  key=default:ValueKey@7:70<(unsigned long)(D@tests/conformance/written_refs/subst-key-header-identities.cpp:25:51<type-parameter-0-0 *>::x + sizeof(type-parameter-0-0)), Fixed>#2 root[0]=typename Fixed::type
+keys  key=default:ValueKey@7:70<(unsigned long)(C@14:26<type-parameter-0-0 *>::x + sizeof(type-parameter-0-0)), Fixed>#2 rows=1 unaccounted=0
+keys  key=default:ValueKey@7:70<(unsigned long)(C@14:26<type-parameter-0-0 *>::x + sizeof(type-parameter-0-0)), Fixed>#2 root[0]=typename Fixed::type
+keys  key=default:ValueKey@7:70<(unsigned long)(D@21:51<type-parameter-0-0 *>::x + sizeof(type-parameter-0-0)), Fixed>#2 rows=1 unaccounted=0
+keys  key=default:ValueKey@7:70<(unsigned long)(D@21:51<type-parameter-0-0 *>::x + sizeof(type-parameter-0-0)), Fixed>#2 root[0]=typename Fixed::type
+keys  key=default:ValueKey@7:70<(unsigned long)(D@25:51<type-parameter-0-0 *>::x + sizeof(type-parameter-0-0)), Fixed>#2 rows=1 unaccounted=0
+keys  key=default:ValueKey@7:70<(unsigned long)(D@25:51<type-parameter-0-0 *>::x + sizeof(type-parameter-0-0)), Fixed>#2 root[0]=typename Fixed::type
 token-less  12:25  builtin-conversion -> (builtin) in=C::Use@12:9 how=builtin
 token-less  16:25  builtin-conversion -> (builtin) in=C::Use@16:9 how=builtin
 token-less  21:41  builtin-conversion -> (builtin) in=D@21:51 how=builtin
