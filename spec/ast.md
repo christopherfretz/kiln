@@ -10171,14 +10171,11 @@ sorted):
 
 A key's **identity** is (kind, template, arguments, and the parameter of
 a `DefaultArg` or the `extra` of a `Deduction`). The outcome and a
-`PartialMatch`'s deduced list are payload. One identity has one key. Keys are formed for **concrete
-arguments only**: a substitution with a dependent argument is part of
-parsing the enclosing pattern, and its names are resolved again by a
-later substitution with a key of its own. A key exists for a
-substitution that **completed**, whether or not any row was recorded
-under it, and for no substitution that failed: a satisfaction check that
-completed unsatisfied has a key (`Unsatisfied`), a partial specialization
-that did not match has none.
+`PartialMatch`'s deduced list are payload. One identity has one key.
+The rules below govern completed substitutions, including definition-time
+`DefaultArg` substitutions with dependent prior arguments. A satisfaction
+check that completes unsatisfied has outcome `Unsatisfied`.
+§18.14.12 describes representation for failed or rejected attempts.
 
 **Which substitutions get a key.** The general rule, for every kind: a
 completed substitution with concrete arguments whose pattern is
@@ -11105,7 +11102,9 @@ The summary shows `diverged` when set. An unresolved row prints its
 `keys  key=<header> fail=<reason>[ at=<position>][ child=<header>]`.
 Other lines use `not-reached=after-failure at=<position>` for the suffix
 and `delegation=<header>` for an edge to a committed attempt.
-A deduction header ends with `#<step>[<index>]/e<count>`.
+A deduction header uses the function template's semantic signature,
+template head and constraints, followed by the key arguments and
+`#<step>[<index>]/e<count>`.
 
 ### 18.15 Token-less selections (WP-3706)
 
