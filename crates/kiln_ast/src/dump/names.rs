@@ -1371,32 +1371,31 @@ impl<'a> AstNames<'a> {
     }
 
     fn write_subst_tag_owner(&self, owner: DeclId, out: &mut String) {
+        use crate::diag_names::local_tag_owner_scope;
+
         let ast = self.ast;
-        let node = ast.decls.get(owner);
         self.write_name(owner, out);
         // The tag already supplied its enclosing scope. Distinct locals
         // in different blocks can still have the same declarator name.
-        let enclosing = |d| {
-            let n = ast.decls.get(d);
-            let ctx = n.ctx()?;
-            if n.kind() == DeclKind::EnumConstant { ast.decls.get(ctx).ctx() } else { Some(ctx) }
+        let Some(function) = local_tag_owner_scope(ast, owner) else { return };
+        let ordinal = if let Some(names) = self.subst_names {
+            names.local_tag_owner_ordinal(ast, owner)
+        } else {
+            let node = ast.decls.get(owner);
+            (function.index() + 1..owner.index())
+                .map(DeclId::new)
+                .filter(|&d| {
+                    let n = ast.decls.get(d);
+                    n.kind() == node.kind()
+                        && n.name() == node.name()
+                        && local_tag_owner_scope(ast, d) == Some(function)
+                        && ast.first(d) == d
+                })
+                .count() as u32
+                + 1
         };
-        let Some(function) = enclosing(owner).filter(|&c| ast.decls.get(c).kind().is_function())
-        else {
-            return;
-        };
-        let previous = (function.index() + 1..owner.index())
-            .map(DeclId::new)
-            .filter(|&d| {
-                let n = ast.decls.get(d);
-                n.kind() == node.kind()
-                    && n.name() == node.name()
-                    && enclosing(d) == Some(function)
-                    && ast.first(d) == d
-            })
-            .count();
-        if previous != 0 {
-            let _ = write!(out, "#{}", previous + 1);
+        if ordinal > 1 {
+            let _ = write!(out, "#{ordinal}");
         }
     }
 

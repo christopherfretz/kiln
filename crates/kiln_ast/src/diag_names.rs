@@ -6,6 +6,8 @@
 //! the same diagnostic printer (`EmitCheckTypeDescriptor`; spec/codegen.md
 //! "Sanitizers", WP-1158).
 
+use std::sync::OnceLock;
+
 use crate::decl::DeclKind;
 use crate::expr::ExprKind;
 use crate::ids::LambdaId;
@@ -15,11 +17,12 @@ use kiln_source::FileId;
 use kiln_source::fx::FxHashMap;
 use kiln_source::symbol::Symbol;
 
-/// Source and closure names shared by the substitution headers in one dump.
+/// Source and unnamed-type names shared by the substitution headers in one dump.
 #[derive(Debug)]
 pub struct SubstKeyNames {
     pub(crate) main: Option<FileId>,
     lambda_ordinals: Vec<u32>,
+    local_tag_owner_ordinals: OnceLock<FxHashMap<DeclId, u32>>,
 }
 
 impl SubstKeyNames {
@@ -35,12 +38,52 @@ impl SubstKeyNames {
                 *ordinal = *count;
             }
         }
-        Self { main, lambda_ordinals }
+        Self { main, lambda_ordinals, local_tag_owner_ordinals: OnceLock::new() }
     }
 
     pub(crate) fn lambda_ordinal(&self, lambda: LambdaId) -> u32 {
         self.lambda_ordinals[lambda.index() as usize]
     }
+
+    pub(crate) fn local_tag_owner_ordinal(&self, ast: &Ast, owner: DeclId) -> u32 {
+        let ordinals = self.local_tag_owner_ordinals.get_or_init(|| {
+            let mut counts = FxHashMap::default();
+            let mut ordinals = FxHashMap::default();
+            for i in 1..ast.decls.len() as u32 {
+                let decl = DeclId::new(i);
+                let node = ast.decls.get(decl);
+                if node.name().is_empty()
+                    || !matches!(
+                        node.kind(),
+                        DeclKind::Var
+                            | DeclKind::Field
+                            | DeclKind::Typedef
+                            | DeclKind::TypeAlias
+                            | DeclKind::EnumConstant
+                    )
+                {
+                    continue;
+                }
+                let Some(function) = local_tag_owner_scope(ast, decl) else { continue };
+                let count = counts.entry((function, node.kind(), node.name())).or_insert(1);
+                if *count > 1 {
+                    ordinals.insert(decl, *count);
+                }
+                if ast.first(decl) == decl {
+                    *count += 1;
+                }
+            }
+            ordinals
+        });
+        ordinals.get(&owner).copied().unwrap_or(1)
+    }
+}
+
+pub(crate) fn local_tag_owner_scope(ast: &Ast, decl: DeclId) -> Option<DeclId> {
+    let node = ast.decls.get(decl);
+    let ctx = node.ctx()?;
+    let scope = if node.kind() == DeclKind::EnumConstant { ast.decls.get(ctx).ctx()? } else { ctx };
+    (scope.index() < decl.index() && ast.decls.get(scope).kind().is_function()).then_some(scope)
 }
 
 /// Prints names from an AST.
