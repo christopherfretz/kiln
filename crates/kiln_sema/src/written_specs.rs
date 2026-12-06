@@ -47,6 +47,7 @@ pub(crate) struct WrittenLookupAttempt {
     depth: usize,
     pub(crate) occurrences: Vec<WrittenRefId>,
     caller: Option<crate::written_keys::KeyScopeMark>,
+    has_child_attempt: bool,
 }
 
 /// The only covered substitutions that can finish without a resolution row
@@ -994,8 +995,53 @@ impl Sema<'_, '_> {
             depth,
             occurrences: Vec::new(),
             caller,
+            has_child_attempt: false,
         });
         true
+    }
+
+    /// Snapshot of the innermost active substitution attempt's occurrences so
+    /// a nested alias or default-argument substitution can strip the
+    /// occurrences its committed key already covers.
+    pub(crate) fn written_substitution_attempt_mark(&self) -> Option<(usize, usize)> {
+        self.key_scopes
+            .substitution_attempts
+            .last()
+            .map(|a| (self.key_scopes.substitution_attempts.len(), a.occurrences.len()))
+    }
+
+    /// Removes occurrences recorded since `mark` that committed key `key`
+    /// covers, while remembering that a child substitution ran so an unkeyed
+    /// enclosing deduction still notifies its caller on failure.
+    pub(crate) fn cover_attempt_occurrences_with_key(
+        &mut self,
+        mark: Option<(usize, usize)>,
+        key: SubstKeyId,
+    ) {
+        let Some((len, from)) = mark else { return };
+        if self.key_scopes.substitution_attempts.len() != len {
+            return;
+        }
+        let Some(attempt) = self.key_scopes.substitution_attempts.last_mut() else { return };
+        if from > attempt.occurrences.len() {
+            return;
+        }
+        let refs = &self.ast.written_refs;
+        let rows = refs.subst_rows(key);
+        let outcome = refs.subst_key(key).outcome;
+        let mut i = from;
+        let mut removed = false;
+        while i < attempt.occurrences.len() {
+            if attempt_rows_cover(rows, attempt.occurrences[i]) {
+                attempt.occurrences.remove(i);
+                removed = true;
+            } else {
+                i += 1;
+            }
+        }
+        if removed || outcome == SubstOutcome::Failed {
+            attempt.has_child_attempt = true;
+        }
     }
 
     pub(crate) fn end_written_substitution_attempt(
@@ -1021,10 +1067,13 @@ impl Sema<'_, '_> {
             let k = *self.ast.written_refs.subst_key(key);
             self.note_partial_attempt_edge(caller, k.template, k.args);
         }
-        let Some(WrittenLookupAttempt { owner: spec, occurrences, caller, .. }) = attempt else {
+        let Some(WrittenLookupAttempt {
+            owner: spec, occurrences, caller, has_child_attempt, ..
+        }) = attempt
+        else {
             return;
         };
-        if key.is_none() && !occurrences.is_empty() {
+        if key.is_none() && (!occurrences.is_empty() || has_child_attempt) {
             self.note_rejected_deduction_miss(caller);
         }
         let refs = &mut self.ast.written_refs;
@@ -1490,7 +1539,7 @@ impl Sema<'_, '_> {
                     self.written_expr_qualifier(x).and_then(|n| self.written_nns_class(n))
                 });
             if let Some(i) = self.key_scope_unresolved_lookup(w, k, naming, None)
-                && self.records_failed_partial_lookup(k)
+                && self.records_failed_attempt_lookup(k)
                 && let Some(facts) = facts
             {
                 let adl = self.ast.written_refs.intern_adl(AdlSet::from_assoc(&facts.assoc));

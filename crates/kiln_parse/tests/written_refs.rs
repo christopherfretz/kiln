@@ -2128,21 +2128,26 @@ Nttp<n1::A, 0> argument;
 /// default add no keys.
 #[test]
 fn concrete_default_args_keep_distinct_adl_keys() {
-    use kiln_ast::written_refs::{RootTag, SpecUnkeyedKind, SubstKind};
+    use kiln_ast::written_refs::{RootTag, SpecUnkeyedKind, SubstKind, SubstOutcome};
 
     let src = include_str!("../../../tests/conformance/written_refs/subst-concrete-defaults.cpp");
-    let (ast, _, dump) = parse_written_refs_keys_parity_with_misses(
+    let (ast, _, dump) = parse_written_refs_keys_parity_with_distinct_misses(
         "subst-concrete-defaults.cpp",
         src,
         &["spec-miss  31:30 spec=HasValue@34:34"],
+        &[],
     );
     let refs = &ast.written_refs;
     let keys: Vec<_> = refs.subst_keys().filter(|(_, k)| k.kind == SubstKind::DefaultArg).collect();
-    assert_eq!(keys.len(), 6, "{dump}");
+    assert_eq!(keys.len(), 7, "{dump}");
     for (id, key) in keys {
         assert_eq!(key.unaccounted(), Some(0), "{dump}");
-        assert_eq!(refs.subst_root(id).len(), 1, "{dump}");
-        assert_eq!(refs.subst_root(id)[0].tag, RootTag::Args, "{dump}");
+        if key.outcome == SubstOutcome::Failed {
+            assert!(refs.subst_root(id).is_empty(), "{dump}");
+        } else {
+            assert_eq!(refs.subst_root(id).len(), 1, "{dump}");
+            assert_eq!(refs.subst_root(id)[0].tag, RootTag::Args, "{dump}");
+        }
     }
     for (tmpl, arg, ns) in [
         ("DD", "n1::A", "n1"),
@@ -2166,11 +2171,14 @@ fn concrete_default_args_keep_distinct_adl_keys() {
         "converted default: {dump}"
     );
     assert!(
-        !dump
-            .lines()
-            .any(|line| line.starts_with("keys  key=default:Value@")
-                && line.contains("<NonConstant>")),
-        "conversion failure: {dump}"
+        dump.lines().any(|line| line.starts_with("keys  key=default:Value@")
+            && line.contains("<NonConstant>#1 rows=1 unaccounted=0 failed")),
+        "conversion failure commits failed key: {dump}"
+    );
+    assert!(
+        dump.lines().any(|line| line.starts_with("keys  key=default:Value@")
+            && line.contains("<NonConstant>#1 fail=sema_expr_not_cce")),
+        "conversion failure records fail reason: {dump}"
     );
     assert!(refs.specs().all(|(_, row)| !row.was_unkeyed(SpecUnkeyedKind::DefaultArg)), "{dump}");
 }
@@ -2314,8 +2322,8 @@ fn rejected_substitutions_preserve_lookup_misses() {
 
     let src =
         include_str!("../../../tests/conformance/written_refs/failed-substitution-lookups.cpp");
-    let unkeyed = ["call::K", "qualifier::Q", "qualifier::M"];
-    let uncovered = ["call::pick", "qualifier::pick", "qualifier::member", "indirect::K"];
+    let unkeyed = ["call::K", "qualifier::Q", "qualifier::M", "indirect::K"];
+    let uncovered = ["call::pick", "qualifier::pick", "qualifier::member"];
     for clang_compat in [19, 22] {
         for proof in [false, true] {
             for keys in [false, true] {
@@ -2376,10 +2384,9 @@ fn rejected_substitutions_preserve_lookup_misses() {
                         if proof {
                             assert!(failed.is_none(), "{dump}");
                         } else {
-                            let account = if owner == "indirect::K" { 2 } else { 0 };
                             assert!(
                                 failed.is_some_and(|line| {
-                                    line.ends_with(&format!(" unaccounted={account} failed"))
+                                    line.ends_with(" unaccounted=0 failed")
                                 }),
                                 "{dump}"
                             );
@@ -2395,6 +2402,93 @@ fn rejected_substitutions_preserve_lookup_misses() {
                 }
             }
         }
+    }
+}
+
+#[test]
+fn failed_alias_and_default_arg_keys_through_the_api() {
+    use kiln_ast::written_refs::{FailReason, REF_UNRESOLVED, SubstFail, SubstKind, SubstOutcome};
+
+    let src = r"
+template<bool B, class T = void> struct enable_if {};
+template<class T> struct enable_if<true, T> { using type = T; };
+template<bool B, class T = void> using En = typename enable_if<B, T>::type;
+struct Empty { static constexpr bool ok = false; using first = int; };
+template<class T, class = void> struct ByAlias { static constexpr int v = 0; };
+template<class T> struct ByAlias<T, En<T::ok>> { static constexpr int v = 1; };
+template<class T, class U = typename T::missing> struct W { using type = U; };
+template<class T, class = void> struct ByDefault { static constexpr int v = 0; };
+template<class T> struct ByDefault<T, decltype((W<T>*)nullptr)> { static constexpr int v = 1; };
+template<class T> using AfterFail = decltype(sizeof(typename T::first) + sizeof(typename T::missing) + sizeof(typename T::after));
+template<class T> concept HasAfter = requires { typename AfterFail<T>; };
+static_assert(ByAlias<Empty>::v == 0);
+static_assert(ByDefault<Empty>::v == 0);
+static_assert(!HasAfter<Empty>);
+";
+    for compat in [19, 22] {
+        with_keys_in_compat(src, compat, |ast, sm| {
+            let refs = &ast.written_refs;
+            assert!(refs.spec_misses().is_empty());
+
+            // Failed alias `En<false, void>` is linked as child of `ByAlias<Empty, void>`.
+            let mut saw_en = false;
+            let mut saw_by_alias = false;
+            let mut saw_w = false;
+            let mut saw_by_default = false;
+            let mut saw_after_fail = false;
+            for (id, key) in refs.subst_keys() {
+                assert_eq!(key.unaccounted(), Some(0), "key {id:?} ({:?})", key.kind);
+                let line = line_col(sm, ast.decls.get(key.template).loc()).0;
+                match (key.kind, key.outcome, line) {
+                    (SubstKind::Alias, SubstOutcome::Failed, 4) => {
+                        saw_en = true;
+                        let [row] = refs.subst_rows(id) else { panic!("one unresolved row") };
+                        assert_ne!(row.flags & REF_UNRESOLVED, 0);
+                        let fail = refs.subst_fail(id).unwrap();
+                        assert_eq!(fail.entry, Some(row.entry));
+                        assert_eq!(fail.child, SubstFail::NO_CHILD);
+                    }
+                    (SubstKind::PartialMatch, SubstOutcome::Failed, 7) => {
+                        saw_by_alias = true;
+                        let fail = refs.subst_fail(id).unwrap();
+                        assert_eq!(fail.reason, FailReason::CHILD);
+                        assert_eq!(fail.entry, None);
+                        assert_ne!(fail.child, SubstFail::NO_CHILD);
+                        let child = refs.subst_delegations(id)[usize::from(fail.child)];
+                        assert_eq!(child.kind, SubstKind::Alias);
+                        assert!(refs.is_delegation_linked(ast, child));
+                    }
+                    (SubstKind::DefaultArg, SubstOutcome::Failed, 8) => {
+                        saw_w = true;
+                        let [row] = refs.subst_rows(id) else { panic!("one unresolved row") };
+                        assert_ne!(row.flags & REF_UNRESOLVED, 0);
+                        assert_eq!(row.naming_class, Some(decl_at(ast, sm, (5, 8))));
+                        let fail = refs.subst_fail(id).unwrap();
+                        assert_eq!(fail.entry, Some(row.entry));
+                        assert_eq!(fail.child, SubstFail::NO_CHILD);
+                    }
+                    (SubstKind::PartialMatch, SubstOutcome::Failed, 10) => {
+                        saw_by_default = true;
+                        let fail = refs.subst_fail(id).unwrap();
+                        assert_eq!(fail.reason, FailReason::CHILD);
+                        assert_ne!(fail.child, SubstFail::NO_CHILD);
+                        let child = refs.subst_delegations(id)[usize::from(fail.child)];
+                        assert_eq!(child.kind, SubstKind::DefaultArg);
+                        assert!(refs.is_delegation_linked(ast, child));
+                    }
+                    (SubstKind::Alias, SubstOutcome::Failed, 11) => {
+                        saw_after_fail = true;
+                        assert_eq!(refs.subst_rows(id).len(), 2);
+                        assert_eq!(refs.subst_after_failure(id).len(), 1);
+                    }
+                    _ => {}
+                }
+            }
+            assert!(
+                saw_en && saw_by_alias && saw_w && saw_by_default && saw_after_fail,
+                "missing expected failed keys: en={saw_en} by_alias={saw_by_alias} w={saw_w} by_default={saw_by_default} after={saw_after_fail}"
+            );
+        });
     }
 }
 
@@ -11280,33 +11374,19 @@ static_assert(v_mac<n::S, (void *)0, (void *)0> == 2);
         "wp4432_wp4433.cpp",
         src,
         &["spec-miss  21:51 spec=WAliasFalse@21:66", "spec-miss  6:67 spec=WAliasFalse@21:66"],
-        &["spec-miss  6:67 spec=WAliasFalse@21:66"],
+        &[],
     );
     let wr = &ast.written_refs;
 
-    // 10 matching PartialMatch keys (9 test partials + `EI<false, void>`)
-    // + 2 Alias keys (`EI_t<true, void>` and `EI_t2<true, void>`).
+    // 10 matching PartialMatch keys + 1 failed attempt (`WAliasFalse`)
+    // + 3 Alias keys (`EI_t<true, void>`, `EI_t2<true, void>`, and failed `EI_t<false, void>`).
     let partial_keys: Vec<_> =
         wr.subst_keys().filter(|(_, k)| k.kind == SubstKind::PartialMatch).collect();
     let alias_keys: Vec<_> = wr.subst_keys().filter(|(_, k)| k.kind == SubstKind::Alias).collect();
     assert_eq!(partial_keys.len(), 11, "expected 10 matches and one failed attempt\n{dump}");
-    assert_eq!(alias_keys.len(), 2, "expected 2 Alias keys (EI_t and EI_t2)\n{dump}");
+    assert_eq!(alias_keys.len(), 3, "expected 3 Alias keys (2 succeeded, 1 failed)\n{dump}");
 
     for (kid, k) in wr.subst_keys() {
-        if k.outcome == SubstOutcome::Failed {
-            assert_eq!(line_col(&sm, ast.decls.get(k.template).loc()).0, 21);
-            assert_eq!(k.unaccounted(), Some(2));
-            assert_eq!(wr.subst_misses(kid), 1);
-            let unlinked: Vec<_> = wr
-                .subst_delegations(kid)
-                .iter()
-                .copied()
-                .filter(|&edge| !wr.is_delegation_linked(&ast, edge))
-                .collect();
-            let [edge] = unlinked[..] else { panic!("one unlinked alias edge") };
-            assert_eq!(edge.kind, SubstKind::Alias);
-            continue;
-        }
         assert_eq!(
             k.unaccounted(),
             Some(0),
@@ -11322,12 +11402,22 @@ static_assert(v_mac<n::S, (void *)0, (void *)0> == 2);
         }
     }
 
-    // Pin the Alias keys: `EI_t` resolves `EI<true, void>::type` (1 row, Type root);
+    // Pin the Alias keys: `EI_t` resolves `EI<true, void>::type` (1 row, Type root)
+    // and fails for `EI<false, void>` (1 unresolved row, empty root);
     // `EI_t2` delegates to `EI_t` (0 rows, Type root, linked non-trivial delegation).
     let mut saw_ei_t = false;
+    let mut saw_ei_t_failed = false;
     let mut saw_ei_t2 = false;
     for &(kid, k) in &alias_keys {
         let tpl_line = line_col(&sm, ast.decls.get(k.template).loc()).0;
+        if k.outcome == SubstOutcome::Failed {
+            assert_eq!(tpl_line, 6, "failed alias is EI_t on line 6\n{dump}");
+            saw_ei_t_failed = true;
+            assert!(wr.subst_root(kid).is_empty(), "failed alias root is empty\n{dump}");
+            let [row] = wr.subst_rows(kid) else { panic!("one unresolved row\n{dump}") };
+            assert!(row.entity.is_none());
+            continue;
+        }
         let root = wr.subst_root(kid);
         assert_eq!(root.len(), 1, "alias key root len\n{dump}");
         assert_eq!(root[0].tag, RootTag::Type, "alias key root tag\n{dump}");
@@ -11355,7 +11445,10 @@ static_assert(v_mac<n::S, (void *)0, (void *)0> == 2);
             other => panic!("unexpected alias key template line {other}\n{dump}"),
         }
     }
-    assert!(saw_ei_t && saw_ei_t2, "expected both EI_t and EI_t2 alias keys\n{dump}");
+    assert!(
+        saw_ei_t && saw_ei_t_failed && saw_ei_t2,
+        "expected EI_t, failed EI_t, and EI_t2 alias keys\n{dump}"
+    );
 
     // Pin every `T::X` occurrence across all alias and macro NTTP partial specs.
     let mut keyed_counts: std::collections::BTreeMap<u32, usize> =
@@ -11367,10 +11460,17 @@ static_assert(v_mac<n::S, (void *)0, (void *)0> == 2);
         }
         let line = line_col(&sm, r.range.lo).0;
         if line == 6 {
-            // `typename EI<B, T>::type` inside `EI_t` is keyed under `SubstKind::Alias`.
+            // `typename EI<B, T>::type` inside `EI_t` is keyed under `SubstKind::Alias`
+            // (resolved for `<true, void>` and unresolved/failed for `<false, void>`).
             let rows: Vec<_> = wr.subst_rows_of(id).collect();
-            assert_eq!(rows.len(), 1, "line 6 EI::type row\n{dump}");
-            assert_eq!(wr.subst_key(rows[0].0).kind, SubstKind::Alias);
+            assert_eq!(rows.len(), 2, "line 6 EI::type rows\n{dump}");
+            assert!(rows.iter().all(|&(kid, _)| wr.subst_key(kid).kind == SubstKind::Alias));
+            assert!(rows.iter().any(|&(kid, row)| {
+                wr.subst_key(kid).outcome == SubstOutcome::Substituted && row.entity.is_some()
+            }));
+            assert!(rows.iter().any(|&(kid, row)| {
+                wr.subst_key(kid).outcome == SubstOutcome::Failed && row.entity.is_none()
+            }));
             continue;
         }
         let rows: Vec<_> = wr.subst_rows_of(id).collect();
