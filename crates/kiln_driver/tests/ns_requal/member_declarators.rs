@@ -117,7 +117,7 @@ const CLASS: &str = "struct X {
     static int (*function_pointer())(int);
     static int (&array_reference())[2];
     static int parenthesized();
-    static int data;
+    static StringRef data;
     int operator()(int) const;
     operator int() const;
     template<class T> static int get(T);
@@ -131,7 +131,7 @@ int &X::reference() { return values[0]; }
 int (*X::function_pointer())(int) { return twice; }
 int (&X::array_reference())[2] { return values; }
 int (X::parenthesized)() { return 29; }
-int X::data = 31;
+StringRef X::data = 31;
 int X::operator()(int value) const { return n + value; }
 X::operator int() const { return n + 12; }
 template<> int X::get<int>(int value) { return value + 2; }
@@ -154,7 +154,8 @@ int main() {
 #[test]
 fn moved_member_declarator_edits_compile_and_keep_their_members() {
     let src = format!(
-        "int values[] = {{7, 8}}; int destructions = 0;\n\
+        "using StringRef = int;\n\
+         int values[] = {{7, 8}}; int destructions = 0;\n\
          int twice(int n) {{ return n * 2; }}\n\
          namespace legacy {{\n{CLASS}\n}}\n\
          namespace mason {{ }}\n\
@@ -210,6 +211,22 @@ fn moved_member_declarator_edits_compile_and_keep_their_members() {
                             Err(RequalReason::TrailingReturnForm),
                         );
                     } else {
+                        if matches!(
+                            declarator,
+                            "X::X" | "X::function_pointer" | "X::array_reference"
+                        ) {
+                            assert_eq!(
+                                respell_member_declarator_admissible(
+                                    session,
+                                    id,
+                                    0,
+                                    target,
+                                    ParenthesizedRooted
+                                ),
+                                Err(RequalReason::UnsupportedForm),
+                                "c{compat} {declarator}",
+                            );
+                        }
                         rooted_data.extend(edit.iter().cloned());
                     }
                     unrooted.extend(edit);
