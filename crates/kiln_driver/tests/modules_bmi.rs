@@ -2562,18 +2562,26 @@ constexpr int pick(int) { return 41; }
 namespace legacy {
   namespace fs { template<class U> constexpr int pick(U) { return 13; } }
   template<class T> struct D { static const int result; };
+  template<class T> extern const int ns_result;
 }
 template<class T> const int legacy::D<T>::result = [] {
   using namespace fs;
   return pick(T{});
 }();
+template<class T> const int legacy::ns_result = [](auto q) {
+  using namespace fs;
+  return pick(q);
+}(T{});
 export template<class T> constexpr int probe() { return legacy::D<T>::result; }
+export template<class T> constexpr int probe_ns() { return legacy::ns_result<T>; }
 ";
     let run = "\
 import m;
 extern \"C\" int printf(const char *, ...);
 static_assert(probe<int>() == 41);
 static_assert(probe<long>() == 13);
+static_assert(probe_ns<int>() == 13);
+static_assert(probe_ns<long>() == 13);
 int main() { printf(\"%d\\n\", value()); }
 ";
     let err = "import m;\nstatic_assert(sizeof(C::s) == 0);\n";

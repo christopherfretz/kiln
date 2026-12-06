@@ -886,9 +886,10 @@ translation unit that fails costs about what it costs clang:
   block-scope directive uses its innermost lexical namespace. Scopes
   re-entered for an out-of-line definition still supply their own
   declarations and namespace-scope directives to unqualified lookup.
-  A lambda follows the written context of its owner. While a qualified
-  declarator is being parsed, its saved lexical context supplies that
-  origin for the lambda.
+  A lambda in a declarator or initializer qualified by a namespace takes
+  that namespace as its innermost file scope. A class qualifier takes
+  the file scope of the written declaration. A lambda in a function body
+  follows the written context of the function.
   At the common namespace, the nominated members are *joined* with the
   namespace's own (clang's `CppNamespaceLookup`): `k(0L)` sees both `S::k(int)` and
   `S::T::k(long)` from inside `S::U` with `using namespace T;`. Literal

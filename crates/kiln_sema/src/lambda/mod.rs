@@ -323,7 +323,7 @@ impl Sema<'_, '_> {
         let lexical = self
             .declarator_records
             .last()
-            .filter(|scope| scope.ctx == self.ctx)
+            .filter(|scope| scope.ctx == self.ctx && self.kind_of(scope.ctx) == DeclKind::CXXRecord)
             .map(|scope| scope.saved_ctx);
         let id = self.act_on_lambda_start_in(intro, false, false, None);
         self.lambdas.last_mut().expect("open lambda").declarator_lexical_ctx = lexical;
@@ -331,9 +331,11 @@ impl Sema<'_, '_> {
     }
 
     /// The next lexical context for a block directive inside a closure.
-    /// While parsing a qualified declarator, its written context can be
-    /// known before the closure has been claimed by its owner. The owner
-    /// supplies that context after parsing and across PCH or BMI.
+    /// A class-qualified declarator's lambda uses the saved lexical context
+    /// while it is being parsed. A namespace-qualified declarator enters
+    /// the namespace, which the closure keeps after parsing and across PCH
+    /// or BMI. A lambda in a function body reaches the written namespace
+    /// through its owner.
     pub(crate) fn block_using_closure_parent(&self, closure: DeclId) -> Option<DeclId> {
         let owner = self.ast.closure_owner(closure)?;
         self.lambdas
@@ -345,7 +347,12 @@ impl Sema<'_, '_> {
                 if self.ast.decls.get(closure).has(DeclFlags::HAS_LEXICAL_CTX) {
                     self.ast.decls.lexical_ctx(closure)
                 } else {
-                    Some(owner)
+                    self.ast
+                        .decls
+                        .get(closure)
+                        .ctx()
+                        .filter(|&ctx| self.kind_of(ctx) == DeclKind::Namespace)
+                        .or(Some(owner))
                 }
             })
     }

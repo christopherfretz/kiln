@@ -11379,6 +11379,8 @@ table holds `found`. The rules:
   the first directive's scope. For a block-scope directive, that is the
   innermost namespace lexically enclosing the directive, including in an
   out-of-line definition whose body also searches its semantic namespace.
+  A lambda in the declarator or initializer of a qualified namespace
+  member uses the qualifier as its innermost namespace.
   For a chain, a directive reached transitively is active in the scope of
   the first directive. A path counts only when the namespace scope where
   lookup stopped encloses its `scope`. A path whose names appear farther
