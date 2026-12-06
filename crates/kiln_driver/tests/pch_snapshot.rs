@@ -972,15 +972,35 @@ namespace detail {
 struct Box { ~Box() {} };
 using BoxAlias = Box;
 }
-inline void destroy_alias(detail::Box *bp) {
+namespace legacy::detail {
+struct Item { ~Item() {} };
+}
+namespace legacy {
+struct Wrapper {
+  detail::Item member;
+  void destroy() { member.detail::Item::~Item(); }
+};
+}
+namespace fwd_ns {
+class Buf;
+template <class T> T as();
+class Buf { public: ~Buf() {} };
+inline void destroy_unqual() { as<Buf>().~Buf(); }
+}
+namespace scalar_ns { using ScalarAlias = int; }
+inline void destroy_alias(detail::Box *bp, int *ip) {
   using namespace detail;
   bp->~BoxAlias();
+  ip->scalar_ns::ScalarAlias::~ScalarAlias();
 }
 ";
         const MAIN: &str = "\
-void force(Expected<int> *e, detail::Box *b) {
+void force(Expected<int> *e, detail::Box *b, int *ip) {
   e->~Expected();
-  destroy_alias(b);
+  destroy_alias(b, ip);
+  fwd_ns::destroy_unqual();
+  legacy::Wrapper w;
+  w.destroy();
 }
 ";
         let d = scratch("dtor-written-types-pch");
@@ -1053,15 +1073,41 @@ void force(Expected<int> *e, detail::Box *b) {
                 .stdout
                 .lines()
                 .any(|l| l.contains("type  'error_type' -> Expected::error_type")
-                    && l.contains("tilde=")),
-            "missing ~error_type companion Type row:\n{}",
+                    && l.contains("tilde=")
+                    && l.contains("dtor-of=member@")),
+            "missing ~error_type companion Type row with dtor-of:\n{}",
             restored.stdout
         );
         assert!(
             restored.stdout.lines().any(|l| l.contains("type  'BoxAlias' -> detail::BoxAlias")
                 && l.contains("tilde=")
+                && l.contains("dtor-of=member@")
                 && l.contains("udir=")),
-            "missing ~BoxAlias companion Type row with udir:\n{}",
+            "missing ~BoxAlias companion Type row with dtor-of and udir:\n{}",
+            restored.stdout
+        );
+        assert!(
+            restored.stdout.lines().any(|l| l.contains("type  'Item' -> legacy::detail::Item")
+                && l.contains("tilde=")
+                && l.contains("dtor-of=member@")),
+            "missing qualified ~Item companion Type row with dtor-of:\n{}",
+            restored.stdout
+        );
+        assert!(
+            restored.stdout.lines().any(|l| l.contains("type  'Buf' -> fwd_ns::Buf")
+                && l.contains("tilde=")
+                && l.contains("dtor-of=member@")),
+            "missing unqualified ~Buf companion Type row with dtor-of:\n{}",
+            restored.stdout
+        );
+        assert!(
+            restored
+                .stdout
+                .lines()
+                .any(|l| l.contains("type  'ScalarAlias' -> scalar_ns::ScalarAlias")
+                    && l.contains("tilde=")
+                    && !l.contains("dtor-of=")),
+            "scalar pseudo-destructor must not carry dtor-of:\n{}",
             restored.stdout
         );
 

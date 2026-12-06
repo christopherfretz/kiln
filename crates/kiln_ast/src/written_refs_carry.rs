@@ -17,6 +17,7 @@
 //! | `unrecorded` | state |
 //! | `spec_misses` | state: the rows no recording site could place (§18.9.4 "Misses", WP-3919) |
 //! | `leads` | state: the leading `::` and `~` tokens (WP-2326), the closing `]`/`)` of an `operator` entry (WP-2820) and a friend specialization's `<` and `>` (WP-3008) |
+//! | `dtor_companions` | state: companion destructor `Type` rows linked to their primary destructor `Member`/`Expr` rows (§18.4, WP-4721) |
 //! | `found_rows`, `found_sets`, `found_decls` | state: the found sets of the dependent entries (§18.12, WP-2472) |
 //! | `groups`, `group_decls` | state: the declarator groups that share an entry (§18.3.1, WP-3144) |
 //! | `proto_param_owners` | state: canonical text-owning declarations of function-prototype `ParmVar`s (§18.3.2, WP-4702) |
@@ -78,6 +79,10 @@ pub struct WrittenRefsSection {
     spec_ord_routes: Vec<((WrittenRefId, DeclId), RouteSetId)>,
     unrecorded: Vec<Unrecorded>,
     leads: Vec<RefLead>,
+    /// Companion destructor `Type` rows linked to their primary destructor
+    /// `Member`/`Expr` rows, strictly sorted by `(companion, primary)` with
+    /// `primary < companion` (§18.4, WP-4721).
+    dtor_companions: Vec<(WrittenRefId, WrittenRefId)>,
     found_rows: Vec<(WrittenRefId, FoundSetId)>,
     found_sets: Vec<FoundSetRec>,
     found_decls: Vec<FoundDecl>,
@@ -202,6 +207,7 @@ impl WrittenRefs {
             spec_ord_routes: sorted(&self.spec_ord_routes),
             unrecorded: self.unrecorded.clone(),
             leads: self.leads.clone(),
+            dtor_companions: self.dtor_companions.clone(),
             found_rows: self.found_rows.clone(),
             found_sets: self.found_sets.clone(),
             found_decls: self.found_decls.clone(),
@@ -592,8 +598,37 @@ impl WrittenRefs {
         Ok(())
     }
 
+    fn validate_dtor_companions(s: &WrittenRefsSection) -> Result<(), &'static str> {
+        let has_tilde = |id: WrittenRefId| {
+            s.leads
+                .binary_search_by_key(&id, |l| l.entry)
+                .ok()
+                .is_some_and(|i| s.leads[i].tilde.is_valid())
+        };
+        let ok = s.dtor_companions.windows(2).all(|w| w[0].0 < w[1].0 && w[0].1 < w[1].1)
+            && s.dtor_companions.iter().all(|&(companion, primary)| {
+                primary < companion
+                    && s.entries.get(companion.index()).is_some_and(|r| r.role == RefRole::Type)
+                    && s.entries
+                        .get(primary.index())
+                        .is_some_and(|r| r.role.supports_dtor_primary())
+                    && has_tilde(companion)
+                    && has_tilde(primary)
+            });
+        if !ok {
+            return Err(
+                "a destructor companion link out of order, out of range, or on an invalid written reference",
+            );
+        }
+        Ok(())
+    }
+
     /// [`from_section`](Self::from_section) but the keyed table (left
     /// empty).
+    #[allow(
+        clippy::too_many_lines,
+        reason = "validates and constructs every main WrittenRefs field"
+    )]
     fn from_section_main(s: WrittenRefsSection, on: bool) -> Result<WrittenRefs, &'static str> {
         let n = s.entries.len();
         let entry_ok = |id: WrittenRefId| id.index() < n;
@@ -604,6 +639,7 @@ impl WrittenRefs {
         Self::validate_entries(&s.entries)?;
         Self::validate_leads(&s)?;
         Self::validate_declared(&s)?;
+        Self::validate_dtor_companions(&s)?;
         let ok = s.pending.iter().all(|&(_, id)| entry_ok(id))
             && s.extra.windows(2).all(|w| w[0].0 < w[1].0)
             && s.extra.iter().all(|&(id, x)| entry_ok(id) && set_ok(x.adl) && route_ok(x.routes))
@@ -681,6 +717,7 @@ impl WrittenRefs {
             spec_key: None,
             unrecorded: s.unrecorded,
             leads: s.leads,
+            dtor_companions: s.dtor_companions,
             groups: s.groups,
             group_decls: s.group_decls,
             token_less: s.token_less,
@@ -2898,5 +2935,70 @@ mod tests {
             let (mut back, _) = ast_with_reference_directives();
             assert!(back.get_written_refs(&mut Reader::new(&bytes), (true, false), 0).is_err());
         }
+    }
+
+    #[test]
+    fn dtor_companions_round_trip_and_validate() {
+        let mut t = WrittenRefs::default();
+        t.set_on(true);
+        let mk = |role: RefRole| WrittenRef { role, ..entry(RefQualifier::NONE) };
+        let nns = t.push(mk(RefRole::Nns)).unwrap();
+        let mem = t.push(mk(RefRole::Member)).unwrap();
+        let comp = t.push(mk(RefRole::Type)).unwrap();
+        let expr_dtor = t.push(mk(RefRole::Expr)).unwrap();
+        let expr_comp = t.push(mk(RefRole::Type)).unwrap();
+        let pseudo = t.push(mk(RefRole::Type)).unwrap();
+        for id in [mem, comp, expr_dtor, expr_comp, pseudo] {
+            t.set_tilde(id, Loc::from_raw(10));
+        }
+        t.set_dtor_companion(comp, mem);
+        t.set_dtor_companion(expr_comp, expr_dtor);
+
+        let section = t.section();
+        let restored = WrittenRefs::from_section(section.clone(), true).unwrap();
+        assert_eq!(restored.dtor_primary(comp), Some(mem));
+        assert_eq!(restored.dtor_companion(mem), Some(comp));
+        assert_eq!(restored.dtor_primary(expr_comp), Some(expr_dtor));
+        assert_eq!(restored.dtor_companion(expr_dtor), Some(expr_comp));
+        assert_eq!(restored.dtor_primary(pseudo), None);
+
+        let oob = WrittenRefId::from_index(99);
+        let check_bad = |why: &str, corrupt: &dyn Fn(&mut WrittenRefsSection)| {
+            let mut bad = section.clone();
+            corrupt(&mut bad);
+            assert!(
+                WrittenRefs::from_section(bad, true).is_err(),
+                "expected corruption rejection for: {why}"
+            );
+        };
+        check_bad("out of order companions", &|s| s.dtor_companions.swap(0, 1));
+        check_bad("duplicate companion", &|s| {
+            s.dtor_companions = vec![(comp, mem), (comp, expr_dtor)];
+        });
+        check_bad("duplicate primary", &|s| {
+            s.dtor_companions = vec![(comp, mem), (pseudo, mem)];
+        });
+        check_bad("primary >= companion", &|s| s.dtor_companions = vec![(mem, comp)]);
+        check_bad("companion out of range", &|s| s.dtor_companions = vec![(oob, mem)]);
+        check_bad("wrong primary role", &|s| {
+            s.leads.insert(
+                0,
+                RefLead {
+                    entry: nns,
+                    colon: Loc::INVALID,
+                    tilde: Loc::from_raw(10),
+                    spec: Loc::INVALID,
+                    close: Loc::INVALID,
+                    langle: Loc::INVALID,
+                    rangle: Loc::INVALID,
+                    expr: Loc::INVALID,
+                    spec_namespace: None,
+                },
+            );
+            s.dtor_companions = vec![(comp, nns)];
+        });
+        check_bad("wrong companion role", &|s| s.dtor_companions = vec![(expr_dtor, mem)]);
+        check_bad("missing tilde on companion", &|s| s.leads.retain(|l| l.entry != comp));
+        check_bad("missing tilde on primary", &|s| s.leads.retain(|l| l.entry != mem));
     }
 }

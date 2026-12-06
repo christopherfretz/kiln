@@ -8528,16 +8528,36 @@ export namespace detail {
 struct Box { ~Box() {} };
 using BoxAlias = Box;
 }
-export inline void destroy_alias(detail::Box *bp) {
+export namespace legacy::detail {
+struct Item { ~Item() {} };
+}
+export namespace legacy {
+struct Wrapper {
+  detail::Item member;
+  void destroy() { member.detail::Item::~Item(); }
+};
+}
+export namespace fwd_ns {
+class Buf;
+template <class T> T as();
+class Buf { public: ~Buf() {} };
+inline void destroy_unqual() { as<Buf>().~Buf(); }
+}
+export namespace scalar_ns { using ScalarAlias = int; }
+export inline void destroy_alias(detail::Box *bp, int *ip) {
   using namespace detail;
   bp->~BoxAlias();
+  ip->scalar_ns::ScalarAlias::~ScalarAlias();
 }
 ";
     const IMP: &str = "\
 import dtor_mod;
-void force(Expected<int> *e, detail::Box *b) {
+void force(Expected<int> *e, detail::Box *b, int *ip) {
   e->~Expected();
-  destroy_alias(b);
+  destroy_alias(b, ip);
+  fwd_ns::destroy_unqual();
+  legacy::Wrapper w;
+  w.destroy();
 }
 ";
     let d = scratch("dtor-written-types-bmi");
@@ -8619,12 +8639,20 @@ void force(Expected<int> *e, detail::Box *b) {
         assert_ne!(typedef_decls[0], typedef_decls[1]);
 
         let refs = &ast.written_refs;
-        let has_error_type_row = refs.iter().any(|(id, r)| {
-            r.role == RefRole::Type
-                && refs.tilde(id).is_some()
-                && r.entity.is_some_and(|e| ast.decls.get(e).name().as_ident() == Some(error_sym))
-        });
-        assert!(has_error_type_row, "missing companion Type row for ~error_type after BMI import");
+        let has_linked = |name: &str| {
+            let sym = ast.symbols().intern(name);
+            refs.iter().any(|(id, r)| {
+                r.role == RefRole::Type
+                    && refs.tilde(id).is_some()
+                    && r.entity.is_some_and(|e| ast.decls.get(e).name().as_ident() == Some(sym))
+                    && refs.dtor_primary(id).is_some_and(|p| {
+                        refs.get(p).role == RefRole::Member && refs.dtor_companion(p) == Some(id)
+                    })
+            })
+        };
+        assert!(has_linked("error_type"), "missing linked companion ~error_type after BMI import");
+        assert!(has_linked("Item"), "missing linked companion qualified ~Item after BMI import");
+        assert!(has_linked("Buf"), "missing linked companion unqualified ~Buf after BMI import");
         let box_alias_sym = ast.symbols().intern("BoxAlias");
         let has_box_alias_route = refs.iter().any(|(id, r)| {
             r.role == RefRole::Type
@@ -8632,8 +8660,21 @@ void force(Expected<int> *e, detail::Box *b) {
                 && r.entity
                     .is_some_and(|e| ast.decls.get(e).name().as_ident() == Some(box_alias_sym))
                 && refs.using_directive(id).is_some()
+                && refs.dtor_primary(id).is_some_and(|p| refs.dtor_companion(p) == Some(id))
         });
-        assert!(has_box_alias_route, "missing BoxAlias udir route after BMI import");
+        assert!(has_box_alias_route, "missing linked BoxAlias udir route after BMI import");
+        let scalar_sym = ast.symbols().intern("ScalarAlias");
+        let scalar_tilde = refs
+            .iter()
+            .find(|&(id, r)| {
+                r.role == RefRole::Type
+                    && refs.tilde(id).is_some()
+                    && r.entity
+                        .is_some_and(|e| ast.decls.get(e).name().as_ident() == Some(scalar_sym))
+            })
+            .map(|(id, _)| id)
+            .expect("missing scalar pseudo-dtor after BMI import");
+        assert_eq!(refs.dtor_primary(scalar_tilde), None);
     })
     .unwrap();
     assert_eq!(rep.errors, 0, "{:?}", rep.first_error);

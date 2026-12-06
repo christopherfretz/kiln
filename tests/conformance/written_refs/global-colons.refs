@@ -20,12 +20,12 @@
 34:8-34:9  nns  'a' -> a@12:11 q=::34:6 in=dtors@33:6 routes=qual(::->a@12:11)
 34:11-34:12  nns  'S' -> a::S@14:8 q=34:8 in=dtors@33:6 routes=qual(a@12:11->a::S@14:8)
 34:15-34:16  member  'S' -> a::S::~S@16:3 q=34:11 tilde=34:14 in=dtors@33:6
-34:15-34:16  type  'S' -> a::S@14:8 q=34:11 tilde=34:14 in=dtors@33:6 how=injected
+34:15-34:16  type  'S' -> a::S@14:8 q=34:11 tilde=34:14 dtor-of=member@34:15 in=dtors@33:6 how=injected
 35:3-35:4  expr  'q' -> q@33:32 in=dtors@33:6
 35:8-35:9  nns  'a' -> a@12:11 q=::35:6 in=dtors@33:6 routes=qual(::->a@12:11)
 35:11-35:12  nns  'A' -> a::A@19:27 q=35:8 in=dtors@33:6 routes=qual(a@12:11->a::A@19:27)
 35:20-35:21  member  'A' -> a::A<int>::~A@21:3 q=35:11 tilde=35:19 in=dtors@33:6
-35:20-35:21  type  'A' -> a::A@19:27 q=35:11 tilde=35:19 in=dtors@33:6
+35:20-35:21  type  'A' -> a::A@19:27 q=35:11 tilde=35:19 dtor-of=member@35:20 in=dtors@33:6
 36:3-36:4  expr  'i' -> i@33:38 in=dtors@33:6
 36:8-36:9  type  'I' -> I@27:13 q=::36:6 in=dtors@33:6 routes=qual(::->I@27:13)
 36:12-36:13  type  'I' -> I@27:13 q=::36:6 tilde=36:11 in=dtors@33:6 routes=qual(::->I@27:13)

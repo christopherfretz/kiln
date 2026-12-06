@@ -26,7 +26,7 @@ refs_pch.h:22:35-22:36  expr  'p' -> p@refs_pch.h:22:30 in=lead@refs_pch.h:22:13
 refs_pch.h:22:40-22:46  nns  'pch_ns' -> pch_ns@refs_pch.h:4:11 q=::refs_pch.h:22:38 in=lead@refs_pch.h:22:13 routes=qual(::->pch_ns@refs_pch.h:4:11)
 refs_pch.h:22:48-22:50  nns  'Pt' -> pch_ns::Pt@refs_pch.h:6:8 q=refs_pch.h:22:40 in=lead@refs_pch.h:22:13 routes=qual(pch_ns@refs_pch.h:4:11->pch_ns::Pt@refs_pch.h:6:8)
 refs_pch.h:22:53-22:55  member  'Pt' -> pch_ns::Pt::~Pt@refs_pch.h:6:8 q=refs_pch.h:22:48 tilde=refs_pch.h:22:52 in=lead@refs_pch.h:22:13
-refs_pch.h:22:53-22:55  type  'Pt' -> pch_ns::Pt@refs_pch.h:6:8 q=refs_pch.h:22:48 tilde=refs_pch.h:22:52 in=lead@refs_pch.h:22:13 how=injected
+refs_pch.h:22:53-22:55  type  'Pt' -> pch_ns::Pt@refs_pch.h:6:8 q=refs_pch.h:22:48 tilde=refs_pch.h:22:52 dtor-of=member@refs_pch.h:22:53 in=lead@refs_pch.h:22:13 how=injected
 refs_pch.h:27:40-27:41  expr  'i' -> i@refs_pch.h:27:22 in=pch_ns::Grid::operator[]@refs_pch.h:27:7
 refs_pch.h:29:8-29:10  type  'Pt' -> pch_ns::Pt@refs_pch.h:6:8 in=pch_ns::operator+@refs_pch.h:29:11
 refs_pch.h:29:21-29:23  type  'Pt' -> pch_ns::Pt@refs_pch.h:6:8 in=a@refs_pch.h:29:24

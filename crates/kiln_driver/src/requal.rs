@@ -255,11 +255,16 @@ impl<'a, 'c> RequalSession<'a, 'c> {
 
     /// The raw edit must preserve trivia through the terminal of the same
     /// written name even when the requested lookup is for a prefix row.
+    /// Companion destructor `Type` rows belong to their primary destructor
+    /// `Member`/`Expr` row (WP-4721) and do not fork qualifier chains.
     fn written_terminal(&self, mut id: WrittenRefId) -> WrittenRefId {
         let refs = &self.ast.written_refs;
         let successors = self.qualifier_successors.get_or_init(|| {
             let mut successors = vec![None; refs.len()];
             for (id, row) in refs.iter() {
+                if refs.is_dtor_companion(id) {
+                    continue;
+                }
                 if let QualLink::Entry(prefix) = row.qualifier.link()
                     && prefix.index() < id.index()
                 {
@@ -1951,4 +1956,97 @@ fn found_key(
         _ => ast.first(found),
     };
     Some((ast.first(decl), raw))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::front_end::{FrontEndOptions, run_front_end};
+
+    #[test]
+    fn written_terminal_skips_dtor_companions_and_keeps_pseudo_dtor() {
+        let src = concat!(
+            "namespace legacy::detail { struct Item { ~Item() {} }; }\n",
+            "namespace legacy {\n",
+            "  struct Wrapper {\n",
+            "    detail::Item member;\n",
+            "    void destroy() { member.detail::Item::~Item(); }\n",
+            "  };\n",
+            "}\n",
+            "namespace qual_ns {\n",
+            "  struct Node { ~Node() {} };\n",
+            "  using NodeAlias = Node;\n",
+            "}\n",
+            "namespace scalar_ns { using ScalarAlias = int; }\n",
+            "void f(qual_ns::Node *np, int *ip) {\n",
+            "  np->qual_ns::Node::~NodeAlias();\n",
+            "  ip->scalar_ns::ScalarAlias::~ScalarAlias();\n",
+            "}\n",
+        );
+        let dir =
+            std::env::temp_dir().join(format!("kiln-requal-dtor-comp-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("t.cpp");
+        std::fs::write(&path, src).unwrap();
+        let args = [
+            "-std=c++17".to_owned(),
+            "-fsyntax-only".to_owned(),
+            path.to_str().unwrap().to_owned(),
+        ];
+        let opts = FrontEndOptions {
+            written_refs: true,
+            decl_extents: true,
+            pp_record: true,
+            ..FrontEndOptions::default()
+        };
+        let rep = run_front_end("kiln++", &args, opts, |fe| {
+            let ast = fe.ast;
+            let refs = &ast.written_refs;
+            let session =
+                RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+            let at = |needle: &str| {
+                let off = u32::try_from(src.find(needle).unwrap()).unwrap();
+                fe.sm.loc(fe.main_file.unwrap(), off)
+            };
+            let find_row = |loc: Loc, role: RefRole| {
+                refs.iter()
+                    .find(|(_, r)| r.range.lo == loc && r.role == role)
+                    .map_or_else(|| panic!("missing {role:?} row at {loc:?}"), |(id, _)| id)
+            };
+
+            // 1. Repro: member.detail::Item::~Item()
+            let detail_nns = find_row(at("detail::Item::~Item"), RefRole::Nns);
+            let item_nns = find_row(at("Item::~Item"), RefRole::Nns);
+            let item_mem = find_row(at("::~Item()").with_offset(3), RefRole::Member);
+            let item_comp = find_row(at("::~Item()").with_offset(3), RefRole::Type);
+            assert_eq!(refs.dtor_primary(item_comp), Some(item_mem));
+            assert_eq!(refs.dtor_companion(item_mem), Some(item_comp));
+            assert_eq!(session.written_terminal(detail_nns), item_mem);
+            assert_eq!(session.written_terminal(item_nns), item_mem);
+            assert_eq!(session.written_terminal(item_mem), item_mem);
+
+            // 2. Alias-qualified class dtor with InPrefix companion:
+            // np->qual_ns::Node::~NodeAlias()
+            let qns_nns = find_row(at("qual_ns::Node::~NodeAlias"), RefRole::Nns);
+            let node_nns = find_row(at("Node::~NodeAlias"), RefRole::Nns);
+            let alias_mem = find_row(at("~NodeAlias").with_offset(1), RefRole::Member);
+            let alias_comp = find_row(at("~NodeAlias").with_offset(1), RefRole::Type);
+            assert_eq!(refs.dtor_primary(alias_comp), Some(alias_mem));
+            assert_eq!(refs.get(alias_comp).qualifier.link(), QualLink::Entry(qns_nns));
+            // Must follow qual_ns -> Node -> member(~NodeAlias), NOT jump to companion type.
+            assert_eq!(session.written_terminal(qns_nns), alias_mem);
+            assert_eq!(session.written_terminal(node_nns), alias_mem);
+
+            // 3. Genuine scalar pseudo-destructor:
+            // ip->scalar_ns::ScalarAlias::~ScalarAlias()
+            let sns_nns = find_row(at("scalar_ns::ScalarAlias::~ScalarAlias"), RefRole::Nns);
+            let pseudo_tilde = find_row(at("~ScalarAlias").with_offset(1), RefRole::Type);
+            assert_eq!(refs.dtor_primary(pseudo_tilde), None);
+            assert!(!refs.is_dtor_companion(pseudo_tilde));
+            assert_eq!(session.written_terminal(sns_nns), pseudo_tilde);
+        })
+        .unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(rep.errors, 0, "{:?}", rep.first_error);
+    }
 }

@@ -12442,6 +12442,153 @@ void shadows(detail::Box *bp, int *ip2) {
     assert!(int_alias.found.is_some_and(|f| ast.decls.get(f).kind() == DeclKind::UsingShadow));
 }
 
+/// WP-4721: companion destructor `Type` rows carry an explicit typed link
+/// (`WrittenRefs::dtor_primary` / `dtor_companion` / `is_dtor_companion`) to
+/// their primary `Member`/`Expr` destructor row for both qualified and
+/// unqualified destructor calls, while genuine pseudo-destructors carry no
+/// companion link (`None`), and skipping companions leaves qualifier chains
+/// non-forked.
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "covers all qualified, unqualified, alias, and pseudo-dtor cases"
+)]
+fn dtor_companion_links_and_non_forked_chains() {
+    use kiln_ast::written_refs::{QualLink, RefRole, WrittenRefId};
+
+    let src = "\
+namespace legacy::detail {
+struct Item {
+  ~Item() {}
+  void self() { Item::~Item(); }
+};
+}
+namespace legacy {
+struct Wrapper {
+  detail::Item member;
+  void destroy() { member.detail::Item::~Item(); }
+};
+}
+namespace fwd_ns {
+class Buf;
+template <class T> T as();
+class Buf { public: ~Buf() {} };
+void destroy_unqual() { as<Buf>().~Buf(); }
+}
+namespace alias_ns { using ItemAlias = legacy::detail::Item; }
+using LocalAlias = legacy::detail::Item;
+namespace scalar_ns { using ScalarAlias = int; }
+using LocalScalar = int;
+void exercise(legacy::detail::Item *p, int *ip) {
+  using legacy::detail::Item;
+  p->Item::~Item();
+  p->~Item();
+  p->LocalAlias::~LocalAlias();
+  p->alias_ns::ItemAlias::~ItemAlias();
+  ip->~LocalScalar();
+  ip->scalar_ns::ScalarAlias::~ScalarAlias();
+}
+";
+    let sm = SourceManager::new();
+    let file = sm.add_virtual("dtor_comp.cpp", src.to_owned()).expect("location space");
+    let interner = Arc::new(Interner::new());
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+    let opts =
+        ParseOptions { std: kiln_lex::Std::Cxx17, written_refs: true, ..ParseOptions::default() };
+    let tu = parse_tu(
+        &sm,
+        &interner,
+        file,
+        &engine,
+        Target::for_arch(Arch::X86_64),
+        &opts,
+        ConstexprLimits::default(),
+    );
+    assert_eq!(engine.error_count(), 0);
+    let ast = &tu.ast;
+    let refs = &ast.written_refs;
+    let line_of = |r: &kiln_ast::written_refs::WrittenRef| line_col(&sm, r.range.lo).0;
+    let at_line = |line: u32, role: RefRole| -> Vec<WrittenRefId> {
+        refs.iter()
+            .filter(|(_, r)| line_of(r) == line && r.role == role)
+            .map(|(id, _)| id)
+            .collect()
+    };
+    let check_pair = |line: u32, primary_role: RefRole| -> (WrittenRefId, WrittenRefId) {
+        let primaries = at_line(line, primary_role);
+        assert_eq!(primaries.len(), 1, "line {line}: expected 1 {primary_role:?} row");
+        let primary = primaries[0];
+        let types: Vec<_> = at_line(line, RefRole::Type)
+            .into_iter()
+            .filter(|&id| refs.tilde(id).is_some())
+            .collect();
+        assert_eq!(types.len(), 1, "line {line}: expected 1 tilde Type companion");
+        let companion = types[0];
+        assert_eq!(refs.dtor_primary(companion), Some(primary), "line {line}");
+        assert_eq!(refs.dtor_companion(primary), Some(companion), "line {line}");
+        assert!(refs.is_dtor_companion(companion), "line {line}");
+        assert!(!refs.is_dtor_companion(primary), "line {line}");
+        (primary, companion)
+    };
+
+    // Line 4: `Item::~Item()` (implicit `this`, primary role `Expr`).
+    check_pair(4, RefRole::Expr);
+    // Line 10: `member.detail::Item::~Item()` (qualified repro).
+    let (repro_mem, repro_comp) = check_pair(10, RefRole::Member);
+    let repro_nns = at_line(10, RefRole::Nns);
+    assert_eq!(repro_nns.len(), 2);
+    assert_eq!(refs.get(repro_mem).qualifier.link(), QualLink::Entry(repro_nns[1]));
+    assert_eq!(refs.get(repro_comp).qualifier.link(), QualLink::Entry(repro_nns[1]));
+    // Non-forked successors of `detail` and `Item` when skipping companions.
+    for (prefix, expected_succ) in [(repro_nns[0], repro_nns[1]), (repro_nns[1], repro_mem)] {
+        let succs: Vec<_> = refs
+            .iter()
+            .filter(|&(id, r)| {
+                !refs.is_dtor_companion(id) && r.qualifier.link() == QualLink::Entry(prefix)
+            })
+            .map(|(id, _)| id)
+            .collect();
+        assert_eq!(succs, vec![expected_succ]);
+    }
+    // Line 17: `as<Buf>().~Buf()` (unqualified forward-declared class dtor).
+    let (buf_mem, buf_comp) = check_pair(17, RefRole::Member);
+    assert_eq!(refs.get(buf_mem).qualifier.link(), QualLink::None);
+    assert_eq!(refs.get(buf_comp).qualifier.link(), QualLink::None);
+    // Line 25: plain `p->Item::~Item()`.
+    check_pair(25, RefRole::Member);
+    // Line 26: plain `p->~Item()`.
+    check_pair(26, RefRole::Member);
+    // Line 27: `p->LocalAlias::~LocalAlias()`.
+    check_pair(27, RefRole::Member);
+    // Line 28: `p->alias_ns::ItemAlias::~ItemAlias()` (InPrefix companion).
+    let (alias_mem, alias_comp) = check_pair(28, RefRole::Member);
+    let alias_nns = at_line(28, RefRole::Nns);
+    assert_eq!(alias_nns.len(), 2);
+    assert_eq!(refs.get(alias_mem).qualifier.link(), QualLink::Entry(alias_nns[1]));
+    assert_eq!(refs.get(alias_comp).qualifier.link(), QualLink::Entry(alias_nns[0]));
+    let alias_ns_succs: Vec<_> = refs
+        .iter()
+        .filter(|&(id, r)| {
+            !refs.is_dtor_companion(id) && r.qualifier.link() == QualLink::Entry(alias_nns[0])
+        })
+        .map(|(id, _)| id)
+        .collect();
+    assert_eq!(alias_ns_succs, vec![alias_nns[1]]);
+
+    // Lines 29 & 30: genuine scalar pseudo-destructors have NO companion link.
+    for line in [29, 30] {
+        assert!(at_line(line, RefRole::Member).is_empty(), "line {line}");
+        let tilde_types: Vec<_> = at_line(line, RefRole::Type)
+            .into_iter()
+            .filter(|&id| refs.tilde(id).is_some())
+            .collect();
+        assert_eq!(tilde_types.len(), 1, "line {line}");
+        assert_eq!(refs.dtor_primary(tilde_types[0]), None, "line {line}");
+        assert!(!refs.is_dtor_companion(tilde_types[0]), "line {line}");
+    }
+    assert_eq!(refs.dtor_companions().len(), 7);
+}
+
 /// WP-4702: every function-prototype `ParmVar` receives an explicit canonical
 /// non-`ParmVar` text-owning declaration via `WrittenRefs::prototype_param_owner`
 /// (and `text_owner`), covering all prototype shapes at both compat 19 and 22,

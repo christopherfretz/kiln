@@ -95,6 +95,7 @@ const REF_PATH_BYTES: usize = 4 + 1;
 const PATTERN_PATH_BYTES: usize = 8 + 1;
 const DECLARED_BYTES: usize = 2 * 4;
 const PROTO_PARAM_BYTES: usize = 4 * 4 + 5 + 2 + 2;
+const DTOR_COMPANION_BYTES: usize = 2 * 4;
 
 /// A function-prototype `ParmVar` carried for written references together with
 /// its canonical text-owning declaration (spec/ast.md §18.3.2, WP-4702).
@@ -323,6 +324,10 @@ pub(super) struct RefsRec {
     /// Carried function-prototype `ParmVar`s and their canonical text-owning
     /// declarations (spec/ast.md §18.3.2, WP-4702).
     proto_params: Vec<ProtoParamRec>,
+    /// Companion destructor `Type` rows linked to their primary destructor
+    /// `Member`/`Expr` rows (`[companion, primary]`, strictly sorted in both
+    /// columns with `primary < companion`; spec/ast.md §18.4, WP-4721).
+    dtor_companions: Vec<[u32; 2]>,
 }
 
 /// One token-less selection: `cause_kind` (0 = None, 1 = Expr, 2 = Stmt,
@@ -769,6 +774,13 @@ impl Writer<'_, '_, '_> {
         self.ref_found(&map, &mut found_memo, &mut out)?;
         self.ref_groups(&mut out)?;
         self.ref_leads(&map, &mut out)?;
+        for &(companion, primary) in t.dtor_companions() {
+            match (map[companion.index()], map[primary.index()]) {
+                (NONE, NONE) => {}
+                (c, p) if c != NONE && p != NONE => out.dtor_companions.push([c, p]),
+                _ => return Err("a written destructor companion crossing the preamble boundary"),
+            }
+        }
         self.ref_keys(&map, &mut memos, &mut out);
         self.ref_token_less(&mut memos, &mut out)?;
         self.ref_friend_heads(&map, &mut out)?;
@@ -1609,6 +1621,11 @@ pub(super) fn encode_refs(w: &mut Wr, s: &Refs) {
         b.u32(decl);
     }
     encode_proto_params(&mut b, &t.proto_params);
+    b.len(t.dtor_companions.len());
+    for &[companion, primary] in &t.dtor_companions {
+        b.u32(companion);
+        b.u32(primary);
+    }
     // A recorded table always includes its list counts: the length
     // tells it from the table off.
     w.len(b.0.len());
@@ -1976,6 +1993,9 @@ fn decode_refs_tail(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
             index: r.u16()?,
             flags: r.u16()?,
         });
+    }
+    for _ in 0..r.count(DTOR_COMPANION_BYTES)? {
+        t.dtor_companions.push([r.u32()?, r.u32()?]);
     }
     Ok(())
 }
@@ -2377,6 +2397,20 @@ pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
                     .and_then(|e| RefRole::from_u8(e.role))
                     .is_some_and(RefRole::supports_declared)
         });
+    let has_tilde = |entry: u32| {
+        t.leads.binary_search_by_key(&entry, |l| l[0]).ok().is_some_and(|i| t.leads[i][2] != NONE)
+    };
+    let ok_dtor_companions =
+        t.dtor_companions.windows(2).all(|w| w[0][0] < w[1][0] && w[0][1] < w[1][1])
+            && t.dtor_companions.iter().all(|&[companion, primary]| {
+                primary < companion
+                    && companion < ne
+                    && t.entries[companion as usize].role == RefRole::Type as u8
+                    && RefRole::from_u8(t.entries[primary as usize].role)
+                        .is_some_and(RefRole::supports_dtor_primary)
+                    && has_tilde(companion)
+                    && has_tilde(primary)
+            });
     if ok_sets_routes
         && ok_entries
         && ok_specs
@@ -2393,6 +2427,7 @@ pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
         && t.spec_misses.iter().all(|&[spec, _]| spec != NONE && d_ok(spec))
         && ref_paths_ok(img, t, &word_ok, ne)
         && ok_declared
+        && ok_dtor_companions
         && ok_proto_params
     {
         Ok(())
@@ -2856,6 +2891,11 @@ impl Sema<'_, '_> {
             }
         }
         self.image_leads(t, &pushed, &loc, &dec);
+        for &[companion, primary] in &t.dtor_companions {
+            self.ast
+                .written_refs
+                .set_dtor_companion(pushed[companion as usize], pushed[primary as usize]);
+        }
         let mut found_ids = vec![None; t.found_sets.len()];
         self.image_found(t, &pushed, &dec, &mut found_ids);
         self.image_search(t, &pushed, &spec_ids, (&dec, &set, &route_ids), &mut found_ids);
@@ -4230,6 +4270,49 @@ mod tests {
             table(&mut img).declared = rows;
             let bytes = encode(&img);
             assert!(decode(&bytes).is_err());
+            assert!(decode_with(&bytes, false).is_ok());
+        }
+    }
+
+    #[test]
+    fn dtor_companions_round_trip_and_validate() {
+        type Corrupt = fn(&mut RefsRec);
+        let mut img = with_table();
+        let t = table(&mut img);
+        t.entries[1].role = RefRole::Member as u8;
+        t.entries[2].role = RefRole::Type as u8;
+        t.entries[3].role = RefRole::Type as u8;
+        t.leads = vec![
+            [1, NONE, 4, NONE, NONE, NONE, NONE, NONE, NONE],
+            [2, NONE, 4, NONE, NONE, NONE, NONE, NONE, NONE],
+            [3, NONE, 4, NONE, NONE, NONE, NONE, NONE, NONE],
+        ];
+        t.dtor_companions = vec![[2, 1]];
+        assert_eq!(decode(&encode(&img)).as_ref(), Ok(&img));
+
+        let bad_cases: &[(&str, Corrupt)] = &[
+            ("duplicate companion", |t| t.dtor_companions = vec![[2, 1], [2, 1]]),
+            ("duplicate primary", |t| t.dtor_companions = vec![[2, 1], [3, 1]]),
+            ("primary >= companion", |t| t.dtor_companions = vec![[1, 2]]),
+            ("companion out of range", |t| t.dtor_companions = vec![[4, 1]]),
+            ("wrong companion role", |t| {
+                t.entries[2].role = RefRole::Member as u8;
+            }),
+            ("wrong primary role", |t| {
+                t.entries[1].role = RefRole::Type as u8;
+            }),
+            ("missing tilde on companion", |t| {
+                t.leads[1][2] = NONE;
+            }),
+            ("missing tilde on primary", |t| {
+                t.leads[0][2] = NONE;
+            }),
+        ];
+        for &(why, corrupt) in bad_cases {
+            let mut bad = img.clone();
+            corrupt(table(&mut bad));
+            let bytes = encode(&bad);
+            assert!(decode(&bytes).is_err(), "expected BMI rejection for: {why}");
             assert!(decode_with(&bytes, false).is_ok());
         }
     }
