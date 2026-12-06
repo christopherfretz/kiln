@@ -1525,6 +1525,7 @@ struct NodeJoinCounts {
     oper_joined: usize,
     oper_tokens_joined: usize,
     exc_oper_rebuilt_subst: usize,
+    exc_oper_rebuilt_builtin_nttp: usize,
     exc_oper_table_only: usize,
     exc_oper_coyield: usize,
     rev_adl_total: usize,
@@ -1548,6 +1549,7 @@ impl NodeJoinCounts {
         self.oper_joined += other.oper_joined;
         self.oper_tokens_joined += other.oper_tokens_joined;
         self.exc_oper_rebuilt_subst += other.exc_oper_rebuilt_subst;
+        self.exc_oper_rebuilt_builtin_nttp += other.exc_oper_rebuilt_builtin_nttp;
         self.exc_oper_table_only += other.exc_oper_table_only;
         self.exc_oper_coyield += other.exc_oper_coyield;
         self.rev_adl_total += other.rev_adl_total;
@@ -1607,9 +1609,12 @@ fn pattern_node_join(
     src: &str,
     allow_errors: bool,
 ) -> Option<(NodeJoinCounts, Vec<(String, String)>)> {
+    use kiln_ast::decl::DeclKind;
     use kiln_ast::expr::ExprKind;
     use kiln_ast::names::{DeclName, OverloadedOperator as OO};
-    use kiln_ast::written_refs::{PatternNode, REF_DEPENDENT, REF_UNRESOLVED, WrittenRefId};
+    use kiln_ast::written_refs::{
+        PatternNode, REF_DEPENDENT, REF_UNRESOLVED, RefRole, WrittenRefId,
+    };
     use std::collections::HashMap;
 
     let sm = SourceManager::new();
@@ -1680,12 +1685,19 @@ fn pattern_node_join(
     // Locations of `DEPENDENT` entries that have neither a pattern node nor a
     // found set: names parsed for the table alone (§18.8, `set_pattern_nodes(false)`).
     let mut table_only_locs: HashSet<Loc> = HashSet::new();
+    let mut written_nttp_refs = HashSet::new();
     for (id, r) in refs.iter() {
         if r.flags & REF_DEPENDENT != 0
             && refs.found_at_definition(id).is_none()
             && !by_entry.contains_key(&id)
         {
             table_only_locs.insert(refs.name_lo(id));
+        }
+        if r.role == RefRole::Expr
+            && let Some(d) = r.entity
+            && ast.decls.get(d).kind() == DeclKind::NonTypeTemplateParm
+        {
+            written_nttp_refs.insert((refs.name_lo(id), d));
         }
     }
 
@@ -1703,12 +1715,28 @@ fn pattern_node_join(
 
     let mut counts = NodeJoinCounts { tus: 1, ..Default::default() };
     let mut bad = Vec::new();
+    let mut builtin_nttp_operators = HashSet::new();
 
     for raw in 1..=ast.exprs.len() as u32 {
         let e = kiln_ast::ExprId::new(raw);
         let n = ast.exprs.get(e);
         let in_w = written.contains(&e);
         let at = || loc_str(n.loc());
+
+        // An arithmetic parameter gives its written unary operator a
+        // fixed built-in meaning, even when the parameter's value depends
+        // on a template argument. Record its token and the exact operand
+        // that a later partial substitution can replace.
+        if n.kind() == ExprKind::UnaryOperator && !n.is_type_dependent() {
+            let operand = ast.exprs.operand(e);
+            let o = ast.exprs.get(operand);
+            if o.kind() == ExprKind::DeclRefExpr && ast.types.is_arithmetic(o.ty()) {
+                let param = ast.exprs.decl(operand);
+                if written_nttp_refs.contains(&(o.loc(), param)) {
+                    builtin_nttp_operators.insert((n.loc(), n.aux(), o.loc(), param));
+                }
+            }
+        }
 
         // 1. ADL UnresolvedLookupExpr
         if n.kind() == ExprKind::UnresolvedLookupExpr && n.aux() != 0 {
@@ -1925,6 +1953,18 @@ fn pattern_node_join(
                     counts.exc_oper_table_only += 1;
                 } else if !in_w && pattern_oper_locs.contains(&n.loc()) {
                     counts.exc_oper_rebuilt_subst += 1;
+                } else if !in_w && n.kind() == ExprKind::UnaryOperator && {
+                    let operand = ast.exprs.operand(e);
+                    let o = ast.exprs.get(operand);
+                    o.kind() == ExprKind::SubstNonTypeTemplateParmExpr
+                        && builtin_nttp_operators.contains(&(
+                            n.loc(),
+                            n.aux(),
+                            o.loc(),
+                            ast.exprs.subst_parameter(operand),
+                        ))
+                } {
+                    counts.exc_oper_rebuilt_builtin_nttp += 1;
                 } else if n.kind() == ExprKind::CoyieldExpr {
                     // `co_yield` records its `operator co_await` lookup set for
                     // two-phase lookup (WP-3805) but has no written-ref entry
@@ -2062,7 +2102,7 @@ fn pattern_nodes_join_definition_sets() {
         "pattern-node join: {} TUs | ULE(ADL)={} (joined={}, non-ADL checked={}, \
          exc: resolved_at_def={}, failed_call={}, synthetic_subscript={}, unattached={}, \
          rebuilt_call={}, sfinae_recovery={}, table_only={}) | \
-         oper={} (joined={} [{} tokens], exc: rebuilt_subst={}, table_only={}, coyield={}) | \
+         oper={} (joined={} [{} tokens], exc: rebuilt_subst={}, rebuilt_builtin_nttp={}, table_only={}, coyield={}) | \
          reverse DEPENDENT+ADL={} (joined={}) | {} mismatches",
         counts.tus,
         counts.ule_adl_total,
@@ -2079,6 +2119,7 @@ fn pattern_nodes_join_definition_sets() {
         counts.oper_joined,
         counts.oper_tokens_joined,
         counts.exc_oper_rebuilt_subst,
+        counts.exc_oper_rebuilt_builtin_nttp,
         counts.exc_oper_table_only,
         counts.exc_oper_coyield,
         counts.rev_adl_total,

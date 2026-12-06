@@ -8955,6 +8955,14 @@ each visible to a client through public `Ast` and `WrittenRefs` APIs:
   still-dependent node rebuilt inside an instantiation (such as a
   generic lambda's body) becomes a further pattern node of the same
   entry (§18.9.4) and obeys the invariant.
+- **Built-in unary operator on an arithmetic template parameter.** A
+  partial substitution can rebuild a built-in operation such as
+  `!Self` with a type-dependent `SubstNonTypeTemplateParmExpr` operand
+  when `Self` has a fixed arithmetic type and a dependent argument.
+  This unwritten copy can carry a candidate set. Its original operator
+  is built-in and has no `operator` entry. Clients can identify the
+  copy by matching the operator kind and location and the substituted
+  operand's parameter and location to the original `DeclRefExpr`.
 - **Constraint normalization spine (`&&` / `||`, WP-3775).** Every `&&`
   and `||` on a constraint's normalization spine ([temp.constr.normal]/1:
   the normal form of `(E)` is that of `E`, of `E1 || E2` a disjunction,
