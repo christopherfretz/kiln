@@ -11060,13 +11060,15 @@ Over-reporting is acceptable; under-reporting is a defect.
     (excluding `<=>`), and `ConditionalOperator` with matching source and
     concrete operator, recursively pure operands, and every concrete
     operand (checked both at the operand and through every `ParenExpr`,
-    `ExprWithCleanups`, `ConstantExpr`, and `ImplicitCastExpr` wrapper)
-    having a non-dependent canonical non-reference type that is neither a
-    class (`Record`) nor an enumeration (`Enum`); per
-    `[over.match.oper]/1`, no overloaded operator lookup (member,
-    unqualified, or ADL) can occur on such operands, while any enum or
-    class operand and all `CXXOperatorCallExpr` /
-    `CXXRewrittenBinaryOperator` nodes stay fail-closed.
+    `ExprWithCleanups`, `ConstantExpr`, and safe builtin
+    `ImplicitCastExpr` wrapper; non-builtin implicit conversions such as
+    user-defined conversions fail closed) having a non-dependent
+    canonical non-reference type that is neither a class (`Record`) nor
+    an enumeration (`Enum`); per `[over.match.oper]/1`, no overloaded
+    operator lookup (member, unqualified, or ADL) can occur on such
+    operands, while any enum or class operand and all
+    `CXXOperatorCallExpr` / `CXXRewrittenBinaryOperator` nodes stay
+    fail-closed.
 
   A resolved enumerator follows
   the same rule, including an implicit value that counts up from an
@@ -11092,7 +11094,9 @@ Over-reporting is acceptable; under-reporting is a defect.
   class-template specialization whose primary pattern and every partial
   specialization either defines the member locally as typedef/type-alias
   declarations of pure types or inherits it through non-pack pure bases
-  whose member type is recursively pure. The base-chain walk is memoized
+  whose member type is recursively pure (failing closed if any base
+  walk hits a cycle, step budget, depth limit, or incomplete record,
+  even when a sibling base is pure). The base-chain walk is memoized
   per TU (invalidated when new partial specializations are declared,
   never caching cycle-, budget-, depth-, or incomplete-record-tainted
   results) with a per-check step budget that fails closed when

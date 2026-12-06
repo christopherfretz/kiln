@@ -1103,8 +1103,9 @@ impl Sema<'_, '_> {
     }
 
     /// Whether a concrete operator operand cannot trigger overloaded operator
-    /// lookup (`[over.match.oper]/1`), checking `e` and every inner operand
-    /// reached through implicit conversions and transparent wrappers.
+    /// lookup (`[over.match.oper]/1`) or a user-defined conversion, checking `e`
+    /// and every inner operand reached through safe builtin implicit
+    /// conversions and transparent wrappers.
     fn operator_operand_cannot_use_overload(&self, mut e: ExprId) -> bool {
         let ex = &self.ast.exprs;
         for _ in 0..64 {
@@ -1112,10 +1113,13 @@ impl Sema<'_, '_> {
                 return false;
             }
             match ex.get(e).kind() {
-                ExprKind::ParenExpr
-                | ExprKind::ExprWithCleanups
-                | ExprKind::ConstantExpr
-                | ExprKind::ImplicitCastExpr => {
+                ExprKind::ParenExpr | ExprKind::ExprWithCleanups | ExprKind::ConstantExpr => {
+                    e = ex.operand(e);
+                }
+                ExprKind::ImplicitCastExpr => {
+                    if !is_safe_builtin_cast(ex.cast_kind(e), false) {
+                        return false;
+                    }
                     e = ex.operand(e);
                 }
                 _ => return true,
@@ -1284,20 +1288,19 @@ impl Sema<'_, '_> {
                 if ex.get(c).kind() != ExprKind::ConditionalOperator {
                     return false;
                 }
-                let c_cond = ex.operand(c);
-                let [st, sf] = ex.cond_arms(source);
-                let [ct, cf] = ex.cond_arms(c);
-                self.operator_operand_cannot_use_overload(c_cond)
-                    && self.operator_operand_cannot_use_overload(ct)
-                    && self.operator_operand_cannot_use_overload(cf)
-                    && self.is_pure_dependent_value_expr(
-                        ex.operand(source),
-                        Some(c_cond),
-                        own_params,
-                        depth + 1,
-                    )
-                    && self.is_pure_dependent_value_expr(st, Some(ct), own_params, depth + 1)
-                    && self.is_pure_dependent_value_expr(sf, Some(cf), own_params, depth + 1)
+                let s_children = ex.children(source, &self.ast.lists);
+                let c_children = ex.children(c, &self.ast.lists);
+                s_children.len() == 3
+                    && c_children.len() == 3
+                    && s_children.into_iter().zip(c_children).all(|(se, ce)| {
+                        self.operator_operand_cannot_use_overload(ce)
+                            && self.is_pure_dependent_value_expr(
+                                se,
+                                Some(ce),
+                                own_params,
+                                depth + 1,
+                            )
+                    })
             }
             ExprKind::CStyleCastExpr
             | ExprKind::CXXStaticCastExpr
@@ -1354,6 +1357,7 @@ impl Sema<'_, '_> {
         !self.expr_is_value_dependent(source)
             && (ast.decls.var(d).is_some() || ast.decls.enumerator(d).is_some())
             && !self.has_dependent_initializer(d)
+            && concrete.is_none_or(|c| ex.get(c).kind() == ExprKind::DeclRefExpr)
     }
 
     fn is_pure_size_or_align_trait(
@@ -2031,11 +2035,14 @@ impl Sema<'_, '_> {
         };
         if !ast.decls.record(def).is_some_and(|r| r.defn.contains(DefinitionBits::COMPLETE)) {
             walk.tainted = true;
+            return false;
         }
         if !walk.active_records.insert((def, name)) {
             walk.tainted = true;
             return false;
         }
+        let saved_tainted = walk.tainted;
+        walk.tainted = false;
         let pure =
             (|| {
                 let mut found_local = false;
@@ -2051,7 +2058,7 @@ impl Sema<'_, '_> {
                     }
                 }
                 if found_local {
-                    return true;
+                    return !walk.tainted;
                 }
                 let mut any_base_has = false;
                 for base in ast.decls.bases(def, &ast.lists) {
@@ -2078,10 +2085,14 @@ impl Sema<'_, '_> {
                     {
                         any_base_has = true;
                     }
+                    if walk.tainted {
+                        return false;
+                    }
                 }
-                any_base_has
+                any_base_has && !walk.tainted
             })();
         walk.active_records.remove(&(def, name));
+        walk.tainted |= saved_tainted;
         pure
     }
 

@@ -84,6 +84,11 @@ constexpr unsigned BitWidth = static_cast<unsigned>(E::last);
 static_assert(BitWidth<Flags> == 2);
 }
 
+// Scalar conditional operator in pure dependent value initializer (WP-4696).
+template<class T, T V> struct CondOp { static constexpr int value = V ? 1 : 2; };
+template<class T, int = CondOp<T, 3>::value> struct UseCond { static constexpr int v = 1; };
+static_assert(UseCond<int>::v == 1);
+
 // Soundness controls (must stay fail-closed with unaccounted-misses=1).
 namespace std {
 struct strong_ordering {
@@ -100,6 +105,9 @@ namespace soundness {
 namespace N {
 struct X {};
 enum E { a = 1, b = 2 };
+struct ConvInt {
+  constexpr operator int() const { return 1; }
+};
 }
 template<class T> concept HasBar = requires(T t) { bar(t); };
 template<class T> struct Box { char a[HasBar<T> ? 4 : 8]; };
@@ -138,6 +146,9 @@ template<class T, T V> constexpr bool eqv = V == V;
 template<class T> struct DtEq { ~DtEq() requires (eqv<T, T::a>); ~DtEq(); };
 template<class T, T V> constexpr bool cmpv = (V <=> V) == 0;
 template<class T> struct DtCmp { ~DtCmp() requires (cmpv<T, T::a>); ~DtCmp(); };
+template<class T, int = CondOp<T, T::a>::value> struct UseCondEnum { static constexpr int v = 1; };
+template<class T, T V> struct CondConv { static constexpr int value = V ? N::ConvInt{} : 2; };
+template<class T, int = CondConv<T, 1>::value> struct UseCondConv { static constexpr int v = 1; };
 
 static_assert(!BoxFour<N::X>);
 static_assert(!ViaWrapper<N::X>);
@@ -151,4 +162,6 @@ static_assert(sizeof(DtOr<N::E>) == 1);
 static_assert(sizeof(DtNeg<N::E>) == 1);
 static_assert(sizeof(DtEq<N::E>) == 1);
 static_assert(sizeof(DtCmp<N::E>) == 1);
+static_assert(UseCondEnum<N::E>::v == 1);
+static_assert(UseCondConv<int>::v == 1);
 }
