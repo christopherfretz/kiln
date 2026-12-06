@@ -408,7 +408,7 @@ impl Sema<'_, '_> {
         Some(KeyScopeId(id))
     }
 
-    /// Records the parent's delegation at close unless this dependent run withholds its key.
+    /// Records the parent's edge at close unless the child only waits on dependent names.
     pub(crate) fn key_scope_defer_parent(&mut self, id: KeyScopeId, parent: Option<KeyScopeId>) {
         debug_assert!(parent.is_none_or(|p| p.0 < id.0));
         self.key_scopes.scopes[id.0 as usize].deferred_parent = parent;
@@ -486,13 +486,13 @@ impl Sema<'_, '_> {
         }
         let scope_ref = ScopeRef { index: id.0, serial: s.serial, flags: 0 };
         let pending_left = self.ast.written_refs.drain_subst_pending_for(scope_ref);
-        let (key, withheld) = if s.mode == KeyMode::Record {
+        let (key, omit_parent_edge) = if s.mode == KeyMode::Record {
             self.finish_recorded_key(&s, ok, outcome, pending_left)
         } else {
             (None, false)
         };
         if let Some(parent) = s.deferred_parent
-            && !withheld
+            && !omit_parent_edge
         {
             self.key_scope_delegate_to(parent, s.kind, s.template, s.args, s.extra);
         }
@@ -518,12 +518,16 @@ impl Sema<'_, '_> {
     ) -> (Option<SubstKeyId>, bool) {
         let complete = ok && !s.poisoned && self.diags.error_count() == s.errors;
         let mut withheld = false;
+        let mut omit_parent_edge = false;
         let mut key = None;
         if complete {
             let (unaccounted, foreign, not_reached, reach_short, silent) =
                 self.compute_key_account(s, pending_left);
             withheld = s.dependent_args
                 && (silent || s.rows.iter().any(|r| r.flags & SUBST_DEPENDENT != 0));
+            // A complete account explains every lookup. Withholding this run
+            // means only that one or more of its names are still dependent.
+            omit_parent_edge = withheld && unaccounted == 0;
             if let Some(existing) =
                 self.ast.written_refs.subst_key_of(s.kind, s.template, s.args, s.extra)
             {
@@ -571,7 +575,7 @@ impl Sema<'_, '_> {
                 }
             }
         }
-        (key, withheld)
+        (key, omit_parent_edge)
     }
 
     fn verify_repeated_dependent_default(
@@ -1837,6 +1841,47 @@ mod tests {
             assert_eq!(s.key_scope_close(id, true), None);
             assert!(s.ast.written_refs.spec(ordinary).was_unkeyed(SpecUnkeyedKind::DefaultArg));
         });
+    }
+
+    #[test]
+    fn a_failed_or_poisoned_dependent_child_keeps_its_parent_edge() {
+        use kiln_ast::types::TemplateArg;
+
+        for complete in [false, true] {
+            with_sema(|s| {
+                let t = s.ast.tu;
+                let parameter = s.ast.types.canon_template_type_parm(0, 0, false);
+                let args =
+                    s.ast.types.arg_list(&[TemplateArg::ty(kiln_ast::QualType::unqual(parameter))]);
+                let w = entry(s).index() as u32;
+                s.ast.written_refs.set_subst_region(
+                    t,
+                    &[kiln_ast::written_refs::RegionSpan {
+                        lo: w,
+                        hi: w + 1,
+                        part: kiln_ast::written_refs::RegionPart::DefaultArg,
+                        index: 0,
+                    }],
+                );
+                let parent =
+                    s.key_scope_open(SubstKind::Alias, t, ArgListId::EMPTY, 0, None).unwrap();
+                let child =
+                    s.key_scope_open(SubstKind::DefaultArg, t, args, t.raw(), None).unwrap();
+                s.key_scope_defer_parent(child, Some(parent));
+                if complete {
+                    s.key_scope_poison(sref(s, child.0));
+                }
+                assert_eq!(s.key_scope_close(child, complete), None);
+                let key = s.key_scope_close(parent, true).unwrap();
+                let refs = &s.ast.written_refs;
+                let [edge] = refs.subst_delegations(key) else {
+                    panic!("missing dependent child edge")
+                };
+                assert_eq!(edge.args, args);
+                assert!(refs.subst_delegation_key(*edge).is_none());
+                assert_eq!(refs.subst_key(key).unaccounted(), Some(1));
+            });
+        }
     }
 
     /// §18.14.10: the root the opening site sets is committed with the

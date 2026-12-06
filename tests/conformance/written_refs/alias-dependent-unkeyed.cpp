@@ -2,6 +2,7 @@
 // is instantiated. With -DPROOF=1 the two f definitions redeclare.
 //@ std: c++20
 //@ args: -fkiln-written-ref-keys
+//@ written-refs: alias-dependent-unkeyed.refs
 
 #ifndef PROOF
 #define PROOF 0

@@ -1474,7 +1474,7 @@ fn dependent_defaults_commit_only_when_their_lookups_settle() {
 }
 
 #[test]
-fn a_default_delegates_only_when_the_dependent_child_does_not_withhold() {
+fn a_default_omits_edges_for_accounted_dependent_children() {
     use kiln_ast::written_refs::{SpecUnkeyedKind, SubstKind};
 
     const SOURCE: &str =

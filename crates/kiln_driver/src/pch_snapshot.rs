@@ -519,9 +519,9 @@ const USED_MARKING_POLICY: &str = "2";
 const SATISFACTION_KEYS: &str = "written-reference satisfaction keys";
 const SATISFACTION_KEY_POLICY: &str = "5";
 
-/// The producer keyed written defaults, including fully bound definition-time runs.
+/// The producer keys written defaults and preserves incomplete child delegations.
 const DEFAULT_ARGUMENT_KEY_ORIGINS: &str = "default argument key origins";
-const DEFAULT_ARGUMENT_KEY_ORIGINS_POLICY: &str = "3";
+const DEFAULT_ARGUMENT_KEY_ORIGINS_POLICY: &str = "4";
 
 /// The producer marks bound rows of dependent alias expansions without keys.
 const DEPENDENT_ALIAS_MARKS: &str = "dependent alias coverage marks";

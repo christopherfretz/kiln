@@ -9984,12 +9984,14 @@ The keyed table preserves the resolutions, row identities and dump lines
 of `specs()`. With keys on, `SpecRef::was_unkeyed(kind)` marks an
 alias, default-argument, constraint or non-type template parameter type
 row recorded at least once without an owning key scope (WP-4480).
-`SpecUnkeyedKind` names the four marks. The alias mark only applies to
-concrete arguments. Deduplication preserves the union of marks. When a
-provisional template key is replaced by a concrete specialization, the
-mark is removed.
+`SpecUnkeyedKind` names the four marks. The alias mark includes bound
+rows of dependent expansions. Deduplication preserves the union of
+marks. When a provisional template key is replaced by a concrete
+specialization, the mark is removed.
 A reader may use a mark as conservative evidence
 that the keyed table does not cover all occurrences of that row.
+A `DefaultArg` mark is a unit-level refusal for comparisons that require
+complete binding evidence.
 Completed alias substitutions, concrete defaults of class, variable and
 alias templates, and concrete satisfaction checks are covered by their
 own keys (WP-4479, WP-4481, WP-4483). A repeated substitution reuses the
@@ -10254,7 +10256,9 @@ substitution in progress, each with a private row buffer
   its key if any buffered row is `SUBST_DEPENDENT` or if any region
   entry is silent. Withheld runs have their own parse-local count.
   The calling key delegates to a dependent child default after the child
-  closes. A child that withholds therefore contributes no delegation.
+  closes. It omits the edge only when the child withholds because it has
+  `SUBST_DEPENDENT` rows and its completeness account is zero. A failed
+  child or a child with an incomplete account keeps the edge.
   When a default substitution completes without committing, every
   template-keyed ordinary row that bound under the scope retains or
   receives the `DefaultArg` mark. Skipping key creation for a
