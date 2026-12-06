@@ -2724,18 +2724,24 @@ the member. Only this owner's out-of-line declarations are treated as
 separately editable. Ordinary namespace lookups still refuse a class
 move that leaves an out-of-line declaration.
 
-`respell_member_declarator_admissible` checks one requested form of a
-member-function declarator. It checks unrooted qualification
-`R ns::X::f(...)`, a parenthesized rooted declarator-id
-`R (::ns::X::f)(...)`, or a rooted declarator-id and trailing return
-`auto ::ns::X::f(...) -> R`. Each result carries the namespace prefix
-and the affected source locations, or a reason for refusing the form.
-The unrooted path starts in the declarator's lexical context and can be
-shadowed by an enclosing namespace or a using-directive. The
-parenthesized form requires a safe macro boundary. The trailing form
-requires a supported written return spelling and the same return-type
-binding after re-entering the class and its namespace. A class member,
-parameter, or destination-namespace name can change that binding.
+`respell_member_declarator_admissible` checks one requested form of an
+out-of-line member declarator. Each result carries the namespace
+components and the affected source locations, or a reason for refusing
+the form. Unrooted qualification uses the ordinary replacement query
+for any declarator shape. Its lookup starts in the declarator's lexical
+context and can be shadowed by an enclosing namespace or a using-directive.
+A parenthesized rooted declarator-id such as `R (::ns::X::f)(...)` or
+`R (::ns::X::count) = 7` requires supported syntax and a safe macro
+boundary. A rooted declarator-id and trailing return
+`auto ::ns::X::f(...) -> R` also requires the same return-type binding
+after re-entering the class and its namespace. A class member, parameter,
+or destination-namespace name can change that binding.
+The caller writes the leading `::` for the rooted forms.
+
+The exact class lookup can accommodate the queried declaration of a
+specialized member when its class comes from the moved primary. A kept
+class redeclaration or other explicit specialization still blocks the
+class move. Member friend declarations require separate evidence.
 The caller checks other names in the retained signature and body
 independently (WP-4671).
 

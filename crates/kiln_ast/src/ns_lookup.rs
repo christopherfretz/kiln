@@ -2022,11 +2022,12 @@ impl<'a, 'c> View<'a, 'c> {
         &self,
         d: DeclId,
         friends: Friends,
-        member_declarator_owner: Option<DeclId>,
+        member_declarator: Option<(DeclId, DeclId)>,
     ) -> bool {
         let ast = self.ast;
-        if member_declarator_owner != Some(ast.first(d)) && self.friends().out_of_line.contains(&d)
-        {
+        let editable_member =
+            member_declarator.filter(|&(owner, _)| owner == ast.first(d)).map(|(_, member)| member);
+        if editable_member.is_none() && self.friends().out_of_line.contains(&d) {
             return true;
         }
         if ast.redecls_of(d).any(|r| {
@@ -2068,7 +2069,8 @@ impl<'a, 'c> View<'a, 'c> {
             _ => false,
         }) || t.partials_of(template).iter().any(|&i| t.partial(i).is_some_and(|p| kept(p.partial)))
             || (ast.decls.get(template).kind() == DeclKind::ClassTemplate
-                && (self.member_explicit_left(template) || self.guide_left(template)))
+                && (self.member_explicit_left(template, editable_member)
+                    || self.guide_left(template)))
     }
 
     /// True when a declaration of class template `template`'s members
@@ -2083,7 +2085,7 @@ impl<'a, 'c> View<'a, 'c> {
     /// declaration the view can remove (a class member, like a member
     /// defined outside its class), so such a template never moves whole.
     /// Linear in the members of the template's specializations.
-    fn member_explicit_left(&self, template: DeclId) -> bool {
+    fn member_explicit_left(&self, template: DeclId, editable_member: Option<DeclId>) -> bool {
         let ast = self.ast;
         let outside = |r: DeclId| {
             ast.decls.lexical_ctx(r).is_some_and(|c| {
@@ -2114,7 +2116,11 @@ impl<'a, 'c> View<'a, 'c> {
                     match i.kind {
                         SpecKind::ExplicitInstantiationDeclaration
                         | SpecKind::ExplicitInstantiationDefinition => return true,
-                        SpecKind::ExplicitSpecialization if ast.redecls_of(m).any(outside) => {
+                        SpecKind::ExplicitSpecialization
+                            if ast
+                                .redecls_of(m)
+                                .any(|r| Some(r) != editable_member && outside(r)) =>
+                        {
                             return true;
                         }
                         _ => {}
@@ -6804,8 +6810,8 @@ impl<'a, 'c> View<'a, 'c> {
         step(positions.len());
         // The using-declarations already read (an add lists each shadow).
         let mut uds: HashSet<DeclId> = HashSet::new();
-        let member_declarator_owner = match limit {
-            Some(LookupLimit::Site(site)) => site.member_declarator_owner,
+        let member_declarator = match limit {
+            Some(LookupLimit::Site(site)) => site.member_declarator,
             _ => None,
         };
         for pos in positions {
@@ -6850,7 +6856,7 @@ impl<'a, 'c> View<'a, 'c> {
                 _ if let Some(r) = self.added_regroup(d, t) => {
                     self.refuse(NsViewError::Unanswerable(r));
                 }
-                _ if self.partial_move_with_owner(d, friends, member_declarator_owner)
+                _ if self.partial_move_with_owner(d, friends, member_declarator)
                     || self.dest_conflict(t, name, d, &[d], Side::Decl) =>
                 {
                     self.refuse(NsViewError::Unanswerable(d));
