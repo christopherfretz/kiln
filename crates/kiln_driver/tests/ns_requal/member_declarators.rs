@@ -6,7 +6,13 @@ use std::process::Command;
 
 use MemberDeclaratorForm::{ParenthesizedRooted, TrailingReturn, Unrooted};
 
-fn clang_run(scratch: &Scratch, label: &str, source: &str, compat: u8) {
+fn clang_compile_and_check(
+    scratch: &Scratch,
+    label: &str,
+    source: &str,
+    compat: u8,
+    expected_error: Option<&str>,
+) {
     let path = scratch.write(&format!("{label}-{compat}.cpp"), source);
     let executable = path.with_extension("run");
     let compiler = format!("clang++-{compat}");
@@ -24,11 +30,15 @@ fn clang_run(scratch: &Scratch, label: &str, source: &str, compat: u8) {
         }
         Err(e) => panic!("{compiler} {label}: {e}"),
     };
-    assert!(
-        output.status.success(),
-        "{compiler} {label}: {}\n{source}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    let diagnostics = String::from_utf8_lossy(&output.stderr);
+    if let Some(expected) = expected_error {
+        assert!(
+            !output.status.success() && diagnostics.contains(expected),
+            "{compiler} {label}: expected {expected:?}, got {diagnostics}\n{source}",
+        );
+        return;
+    }
+    assert!(output.status.success(), "{compiler} {label}: {diagnostics}\n{source}");
     let result = Command::new(executable).status().unwrap();
     assert!(result.success(), "{compiler} {label}: wrong member or result: {result}\n{source}");
 }
@@ -192,6 +202,10 @@ fn moved_member_declarator_edits_compile_and_keep_their_members() {
                     };
                     let edit = spelling_edits(fe, &src, &get(Unrooted), Unrooted, declarator);
                     if declarator == "X::data" {
+                        assert_eq!(
+                            respell_admissible(session, id, 0, target, true),
+                            Err(RequalReason::QualifierGlues),
+                        );
                         let rooted = get(ParenthesizedRooted);
                         rooted_data.extend(spelling_edits(
                             fe,
@@ -235,11 +249,23 @@ fn moved_member_declarator_edits_compile_and_keep_their_members() {
             })
         });
         let use_original = USE_MEMBERS.replace("OWNER", "legacy");
-        clang_run(&scratch, "original", &format!("{src}{use_original}"), compat);
+        clang_compile_and_check(
+            &scratch,
+            "original",
+            &format!("{src}{use_original}"),
+            compat,
+            None,
+        );
         for (label, rewritten) in [("unrooted", unrooted), ("rooted-data", rooted_data)] {
             let rewritten = move_class_text(&rewritten, CLASS);
             let use_moved = USE_MEMBERS.replace("OWNER", "mason");
-            clang_run(&scratch, label, &format!("{rewritten}{use_moved}"), compat);
+            clang_compile_and_check(
+                &scratch,
+                label,
+                &format!("{rewritten}{use_moved}"),
+                compat,
+                None,
+            );
         }
     }
 }
@@ -272,9 +298,18 @@ fn a_moved_class_templates_explicit_member_specialization_keeps_its_definition()
             })
         });
         for (form, rewritten) in rewrites {
-            let program =
-                format!("{rewritten}\nint main() {{ return mason::X<int>::get() != 37; }}");
-            clang_run(&scratch, &format!("explicit-{form:?}"), &program, compat);
+            let program = format!(
+                "{rewritten}\n\
+                 namespace legacy {{ template<class> struct X {{ static int get() {{ return -37; }} }}; }}\n\
+                 int main() {{ return !(mason::X<int>::get() == 37 && legacy::X<int>::get() == -37); }}"
+            );
+            clang_compile_and_check(
+                &scratch,
+                &format!("explicit-{form:?}"),
+                &program,
+                compat,
+                None,
+            );
         }
     }
 }
@@ -302,7 +337,7 @@ fn moved_declarators_report_why_their_class_qualifiers_cannot_be_rewritten() {
         ),
         (
             "ambiguous",
-            "inline namespace side { namespace mason { struct X { static int get(); }; } }\n",
+            "inline namespace side { namespace mason { struct X { static int get() { return -7; } }; } }\n",
             "",
             "int X::get() { return 7; }",
             "X::get",
@@ -347,7 +382,19 @@ fn moved_declarators_report_why_their_class_qualifiers_cannot_be_rewritten() {
                     }
                 });
             });
-            clang_run(&scratch, label, &src, compat);
+            clang_compile_and_check(&scratch, label, &src, compat, None);
+            if label == "ambiguous" {
+                let proposed = move_class_text(&src, "struct X { static int get(); };")
+                    .replace("int X::get()", "int (::mason::X::get)()")
+                    .replace("return legacy::X::get() != 7;", "return 0;");
+                clang_compile_and_check(
+                    &scratch,
+                    "ambiguous-rooted",
+                    &proposed,
+                    compat,
+                    Some("reference to 'mason' is ambiguous"),
+                );
+            }
         }
     }
 }
