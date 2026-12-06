@@ -563,9 +563,8 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         view.take_fail();
         let (_, site) = self.edit_scope(at, lexical)?;
         let scope = self.namespace(owner_namespace)?;
-        view.check_decl(member)?;
+        self.check_member_type_scope(at, member, name)?;
         let kind = LookupKind::Ordinary;
-        self.prove_no_local_shadow(member, at, name, kind)?;
         let found = self.unqualified(scope, name, kind, LookupLimit::Site(site));
         view.moved_block_externs(name);
         let found = view.finish(found)?;
@@ -573,6 +572,36 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
             return Err(NsViewError::Unanswerable(member));
         }
         Ok(found.found)
+    }
+
+    /// Whether moving a class template leaves a declaration tied to its
+    /// old scope. The predicate identifies declarations carried by the
+    /// same edit. Out-of-line member specializations can be edited
+    /// independently. Explicit instantiations still block.
+    /// # Errors
+    /// The declaration is unavailable in this view.
+    pub fn keeps_template_move_declaration(
+        &self,
+        template: DeclId,
+        carried: impl Fn(DeclId) -> bool,
+    ) -> Result<bool, NsViewError> {
+        self.view.check_decl(template)?;
+        Ok(self.view.keeps_template_move_declaration(template, true, carried))
+    }
+
+    /// Prove that a trailing return type can continue lookup in the
+    /// class's enclosing namespace. Reject class, parameter and local
+    /// scopes that may change the lookup.
+    /// # Errors
+    /// The member or its lookup evidence is unavailable.
+    pub fn check_member_type_scope(
+        &self,
+        at: Loc,
+        member: DeclId,
+        name: DeclName,
+    ) -> Result<(), NsViewError> {
+        self.view.check_decl(member)?;
+        self.prove_no_local_shadow(member, at, name, LookupKind::Ordinary)
     }
 
     /// Whether this declarative spelling's namespace owns `entity` at the

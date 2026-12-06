@@ -4,19 +4,23 @@ use std::collections::HashSet;
 
 use kiln_ast::decl::{DeclFlags, DeclKind, FriendKind, NamespaceData};
 use kiln_ast::lookup::{LookupFlags, LookupKind, NsLookupResult};
-use kiln_ast::names::DeclName;
+use kiln_ast::names::{DeclName, DeclNameKind};
 use kiln_ast::ns_lookup::NsRef;
+use kiln_ast::templates::SpecKind;
 use kiln_ast::written_refs::{RefRole, WrittenRefId};
 use kiln_ast::{Ast, DeclId};
 use kiln_lex::{Std, TokKind, is_identifier};
 use kiln_parse::keywords::{Keywords, alternative_token};
-use kiln_source::Loc;
 use kiln_source::macro_history::MacroState;
 use kiln_source::symbol::Symbol;
+use kiln_source::{Loc, Span};
 
+use super::member::{MemberDeclarator, check_return_type};
 use super::{
-    RequalReason, RequalSession, check_edit_site, found_set, lex_written_name, lookup_kind,
-    original_found_set, written_name,
+    MemberDeclaratorEdit, MemberDeclaratorForm, RequalReason, RequalSession, WrittenName,
+    check_edit_site, check_edit_site_with_boundary, check_namespace_token,
+    check_original_namespace_found, found_set, lex_written_name, lookup_kind, original_found_set,
+    written_builtin_conversion_type, written_name,
 };
 use kiln_ast::exact_map::is_before_in_tu;
 
@@ -97,13 +101,155 @@ pub fn respell_out_of_line_in_place(
         return Err(R::QualifierUnstable);
     }
     let expected = original_found_set(session, id, row, &original, (scopes.first, kind))?;
-    let projection = OpeningLookup { session, selected, definition, at: row.range.lo };
+    let projection = OpeningLookup { session, selected: &selected, definition, at: row.range.lo };
     let found = projection.find(owner, original.name, kind)?;
     let keys = found_set(ast, lookup, kind, &found).ok_or(R::QualifierUnstable)?;
     if keys != expected || !keys.iter().any(|&(d, _)| d == ast.first(definition)) {
         return Err(R::QualifierUnstable);
     }
     Ok(path)
+}
+
+/// Source edits for one independently checked member declarator form.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InPlaceMemberDeclaratorEdit {
+    /// The declarator-id, replacement path and optional trailing-return edit.
+    pub declarator: MemberDeclaratorEdit,
+    /// Replace this original namespace prefix, including a written root,
+    /// with the new prefix. An empty span inserts it before the class name.
+    pub replace_namespace: Span,
+}
+
+/// Certifies a kept member definition when selected outermost namespace
+/// openings are renamed in place. The opening IDs and fresh root follow
+/// [`respell_out_of_line_in_place`]. Use a session with an empty counterfactual.
+/// The caller applies the opening name edits and checks other references in
+/// the signature and body separately.
+/// # Errors
+/// The exact opening partition, declarator binding or requested spelling
+/// cannot be certified at the original source position.
+pub fn respell_member_declarator_in_place(
+    session: &RequalSession<'_, '_>,
+    id: WrittenRefId,
+    openings: &[DeclId],
+    new_root: Symbol,
+    form: MemberDeclaratorForm,
+) -> Result<InPlaceMemberDeclaratorEdit, RequalReason> {
+    use RequalReason as R;
+    let ast = session.ast;
+    if !session.cf.is_empty() || openings.is_empty() {
+        return Err(R::UnsupportedForm);
+    }
+    let member = MemberDeclarator::new(session, id)?;
+    let declaration =
+        ast.template_info(member.member).and_then(|i| i.pattern).unwrap_or(member.member);
+    let node = ast.decls.get(declaration);
+    if ast.member_spec_info(declaration).is_some_and(|(_, s)| {
+        matches!(
+            s.kind,
+            SpecKind::ExplicitInstantiationDeclaration | SpecKind::ExplicitInstantiationDefinition
+        )
+    }) {
+        return Err(R::MemberSpecialization);
+    }
+    let defined = if node.kind() == DeclKind::Var {
+        ast.is_var_definition(declaration)
+    } else {
+        node.misc().is_definition()
+    };
+    if !defined {
+        return Err(R::UnsupportedForm);
+    }
+    let class_row = ast.written_refs.get(member.class);
+    let original = written_name(session, member.class, class_row)?;
+    if original.start != member.extent.qual {
+        return Err(R::NoEvidence);
+    }
+    if ast.decls.get(member.member).name().kind() == DeclNameKind::Conversion
+        && !written_builtin_conversion_type(session, member.row)?
+    {
+        return Err(R::ConversionTypeLookup);
+    }
+    let owner = owning_class(session, &member, class_row.range.lo)?;
+    let lookup = session.original_lookup()?;
+    let mut path = lookup
+        .path(NsRef::Real(owner.namespace))
+        .map_err(|_| R::NoEvidence)?
+        .ok_or(R::UnsupportedForm)?;
+    let old_root = *path.first().ok_or(R::NotNamespaceMember)?;
+    path[0] = new_root;
+    let selected = selected_openings(session, openings, old_root, new_root)?;
+    verify_owner_path(ast, owner.namespace, &selected)?;
+    let projection = OpeningLookup {
+        session,
+        selected: &selected,
+        definition: member.member,
+        at: class_row.range.lo,
+    };
+    projection.verify_member_owner(&member, &owner)?;
+    let declarator = member.edit(
+        session,
+        form,
+        || {
+            projection.verify_member_spelling(&member, &original, &owner, &path, form)?;
+            Ok(path)
+        },
+        |at| {
+            check_return_type(session, member.extent, at, |_, name, expected| {
+                projection.verify_return_type(&member, owner.namespace, at, name, expected)
+            })
+        },
+    )?;
+    let replace_namespace = Span::new(original.start, class_row.range.lo);
+    Ok(InPlaceMemberDeclaratorEdit { declarator, replace_namespace })
+}
+
+struct MemberOwner {
+    namespace: DeclId,
+    declaration: DeclId,
+    definitions: Vec<DeclId>,
+}
+
+/// Follow a concrete class instantiation back to its primary. The edit
+/// needs each enclosing class definition to stay in the selected text,
+/// including an enclosing class defined out of line.
+fn owning_class(
+    session: &RequalSession<'_, '_>,
+    member: &MemberDeclarator<'_>,
+    at: Loc,
+) -> Result<MemberOwner, RequalReason> {
+    use RequalReason as R;
+    let ast = session.ast;
+    let mut record = member.owner;
+    let mut definitions = Vec::new();
+    loop {
+        let pattern = match ast.spec_info(record) {
+            None => record,
+            Some((_, s))
+                if matches!(s.kind, SpecKind::Undeclared | SpecKind::ImplicitInstantiation)
+                    && s.from_args.is_none() =>
+            {
+                ast.template_info(s.template)
+                    .and_then(|t| t.pattern)
+                    .ok_or(R::MemberSpecialization)?
+            }
+            Some(_) => return Err(R::MemberSpecialization),
+        };
+        let definition = ast.definition(pattern).ok_or(R::NoEvidence)?;
+        let start = ast.decl_extent(definition).ok_or(R::NoEvidence)?.full.lo;
+        if !is_before_in_tu(session.sm, start, at) {
+            return Err(R::QualifierUnstable);
+        }
+        definitions.push(definition);
+        let parent = ast.decls.get(pattern).ctx().ok_or(R::DeclaratorId)?;
+        if ast.decls.record(parent).is_some() {
+            record = parent;
+            continue;
+        }
+        let owner = namespace_parent(ast, pattern, false).ok_or(R::NotNamespaceMember)?;
+        let class = ast.described_template(pattern).unwrap_or(pattern);
+        return Ok(MemberOwner { namespace: owner, declaration: ast.first(class), definitions });
+    }
 }
 
 fn selected_openings(
@@ -239,14 +385,162 @@ fn under_opening(ast: &Ast, mut at: DeclId, selected: &HashSet<DeclId>) -> bool 
     false
 }
 
+#[derive(Clone, Copy)]
 struct OpeningLookup<'a, 'b, 'c> {
     session: &'a RequalSession<'b, 'c>,
-    selected: HashSet<DeclId>,
+    selected: &'a HashSet<DeclId>,
     definition: DeclId,
     at: Loc,
 }
 
 impl OpeningLookup<'_, '_, '_> {
+    fn carries(&self, d: DeclId) -> bool {
+        let ast = self.session.ast;
+        let mut scope = ast.decls.lexical_ctx(d);
+        while let Some(c) = scope {
+            match ast.decls.get(c).kind() {
+                DeclKind::Namespace => return under_opening(ast, c, self.selected),
+                DeclKind::TranslationUnit => return false,
+                _ => scope = ast.decls.lexical_ctx(c),
+            }
+        }
+        false
+    }
+
+    fn verify_member_owner(
+        &self,
+        member: &MemberDeclarator<'_>,
+        owner: &MemberOwner,
+    ) -> Result<(), RequalReason> {
+        use RequalReason as R;
+        let ast = self.session.ast;
+        let lexical = namespace_parent(ast, member.member, true).ok_or(R::DeclaratorId)?;
+        if lexical != ast.tu
+            && (!under_opening(ast, lexical, self.selected)
+                || ast.primary_context(lexical) != owner.namespace
+                    && !encloses(ast, lexical, owner.namespace))
+        {
+            return Err(R::QualifierUnstable);
+        }
+        if !ast.redecls_of(owner.declaration).any(|d| self.carries(d)) {
+            return Err(R::QualifierUnstable);
+        }
+        if ast.redecls_of(owner.declaration).any(|d| !self.carries(d)) {
+            return Err(R::KeptClassRedeclaration);
+        }
+        if self
+            .session
+            .original_lookup()?
+            .keeps_template_move_declaration(owner.declaration, |d| self.carries(d))
+            .map_err(|_| R::NoEvidence)?
+        {
+            return Err(R::MemberSpecialization);
+        }
+        if owner.definitions.iter().any(|&d| !self.carries(d)) {
+            return Err(R::KeptClassRedeclaration);
+        }
+        Ok(())
+    }
+
+    fn verify_member_spelling(
+        &self,
+        member: &MemberDeclarator<'_>,
+        original: &WrittenName,
+        owner: &MemberOwner,
+        path: &[Symbol],
+        form: MemberDeclaratorForm,
+    ) -> Result<(), RequalReason> {
+        use RequalReason as R;
+        let session = self.session;
+        let ast = session.ast;
+        let row = ast.written_refs.get(member.class);
+        let rooted = form != MemberDeclaratorForm::Unrooted;
+        check_namespace_token(ast, original, true)?;
+        let scopes = check_edit_site_with_boundary(
+            session,
+            member.class,
+            row,
+            original,
+            path,
+            path,
+            rooted,
+            !rooted,
+        )?;
+        let lookup = session.original_lookup()?;
+        let kind = LookupKind::Nested;
+        let expected =
+            original_found_set(session, member.class, row, original, (scopes.first, kind))?;
+        let found = self.find(owner.namespace, original.name, kind)?;
+        if found_set(ast, lookup, kind, &found).as_ref() != Some(&expected)
+            || expected.as_slice() != [(owner.declaration, owner.declaration)]
+        {
+            return Err(R::QualifierUnstable);
+        }
+
+        let recorded_scope = scopes.is_only(row.enclosing.unwrap_or(ast.tu));
+        for (i, enclosing) in scopes.iter().enumerate() {
+            if !recorded_scope && (i == 0 || !original.rooted) {
+                check_original_namespace_found(ast, lookup, original, enclosing, kind, &expected)?;
+            }
+            if !rooted {
+                // The destination root is fresh. A pre-existing candidate
+                // at the first component can shadow it or join its lookup
+                // set through a using-directive.
+                let competing = lookup
+                    .lookup(original.start, enclosing, &[], false, DeclName::ident(path[0]), kind)
+                    .map_err(|_| R::NoEvidence)?
+                    .ok_or(R::QualifierUnstable)?;
+                if !competing.found.is_not_found() {
+                    return Err(R::QualifierUnstable);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn verify_return_type(
+        &self,
+        member: &MemberDeclarator<'_>,
+        mut owner: DeclId,
+        at: Loc,
+        name: DeclName,
+        expected: &[(DeclId, DeclId)],
+    ) -> Result<(), RequalReason> {
+        use RequalReason as R;
+        let session = self.session;
+        let ast = session.ast;
+        let lookup = session.original_lookup()?;
+        let kind = LookupKind::Ordinary;
+        let refusal = R::TrailingReturnLookup;
+        lookup.check_member_type_scope(at, member.member, name).map_err(|_| refusal)?;
+        let at_return = Self { at, ..*self };
+        while owner != ast.tu {
+            if at_return.has_using(owner, name, true) {
+                return Err(refusal);
+            }
+            let candidates = at_return.find(owner, name, kind).map_err(|_| refusal)?;
+            if !candidates.is_not_found() {
+                return (found_set(ast, lookup, kind, &candidates).as_deref() == Some(expected))
+                    .then_some(())
+                    .ok_or(refusal);
+            }
+            owner = namespace_parent(ast, owner, false).ok_or(refusal)?;
+        }
+        // No name on the renamed namespace's path hides the global type.
+        // A type visible only through an old using-directive is insufficient:
+        // its declaration might disappear from the nominated namespace.
+        if !matches!(expected, [(decl, _)] if namespace_parent(ast, *decl, false) == Some(ast.tu)) {
+            return Err(refusal);
+        }
+        let candidates = lookup
+            .lookup(at, ast.tu, &[], false, name, kind)
+            .map_err(|_| refusal)?
+            .ok_or(refusal)?;
+        (found_set(ast, lookup, kind, &candidates.found).as_deref() == Some(expected))
+            .then_some(())
+            .ok_or(refusal)
+    }
+
     fn find(
         &self,
         owner: DeclId,
@@ -255,7 +549,7 @@ impl OpeningLookup<'_, '_, '_> {
     ) -> Result<NsLookupResult, RequalReason> {
         use RequalReason as R;
         let ast = self.session.ast;
-        if self.has_using(owner, name) {
+        if self.has_using(owner, name, false) {
             return Err(R::NoEvidence);
         }
         let vis = ast.module_visibility();
@@ -278,7 +572,7 @@ impl OpeningLookup<'_, '_, '_> {
                 let decl = ast.decls.get(raw);
                 let carried = raw == self.definition
                     || namespace_parent(ast, raw, true).is_some_and(|ns| {
-                        ast.primary_context(ns) == owner && under_opening(ast, ns, &self.selected)
+                        ast.primary_context(ns) == owner && under_opening(ast, ns, self.selected)
                     });
                 if !carried {
                     kept = true;
@@ -317,17 +611,34 @@ impl OpeningLookup<'_, '_, '_> {
         Ok(ast.classify_ns_lookup(&filtered, kind))
     }
 
-    fn has_using(&self, owner: DeclId, name: DeclName) -> bool {
+    fn has_using(&self, owner: DeclId, name: DeclName, directives: bool) -> bool {
         let ast = self.session.ast;
         let mut contexts: Vec<_> = ast
             .redecls_of(owner)
-            .filter(|&opening| under_opening(ast, opening, &self.selected))
+            .filter(|&opening| under_opening(ast, opening, self.selected))
             .collect();
         while let Some(ctx) = contexts.pop() {
             for d in ast.members(ctx) {
                 let decl = ast.decls.get(d);
                 match decl.kind() {
                     DeclKind::Export | DeclKind::LinkageSpec => contexts.push(d),
+                    DeclKind::Namespace
+                        if directives
+                            && ast
+                                .decls
+                                .namespace(ast.primary_context(d))
+                                .is_some_and(NamespaceData::is_inline) =>
+                    {
+                        contexts.push(d);
+                    }
+                    DeclKind::UsingDirective
+                        if directives
+                            && (!decl.loc().is_valid()
+                                || is_before_in_tu(self.session.sm, decl.loc(), self.at)) =>
+                    {
+                        return true;
+                    }
+
                     DeclKind::Using | DeclKind::UsingEnum
                         if (decl.name() == name
                             || ast.using_shadows(d).any(|s| ast.decls.get(s).name() == name))

@@ -1213,6 +1213,9 @@ impl Sema<'_, '_> {
                         region_decl: (s.region_decl != s.template).then_some(s.region_decl),
                         delegations: &s.delegations,
                         not_reached: &not_reached,
+                        after_failure: &[],
+                        failure: None,
+                        diverged: false,
                         reach_short: &reach_short,
                     },
                 );

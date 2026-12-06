@@ -2047,6 +2047,16 @@ impl<'a, 'c> View<'a, 'c> {
         }) {
             return true;
         }
+        self.keeps_template_move_declaration(d, editable_members, |r| self.in_remove(r))
+    }
+
+    pub(super) fn keeps_template_move_declaration(
+        &self,
+        d: DeclId,
+        editable_members: bool,
+        carried: impl Fn(DeclId) -> bool,
+    ) -> bool {
+        let ast = self.ast;
         // A template's explicit specializations and partial
         // specializations are declarations of it too, and an explicit
         // instantiation names it where it is written (no declaration the
@@ -2065,7 +2075,7 @@ impl<'a, 'c> View<'a, 'c> {
         // list, not one made while matching it) the view keeps.
         let kept = |s: DeclId| {
             ast.redecls_of(s).any(|r| {
-                !self.in_remove(r)
+                !carried(r)
                     && ast.decls.lexical_ctx(r).is_some_and(|c| ast.members(c).any(|m| m == r))
             })
         };
@@ -2080,7 +2090,7 @@ impl<'a, 'c> View<'a, 'c> {
         }) || t.partials_of(template).iter().any(|&i| t.partial(i).is_some_and(|p| kept(p.partial)))
             || (ast.decls.get(template).kind() == DeclKind::ClassTemplate
                 && (self.member_explicit_left(template, editable_members)
-                    || self.guide_left(template)))
+                    || self.guide_left(template, &carried)))
     }
 
     /// True when a declaration of class template `template`'s members
@@ -2152,7 +2162,7 @@ impl<'a, 'c> View<'a, 'c> {
     /// declaration) written in its namespace is not removed
     /// ([temp.deduct.guide]/3: it must be declared in the template's
     /// scope, which the move leaves).
-    fn guide_left(&self, template: DeclId) -> bool {
+    fn guide_left(&self, template: DeclId, carried: &impl Fn(DeclId) -> bool) -> bool {
         let ast = self.ast;
         let Some(g) = ast.names.find_deduction_guide(template) else { return false };
         let written = |r: DeclId| {
@@ -2163,7 +2173,7 @@ impl<'a, 'c> View<'a, 'c> {
         ast.lookup
             .lookup_local(semantic_namespace(ast, template), g)
             .iter()
-            .any(|x| ast.redecls_of(x).any(|r| written(r) && !self.in_remove(r)))
+            .any(|x| ast.redecls_of(x).any(|r| written(r) && !carried(r)))
     }
 
     /// True when `x` is a tuple-like structured binding's holding
