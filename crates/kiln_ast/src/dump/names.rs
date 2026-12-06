@@ -92,6 +92,9 @@ pub struct AstNames<'a> {
     pub subst_names: Option<&'a crate::diag_names::SubstKeyNames>,
     /// Recursion guard for a signature that contains one of its own types.
     pub subst_function_frame: Option<&'a SubstFunctionFrame<'a>>,
+    /// Print template parameters inside a canonical expression profile
+    /// by position while keeping the spellings of other names.
+    pub positional_template_parms: bool,
     /// The function-name span recorder (spec/ast.md §24.3): with one,
     /// every declaration name and template argument list is written with
     /// in-band markers. Set only by the function-name funnel.
@@ -146,6 +149,7 @@ impl<'a> AstNames<'a> {
             subst_key_args: false,
             subst_names: None,
             subst_function_frame: None,
+            positional_template_parms: false,
             spans: None,
             plain_ast: false,
             exact_floats: false,
@@ -171,6 +175,7 @@ impl<'a> AstNames<'a> {
             subst_key_args: false,
             subst_names: None,
             subst_function_frame: None,
+            positional_template_parms: false,
             spans: None,
             plain_ast: false,
             exact_floats: false,
@@ -768,7 +773,7 @@ impl<'a> AstNames<'a> {
                 return;
             }
         }
-        if self.subst_key_args
+        if (self.subst_key_args || self.positional_template_parms)
             && let Some(p) = self.ast.template_parm(d)
         {
             let kind = match n.kind() {
