@@ -384,6 +384,7 @@ same state agree (`tests/pch_snapshot.rs` `identity_components`;
 | working directory | the current directory; not compared when the prefix does not depend on it (below) | relative paths: the header, `-I`, `__FILE__` |
 | language | the resolved standard (`LangStd`: C or C++, the standard, GNU or not; a C header's snapshot is refused by a C++ consumer and by another C standard) | `-std=`, `-ansi`, `-x`, the driver mode's default |
 | default argument key origins | `2` since WP-4651(c), present in C++ (`1` in WP-4651(a)/(b)) | the written parameter owns inherited default-argument substitution keys, including fully bound definition-time defaults (spec/ast.md §18.14.1) |
+| dependent alias coverage marks | `1` since WP-4658, present in C++ | bound rows of dependent alias expansions without a key carry the Alias mark (spec/ast.md §18.14.8) |
 | target | the triple and the resolved target features | `--target`, `-march`, `-mcpu`, `-m<feature>`, `-target-feature` |
 | include search path | the resolved search list (each directory with its characteristic: `-v`'s text does not tell `-I` from `-isystem`) and the `--embed-dir` list; equal text is the fast path, other text is compared by the prefix's lookups (below) | `-I`, `-iquote`, `-isystem`, `-idirafter`, `-cxx-isystem`, `--sysroot`, `-isysroot`, `--gcc-toolchain`, `--gcc-install-dir`, the GCC installation found, `-stdlib`, `--llvm-dir`, `-resource-dir`, `-nostdinc*` |
 | -D/-U list | `-D`/`-U` in order | the command-line macros |

@@ -8,6 +8,11 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4658)
+
+- Mark fixed bindings from dependent alias expansions when the expansion
+  has no substitution key.
+
 ### Fixed (WP-4651)
 
 - Reuse a default template argument's substitution key when later

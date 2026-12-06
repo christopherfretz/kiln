@@ -10511,6 +10511,11 @@ replace its `SpecMiss` with a keyed row for the same resolution or a miss
 on its `PartialMatch` key (§18.14.11). A lookup with an ordinary row
 owner retains its `SpecMiss` even if a substitution key counts it.
 
+With keys enabled, a bound row owned by a dependent alias expansion
+carries the `Alias` mark when the expansion has no key (WP-4658). A
+written name that already binds in the alias definition keeps its
+ordinary definition row.
+
 **WP-4255 and WP-4256** (both keep `specs()` identical with keys on and
 keys off):
 

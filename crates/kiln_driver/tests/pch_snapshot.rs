@@ -467,6 +467,21 @@ static_assert(alignof(typename [: saved :]) == 16);
         }
     }
 
+    /// WP-4658: a snapshot without the alias coverage policy can omit
+    /// marks for its definition-time bindings.
+    #[test]
+    fn old_dependent_alias_coverage_replays() {
+        let d = built("old-dependent-alias-coverage", &[]);
+        let path = d.join("h.pch");
+        let pch = std::fs::read(&path).unwrap();
+        let old = with_identity_component(&pch, "dependent alias coverage marks", None);
+        std::fs::write(&path, old).unwrap();
+        assert_eq!(
+            note(&ok(&d, &consume(&["-Xclang", "-fno-validate-pch"]))),
+            "not used: dependent alias coverage marks differ"
+        );
+    }
+
     /// WP-4107: a delayed member exception spec and a lambda declarator's
     /// exception spec share the corresponding body's numbering stream.
     #[test]

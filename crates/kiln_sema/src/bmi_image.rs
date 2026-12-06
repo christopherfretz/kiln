@@ -133,7 +133,8 @@ use locs::{FileRec, LocTable, SlocRec};
 /// Version 152 (WP-4548) carries explicitly defaulted declarator ends.
 /// Version 156 (WP-4651) keys inherited template defaults by their written parameter.
 /// Version 159 (WP-4651) records fully bound definition-time defaults.
-pub(crate) const IMAGE_VERSION: u32 = 159;
+/// Version 160 (WP-4658) requires marks for unkeyed dependent alias bindings.
+pub(crate) const IMAGE_VERSION: u32 = 160;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

@@ -1382,6 +1382,38 @@ fn default_template_arguments_and_one_candidate_calls() {
     });
 }
 
+/// [temp.alias]/2, WP-4658: a fixed binding in a dependent alias
+/// expansion retains evidence when no Alias key is committed.
+#[test]
+fn a_dependent_alias_marks_its_bound_row() {
+    use kiln_ast::written_refs::{SpecUnkeyedKind, SubstKind};
+
+    const SOURCE: &str =
+        include_str!("../../../tests/conformance/written_refs/alias-dependent-unkeyed.cpp");
+    let proof = format!("#define PROOF 1\n{SOURCE}");
+    for clang_compat in [19, 22] {
+        let opts = ParseOptions {
+            written_refs: true,
+            written_ref_keys: true,
+            verify_written_refs: true,
+            clang_compat,
+            ..ParseOptions::default()
+        };
+        for (source, errors) in [(SOURCE, 0), (&proof, 1)] {
+            with_ast_options(source, &opts, errors, |ast, sm| {
+                let refs = &ast.written_refs;
+                assert!(!refs.subst_keys().any(|(_, key)| key.kind == SubstKind::Alias));
+                let [(id, row)] = refs.specs().collect::<Vec<_>>()[..] else {
+                    panic!("expected the definition-time alias binding");
+                };
+                assert!(row.was_unkeyed(SpecUnkeyedKind::Alias), "{id:?}");
+                assert_eq!(sm.span_text(refs.get(row.entry).range), Some("type"));
+                assert!(row.entity.is_some());
+            });
+        }
+    }
+}
+
 /// §18.14.3: dependent default runs own settled lookups. A run with
 /// waiting lookups leaves its ordinary rows marked when it withholds.
 #[test]

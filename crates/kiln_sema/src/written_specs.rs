@@ -278,10 +278,9 @@ impl Sema<'_, '_> {
                 | FrameKind::BindingInit
                 | FrameKind::RequirementInstantiation => {}
                 FrameKind::AliasTemplate => {
-                    // A dependent alias expansion belongs to the enclosing
-                    // pattern. The key contract starts at concrete arguments.
-                    let concrete = self.templ.dependent_subst_frame != Some(i + 1);
-                    return Some(Rows(f.template, concrete.then_some(SpecUnkeyedKind::Alias)));
+                    // A dependent expansion can bind a name without
+                    // producing an Alias key (WP-4658).
+                    return Some(Rows(f.template, Some(SpecUnkeyedKind::Alias)));
                 }
                 FrameKind::DefaultTemplateArg => {
                     return Some(Rows(f.template, Some(SpecUnkeyedKind::DefaultArg)));
