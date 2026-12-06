@@ -1064,7 +1064,11 @@ pub(crate) fn prepare<R>(
         return None;
     }
     if args.verbose {
-        crate::print_version(&mut stderr.clone(), &tc, true);
+        crate::print_version(
+            &mut stderr.clone(),
+            &tc,
+            Some((args.predef.clang_compat, args.predef.clang_compat_source)),
+        );
     }
     let inputs = crate::existing_inputs(args, overlay, &drv);
     let refuse = |drv: &DiagEngine<'_>| {
