@@ -37,6 +37,12 @@ fn region_entry_needs_account(part: RegionPart, entry: &WrittenRef) -> bool {
         || (part == RegionPart::Constraint && entry.would_be_dependent())
 }
 
+fn add_unaccounted(key: &mut SubstKey, extra: u16) {
+    if let Some(count) = key.unaccounted() {
+        key.unaccounted = count.saturating_add(extra).min(SUBST_UNACCOUNTED_MAX);
+    }
+}
+
 impl WrittenRefs {
     /// True when substitution keys are recorded: the sub-switch is on and
     /// so is the table.
@@ -390,12 +396,15 @@ impl WrittenRefs {
 
     /// Mark this identity divergent, charging its account once.
     pub fn mark_subst_diverged(&mut self, id: SubstKeyId) {
-        let key = &mut self.subst.keys[id.index()];
-        if self.subst.key_diverged.insert(id)
-            && let Some(count) = key.unaccounted()
-        {
-            key.unaccounted = count.saturating_add(1).min(SUBST_UNACCOUNTED_MAX);
+        if self.subst.key_diverged.insert(id) {
+            add_unaccounted(&mut self.subst.keys[id.index()], 1);
         }
+    }
+
+    /// Charge previously linked attempt edges whose target could not be carried.
+    #[doc(hidden)]
+    pub fn note_subst_missing_delegations(&mut self, id: SubstKeyId, lost: u16) {
+        add_unaccounted(&mut self.subst.keys[id.index()], lost);
     }
 
     /// The suffix of [`Self::subst_not_reached`] skipped after a failure.
@@ -774,6 +783,7 @@ impl WrittenRefs {
             false
         };
         if (0..t.keys.len()).any(|i| key_gone(i, &t.keys[i], t)) {
+            let gone: Vec<_> = t.keys.iter().enumerate().map(|(i, k)| key_gone(i, k, t)).collect();
             let mut keys = Vec::with_capacity(t.keys.len());
             let mut rows = Vec::with_capacity(t.rows.len());
             let mut spans = Vec::with_capacity(t.root_spans.len());
@@ -792,7 +802,7 @@ impl WrittenRefs {
             let mut key_reach_short = Vec::new();
             for i in 0..t.keys.len() {
                 let k = &t.keys[i];
-                if key_gone(i, k, t) {
+                if gone[i] {
                     continue;
                 }
                 let old_id = SubstKeyId::from_index(i);
@@ -800,13 +810,30 @@ impl WrittenRefs {
                 let r = k.rows.0 as usize;
                 let start = rows.len() as u32;
                 rows.extend_from_slice(&t.rows[r..r + k.rows.1 as usize]);
-                keys.push(SubstKey { rows: (start, k.rows.1), ..*k });
+                let (dlo, dlen) = t.delegation_spans[i];
+                let edges = &t.delegations[dlo as usize..(dlo + dlen) as usize];
+                let lost = edges
+                    .iter()
+                    .filter(|d| {
+                        t.index.get(&d.identity()).is_some_and(|id| {
+                            let child = &t.keys[id.index()];
+                            gone[id.index()]
+                                && matches!(
+                                    child.outcome,
+                                    SubstOutcome::Failed | SubstOutcome::Rejected
+                                )
+                                && child.unaccounted().is_some()
+                        })
+                    })
+                    .count();
+                let mut kept = SubstKey { rows: (start, k.rows.1), ..*k };
+                add_unaccounted(&mut kept, u16::try_from(lost).unwrap_or(u16::MAX));
+                keys.push(kept);
                 let (lo, len) = t.root_spans[i];
                 spans.push((slots.len() as u32, len));
                 slots.extend_from_slice(&t.root_slots[lo as usize..(lo + len) as usize]);
-                let (dlo, dlen) = t.delegation_spans[i];
                 dspans.push((delegs.len() as u32, dlen));
-                delegs.extend_from_slice(&t.delegations[dlo as usize..(dlo + dlen) as usize]);
+                delegs.extend_from_slice(edges);
                 if let Some(&rd) = t.key_region_decl.get(&old_id) {
                     key_region_decl.insert(new_id, rd);
                 }
@@ -1681,6 +1708,64 @@ mod tests {
         ] {
             assert!(out.lines().any(|line| line == sample), "missing {sample:?}\n{out}");
         }
+    }
+
+    #[test]
+    fn rollback_retains_and_charges_a_lost_attempt_edge() {
+        let mut t = table(true);
+        let candidate = DeclId::new(3);
+        let caller = DeclId::new(2);
+        let mark = t.mark(5);
+        let failed_entry = dep_entry(&mut t);
+        let edge = SubstDelegation {
+            kind: SubstKind::Alias,
+            template: candidate,
+            args: args(1),
+            extra: 0,
+        };
+        let already_missing = SubstDelegation { args: args(2), ..edge };
+        t.commit_subst_with_account(
+            edge.kind,
+            SubstOutcome::Failed,
+            edge.template,
+            edge.args,
+            edge.extra,
+            &[],
+            &[],
+            SubstAccountCommit {
+                unaccounted: 0,
+                failure: Some(SubstFail {
+                    entry: Some(failed_entry),
+                    child: SubstFail::NO_CHILD,
+                    reason: crate::written_refs::FailReason::MISMATCH,
+                }),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        t.commit_subst_with_account(
+            SubstKind::DefaultArg,
+            SubstOutcome::Substituted,
+            caller,
+            args(1),
+            1,
+            &[],
+            &[],
+            SubstAccountCommit {
+                unaccounted: 1,
+                delegations: &[edge, already_missing],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+        t.truncate(mark);
+        let kept = t.subst_key_of(SubstKind::DefaultArg, caller, args(1), 1).unwrap();
+        assert_eq!(t.subst_delegation_key(edge), None);
+        assert_eq!(t.subst_delegations(kept), &[edge, already_missing]);
+        assert_eq!(t.subst_key(kept).unaccounted(), Some(2));
+        t.truncate(mark);
+        assert_eq!(t.subst_key(kept).unaccounted(), Some(2));
     }
 
     /// spec/ast.md §18.14.1, §18.14.2: a key is 24 bytes and a keyed row is
