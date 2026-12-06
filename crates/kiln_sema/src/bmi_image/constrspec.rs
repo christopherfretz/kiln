@@ -11,10 +11,10 @@
 //!   the unit made satisfied them ([temp.names]/8), so checking nothing
 //!   finds the same specialization (what replay's check cached is not
 //!   part of the program);
-//! - a constrained partial specialization's are read by matching: the
-//!   image records the unit's selection for a specialization the unit
-//!   completed (WP-1358, [`super::psel`]), and the importer deduces the
-//!   arguments of that partial specialization only;
+//! - a partial specialization's constraints are read by matching.
+//!   The image records the selected partial and its deduced arguments
+//!   for a specialization the unit completed (WP-1358, WP-4650,
+//!   [`super::psel`]); the importer uses that result;
 //! - a member's (a trailing requires-clause, a member template's head) are
 //!   copied into the class's instantiated members when the importer
 //!   completes the class; a specialization the unit completed would be
@@ -24,11 +24,10 @@
 
 use kiln_ast::DeclId;
 use kiln_ast::decl::DeclKind;
-use kiln_ast::templates::SpecInfo;
 
 use kiln_ast::decl::DefinitionBits;
 
-use super::{Image, NONE, Payload, Writer};
+use super::{Image, Payload, Writer};
 use crate::Sema;
 
 /// The census reason of a completed specialization of a class template
@@ -62,38 +61,6 @@ impl Writer<'_, '_, '_> {
             self.constrained_template_overloads(from)
         };
         if why { Some(MEMBER) } else { None }
-    }
-
-    /// The selection to record for specialization `si` (complete when
-    /// `complete`, [`super::psel`]): its partial specialization's record,
-    /// or [`NONE`] for the primary template, when its template has a
-    /// constrained partial specialization; `None` otherwise. `spec_rec`
-    /// refused it before when its partial specialization is not carried.
-    pub(super) fn partial_sel_of(&self, si: &SpecInfo, complete: bool) -> Option<u32> {
-        if !complete || !self.constrained_partials(si.template) {
-            return None;
-        }
-        if si.from_args.is_none() {
-            return Some(NONE);
-        }
-        self.recs.get(&self.s.ast.first(si.from)).copied()
-    }
-
-    /// Whether class template `t` has a partial specialization with
-    /// constraints ([temp.spec.partial.match]/2).
-    pub(super) fn constrained_partials(&self, t: DeclId) -> bool {
-        let ast = &self.s.ast;
-        let tt = &ast.templates;
-        tt.partials_of(ast.first(t)).iter().any(|&k| {
-            tt.partial(k).is_some_and(|p| {
-                let pl = tt.param_list(p.params);
-                pl.requires.is_some()
-                    || ast
-                        .lists
-                        .iter::<DeclId>(pl.params)
-                        .any(|q| ast.template_parm(q).is_some_and(|x| x.constraint.is_some()))
-            })
-        })
     }
 
     /// Whether class pattern `p` has a constrained member the importer

@@ -477,6 +477,52 @@ static_assert(alignof(typename [: saved :]) == 16);
         }
     }
 
+    /// WP-4637: old C++ snapshots can omit a member-template default's origin
+    /// even when the schema and the producer record match.
+    #[test]
+    fn old_member_template_default_origins_replay() {
+        let d = scratch("old-member-template-default-origins");
+        std::fs::write(
+            d.join("h.h"),
+            "template<class T> struct S { template<class U, class = U> void f(U) {} };\n\
+             extern template struct S<int>;\n",
+        )
+        .unwrap();
+        std::fs::write(d.join("t.cpp"), "").unwrap();
+        let producer =
+            ["-std=c++20", "-isystem", "sys", "-v", "-x", "c++-header", "h.h", "-o", "h.pch"];
+        assert_eq!(note(&ok(&d, &producer)), "written");
+        let path = d.join("h.pch");
+        let pch = std::fs::read(&path).unwrap();
+        let old = with_identity_component(&pch, "member template default origins", None);
+        for flags in [&[][..], &["-Xclang", "-fno-validate-pch"][..]] {
+            let args = consume(flags);
+            std::fs::write(&path, &pch).unwrap();
+            assert_eq!(note(&ok(&d, &args)), USED);
+            std::fs::write(&path, &old).unwrap();
+            let replay = ok(&d, &args);
+            assert_eq!(note(&replay), "not used: member template default origins differ");
+            assert!(replay.stderr.contains("[-Wpch-snapshot-unused]"), "{}", replay.stderr);
+        }
+    }
+
+    /// WP-4651: an old snapshot can carry a key for each redeclaration's
+    /// copy of one default, even with the same layout.
+    #[test]
+    fn old_default_argument_key_origins_replay() {
+        let d = built("old-default-argument-key-origins", &[]);
+        let path = d.join("h.pch");
+        let pch = std::fs::read(&path).unwrap();
+        let old = with_identity_component(&pch, "default argument key origins", None);
+        for flags in [&[][..], &["-Xclang", "-fno-validate-pch"][..]] {
+            let args = consume(flags);
+            std::fs::write(&path, &pch).unwrap();
+            assert_eq!(note(&ok(&d, &args)), USED);
+            std::fs::write(&path, &old).unwrap();
+            assert_eq!(note(&ok(&d, &args)), "not used: default argument key origins differ",);
+        }
+    }
+
     /// WP-4107: a delayed member exception spec and a lambda declarator's
     /// exception spec share the corresponding body's numbering stream.
     #[test]

@@ -2124,6 +2124,75 @@ static_assert(PA<S1>::v == 1);\n";
     });
 }
 
+/// [temp.param]/12 and [temp.arg.general]/9: an inherited default
+/// has the same key as its written default, including function delegations.
+#[test]
+fn inherited_default_keys_name_the_parameter_that_wrote_the_default() {
+    use kiln_ast::decl::DeclKind;
+    use kiln_ast::written_refs::{SpecUnkeyedKind, SubstKind};
+
+    let source =
+        include_str!("../../../tests/conformance/written_refs/default-argument-redeclarations.cpp");
+    for compat in [19, 22] {
+        with_keys_in_compat(source, compat, |ast, _| {
+            let refs = &ast.written_refs;
+            let mut counts = std::collections::BTreeMap::new();
+            for (_, key) in refs.subst_keys().filter(|(_, k)| k.kind == SubstKind::DefaultArg) {
+                let param = key.parameter().expect("default parameter");
+                assert!(ast.templates.defaults.get(param).is_some(), "{key:?}");
+                assert_eq!(key.unaccounted(), Some(0), "{key:?}");
+                let name = ast.decls.get(key.template).name().as_ident().expect("template name");
+                *counts.entry(name.as_str(ast.symbols())).or_insert(0) += 1;
+            }
+            assert_eq!(
+                counts,
+                [
+                    ("Box", 4),
+                    ("Impl", 1),
+                    ("Late", 1),
+                    ("Member", 1),
+                    ("Select", 1),
+                    ("variable", 1),
+                ]
+                .into()
+            );
+
+            for (_, row) in
+                refs.specs().filter(|(_, row)| row.was_unkeyed(SpecUnkeyedKind::DefaultArg))
+            {
+                let kind = ast.decls.get(row.spec).kind();
+                assert!(
+                    !matches!(
+                        kind,
+                        DeclKind::ClassTemplate
+                            | DeclKind::VarTemplate
+                            | DeclKind::TypeAliasTemplate
+                    ),
+                    "{row:?}"
+                );
+            }
+
+            // Function deduction can keep the default under the ordinary
+            // specialization. Both callers still bind that same entity.
+            let calls: Vec<_> = refs
+                .subst_keys()
+                .filter(|(_, key)| key.kind == SubstKind::Satisfaction)
+                .filter_map(|(id, key)| {
+                    let name = ast.decls.get(key.template).name().as_ident()?;
+                    if !matches!(name.as_str(ast.symbols()), "FunctionBefore" | "FunctionAfter") {
+                        return None;
+                    }
+                    assert_eq!(key.unaccounted(), Some(0));
+                    let [row] = refs.subst_rows(id) else { panic!("expected one call binding") };
+                    Some(ast.first(row.entity.expect("function specialization")))
+                })
+                .collect();
+            let [before, after] = calls.as_slice() else { panic!("expected both calls") };
+            assert_eq!(before, after);
+        });
+    }
+}
+
 /// Parses `src` with the table and the substitution keys on (the source
 /// compiles) and hands the AST and the source manager to `check`.
 fn with_keys(src: &str, check: impl FnOnce(&kiln_ast::Ast, &SourceManager)) {

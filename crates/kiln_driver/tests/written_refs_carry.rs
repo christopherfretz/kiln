@@ -59,6 +59,84 @@ fn kiln(dir: &Path, args: &[&str]) -> Out {
     }
 }
 
+/// The public key spellings stay distinct across libstdc++'s written
+/// forward declaration and definition of `basic_string` ([temp.param]/12).
+#[cfg(target_os = "linux")]
+#[test]
+fn libstdcxx_basic_string_has_unique_substitution_keys() {
+    use kiln_ast::decl::DeclKind;
+    use kiln_ast::written_refs::SpecUnkeyedKind;
+
+    let d = scratch("basic-string-default-keys");
+    std::fs::write(
+        d.join("t.cpp"),
+        "#include <bits/stringfwd.h>\n\
+         using Before = std::basic_string<char>;\n\
+         #include <string>\n\
+         using After = std::basic_string<char>;\n\
+         static_assert(__is_same(Before, After));\n",
+    )
+    .unwrap();
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let o = kiln(
+            &d,
+            &[
+                "-std=c++17",
+                "-stdlib=libstdc++",
+                compat,
+                "-fsyntax-only",
+                "-fkiln-written-ref-keys",
+                "-fkiln-dump-written-refs",
+                "t.cpp",
+            ],
+        );
+        assert_eq!(o.code, 0, "{}", o.stderr);
+        let mut keys = HashSet::new();
+        for (key, _) in o
+            .stdout
+            .lines()
+            .filter_map(|line| line.strip_prefix("keys  key=")?.split_once(" rows="))
+        {
+            assert!(keys.insert(key), "duplicate substitution key {key}");
+        }
+        assert!(keys.iter().any(|key| key.starts_with("default:std::basic_string@")));
+
+        let mut args = ["-std=c++17", "-stdlib=libstdc++", compat, "-fsyntax-only"]
+            .map(str::to_owned)
+            .to_vec();
+        args.push(d.join("t.cpp").to_string_lossy().into_owned());
+        let mut options = FrontEndOptions::default();
+        options.written_refs = true;
+        options.written_ref_keys = true;
+        let report = run_front_end("kiln++", &args, options, |fe| {
+            for (_, row) in fe.ast.written_refs.specs() {
+                if !row.was_unkeyed(SpecUnkeyedKind::DefaultArg) {
+                    continue;
+                }
+                let owner = fe.ast.decls.get(row.spec);
+                let name = owner.name().as_ident().map(|n| n.as_str(fe.ast.symbols()));
+                // These class defaults are substituted while their prior
+                // arguments are still dependent (libstdc++ type_traits).
+                match (owner.kind(), name) {
+                    (DeclKind::ClassTemplate, Some("__select" | "__is_invocable_impl")) => {}
+                    (
+                        DeclKind::ClassTemplate
+                        | DeclKind::VarTemplate
+                        | DeclKind::TypeAliasTemplate,
+                        _,
+                    ) => {
+                        panic!("unexpected unkeyed default for {name:?}");
+                    }
+                    _ => {}
+                }
+            }
+        })
+        .unwrap();
+        assert_eq!(report.errors, 0, "{:?}", report.first_error);
+        assert!(report.value.is_some());
+    }
+}
+
 /// The `-std=` and `args:` flags of a corpus file's directives. A `-I`
 /// directory is relative to the repository root, as for the harness.
 fn flags(src: &str) -> Vec<String> {
@@ -5113,5 +5191,86 @@ fn dependent_type_member_pattern_in_module() {
             "{}",
             imported.stdout,
         );
+    }
+}
+
+/// WP-4637: the origin edge in the semantic declaration of an instantiated
+/// member-template default is independent of written-reference recording.
+#[test]
+fn member_template_default_origin_is_independent_of_recording() {
+    use kiln_ast::decl::DeclKind;
+    use kiln_ast::types::ArgView;
+    use kiln_ast::{DeclId, QualType};
+
+    let dir = scratch("member-template-default-origin");
+    let path = dir.join("m.cpp");
+    std::fs::write(
+        &path,
+        "template<class T> struct S { template<class U, class = U> void f(U) {} };\n\
+         extern template struct S<int>;\n",
+    )
+    .unwrap();
+
+    for compat in [19, 22] {
+        let observe = |record| {
+            let mut args = vec![
+                "-fsyntax-only".to_owned(),
+                "-std=c++20".to_owned(),
+                "-fkiln-decl-extents".to_owned(),
+                format!("-fclang-compat={compat}"),
+                path.to_str().unwrap().to_owned(),
+            ];
+            if record {
+                args.push("-fkiln-written-refs".to_owned());
+            }
+            let r = run_front_end("kiln++", &args, FrontEndOptions::default(), |fe| {
+                let ast = fe.ast;
+                assert_eq!(ast.written_refs.is_on(), record);
+                assert!(!ast.written_refs.subst_keys_on());
+                let templates: Vec<_> = ast
+                    .decls
+                    .ids()
+                    .filter(|&d| {
+                        let n = ast.decls.get(d);
+                        n.kind() == DeclKind::FunctionTemplate
+                            && n.name().as_ident().is_some_and(|s| ast.symbols().as_str(s) == "f")
+                    })
+                    .collect();
+                assert_eq!(templates.len(), 2);
+                let member = templates
+                    .iter()
+                    .copied()
+                    .find(|&d| {
+                        ast.decls.get(d).ctx().is_some_and(|c| {
+                            ast.spec_info(c).is_some_and(|(_, s)| {
+                                matches!(
+                                    ast.types.args(s.args),
+                                    [arg] if matches!(arg.view(), ArgView::Type(t) if t == QualType::INT)
+                                )
+                            })
+                        })
+                    })
+                    .expect("the member template of S<int>");
+                let pattern = templates.into_iter().find(|&d| d != member).unwrap();
+                let default_param = |t| {
+                    let info = ast.template_info(t).unwrap();
+                    let list = ast.templates.param_list(info.params);
+                    ast.lists.iter::<DeclId>(list.params).nth(1).unwrap()
+                };
+                let param = default_param(member);
+                (
+                    *ast.decls.get(member),
+                    *ast.templates.defaults.get(param).unwrap(),
+                    ast.instantiated_from(param),
+                    default_param(pattern),
+                )
+            })
+            .unwrap();
+            assert_eq!(r.errors, 0, "{:?}", r.first_error);
+            r.value.unwrap()
+        };
+        let plain = observe(false);
+        assert_eq!(plain, observe(true), "S<int>::f under compat {compat}");
+        assert_eq!(plain.2, Some(plain.3), "origin of S<int>::f's defaulted parameter");
     }
 }

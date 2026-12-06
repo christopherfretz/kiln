@@ -1,0 +1,279 @@
+//! WP-4637: recording written references must preserve declaration facts.
+#![forbid(unsafe_code)]
+
+mod scratch;
+
+use std::collections::{BTreeMap, HashMap};
+use std::path::Path;
+
+use kiln_ast::Ast;
+use kiln_ast::dump::AstNames;
+use kiln_ast::ids::{ArgListId, DeclId, ExprId, TemplateParamListId};
+use kiln_ast::types::{PrintOptions, TemplateArg, TypeNames, print_type, write_template_arg};
+use kiln_driver::front_end::{FrontEnd, FrontEndOptions, run_front_end};
+use kiln_source::{Loc, SourceManager};
+
+const TEMPLATES: &str = r"
+template<class T> struct Defaults { template<class U> struct Box {}; };
+template<class T> struct S {
+  template<class U, class = U, int N = sizeof(T),
+           template<class> class Box = Defaults<T>::template Box>
+  void f(U) {}
+  template<class U, class V = T> struct Inner { V value; };
+  template<class U> friend U reveal(S, U x) { return x; }
+  int member() const { return sizeof(T); }
+};
+template<class T> struct S<T*> { int member() const { return sizeof(T); } };
+template<class T> using Alias = S<T>;
+extern template struct S<int>;
+template struct S<long>;
+template struct S<int*>;
+static_assert(sizeof(S<long>::Inner<char>) == sizeof(long));
+int use(Alias<int>& s) { s.f(3); return reveal(s, s.member()); }
+";
+
+const STD_HEADERS: &str = r"
+#include <vector>
+#include <map>
+#include <ranges>
+#include <functional>
+";
+
+type Position = Option<(String, u32)>;
+
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+struct Site {
+    spelling: Position,
+    expansion: Position,
+}
+
+/// Names include the scope and, for functions, the signature. Add the
+/// written location and own specialization arguments to distinguish redecls
+/// and instances. Multiplicity is retained where these still coincide.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+struct DeclKey {
+    kind: String,
+    name: String,
+    location: Site,
+    specialization_args: Option<Vec<String>>,
+}
+
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+struct SpecializationFacts {
+    kind: String,
+    template: DeclKey,
+    from: DeclKey,
+    args: Vec<String>,
+    from_args: Option<Vec<String>>,
+    print_args: Vec<String>,
+    point_of_instantiation: Site,
+    defaulted: u64,
+}
+
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+struct DeclFacts {
+    flags: u8,
+    context: Option<DeclKey>,
+    instantiated_from: Option<DeclKey>,
+    ty: Option<(String, String)>,
+    template_default: Option<String>,
+    template_parm: Option<String>,
+    template_info: Option<String>,
+    spec_info: Option<SpecializationFacts>,
+    member_spec_info: Option<String>,
+}
+
+type DeclDigest = BTreeMap<DeclKey, Vec<DeclFacts>>;
+
+fn position(sm: &SourceManager, loc: Loc) -> Position {
+    sm.offset_of(loc).map(|(file, offset)| (sm.file_name(file).to_owned(), offset))
+}
+
+fn site(sm: &SourceManager, loc: Loc) -> Site {
+    Site {
+        spelling: position(sm, sm.spelling_loc(loc)),
+        expansion: position(sm, sm.expansion_loc(loc)),
+    }
+}
+
+fn template_arg(ast: &Ast, names: &AstNames<'_>, arg: TemplateArg) -> String {
+    let mut text = format!("{:?} ", arg.kind());
+    write_template_arg(&ast.types, names, arg, &mut text);
+    text
+}
+
+fn arguments(ast: &Ast, names: &AstNames<'_>, args: ArgListId) -> Vec<String> {
+    ast.types.args(args).iter().map(|&arg| template_arg(ast, names, arg)).collect()
+}
+
+fn expression(names: &AstNames<'_>, expr: ExprId) -> String {
+    let mut text = String::new();
+    names.write_expr(expr, &mut text);
+    text
+}
+
+fn decl_digest(fe: &FrontEnd<'_, '_>) -> DeclDigest {
+    let ast = fe.ast;
+    let sm = fe.sm;
+    let names = AstNames::for_keys(ast, sm);
+    let keys: HashMap<_, _> = ast
+        .decls
+        .ids()
+        .map(|d| {
+            let node = ast.decls.get(d);
+            let args = ast
+                .spec_info(d)
+                .map(|(_, spec)| spec.args)
+                .or_else(|| ast.partial_spec_info(d).map(|(_, partial)| partial.canonical));
+            let key = DeclKey {
+                kind: format!("{:?}", node.kind()),
+                name: names.decl_key(d),
+                location: site(sm, node.loc()),
+                specialization_args: args.map(|args| arguments(ast, &names, args)),
+            };
+            (d, key)
+        })
+        .collect();
+    let params = |id: TemplateParamListId| {
+        let p = ast.templates.param_list(id);
+        let params: Vec<_> = ast.lists.iter::<DeclId>(p.params).map(|d| &keys[&d]).collect();
+        (p.depth, params, p.requires.map(|expr| expression(&names, expr)))
+    };
+    let mut digest = DeclDigest::new();
+    for d in ast.decls.ids() {
+        let node = ast.decls.get(d);
+        let facts = DeclFacts {
+            flags: node.flags().bits(),
+            context: node.ctx().map(|id| keys[&id].clone()),
+            instantiated_from: ast.instantiated_from(d).map(|id| keys[&id].clone()),
+            ty: node.ty().map(|ty| {
+                (names.type_key(ty), print_type(&ast.types, &names, ty, PrintOptions::SUGARED))
+            }),
+            template_default: ast.templates.defaults.get(d).map(|&arg| template_arg(ast, &names, arg)),
+            template_parm: ast.template_parm(d).map(|p| {
+                let constraint = p.constraint.map(|expr| expression(&names, expr));
+                let nested = p.params.map(params);
+                format!(
+                    "depth={} index={} pack={} typename={} kind={:?} constraint={constraint:?} parameters={nested:?}",
+                    p.depth, p.index, p.pack, p.typename_kw, p.ttp_kind,
+                )
+            }),
+            template_info: ast.template_info(d).map(|t| {
+                let pattern = t.pattern.map(|id| &keys[&id]);
+                let constraint = t.constraint.map(|expr| expression(&names, expr));
+                format!("pattern={pattern:?} parameters={:?} constraint={constraint:?}", params(t.params))
+            }),
+            spec_info: ast.spec_info(d).map(|(_, s)| SpecializationFacts {
+                kind: format!("{:?}", s.kind),
+                template: keys[&s.template].clone(),
+                from: keys[&s.from].clone(),
+                args: arguments(ast, &names, s.args),
+                from_args: s.from_args.map(|args| arguments(ast, &names, args)),
+                print_args: arguments(ast, &names, s.print_args),
+                point_of_instantiation: site(sm, s.point_of_instantiation),
+                defaulted: s.defaulted,
+            }),
+            member_spec_info: ast.member_spec_info(d).map(|(_, s)| {
+                let poi = site(sm, s.point_of_instantiation);
+                format!("kind={:?} from={:?} poi={poi:?}", s.kind, keys[&s.instantiated_from])
+            }),
+        };
+        digest.entry(keys[&d].clone()).or_default().push(facts);
+    }
+    for rows in digest.values_mut() {
+        rows.sort_unstable();
+    }
+    digest
+}
+
+/// WP-4646. In libstdc++ 14, partial matching completes this allocator at
+/// `bits/alloc_traits.h:75:43` with recording off. With recording on or
+/// keys enabled, the written qualifier makes it use `70:27`. Compare every
+/// other fact of the same declaration, including the rest of `SpecInfo`.
+fn matches_libstdcxx_allocator_poi(
+    key: &DeclKey,
+    plain: &[DeclFacts],
+    recorded: &[DeclFacts],
+) -> bool {
+    if key.kind != "CXXRecord"
+        || key.name != "std::allocator"
+        || key
+            .specialization_args
+            .as_ref()
+            .is_none_or(|args| args.as_slice() != ["Type std::pair<const int, int>"])
+        || !key.location.spelling.as_ref().is_some_and(|(file, offset)| {
+            *offset == 4329 && file.ends_with("/include/c++/14/bits/allocator.h")
+        })
+    {
+        return false;
+    }
+    let ([plain], [recorded]) = (plain, recorded) else { return false };
+    let (Some(a), Some(b)) = (&plain.spec_info, &recorded.spec_info) else { return false };
+    if a.kind != "ImplicitInstantiation" {
+        return false;
+    }
+    let (before, after) = (&a.point_of_instantiation, &b.point_of_instantiation);
+    let (Some((file, 2526)), Some((recorded_file, 2359))) = (&before.expansion, &after.expansion)
+    else {
+        return false;
+    };
+    if file != recorded_file
+        || !file.ends_with("/include/c++/14/bits/alloc_traits.h")
+        || before.spelling != before.expansion
+        || after.spelling != after.expansion
+    {
+        return false;
+    }
+    let mut expected = plain.clone();
+    expected.spec_info.as_mut().unwrap().point_of_instantiation = after.clone();
+    &expected == recorded
+}
+
+fn observe(path: &Path, compat: u32, mode: &str) -> DeclDigest {
+    let mut args = vec![
+        "-fsyntax-only".to_owned(),
+        "-std=c++20".to_owned(),
+        "-stdlib=libstdc++".to_owned(),
+        "-fkiln-decl-extents".to_owned(),
+        format!("-fclang-compat={compat}"),
+        path.to_str().unwrap().to_owned(),
+    ];
+    if !mode.is_empty() {
+        args.push(mode.to_owned());
+    }
+    let report = run_front_end("kiln++", &args, FrontEndOptions::default(), |fe| {
+        assert_eq!(fe.ast.written_refs.is_on(), !mode.is_empty());
+        assert_eq!(fe.ast.written_refs.subst_keys_on(), mode == "-fkiln-written-ref-keys");
+        decl_digest(fe)
+    })
+    .unwrap();
+    assert_eq!(report.errors, 0, "{args:?}: {:?}", report.first_error);
+    report.value.unwrap()
+}
+
+#[test]
+fn declaration_digest_is_independent_of_written_reference_recording() {
+    let dir = scratch::scratch("decl-digest");
+    for (file, source) in [("templates.cpp", TEMPLATES), ("std-headers.cpp", STD_HEADERS)] {
+        let path = dir.join(file);
+        std::fs::write(&path, source).unwrap();
+        for compat in [19, 22] {
+            let baseline = observe(&path, compat, "");
+            for mode in ["-fkiln-written-refs", "-fkiln-written-ref-keys"] {
+                let observed = observe(&path, compat, mode);
+                for (key, expected) in &baseline {
+                    let actual = observed.get(key);
+                    if file == "std-headers.cpp"
+                        && actual.is_some_and(|actual| {
+                            matches_libstdcxx_allocator_poi(key, expected, actual)
+                        })
+                    {
+                        continue;
+                    }
+                    assert_eq!(actual, Some(expected), "{file} compat {compat} {mode}: {key:?}");
+                }
+                assert_eq!(baseline.len(), observed.len(), "{file} compat {compat} {mode}");
+            }
+        }
+    }
+}
