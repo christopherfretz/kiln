@@ -104,7 +104,9 @@ impl<'s> DiagNames<'s> {
                 let written = self.sources.and_then(|sm| {
                     let loc = ast.decls.get(r).loc();
                     let p = sm.line_col(sm.spelling_loc(loc))?;
-                    Some((sm.file_name(p.file), p.line, p.col))
+                    let file = sm.file_name(p.file);
+                    let base = file.rsplit(['/', '\\']).next().unwrap_or(file);
+                    Some((base, p.line, p.col))
                 });
                 (!def, written)
             })
