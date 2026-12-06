@@ -8,6 +8,14 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Added (WP-4645)
+
+- Check a namespace definition's qualifier in place when selected
+  lexical openings change to a fresh outer namespace name. Qualified
+  operator and literal-operator declarators use typed lookup, and the
+  exact spelling check supports conversion declarations whose class and
+  conversion-type-id are preserved.
+
 ### Fixed (WP-4512)
 
 - Require full declarator-id evidence for namespace qualifier edits

@@ -2702,9 +2702,18 @@ such as using-declarators and explicit-specialization targets. Both take
 a target namespace `NsRef` and return the named components to write,
 with a leading `::` when `rooted` is true. A zero-component replacement
 with the translation unit as target and `rooted == false` tests the
-existing spelling. The terminal identifier and any components beyond
+existing spelling. The terminal name and any components beyond
 `replaced` are retained. The target path is the named namespace chain
 from the translation unit, with aliases resolved.
+
+For a qualified operator or literal-operator declarator-id, lookup uses
+the recorded typed name and compares the full candidate set. The edit
+retains every token of the operator-function-id. For a conversion
+redeclaration, the query can replace only the namespace components before
+the class. It proves that the retained class name still denotes the same
+class and keeps its member lookup and conversion-type-id. A conversion
+with an edited namespace view gives `NoEvidence` because the view may
+change lookup inside the retained type-id (WP-4645).
 
 For a class-head name, request an unrooted spelling so the query checks
 that spelling in its written context. Clang 19 and 22 accept
@@ -2724,6 +2733,37 @@ gives `NoEvidence`. At the same offset in kept text, the paste precedes
 the qualifier edit. If both are insertions, supply one edit containing
 the pasted text followed by the qualifier.
 
+`respell_out_of_line_in_place(&session, terminal, openings, new_root)`
+checks a qualified ordinary function or variable definition when a
+caller renames selected lexical openings at their original positions
+(WP-4645). Use a session with the empty counterfactual and pass the
+`Redecl` terminal row. Each selected `NamespaceDef` ID designates the
+outermost namespace opening that contains it, including the first
+component of a nested-namespace-definition. The caller replaces the
+name of that outermost opening with the fresh root name. The query
+returns the revised path, which the caller writes with a leading `::`
+in place of the definition's qualifier.
+
+The query reads each declaration at its original translation-unit
+position. A prior ordinary declaration in a selected opening must own
+the definition, and the complete set found by the proposed spelling
+must match the original set. A redeclaration of a carried candidate
+left in an unselected opening, a missing earlier overload or a
+destination root already present in the unit gives
+`QualifierUnstable`. The query refuses inline lookup contributions
+and using-declarations whose contributed set it cannot prove. The
+original lookup can reach the definition's namespace through a
+using-directive.
+
+Only the selected opening name tokens and the written declarator-id
+need editable file text. Directives and macro expansions in an opening's
+body, including an unrelated reopening, do not invoke the cut-and-paste
+rules. The query uses the unit's declaration identities and types to
+certify the definition's declarator-id. Check references in the signature
+and body and uses elsewhere separately, including argument-dependent
+lookup from retained associated namespaces and uses through the old
+namespace path.
+
 The query checks preprocessing at the real edit offset in the unique
 live file instance. A component to be written that is an active macro
 gives `QualifierIsMacro(component)`. A written name inside an invocation
@@ -2733,7 +2773,7 @@ splice gives `TriviaInExtent`. Ordinary whitespace is allowed. Adding or
 removing a leading `::` gives `QualifierGlues` when the preceding token
 could attach to the new spelling or merge with its first token. The
 boundary check uses preprocessing tokens, skipping comments.
-The trivia check includes the terminal identifier when lookup is for a
+The trivia check includes the whole terminal name when lookup is for a
 prefix row.
 The query requires exact-site evidence and can give `NoEvidence`. It
 does not compare macro state across possible paste positions.
