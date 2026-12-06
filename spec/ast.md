@@ -10524,37 +10524,44 @@ a cache. (A buffer holds one key's rows in recording order.) The order
 
 #### 18.14.5 Rollback, carriage and gaps
 
-**Rollback.** `WrittenRefs::truncate` drops every key with a row of a
-dropped entry, whole, and compacts the rows; the other keys keep their
-order and are found again by identity. Expanded nodes of dropped entries
-go. A dropped key's root goes with it (its span and slots; the slots of
-the keys kept are compacted). No key is committed inside a tentative
-parse that is then rolled back past its template (debug-asserted).
+**Rollback.** `WrittenRefs::truncate` drops a whole key if rollback
+drops the key's region or the region of its template, or an entry in
+its rows, failure point, not-reached list or reach-short list. The remaining
+keys keep their order and are found again by identity. Their rows,
+root spans and slots, and account data are compacted. Expanded nodes
+of dropped entries also go. An edge to a removed attempt stays in
+its caller and charges one if it was previously accounted (§18.14.12).
+No key is committed inside a tentative parse that is then rolled back
+past its template (debug-asserted).
 
 **PCH snapshot.** The section (§18.10.1) carries `keys_on` (whether the
 producer recorded keys), the keys and rows as they are, the roots (one
 span per key and the slots; whole arenas are carried, so a root's nodes
-are there) and the expanded nodes (sorted); the identity index is
-rebuilt. A restore checks, each an `Invalid` error: the keys' runs tile
-the rows in order (an empty run starts where the next one does), no
-identity twice, `Unsatisfied` only on a `Satisfaction` key, every row's
-entry in range and `DEPENDENT`, every set in range, every expanded node
-a pattern node, one root span per key, the spans contiguous in key order
-and ending at the slot count, a known slot tag, `Args` slots followed by
-`Type` or `NotReached` slots on a `PartialMatch` key, and the typed ids
-against the restored arenas (a `DefaultArg`'s parameter a declaration,
-a `PartialMatch`'s deduced list
-0 or an argument list, the other kinds' `extra` 0, a slot's argument
-list, expression or type in range and its unused payload 0). There is
-no "keys without roots" state: a key is carried with its rows and its
-root, or not at all. A consumer without keys drops what was carried;
+are there), account and attempt fields, and the expanded nodes
+(sorted). The identity index is rebuilt. An invalid restore includes
+key runs that fail to tile the rows in order, a repeated identity, an
+outcome incompatible with its kind (§18.14 and §18.14.12), a row with
+an out-of-range or non-`DEPENDENT` entry, an out-of-range set or an
+expanded node outside the pattern. Each key needs one root span.
+Those spans must tile the slots in key order, and every slot tag must
+be known. A `PartialMatch` root has `Args` slots followed by `Type`
+or `NotReached` slots, with `Failed` also allowed on a failed match.
+A `Deduction` root is empty and its key has a numeric account.
+Typed ids are checked against the restored arenas. `extra` is a
+parameter declaration for `DefaultArg`, zero or a deduced argument
+list for `PartialMatch`, the encoded step, count and index for
+`Deduction`, and zero for the other kinds. A slot's argument list,
+expression or type must be in range and its unused payload zero.
+The failure point and after-failure suffix are checked as in §18.14.12.
+A key is carried as a whole, including its rows and root.
+A consumer without keys drops what was carried;
 a consumer with keys continues the prefix's keys (their ids kept, the
 main file's appended). WP-4246 advances the snapshot format so a prefix
 with earlier partial match roots is replayed with the NTTP type slots.
 
 **Module images.** The `refs` section (spec/modules.md §11.11) carries
 `keys_on`, the keys (kind, outcome, template record, arguments,
-parameter record or deduced list, root slots) and their rows, under the
+`extra`, root slots, account and attempt fields) and their rows, under the
 rules of `specs`, and the counts of the keys it left out. A key is
 carried with its rows and its root, or not at all: one whose template,
 parameter, arguments, a row's entry, entity, set or using-directive, or
@@ -11082,8 +11089,10 @@ A caller delegation uses the target identity. `subst_delegation_key`
 resolves it to a committed key, and an unlinked edge remains incomplete.
 `subst_diverged` denotes conflicting evidence for an identity and adds
 one to a numeric account when first set. A comparison covers the whole
-key record, including outcome. Downstream tools treat a divergent record
-or an incomplete failed attempt as insufficient evidence.
+key record, including outcome. Sound comparison requires keys of every
+outcome together with the specialization rows in `specs()`. Downstream
+tools fail closed if a record diverged or if a failed attempt's account
+is not exactly zero.
 
 Snapshots and native images carry these fields with the rest of the
 key. Restores validate the outcome and kind, the presence of a failure

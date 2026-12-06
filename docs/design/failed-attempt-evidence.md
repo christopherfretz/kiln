@@ -1,8 +1,8 @@
 # WP-4670: comparable evidence for failed deductions and partial matches
 
-Design review. Base: main `8b85e949b` (PCH `FORMAT_VERSION` 262, `IMAGE_VERSION` 156; PR #1354 was
-still open and not in this base). The two-world probes referenced as `p/*.cpp` are in
-`docs/design/failed-attempt-evidence-probes/` on this branch. Plain vs `-DPROOF`; run with
+Design review. The review base was main `8b85e949b` (PCH `FORMAT_VERSION` 262,
+`IMAGE_VERSION` 156, before PR #1354). Probe identifiers refer to the review
+sources. Use the probes with and without `-DPROOF` and run with
 `kiln++ -std=c++20 -fclang-compat=19|22 -fsyntax-only [-DPROOF] -fkiln-written-ref-keys -fkiln-dump-written-refs`.
 
 ## 0. Verdict
@@ -318,10 +318,9 @@ rows appear.
 needed for the other use of the table: the index of which substitutions looked at a
 given declaration (`subst_rows_naming`), and for a readable difference when records
 differ. An incomplete account on a failed key therefore means "the index may be short
-here", not "the outcome may be wrong". I still recommend that downstream treats
-`unaccounted > 0` on a failed key as it does on any key (fail closed), because that is
-the brief's rule and it costs little: the residual is small (§5.4). The asymmetry is
-stated here so the rule can be relaxed later by a decision, not rediscovered.
+here", not "the outcome may be wrong". The downstream rule still fails
+closed when a failed key's account is not exactly zero (§8). The residual
+is small (§5.4).
 
 ### 3.2 What the argument depends on
 
@@ -615,9 +614,8 @@ Not a miss and not recorded, as today: an attempt that reached no lookup (§3.2 
 
 ## 7. Open points (resolved below)
 
-1. **The downstream rule for `unaccounted > 0` on a failed key.** I recommend fail
-   closed (§3.1). Relaxing it is sound for outcome equality and is a decision for you
-   and downstream.
+1. **The downstream rule for an account that is not exactly zero on a failed key.**
+   The recommendation is to fail closed (§3.1).
 2. **`found` on an unresolved row** (§2.2 item 3) is optional. It helps the index and
    may conflict with a restore validation; PR 2's implementer should check before
    relying on it.
@@ -632,7 +630,8 @@ Not a miss and not recorded, as today: an attempt that reached no lookup (§3.2 
 
 ## 8. Decisions
 
-1. Downstream fails closed on a failed key with `unaccounted > 0` (the recommendation in §3.1 is adopted).
+1. Downstream fails closed on a failed key whose account is not exactly zero,
+   including an absent account.
 2. `found` on an unresolved row: optional; PR 2 checks it against restore validation before relying on it.
 3. #1354 lands first. PR 1 takes its policy-component convention and the next free numbers, and a dependent
    failed `DefaultArg` is withheld under #1354's rule like a dependent completed one.
