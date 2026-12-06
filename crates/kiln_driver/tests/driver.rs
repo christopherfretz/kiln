@@ -169,6 +169,45 @@ fn clang_compat_inferred_from_program_name_symlink() {
     assert_eq!(o.code, 0);
     assert!(!o.stdout.contains("Clang compat:"), "{}", o.stdout);
 
+    // `-MJ` preserves the program-name-inferred `-fclang-compat=19` so replays
+    // against the recorded kiln binary keep compat 19, without duplicating an
+    // explicit flag or adding one for the default.
+    let src = d.join("a.cpp");
+    std::fs::write(&src, "int x = __clang_major__;\n").unwrap();
+    let frag_inferred = d.join("inferred.json");
+    let (code, _, stderr) = run_stdin(
+        &link,
+        &["-fsyntax-only", "-MJ", frag_inferred.to_str().unwrap(), src.to_str().unwrap()],
+        "",
+    );
+    assert_eq!((code, stderr.as_str()), (0, ""));
+    let text = std::fs::read_to_string(&frag_inferred).unwrap();
+    assert!(text.contains("\"--driver-mode=g++\", \"-fclang-compat=19\""), "{text}");
+
+    let frag_explicit = d.join("explicit.json");
+    let (code, _, stderr) = run_stdin(
+        &link,
+        &[
+            "-fsyntax-only",
+            "-fclang-compat=22",
+            "-MJ",
+            frag_explicit.to_str().unwrap(),
+            src.to_str().unwrap(),
+        ],
+        "",
+    );
+    assert_eq!((code, stderr.as_str()), (0, ""));
+    let text = std::fs::read_to_string(&frag_explicit).unwrap();
+    assert!(!text.contains("\"-fclang-compat=19\""), "{text}");
+    assert_eq!(text.matches("\"-fclang-compat=").count(), 1, "{text}");
+
+    let frag_default = d.join("default.json");
+    let o =
+        kiln(&["-fsyntax-only", "-MJ", frag_default.to_str().unwrap(), src.to_str().unwrap()], "");
+    assert_eq!((o.code, o.stderr.as_str()), (0, ""));
+    let text = std::fs::read_to_string(&frag_default).unwrap();
+    assert!(!text.contains("-fclang-compat="), "{text}");
+
     std::fs::remove_dir_all(&d).unwrap();
 }
 
