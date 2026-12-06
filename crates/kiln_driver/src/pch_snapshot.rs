@@ -330,7 +330,8 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// Version 260 (WP-4560) records whether a friend binding awaits instantiation.
 /// Version 261 (WP-4546) adds the transient deduced argument type checks.
 /// Version 262 (WP-4562) adds the transient deduced array-bound checks.
-pub(crate) const FORMAT_VERSION: u32 = 262;
+/// Version 263 (WP-4670) carries failed substitution evidence.
+pub(crate) const FORMAT_VERSION: u32 = 263;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
