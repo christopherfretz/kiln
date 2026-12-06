@@ -3137,6 +3137,9 @@ unit tests/conformance/written_refs/attr-thread-safety.cpp c85c22a0f920d4cc CXXC
 unit tests/conformance/written_refs/base-specifiers.cpp 279e26dc813ff00c CXXConstructExpr=2/2
 unit tests/conformance/written_refs/concept-ids.cpp c8442d37d3e888d0 CXXThisExpr=2/2
 unit tests/conformance/written_refs/concepts-decl.cpp c435b4733ec2a433 CXXFoldExpr=1/1 ConceptSpecializationExpr=4/5
+unit tests/conformance/written_refs/constraint-accepted-dependent-values.cpp 43c11355cbfc1f92
+unit tests/conformance/written_refs/constraint-subobject-paths-proof.cpp a9d99a04c4447925 CXXThisExpr=1/1
+unit tests/conformance/written_refs/constraint-subobject-paths.cpp d1ee6a4b2e763e2a CXXThisExpr=1/1
 unit tests/conformance/written_refs/current-instantiation-member-forms.cpp 28b5d8002deff172 CXXConstructExpr=6/6 ImplicitValueInitExpr=5/5
 unit tests/conformance/written_refs/decl-dependent.cpp 70c55d137df7bce8 CXXConstructExpr=1/1
 unit tests/conformance/written_refs/decl-macros.cpp 3751b6d4a5e67db8 CompoundStmt=1/1 ConceptSpecializationExpr=1/1 DeclRefExpr=1/1 ImplicitCastExpr=2/2 ReturnStmt=1/1

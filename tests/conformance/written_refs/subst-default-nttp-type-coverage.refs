@@ -148,8 +148,9 @@ keys  key=sat:KSDf@37:27<n::A> root[0]=SDf<A>::v == sizeof(int)
 keys  key=sat:KSDf@37:27<n::A> unaccounted-misses=1
 keys  key=sat:KSize@35:27<n::A> rows=2 unaccounted=0 foreign=2
 keys  key=sat:KSize@35:27<n::A> root[0]=CSize<n::A>
-keys  key=sat:KVD@38:27<n::A> rows=3 unaccounted=0 foreign=2
+keys  key=sat:KVD@38:27<n::A> rows=3 unaccounted=1 foreign=2
 keys  key=sat:KVD@38:27<n::A> root[0]=vd<n::A> == sizeof(int)
+keys  key=sat:KVD@38:27<n::A> unaccounted-misses=1
 keys  key=sat:RCDf@40:27<n::A> rows=2 unaccounted=0 foreign=2
 keys  key=sat:RCDf@40:27<n::A> root[0]=requires { }
 keys  key=sat:RSDf@41:27<n::A> rows=4 unaccounted=1 foreign=2

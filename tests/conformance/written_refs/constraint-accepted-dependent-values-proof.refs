@@ -9,7 +9,7 @@ constraint-accepted-dependent-values.h:6:27-6:29  template  'Bv' -> Bv@constrain
 constraint-accepted-dependent-values.h:7:28-7:29  type  'T' -> T@constraint-accepted-dependent-values.h:7:16 in=P@constraint-accepted-dependent-values.h:7:26
 constraint-accepted-dependent-values.h:7:37-7:38  type  'T' -> T@constraint-accepted-dependent-values.h:7:16 in=P@constraint-accepted-dependent-values.h:7:26
 constraint-accepted-dependent-values.h:7:34-7:36  nns  'Tr' -> Tr@constraint-accepted-dependent-values.h:3:26 in=P@constraint-accepted-dependent-values.h:7:26
-constraint-accepted-dependent-values.h:7:41-7:46  expr  'value' -> (dependent) q=constraint-accepted-dependent-values.h:7:34 in=P@constraint-accepted-dependent-values.h:7:26
+constraint-accepted-dependent-values.h:7:41-7:46  expr  'value' -> (dependent) q=constraint-accepted-dependent-values.h:7:34 in=P@constraint-accepted-dependent-values.h:7:26 dep-lookup=type-member
 constraint-accepted-dependent-values.h:7:41-7:46  expr  'value' -> Tr<N::X>::value@constraint-accepted-dependent-values.h:3:53 key=partial:P@constraint-accepted-dependent-values.h:7:26<N::X, Bv<true>>
 constraint-accepted-dependent-values.h:7:31-7:33  template  'Bv' -> Bv@constraint-accepted-dependent-values.h:5:25 in=P@constraint-accepted-dependent-values.h:7:26
 constraint-accepted-dependent-values.h:7:26-7:27  spec-target  'P' -> P@constraint-accepted-dependent-values.h:6:44 in=P@constraint-accepted-dependent-values.h:7:26
@@ -18,10 +18,10 @@ constraint-accepted-dependent-values.h:10:26-10:28  spec-target  'en' -> en@cons
 constraint-accepted-dependent-values.h:10:53-10:54  type  'R' -> R@constraint-accepted-dependent-values.h:10:16 in=en::type@constraint-accepted-dependent-values.h:10:46
 constraint-accepted-dependent-values.h:11:42-11:43  type  'T' -> T@constraint-accepted-dependent-values.h:11:16 in=f@constraint-accepted-dependent-values.h:11:64
 constraint-accepted-dependent-values.h:11:39-11:41  nns  'Tr' -> Tr@constraint-accepted-dependent-values.h:3:26 in=f@constraint-accepted-dependent-values.h:11:64
-constraint-accepted-dependent-values.h:11:46-11:51  expr  'value' -> (dependent) q=constraint-accepted-dependent-values.h:11:39 in=f@constraint-accepted-dependent-values.h:11:64
+constraint-accepted-dependent-values.h:11:46-11:51  expr  'value' -> (dependent) q=constraint-accepted-dependent-values.h:11:39 in=f@constraint-accepted-dependent-values.h:11:64 dep-lookup=type-member
 constraint-accepted-dependent-values.h:11:46-11:51  expr  'value' -> Tr<N::X>::value@constraint-accepted-dependent-values.h:3:53 spec=f<N::X, void>@constraint-accepted-dependent-values.h:11:64
 constraint-accepted-dependent-values.h:11:36-11:38  nns  'en' -> en@constraint-accepted-dependent-values.h:9:41 in=f@constraint-accepted-dependent-values.h:11:64
-constraint-accepted-dependent-values.h:11:54-11:58  type  'type' -> (dependent) q=constraint-accepted-dependent-values.h:11:36 in=f@constraint-accepted-dependent-values.h:11:64
+constraint-accepted-dependent-values.h:11:54-11:58  type  'type' -> (dependent) q=constraint-accepted-dependent-values.h:11:36 in=f@constraint-accepted-dependent-values.h:11:64 dep-lookup=type-member
 constraint-accepted-dependent-values.h:11:54-11:58  type  'type' -> en<true>::type@constraint-accepted-dependent-values.h:10:46 spec=f<N::X, void>@constraint-accepted-dependent-values.h:11:64
 constraint-accepted-dependent-values.h:11:66-11:67  type  'T' -> T@constraint-accepted-dependent-values.h:11:16 in=(anonymous)@constraint-accepted-dependent-values.h:11:67
 constraint-accepted-dependent-values.h:12:58-12:59  type  'T' -> T@constraint-accepted-dependent-values.h:12:16 in=probe@constraint-accepted-dependent-values.h:12:34
@@ -31,13 +31,13 @@ constraint-accepted-dependent-values.h:13:39-13:44  expr  'probe' -> (dependent)
 constraint-accepted-dependent-values.h:13:39-13:44  expr  'probe' def=probe@constraint-accepted-dependent-values.h:12:34
 constraint-accepted-dependent-values.h:13:39-13:44  expr  'probe' -> probe<N::X>@constraint-accepted-dependent-values.h:12:34 found=probe@constraint-accepted-dependent-values.h:12:34 spec=g<N::X, void>@constraint-accepted-dependent-values.h:13:62 adl-ns= routes=ord(::->probe@constraint-accepted-dependent-values.h:12:34)
 constraint-accepted-dependent-values.h:13:36-13:38  nns  'en' -> en@constraint-accepted-dependent-values.h:9:41 in=g@constraint-accepted-dependent-values.h:13:62
-constraint-accepted-dependent-values.h:13:52-13:56  type  'type' -> (dependent) q=constraint-accepted-dependent-values.h:13:36 in=g@constraint-accepted-dependent-values.h:13:62
+constraint-accepted-dependent-values.h:13:52-13:56  type  'type' -> (dependent) q=constraint-accepted-dependent-values.h:13:36 in=g@constraint-accepted-dependent-values.h:13:62 dep-lookup=type-member
 constraint-accepted-dependent-values.h:13:52-13:56  type  'type' -> en<true>::type@constraint-accepted-dependent-values.h:10:46 spec=g<N::X, void>@constraint-accepted-dependent-values.h:13:62
 constraint-accepted-dependent-values.h:13:64-13:65  type  'T' -> T@constraint-accepted-dependent-values.h:13:16 in=(anonymous)@constraint-accepted-dependent-values.h:13:65
 constraint-accepted-dependent-values.h:16:24-16:25  type  'X' -> N::X@constraint-accepted-dependent-values.h:1:22 in=(anonymous)@constraint-accepted-dependent-values.h:16:25
 constraint-accepted-dependent-values.h:26:39-26:40  type  'U' -> U@constraint-accepted-dependent-values.h:26:16 in=Partial@constraint-accepted-dependent-values.h:26:27
 constraint-accepted-dependent-values.h:26:37-26:38  nns  'P' -> P@constraint-accepted-dependent-values.h:6:44 in=Partial@constraint-accepted-dependent-values.h:26:27
-constraint-accepted-dependent-values.h:26:43-26:48  expr  'value' -> (dependent) q=constraint-accepted-dependent-values.h:26:37 in=Partial@constraint-accepted-dependent-values.h:26:27
+constraint-accepted-dependent-values.h:26:43-26:48  expr  'value' -> (dependent) q=constraint-accepted-dependent-values.h:26:37 in=Partial@constraint-accepted-dependent-values.h:26:27 dep-lookup=type-member
 constraint-accepted-dependent-values.h:26:43-26:48  expr  'value' -> P<N::X>::value@constraint-accepted-dependent-values.h:7:73 spec=Partial@constraint-accepted-dependent-values.h:26:27
 constraint-accepted-dependent-values.h:26:43-26:48  expr  'value' -> P<N::X>::value@constraint-accepted-dependent-values.h:7:73 key=sat:Partial@constraint-accepted-dependent-values.h:26:27<N::X>
 constraint-accepted-dependent-values.h:27:53-27:54  type  'U' -> U@constraint-accepted-dependent-values.h:27:16 in=DeducedDefault@constraint-accepted-dependent-values.h:27:27
@@ -61,7 +61,7 @@ constraint-accepted-dependent-values.h:29:54-29:55  expr  'f' -> f<N::X, void>@c
 constraint-accepted-dependent-values.h:29:65-29:66  expr  'u' -> u@constraint-accepted-dependent-values.h:29:49 in=Explicit@constraint-accepted-dependent-values.h:29:27
 constraint-accepted-dependent-values.h:31:33-31:34  type  'T' -> T@constraint-accepted-dependent-values.h:31:16 in=Direct@constraint-accepted-dependent-values.h:31:52
 constraint-accepted-dependent-values.h:31:30-31:32  nns  'Tr' -> Tr@constraint-accepted-dependent-values.h:3:26 in=Direct@constraint-accepted-dependent-values.h:31:52
-constraint-accepted-dependent-values.h:31:37-31:42  expr  'value' -> (dependent) q=constraint-accepted-dependent-values.h:31:30 in=Direct@constraint-accepted-dependent-values.h:31:52
+constraint-accepted-dependent-values.h:31:37-31:42  expr  'value' -> (dependent) q=constraint-accepted-dependent-values.h:31:30 in=Direct@constraint-accepted-dependent-values.h:31:52 dep-lookup=type-member
 constraint-accepted-dependent-values.h:31:37-31:42  expr  'value' -> Tr<N::X>::value@constraint-accepted-dependent-values.h:3:53 spec=Direct@constraint-accepted-dependent-values.h:31:52
 constraint-accepted-dependent-values.h:31:37-31:42  expr  'value' -> Tr<N::X>::value@constraint-accepted-dependent-values.h:3:53 key=default:Direct@constraint-accepted-dependent-values.h:31:52<N::X>#1
 constraint-accepted-dependent-values.h:31:27-31:29  template  'Bv' -> Bv@constraint-accepted-dependent-values.h:5:25 in=Direct@constraint-accepted-dependent-values.h:31:52
@@ -76,7 +76,7 @@ constraint-accepted-dependent-values.h:35:35-35:37  template  'Bv' -> Bv@constra
 constraint-accepted-dependent-values.h:35:26-35:31  spec-target  'Fixed' -> Fixed@constraint-accepted-dependent-values.h:34:44 in=Fixed@constraint-accepted-dependent-values.h:35:26
 constraint-accepted-dependent-values.h:36:42-36:43  type  'T' -> T@constraint-accepted-dependent-values.h:36:16 in=Stable@constraint-accepted-dependent-values.h:36:27
 constraint-accepted-dependent-values.h:36:36-36:41  nns  'Fixed' -> Fixed@constraint-accepted-dependent-values.h:34:44 in=Stable@constraint-accepted-dependent-values.h:36:27
-constraint-accepted-dependent-values.h:36:46-36:51  expr  'value' -> (dependent) q=constraint-accepted-dependent-values.h:36:36 in=Stable@constraint-accepted-dependent-values.h:36:27
+constraint-accepted-dependent-values.h:36:46-36:51  expr  'value' -> (dependent) q=constraint-accepted-dependent-values.h:36:36 in=Stable@constraint-accepted-dependent-values.h:36:27 dep-lookup=type-member
 constraint-accepted-dependent-values.h:36:46-36:51  expr  'value' -> Fixed<N::X>::value@constraint-accepted-dependent-values.h:35:69 spec=Stable@constraint-accepted-dependent-values.h:36:27
 constraint-accepted-dependent-values.h:36:46-36:51  expr  'value' -> Fixed<N::X>::value@constraint-accepted-dependent-values.h:35:69 key=sat:Stable@constraint-accepted-dependent-values.h:36:27<N::X>
 constraint-accepted-dependent-values.h:39:23-39:24  nns  'N' -> N@constraint-accepted-dependent-values.h:1:11 in=static_assert@constraint-accepted-dependent-values.h:39:1 routes=ord(::->N@constraint-accepted-dependent-values.h:16:11)
@@ -101,7 +101,7 @@ constraint-accepted-dependent-values.h:48:29-48:31  template  'Bv' -> Bv@constra
 constraint-accepted-dependent-values.h:49:35-49:36  type  'T' -> T@constraint-accepted-dependent-values.h:49:18 in=Owner::Member@constraint-accepted-dependent-values.h:49:28
 constraint-accepted-dependent-values.h:49:44-49:45  type  'T' -> T@constraint-accepted-dependent-values.h:49:18 in=Owner::Member@constraint-accepted-dependent-values.h:49:28
 constraint-accepted-dependent-values.h:49:41-49:43  nns  'Tr' -> Tr@constraint-accepted-dependent-values.h:3:26 in=Owner::Member@constraint-accepted-dependent-values.h:49:28
-constraint-accepted-dependent-values.h:49:48-49:53  expr  'value' -> (dependent) q=constraint-accepted-dependent-values.h:49:41 in=Owner::Member@constraint-accepted-dependent-values.h:49:28
+constraint-accepted-dependent-values.h:49:48-49:53  expr  'value' -> (dependent) q=constraint-accepted-dependent-values.h:49:41 in=Owner::Member@constraint-accepted-dependent-values.h:49:28 dep-lookup=type-member
 constraint-accepted-dependent-values.h:49:48-49:53  expr  'value' -> Tr<N::X>::value@constraint-accepted-dependent-values.h:3:53 key=partial:Owner<int>::Member@constraint-accepted-dependent-values.h:49:28<N::X, Bv<true>>
 constraint-accepted-dependent-values.h:49:38-49:40  template  'Bv' -> Bv@constraint-accepted-dependent-values.h:5:25 in=Owner::Member@constraint-accepted-dependent-values.h:49:28
 constraint-accepted-dependent-values.h:49:28-49:34  spec-target  'Member' -> Owner::Member@constraint-accepted-dependent-values.h:48:46 in=Owner::Member@constraint-accepted-dependent-values.h:49:28
@@ -113,7 +113,7 @@ constraint-accepted-dependent-values.h:53:27-53:29  template  'Bv' -> Bv@constra
 constraint-accepted-dependent-values.h:54:37-54:38  type  'T' -> T@constraint-accepted-dependent-values.h:54:16 in=TypeSource@constraint-accepted-dependent-values.h:54:26
 constraint-accepted-dependent-values.h:54:46-54:47  type  'T' -> T@constraint-accepted-dependent-values.h:54:16 in=TypeSource@constraint-accepted-dependent-values.h:54:26
 constraint-accepted-dependent-values.h:54:43-54:45  nns  'Tr' -> Tr@constraint-accepted-dependent-values.h:3:26 in=TypeSource@constraint-accepted-dependent-values.h:54:26
-constraint-accepted-dependent-values.h:54:50-54:55  expr  'value' -> (dependent) q=constraint-accepted-dependent-values.h:54:43 in=TypeSource@constraint-accepted-dependent-values.h:54:26
+constraint-accepted-dependent-values.h:54:50-54:55  expr  'value' -> (dependent) q=constraint-accepted-dependent-values.h:54:43 in=TypeSource@constraint-accepted-dependent-values.h:54:26 dep-lookup=type-member
 constraint-accepted-dependent-values.h:54:50-54:55  expr  'value' -> Tr<N::X>::value@constraint-accepted-dependent-values.h:3:53 key=partial:TypeSource@constraint-accepted-dependent-values.h:54:26<N::X, Bv<true>>
 constraint-accepted-dependent-values.h:54:40-54:42  template  'Bv' -> Bv@constraint-accepted-dependent-values.h:5:25 in=TypeSource@constraint-accepted-dependent-values.h:54:26
 constraint-accepted-dependent-values.h:54:26-54:36  spec-target  'TypeSource' -> TypeSource@constraint-accepted-dependent-values.h:53:44 in=TypeSource@constraint-accepted-dependent-values.h:54:26
@@ -121,27 +121,27 @@ constraint-accepted-dependent-values.h:55:27-55:29  template  'Bv' -> Bv@constra
 constraint-accepted-dependent-values.h:56:38-56:39  type  'T' -> T@constraint-accepted-dependent-values.h:56:16 in=ValueSource@constraint-accepted-dependent-values.h:56:26
 constraint-accepted-dependent-values.h:56:47-56:48  type  'T' -> T@constraint-accepted-dependent-values.h:56:16 in=ValueSource@constraint-accepted-dependent-values.h:56:26
 constraint-accepted-dependent-values.h:56:44-56:46  nns  'Tr' -> Tr@constraint-accepted-dependent-values.h:3:26 in=ValueSource@constraint-accepted-dependent-values.h:56:26
-constraint-accepted-dependent-values.h:56:51-56:56  expr  'value' -> (dependent) q=constraint-accepted-dependent-values.h:56:44 in=ValueSource@constraint-accepted-dependent-values.h:56:26
+constraint-accepted-dependent-values.h:56:51-56:56  expr  'value' -> (dependent) q=constraint-accepted-dependent-values.h:56:44 in=ValueSource@constraint-accepted-dependent-values.h:56:26 dep-lookup=type-member
 constraint-accepted-dependent-values.h:56:51-56:56  expr  'value' -> Tr<N::X>::value@constraint-accepted-dependent-values.h:3:53 key=partial:ValueSource@constraint-accepted-dependent-values.h:56:26<N::X, Bv<true>>
 constraint-accepted-dependent-values.h:56:41-56:43  template  'Bv' -> Bv@constraint-accepted-dependent-values.h:5:25 in=ValueSource@constraint-accepted-dependent-values.h:56:26
 constraint-accepted-dependent-values.h:56:26-56:37  spec-target  'ValueSource' -> ValueSource@constraint-accepted-dependent-values.h:55:44 in=ValueSource@constraint-accepted-dependent-values.h:56:26
 constraint-accepted-dependent-values.h:57:47-57:48  type  'T' -> T@constraint-accepted-dependent-values.h:57:16 in=from_type@constraint-accepted-dependent-values.h:57:61
 constraint-accepted-dependent-values.h:57:36-57:46  nns  'TypeSource' -> TypeSource@constraint-accepted-dependent-values.h:53:44 in=from_type@constraint-accepted-dependent-values.h:57:61
-constraint-accepted-dependent-values.h:57:51-57:55  type  'type' -> (dependent) q=constraint-accepted-dependent-values.h:57:36 in=from_type@constraint-accepted-dependent-values.h:57:61
+constraint-accepted-dependent-values.h:57:51-57:55  type  'type' -> (dependent) q=constraint-accepted-dependent-values.h:57:36 in=from_type@constraint-accepted-dependent-values.h:57:61 dep-lookup=type-member
 constraint-accepted-dependent-values.h:57:51-57:55  type  'type' -> TypeSource<N::X>::type@constraint-accepted-dependent-values.h:54:66 spec=from_type<N::X, void>@constraint-accepted-dependent-values.h:57:61
 constraint-accepted-dependent-values.h:57:71-57:72  type  'T' -> T@constraint-accepted-dependent-values.h:57:16 in=(anonymous)@constraint-accepted-dependent-values.h:57:72
 constraint-accepted-dependent-values.h:58:51-58:52  type  'T' -> T@constraint-accepted-dependent-values.h:58:16 in=from_value@constraint-accepted-dependent-values.h:58:73
 constraint-accepted-dependent-values.h:58:39-58:50  nns  'ValueSource' -> ValueSource@constraint-accepted-dependent-values.h:55:44 in=from_value@constraint-accepted-dependent-values.h:58:73
-constraint-accepted-dependent-values.h:58:55-58:60  expr  'value' -> (dependent) q=constraint-accepted-dependent-values.h:58:39 in=from_value@constraint-accepted-dependent-values.h:58:73
+constraint-accepted-dependent-values.h:58:55-58:60  expr  'value' -> (dependent) q=constraint-accepted-dependent-values.h:58:39 in=from_value@constraint-accepted-dependent-values.h:58:73 dep-lookup=type-member
 constraint-accepted-dependent-values.h:58:55-58:60  expr  'value' -> ValueSource<N::X>::value@constraint-accepted-dependent-values.h:56:83 spec=from_value<N::X, void>@constraint-accepted-dependent-values.h:58:73
 constraint-accepted-dependent-values.h:58:36-58:38  nns  'en' -> en@constraint-accepted-dependent-values.h:9:41 in=from_value@constraint-accepted-dependent-values.h:58:73
-constraint-accepted-dependent-values.h:58:63-58:67  type  'type' -> (dependent) q=constraint-accepted-dependent-values.h:58:36 in=from_value@constraint-accepted-dependent-values.h:58:73
+constraint-accepted-dependent-values.h:58:63-58:67  type  'type' -> (dependent) q=constraint-accepted-dependent-values.h:58:36 in=from_value@constraint-accepted-dependent-values.h:58:73 dep-lookup=type-member
 constraint-accepted-dependent-values.h:58:63-58:67  type  'type' -> en<true>::type@constraint-accepted-dependent-values.h:10:46 spec=from_value<N::X, void>@constraint-accepted-dependent-values.h:58:73
 constraint-accepted-dependent-values.h:58:84-58:85  type  'T' -> T@constraint-accepted-dependent-values.h:58:16 in=(anonymous)@constraint-accepted-dependent-values.h:58:85
 constraint-accepted-dependent-values.h:69:43-69:48  nns  'Owner' -> Owner@constraint-accepted-dependent-values.h:47:26 in=MemberPartial@constraint-accepted-dependent-values.h:69:27
 constraint-accepted-dependent-values.h:69:71-69:72  type  'U' -> U@constraint-accepted-dependent-values.h:69:16 in=MemberPartial@constraint-accepted-dependent-values.h:69:27
 constraint-accepted-dependent-values.h:69:64-69:70  nns  'Member' -> Owner<int>::Member@constraint-accepted-dependent-values.h:48:46 q=constraint-accepted-dependent-values.h:69:43 in=MemberPartial@constraint-accepted-dependent-values.h:69:27
-constraint-accepted-dependent-values.h:69:75-69:80  expr  'value' -> (dependent) q=constraint-accepted-dependent-values.h:69:64 in=MemberPartial@constraint-accepted-dependent-values.h:69:27
+constraint-accepted-dependent-values.h:69:75-69:80  expr  'value' -> (dependent) q=constraint-accepted-dependent-values.h:69:64 in=MemberPartial@constraint-accepted-dependent-values.h:69:27 dep-lookup=type-member
 constraint-accepted-dependent-values.h:69:75-69:80  expr  'value' -> Owner<int>::Member<N::X>::value@constraint-accepted-dependent-values.h:49:80 spec=MemberPartial@constraint-accepted-dependent-values.h:69:27
 constraint-accepted-dependent-values.h:69:75-69:80  expr  'value' -> Owner<int>::Member<N::X>::value@constraint-accepted-dependent-values.h:49:80 key=sat:MemberPartial@constraint-accepted-dependent-values.h:69:27<N::X>
 constraint-accepted-dependent-values.h:70:54-70:55  type  'U' -> U@constraint-accepted-dependent-values.h:70:16 in=TypeFromPartial@constraint-accepted-dependent-values.h:70:27
@@ -159,7 +159,7 @@ constraint-accepted-dependent-values.h:71:73-71:74  expr  'u' -> u@constraint-ac
 constraint-accepted-dependent-values.h:72:42-72:47  nns  'Owner' -> Owner@constraint-accepted-dependent-values.h:47:26 in=StableMember@constraint-accepted-dependent-values.h:72:27
 constraint-accepted-dependent-values.h:72:75-72:76  type  'U' -> U@constraint-accepted-dependent-values.h:72:16 in=StableMember@constraint-accepted-dependent-values.h:72:27
 constraint-accepted-dependent-values.h:72:63-72:74  nns  'FixedMember' -> Owner<int>::FixedMember@constraint-accepted-dependent-values.h:50:46 q=constraint-accepted-dependent-values.h:72:42 in=StableMember@constraint-accepted-dependent-values.h:72:27
-constraint-accepted-dependent-values.h:72:79-72:84  expr  'value' -> (dependent) q=constraint-accepted-dependent-values.h:72:63 in=StableMember@constraint-accepted-dependent-values.h:72:27
+constraint-accepted-dependent-values.h:72:79-72:84  expr  'value' -> (dependent) q=constraint-accepted-dependent-values.h:72:63 in=StableMember@constraint-accepted-dependent-values.h:72:27 dep-lookup=type-member
 constraint-accepted-dependent-values.h:72:79-72:84  expr  'value' -> Owner<int>::FixedMember<N::X>::value@constraint-accepted-dependent-values.h:51:77 spec=StableMember@constraint-accepted-dependent-values.h:72:27
 constraint-accepted-dependent-values.h:72:79-72:84  expr  'value' -> Owner<int>::FixedMember<N::X>::value@constraint-accepted-dependent-values.h:51:77 key=sat:StableMember@constraint-accepted-dependent-values.h:72:27<N::X>
 constraint-accepted-dependent-values.h:75:29-75:30  nns  'N' -> N@constraint-accepted-dependent-values.h:1:11 in=static_assert@constraint-accepted-dependent-values.h:75:1 routes=ord(::->N@constraint-accepted-dependent-values.h:16:11)

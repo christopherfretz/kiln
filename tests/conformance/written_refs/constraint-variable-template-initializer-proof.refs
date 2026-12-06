@@ -12,7 +12,7 @@ constraint-variable-template-initializer.h:6:42-6:48  concept  'HasBar' -> HasBa
 constraint-variable-template-initializer.h:7:32-7:40  type  'Explicit' -> Explicit@constraint-variable-template-initializer.h:2:8 in=flag@constraint-variable-template-initializer.h:7:27
 constraint-variable-template-initializer.h:7:27-7:31  spec-target  'flag' -> flag@constraint-variable-template-initializer.h:6:34 in=flag@constraint-variable-template-initializer.h:7:27
 constraint-variable-template-initializer.h:8:62-8:63  nns  'T' -> T@constraint-variable-template-initializer.h:8:16 in=projected@constraint-variable-template-initializer.h:8:34
-constraint-variable-template-initializer.h:8:65-8:69  type  'Type' -> (dependent) q=constraint-variable-template-initializer.h:8:62 in=projected@constraint-variable-template-initializer.h:8:34
+constraint-variable-template-initializer.h:8:65-8:69  type  'Type' -> (dependent) q=constraint-variable-template-initializer.h:8:62 in=projected@constraint-variable-template-initializer.h:8:34 dep-lookup=type-member
 constraint-variable-template-initializer.h:8:65-8:69  type  'Type' -> Field::Type@constraint-variable-template-initializer.h:3:22 spec=projected<Field>@constraint-variable-template-initializer.h:8:34
 constraint-variable-template-initializer.h:8:46-8:52  concept  'HasBar' -> HasBar@constraint-variable-template-initializer.h:5:27 in=projected@constraint-variable-template-initializer.h:8:34
 constraint-variable-template-initializer.h:12:24-12:25  type  'X' -> N::X@constraint-variable-template-initializer.h:1:22 in=(anonymous)@constraint-variable-template-initializer.h:12:25
