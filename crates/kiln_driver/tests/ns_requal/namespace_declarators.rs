@@ -92,8 +92,10 @@ fn namespace_declarator_staying_candidate_applies_each_form_at_the_written_site(
     let scratch = Scratch::new();
     let source = format!("{PREFIX}{DEFINITIONS}{}", CALLS.replace("OWNER", "legacy"));
     let file = scratch.write("main.cpp", &source);
+    let with_directive =
+        source.replacen(DEFINITIONS, &format!("using namespace ::mason;\n{DEFINITIONS}"), 1);
     for compat in [19, 22] {
-        parse_at_compat(&file, &source, compat, |fe, _, _| {
+        let edits = parse_at_compat(&file, &source, compat, |fe, _, _| {
             let ast = fe.ast;
             let legacy = NsRef::Real(ns(ast, &["legacy", "route"]));
             let tu = NsRef::Real(ast.tu);
@@ -109,37 +111,10 @@ fn namespace_declarator_staying_candidate_applies_each_form_at_the_written_site(
                 RequalSession::with_placements(ast, fe.sm, fe.pp.record().unwrap(), &cf, &places)
                     .unwrap();
             assert_staying_boundaries(fe, &session, &file, &source, legacy);
-            let id = terminal(fe, (&file, &source), IDS[0]);
-            assert_eq!(
-                respell_namespace_declarator_admissible(&session, id, 2, legacy, Unrooted),
-                Err(RequalReason::NoEvidence),
-            );
-            assert_eq!(
-                respell_namespace_declarator_admissible(
-                    &session,
-                    id,
-                    2,
-                    legacy,
-                    ParenthesizedRooted,
-                ),
-                Err(RequalReason::NoEvidence),
-            );
-        });
-
-        // Use the actual added directive in this unit for the independent
-        // form proofs, including the unrooted path.
-        let source =
-            source.replacen(DEFINITIONS, &format!("using namespace ::mason;\n{DEFINITIONS}"), 1);
-        let path = scratch.write("with-directive.cpp", &source);
-        let edits = parse_at_compat(&path, &source, compat, |fe, _, _| {
-            let ast = fe.ast;
-            let legacy = NsRef::Real(ns(ast, &["legacy", "route"]));
-            let session =
-                RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
             [Unrooted, ParenthesizedRooted, TrailingReturn].map(|form| {
                 let mut edits = Vec::new();
                 for written in IDS {
-                    let id = terminal(fe, (&path, &source), written);
+                    let id = terminal(fe, (&file, &source), written);
                     let form = form_for_variable(form, written);
                     let edit =
                         respell_namespace_declarator_admissible(&session, id, 2, legacy, form)
@@ -155,16 +130,37 @@ fn namespace_declarator_staying_candidate_applies_each_form_at_the_written_site(
                         prefix_len(written),
                     ));
                 }
+                edits.push((paste..paste, "using namespace ::mason;\n".to_owned()));
                 apply_edits(&source, edits)
             })
         });
         for (index, edited) in edits.iter().enumerate() {
-            clang_compile_and_check(&scratch, &format!("staying-{index}"), edited, compat, None);
+            clang_compile_and_check_cxx2c(
+                &scratch,
+                &format!("staying-{index}"),
+                edited,
+                compat,
+                None,
+            );
         }
-        let glues = source.replace("Box<int> legacy::route::f()", "Box<int> ::legacy::route::f()");
-        clang_compile_and_check(&scratch, "staying-glues", &glues, compat, Some("no member named"));
-        let ambiguous = source.replace("Box<int> legacy::route::f()", "Box<int> route::f()");
-        clang_compile_and_check(&scratch, "staying-short", &ambiguous, compat, Some("ambiguous"));
+        let glues =
+            with_directive.replace("Box<int> legacy::route::f()", "Box<int> ::legacy::route::f()");
+        clang_compile_and_check_cxx2c(
+            &scratch,
+            "staying-glues",
+            &glues,
+            compat,
+            Some("no member named"),
+        );
+        let ambiguous =
+            with_directive.replace("Box<int> legacy::route::f()", "Box<int> route::f()");
+        clang_compile_and_check_cxx2c(
+            &scratch,
+            "staying-short",
+            &ambiguous,
+            compat,
+            Some("ambiguous"),
+        );
     }
 }
 
@@ -184,7 +180,7 @@ fn assert_staying_boundaries(
     assert_eq!(respell_admissible(session, id, 2, target, true), Err(R::QualifierGlues));
     assert_eq!(
         respell_namespace_declarator_admissible(session, id, 1, tu, Unrooted),
-        Err(R::NoEvidence)
+        Err(R::QualifierUnstable)
     );
     let base = RequalSession::new(fe.ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
     assert_eq!(
@@ -198,7 +194,7 @@ fn assert_staying_boundaries(
     );
     assert_eq!(
         respell_namespace_declarator_admissible(
-            &base,
+            session,
             terminal(fe, (path, src), IDS[3]),
             0,
             tu,
@@ -448,5 +444,863 @@ int main() {}
             compat,
             Some("legacy"),
         );
+    }
+}
+
+fn clang_compile_and_check_cxx2c(
+    scratch: &Scratch,
+    label: &str,
+    source: &str,
+    compat: u8,
+    expected_error: Option<&str>,
+) {
+    let path = scratch.write(&format!("{label}-{compat}.cpp"), source);
+    let executable = path.with_extension("run");
+    let compiler = format!("clang++-{compat}");
+    let output = match Command::new(&compiler)
+        .args(["-std=c++2c"])
+        .arg(&path)
+        .arg("-o")
+        .arg(&executable)
+        .output()
+    {
+        Ok(out) => out,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            eprintln!("skipping {compiler} check for {label}: {e}");
+            return;
+        }
+        Err(e) => panic!("{compiler} {label}: {e}"),
+    };
+    let diagnostics = String::from_utf8_lossy(&output.stderr);
+    if let Some(expected) = expected_error {
+        assert!(
+            !output.status.success() && diagnostics.contains(expected),
+            "{compiler} {label}: expected {expected:?}, got {diagnostics}\n{source}",
+        );
+        return;
+    }
+    assert!(output.status.success(), "{compiler} {label}: {diagnostics}\n{source}");
+    let result = Command::new(executable).status().unwrap();
+    assert!(result.success(), "{compiler} {label}: wrong result: {result}\n{source}");
+}
+
+fn first_using_directive(ast: &Ast, path: &[&str]) -> DeclId {
+    ast.members(ns(ast, path))
+        .find(|&d| ast.decls.get(d).kind() == DeclKind::UsingDirective)
+        .unwrap_or_else(|| panic!("missing using-directive in {path:?}"))
+}
+
+fn respell_id_edit(
+    fe: &FrontEnd<'_, '_>,
+    src: &str,
+    id: WrittenRefId,
+    written_id: &str,
+    prefix: &[Symbol],
+    rooted: bool,
+) -> (Range<usize>, String) {
+    let decl = fe.ast.written_refs.declared(id).unwrap();
+    let extent = fe.ast.decl_extent(decl).unwrap();
+    let span = offsets(fe, extent.qualified_name());
+    assert_eq!(&src[span.clone()], written_id);
+    let skip = prefix_len(written_id);
+    let spelled = spell(fe.ast, prefix, rooted);
+    (span, format!("{spelled}{}", &written_id[skip..]))
+}
+
+#[expect(clippy::too_many_arguments, reason = "shared counterfactual declarator form checker")]
+fn check_declarator_forms(
+    fe: &FrontEnd<'_, '_>,
+    session: &RequalSession<'_, '_>,
+    (file, source): (&Path, &str),
+    targets: &[(&str, bool)],
+    replaced: u8,
+    owner: NsRef,
+    unrooted_ok: bool,
+    base_edit: Option<&(Range<usize>, String)>,
+    label: &str,
+    outputs: &mut Vec<(String, String, Option<&'static str>)>,
+) {
+    for rooted in [false, true] {
+        let mut edits: Vec<_> = base_edit.into_iter().cloned().collect();
+        let mut certified = true;
+        for &(written, _) in targets {
+            let id = terminal(fe, (file, source), written);
+            let res = respell_admissible(session, id, replaced, owner, rooted);
+            if !rooted && !unrooted_ok {
+                assert_eq!(
+                    res,
+                    Err(RequalReason::QualifierUnstable),
+                    "{label} respell unrooted {written}"
+                );
+                certified = false;
+            } else {
+                let prefix = res
+                    .unwrap_or_else(|r| panic!("{label} respell rooted={rooted} {written}: {r:?}"));
+                edits.push(respell_id_edit(fe, source, id, written, &prefix, rooted));
+            }
+        }
+        if certified {
+            outputs.push((format!("{label}-plain-r{rooted}"), apply_edits(source, edits), None));
+        }
+    }
+
+    for form in [Unrooted, ParenthesizedRooted, TrailingReturn] {
+        let mut edits: Vec<_> = base_edit.into_iter().cloned().collect();
+        let mut certified = true;
+        for &(written, is_var) in targets {
+            let id = terminal(fe, (file, source), written);
+            let use_form = if is_var && form == TrailingReturn {
+                assert_eq!(
+                    respell_namespace_declarator_admissible(
+                        session,
+                        id,
+                        replaced,
+                        owner,
+                        TrailingReturn,
+                    ),
+                    Err(RequalReason::TrailingReturnForm),
+                );
+                ParenthesizedRooted
+            } else {
+                form
+            };
+            let res =
+                respell_namespace_declarator_admissible(session, id, replaced, owner, use_form);
+            if use_form == Unrooted && !unrooted_ok {
+                assert_eq!(
+                    res,
+                    Err(RequalReason::QualifierUnstable),
+                    "{label} {use_form:?} {written}"
+                );
+                certified = false;
+            } else {
+                let edit = res.unwrap_or_else(|r| panic!("{label} {use_form:?} {written}: {r:?}"));
+                edits.extend(spelling_edits_after(
+                    fe,
+                    source,
+                    &edit,
+                    use_form,
+                    written,
+                    prefix_len(written),
+                ));
+            }
+        }
+        if certified {
+            outputs.push((format!("{label}-{form:?}"), apply_edits(source, edits), None));
+        }
+    }
+}
+
+#[test]
+fn namespace_declarator_counterfactual_tu_directive_donor() {
+    let scratch = Scratch::new();
+    let source = concat!(
+        "namespace harmless { int other; }\n",
+        "namespace donor_fn { void f(int); }\n",
+        "namespace donor_var { int f; }\n",
+        "namespace conflict { namespace N { void f(); extern int v; template<class T> void ft(T); } }\n",
+        "namespace plan_ok { using namespace ::harmless; }\n",
+        "namespace plan_fn { using namespace ::donor_fn; }\n",
+        "namespace plan_var { using namespace ::donor_var; }\n",
+        "namespace plan_bad { using namespace ::conflict; }\n",
+        "/* early-tu */\n",
+        "namespace N {\n",
+        "  void f();\n",
+        "  extern int v;\n",
+        "  template<class T> void ft(T);\n",
+        "}\n",
+        "/* mid-tu */\n",
+        "void N::f() { v += 1; }\n",
+        "int N::v = 40;\n",
+        "template<class T> void N::ft(T x) { v += static_cast<int>(x); }\n",
+        "int main() {\n",
+        "  ::N::f();\n",
+        "  ::N::ft(1);\n",
+        "  return ::N::v != 42;\n",
+        "}\n",
+    );
+    let file = scratch.write("tu-donor.cpp", source);
+    let targets = [("N::f", false), ("N::v", true), ("N::ft", false)];
+    let cases = [
+        ("harmless-early", "plan_ok", "using namespace ::harmless;\n", "/* early-tu */", true),
+        ("harmless-mid", "plan_ok", "using namespace ::harmless;\n", "/* mid-tu */", true),
+        ("donor-fn", "plan_fn", "using namespace ::donor_fn;\n", "/* mid-tu */", true),
+        ("donor-var", "plan_var", "using namespace ::donor_var;\n", "/* mid-tu */", true),
+        ("conflict", "plan_bad", "using namespace ::conflict;\n", "/* mid-tu */", false),
+    ];
+
+    for compat in [19, 22] {
+        let compiled = parse_at_compat(&file, source, compat, |fe, _, _| {
+            let ast = fe.ast;
+            let tu = NsRef::Real(ast.tu);
+            let owner = NsRef::Real(ns(ast, &["N"]));
+            let mut outputs = Vec::new();
+            for (label, plan, text, marker, unrooted_ok) in cases {
+                let donor = first_using_directive(ast, &[plan]);
+                let paste = source.find(marker).unwrap();
+                let placement = fe.sm.loc(fe.main_file.unwrap(), u32::try_from(paste).unwrap());
+                let cf = NsCounterfactual { add: &[(tu, donor)], ..NsCounterfactual::NONE };
+                let places = [(donor, placement)];
+                let session = RequalSession::with_placements(
+                    ast,
+                    fe.sm,
+                    fe.pp.record().unwrap(),
+                    &cf,
+                    &places,
+                )
+                .unwrap();
+                let base_edit = (paste..paste, text.to_owned());
+                check_declarator_forms(
+                    fe,
+                    &session,
+                    (&file, source),
+                    &targets,
+                    1,
+                    owner,
+                    unrooted_ok,
+                    Some(&base_edit),
+                    &format!("tu-{label}"),
+                    &mut outputs,
+                );
+                if !unrooted_ok {
+                    let bad = apply_edits(source, vec![(paste..paste, text.to_owned())]);
+                    outputs.push((format!("tu-{label}-unrooted-fail"), bad, Some("ambiguous")));
+                }
+            }
+            outputs
+        });
+        for (label, edited, expected_err) in &compiled {
+            clang_compile_and_check_cxx2c(&scratch, label, edited, compat, *expected_err);
+        }
+    }
+}
+
+const PARENT_DONOR_SRC: &str = concat!(
+    "namespace donor_fn { void f(int); }\n",
+    "namespace donor_var { int f; }\n",
+    "namespace plan_fn { using namespace ::donor_fn; }\n",
+    "namespace plan_var { using namespace ::donor_var; }\n",
+    "namespace P {\n",
+    "  namespace harmless { int other; }\n",
+    "  namespace conflict { namespace N { void f(); extern int v; template<class T> void ft(T); } }\n",
+    "  namespace plan_ok { using namespace harmless; }\n",
+    "  namespace plan_bad { using namespace conflict; }\n",
+    "  namespace N {\n",
+    "    void f();\n",
+    "    extern int v;\n",
+    "    template<class T> void ft(T);\n",
+    "  }\n",
+    "  namespace N { /* paste-n */ }\n",
+    "  /* paste-p */\n",
+    "  void N::f() { v += 1; }\n",
+    "  int N::v = 40;\n",
+    "  template<class T> void N::ft(T x) { v += static_cast<int>(x); }\n",
+    "}\n",
+    "int main() {\n",
+    "  ::P::N::f();\n",
+    "  ::P::N::ft(1);\n",
+    "  return ::P::N::v != 42;\n",
+    "}\n",
+);
+
+#[test]
+fn namespace_declarator_counterfactual_parent_and_owner_directive_donor() {
+    let scratch = Scratch::new();
+    let source = PARENT_DONOR_SRC;
+    let file = scratch.write("parent-donor.cpp", source);
+    let targets = [("N::f", false), ("N::v", true), ("N::ft", false)];
+
+    for compat in [19, 22] {
+        let compiled = parse_at_compat(&file, source, compat, |fe, _, _| {
+            let ast = fe.ast;
+            let tu = NsRef::Real(ast.tu);
+            let parent = NsRef::Real(ns(ast, &["P"]));
+            let owner = NsRef::Real(ns(ast, &["P", "N"]));
+            let mut outputs = Vec::new();
+            let cases = [
+                (
+                    "parent-harmless",
+                    parent,
+                    first_using_directive(ast, &["P", "plan_ok"]),
+                    "/* paste-p */",
+                    "using namespace harmless;\n",
+                    true,
+                ),
+                (
+                    "parent-conflict",
+                    parent,
+                    first_using_directive(ast, &["P", "plan_bad"]),
+                    "/* paste-p */",
+                    "using namespace conflict;\n",
+                    false,
+                ),
+                (
+                    "owner-donor-fn",
+                    owner,
+                    first_using_directive(ast, &["plan_fn"]),
+                    "/* paste-n */",
+                    "using namespace ::donor_fn; ",
+                    true,
+                ),
+                (
+                    "owner-donor-var",
+                    owner,
+                    first_using_directive(ast, &["plan_var"]),
+                    "/* paste-n */",
+                    "using namespace ::donor_var; ",
+                    true,
+                ),
+            ];
+            for (label, dest, donor, marker, text, keep_short_ok) in cases {
+                let paste = source.find(marker).unwrap();
+                let placement = fe.sm.loc(fe.main_file.unwrap(), u32::try_from(paste).unwrap());
+                let cf = NsCounterfactual { add: &[(dest, donor)], ..NsCounterfactual::NONE };
+                let places = [(donor, placement)];
+                let session = RequalSession::with_placements(
+                    ast,
+                    fe.sm,
+                    fe.pp.record().unwrap(),
+                    &cf,
+                    &places,
+                )
+                .unwrap();
+                check_keep_short(
+                    fe,
+                    &session,
+                    (&file, source),
+                    &targets,
+                    tu,
+                    keep_short_ok,
+                    (paste, text),
+                    label,
+                    &mut outputs,
+                );
+                let base_edit = (paste..paste, text.to_owned());
+                check_declarator_forms(
+                    fe,
+                    &session,
+                    (&file, source),
+                    &targets,
+                    1,
+                    owner,
+                    true,
+                    Some(&base_edit),
+                    label,
+                    &mut outputs,
+                );
+            }
+            outputs
+        });
+        for (label, edited, expected_err) in &compiled {
+            clang_compile_and_check_cxx2c(&scratch, label, edited, compat, *expected_err);
+        }
+    }
+    check_unowned_directive_refusal(&scratch);
+}
+
+#[expect(clippy::too_many_arguments, reason = "helper for short-qualifier check")]
+fn check_keep_short(
+    fe: &FrontEnd<'_, '_>,
+    session: &RequalSession<'_, '_>,
+    (file, source): (&Path, &str),
+    targets: &[(&str, bool)],
+    tu: NsRef,
+    keep_short_ok: bool,
+    (paste, text): (usize, &str),
+    label: &str,
+    outputs: &mut Vec<(String, String, Option<&'static str>)>,
+) {
+    for &(written, _) in targets {
+        let id = terminal(fe, (file, source), written);
+        let plain = respell_admissible(session, id, 0, tu, false);
+        let shaped = respell_namespace_declarator_admissible(session, id, 0, tu, Unrooted);
+        if keep_short_ok {
+            assert_eq!(plain, Ok(Vec::new()), "{label} keep plain {written}");
+            assert_eq!(shaped.unwrap().namespace_prefix, Vec::<Symbol>::new());
+        } else {
+            assert_eq!(plain, Err(RequalReason::QualifierUnstable), "{label} keep plain {written}");
+            assert_eq!(shaped, Err(RequalReason::QualifierUnstable));
+        }
+    }
+    outputs.push((
+        format!("{label}-keep-short"),
+        apply_edits(source, vec![(paste..paste, text.to_owned())]),
+        (!keep_short_ok).then_some("ambiguous"),
+    ));
+}
+
+fn check_unowned_directive_refusal(scratch: &Scratch) {
+    let src = concat!(
+        "namespace donor { void f(); }\n",
+        "namespace plan { using namespace ::donor; }\n",
+        "namespace empty { /* paste-empty */ }\n",
+        "void donor::f() {}\n",
+    );
+    let file = scratch.write("unowned.cpp", src);
+    for compat in [19, 22] {
+        parse_at_compat(&file, src, compat, |fe, _, _| {
+            let ast = fe.ast;
+            let empty = NsRef::Real(ns(ast, &["empty"]));
+            let udir = first_using_directive(ast, &["plan"]);
+            let paste = src.find("/* paste-empty */").unwrap();
+            let placement = fe.sm.loc(fe.main_file.unwrap(), u32::try_from(paste).unwrap());
+            let cf = NsCounterfactual { add: &[(empty, udir)], ..NsCounterfactual::NONE };
+            let places = [(udir, placement)];
+            let session =
+                RequalSession::with_placements(ast, fe.sm, fe.pp.record().unwrap(), &cf, &places)
+                    .unwrap();
+            let id = terminal(fe, (&file, src), "donor::f");
+            assert_eq!(
+                respell_admissible(&session, id, 1, empty, false),
+                Err(RequalReason::QualifierUnstable),
+            );
+            for form in [Unrooted, ParenthesizedRooted, TrailingReturn] {
+                assert_eq!(
+                    respell_namespace_declarator_admissible(&session, id, 1, empty, form),
+                    Err(RequalReason::QualifierUnstable),
+                );
+            }
+        });
+    }
+}
+
+#[expect(clippy::too_many_arguments, reason = "helper for rehome declarator forms")]
+fn apply_rehome_declarator_forms(
+    fe: &FrontEnd<'_, '_>,
+    session: &RequalSession<'_, '_>,
+    (file, source): (&Path, &str),
+    targets: &[(&str, bool)],
+    owner: NsRef,
+    transformed_base: &str,
+    label: &str,
+    outputs: &mut Vec<(String, String)>,
+) {
+    let ast = fe.ast;
+    for rooted in [false, true] {
+        let mut edited = transformed_base.to_owned();
+        for &(written, _) in targets {
+            let id = terminal(fe, (file, source), written);
+            let prefix = respell_admissible(session, id, 2, owner, rooted)
+                .unwrap_or_else(|r| panic!("{label} respell rooted={rooted} {written}: {r:?}"));
+            let replacement =
+                format!("{}{}", spell(ast, &prefix, rooted), &written[prefix_len(written)..]);
+            edited = edited.replacen(written, &replacement, 1);
+        }
+        outputs.push((format!("rehome-{label}-plain-r{rooted}"), edited));
+    }
+    for form in [Unrooted, ParenthesizedRooted, TrailingReturn] {
+        let mut edited = transformed_base.to_owned();
+        for &(written, is_var) in targets {
+            let id = terminal(fe, (file, source), written);
+            let use_form = if is_var && form == TrailingReturn {
+                assert_eq!(
+                    respell_namespace_declarator_admissible(session, id, 2, owner, TrailingReturn),
+                    Err(RequalReason::TrailingReturnForm),
+                );
+                ParenthesizedRooted
+            } else {
+                form
+            };
+            let edit = respell_namespace_declarator_admissible(session, id, 2, owner, use_form)
+                .unwrap_or_else(|r| panic!("{label} {use_form:?} {written}: {r:?}"));
+            let decl_edits =
+                spelling_edits_after(fe, source, &edit, use_form, written, prefix_len(written));
+            let line_start =
+                source[..source.find(written).unwrap()].rfind('\n').map_or(0, |i| i + 1);
+            let line_end = source[line_start..].find('\n').map_or(source.len(), |i| line_start + i);
+            let orig_line = &source[line_start..line_end];
+            let shifted = decl_edits
+                .into_iter()
+                .map(|(r, s)| ((r.start - line_start)..(r.end - line_start), s))
+                .collect();
+            edited = edited.replacen(orig_line, &apply_edits(orig_line, shifted), 1);
+        }
+        outputs.push((format!("rehome-{label}-{form:?}"), edited));
+    }
+}
+
+fn check_rehome_refusals(
+    fe: &FrontEnd<'_, '_>,
+    (file, source): (&Path, &str),
+    targets: &[(&str, bool)],
+    owner: NsRef,
+    cases: &[(&str, DeclId, NsRef)],
+) {
+    for &(label, moved_ns, new_parent) in cases {
+        let cf =
+            NsCounterfactual { rehome_ns: &[(moved_ns, new_parent)], ..NsCounterfactual::NONE };
+        let session = RequalSession::new(fe.ast, fe.sm, fe.pp.record().unwrap(), &cf);
+        for &(written, _) in targets {
+            let id = terminal(fe, (file, source), written);
+            assert_eq!(
+                respell_admissible(&session, id, 2, owner, false),
+                Err(RequalReason::NoEvidence),
+                "{label} {written}"
+            );
+            for form in [Unrooted, ParenthesizedRooted] {
+                assert_eq!(
+                    respell_namespace_declarator_admissible(&session, id, 2, owner, form),
+                    Err(RequalReason::NoEvidence),
+                    "{label} {form:?} {written}"
+                );
+            }
+        }
+    }
+}
+
+const REHOME_SRC: &str = concat!(
+    "namespace dest {}\n",
+    "namespace away { namespace mover { int m = 1; } }\n",
+    "namespace collide_ns { namespace N { int x; } }\n",
+    "namespace collide_fn { namespace f { int x; } }\n",
+    "namespace P {\n",
+    "  namespace sibling { int s = 1; }\n",
+    "  namespace N {\n",
+    "    namespace child { int c = 1; }\n",
+    "    void f();\n",
+    "    extern int v;\n",
+    "    template<class T> void ft(T);\n",
+    "  }\n",
+    "}\n",
+    "void P::N::f() { v += 1; }\n",
+    "int P::N::v = 40;\n",
+    "template<class T> void P::N::ft(T x) { v += static_cast<int>(x); }\n",
+    "int main() {\n",
+    "  P::N::f();\n",
+    "  P::N::ft(1);\n",
+    "  return P::N::v != 42;\n",
+    "}\n",
+);
+
+fn rehome_safe_cases(ast: &Ast, source: &str) -> Vec<(&'static str, DeclId, NsRef, String)> {
+    let tu = NsRef::Real(ast.tu);
+    let dest = NsRef::Real(ns(ast, &["dest"]));
+    let parent = NsRef::Real(ns(ast, &["P"]));
+    let owner = NsRef::Real(ns(ast, &["P", "N"]));
+    let mover = ns(ast, &["away", "mover"]);
+    let rm_mover = |s: &str| {
+        s.replace("namespace away { namespace mover { int m = 1; } }\n", "namespace away {}\n")
+    };
+    vec![
+        (
+            "sibling-out",
+            ns(ast, &["P", "sibling"]),
+            dest,
+            source.replace("  namespace sibling { int s = 1; }\n", "").replace(
+                "namespace dest {}",
+                "namespace dest { namespace sibling { int s = 1; } }",
+            ),
+        ),
+        (
+            "child-out",
+            ns(ast, &["P", "N", "child"]),
+            dest,
+            source
+                .replace("    namespace child { int c = 1; }\n", "")
+                .replace("namespace dest {}", "namespace dest { namespace child { int c = 1; } }"),
+        ),
+        (
+            "into-tu",
+            mover,
+            tu,
+            source.replace(
+                "namespace away { namespace mover { int m = 1; } }\n",
+                "namespace away {}\nnamespace mover { int m = 1; }\n",
+            ),
+        ),
+        (
+            "into-parent",
+            mover,
+            parent,
+            rm_mover(source)
+                .replace("namespace P {\n", "namespace P {\n  namespace mover { int m = 1; }\n"),
+        ),
+        (
+            "into-owner",
+            mover,
+            owner,
+            rm_mover(source).replace(
+                "  namespace N {\n",
+                "  namespace N {\n    namespace mover { int m = 1; }\n",
+            ),
+        ),
+    ]
+}
+
+#[test]
+fn namespace_declarator_counterfactual_rehome_ns() {
+    let scratch = Scratch::new();
+    let source = REHOME_SRC;
+    let file = scratch.write("rehome.cpp", source);
+    let targets = [("P::N::f", false), ("P::N::v", true), ("P::N::ft", false)];
+
+    for compat in [19, 22] {
+        let compiled = parse_at_compat(&file, source, compat, |fe, _, _| {
+            let ast = fe.ast;
+            let dest = NsRef::Real(ns(ast, &["dest"]));
+            let parent = NsRef::Real(ns(ast, &["P"]));
+            let owner = NsRef::Real(ns(ast, &["P", "N"]));
+            let mut outputs = Vec::new();
+            for (label, moved_ns, new_parent, transformed) in &rehome_safe_cases(ast, source) {
+                let cf = NsCounterfactual {
+                    rehome_ns: &[(*moved_ns, *new_parent)],
+                    ..NsCounterfactual::NONE
+                };
+                let session = RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &cf);
+                apply_rehome_declarator_forms(
+                    fe,
+                    &session,
+                    (&file, source),
+                    &targets,
+                    owner,
+                    transformed,
+                    label,
+                    &mut outputs,
+                );
+            }
+            check_rehome_refusals(
+                fe,
+                (&file, source),
+                &targets,
+                owner,
+                &[
+                    ("rehome-owner", ns(ast, &["P", "N"]), dest),
+                    ("rehome-parent", ns(ast, &["P"]), dest),
+                    ("collide-n-in-p", ns(ast, &["collide_ns", "N"]), parent),
+                    ("collide-f-in-n", ns(ast, &["collide_fn", "f"]), owner),
+                ],
+            );
+            outputs
+        });
+        for (label, edited) in &compiled {
+            clang_compile_and_check_cxx2c(&scratch, label, edited, compat, None);
+        }
+    }
+}
+
+fn check_added_overload_refusal(
+    fe: &FrontEnd<'_, '_>,
+    from: DeclId,
+    added: DeclId,
+    owner: NsRef,
+    at: kiln_source::Loc,
+    id: WrittenRefId,
+    expected: RequalReason,
+) {
+    let cf = NsCounterfactual {
+        remove: &[(NsRef::Real(from), added)],
+        add: &[(owner, added)],
+        ..NsCounterfactual::NONE
+    };
+    let places = [(added, at)];
+    let session =
+        RequalSession::with_placements(fe.ast, fe.sm, fe.pp.record().unwrap(), &cf, &places)
+            .unwrap();
+    for rooted in [false, true] {
+        assert_eq!(respell_admissible(&session, id, 1, owner, rooted), Err(expected));
+    }
+    for form in [Unrooted, ParenthesizedRooted, TrailingReturn] {
+        assert_eq!(
+            respell_namespace_declarator_admissible(&session, id, 1, owner, form),
+            Err(expected)
+        );
+    }
+}
+
+fn check_late_overload_certifies(
+    fe: &FrontEnd<'_, '_>,
+    source: &str,
+    (from, added, owner, late, late_loc): (DeclId, DeclId, NsRef, usize, kiln_source::Loc),
+    (id, written, needle, label): (WrittenRefId, &str, &str, &str),
+    outputs: &mut Vec<(String, String)>,
+) {
+    let cf = NsCounterfactual {
+        remove: &[(NsRef::Real(from), added)],
+        add: &[(owner, added)],
+        ..NsCounterfactual::NONE
+    };
+    let places = [(added, late_loc)];
+    let session =
+        RequalSession::with_placements(fe.ast, fe.sm, fe.pp.record().unwrap(), &cf, &places)
+            .unwrap();
+    for form in [Unrooted, ParenthesizedRooted, TrailingReturn] {
+        let edit = respell_namespace_declarator_admissible(&session, id, 1, owner, form)
+            .unwrap_or_else(|r| panic!("{label} {form:?}: {r:?}"));
+        let mut edits = spelling_edits_after(fe, source, &edit, form, written, prefix_len(written));
+        let cut_start = source.find(needle).unwrap();
+        edits.push((cut_start..cut_start + needle.len(), String::new()));
+        edits.push((late..late, format!("{needle} ")));
+        outputs.push((format!("{label}-{form:?}"), apply_edits(source, edits)));
+    }
+}
+
+const ADDED_OVERLOAD_SRC: &str = concat!(
+    "namespace extra {\n",
+    "  void f(int);\n",
+    "  void ft(int);\n",
+    "}\n",
+    "namespace dup { void f(); }\n",
+    "namespace conflict { int f; }\n",
+    "namespace extra_tmpl { template<class T> void ft(T, int); }\n",
+    "namespace N {\n",
+    "  void f();\n",
+    "  extern int v;\n",
+    "  template<class T> void ft(T);\n",
+    "}\n",
+    "namespace N { /* early-n */ }\n",
+    "void N::f() { v += 1; }\n",
+    "int N::v = 40;\n",
+    "template<class T> void N::ft(T x) { v += static_cast<int>(x); }\n",
+    "namespace N { /* late-n */ }\n",
+    "int main() {\n",
+    "  N::f();\n",
+    "  N::ft(1);\n",
+    "  return N::v != 42;\n",
+    "}\n",
+);
+
+#[test]
+fn namespace_declarator_counterfactual_added_overload() {
+    let scratch = Scratch::new();
+    let source = ADDED_OVERLOAD_SRC;
+    let file = scratch.write("overload.cpp", source);
+
+    for compat in [19, 22] {
+        let compiled = parse_at_compat(&file, source, compat, |fe, _, _| {
+            let ast = fe.ast;
+            let owner = NsRef::Real(ns(ast, &["N"]));
+            let extra = ns(ast, &["extra"]);
+            let dup = ns(ast, &["dup"]);
+            let conflict = ns(ast, &["conflict"]);
+            let extra_tmpl = ns(ast, &["extra_tmpl"]);
+            let overload_fn = lookup(ast, extra, "f");
+            let overload_plain_ft = lookup(ast, extra, "ft");
+            let extra_tmpl_decl = lookup(ast, extra_tmpl, "ft");
+            let early = source.find("/* early-n */").unwrap();
+            let late = source.find("/* late-n */").unwrap();
+            let early_loc = fe.sm.loc(fe.main_file.unwrap(), u32::try_from(early).unwrap());
+            let late_loc = fe.sm.loc(fe.main_file.unwrap(), u32::try_from(late).unwrap());
+            let fn_id = terminal(fe, (&file, source), "N::f");
+            let var_id = terminal(fe, (&file, source), "N::v");
+            let tmpl_id = terminal(fe, (&file, source), "N::ft");
+            let mut outputs = Vec::new();
+
+            for (from, decl, id, expected) in [
+                (extra, overload_fn, fn_id, RequalReason::QualifierUnstable),
+                (dup, lookup(ast, dup, "f"), fn_id, RequalReason::NoEvidence),
+                (conflict, lookup(ast, conflict, "f"), fn_id, RequalReason::NoEvidence),
+                (extra, overload_plain_ft, tmpl_id, RequalReason::QualifierUnstable),
+                (extra_tmpl, extra_tmpl_decl, tmpl_id, RequalReason::NoEvidence),
+            ] {
+                check_added_overload_refusal(fe, from, decl, owner, early_loc, id, expected);
+            }
+            let cf = NsCounterfactual {
+                remove: &[(NsRef::Real(extra), overload_fn)],
+                add: &[(owner, overload_fn)],
+                ..NsCounterfactual::NONE
+            };
+            let places = [(overload_fn, early_loc)];
+            let session =
+                RequalSession::with_placements(ast, fe.sm, fe.pp.record().unwrap(), &cf, &places)
+                    .unwrap();
+            assert!(respell_admissible(&session, var_id, 1, owner, false).is_ok());
+            assert!(respell_admissible(&session, tmpl_id, 1, owner, false).is_ok());
+
+            check_late_overload_certifies(
+                fe,
+                source,
+                (extra, overload_fn, owner, late, late_loc),
+                (fn_id, "N::f", "void f(int);", "late-f-int"),
+                &mut outputs,
+            );
+            check_late_overload_certifies(
+                fe,
+                source,
+                (extra_tmpl, extra_tmpl_decl, owner, late, late_loc),
+                (tmpl_id, "N::ft", "template<class T> void ft(T, int);", "late-ft-tmpl"),
+                &mut outputs,
+            );
+            outputs
+        });
+        for (label, edited) in &compiled {
+            clang_compile_and_check_cxx2c(&scratch, label, edited, compat, None);
+        }
+    }
+}
+
+#[test]
+fn namespace_declarator_counterfactual_existing_overloads_exact_front() {
+    let scratch = Scratch::new();
+    let multi = concat!(
+        "template<class T> struct Box { T v; };\n",
+        "namespace harmless { int other; }\n",
+        "namespace bad_box { template<class T> struct Box { T v; }; }\n",
+        "namespace plan_ok { using namespace ::harmless; }\n",
+        "namespace plan_bad { using namespace ::bad_box; }\n",
+        "/* before-n */\n",
+        "namespace N {\n",
+        "  Box<int> g();\n",
+        "  Box<int> g(int);\n",
+        "}\n",
+        "/* after-n */\n",
+        "Box<int> N::g() { return {42}; }\n",
+        "int main() { return N::g().v != 42; }\n",
+    );
+    let multi_file = scratch.write("multi-overload.cpp", multi);
+    for compat in [19, 22] {
+        let compiled = parse_at_compat(&multi_file, multi, compat, |fe, _, _| {
+            let ast = fe.ast;
+            let tu = NsRef::Real(ast.tu);
+            let owner = NsRef::Real(ns(ast, &["N"]));
+            let id = terminal(fe, (&multi_file, multi), "N::g");
+            let ok_udir = first_using_directive(ast, &["plan_ok"]);
+            let bad_udir = first_using_directive(ast, &["plan_bad"]);
+            let after_n = multi.find("/* after-n */").unwrap();
+            let before_n = multi.find("/* before-n */").unwrap();
+            let after_loc = fe.sm.loc(fe.main_file.unwrap(), u32::try_from(after_n).unwrap());
+            let before_loc = fe.sm.loc(fe.main_file.unwrap(), u32::try_from(before_n).unwrap());
+
+            let ok_cf = NsCounterfactual { add: &[(tu, ok_udir)], ..NsCounterfactual::NONE };
+            let ok_places = [(ok_udir, after_loc)];
+            let ok_session = RequalSession::with_placements(
+                ast,
+                fe.sm,
+                fe.pp.record().unwrap(),
+                &ok_cf,
+                &ok_places,
+            )
+            .unwrap();
+            let mut outputs = Vec::new();
+            for form in [Unrooted, ParenthesizedRooted, TrailingReturn] {
+                let edit = respell_namespace_declarator_admissible(&ok_session, id, 1, owner, form)
+                    .unwrap_or_else(|r| panic!("{compat} multi-ok {form:?}: {r:?}"));
+                let mut edits =
+                    spelling_edits_after(fe, multi, &edit, form, "N::g", prefix_len("N::g"));
+                edits.push((after_n..after_n, "using namespace ::harmless;\n".to_owned()));
+                outputs.push((format!("multi-ok-{form:?}"), apply_edits(multi, edits)));
+            }
+
+            let bad_cf = NsCounterfactual { add: &[(tu, bad_udir)], ..NsCounterfactual::NONE };
+            let bad_places = [(bad_udir, before_loc)];
+            let bad_session = RequalSession::with_placements(
+                ast,
+                fe.sm,
+                fe.pp.record().unwrap(),
+                &bad_cf,
+                &bad_places,
+            )
+            .unwrap();
+            for form in [Unrooted, ParenthesizedRooted, TrailingReturn] {
+                assert_eq!(
+                    respell_namespace_declarator_admissible(&bad_session, id, 1, owner, form),
+                    Err(RequalReason::NoEvidence),
+                    "{compat} multi-bad {form:?}"
+                );
+            }
+            outputs
+        });
+        for (label, edited) in &compiled {
+            clang_compile_and_check_cxx2c(&scratch, label, edited, compat, None);
+        }
     }
 }
