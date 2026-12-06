@@ -8,9 +8,40 @@
 
 use crate::decl::DeclKind;
 use crate::expr::ExprKind;
+use crate::ids::LambdaId;
 use crate::types::TypeNames;
 use crate::{Ast, ConstValueId, DeclId, ExprId, QualType};
+use kiln_source::FileId;
+use kiln_source::fx::FxHashMap;
 use kiln_source::symbol::Symbol;
+
+/// Source and closure names shared by the substitution headers in one dump.
+#[derive(Debug)]
+pub struct SubstKeyNames {
+    pub(crate) main: Option<FileId>,
+    lambda_ordinals: Vec<u32>,
+}
+
+impl SubstKeyNames {
+    pub(crate) fn new(ast: &Ast, main: Option<FileId>) -> Self {
+        let lambdas = &ast.exprs.lambdas;
+        let mut owner_counts = FxHashMap::<DeclId, u32>::default();
+        let mut lambda_ordinals = vec![0; lambdas.len() + 1];
+        for (index, ordinal) in lambda_ordinals.iter_mut().enumerate().skip(1) {
+            let closure = lambdas.get(LambdaId::new(index as u32)).closure;
+            if let Some(owner) = ast.closure_owner(closure) {
+                let count = owner_counts.entry(ast.first(owner)).or_default();
+                *count += 1;
+                *ordinal = *count;
+            }
+        }
+        Self { main, lambda_ordinals }
+    }
+
+    pub(crate) fn lambda_ordinal(&self, lambda: LambdaId) -> u32 {
+        self.lambda_ordinals[lambda.index() as usize]
+    }
+}
 
 /// Prints names from an AST.
 #[derive(Debug, Clone, Copy)]
@@ -46,6 +77,7 @@ pub struct DiagNames<'s> {
     /// (`(anonymous struct at x.cpp:10:3)`, [`Self::basename_locations`]).
     basename_locations: bool,
     key_arguments: bool,
+    subst_names: Option<&'s SubstKeyNames>,
 }
 
 impl<'s> DiagNames<'s> {
@@ -68,12 +100,17 @@ impl<'s> DiagNames<'s> {
             exact_floats: false,
             basename_locations: false,
             key_arguments: false,
+            subst_names: None,
         }
     }
 
     /// Displays positional parameter identities and pack boundaries in keys.
     pub(crate) fn for_key_arguments(self) -> Self {
         Self { key_arguments: true, ..self }
+    }
+
+    pub(crate) fn with_subst_names(self, names: Option<&'s SubstKeyNames>) -> Self {
+        Self { subst_names: names, ..self }
     }
 
     /// The written declaration anchoring a substitution header. A keyed
@@ -94,7 +131,7 @@ impl<'s> DiagNames<'s> {
                 })
                 .unwrap_or(parameter);
         }
-        if let Some((friend, Some(_))) = self.key_expression_names().subst_friend_origin(decl) {
+        if let Some((friend, _)) = self.key_expression_names().subst_friend_origin(decl) {
             return friend;
         }
         ast.redecls_of(decl)
@@ -122,6 +159,7 @@ impl<'s> DiagNames<'s> {
             basename_locations: self.basename_locations,
             exact_floats: self.exact_floats,
             subst_key_args: true,
+            subst_names: self.subst_names,
             ..names
         }
     }
@@ -166,6 +204,7 @@ impl<'s> DiagNames<'s> {
             exact_floats: false,
             basename_locations: false,
             key_arguments: false,
+            subst_names: None,
         }
     }
 

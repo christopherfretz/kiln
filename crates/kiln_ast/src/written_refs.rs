@@ -2354,7 +2354,11 @@ fn dump_names<'a>(ast: &'a crate::Ast, sm: &'a SourceManager) -> crate::diag_nam
 }
 
 #[expect(clippy::disallowed_methods, reason = "position: written-refs dump output")]
-fn dump_position(sm: &SourceManager, main: Option<FileId>, loc: Loc) -> (String, String) {
+pub(crate) fn dump_position(
+    sm: &SourceManager,
+    main: Option<FileId>,
+    loc: Loc,
+) -> (String, String) {
     match sm.line_col(sm.spelling_loc(loc)) {
         Some(lc) if Some(lc.file) == main => (String::new(), format!("{}:{}", lc.line, lc.col)),
         Some(lc) => {
@@ -4863,7 +4867,9 @@ impl WrittenRefs {
         // A per-specialization line prints its specializations with their
         // canonical arguments, whichever spelling instantiated them
         // first (§18.9.5).
-        let canon = names.canonical_args();
+        let subst_names =
+            (self.subst_key_len() != 0).then(|| crate::diag_names::SubstKeyNames::new(ast, main));
+        let canon = names.canonical_args().with_subst_names(subst_names.as_ref());
         let key_headers = self.subst_headers(ast, &canon, &pos);
         let keys = (&canon, key_headers.as_slice());
         let canon_decl = |d: DeclId, out: &mut String| decl_in(&canon, d, out);

@@ -1614,6 +1614,27 @@ fn substitution_headers_keep_local_type_specialization_context() {
 }
 
 #[test]
+fn substitution_headers_distinguish_unnamed_tags_in_sibling_blocks() {
+    let source = "struct Fixed { using type = int; };\n\
+        template<class T, class F = Fixed, class D = typename F::type> struct Key {};\n\
+        void local() {\n\
+          { struct {} x; using K = Key<decltype(x)>; }\n\
+          { struct {} x; using K = Key<decltype(x)>; }\n\
+          { enum { e }; using K = Key<decltype(e)>; }\n\
+          { enum { e }; using K = Key<decltype(e)>; }\n\
+          { typedef struct {} A; using K = Key<A>; }\n\
+          { typedef struct {} A; using K = Key<A>; }\n\
+        }\n";
+    for compat in [19, 22] {
+        with_keys_in_compat(source, compat, |ast, sm| {
+            let refs = &ast.written_refs;
+            assert_eq!(refs.subst_keys().count(), 6);
+            assert!(refs.duplicate_subst_headers(ast, sm, None).is_empty());
+        });
+    }
+}
+
+#[test]
 fn a_default_omits_edges_for_accounted_dependent_children() {
     use kiln_ast::written_refs::{SpecUnkeyedKind, SubstKind};
 

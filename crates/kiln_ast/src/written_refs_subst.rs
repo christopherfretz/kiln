@@ -952,7 +952,11 @@ impl WrittenRefs {
         sm: &SourceManager,
         main: Option<FileId>,
     ) -> Vec<(DeclId, String)> {
-        let names = dump_names(ast, sm).canonical_args();
+        if self.subst_key_len() == 0 {
+            return Vec::new();
+        }
+        let subst_names = crate::diag_names::SubstKeyNames::new(ast, main);
+        let names = dump_names(ast, sm).canonical_args().with_subst_names(Some(&subst_names));
         let pos = |loc| {
             let (file, position) = dump_position(sm, main, loc);
             file + &position
