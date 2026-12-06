@@ -1,0 +1,32 @@
+6:29-6:34  type  'Fixed' -> Fixed@5:8 in=TypeKey@6:71
+6:55-6:56  nns  'F' -> F@6:25 in=TypeKey@6:71
+6:58-6:62  type  'type' -> (dependent) q=6:55 in=TypeKey@6:71
+6:58-6:62  type  'type' -> Fixed::type@5:22 spec=TypeKey@6:71
+6:58-6:62  type  'type' -> Fixed::type@5:22 key=default:TypeKey@6:71<FA::fr(type-parameter-1-0) -> void template<type-parameter-1-0> requires(Big<type-parameter-0-0>)::L, Fixed>#2
+6:58-6:62  type  'type' -> Fixed::type@5:22 key=default:TypeKey@6:71<FA::z(int)::L, Fixed>#2
+6:58-6:62  type  'type' -> Fixed::type@5:22 key=default:TypeKey@6:71<FB::fr(type-parameter-1-0) -> void template<type-parameter-1-0> requires(Big<type-parameter-0-0>)::L, Fixed>#2
+6:58-6:62  type  'type' -> Fixed::type@5:22 key=default:TypeKey@6:71<FB::z(int)::L, Fixed>#2
+7:40-7:41  type  'T' -> T@7:16 in=Big@7:27
+11:18-11:19  type  'U' -> U@10:18 in=(anonymous)@11:19
+11:34-11:35  type  'T' -> T@9:16 in=FA::@11:15
+11:30-11:33  concept  'Big' -> Big@7:27 in=FA::@11:15
+11:60-11:61  type  'L' -> L@11:46 in=use@11:63
+11:52-11:59  template  'TypeKey' -> TypeKey@6:71 in=use@11:63
+12:45-12:46  type  'L' -> L@12:31 in=use@12:48
+12:37-12:44  template  'TypeKey' -> TypeKey@6:71 in=use@12:48
+17:18-17:19  type  'U' -> U@16:18 in=(anonymous)@17:19
+17:34-17:35  type  'T' -> T@15:16 in=FB::@17:15
+17:30-17:33  concept  'Big' -> Big@7:27 in=FB::@17:15
+17:60-17:61  type  'L' -> L@17:46 in=use@17:63
+17:52-17:59  template  'TypeKey' -> TypeKey@6:71 in=use@17:63
+18:45-18:46  type  'L' -> L@18:31 in=use@18:48
+18:37-18:44  template  'TypeKey' -> TypeKey@6:71 in=use@18:48
+keys  key=default:TypeKey@6:71<FA::fr(type-parameter-1-0) -> void template<type-parameter-1-0> requires(Big<type-parameter-0-0>)::L, Fixed>#2 rows=1 unaccounted=0
+keys  key=default:TypeKey@6:71<FA::fr(type-parameter-1-0) -> void template<type-parameter-1-0> requires(Big<type-parameter-0-0>)::L, Fixed>#2 root[0]=typename Fixed::type
+keys  key=default:TypeKey@6:71<FA::z(int)::L, Fixed>#2 rows=1 unaccounted=0
+keys  key=default:TypeKey@6:71<FA::z(int)::L, Fixed>#2 root[0]=typename Fixed::type
+keys  key=default:TypeKey@6:71<FB::fr(type-parameter-1-0) -> void template<type-parameter-1-0> requires(Big<type-parameter-0-0>)::L, Fixed>#2 rows=1 unaccounted=0
+keys  key=default:TypeKey@6:71<FB::fr(type-parameter-1-0) -> void template<type-parameter-1-0> requires(Big<type-parameter-0-0>)::L, Fixed>#2 root[0]=typename Fixed::type
+keys  key=default:TypeKey@6:71<FB::z(int)::L, Fixed>#2 rows=1 unaccounted=0
+keys  key=default:TypeKey@6:71<FB::z(int)::L, Fixed>#2 root[0]=typename Fixed::type
+token-less  7:45  builtin-conversion -> (builtin) in=Big@7:27 how=builtin
