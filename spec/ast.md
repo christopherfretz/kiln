@@ -7674,21 +7674,20 @@ in the keyed table, under its `PartialMatch` key (§18.14).
   real instantiations nested in the deduction recorded stays (a class
   template specialization instantiated while the signature was
   substituted is instantiated, [temp.inst]/2), as do an alias
-  template's rows (§18.9.2). A partial match or function deduction that
-  reaches a dependent written lookup and then fails records a `SpecMiss`
-  for each reached occurrence whose attempted deduction evidence was
-  discarded (WP-4530). The misses name the written partial or function
-  template, including for lookups reached through delegated substitutions.
-  A caller's active substitution key counts a miss when the rejected
-  deduction can change its answer and has no miss already accounting for
-  the attempt. When deduction rejects a candidate before any lookup, it
-  produces no such miss. A constraint check with its own Satisfaction
-  evidence is recorded independently under that key. Reusing a class or
-  variable template specialization can bypass partial deduction. Its
-  caller conservatively counts a miss when an unselected partial fits
-  the argument shapes and has an ordinary miss, or when the original
-  selection came from an unrecorded source. The original occurrence
-  misses retain their source owners and anchors.
+  template's rows (§18.9.2). A discarded partial match can commit a
+  failed attempt key (§18.14.12). A reached dependent lookup records a
+  `SpecMiss` when the key does not cover the occurrence or when no key
+  commits. A discarded function deduction still records a `SpecMiss`
+  for each reached lookup (WP-4530). These misses name the written
+  partial or function template, including for lookups reached through
+  delegated substitutions. A caller's active key delegates to the
+  committed partial attempt or counts a miss when an attempt reached a
+  lookup without committing. A constraint check with its own
+  Satisfaction evidence is recorded independently under that key.
+  Reusing a class or variable template specialization bypasses partial
+  deduction. The caller delegates to existing keys of unselected partials
+  that fit the argument shapes and counts a miss for compatible partials
+  whose evidence is missing or came from unrecorded source.
   A constraint's substitution
   (`ConstraintSubstitution`, `RequirementInstantiation`) is a SFINAE
   context too, but its frame drops nothing: what the satisfaction check
@@ -10378,10 +10377,10 @@ did not bind, has none. A non-expanded keyed row qualifies to bind its
 pattern entry for close accounting (§18.14.11) when `entity.is_some()` or
 its flags include `SPEC_BUILTIN`, `SUBST_DEPENDENT`, or `REF_UNRESOLVED`.
 A name that resolves to nothing fails the substitution (§18.14.3), so a
-committed key of the kinds other than `Satisfaction` carries an unresolved
-row (`entity: None`, `REF_UNRESOLVED`, printed `(unresolved)`) only for a
-failing name written in a requirement (or requires-parameter) of a
-`requires`-expression: a failing requirement evaluates the
+committed key can carry an unresolved row (`entity: None`,
+`REF_UNRESOLVED`, printed `(unresolved)`) for a failed attempt
+(§18.14.12), an unsatisfied atomic constraint, or a failing name written
+in a requirement or requires-parameter. A failing requirement evaluates the
 `requires`-expression to `false` without failing the enclosing
 substitution, and requirements after the first failing requirement are
 never reached and stay rowless (WP-4254). When a found variable
@@ -10451,12 +10450,15 @@ substitution in progress, each with a private row buffer
   meanwhile the keyed half is dropped.
 - **Failure inside.** Under a scope, a name that resolves to nothing (an
   unresolved name, a failed call, a substitution failure the table
-  records nothing for, §18.9.3) adds no row and *poisons* the scope.
+  records nothing for, §18.9.3) normally poisons the scope. Requirements
+  and failed partial matches can record unresolved keyed rows
+  (§18.14.2, §18.14.12).
 - **Closing** (`key_scope_close(id, completed)`), in stack order, where
   the outcome is known. The buffer is committed as the key's run, also
   when empty, when the substitution completed, the scope records, it is
-  not poisoned and no error was diagnosed since the open; otherwise the
-  buffer is dropped. A default scope with dependent prior arguments
+  not poisoned and no error was diagnosed since the open. A discarded
+  partial match can also commit its buffer (§18.14.12). Other closes
+  discard the buffer. A default scope with dependent prior arguments
   withholds its key if any buffered row is `SUBST_DEPENDENT` or if any
   region entry is silent. These withheld defaults have their own
   parse-local count.
@@ -10869,7 +10871,9 @@ The following `Type` slots hold the substituted non-type template
 parameter types before parameter adjustment. A parameter whose type is
 not substituted has `NotReached`. An expanded parameter type pack has
 one `Type` slot per substituted element, or `NotReached` for an empty
-expansion. Partial matches that fail commit no root.
+expansion. A committed failed match records the slots it reached and
+uses `Failed` for a slot whose substitution failed and `NotReached`
+for slots it skipped.
 
 A concept-id occupies one atom slot in the calling key. If its partial
 mapping led to a completed check, that slot holds the resulting boolean
@@ -11107,9 +11111,8 @@ Roots are recorded exactly when keys are: one switch. The match builds
 a root only for a scope that records (`key_scope_records`); the scope
 keeps its slots (`key_scope_set_root`, pooled like the row buffer) and
 the close commits them with the rows. A run that records and then
-commits nothing (a match whose deduction succeeded and that then did not
-complete: the comparison, the substitution or the constraints failed) is
-counted per kind, `subst_not_completed(kind)` and the memory row
+withholds its key is counted per kind, `subst_not_completed(kind)`, and
+in the memory row
 `written_refs.subst.not_completed` (count: the sum; no bytes). It counts
 runs, not identities; it is this parse's own and is not carried. A match
 rejected before any substitution (the shape prefilter or deduction) is
@@ -11119,20 +11122,31 @@ increment `subst_withheld_defaults()` and the memory report's
 
 #### 18.14.12 Attempt records (WP-4670)
 
-The table can represent a discarded substitution as a key with outcome
-`Failed` or `Rejected`. Semantic recording of these outcomes is introduced
-in stages. A `Failed` key carries its reached rows and, for a failed name
-lookup, an unresolved row. Its `naming_class` identifies the class searched
-for a qualified or member name. An unqualified call can carry its ADL set;
-`found` can identify a declaration lookup reached but could not use.
+The table represents discarded substitutions with outcome `Failed` or
+`Rejected`. Partial specialization matching commits a `Failed` key when
+deduction found concrete arguments and the match reached a lookup,
+delegation or miss before failing in SFINAE. An unsupported lookup that
+poisons its scope, a newly created closure in the attempt, and a diagnosed
+error prevent committing the key. A `Failed` key carries its reached rows
+and, for a failed name lookup, an unresolved row. Its `naming_class`
+identifies the class searched for a qualified or member name. An
+unqualified call can carry its ADL set. The `found` field can identify a
+declaration lookup reached but could not use.
 
 `WrittenRefs::subst_fail` returns a failure point on each `Failed` key.
 `SubstFail` holds the failing dependent entry when available, the index of
 a failed child in the key's delegations or `NO_CHILD`, and a `FailReason`.
 The reason is a diagnostic identifier or one of `Mismatch`, `Constraint`,
-`Child` and `Memo`. A failed partial match can use a `Failed` root slot and
-`NotReached` slots for the remainder. `subst_after_failure` gives the
-suffix of `subst_not_reached` skipped after the failure.
+`Child` and `Memo`. Rejection of a deduced template template argument
+uses `Mismatch` across compatibility modes. A failed partial match can
+use a `Failed` root slot and `NotReached` slots for the remainder.
+`subst_after_failure` gives the
+suffix of `subst_not_reached` skipped after the failure. A failed lookup
+accounts the reached prefix of the region. Uncovered reached occurrences,
+unlinked delegations and pending lookups still count against the key.
+An attempt discarded before reaching any evidence needs no key. A repeat
+of the same partial identity that produces a different outcome marks the
+committed key as diverged.
 
 A `Deduction` key uses the function template and the canonical arguments
 known at the step that ended the attempt. Its `extra` is
@@ -11169,7 +11183,7 @@ The summary shows `diverged` when set. An unresolved row prints its
 `naming` when available. A failed key prints
 `keys  key=<header> fail=<reason>[ at=<position>][ child=<header>]`.
 Other lines use `not-reached=after-failure at=<position>` for the suffix
-and `delegation=<header>` for an edge to a committed attempt.
+and `delegation=<header>` for a linked edge to or from a committed attempt.
 A deduction header uses the function template's semantic signature,
 template head and constraints, followed by the key arguments and
 `#<step>[<index>]/e<count>`.

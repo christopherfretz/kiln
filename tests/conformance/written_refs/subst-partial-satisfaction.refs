@@ -49,6 +49,10 @@
 25:30-25:35  expr  'value' -> Select<n2::B>::value@21:56 q=25:15 in=static_assert@25:1
 keys  key=partial:Select@23:8<n1::A> rows=0 unaccounted=0
 keys  key=partial:Select@23:8<n1::A> root[0]=n1::A
+keys  key=partial:Select@23:8<n2::B> rows=0 unaccounted=0 failed
+keys  key=partial:Select@23:8<n2::B> fail=constraint
+keys  key=partial:Select@23:8<n2::B> delegation=sat:Select@23:8@23:8<n2::B>
+keys  key=partial:Select@23:8<n2::B> root[0]=n2::B
 keys  key=sat:Bridge@15:36<n1::A, (no value)> rows=0 unaccounted=0
 keys  key=sat:Bridge@15:36<n1::A, (no value)> root[0]=true
 keys  key=sat:Bridge@15:36<n2::B, (no value)> rows=0 unaccounted=0 unsatisfied

@@ -601,13 +601,36 @@ fn keyed_row_covers_miss(line: &str, at: &str, owner: &str) -> bool {
     }
     let Some((row, key)) = line.split_once(" key=") else { return false };
     let Some((_, target)) = row.split_once(" -> ") else { return false };
-    if matches!(target, "(dependent)" | "(unresolved)") {
+    let Some((kind, key)) = key.split_once(':') else { return false };
+    let failed_partial = kind == "partial" && key.ends_with(" failed");
+    if target == "(dependent)" || (target == "(unresolved)" && !failed_partial) {
         return false;
     }
     // The key's kind precedes the owner and its arguments follow it.
-    key.split_once(':')
-        .and_then(|(_, key)| key.strip_prefix(owner))
-        .is_some_and(|args| args.starts_with('<'))
+    if key.strip_prefix(owner).is_some_and(|args| args.starts_with('<')) {
+        return true;
+    }
+    // An instantiated member partial's key also names its outer arguments.
+    let Some((name, loc)) = owner.rsplit_once('@') else { return false };
+    failed_partial
+        && key.split_once(&format!("@{loc}<")).is_some_and(|(specialized, _)| {
+            let mut depth = 0;
+            let pattern: String = specialized
+                .chars()
+                .filter(|&ch| match ch {
+                    '<' => {
+                        depth += 1;
+                        false
+                    }
+                    '>' => {
+                        depth -= 1;
+                        false
+                    }
+                    _ => depth == 0,
+                })
+                .collect();
+            pattern == name
+        })
 }
 
 fn keyed_partial_accounts_for_miss(line: &str, at: &str, owner: &str) -> bool {
@@ -693,11 +716,22 @@ fn keys_can_cover_only_a_matching_miss() {
     let on = format!("{ordinary}{row}");
     assert_eq!(compare_keys_dump(&off, &on), Ok(()));
 
+    let negative = row.trim_end().replace("A::type@7:18", "(unresolved)") + " failed\n";
+    assert_eq!(compare_keys_dump(&off, &format!("{ordinary}{negative}")), Ok(()));
+    let member_off = off.replace("P@5:8", "Owner::P@5:8");
+    let member_on = format!("{ordinary}{negative}")
+        .replace("in=P@5:8", "in=Owner::P@5:8")
+        .replace("partial:P@5:8", "partial:Owner<A>::P@5:8");
+    assert_eq!(compare_keys_dump(&member_off, &member_on), Ok(()));
+    assert!(compare_keys_dump(&member_off, &member_on.replace("Owner<A>", "Other<A>")).is_err());
+
     for unrelated in [
         row.replace("5:17-5:21", "5:16-5:20"),
         row.replace("partial:P@5:8", "partial:P@5:9"),
         row.replace("A::type@7:18", "(dependent)"),
         row.replace("A::type@7:18", "(unresolved)"),
+        negative.replace("key=partial:", "key=alias:"),
+        negative.replace("P@5:8", "P@5:9"),
         "keys  key=partial:P@5:8<A, void> rows=0\n".to_owned(),
     ] {
         assert!(compare_keys_dump(&off, &format!("{ordinary}{unrelated}")).is_err());
@@ -1113,21 +1147,26 @@ static_assert(!First<X> && !Second<X>);
         .unwrap();
     std::fs::write(dir.join("import.cpp"), format!("import warm;\n{consumer}")).unwrap();
 
-    let check = |o: Out, receipt: &str, occurrence_misses: usize| {
+    let check = |o: Out, receipt: &str, where_written: &str, recorded: bool| {
         assert_eq!(o.code, 0, "{}", o.stderr);
         assert!(o.stderr.contains(receipt), "{}", o.stderr);
+        assert!(!o.stdout.lines().any(|l| l.starts_with("spec-miss  ")), "{}", o.stdout);
+        let attempt = format!("partial:Probe@{where_written}<X, int, int>");
         assert_eq!(
-            o.stdout.lines().filter(|l| l.starts_with("spec-miss  ")).count(),
-            occurrence_misses,
+            o.stdout.contains(&format!("keys  key={attempt} rows=2 unaccounted=0 failed")),
+            recorded,
             "{}",
             o.stdout
         );
         for concept in ["First", "Second"] {
             let key = format!("keys  key=sat:{concept}@");
+            let account = if recorded {
+                format!(" delegation={attempt}")
+            } else {
+                " unaccounted-misses=1".to_owned()
+            };
             assert!(
-                o.stdout
-                    .lines()
-                    .any(|l| l.starts_with(&key) && l.ends_with(" unaccounted-misses=1")),
+                o.stdout.lines().any(|l| l.starts_with(&key) && l.ends_with(&account)),
                 "{}",
                 o.stdout
             );
@@ -1137,14 +1176,15 @@ static_assert(!First<X> && !Second<X>);
     let keys = "-fkiln-written-ref-keys";
     let dump = [std, keys, "-fsyntax-only", "-fkiln-dump-written-refs", "-v"];
     for recording in [&[][..], &[keys]] {
-        let occurrence_misses = if recording.is_empty() { 0 } else { 2 };
+        let recorded = !recording.is_empty();
         let pch = [std, "-x", "c++-header", "warm.h", "-o", "warm.pch"];
         let made = kiln(&dir, &[recording, &pch].concat());
         assert_eq!(made.code, 0, "{}", made.stderr);
         check(
             kiln(&dir, &[&dump[..], &["-include-pch", "warm.pch", "use.cpp"]].concat()),
             "snapshot matches; restoring it",
-            occurrence_misses,
+            "warm.h:3:26",
+            recorded,
         );
 
         let image = "-fkiln-bmi-image";
@@ -1157,7 +1197,8 @@ static_assert(!First<X> && !Second<X>);
                 &[&dump[..], &[image, "-fmodule-file=warm=warm.pcm", "import.cpp"]].concat(),
             ),
             "imported 'warm' from its declaration image",
-            occurrence_misses,
+            "warm.cppm:5:26",
+            recorded,
         );
     }
 }
@@ -4057,8 +4098,8 @@ fn assert_complete_partial_accounts(dump: &str, expected_misses: &[&str]) {
 
 /// WP-4255 & WP-4256: partial-specialization TTP heads and dependent field
 /// designators round-trip identically through PCH snapshot and replay with
-/// `-fkiln-written-ref-keys`, preserving successful accounts and failed
-/// match misses.
+/// `-fkiln-written-ref-keys`, preserving successful accounts, failed
+/// records, and uncovered misses.
 #[test]
 fn wp4255_wp4256_round_trip_through_pch() {
     let pch_hdr = "\
@@ -4150,13 +4191,15 @@ Agg post_agg = make_agg<Agg>(2);
     assert_eq!(via_pch.stdout, via_direct.stdout, "PCH snapshot vs replay parity");
     assert_complete_partial_accounts(
         &via_pch.stdout,
-        &["spec-miss  h.h:16:62 spec=PTtp@h.h:17:8", "spec-miss  h.h:30:57 spec=PDepAgg@h.h:30:27"],
+        &["spec-miss  h.h:30:57 spec=PDepAgg@h.h:30:27"],
     );
     for needle in [
         "designator  'a' -> Agg::a@",
         "designator  'inner' -> Agg::inner@",
         "designator  'b' -> Inner::b@",
         "key=partial:PTtp@",
+        "key=partial:PTtp@h.h:17:8<S1, LongHolder<nullptr>> fail=mismatch",
+        "key=partial:PTtp@h.h:17:8<S2, LongHolder<nullptr>> fail=mismatch",
         "key=partial:var_ttp@",
         "key=partial:PDesig@",
         "key=partial:PDepAgg@",

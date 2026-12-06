@@ -1330,7 +1330,7 @@ impl WrittenRefs {
 
     /// The attempt lines of key `id` (§18.14.12): its failure point, the
     /// entries not reached after the failure, and its delegations to
-    /// failed or rejected keys.
+    /// failed or rejected keys (every delegation when `id` itself failed).
     fn dump_attempt_lines(
         &self,
         id: SubstKeyId,
@@ -1347,12 +1347,12 @@ impl WrittenRefs {
             let at = pos(self.get(skipped).range.lo);
             let _ = writeln!(body, "keys  {key} not-reached=after-failure at={at}");
         }
+        let failed = |k: SubstKeyId| {
+            matches!(self.subst_key(k).outcome, SubstOutcome::Failed | SubstOutcome::Rejected)
+        };
         for &d in self.subst_delegations(id) {
             if let Some(other) = self.subst_delegation_key(d)
-                && matches!(
-                    self.subst_key(other).outcome,
-                    SubstOutcome::Failed | SubstOutcome::Rejected
-                )
+                && (failed(id) || failed(other))
             {
                 let _ = write!(body, "keys  {key} delegation=");
                 Self::write_key(self.subst_key(other), ast, canon, pos, body);

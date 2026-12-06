@@ -1,5 +1,3 @@
-spec-miss  15:48 spec=F@15:26
-spec-miss  15:66 spec=F@15:26
 8:28-8:29  type  'T' -> T@8:16 in=P@8:26
 8:45-8:46  nns  'T' -> T@8:16 in=P@8:26
 8:48-8:52  type  'type' -> (dependent) q=8:45 in=P@8:26 dep-lookup=type-member
@@ -14,14 +12,20 @@ spec-miss  15:66 spec=F@15:26
 15:28-15:29  type  'T' -> T@15:16 in=F@15:26
 15:45-15:46  nns  'T' -> T@15:16 in=F@15:26
 15:48-15:52  type  'type' -> (dependent) q=15:45 in=F@15:26 dep-lookup=type-member
+15:48-15:52  type  'type' -> A::type@11:18 key=partial:F@15:26<A, void> failed
 15:63-15:64  nns  'T' -> T@15:16 in=F@15:26
 15:66-15:73  type  'missing' -> (dependent) q=15:63 in=F@15:26 dep-lookup=type-member
+15:66-15:73  type  'missing' -> (unresolved) key=partial:F@15:26<A, void> naming=A@11:8 failed
 15:31-15:35  template  'Void' -> Void@6:26 in=F@15:26
 15:26-15:27  spec-target  'F' -> F@14:40 in=F@15:26
 16:26-16:27  nns  'T' -> T@15:16 in=F::alias@16:9
 16:29-16:33  type  'type' -> (dependent) q=16:26 in=F::alias@16:9 dep-lookup=type-member
 18:3-18:4  type  'A' -> A@11:8 in=f@18:6
 18:1-18:2  template  'F' -> F@14:40 in=f@18:6
+keys  key=partial:F@15:26<A, void> rows=2 unaccounted=0 failed
+keys  key=partial:F@15:26<A, void> fail=sema_typename_nested_not_found at=15:66
+keys  key=partial:F@15:26<A, void> root[0]=A
+keys  key=partial:F@15:26<A, void> root[1]=failed
 keys  key=partial:P@8:26<A, void> rows=1 unaccounted=0
 keys  key=partial:P@8:26<A, void> root[0]=A
 keys  key=partial:P@8:26<A, void> root[1]=Void<typename A::type>

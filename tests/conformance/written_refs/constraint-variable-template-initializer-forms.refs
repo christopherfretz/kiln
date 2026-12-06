@@ -152,6 +152,9 @@ constraint-variable-template-initializer-forms.h:75:34-75:37  type  'Bad' -> Bad
 constraint-variable-template-initializer-forms.h:75:16-75:33  concept  'LocalDestructible' -> LocalDestructible@constraint-variable-template-initializer-forms.h:71:27 in=static_assert@constraint-variable-template-initializer-forms.h:75:1
 keys  key=default:Defaulted@constraint-variable-template-initializer-forms.h:15:54<Field>#1 rows=1 unaccounted=0
 keys  key=default:Defaulted@constraint-variable-template-initializer-forms.h:15:54<Field>#1 root[0]=typename Field::Type
+keys  key=partial:can_end_impl@constraint-variable-template-initializer-forms.h:69:16<Bad> rows=0 unaccounted=0 failed
+keys  key=partial:can_end_impl@constraint-variable-template-initializer-forms.h:69:16<Bad> fail=constraint
+keys  key=partial:can_end_impl@constraint-variable-template-initializer-forms.h:69:16<Bad> root[0]=Bad
 keys  key=partial:can_end_impl@constraint-variable-template-initializer-forms.h:69:16<Good> rows=0 unaccounted=0
 keys  key=partial:can_end_impl@constraint-variable-template-initializer-forms.h:69:16<Good> root[0]=Good
 keys  key=sat:AnotherCall@constraint-variable-template-initializer-forms.h:39:27<N::X> rows=0 unaccounted=1 unsatisfied
@@ -173,6 +176,7 @@ keys  key=sat:Impure@constraint-variable-template-initializer-forms.h:50:27<N::X
 keys  key=sat:Linked@constraint-variable-template-initializer-forms.h:41:27<N::X> rows=0 unaccounted=0 unsatisfied
 keys  key=sat:Linked@constraint-variable-template-initializer-forms.h:41:27<N::X> root[0]=linked
 keys  key=sat:LocalDestructible@constraint-variable-template-initializer-forms.h:71:27<Bad> rows=0 unaccounted=1 unsatisfied
+keys  key=sat:LocalDestructible@constraint-variable-template-initializer-forms.h:71:27<Bad> delegation=partial:can_end_impl@constraint-variable-template-initializer-forms.h:69:16<Bad>
 keys  key=sat:LocalDestructible@constraint-variable-template-initializer-forms.h:71:27<Bad> root[0]=can_end
 keys  key=sat:LocalDestructible@constraint-variable-template-initializer-forms.h:71:27<Bad> unaccounted-misses=1
 keys  key=sat:LocalDestructible@constraint-variable-template-initializer-forms.h:71:27<Good> rows=0 unaccounted=1

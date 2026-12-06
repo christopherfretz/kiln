@@ -27,10 +27,10 @@ use kiln_ast::ids::ListId;
 use kiln_ast::templates::{PatternMemInitArgs, PatternMemInitId, SpecKind};
 use kiln_ast::types::{ArgView, Nns, TypeFlags, TypeView};
 use kiln_ast::written_refs::{
-    DependentLookupKind, OuterBoundEntry, PatternNode, QualLink, REF_DEPENDENT, REF_UNRESOLVED,
-    RegionPart, RootSlot, SPEC_BUILTIN, SPEC_DEAD, SUBST_DEPENDENT, SUBST_EXPANDED,
+    DependentLookupKind, FailReason, OuterBoundEntry, PatternNode, QualLink, REF_DEPENDENT,
+    REF_UNRESOLVED, RegionPart, RootSlot, SPEC_BUILTIN, SPEC_DEAD, SUBST_DEPENDENT, SUBST_EXPANDED,
     SUBST_NO_ACCOUNT, SUBST_UNACCOUNTED_MAX, ScopeRef, SpecMiss, SpecRefId, SpecUnkeyedKind,
-    SubstAccountCommit, SubstDelegation, SubstKeyId, SubstKind, SubstOutcome, SubstRef,
+    SubstAccountCommit, SubstDelegation, SubstFail, SubstKeyId, SubstKind, SubstOutcome, SubstRef,
     WrittenRefId, WrittenRefs,
 };
 use kiln_ast::{ArgListId, DeclId, ExprId, NnsId, QualType, RawId};
@@ -88,6 +88,8 @@ pub(crate) enum ScopeEvent {
     ReachShort(WrittenRefId),
     /// Constant evaluation can read a dependent body or initializer here.
     ConstexprLookup(ExprId),
+    /// The name whose lookup failed in a discarded substitution.
+    FailedLookup(WrittenRefId),
 }
 
 /// Snapshot of an open recording key scope before a pack probe, allowing O(1)
@@ -120,6 +122,16 @@ pub(crate) struct KeyedAtom {
     events: Vec<ScopeEvent>,
     delegations: Vec<SubstDelegation>,
     misses: u16,
+}
+
+#[derive(Default)]
+struct KeyAccount {
+    unaccounted: u16,
+    foreign: u16,
+    not_reached: Vec<WrittenRefId>,
+    reach_short: Vec<WrittenRefId>,
+    silent: bool,
+    after_failure: Vec<WrittenRefId>,
 }
 
 /// One substitution in progress (§18.14.3).
@@ -286,6 +298,14 @@ impl KeyScopes {
 #[inline]
 pub(crate) fn is_qualifying_subst_row(row: &SubstRef) -> bool {
     row.entity.is_some() || row.flags & (SPEC_BUILTIN | SUBST_DEPENDENT | REF_UNRESOLVED) != 0
+}
+
+/// A reached occurrence can lose its ordinary miss only when the attempt
+/// records the binding or a negative lookup for it.
+pub(crate) fn attempt_rows_cover(rows: &[SubstRef], entry: WrittenRefId) -> bool {
+    rows.iter().any(|row| {
+        row.entry == entry && row.flags & SUBST_DEPENDENT == 0 && is_qualifying_subst_row(row)
+    })
 }
 
 fn rows_cover_written_binding(
@@ -525,6 +545,30 @@ impl Sema<'_, '_> {
         ok: bool,
         outcome: SubstOutcome,
     ) -> (Option<SubstKeyId>, bool) {
+        self.close_key_scope(id, ok, outcome, None)
+    }
+
+    /// Close a partial match, with the occurrences seen by a discarded run.
+    /// Attempts that create closures can keep their ordinary misses: their
+    /// transient types cannot reliably identify the result of a replay.
+    pub(crate) fn close_partial_match_key(
+        &mut self,
+        id: KeyScopeId,
+        failure: Option<(FailReason, &[WrittenRefId])>,
+        stable: bool,
+    ) -> Option<SubstKeyId> {
+        let ok = failure.is_none();
+        let outcome = if ok { SubstOutcome::Substituted } else { SubstOutcome::Failed };
+        self.close_key_scope(id, ok, outcome, failure.filter(|_| stable)).0
+    }
+
+    fn close_key_scope(
+        &mut self,
+        id: KeyScopeId,
+        ok: bool,
+        outcome: SubstOutcome,
+        partial_failure: Option<(FailReason, &[WrittenRefId])>,
+    ) -> (Option<SubstKeyId>, bool) {
         let index = id.0 as usize;
         debug_assert_eq!(
             index + 1,
@@ -544,10 +588,14 @@ impl Sema<'_, '_> {
         }
         let scope_ref = ScopeRef { index: id.0, serial: s.serial, flags: 0 };
         let pending_left = self.ast.written_refs.drain_subst_pending_for(scope_ref);
-        let (key, omit_parent_edge) = if s.mode == KeyMode::Record {
+        let (key, omit_parent_edge) = if let Some((reason, reached)) = partial_failure
+            && s.mode == KeyMode::Record
+        {
+            (self.finish_failed_partial_key(&mut s, reason, reached, pending_left), false)
+        } else if s.mode == KeyMode::Record {
             self.finish_recorded_key(&mut s, ok, outcome, pending_left)
         } else {
-            (None, false)
+            (self.repeated_partial_key(&s, outcome, partial_failure), false)
         };
         if let Some(parent) = s.deferred_parent
             && !omit_parent_edge
@@ -1181,6 +1229,102 @@ impl Sema<'_, '_> {
         enumerator.init.or_else(previous).is_some_and(|e| self.expr_is_value_dependent(e))
     }
 
+    fn repeated_partial_key(
+        &mut self,
+        s: &KeyScope,
+        outcome: SubstOutcome,
+        failure: Option<(FailReason, &[WrittenRefId])>,
+    ) -> Option<SubstKeyId> {
+        if s.kind != SubstKind::PartialMatch || self.key_scopes.image_builds != 0 {
+            return None;
+        }
+        let refs = &mut self.ast.written_refs;
+        let key = refs.subst_key_of(s.kind, s.template, s.args, s.extra)?;
+        let previous = refs.subst_key(key);
+        let failed = outcome == SubstOutcome::Failed;
+        let changed = previous.outcome != outcome
+            || (failed
+                && failure.is_none_or(|(reason, reached)| {
+                    refs.subst_fail(key).is_none_or(|f| f.reason != reason)
+                        || (previous.unaccounted() == Some(0)
+                            && reached
+                                .iter()
+                                .any(|&w| !attempt_rows_cover(refs.subst_rows(key), w)))
+                }));
+        if changed {
+            refs.mark_subst_diverged(key);
+        }
+        failed.then_some(key)
+    }
+
+    fn finish_failed_partial_key(
+        &mut self,
+        s: &mut KeyScope,
+        reason: FailReason,
+        reached: &[WrittenRefId],
+        pending_left: usize,
+    ) -> Option<SubstKeyId> {
+        if s.poisoned
+            || self.diags.error_count() != s.errors
+            || self
+                .ast
+                .types
+                .arg_list_flags(s.args)
+                .intersects(TypeFlags::DEPENDENT_INSTANTIATION | TypeFlags::UNEXPANDED_PACK)
+            || self.written_key_pattern_region(s.region_decl).is_none()
+            || (s.rows.is_empty() && s.delegations.is_empty() && s.misses == 0)
+        {
+            self.ast.written_refs.note_subst_not_completed(s.kind);
+            return None;
+        }
+        let uncovered: FxHashSet<_> =
+            reached.iter().copied().filter(|&w| !attempt_rows_cover(&s.rows, w)).collect();
+        s.misses = s.misses.saturating_add(u16::try_from(uncovered.len()).unwrap_or(u16::MAX));
+        self.add_dependent_value_misses(s);
+        let entry = s.events.iter().find_map(|event| match *event {
+            ScopeEvent::FailedLookup(w) => Some(w),
+            _ => None,
+        });
+        let account = self.compute_key_account(s, pending_left, entry);
+        let failure = SubstFail { entry, child: SubstFail::NO_CHILD, reason };
+        self.commit_recorded_key(s, SubstOutcome::Failed, &account, Some(failure))
+    }
+
+    fn commit_recorded_key(
+        &mut self,
+        s: &KeyScope,
+        outcome: SubstOutcome,
+        account: &KeyAccount,
+        failure: Option<SubstFail>,
+    ) -> Option<SubstKeyId> {
+        let extra = if s.kind == SubstKind::PartialMatch {
+            s.payload.map_or(0, RawId::raw)
+        } else {
+            s.extra
+        };
+        self.ast.written_refs.commit_subst_with_account(
+            s.kind,
+            outcome,
+            s.template,
+            s.args,
+            extra,
+            &s.rows,
+            &s.root,
+            SubstAccountCommit {
+                unaccounted: account.unaccounted,
+                foreign: account.foreign,
+                misses: s.misses,
+                region_decl: (s.region_decl != s.template).then_some(s.region_decl),
+                delegations: &s.delegations,
+                not_reached: &account.not_reached,
+                after_failure: &account.after_failure,
+                failure,
+                diverged: false,
+                reach_short: &account.reach_short,
+            },
+        )
+    }
+
     fn finish_recorded_key(
         &mut self,
         s: &mut KeyScope,
@@ -1196,12 +1340,11 @@ impl Sema<'_, '_> {
             if accounts_for_dependent_values(s.kind) {
                 self.add_dependent_value_misses(s);
             }
-            let (unaccounted, foreign, not_reached, reach_short, silent) =
-                self.compute_key_account(s, pending_left);
+            let account = self.compute_key_account(s, pending_left, None);
             if s.dependent_args {
                 let unsettled = s.rows.iter().any(|r| r.flags & SUBST_DEPENDENT != 0);
                 withheld = if s.kind == SubstKind::Alias {
-                    unaccounted != 0
+                    account.unaccounted != 0
                         || unsettled
                         || !(s
                             .rows
@@ -1211,12 +1354,12 @@ impl Sema<'_, '_> {
                                 .iter()
                                 .any(|&d| self.ast.written_refs.subst_delegation_key(d).is_some()))
                 } else {
-                    silent || unsettled
+                    account.silent || unsettled
                 };
                 // An unrecorded child can be omitted only when every lookup
                 // is accounted for. A silent child must keep the caller
                 // incomplete too.
-                omit_parent_edge = withheld && unaccounted == 0;
+                omit_parent_edge = withheld && account.unaccounted == 0;
             }
             if let Some(existing) =
                 self.ast.written_refs.subst_key_of(s.kind, s.template, s.args, s.extra)
@@ -1226,31 +1369,7 @@ impl Sema<'_, '_> {
                 return (None, false);
             }
             if !withheld {
-                let extra = match s.kind {
-                    SubstKind::PartialMatch => s.payload.map_or(0, RawId::raw),
-                    _ => s.extra,
-                };
-                key = self.ast.written_refs.commit_subst_with_account(
-                    s.kind,
-                    outcome,
-                    s.template,
-                    s.args,
-                    extra,
-                    &s.rows,
-                    &s.root,
-                    SubstAccountCommit {
-                        unaccounted,
-                        foreign,
-                        misses: s.misses,
-                        region_decl: (s.region_decl != s.template).then_some(s.region_decl),
-                        delegations: &s.delegations,
-                        not_reached: &not_reached,
-                        after_failure: &[],
-                        failure: None,
-                        diverged: false,
-                        reach_short: &reach_short,
-                    },
-                );
+                key = self.commit_recorded_key(s, outcome, &account, None);
             }
         }
         if key.is_none() {
@@ -1332,9 +1451,10 @@ impl Sema<'_, '_> {
         &mut self,
         s: &KeyScope,
         pending_left: usize,
-    ) -> (u16, u16, Vec<WrittenRefId>, Vec<WrittenRefId>, bool) {
+        failed_lookup: Option<WrittenRefId>,
+    ) -> KeyAccount {
         let Some(region_key) = self.written_key_pattern_region(s.region_decl) else {
-            return (SUBST_NO_ACCOUNT, 0, Vec::new(), Vec::new(), false);
+            return KeyAccount { unaccounted: SUBST_NO_ACCOUNT, ..KeyAccount::default() };
         };
         // Lazily memoize sorted `R` per `(region_key, kind)`.
         let region_entries =
@@ -1396,7 +1516,10 @@ impl Sema<'_, '_> {
                         reach_short_flag[i] = true;
                     }
                 }
-                ScopeEvent::Defer(_) | ScopeEvent::ConstexprLookup(_) | ScopeEvent::Twin(_, _) => {}
+                ScopeEvent::Defer(_)
+                | ScopeEvent::ConstexprLookup(_)
+                | ScopeEvent::FailedLookup(_)
+                | ScopeEvent::Twin(_, _) => {}
             }
         }
         let ob = {
@@ -1412,7 +1535,15 @@ impl Sema<'_, '_> {
                 outer[i] = true;
             }
         }
+        // A failed lookup gives us a reached prefix. With other failure
+        // reasons, keep accounting the entire region unless a site established
+        // that it did not run.
+        let reached_end = failed_lookup
+            .and_then(|entry| region_entries.binary_search(&entry).ok())
+            .and_then(|failure| (failure..r_len).rfind(|&i| reaches[i] != 0 || bound[i]))
+            .map_or(r_len, |i| i + 1);
         let mut unacc_region = 0usize;
+        let mut after_failure = Vec::new();
         let mut nr_out = Vec::new();
         let mut rs_out = Vec::new();
         for i in 0..r_len {
@@ -1424,6 +1555,8 @@ impl Sema<'_, '_> {
                 // Accounted (precedence: bound > outer > not-reached).
             } else if not_reached[i] {
                 nr_out.push(region_entries[i]);
+            } else if i >= reached_end {
+                after_failure.push(region_entries[i]);
             } else {
                 unacc_region += 1;
             }
@@ -1442,7 +1575,14 @@ impl Sema<'_, '_> {
         let unaccounted =
             u16::try_from(total).unwrap_or(SUBST_UNACCOUNTED_MAX).min(SUBST_UNACCOUNTED_MAX);
         let silent = unacc_region > rs_out.len();
-        (unaccounted, foreign, nr_out, rs_out, silent)
+        KeyAccount {
+            unaccounted,
+            foreign,
+            not_reached: nr_out,
+            reach_short: rs_out,
+            silent,
+            after_failure,
+        }
     }
 
     /// Copies the dependent lookups already performed when the
@@ -1827,6 +1967,25 @@ impl Sema<'_, '_> {
         }
     }
 
+    pub(crate) fn note_partial_attempt_edge(
+        &mut self,
+        mark: Option<KeyScopeMark>,
+        template: DeclId,
+        args: ArgListId,
+    ) {
+        let Some(mark) = mark else { return };
+        if self.key_scopes.scopes.get(mark.index as usize).is_some_and(|s| s.serial == mark.serial)
+        {
+            self.key_scope_delegate_to(
+                KeyScopeId(mark.index),
+                SubstKind::PartialMatch,
+                template,
+                args,
+                0,
+            );
+        }
+    }
+
     /// Several reads of the same cached answer can reach a key. Once the
     /// key has a miss, another projection is unnecessary for completeness.
     pub(crate) fn note_cached_deduction_miss(&mut self, mark: KeyScopeMark) {
@@ -1938,6 +2097,7 @@ impl Sema<'_, '_> {
             ScopeEvent::Reach(_)
             | ScopeEvent::ReachShort(_)
             | ScopeEvent::ConstexprLookup(_)
+            | ScopeEvent::FailedLookup(_)
             | ScopeEvent::Twin(_, _) => None,
         };
         let mut all_entries: Vec<WrittenRefId> =
@@ -2078,29 +2238,61 @@ impl Sema<'_, '_> {
         false
     }
 
-    /// Records an `(unresolved)` keyed row for `w` in `scope` when `scope` is
-    /// evaluating a requirement of a `requires`-expression (WP-4254); otherwise
-    /// poisons `scope`. Never touches `specs()`.
+    /// Whether a failed lookup can record its bound qualifier prefix.
+    pub(crate) fn records_unresolved_prefix(&self, scope: ScopeRef) -> bool {
+        self.in_requirement_for_scope(scope) || self.records_failed_partial_lookup(scope)
+    }
+
+    pub(crate) fn records_failed_partial_lookup(&self, scope: ScopeRef) -> bool {
+        self.key_scopes.recording(scope).is_some_and(|s| s.kind == SubstKind::PartialMatch)
+            && !self.in_requirement_for_scope(scope)
+    }
+
     pub(crate) fn key_scope_unresolved_or_poison(&mut self, w: WrittenRefId, scope: ScopeRef) {
-        if self.key_scope_accepts_unresolved(scope) {
-            if self.in_written_resolution_trial() {
-                return;
-            }
-            let row = SubstRef {
-                entry: w,
-                entity: None,
-                found: None,
-                adl: None,
-                routes: None,
-                udir: None,
-                naming_class: None,
-                flags: REF_UNRESOLVED,
-                how: kiln_ast::written_refs::RefLookup::None,
-            };
-            let _ = self.key_scope_push(scope, row);
-        } else {
-            self.key_scope_poison(scope);
+        let _ = self.key_scope_unresolved_lookup(w, scope, None, None);
+    }
+
+    /// Records a negative lookup for a completed requirement or a failed
+    /// partial match. Leaves the ordinary specialization table alone.
+    pub(crate) fn key_scope_unresolved_lookup(
+        &mut self,
+        w: WrittenRefId,
+        scope: ScopeRef,
+        naming: Option<DeclId>,
+        found: Option<DeclId>,
+    ) -> Option<u32> {
+        if self.in_written_resolution_trial() {
+            return None;
         }
+        let partial = self.records_failed_partial_lookup(scope);
+        if !partial && !self.key_scope_accepts_unresolved(scope) {
+            self.key_scope_poison(scope);
+            return None;
+        }
+        let naming_class = naming.filter(|&d| {
+            matches!(
+                self.kind_of(d),
+                DeclKind::CXXRecord
+                    | DeclKind::ClassTemplateSpecialization
+                    | DeclKind::ClassTemplatePartialSpecialization
+            )
+        });
+        let row = SubstRef {
+            entry: w,
+            entity: None,
+            found: found.filter(|_| partial).map(|d| self.ast.first(d)),
+            adl: None,
+            routes: None,
+            udir: None,
+            naming_class: naming_class.filter(|_| partial).map(|d| self.ast.first(d)),
+            flags: REF_UNRESOLVED,
+            how: kiln_ast::written_refs::RefLookup::None,
+        };
+        let index = self.key_scope_push(scope, row)?;
+        if partial {
+            self.key_scopes.scopes[scope.index as usize].events.push(ScopeEvent::FailedLookup(w));
+        }
+        Some(index)
     }
 
     /// Unsatisfied requirements and atomic constraints are completed answers.
@@ -2121,6 +2313,16 @@ impl Sema<'_, '_> {
         let k = ScopeRef { index: id.0, serial, flags: 0 };
         if self.in_requirement_for_scope(k) {
             self.key_scope_poison(k);
+        }
+    }
+
+    /// A failed qualifier path cannot be attributed to a written entry.
+    pub(crate) fn poison_failed_lookup_prefix(&mut self) {
+        let Some(id) = self.written_key_scope() else { return };
+        let serial = self.key_scopes.scopes[id.0 as usize].serial;
+        let scope = ScopeRef { index: id.0, serial, flags: 0 };
+        if self.records_unresolved_prefix(scope) {
+            self.key_scope_poison(scope);
         }
     }
 
@@ -2841,7 +3043,7 @@ mod tests {
 
     /// WP-4254 (§18.14.2): a lookup failure inside `RequirementInstantiation`
     /// records an `(unresolved)` keyed row instead of poisoning the enclosing
-    /// scope; outside a requirement it still poisons.
+    /// scope. An alias failure outside a requirement still poisons.
     #[test]
     fn requirement_failure_records_unresolved_instead_of_poisoning() {
         with_sema(|s| {
@@ -2863,14 +3065,38 @@ mod tests {
             assert_eq!(rows[0].entry, w1);
             assert_eq!(rows[0].entity, None);
             assert_eq!(rows[0].flags, super::REF_UNRESOLVED);
-            // Outside a requirement, the same helper still poisons.
-            let args2 =
-                s.ast.types.arg_list(&[kiln_ast::types::TemplateArg::ty(kiln_ast::QualType::INT)]);
-            let id2 = s.key_scope_open(SubstKind::PartialMatch, t, args2, 0, Some(args2)).unwrap();
+            let id2 = s.key_scope_open(SubstKind::Alias, t, args, 0, None).unwrap();
             let k2 = sref(s, id2.0);
             s.key_scope_unresolved_or_poison(w2, k2);
             assert_eq!(s.key_scope_close(id2, true), None, "outside requirement poisons");
             s.pop_inst_frame();
+        });
+    }
+
+    #[test]
+    fn a_later_success_marks_a_failed_partial_as_diverged() {
+        use kiln_ast::written_refs::{FailReason, RegionPart, RegionSpan, SubstOutcome};
+
+        with_sema(|s| {
+            let t = s.ast.tu;
+            let w = entry(s);
+            let args = s.ast.types.arg_list(&[]);
+            s.ast.written_refs.set_subst_region(
+                t,
+                &[RegionSpan { lo: 0, hi: 1, part: RegionPart::Args, index: 0 }],
+            );
+            let id = s.key_scope_open(SubstKind::PartialMatch, t, args, 0, Some(args)).unwrap();
+            s.key_scope_unresolved_or_poison(w, sref(s, id.0));
+            let failed = s
+                .close_partial_match_key(id, Some((FailReason::MISMATCH, &[w])), true)
+                .expect("failed partial commits its negative lookup");
+            assert_eq!(s.ast.written_refs.subst_key(failed).unaccounted(), Some(0));
+            let id = s.key_scope_open(SubstKind::PartialMatch, t, args, 0, Some(args)).unwrap();
+            assert!(s.close_partial_match_key(id, None, true).is_none());
+            let refs = &s.ast.written_refs;
+            assert!(refs.subst_diverged(failed));
+            assert_eq!(refs.subst_key(failed).outcome, SubstOutcome::Failed);
+            assert_eq!(refs.subst_key(failed).unaccounted(), Some(1));
         });
     }
 

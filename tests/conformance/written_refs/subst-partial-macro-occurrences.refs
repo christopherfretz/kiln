@@ -1,8 +1,8 @@
-spec-miss  17:40 spec=Single@17:8
 8:26-8:30  base  'Base' -> Base@7:8 in=n::S@8:22
 17:15-17:16  type  'T' -> T@16:16 in=Single@17:8
 17:37-17:38  nns  'T' -> T@16:16 in=Single@17:8 exp=17:23
 17:40-17:41  type  'X' -> (dependent) q=17:37 in=Single@17:8 dep-lookup=type-member exp=17:23
+17:40-17:41  type  'X' -> (unresolved) key=partial:Single@17:8<Missing, void> naming=Missing@9:8 failed
 17:40-17:41  type  'X' -> n::S::X@8:40 key=partial:Single@17:8<n::S, void>
 17:18-17:22  template  'Void' -> Void@6:26 in=Single@17:8
 17:8-17:14  spec-target  'Single' -> Single@15:40 in=Single@17:8
@@ -84,6 +84,10 @@ keys  key=partial:Nested@39:8<n::S, 1, void> rows=2 unaccounted=0
 keys  key=partial:Nested@39:8<n::S, 1, void> root[0]=n::S
 keys  key=partial:Nested@39:8<n::S, 1, void> root[1]=sizeof(typename S::X)
 keys  key=partial:Nested@39:8<n::S, 1, void> root[2]=Void<typename n::S::X>
+keys  key=partial:Single@17:8<Missing, void> rows=1 unaccounted=0 failed
+keys  key=partial:Single@17:8<Missing, void> fail=sema_typename_nested_not_found at=17:40
+keys  key=partial:Single@17:8<Missing, void> root[0]=Missing
+keys  key=partial:Single@17:8<Missing, void> root[1]=failed
 keys  key=partial:Single@17:8<n::S, void> rows=1 unaccounted=0
 keys  key=partial:Single@17:8<n::S, void> root[0]=n::S
 keys  key=partial:Single@17:8<n::S, void> root[1]=Void<typename n::S::X>

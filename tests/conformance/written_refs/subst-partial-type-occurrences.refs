@@ -1,8 +1,7 @@
-spec-miss  15:52 spec=PS@15:27
-spec-miss  34:60 spec=pv@34:35
 15:30-15:31  type  'T' -> T@15:17 in=PS@15:27
 15:49-15:50  nns  'T' -> T@15:17 in=PS@15:27
 15:52-15:53  type  'X' -> (dependent) q=15:49 in=PS@15:27 dep-lookup=type-member
+15:52-15:53  type  'X' -> (unresolved) key=partial:PS@15:27<Missing, void, void> naming=Missing@10:8 failed
 15:52-15:53  type  'X' -> Other::X@9:22 key=partial:PS@15:27<Other, void, void>
 15:52-15:53  type  'X' -> S::X@8:18 key=partial:PS@15:27<S, void, void>
 15:33-15:39  template  'void_t' -> void_t@7:27 in=PS@15:27
@@ -53,6 +52,7 @@ spec-miss  34:60 spec=pv@34:35
 34:38-34:39  type  'T' -> T@34:17 in=pv@34:35
 34:57-34:58  nns  'T' -> T@34:17 in=pv@34:35
 34:60-34:61  type  'X' -> (dependent) q=34:57 in=pv@34:35 dep-lookup=type-member
+34:60-34:61  type  'X' -> (unresolved) key=partial:pv@34:35<Missing, void> naming=Missing@10:8 failed
 34:60-34:61  type  'X' -> S::X@8:18 key=partial:pv@34:35<S, void>
 34:41-34:47  template  'void_t' -> void_t@7:27 in=pv@34:35
 34:35-34:37  spec-target  'pv' -> pv@33:49 in=pv@34:35
@@ -91,6 +91,12 @@ keys  key=partial:ExprFirst@40:8<S, 4, void> root[2]=void_t<typename S::X>
 keys  key=partial:HS@21:27<S, void> rows=1 unaccounted=0
 keys  key=partial:HS@21:27<S, void> root[0]=S
 keys  key=partial:HS@21:27<S, void> root[1]=void_t<typename S::X>
+keys  key=partial:PS@15:27<Missing, void, void> rows=1 unaccounted=0 failed
+keys  key=partial:PS@15:27<Missing, void, void> fail=sema_typename_nested_not_found at=15:52
+keys  key=partial:PS@15:27<Missing, void, void> not-reached=after-failure at=15:75
+keys  key=partial:PS@15:27<Missing, void, void> root[0]=Missing
+keys  key=partial:PS@15:27<Missing, void, void> root[1]=failed
+keys  key=partial:PS@15:27<Missing, void, void> root[2]=-
 keys  key=partial:PS@15:27<Other, void, void> rows=2 unaccounted=0
 keys  key=partial:PS@15:27<Other, void, void> root[0]=Other
 keys  key=partial:PS@15:27<Other, void, void> root[1]=void_t<typename Other::X>
@@ -108,6 +114,10 @@ keys  key=partial:TypeFirst@46:8<S, void, 4> rows=2 unaccounted=0
 keys  key=partial:TypeFirst@46:8<S, void, 4> root[0]=S
 keys  key=partial:TypeFirst@46:8<S, void, 4> root[1]=void_t<typename S::X>
 keys  key=partial:TypeFirst@46:8<S, void, 4> root[2]=sizeof(typename S::X)
+keys  key=partial:pv@34:35<Missing, void> rows=1 unaccounted=0 failed
+keys  key=partial:pv@34:35<Missing, void> fail=sema_typename_nested_not_found at=34:60
+keys  key=partial:pv@34:35<Missing, void> root[0]=Missing
+keys  key=partial:pv@34:35<Missing, void> root[1]=failed
 keys  key=partial:pv@34:35<S, void> rows=1 unaccounted=0
 keys  key=partial:pv@34:35<S, void> root[0]=S
 keys  key=partial:pv@34:35<S, void> root[1]=void_t<typename S::X>
