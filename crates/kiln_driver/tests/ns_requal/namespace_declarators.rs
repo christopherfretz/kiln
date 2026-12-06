@@ -1,6 +1,7 @@
 //! Apply namespace declarator forms at kept source sites in both edit views.
 
 use super::*;
+use kiln_ast::written_refs::QualLink;
 use kiln_driver::{
     respell_namespace_declarator_admissible, respell_namespace_declarator_in_place,
     respell_out_of_line_in_place,
@@ -226,6 +227,13 @@ fn namespace_declarator_forms_apply_to_an_included_definition_after_renaming_its
             assert_eq!(
                 respell_out_of_line_in_place(&session, id, &[opening], root),
                 Err(RequalReason::QualifierGlues)
+            );
+            let QualLink::Entry(qualifier) = ast.written_refs.get(id).qualifier.link() else {
+                panic!("expected the written namespace qualifier");
+            };
+            assert_eq!(
+                respell_out_of_line_in_place(&session, qualifier, &[opening], root),
+                Err(RequalReason::DeclarativeRow)
             );
             let variable = terminal(fe, (&definitions, DEFINITIONS), IDS[4]);
             assert_eq!(

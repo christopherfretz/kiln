@@ -48,7 +48,14 @@ pub fn respell_out_of_line_in_place(
     openings: &[DeclId],
     new_root: Symbol,
 ) -> Result<Vec<Symbol>, RequalReason> {
-    let definition = NamespaceDefinition::new(session, id, openings, new_root)?;
+    let definition =
+        NamespaceDefinition::new(session, id, openings, new_root).map_err(|reason| {
+            if reason == RequalReason::FriendMemberDeclarator {
+                RequalReason::UnsupportedForm
+            } else {
+                reason
+            }
+        })?;
     definition.verify_spelling(session, id, true, true)?;
     Ok(definition.path)
 }
@@ -70,23 +77,24 @@ pub fn respell_namespace_declarator_in_place(
 ) -> Result<InPlaceMemberDeclaratorEdit, RequalReason> {
     let definition = NamespaceDefinition::new(session, id, openings, new_root)?;
     let decl = &definition.declarator;
+    let extent = decl.extent(session)?;
     let projection = definition.projection(session);
     let rooted = form != MemberDeclaratorForm::Unrooted;
     let declarator = declarator_edit(
         session,
-        (decl.declaration, decl.row, decl.extent),
+        (decl.declaration, decl.row, extent),
         form,
         || {
             definition.verify_spelling(session, id, rooted, !rooted)?;
             Ok(definition.path.clone())
         },
         |at| {
-            check_return_type(session, decl.extent, at, |name, expected| {
+            check_return_type(session, extent, at, |name, expected| {
                 projection.verify_return_type(decl.declaration, decl.owner, at, name, expected)
             })
         },
     )?;
-    let replace_namespace = Span::new(definition.original.start, decl.extent.name.lo);
+    let replace_namespace = Span::new(definition.original.start, extent.name.lo);
     Ok(InPlaceMemberDeclaratorEdit { declarator, replace_namespace })
 }
 
