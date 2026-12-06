@@ -10447,7 +10447,10 @@ key=alias:A@2:26<n::S>
 `-> (dependent)` for a `SUBST_DEPENDENT` row, ` unsatisfied` after a row
 of an `Unsatisfied` key and a trailing ` expanded` for `SUBST_EXPANDED`.
 Key headers print canonical arguments, including defaulted class
-template arguments. A partial-specialization scope includes both its
+template arguments. A default argument key uses the declaration that
+writes the default as its source anchor. Other template keys use the
+definition when available and choose a declaration by physical source
+position otherwise. A partial-specialization scope includes both its
 argument pattern and definition position. Template and function
 parameters display their depth and index, including references within
 expression arguments. A contract result uses the same name regardless

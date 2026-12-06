@@ -33,7 +33,7 @@
 30:38-30:39  nns  'T' -> T@30:16 in=Late@30:51
 30:41-30:42  type  'X' -> (dependent) q=30:38 in=Late@30:51
 30:41-30:42  type  'X' -> Bound::X@21:22 spec=Late@28:35
-30:41-30:42  type  'X' -> Bound::X@21:22 key=default:Late@28:35<Bound>#1
+30:41-30:42  type  'X' -> Bound::X@21:22 key=default:Late@30:51<Bound>#1
 30:51-30:55  elaborated  'Late' -> Late@28:35 in=Late@30:51
 31:24-31:29  type  'Bound' -> Bound@21:8 in=LateAdded@31:7
 31:19-31:23  template  'Late' -> Late@30:51 in=LateAdded@31:7
@@ -120,8 +120,8 @@ keys  key=default:Box@9:67<type-parameter-0-0>#1 rows=0 unaccounted=0
 keys  key=default:Box@9:67<type-parameter-0-0>#1 root[0]=Traits<T>
 keys  key=default:Impl@56:58<int, void>#2 rows=1 unaccounted=0
 keys  key=default:Impl@56:58<int, void>#2 root[0]=true
-keys  key=default:Late@28:35<Bound>#1 rows=1 unaccounted=0
-keys  key=default:Late@28:35<Bound>#1 root[0]=typename Bound::X
+keys  key=default:Late@30:51<Bound>#1 rows=1 unaccounted=0
+keys  key=default:Late@30:51<Bound>#1 root[0]=typename Bound::X
 keys  key=default:Member@22:51<Bound>#1 rows=1 unaccounted=0
 keys  key=default:Member@22:51<Bound>#1 root[0]=typename Bound::X
 keys  key=default:Select@50:61<1U, Counted>#2 rows=2 unaccounted=0
