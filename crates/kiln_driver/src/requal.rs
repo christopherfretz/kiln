@@ -10,7 +10,7 @@ use kiln_ast::lookup::{LookupKind, NsLookupResult};
 use kiln_ast::names::{DeclName, DeclNameKind, DeclNameView};
 use kiln_ast::ns_lookup::{
     DeclarativeOwnership, DeclarativeSpelling, NamespaceLookupAt, NsCounterfactual, NsRef,
-    NsViewError, PositionedLookup, RequalTag,
+    NsViewError, PositionedLookup, RequalTag, SplitUsingDirective,
 };
 use kiln_ast::ns_placement::PlacementIndex;
 use kiln_ast::templates::SpecKind;
@@ -52,6 +52,7 @@ pub struct RequalSession<'a, 'c> {
     sm: &'a SourceManager,
     pp: &'a PpRecord,
     cf: &'c NsCounterfactual<'c>,
+    opening_split: bool,
     placements: &'c [(DeclId, Loc)],
     original: OnceCell<Result<NamespaceLookupAt<'a, 'static>, NsViewError>>,
     edited: OnceCell<Result<NamespaceLookupAt<'a, 'c>, NsViewError>>,
@@ -66,6 +67,7 @@ impl fmt::Debug for RequalSession<'_, '_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("RequalSession")
             .field("view", self.cf)
+            .field("opening_split", &self.opening_split)
             .field("placements", &self.placements)
             .finish_non_exhaustive()
     }
@@ -85,6 +87,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             sm,
             pp,
             cf,
+            opening_split: false,
             placements: &[],
             original: OnceCell::new(),
             edited: OnceCell::new(),
@@ -128,6 +131,59 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         Ok(session)
     }
 
+    /// Checks retained declarations against an in-place opening split and
+    /// using-directives inserted into the resulting namespace layout.
+    /// `openings` and the fresh `new_root` follow [`respell_out_of_line_in_place`].
+    /// At one insertion offset, directives are written in input order.
+    /// Other names in an edited declaration and the remaining edits require
+    /// their own checks.
+    ///
+    /// # Errors
+    /// An opening rename, insertion boundary, or directive binding is uncertain.
+    pub fn with_retained_openings(
+        ast: &'a Ast,
+        sm: &'a SourceManager,
+        pp: &'a PpRecord,
+        openings: &[DeclId],
+        new_root: Symbol,
+        added: &[AddedUsingDirective<'_>],
+    ) -> Result<Self, RequalReason> {
+        use RequalReason as R;
+        let session =
+            Self { opening_split: true, ..Self::new(ast, sm, pp, &NsCounterfactual::NONE) };
+        let first = openings.first().copied().ok_or(R::UnsupportedForm)?;
+        let old = in_place::outer_opening(ast, first)?;
+        let old_root = ast.decls.get(old.decl).name().as_ident().ok_or(R::UnsupportedForm)?;
+        let selected = in_place::selected_openings(&session, openings, old_root, new_root)?;
+        let mut directives = Vec::with_capacity(added.len());
+        for directive in added {
+            let at = directive.at;
+            let (file, offset) = sm.offset_of(at).ok_or(R::DirectiveSite)?;
+            let (base, _) = sm.entry_bounds(at).ok_or(R::DirectiveSite)?;
+            check_source_site(&session, Span::new(at, at), base).map_err(|_| R::DirectiveSite)?;
+            let placement =
+                placement_admissible(ast, sm, pp, file, offset).map_err(|_| R::DirectiveSite)?;
+            for word in [ast.symbols().intern("using"), ast.symbols().intern("namespace")]
+                .into_iter()
+                .chain(directive.written.iter().copied())
+            {
+                member::check_macro(&session, word, at)?;
+            }
+            directives.push(SplitUsingDirective {
+                at,
+                opening: placement.opening,
+                written: directive.written,
+                rooted: directive.rooted,
+                target: directive.target,
+            });
+        }
+        let lookup =
+            NamespaceLookupAt::with_opening_split(ast, sm, &selected, new_root, &directives);
+        session.edited.set(lookup).expect("new requalification session");
+        session.edited_lookup()?;
+        Ok(session)
+    }
+
     /// Gives the tag-specific refusal at a file-spelled name location.
     /// A declaring elaborated specifier can have a tag record and no
     /// written reference, because its name introduces a declaration.
@@ -153,10 +209,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
                 Ok(lookup)
             })
             .as_ref()
-            .map_err(|error| match error {
-                NsViewError::InlineNamespaceCollision(_) => RequalReason::QualifierUnstable,
-                _ => RequalReason::NoEvidence,
-            })
+            .map_err(|&error| lookup_refusal(error))
     }
 
     fn original_lookup(&self) -> Result<&NamespaceLookupAt<'a, 'static>, RequalReason> {
@@ -225,6 +278,19 @@ impl<'a, 'c> RequalSession<'a, 'c> {
     }
 }
 
+/// One using-directive inserted by an in-place namespace split plan.
+#[derive(Clone, Copy, Debug)]
+pub struct AddedUsingDirective<'a> {
+    /// Insertion point in the original unit at a namespace-scope declaration boundary.
+    pub at: Loc,
+    /// Components to write after `using namespace`, in source order.
+    pub written: &'a [Symbol],
+    /// Write `::` before the nominated name.
+    pub rooted: bool,
+    /// Intended projected namespace's canonical path, from global scope.
+    pub target: &'a [Symbol],
+}
+
 /// Why a namespace qualifier edit could not be certified at the written site.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum RequalReason {
@@ -278,8 +344,22 @@ pub enum RequalReason {
     TrailingReturnForm,
     /// Moving the return text after the declarator-id cannot preserve its name bindings.
     TrailingReturnLookup,
+    /// An added using-directive has no exact namespace-scope insertion boundary.
+    DirectiveSite,
+    /// An added using-directive cannot name its intended projected namespace.
+    DirectiveNomination,
     /// The unit lacks reliable evidence of the edit position or its lookup.
     NoEvidence,
+}
+
+fn lookup_refusal(error: NsViewError) -> RequalReason {
+    match error {
+        NsViewError::InlineNamespaceCollision(_) | NsViewError::SplitRedeclaration(_) => {
+            RequalReason::QualifierUnstable
+        }
+        NsViewError::InvalidAddedDirective(_) => RequalReason::DirectiveNomination,
+        _ => RequalReason::NoEvidence,
+    }
 }
 
 /// Checks insertion of a namespace qualifier before an unqualified written
@@ -425,7 +505,8 @@ fn check_row_spelling(
                 let ast = session.ast;
                 ast.decls.get(ast.strip_shadow(d)).name().kind() == DeclNameKind::Conversion
             })
-            && (session.cf.is_empty() || !written_builtin_conversion_type(session, row)?)
+            && (!session.opening_split && session.cf.is_empty()
+                || !written_builtin_conversion_type(session, row)?)
         {
             return check_namespace_spelling(session, id, replaced, target, rooted, true);
         }
@@ -671,7 +752,7 @@ fn lookup_edited_namespace(
         }
         None => lookup.lookup(at, enclosing, qualifier, rooted, name, kind),
     }
-    .map_err(|_| RequalReason::NoEvidence)?
+    .map_err(lookup_refusal)?
     .ok_or(RequalReason::QualifierUnstable)?;
     check_target_namespace(
         lookup,
@@ -735,7 +816,7 @@ fn member_declarator_class(
             written_macro(session, at).map_or(R::InsideMacroInvocation, R::QualifierIsMacro)
         );
     }
-    if !session.cf.is_empty() {
+    if session.opening_split || !session.cf.is_empty() {
         check_member_class_placement(session, owner, at, friend)?;
     }
     Ok(Some(class))
@@ -750,6 +831,30 @@ fn check_member_class_placement(
     use RequalReason as R;
     let ast = session.ast;
     let lookup = session.edited_lookup()?;
+    if session.opening_split {
+        if friend {
+            return Err(R::FriendMemberDeclarator);
+        }
+        let record = in_place::owning_class(session, owner, at)?;
+        let carries = |d| lookup.in_renamed_opening(d).expect("declaration belongs to this unit");
+        if ast.redecls_of(record.declaration).all(carries) {
+            return Err(R::QualifierUnstable);
+        }
+        if ast.redecls_of(record.declaration).any(carries) {
+            return Err(R::KeptClassRedeclaration);
+        }
+        if record.definitions.iter().copied().any(carries) {
+            return Err(R::QualifierUnstable);
+        }
+        let namespace = NsRef::Real(record.namespace);
+        let lexical = lexical_opening(session, at)?;
+        let edited = lookup.edit_namespace(at, lexical).map_err(lookup_refusal)?;
+        return lookup
+            .namespace_encloses(edited, namespace)
+            .map_err(lookup_refusal)?
+            .then_some(namespace)
+            .ok_or(R::QualifierUnstable);
+    }
     let mut owner_ns = NsRef::Real(ast.enclosing_namespace_by_ctx(owner));
     let mut scope = Some(owner);
     while let Some(ctx) = scope.filter(|&d| ast.decls.record(d).is_some()) {
@@ -901,7 +1006,7 @@ fn check_conversion_spelling(
     }
     // An edited namespace could change a name inside the retained type-id.
     // The class lookup alone proves stability only with the original namespace view.
-    if !session.cf.is_empty() {
+    if session.opening_split || !session.cf.is_empty() {
         return Err(R::ConversionTypeLookup);
     }
     let ast = session.ast;

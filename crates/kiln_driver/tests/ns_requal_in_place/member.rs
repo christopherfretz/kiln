@@ -65,13 +65,13 @@ fn apply(
     edited
 }
 
-fn clang(sources: &Sources, compat: &str, program: &str, error: Option<&str>) {
+pub(super) fn clang(sources: &Sources, compat: &str, program: &str, error: Option<&str>) {
     let path = sources.0.join("edited.cpp");
     std::fs::write(&path, program).unwrap();
     let exe = path.with_extension("run");
     let compiler = format!("clang++-{compat}");
     let output =
-        match Command::new(&compiler).arg("-std=c++20").arg(&path).arg("-o").arg(&exe).output() {
+        match Command::new(&compiler).arg("-std=c++2c").arg(&path).arg("-o").arg(&exe).output() {
             Ok(output) => output,
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
                 eprintln!("skipping oracle {compiler}: {err}");

@@ -114,7 +114,7 @@ impl<'a> NamespaceDefinition<'a> {
     ) -> Result<Self, RequalReason> {
         use RequalReason as R;
         let ast = session.ast;
-        if !session.cf.is_empty() || openings.is_empty() {
+        if session.opening_split || !session.cf.is_empty() || openings.is_empty() {
             return Err(R::UnsupportedForm);
         }
         let declarator = NamespaceDeclarator::new(session, id)?;
@@ -235,7 +235,7 @@ pub fn respell_member_declarator_in_place(
 ) -> Result<InPlaceMemberDeclaratorEdit, RequalReason> {
     use RequalReason as R;
     let ast = session.ast;
-    if !session.cf.is_empty() || openings.is_empty() {
+    if session.opening_split || !session.cf.is_empty() || openings.is_empty() {
         return Err(R::UnsupportedForm);
     }
     let member = MemberDeclarator::new(session, id)?;
@@ -268,7 +268,7 @@ pub fn respell_member_declarator_in_place(
     {
         return Err(R::ConversionTypeLookup);
     }
-    let owner = owning_class(session, &member, class_row.range.lo)?;
+    let owner = owning_class(session, member.owner, class_row.range.lo)?;
     let lookup = session.original_lookup()?;
     let mut path = lookup
         .path(NsRef::Real(owner.namespace))
@@ -302,23 +302,22 @@ pub fn respell_member_declarator_in_place(
     Ok(InPlaceMemberDeclaratorEdit { declarator, replace_namespace })
 }
 
-struct MemberOwner {
-    namespace: DeclId,
-    declaration: DeclId,
-    definitions: Vec<DeclId>,
+pub(super) struct MemberOwner {
+    pub(super) namespace: DeclId,
+    pub(super) declaration: DeclId,
+    pub(super) definitions: Vec<DeclId>,
 }
 
 /// Follow a concrete class instantiation back to its primary. The edit
 /// needs each enclosing class definition to stay in the selected text,
 /// including an enclosing class defined out of line.
-fn owning_class(
+pub(super) fn owning_class(
     session: &RequalSession<'_, '_>,
-    member: &MemberDeclarator<'_>,
+    mut record: DeclId,
     at: Loc,
 ) -> Result<MemberOwner, RequalReason> {
     use RequalReason as R;
     let ast = session.ast;
-    let mut record = member.owner;
     let mut definitions = Vec::new();
     loop {
         let pattern = match ast.spec_info(record) {
@@ -350,7 +349,7 @@ fn owning_class(
     }
 }
 
-fn selected_openings(
+pub(super) fn selected_openings(
     session: &RequalSession<'_, '_>,
     openings: &[DeclId],
     old_root: Symbol,
@@ -379,10 +378,7 @@ fn selected_openings(
     }
     let mut selected = HashSet::new();
     for &opening in openings {
-        let mut root = ast.namespace_def(opening).ok_or(R::UnsupportedForm)?;
-        while root.parent != ast.tu {
-            root = ast.namespace_def(root.parent).ok_or(R::UnsupportedForm)?;
-        }
+        let root = outer_opening(ast, opening)?;
         if ast.decls.get(root.decl).name() != DeclName::ident(old_root)
             || ast
                 .decls
@@ -406,6 +402,17 @@ fn selected_openings(
         selected.insert(root.decl);
     }
     Ok(selected)
+}
+
+pub(super) fn outer_opening(
+    ast: &Ast,
+    opening: DeclId,
+) -> Result<kiln_ast::decl_extents::NamespaceDef, RequalReason> {
+    let mut root = ast.namespace_def(opening).ok_or(RequalReason::UnsupportedForm)?;
+    while root.parent != ast.tu {
+        root = ast.namespace_def(root.parent).ok_or(RequalReason::UnsupportedForm)?;
+    }
+    Ok(root)
 }
 
 /// The innermost namespace on the declaration's ownership or lexical path.
