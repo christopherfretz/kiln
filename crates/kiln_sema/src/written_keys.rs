@@ -502,6 +502,7 @@ impl Sema<'_, '_> {
                     not_reached: &not_reached_list,
                     after_failure: &[],
                     failure: None,
+                    diverged: false,
                     reach_short: &reach_short_list,
                 },
             )

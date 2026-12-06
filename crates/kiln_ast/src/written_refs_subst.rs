@@ -147,6 +147,10 @@ impl WrittenRefs {
         if let Some(failure) = account.failure {
             self.subst.key_failures.insert(id, failure);
         }
+        if account.diverged {
+            debug_assert_ne!(account.unaccounted, 0);
+            self.subst.key_diverged.insert(id);
+        }
         if !account.not_reached.is_empty() || !account.after_failure.is_empty() {
             let lo = u32::try_from(self.subst.key_not_reached.len())
                 .expect("not-reached table exhausted");
@@ -1867,6 +1871,7 @@ mod tests {
                     not_reached: &[],
                     after_failure: &[],
                     failure: None,
+                    diverged: false,
                     reach_short: &[],
                 },
             )
@@ -1890,6 +1895,7 @@ mod tests {
                     not_reached: &[],
                     after_failure: &[],
                     failure: None,
+                    diverged: false,
                     reach_short: &[],
                 },
             )
