@@ -787,9 +787,9 @@ impl Sema<'_, '_> {
         let availability_checked =
             self.inst.stack.frames.last().is_some_and(|f| f.availability_checked);
         self.pop_inst_frame();
-        let failed_reason = self.finish_nested_sfinae_reason(saved_first);
         let mut withheld_complete = false;
         if let Some(k) = alias_key {
+            let failed_reason = self.finish_nested_sfinae_reason(saved_first);
             let subst_failed = r.is_err() || sfinae_trapped;
             let close = if subst_failed {
                 if self.inst.stack.is_sfinae() && !self.inst.fatal {

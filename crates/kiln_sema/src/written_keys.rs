@@ -27,11 +27,11 @@ use kiln_ast::ids::ListId;
 use kiln_ast::templates::{PatternMemInitArgs, PatternMemInitId, SpecKind};
 use kiln_ast::types::{ArgView, Nns, TypeFlags, TypeView};
 use kiln_ast::written_refs::{
-    DependentLookupKind, FailReason, OuterBoundEntry, PatternNode, QualLink, REF_DEPENDENT,
-    REF_UNRESOLVED, RegionPart, RootSlot, SPEC_BUILTIN, SPEC_DEAD, SUBST_DEPENDENT, SUBST_EXPANDED,
-    SUBST_NO_ACCOUNT, SUBST_UNACCOUNTED_MAX, ScopeRef, SpecMiss, SpecRefId, SpecUnkeyedKind,
-    SubstAccountCommit, SubstDelegation, SubstFail, SubstKeyId, SubstKind, SubstOutcome, SubstRef,
-    WrittenRefId, WrittenRefs,
+    DeductionExtra, DeductionStep, DependentLookupKind, FailReason, OuterBoundEntry, PatternNode,
+    QualLink, REF_DEPENDENT, REF_UNRESOLVED, RegionPart, RootSlot, SPEC_BUILTIN, SPEC_DEAD,
+    SUBST_DEPENDENT, SUBST_EXPANDED, SUBST_NO_ACCOUNT, SUBST_UNACCOUNTED_MAX, ScopeRef, SpecMiss,
+    SpecRefId, SpecUnkeyedKind, SubstAccountCommit, SubstDelegation, SubstFail, SubstKeyId,
+    SubstKind, SubstOutcome, SubstRef, WrittenRefId, WrittenRefs,
 };
 use kiln_ast::{ArgListId, DeclId, ExprId, NnsId, QualType, RawId};
 use kiln_source::Span;
@@ -106,6 +106,36 @@ pub(crate) enum CloseKind<'a> {
     /// failure, hard error, depth limit, or unwinding): never commits and never
     /// marks an existing key diverged.
     Aborted,
+}
+
+/// How a function template `Deduction` key scope ended (spec/ast.md §18.14.12).
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum DeductionClose<'a> {
+    /// Specialization formed: commit nothing (the specialization keeps its rows).
+    Succeeded,
+    /// Aborted (depth limit, invalid body, unwinding): commit nothing.
+    Aborted,
+    /// Substitution failed in SFINAE.
+    Failed {
+        args: ArgListId,
+        step: DeductionStep,
+        explicit_count: usize,
+        index: usize,
+        reason: FailReason,
+        reached: &'a [WrittenRefId],
+        stable: bool,
+        memo_spec: Option<DeclId>,
+    },
+    /// Recorded steps substituted without failure, then rejected by deduction,
+    /// arity, or conversion against the call.
+    Rejected {
+        args: ArgListId,
+        step: DeductionStep,
+        explicit_count: usize,
+        index: usize,
+        reached: &'a [WrittenRefId],
+        stable: bool,
+    },
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -204,6 +234,9 @@ pub(crate) struct KeyScope {
     /// In `Skip` mode, the first failed child substitution observed during this
     /// run so repeat checks can match `FailReason::CHILD` and its target edge.
     skip_failed_child: Option<SubstDelegation>,
+    /// In `Skip` mode, the first failed lookup entry observed during this run
+    /// so repeat checks can match `SubstFail::entry`.
+    skip_failed_entry: Option<WrittenRefId>,
 }
 
 /// The scope stack and its buffer pool (a field of [`Sema`], transient).
@@ -438,7 +471,8 @@ impl Sema<'_, '_> {
         if !self.ast.written_refs.subst_keys_on() {
             return None;
         }
-        let extra = if kind == SubstKind::DefaultArg { extra } else { 0 };
+        let extra =
+            if matches!(kind, SubstKind::DefaultArg | SubstKind::Deduction) { extra } else { 0 };
         let dependent_args = matches!(kind, SubstKind::DefaultArg | SubstKind::Alias)
             && self
                 .ast
@@ -491,6 +525,7 @@ impl Sema<'_, '_> {
             delegations,
             pending_exprs,
             skip_failed_child: None,
+            skip_failed_entry: None,
         });
         Some(KeyScopeId(id))
     }
@@ -499,6 +534,86 @@ impl Sema<'_, '_> {
     pub(crate) fn key_scope_defer_parent(&mut self, id: KeyScopeId, parent: Option<KeyScopeId>) {
         debug_assert!(parent.is_none_or(|p| p.0 < id.0));
         self.key_scopes.scopes[id.0 as usize].deferred_parent = parent;
+    }
+
+    /// Opens a `Deduction` key scope lazily on a function template deduction's
+    /// first SFINAE frame (§18.14.12). Its identity `(args, extra)` is set at
+    /// close from the step reached, so it always records while open.
+    pub(crate) fn key_scope_open_deduction(&mut self, template: DeclId) -> Option<KeyScopeId> {
+        if !self.ast.written_refs.subst_keys_on() {
+            return None;
+        }
+        let template = self.ast.first(template);
+        let index = self.key_scopes.scopes.len();
+        let id = u32::try_from(index).expect("key scope stack exhausted");
+        let frame = match self.inst.stack.frames.last_mut() {
+            Some(f) => {
+                f.key_scope = id + 1;
+                u32::try_from(self.inst.stack.frames.len() - 1).unwrap_or(u32::MAX)
+            }
+            None => u32::MAX,
+        };
+        let serial = self.key_scopes.serial;
+        self.key_scopes.serial = serial.wrapping_add(1);
+        let rows = self.key_scopes.pool.pop().unwrap_or_default();
+        let root = self.key_scopes.root_pool.pop().unwrap_or_default();
+        let events = self.key_scopes.event_pool.pop().unwrap_or_default();
+        let delegations = self.key_scopes.deleg_pool.pop().unwrap_or_default();
+        let pending_exprs = self.key_scopes.pending_pool.pop().unwrap_or_default();
+        self.key_scopes.scopes.push(KeyScope {
+            kind: SubstKind::Deduction,
+            template,
+            region_decl: template,
+            args: ArgListId::EMPTY,
+            extra: 0,
+            payload: None,
+            frame,
+            home_ctx: self.ctx,
+            mode: KeyMode::Record,
+            dependent_args: false,
+            deferred_parent: None,
+            poisoned: false,
+            errors: self.diags.error_count(),
+            serial,
+            misses: 0,
+            rows,
+            root,
+            events,
+            delegations,
+            pending_exprs,
+            skip_failed_child: None,
+            skip_failed_entry: None,
+        });
+        Some(KeyScopeId(id))
+    }
+
+    /// Attaches an open `Deduction` key scope to the innermost instantiation frame.
+    pub(crate) fn key_scope_attach_frame(&mut self, id: KeyScopeId) {
+        let len = self.inst.stack.frames.len();
+        if let Some(frame) = self.inst.stack.frames.last_mut() {
+            frame.key_scope = id.0 + 1;
+            self.key_scopes.scopes[id.0 as usize].frame = u32::try_from(len - 1).unwrap_or(u32::MAX);
+        }
+    }
+
+    /// Detaches an open `Deduction` key scope from its current frame before
+    /// the frame pops, keeping the scope open for later steps of the deduction.
+    pub(crate) fn key_scope_detach_frame(&mut self, id: KeyScopeId) {
+        let scope = &mut self.key_scopes.scopes[id.0 as usize];
+        if let Some(f) = self.inst.stack.frames.get_mut(scope.frame as usize)
+            && f.key_scope == id.0 + 1
+        {
+            f.key_scope = 0;
+        }
+        scope.frame = u32::MAX;
+    }
+
+    /// Whether scope `id` has recorded any row, delegation, or miss so far.
+    pub(crate) fn key_scope_has_evidence(&self, id: KeyScopeId) -> bool {
+        self.key_scopes
+            .scopes
+            .get(id.0 as usize)
+            .is_some_and(|s| !s.rows.is_empty() || !s.delegations.is_empty() || s.misses != 0)
     }
 
     /// Reattaches an open default-argument key to the checking frame after
@@ -640,6 +755,11 @@ impl Sema<'_, '_> {
         {
             self.key_scope_delegate_to(parent, s.kind, s.template, s.args, s.extra);
         }
+        self.recycle_key_scope(s);
+        (key, omit_parent_edge)
+    }
+
+    fn recycle_key_scope(&mut self, mut s: KeyScope) {
         s.rows.clear();
         s.root.clear();
         s.events.clear();
@@ -650,7 +770,366 @@ impl Sema<'_, '_> {
         self.key_scopes.event_pool.push(std::mem::take(&mut s.events));
         self.key_scopes.deleg_pool.push(std::mem::take(&mut s.delegations));
         self.key_scopes.pending_pool.push(std::mem::take(&mut s.pending_exprs));
-        (key, omit_parent_edge)
+    }
+
+    /// Closes a function template `Deduction` key scope (§18.14.12).
+    pub(crate) fn close_deduction_key(
+        &mut self,
+        id: KeyScopeId,
+        close: DeductionClose<'_>,
+    ) -> Option<SubstKeyId> {
+        let index = id.0 as usize;
+        debug_assert_eq!(
+            index + 1,
+            self.key_scopes.scopes.len(),
+            "key scopes close in stack order"
+        );
+        while self.key_scopes.scopes.len() > index + 1 {
+            let inner = KeyScopeId((self.key_scopes.scopes.len() - 1) as u32);
+            let _ = self.close_attempt_key(inner, CloseKind::Aborted);
+        }
+        let Some(mut s) = self.key_scopes.scopes.pop() else { return None };
+        debug_assert_eq!(s.kind, SubstKind::Deduction);
+        if let Some(f) = self.inst.stack.frames.get_mut(s.frame as usize)
+            && f.key_scope == id.0 + 1
+        {
+            f.key_scope = 0;
+        }
+        let scope_ref = ScopeRef { index: id.0, serial: s.serial, flags: 0 };
+        let pending_left = self.ast.written_refs.drain_subst_pending_for(scope_ref);
+        let key = match close {
+            DeductionClose::Succeeded => None,
+            DeductionClose::Aborted => {
+                if !s.rows.is_empty() || !s.delegations.is_empty() || s.misses != 0 {
+                    self.ast.written_refs.note_subst_not_completed(SubstKind::Deduction);
+                }
+                None
+            }
+            DeductionClose::Failed {
+                args,
+                step,
+                explicit_count,
+                index,
+                reason,
+                reached,
+                stable,
+                memo_spec,
+            } => self.finish_deduction_key(
+                &mut s,
+                SubstOutcome::Failed,
+                args,
+                step,
+                explicit_count,
+                index,
+                Some(reason),
+                reached,
+                stable,
+                memo_spec,
+                pending_left,
+            ),
+            DeductionClose::Rejected { args, step, explicit_count, index, reached, stable } => {
+                self.finish_deduction_key(
+                    &mut s,
+                    SubstOutcome::Rejected,
+                    args,
+                    step,
+                    explicit_count,
+                    index,
+                    None,
+                    reached,
+                    stable,
+                    None,
+                    pending_left,
+                )
+            }
+        };
+        self.recycle_key_scope(s);
+        key
+    }
+
+    fn find_memo_deduction_key(
+        &self,
+        template: DeclId,
+        args: ArgListId,
+        step: DeductionStep,
+        explicit_count: usize,
+        extra: u32,
+    ) -> Option<SubstKeyId> {
+        let refs = &self.ast.written_refs;
+        if let Some(k) = refs.subst_key_of(SubstKind::Deduction, template, args, extra) {
+            return Some(k);
+        }
+        if step == DeductionStep::Signature {
+            let post = DeductionExtra::new(DeductionStep::Post, explicit_count, 0).encode();
+            if let Some(k) = refs.subst_key_of(SubstKind::Deduction, template, args, post) {
+                return Some(k);
+            }
+        }
+        if explicit_count != 0 {
+            let sig0 = DeductionExtra::new(DeductionStep::Signature, 0, 0).encode();
+            if let Some(k) = refs.subst_key_of(SubstKind::Deduction, template, args, sig0) {
+                return Some(k);
+            }
+            let post0 = DeductionExtra::new(DeductionStep::Post, 0, 0).encode();
+            if let Some(k) = refs.subst_key_of(SubstKind::Deduction, template, args, post0) {
+                return Some(k);
+            }
+        }
+        None
+    }
+
+    #[allow(
+        clippy::too_many_arguments,
+        clippy::too_many_lines,
+        reason = "deduction close handles identity, memo replay, repeat comparison, and accounting"
+    )]
+    fn finish_deduction_key(
+        &mut self,
+        s: &mut KeyScope,
+        outcome: SubstOutcome,
+        args: ArgListId,
+        step: DeductionStep,
+        explicit_count: usize,
+        index: usize,
+        reason: Option<FailReason>,
+        reached: &[WrittenRefId],
+        stable: bool,
+        memo_spec: Option<DeclId>,
+        pending_left: usize,
+    ) -> Option<SubstKeyId> {
+        enum FirstFailure {
+            Lookup(WrittenRefId),
+            Child(u32),
+        }
+        let has_evidence = !s.rows.is_empty() || !s.delegations.is_empty() || s.misses != 0;
+        let canonical = self.ast.types.canonical_args(args);
+        let Some(extra) = DeductionExtra::try_new(step, explicit_count, index) else {
+            if has_evidence {
+                self.ast.written_refs.note_subst_not_completed(SubstKind::Deduction);
+            }
+            return None;
+        };
+        if extra.step.has_index() {
+            let param_count = self
+                .ast
+                .template_info(s.template)
+                .map_or(0, |t| self.ast.lists.len(self.ast.templates.param_list(t.params).params));
+            if usize::from(extra.index) >= param_count {
+                if has_evidence {
+                    self.ast.written_refs.note_subst_not_completed(SubstKind::Deduction);
+                }
+                return None;
+            }
+        }
+        if self.kind_of(s.template) != DeclKind::FunctionTemplate {
+            if has_evidence {
+                self.ast.written_refs.note_subst_not_completed(SubstKind::Deduction);
+            }
+            return None;
+        }
+        s.args = canonical;
+        s.extra = extra.encode();
+        s.root.clear();
+
+        // Memoised signature failure replayed from `fn_spec_failures` without
+        // re-substituting: delegate to the already committed key without
+        // marking divergence.
+        if memo_spec.is_some()
+            && let Some(existing) =
+                self.find_memo_deduction_key(s.template, s.args, step, explicit_count, s.extra)
+        {
+            if !has_evidence {
+                return Some(existing);
+            }
+            let ek = *self.ast.written_refs.subst_key(existing);
+            if ek.extra != s.extra {
+                let child_deleg = SubstDelegation {
+                    kind: SubstKind::Deduction,
+                    template: ek.template,
+                    args: ek.args,
+                    extra: ek.extra,
+                };
+                let pos = match s.delegations.iter().position(|&d| d == child_deleg) {
+                    Some(i) => i,
+                    None => {
+                        s.delegations.push(child_deleg);
+                        s.delegations.len() - 1
+                    }
+                };
+                s.events.push(ScopeEvent::FailedChild(u32::try_from(pos).unwrap_or(u32::MAX)));
+            } else {
+                return Some(existing);
+            }
+        }
+
+        let dependent = self
+            .ast
+            .types
+            .arg_list_flags(s.args)
+            .intersects(TypeFlags::DEPENDENT_INSTANTIATION | TypeFlags::UNEXPANDED_PACK);
+
+        let failure = if outcome == SubstOutcome::Failed {
+            let first_failure = s.events.iter().find_map(|event| match *event {
+                ScopeEvent::FailedLookup(w) => Some(FirstFailure::Lookup(w)),
+                ScopeEvent::FailedChild(i) => Some(FirstFailure::Child(i)),
+                _ => None,
+            });
+            let base_reason = reason.unwrap_or(FailReason::MISMATCH);
+            let (entry, child, effective_reason) = match first_failure {
+                Some(FirstFailure::Child(i)) => {
+                    let Some(child) = u16::try_from(i).ok().filter(|&c| c != SubstFail::NO_CHILD)
+                    else {
+                        self.ast.written_refs.note_subst_not_completed(SubstKind::Deduction);
+                        return None;
+                    };
+                    (None, child, FailReason::CHILD)
+                }
+                Some(FirstFailure::Lookup(w)) => (Some(w), SubstFail::NO_CHILD, base_reason),
+                None => (None, SubstFail::NO_CHILD, base_reason),
+            };
+            Some(SubstFail { entry, child, reason: effective_reason })
+        } else {
+            None
+        };
+
+        // Repeat of an already committed Deduction identity: compare buffered
+        // rows, delegations, outcome and failure point; mark diverged on diff.
+        if let Some(existing) =
+            self.ast.written_refs.subst_key_of(SubstKind::Deduction, s.template, s.args, s.extra)
+        {
+            let refs = &mut self.ast.written_refs;
+            let prev = *refs.subst_key(existing);
+            let same_failure = match (failure, refs.subst_fail(existing)) {
+                (None, None) => true,
+                (Some(new_f), Some(old_f)) => {
+                    new_f.entry == old_f.entry
+                        && new_f.reason == old_f.reason
+                        && match (
+                            new_f.child == SubstFail::NO_CHILD,
+                            old_f.child == SubstFail::NO_CHILD,
+                        ) {
+                            (true, true) => true,
+                            (false, false) => {
+                                s.delegations.get(usize::from(new_f.child))
+                                    == refs.subst_delegations(existing).get(usize::from(old_f.child))
+                            }
+                            _ => false,
+                        }
+                }
+                _ => false,
+            };
+            let differs = prev.outcome != outcome
+                || !stable
+                || dependent
+                || s.poisoned
+                || self.inst.fatal
+                || self.diags.error_count() != s.errors
+                || refs.subst_rows(existing) != s.rows.as_slice()
+                || refs.subst_delegations(existing) != s.delegations.as_slice()
+                || !same_failure;
+            if differs {
+                refs.mark_subst_diverged(existing);
+            }
+            return Some(existing);
+        }
+
+        if !has_evidence {
+            return None;
+        }
+        if s.poisoned
+            || !stable
+            || dependent
+            || self.inst.fatal
+            || self.diags.error_count() != s.errors
+        {
+            self.ast.written_refs.note_subst_not_completed(SubstKind::Deduction);
+            return None;
+        }
+        if self.ast.written_refs.subst_attempt_limit_reached() {
+            self.ast.written_refs.note_subst_attempt_limit();
+            self.ast.written_refs.note_subst_not_completed(SubstKind::Deduction);
+            return None;
+        }
+
+        let account = self.compute_deduction_account(s, reached, pending_left);
+        self.commit_recorded_key(s, outcome, &account, failure)
+    }
+
+    fn compute_deduction_account(
+        &self,
+        s: &mut KeyScope,
+        reached: &[WrittenRefId],
+        pending_left: usize,
+    ) -> KeyAccount {
+        let mut bound: FxHashSet<WrittenRefId> = FxHashSet::default();
+        for row in &s.rows {
+            if row.flags & SUBST_EXPANDED == 0 && is_qualifying_subst_row(row) {
+                bound.insert(row.entry);
+            }
+        }
+        let mut entry_stats: FxHashMap<WrittenRefId, (u16, u16, bool, bool)> = FxHashMap::default();
+        for &ev in &s.events {
+            match ev {
+                ScopeEvent::Reach(w) => {
+                    let e = entry_stats.entry(w).or_default();
+                    e.0 = e.0.saturating_add(1);
+                }
+                ScopeEvent::Credit(w) => {
+                    let e = entry_stats.entry(w).or_default();
+                    e.1 = e.1.saturating_add(1);
+                }
+                ScopeEvent::NotReached(w) => {
+                    entry_stats.entry(w).or_default().2 = true;
+                }
+                ScopeEvent::ReachShort(w) => {
+                    entry_stats.entry(w).or_default().3 = true;
+                }
+                ScopeEvent::Defer(_)
+                | ScopeEvent::ConstexprLookup(_)
+                | ScopeEvent::FailedLookup(_)
+                | ScopeEvent::FailedChild(_)
+                | ScopeEvent::Twin(_, _) => {}
+            }
+        }
+        let mut reach_short = Vec::new();
+        for (w, (reaches, credits, not_reached, short_flag)) in entry_stats {
+            let short = short_flag
+                || (reaches > 1 && credits < reaches)
+                || (reaches == 1 && !bound.contains(&w) && !not_reached && credits == 0);
+            if short {
+                reach_short.push(w);
+            }
+        }
+        reach_short.sort_unstable();
+        reach_short.dedup();
+        let uncovered: FxHashSet<_> = reached
+            .iter()
+            .copied()
+            .filter(|&w| !attempt_rows_cover(&s.rows, w) && reach_short.binary_search(&w).is_err())
+            .collect();
+        s.misses = s.misses.saturating_add(u16::try_from(uncovered.len()).unwrap_or(u16::MAX));
+        if reach_short.is_empty() && pending_left != 0 {
+            s.misses = s.misses.saturating_add(u16::try_from(pending_left).unwrap_or(u16::MAX));
+        }
+        let unlinked = s
+            .delegations
+            .iter()
+            .filter(|&&d| !self.ast.written_refs.is_delegation_linked(&self.ast, d))
+            .count();
+        let total = reach_short
+            .len()
+            .saturating_add(usize::from(s.misses))
+            .saturating_add(unlinked);
+        let unaccounted =
+            u16::try_from(total).unwrap_or(SUBST_UNACCOUNTED_MAX).min(SUBST_UNACCOUNTED_MAX);
+        KeyAccount {
+            unaccounted,
+            foreign: 0,
+            not_reached: Vec::new(),
+            reach_short,
+            silent: false,
+            after_failure: Vec::new(),
+        }
     }
 
     /// Resolving a name records its binding. Getting the result used by
@@ -1293,11 +1772,15 @@ impl Sema<'_, '_> {
                         f.reason != effective_reason
                             || match s.skip_failed_child {
                                 Some(child) => {
-                                    f.child == SubstFail::NO_CHILD
+                                    f.entry.is_some()
+                                        || f.child == SubstFail::NO_CHILD
                                         || refs.subst_delegations(key).get(usize::from(f.child))
                                             != Some(&child)
                                 }
-                                None => f.child != SubstFail::NO_CHILD,
+                                None => {
+                                    f.child != SubstFail::NO_CHILD
+                                        || f.entry != s.skip_failed_entry
+                                }
                             }
                     })
                     || (previous.unaccounted() == Some(0)
@@ -1377,6 +1860,11 @@ impl Sema<'_, '_> {
             AccountPrefix::Full
         };
         let account = self.compute_key_account(s, pending_left, prefix);
+        if self.ast.written_refs.subst_attempt_limit_reached() {
+            self.ast.written_refs.note_subst_attempt_limit();
+            self.ast.written_refs.note_subst_not_completed(s.kind);
+            return None;
+        }
         let failure = SubstFail { entry, child, reason };
         self.commit_recorded_key(s, SubstOutcome::Failed, &account, Some(failure))
     }
@@ -1941,7 +2429,8 @@ impl Sema<'_, '_> {
         if !self.key_scope_records(id) {
             return;
         }
-        let extra = if kind == SubstKind::DefaultArg { extra } else { 0 };
+        let extra =
+            if matches!(kind, SubstKind::DefaultArg | SubstKind::Deduction) { extra } else { 0 };
         let deleg = SubstDelegation { kind, template, args, extra };
         let list = &mut self.key_scopes.scopes[id.0 as usize].delegations;
         if !list.contains(&deleg) {
@@ -2079,16 +2568,21 @@ impl Sema<'_, '_> {
         template: DeclId,
         args: ArgListId,
     ) {
+        self.note_attempt_edge(mark, SubstKind::PartialMatch, template, args, 0);
+    }
+
+    pub(crate) fn note_attempt_edge(
+        &mut self,
+        mark: Option<KeyScopeMark>,
+        kind: SubstKind,
+        template: DeclId,
+        args: ArgListId,
+        extra: u32,
+    ) {
         let Some(mark) = mark else { return };
         if self.key_scopes.scopes.get(mark.index as usize).is_some_and(|s| s.serial == mark.serial)
         {
-            self.key_scope_delegate_to(
-                KeyScopeId(mark.index),
-                SubstKind::PartialMatch,
-                template,
-                args,
-                0,
-            );
+            self.key_scope_delegate_to(KeyScopeId(mark.index), kind, template, args, extra);
         }
     }
 
@@ -2352,7 +2846,13 @@ impl Sema<'_, '_> {
 
     pub(crate) fn records_failed_attempt_lookup(&self, scope: ScopeRef) -> bool {
         self.key_scopes.recording(scope).is_some_and(|s| {
-            matches!(s.kind, SubstKind::PartialMatch | SubstKind::Alias | SubstKind::DefaultArg)
+            matches!(
+                s.kind,
+                SubstKind::PartialMatch
+                    | SubstKind::Alias
+                    | SubstKind::DefaultArg
+                    | SubstKind::Deduction
+            )
         }) && !self.in_requirement_for_scope(scope)
     }
 
@@ -2361,12 +2861,17 @@ impl Sema<'_, '_> {
     pub(crate) fn in_failed_attempt_scope(&self) -> bool {
         self.written_key_scope().is_some_and(|id| {
             let s = &self.key_scopes.scopes[id.0 as usize];
-            matches!(s.kind, SubstKind::PartialMatch | SubstKind::Alias | SubstKind::DefaultArg)
-                && !self.in_requirement_for_scope(ScopeRef {
-                    index: id.0,
-                    serial: s.serial,
-                    flags: 0,
-                })
+            matches!(
+                s.kind,
+                SubstKind::PartialMatch
+                    | SubstKind::Alias
+                    | SubstKind::DefaultArg
+                    | SubstKind::Deduction
+            ) && !self.in_requirement_for_scope(ScopeRef {
+                index: id.0,
+                serial: s.serial,
+                flags: 0,
+            })
         })
     }
 
@@ -2384,7 +2889,13 @@ impl Sema<'_, '_> {
             return;
         }
         let Some(s) = self.key_scopes.scopes.get(id.0 as usize) else { return };
-        if !matches!(s.kind, SubstKind::PartialMatch | SubstKind::Alias | SubstKind::DefaultArg) {
+        if !matches!(
+            s.kind,
+            SubstKind::PartialMatch
+                | SubstKind::Alias
+                | SubstKind::DefaultArg
+                | SubstKind::Deduction
+        ) {
             return;
         }
         let scope_ref = ScopeRef { index: id.0, serial: s.serial, flags: 0 };
@@ -2428,6 +2939,29 @@ impl Sema<'_, '_> {
             st.first = Some(outer);
         }
         reason
+    }
+
+    /// Records the first failed lookup entry observed during a `Skip` repeat
+    /// so `repeated_attempt_key` can detect failure-point divergence (L1).
+    pub(crate) fn note_skip_failed_lookup(&mut self, w: WrittenRefId) {
+        if self.key_scopes.scopes.is_empty() || self.in_written_resolution_trial() {
+            return;
+        }
+        let Some(id) = self.written_key_owner() else { return };
+        if id.0 < self.key_scopes.silenced() {
+            return;
+        }
+        let s = &self.key_scopes.scopes[id.0 as usize];
+        if s.mode != KeyMode::Skip
+            || !matches!(s.kind, SubstKind::PartialMatch | SubstKind::Alias | SubstKind::DefaultArg)
+        {
+            return;
+        }
+        let scope_ref = ScopeRef { index: id.0, serial: s.serial, flags: 0 };
+        if self.in_requirement_for_scope(scope_ref) {
+            return;
+        }
+        self.key_scopes.scopes[id.0 as usize].skip_failed_entry.get_or_insert(w);
     }
 
     pub(crate) fn key_scope_unresolved_or_poison(&mut self, w: WrittenRefId, scope: ScopeRef) {
@@ -2624,17 +3158,47 @@ impl Sema<'_, '_> {
         if self.key_scopes.scopes.is_empty() || self.in_written_current_instantiation_rebuild() {
             return None;
         }
-        let over = self.ast.written_refs.spec_key().map(|(d, _)| d as usize);
+        let over = self.ast.written_refs.spec_key();
         let mut sat_of: Option<DeclId> = None;
+        let mut fn_default_of: Option<DeclId> = None;
         for (i, f) in self.inst.stack.frames.iter().enumerate().rev() {
-            if over.is_some_and(|d| i < d) {
-                return None;
+            if let Some((d, spec)) = over
+                && i < d as usize
+            {
+                // `get_function_spec_signature` / `finish_function_spec_explicit`
+                // sets `spec_key` at `stack.len()` directly inside its own
+                // `DeducedArgSubstitution` frame so formed-specialization rows go
+                // to `spec`; let that frame's own `Deduction` key scope still
+                // record the signature's rows.
+                let own_deduction = i + 1 == d as usize
+                    && f.kind == FrameKind::DeducedArgSubstitution
+                    && f.key_scope != 0
+                    && sat_of.is_none()
+                    && fn_default_of.is_none()
+                    && self.key_scopes.scopes.get((f.key_scope - 1) as usize).is_some_and(|s| {
+                        s.kind == SubstKind::Deduction
+                            && self.ast.spec_info(spec).is_some_and(|(_, info)| {
+                                self.ast.first(info.template) == s.template
+                            })
+                    });
+                if !own_deduction {
+                    return None;
+                }
             }
             if f.key_scope != 0 {
                 if sat_of.is_some_and(|e| !(f.kind.is_satisfaction_check() && f.entity == e)) {
                     return None;
                 }
-                return Some(KeyScopeId(f.key_scope - 1));
+                let id = KeyScopeId(f.key_scope - 1);
+                if fn_default_of.is_some_and(|ft| {
+                    self.key_scopes
+                        .scopes
+                        .get(id.0 as usize)
+                        .is_none_or(|s| !(s.kind == SubstKind::Deduction && s.template == ft))
+                }) {
+                    return None;
+                }
+                return Some(id);
             }
             match f.kind {
                 FrameKind::LambdaSubstitution
@@ -2645,6 +3209,16 @@ impl Sema<'_, '_> {
                 // only compares an already converted argument for printing.
                 FrameKind::DefaultTemplateArg | FrameKind::DefaultArgChecking
                     if Some(f.entity) == nttp_param && f.sfinae != Some(true) => {}
+                // A function template's own default template argument frames
+                // are transparent to its enclosing `Deduction` key scope.
+                FrameKind::DefaultTemplateArg | FrameKind::DefaultArgChecking
+                    if self.kind_of(f.template) == DeclKind::FunctionTemplate
+                        && f.sfinae != Some(true)
+                        && sat_of.is_none()
+                        && fn_default_of.is_none() =>
+                {
+                    fn_default_of = Some(self.ast.first(f.template));
+                }
                 k if k.is_constraint_substitution()
                     && self.kind_of(f.entity) == DeclKind::RequiresExprBody => {}
                 k if k.is_constraint_substitution() && sat_of.is_none() => sat_of = Some(f.entity),
@@ -3596,6 +4170,7 @@ mod tests {
 
                 let repeat = s.key_scope_open(kind, t, args, extra, None).unwrap();
                 assert_eq!(s.key_scopes.scopes[repeat.0 as usize].mode, KeyMode::Skip);
+                s.key_scopes.scopes[repeat.0 as usize].skip_failed_entry = Some(w);
                 assert_eq!(
                     s.close_attempt_key(
                         repeat,
@@ -3610,10 +4185,45 @@ mod tests {
                 assert!(!s.ast.written_refs.subst_diverged(k));
 
                 let diff_reason = s.key_scope_open(kind, t, args, extra, None).unwrap();
+                s.key_scopes.scopes[diff_reason.0 as usize].skip_failed_entry = Some(w);
                 assert_eq!(
                     s.close_attempt_key(
                         diff_reason,
                         super::CloseKind::Failed { reason: r2, reached: &[], stable: true },
+                    ),
+                    Some(k)
+                );
+                assert!(s.ast.written_refs.subst_diverged(k));
+                assert_eq!(s.ast.written_refs.subst_key(k).unaccounted(), Some(1));
+            });
+
+            // 1b. Committed Failed -> same reason but different failing entry
+            //     marks diverged (L1).
+            with_sema(|s| {
+                let t = s.ast.tu;
+                let w1 = entry(s);
+                let w2 = entry(s);
+                let args = s.ast.types.arg_list(&[]);
+                let extra = if kind == SubstKind::DefaultArg { t.raw() } else { 0 };
+                s.ast
+                    .written_refs
+                    .set_subst_region(t, &[RegionSpan { lo: 0, hi: 2, part, index: 0 }]);
+                let id = s.key_scope_open(kind, t, args, extra, None).unwrap();
+                s.key_scope_unresolved_or_poison(w1, sref(s, id.0));
+                let k = s
+                    .close_attempt_key(
+                        id,
+                        super::CloseKind::Failed { reason: r1, reached: &[], stable: true },
+                    )
+                    .expect("failed key commits");
+                assert_eq!(s.ast.written_refs.subst_key(k).unaccounted(), Some(0));
+
+                let diff_entry = s.key_scope_open(kind, t, args, extra, None).unwrap();
+                s.key_scopes.scopes[diff_entry.0 as usize].skip_failed_entry = Some(w2);
+                assert_eq!(
+                    s.close_attempt_key(
+                        diff_entry,
+                        super::CloseKind::Failed { reason: r1, reached: &[], stable: true },
                     ),
                     Some(k)
                 );
@@ -3677,9 +4287,11 @@ mod tests {
         }
     }
 
-    /// WP-4670 PR3: a replayed `Lookup::Miss` memo fact becomes a delegation to
-    /// the committed failed key when one uniquely covers `(owner, at)`, and
-    /// falls back to keeping the ordinary miss when absent or ambiguous.
+    /// WP-4670 PR3/PR4 (MED-1 + L5): a replayed `Lookup::Miss` memo fact becomes
+    /// a delegation to the committed failed key ONLY when the exact `(template,
+    /// canonical args)` identity exists and covers `at`. A same-location failed
+    /// key with different arguments (or an absent args hint) keeps the ordinary
+    /// `SpecMiss` instead of substituting the wrong identity.
     #[test]
     fn replayed_memo_miss_delegates_to_committed_failed_key() {
         use crate::written_memos::WrittenMemoFact;
@@ -3704,7 +4316,7 @@ mod tests {
             let fact = [WrittenMemoFact::miss(None, at)];
 
             // Absent failed key: keeps ordinary SpecMiss.
-            s.replay_alias_written_memo(&fact, t);
+            s.replay_alias_written_memo_with_args(&fact, t, Some(a0));
             assert_eq!(s.ast.written_refs.spec_misses(), &[SpecMiss { spec: t, at }]);
 
             // Commit one failed Alias key for `(t, a0)` covering `w` at `at`.
@@ -3721,24 +4333,59 @@ mod tests {
                 )
                 .unwrap();
 
-            // Unique failed key: replayed memo miss becomes a delegation on caller.
+            // Exact identity match (`a0`): delegates to `(t, a0)` without adding a miss.
             assert!(s.push_inst_frame(FrameKind::AliasTemplate, t, t, Loc::INVALID));
             let caller = s.key_scope_open(SubstKind::Alias, t, a1, 0, None).unwrap();
-            s.replay_alias_written_memo(&fact, t);
+            s.replay_alias_written_memo_with_args(&fact, t, Some(a0));
             let caller_key = s.key_scope_close(caller, true).unwrap();
             s.pop_inst_frame();
             assert_eq!(
                 s.ast.written_refs.subst_delegations(caller_key),
                 &[SubstDelegation { kind: SubstKind::Alias, template: t, args: a0, extra: 0 }]
             );
+            assert_eq!(s.ast.written_refs.spec_misses().len(), 1);
 
-            // Second failed key at same `(t, at)`: without args hint, ambiguous
-            // -> falls back to ordinary SpecMiss; with args hint, delegates.
-            let fid2 = s.key_scope_open(SubstKind::Alias, t, a2, 0, None).unwrap();
-            s.key_scope_unresolved_or_poison(w, sref(s, fid2.0));
+            // Different args (`a2`) or missing args (`None`) at the SAME location
+            // must NOT delegate to `(t, a0)` and must keep the ordinary SpecMiss!
+            let a3 = s.ast.types.arg_list(&[kiln_ast::types::TemplateArg::ty(
+                kiln_ast::QualType::unqual(kiln_ast::TypeId::BOOL),
+            )]);
+            let other_owner = dummy_fn_template(s, 1);
+            let other_fact = [WrittenMemoFact::miss(Some(other_owner), at)];
+            assert!(s.push_inst_frame(FrameKind::AliasTemplate, t, t, Loc::INVALID));
+            let second_scope = s.key_scope_open(SubstKind::Alias, t, a3, 0, None).unwrap();
+            s.replay_alias_written_memo(&other_fact, t);
+            assert!(s.key_scopes.scopes[second_scope.0 as usize].delegations.is_empty());
+            assert!(s.ast.written_refs.spec_misses().contains(&SpecMiss { spec: other_owner, at }));
+            s.replay_alias_written_memo_with_args(&fact, t, Some(a2));
+            assert!(s.key_scopes.scopes[second_scope.0 as usize].delegations.is_empty());
+            let _ = s.key_scope_close(second_scope, true).unwrap();
+            s.pop_inst_frame();
+        });
+
+        // Fresh table: a failed key exists for `(t, a0)` at `at`, and replaying
+        // a memo miss for DIFFERENT args `(t, a2)` must record a fresh SpecMiss
+        // (and zero delegations) instead of delegating to `(t, a0)`.
+        with_sema(|s| {
+            let t = s.ast.tu;
+            let w = entry(s);
+            let at = s.ast.written_refs.get(w).range.lo;
+            let a0 = s.ast.types.arg_list(&[]);
+            let a2 = s.ast.types.arg_list(&[kiln_ast::types::TemplateArg::ty(
+                kiln_ast::QualType::unqual(kiln_ast::TypeId::CHAR),
+            )]);
+            let a3 = s.ast.types.arg_list(&[kiln_ast::types::TemplateArg::ty(
+                kiln_ast::QualType::unqual(kiln_ast::TypeId::BOOL),
+            )]);
+            s.ast.written_refs.set_subst_region(
+                t,
+                &[RegionSpan { lo: 0, hi: 1, part: RegionPart::AliasType, index: 0 }],
+            );
+            let fid = s.key_scope_open(SubstKind::Alias, t, a0, 0, None).unwrap();
+            s.key_scope_unresolved_or_poison(w, sref(s, fid.0));
             let _ = s
                 .close_attempt_key(
-                    fid2,
+                    fid,
                     super::CloseKind::Failed {
                         reason: FailReason::diagnostic(DiagId::sema_no_member),
                         reached: &[],
@@ -3746,20 +4393,280 @@ mod tests {
                     },
                 )
                 .unwrap();
-            let a3 = s.ast.types.arg_list(&[kiln_ast::types::TemplateArg::ty(
-                kiln_ast::QualType::unqual(kiln_ast::TypeId::BOOL),
-            )]);
+            assert!(s.ast.written_refs.spec_misses().is_empty());
+            let fact = [WrittenMemoFact::miss(None, at)];
             assert!(s.push_inst_frame(FrameKind::AliasTemplate, t, t, Loc::INVALID));
-            let second_scope = s.key_scope_open(SubstKind::Alias, t, a3, 0, None).unwrap();
-            s.replay_alias_written_memo(&fact, t);
-            assert!(s.key_scopes.scopes[second_scope.0 as usize].delegations.is_empty());
+            let caller = s.key_scope_open(SubstKind::Alias, t, a3, 0, None).unwrap();
             s.replay_alias_written_memo_with_args(&fact, t, Some(a2));
-            let second_key = s.key_scope_close(second_scope, true).unwrap();
+            let caller_key = s.key_scope_close(caller, true).unwrap();
             s.pop_inst_frame();
+            assert!(s.ast.written_refs.subst_delegations(caller_key).is_empty());
+            assert_eq!(s.ast.written_refs.spec_misses(), &[SpecMiss { spec: t, at }]);
+        });
+    }
+
+    /// Helper creating a dummy FunctionTemplate with `param_count` template
+    /// parameters for `Deduction` key unit tests.
+    fn dummy_fn_template(s: &mut Sema<'_, '_>, param_count: usize) -> DeclId {
+        use kiln_ast::DeclHead;
+        use kiln_ast::decl::{DeclKind, FnSpec};
+        use kiln_ast::names::DeclName;
+        let head = DeclHead::new(s.ast.tu, DeclName::EMPTY, Loc::INVALID);
+        let params: Vec<DeclId> = (0..param_count)
+            .map(|i| s.ast.builder().template_type_parm(head, 0, i as u16, false, false))
+            .collect();
+        let pattern = s.ast.builder().function(
+            head,
+            DeclKind::Function,
+            kiln_ast::QualType::ERROR,
+            FnSpec::new(),
+            None,
+        );
+        let plist = s.ast.builder().template_param_list(
+            Loc::INVALID,
+            Loc::INVALID,
+            Loc::INVALID,
+            0,
+            &params,
+            None,
+        );
+        s.ast.builder().template_decl(DeclKind::FunctionTemplate, pattern, plist, None)
+    }
+
+    /// PR1 carry-forward: `Deduction` key index overflow (`> u16::MAX` or
+    /// `>= param_count`) withholds the key and counts `not_completed`.
+    #[test]
+    fn deduction_index_overflow_withholds_key() {
+        use kiln_ast::written_refs::{DeductionStep, FailReason};
+
+        with_sema(|s| {
+            let ft = dummy_fn_template(s, 1);
+            let w = entry(s);
+            let args = s.ast.types.arg_list(&[]);
+            for bad_index in [1usize, usize::from(u16::MAX) + 1] {
+                let id = s.key_scope_open_deduction(ft).unwrap();
+                let _ = s.key_scope_push(sref(s, id.0), row(w, ft));
+                let k = s.close_deduction_key(
+                    id,
+                    super::DeductionClose::Failed {
+                        args,
+                        step: DeductionStep::Default,
+                        explicit_count: 0,
+                        index: bad_index,
+                        reason: FailReason::MISMATCH,
+                        reached: &[w],
+                        stable: true,
+                        memo_spec: None,
+                    },
+                );
+                assert_eq!(k, None, "index {bad_index} must withhold Deduction key");
+            }
+            assert_eq!(s.ast.written_refs.subst_key_len(), 0);
+            assert_eq!(s.ast.written_refs.subst_not_completed(SubstKind::Deduction), 2);
+        });
+    }
+
+    /// WP-4670 PR4: `Deduction` keys enforce the attempt-key table limit,
+    /// repeat comparisons mark `diverged` on any difference, and withholding
+    /// conditions (poison, error, closure, dependent args, depth/abort)
+    /// commit nothing.
+    #[test]
+    fn deduction_limit_repeat_and_withholding() {
+        use kiln_ast::types::TemplateArg;
+        use kiln_ast::written_refs::{DeductionStep, FailReason, SubstOutcome};
+        use kiln_diag::DiagId;
+
+        with_sema(|s| {
+            let ft = dummy_fn_template(s, 1);
+            let w1 = entry(s);
+            let w2 = entry(s);
+            let a_int = s.ast.types.arg_list(&[TemplateArg::ty(kiln_ast::QualType::INT)]);
+            let a_char = s.ast.types.arg_list(&[TemplateArg::ty(kiln_ast::QualType::CHAR)]);
+            let dep_ty = s.ast.types.canon_template_type_parm(0, 0, false);
+            let a_dep = s.ast.types.arg_list(&[TemplateArg::ty(kiln_ast::QualType::unqual(dep_ty))]);
+            let r1 = FailReason::diagnostic(DiagId::sema_no_member);
+
+            // 1. Withholding cases: dependent args, unstable (!stable closure),
+            //    poisoned scope, diagnosed error, and Aborted (depth limit).
+            let id = s.key_scope_open_deduction(ft).unwrap();
+            s.key_scope_unresolved_or_poison(w1, sref(s, id.0));
             assert_eq!(
-                s.ast.written_refs.subst_delegations(second_key),
-                &[SubstDelegation { kind: SubstKind::Alias, template: t, args: a2, extra: 0 }]
+                s.close_deduction_key(
+                    id,
+                    super::DeductionClose::Failed {
+                        args: a_dep,
+                        step: DeductionStep::Signature,
+                        explicit_count: 0,
+                        index: 0,
+                        reason: r1,
+                        reached: &[w1],
+                        stable: true,
+                        memo_spec: None,
+                    },
+                ),
+                None,
+                "dependent args withheld"
             );
+
+            let id = s.key_scope_open_deduction(ft).unwrap();
+            s.key_scope_unresolved_or_poison(w1, sref(s, id.0));
+            assert_eq!(
+                s.close_deduction_key(
+                    id,
+                    super::DeductionClose::Failed {
+                        args: a_int,
+                        step: DeductionStep::Signature,
+                        explicit_count: 0,
+                        index: 0,
+                        reason: r1,
+                        reached: &[w1],
+                        stable: false,
+                        memo_spec: None,
+                    },
+                ),
+                None,
+                "closure created inside attempt withheld"
+            );
+
+            let id = s.key_scope_open_deduction(ft).unwrap();
+            let _ = s.key_scope_push(sref(s, id.0), row(w1, ft));
+            s.key_scope_poison(sref(s, id.0));
+            assert_eq!(
+                s.close_deduction_key(
+                    id,
+                    super::DeductionClose::Failed {
+                        args: a_int,
+                        step: DeductionStep::Signature,
+                        explicit_count: 0,
+                        index: 0,
+                        reason: r1,
+                        reached: &[w1],
+                        stable: true,
+                        memo_spec: None,
+                    },
+                ),
+                None,
+                "poisoned scope withheld"
+            );
+
+            let id = s.key_scope_open_deduction(ft).unwrap();
+            s.key_scope_unresolved_or_poison(w1, sref(s, id.0));
+            s.error(DiagId::sema_cleanup_arg_not_function, Loc::INVALID);
+            assert_eq!(
+                s.close_deduction_key(
+                    id,
+                    super::DeductionClose::Failed {
+                        args: a_int,
+                        step: DeductionStep::Signature,
+                        explicit_count: 0,
+                        index: 0,
+                        reason: r1,
+                        reached: &[w1],
+                        stable: true,
+                        memo_spec: None,
+                    },
+                ),
+                None,
+                "diagnosed error withheld"
+            );
+
+            let id = s.key_scope_open_deduction(ft).unwrap();
+            let _ = s.key_scope_push(sref(s, id.0), row(w1, ft));
+            assert_eq!(s.close_deduction_key(id, super::DeductionClose::Aborted), None);
+            assert_eq!(s.ast.written_refs.subst_key_len(), 0);
+
+            // 2. Commit first Deduction key with limit = 1; second distinct key
+            //    hits attempt-key limit and withholds!
+            s.ast.written_refs.set_attempt_key_limit(1);
+            let id = s.key_scope_open_deduction(ft).unwrap();
+            s.key_scope_note_reach(sref(s, id.0), w1);
+            s.key_scope_unresolved_or_poison(w1, sref(s, id.0));
+            let k = s
+                .close_deduction_key(
+                    id,
+                    super::DeductionClose::Failed {
+                        args: a_int,
+                        step: DeductionStep::Signature,
+                        explicit_count: 0,
+                        index: 0,
+                        reason: r1,
+                        reached: &[w1],
+                        stable: true,
+                        memo_spec: None,
+                    },
+                )
+                .expect("first Deduction key commits");
+            assert_eq!(s.ast.written_refs.subst_key(k).outcome, SubstOutcome::Failed);
+            assert_eq!(s.ast.written_refs.subst_key(k).unaccounted(), Some(0));
+
+            let over = s.key_scope_open_deduction(ft).unwrap();
+            s.key_scope_note_reach(sref(s, over.0), w1);
+            s.key_scope_unresolved_or_poison(w1, sref(s, over.0));
+            assert_eq!(
+                s.close_deduction_key(
+                    over,
+                    super::DeductionClose::Failed {
+                        args: a_char,
+                        step: DeductionStep::Signature,
+                        explicit_count: 0,
+                        index: 0,
+                        reason: r1,
+                        reached: &[w1],
+                        stable: true,
+                        memo_spec: None,
+                    },
+                ),
+                None,
+                "past attempt-key limit withheld"
+            );
+            assert_eq!(s.ast.written_refs.subst_attempt_limit_hits(), 1);
+
+            // 3. Matching repeat drops buffer without diverging; differing
+            //    repeat marks `k` diverged (+1 unaccounted).
+            let same = s.key_scope_open_deduction(ft).unwrap();
+            s.key_scope_note_reach(sref(s, same.0), w1);
+            s.key_scope_unresolved_or_poison(w1, sref(s, same.0));
+            assert_eq!(
+                s.close_deduction_key(
+                    same,
+                    super::DeductionClose::Failed {
+                        args: a_int,
+                        step: DeductionStep::Signature,
+                        explicit_count: 0,
+                        index: 0,
+                        reason: r1,
+                        reached: &[w1],
+                        stable: true,
+                        memo_spec: None,
+                    },
+                ),
+                Some(k)
+            );
+            assert!(!s.ast.written_refs.subst_diverged(k));
+
+            let diff = s.key_scope_open_deduction(ft).unwrap();
+            s.key_scope_note_reach(sref(s, diff.0), w1);
+            let _ = s.key_scope_push(sref(s, diff.0), row(w1, ft));
+            s.key_scope_note_reach(sref(s, diff.0), w2);
+            s.key_scope_unresolved_or_poison(w2, sref(s, diff.0));
+            assert_eq!(
+                s.close_deduction_key(
+                    diff,
+                    super::DeductionClose::Failed {
+                        args: a_int,
+                        step: DeductionStep::Signature,
+                        explicit_count: 0,
+                        index: 0,
+                        reason: r1,
+                        reached: &[w1, w2],
+                        stable: true,
+                        memo_spec: None,
+                    },
+                ),
+                Some(k)
+            );
+            assert!(s.ast.written_refs.subst_diverged(k));
+            assert_eq!(s.ast.written_refs.subst_key(k).unaccounted(), Some(1));
         });
     }
 }

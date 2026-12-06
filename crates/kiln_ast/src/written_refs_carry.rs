@@ -417,6 +417,13 @@ impl WrittenRefs {
             return Err("a substitution key reach-short run out of order or out of range");
         }
         Self::check_subst_attempts(s)?;
+        let attempt_keys = u32::try_from(
+            s.subst_keys
+                .iter()
+                .filter(|k| matches!(k.outcome, SubstOutcome::Failed | SubstOutcome::Rejected))
+                .count(),
+        )
+        .unwrap_or(u32::MAX);
         Ok(SubstTable {
             on: s.keys_on,
             keys: std::mem::take(&mut s.subst_keys),
@@ -441,6 +448,9 @@ impl WrittenRefs {
             key_after_failure: s.subst_key_after_failure.drain(..).collect(),
             not_completed: [0; SubstKind::ALL.len()],
             withheld_defaults: 0,
+            attempt_keys,
+            attempt_limit_hits: 0,
+            attempt_limit_override: None,
             index,
             expanded_nodes: s.expanded_nodes.drain(..).collect(),
             pending: HashMap::new(),

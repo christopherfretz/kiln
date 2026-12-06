@@ -2353,7 +2353,7 @@ fn rejected_substitutions_preserve_lookup_misses() {
                 let refs = &tu.ast.written_refs;
                 let dump = refs.dump(&tu.ast, &sm, Some(file));
                 let misses = refs.spec_misses();
-                let expected = uncovered.iter().chain(unkeyed.iter().filter(|_| !keys));
+                let expected = uncovered.iter().chain(unkeyed.iter()).filter(|_| !keys);
                 assert_eq!(
                     misses.len(),
                     if proof { 0 } else { expected.clone().count() },
@@ -2373,6 +2373,22 @@ fn rejected_substitutions_preserve_lookup_misses() {
                     }
                 }
                 if keys {
+                    for owner in uncovered {
+                        let prefix = format!("keys  key=deduce:{owner}(");
+                        let failed = dump
+                            .lines()
+                            .find(|line| line.starts_with(&prefix) && line.contains(" rows="));
+                        if proof {
+                            assert!(failed.is_none(), "{dump}");
+                        } else {
+                            assert!(
+                                failed.is_some_and(|line| {
+                                    line.ends_with(" unaccounted=0 failed")
+                                }),
+                                "{dump}"
+                            );
+                        }
+                    }
                     for owner in ["call::K", "qualifier::M", "qualifier::Q", "indirect::K"] {
                         let prefix = format!("keys  key=partial:{owner}@");
                         let accounts: Vec<_> = dump
@@ -3073,44 +3089,27 @@ static_assert(__is_same(decltype(f(N::X{})), long));
 #[test]
 fn rejected_deductions_charge_the_key_that_used_the_result() {
     use kiln_ast::written_refs::{SubstKind, SubstOutcome};
-    use kiln_source::Span;
 
     let src =
         include_str!("../../../tests/conformance/written_refs/rejected-deduction-account.cpp");
-    let expected = [("pick", "h"), ("pick", "g")];
     for compat in [19, 22] {
         for (proof, warm) in [(false, false), (false, true), (true, false), (true, true)] {
             let proof_flag = if proof { "#define PROOF 1\n" } else { "" };
             let warm_flag = if warm { "#define WARM 1\n" } else { "" };
             let source = format!("{proof_flag}{warm_flag}{src}");
-            with_keys_in_compat(&source, compat, |ast, sm| {
+            with_keys_in_compat(&source, compat, |ast, _sm| {
                 let refs = &ast.written_refs;
                 let name = |d| ast.symbols().as_str(ast.decls.get(d).name().as_ident().unwrap());
-                if proof {
-                    assert!(refs.spec_misses().is_empty());
-                } else {
-                    assert_eq!(refs.spec_misses().len(), expected.len());
-                    for (owner, occurrence) in expected {
-                        assert!(
-                            refs.spec_misses().iter().any(|miss| {
-                                let hi =
-                                    miss.at.with_offset(u32::try_from(occurrence.len()).unwrap());
-                                name(miss.spec) == owner
-                                    && sm.span_text(Span::new(miss.at, hi)) == Some(occurrence)
-                            }),
-                            "{owner}: {occurrence}"
-                        );
-                    }
-                }
-                for (owner, partial) in [
-                    ("ViaOverload", None),
-                    ("ViaNames", Some("Names")),
-                    ("ViaMismatch", Some("Pointers")),
-                    ("ViaCachedMismatch", Some("Pointers")),
-                    ("ViaValue", Some("matched_value")),
-                    ("ViaCachedValue", Some("matched_value")),
-                    ("ViaConstraint", Some("Constraints")),
-                    ("Constraints", None),
+                assert!(refs.spec_misses().is_empty());
+                for (owner, child_kind, child_name) in [
+                    ("ViaOverload", Some(SubstKind::Deduction), Some("pick")),
+                    ("ViaNames", Some(SubstKind::PartialMatch), Some("Names")),
+                    ("ViaMismatch", Some(SubstKind::PartialMatch), Some("Pointers")),
+                    ("ViaCachedMismatch", Some(SubstKind::PartialMatch), Some("Pointers")),
+                    ("ViaValue", Some(SubstKind::PartialMatch), Some("matched_value")),
+                    ("ViaCachedValue", Some(SubstKind::PartialMatch), Some("matched_value")),
+                    ("ViaConstraint", Some(SubstKind::PartialMatch), Some("Constraints")),
+                    ("Constraints", None, None),
                 ] {
                     let (id, key) = refs
                         .subst_keys()
@@ -3118,23 +3117,19 @@ fn rejected_deductions_charge_the_key_that_used_the_result() {
                             k.kind == SubstKind::Satisfaction && name(k.template) == owner
                         })
                         .unwrap_or_else(|| panic!("no Satisfaction key for {owner}"));
-                    let charge = u16::from(!proof && owner == "ViaOverload");
-                    assert_eq!(key.unaccounted(), Some(charge), "{owner}");
-                    assert_eq!(refs.subst_misses(id), charge, "{owner}");
+                    assert_eq!(key.unaccounted(), Some(0), "{owner}");
+                    assert_eq!(refs.subst_misses(id), 0, "{owner}");
                     if !proof {
                         assert_eq!(key.outcome, SubstOutcome::Unsatisfied, "{owner}");
                         if owner == "Constraints" {
                             assert!(refs.subst_rows(id).iter().any(|row| row.entity.is_none()));
                         }
-                        if let Some(partial) = partial {
+                        if let (Some(kind), Some(child_name)) = (child_kind, child_name) {
                             let edge = refs
                                 .subst_delegations(id)
                                 .iter()
-                                .find(|edge| {
-                                    edge.kind == SubstKind::PartialMatch
-                                        && name(edge.template) == partial
-                                })
-                                .expect("caller delegates to the rejected partial");
+                                .find(|edge| edge.kind == kind && name(edge.template) == child_name)
+                                .expect("caller delegates to the rejected attempt");
                             let failed = refs.subst_delegation_key(*edge).expect("linked attempt");
                             assert_eq!(refs.subst_key(failed).outcome, SubstOutcome::Failed);
                             assert_eq!(refs.subst_key(failed).unaccounted(), Some(0));
@@ -11073,7 +11068,12 @@ fn friend_trailing_return_rows_across_namespace_openings() {
             src.lines().position(|line| line.contains("auto peek(const T &t)")).unwrap() + 1;
         let expected =
             format!("spec-miss  {definition_line}:66 spec=legacy::peek@{definition_line}:35");
-        let (ast, sm, dump) = parse_written_refs_keys_parity_with_misses(name, &src, &[&expected]);
+        let (ast, sm, dump) = parse_written_refs_keys_parity_with_distinct_misses(
+            name,
+            &src,
+            &[&expected],
+            &[],
+        );
         let t = &ast.written_refs;
         let entries: Vec<_> = t
             .iter()
@@ -13064,6 +13064,326 @@ template void ExplHost::member_hi<void (*)(Tag)>(void (*)(Tag));
                 found_unowned, 2,
                 "compat={clang_compat}: expected 2 unowned prototype Tag rows on '{line_needle}'\n{dump}"
             );
+        }
+    }
+}
+
+/// WP-4670 PR4: a memoised function template deduction failure replayed in a
+/// second context (concept, alias template, partial specialization) delegates
+/// to the committed `Deduction` key with zero misses and zero unaccounted rows.
+#[test]
+fn deduction_memoised_failure_replay_delegates_to_committed_key() {
+    use kiln_ast::written_refs::{DeductionStep, SubstKind, SubstOutcome};
+
+    let src = "\
+struct Empty {};
+template<class T> auto pick(T) -> typename T::missing;
+long pick(...);
+
+// First call warms fn_spec_failures and commits the Deduction key.
+long first_call = pick(Empty{});
+
+// Second contexts replay the memoised failure and must delegate to the key.
+template<class T> concept HasPick = __is_same(decltype(pick(T{})), int);
+static_assert(!HasPick<Empty>);
+
+template<class T> using PickAlias = decltype(pick(T{}));
+using A = PickAlias<Empty>;
+
+template<class T, class = void> struct PickSpec { static constexpr int v = 0; };
+template<class T> struct PickSpec<T, decltype((void)pick(T{}))> { static constexpr int v = 1; };
+static_assert(PickSpec<Empty>::v == 1);
+";
+    for compat in [19, 22] {
+        let sm = SourceManager::new();
+        let file = sm.add_virtual("memo.cpp", src.to_owned()).unwrap();
+        let interner = Arc::new(Interner::new());
+        let sink = MemorySink::new();
+        let diag = DiagOptions { clang_compat: compat, ..DiagOptions::default() };
+        let engine = DiagEngine::new(&sm, &diag, sink.clone());
+        let opts = ParseOptions {
+            std: kiln_lex::Std::Cxx20,
+            clang_compat: compat,
+            written_refs: true,
+            written_ref_keys: true,
+            verify_written_refs: true,
+            ..ParseOptions::default()
+        };
+        let tu = parse_tu(
+            &sm,
+            &interner,
+            file,
+            &engine,
+            Target::for_arch(Arch::X86_64),
+            &opts,
+            ConstexprLimits::default(),
+        );
+        assert_eq!(engine.error_count(), 0, "compat={compat}: {:?}", sink.diagnostics());
+        let refs = &tu.ast.written_refs;
+        let dump = refs.dump(&tu.ast, &sm, Some(file));
+        assert!(refs.spec_misses().is_empty(), "compat={compat}\n{dump}");
+
+        let name = |d| {
+            tu.ast
+                .decls
+                .get(d)
+                .name()
+                .as_ident()
+                .map(|s| tu.ast.symbols().as_str(s))
+                .unwrap_or("")
+        };
+        let ded_keys: Vec<_> =
+            refs.subst_keys().filter(|(_, k)| k.kind == SubstKind::Deduction).collect();
+        assert_eq!(ded_keys.len(), 1, "compat={compat}\n{dump}");
+        let (ded_id, ded_key) = ded_keys[0];
+        assert_eq!(name(ded_key.template), "pick");
+        assert_eq!(ded_key.outcome, SubstOutcome::Failed);
+        assert_eq!(ded_key.unaccounted(), Some(0));
+        let extra = ded_key.deduction().expect("DeductionExtra");
+        assert_eq!(extra.step, DeductionStep::Signature);
+        assert_eq!(extra.explicit_count, 0);
+
+        for (caller_kind, caller_name) in [
+            (SubstKind::Satisfaction, "HasPick"),
+            (SubstKind::Alias, "PickAlias"),
+            (SubstKind::PartialMatch, "PickSpec"),
+        ] {
+            let (cid, ckey) = refs
+                .subst_keys()
+                .find(|(_, k)| k.kind == caller_kind && name(k.template) == caller_name)
+                .unwrap_or_else(|| panic!("missing {caller_kind:?} {caller_name}\n{dump}"));
+            assert_eq!(ckey.unaccounted(), Some(0), "{caller_name}\n{dump}");
+            assert_eq!(refs.subst_misses(cid), 0, "{caller_name}\n{dump}");
+            assert!(
+                refs.subst_delegations(cid)
+                    .iter()
+                    .any(|e| refs.subst_delegation_key(*e) == Some(ded_id)),
+                "{caller_name} must delegate to memoised Deduction key\n{dump}"
+            );
+        }
+    }
+}
+
+/// WP-4670 PR4: each withholding case keeps the old miss and withholds a
+/// `Deduction` key:
+/// 1. dependent arguments / unexpanded pack
+/// 2. closure type created inside the attempt appearing in its arguments
+/// 3. partial ordering (synthetic placeholder types)
+/// 4. attempt with no written owner (synthesized implicit deduction guide)
+/// 5. diagnosed error and instantiation depth limit
+#[test]
+fn deduction_withholding_cases_keep_old_miss() {
+    use kiln_ast::written_refs::SubstKind;
+
+    let run = |name: &str, src: &str, compat: u32, depth: u32, expect_errors: bool| {
+        let sm = SourceManager::new();
+        let file = sm.add_virtual(name, src.to_owned()).unwrap();
+        let interner = Arc::new(Interner::new());
+        let sink = MemorySink::new();
+        let diag = DiagOptions { clang_compat: compat, ..DiagOptions::default() };
+        let engine = DiagEngine::new(&sm, &diag, sink.clone());
+        let opts = ParseOptions {
+            std: kiln_lex::Std::Cxx20,
+            clang_compat: compat,
+            inst_limits: kiln_sema::templ::stack::InstLimits { depth, backtrace: 10 },
+            written_refs: true,
+            written_ref_keys: true,
+            verify_written_refs: !expect_errors,
+            ..ParseOptions::default()
+        };
+        let tu = parse_tu(
+            &sm,
+            &interner,
+            file,
+            &engine,
+            Target::for_arch(Arch::X86_64),
+            &opts,
+            ConstexprLimits::default(),
+        );
+        if expect_errors {
+            assert!(engine.error_count() > 0, "{name} compat={compat}: expected error");
+        } else {
+            assert_eq!(engine.error_count(), 0, "{name} compat={compat}: {:?}", sink.diagnostics());
+        }
+        drop(engine);
+        (tu.ast, sm, file)
+    };
+
+    for compat in [19, 22] {
+        // 1. Dependent arguments / unexpanded pack.
+        let (ast, sm, file) = run(
+            "dep.cpp",
+            "\
+template<class... Ts> int dep_fn(typename Ts::missing...);
+template<class... Us> void outer(Us... us) { dep_fn(us...); }
+",
+            compat,
+            1024,
+            false,
+        );
+        let dump = ast.written_refs.dump(&ast, &sm, Some(file));
+        assert!(
+            !ast.written_refs.subst_keys().any(|(_, k)| k.kind == SubstKind::Deduction),
+            "dependent args must not commit Deduction key\n{dump}"
+        );
+
+        // 2. Closure type created inside the attempt appears in its arguments.
+        let (ast, sm, file) = run(
+            "closure.cpp",
+            "\
+struct Empty {};
+template<class T, class L = decltype([]{})> auto clo_fn(T) -> typename T::missing;
+long clo_fn(...);
+long r = clo_fn(Empty{});
+",
+            compat,
+            1024,
+            false,
+        );
+        let dump = ast.written_refs.dump(&ast, &sm, Some(file));
+        assert!(
+            !ast.written_refs.subst_keys().any(|(_, k)| k.kind == SubstKind::Deduction),
+            "closure-in-args attempt must be withheld\n{dump}"
+        );
+        assert!(
+            !ast.written_refs.spec_misses().is_empty(),
+            "withheld closure attempt must keep old spec-miss\n{dump}"
+        );
+
+        // 3. Partial ordering synthesizes unique placeholder types.
+        let (ast, sm, file) = run(
+            "partial_order.cpp",
+            "\
+struct HasX { using X = int; };
+template<class T> int po(T, typename T::X * = 0) { return 1; }
+template<class T> int po(T *) { return 2; }
+int r = po((HasX *)0);
+",
+            compat,
+            1024,
+            false,
+        );
+        let dump = ast.written_refs.dump(&ast, &sm, Some(file));
+        assert!(
+            !ast.written_refs.subst_keys().any(|(_, k)| k.kind == SubstKind::Deduction),
+            "partial ordering must not commit synthetic Deduction key\n{dump}"
+        );
+
+        // 4. Attempt with no written owner: synthesized implicit deduction guide.
+        let (ast, sm, file) = run(
+            "synth_guide.cpp",
+            "\
+struct Empty {};
+template<class T> struct Box {
+  Box(T, typename T::missing * = 0);
+  Box(...);
+};
+Box b(Empty{});
+",
+            compat,
+            1024,
+            false,
+        );
+        let dump = ast.written_refs.dump(&ast, &sm, Some(file));
+        assert!(
+            !ast.written_refs.subst_keys().any(|(_, k)| k.kind == SubstKind::Deduction),
+            "synthesized implicit deduction guide has no written owner and must be withheld\n{dump}"
+        );
+        assert!(
+            !ast.written_refs.spec_misses().is_empty(),
+            "withheld synthesized guide must keep old spec-miss\n{dump}"
+        );
+
+        // 5a. Diagnosed error outside SFINAE.
+        let (ast, sm, file) = run(
+            "diagnosed.cpp",
+            "\
+struct Empty {};
+template<class T> typename T::missing hard(T);
+int r = hard(Empty{});
+",
+            compat,
+            1024,
+            true,
+        );
+        let dump = ast.written_refs.dump(&ast, &sm, Some(file));
+        assert!(
+            !ast.written_refs.subst_keys().any(|(_, k)| k.kind == SubstKind::Deduction),
+            "diagnosed deduction error must not commit Deduction key\n{dump}"
+        );
+
+        // 5b. Instantiation depth limit hit during deduction.
+        let (ast, sm, file) = run(
+            "depth.cpp",
+            "\
+template<int N> struct Step { using type = typename Step<N - 1>::type; };
+template<> struct Step<0> { using type = int; };
+template<int N> typename Step<N>::type deep_fn();
+long deep_fn(...);
+int r = deep_fn<16>();
+",
+            compat,
+            4,
+            true,
+        );
+        let dump = ast.written_refs.dump(&ast, &sm, Some(file));
+        assert!(
+            !ast.written_refs.subst_keys().any(|(_, k)| k.kind == SubstKind::Deduction),
+            "depth-limited deduction must not commit Deduction key\n{dump}"
+        );
+    }
+}
+
+/// WP-4670 PR4: with substitution keys off, failed and rejected function
+/// template deductions allocate nothing in the substitution table and leave
+/// the memory-report rows unchanged.
+#[test]
+fn deduction_keys_off_allocate_nothing_and_memory_report_unchanged() {
+    let src = "\
+template<class T> struct rr { using type = T; };
+template<class T> struct rr<T &> { using type = T; };
+template<class T> typename T::missing fail_fn(T);
+long fail_fn(...);
+template<class T> T &&fwd_fn(typename rr<T>::type &t) { return static_cast<T &&>(t); }
+template<class T> T &&fwd_fn(typename rr<T>::type &&t) { return static_cast<T &&>(t); }
+struct Empty {};
+long use() {
+  double d = 0;
+  fwd_fn<double &>(d);
+  return fail_fn(Empty{});
+}
+";
+    for written_refs in [false, true] {
+        let sm = SourceManager::new();
+        let file = sm.add_virtual("off.cpp", src.to_owned()).unwrap();
+        let interner = Arc::new(Interner::new());
+        let sink = MemorySink::new();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+        let opts = ParseOptions {
+            std: kiln_lex::Std::Cxx20,
+            written_refs,
+            written_ref_keys: false,
+            ..ParseOptions::default()
+        };
+        let tu = parse_tu(
+            &sm,
+            &interner,
+            file,
+            &engine,
+            Target::for_arch(Arch::X86_64),
+            &opts,
+            ConstexprLimits::default(),
+        );
+        assert_eq!(engine.error_count(), 0, "{:?}", sink.diagnostics());
+        let refs = &tu.ast.written_refs;
+        assert_eq!(refs.subst_mem(), (0, 0));
+        assert_eq!(refs.roots_mem(), (0, 0));
+        assert!(refs.roots_mem_rows().is_none());
+        assert_eq!(refs.subst_attempt_limit_hits(), 0);
+        if written_refs {
+            assert!(!refs.spec_misses().is_empty());
+        } else {
+            assert!(refs.spec_misses().is_empty());
         }
     }
 }
