@@ -341,11 +341,15 @@ impl KeyScopes {
     }
 
     /// A scope can resolve names in the context where it opened, even
-    /// when it is dependent. An alias also records its ordinary rows.
+    /// when it is dependent. An alias or NTTP type also records its ordinary rows.
     pub(crate) fn records_in_home_ctx(&self, r: ScopeRef, ctx: DeclId, has_spec: bool) -> bool {
         self.recording(r).is_some_and(|s| {
             s.home_ctx == ctx
-                && (!has_spec || matches!(s.kind, SubstKind::Alias | SubstKind::Satisfaction))
+                && (!has_spec
+                    || matches!(
+                        s.kind,
+                        SubstKind::Alias | SubstKind::Satisfaction | SubstKind::NttpType
+                    ))
         })
     }
 }
@@ -471,14 +475,21 @@ impl Sema<'_, '_> {
         if !self.ast.written_refs.subst_keys_on() {
             return None;
         }
-        let extra =
-            if matches!(kind, SubstKind::DefaultArg | SubstKind::Deduction) { extra } else { 0 };
-        let dependent_args = matches!(kind, SubstKind::DefaultArg | SubstKind::Alias)
-            && self
-                .ast
-                .types
-                .arg_list_flags(args)
-                .intersects(TypeFlags::DEPENDENT_INSTANTIATION | TypeFlags::UNEXPANDED_PACK);
+        let extra = if matches!(
+            kind,
+            SubstKind::DefaultArg | SubstKind::Deduction | SubstKind::NttpType
+        ) {
+            extra
+        } else {
+            0
+        };
+        let dependent_args =
+            matches!(kind, SubstKind::DefaultArg | SubstKind::Alias | SubstKind::NttpType)
+                && self
+                    .ast
+                    .types
+                    .arg_list_flags(args)
+                    .intersects(TypeFlags::DEPENDENT_INSTANTIATION | TypeFlags::UNEXPANDED_PACK);
         let committed = self.ast.written_refs.subst_key_of(kind, template, args, extra).is_some();
         let shadow = dependent_args && self.key_scopes.completed_substitutions.is_some();
         let open = self.key_scopes.scopes.iter().any(|s| {
@@ -1747,8 +1758,13 @@ impl Sema<'_, '_> {
     }
 
     fn repeated_attempt_key(&mut self, s: &KeyScope, close: CloseKind<'_>) -> Option<SubstKeyId> {
-        if !matches!(s.kind, SubstKind::PartialMatch | SubstKind::Alias | SubstKind::DefaultArg)
-            || self.key_scopes.image_builds != 0
+        if !matches!(
+            s.kind,
+            SubstKind::PartialMatch
+                | SubstKind::Alias
+                | SubstKind::DefaultArg
+                | SubstKind::NttpType
+        ) || self.key_scopes.image_builds != 0
         {
             return None;
         }
@@ -2429,8 +2445,14 @@ impl Sema<'_, '_> {
         if !self.key_scope_records(id) {
             return;
         }
-        let extra =
-            if matches!(kind, SubstKind::DefaultArg | SubstKind::Deduction) { extra } else { 0 };
+        let extra = if matches!(
+            kind,
+            SubstKind::DefaultArg | SubstKind::Deduction | SubstKind::NttpType
+        ) {
+            extra
+        } else {
+            0
+        };
         let deleg = SubstDelegation { kind, template, args, extra };
         let list = &mut self.key_scopes.scopes[id.0 as usize].delegations;
         if !list.contains(&deleg) {
@@ -2460,58 +2482,16 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// The current NTTP type caller, with an audit mark if it records.
-    /// When the default's own scope is absent, the frame checking that
-    /// parameter lets just its type substitution reach the caller.
-    pub(crate) fn nttp_type_key(
-        &self,
-        param: DeclId,
-    ) -> Option<(KeyScopeId, Option<KeyScopeMark>)> {
+    /// The enclosing key owner for an NTTP type substitution of `param`,
+    /// walking past a scope-less default checking frame for `param`.
+    pub(crate) fn written_key_owner_for_nttp(&self, param: DeclId) -> Option<KeyScopeId> {
+        self.written_key_owner_for(Some(param))
+    }
+
+    /// The active recording key scope for an NTTP type substitution of `param`.
+    pub(crate) fn written_key_scope_for_nttp(&self, param: DeclId) -> Option<KeyScopeId> {
         let id = self.written_key_owner_for(Some(param))?;
-        let mark = self.key_scope_records(id).then(|| self.key_scope_mark_for(id));
-        Some((id, mark))
-    }
-
-    /// The concrete NTTP type belongs to the conversion that its caller
-    /// requested. Borrow the caller's scope for its substitution frame.
-    pub(crate) fn borrow_nttp_type_key(&mut self, owner: Option<KeyScopeId>) {
-        if let Some(owner) = owner
-            && let Some(frame) = self.inst.stack.frames.last_mut()
-        {
-            debug_assert_eq!(frame.kind, FrameKind::PriorArgSubstitution);
-            frame.key_scope = owner.0 + 1;
-        }
-    }
-
-    /// Verify the foreign type region with events from this conversion
-    /// alone. Foreign rows otherwise count only as census evidence.
-    pub(crate) fn account_nttp_type_key(&mut self, mark: Option<KeyScopeMark>, param: DeclId) {
-        let Some(mark) = mark else { return };
-        let scope = &mut self.key_scopes.scopes[mark.index as usize];
-        debug_assert_eq!(scope.serial, mark.serial);
-        let events = &scope.events[mark.events_len..];
-        let refs = &self.ast.written_refs;
-        let param = WrittenRefs::subst_written_decl(&self.ast, param);
-        let covered = refs.nttp_type_region(param).is_some_and(|mut region| {
-            region.all(|entry| {
-                let mut reached = 0;
-                let mut credited = 0;
-                let mut skipped = false;
-                for &event in events {
-                    match event {
-                        ScopeEvent::Reach(w) if w == entry => reached += 1,
-                        ScopeEvent::Credit(w) if w == entry => credited += 1,
-                        ScopeEvent::NotReached(w) if w == entry => skipped = true,
-                        ScopeEvent::ReachShort(w) if w == entry => return false,
-                        _ => {}
-                    }
-                }
-                (credited != 0 || skipped) && (reached <= 1 || credited >= reached)
-            })
-        });
-        if !covered {
-            scope.misses = scope.misses.saturating_add(1);
-        }
+        self.key_scope_records(id).then_some(id)
     }
 
     /// Overload deduction has its own SFINAE frames and caches. Account
@@ -2820,9 +2800,6 @@ impl Sema<'_, '_> {
     pub(crate) fn in_requirement_for_scope(&self, scope: ScopeRef) -> bool {
         for f in self.inst.stack.frames.iter().rev() {
             if f.key_scope == scope.index + 1 {
-                if f.kind == FrameKind::PriorArgSubstitution {
-                    continue;
-                }
                 return false;
             }
             if f.kind == FrameKind::RequirementInstantiation
@@ -2852,6 +2829,7 @@ impl Sema<'_, '_> {
                     | SubstKind::Alias
                     | SubstKind::DefaultArg
                     | SubstKind::Deduction
+                    | SubstKind::NttpType
             )
         }) && !self.in_requirement_for_scope(scope)
     }
@@ -2867,6 +2845,7 @@ impl Sema<'_, '_> {
                     | SubstKind::Alias
                     | SubstKind::DefaultArg
                     | SubstKind::Deduction
+                    | SubstKind::NttpType
             ) && !self.in_requirement_for_scope(ScopeRef {
                 index: id.0,
                 serial: s.serial,
@@ -2895,6 +2874,7 @@ impl Sema<'_, '_> {
                 | SubstKind::Alias
                 | SubstKind::DefaultArg
                 | SubstKind::Deduction
+                | SubstKind::NttpType
         ) {
             return;
         }
@@ -2953,7 +2933,13 @@ impl Sema<'_, '_> {
         }
         let s = &self.key_scopes.scopes[id.0 as usize];
         if s.mode != KeyMode::Skip
-            || !matches!(s.kind, SubstKind::PartialMatch | SubstKind::Alias | SubstKind::DefaultArg)
+            || !matches!(
+                s.kind,
+                SubstKind::PartialMatch
+                    | SubstKind::Alias
+                    | SubstKind::DefaultArg
+                    | SubstKind::NttpType
+            )
         {
             return;
         }
@@ -3209,13 +3195,16 @@ impl Sema<'_, '_> {
                 // only compares an already converted argument for printing.
                 FrameKind::DefaultTemplateArg | FrameKind::DefaultArgChecking
                     if Some(f.entity) == nttp_param && f.sfinae != Some(true) => {}
-                // A function template's own default template argument frames
-                // are transparent to its enclosing `Deduction` key scope.
-                FrameKind::DefaultTemplateArg | FrameKind::DefaultArgChecking
+                // A function template's own default template argument and
+                // prior-arg substitution frames are transparent to its
+                // enclosing `Deduction` key scope.
+                FrameKind::DefaultTemplateArg
+                | FrameKind::DefaultArgChecking
+                | FrameKind::PriorArgSubstitution
                     if self.kind_of(f.template) == DeclKind::FunctionTemplate
                         && f.sfinae != Some(true)
                         && sat_of.is_none()
-                        && fn_default_of.is_none() =>
+                        && fn_default_of.is_none_or(|cur| cur == self.ast.first(f.template)) =>
                 {
                     fn_default_of = Some(self.ast.first(f.template));
                 }

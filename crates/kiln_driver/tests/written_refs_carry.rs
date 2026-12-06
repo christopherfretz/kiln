@@ -606,7 +606,7 @@ fn keyed_row_covers_miss(dump: &str, line: &str, at: &str, owner: &str) -> bool 
     let failed = rest.ends_with(" failed");
     let rejected = rest.ends_with(" rejected");
     let failed_partial = kind == "partial" && failed;
-    let failed_child = matches!(kind, "alias" | "default") && failed;
+    let failed_child = matches!(kind, "alias" | "default" | "nttp-type") && failed;
     let attempt_deduce = kind == "deduce" && (failed || rejected);
     if target == "(dependent)"
         || (target == "(unresolved)" && !failed_partial && !failed_child && !attempt_deduce)

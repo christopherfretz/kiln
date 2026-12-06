@@ -1157,7 +1157,9 @@ impl Ast {
         use crate::ids::space;
         let args = self.types.max_table_ids()[2];
         let ok = s.subst_keys.iter().all(|k| match k.kind {
-            SubstKind::DefaultArg => k.extra != 0 && k.extra as usize <= self.decls.len(),
+            SubstKind::DefaultArg | SubstKind::NttpType => {
+                k.extra != 0 && k.extra as usize <= self.decls.len()
+            }
             SubstKind::PartialMatch => k.extra as usize <= args,
             SubstKind::Satisfaction | SubstKind::Alias => k.extra == 0,
             SubstKind::Deduction => self.check_deduction_extra(k.template, k.deduction()),
@@ -1168,7 +1170,9 @@ impl Ast {
         let bounds = self.id_bounds();
         let in_space = |sp: usize, i: u32| i != 0 && i as usize <= bounds[sp];
         let deleg_ok = s.subst_delegations.iter().all(|d| match d.kind {
-            SubstKind::DefaultArg => d.extra != 0 && d.extra as usize <= self.decls.len(),
+            SubstKind::DefaultArg | SubstKind::NttpType => {
+                d.extra != 0 && d.extra as usize <= self.decls.len()
+            }
             SubstKind::Satisfaction | SubstKind::Alias | SubstKind::PartialMatch => d.extra == 0,
             SubstKind::Deduction => self.check_deduction_extra(d.template, d.deduction()),
         });

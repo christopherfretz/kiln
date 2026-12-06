@@ -1031,7 +1031,7 @@ impl Writer<'_, '_, '_> {
                 }
                 let extra = match k.kind {
                     SubstKind::Deduction => k.deduction()?.encode(),
-                    SubstKind::DefaultArg => self.ref_word(k.parameter()?)?,
+                    SubstKind::DefaultArg | SubstKind::NttpType => self.ref_word(k.parameter()?)?,
                     _ => 0,
                 };
                 let deduced = match k.deduced() {
@@ -1049,7 +1049,9 @@ impl Writer<'_, '_, '_> {
                 for &d in t.subst_delegations(id) {
                     let dextra = match d.kind {
                         SubstKind::Deduction => d.deduction()?.encode(),
-                        SubstKind::DefaultArg => self.ref_word(d.parameter()?)?,
+                        SubstKind::DefaultArg | SubstKind::NttpType => {
+                            self.ref_word(d.parameter()?)?
+                        }
                         _ => 0,
                     };
                     delegations.push(DelegRec {
@@ -1059,7 +1061,10 @@ impl Writer<'_, '_, '_> {
                                 .is_some_and(|id| accounted_attempt(t.subst_key(id))),
                         template: self.ref_word(d.template)?,
                         args: self
-                            .spec_arg_recs_with_holes(d.args, d.kind == SubstKind::Satisfaction)
+                            .spec_arg_recs_with_holes(
+                                d.args,
+                                matches!(d.kind, SubstKind::Satisfaction | SubstKind::NttpType),
+                            )
                             .ok()?,
                         extra: dextra,
                     });
@@ -1115,7 +1120,10 @@ impl Writer<'_, '_, '_> {
                     template: self.ref_word(k.template)?,
                     region_decl,
                     args: self
-                        .spec_arg_recs_with_holes(k.args, k.kind == SubstKind::Satisfaction)
+                        .spec_arg_recs_with_holes(
+                            k.args,
+                            matches!(k.kind, SubstKind::Satisfaction | SubstKind::NttpType),
+                        )
                         .ok()?,
                     extra,
                     deduced,
@@ -2513,7 +2521,7 @@ fn key_extra_ok(
     word_ok: &dyn Fn(u32) -> bool,
 ) -> bool {
     match kind {
-        SubstKind::DefaultArg => word_ok(extra),
+        SubstKind::DefaultArg | SubstKind::NttpType => word_ok(extra),
         SubstKind::Deduction => {
             let Some(extra) = DeductionExtra::decode(extra) else { return false };
             let params = match img.decls.get(template as usize).map(|d| &d.payload) {
@@ -3251,10 +3259,10 @@ impl Sema<'_, '_> {
                     tys,
                     cx.ids,
                     &k.args,
-                    kind == SubstKind::Satisfaction,
+                    matches!(kind, SubstKind::Satisfaction | SubstKind::NttpType),
                 )?;
                 let extra = match (kind, &k.deduced) {
-                    (SubstKind::DefaultArg, _) => dec(k.extra)?.raw(),
+                    (SubstKind::DefaultArg | SubstKind::NttpType, _) => dec(k.extra)?.raw(),
                     (SubstKind::Deduction, _) => k.extra,
                     (SubstKind::PartialMatch, Some(l)) => {
                         self.image_key_args(img, tys, cx.ids, l, false)?.raw()
@@ -3274,10 +3282,10 @@ impl Sema<'_, '_> {
                         tys,
                         cx.ids,
                         &d.args,
-                        dk == SubstKind::Satisfaction,
+                        matches!(dk, SubstKind::Satisfaction | SubstKind::NttpType),
                     )?;
                     let de = match dk {
-                        SubstKind::DefaultArg => dec(d.extra)?.raw(),
+                        SubstKind::DefaultArg | SubstKind::NttpType => dec(d.extra)?.raw(),
                         SubstKind::Deduction => d.extra,
                         _ => 0,
                     };
