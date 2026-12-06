@@ -10077,6 +10077,14 @@ delegation handling still applies (WP-4465). The differential verifier
 checks successful concrete substitutions against their keys or the
 trivial region proof.
 
+An owning class, variable or alias template also opens a `DefaultArg`
+scope when its default is substituted with dependent prior arguments.
+A template-template parameter as the named template or as a prior
+argument excludes this definition-time key. The key retains the same
+identity fields and stores the canonical dependent prior arguments.
+It describes the substitution at that use. A later concrete
+substitution records its own key from the written default.
+
 For `Satisfaction`, a completed non-trivial check of a concept or a
 declaration's associated constraints records a key whether checked
 directly or delegated by another key (WP-4483). Its identity is the first
@@ -10242,8 +10250,17 @@ substitution in progress, each with a private row buffer
   the outcome is known. The buffer is committed as the key's run, also
   when empty, when the substitution completed, the scope records, it is
   not poisoned and no error was diagnosed since the open; otherwise the
-  buffer is dropped and nothing is written to the table. A committed
-  identity is never recorded again: later runs open `Skip`.
+  buffer is dropped. A scope with dependent prior arguments withholds
+  its key if any buffered row is `SUBST_DEPENDENT` or if any region
+  entry is silent. Withheld runs have their own parse-local count.
+  When a default substitution completes without committing, every
+  template-keyed ordinary row that bound under the scope retains or
+  receives the `DefaultArg` mark. Skipping key creation for a
+  template-template parameter leaves the mark on its bound rows.
+  The same re-marking applies to concrete scopes that complete and
+  discard their rows. A committed identity is kept once: later runs
+  open `Skip`. The verifier shadows repeated dependent default runs
+  and compares their buffered bindings against the committed rows.
 - **Suspended** (`key_scope_suspend`/`resume`): a check run inside a
   substitution that is not part of it records into no scope. A
   suspension is a depth: it silences the scopes open when it began (the
@@ -10419,8 +10436,12 @@ key=alias:A@2:26<n::S>
 
 `-> (dependent)` for a `SUBST_DEPENDENT` row, ` unsatisfied` after a row
 of an `Unsatisfied` key and a trailing ` expanded` for `SUBST_EXPANDED`.
-Arguments print canonical, as §18.9.5's. Every key prints, after the
-entries, in the `keys` block: one line
+Key headers print canonical arguments. Template parameters display
+their depth and index, non-type arguments display their canonical
+types, and an argument pack displays as `pack<...>...`. If names and
+positions still render identically, a numeric `~` suffix distinguishes
+the committed keys in commit order. Every key prints, after the entries,
+in the `keys` block: one line
 `keys  key=<...> rows=<n> unaccounted=<k>[ foreign=<f>]` (with
 `unaccounted=?` when `unaccounted()` is `None`, `foreign=<f>` only when
 non-zero, and ` unsatisfied` for an `Unsatisfied` key), then one line per
@@ -10689,8 +10710,9 @@ Over-reporting is acceptable; under-reporting is a defect.
     rows (WP-4476). Non-trivial
     alias substitutions commit their own key (§18.14.1), which also
     satisfies any parent delegation.
-    A non-trivial dependent default commits a `SubstKind::DefaultArg`
-    key after successful substitution and argument checking (§18.14.1).
+    A non-trivial dependent default can commit a `SubstKind::DefaultArg`
+    key after successful substitution and argument checking
+    (§18.14.1, §18.14.3).
     An active parent key records its delegation to that default.
     Inherited defaults and instantiated member-template defaults account
     for the original parameter that wrote the default.
@@ -10745,7 +10767,9 @@ counted per kind, `subst_not_completed(kind)` and the memory row
 `written_refs.subst.not_completed` (count: the sum; no bytes). It counts
 runs, not identities; it is this parse's own and is not carried. A match
 rejected before any substitution (the shape prefilter or deduction) is
-not counted.
+not counted. Completed dependent defaults withheld by §18.14.3 instead
+increment `subst_withheld_defaults()` and the memory report's
+`written_refs.subst.withheld_defaults` count. That count is parse-local.
 
 ### 18.15 Token-less selections (WP-3706)
 

@@ -1382,6 +1382,65 @@ fn default_template_arguments_and_one_candidate_calls() {
     });
 }
 
+/// §18.14.3: dependent default runs own settled lookups. A run with
+/// waiting lookups leaves its ordinary rows marked when it withholds.
+#[test]
+fn dependent_defaults_commit_only_when_their_lookups_settle() {
+    use kiln_ast::types::TypeFlags;
+    use kiln_ast::written_refs::{SpecUnkeyedKind, SubstKind};
+
+    const SOURCE: &str =
+        include_str!("../../../tests/conformance/written_refs/default-argument-dependent.cpp");
+    let proof = format!("#define PROOF 1\n{SOURCE}");
+    for clang_compat in [19, 22] {
+        let opts = ParseOptions {
+            written_refs: true,
+            written_ref_keys: true,
+            verify_written_refs: true,
+            clang_compat,
+            ..ParseOptions::default()
+        };
+        for (source, errors) in [(SOURCE, 0), (&proof, 3)] {
+            with_ast_options(source, &opts, errors, |ast, sm| {
+                let refs = &ast.written_refs;
+                let name =
+                    |decl| ast.decls.get(decl).name().as_ident().unwrap().as_str(ast.symbols());
+                let mut names: Vec<_> = refs
+                    .subst_keys()
+                    .filter(|(_, k)| {
+                        k.kind == SubstKind::DefaultArg
+                            && ast
+                                .types
+                                .arg_list_flags(k.args)
+                                .intersects(TypeFlags::DEPENDENT_INSTANTIATION)
+                    })
+                    .map(|(id, k)| {
+                        assert_eq!(k.unaccounted(), Some(0));
+                        assert_eq!(refs.subst_rows(id).len(), 1);
+                        name(k.template)
+                    })
+                    .collect();
+                names.sort_unstable();
+                assert_eq!(names, ["Divide", "Impl", "Select", "Select", "WithPack"]);
+                let mut marked: Vec<_> = refs
+                    .specs()
+                    .filter(|(_, r)| r.was_unkeyed(SpecUnkeyedKind::DefaultArg))
+                    .map(|(_, r)| name(r.spec))
+                    .collect();
+                marked.sort_unstable();
+                assert_eq!(marked, ["DivideBoth", "Ttp"]);
+                assert_eq!(refs.subst_withheld_defaults(), 1);
+                assert_eq!(refs.subst_not_completed(SubstKind::DefaultArg), 0);
+                let dump = refs.dump(ast, sm, None);
+                assert!(dump.contains("(long)value-parameter-0-0, List>"));
+                assert!(dump.contains("(unsigned int)value-parameter-0-0, List>"));
+                assert!(dump.contains("Types<type-parameter-0-0[pack]...>"));
+                assert!(dump.contains("Types<pack<>...>"));
+            });
+        }
+    }
+}
+
 /// Parses `src` with the table on and the substitution keys `keys`, and
 /// returns the dump, the keyed table's bytes and its memory row.
 fn run_keys(src: &str, keys: bool) -> (String, (u64, u64), Option<kiln_ast::mem::MemRow>) {
@@ -1852,7 +1911,7 @@ fn inherited_default_keys_name_the_parameter_that_wrote_the_default() {
             assert_eq!(
                 counts,
                 [
-                    ("Box", 4),
+                    ("Box", 6),
                     ("Impl", 1),
                     ("Late", 1),
                     ("Member", 1),

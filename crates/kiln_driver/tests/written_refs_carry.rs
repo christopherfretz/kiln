@@ -115,20 +115,15 @@ fn libstdcxx_basic_string_has_unique_substitution_keys() {
                 }
                 let owner = fe.ast.decls.get(row.spec);
                 let name = owner.name().as_ident().map(|n| n.as_str(fe.ast.symbols()));
-                // These class defaults are substituted while their prior
-                // arguments are still dependent (libstdc++ type_traits).
-                match (owner.kind(), name) {
-                    (DeclKind::ClassTemplate, Some("__select" | "__is_invocable_impl")) => {}
-                    (
+                assert!(
+                    !matches!(
+                        owner.kind(),
                         DeclKind::ClassTemplate
-                        | DeclKind::VarTemplate
-                        | DeclKind::TypeAliasTemplate,
-                        _,
-                    ) => {
-                        panic!("unexpected unkeyed default for {name:?}");
-                    }
-                    _ => {}
-                }
+                            | DeclKind::VarTemplate
+                            | DeclKind::TypeAliasTemplate
+                    ),
+                    "unexpected unkeyed default for {name:?}"
+                );
             }
         })
         .unwrap();

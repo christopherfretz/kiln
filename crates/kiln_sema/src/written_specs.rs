@@ -1354,8 +1354,8 @@ impl Sema<'_, '_> {
         if how.is_none() && set.is_none() && routes.is_none() {
             return;
         }
-        if let Some(id) = p.spec {
-            let id = self.ast.written_refs.update_spec(id, |r| {
+        if let Some(old) = p.spec {
+            let id = self.ast.written_refs.update_spec(old, |r| {
                 if let Some(h) = how {
                     r.how = h;
                     // Found only by argument-dependent lookup, which
@@ -1371,6 +1371,7 @@ impl Sema<'_, '_> {
                     r.routes = Some(rs);
                 }
             });
+            self.rekey_scope_twin(old, id);
             // The argument-dependent lookup ran at the instantiation
             // (spec/ast.md §18.17.1 case (b)).
             self.set_written_adl_mark(id, facts.map(|f| f.decls));
@@ -1594,13 +1595,19 @@ impl Sema<'_, '_> {
             None => None,
         };
         let spec = keys.spec.map(|_| {
-            if key.is_none()
-                && let Some(kind) = keys.template_kind
+            if let Some(kind) = keys.template_kind
+                && key.is_none()
                 && !self.has_covered_written_row(w, entity, found, builtin)
             {
                 row.unkeyed = kind as u8;
             }
             let id = self.ast.written_refs.push_spec(row);
+            if let Some(kind) = keys.template_kind
+                && row.unkeyed == 0
+                && (entity.is_some() || builtin)
+            {
+                self.note_key_scope_twin(key.map(|(scope, _)| scope), id, kind);
+            }
             self.capture_written_memo_row(id);
             id
         });

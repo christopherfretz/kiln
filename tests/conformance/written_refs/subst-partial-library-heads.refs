@@ -101,7 +101,7 @@
 67:17-67:21  template  'Pack' -> Pack@63:28 in=Fold@67:8
 67:46-67:48  nns  'CT' -> CT@66:17 in=Fold@67:8
 67:50-67:54  type  'type' -> (dependent) q=67:46 in=Fold@67:8
-67:50-67:54  type  'type' -> CommonResult::type@58:29 key=partial:Fold@67:8<CommonResult, Pack<short, long>, void>
+67:50-67:54  type  'type' -> CommonResult::type@58:29 key=partial:Fold@67:8<CommonResult, Pack<pack<short, long>...>, void>
 67:32-67:36  template  'Void' -> Void@5:27 in=Fold@67:8
 67:8-67:12  spec-target  'Fold' -> Fold@65:54 in=Fold@67:8
 68:23-68:25  nns  'CT' -> CT@66:17 in=Fold@67:8
@@ -118,10 +118,10 @@ keys  key=partial:Duration@55:8<CommonResult, P1, P2, void> root[0]=CommonResult
 keys  key=partial:Duration@55:8<CommonResult, P1, P2, void> root[1]=P1
 keys  key=partial:Duration@55:8<CommonResult, P1, P2, void> root[2]=P2
 keys  key=partial:Duration@55:8<CommonResult, P1, P2, void> root[3]=Void<typename CommonResult::type>
-keys  key=partial:Fold@67:8<CommonResult, Pack<short, long>, void> rows=1 unaccounted=0
-keys  key=partial:Fold@67:8<CommonResult, Pack<short, long>, void> root[0]=CommonResult
-keys  key=partial:Fold@67:8<CommonResult, Pack<short, long>, void> root[1]=Pack<short, long>
-keys  key=partial:Fold@67:8<CommonResult, Pack<short, long>, void> root[2]=Void<typename CommonResult::type>
+keys  key=partial:Fold@67:8<CommonResult, Pack<pack<short, long>...>, void> rows=1 unaccounted=0
+keys  key=partial:Fold@67:8<CommonResult, Pack<pack<short, long>...>, void> root[0]=CommonResult
+keys  key=partial:Fold@67:8<CommonResult, Pack<pack<short, long>...>, void> root[1]=Pack<short, long>
+keys  key=partial:Fold@67:8<CommonResult, Pack<pack<short, long>...>, void> root[2]=Void<typename CommonResult::type>
 keys  key=partial:Invocable@47:8<CallResult, long, false, void> rows=1 unaccounted=0
 keys  key=partial:Invocable@47:8<CallResult, long, false, void> root[0]=CallResult
 keys  key=partial:Invocable@47:8<CallResult, long, false, void> root[1]=long

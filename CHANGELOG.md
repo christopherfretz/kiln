@@ -13,6 +13,8 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 - Reuse a default template argument's substitution key when later
   redeclarations inherit the default. The key identifies the parameter
   that wrote the default, so its completeness account is reported once.
+- Record definition-time default substitutions whose lookups settle.
+  Keep ordinary rows marked when a substitution completes without a key.
 
 ### Added (WP-3872)
 

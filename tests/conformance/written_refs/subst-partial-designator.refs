@@ -77,7 +77,7 @@
 84:17-84:21  template  'List' -> List@79:28 in=PPack@84:8
 84:46-84:49  type  'Agg' -> Agg@14:8 in=PPack@84:8
 84:51-84:52  designator  'a' -> (dependent) in=PPack@84:8
-84:51-84:52  designator  'a' -> Agg::a@15:7 key=partial:PPack@84:8<S, List<int>, void>
+84:51-84:52  designator  'a' -> Agg::a@15:7 key=partial:PPack@84:8<S, List<pack<int>...>, void>
 84:55-84:57  type  'Ts' -> Ts@83:29 in=PPack@84:8
 84:30-84:36  template  'void_t' -> void_t@9:27 in=PPack@84:8
 84:8-84:13  spec-target  'PPack' -> PPack@80:50 in=PPack@84:8
@@ -137,14 +137,14 @@ keys  key=partial:PDesig@41:8<S, void> root[1]=void_t<decltype(Agg{S::k, {S::k},
 keys  key=partial:PLambda@74:8<Agg, void> rows=2 unaccounted=0
 keys  key=partial:PLambda@74:8<Agg, void> root[0]=Agg
 keys  key=partial:PLambda@74:8<Agg, void> root[1]=decltype(... , void())
-keys  key=partial:PPack@84:8<S, List<>, void> rows=0 unaccounted=0
-keys  key=partial:PPack@84:8<S, List<>, void> root[0]=S
-keys  key=partial:PPack@84:8<S, List<>, void> root[1]=List<>
-keys  key=partial:PPack@84:8<S, List<>, void> root[2]=void_t<>
-keys  key=partial:PPack@84:8<S, List<int>, void> rows=1 unaccounted=0
-keys  key=partial:PPack@84:8<S, List<int>, void> root[0]=S
-keys  key=partial:PPack@84:8<S, List<int>, void> root[1]=List<int>
-keys  key=partial:PPack@84:8<S, List<int>, void> root[2]=void_t<decltype(Agg{int{}, {...}, {...}})>
+keys  key=partial:PPack@84:8<S, List<pack<>...>, void> rows=0 unaccounted=0
+keys  key=partial:PPack@84:8<S, List<pack<>...>, void> root[0]=S
+keys  key=partial:PPack@84:8<S, List<pack<>...>, void> root[1]=List<>
+keys  key=partial:PPack@84:8<S, List<pack<>...>, void> root[2]=void_t<>
+keys  key=partial:PPack@84:8<S, List<pack<int>...>, void> rows=1 unaccounted=0
+keys  key=partial:PPack@84:8<S, List<pack<int>...>, void> root[0]=S
+keys  key=partial:PPack@84:8<S, List<pack<int>...>, void> root[1]=List<int>
+keys  key=partial:PPack@84:8<S, List<pack<int>...>, void> root[2]=void_t<decltype(Agg{int{}, {...}, {...}})>
 keys  key=partial:PReq@65:27<S, true> rows=0 unaccounted=0
 keys  key=partial:PReq@65:27<S, true> root[0]=S
 keys  key=partial:PReq@65:27<S, true> root[1]=true

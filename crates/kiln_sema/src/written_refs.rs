@@ -19,7 +19,7 @@ use kiln_ast::written_refs::{
 use kiln_ast::{DeclId, ExprId, NnsId, QualType};
 use kiln_diag::DiagId;
 use kiln_source::fx::{FxHashMap, FxHashSet};
-use kiln_source::{Loc, SourceManager, Span};
+use kiln_source::{FileId, Loc, SourceManager, Span};
 
 use crate::Sema;
 use crate::lookup::{
@@ -1476,6 +1476,16 @@ impl Sema<'_, '_> {
         if self.ast.written_refs.subst_keys_on() {
             self.verify_written_subst_accounts();
             self.verify_completed_written_substitutions();
+        }
+    }
+
+    /// Verifies that dumped key identities remain distinguishable.
+    pub fn report_duplicate_written_key_headers(&self, main: Option<FileId>) {
+        let refs = &self.ast.written_refs;
+        for (decl, header) in refs.duplicate_subst_headers(&self.ast, self.diags.sm(), main) {
+            let at = self.ast.decls.get(decl).loc();
+            let msg = format!("distinct substitution keys share the header '{header}'");
+            self.diag(DiagId::drv_verify_written_refs, at).arg(msg).emit(self.diags);
         }
     }
 

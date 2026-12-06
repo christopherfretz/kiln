@@ -86,10 +86,10 @@
 50:44-50:45  nns  'L' -> L@50:28 in=Select@50:61
 50:47-50:51  expr  'size' -> (dependent) q=50:44 in=Select@50:61
 50:47-50:51  expr  'size' -> Counted::size@49:44 spec=Select@50:61
-50:47-50:51  expr  'size' -> Counted::size@49:44 key=default:Select@50:61<1, Counted>#2
+50:47-50:51  expr  'size' -> Counted::size@49:44 key=default:Select@50:61<1U, Counted>#2
 50:41-50:43  operator  '<=' -> (dependent) in=Select@50:61 search=operator<=:unqualified+per-instantiation(member,adl) search=operator<=>:unqualified+per-instantiation(member,member-rev,adl) def=0+adl
 50:41-50:43  operator  '<=' -> (builtin) spec=Select@50:61 how=builtin names=operator<=,operator<=> routes=none
-50:41-50:43  operator  '<=' -> (builtin) key=default:Select@50:61<1, Counted>#2 how=builtin names=operator<=,operator<=> routes=none
+50:41-50:43  operator  '<=' -> (builtin) key=default:Select@50:61<1U, Counted>#2 how=builtin names=operator<=,operator<=> routes=none
 51:34-51:41  type  'Counted' -> Counted@49:8 in=ConcreteSelect@51:7
 51:24-51:30  template  'Select' -> Select@50:61 in=ConcreteSelect@51:7
 52:25-52:39  type  'ConcreteSelect' -> ConcreteSelect@51:7 in=static_assert@52:1
@@ -114,14 +114,18 @@ keys  key=default:Box@9:67<long, Traits<long>>#2 rows=0 unaccounted=0
 keys  key=default:Box@9:67<long, Traits<long>>#2 root[0]=Alloc<long>
 keys  key=default:Box@9:67<long>#1 rows=0 unaccounted=0
 keys  key=default:Box@9:67<long>#1 root[0]=Traits<long>
+keys  key=default:Box@9:67<type-parameter-0-0, Traits<type-parameter-0-0>>#2 rows=0 unaccounted=0
+keys  key=default:Box@9:67<type-parameter-0-0, Traits<type-parameter-0-0>>#2 root[0]=Alloc<T>
+keys  key=default:Box@9:67<type-parameter-0-0>#1 rows=0 unaccounted=0
+keys  key=default:Box@9:67<type-parameter-0-0>#1 root[0]=Traits<T>
 keys  key=default:Impl@56:58<int, void>#2 rows=1 unaccounted=0
 keys  key=default:Impl@56:58<int, void>#2 root[0]=true
 keys  key=default:Late@28:35<Bound>#1 rows=1 unaccounted=0
 keys  key=default:Late@28:35<Bound>#1 root[0]=typename Bound::X
 keys  key=default:Member@22:51<Bound>#1 rows=1 unaccounted=0
 keys  key=default:Member@22:51<Bound>#1 root[0]=typename Bound::X
-keys  key=default:Select@50:61<1, Counted>#2 rows=2 unaccounted=0
-keys  key=default:Select@50:61<1, Counted>#2 root[0]=true
+keys  key=default:Select@50:61<1U, Counted>#2 rows=2 unaccounted=0
+keys  key=default:Select@50:61<1U, Counted>#2 root[0]=true
 keys  key=default:variable@36:53<Bound>#1 rows=1 unaccounted=0
 keys  key=default:variable@36:53<Bound>#1 root[0]=typename Bound::X
 keys  key=sat:FunctionAfter@46:27<Bound> rows=1 unaccounted=0

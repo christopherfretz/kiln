@@ -446,19 +446,24 @@ static_assert(alignof(typename [: saved :]) == 16);
     }
 
     /// WP-4651: an old snapshot can carry a key for each redeclaration's
-    /// copy of one default, even with the same layout.
+    /// copy of one default, even with the same layout. Policy 1 also predates definition-time keys.
     #[test]
     fn old_default_argument_key_origins_replay() {
         let d = built("old-default-argument-key-origins", &[]);
         let path = d.join("h.pch");
         let pch = std::fs::read(&path).unwrap();
-        let old = with_identity_component(&pch, "default argument key origins", None);
+        let old = [
+            with_identity_component(&pch, "default argument key origins", None),
+            with_identity_component(&pch, "default argument key origins", Some("1")),
+        ];
         for flags in [&[][..], &["-Xclang", "-fno-validate-pch"][..]] {
             let args = consume(flags);
             std::fs::write(&path, &pch).unwrap();
             assert_eq!(note(&ok(&d, &args)), USED);
-            std::fs::write(&path, &old).unwrap();
-            assert_eq!(note(&ok(&d, &args)), "not used: default argument key origins differ",);
+            for old in &old {
+                std::fs::write(&path, old).unwrap();
+                assert_eq!(note(&ok(&d, &args)), "not used: default argument key origins differ");
+            }
         }
     }
 

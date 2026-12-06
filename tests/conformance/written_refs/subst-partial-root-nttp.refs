@@ -26,8 +26,8 @@
 19:15-19:20  expr  'mixed' -> mixed@18:16 found=mixed@16:50 in=static_assert@19:1
 23:32-23:34  nns  'Ts' -> Ts@23:19 in=Pack@24:8
 23:36-23:37  expr  'k' -> (dependent) q=23:32 in=Pack@24:8
-23:36-23:37  expr  'k' -> A::k@7:33 key=partial:Pack@24:8<Types<A, B>, 1, (short)2>
-23:36-23:37  expr  'k' -> B::k@8:35 key=partial:Pack@24:8<Types<A, B>, 1, (short)2>
+23:36-23:37  expr  'k' -> A::k@7:33 key=partial:Pack@24:8<Types<pack<A, B>...>, pack<1, (short)2>...>
+23:36-23:37  expr  'k' -> B::k@8:35 key=partial:Pack@24:8<Types<pack<A, B>...>, pack<1, (short)2>...>
 24:19-24:21  type  'Ts' -> Ts@23:19 in=Pack@24:8
 24:13-24:18  template  'Types' -> Types@21:27 in=Pack@24:8
 24:27-24:29  expr  'Ps' -> Ps@23:42 in=Pack@24:8
@@ -49,15 +49,15 @@ keys  key=partial:PP@11:44<B *, (short)2> rows=1 unaccounted=0
 keys  key=partial:PP@11:44<B *, (short)2> root[0]=B *
 keys  key=partial:PP@11:44<B *, (short)2> root[1]=2
 keys  key=partial:PP@11:44<B *, (short)2> root[2]=decltype(B::k)
-keys  key=partial:Pack@24:8<Types<>> rows=0 unaccounted=0
-keys  key=partial:Pack@24:8<Types<>> root[0]=Types<>
-keys  key=partial:Pack@24:8<Types<>> root[1]=<empty>
-keys  key=partial:Pack@24:8<Types<>> root[2]=-
-keys  key=partial:Pack@24:8<Types<A, B>, 1, (short)2> rows=2 unaccounted=0
-keys  key=partial:Pack@24:8<Types<A, B>, 1, (short)2> root[0]=Types<A, B>
-keys  key=partial:Pack@24:8<Types<A, B>, 1, (short)2> root[1]=1, 2
-keys  key=partial:Pack@24:8<Types<A, B>, 1, (short)2> root[2]=decltype(A::k)
-keys  key=partial:Pack@24:8<Types<A, B>, 1, (short)2> root[3]=decltype(B::k)
+keys  key=partial:Pack@24:8<Types<pack<>...>, pack<>...> rows=0 unaccounted=0
+keys  key=partial:Pack@24:8<Types<pack<>...>, pack<>...> root[0]=Types<>
+keys  key=partial:Pack@24:8<Types<pack<>...>, pack<>...> root[1]=<empty>
+keys  key=partial:Pack@24:8<Types<pack<>...>, pack<>...> root[2]=-
+keys  key=partial:Pack@24:8<Types<pack<A, B>...>, pack<1, (short)2>...> rows=2 unaccounted=0
+keys  key=partial:Pack@24:8<Types<pack<A, B>...>, pack<1, (short)2>...> root[0]=Types<A, B>
+keys  key=partial:Pack@24:8<Types<pack<A, B>...>, pack<1, (short)2>...> root[1]=1, 2
+keys  key=partial:Pack@24:8<Types<pack<A, B>...>, pack<1, (short)2>...> root[2]=decltype(A::k)
+keys  key=partial:Pack@24:8<Types<pack<A, B>...>, pack<1, (short)2>...> root[3]=decltype(B::k)
 keys  key=partial:mixed@18:16<A *, 0, 1, true> rows=1 unaccounted=0
 keys  key=partial:mixed@18:16<A *, 0, 1, true> root[0]=A *
 keys  key=partial:mixed@18:16<A *, 0, 1, true> root[1]=0

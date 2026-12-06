@@ -2609,9 +2609,9 @@ impl Sema<'_, '_> {
         r
     }
 
-    /// Concrete prior arguments with a template-keyed default, or with an
-    /// enclosing key that delegates its substitution (WP-4465). The written
-    /// parameter owns the key across redeclarations (WP-4651).
+    /// Owning class, variable and alias templates record definition-time
+    /// substitutions as well as concrete ones. A function default can only
+    /// delegate a concrete substitution (WP-4465).
     fn default_arg_delegation(
         &mut self,
         tmpl: DeclId,
@@ -2621,11 +2621,12 @@ impl Sema<'_, '_> {
     ) -> Option<SubstDelegation> {
         if !self.ast.written_refs.subst_keys_on()
             || (!owns_key && self.written_key_scope().is_none())
-            || self
-                .ast
-                .types
-                .arg_list_flags(args)
-                .intersects(TypeFlags::DEPENDENT_INSTANTIATION | TypeFlags::UNEXPANDED_PACK)
+            || self.kind_of(tmpl) == DeclKind::TemplateTemplateParm
+        {
+            return None;
+        }
+        if self.default_arg_prior_is_dependent(args)
+            && (!owns_key || self.has_prior_template_parameter(args))
         {
             return None;
         }
@@ -2639,23 +2640,51 @@ impl Sema<'_, '_> {
         Some(d)
     }
 
+    fn default_arg_prior_is_dependent(&self, args: ArgListId) -> bool {
+        self.ast
+            .types
+            .arg_list_flags(args)
+            .intersects(TypeFlags::DEPENDENT_INSTANTIATION | TypeFlags::UNEXPANDED_PACK)
+    }
+
+    fn has_prior_template_parameter(&self, args: ArgListId) -> bool {
+        let types = &self.ast.types;
+        types.args(args).iter().any(|arg| match arg.view() {
+            ArgView::Template(name) | ArgView::TemplateExpansion { name, .. } => matches!(
+                types.template_name_view(types.canonical_template_name(name)),
+                TemplateName::CanonTemplateTemplateParm { .. }
+            ),
+            ArgView::Pack(inner) => self.has_prior_template_parameter(inner),
+            _ => false,
+        })
+    }
+
     fn finish_default_arg_key(
         &mut self,
         key: Option<crate::written_keys::KeyScopeId>,
         expected: Option<SubstDelegation>,
         result: Result<TemplateArg, ()>,
     ) {
-        if result.is_ok() {
-            self.note_completed_written_substitution(expected);
+        if let Some(key) = key {
+            if let Ok(arg) = result
+                && self.key_scope_records(key)
+            {
+                let args = self.ast.types.arg_list(&[arg]);
+                self.key_scope_set_root(key, &[RootSlot::args(args)]);
+            }
+            let _ = self.key_scope_close(key, result.is_ok());
         }
-        let Some(key) = key else { return };
-        if let Ok(arg) = result
-            && self.key_scope_records(key)
+        if result.is_ok()
+            && let Some(d) = expected
+            && (!self.default_arg_prior_is_dependent(d.args)
+                || self
+                    .ast
+                    .written_refs
+                    .subst_key_of(d.kind, d.template, d.args, d.extra)
+                    .is_some())
         {
-            let args = self.ast.types.arg_list(&[arg]);
-            self.key_scope_set_root(key, &[RootSlot::args(args)]);
+            self.note_completed_written_substitution(Some(d));
         }
-        let _ = self.key_scope_close(key, result.is_ok());
     }
 
     /// Whether the pattern parameter where `p`'s default argument was written

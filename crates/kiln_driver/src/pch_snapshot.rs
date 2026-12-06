@@ -521,7 +521,7 @@ const SATISFACTION_KEY_POLICY: &str = "5";
 
 /// The producer keyed inherited defaults by the parameter that wrote them.
 const DEFAULT_ARGUMENT_KEY_ORIGINS: &str = "default argument key origins";
-const DEFAULT_ARGUMENT_KEY_ORIGINS_POLICY: &str = "1";
+const DEFAULT_ARGUMENT_KEY_ORIGINS_POLICY: &str = "2";
 
 /// Whether partial matching checks the substituted types of deduced NTTPs.
 const PARTIAL_NTTP_TYPES: &str = "partial specialization parameter types";

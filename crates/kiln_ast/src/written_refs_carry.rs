@@ -23,7 +23,7 @@
 //! | `subst.on` (as `keys_on`), `subst.keys`, `subst.rows`, `subst.root_spans`, `subst.root_slots`, `subst.expanded_nodes` | state: the substitution keys, their rows and their roots (§18.14, WP-3540, WP-3541); `keys_on` records whether the producer recorded keys |
 //! | `marks.on`, `marks.rows`, `marks.spec_rows`, `marks.inst_decls` (as `marks_on`, `marks`, `spec_marks`, `inst_decls`) | state: the lookup-time marks (§18.17, WP-3918); `marks_on` records whether the producer recorded them |
 //! | `marks.directives`, `marks.block` | rebuilt from the declaration arena when the parse ends |
-//! | `subst.not_completed` | the parse's own count, not carried (a restore starts at 0) |
+//! | `subst.not_completed`, `subst.withheld_defaults` | the parse's own count, not carried (a restore starts at 0) |
 //! | `adl_index`, `spec_seen`, `spec_miss_seen`, `found_index`, `subst.index`, `search.index` | rebuilt from `adl_sets`, the live rows of `specs`, `found_sets`, `subst.keys` and `search.pool` |
 //! | `inst_target`, `spec_pending`, `spec_last`, `spec_key`, `last_naming`, `colons`, `subst.pending`, `subst.last` | transient: scratch of one declaration or one instantiation, empty at rest |
 //! | `on` | the restoring compilation's own option |
@@ -412,6 +412,7 @@ impl WrittenRefs {
             key_reach_short_spans: s.subst_key_reach_short_spans.drain(..).collect(),
             key_reach_short: std::mem::take(&mut s.subst_key_reach_short),
             not_completed: [0; 4],
+            withheld_defaults: 0,
             index,
             expanded_nodes: s.expanded_nodes.drain(..).collect(),
             pending: HashMap::new(),

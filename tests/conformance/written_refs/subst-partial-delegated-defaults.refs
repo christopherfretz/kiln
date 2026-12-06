@@ -132,6 +132,8 @@ keys  key=default:Choose@37:8<n::S>#1 rows=2 unaccounted=0
 keys  key=default:Choose@37:8<n::S>#1 root[0]=typename Enable<!bool(S::value)>::type
 keys  key=default:FD@20:60<n::S::X::Z>#1 rows=0 unaccounted=0
 keys  key=default:FD@20:60<n::S::X::Z>#1 root[0]=n::S::X::Z<int>
+keys  key=default:FD@20:60<type-parameter-0-0::X::template Z>#1 rows=0 unaccounted=0
+keys  key=default:FD@20:60<type-parameter-0-0::X::template Z>#1 root[0]=T::X::template Z<int>
 keys  key=default:Ptr@61:49<n::S>#1 rows=1 unaccounted=0
 keys  key=default:Ptr@61:49<n::S>#1 root[0]=typename n::S::X
 keys  key=partial:Alias@28:26<n::S, void> rows=0 unaccounted=0

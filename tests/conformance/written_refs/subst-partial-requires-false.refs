@@ -49,42 +49,42 @@
 81:14-81:15  template  'L' -> L@72:28 in=PFold@81:8
 81:36-81:38  nns  'Ts' -> Ts@80:20 in=PFold@81:8
 81:40-81:41  expr  'k' -> (dependent) q=81:36 in=PFold@81:8
-81:40-81:41  expr  'k' -> HasAll::k@21:24 key=partial:PFold@81:8<L<S, HasAll>, true>
-81:40-81:41  expr  'k' -> S::k@15:24 key=partial:PFold@81:8<L<S, HasAll>, true>
-81:40-81:41  expr  'k' -> S::k@15:24 key=partial:PFold@81:8<L<S>, true>
+81:40-81:41  expr  'k' -> HasAll::k@21:24 key=partial:PFold@81:8<L<pack<S, HasAll>...>, true>
+81:40-81:41  expr  'k' -> S::k@15:24 key=partial:PFold@81:8<L<pack<S, HasAll>...>, true>
+81:40-81:41  expr  'k' -> S::k@15:24 key=partial:PFold@81:8<L<pack<S>...>, true>
 81:42-81:43  operator  '+' -> (dependent) in=PFold@81:8 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
-81:42-81:43  operator  '+' -> (builtin) key=partial:PFold@81:8<L<S, HasAll>, true> how=builtin routes=none
-81:42-81:43  operator  '+' -> (builtin) key=partial:PFold@81:8<L<S>, true> how=builtin
+81:42-81:43  operator  '+' -> (builtin) key=partial:PFold@81:8<L<pack<S, HasAll>...>, true> how=builtin routes=none
+81:42-81:43  operator  '+' -> (builtin) key=partial:PFold@81:8<L<pack<S>...>, true> how=builtin
 81:8-81:13  spec-target  'PFold' -> PFold@77:35 in=PFold@81:8
 89:16-89:18  type  'Ts' -> Ts@88:20 in=PCall@89:8
 89:14-89:15  template  'L' -> L@72:28 in=PCall@89:8
 89:35-89:37  expr  'vf' -> (dependent) in=PCall@89:8 def=2+adl
 89:35-89:37  expr  'vf' def=vf@74:6
 89:35-89:37  expr  'vf' def=vf@75:6
-89:35-89:37  expr  'vf' -> vf@74:6 key=partial:PCall@89:8<L<S>, true> adl-ns= routes=ord(::->vf@74:6)
-89:35-89:37  expr  'vf' -> vf@75:6 key=partial:PCall@89:8<L<S, HasAll>, true> adl-ns= routes=ord(::->vf@75:6)
+89:35-89:37  expr  'vf' -> vf@74:6 key=partial:PCall@89:8<L<pack<S>...>, true> adl-ns= routes=ord(::->vf@74:6)
+89:35-89:37  expr  'vf' -> vf@75:6 key=partial:PCall@89:8<L<pack<S, HasAll>...>, true> adl-ns= routes=ord(::->vf@75:6)
 89:38-89:40  nns  'Ts' -> Ts@88:20 in=PCall@89:8
 89:42-89:43  expr  'k' -> (dependent) q=89:38 in=PCall@89:8
-89:42-89:43  expr  'k' -> HasAll::k@21:24 key=partial:PCall@89:8<L<S, HasAll>, true>
-89:42-89:43  expr  'k' -> S::k@15:24 key=partial:PCall@89:8<L<S, HasAll>, true>
-89:42-89:43  expr  'k' -> S::k@15:24 key=partial:PCall@89:8<L<S>, true>
+89:42-89:43  expr  'k' -> HasAll::k@21:24 key=partial:PCall@89:8<L<pack<S, HasAll>...>, true>
+89:42-89:43  expr  'k' -> S::k@15:24 key=partial:PCall@89:8<L<pack<S, HasAll>...>, true>
+89:42-89:43  expr  'k' -> S::k@15:24 key=partial:PCall@89:8<L<pack<S>...>, true>
 89:8-89:13  spec-target  'PCall' -> PCall@85:35 in=PCall@89:8
 97:16-97:18  type  'Ts' -> Ts@96:20 in=PInit@97:8
 97:14-97:15  template  'L' -> L@72:28 in=PInit@97:8
 97:38-97:40  nns  'Ts' -> Ts@96:20 in=PInit@97:8
 97:42-97:43  expr  'k' -> (dependent) q=97:38 in=PInit@97:8
-97:42-97:43  expr  'k' -> S::k@15:24 key=partial:PInit@97:8<L<S>, true>
+97:42-97:43  expr  'k' -> S::k@15:24 key=partial:PInit@97:8<L<pack<S>...>, true>
 97:35-97:37  template  'IL' -> IL@73:26 in=PInit@97:8
 97:8-97:13  spec-target  'PInit' -> PInit@93:35 in=PInit@97:8
 105:22-105:24  type  'Ts' -> Ts@104:20 in=PNestedPack@105:8
 105:20-105:21  template  'L' -> L@72:28 in=PNestedPack@105:8
 105:52-105:54  nns  'Ts' -> Ts@104:20 in=PNestedPack@105:8
 105:56-105:57  expr  'k' -> (dependent) q=105:52 in=PNestedPack@105:8
-105:56-105:57  expr  'k' -> S::k@15:24 key=partial:PNestedPack@105:8<L<S>, true>
+105:56-105:57  expr  'k' -> S::k@15:24 key=partial:PNestedPack@105:8<L<pack<S>...>, true>
 105:58-105:59  operator  '+' -> (dependent) in=PNestedPack@105:8 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
-105:58-105:59  operator  '+' -> (builtin) key=partial:PNestedPack@105:8<L<S>, true> how=builtin
+105:58-105:59  operator  '+' -> (builtin) key=partial:PNestedPack@105:8<L<pack<S>...>, true> how=builtin
 105:65-105:66  operator  '>' -> (dependent) in=PNestedPack@105:8 search=operator>:unqualified+per-instantiation(member,adl) search=operator<=>:unqualified+per-instantiation(member,member-rev,adl) def=0+adl
-105:65-105:66  operator  '>' -> (builtin) key=partial:PNestedPack@105:8<L<S>, true> how=builtin names=operator>,operator<=> routes=none
+105:65-105:66  operator  '>' -> (builtin) key=partial:PNestedPack@105:8<L<pack<S>...>, true> how=builtin names=operator>,operator<=> routes=none
 105:8-105:19  spec-target  'PNestedPack' -> PNestedPack@101:35 in=PNestedPack@105:8
 109:23-109:24  type  'S' -> S@11:8 in=static_assert@109:1
 109:21-109:22  template  'L' -> L@72:28 in=static_assert@109:1
@@ -531,15 +531,15 @@
 556:21-556:22  template  'L' -> L@72:28 in=PPackReqTrue@556:8
 556:72-556:74  nns  'Ts' -> Ts@555:20 in=PPackReqTrue@556:8
 556:76-556:77  type  'X' -> (dependent) q=556:72 in=PPackReqTrue@556:8
-556:76-556:77  type  'X' -> HasAll::X@20:10 key=partial:PPackReqTrue@556:8<L<S, HasAll>, true>
-556:76-556:77  type  'X' -> S::X@12:10 key=partial:PPackReqTrue@556:8<L<S, HasAll>, true>
+556:76-556:77  type  'X' -> HasAll::X@20:10 key=partial:PPackReqTrue@556:8<L<pack<S, HasAll>...>, true>
+556:76-556:77  type  'X' -> S::X@12:10 key=partial:PPackReqTrue@556:8<L<pack<S, HasAll>...>, true>
 556:8-556:20  spec-target  'PPackReqTrue' -> PPackReqTrue@552:35 in=PPackReqTrue@556:8
 564:24-564:26  type  'Ts' -> Ts@563:20 in=PPackReqFalse@564:8
 564:22-564:23  template  'L' -> L@72:28 in=PPackReqFalse@564:8
 564:73-564:75  nns  'Ts' -> Ts@563:20 in=PPackReqFalse@564:8
 564:77-564:81  type  'Nope' -> (dependent) q=564:73 in=PPackReqFalse@564:8
-564:77-564:81  type  'Nope' -> (unresolved) key=partial:PPackReqFalse@564:8<L<HasAll, S>, false>
-564:77-564:81  type  'Nope' -> HasAll::Nope@19:10 key=partial:PPackReqFalse@564:8<L<HasAll, S>, false>
+564:77-564:81  type  'Nope' -> (unresolved) key=partial:PPackReqFalse@564:8<L<pack<HasAll, S>...>, false>
+564:77-564:81  type  'Nope' -> HasAll::Nope@19:10 key=partial:PPackReqFalse@564:8<L<pack<HasAll, S>...>, false>
 564:8-564:21  spec-target  'PPackReqFalse' -> PPackReqFalse@560:35 in=PPackReqFalse@564:8
 568:32-568:37  type  'H6Obj' -> H6Obj@458:8 in=static_assert@568:1
 568:15-568:31  nns  'PWrongArityExtra' -> PWrongArityExtra@473:35 in=static_assert@568:1
@@ -583,14 +583,14 @@
 590:8-590:9  template  'L' -> L@72:28 in=IE@589:8
 591:47-591:49  nns  'Ts' -> Ts@588:29 in=IE@589:8
 591:51-591:52  type  'X' -> (dependent) q=591:47 in=IE@589:8
-591:51-591:52  type  'X' -> (unresolved) key=partial:IE@589:8<S, L<int, S>, false>
-591:51-591:52  type  'X' -> HasAll::X@20:10 key=partial:IE@589:8<S, L<S, HasAll>, true>
-591:51-591:52  type  'X' -> S::X@12:10 key=partial:IE@589:8<S, L<S, HasAll>, true>
-591:51-591:52  type  'X' -> S::X@12:10 key=partial:IE@589:8<S, L<int, S>, false>
+591:51-591:52  type  'X' -> (unresolved) key=partial:IE@589:8<S, L<pack<int, S>...>, false>
+591:51-591:52  type  'X' -> HasAll::X@20:10 key=partial:IE@589:8<S, L<pack<S, HasAll>...>, true>
+591:51-591:52  type  'X' -> S::X@12:10 key=partial:IE@589:8<S, L<pack<S, HasAll>...>, true>
+591:51-591:52  type  'X' -> S::X@12:10 key=partial:IE@589:8<S, L<pack<int, S>...>, false>
 591:54-591:55  nns  'T' -> T@588:17 in=IE@589:8
 591:57-591:58  expr  'k' -> (dependent) q=591:54 in=IE@589:8
-591:57-591:58  expr  'k' -> S::k@15:24 key=partial:IE@589:8<S, L<S, HasAll>, true>
-591:57-591:58  expr  'k' -> S::k@15:24 key=partial:IE@589:8<S, L<int, S>, false>
+591:57-591:58  expr  'k' -> S::k@15:24 key=partial:IE@589:8<S, L<pack<S, HasAll>...>, true>
+591:57-591:58  expr  'k' -> S::k@15:24 key=partial:IE@589:8<S, L<pack<int, S>...>, false>
 589:8-589:10  spec-target  'IE' -> IE@585:44 in=IE@589:8
 606:5-606:6  type  'T' -> T@604:17 in=R8@605:8
 606:8-606:9  type  'U' -> U@604:26 in=R8@605:8
@@ -676,25 +676,25 @@
 664:37-664:39  type  'H4' -> H4@234:8 in=static_assert@664:1
 664:15-664:31  nns  'PRetTypeNameFail' -> PRetTypeNameFail@647:44 in=static_assert@664:1
 664:49-664:50  expr  'v' -> PRetTypeNameFail<NXX, H4, false>::v@654:24 q=664:15 in=static_assert@664:1
-keys  key=partial:IE@589:8<S, L<>, true> rows=0 unaccounted=0
-keys  key=partial:IE@589:8<S, L<>, true> root[0]=S
-keys  key=partial:IE@589:8<S, L<>, true> root[1]=L<>
-keys  key=partial:IE@589:8<S, L<>, true> root[2]=requires { }
-keys  key=partial:IE@589:8<S, L<S, HasAll>, true> rows=3 unaccounted=0
-keys  key=partial:IE@589:8<S, L<S, HasAll>, true> root[0]=S
-keys  key=partial:IE@589:8<S, L<S, HasAll>, true> root[1]=L<S, HasAll>
-keys  key=partial:IE@589:8<S, L<S, HasAll>, true> root[2]=requires { }
-keys  key=partial:IE@589:8<S, L<int, S>, false> rows=3 unaccounted=1
-keys  key=partial:IE@589:8<S, L<int, S>, false> root[0]=S
-keys  key=partial:IE@589:8<S, L<int, S>, false> root[1]=L<int, S>
-keys  key=partial:IE@589:8<S, L<int, S>, false> root[2]=requires { }
-keys  key=partial:IE@589:8<S, L<int, S>, false> unaccounted-reach-short=591:57 expr 'k'
-keys  key=partial:PCall@89:8<L<S, HasAll>, true> rows=3 unaccounted=0
-keys  key=partial:PCall@89:8<L<S, HasAll>, true> root[0]=L<S, HasAll>
-keys  key=partial:PCall@89:8<L<S, HasAll>, true> root[1]=requires { }
-keys  key=partial:PCall@89:8<L<S>, true> rows=2 unaccounted=0
-keys  key=partial:PCall@89:8<L<S>, true> root[0]=L<S>
-keys  key=partial:PCall@89:8<L<S>, true> root[1]=requires { }
+keys  key=partial:IE@589:8<S, L<pack<>...>, true> rows=0 unaccounted=0
+keys  key=partial:IE@589:8<S, L<pack<>...>, true> root[0]=S
+keys  key=partial:IE@589:8<S, L<pack<>...>, true> root[1]=L<>
+keys  key=partial:IE@589:8<S, L<pack<>...>, true> root[2]=requires { }
+keys  key=partial:IE@589:8<S, L<pack<S, HasAll>...>, true> rows=3 unaccounted=0
+keys  key=partial:IE@589:8<S, L<pack<S, HasAll>...>, true> root[0]=S
+keys  key=partial:IE@589:8<S, L<pack<S, HasAll>...>, true> root[1]=L<S, HasAll>
+keys  key=partial:IE@589:8<S, L<pack<S, HasAll>...>, true> root[2]=requires { }
+keys  key=partial:IE@589:8<S, L<pack<int, S>...>, false> rows=3 unaccounted=1
+keys  key=partial:IE@589:8<S, L<pack<int, S>...>, false> root[0]=S
+keys  key=partial:IE@589:8<S, L<pack<int, S>...>, false> root[1]=L<int, S>
+keys  key=partial:IE@589:8<S, L<pack<int, S>...>, false> root[2]=requires { }
+keys  key=partial:IE@589:8<S, L<pack<int, S>...>, false> unaccounted-reach-short=591:57 expr 'k'
+keys  key=partial:PCall@89:8<L<pack<S, HasAll>...>, true> rows=3 unaccounted=0
+keys  key=partial:PCall@89:8<L<pack<S, HasAll>...>, true> root[0]=L<S, HasAll>
+keys  key=partial:PCall@89:8<L<pack<S, HasAll>...>, true> root[1]=requires { }
+keys  key=partial:PCall@89:8<L<pack<S>...>, true> rows=2 unaccounted=0
+keys  key=partial:PCall@89:8<L<pack<S>...>, true> root[0]=L<S>
+keys  key=partial:PCall@89:8<L<pack<S>...>, true> root[1]=requires { }
 keys  key=partial:PCallDataMember@493:8<H6Obj, false> rows=1 unaccounted=0
 keys  key=partial:PCallDataMember@493:8<H6Obj, false> root[0]=H6Obj
 keys  key=partial:PCallDataMember@493:8<H6Obj, false> root[1]=requires (H6Obj t) { }
@@ -705,15 +705,15 @@ keys  key=partial:PE@44:8<S, false> rows=2 unaccounted=1
 keys  key=partial:PE@44:8<S, false> root[0]=S
 keys  key=partial:PE@44:8<S, false> root[1]=requires { }
 keys  key=partial:PE@44:8<S, false> unaccounted-silent=47:6 expr 'k'
-keys  key=partial:PFold@81:8<L<S, HasAll>, true> rows=3 unaccounted=0
-keys  key=partial:PFold@81:8<L<S, HasAll>, true> root[0]=L<S, HasAll>
-keys  key=partial:PFold@81:8<L<S, HasAll>, true> root[1]=requires { }
-keys  key=partial:PFold@81:8<L<S>, true> rows=2 unaccounted=0
-keys  key=partial:PFold@81:8<L<S>, true> root[0]=L<S>
-keys  key=partial:PFold@81:8<L<S>, true> root[1]=requires { }
-keys  key=partial:PInit@97:8<L<S>, true> rows=1 unaccounted=0
-keys  key=partial:PInit@97:8<L<S>, true> root[0]=L<S>
-keys  key=partial:PInit@97:8<L<S>, true> root[1]=requires { }
+keys  key=partial:PFold@81:8<L<pack<S, HasAll>...>, true> rows=3 unaccounted=0
+keys  key=partial:PFold@81:8<L<pack<S, HasAll>...>, true> root[0]=L<S, HasAll>
+keys  key=partial:PFold@81:8<L<pack<S, HasAll>...>, true> root[1]=requires { }
+keys  key=partial:PFold@81:8<L<pack<S>...>, true> rows=2 unaccounted=0
+keys  key=partial:PFold@81:8<L<pack<S>...>, true> root[0]=L<S>
+keys  key=partial:PFold@81:8<L<pack<S>...>, true> root[1]=requires { }
+keys  key=partial:PInit@97:8<L<pack<S>...>, true> rows=1 unaccounted=0
+keys  key=partial:PInit@97:8<L<pack<S>...>, true> root[0]=L<S>
+keys  key=partial:PInit@97:8<L<pack<S>...>, true> root[1]=requires { }
 keys  key=partial:PMArgDirectType@273:8<H4, H4U, false> rows=2 unaccounted=1
 keys  key=partial:PMArgDirectType@273:8<H4, H4U, false> root[0]=H4
 keys  key=partial:PMArgDirectType@273:8<H4, H4U, false> root[1]=H4U
@@ -783,9 +783,9 @@ keys  key=partial:PMidType@123:8<int, false> unaccounted-silent=123:49 type 'Dee
 keys  key=partial:PN@57:8<S, false> rows=3 unaccounted=0
 keys  key=partial:PN@57:8<S, false> root[0]=S
 keys  key=partial:PN@57:8<S, false> root[1]=requires { }
-keys  key=partial:PNestedPack@105:8<L<S>, true> rows=3 unaccounted=0
-keys  key=partial:PNestedPack@105:8<L<S>, true> root[0]=L<S>
-keys  key=partial:PNestedPack@105:8<L<S>, true> root[1]=requires { }
+keys  key=partial:PNestedPack@105:8<L<pack<S>...>, true> rows=3 unaccounted=0
+keys  key=partial:PNestedPack@105:8<L<pack<S>...>, true> root[0]=L<S>
+keys  key=partial:PNestedPack@105:8<L<pack<S>...>, true> root[1]=requires { }
 keys  key=partial:PNestedReqInTmplArg@426:8<H4Bool, H4U, false> rows=4 unaccounted=1
 keys  key=partial:PNestedReqInTmplArg@426:8<H4Bool, H4U, false> root[0]=H4Bool
 keys  key=partial:PNestedReqInTmplArg@426:8<H4Bool, H4U, false> root[1]=H4U
@@ -812,12 +812,12 @@ keys  key=partial:PP@30:8<int, false> root[0]=int
 keys  key=partial:PP@30:8<int, false> root[1]=requires { }
 keys  key=partial:PP@30:8<int, false> unaccounted-silent=32:15 type 'X'
 keys  key=partial:PP@30:8<int, false> unaccounted-silent=33:6 expr 'k'
-keys  key=partial:PPackReqFalse@564:8<L<HasAll, S>, false> rows=2 unaccounted=0
-keys  key=partial:PPackReqFalse@564:8<L<HasAll, S>, false> root[0]=L<HasAll, S>
-keys  key=partial:PPackReqFalse@564:8<L<HasAll, S>, false> root[1]=requires { }
-keys  key=partial:PPackReqTrue@556:8<L<S, HasAll>, true> rows=2 unaccounted=0
-keys  key=partial:PPackReqTrue@556:8<L<S, HasAll>, true> root[0]=L<S, HasAll>
-keys  key=partial:PPackReqTrue@556:8<L<S, HasAll>, true> root[1]=requires { }
+keys  key=partial:PPackReqFalse@564:8<L<pack<HasAll, S>...>, false> rows=2 unaccounted=0
+keys  key=partial:PPackReqFalse@564:8<L<pack<HasAll, S>...>, false> root[0]=L<HasAll, S>
+keys  key=partial:PPackReqFalse@564:8<L<pack<HasAll, S>...>, false> root[1]=requires { }
+keys  key=partial:PPackReqTrue@556:8<L<pack<S, HasAll>...>, true> rows=2 unaccounted=0
+keys  key=partial:PPackReqTrue@556:8<L<pack<S, HasAll>...>, true> root[0]=L<S, HasAll>
+keys  key=partial:PPackReqTrue@556:8<L<pack<S, HasAll>...>, true> root[1]=requires { }
 keys  key=partial:PPrivateMember@501:8<H6Priv, false> rows=1 unaccounted=0
 keys  key=partial:PPrivateMember@501:8<H6Priv, false> root[0]=H6Priv
 keys  key=partial:PPrivateMember@501:8<H6Priv, false> root[1]=requires (H6Priv t) { }

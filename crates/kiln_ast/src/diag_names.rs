@@ -45,6 +45,7 @@ pub struct DiagNames<'s> {
     /// Print only the base name of the file in unnamed-tag locations
     /// (`(anonymous struct at x.cpp:10:3)`, [`Self::basename_locations`]).
     basename_locations: bool,
+    key_arguments: bool,
 }
 
 impl<'s> DiagNames<'s> {
@@ -66,7 +67,13 @@ impl<'s> DiagNames<'s> {
             local_types: false,
             exact_floats: false,
             basename_locations: false,
+            key_arguments: false,
         }
+    }
+
+    /// Displays positional parameter identities and pack boundaries in keys.
+    pub(crate) fn for_key_arguments(self) -> Self {
+        Self { key_arguments: true, ..self }
     }
 
     /// `q` as clang formats a type diagnostic argument
@@ -108,6 +115,7 @@ impl<'s> DiagNames<'s> {
             local_types: false,
             exact_floats: false,
             basename_locations: false,
+            key_arguments: false,
         }
     }
 
@@ -580,6 +588,35 @@ impl TypeNames for DiagNames<'_> {
         {
             let typed = DiagNames { typed_args: Some(decl), ..*self };
             self.write_spec_args(&typed, decl, info.print_args, out);
+        }
+    }
+
+    fn key_arguments(&self) -> bool {
+        self.key_arguments
+    }
+
+    fn write_key_arg_expr(&self, expr: ExprId, out: &mut String) {
+        use std::fmt::Write as _;
+
+        let node = self.ast.exprs.get(expr);
+        out.push('(');
+        crate::types::write_type(
+            &self.ast.types,
+            self,
+            node.ty(),
+            crate::types::PrintOptions::CANONICAL,
+            out,
+        );
+        out.push(')');
+        if node.kind() == ExprKind::DeclRefExpr
+            && let Some(p) = self.ast.template_parm(self.ast.exprs.decl(expr))
+        {
+            let _ = write!(out, "value-parameter-{}-{}", p.depth, p.index);
+            if p.pack {
+                out.push_str("...");
+            }
+        } else {
+            self.write_expr(expr, out);
         }
     }
 
