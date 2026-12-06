@@ -2637,7 +2637,7 @@ impl Sema<'_, '_> {
             return None;
         }
         if self.default_arg_prior_is_dependent(args)
-            && (!owns_key || self.has_prior_template_parameter(args))
+            && (!owns_key || self.has_template_template_argument(args))
         {
             return None;
         }
@@ -2656,14 +2656,14 @@ impl Sema<'_, '_> {
             .intersects(TypeFlags::DEPENDENT_INSTANTIATION | TypeFlags::UNEXPANDED_PACK)
     }
 
-    fn has_prior_template_parameter(&self, args: ArgListId) -> bool {
+    pub(super) fn has_template_template_argument(&self, args: ArgListId) -> bool {
         let types = &self.ast.types;
         types.args(args).iter().any(|arg| match arg.view() {
             ArgView::Template(name) | ArgView::TemplateExpansion { name, .. } => matches!(
                 types.template_name_view(types.canonical_template_name(name)),
                 TemplateName::CanonTemplateTemplateParm { .. }
             ),
-            ArgView::Pack(inner) => self.has_prior_template_parameter(inner),
+            ArgView::Pack(inner) => self.has_template_template_argument(inner),
             _ => false,
         })
     }

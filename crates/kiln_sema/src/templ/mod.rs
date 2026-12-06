@@ -2948,22 +2948,24 @@ impl Sema<'_, '_> {
     /// Records the parse-time region spans of alias template `alias_decl`
     /// (`AliasType` plus any head spans; keys on only; WP-4245 §2.5, §4).
     pub fn note_alias_region(&mut self, alias_decl: DeclId, wmark: u32) {
+        use kiln_ast::written_refs::{RegionPart, RegionSpan};
+
         if !self.ast.written_refs.subst_keys_on() || !self.inst.stack.is_empty() {
             return;
         }
         let Some(tmpl) = self.ast.described_template(alias_decl) else { return };
+        // Alias substitutions use the first declaration's type-id even
+        // when a later declaration repeats it. An unrecorded first
+        // declaration cannot borrow the later one's region.
+        if self.ast.first(tmpl) != tmpl {
+            return;
+        }
         let hi = self.ast.written_refs.len() as u32;
-        let mut spans = vec![kiln_ast::written_refs::RegionSpan {
-            lo: wmark,
-            hi,
-            part: kiln_ast::written_refs::RegionPart::AliasType,
-            index: 0,
-        }];
+        let mut spans = vec![RegionSpan { lo: wmark, hi, part: RegionPart::AliasType, index: 0 }];
         if let Some(h) = self.templ.heads.last() {
             spans.extend_from_slice(&h.region_spans);
         }
-        let target = self.ast.first(tmpl);
-        self.ast.written_refs.set_subst_region(target, &spans);
+        self.ast.written_refs.set_subst_region(tmpl, &spans);
     }
 
     /// Records the parse-time region spans of concept `concept` (`Constraint`

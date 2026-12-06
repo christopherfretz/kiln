@@ -17,8 +17,14 @@ use crate::templ::concepts::AtomKey;
 
 #[derive(Clone, Copy, Debug, kiln_snap::Snap)]
 enum Lookup {
-    Row { row: SpecRef, mark: u32, search: Option<OperSearch> },
+    Row {
+        row: SpecRef,
+        mark: u32,
+        search: Option<OperSearch>,
+    },
     Miss(Loc),
+    /// The alias scope withheld its key with a complete account.
+    WithheldAlias,
 }
 
 #[derive(Clone, Copy, Debug, kiln_snap::Snap)]
@@ -65,6 +71,24 @@ impl WrittenMemos {
         let adl = refs.adl_set_count();
         let found = refs.found_set_count();
         let routes = refs.route_set_count();
+        let without_withhold = |facts: &[WrittenMemoFact]| {
+            facts.iter().all(|f| !matches!(f.lookup, Lookup::WithheldAlias))
+        };
+        let valid_rhs = self.rhs.values().all(|facts| match facts.split_last() {
+            Some((last, rows)) if matches!(last.lookup, Lookup::WithheldAlias) => {
+                last.owner.is_none() && without_withhold(rows)
+            }
+            _ => without_withhold(facts),
+        });
+        if !valid_rhs
+            || !self
+                .satisfaction
+                .values()
+                .chain(self.atom.values())
+                .all(|facts| without_withhold(facts))
+        {
+            return Err("a written memo has a misplaced alias withholding decision");
+        }
         let facts = self
             .rhs
             .values()
@@ -106,6 +130,7 @@ impl Sema<'_, '_> {
     pub(crate) fn finish_alias_written_memo(
         &mut self,
         active: bool,
+        withheld_complete: bool,
     ) -> Option<Arc<[WrittenMemoFact]>> {
         if !active {
             return None;
@@ -135,14 +160,24 @@ impl Sema<'_, '_> {
             let owner = (owner != capture.owner).then_some(owner);
             facts.push(WrittenMemoFact { owner, lookup });
         }
+        if withheld_complete {
+            facts.push(WrittenMemoFact { owner: None, lookup: Lookup::WithheldAlias });
+        }
         (!facts.is_empty()).then(|| facts.into())
     }
 
-    pub(crate) fn replay_alias_written_memo(&mut self, facts: &[WrittenMemoFact], owner: DeclId) {
+    /// Replays the written rows and reports whether the memo carries a
+    /// complete withholding decision for this alias.
+    pub(crate) fn replay_alias_written_memo(
+        &mut self,
+        facts: &[WrittenMemoFact],
+        owner: DeclId,
+    ) -> bool {
         if !self.records_written_refs() {
-            return;
+            return false;
         }
         let guide = self.direct_written_alias_guide();
+        let mut withheld = false;
         for &fact in facts {
             let natural = fact.owner.unwrap_or(owner);
             let spec = guide.unwrap_or(natural);
@@ -162,8 +197,10 @@ impl Sema<'_, '_> {
                     self.ast.written_refs.note_spec_miss(SpecMiss { spec, at });
                     self.capture_written_memo(natural, Event::Miss(at));
                 }
+                Lookup::WithheldAlias => withheld = true,
             }
         }
+        withheld
     }
 
     pub(crate) fn capture_written_memo_row(&mut self, id: SpecRefId) {

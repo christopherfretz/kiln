@@ -121,6 +121,7 @@ pub struct DiagNames<'s> {
     basename_locations: bool,
     key_arguments: bool,
     subst_names: Option<&'s SubstKeyNames>,
+    positional_arg_profiles: bool,
 }
 
 impl<'s> DiagNames<'s> {
@@ -144,6 +145,7 @@ impl<'s> DiagNames<'s> {
             basename_locations: false,
             key_arguments: false,
             subst_names: None,
+            positional_arg_profiles: false,
         }
     }
 
@@ -197,6 +199,12 @@ impl<'s> DiagNames<'s> {
         self.key_expression_names().write_subst_function_decl(decl, out);
     }
 
+    /// Keeps the written type-id, using position in expression arguments
+    /// whose canonical profile can retain the first use's parameter name.
+    pub(crate) fn for_dependent_alias_root(self) -> Self {
+        Self { positional_arg_profiles: true, ..self }
+    }
+
     fn key_expression_names(&self) -> crate::dump::AstNames<'s> {
         let names = match self.sources {
             Some(sm) => crate::dump::AstNames::with_sources(self.ast, sm),
@@ -205,8 +213,9 @@ impl<'s> DiagNames<'s> {
         crate::dump::AstNames {
             basename_locations: self.basename_locations,
             exact_floats: self.exact_floats,
-            subst_key_args: true,
+            subst_key_args: self.key_arguments,
             subst_names: self.subst_names,
+            positional_template_parms: self.positional_arg_profiles,
             ..names
         }
     }
@@ -252,6 +261,7 @@ impl<'s> DiagNames<'s> {
             basename_locations: false,
             key_arguments: false,
             subst_names: None,
+            positional_arg_profiles: false,
         }
     }
 
@@ -742,6 +752,14 @@ impl TypeNames for DiagNames<'_> {
 
     fn write_key_arg_expr(&self, expr: ExprId, out: &mut String) {
         self.key_expression_names().write_key_arg_expr(expr, out);
+    }
+
+    fn write_profiled_arg_expr(&self, expr: ExprId, out: &mut String) {
+        if self.positional_arg_profiles {
+            self.key_expression_names().write_expr(expr, out);
+        } else {
+            self.write_expr(expr, out);
+        }
     }
 
     fn write_expr(&self, expr: ExprId, out: &mut String) {

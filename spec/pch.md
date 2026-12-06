@@ -128,7 +128,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 262)
+u32 FORMAT_VERSION                      little-endian (now 264)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -270,6 +270,12 @@ Version 262 (WP-4562) adds the transient array bounds checked against
 substituted non-type template parameter types. The bounds are also
 omitted from snapshots.
 
+Version 263 (WP-4670) carries failed substitution evidence.
+
+Version 264 (WP-4658) carries a complete withholding decision in each
+alias memo that proved it. A restored alias can reuse that proof at a
+cache hit (spec/ast.md §18.14.1).
+
 ### SCHEMA_HASH and SHAPE_HASH
 
 `Snap::SCHEMA_HASH` is a compile-time constant per type (spec/snap.md
@@ -395,7 +401,7 @@ same state agree (`tests/pch_snapshot.rs` `identity_components`;
 | default argument key origins | `2` since WP-4651(c), present in C++ (`1` in WP-4651(a)/(b)) | the written parameter owns inherited default-argument keys. Definition-time defaults can commit, and an incomplete child account leaves its parent's delegation in place (spec/ast.md §18.14) |
 | partial specialization argument ranges | `1` since WP-4646, present for C++ | the partial's template-id bound used to choose source locations during substitution in every recording mode (spec/ast.md §18.14.3) |
 | written-reference member alias keys | `2` since WP-4657, for C++ | member alias keys include dependent type-id bindings already resolved by the enclosing instantiation (spec/ast.md §18.14.1) |
-| dependent alias coverage marks | `1` since WP-4658, present in C++ | bound rows of dependent alias expansions without a key carry the Alias mark (spec/ast.md §18.14.8) |
+| dependent alias coverage marks | `2` since WP-4658, present in C++ (`1` added alias marks) | settled dependent alias substitutions have keys. Bound rows of expansions without a key carry the Alias mark (spec/ast.md §18.14.1, §18.14.8) |
 | target | the triple and the resolved target features | `--target`, `-march`, `-mcpu`, `-m<feature>`, `-target-feature` |
 | include search path | the resolved search list (each directory with its characteristic: `-v`'s text does not tell `-I` from `-isystem`) and the `--embed-dir` list; equal text is the fast path, other text is compared by the prefix's lookups (below) | `-I`, `-iquote`, `-isystem`, `-idirafter`, `-cxx-isystem`, `--sysroot`, `-isysroot`, `--gcc-toolchain`, `--gcc-install-dir`, the GCC installation found, `-stdlib`, `--llvm-dir`, `-resource-dir`, `-nostdinc*` |
 | -D/-U list | `-D`/`-U` in order | the command-line macros |
