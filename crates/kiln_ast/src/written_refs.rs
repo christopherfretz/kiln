@@ -2270,6 +2270,8 @@ pub struct SubstAccountCommit<'a> {
     pub after_failure: &'a [WrittenRefId],
     /// Failure point for a `Failed` key.
     pub failure: Option<SubstFail>,
+    /// A carried divergence already included in the stored account.
+    pub diverged: bool,
     /// Multi-reach region entries whose qualifying rows fell short of reaches.
     pub reach_short: &'a [WrittenRefId],
 }
@@ -2285,6 +2287,7 @@ impl Default for SubstAccountCommit<'_> {
             not_reached: &[],
             after_failure: &[],
             failure: None,
+            diverged: false,
             reach_short: &[],
         }
     }
