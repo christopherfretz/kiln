@@ -1053,8 +1053,8 @@ pub(crate) struct View<'a, 'c> {
     /// member of, by `(namespace, first declaration named)`, in
     /// declaration order ([`View::kept_shadow`]).
     shadow_index: OnceCell<HashMap<(DeclId, DeclId), Vec<DeclId>>>,
-    /// [`View::check_regrouping`]'s answers by `(namespace, name)`.
-    regroup_memo: RefCell<HashMap<(DeclId, DeclName), Option<DeclId>>>,
+    /// [`View::check_regrouping`]'s answers by `(namespace, name, limit)`.
+    regroup_memo: RegroupMemo,
     /// The first directive of `x` nominating each namespace, by `(x,
     /// limit)` ([`View::directive_for`]).
     dir_index: DirIndex,
@@ -1356,6 +1356,8 @@ type StableMemo = RefCell<HashMap<(DeclId, NsRef, StableOpts), Result<(), &'stat
 type TagNames = RefCell<HashMap<(DeclId, DeclName), std::rc::Rc<Vec<DeclId>>>>;
 /// [`View::dir_index`]'s type.
 type DirIndex = RefCell<HashMap<(NsRef, Option<LookupLimit>), HashMap<NsRef, Option<DeclId>>>>;
+/// [`View::regroup_memo`]'s type.
+type RegroupMemo = RefCell<HashMap<(DeclId, DeclName, Option<LookupLimit>), Option<DeclId>>>;
 /// [`View::base_hierarchies`]'s type.
 type BaseHierarchyMemo =
     RefCell<HashMap<(DeclId, Friends), Result<std::rc::Rc<BaseHierarchy>, &'static str>>>;
@@ -1809,8 +1811,11 @@ impl<'a, 'c> View<'a, 'c> {
         self.add_namespaces_of(a).iter().any(|&t| match (t, &w) {
             (NsRef::Real(td), Written::Known { global, comps, .. }) => {
                 let first_t = ast.first(td);
-                !self.rehomed_around(first_t).is_empty()
-                    || !self.written_same_from(comps, *global, first_t)
+                let same = match self.exact.as_ref().and_then(|exact| exact.placement(a)) {
+                    Some(paste) => self.written_same_at(comps, *global, first_t, paste),
+                    None => self.written_same_from(comps, *global, first_t),
+                };
+                !self.rehomed_around(first_t).is_empty() || !same
             }
             _ => true,
         })
@@ -3487,6 +3492,12 @@ impl<'a, 'c> View<'a, 'c> {
         })
     }
 
+    /// True when kept declaration `d` precedes the view's edit front (by
+    /// declaration order, or by exact cut/paste positions when available).
+    fn before_edit_front(&self, d: DeclId) -> bool {
+        d.index() < self.edit_front() || self.before_exact_front(d)
+    }
+
     /// The declaration `x` is written in that is a namespace member: `x`,
     /// or the outermost class (or function) around it.
     pub(crate) fn anchor(&self, x: DeclId) -> DeclId {
@@ -4189,7 +4200,7 @@ impl<'a, 'c> View<'a, 'c> {
         let ast = self.ast;
         step(1);
         let moved = self.is_moved(d);
-        if !moved && !opts.force_recheck && d.index() < self.edit_front() {
+        if !moved && !opts.force_recheck && self.before_edit_front(d) {
             tally(arm::R0);
             return Ok(());
         }
@@ -4860,7 +4871,7 @@ impl<'a, 'c> View<'a, 'c> {
     /// or an operand reads the arguments' content.
     fn rule_t(&self, e: DeclId, depth: u32) -> Result<(), &'static str> {
         let ast = self.ast;
-        if depth >= STABLE_DEPTH || ast.first(e).index() >= self.edit_front() {
+        if depth >= STABLE_DEPTH || !self.before_edit_front(ast.first(e)) {
             return Err(rule::T);
         }
         for r in ast.redecls_of(e) {
@@ -4868,7 +4879,7 @@ impl<'a, 'c> View<'a, 'c> {
             // Every declaration precedes the front (a moved one does not):
             // a later redeclaration may add a default whose names bind
             // differently in the moved program.
-            if r.index() >= self.edit_front() {
+            if !self.before_edit_front(r) {
                 return Err(rule::T);
             }
             let Some(info) = ast.template_info(r) else { return Err(rule::T) };
@@ -6594,7 +6605,7 @@ impl<'a, 'c> View<'a, 'c> {
         let usings: RefCell<Vec<DeclId>> = RefCell::default();
         if let NsRef::Real(xd) = x {
             if !self.cf.is_empty() {
-                self.check_regrouping(xd, name);
+                self.check_regrouping(xd, name, limit);
             }
             for (d, flags) in ast.lookup.lookup_local(xd, name).iter_with_flags() {
                 if flags.contains(LookupFlags::ADL_ONLY) {
@@ -6639,29 +6650,41 @@ impl<'a, 'c> View<'a, 'c> {
 
     /// Refuses when the view may regroup the functions `xd`'s table holds
     /// under `name` into entities: with two or more declarations of them
-    /// left in the view (redeclarations included; not with C language
-    /// linkage), each must be [`View::stable`] where it stands, else a
-    /// changed name in one signature (`void f(W<int>); void f(decltype(W(0)));`
-    /// with a `W` added before them) can split an entity or merge two.
-    /// What is added is checked against them by [`View::dest_conflict`].
-    /// Memoized per `(namespace, name)`.
-    fn check_regrouping(&self, xd: DeclId, name: DeclName) {
-        if let Some(&refusal) = self.regroup_memo.borrow().get(&(xd, name)) {
+    /// left in the view (before `limit` when supplied; redeclarations
+    /// included; not with C language linkage), each must be [`View::stable`]
+    /// where it stands, else a changed name in one signature (`void f(W<int>);
+    /// void f(decltype(W(0)));` with a `W` added before them) can split an
+    /// entity or merge two. What is added is checked against them by
+    /// [`View::dest_conflict`]. Memoized per `(namespace, name, limit)`.
+    fn check_regrouping(&self, xd: DeclId, name: DeclName, limit: Option<LookupLimit>) {
+        let key = (xd, name, limit);
+        if let Some(&refusal) = self.regroup_memo.borrow().get(&key) {
             if let Some(r) = refusal {
                 self.refuse(NsViewError::Unanswerable(r));
             }
             return;
         }
-        let refusal = self.regrouping_refusal(xd, name);
-        self.regroup_memo.borrow_mut().insert((xd, name), refusal);
+        let had_fail = self.fail.borrow().is_some();
+        let refusal = self.regrouping_refusal(xd, name, limit);
+        let new_fail = !had_fail && self.fail.borrow().is_some();
+        if !new_fail {
+            self.regroup_memo.borrow_mut().insert(key, refusal);
+        } else if let Some(NsViewError::Unanswerable(r)) = *self.fail.borrow() {
+            self.regroup_memo.borrow_mut().insert(key, Some(r));
+        }
         if let Some(r) = refusal {
             self.refuse(NsViewError::Unanswerable(r));
         }
     }
 
     /// [`View::check_regrouping`]'s answer: the first declaration that is
-    /// not stable where it stands, when there are two or more.
-    fn regrouping_refusal(&self, xd: DeclId, name: DeclName) -> Option<DeclId> {
+    /// not stable where it stands, when there are two or more before `limit`.
+    fn regrouping_refusal(
+        &self,
+        xd: DeclId,
+        name: DeclName,
+        limit: Option<LookupLimit>,
+    ) -> Option<DeclId> {
         let ast = self.ast;
         let mut decls: Vec<DeclId> = Vec::new();
         for (d, flags) in ast.lookup.lookup_local(xd, name).iter_with_flags() {
@@ -6676,9 +6699,15 @@ impl<'a, 'c> View<'a, 'c> {
                 continue;
             }
             let home = semantic_namespace(ast, d);
+            if flags.contains(LookupFlags::VIA_INLINE)
+                && self.layout
+                && self.holds(NsRef::Real(home), NsRef::Real(xd)).is_none()
+            {
+                continue;
+            }
             decls.extend(ast.redecls_of(d).filter(|&r| {
                 step(1);
-                self.ordinary_in(r, home)
+                self.ordinary_in(r, home) && limit.is_none_or(|l| self.before_limit(r, l))
             }));
         }
         if decls.len() < 2 {
@@ -7208,7 +7237,10 @@ impl<'a, 'c> View<'a, 'c> {
                 (NsRef::Real(td), Written::Known { global, comps, .. }) => {
                     let first_t = ast.first(td);
                     self.rehomed_around(first_t).is_empty()
-                        && self.written_same_from(&comps, global, first_t)
+                        && match self.exact.as_ref().and_then(|exact| exact.placement(d)) {
+                            Some(paste) => self.written_same_at(&comps, global, first_t, paste),
+                            None => self.written_same_from(&comps, global, first_t),
+                        }
                 }
                 _ => false,
             }

@@ -1473,17 +1473,18 @@ pub enum MacroState { Undefined, Defined(u32) }
     The functions (and function templates) a namespace's table holds
     under the name are grouped into entities as in the unit only when
     they stay put: with two or more of their declarations left in the
-    view (redeclarations included, C language linkage aside), each must
-    be stable where it stands, else the lookup reaching that namespace
-    is `Unanswerable(the first one that is not)`. Two or more
-    declarations of one function the view adds to one namespace stay one
-    entity only when each is stable there, else
-    `Unanswerable(the first one that is not)`: `void g(struct B2*);
-    typedef B2 Base; void g(Base*);` with both `g` moved away from that
-    `Base` declares two. `void f(W<int>); void
+    view (before the lookup limit when one is supplied, excluding inline
+    members whose namespace was re-homed away; redeclarations included,
+    C language linkage aside), each must be stable where it stands, else
+    the lookup reaching that namespace is `Unanswerable(the first one
+    that is not)`. Two or more declarations of one function the view
+    adds to one namespace stay one entity only when each is stable
+    there, else `Unanswerable(the first one that is not)`: `void
+    g(struct B2*); typedef B2 Base; void g(Base*);` with both `g` moved
+    away from that `Base` declares two. `void f(W<int>); void
     f(decltype(W(0)));` redeclare one entity while `W` is `::W`; with a
     class template `W` and a guide moved in before them, they declare
-    two. Memoized per `(namespace, name)`.
+    two. Memoized per `(namespace, name, limit)` (WP-4707).
 
     Route uniqueness: the program the view stands for orders an added
     (moved or added) using-declaration or using-directive against the
@@ -2771,7 +2772,12 @@ For a move with a known paste, `RequalSession::with_placements` accepts
 the original-unit locations of the pastes. Each is checked by
 `placement_admissible` against the destination opening. A query refuses
 if the relative order of an addition and the use can affect its answer
-and the session has no exact position for that addition. A fresh
+and the session has no exact position for that addition. When every edit
+in the view has a known file position, the frozen prefix (R0) extends to
+kept declarations whose enclosing namespace-member extent ends at or
+before the earliest cut or paste, and an added `using`-directive or
+namespace alias verifies its written target path at its exact paste
+location in the original unit (WP-4707). A fresh
 namespace can be placed in its nearest existing parent's opening when
 all declarations supplied for its subtree share one known paste point.
 The underlying cut and paste must have reliable preprocessing
