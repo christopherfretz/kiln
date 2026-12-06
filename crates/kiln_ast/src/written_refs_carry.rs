@@ -411,7 +411,10 @@ impl WrittenRefs {
             key_not_reached: std::mem::take(&mut s.subst_key_not_reached),
             key_reach_short_spans: s.subst_key_reach_short_spans.drain(..).collect(),
             key_reach_short: std::mem::take(&mut s.subst_key_reach_short),
-            not_completed: [0; 4],
+            key_failures: HashMap::new(),
+            key_diverged: Default::default(),
+            key_after_failure: HashMap::new(),
+            not_completed: [0; SubstKind::ALL.len()],
             withheld_defaults: 0,
             index,
             expanded_nodes: s.expanded_nodes.drain(..).collect(),
@@ -1031,6 +1034,7 @@ impl Ast {
             SubstKind::DefaultArg => k.extra != 0 && k.extra as usize <= self.decls.len(),
             SubstKind::PartialMatch => k.extra as usize <= args,
             SubstKind::Satisfaction | SubstKind::Alias => k.extra == 0,
+            SubstKind::Deduction => k.deduction().is_some(),
         });
         if !ok {
             return Err("a substitution key's payload out of range");
@@ -1041,6 +1045,7 @@ impl Ast {
             SubstKind::DefaultArg => d.extra != 0 && d.extra as usize <= self.decls.len(),
             SubstKind::Satisfaction | SubstKind::Alias => d.extra == 0,
             SubstKind::PartialMatch => false,
+            SubstKind::Deduction => d.deduction().is_some(),
         });
         if !deleg_ok {
             return Err("a substitution delegation payload out of range");
@@ -1873,6 +1878,8 @@ mod tests {
                     region_decl: None,
                     delegations: &[deleg],
                     not_reached: &[e1],
+                    after_failure: &[],
+                    failure: None,
                     reach_short: &[e0],
                 },
             )
