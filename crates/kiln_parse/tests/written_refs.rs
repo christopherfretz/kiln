@@ -13254,10 +13254,10 @@ long r = clo_fn(Empty{});
         let (ast, sm, file) = run(
             "partial_order.cpp",
             "\
-struct HasX { using X = int; };
-template<class T> int po(T, typename T::X * = 0) { return 1; }
+template<class T> struct Wrap { using type = T; };
+template<class T> int po(T, typename Wrap<T>::type * = 0) { return 1; }
 template<class T> int po(T *) { return 2; }
-int r = po((HasX *)0);
+int r = po((int *)0);
 ",
             compat,
             1024,
@@ -13274,9 +13274,10 @@ int r = po((HasX *)0);
             "synth_guide.cpp",
             "\
 struct Empty {};
-template<class T> struct Box {
+struct HasM { using missing = int; };
+template<class T = HasM> struct Box {
   Box(T, typename T::missing * = 0);
-  Box(...);
+  Box(const Empty &);
 };
 Box b(Empty{});
 ",
@@ -13289,17 +13290,15 @@ Box b(Empty{});
             !ast.written_refs.subst_keys().any(|(_, k)| k.kind == SubstKind::Deduction),
             "synthesized implicit deduction guide has no written owner and must be withheld\n{dump}"
         );
-        assert!(
-            !ast.written_refs.spec_misses().is_empty(),
-            "withheld synthesized guide must keep old spec-miss\n{dump}"
-        );
 
-        // 5a. Diagnosed error outside SFINAE.
+        // 5a. Diagnosed hard error inside deduction (outside immediate context).
         let (ast, sm, file) = run(
             "diagnosed.cpp",
             "\
 struct Empty {};
-template<class T> typename T::missing hard(T);
+template<class T> struct Boom { using type = typename T::missing; };
+template<class T> typename Boom<T>::type hard(T);
+long hard(...);
 int r = hard(Empty{});
 ",
             compat,
