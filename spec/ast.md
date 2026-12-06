@@ -13108,14 +13108,19 @@ For `DEPENDENT_CALLEE_LOOKUP`, use
 `kiln_abi::call_spelling_uses_dependent_lookup_in` with the encoding context
 (`CallSpellingContext::Owner`, `NonSignature`, or `Unknown`) and Clang
 compatibility (spec/abi.md §8.16, WP-4703). Recorded non-signature contexts
-and non-signature declarations (such as class- or namespace-scope
-`static_assert` and non-template variable initializers) return `false`;
-signature owners run the mangler's exact decision; an unknown owner keeps
-potentially significant spelling evidence. For the paired semantic check —
-whether qualifying a `CallExpr` could change its candidate set through ADL
-at definition or instantiation — use `kiln_abi::call_spelling_is_adl_open`
-(spec/abi.md §8.16), which answers `false` only when ADL is already off by
-exact AST evidence or when no written argument is type-dependent and no
+(a context whose innermost holder contributes no signature bytes) and
+non-signature declarations (such as class- or namespace-scope `static_assert`
+and non-template variable initializers) return `false`; signature owners
+run the mangler's exact decision; an unknown owner keeps potentially
+significant spelling evidence. For the paired semantic check — whether
+qualifying a `CallExpr` could change its candidate set through ADL at
+definition or instantiation — use `kiln_abi::call_spelling_is_adl_open`
+(spec/abi.md §8.16), passing the template-definition (pattern) `CallExpr`
+to evaluate a source spelling across all instantiations (an instantiated
+`CallExpr` answers for that single instantiation only). It answers `false`
+only when ADL is already off by exact AST evidence or when no written
+argument is type-dependent (nor an unexpanded pack, braced initializer list,
+overload set, function or member-function template-id, or error) and no
 written argument type has associated namespaces, classes, or enumerations. `DESIGNATED` marks a semantic sublist
 opened by a designator without braces. When encoding a dependent
 expression, the ABI traversal takes the designators and explicit braces

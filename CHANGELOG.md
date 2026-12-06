@@ -8,14 +8,21 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Changed (WP-4703)
+
+- `kiln_abi::call_spelling_uses_dependent_lookup` (introduced in WP-4544)
+  now returns `false` for recorded non-signature owner declarations (such
+  as class- or namespace-scope `static_assert`, `consteval` blocks,
+  enumerators, fields, and plain non-template variables), instead of the
+  previous conservative `true`. Signature owners continue to return the
+  exact mangler decision, and unknown owners (`None`) keep the conservative
+  fallback.
+
 ### Added (WP-4703)
 
-- Extend `kiln_abi::call_spelling_uses_dependent_lookup` with
-  `CallSpellingContext` and `call_spelling_uses_dependent_lookup_in` so
-  recorded non-signature contexts (such as class- or namespace-scope
-  `static_assert` and non-template variable initializers) return `false`,
-  signature owners return the exact mangler decision, and unknown owners
-  keep the conservative fallback.
+- Add `kiln_abi::CallSpellingContext` and
+  `kiln_abi::call_spelling_uses_dependent_lookup_in` so callers can
+  distinguish `Owner(DeclId)`, `NonSignature`, and `Unknown` contexts.
 - Add `kiln_abi::call_spelling_is_adl_open` to report whether qualifying a
   call could change its candidate set through ADL at definition or
   instantiation, returning `false` only when ADL is already disabled by

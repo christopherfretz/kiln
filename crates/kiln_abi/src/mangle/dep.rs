@@ -97,7 +97,8 @@ pub enum CallSpellingContext {
     /// mangler's exact decision.
     Owner(DeclId),
     /// A recorded context known to contribute no ABI signature bytes
-    /// (for example a `static_assert`, variable initializer, or function body).
+    /// (for example a `static_assert`, variable initializer, or a context
+    /// whose innermost holder contributes no signature bytes).
     NonSignature,
     /// An unknown owner or context: keep the conservative fallback.
     Unknown,
@@ -205,6 +206,13 @@ pub fn call_spelling_uses_dependent_lookup(
 /// argument-dependent lookup (`[basic.lookup.argdep]`, `[temp.dep.candidate]`),
 /// either at the point of definition or at instantiation.
 ///
+/// Callers MUST pass the **template-definition (pattern) `CallExpr`** to
+/// evaluate a source spelling across all instantiations; passing an
+/// instantiated `CallExpr` answers for that single instantiation only (for
+/// example, in `template<auto N> bool f() { return isPow2(N); }`, the pattern
+/// call returns `true` while the instantiated call in `f<8>()` returns
+/// `false`).
+///
 /// Returns `false` only when kiln proves qualifying `call` cannot change its
 /// candidate set through ADL:
 /// - `call` is not a `CallExpr`, or ADL is already disabled by exact AST
@@ -212,13 +220,15 @@ pub fn call_spelling_uses_dependent_lookup(
 ///   non-function / member / builtin callee, or an `UnresolvedLookupExpr`
 ///   whose recorded ADL flag is clear), or
 /// - no written argument is type-dependent (nor an unexpanded pack,
-///   initializer list, overload set, or error) and no written argument type has
-///   associated namespaces, classes, or enumerations.
+///   initializer list, overload set, function or member-function template-id,
+///   or error) and no written argument type has associated namespaces,
+///   classes, or enumerations.
 ///
-/// Both type-dependent arguments and non-dependent arguments whose types have
-/// associated namespaces, classes, or enumerations (such as class/enum types,
-/// `std::meta::info`, member pointers, and pointers/references/arrays/functions
-/// built from them) return `true`, because qualifying disables ADL at both
+/// Both type-dependent arguments and non-dependent arguments whose types or
+/// template-id arguments have associated namespaces, classes, or enumerations
+/// (such as class/enum types, `std::meta::info`, member pointers, pointers/
+/// references/arrays/functions built from them, and function/method
+/// template-ids) return `true`, because qualifying disables ADL at both
 /// definition and instantiation. Fails closed (`true`) when unsure.
 #[must_use]
 pub fn call_spelling_is_adl_open(ast: &Ast, call: ExprId) -> bool {
@@ -343,12 +353,17 @@ fn arg_is_adl_open(ast: &Ast, arg: ExprId, depth: u32) -> bool {
                 }
             }
             match ast.exprs.get(sub).kind() {
-                ExprKind::UnresolvedLookupExpr => true,
-                ExprKind::DeclRefExpr => decl_ref_arg_is_adl_open(ast, sub),
+                ExprKind::UnresolvedLookupExpr
+                | ExprKind::UnresolvedMemberExpr
+                | ExprKind::DependentScopeDeclRefExpr
+                | ExprKind::CXXDependentScopeMemberExpr => true,
+                ExprKind::DeclRefExpr | ExprKind::MemberExpr => {
+                    type_is_adl_open(ast, node.ty(), 0) || decl_ref_arg_is_adl_open(ast, sub)
+                }
                 _ => type_is_adl_open(ast, node.ty(), 0),
             }
         }
-        ExprKind::DeclRefExpr => decl_ref_arg_is_adl_open(ast, arg),
+        ExprKind::DeclRefExpr | ExprKind::MemberExpr => decl_ref_arg_is_adl_open(ast, arg),
         _ => type_is_adl_open(ast, node.ty(), 0),
     }
 }
@@ -358,14 +373,26 @@ fn decl_ref_arg_is_adl_open(ast: &Ast, decl_ref: ExprId) -> bool {
     if node.has(ExprFlags::HAD_MULTIPLE_CANDIDATES) {
         return true;
     }
+    if node.kind() == ExprKind::MemberExpr && ast.exprs.member_overload(decl_ref).is_some() {
+        return true;
+    }
     if type_is_adl_open(ast, node.ty(), 0) {
         return true;
     }
-    // [basic.lookup.argdep]/3: an argument naming a function (or its address)
-    // may have been resolved from an overload set whose other overloads
-    // contributed their associated entities before overload resolution.
+    // [basic.lookup.argdep]/3: an argument naming a function or member
+    // function (or its address) may carry explicit template arguments in a
+    // template-id or have been resolved from an overload set whose other
+    // overloads contributed their associated entities before overload
+    // resolution.
     let decl = ast.strip_shadow(ast.exprs.decl(decl_ref));
-    if matches!(ast.decls.get(decl).kind(), DeclKind::Function | DeclKind::FunctionTemplate) {
+    let kind = ast.decls.get(decl).kind();
+    if matches!(kind, DeclKind::Function | DeclKind::FunctionTemplate | DeclKind::CXXMethod) {
+        if ast.exprs.decl_ref_extra(decl_ref).and_then(|x| x.template_args).is_some()
+            || ast.spec_info(decl).is_some()
+            || ast.spec_info(ast.first(decl)).is_some()
+        {
+            return true;
+        }
         let name = ast.decls.get(decl).name();
         let found = ast.exprs.decl_ref_extra(decl_ref).and_then(|x| x.found_decl);
         for d in [Some(decl), found].into_iter().flatten() {
@@ -374,7 +401,7 @@ fn decl_ref_arg_is_adl_open(ast: &Ast, decl_ref: ExprId) -> bool {
                 for cand in ast.lookup_local(primary, name).iter() {
                     let target = ast.strip_shadow(cand);
                     let target_decl = match ast.decls.get(target).kind() {
-                        DeclKind::Function => target,
+                        DeclKind::Function | DeclKind::CXXMethod => target,
                         DeclKind::FunctionTemplate => {
                             let Some(pat) =
                                 ast.template_info(ast.first(target)).and_then(|i| i.pattern)

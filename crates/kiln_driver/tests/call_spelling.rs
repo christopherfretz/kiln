@@ -619,3 +619,386 @@ fn adl_open_semantic_cases_and_controls() {
     .unwrap();
     assert_eq!(report.errors, 0, "{:?}", report.first_error);
 }
+
+const TEMPLATE_ID_AND_METHOD_ADL_SOURCE: &str = r"
+namespace other {
+struct Tag {};
+template <class>
+struct TT {};
+template <class T>
+int f(void (*)(int)) {
+  return 2;
+}
+}
+
+namespace acme {
+template <class T>
+void helper(int) {}
+
+template <template <class> class C>
+void thelper(int) {}
+
+struct S {
+  template <class T>
+  static void tsf(int) {}
+  static void sm(int) {}
+  static void sm(other::Tag) {}
+  static void sm_plain(int) {}
+  static void sm_tag(other::Tag) {}
+  void nsm(int) {}
+  int field = 0;
+};
+
+template <class T>
+int f(...) {
+  return 1;
+}
+
+void take_fn(void (*)(int)) {}
+void take_fn_tag(void (*)(other::Tag)) {}
+void take_mfn(void (S::*)(int)) {}
+void take_mfield(int S::*) {}
+void take_int(int) {}
+
+template <class T>
+int g_dep_addr() {
+  return f<T>(&helper<other::Tag>);
+}
+
+template <class T>
+int g_dep_decay() {
+  return f<T>(helper<other::Tag>);
+}
+
+template <class T>
+int g_dep_qual() {
+  return ::acme::f<T>(&helper<other::Tag>);
+}
+
+template <class T>
+int g_dep_tsf() {
+  return f<T>(&S::tsf<other::Tag>);
+}
+
+template <class T>
+int g_dep_ttp() {
+  return f<T>(&thelper<other::TT>);
+}
+
+template int g_dep_addr<int>();
+template int g_dep_decay<int>();
+template int g_dep_qual<int>();
+template int g_dep_tsf<int>();
+template int g_dep_ttp<int>();
+
+void template_id_and_method_cases() {
+  S s{};
+
+  f<int>(&helper<other::Tag>);
+  f<int>(helper<other::Tag>);
+  take_fn(&helper<other::Tag>);
+  take_fn(helper<other::Tag>);
+  ::acme::f<int>(&helper<other::Tag>);
+
+  f<int>(&S::tsf<other::Tag>);
+  f<int>(S::tsf<other::Tag>);
+  take_fn(&S::tsf<other::Tag>);
+  take_fn(S::tsf<other::Tag>);
+  ::acme::f<int>(&S::tsf<other::Tag>);
+
+  f<int>(&thelper<other::TT>);
+  f<int>(thelper<other::TT>);
+  take_fn(&thelper<other::TT>);
+  take_fn(thelper<other::TT>);
+  ::acme::f<int>(&thelper<other::TT>);
+
+  take_fn(&S::sm);
+  take_fn(S::sm);
+  take_fn(&S::sm_plain);
+  take_fn(S::sm_plain);
+  take_fn(s.sm_plain);
+  take_fn_tag(s.sm_tag);
+  take_mfn(&S::nsm);
+  take_mfield(&S::field);
+  take_int(s.field);
+}
+
+constexpr bool isPow2(int n) { return n > 0 && (n & (n - 1)) == 0; }
+
+template <auto N>
+bool auto_nttp_unqual() {
+  return isPow2(N);
+}
+
+template <auto N>
+bool auto_nttp_qual() {
+  return ::acme::isPow2(N);
+}
+
+template bool auto_nttp_unqual<8>();
+template bool auto_nttp_qual<8>();
+}
+";
+
+#[test]
+fn adl_open_template_id_method_and_auto_nttp_cases() {
+    let dir = scratch::scratch("call-spelling-template-id-adl");
+    let input = dir.join("test.cpp");
+    std::fs::write(&input, TEMPLATE_ID_AND_METHOD_ADL_SOURCE).unwrap();
+    let args = vec![
+        "-std=c++23".to_owned(),
+        "-fsyntax-only".to_owned(),
+        input.to_str().unwrap().to_owned(),
+    ];
+    let report = run_front_end("kiln++", &args, FrontEndOptions::default(), |unit| {
+        let ast = unit.ast;
+
+        for (name, want) in [
+            ("g_dep_addr", true),
+            ("g_dep_decay", true),
+            ("g_dep_qual", false),
+            ("g_dep_tsf", true),
+            ("g_dep_ttp", true),
+        ] {
+            for instance in [false, true] {
+                let fn_decl = function(ast, name, instance);
+                let call = returned_call(ast, fn_decl);
+                assert_eq!(
+                    call_spelling_is_adl_open(ast, call),
+                    want,
+                    "{name} (instance={instance})"
+                );
+            }
+        }
+
+        let cases = function(ast, "template_id_and_method_cases", false);
+        let calls = calls_in_body(ast, cases);
+        let expected = [
+            ("f<int>(&helper<other::Tag>)", true),
+            ("f<int>(helper<other::Tag>)", true),
+            ("take_fn(&helper<other::Tag>)", true),
+            ("take_fn(helper<other::Tag>)", true),
+            ("::acme::f<int>(&helper<other::Tag>)", false),
+            ("f<int>(&S::tsf<other::Tag>)", true),
+            ("f<int>(S::tsf<other::Tag>)", true),
+            ("take_fn(&S::tsf<other::Tag>)", true),
+            ("take_fn(S::tsf<other::Tag>)", true),
+            ("::acme::f<int>(&S::tsf<other::Tag>)", false),
+            ("f<int>(&thelper<other::TT>)", true),
+            ("f<int>(thelper<other::TT>)", true),
+            ("take_fn(&thelper<other::TT>)", true),
+            ("take_fn(thelper<other::TT>)", true),
+            ("::acme::f<int>(&thelper<other::TT>)", false),
+            ("take_fn(&S::sm)", true),
+            ("take_fn(S::sm)", true),
+            ("take_fn(&S::sm_plain)", false),
+            ("take_fn(S::sm_plain)", false),
+            ("take_fn(s.sm_plain)", false),
+            ("take_fn_tag(s.sm_tag)", true),
+            ("take_mfn(&S::nsm)", true),
+            ("take_mfield(&S::field)", true),
+            ("take_int(s.field)", false),
+        ];
+        assert_eq!(calls.len(), expected.len());
+        for (&call, &(label, want)) in calls.iter().zip(&expected) {
+            assert_eq!(call_spelling_is_adl_open(ast, call), want, "case: {label}");
+        }
+
+        // Pattern vs instantiated CallExpr for `template<auto N> bool f() { return isPow2(N); }`.
+        let pat_unqual = returned_call(ast, function(ast, "auto_nttp_unqual", false));
+        let inst_unqual = returned_call(ast, function(ast, "auto_nttp_unqual", true));
+        assert!(
+            call_spelling_is_adl_open(ast, pat_unqual),
+            "pattern call isPow2(N) with auto NTTP is ADL-open"
+        );
+        assert!(
+            !call_spelling_is_adl_open(ast, inst_unqual),
+            "instantiated call isPow2(8) has non-dependent int argument"
+        );
+
+        let pat_qual = returned_call(ast, function(ast, "auto_nttp_qual", false));
+        let inst_qual = returned_call(ast, function(ast, "auto_nttp_qual", true));
+        assert!(!call_spelling_is_adl_open(ast, pat_qual));
+        assert!(!call_spelling_is_adl_open(ast, inst_qual));
+    })
+    .unwrap();
+    assert_eq!(report.errors, 0, "{:?}", report.first_error);
+}
+
+const CONSTEVAL_AND_LAMBDA_SOURCE: &str = r"
+#ifdef QUALIFIED
+#define CALL ::acme::isPow2
+#define DEP ::acme::dep
+#else
+#define CALL isPow2
+#define DEP dep
+#endif
+
+namespace acme {
+constexpr bool isPow2(int n) { return n > 0 && (n & (n - 1)) == 0; }
+constexpr int dep(int n) { return n; }
+
+consteval {
+  (void)CALL(8);
+}
+
+struct Base {
+  static constexpr int n = 8;
+  struct Arg {
+    constexpr operator int() const { return 8; }
+  };
+  static constexpr Arg arg{};
+};
+struct Empty {};
+
+template <int N>
+struct BufLam {
+  consteval {
+    (void)CALL(N);
+  }
+  bool lam_field = [] { return CALL(N); }();
+  static constexpr bool lam_static = [] { return CALL(N); }();
+};
+template struct BufLam<8>;
+
+template <class T>
+struct DepLam : Base, T {
+  consteval {
+    (void)DEP(DepLam::n);
+  }
+  bool dep_lam_field = [] { return CALL(DepLam::arg); }();
+  static constexpr bool dep_lam_static = [] { return CALL(DepLam::arg); }();
+};
+template struct DepLam<Empty>;
+}
+";
+
+fn closure_call_op_in_expr(ast: &Ast, root: ExprId) -> DeclId {
+    let mut pending = vec![root];
+    let mut found = None;
+    while let Some(e) = pending.pop() {
+        if ast.exprs.get(e).kind() == ExprKind::LambdaExpr {
+            let op = ast.exprs.lambda(e).call_op.expect("lambda should have call operator");
+            assert!(found.replace(op).is_none(), "expected single lambda in expression");
+        }
+        pending.extend(ast.exprs.children(e, &ast.lists));
+    }
+    found.expect("expected a LambdaExpr")
+}
+
+fn member_of(ast: &Ast, owner: DeclId, kind: DeclKind, name: &str) -> DeclId {
+    let sym = ast.symbols().get(name);
+    ast.members(owner)
+        .find(|&d| ast.decls.get(d).kind() == kind && ast.decls.get(d).name().as_ident() == sym)
+        .unwrap_or_else(|| panic!("missing {kind:?} {name}"))
+}
+
+fn check_consteval_and_lambdas(
+    ast: &Ast,
+    record_name: &str,
+    field_name: &str,
+    static_name: &str,
+    expect_closure_dep: bool,
+    compat: u32,
+) {
+    let rec = record_decl(ast, record_name, false);
+    let cb =
+        ast.members(rec).find(|&d| ast.decls.get(d).kind() == DeclKind::ConstevalBlock).unwrap();
+    let cb_op = closure_call_op_in_expr(ast, ast.decls.static_assert(cb).unwrap().cond);
+    let cb_call = calls_in_body(ast, cb_op)[0];
+    assert!(!call_spelling_uses_dependent_lookup(ast, cb_call, Some(cb), compat));
+    assert_eq!(
+        call_spelling_uses_dependent_lookup(ast, cb_call, Some(cb_op), compat),
+        expect_closure_dep,
+        "{record_name} consteval closure operator receives the mangler answer"
+    );
+    assert!(!call_spelling_uses_dependent_lookup_in(
+        ast,
+        cb_call,
+        CallSpellingContext::NonSignature,
+        compat
+    ));
+
+    let field = member_of(ast, rec, DeclKind::Field, field_name);
+    let field_op = closure_call_op_in_expr(ast, ast.decls.field(field).unwrap().init.unwrap());
+    let field_call = returned_call(ast, field_op);
+    assert!(!call_spelling_uses_dependent_lookup(ast, field_call, Some(field), compat));
+    assert_eq!(
+        call_spelling_uses_dependent_lookup(ast, field_call, Some(field_op), compat),
+        expect_closure_dep,
+        "{record_name} field-initializer lambda closure operator receives the mangler answer"
+    );
+
+    let svar = member_of(ast, rec, DeclKind::Var, static_name);
+    let svar_op = closure_call_op_in_expr(ast, ast.decls.var(svar).unwrap().init.unwrap());
+    let svar_call = returned_call(ast, svar_op);
+    assert!(!call_spelling_uses_dependent_lookup(ast, svar_call, Some(svar), compat));
+    assert_eq!(
+        call_spelling_uses_dependent_lookup(ast, svar_call, Some(svar_op), compat),
+        expect_closure_dep,
+        "{record_name} static-member-initializer lambda closure operator receives the mangler answer"
+    );
+}
+
+#[test]
+fn consteval_blocks_and_lambda_initializer_owners() {
+    let dir = scratch::scratch("call-spelling-consteval-lambda");
+    let input = dir.join("test.cpp");
+    std::fs::write(&input, CONSTEVAL_AND_LAMBDA_SOURCE).unwrap();
+    for compat in [19, 22] {
+        for qualified in [false, true] {
+            let mut args = vec![
+                "-std=c++26".to_owned(),
+                format!("-fclang-compat={compat}"),
+                "-fsyntax-only".to_owned(),
+                input.to_str().unwrap().to_owned(),
+            ];
+            if qualified {
+                args.push("-DQUALIFIED".to_owned());
+            }
+            let report = run_front_end("kiln++", &args, FrontEndOptions::default(), |unit| {
+                let ast = unit.ast;
+
+                let acme_ns = member_of(ast, ast.tu, DeclKind::Namespace, "acme");
+                let ns_cb = ast
+                    .members(acme_ns)
+                    .find(|&d| ast.decls.get(d).kind() == DeclKind::ConstevalBlock)
+                    .unwrap();
+                let ns_cb_op =
+                    closure_call_op_in_expr(ast, ast.decls.static_assert(ns_cb).unwrap().cond);
+                let ns_cb_call = calls_in_body(ast, ns_cb_op)[0];
+                assert!(!call_spelling_uses_dependent_lookup(ast, ns_cb_call, Some(ns_cb), compat));
+                assert!(!call_spelling_uses_dependent_lookup(
+                    ast,
+                    ns_cb_call,
+                    Some(ns_cb_op),
+                    compat
+                ));
+                assert_eq!(
+                    call_spelling_uses_dependent_lookup(ast, ns_cb_call, None, compat),
+                    !qualified
+                );
+                assert!(!call_spelling_is_adl_open(ast, ns_cb_call));
+
+                check_consteval_and_lambdas(
+                    ast,
+                    "BufLam",
+                    "lam_field",
+                    "lam_static",
+                    false,
+                    compat,
+                );
+                check_consteval_and_lambdas(
+                    ast,
+                    "DepLam",
+                    "dep_lam_field",
+                    "dep_lam_static",
+                    !qualified,
+                    compat,
+                );
+            })
+            .unwrap();
+            assert_eq!(report.errors, 0, "{:?}", report.first_error);
+        }
+    }
+}
