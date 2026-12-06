@@ -143,7 +143,10 @@ use locs::{FileRec, LocTable, SlocRec};
 /// Version 159 (WP-4635) requires Satisfaction accounts to include dependent
 /// enumerator values, constexpr bodies, dependent construction, default member
 /// initializers and inherited names reached through dependent bases.
-pub(crate) const IMAGE_VERSION: u32 = 159;
+/// Version 160 (WP-4636) requires accounts for dependent value lookups in
+/// accepted partial matches and defaults, including accepted member partials
+/// and function defaults that depend on a selected partial.
+pub(crate) const IMAGE_VERSION: u32 = 160;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

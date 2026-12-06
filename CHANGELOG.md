@@ -30,6 +30,15 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   a qualifier that denotes a dependent type. The written-reference dump
   prints `dep-lookup=type-member` before any instantiation, and PCH
   snapshots and module declaration images preserve the classification.
+
+### Fixed (WP-4636)
+
+- Include dependent value lookups in accepted partial matches and defaults.
+  Carry misses from accepted matches and deduction defaults into the
+  caller's completeness account, including when a function default reads
+  a type or value from an accepted partial and when that partial is a
+  member template.
+
 ### Fixed (WP-4635)
 
 - Count constraint completeness misses for dependent enumerator values,

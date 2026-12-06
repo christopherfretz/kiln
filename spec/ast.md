@@ -10783,6 +10783,19 @@ Over-reporting is acceptable; under-reporting is a defect.
   default initializer expression (WP-4635). Transitive dependence through
   non-templated callee code, virtual dispatch, or a function pointer is
   outside this check (WP-4641).
+  A committed PartialMatch or DefaultArg key also accounts for these
+  dependent value uses. A key that binds a name supplied by an accepted
+  partial with a miss records a miss of its own. It looks up the actual
+  matched partial and the specialization's canonical arguments, including
+  the partial substituted into an instantiated member template. The same
+  check applies when the specialization was formed earlier. An unavailable
+  match key contributes a miss. When a deduced default is accepted, its
+  recorded bindings to these partials, other dependent value bindings,
+  missed occurrences and evaluated calls can contribute a miss to the
+  caller before the default's rows are rekeyed (WP-4636).
+  Accepted-side evidence through a substituted function return type, an
+  alias-template key or a typedef that depends on a partial's value is
+  covered separately by WP-4649.
   These rules are the coverage of dependence that a definition-time
   binding hides: would-be-dependent spellings in constraint regions
   (WP-4529), reads of value-dependent variables through resolved
@@ -10790,11 +10803,7 @@ Over-reporting is acceptable; under-reporting is a defect.
   (WP-4635). Other cases are known gaps.
   A variable template-id with a definition-time binding can have no
   dependent row, as in `flag<T>` in a constraint. Its initializer's
-  evidence is a separate accounting gap (WP-4629). The value-dependence
-  charge applies only to
-  Satisfaction keys: an accepted partial-specialization match or an
-  accepted SFINAE default argument that reads such a variable still
-  reports complete (WP-4636); WP-4530 covers only rejected attempts.
+  evidence is a separate accounting gap (WP-4629).
   - **Reach counting (multi-reach).** An entry reached once uses the per-entry
     qualifying-row rule (§18.14.2: `entity.is_some()` or
     `SPEC_BUILTIN | SUBST_DEPENDENT | REF_UNRESOLVED`); an entry reached more

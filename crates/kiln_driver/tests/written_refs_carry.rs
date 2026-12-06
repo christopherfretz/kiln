@@ -839,6 +839,63 @@ fn a_member_default_from_a_keys_off_prefix_is_unlinked() {
     );
 }
 
+/// WP-4636: a prefix can form an accepted specialization before its
+/// consumer starts recording substitution keys.
+#[test]
+fn warm_accepted_deductions_account_for_unrecorded_prefixes() {
+    let dir = scratch("accepted-deductions-keys-off");
+    let source = include_str!(
+        "../../../tests/conformance/written_refs/Inputs/constraint-accepted-dependent-values.h"
+    );
+    let split = source.find("template<class U> concept Partial").unwrap();
+    std::fs::write(dir.join("prefix.h"), &source[..split]).unwrap();
+    std::fs::write(dir.join("use.cpp"), &source[split..]).unwrap();
+
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let base = ["-std=c++20", compat, "-DPROOF", "-DWARM"];
+        for recording in [&[][..], &["-fkiln-written-refs"][..]] {
+            let made = kiln(
+                &dir,
+                &[&base[..], recording, &["-x", "c++-header", "prefix.h", "-o", "prefix.pch"]]
+                    .concat(),
+            );
+            assert_eq!(made.code, 0, "{}", made.stderr);
+            let used = kiln(
+                &dir,
+                &[
+                    &base[..],
+                    &[
+                        "-fsyntax-only",
+                        "-fkiln-dump-written-refs",
+                        "-fkiln-written-ref-keys",
+                        "-include-pch",
+                        "prefix.pch",
+                        "use.cpp",
+                    ],
+                ]
+                .concat(),
+            );
+            assert_eq!(used.code, 0, "{}", used.stderr);
+            assert!(used.stderr.contains("snapshot-timing: restore"), "{}", used.stderr);
+            for (name, count) in [
+                ("Partial", 1),
+                ("DeducedDefault", 1),
+                ("EvaluatedDefault", 1),
+                ("Explicit", 0),
+                ("Stable", 0),
+            ] {
+                let key = format!("keys  key=sat:{name}@");
+                let suffix = format!(" rows=1 unaccounted={count}");
+                assert!(
+                    used.stdout.lines().any(|l| l.starts_with(&key) && l.ends_with(&suffix)),
+                    "{}",
+                    used.stdout
+                );
+            }
+        }
+    }
+}
+
 /// WP-4193: save an unmatched partial specialization and form its first
 /// match after restoring the producer's written head occurrences.
 #[test]

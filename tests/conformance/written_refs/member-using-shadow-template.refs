@@ -914,9 +914,10 @@
 180:21-180:24  expr  'dir' -> dir@176:10 in=run@173:5
 180:27-180:30  expr  'dir' -> dir@176:10 in=run@173:5
 180:26-180:27  operator  '&' -> (builtin) in=run@173:5 how=builtin adl-ns=:: adl-cls=Direct@121:8,NB@77:8 adl-bring=::<-Direct@121:8,NB@77:8 routes=none search=operator&:member+unqualified+adl()
-keys  key=partial:HasField@165:27<DT<int>, void> rows=2 unaccounted=0
+keys  key=partial:HasField@165:27<DT<int>, void> rows=2 unaccounted=1
 keys  key=partial:HasField@165:27<DT<int>, void> root[0]=DT<int>
 keys  key=partial:HasField@165:27<DT<int>, void> root[1]=decltype(void(make<DT<int>>().m))
+keys  key=partial:HasField@165:27<DT<int>, void> unaccounted-misses=1
 keys  key=partial:HasField@165:27<Direct, void> rows=2 unaccounted=0
 keys  key=partial:HasField@165:27<Direct, void> root[0]=Direct
 keys  key=partial:HasField@165:27<Direct, void> root[1]=decltype(void(make<Direct>().m))
