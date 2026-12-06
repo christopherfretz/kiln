@@ -517,7 +517,7 @@ const USED_MARKING_POLICY: &str = "2";
 
 /// The producer's policy for the Satisfaction coverage stored in the AST.
 const SATISFACTION_KEYS: &str = "written-reference satisfaction keys";
-const SATISFACTION_KEY_POLICY: &str = "7";
+const SATISFACTION_KEY_POLICY: &str = "11";
 
 /// The producer keyed inherited defaults by the parameter that wrote them.
 const DEFAULT_ARGUMENT_KEY_ORIGINS: &str = "default argument key origins";
@@ -559,6 +559,14 @@ const REJECTED_SUBSTITUTION_POLICY: &str = "2";
 const MEMBER_TEMPLATE_DEFAULT_ORIGINS: &str = "member template default origins";
 const MEMBER_TEMPLATE_DEFAULT_ORIGINS_POLICY: &str = "1";
 
+/// The producer kept partial specialization argument ranges in all modes.
+const PARTIAL_ARGUMENT_RANGES: &str = "partial specialization argument ranges";
+const PARTIAL_ARGUMENT_RANGES_POLICY: &str = "1";
+
+/// The producer carried enclosing-class bindings on concrete member alias keys.
+const MEMBER_ALIAS_KEYS: &str = "written-reference member alias keys";
+const MEMBER_ALIAS_KEY_POLICY: &str = "2";
+
 /// [`identity`] and the search list it describes.
 fn identity_and_list(
     args: &Args,
@@ -591,6 +599,8 @@ fn identity_and_list(
     if std.cplusplus {
         add(MEMBER_TEMPLATE_DEFAULT_ORIGINS, MEMBER_TEMPLATE_DEFAULT_ORIGINS_POLICY.to_owned());
         add(DEFAULT_ARGUMENT_KEY_ORIGINS, DEFAULT_ARGUMENT_KEY_ORIGINS_POLICY.to_owned());
+        add(PARTIAL_ARGUMENT_RANGES, PARTIAL_ARGUMENT_RANGES_POLICY.to_owned());
+        add(MEMBER_ALIAS_KEYS, MEMBER_ALIAS_KEY_POLICY.to_owned());
     }
     let (features, _) = crate::features::resolve(args, &tc.target);
     add("target", format!("{}\n{features:?}", tc.target.triple));
@@ -1146,17 +1156,31 @@ fn snapshot_head(
     }
     // A snapshot from another language still diagnoses the language difference.
     if std.cplusplus
-        && component(&id, MEMBER_TEMPLATE_DEFAULT_ORIGINS)
-            != Some(MEMBER_TEMPLATE_DEFAULT_ORIGINS_POLICY)
         && component(&id, "language").is_some_and(|producer| producer == format!("{std:?}"))
     {
-        return Err((Refusal::configuration("member template default origins differ"), false));
+        if component(&id, MEMBER_TEMPLATE_DEFAULT_ORIGINS)
+            != Some(MEMBER_TEMPLATE_DEFAULT_ORIGINS_POLICY)
+        {
+            return Err((Refusal::configuration("member template default origins differ"), false));
+        }
+        if component(&id, PARTIAL_ARGUMENT_RANGES) != Some(PARTIAL_ARGUMENT_RANGES_POLICY) {
+            return Err((
+                Refusal::configuration("partial specialization argument ranges differ"),
+                false,
+            ));
+        }
     }
     if std.cplusplus
         && component(&id, DEFAULT_ARGUMENT_KEY_ORIGINS) != Some(DEFAULT_ARGUMENT_KEY_ORIGINS_POLICY)
         && component(&id, "language").is_some_and(|producer| producer == format!("{std:?}"))
     {
         return Err((Refusal::configuration("default argument key origins differ"), false));
+    }
+    if std.cplusplus
+        && component(&id, MEMBER_ALIAS_KEYS) != Some(MEMBER_ALIAS_KEY_POLICY)
+        && component(&id, "language").is_some_and(|producer| producer == format!("{std:?}"))
+    {
+        return Err((Refusal::configuration("written-reference member alias keys differ"), false));
     }
     let lookups: kiln_pp::LookupLog = r.get().map_err(decode)?;
     // WP-1396: a damaged log is a section that cannot be read (`-v`

@@ -762,6 +762,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         }
         self.flush_member_refs();
         self.flush_pending_deleted_in(&[e]);
+        self.note_key_constexpr_eval(e);
         if let Some(v) = self.carried_lookup(e, &ctx) {
             if self.clang_compat < 22 && self.ast.has_eval_rejected() {
                 let mut bits = self.ast.expr_eval_rejected(e);
@@ -816,6 +817,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         }
         self.flush_member_refs();
         self.flush_pending_deleted_in(&[e]);
+        self.note_key_constexpr_eval(e);
         self.clear_host_call_failed();
         let r = self.with_oven(Some(ctx.loc), |oven, b| oven.evaluate_in(b, e, ctx, Some(at)));
         if r.is_err() && self.host_call_failed() {

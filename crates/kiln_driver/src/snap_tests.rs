@@ -39,6 +39,7 @@ use kiln_source::fx::FxHasher;
 use kiln_source::{FileId, SourceManager};
 
 mod decl_used;
+mod partial_arg_ranges;
 mod written_declared;
 
 /// What a test does with the AST at the end of its translation unit.

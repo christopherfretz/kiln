@@ -506,6 +506,32 @@ static_assert(alignof(typename [: saved :]) == 16);
         }
     }
 
+    /// WP-4646: this producer evidence is required before an old C++ AST
+    /// can supply partial argument boundaries or any instantiation sites.
+    #[test]
+    fn old_partial_argument_ranges_replay() {
+        let d = built("old-partial-argument-ranges", &[]);
+        let path = d.join("h.pch");
+        let pch = std::fs::read(&path).unwrap();
+        let old_versions = [None, Some("0")].map(|policy| {
+            with_identity_component(&pch, "partial specialization argument ranges", policy)
+        });
+        for flags in [&[][..], &["-Xclang", "-fno-validate-pch"][..]] {
+            let args = consume(flags);
+            std::fs::write(&path, &pch).unwrap();
+            assert_eq!(note(&ok(&d, &args)), USED);
+            for old in &old_versions {
+                std::fs::write(&path, old).unwrap();
+                let replay = ok(&d, &args);
+                assert_eq!(
+                    note(&replay),
+                    "not used: partial specialization argument ranges differ"
+                );
+                assert!(replay.stderr.contains("[-Wpch-snapshot-unused]"), "{}", replay.stderr);
+            }
+        }
+    }
+
     /// WP-4651: an old snapshot can carry a key for each redeclaration's
     /// copy of one default, even with the same layout.
     #[test]
@@ -521,6 +547,43 @@ static_assert(alignof(typename [: saved :]) == 16);
             std::fs::write(&path, &old).unwrap();
             assert_eq!(note(&ok(&d, &args)), "not used: default argument key origins differ",);
         }
+    }
+
+    /// [temp.alias]/2, WP-4657. A prefix with an older coverage policy
+    /// may contain silent member alias keys, even with the same layout.
+    #[test]
+    fn old_member_alias_key_policy_replays() {
+        let d = scratch("old-member-alias-keys");
+        std::fs::write(
+            d.join("h.h"),
+            include_str!(
+                "../../../tests/conformance/written_refs/member-alias-dependent-typedef.cpp"
+            ),
+        )
+        .unwrap();
+        std::fs::write(d.join("t.cpp"), "").unwrap();
+        let keys = "-fkiln-written-ref-keys";
+        ok(&d, &["-std=c++20", keys, "-x", "c++-header", "h.h", "-o", "h.pch"]);
+        let pch = std::fs::read(d.join("h.pch")).unwrap();
+        let args = consume(&["-Xclang", "-fno-validate-pch", keys, "-fkiln-dump-written-refs"]);
+        let restored = ok(&d, &args);
+        assert_eq!(note(&restored), USED);
+        for policy in [None, Some("1")] {
+            let old = with_identity_component(&pch, "written-reference member alias keys", policy);
+            std::fs::write(d.join("h.pch"), old).unwrap();
+            let replayed = ok(&d, &args);
+            assert_eq!(note(&replayed), "not used: written-reference member alias keys differ");
+            assert_eq!(restored.stdout, replayed.stdout);
+        }
+        assert_eq!(
+            restored
+                .stdout
+                .lines()
+                .filter(|line| line.starts_with("keys  key=alias:")
+                    && line.contains("rows=1 unaccounted=0"))
+                .count(),
+            10,
+        );
     }
 
     /// WP-4107: a delayed member exception spec and a lambda declarator's

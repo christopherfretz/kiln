@@ -491,7 +491,7 @@ impl Sema<'_, '_> {
         false
     }
 
-    fn decl_class_owner(&self, mut d: DeclId) -> Option<DeclId> {
+    pub(crate) fn decl_class_owner(&self, mut d: DeclId) -> Option<DeclId> {
         if matches!(
             self.kind_of(d),
             DeclKind::TemplateTypeParm
@@ -3042,7 +3042,7 @@ impl Sema<'_, '_> {
         self.specifier_member_routes(class, row.role, Some(entity?), found, None)
     }
 
-    fn specifier_member_routes(
+    pub(crate) fn specifier_member_routes(
         &mut self,
         class: DeclId,
         role: RefRole,

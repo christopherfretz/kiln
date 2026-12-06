@@ -7358,7 +7358,8 @@ classification for the supported patterns.
   recorded; §18.9.6 measures it.
 - **Read access**: `specs()` (live rows with their `SpecRefId`),
   `spec(id)`, `spec_len()`, `specs_of(entry)` (an entry's rows),
-  `specs_for(spec)` (a specialization's rows), `specs_naming(d)` (rows
+  `specs_for(spec)` (a specialization's rows), `specs_at(entry, spec)` (rows
+  for one occurrence and specialization, indexed on first use), `specs_naming(d)` (rows
   whose `entity` or `found` is `d`), `specs_by_entry()` (one pass, for
   clients that query many entries), `spec_adl_set(&row)`,
   `spec_misses()` (the misses, §18.9.4, in recording order). A rename of
@@ -10160,11 +10161,21 @@ template's type-id with concrete arguments has a committed `Alias` key
 (WP-4479). This includes aliases first expanded under a suspended
 trial and then reused from the cache, member aliases of class template
 specializations, aliases reached by a real instantiation, and nested
-aliases. A cache entry without a key does not stand in for a key. An
-alias is trivial for this purpose when its recorded region proves it
-requires neither a dependent lookup nor a nested substitution
-(§18.14.11). The differential verifier checks completed semantic alias
-substitutions against the committed keys or the trivial region proof.
+aliases. When instantiating the enclosing class already resolved a
+dependent name in a member alias's type-id, the concrete alias key
+records that binding from the exact enclosing specialization. It preserves
+the written qualifier link and the substituted naming class and route.
+An uncovered dependent type-member lookup with no outer binding, or an
+outer binding whose route cannot be recorded, adds a key-scoped miss
+(WP-4657). Other occurrences without an outer binding use the ordinary
+region account. The specialization table indexes these rows by written
+occurrence and exact specialization, so each key visits only the rows
+relevant to its class.
+A cache entry without a key does not stand in for a key. An alias is
+trivial for this purpose when its recorded region proves it requires
+neither a dependent lookup nor a nested substitution (§18.14.11). The
+differential verifier checks completed semantic alias substitutions
+against the committed keys or the trivial region proof.
 
 For `DefaultArg`, every completed substitution of a non-trivial
 dependent default template argument of a class, variable or alias
@@ -10420,10 +10431,11 @@ interned dependent type in token expansion order, including types written
 inside expression arguments or supplied by a macro body or argument
 (WP-4456). Each copy of a repeated macro argument has its own
 occurrence. A spelling in the body, base list or requires-clause cannot
-supply an argument's row. The
-scope leaves the key's argument roots and the body's separate
-`specs()` rows intact. PCH snapshots and declaration images carry
-the bound when the producer records written references; a missing
+supply an argument's row. The scope leaves the key's argument roots and
+the body's separate `specs()` rows intact. Substitution uses the same
+scope to select locations for implicit instantiation with or without
+written-reference recording (WP-4646). PCH snapshots and declaration
+images carry the bound in both modes. With recording on, a missing
 occurrence still yields the §18.9.1 miss when the match succeeds.
 
 Where each kind's scope opens and closes:
@@ -10767,19 +10779,74 @@ Over-reporting is acceptable; under-reporting is a defect.
   while evaluating that variable's initializer can perform dependent
   lookup outside the key's region. The miss is charged whether or not
   the variable's initializer has been instantiated yet.
-  These two rules are the coverage of dependence that a definition-time
+  A resolved enumerator follows
+  the same rule, including an implicit value that counts up from an
+  earlier dependent initializer. An inherited declaration contributes a
+  miss when the naming class has a dependent base in its instantiation
+  pattern. During constant evaluation, a call can contribute a miss when
+  substituting its constexpr function's pattern body can need dependent
+  lookup, or when the instantiated body has no pattern body to check.
+  This also covers lambda call operators, constructor bodies, written
+  mem-initializers, and default member initializers that an aggregate or
+  constructor uses. The check uses the source initializer when substitution
+  has removed its dependence. This includes evaluation of nested
+  requirements and template arguments. The account counts one miss per
+  affected lookup row or potentially evaluated call, construction, or
+  default initializer expression (WP-4635). For a construction, the check
+  follows both implicit and written initializer expressions, including
+  member and base-class initialization. It checks the written initializers
+  and body of each reached constexpr constructor for dependent lookup and
+  follows its instantiated initializers for dependent default member
+  initializers. The evaluated construction counts one miss even if several
+  subobject initializations need dependent lookup (WP-4647).
+  Transitive dependence through non-templated callee code, virtual
+  dispatch, or a function pointer is outside this check (WP-4641).
+  A committed PartialMatch or DefaultArg key also accounts for these
+  dependent value uses. A key that binds a name supplied by an accepted
+  partial with a miss records a miss of its own. It looks up the actual
+  matched partial and the specialization's canonical arguments, including
+  the partial substituted into an instantiated member template. The same
+  check applies when the specialization was formed earlier. An unavailable
+  match key contributes a miss. When a deduced default is accepted, its
+  recorded bindings to these partials, other dependent value bindings,
+  missed occurrences and evaluated calls can contribute a miss to the
+  caller before the default's rows are rekeyed (WP-4636).
+  Accepted-side evidence through a substituted function return type, an
+  alias-template key or a typedef that depends on a partial's value is
+  covered separately by WP-4649.
+  These rules are the coverage of dependence that a definition-time
   binding hides: would-be-dependent spellings in constraint regions
-  (WP-4529) and reads of value-dependent variables through resolved
-  dependent references (WP-4618). Other cases are known gaps.
-  A variable template-id with a definition-time binding can have no
-  dependent row, as in `flag<T>` in a constraint. Its initializer's
-  evidence is a separate accounting gap (WP-4629). Value dependence
-  through an enumerator (`enum { value = HasBar<T> }`), a static member
-  function call (`Tr<T>::f()`) or a base clause that selects a class is
-  not charged (WP-4635). The value-dependence charge applies only to
-  Satisfaction keys: an accepted partial-specialization match or an
-  accepted SFINAE default argument that reads such a variable still
-  reports complete (WP-4636); WP-4530 covers only rejected attempts.
+  (WP-4529), reads of value-dependent variables through resolved
+  dependent references (WP-4618), and the evaluation cases above
+  (WP-4635). Other cases are known gaps.
+  A potentially evaluated reference to a variable template specialization
+  can delegate to the Satisfaction account of its direct dependent
+  concept-id initializer (WP-4629). This also covers a definition-time
+  binding with no dependent row, as in `K<T> = flag<T>` for
+  `flag<T> = HasBar<T>`. The selected specialization provides the
+  concrete initializer on cold and warm evaluations. A full mapping of
+  plain type parameters or non-dependent types to non-pack type
+  parameters links directly to the concept's key. The same link can run
+  through a variable template id with a definition-time binding, or a
+  qualified reference to a class template's own static data member. Each
+  forwarding template-id needs a full plain type argument list and an
+  unconstrained primary without partial specializations.
+  A reference with a value-dependent initializer adds a miss when the
+  account cannot link it this way. A primary initializer consisting of a
+  pure builtin trait can be exempt when the variable template has no
+  partial specializations and the operands name its bare type parameters
+  and substitute to the key's own type arguments. The exempt traits are
+  `__is_same`, `__is_void`, `__is_nullptr`,
+  `__is_integral`, `__is_floating_point`, `__is_arithmetic`, `__is_array`,
+  `__is_bounded_array`, `__is_unbounded_array`, `__is_pointer`,
+  `__is_lvalue_reference`, `__is_rvalue_reference`, `__is_reference`,
+  `__is_member_pointer`, `__is_member_function_pointer`,
+  `__is_member_object_pointer`, `__is_enum`, `__is_union`, `__is_class`,
+  `__is_function`, `__is_fundamental`, `__is_compound`, `__is_object`,
+  `__is_scalar`, `__is_const`, `__is_volatile`, `__is_signed`, and
+  `__is_unsigned`. WP-4654 tracks the missing account for selecting a
+  constrained variable template partial specialization. A key whose
+  evaluation depends only on that selection can report complete.
   - **Reach counting (multi-reach).** An entry reached once uses the per-entry
     qualifying-row rule (§18.14.2: `entity.is_some()` or
     `SPEC_BUILTIN | SUBST_DEPENDENT | REF_UNRESOLVED`); an entry reached more

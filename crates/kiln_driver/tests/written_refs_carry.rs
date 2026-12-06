@@ -839,6 +839,63 @@ fn a_member_default_from_a_keys_off_prefix_is_unlinked() {
     );
 }
 
+/// WP-4636: a prefix can form an accepted specialization before its
+/// consumer starts recording substitution keys.
+#[test]
+fn warm_accepted_deductions_account_for_unrecorded_prefixes() {
+    let dir = scratch("accepted-deductions-keys-off");
+    let source = include_str!(
+        "../../../tests/conformance/written_refs/Inputs/constraint-accepted-dependent-values.h"
+    );
+    let split = source.find("template<class U> concept Partial").unwrap();
+    std::fs::write(dir.join("prefix.h"), &source[..split]).unwrap();
+    std::fs::write(dir.join("use.cpp"), &source[split..]).unwrap();
+
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let base = ["-std=c++20", compat, "-DPROOF", "-DWARM"];
+        for recording in [&[][..], &["-fkiln-written-refs"][..]] {
+            let made = kiln(
+                &dir,
+                &[&base[..], recording, &["-x", "c++-header", "prefix.h", "-o", "prefix.pch"]]
+                    .concat(),
+            );
+            assert_eq!(made.code, 0, "{}", made.stderr);
+            let used = kiln(
+                &dir,
+                &[
+                    &base[..],
+                    &[
+                        "-fsyntax-only",
+                        "-fkiln-dump-written-refs",
+                        "-fkiln-written-ref-keys",
+                        "-include-pch",
+                        "prefix.pch",
+                        "use.cpp",
+                    ],
+                ]
+                .concat(),
+            );
+            assert_eq!(used.code, 0, "{}", used.stderr);
+            assert!(used.stderr.contains("snapshot-timing: restore"), "{}", used.stderr);
+            for (name, count) in [
+                ("Partial", 1),
+                ("DeducedDefault", 1),
+                ("EvaluatedDefault", 1),
+                ("Explicit", 0),
+                ("Stable", 0),
+            ] {
+                let key = format!("keys  key=sat:{name}@");
+                let suffix = format!(" rows=1 unaccounted={count}");
+                assert!(
+                    used.stdout.lines().any(|l| l.starts_with(&key) && l.ends_with(&suffix)),
+                    "{}",
+                    used.stdout
+                );
+            }
+        }
+    }
+}
+
 /// WP-4193: save an unmatched partial specialization and form its first
 /// match after restoring the producer's written head occurrences.
 #[test]
@@ -5272,5 +5329,61 @@ fn member_template_default_origin_is_independent_of_recording() {
         let plain = observe(false);
         assert_eq!(plain, observe(true), "S<int>::f under compat {compat}");
         assert_eq!(plain.2, Some(plain.3), "origin of S<int>::f's defaulted parameter");
+    }
+}
+
+/// [temp.alias]/2, [associative.reqmts], [unord.req]. Instantiating each
+/// standard container's `node_type` reaches libstdc++'s member alias.
+#[test]
+fn libstdcxx_node_handles_record_member_alias_pointer() {
+    use kiln_ast::written_refs::SubstKind;
+
+    let dir = scratch("node-handle-alias-keys");
+    for (header, container) in [("map", "map"), ("unordered_map", "unordered_map")] {
+        let path = dir.join("node.cpp");
+        std::fs::write(
+            &path,
+            format!(
+                "#if __has_include(<{header}>)\n#include <{header}>\n\
+                 #if _GLIBCXX_RELEASE >= 14\n\
+                 std::{container}<unsigned, unsigned>::node_type node_handle_alias_test_instance;\n\
+                 #endif\n#endif\n"
+            ),
+        )
+        .unwrap();
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            let args = [
+                "-std=c++20",
+                "-stdlib=libstdc++",
+                "-fsyntax-only",
+                "-fkiln-written-ref-keys",
+                compat,
+                path.to_str().unwrap(),
+            ]
+            .map(str::to_owned);
+            let result = run_front_end("kiln++", &args, FrontEndOptions::default(), |fe| {
+                let ast = fe.ast;
+                let name = |d| ast.decls.get(d).name().as_ident().map(|n| ast.symbols().as_str(n));
+                if !ast.decls.ids().any(|d| name(d) == Some("node_handle_alias_test_instance")) {
+                    return;
+                }
+                let refs = &ast.written_refs;
+                let (id, key) = refs
+                    .subst_keys()
+                    .find(|&(_, k)| {
+                        k.kind == SubstKind::Alias
+                            && name(k.template) == Some("__pointer")
+                            && ast.decls.get(k.template).ctx().and_then(name)
+                                == Some("_Node_handle")
+                    })
+                    .expect("libstdc++ node handle uses a concrete __pointer alias");
+                assert_eq!(key.unaccounted(), Some(0));
+                assert!(refs.subst_rows(id).iter().any(|row| {
+                    row.entity.and_then(name) == Some("pointer") && refs.subst_routes_complete(row)
+                }));
+            })
+            .unwrap();
+            assert_eq!((result.errors, result.value), (0, Some(())), "{:?}", result.first_error);
+        }
     }
 }

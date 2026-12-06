@@ -727,6 +727,7 @@ impl Sema<'_, '_> {
                     self.replay_alias_key_root(|s| substitute(s, &args))
                 };
                 if let Some(root) = root {
+                    self.replay_member_alias_type_rows(k, &pairs);
                     self.key_scope_set_root(k, &[kiln_ast::written_refs::RootSlot::ty(root)]);
                 }
                 complete = root.is_some();

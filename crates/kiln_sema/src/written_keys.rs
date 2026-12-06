@@ -21,19 +21,29 @@
 //! scope also holds its key's root (§18.14.10), set once by the site and
 //! committed with the rows.
 
+use kiln_ast::decl::{ConstexprKind, DeclKind};
+use kiln_ast::expr::{ExprKind, TypeTrait};
+use kiln_ast::ids::ListId;
+use kiln_ast::templates::{PatternMemInitArgs, PatternMemInitId, SpecKind};
+use kiln_ast::types::{ArgView, Nns, TypeFlags, TypeView};
 use kiln_ast::written_refs::{
-    OuterBoundEntry, PatternNode, QualLink, REF_DEPENDENT, REF_UNRESOLVED, RootSlot, SPEC_BUILTIN,
-    SPEC_DEAD, SUBST_DEPENDENT, SUBST_EXPANDED, SUBST_NO_ACCOUNT, SUBST_UNACCOUNTED_MAX, ScopeRef,
-    SpecMiss, SpecUnkeyedKind, SubstAccountCommit, SubstDelegation, SubstKeyId, SubstKind,
-    SubstOutcome, SubstRef, WrittenRefId, WrittenRefs,
+    DependentLookupKind, OuterBoundEntry, PatternNode, QualLink, REF_DEPENDENT, REF_UNRESOLVED,
+    RegionPart, RootSlot, SPEC_BUILTIN, SPEC_DEAD, SUBST_DEPENDENT, SUBST_EXPANDED,
+    SUBST_NO_ACCOUNT, SUBST_UNACCOUNTED_MAX, ScopeRef, SpecMiss, SpecUnkeyedKind,
+    SubstAccountCommit, SubstDelegation, SubstKeyId, SubstKind, SubstOutcome, SubstRef,
+    WrittenRefId, WrittenRefs,
 };
-use kiln_ast::{ArgListId, DeclId, ExprId, RawId};
+use kiln_ast::{ArgListId, DeclId, ExprId, NnsId, QualType, RawId};
 use kiln_source::Span;
-use kiln_source::fx::FxHashMap;
+use kiln_source::fx::{FxHashMap, FxHashSet};
 
 use crate::Sema;
 use crate::templ::concepts::AtomKey;
 use crate::templ::stack::FrameKind;
+
+fn accounts_for_dependent_values(kind: SubstKind) -> bool {
+    matches!(kind, SubstKind::Satisfaction | SubstKind::PartialMatch | SubstKind::DefaultArg)
+}
 
 /// An open key scope: its index on the scope stack.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -74,6 +84,8 @@ pub(crate) enum ScopeEvent {
     /// Multi-element pack expansion saw this entry in some element(s) and
     /// missed it in at least one other element (WP-4245 D8).
     ReachShort(WrittenRefId),
+    /// Constant evaluation can read a dependent body or initializer here.
+    ConstexprLookup(ExprId),
 }
 
 /// Snapshot of an open recording key scope before a pack probe, allowing O(1)
@@ -87,6 +99,15 @@ pub(crate) struct KeyScopeMark {
     delegations_len: usize,
     pending_len: usize,
     misses: u16,
+}
+
+/// Evidence from an omitted function-template default that has no key of
+/// its own. Only an accepted deduction commits it to the caller.
+#[derive(Debug)]
+struct DeducedDefaultAttempt {
+    caller: KeyScopeMark,
+    depth: usize,
+    missed: bool,
 }
 
 /// Evidence carried with a cached atomic constraint answer.
@@ -155,6 +176,7 @@ pub(crate) struct KeyScopes {
     /// One provisional occurrence miss per active partial match. All names
     /// missing their written occurrences in a match use its template-id.
     pub(crate) partial_misses: Vec<(usize, Option<SpecMiss>)>,
+    deduced_default_attempts: Vec<DeducedDefaultAttempt>,
     /// Written partial matches and function deductions in progress. Each
     /// can leave an occurrence miss if the attempt fails after lookup.
     pub(crate) substitution_attempts: Vec<crate::written_specs::WrittenLookupAttempt>,
@@ -170,7 +192,7 @@ pub(crate) struct KeyScopes {
     pub(crate) replaying_alias_root: bool,
     /// Successful concrete alias and default substitutions observed by the verifier.
     /// Absent unless written-reference verification was requested.
-    pub(crate) completed_substitutions: Option<kiln_source::fx::FxHashSet<SubstDelegation>>,
+    pub(crate) completed_substitutions: Option<FxHashSet<SubstDelegation>>,
     /// Only concrete, recording satisfaction runs populate these facts.
     pub(crate) atoms: FxHashMap<AtomKey, std::sync::Arc<KeyedAtom>>,
     /// The next scope's serial.
@@ -196,6 +218,7 @@ impl KeyScopes {
             && self.suspend.is_empty()
             && self.partial_misses.is_empty()
             && self.substitution_attempts.is_empty()
+            && self.deduced_default_attempts.is_empty()
             && self.current_instantiation_rebuild.is_none()
             && self.image_builds == 0
             && !self.replaying_alias_root
@@ -475,11 +498,33 @@ impl Sema<'_, '_> {
                 SubstKind::PartialMatch => s.payload.map_or(0, RawId::raw),
                 _ => s.extra,
             };
-            if s.kind == SubstKind::Satisfaction {
+            if accounts_for_dependent_values(s.kind) {
+                let evaluated: FxHashSet<_> = s
+                    .events
+                    .iter()
+                    .filter_map(|event| match event {
+                        ScopeEvent::ConstexprLookup(expr) => Some(*expr),
+                        _ => None,
+                    })
+                    .collect();
+                s.misses =
+                    s.misses.saturating_add(u16::try_from(evaluated.len()).unwrap_or(u16::MAX));
                 for row in &s.rows {
-                    if row.entity.is_some_and(|d| self.has_dependent_initializer(d)) {
+                    if row
+                        .entity
+                        .is_some_and(|d| self.binding_may_need_other_lookup(d, row.naming_class))
+                    {
                         s.misses = s.misses.saturating_add(1);
                     }
+                }
+                if s.misses == 0
+                    && s.rows.iter().any(|row| {
+                        row.entity.is_some_and(|d| {
+                            self.binding_uses_incomplete_partial(d, row.naming_class)
+                        })
+                    })
+                {
+                    s.misses = 1;
                 }
             }
             let (unaccounted, foreign, not_reached_list, reach_short_list) =
@@ -523,26 +568,618 @@ impl Sema<'_, '_> {
         key
     }
 
-    /// A resolved variable can supply a value from a different substitution
-    /// than the constraint's. Its initializer's dependencies may be gone
-    /// from the instantiated expression, so inspect the source pattern.
-    fn has_dependent_initializer(&self, mut var: DeclId) -> bool {
-        if self.ast.decls.var(var).is_none() {
+    /// Resolving a name records its binding. Getting the result used by
+    /// this constraint can still require a separate substitution.
+    fn binding_may_need_other_lookup(&self, entity: DeclId, naming_class: Option<DeclId>) -> bool {
+        self.has_dependent_initializer(entity)
+            || naming_class.is_some_and(|class| self.lookup_may_need_dependent_base(class, entity))
+    }
+
+    fn binding_uses_incomplete_partial(
+        &self,
+        entity: DeclId,
+        naming_class: Option<DeclId>,
+    ) -> bool {
+        self.accepted_partial_has_miss(entity)
+            || self
+                .decl_class_owner(entity)
+                .is_some_and(|owner| self.accepted_partial_has_miss(owner))
+            || naming_class.is_some_and(|class| self.accepted_partial_has_miss(class))
+    }
+
+    /// Reads the account of the exact selected partial, including when the
+    /// specialization was formed before the caller started recording.
+    fn accepted_partial_has_miss(&self, spec: DeclId) -> bool {
+        let ast = &self.ast;
+        let Some((_, info)) = ast.spec_info(spec) else { return false };
+        if info.from_args.is_none() {
             return false;
         }
-        while let Some(pattern) = self.ast.instantiated_from(var).filter(|&p| p != var) {
+        let from = ast.first(info.from);
+        let template = ast.first(info.template);
+        let matched = if ast
+            .partial_spec_info(from)
+            .is_some_and(|(_, partial)| ast.first(partial.template) == template)
+        {
+            Some(from)
+        } else {
+            // Class instantiation stores the written pattern's definition
+            // for its body substitution. Partial matching opens its key on
+            // the partial belonging to the instantiated member template.
+            ast.templates.partials_of(template).iter().find_map(|&candidate| {
+                let partial = ast.first(ast.templates.partial(candidate)?.partial);
+                let pattern = ast.templates.instantiated_from_map(partial)?;
+                (ast.first(pattern) == from).then_some(partial)
+            })
+        };
+        let refs = &ast.written_refs;
+        let key = matched.and_then(|partial| {
+            refs.subst_key_of(
+                SubstKind::PartialMatch,
+                partial,
+                ast.types.canonical_args(info.args),
+                0,
+            )
+        });
+        key.is_none_or(|key| refs.subst_misses(key) != 0)
+    }
+
+    pub(crate) fn begin_deduced_default_attempt(&mut self) -> bool {
+        let Some(caller) = self.key_scope_mark() else { return false };
+        if caller.misses != 0
+            || !accounts_for_dependent_values(self.key_scopes.scopes[caller.index as usize].kind)
+        {
+            return false;
+        }
+        self.key_scopes.deduced_default_attempts.push(DeducedDefaultAttempt {
+            caller,
+            depth: self.inst.stack.len(),
+            missed: false,
+        });
+        true
+    }
+
+    pub(crate) fn end_deduced_default_attempt(&mut self, active: bool, accepted: bool) {
+        if active
+            && let Some(attempt) = self.key_scopes.deduced_default_attempts.pop()
+            && accepted
+            && attempt.missed
+            && self.key_scope_records(KeyScopeId(attempt.caller.index))
+        {
+            let caller = &mut self.key_scopes.scopes[attempt.caller.index as usize];
+            if caller.serial == attempt.caller.serial && caller.misses == 0 {
+                caller.misses = 1;
+            }
+        }
+    }
+
+    fn in_deduced_default_attempt(&self) -> bool {
+        let Some(attempt) = self.key_scopes.deduced_default_attempts.last() else { return false };
+        self.key_scope_records(KeyScopeId(attempt.caller.index))
+            && matches!(
+                self.inst.stack.frames.get(attempt.depth..),
+                Some([arg, default, ..])
+                    if arg.kind == FrameKind::DeducedArgSubstitution
+                        && default.kind == FrameKind::DefaultTemplateArg
+            )
+    }
+
+    pub(crate) fn note_deduced_default_miss(&mut self) {
+        if self.in_deduced_default_attempt()
+            && let Some(attempt) = self.key_scopes.deduced_default_attempts.last_mut()
+        {
+            attempt.missed = true;
+        }
+    }
+
+    /// Function deduction keeps an accepted default's rows under the
+    /// template until it forms the specialization (spec/ast.md §18.9.3).
+    /// Project the missing value evidence to its caller before rekeying.
+    pub(crate) fn note_accepted_default_miss(&mut self, template: DeclId, mark: u32) {
+        let Some(owner) = self.written_key_scope() else { return };
+        let index = owner.0 as usize;
+        if !accounts_for_dependent_values(self.key_scopes.scopes[index].kind)
+            || self.key_scopes.scopes[index].misses != 0
+        {
+            return;
+        }
+        if self.ast.written_refs.specs_raw_since(mark as usize).iter().any(|row| {
+            row.flags & SPEC_DEAD == 0
+                && self.ast.first(row.spec) == template
+                && row.entity.is_some_and(|d| {
+                    self.binding_may_need_other_lookup(d, row.naming_class)
+                        || self.binding_uses_incomplete_partial(d, row.naming_class)
+                })
+        }) {
+            self.key_scopes.scopes[index].misses = 1;
+        }
+    }
+
+    /// Records calls and initializers that can contribute dependent lookup
+    /// during constant evaluation. A nested requirement or template argument has
+    /// its own evaluation even inside an unevaluated requires-expression.
+    pub(crate) fn note_key_constexpr_eval(&mut self, root: ExprId) {
+        let scope = self.written_key_scope();
+        let owner = scope
+            .map(|owner| owner.0 as usize)
+            .filter(|&i| accounts_for_dependent_values(self.key_scopes.scopes[i].kind));
+        let satisfaction =
+            scope.filter(|s| self.key_scopes.scopes[s.0 as usize].kind == SubstKind::Satisfaction);
+        if owner.is_none() && !self.in_deduced_default_attempt() {
+            return;
+        }
+        let mut pending = self.take_walk_stack(root);
+        while let Some(e) = pending.pop() {
+            let dependent = match self.ast.exprs.get(e).kind() {
+                ExprKind::RequiresExpr
+                | ExprKind::CXXNoexceptExpr
+                | ExprKind::UnaryExprOrTypeTraitExpr
+                | ExprKind::ExpressionTraitExpr => continue,
+                ExprKind::DeclRefExpr | ExprKind::MemberExpr => {
+                    if let Some(owner) = satisfaction {
+                        self.note_satisfaction_var_template_init(owner, e);
+                    }
+                    false
+                }
+                ExprKind::CallExpr
+                | ExprKind::CXXMemberCallExpr
+                | ExprKind::CXXOperatorCallExpr => {
+                    self.callee_decl(e).is_some_and(|f| self.has_dependent_constexpr_definition(f))
+                }
+                ExprKind::CXXConstructExpr
+                | ExprKind::CXXTemporaryObjectExpr
+                | ExprKind::CXXInheritedCtorInitExpr => {
+                    self.has_dependent_constexpr_definition(self.ast.exprs.constructor(e))
+                }
+                ExprKind::CXXDefaultInitExpr => self.has_dependent_default_member_init(e),
+                _ => false,
+            };
+            if dependent {
+                if let Some(index) = owner {
+                    self.key_scopes.scopes[index].events.push(ScopeEvent::ConstexprLookup(e));
+                } else {
+                    self.note_deduced_default_miss();
+                    break;
+                }
+            }
+            self.ast.exprs.children_into(e, &self.ast.lists, &mut pending);
+        }
+        self.put_walk_stack(pending);
+    }
+
+    /// Recover the account of an evaluated variable template initializer,
+    /// including when the specialization was instantiated before the caller.
+    /// A definition-time binding can reach it without a dependent row.
+    fn note_satisfaction_var_template_init(&mut self, owner: KeyScopeId, e: ExprId) {
+        let var = self.ast.exprs.decl(e);
+        let Some((_, info)) = self.ast.spec_info(var) else { return };
+        if self.kind_of(var) != DeclKind::Var || info.kind == SpecKind::ExplicitSpecialization {
+            return;
+        }
+        let pattern = self.var_pattern_def(var).unwrap_or(info.from);
+        let source = self.written_var_initializer(pattern);
+        let concrete = self.written_var_initializer(var);
+        if source.map_or(concrete.is_none(), |init| !self.expr_is_value_dependent(init)) {
+            return;
+        }
+        if let Some((source, concrete)) = source.zip(concrete) {
+            if let Some(delegation) = self.initializer_concept_account(source, concrete) {
+                self.key_scope_delegate_to(
+                    owner,
+                    delegation.kind,
+                    delegation.template,
+                    delegation.args,
+                    delegation.extra,
+                );
+                return;
+            }
+            let args = self.key_scopes.scopes[owner.0 as usize].args;
+            if info.from_args.is_none()
+                && self.ast.templates.partials_of(self.ast.first(info.template)).is_empty()
+                && self.initializer_is_own_type_trait(info.template, args, source, concrete)
+            {
+                return;
+            }
+        }
+        self.key_scopes.scopes[owner.0 as usize].events.push(ScopeEvent::ConstexprLookup(e));
+    }
+
+    fn written_var_initializer(&self, var: DeclId) -> Option<ExprId> {
+        self.ast
+            .redecls_of(var)
+            .find_map(|d| self.ast.decls.var(d)?.init.map(|e| self.ignore_paren_full_imp_casts(e)))
+    }
+
+    /// Follow direct forwarding expressions only as far as they establish
+    /// a link to an existing Satisfaction identity. More general evaluation
+    /// can need lookup outside both keys.
+    fn initializer_concept_account(
+        &self,
+        mut source: ExprId,
+        mut concrete: ExprId,
+    ) -> Option<SubstDelegation> {
+        let mut seen = FxHashSet::default();
+        loop {
+            if self.ast.exprs.get(source).kind() == ExprKind::ConceptSpecializationExpr {
+                return self.direct_initializer_concept_account(source, concrete);
+            }
+            let var = self.forwarded_initializer_var(source, concrete)?;
+            if !seen.insert(self.ast.first(var)) {
+                return None;
+            }
+            let pattern = self.var_pattern_def(var).or_else(|| self.ast.instantiated_from(var))?;
+            source = self.written_var_initializer(pattern)?;
+            concrete = self.written_var_initializer(var)?;
+        }
+    }
+
+    /// A forwarded id names a variable template by its definition-time
+    /// binding, or a static member of a directly named class template's
+    /// own specialization. Prove the forwarding template-id has no
+    /// dependent selection or argument conversion outside the linked key.
+    fn forwarded_initializer_var(&self, source: ExprId, concrete: ExprId) -> Option<DeclId> {
+        let ast = &self.ast;
+        if ast.exprs.get(concrete).kind() != ExprKind::DeclRefExpr {
+            return None;
+        }
+        let var = ast.exprs.decl(concrete);
+        if self.kind_of(var) != DeclKind::Var {
+            return None;
+        }
+        let written = ast.exprs.get(source);
+        let (info, args) = match written.kind() {
+            ExprKind::UnresolvedLookupExpr
+                if written.aux() == 0
+                    && !ast.templates.expr_nns.get(source).is_some_and(|&q| {
+                        ast.types.nns_flags(q).intersects(TypeFlags::DEPENDENT_INSTANTIATION)
+                    }) =>
+            {
+                let (_, info) = ast.spec_info(var)?;
+                let mut candidates = ast.lists.iter::<DeclId>(ListId::new(written.b()));
+                if ast.first(ast.strip_shadow(candidates.next()?)) != ast.first(info.template)
+                    || candidates
+                        .any(|d| ast.first(ast.strip_shadow(d)) != ast.first(info.template))
+                {
+                    return None;
+                }
+                (info, *ast.templates.expr_targs.get(source)?)
+            }
+            ExprKind::DependentScopeDeclRefExpr => {
+                let nns = NnsId::from_raw(written.a())?;
+                let Nns::Type { ty, prefix, .. } = ast.types.nns_view(nns) else { return None };
+                if prefix.is_some_and(|q| {
+                    ast.types.nns_flags(q).intersects(TypeFlags::DEPENDENT_INSTANTIATION)
+                }) || ast.templates.expr_targs.get(source).is_some()
+                {
+                    return None;
+                }
+                let TypeView::TemplateSpecialization { name, args, alias: false, .. } =
+                    ast.types.view(ty.ty())
+                else {
+                    return None;
+                };
+                let (_, info) = ast.spec_info(ast.first(ast.decls.get(var).ctx()?))?;
+                if ast.types.template_decl(name).map(|d| ast.first(d))
+                    != Some(ast.first(info.template))
+                {
+                    return None;
+                }
+                (info, args)
+            }
+            _ => return None,
+        };
+        let template = ast.first(info.template);
+        let t = ast.template_info(template)?;
+        let params = ast.templates.param_list(t.params).params;
+        if info.kind == SpecKind::ExplicitSpecialization
+            || info.from_args.is_some()
+            || !ast.templates.partials_of(template).is_empty()
+            || t.constraint.is_some()
+            || ast
+                .lists
+                .iter::<DeclId>(params)
+                .any(|p| ast.template_parm(p).is_some_and(|p| p.constraint.is_some()))
+            || !self.initializer_has_plain_type_args(params, args)
+        {
+            return None;
+        }
+        Some(var)
+    }
+
+    /// These traits inspect type identity or category without completing a
+    /// class or resolving a call. Each operand is a bare type parameter
+    /// of the initializer's template and its concrete type is a key argument.
+    fn initializer_is_own_type_trait(
+        &self,
+        template: DeclId,
+        key_args: ArgListId,
+        source: ExprId,
+        concrete: ExprId,
+    ) -> bool {
+        let ast = &self.ast;
+        let ex = &ast.exprs;
+        if ex.get(source).kind() != ExprKind::TypeTraitExpr
+            || ex.get(concrete).kind() != ExprKind::TypeTraitExpr
+            || !matches!(
+                ex.type_trait(source),
+                TypeTrait::IsSame
+                    | TypeTrait::IsVoid
+                    | TypeTrait::IsNullptr
+                    | TypeTrait::IsIntegral
+                    | TypeTrait::IsFloatingPoint
+                    | TypeTrait::IsArithmetic
+                    | TypeTrait::IsArray
+                    | TypeTrait::IsBoundedArray
+                    | TypeTrait::IsUnboundedArray
+                    | TypeTrait::IsPointer
+                    | TypeTrait::IsLvalueReference
+                    | TypeTrait::IsRvalueReference
+                    | TypeTrait::IsReference
+                    | TypeTrait::IsMemberPointer
+                    | TypeTrait::IsMemberFunctionPointer
+                    | TypeTrait::IsMemberObjectPointer
+                    | TypeTrait::IsEnum
+                    | TypeTrait::IsUnion
+                    | TypeTrait::IsClass
+                    | TypeTrait::IsFunction
+                    | TypeTrait::IsFundamental
+                    | TypeTrait::IsCompound
+                    | TypeTrait::IsObject
+                    | TypeTrait::IsScalar
+                    | TypeTrait::IsConst
+                    | TypeTrait::IsVolatile
+                    | TypeTrait::IsSigned
+                    | TypeTrait::IsUnsigned
+            )
+            || ex.type_trait(source) != ex.type_trait(concrete)
+        {
+            return false;
+        }
+        let Some(info) = ast.template_info(template) else { return false };
+        let params = ast.templates.param_list(info.params).params;
+        ast.lists.iter::<QualType>(ex.type_trait_args(source)).all(|q| {
+            q.quals_bits() == 0
+                && matches!(ast.types.view(q.ty()), TypeView::TemplateTypeParm(d)
+                    if !self.is_pack_decl(d) && ast.lists.iter::<DeclId>(params).any(|p| p == d))
+        }) && ast.lists.iter::<QualType>(ex.type_trait_args(concrete)).all(|q| {
+            let q = ast.types.canonical(q);
+            ast.types
+                .args(key_args)
+                .iter()
+                .any(|a| matches!(a.view(), ArgView::Type(t) if ast.types.canonical(t) == q))
+        })
+    }
+
+    /// A full list of ordinary type parameters has the same canonical
+    /// arguments as the concrete concept-id. Other argument conversions
+    /// or lookups may have happened outside either Satisfaction key.
+    fn direct_initializer_concept_account(
+        &self,
+        source: ExprId,
+        concrete: ExprId,
+    ) -> Option<SubstDelegation> {
+        let expr = self.ast.exprs.get(concrete);
+        if expr.kind() != ExprKind::ConceptSpecializationExpr {
+            return None;
+        }
+        let target = self.ast.first(DeclId::from_raw(expr.a())?);
+        if self.kind_of(target) != DeclKind::Concept
+            || DeclId::from_raw(self.ast.exprs.get(source).a()).map(|d| self.ast.first(d))
+                != Some(target)
+        {
+            return None;
+        }
+        let source_args = self.ast.exprs.concept_spec_args(source)?;
+        let args = self.ast.exprs.concept_spec_args(concrete)?;
+        let params = self.ast.templates.param_list(self.ast.template_info(target)?.params).params;
+        let types = &self.ast.types;
+        if types.args(args).len() != self.ast.lists.len(params)
+            || types.arg_list_flags(args).intersects(TypeFlags::DEPENDENT_INSTANTIATION)
+            || !self.initializer_has_plain_type_args(params, source_args)
+        {
+            return None;
+        }
+        Some(SubstDelegation {
+            kind: SubstKind::Satisfaction,
+            template: target,
+            args: types.canonical_args(args),
+            extra: 0,
+        })
+    }
+
+    fn initializer_has_plain_type_args(&self, params: ListId, args: ArgListId) -> bool {
+        let types = &self.ast.types;
+        types.args(args).len() == self.ast.lists.len(params)
+            && self.ast.lists.iter::<DeclId>(params).zip(types.args(args)).all(|(p, a)| {
+                self.kind_of(p) == DeclKind::TemplateTypeParm
+                    && !self.is_pack_decl(p)
+                    && matches!(a.view(), ArgView::Type(t) if
+                        !self.is_instantiation_dependent_type(t)
+                            || matches!(types.view(t.ty()),
+                                TypeView::TemplateTypeParm(_) | TypeView::CanonTemplateTypeParm { pack: false, .. }))
+            })
+    }
+
+    fn has_dependent_constexpr_definition(&self, function: DeclId) -> bool {
+        let Some(f) = self.ast.decls.function(function) else { return false };
+        if f.spec.constexpr_kind() == ConstexprKind::None {
+            return false;
+        }
+        let mut pattern = self.ast.function_pattern(function);
+        // A lambda's rebuilt call operator uses the written pattern link.
+        while let Some(&outer) = self.written_tl_patterns.get(&pattern) {
+            pattern = outer;
+        }
+        let definition = self.ast.definition(function).unwrap_or(function);
+        if self.kind_of(function) == DeclKind::CXXConstructor
+            && self.ctor_init_may_need_dependent_lookup(definition)
+        {
+            return true;
+        }
+        if self.ast.first(pattern) == self.ast.first(function) {
+            return false;
+        }
+        let pattern = self.ast.definition(pattern).unwrap_or(pattern);
+        self.ctor_pattern_has_dependent_init(pattern)
+            || self.ast.decls.function(pattern).and_then(|f| f.body).map_or_else(
+                || self.ast.decls.function(definition).is_some_and(|f| f.body.is_some()),
+                |body| self.body_may_need_dependent_lookup(body),
+            )
+    }
+
+    /// Follows initializer expressions through constexpr constructions.
+    /// The selected constructor can contribute lookup from its written
+    /// pattern or reach another dependent default member initializer.
+    fn ctor_init_may_need_dependent_lookup(&self, definition: DeclId) -> bool {
+        let ast = &self.ast;
+        let mut pending = vec![definition];
+        let mut seen = FxHashSet::default();
+        let mut exprs = Vec::new();
+        while let Some(ctor) = pending.pop() {
+            if !seen.insert(ctor) {
+                continue;
+            }
+            if ctor != definition && self.ctor_pattern_may_need_dependent_lookup(ctor) {
+                return true;
+            }
+            for init in ast.ctor_inits(ctor) {
+                exprs.push(init.init);
+                while let Some(e) = exprs.pop() {
+                    match ast.exprs.get(e).kind() {
+                        ExprKind::CXXDefaultInitExpr => {
+                            if self.has_dependent_default_member_init(e) {
+                                return true;
+                            }
+                            continue;
+                        }
+                        ExprKind::RequiresExpr
+                        | ExprKind::CXXNoexceptExpr
+                        | ExprKind::UnaryExprOrTypeTraitExpr
+                        | ExprKind::ExpressionTraitExpr => continue,
+                        ExprKind::CXXConstructExpr
+                        | ExprKind::CXXTemporaryObjectExpr
+                        | ExprKind::CXXInheritedCtorInitExpr => {
+                            let child = ast.exprs.constructor(e);
+                            if ast
+                                .decls
+                                .function(child)
+                                .is_some_and(|f| f.spec.constexpr_kind() != ConstexprKind::None)
+                            {
+                                pending.push(ast.definition(child).unwrap_or(child));
+                            }
+                        }
+                        _ => {}
+                    }
+                    ast.exprs.children_into(e, &ast.lists, &mut exprs);
+                }
+            }
+        }
+        false
+    }
+
+    fn ctor_pattern_may_need_dependent_lookup(&self, ctor: DeclId) -> bool {
+        let pattern = self.ast.function_pattern(ctor);
+        if self.ast.first(pattern) == self.ast.first(ctor) {
+            return false;
+        }
+        let pattern = self.ast.definition(pattern).unwrap_or(pattern);
+        self.ctor_pattern_has_dependent_init(pattern)
+            || self
+                .ast
+                .decls
+                .function(pattern)
+                .and_then(|f| f.body)
+                .is_some_and(|body| self.body_may_need_dependent_lookup(body))
+    }
+
+    fn ctor_pattern_has_dependent_init(&self, pattern: DeclId) -> bool {
+        let Some(inits) = self.ast.pattern_mem_inits(pattern) else { return false };
+        inits.failed
+            || inits.inits.iter().any(|init| {
+                let dependent_target = match init.id {
+                    PatternMemInitId::Type { ty, .. } => self.ast.types.is_dependent(ty),
+                    _ => false,
+                };
+                let args = match &init.init {
+                    PatternMemInitArgs::Paren { args, .. } => args,
+                    PatternMemInitArgs::List(e) => std::slice::from_ref(e),
+                };
+                init.pack_expansion
+                    || dependent_target
+                    || args.iter().any(|&e| self.initializer_may_need_dependent_lookup(e))
+            })
+    }
+
+    fn has_dependent_default_member_init(&self, e: ExprId) -> bool {
+        let mut field = self.ast.exprs.default_init_field(e);
+        while let Some(pattern) = self.ast.instantiated_from(field).filter(|&p| p != field) {
+            if self
+                .ast
+                .decls
+                .field(pattern)
+                .and_then(|f| f.init)
+                .is_some_and(|init| self.initializer_may_need_dependent_lookup(init))
+            {
+                return true;
+            }
+            field = pattern;
+        }
+        false
+    }
+
+    /// The inherited declaration is known now, but its selection can
+    /// depend on a base-specifier substituted outside the constraint.
+    fn lookup_may_need_dependent_base(&self, mut class: DeclId, entity: DeclId) -> bool {
+        let Some(owner) = self.decl_class_owner(entity) else { return false };
+        if self.ast.first(class) == self.ast.first(owner) {
+            return false;
+        }
+        loop {
+            if self.has_dependent_bases(class) {
+                return true;
+            }
+            let Some(pattern) = self.ast.instantiated_from(class).filter(|&p| p != class) else {
+                return false;
+            };
+            class = pattern;
+        }
+    }
+
+    /// A resolved variable or enumerator can supply a value from another
+    /// substitution. Inspect the source initializer because its dependence
+    /// may be gone from the instantiated expression.
+    fn has_dependent_initializer(&self, mut entity: DeclId) -> bool {
+        let decls = &self.ast.decls;
+        if decls.var(entity).is_none() && decls.enumerator(entity).is_none() {
+            return false;
+        }
+        while let Some(pattern) = self.ast.instantiated_from(entity).filter(|&p| p != entity) {
             if self.ast.redecls_of(pattern).any(|d| {
-                self.ast
-                    .decls
+                decls
                     .var(d)
                     .and_then(|v| v.init)
                     .is_some_and(|init| self.expr_is_value_dependent(init))
+                    || self.has_dependent_enumerator_value(d)
             }) {
                 return true;
             }
-            var = pattern;
+            entity = pattern;
         }
         false
+    }
+
+    /// An implicit enumerator counts up from the last explicit initializer.
+    fn has_dependent_enumerator_value(&self, d: DeclId) -> bool {
+        let decls = &self.ast.decls;
+        let Some(enumerator) = decls.enumerator(d) else { return false };
+        let previous = || {
+            decls
+                .members(decls.get(d).ctx()?)
+                .take_while(|&member| member != d)
+                .filter_map(|member| decls.enumerator(member)?.init)
+                .last()
+        };
+        enumerator.init.or_else(previous).is_some_and(|e| self.expr_is_value_dependent(e))
     }
 
     /// Computes `(unaccounted, foreign, not_reached, reach_short)` at close of
@@ -616,7 +1253,7 @@ impl Sema<'_, '_> {
                         reach_short_flag[i] = true;
                     }
                 }
-                ScopeEvent::Defer(_) => {}
+                ScopeEvent::Defer(_) | ScopeEvent::ConstexprLookup(_) => {}
             }
         }
         let ob = {
@@ -662,6 +1299,90 @@ impl Sema<'_, '_> {
         let unaccounted =
             u16::try_from(total).unwrap_or(SUBST_UNACCOUNTED_MAX).min(SUBST_UNACCOUNTED_MAX);
         (unaccounted, foreign, nr_out, rs_out)
+    }
+
+    /// Copies the dependent lookups already performed when the
+    /// enclosing class instantiated a member alias template's type-id.
+    /// An ordinary row for the exact enclosing specialization supplies
+    /// the target and naming class even when the alias no longer sees
+    /// the original dependent type.
+    pub(crate) fn replay_member_alias_type_rows(
+        &mut self,
+        id: KeyScopeId,
+        context_pairs: &[(DeclId, DeclId)],
+    ) {
+        if context_pairs.is_empty() || !self.key_scope_records(id) {
+            return;
+        }
+        let scope = &self.key_scopes.scopes[id.0 as usize];
+        let Some(region) = self.written_key_pattern_region(scope.region_decl) else { return };
+        let refs = &self.ast.written_refs;
+        let covered: FxHashSet<_> = scope
+            .rows
+            .iter()
+            .filter(|row| row.flags & SUBST_EXPANDED == 0 && is_qualifying_subst_row(row))
+            .map(|row| row.entry)
+            .chain(scope.events.iter().filter_map(|event| match *event {
+                ScopeEvent::NotReached(entry) => Some(entry),
+                _ => None,
+            }))
+            .collect();
+        let mut entries: Vec<_> = refs
+            .subst_region_for(region, SubstKind::Alias)
+            .filter_map(|(entry, part, _)| {
+                (part == RegionPart::AliasType && !covered.contains(&entry)).then_some(entry)
+            })
+            .collect();
+        if entries.is_empty() {
+            return;
+        }
+        entries.sort_unstable();
+        entries.dedup();
+        // An uncovered dependent type-member lookup needs a binding or a
+        // miss. Other occurrences, such as an operator on an alias's own
+        // parameter, may be reached only during the alias substitution.
+        let mut needs_route: FxHashSet<_> = entries
+            .iter()
+            .copied()
+            .filter(|&entry| {
+                refs.get(entry).dependent_lookup_kind() == Some(DependentLookupKind::TypeMember)
+            })
+            .collect();
+        let enclosing: Vec<_> =
+            context_pairs.iter().flat_map(|&(_, class)| self.ast.redecls_of(class)).collect();
+        let mut outer = Vec::new();
+        for &entry in &entries {
+            for &class in &enclosing {
+                outer.extend(
+                    self.ast
+                        .written_refs
+                        .specs_at(entry, class)
+                        .filter(|(_, row)| row.entity.is_some() || row.flags & SPEC_BUILTIN != 0)
+                        .map(|(id, row)| (id, SubstRef::of_spec(row))),
+                );
+            }
+        }
+        outer.sort_unstable_by_key(|&(id, _)| id);
+        let mut routed = FxHashSet::default();
+        for (_, mut row) in outer {
+            needs_route.insert(row.entry);
+            if row.routes.is_none()
+                && let Some(class) = row.naming_class
+            {
+                let role = self.ast.written_refs.get(row.entry).role;
+                row.routes = self.specifier_member_routes(class, role, row.entity, row.found, None);
+            }
+            let scope = self.key_scope_ref(id, row.entry, None);
+            if self.key_scope_push(scope, row).is_some()
+                && (row.flags & SPEC_BUILTIN != 0
+                    || self.ast.written_refs.subst_routes_complete(&row))
+            {
+                routed.insert(row.entry);
+            }
+        }
+        let scope = &mut self.key_scopes.scopes[id.0 as usize];
+        let misses = u16::try_from(needs_route.difference(&routed).count()).unwrap_or(u16::MAX);
+        scope.misses = scope.misses.saturating_add(misses);
     }
 
     /// Captures explicit `(entry, enclosing_spec)` outer-bound records for
@@ -893,7 +1614,7 @@ impl Sema<'_, '_> {
         let ast = &self.ast;
         let uncovered = params.iter().any(|&param| {
             let decl = ast.decls.get(param);
-            decl.kind() == kiln_ast::decl::DeclKind::NonTypeTemplateParm
+            decl.kind() == DeclKind::NonTypeTemplateParm
                 && decl.ty().is_some_and(|ty| self.is_instantiation_dependent_type(ty))
                 && ast
                     .written_refs
@@ -1041,7 +1762,9 @@ impl Sema<'_, '_> {
         }
         let touched_entry = |ev: ScopeEvent| match ev {
             ScopeEvent::Credit(w) | ScopeEvent::NotReached(w) | ScopeEvent::Defer(w) => Some(w),
-            ScopeEvent::Reach(_) | ScopeEvent::ReachShort(_) => None,
+            ScopeEvent::Reach(_) | ScopeEvent::ReachShort(_) | ScopeEvent::ConstexprLookup(_) => {
+                None
+            }
         };
         let mut all_entries: Vec<WrittenRefId> =
             s.events[first..last].iter().copied().filter_map(touched_entry).collect();
@@ -1147,7 +1870,7 @@ impl Sema<'_, '_> {
                 | FrameKind::RequirementInstantiation
                 | FrameKind::PartialOrderingTtp => {}
                 k if k.is_constraint_substitution()
-                    && self.kind_of(f.entity) == kiln_ast::decl::DeclKind::RequiresExprBody => {}
+                    && self.kind_of(f.entity) == DeclKind::RequiresExprBody => {}
                 _ => return false,
             }
         }
@@ -1169,7 +1892,7 @@ impl Sema<'_, '_> {
             }
             if f.kind == FrameKind::RequirementInstantiation
                 || (f.kind.is_constraint_substitution()
-                    && self.kind_of(f.entity) == kiln_ast::decl::DeclKind::RequiresExprBody)
+                    && self.kind_of(f.entity) == DeclKind::RequiresExprBody)
             {
                 return true;
             }
@@ -1277,7 +2000,7 @@ impl Sema<'_, '_> {
                         | FrameKind::BuildingDeductionGuides
                         | FrameKind::PartialOrderingTtp => true,
                         FrameKind::ConstraintSubstitution => {
-                            self.kind_of(f.entity) == kiln_ast::decl::DeclKind::RequiresExprBody
+                            self.kind_of(f.entity) == DeclKind::RequiresExprBody
                         }
                         _ => false,
                     }
@@ -1366,7 +2089,7 @@ impl Sema<'_, '_> {
                 FrameKind::DefaultTemplateArg | FrameKind::DefaultArgChecking
                     if Some(f.entity) == nttp_param && f.sfinae != Some(true) => {}
                 k if k.is_constraint_substitution()
-                    && self.kind_of(f.entity) == kiln_ast::decl::DeclKind::RequiresExprBody => {}
+                    && self.kind_of(f.entity) == DeclKind::RequiresExprBody => {}
                 k if k.is_constraint_substitution() && sat_of.is_none() => sat_of = Some(f.entity),
                 _ => return None,
             }

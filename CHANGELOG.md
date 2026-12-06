@@ -8,6 +8,13 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Fixed (WP-4646)
+
+- Use the partial specialization's argument range to select the same
+  instantiation locations in every written-reference recording mode.
+  Older C++ PCH snapshots replay and older native BMI images require
+  replay to recover this source evidence.
+
 ### Added (WP-4645)
 
 - Check a namespace definition's qualifier in place when selected
@@ -30,6 +37,31 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   a qualifier that denotes a dependent type. The written-reference dump
   prints `dep-lookup=type-member` before any instantiation, and PCH
   snapshots and module declaration images preserve the classification.
+
+### Fixed (WP-4636)
+
+- Include dependent value lookups in accepted partial matches and defaults.
+  Carry misses from accepted matches and deduction defaults into the
+  caller's completeness account, including when a function default reads
+  a type or value from an accepted partial and when that partial is a
+  member template.
+
+### Fixed (WP-4629)
+
+- Link a constraint that reads a variable template to the Satisfaction
+  account of its direct or forwarded concept initializer. Count a miss
+  for a value-dependent initializer whose lookup cannot be accounted for.
+
+### Fixed (WP-4647)
+
+- Count constraint completeness misses when a constexpr construction reaches
+  dependent lookups through member or base-class initialization.
+
+### Fixed (WP-4635)
+
+- Count constraint completeness misses for dependent enumerator values,
+  constexpr bodies, constructor and default member initializers, and
+  inherited names selected through dependent bases.
 
 ### Fixed (WP-4618)
 

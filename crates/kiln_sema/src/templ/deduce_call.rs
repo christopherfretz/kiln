@@ -434,7 +434,9 @@ impl Sema<'_, '_> {
         let wmark = self.written_spec_mark();
         let written_lookup =
             self.begin_written_substitution_attempt(ft, self.deduction_caller_mark());
+        let default_attempt = self.begin_deduced_default_attempt();
         let r = self.deduce_spec_steps(ft, explicit, call, target, loc, &mut params);
+        self.end_deduced_default_attempt(default_attempt, r.is_ok());
         let lookup = self.end_written_substitution_attempt(written_lookup);
         if r.is_err() {
             self.record_rejected_substitution(lookup);
