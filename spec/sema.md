@@ -690,8 +690,9 @@ translation unit that fails costs about what it costs clang:
     scope positions); the using-directive collection and the NRVO update
     of a `return` (clang `Scope::updateNRVOCandidate`, which walks every
     scope out to the function scope) follow it always. The template
-    parameter scopes are listed too, for the [temp.local]/7 search below
-    a re-entered class scope (once per walk, not a scan per class scope).
+    parameter scopes are listed too, for the [temp.local]/7-8 searches
+    below a re-entered class or namespace scope (once per walk, not a
+    scan per class or namespace scope).
 - **Labels** of a function (`FnState::labels`, a `LabelTable`) are found
   by declaration and by name through hash maps, and a switch's case
   values (`SwitchState::value_locs`, `wide_index`) by value; the case
