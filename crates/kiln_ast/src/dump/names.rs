@@ -14,7 +14,7 @@ use crate::consts::{
 };
 use crate::decl::{DeclFlags, DeclKind, DefinitionBits, TagKind};
 use crate::expr::{CharKind, ExprFlags, ExprKind, GenericControl, ValueCategory};
-use crate::ids::{ConstValueId, DeclId, ExprId, ListId, QualType, RawId, TypeId};
+use crate::ids::{ConstValueId, DeclId, ExprId, LambdaId, ListId, QualType, RawId, TypeId};
 use crate::names::{DeclName, DeclNameView};
 use crate::strings::{StringEncoding, push_char_literal};
 use crate::types::{
@@ -88,6 +88,8 @@ pub struct AstNames<'a> {
     /// Positional template parameters and explicit pack boundaries in a
     /// substitution-key header, including names inside expressions.
     pub subst_key_args: bool,
+    /// The source and owner ordinals shared by substitution-key names.
+    pub subst_names: Option<&'a crate::diag_names::SubstKeyNames>,
     /// Recursion guard for a signature that contains one of its own types.
     pub subst_function_frame: Option<&'a SubstFunctionFrame<'a>>,
     /// The function-name span recorder (spec/ast.md §24.3): with one,
@@ -142,6 +144,7 @@ impl<'a> AstNames<'a> {
             local_scopes: false,
             key: false,
             subst_key_args: false,
+            subst_names: None,
             subst_function_frame: None,
             spans: None,
             plain_ast: false,
@@ -166,6 +169,7 @@ impl<'a> AstNames<'a> {
             local_scopes: false,
             key: false,
             subst_key_args: false,
+            subst_names: None,
             subst_function_frame: None,
             spans: None,
             plain_ast: false,
@@ -261,7 +265,7 @@ impl<'a> AstNames<'a> {
     /// The semantic component of a function or function template key.
     pub(crate) fn write_subst_function_decl(&self, d: DeclId, out: &mut String) {
         let names = Self { key: true, ..*self };
-        if let Some((origin, Some(owner))) = self.subst_friend_origin(d) {
+        if let Some((origin, owner)) = self.subst_friend_origin(d) {
             names.write_key_scope(Some(owner), 0, out);
             names.write_key_function(origin, out);
         } else {
@@ -270,11 +274,11 @@ impl<'a> AstNames<'a> {
         }
     }
 
-    /// Include the specializing scope of a local type or a friend in a
-    /// substitution key. An instantiated friend can belong to a namespace,
-    /// with the class supplying its enclosing arguments as its lexical owner.
+    /// Include the scope of a local type or a defining friend in a
+    /// substitution key. A defining friend can belong to a namespace,
+    /// with the class supplying its lexical scope and any enclosing arguments.
     pub(crate) fn write_subst_scoped_decl(&self, d: DeclId, out: &mut String) -> bool {
-        if let Some((origin, Some(owner))) = self.subst_friend_origin(d) {
+        if let Some((origin, owner)) = self.subst_friend_origin(d) {
             let names = AstNames { key: true, ..*self };
             names.write_key_scope(Some(owner), 0, out);
             if self.ast.decls.get(origin).kind().is_function() {
@@ -300,43 +304,25 @@ impl<'a> AstNames<'a> {
         false
     }
 
-    /// Find the friend declaration supplying its stable written origin.
-    /// A namespace redeclaration can precede or follow the instantiation.
-    /// Only the defining friend takes its scope from the instantiating class.
-    #[expect(clippy::disallowed_methods, reason = "position: substitution key output")]
-    pub(crate) fn subst_friend_origin(&self, d: DeclId) -> Option<(DeclId, Option<DeclId>)> {
+    /// Find the friend definition and its lexical class. The definition
+    /// supplies the class even when a namespace redeclaration precedes it.
+    pub(crate) fn subst_friend_origin(&self, d: DeclId) -> Option<(DeclId, DeclId)> {
         let ast = self.ast;
         let n = ast.decls.get(d);
         if !matches!(n.kind(), DeclKind::Function | DeclKind::FunctionTemplate) {
             return None;
         }
-        let friends = ast.redecls_of(d).filter_map(|r| {
+        let definition = |r| {
             let owner = ast.decls.lexical_ctx(r)?;
-            (ast.decls.get(r).ctx() != Some(owner) && ast.decls.record(owner).is_some())
-                .then_some((r, owner))
-        });
-        let mut declaration = None;
-        for (r, owner) in friends {
+            if ast.decls.get(r).ctx() == Some(owner) || ast.decls.record(owner).is_none() {
+                return None;
+            }
             let pattern = ast.template_info(r).and_then(|t| t.pattern).unwrap_or(r);
             let is_definition = |f| ast.decls.get(f).misc().is_definition();
-            if is_definition(pattern) || ast.instantiated_from(pattern).is_some_and(is_definition) {
-                let specialized =
-                    ast.spec_info(owner).is_some() || ast.instantiated_from(owner).is_some();
-                return Some((r, specialized.then_some(owner)));
-            }
-            // Several classes may befriend the same namespace function. The
-            // written positions give those declarations an order independent
-            // of which class the unit instantiated first.
-            let loc = ast.decls.get(r).loc();
-            let position = self.sources.and_then(|sm| {
-                let p = sm.line_col(loc)?;
-                Some((sm.file_name(p.file), p.line, p.col))
-            });
-            if declaration.as_ref().is_none_or(|&(_, p)| position < p) {
-                declaration = Some((r, position));
-            }
-        }
-        declaration.map(|(r, _)| (r, None))
+            (is_definition(pattern) || ast.instantiated_from(pattern).is_some_and(is_definition))
+                .then_some((r, owner))
+        };
+        definition(d).or_else(|| ast.redecls_of(d).find_map(definition))
     }
 
     /// A resolved reference in an argument names the declaration, even
@@ -382,9 +368,14 @@ impl<'a> AstNames<'a> {
             }
             if self.ast.decls.get(d).kind() == DeclKind::Function {
                 let pattern = self.ast.spec_info(d).map_or(d, |(_, info)| info.template);
-                if let Some((_, Some(owner))) = self.subst_friend_origin(pattern) {
+                if let Some((_, owner)) = self.subst_friend_origin(pattern) {
                     return Some(owner);
                 }
+            }
+            if self.ast.template_parm(d).is_some()
+                && let Some(owner) = self.subst_template_parameter_owner(d)
+            {
+                return Some(owner);
             }
         }
         self.ast.decls.get(d).ctx()
@@ -407,7 +398,11 @@ impl<'a> AstNames<'a> {
                 return;
             }
             if let Some(td) = self.ast.decls.typedef_for_anon(d) {
-                self.write_name(td, out);
+                if self.subst_key_args {
+                    self.write_subst_tag_owner(td, out);
+                } else {
+                    self.write_name(td, out);
+                }
             } else if kind == DeclKind::Namespace {
                 out.push_str("(anonymous namespace)");
             } else if tag {
@@ -500,10 +495,11 @@ impl<'a> AstNames<'a> {
         if kind == DeclKind::TranslationUnit {
             return;
         }
-        self.write_key_scope(self.key_context(c), depth + 1, out);
+        let parent = self.key_context(c);
+        self.write_key_scope(parent, depth + 1, out);
         match kind {
             DeclKind::Enum if self.ast.is_transparent(c) => {}
-            k if k.is_function() => {
+            k if k.is_function() || (self.subst_key_args && k == DeclKind::FunctionTemplate) => {
                 self.write_key_function(c, out);
                 out.push_str("::");
             }
@@ -530,7 +526,9 @@ impl<'a> AstNames<'a> {
             }
             DeclKind::ParmVar if self.subst_key_args => {
                 self.write_key_param_position(c, out);
-                self.write_key_decl_position(c, out);
+                if !n.ctx().is_some_and(|p| self.ast.decls.get(p).kind().is_function()) {
+                    self.write_key_decl_position(c, out);
+                }
                 out.push_str("::");
             }
             DeclKind::TemplateTypeParm
@@ -539,11 +537,36 @@ impl<'a> AstNames<'a> {
                 if self.subst_key_args =>
             {
                 self.write_name(c, out);
-                self.write_key_decl_position(c, out);
+                if parent == n.ctx() {
+                    self.write_key_decl_position(c, out);
+                }
+                out.push_str("::");
+            }
+            DeclKind::ClassTemplate
+            | DeclKind::TypeAliasTemplate
+            | DeclKind::VarTemplate
+            | DeclKind::Concept
+                if self.subst_key_args =>
+            {
+                self.write_key_component(c, out);
                 out.push_str("::");
             }
             _ => {}
         }
+    }
+
+    /// A template parameter's declaration context is the scope where its
+    /// head was parsed. The template supplies its distinct owning scope.
+    fn subst_template_parameter_owner(&self, parm: DeclId) -> Option<DeclId> {
+        let ast = self.ast;
+        (0..)
+            .map_while(|i| ast.templates.info(i))
+            .find(|t| {
+                ast.lists
+                    .iter::<DeclId>(ast.templates.param_list(t.params).params)
+                    .any(|p| p == parm)
+            })
+            .map(|t| t.decl)
     }
 
     fn write_key_function_head(&self, c: DeclId, out: &mut String) {
@@ -1285,18 +1308,16 @@ impl<'a> AstNames<'a> {
             out.push_str("unnamed enum");
         }
         if self.subst_key_args {
-            if let Some(sm) = self.sources {
-                self.write_key_location(sm.expansion_loc(n.loc()), " at ", out);
-            }
-            self.write_key_macro_path(n.loc(), out);
-            if let Some(lambda) = self.ast.closure_lambda(d) {
-                let number = self.ast.exprs.lambdas.get(lambda).mangling.number;
-                if number > 0 {
-                    let _ = write!(out, " #{number}");
-                }
+            if let Some(number) = self.subst_closure_ordinal(d) {
+                let _ = write!(out, " #{number}");
             } else if let Some(owner) = self.subst_unnamed_tag_owner(d) {
                 out.push_str(" named by ");
-                self.write_key_component(owner, out);
+                self.write_subst_tag_owner(owner, out);
+            } else {
+                if let Some(sm) = self.sources {
+                    self.write_key_location(sm.expansion_loc(n.loc()), " at ", out);
+                }
+                self.write_key_macro_path(n.loc(), out);
             }
         } else if let Some(sm) = self.sources
             && let Some(p) = sm.presumed_line_col(n.loc())
@@ -1321,6 +1342,62 @@ impl<'a> AstNames<'a> {
             let _ = write!(out, " at {}:{}:{}", file, p.line, p.col);
         }
         out.push(')');
+    }
+
+    /// The closure's ordinal counts every lambda of its owner, including
+    /// ones with different call-operator signatures or no mangling number.
+    fn subst_closure_ordinal(&self, closure: DeclId) -> Option<u32> {
+        let ast = self.ast;
+        let lambda = ast.closure_lambda(closure)?;
+        let owner = ast.closure_owner(closure)?;
+        if matches!(
+            ast.decls.get(owner).kind(),
+            DeclKind::TranslationUnit
+                | DeclKind::Namespace
+                | DeclKind::LinkageSpec
+                | DeclKind::Export
+        ) {
+            return None;
+        }
+        if let Some(names) = self.subst_names {
+            return Some(names.lambda_ordinal(lambda));
+        }
+        let owner = ast.first(owner);
+        let previous = (1..lambda.index()).filter(|&i| {
+            let other = ast.exprs.lambdas.get(LambdaId::new(i)).closure;
+            ast.closure_owner(other).is_some_and(|o| ast.first(o) == owner)
+        });
+        Some(previous.count() as u32 + 1)
+    }
+
+    fn write_subst_tag_owner(&self, owner: DeclId, out: &mut String) {
+        let ast = self.ast;
+        let node = ast.decls.get(owner);
+        self.write_name(owner, out);
+        // The tag already supplied its enclosing scope. Distinct locals
+        // in different blocks can still have the same declarator name.
+        let enclosing = |d| {
+            let n = ast.decls.get(d);
+            let ctx = n.ctx()?;
+            if n.kind() == DeclKind::EnumConstant { ast.decls.get(ctx).ctx() } else { Some(ctx) }
+        };
+        let Some(function) = enclosing(owner).filter(|&c| ast.decls.get(c).kind().is_function())
+        else {
+            return;
+        };
+        let previous = (function.index() + 1..owner.index())
+            .map(DeclId::new)
+            .filter(|&d| {
+                let n = ast.decls.get(d);
+                n.kind() == node.kind()
+                    && n.name() == node.name()
+                    && enclosing(d) == Some(function)
+                    && ast.first(d) == d
+            })
+            .count();
+        if previous != 0 {
+            let _ = write!(out, "#{}", previous + 1);
+        }
     }
 
     /// An enum can take its first enumerator's name. Otherwise look for a
@@ -1362,13 +1439,11 @@ impl<'a> AstNames<'a> {
         (found.map(|d| ast.first(d)) == Some(ast.first(tag))).then_some(owner)
     }
 
-    #[expect(clippy::disallowed_methods, reason = "position: substitution key output")]
     fn write_key_location(&self, loc: Loc, prefix: &str, out: &mut String) {
-        if let Some(sm) = self.sources
-            && let Some(p) = sm.line_col(sm.spelling_loc(loc))
-        {
-            let file = sm.file_name(p.file);
-            let _ = write!(out, "{prefix}{file}:{}:{}", p.line, p.col);
+        if let Some(sm) = self.sources {
+            let main = self.subst_names.and_then(|names| names.main);
+            let (file, position) = crate::written_refs::dump_position(sm, main, loc);
+            let _ = write!(out, "{prefix}{file}{position}");
         }
     }
 
