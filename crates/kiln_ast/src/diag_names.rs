@@ -76,8 +76,39 @@ impl<'s> DiagNames<'s> {
         Self { key_arguments: true, ..self }
     }
 
-    pub(crate) fn key_decl_origin(&self, decl: DeclId) -> DeclId {
-        self.key_expression_names().subst_friend_origin(decl).map_or(decl, |(r, _)| r)
+    /// The written declaration anchoring a substitution header. A keyed
+    /// default identifies its written parameter even if first use found a
+    /// different redeclaration of the owning template.
+    #[expect(clippy::disallowed_methods, reason = "position: substitution key output")]
+    pub(crate) fn key_decl_origin(&self, decl: DeclId, parameter: Option<DeclId>) -> DeclId {
+        let ast = self.ast;
+        if let Some(parameter) = parameter {
+            let written = crate::written_refs::WrittenRefs::subst_written_decl(ast, decl);
+            return ast
+                .redecls_of(written)
+                .find(|&r| {
+                    ast.template_info(r).is_some_and(|t| {
+                        let head = ast.templates.param_list(t.params);
+                        ast.lists.iter::<DeclId>(head.params).any(|p| p == parameter)
+                    })
+                })
+                .unwrap_or(parameter);
+        }
+        if let Some((friend, Some(_))) = self.key_expression_names().subst_friend_origin(decl) {
+            return friend;
+        }
+        ast.redecls_of(decl)
+            .min_by_key(|&r| {
+                let pattern = ast.template_info(r).and_then(|t| t.pattern).unwrap_or(r);
+                let def = ast.decls.get(pattern).misc().is_definition();
+                let written = self.sources.and_then(|sm| {
+                    let loc = ast.decls.get(r).loc();
+                    let p = sm.line_col(sm.spelling_loc(loc))?;
+                    Some((sm.file_name(p.file), p.line, p.col))
+                });
+                (!def, written)
+            })
+            .unwrap_or(decl)
     }
 
     fn key_expression_names(&self) -> crate::dump::AstNames<'s> {
