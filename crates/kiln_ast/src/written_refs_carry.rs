@@ -19,6 +19,8 @@
 //! | `leads` | state: the leading `::` and `~` tokens (WP-2326), the closing `]`/`)` of an `operator` entry (WP-2820) and a friend specialization's `<` and `>` (WP-3008) |
 //! | `found_rows`, `found_sets`, `found_decls` | state: the found sets of the dependent entries (§18.12, WP-2472) |
 //! | `groups`, `group_decls` | state: the declarator groups that share an entry (§18.3.1, WP-3144) |
+//! | `proto_param_owners` | state: canonical text-owning declarations of function-prototype `ParmVar`s (§18.3.2, WP-4702) |
+//! | `pending_proto_params` | transient: parse-time unclaimed function-prototype `ParmVar`s inside non-owning lexical scopes; never carried (§18.3.2) |
 //! | `search.pool`, `search.rows`, `search.spec_rows` (as `search_pool`, `search_rows`, `spec_search_rows`) | state: the operator name searches (§18.13.10, WP-3849) |
 //! | `subst.on` (as `keys_on`), `subst.keys`, `subst.rows`, `subst.root_spans`, `subst.root_slots`, `subst.expanded_nodes` | state: the substitution keys, their rows and their roots (§18.14, WP-3540, WP-3541); `keys_on` records whether the producer recorded keys |
 //! | `marks.on`, `marks.rows`, `marks.spec_rows`, `marks.inst_decls` (as `marks_on`, `marks`, `spec_marks`, `inst_decls`) | state: the lookup-time marks (§18.17, WP-3918); `marks_on` records whether the producer recorded them |
@@ -123,6 +125,9 @@ pub struct WrittenRefsSection {
     /// Friend template-head written-reference ranges (`(head, start, len)`,
     /// sorted by `TemplateParamListId`; §23.4, WP-3782).
     friend_head_refs: Vec<(TemplateParamListId, u32, u32)>,
+    /// Canonical text-owning declarations for function-prototype `ParmVar`s,
+    /// strictly sorted by parameter `DeclId` (§18.3.2, WP-4702).
+    proto_param_owners: Vec<(DeclId, DeclId)>,
     /// The operator name search records (§18.13.10, WP-3849), by
     /// `OperSearchId` index.
     search_pool: Vec<OperSearch>,
@@ -234,6 +239,7 @@ impl WrittenRefs {
             },
             token_less: self.token_less_selections().copied().collect(),
             friend_head_refs: self.friend_head_refs.clone(),
+            proto_param_owners: self.proto_param_owners.clone(),
             search_pool: self.search.pool.clone(),
             search_rows: self.search.rows.clone(),
             spec_search_rows: self.search.spec_rows.clone(),
@@ -682,6 +688,7 @@ impl WrittenRefs {
             token_less_pattern,
             token_less_by_cause,
             friend_head_refs: s.friend_head_refs,
+            proto_param_owners: s.proto_param_owners,
             search,
             spec_misses: s.spec_misses,
             spec_miss_seen,
@@ -982,6 +989,7 @@ impl Ast {
             .and_then(|()| self.check_ref_udir_paths(&s))
             .and_then(|()| self.check_specifier_namespaces(&s))
             .and_then(|()| self.check_qual_path_decls(&s))
+            .and_then(|()| self.check_proto_param_owners(&s))
             .and_then(|()| self.check_subst_extras(&s))
             .and_then(|()| WrittenRefs::from_section(s, on));
         let finished = sub.finish();
@@ -1025,6 +1033,23 @@ impl Ast {
             .any(|d| d != self.tu && self.decls.get(d).kind() != DeclKind::Namespace)
         {
             return Err("a written-reference splice specifier target that is not a namespace");
+        }
+        Ok(())
+    }
+
+    /// Checks prototype parameter text-owner links after their IDs are range
+    /// checked: strictly sorted by parameter, every key a `ParmVar`, every
+    /// owner a real non-`ParmVar`, non-scope declaration (spec/ast.md §18.3.2,
+    /// WP-4702).
+    fn check_proto_param_owners(&self, s: &WrittenRefsSection) -> Result<(), &'static str> {
+        if !s.proto_param_owners.windows(2).all(|w| w[0].0 < w[1].0) {
+            return Err("prototype parameter owners out of order or duplicate");
+        }
+        if !s.proto_param_owners.iter().all(|&(param, owner)| {
+            self.decls.get(param).kind() == DeclKind::ParmVar
+                && WrittenRefs::is_valid_prototype_param_owner_kind(self.decls.get(owner).kind())
+        }) {
+            return Err("prototype parameter owner link with wrong declaration kind");
         }
         Ok(())
     }
@@ -1250,6 +1275,116 @@ mod tests {
         let mut bad = refs.section();
         bad.entries[keep.index()].role = RefRole::Type;
         assert!(WrittenRefs::from_section(bad, true).is_err());
+    }
+
+    #[test]
+    fn proto_param_owners_follow_rollback_and_validate() {
+        use crate::builder::AstBuilder;
+        use crate::decl::LinkageLang;
+        use crate::names::DeclName;
+        use crate::{DeclHead, QualType};
+
+        let make_ast = || {
+            let mut ast = new_ast();
+            let tu = ast.tu;
+            let ns = AstBuilder::new(&mut ast).namespace(
+                DeclHead::new(tu, DeclName::EMPTY, Loc::INVALID),
+                false,
+                None,
+            );
+            let linkage =
+                AstBuilder::new(&mut ast).linkage_spec(tu, LinkageLang::Cxx, Loc::INVALID);
+            let export = AstBuilder::new(&mut ast).export_decl(tu, Loc::INVALID);
+            let owner = AstBuilder::new(&mut ast).typedef(
+                DeclHead::new(ns, DeclName::EMPTY, Loc::INVALID),
+                DeclKind::TypeAlias,
+                QualType::ERROR,
+                None,
+            );
+            let p1 = AstBuilder::new(&mut ast).prototype_param(
+                ns,
+                DeclName::EMPTY,
+                Loc::INVALID,
+                QualType::ERROR,
+                0,
+                0,
+            );
+            let mark = ast.written_ref_mark();
+            let p2 = AstBuilder::new(&mut ast).prototype_param(
+                ns,
+                DeclName::EMPTY,
+                Loc::INVALID,
+                QualType::ERROR,
+                1,
+                0,
+            );
+            (ast, ns, linkage, export, owner, p1, p2, mark)
+        };
+
+        let (mut ast, ns, linkage, export, owner, p1, p2, mark) = make_ast();
+        let tu = ast.tu;
+        ast.written_refs.set_on(true);
+        // Pending prototype parameter inside a scope is never published until claimed.
+        ast.written_refs.note_prototype_param(p1, None);
+        assert_eq!(ast.written_refs.prototype_param_owner(p1), None);
+        assert_eq!(ast.written_refs.text_owner(p1), p1);
+        assert!(ast.written_refs.prototype_param_owners().is_empty());
+
+        ast.written_refs.claim_prototype_params(tu.index(), owner);
+        assert_eq!(ast.written_refs.prototype_param_owner(p1), Some(owner));
+        assert_eq!(ast.written_refs.text_owner(p1), owner);
+        assert_eq!(ast.written_refs.text_owner(owner), owner);
+
+        // Pending param after `mark` triggers `has_unclaimed`, stays unpublished,
+        // is not serialized, and is dropped by `truncate(mark)`.
+        ast.written_refs.note_prototype_param(p2, None);
+        assert_eq!(ast.written_refs.prototype_param_owner(p2), None);
+        assert!(ast.written_refs.has_unclaimed(mark));
+        assert_eq!(ast.written_refs.section().proto_param_owners, vec![(p1, owner)]);
+        ast.written_refs.truncate(mark);
+        assert!(!ast.written_refs.has_unclaimed(mark));
+        assert_eq!(ast.written_refs.prototype_param_owner(p1), Some(owner));
+        assert_eq!(ast.written_refs.prototype_param_owner(p2), None);
+
+        // Valid round-trip preserves prototype parameter owners.
+        let bytes = put(&ast);
+        let (mut back, ..) = make_ast();
+        back.get_written_refs(&mut Reader::new(&bytes), (true, false), 0)
+            .expect("valid proto_param_owners restore");
+        assert_eq!(back.written_refs.prototype_param_owner(p1), Some(owner));
+        assert_eq!(back.written_refs.prototype_param_owners(), &[(p1, owner)]);
+
+        let assert_rejected = |label: &str, rows: Vec<(DeclId, DeclId)>| {
+            let mut sec = ast.written_refs.section();
+            sec.proto_param_owners = rows;
+            let mut body = Writer::new();
+            body.put(&sec);
+            let mut out = Writer::new();
+            out.length(body.as_bytes().len());
+            out.bytes(body.as_bytes());
+            let (mut b, ..) = make_ast();
+            assert!(
+                b.get_written_refs(&mut Reader::new(&out.into_bytes()), (true, false), 0).is_err(),
+                "expected {label} to be rejected"
+            );
+        };
+
+        assert_rejected("duplicate keys", vec![(p1, owner), (p1, owner)]);
+        assert_rejected("unordered keys", vec![(p2, owner), (p1, owner)]);
+        assert_rejected("non-ParmVar key", vec![(owner, owner)]);
+        assert_rejected("ParmVar value", vec![(p1, p2)]);
+        for (label, bad_owner) in [
+            ("TranslationUnit owner", tu),
+            ("Namespace owner", ns),
+            ("LinkageSpec owner", linkage),
+            ("Export owner", export),
+        ] {
+            assert_rejected(label, vec![(p1, bad_owner)]);
+        }
+        assert_rejected(
+            "out-of-range DeclId",
+            vec![(p1, DeclId::new(ast.decls.len() as u32 + 99))],
+        );
     }
 
     /// spec/ast.md §18.9.4 "Misses" (WP-3919): the misses round trip in

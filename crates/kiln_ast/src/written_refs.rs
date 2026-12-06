@@ -1538,6 +1538,18 @@ pub struct WrittenRefs {
     /// §23.4, §18; WP-3782). Empty (0 bytes) when recording is off or no
     /// friend template-head was recorded.
     friend_head_refs: Vec<(TemplateParamListId, u32, u32)>,
+    /// Canonical text-owning declarations for function-prototype `ParmVar`s
+    /// (`(param, owner)`, strictly sorted by `param`; spec/ast.md §18.3.2,
+    /// WP-4702). Every key is a function-prototype `ParmVar` and every value
+    /// is a non-`ParmVar`, non-scope declaration whose source text holds the
+    /// prototype. Empty (0 bytes) when recording is off or no claimed
+    /// prototype parameter was recorded.
+    proto_param_owners: Vec<(DeclId, DeclId)>,
+    /// Unclaimed function-prototype `ParmVar`s recorded while inside a
+    /// non-owning lexical scope (`TranslationUnit`, `Namespace`,
+    /// `LinkageSpec`, `Export`), strictly sorted by `DeclId`. Parse-time
+    /// only; never published or carried until claimed by a real declaration.
+    pending_proto_params: Vec<DeclId>,
     /// The operator name searches of the `operator` rows (§18.13.10,
     /// WP-3849): interned records and the rows that have one. Empty when
     /// off.
@@ -2740,6 +2752,115 @@ impl WrittenRefs {
             self.declared.insert(id, declared);
             self.declared_max_owner = self.declared_max_owner.max(declared.index());
         }
+    }
+
+    /// Whether `kind` can be a canonical text owner of a function-prototype
+    /// `ParmVar` (spec/ast.md §18.3.2, WP-4702): a real declaration, never a
+    /// `ParmVar` and never a non-owning lexical scope (`TranslationUnit`,
+    /// `Namespace`, `LinkageSpec`, `Export`, `RequiresExprBody`).
+    #[inline]
+    pub const fn is_valid_prototype_param_owner_kind(kind: crate::decl::DeclKind) -> bool {
+        use crate::decl::DeclKind as K;
+        !matches!(
+            kind,
+            K::ParmVar
+                | K::TranslationUnit
+                | K::Namespace
+                | K::LinkageSpec
+                | K::Export
+                | K::RequiresExprBody
+        )
+    }
+
+    /// Inserts or updates `(param, owner)` in `proto_param_owners`, keeping
+    /// the table strictly sorted by `param`.
+    fn insert_prototype_param_owner(&mut self, param: DeclId, owner: DeclId) {
+        if self.proto_param_owners.last().is_none_or(|&(last, _)| last < param) {
+            self.proto_param_owners.push((param, owner));
+        } else {
+            match self.proto_param_owners.binary_search_by_key(&param, |&(p, _)| p) {
+                Ok(i) => self.proto_param_owners[i].1 = owner,
+                Err(i) => self.proto_param_owners.insert(i, (param, owner)),
+            }
+        }
+    }
+
+    /// Records a newly created function-prototype `ParmVar` (spec/ast.md
+    /// §18.3.2, WP-4702). When `owner` is `Some(d)`, `d` is an active
+    /// non-scope, non-`ParmVar` declaration; when `owner` is `None`, the
+    /// parameter is held pending until a real declaration claims it (and
+    /// never published if unclaimed). No-op when recording is off.
+    pub fn note_prototype_param(&mut self, param: DeclId, owner: Option<DeclId>) {
+        if !self.on {
+            return;
+        }
+        if let Some(owner) = owner {
+            if let Ok(i) = self.pending_proto_params.binary_search(&param) {
+                self.pending_proto_params.remove(i);
+            }
+            self.insert_prototype_param_owner(param, owner);
+        } else if self.pending_proto_params.last().is_none_or(|&last| last < param) {
+            self.pending_proto_params.push(param);
+        } else if let Err(i) = self.pending_proto_params.binary_search(&param) {
+            self.pending_proto_params.insert(i, param);
+        }
+    }
+
+    /// Non-`ParmVar`, non-scope declaration `owner`, whose text started when
+    /// the declaration count was `decls`, claims every function-prototype
+    /// `ParmVar` created after `decls` that is either pending or whose
+    /// current owner existed at or before `decls` (spec/ast.md §18.3.2,
+    /// WP-4702).
+    pub fn claim_prototype_params(&mut self, decls: u32, owner: DeclId) {
+        if !self.on {
+            return;
+        }
+        for &mut (param, ref mut cur) in self.proto_param_owners.iter_mut().rev() {
+            if param.index() <= decls {
+                break;
+            }
+            if cur.index() <= decls {
+                *cur = owner;
+            }
+        }
+        let split = self.pending_proto_params.partition_point(|&p| p.index() <= decls);
+        if split < self.pending_proto_params.len() {
+            let mut claimed = self.pending_proto_params.split_off(split);
+            for param in claimed.drain(..) {
+                self.insert_prototype_param_owner(param, owner);
+            }
+        }
+    }
+
+    /// The canonical text-owning declaration of a function-prototype
+    /// `ParmVar` `param` (spec/ast.md §18.3.2, WP-4702).
+    ///
+    /// A parameter of a function type that does not declare a function or
+    /// lambda (default template arguments, template parameter types, alias
+    /// targets, typedefs, callback fields, nested function-pointer
+    /// parameters, partial specialization patterns, etc.) claims the written
+    /// references inside its own parameter-declaration, while its AST `ctx`
+    /// remains the surrounding lexical scope. This link names the canonical
+    /// non-`ParmVar` declaration whose source text holds the prototype (for a
+    /// template, its templated pattern declaration, matching `enclosing`).
+    /// Returns `None` for non-prototype declarations (including real function
+    /// and lambda parameters, whose `ctx` is already their function) or when
+    /// recording is off.
+    pub fn prototype_param_owner(&self, param: DeclId) -> Option<DeclId> {
+        let at = self.proto_param_owners.binary_search_by_key(&param, |&(p, _)| p).ok()?;
+        Some(self.proto_param_owners[at].1)
+    }
+
+    /// All recorded `(prototype_param, text_owner)` links, sorted by `param`.
+    pub fn prototype_param_owners(&self) -> &[(DeclId, DeclId)] {
+        &self.proto_param_owners
+    }
+
+    /// The canonical text-owning declaration for `decl`: its
+    /// [`prototype_param_owner`](Self::prototype_param_owner) when `decl` is
+    /// a recorded function-prototype `ParmVar`, else `decl` itself.
+    pub fn text_owner(&self, decl: DeclId) -> DeclId {
+        self.prototype_param_owner(decl).unwrap_or(decl)
     }
 
     /// The entries in `range` with their ids, in recording order.
@@ -4654,6 +4775,14 @@ impl WrittenRefs {
                 self.declared.remove(&WrittenRefId::from_index(i));
             }
         }
+        if !self.proto_param_owners.is_empty() {
+            let k = self.proto_param_owners.partition_point(|&(p, _)| p.index() <= m.decls);
+            self.proto_param_owners.truncate(k);
+        }
+        if !self.pending_proto_params.is_empty() {
+            let k = self.pending_proto_params.partition_point(|&p| p.index() <= m.decls);
+            self.pending_proto_params.truncate(k);
+        }
         if n >= self.entries.len() {
             return;
         }
@@ -4862,6 +4991,13 @@ impl WrittenRefs {
                     && r.spec.is_none()
                     && r.holder.is_none_or(|e| e.index() <= m.decls)
             })
+            || self.pending_proto_params.last().is_some_and(|&p| p.index() > m.decls)
+            || self
+                .proto_param_owners
+                .iter()
+                .rev()
+                .take_while(|&&(p, _)| p.index() > m.decls)
+                .any(|&(_, o)| o.index() <= m.decls)
     }
 
     /// The memory row (`written_refs`), only when recording is on.
@@ -4885,6 +5021,8 @@ impl WrittenRefs {
         let grow = size_of::<DeclGroupRec>() as u64;
         let gdecl = size_of::<DeclId>() as u64;
         let fhr = size_of::<(TemplateParamListId, u32, u32)>() as u64;
+        let ppo = size_of::<(DeclId, DeclId)>() as u64;
+        let ppp = size_of::<DeclId>() as u64;
         Some(MemRow::new(
             "written_refs",
             self.entries.len() as u64,
@@ -4903,7 +5041,9 @@ impl WrittenRefs {
                 + search_live
                 + self.groups.len() as u64 * grow
                 + self.group_decls.len() as u64 * gdecl
-                + self.friend_head_refs.len() as u64 * fhr,
+                + self.friend_head_refs.len() as u64 * fhr
+                + self.proto_param_owners.len() as u64 * ppo
+                + self.pending_proto_params.len() as u64 * ppp,
             self.entries.capacity() as u64 * sz
                 + self.declared.capacity() as u64 * declared
                 + self.pending.capacity() as u64 * pend
@@ -4920,7 +5060,9 @@ impl WrittenRefs {
                 + search_reserved
                 + self.groups.capacity() as u64 * grow
                 + self.group_decls.capacity() as u64 * gdecl
-                + self.friend_head_refs.capacity() as u64 * fhr,
+                + self.friend_head_refs.capacity() as u64 * fhr
+                + self.proto_param_owners.capacity() as u64 * ppo
+                + self.pending_proto_params.capacity() as u64 * ppp,
         ))
     }
 

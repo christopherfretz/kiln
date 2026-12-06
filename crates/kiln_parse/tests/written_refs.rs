@@ -12441,3 +12441,529 @@ void shadows(detail::Box *bp, int *ip2) {
     let (_, int_alias) = only_at_line(46, RefRole::Type);
     assert!(int_alias.found.is_some_and(|f| ast.decls.get(f).kind() == DeclKind::UsingShadow));
 }
+
+/// WP-4702: every function-prototype `ParmVar` receives an explicit canonical
+/// non-`ParmVar` text-owning declaration via `WrittenRefs::prototype_param_owner`
+/// (and `text_owner`), covering all prototype shapes at both compat 19 and 22,
+/// and allocating nothing when `written_refs` is off.
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "covers all 12 prototype-parameter shapes at compat 19 & 22"
+)]
+fn prototype_param_text_owner_all_shapes() {
+    use kiln_ast::decl::DeclKind;
+    use kiln_ast::written_refs::{RefRole, RouteKind};
+    use kiln_lex::Std;
+
+    let src = r"
+namespace legacy {
+struct Num {};
+struct Tag {};
+struct Arg {};
+struct Ret {};
+constexpr int operator*(Num) { return 5; }
+template<class T> T value();
+
+// 1. Default template argument with dependent operator in nested prototype.
+template<class T, typename Pred = bool (*)(const decltype(*value<T>()) &)>
+bool has() { return true; }
+
+// 2. Function-template default template arg AND function-parameter default.
+template<class T, class Pred = bool (*)(const T &)>
+bool has_default(Pred = static_cast<bool (*)(const T &)>(nullptr)) { return true; }
+
+struct LateHost {
+  template<class T, class Pred = bool (*)(const T &)>
+  bool member_has(Pred = static_cast<bool (*)(const T &)>(nullptr));
+};
+
+// 3. Alias targets (non-template and alias template).
+using PlainAlias = bool (*)(const Num &);
+template<class T>
+using PredAlias = bool (*)(const decltype(*value<T>()) &);
+
+// 4. Template-parameter types (function template and class template).
+template<class T, bool (*P)(const decltype(*value<T>()) &)>
+void tmpl_param_fn() {}
+template<void (*P)(const Num &)>
+struct TmplParamStruct {};
+
+// 5. Callback field in a class template.
+template<class R, class... Params>
+struct FnRef {
+  R (*callback)(long, Params...);
+};
+
+// 6. Nested callback types inside function parameters (named, unnamed, block-scope).
+template<class T>
+void sort_named(T *, T *, int (*cmp)(const T *, const T *));
+template<class T>
+void sort_unnamed(T *, T *, int (*)(const T *, const T *));
+void outer_block() {
+  void local_sort(int (*cmp)(const Num *, const Num *));
+}
+
+// 7. Class-template partial-specialization patterns.
+template<class T>
+struct Traits;
+template<class R, class... A>
+struct Traits<R (*)(A...)> {};
+template<class T, class Sig>
+struct OpTraits;
+template<class T, class R>
+struct OpTraits<T, R (*)(const decltype(*value<T>()) &)> {};
+
+// 8. Doubly-nested prototypes (void (*(*)(Num))(Tag)) in alias & field.
+using DoubleAlias = void (*(*)(const Num &))(const Tag &);
+struct DoubleHost {
+  void (*(*double_field)(const Num &))(const Tag &);
+};
+
+// 9-12. Function type nested as a template argument: Fn<R(Arg&)>.
+template<class Sig>
+struct Fn {};
+struct Holder {
+  Fn<Ret(Arg &)> member_handler;
+  Fn<void(Fn<int(Arg &)>)> nested_member_handler;
+};
+Fn<Ret(Arg &)> ns_handler;
+Fn<void(Fn<int(Arg &)>)> nested_ns_handler;
+void param_handler_named(Fn<Ret(Arg &)> handler);
+void param_handler_unnamed(Fn<Ret(Arg &)>);
+void param_nested_handler(Fn<void(Fn<int(Arg &)>)> handler);
+
+// 13. Non-template class head attributes (alignas after class-key and GNU aligned before).
+struct alignas(sizeof(void (*)(Num))) AL {};
+struct __attribute__((aligned(sizeof(void (*)(Num))))) AL2 {};
+
+// 14. Explicit function instantiation (declares nothing -> prototype params unowned).
+template<class F>
+void hi(F) {}
+template void hi<void (*)(Tag)>(void (*)(Tag));
+struct ExplHost {
+  template<class F>
+  void member_hi(F) {}
+};
+template void ExplHost::member_hi<void (*)(Tag)>(void (*)(Tag));
+} // namespace legacy
+";
+
+    for clang_compat in [19, 22] {
+        // Flags-off check: zero prototype-owner entries and no written_refs mem_row.
+        {
+            let sm = SourceManager::new();
+            let file = sm.add_virtual("wp4702_off.cpp", src.to_owned()).expect("file");
+            let interner = Arc::new(Interner::new());
+            let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+            let opts = ParseOptions {
+                std: Std::Cxx20,
+                clang_compat,
+                written_refs: false,
+                ..ParseOptions::default()
+            };
+            let tu = parse_tu(
+                &sm,
+                &interner,
+                file,
+                &engine,
+                Target::for_arch(Arch::X86_64),
+                &opts,
+                ConstexprLimits::default(),
+            );
+            assert_eq!(engine.error_count(), 0, "compat={clang_compat} off: unexpected errors");
+            assert!(tu.ast.written_refs.prototype_param_owners().is_empty());
+            assert!(tu.ast.written_refs.mem_row().is_none());
+        }
+
+        let sm = SourceManager::new();
+        let file = sm.add_virtual("wp4702_shapes.cpp", src.to_owned()).expect("file");
+        let interner = Arc::new(Interner::new());
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let opts = ParseOptions {
+            std: Std::Cxx20,
+            clang_compat,
+            written_refs: true,
+            ..ParseOptions::default()
+        };
+        let tu = parse_tu(
+            &sm,
+            &interner,
+            file,
+            &engine,
+            Target::for_arch(Arch::X86_64),
+            &opts,
+            ConstexprLimits::default(),
+        );
+        assert_eq!(engine.error_count(), 0, "compat={clang_compat}: unexpected errors");
+        let ast = &tu.ast;
+        let refs = &ast.written_refs;
+        let dump = refs.dump(ast, &sm, Some(file));
+
+        // Global invariants on the entire table.
+        let pairs = refs.prototype_param_owners();
+        assert!(!pairs.is_empty(), "compat={clang_compat}: expected prototype param owners");
+        assert!(
+            pairs.windows(2).all(|w| w[0].0 < w[1].0),
+            "compat={clang_compat}: prototype_param_owners not strictly sorted"
+        );
+        for &(param, owner) in pairs {
+            assert_eq!(
+                ast.decls.get(param).kind(),
+                DeclKind::ParmVar,
+                "compat={clang_compat}: key {param:?} is not ParmVar"
+            );
+            assert!(
+                kiln_ast::written_refs::WrittenRefs::is_valid_prototype_param_owner_kind(
+                    ast.decls.get(owner).kind()
+                ),
+                "compat={clang_compat}: prototype param {param:?} pointed to invalid owner {owner:?} ({:?})",
+                ast.decls.get(owner).kind()
+            );
+            assert_eq!(refs.prototype_param_owner(param), Some(owner));
+            assert_eq!(refs.text_owner(param), owner);
+        }
+
+        let find_decl = |name: &str, kind: DeclKind| -> kiln_ast::DeclId {
+            let sym = interner.intern(name);
+            ast.decls
+                .ids()
+                .find(|&d| {
+                    let n = ast.decls.get(d);
+                    n.kind() == kind && n.name().as_ident() == Some(sym)
+                })
+                .unwrap_or_else(|| panic!("compat={clang_compat}: missing {kind:?} '{name}'"))
+        };
+        let find_partial = |template_name: &str| -> kiln_ast::DeclId {
+            let tmpl = find_decl(template_name, DeclKind::ClassTemplate);
+            let &idx = ast.templates.partials_of(tmpl).first().unwrap_or_else(|| {
+                panic!("compat={clang_compat}: missing partial spec '{template_name}'")
+            });
+            ast.templates.partial(idx).expect("partial info").partial
+        };
+
+        // Helper: collect text owners of all rows matching `role` and `text` on lines matching `needle`.
+        let owners_on_line = |line_needle: &str,
+                              role: RefRole,
+                              text: &str|
+         -> Vec<kiln_ast::DeclId> {
+            let line_no =
+                src.lines().enumerate().find(|(_, l)| l.contains(line_needle)).map_or_else(
+                    || panic!("missing source line containing '{line_needle}'"),
+                    |(i, _)| i as u32 + 1,
+                );
+            let mut out = Vec::new();
+            for (_, r) in refs.iter() {
+                if r.role == role
+                    && line_col(&sm, r.range.lo).0 == line_no
+                    && sm.span_text(r.range) == Some(text)
+                {
+                    let enc = r.enclosing.expect("row has enclosing");
+                    assert_eq!(
+                        ast.decls.get(enc).kind(),
+                        DeclKind::ParmVar,
+                        "compat={clang_compat}: expected prototype ParmVar enclosing on '{line_needle}' for '{text}'\n{dump}"
+                    );
+                    let owner = refs.prototype_param_owner(enc).unwrap_or_else(|| {
+                        panic!(
+                            "compat={clang_compat}: missing prototype_param_owner on '{line_needle}' for '{text}' ({enc:?})\n{dump}"
+                        )
+                    });
+                    assert_eq!(refs.text_owner(enc), owner);
+                    out.push(owner);
+                }
+            }
+            assert!(
+                !out.is_empty(),
+                "compat={clang_compat}: no {role:?} '{text}' row found on '{line_needle}'\n{dump}"
+            );
+            out
+        };
+
+        // 1. Exact repro: `has()` default template arg dependent `*` operator.
+        let legacy_ns = find_decl("legacy", DeclKind::Namespace);
+        let has_fn = find_decl("has", DeclKind::Function);
+        let has_line = src
+            .lines()
+            .enumerate()
+            .find(|(_, l)| l.contains("typename Pred = bool (*)(const decltype(*value<T>()) &)"))
+            .map(|(i, _)| i as u32 + 1)
+            .unwrap();
+        let (op_id, op_row) = refs
+            .iter()
+            .find(|(_, r)| {
+                r.role == RefRole::Operator
+                    && line_col(&sm, r.range.lo).0 == has_line
+                    && sm.span_text(r.range) == Some("*")
+            })
+            .unwrap_or_else(|| panic!("compat={clang_compat}: missing '*' row in has()\n{dump}"));
+        let op_star = ast
+            .decls
+            .ids()
+            .find(|&d| {
+                let n = ast.decls.get(d);
+                n.kind() == DeclKind::Function
+                    && n.name().as_operator() == Some(kiln_ast::names::OverloadedOperator::Star)
+            })
+            .expect("legacy::operator*");
+        let (_, op_route_set) = refs
+            .pattern_ord_routes_iter()
+            .find(|&((id, cand), _)| id == op_id && cand == ast.first(op_star))
+            .unwrap_or_else(|| {
+                panic!("compat={clang_compat}: missing pattern ordinary route for '*'\n{dump}")
+            });
+        assert_eq!(
+            refs.route_state_of(Some(op_route_set)),
+            kiln_ast::written_refs::RouteState::Complete,
+            "compat={clang_compat}: '*' route set must be complete"
+        );
+        assert!(
+            refs.routes_of(op_route_set)
+                .iter()
+                .any(|rt| matches!(rt.kind, RouteKind::Ordinary { .. })),
+            "compat={clang_compat}: '*' must carry an Ordinary route"
+        );
+        let op_enc = op_row.enclosing.expect("'*' has enclosing");
+        assert_eq!(ast.decls.get(op_enc).kind(), DeclKind::ParmVar);
+        assert_eq!(ast.decls.get(op_enc).ctx(), Some(legacy_ns));
+        assert_eq!(refs.prototype_param_owner(op_enc), Some(has_fn));
+        assert_eq!(refs.text_owner(op_enc), has_fn);
+
+        // 2. Function-template default template arg AND function-parameter default (inline + late).
+        let has_default_fn = find_decl("has_default", DeclKind::Function);
+        assert_eq!(
+            owners_on_line(
+                "template<class T, class Pred = bool (*)(const T &)>",
+                RefRole::Type,
+                "T"
+            ),
+            vec![has_default_fn]
+        );
+        assert_eq!(
+            owners_on_line("bool has_default(Pred =", RefRole::Type, "T"),
+            vec![has_default_fn]
+        );
+        let member_has_fn = find_decl("member_has", DeclKind::CXXMethod);
+        assert_eq!(
+            owners_on_line("bool member_has(Pred =", RefRole::Type, "T"),
+            vec![member_has_fn]
+        );
+
+        // 3. Alias targets (non-template and template).
+        let plain_alias = find_decl("PlainAlias", DeclKind::TypeAlias);
+        assert_eq!(owners_on_line("using PlainAlias =", RefRole::Type, "Num"), vec![plain_alias]);
+        let pred_alias = find_decl("PredAlias", DeclKind::TypeAlias);
+        assert_eq!(owners_on_line("using PredAlias =", RefRole::Operator, "*"), vec![pred_alias]);
+
+        // 4. Template-parameter types (function template and class template).
+        let tmpl_param_fn = find_decl("tmpl_param_fn", DeclKind::Function);
+        assert_eq!(
+            owners_on_line("template<class T, bool (*P)(", RefRole::Operator, "*"),
+            vec![tmpl_param_fn]
+        );
+        let tmpl_param_struct = find_decl("TmplParamStruct", DeclKind::CXXRecord);
+        assert_eq!(
+            owners_on_line("template<void (*P)(const Num &)>", RefRole::Type, "Num"),
+            vec![tmpl_param_struct]
+        );
+
+        // 5. Callback field in a class template.
+        let callback_field = find_decl("callback", DeclKind::Field);
+        assert_eq!(
+            owners_on_line("R (*callback)(long, Params...);", RefRole::Type, "Params"),
+            vec![callback_field]
+        );
+        // Both prototype params (`long` and `Params...`) must point to `callback_field`.
+        let cb_proto_count = pairs.iter().filter(|&&(_, o)| o == callback_field).count();
+        assert_eq!(cb_proto_count, 2, "compat={clang_compat}: expected 2 proto params on callback");
+
+        // 6. Nested callback types inside function parameters (named, unnamed, block-scope).
+        let sort_named_fn = find_decl("sort_named", DeclKind::Function);
+        let sort_named_line = src
+            .lines()
+            .enumerate()
+            .find(|(_, l)| l.contains("void sort_named("))
+            .map(|(i, _)| i as u32 + 1)
+            .unwrap();
+        let sort_named_t_rows: Vec<_> = refs
+            .iter()
+            .filter(|(_, r)| {
+                r.role == RefRole::Type
+                    && line_col(&sm, r.range.lo).0 == sort_named_line
+                    && sm.span_text(r.range) == Some("T")
+            })
+            .collect();
+        assert_eq!(sort_named_t_rows.len(), 4, "compat={clang_compat}: 2 real + 2 proto T rows");
+        // First two `T *` are real parameters of `sort_named` (ctx == sort_named, no proto link).
+        for (_, r) in &sort_named_t_rows[..2] {
+            let enc = r.enclosing.unwrap();
+            assert_eq!(ast.decls.get(enc).kind(), DeclKind::ParmVar);
+            assert_eq!(ast.decls.get(enc).ctx(), Some(sort_named_fn));
+            assert_eq!(refs.prototype_param_owner(enc), None);
+        }
+        // Last two `const T *` are prototype parameters inside `cmp` (linked to `sort_named`).
+        for (_, r) in &sort_named_t_rows[2..] {
+            let enc = r.enclosing.unwrap();
+            assert_eq!(ast.decls.get(enc).kind(), DeclKind::ParmVar);
+            assert_eq!(ast.decls.get(enc).ctx(), Some(legacy_ns));
+            assert_eq!(refs.prototype_param_owner(enc), Some(sort_named_fn));
+        }
+        // Real outer parameter `cmp` is NOT a prototype param; its ctx is `sort_named`.
+        let cmp_param = ast
+            .decls
+            .ids()
+            .find(|&d| {
+                let n = ast.decls.get(d);
+                n.kind() == DeclKind::ParmVar
+                    && n.name().as_ident() == Some(interner.intern("cmp"))
+                    && n.ctx() == Some(sort_named_fn)
+            })
+            .expect("cmp param of sort_named");
+        assert_eq!(refs.prototype_param_owner(cmp_param), None);
+
+        let sort_unnamed_fn = find_decl("sort_unnamed", DeclKind::Function);
+        assert_eq!(
+            pairs.iter().filter(|&&(_, o)| o == sort_unnamed_fn).count(),
+            2,
+            "compat={clang_compat}: expected 2 proto params on sort_unnamed"
+        );
+        let local_sort_fn = find_decl("local_sort", DeclKind::Function);
+        assert_eq!(
+            owners_on_line("void local_sort(", RefRole::Type, "Num"),
+            vec![local_sort_fn, local_sort_fn]
+        );
+
+        // 7. Class-template partial-specialization patterns.
+        let traits_partial = find_partial("Traits");
+        assert_eq!(
+            owners_on_line("struct Traits<R (*)(A...)>", RefRole::Type, "A"),
+            vec![traits_partial]
+        );
+        let op_traits_partial = find_partial("OpTraits");
+        assert_eq!(
+            owners_on_line("struct OpTraits<T, R (*)(", RefRole::Operator, "*"),
+            vec![op_traits_partial]
+        );
+
+        // 8. Doubly-nested prototypes (`void (*(*)(Num))(Tag)`).
+        let double_alias = find_decl("DoubleAlias", DeclKind::TypeAlias);
+        assert_eq!(owners_on_line("using DoubleAlias =", RefRole::Type, "Num"), vec![double_alias]);
+        assert_eq!(owners_on_line("using DoubleAlias =", RefRole::Type, "Tag"), vec![double_alias]);
+        let double_field = find_decl("double_field", DeclKind::Field);
+        assert_eq!(
+            owners_on_line("void (*(*double_field)", RefRole::Type, "Num"),
+            vec![double_field]
+        );
+        assert_eq!(
+            owners_on_line("void (*(*double_field)", RefRole::Type, "Tag"),
+            vec![double_field]
+        );
+
+        // 9-12. Function type nested as a template argument (`Fn<R(Arg&)>` + nested `Fn<void(Fn<int(Arg&)>)>`).
+        let member_handler = find_decl("member_handler", DeclKind::Field);
+        assert_eq!(
+            owners_on_line("Fn<Ret(Arg &)> member_handler;", RefRole::Type, "Arg"),
+            vec![member_handler]
+        );
+        let nested_member_handler = find_decl("nested_member_handler", DeclKind::Field);
+        assert_eq!(
+            owners_on_line("Fn<void(Fn<int(Arg &)>)> nested_member_handler;", RefRole::Type, "Arg"),
+            vec![nested_member_handler]
+        );
+        assert_eq!(
+            pairs.iter().filter(|&&(_, o)| o == nested_member_handler).count(),
+            2,
+            "compat={clang_compat}: expected 2 proto params (outer + inner) on nested_member_handler"
+        );
+        let ns_handler = find_decl("ns_handler", DeclKind::Var);
+        assert_eq!(
+            owners_on_line("Fn<Ret(Arg &)> ns_handler;", RefRole::Type, "Arg"),
+            vec![ns_handler]
+        );
+        let nested_ns_handler = find_decl("nested_ns_handler", DeclKind::Var);
+        assert_eq!(
+            owners_on_line("Fn<void(Fn<int(Arg &)>)> nested_ns_handler;", RefRole::Type, "Arg"),
+            vec![nested_ns_handler]
+        );
+        assert_eq!(
+            pairs.iter().filter(|&&(_, o)| o == nested_ns_handler).count(),
+            2,
+            "compat={clang_compat}: expected 2 proto params (outer + inner) on nested_ns_handler"
+        );
+        let param_handler_named = find_decl("param_handler_named", DeclKind::Function);
+        assert_eq!(
+            owners_on_line("void param_handler_named(", RefRole::Type, "Arg"),
+            vec![param_handler_named]
+        );
+        let param_handler_unnamed = find_decl("param_handler_unnamed", DeclKind::Function);
+        assert_eq!(
+            owners_on_line("void param_handler_unnamed(", RefRole::Type, "Arg"),
+            vec![param_handler_unnamed]
+        );
+        let param_nested_handler = find_decl("param_nested_handler", DeclKind::Function);
+        assert_eq!(
+            owners_on_line("void param_nested_handler(", RefRole::Type, "Arg"),
+            vec![param_nested_handler]
+        );
+        assert_eq!(
+            pairs.iter().filter(|&&(_, o)| o == param_nested_handler).count(),
+            2,
+            "compat={clang_compat}: expected 2 proto params (outer + inner) on param_nested_handler"
+        );
+
+        // 13. Non-template class head attributes claim their prototype params for the class.
+        let al_cls = find_decl("AL", DeclKind::CXXRecord);
+        assert_eq!(
+            owners_on_line("struct alignas(sizeof(void (*)(Num))) AL {};", RefRole::Type, "Num"),
+            vec![al_cls]
+        );
+        let gnu_aligned_cls = find_decl("AL2", DeclKind::CXXRecord);
+        assert_eq!(
+            owners_on_line(
+                "struct __attribute__((aligned(sizeof(void (*)(Num))))) AL2 {};",
+                RefRole::Type,
+                "Num"
+            ),
+            vec![gnu_aligned_cls]
+        );
+
+        // 14. Explicit function instantiations (namespace-scope and out-of-line member)
+        // declare nothing: their prototype parameters stay unowned (`None`), never
+        // publishing a Namespace, TranslationUnit, or qualifier CXXRecord as owner.
+        for line_needle in [
+            "template void hi<void (*)(Tag)>(void (*)(Tag));",
+            "template void ExplHost::member_hi<void (*)(Tag)>(void (*)(Tag));",
+        ] {
+            let line_no =
+                src.lines().enumerate().find(|(_, l)| l.contains(line_needle)).map_or_else(
+                    || panic!("missing source line '{line_needle}'"),
+                    |(i, _)| i as u32 + 1,
+                );
+            let mut found_unowned = 0usize;
+            for (_, r) in refs.iter() {
+                if r.role == RefRole::Type
+                    && line_col(&sm, r.range.lo).0 == line_no
+                    && sm.span_text(r.range) == Some("Tag")
+                {
+                    let enc = r.enclosing.expect("Tag row has enclosing");
+                    assert_eq!(
+                        ast.decls.get(enc).kind(),
+                        DeclKind::ParmVar,
+                        "compat={clang_compat}: expected prototype ParmVar enclosing on '{line_needle}'\n{dump}"
+                    );
+                    assert_eq!(
+                        refs.prototype_param_owner(enc),
+                        None,
+                        "compat={clang_compat}: explicit instantiation prototype param must be unowned on '{line_needle}'\n{dump}"
+                    );
+                    assert_eq!(refs.text_owner(enc), enc);
+                    found_unowned += 1;
+                }
+            }
+            assert_eq!(
+                found_unowned, 2,
+                "compat={clang_compat}: expected 2 unowned prototype Tag rows on '{line_needle}'\n{dump}"
+            );
+        }
+    }
+}

@@ -43,6 +43,19 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   exact AST evidence or when no written argument is type-dependent and no
   written argument type has associated namespaces, classes, or enumerations.
 
+### Added (WP-4702)
+
+- Record canonical non-`ParmVar` text-owning declaration links for
+  function-prototype `ParmVar`s in `WrittenRefs`
+  (`prototype_param_owner`, `prototype_param_owners`, `text_owner`),
+  covering prototypes in default template arguments, template parameter
+  types, alias targets, typedefs, callback fields, nested function-pointer
+  parameters, class-template partial-specialization patterns, and function
+  types nested as template arguments. Carried and validated across PCH
+  snapshots (`FORMAT_VERSION` 265) and C++20 module declaration images
+  (`IMAGE_VERSION` 170), with zero overhead when written references are
+  disabled.
+
 ### Fixed (WP-4655)
 
 - Resolve block-scope using-directives in out-of-line definitions using

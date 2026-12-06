@@ -128,7 +128,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 264)
+u32 FORMAT_VERSION                      little-endian (now 265)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -275,6 +275,10 @@ Version 263 (WP-4670) carries failed substitution evidence.
 Version 264 (WP-4658) carries a complete withholding decision in each
 alias memo that proved it. A restored alias can reuse that proof at a
 cache hit (spec/ast.md §18.14.1).
+
+Version 265 (WP-4702) carries `WrittenRefsSection::proto_param_owners`,
+linking each function-prototype `ParmVar` to its canonical non-`ParmVar`
+text-owning declaration (spec/ast.md §18.3.2), validated on restore.
 
 ### SCHEMA_HASH and SHAPE_HASH
 

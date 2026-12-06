@@ -55,6 +55,9 @@ use kiln_source::{FileId, Loc, Span};
 const Q_GLOBAL: u32 = NONE - 1;
 /// A qualifier word: a `decltype(...)::` or splice specifier (WP-2828).
 const Q_SPEC: u32 = NONE - 2;
+/// A declaration word in `refs` naming an entry in [`RefsRec::proto_params`]
+/// (WP-4702). Disjoint from [`PARAM`], [`LEX_TU`] and [`NONE`].
+const PROTO_PARAM: u32 = 0x1000_0000;
 
 /// The fixed size of an entry, a row and a node (for `count`).
 const ADL_SET_BYTES: usize = 5 * 4;
@@ -91,6 +94,27 @@ const SEARCH_ROW_BYTES: usize = 2 * 4;
 const REF_PATH_BYTES: usize = 4 + 1;
 const PATTERN_PATH_BYTES: usize = 8 + 1;
 const DECLARED_BYTES: usize = 2 * 4;
+const PROTO_PARAM_BYTES: usize = 4 * 4 + 5 + 2 + 2;
+
+/// A function-prototype `ParmVar` carried for written references together with
+/// its canonical text-owning declaration (spec/ast.md §18.3.2, WP-4702).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) struct ProtoParamRec {
+    /// Lexical `ctx` (a non-prototype declaration word: record or `LEX_TU`).
+    ctx: u32,
+    /// Canonical text-owning declaration (a non-prototype declaration word).
+    owner: u32,
+    /// Parameter location offset (`NONE` when invalid).
+    loc: u32,
+    /// Parameter name index in `route_strings`, or `NONE` when unnamed.
+    name: u32,
+    /// Parameter type.
+    ty: QRef,
+    /// Parameter index (`ParamData::index`).
+    index: u16,
+    /// Parameter flags (`ParamData::flags`).
+    flags: u16,
+}
 
 /// One argument-dependent set: namespace count, class count, the
 /// concatenated declaration words (`namespaces || classes || enums`),
@@ -296,6 +320,9 @@ pub(super) struct RefsRec {
     pattern_paths: Vec<(u32, u32, UdirPathRec)>,
     /// A written declaration's entry and exact declaration record (WP-4215), by entry.
     declared: Vec<[u32; 2]>,
+    /// Carried function-prototype `ParmVar`s and their canonical text-owning
+    /// declarations (spec/ast.md §18.3.2, WP-4702).
+    proto_params: Vec<ProtoParamRec>,
 }
 
 /// One token-less selection: `cause_kind` (0 = None, 1 = Expr, 2 = Stmt,
@@ -434,15 +461,62 @@ struct RefMemos {
 }
 
 impl Writer<'_, '_, '_> {
-    /// The word of `d`: its record, the translation unit, or a parameter
-    /// of a function record.
-    fn ref_word(&self, d: DeclId) -> Option<u32> {
+    /// The word of non-parameter declaration `d`: its record or `LEX_TU`.
+    fn ref_word_non_proto(&self, d: DeclId) -> Option<u32> {
         if let Some(&r) = self.recs.get(&d) {
             Some(r)
         } else if d == self.s.ast.tu {
             Some(LEX_TU)
         } else {
-            self.bs.params.get(&d).map(|&g| PARAM | g)
+            None
+        }
+    }
+
+    /// The word of `d`: its record, the translation unit, a parameter
+    /// of a function record, or a carried prototype parameter.
+    fn ref_word(&self, d: DeclId) -> Option<u32> {
+        if let Some(w) = self.ref_word_non_proto(d) {
+            Some(w)
+        } else if let Some(&g) = self.bs.params.get(&d) {
+            Some(PARAM | g)
+        } else {
+            self.proto_params.get(&d).map(|&i| PROTO_PARAM | i)
+        }
+    }
+
+    /// Collects function-prototype `ParmVar`s belonging to this unit whose
+    /// lexical context, canonical text owner, location, and type are carried,
+    /// recording them in `out.proto_params` and `self.proto_params` (WP-4702).
+    fn ref_proto_params(&mut self, memos: &mut RefMemos, out: &mut RefsRec) {
+        let pairs: Vec<(DeclId, DeclId)> =
+            self.s.ast.written_refs.prototype_param_owners().to_vec();
+        for (param, owner) in pairs {
+            let n = *self.s.ast.decls.get(param);
+            let loc_raw = n.loc();
+            if loc_raw.is_valid() && self.ref_in_preamble(loc_raw) {
+                continue;
+            }
+            let Some(ctx_id) = n.ctx() else { continue };
+            let Some(ctx) = self.ref_word_non_proto(ctx_id) else { continue };
+            let Some(owner_w) = self.ref_word_non_proto(owner) else { continue };
+            let Ok(loc) = self.ref_loc(loc_raw) else { continue };
+            let Some(pd) = self.s.ast.decls.param(param).copied() else { continue };
+            let Ok(ty) = self.qref(n.ty().unwrap_or(QualType::ERROR)) else { continue };
+            let name = match n.name().as_ident() {
+                Some(sym) => self.ref_route_str(sym, memos, out),
+                None => NONE,
+            };
+            let idx = out.proto_params.len() as u32;
+            out.proto_params.push(ProtoParamRec {
+                ctx,
+                owner: owner_w,
+                loc,
+                name,
+                ty,
+                index: pd.index,
+                flags: pd.flags,
+            });
+            self.proto_params.insert(param, idx);
         }
     }
 
@@ -628,15 +702,17 @@ impl Writer<'_, '_, '_> {
     /// already written, its expressions those of bodies already walked).
     pub(super) fn refs_section(&mut self) -> W<()> {
         const UNCARRIED: &str = "a written name of a declaration the image does not carry";
-        let t = &self.s.ast.written_refs;
-        if !t.is_on() {
+        if !self.s.ast.written_refs.is_on() {
             return Ok(());
         }
-        if t.unrecorded().iter().any(|u| !u.keys_only()) {
+        if self.s.ast.written_refs.unrecorded().iter().any(|u| !u.keys_only()) {
             return Err("a written-reference table with unrecorded sources");
         }
         let mut out = RefsRec::default();
         let mut memos = RefMemos::default();
+        self.proto_params.clear();
+        self.ref_proto_params(&mut memos, &mut out);
+        let t = &self.s.ast.written_refs;
         // Per entry of the unit's table, its index in the section, or
         // `NONE` for one the importer records replaying the preamble.
         let mut map = vec![NONE; t.len()];
@@ -1532,10 +1608,24 @@ pub(super) fn encode_refs(w: &mut Wr, s: &Refs) {
         b.u32(entry);
         b.u32(decl);
     }
+    encode_proto_params(&mut b, &t.proto_params);
     // A recorded table always includes its list counts: the length
     // tells it from the table off.
     w.len(b.0.len());
     w.0.extend_from_slice(&b.0);
+}
+
+fn encode_proto_params(b: &mut Wr, rows: &[ProtoParamRec]) {
+    b.len(rows.len());
+    for p in rows {
+        b.u32(p.ctx);
+        b.u32(p.owner);
+        b.u32(p.loc);
+        b.u32(p.name);
+        b.q(p.ty);
+        b.u16(p.index);
+        b.u16(p.flags);
+    }
 }
 
 /// The section's friend template-head written-reference ranges
@@ -1859,19 +1949,35 @@ pub(super) fn decode_refs(r: &mut Rd, want: bool) -> Res<Refs> {
             rows.push([r.u32()?, r.u32()?]);
         }
     }
-    for _ in 0..r.count(REF_PATH_BYTES)? {
-        t.ref_paths.push((r.u32()?, UdirPathRec::decode(&mut r)?));
-    }
-    for _ in 0..r.count(PATTERN_PATH_BYTES)? {
-        t.pattern_paths.push((r.u32()?, r.u32()?, UdirPathRec::decode(&mut r)?));
-    }
-    for _ in 0..r.count(DECLARED_BYTES)? {
-        t.declared.push([r.u32()?, r.u32()?]);
-    }
+    decode_refs_tail(&mut r, &mut t)?;
     if !r.0.is_empty() {
         return bad("trailing bytes in the written references");
     }
     Ok(Refs::Table(Box::new(t)))
+}
+
+fn decode_refs_tail(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
+    for _ in 0..r.count(REF_PATH_BYTES)? {
+        t.ref_paths.push((r.u32()?, UdirPathRec::decode(r)?));
+    }
+    for _ in 0..r.count(PATTERN_PATH_BYTES)? {
+        t.pattern_paths.push((r.u32()?, r.u32()?, UdirPathRec::decode(r)?));
+    }
+    for _ in 0..r.count(DECLARED_BYTES)? {
+        t.declared.push([r.u32()?, r.u32()?]);
+    }
+    for _ in 0..r.count(PROTO_PARAM_BYTES)? {
+        t.proto_params.push(ProtoParamRec {
+            ctx: r.u32()?,
+            owner: r.u32()?,
+            loc: r.u32()?,
+            name: r.u32()?,
+            ty: r.q()?,
+            index: r.u16()?,
+            flags: r.u16()?,
+        });
+    }
+    Ok(())
 }
 
 /// The substitution keys at the end of the section (spec/ast.md
@@ -2129,11 +2235,30 @@ fn ref_paths_ok(img: &Image, t: &RefsRec, word_ok: &dyn Fn(u32) -> bool, ne: u32
 pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<()> {
     let Refs::Table(t) = &img.refs else { return Ok(()) };
     let nparams = super::body::param_count(img) as u32;
+    let nproto = t.proto_params.len() as u32;
+    let word_ok_non_proto =
+        |w: u32| w == LEX_TU || (w & (PARAM | PROTO_PARAM) == 0 && (w as usize) < img.decls.len());
     let word_ok = |w: u32| {
-        w == LEX_TU
-            || if w & PARAM != 0 { (w & !PARAM) < nparams } else { (w as usize) < img.decls.len() }
+        word_ok_non_proto(w)
+            || (w != LEX_TU
+                && w != NONE
+                && ((w & PARAM != 0 && w & PROTO_PARAM == 0 && (w & !PARAM) < nparams)
+                    || (w & PROTO_PARAM != 0 && w & PARAM == 0 && (w & !PROTO_PARAM) < nproto)))
+    };
+    let proto_owner_ok = |w: u32| {
+        w != LEX_TU
+            && w & (PARAM | PROTO_PARAM) == 0
+            && img.decls.get(w as usize).is_some_and(|r| {
+                !matches!(r.payload, super::Payload::Namespace | super::Payload::Export)
+            })
     };
     let d_ok = |w: u32| w == NONE || word_ok(w);
+    let ok_proto_params = t.proto_params.iter().all(|p| {
+        word_ok_non_proto(p.ctx)
+            && proto_owner_ok(p.owner)
+            && (p.name == NONE || (p.name as usize) < t.route_strings.len())
+            && qref_ok(p.ty)
+    });
     let ns = t.sets.len() as u32;
     let nrs = t.route_sets.len() as u32;
     let ok_sets_routes = sets_and_routes_ok(t, &word_ok) && qual_paths_ok(img, t);
@@ -2268,6 +2393,7 @@ pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
         && t.spec_misses.iter().all(|&[spec, _]| spec != NONE && d_ok(spec))
         && ref_paths_ok(img, t, &word_ok, ne)
         && ok_declared
+        && ok_proto_params
     {
         Ok(())
     } else {
@@ -2612,11 +2738,37 @@ impl Sema<'_, '_> {
             }
         };
         let tu = self.ast.tu;
+        let loc = |o: u32| if o == NONE { Loc::INVALID } else { cx.main.get(o) };
+        let dec_non_proto = |w: u32| -> Option<DeclId> {
+            match w {
+                NONE => None,
+                LEX_TU => Some(tu),
+                w if w & (PARAM | PROTO_PARAM) == 0 => cx.ids.get(w as usize).copied(),
+                _ => None,
+            }
+        };
+        let mut proto_decls: Vec<DeclId> = Vec::with_capacity(t.proto_params.len());
+        for pp in &t.proto_params {
+            let ctx = dec_non_proto(pp.ctx).unwrap_or(tu);
+            let owner = dec_non_proto(pp.owner);
+            let name = if pp.name == NONE {
+                DeclName::EMPTY
+            } else {
+                DeclName::ident(self.intern(&t.route_strings[pp.name as usize]))
+            };
+            let ty = self.image_ty(img, tys, cx.ids, pp.ty);
+            let pd = self.builder().prototype_param(ctx, name, loc(pp.loc), ty, pp.index, pp.flags);
+            if let Some(owner) = owner {
+                self.ast.written_refs.note_prototype_param(pd, Some(owner));
+            }
+            proto_decls.push(pd);
+        }
         let dec = |w: u32| -> Option<DeclId> {
             match w {
                 NONE => None,
                 LEX_TU => Some(tu),
                 w if w & PARAM != 0 => cx.params.get((w & !PARAM) as usize).copied(),
+                w if w & PROTO_PARAM != 0 => proto_decls.get((w & !PROTO_PARAM) as usize).copied(),
                 w => cx.ids.get(w as usize).copied(),
             }
         };
@@ -2636,7 +2788,6 @@ impl Sema<'_, '_> {
         let chains = self.image_udir_chains(t, &dec);
         let qual_paths = self.image_qual_paths(t, &dec);
         let route_ids = self.image_route_sets(t, &dec, &chains, &qual_paths);
-        let loc = |o: u32| if o == NONE { Loc::INVALID } else { cx.main.get(o) };
         let mut pushed: Vec<WrittenRefId> = Vec::with_capacity(t.entries.len());
         for e in &t.entries {
             let [lo, hi, entity, found, enclosing, qual, udir, adl, routes] = e.words;
@@ -3619,6 +3770,15 @@ mod tests {
                 ],
             }],
             key_outer_bounds: vec![OuterBoundRec { decl: 7, entries: vec![[1, 7]] }],
+            proto_params: vec![ProtoParamRec {
+                ctx: LEX_TU,
+                owner: 7,
+                loc: 1,
+                name: 0,
+                ty: int,
+                index: 0,
+                flags: 0,
+            }],
             ..RefsRec::default()
         }));
         img
@@ -4315,6 +4475,26 @@ mod tests {
             }),
             ("outer_bound empty entries", |t| {
                 t.key_outer_bounds[0].entries.clear();
+            }),
+            // Function-prototype parameter owners (WP-4702).
+            ("proto_param ctx past records", |t| t.proto_params[0].ctx = 1000),
+            ("proto_param ctx is PARAM", |t| t.proto_params[0].ctx = PARAM),
+            ("proto_param ctx is PROTO_PARAM", |t| t.proto_params[0].ctx = PROTO_PARAM),
+            ("proto_param owner past records", |t| t.proto_params[0].owner = 1000),
+            ("proto_param owner is LEX_TU", |t| t.proto_params[0].owner = LEX_TU),
+            ("proto_param owner is Namespace", |t| t.proto_params[0].owner = 0),
+            ("proto_param owner is Export", |t| t.proto_params[0].owner = 1),
+            ("proto_param owner is PARAM", |t| t.proto_params[0].owner = PARAM),
+            ("proto_param owner is PROTO_PARAM", |t| t.proto_params[0].owner = PROTO_PARAM),
+            ("proto_param name past route strings", |t| t.proto_params[0].name = 9),
+            ("proto_param type out of range", |t| {
+                t.proto_params[0].ty = QRef { ty: 999_999, quals: 0 };
+            }),
+            ("entry enclosing PROTO_PARAM past proto_params", |t| {
+                t.entries[0].words[4] = PROTO_PARAM | 1;
+            }),
+            ("entry enclosing with both PARAM and PROTO_PARAM bits", |t| {
+                t.entries[0].words[4] = PARAM | PROTO_PARAM;
             }),
         ];
         for (what, f) in corrupt {

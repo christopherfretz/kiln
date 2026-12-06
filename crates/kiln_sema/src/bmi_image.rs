@@ -162,7 +162,8 @@ use locs::{FileRec, LocTable, SlocRec};
 /// Version 168 (WP-4670) records failed partial specialization matches.
 /// Version 169 (WP-4668) records written destructor type names and `COLD_DTOR_WRITTEN`
 /// for explicit destructor calls when written references are enabled.
-pub(crate) const IMAGE_VERSION: u32 = 169;
+/// Version 170 (WP-4702) carries function-prototype `ParmVar`s and their canonical text owners in `refs`.
+pub(crate) const IMAGE_VERSION: u32 = 170;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
@@ -3979,6 +3980,9 @@ struct Writer<'s, 'a, 'b> {
     /// WP-1352: explicit specializations defined after other
     /// declarations ([`latedef`]).
     late: latedef::LateDefs,
+    /// WP-4702: function-prototype `ParmVar`s carried in `refs.proto_params`
+    /// (`DeclId` -> index in `RefsRec::proto_params`).
+    proto_params: FxHashMap<DeclId, u32>,
 }
 
 /// A reserved identifier ([lex.name]/3): `__x` or `_X`.
@@ -6196,6 +6200,7 @@ impl<'s, 'a, 'b> Writer<'s, 'a, 'b> {
             fwd_tmpl: None,
             redecl_ttps: None,
             late: latedef::LateDefs::default(),
+            proto_params: FxHashMap::default(),
         })
     }
 }

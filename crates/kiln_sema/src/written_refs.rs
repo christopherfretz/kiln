@@ -3839,6 +3839,78 @@ impl Sema<'_, '_> {
         Some(self.ast.written_ref_mark())
     }
 
+    /// Initial canonical owner for a function-prototype `ParmVar` parsed at
+    /// the current lexical context, or `None` when inside a non-owning scope
+    /// (`TranslationUnit`, `Namespace`, `LinkageSpec`, `Export`) or an
+    /// out-of-line declarator qualifier scope (`S::f`), so the parameter stays
+    /// pending until a real declaration claims it (spec/ast.md §18.3.2).
+    fn proto_param_initial_owner(&self) -> Option<DeclId> {
+        let mut ctx = self.written_holder_ctx();
+        for dr in self.declarator_records.iter().rev() {
+            if ctx == dr.ctx {
+                ctx = dr.saved_ctx;
+            }
+        }
+        kiln_ast::written_refs::WrittenRefs::is_valid_prototype_param_owner_kind(self.kind_of(ctx))
+            .then_some(ctx)
+    }
+
+    /// Records a function-prototype `ParmVar` (one created for a function type
+    /// that does not declare a function or lambda) so the enclosing
+    /// declaration's claim attaches its canonical text owner (spec/ast.md
+    /// §18.3.2, WP-4702).
+    #[inline]
+    pub fn note_written_proto_param(&mut self, param: DeclId) {
+        if self.records_written_refs() && self.inst.stack.is_empty() {
+            let owner = self.proto_param_initial_owner();
+            self.ast.written_refs.note_prototype_param(param, owner);
+        }
+    }
+
+    /// Resolves `d` to a real non-`ParmVar`, non-scope canonical text owner
+    /// and claims any function-prototype `ParmVar`s created after `decls` that
+    /// are pending or whose current owner existed at or before `decls`
+    /// (spec/ast.md §18.3.2, WP-4702).
+    fn claim_proto_params_for(&mut self, decls: u32, d: DeclId) {
+        let d = match self.ast.template_info(d) {
+            Some(i) => i.pattern.unwrap_or(d),
+            None => d,
+        };
+        let owner = if self.kind_of(d) == DeclKind::ParmVar {
+            // Only an already-adopted function or friend parameter (e.g. a
+            // late-parsed default argument) forwards to its owning declaration;
+            // an unadopted parameter waits for the enclosing non-ParmVar
+            // declaration so nested prototypes never link to a ParmVar.
+            if !self.unowned_params.contains(&d)
+                && let Some(ctx) = self.ast.decls.get(d).ctx()
+                && (self.kind_of(ctx).is_function() || self.kind_of(ctx) == DeclKind::Friend)
+            {
+                ctx
+            } else {
+                return;
+            }
+        } else if kiln_ast::written_refs::WrittenRefs::is_valid_prototype_param_owner_kind(
+            self.kind_of(d),
+        ) {
+            d
+        } else {
+            return;
+        };
+        self.ast.written_refs.claim_prototype_params(decls, owner);
+    }
+
+    /// Claims function-prototype `ParmVar`s created after `decls` for
+    /// declaration `d` without changing `WrittenRef::enclosing` rows (e.g.
+    /// non-template tag head attributes; spec/ast.md §18.3.2, WP-4702).
+    #[inline]
+    pub fn claim_written_proto_params(&mut self, decls: u32, d: Option<DeclId>) {
+        if let Some(d) = d
+            && self.records_written_refs()
+        {
+            self.claim_proto_params_for(decls, d);
+        }
+    }
+
     /// Declaration `d` claims the names recorded since `m` (spec/ast.md
     /// §18.3) and the closures created since (§5.9).
     #[inline]
@@ -3846,6 +3918,7 @@ impl Sema<'_, '_> {
         if let (Some(m), Some(d)) = (m, d) {
             if self.records_written_refs() {
                 self.ast.written_refs.claim(m, d);
+                self.claim_proto_params_for(m.decls, d);
             }
             self.claim_closures(m.decls, d);
         }
@@ -3866,6 +3939,7 @@ impl Sema<'_, '_> {
             && self.records_written_refs()
         {
             self.ast.written_refs.claim_range(entries, token_less, decls, d);
+            self.claim_proto_params_for(decls, d);
         }
     }
 
@@ -3878,6 +3952,7 @@ impl Sema<'_, '_> {
             && self.records_written_refs()
         {
             self.ast.written_refs.claim(m, d);
+            self.claim_proto_params_for(m.decls, d);
         }
     }
 
@@ -3911,6 +3986,7 @@ impl Sema<'_, '_> {
                 let o = self.template_head_owner(m.decls).or_else(|| parsed.map(templated));
                 if let Some(o) = o {
                     self.ast.written_refs.claim(m, o);
+                    self.claim_proto_params_for(m.decls, o);
                 }
             }
         }
