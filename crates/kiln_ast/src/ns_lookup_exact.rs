@@ -560,6 +560,19 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         view.take_fail();
         let (scope, mut lookup_at) = self.edit_scope(at, enclosing)?;
         lookup_at.member_owner = member_owner;
+        self.lookup_from_scope((at, enclosing), scope, lookup_at, qualifier, rooted, (name, kind))
+    }
+
+    fn lookup_from_scope(
+        &self,
+        (at, enclosing): (Loc, DeclId),
+        scope: NsRef,
+        lookup_at: ExactSite,
+        qualifier: &[Symbol],
+        rooted: bool,
+        (name, kind): (DeclName, LookupKind),
+    ) -> Result<Option<PositionedLookup>, NsViewError> {
+        let view = &self.view;
         let limit = LookupLimit::Site(lookup_at);
         let mut current = rooted.then_some(NsRef::Real(view.ast.tu));
         for &part in qualifier {
@@ -605,19 +618,36 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         owner_namespace: NsRef,
         name: DeclName,
     ) -> Result<NsLookupResult, NsViewError> {
+        self.lookup_reentered_declarator_name(
+            (at, lexical),
+            (member, owner_namespace),
+            &[],
+            false,
+            (name, LookupKind::Ordinary),
+        )?
+        .map(|found| found.found)
+        .ok_or(NsViewError::Unanswerable(member))
+    }
+
+    /// Looks up a type name or qualifier after re-entering a declarator's
+    /// namespace, accounting for class and parameter scope where applicable.
+    ///
+    /// # Errors
+    /// The edit site or owner is uncertain, or a local scope can affect lookup.
+    pub fn lookup_reentered_declarator_name(
+        &self,
+        (at, lexical): (Loc, DeclId),
+        (declaration, owner_namespace): (DeclId, NsRef),
+        qualifier: &[Symbol],
+        rooted: bool,
+        (name, kind): (DeclName, LookupKind),
+    ) -> Result<Option<PositionedLookup>, NsViewError> {
         let view = &self.view;
         view.take_fail();
         let (_, site) = self.edit_scope(at, lexical)?;
         let scope = self.namespace(owner_namespace)?;
-        self.check_member_type_scope(at, member, name)?;
-        let kind = LookupKind::Ordinary;
-        let found = self.unqualified(scope, name, kind, LookupLimit::Site(site));
-        view.moved_block_externs(name);
-        let found = view.finish(found)?;
-        if !found.new.is_empty() {
-            return Err(NsViewError::Unanswerable(member));
-        }
-        Ok(found.found)
+        view.check_decl(declaration)?;
+        self.lookup_from_scope((at, declaration), scope, site, qualifier, rooted, (name, kind))
     }
 
     /// Whether moving a class template leaves a declaration tied to its
@@ -646,8 +676,22 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         member: DeclId,
         name: DeclName,
     ) -> Result<(), NsViewError> {
-        self.view.check_decl(member)?;
-        self.prove_no_local_shadow(member, at, name, LookupKind::Ordinary)
+        self.check_declarator_type_scope(at, member, name, LookupKind::Ordinary)
+    }
+
+    /// Checks for class, parameter or local shadows of a leading type name.
+    ///
+    /// # Errors
+    /// The declaration or its scope evidence is unavailable.
+    pub fn check_declarator_type_scope(
+        &self,
+        at: Loc,
+        declaration: DeclId,
+        name: DeclName,
+        kind: LookupKind,
+    ) -> Result<(), NsViewError> {
+        self.view.check_decl(declaration)?;
+        self.prove_no_local_shadow(declaration, at, name, kind)
     }
 
     /// Whether this declarative spelling's namespace owns `entity` at the

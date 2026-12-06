@@ -29,15 +29,18 @@ use crate::placement::{is_live, placement_admissible, precedes_line_splice, sour
 
 mod in_place;
 mod member;
+mod namespace_declarator;
 mod position;
 mod scopes;
 mod signature;
 pub use in_place::{
-    InPlaceMemberDeclaratorEdit, respell_member_declarator_in_place, respell_out_of_line_in_place,
+    InPlaceMemberDeclaratorEdit, respell_member_declarator_in_place,
+    respell_namespace_declarator_in_place, respell_out_of_line_in_place,
 };
 pub use member::{
     MemberDeclaratorEdit, MemberDeclaratorForm, respell_member_declarator_admissible,
 };
+pub use namespace_declarator::respell_namespace_declarator_admissible;
 use position::Positions;
 use scopes::{Frame, ScopeSet, scope_set};
 use signature::SignaturePositions;
@@ -362,6 +365,8 @@ fn lookup_refusal(error: NsViewError) -> RequalReason {
 /// Checks insertion of a namespace qualifier before an unqualified written
 /// name and returns the components to insert. The caller writes a leading
 /// `::` when `rooted` is true, then each component followed by `::`.
+/// The inserted root is checked at its token boundary. A declarator-id uses
+/// the declarative replacement or form-specific queries.
 ///
 /// # Errors
 /// Returns a closed refusal reason if the insertion cannot be certified.
@@ -564,6 +569,11 @@ enum NamespaceSpelling {
         member: Option<DeclId>,
         boundary: bool,
     },
+    /// An explicit form keeps the requested rootedness. A parenthesized
+    /// declarator or synthesized `auto` supplies its own root boundary.
+    ShapedNamespace {
+        boundary: bool,
+    },
 }
 
 fn check_namespace_spelling_impl(
@@ -575,9 +585,10 @@ fn check_namespace_spelling_impl(
     spelling: NamespaceSpelling,
 ) -> Result<Vec<Symbol>, RequalReason> {
     use RequalReason as R;
-    let (declarative, member, check_boundary) = match spelling {
-        NamespaceSpelling::Ordinary { declarative } => (declarative, None, true),
-        NamespaceSpelling::Member { member, boundary } => (true, member, boundary),
+    let (declarative, member, check_boundary, keep_root) = match spelling {
+        NamespaceSpelling::Ordinary { declarative } => (declarative, None, true, true),
+        NamespaceSpelling::Member { member, boundary } => (true, member, boundary, true),
+        NamespaceSpelling::ShapedNamespace { boundary } => (true, None, boundary, false),
     };
     let refs = &session.ast.written_refs;
     let row = refs.slice(id.index()..id.index() + 1).first().ok_or(R::NoNameToken)?;
@@ -598,7 +609,7 @@ fn check_namespace_spelling_impl(
         kind = LookupKind::Tag;
     }
     let path = lookup.path(target).map_err(|_| R::NoEvidence)?.ok_or(R::UnsupportedForm)?;
-    let unchanged = replaced == 0 && path.is_empty() && !rooted;
+    let unchanged = replaced == 0 && path.is_empty() && !rooted && (keep_root || !original.rooted);
     let rooted = rooted || (unchanged && original.rooted);
     let definition =
         if rooted || needs_ownership { written_definition_kind(session, id, row) } else { None };
@@ -909,18 +920,6 @@ fn check_member_class_placement(
 
 /// Proves that the edit site, preprocessing context and lookup scopes
 /// provide enough evidence for the proposed spelling.
-fn check_edit_site(
-    session: &RequalSession<'_, '_>,
-    id: WrittenRefId,
-    row: &WrittenRef,
-    original: &WrittenName,
-    qualifier: &[Symbol],
-    path: &[Symbol],
-    rooted: bool,
-) -> Result<ScopeSet, RequalReason> {
-    check_edit_site_with_boundary(session, id, row, original, qualifier, path, rooted, true)
-}
-
 #[expect(clippy::too_many_arguments, reason = "all inputs belong to this exact spelling check")]
 fn check_edit_site_with_boundary(
     session: &RequalSession<'_, '_>,
