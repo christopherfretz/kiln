@@ -3,10 +3,10 @@
 22:44-22:45  type  'T' -> T@22:17 in=R::type@22:37
 23:27-23:28  type  'T' -> T@23:17 in=(anonymous)@23:28
 23:50-23:51  nns  'T' -> T@23:17 in=a@23:37
-23:53-23:54  type  'X' -> (dependent) q=23:50 in=a@23:37
+23:53-23:54  type  'X' -> (dependent) q=23:50 in=a@23:37 dep-lookup=type-member
 23:53-23:54  type  'X' -> n::S::X@19:40 spec=h1<n::S>@23:24
 23:76-23:77  nns  'T' -> T@23:17 in=b@23:63
-23:79-23:80  type  'X' -> (dependent) q=23:76 in=b@23:63
+23:79-23:80  type  'X' -> (dependent) q=23:76 in=b@23:63 dep-lookup=type-member
 23:79-23:80  type  'X' -> n::S::X@19:40 spec=h1<n::S>@23:24
 23:91-23:92  expr  'a' -> a@23:37 in=h1@23:24
 23:93-23:94  member  'v' -> (dependent) in=h1@23:24
@@ -18,12 +18,12 @@
 23:95-23:96  operator  '+' -> (builtin) spec=h1<n::S>@23:24 how=builtin routes=none
 24:27-24:28  type  'T' -> T@24:17 in=(anonymous)@24:28
 24:49-24:50  nns  'T' -> T@24:17 in=a@24:36
-24:52-24:53  type  'X' -> (dependent) q=24:49 in=a@24:36
+24:52-24:53  type  'X' -> (dependent) q=24:49 in=a@24:36 dep-lookup=type-member
 24:52-24:53  type  'X' -> n::S::X@19:40 spec=h2<n::S>@24:24
 24:56-24:57  member  'v' -> (dependent) in=a@24:36
 24:56-24:57  member  'v' -> n::S::X::v@19:48 spec=h2<n::S>@24:24
 24:76-24:77  nns  'T' -> T@24:17 in=b@24:63
-24:79-24:80  type  'X' -> (dependent) q=24:76 in=b@24:63
+24:79-24:80  type  'X' -> (dependent) q=24:76 in=b@24:63 dep-lookup=type-member
 24:79-24:80  type  'X' -> n::S::X@19:40 spec=h2<n::S>@24:24
 24:83-24:84  member  'v' -> (dependent) in=b@24:63
 24:83-24:84  member  'v' -> n::S::X::v@19:48 spec=h2<n::S>@24:24
@@ -31,11 +31,11 @@
 24:97-24:98  expr  'b' -> b@24:63 in=h2@24:24
 25:27-25:28  type  'T' -> T@25:17 in=(anonymous)@25:28
 25:41-25:42  nns  'T' -> T@25:17 in=a@25:46
-25:44-25:45  type  'X' -> (dependent) q=25:41 in=a@25:46
+25:44-25:45  type  'X' -> (dependent) q=25:41 in=a@25:46 dep-lookup=type-member
 25:44-25:45  type  'X' -> n::S::X@19:40 spec=h3<n::S>@25:24
 25:49-25:50  expr  'a' -> a@25:46 in=h3@25:24
 25:62-25:63  nns  'T' -> T@25:17 in=h3@25:24
-25:65-25:66  type  'X' -> (dependent) q=25:62 in=h3@25:24
+25:65-25:66  type  'X' -> (dependent) q=25:62 in=h3@25:24 dep-lookup=type-member
 25:65-25:66  type  'X' -> n::S::X@19:40 spec=h3<n::S>@25:24
 25:51-25:52  operator  '=' -> (dependent) in=h3@25:24 search=operator=:per-instantiation(member)
 25:51-25:52  operator  '=' -> n::S::X::operator=@19:40 spec=h3<n::S>@25:24 how=member routes=none search=operator=:member
@@ -44,12 +44,12 @@
 25:79-25:80  member  'v' -> n::S::X::v@19:48 spec=h3<n::S>@25:24
 26:27-26:28  type  'T' -> T@26:17 in=(anonymous)@26:28
 26:49-26:50  nns  'T' -> T@26:17 in=h4@26:24
-26:52-26:53  type  'X' -> (dependent) q=26:49 in=h4@26:24
+26:52-26:53  type  'X' -> (dependent) q=26:49 in=h4@26:24 dep-lookup=type-member
 26:52-26:53  type  'X' -> n::S::X@19:40 spec=h4<n::S>@26:24
 26:57-26:58  member  'v' -> (dependent) in=h4@26:24
 26:57-26:58  member  'v' -> n::S::X::v@19:48 spec=h4<n::S>@26:24
 26:71-26:72  nns  'T' -> T@26:17 in=h4@26:24
-26:74-26:75  type  'X' -> (dependent) q=26:71 in=h4@26:24
+26:74-26:75  type  'X' -> (dependent) q=26:71 in=h4@26:24 dep-lookup=type-member
 26:74-26:75  type  'X' -> n::S::X@19:40 spec=h4<n::S>@26:24
 26:79-26:80  member  'v' -> (dependent) in=h4@26:24
 26:79-26:80  member  'v' -> n::S::X::v@19:48 spec=h4<n::S>@26:24
@@ -57,22 +57,22 @@
 26:59-26:60  operator  '+' -> (builtin) spec=h4<n::S>@26:24 how=builtin routes=none
 27:27-27:28  type  'T' -> T@27:17 in=(anonymous)@27:28
 27:41-27:42  nns  'T' -> T@27:17 in=a@27:46
-27:44-27:45  type  'X' -> (dependent) q=27:41 in=a@27:46
+27:44-27:45  type  'X' -> (dependent) q=27:41 in=a@27:46 dep-lookup=type-member
 27:44-27:45  type  'X' -> n::S::X@19:40 spec=g2<n::S>@27:24
 27:59-27:60  nns  'T' -> T@27:17 in=a@27:46
-27:62-27:63  type  'X' -> (dependent) q=27:59 in=a@27:46
+27:62-27:63  type  'X' -> (dependent) q=27:59 in=a@27:46 dep-lookup=type-member
 27:62-27:63  type  'X' -> n::S::X@19:40 spec=g2<n::S>@27:24
 27:74-27:75  expr  'a' -> a@27:46 in=g2@27:24
 27:76-27:77  member  'v' -> (dependent) in=g2@27:24
 27:76-27:77  member  'v' -> n::S::X::v@19:48 spec=g2<n::S>@27:24
 28:27-28:28  type  'T' -> T@28:17 in=(anonymous)@28:28
 28:48-28:49  nns  'T' -> T@28:17 in=g3@28:24
-28:51-28:52  type  'X' -> (dependent) q=28:48 in=g3@28:24
+28:51-28:52  type  'X' -> (dependent) q=28:48 in=g3@28:24 dep-lookup=type-member
 28:51-28:52  type  'X' -> n::S::X@19:40 spec=g3<n::S>@28:24
 28:55-28:56  member  'v' -> (dependent) in=g3@28:24
 28:55-28:56  member  'v' -> n::S::X::v@19:48 spec=g3<n::S>@28:24
 28:68-28:69  nns  'T' -> T@28:17 in=g3@28:24
-28:71-28:72  type  'X' -> (dependent) q=28:68 in=g3@28:24
+28:71-28:72  type  'X' -> (dependent) q=28:68 in=g3@28:24 dep-lookup=type-member
 28:71-28:72  type  'X' -> n::S::X@19:40 spec=g3<n::S>@28:24
 28:75-28:76  member  'v' -> (dependent) in=g3@28:24
 28:75-28:76  member  'v' -> n::S::X::v@19:48 spec=g3<n::S>@28:24
@@ -80,21 +80,21 @@
 28:57-28:58  operator  '+' -> (builtin) spec=g3<n::S>@28:24 how=builtin routes=none
 29:27-29:28  type  'T' -> T@29:17 in=(anonymous)@29:28
 29:39-29:40  nns  'T' -> T@29:17 in=(anonymous)@29:44
-29:42-29:43  type  'X' -> (dependent) q=29:39 in=(anonymous)@29:44
+29:42-29:43  type  'X' -> (dependent) q=29:39 in=(anonymous)@29:44 dep-lookup=type-member
 29:42-29:43  type  'X' -> n::S::X@19:40 spec=g4<n::S>@29:24
 29:59-29:60  nns  'T' -> T@29:17 in=(anonymous)@29:64
-29:62-29:63  type  'X' -> (dependent) q=29:59 in=(anonymous)@29:64
+29:62-29:63  type  'X' -> (dependent) q=29:59 in=(anonymous)@29:64 dep-lookup=type-member
 29:62-29:63  type  'X' -> n::S::X@19:40 spec=g4<n::S>@29:24
 30:27-30:28  type  'T' -> T@30:17 in=(anonymous)@30:28
 30:55-30:56  nns  'T' -> T@30:17 in=g5@30:24
-30:58-30:59  type  'X' -> (dependent) q=30:55 in=g5@30:24
+30:58-30:59  type  'X' -> (dependent) q=30:55 in=g5@30:24 dep-lookup=type-member
 30:58-30:59  type  'X' -> n::S::X@19:40 spec=g5<n::S>@30:24
 30:79-30:80  nns  'T' -> T@30:17 in=g5@30:24
-30:82-30:83  type  'X' -> (dependent) q=30:79 in=g5@30:24
+30:82-30:83  type  'X' -> (dependent) q=30:79 in=g5@30:24 dep-lookup=type-member
 30:82-30:83  type  'X' -> n::S::X@19:40 spec=g5<n::S>@30:24
 31:27-31:28  type  'T' -> T@31:17 in=(anonymous)@31:28
 31:54-31:55  nns  'T' -> T@31:17 in=p@31:37
-31:57-31:58  type  'X' -> (dependent) q=31:54 in=p@31:37
+31:57-31:58  type  'X' -> (dependent) q=31:54 in=p@31:37 dep-lookup=type-member
 31:57-31:58  type  'X' -> n::S::X@19:40 spec=f3<n::S>@31:24
 31:41-31:44  operator  'new' -> (dependent) in=p@31:37
 31:41-31:44  operator  'new' -> operator new@? spec=f3<n::S>@31:24 how=qualified
@@ -109,144 +109,144 @@
 31:91-31:92  expr  'v' -> v@31:64 in=f3@31:24
 32:27-32:28  type  'T' -> T@32:17 in=(anonymous)@32:28
 32:60-32:61  nns  'T' -> T@32:17 in=f4@32:24
-32:63-32:64  type  'X' -> (dependent) q=32:60 in=f4@32:24
+32:63-32:64  type  'X' -> (dependent) q=32:60 in=f4@32:24 dep-lookup=type-member
 32:63-32:64  type  'X' -> n::S::X@19:40 spec=f4<n::S>@32:24
 32:75-32:76  nns  'T' -> T@32:17 in=f4@32:24
-32:78-32:79  type  'X' -> (dependent) q=32:75 in=f4@32:24
+32:78-32:79  type  'X' -> (dependent) q=32:75 in=f4@32:24 dep-lookup=type-member
 32:78-32:79  type  'X' -> n::S::X@19:40 spec=f4<n::S>@32:24
 32:83-32:84  member  'v' -> (dependent) in=f4@32:24
 32:83-32:84  member  'v' -> n::S::X::v@19:48 spec=f4<n::S>@32:24
 33:27-33:28  type  'T' -> T@33:17 in=(anonymous)@33:28
 33:39-33:40  nns  'T' -> T@33:17 in=y@33:44
-33:42-33:43  type  'X' -> (dependent) q=33:39 in=y@33:44
+33:42-33:43  type  'X' -> (dependent) q=33:39 in=y@33:44 dep-lookup=type-member
 33:42-33:43  type  'X' -> n::S::X@19:40 spec=f5<n::S>@33:24
 33:57-33:58  nns  'T' -> T@33:17 in=y@33:44
-33:60-33:61  type  'X' -> (dependent) q=33:57 in=y@33:44
+33:60-33:61  type  'X' -> (dependent) q=33:57 in=y@33:44 dep-lookup=type-member
 33:60-33:61  type  'X' -> n::S::X@19:40 spec=f5<n::S>@33:24
 33:74-33:75  expr  'y' -> y@33:44 in=f5@33:24
 33:76-33:77  member  'v' -> (dependent) in=f5@33:24
 33:76-33:77  member  'v' -> n::S::X::v@19:48 spec=f5<n::S>@33:24
 34:27-34:28  type  'T' -> T@34:17 in=(anonymous)@34:28
 34:39-34:40  nns  'T' -> T@34:17 in=y@34:61
-34:51-34:52  nns  'B' -> (dependent) q=34:39 in=y@34:61
+34:51-34:52  nns  'B' -> (dependent) q=34:39 in=y@34:61 dep-lookup=type-member
 34:51-34:52  nns  'B' -> Base::B@18:60 spec=fd<m::T>@34:24 naming=m::T@20:22
-34:59-34:60  type  'Y' -> (dependent) q=34:51 in=y@34:61
+34:59-34:60  type  'Y' -> (dependent) q=34:51 in=y@34:61 dep-lookup=type-member
 34:59-34:60  type  'Y' -> Base::B<int>::Y@18:71 spec=fd<m::T>@34:24
 34:74-34:75  nns  'T' -> T@34:17 in=y@34:61
-34:86-34:87  nns  'B' -> (dependent) q=34:74 in=y@34:61
+34:86-34:87  nns  'B' -> (dependent) q=34:74 in=y@34:61 dep-lookup=type-member
 34:86-34:87  nns  'B' -> Base::B@18:60 spec=fd<m::T>@34:24 naming=m::T@20:22
-34:94-34:95  type  'Y' -> (dependent) q=34:86 in=y@34:61
+34:94-34:95  type  'Y' -> (dependent) q=34:86 in=y@34:61 dep-lookup=type-member
 34:94-34:95  type  'Y' -> Base::B<int>::Y@18:71 spec=fd<m::T>@34:24
 35:27-35:28  type  'T' -> T@35:17 in=(anonymous)@35:28
 36:24-36:25  type  'T' -> T@35:17 in=g6@35:24
 36:51-36:52  nns  'T' -> T@35:17 in=g6@35:24
-36:54-36:55  type  'X' -> (dependent) q=36:51 in=g6@35:24
+36:54-36:55  type  'X' -> (dependent) q=36:51 in=g6@35:24 dep-lookup=type-member
 36:58-36:59  member  'v' -> (dependent) in=g6@35:24
 37:19-37:20  nns  'T' -> T@35:17 in=g6@35:24
-37:22-37:23  type  'X' -> (dependent) q=37:19 in=g6@35:24
+37:22-37:23  type  'X' -> (dependent) q=37:19 in=g6@35:24 dep-lookup=type-member
 37:22-37:23  type  'X' -> n::S::X@19:40 spec=g6<n::S>@35:24
 37:26-37:27  member  'v' -> (dependent) in=g6@35:24
 37:26-37:27  member  'v' -> n::S::X::v@19:48 spec=g6<n::S>@35:24
 39:27-39:28  type  'T' -> T@39:17 in=(anonymous)@39:28
 40:24-40:25  type  'T' -> T@39:17 in=g9@39:24
 40:44-40:45  nns  'T' -> T@39:17 in=a@40:49
-40:47-40:48  type  'X' -> (dependent) q=40:44 in=a@40:49
+40:47-40:48  type  'X' -> (dependent) q=40:44 in=a@40:49 dep-lookup=type-member
 40:61-40:62  expr  'a' -> a@40:49 in=g9@39:24
 40:63-40:64  member  'v' -> (dependent) in=g9@39:24
 40:84-40:85  nns  'T' -> T@39:17 in=g9@39:24
-41:87-41:88  type  'X' -> (dependent) q=40:84 in=g9@39:24
+41:87-41:88  type  'X' -> (dependent) q=40:84 in=g9@39:24 dep-lookup=type-member
 41:87-41:88  type  'X' -> Base::X@18:22 spec=g9<m::T>@39:24 naming=m::T@20:22
 41:91-41:92  member  'v' -> (dependent) in=g9@39:24
 41:91-41:92  member  'v' -> Base::X::v@18:30 spec=g9<m::T>@39:24
 42:28-42:29  type  'T' -> T@42:17 in=(anonymous)@42:29
 42:53-42:54  type  'T' -> T@42:17 in=q1@42:25
 42:51-42:52  nns  'R' -> R@22:27 in=q1@42:25
-42:57-42:61  type  'type' -> (dependent) q=42:51 in=q1@42:25
+42:57-42:61  type  'type' -> (dependent) q=42:51 in=q1@42:25 dep-lookup=type-member
 42:57-42:61  type  'type' -> R<int>::type@22:37 spec=q1<int>@42:25
 42:40-42:41  nns  'P' -> P@21:36 in=q1@42:25
-42:69-42:74  expr  'value' -> (dependent) q=42:40 in=q1@42:25
+42:69-42:74  expr  'value' -> (dependent) q=42:40 in=q1@42:25 dep-lookup=type-member
 42:69-42:74  expr  'value' -> P<int, int>::value@21:62 spec=q1<int>@42:25
 42:91-42:92  type  'T' -> T@42:17 in=q1@42:25
 42:89-42:90  nns  'R' -> R@22:27 in=q1@42:25
-42:95-42:99  type  'type' -> (dependent) q=42:89 in=q1@42:25
+42:95-42:99  type  'type' -> (dependent) q=42:89 in=q1@42:25 dep-lookup=type-member
 42:95-42:99  type  'type' -> R<int>::type@22:37 spec=q1<int>@42:25
 42:78-42:79  nns  'P' -> P@21:36 in=q1@42:25
-42:108-42:113  expr  'value' -> (dependent) q=42:78 in=q1@42:25
+42:108-42:113  expr  'value' -> (dependent) q=42:78 in=q1@42:25 dep-lookup=type-member
 42:108-42:113  expr  'value' -> P<int, long>::value@21:62 spec=q1<int>@42:25
 42:75-42:77  operator  '&&' -> (dependent) in=q1@42:25 search=operator&&:unqualified+per-instantiation(member,adl) def=0+adl
 42:75-42:77  operator  '&&' -> (builtin) spec=q1<int>@42:25 how=builtin routes=none
 43:29-43:30  nns  'T' -> T@43:17 in=r1@43:34
-43:32-43:33  type  'X' -> (dependent) q=43:29 in=r1@43:34
+43:32-43:33  type  'X' -> (dependent) q=43:29 in=r1@43:34 dep-lookup=type-member
 43:32-43:33  type  'X' -> n::S::X@19:40 spec=r1<n::S>@43:34
 43:37-43:38  type  'T' -> T@43:17 in=(anonymous)@43:38
 43:49-43:50  nns  'T' -> T@43:17 in=x@43:54
-43:52-43:53  type  'X' -> (dependent) q=43:49 in=x@43:54
+43:52-43:53  type  'X' -> (dependent) q=43:49 in=x@43:54 dep-lookup=type-member
 43:52-43:53  type  'X' -> n::S::X@19:40 spec=r1<n::S>@43:34
 43:66-43:67  expr  'x' -> x@43:54 in=r1@43:34
 44:42-44:43  nns  'T' -> T@44:17 in=A2@44:26
-44:45-44:46  type  'X' -> (dependent) q=44:42 in=A2@44:26
+44:45-44:46  type  'X' -> (dependent) q=44:42 in=A2@44:26 dep-lookup=type-member
 44:45-44:46  type  'X' -> n::S::X@19:40 spec=A2@44:26
 44:57-44:58  nns  'T' -> T@44:17 in=A2@44:26
-44:60-44:61  type  'X' -> (dependent) q=44:57 in=A2@44:26
+44:60-44:61  type  'X' -> (dependent) q=44:57 in=A2@44:26 dep-lookup=type-member
 44:60-44:61  type  'X' -> n::S::X@19:40 spec=A2@44:26
 44:31-44:32  template  'P' -> P@21:36 in=A2@44:26
 45:43-45:44  nns  'T' -> T@45:17 in=C2@45:27
-45:46-45:47  type  'X' -> (dependent) q=45:43 in=C2@45:27
+45:46-45:47  type  'X' -> (dependent) q=45:43 in=C2@45:27 dep-lookup=type-member
 45:46-45:47  type  'X' -> n::S::X@19:40 spec=C2<n::S>@45:27
 45:58-45:59  nns  'T' -> T@45:17 in=C2@45:27
-45:61-45:62  type  'X' -> (dependent) q=45:58 in=C2@45:27
+45:61-45:62  type  'X' -> (dependent) q=45:58 in=C2@45:27 dep-lookup=type-member
 45:61-45:62  type  'X' -> n::S::X@19:40 spec=C2<n::S>@45:27
 45:32-45:33  base  'P' -> P@21:36 in=C2@45:27
 46:47-46:48  nns  'T' -> T@46:17 in=vv@46:24
-46:50-46:51  type  'X' -> (dependent) q=46:47 in=vv@46:24
+46:50-46:51  type  'X' -> (dependent) q=46:47 in=vv@46:24 dep-lookup=type-member
 46:50-46:51  type  'X' -> n::S::X@19:40 spec=vv<n::S>@46:24
 46:62-46:63  nns  'T' -> T@46:17 in=vv@46:24
-46:65-46:66  type  'X' -> (dependent) q=46:62 in=vv@46:24
+46:65-46:66  type  'X' -> (dependent) q=46:62 in=vv@46:24 dep-lookup=type-member
 46:65-46:66  type  'X' -> n::S::X@19:40 spec=vv<n::S>@46:24
 46:36-46:37  template  'P' -> P@21:36 in=vv@46:24
 47:53-47:54  nns  'T' -> T@47:17 in=HQ@47:28
-47:56-47:57  type  'X' -> (dependent) q=47:53 in=HQ@47:28
+47:56-47:57  type  'X' -> (dependent) q=47:53 in=HQ@47:28 dep-lookup=type-member
 47:56-47:57  type  'X' -> n::S::X@19:40 spec=HQ@47:28
 47:68-47:69  nns  'T' -> T@47:17 in=HQ@47:28
-47:71-47:72  type  'X' -> (dependent) q=47:68 in=HQ@47:28
+47:71-47:72  type  'X' -> (dependent) q=47:68 in=HQ@47:28 dep-lookup=type-member
 47:71-47:72  type  'X' -> n::S::X@19:40 spec=HQ@47:28
 48:54-48:55  type  'A' -> A@48:17 in=Same@48:37
 48:57-48:58  type  'B' -> B@48:26 in=Same@48:37
 49:47-49:48  nns  'T' -> T@49:17 in=HC@49:28
-49:50-49:51  type  'X' -> (dependent) q=49:47 in=HC@49:28
+49:50-49:51  type  'X' -> (dependent) q=49:47 in=HC@49:28 dep-lookup=type-member
 49:50-49:51  type  'X' -> n::S::X@19:40 spec=HC@49:28
 49:62-49:63  nns  'T' -> T@49:17 in=HC@49:28
-49:65-49:66  type  'X' -> (dependent) q=49:62 in=HC@49:28
+49:65-49:66  type  'X' -> (dependent) q=49:62 in=HC@49:28 dep-lookup=type-member
 49:65-49:66  type  'X' -> n::S::X@19:40 spec=HC@49:28
 49:33-49:37  concept  'Same' -> Same@48:37 in=HC@49:28
 50:32-50:33  type  'T' -> T@50:17 in=hc@50:39
 50:29-50:31  concept  'HC' -> HC@49:28 in=hc@50:39
 50:42-50:43  type  'T' -> T@50:17 in=(anonymous)@50:43
 52:46-52:48  nns  'Ts' -> Ts@52:20 in=AV@52:30
-52:50-52:51  type  'X' -> (dependent) q=52:46 in=AV@52:30
+52:50-52:51  type  'X' -> (dependent) q=52:46 in=AV@52:30 dep-lookup=type-member
 52:50-52:51  type  'X' -> Base::X@18:22 spec=AV@52:30 naming=m::T@20:22
 52:50-52:51  type  'X' -> n::S::X@19:40 spec=AV@52:30
 52:65-52:67  nns  'Ts' -> Ts@52:20 in=AV@52:30
-52:69-52:70  type  'X' -> (dependent) q=52:65 in=AV@52:30
+52:69-52:70  type  'X' -> (dependent) q=52:65 in=AV@52:30 dep-lookup=type-member
 52:69-52:70  type  'X' -> Base::X@18:22 spec=AV@52:30 naming=m::T@20:22
 52:69-52:70  type  'X' -> n::S::X@19:40 spec=AV@52:30
 52:35-52:36  template  'V' -> V@51:30 in=AV@52:30
 53:47-53:49  nns  'Ts' -> Ts@53:20 in=SV::a@53:76
-53:51-53:52  type  'X' -> (dependent) q=53:47 in=SV::a@53:76
+53:51-53:52  type  'X' -> (dependent) q=53:47 in=SV::a@53:76 dep-lookup=type-member
 53:51-53:52  type  'X' -> Base::X@18:22 spec=SV<n::S, m::T>@53:31 naming=m::T@20:22
 53:51-53:52  type  'X' -> n::S::X@19:40 spec=SV<n::S, m::T>@53:31
 53:66-53:68  nns  'Ts' -> Ts@53:20 in=SV::a@53:76
-53:70-53:71  type  'X' -> (dependent) q=53:66 in=SV::a@53:76
+53:70-53:71  type  'X' -> (dependent) q=53:66 in=SV::a@53:76 dep-lookup=type-member
 53:70-53:71  type  'X' -> Base::X@18:22 spec=SV<n::S, m::T>@53:31 naming=m::T@20:22
 53:70-53:71  type  'X' -> n::S::X@19:40 spec=SV<n::S, m::T>@53:31
 53:36-53:37  template  'V' -> V@51:30 in=SV::a@53:76
 54:31-54:33  type  'Ts' -> Ts@54:20 in=(anonymous)@54:36
 54:65-54:67  nns  'Ts' -> Ts@54:20 in=fv@54:28
-54:69-54:70  type  'X' -> (dependent) q=54:65 in=fv@54:28
+54:69-54:70  type  'X' -> (dependent) q=54:65 in=fv@54:28 dep-lookup=type-member
 54:69-54:70  type  'X' -> Base::X@18:22 spec=fv<n::S, m::T>@54:28 naming=m::T@20:22
 54:69-54:70  type  'X' -> n::S::X@19:40 spec=fv<n::S, m::T>@54:28
 54:84-54:86  nns  'Ts' -> Ts@54:20 in=fv@54:28
-54:88-54:89  type  'X' -> (dependent) q=54:84 in=fv@54:28
+54:88-54:89  type  'X' -> (dependent) q=54:84 in=fv@54:28 dep-lookup=type-member
 54:88-54:89  type  'X' -> Base::X@18:22 spec=fv<n::S, m::T>@54:28 naming=m::T@20:22
 54:88-54:89  type  'X' -> n::S::X@19:40 spec=fv<n::S, m::T>@54:28
 54:54-54:55  template  'V' -> V@51:30 in=fv@54:28

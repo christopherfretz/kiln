@@ -71,7 +71,21 @@ fn parse_at<T: Send>(
     src: &str,
     check: impl FnOnce(&FrontEnd<'_, '_>, &Path, &[String]) -> T + Send,
 ) -> T {
-    let args = ["-std=c++20", "-fsyntax-only", path.to_str().unwrap()].map(str::to_owned);
+    parse_at_compat(path, src, 22, check)
+}
+
+fn parse_at_compat<T: Send>(
+    path: &Path,
+    src: &str,
+    compat: u8,
+    check: impl FnOnce(&FrontEnd<'_, '_>, &Path, &[String]) -> T + Send,
+) -> T {
+    let args = [
+        "-std=c++20".to_owned(),
+        "-fsyntax-only".to_owned(),
+        format!("-fclang-compat={compat}"),
+        path.to_str().unwrap().to_owned(),
+    ];
     let report = run_front_end("kiln++", &args, options(), |fe| check(fe, path, &args)).unwrap();
     assert_eq!(report.errors, 0, "{:?}\n{src}", report.first_error);
     report.value.expect("no translation unit")
@@ -2227,7 +2241,7 @@ fn generated_declarator_scope_matrix() {
             let leading_root = usize::from(before.starts_with("::")) * 2;
             first + leading_root + old[..removed].iter().map(|s| s.len() + 2).sum::<usize>()
         });
-        let edited = parse(src, |fe, _, _| {
+        let query = |fe: &FrontEnd<'_, '_>, _: &Path, _: &[String]| {
             let session =
                 RequalSession::new(fe.ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
             let target = if added.is_empty() { fe.ast.tu } else { ns(fe.ast, &added) };
@@ -2240,7 +2254,10 @@ fn generated_declarator_scope_matrix() {
                         .ast
                         .written_refs
                         .iter()
-                        .find_map(|(id, r)| (r.range.lo == loc).then_some(id))
+                        .find_map(|(id, r)| {
+                            (r.range.lo == loc || fe.ast.written_refs.tilde(id) == Some(loc))
+                                .then_some(id)
+                        })
                         .unwrap_or_else(|| panic!("missing row in {label} at {offset}\n{src}"));
                     respell_admissible(
                         &session,
@@ -2249,12 +2266,22 @@ fn generated_declarator_scope_matrix() {
                         NsRef::Real(target),
                         rooted,
                     )
+                    .map(|path| {
+                        path.into_iter().map(|s| s.as_str(fe.ast.symbols()).to_owned()).collect()
+                    })
                 })
                 .collect::<Vec<_>>()
-        });
+        };
+        let edited = parse(src, query);
+        if label.starts_with("wp4512/") {
+            let scratch = Scratch::new();
+            let path = scratch.write("test.cpp", src);
+            assert_eq!(parse_at_compat(&path, src, 19, query), edited, "{label}");
+        }
         if edited.len() == 2 && edited[0].is_ok() != edited[1].is_ok() {
             disagreed.push((label, edited.clone()));
         }
+        check_matrix_refusal(label, &edited);
         for result in edited {
             if label.starts_with("wp4532/") || label.starts_with("wp4580/") {
                 check_namespace_ownership_matrix_case(label, verdict, &result);
@@ -2285,7 +2312,7 @@ fn generated_declarator_scope_matrix() {
 fn check_namespace_ownership_matrix_case(
     label: &str,
     verdict: &str,
-    result: &Result<Vec<Symbol>, RequalReason>,
+    result: &Result<Vec<String>, RequalReason>,
 ) {
     // A single variable-template redeclaration can appear safe. The
     // mixed-redeclaration cases show why it needs the direct owner.
@@ -2340,6 +2367,67 @@ fn deduction_guide_heads_and_results_cannot_gain_qualifiers() {
     }
 }
 
+fn check_matrix_refusal(label: &str, edited: &[Result<Vec<String>, RequalReason>]) {
+    match label {
+        "wp4512/member-definition-prefix"
+        | "wp4512/member-conversion-prefix"
+        | "wp4512/member-template-prefix"
+        | "wp4512/member-class-template-prefix"
+        | "wp4512/member-definition-prefix-unroot"
+        | "wp4512/member-ctor-prefix"
+        | "wp4512/member-dtor-prefix"
+        | "wp4512/member-friend-prefix"
+        | "wp4512/member-class-definition-prefix" => {
+            assert_eq!(edited, [Ok(vec!["N".to_owned()]), Ok(vec!["N".to_owned()])], "{label}");
+        }
+        "wp4512/operator-definition-prefix"
+        | "wp4512/literal-operator-prefix"
+        | "wp4512/member-definition-prefix-root"
+        | "wp4512/member-definition-prefix-remove"
+        | "wp4512/member-operator-prefix"
+        | "wp4512/nested-member-prefix"
+        | "wp4512/static-member-prefix" => assert_eq!(edited, [Ok(vec![]), Ok(vec![])], "{label}"),
+        "wp4512/operator-definition-prefix-unroot" | "wp4512/enum-own-namespace" => {
+            assert_eq!(edited, [Ok(vec!["N".to_owned()])], "{label}");
+        }
+        "wp4512/member-operator-prefix-glues" => {
+            assert_eq!(
+                edited,
+                [Err(RequalReason::QualifierGlues), Err(RequalReason::QualifierGlues)]
+            );
+        }
+        "wp4512/member-class-root-disallowed" => {
+            assert_eq!(
+                edited,
+                [Err(RequalReason::GccPortability), Err(RequalReason::GccPortability)]
+            );
+        }
+        "wp4512/member-definition-different-class"
+        | "wp4512/operator-definition-different-namespace" => {
+            assert!(edited.iter().all(Result::is_err), "{label}: {edited:?}");
+        }
+        "wp4512/scoped-enum-inline-parent"
+        | "wp4512/unscoped-enum-inline-parent"
+        | "wp4512/global-enum-inline-parent"
+        | "wp4512/enum-first-inline-parent"
+        | "wp4512/enum-second-inline-parent"
+        | "wp4512/enum-inline-parent-in-nested-opening" => {
+            assert_eq!(edited, [Err(RequalReason::QualifierUnstable)], "{label}");
+        }
+        "wp4512/reopen-through-inline" | "wp4512/reopen-within-outer" => {
+            assert_eq!(edited, [Err(RequalReason::NoEvidence)]);
+        }
+        "wp4512/nonmember-friend-removes-qualification" => {
+            assert_eq!(edited, [Err(RequalReason::QualifierUnstable)]);
+        }
+        "wp4512/friend-template-inline-parent" | "wp4512/friend-template-rooted-inline-parent" => {
+            assert_eq!(edited, [Err(RequalReason::GccPortability)]);
+        }
+        "wp4512/reopen-direct-child" => assert_eq!(edited, [Ok(vec![])]),
+        _ => {}
+    }
+}
+
 #[test]
 fn deduction_guide_result_after_a_macro_arrow_lacks_qualifier_evidence() {
     let src = "#define RESULT() ->\n\
@@ -2354,6 +2442,43 @@ fn deduction_guide_result_after_a_macro_arrow_lacks_qualifier_evidence() {
             requal_admissible(&session, result, target, false),
             Err(RequalReason::NoEvidence)
         );
+    });
+}
+
+#[test]
+fn member_declarator_checks_its_first_class_at_either_suffix() {
+    let src = concat!(
+        "namespace N { struct A; struct A { struct B { void f(); }; }; }\n",
+        "void N::A::B::f() {}\n",
+    );
+    parse(src, |fe, _, _| {
+        let ast = fe.ast;
+        let start = src.find("N::A").unwrap();
+        let a = row(fe, start + "N::".len(), RefRole::Nns);
+        let b = row(fe, start + "N::A::".len(), RefRole::Nns);
+        let f = row(fe, start + "N::A::B::".len(), RefRole::Redecl);
+        let tu = NsRef::Real(ast.tu);
+        let session =
+            RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+        let n = NsRef::Real(ns(ast, &["N"]));
+        for id in [a, b, f] {
+            assert_eq!(respell_admissible(&session, id, 0, tu, true), Ok(vec![]));
+            assert_eq!(
+                respell_admissible(&session, id, 2, n, true),
+                Err(RequalReason::UnsupportedForm)
+            );
+        }
+
+        let class = ast.written_refs.get(a).entity.unwrap();
+        let def = ast.definition(class).unwrap();
+        let cf = NsCounterfactual { remove: &[(n, def)], ..NsCounterfactual::NONE };
+        let session = RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &cf);
+        for id in [a, b, f] {
+            assert_eq!(
+                respell_admissible(&session, id, 0, tu, true),
+                Err(RequalReason::NoEvidence)
+            );
+        }
     });
 }
 

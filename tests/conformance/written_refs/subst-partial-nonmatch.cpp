@@ -5,7 +5,7 @@
 // ([temp.deduct.type]/1): the partial specialization does not match
 // ([temp.spec.partial.match]/2). `N<int, int>`: substituting
 // `typename T::type` with `T` = `int` fails ([temp.deduct.general]/8):
-// no match either. Neither has a key.
+// this match reports a miss at `type`. Neither has a key.
 //@ written-refs: subst-partial-nonmatch.refs
 //@ args: -fkiln-written-ref-keys
 //@ std: c++26

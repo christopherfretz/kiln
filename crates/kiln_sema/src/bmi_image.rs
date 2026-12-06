@@ -131,7 +131,14 @@ use locs::{FileRec, LocTable, SlocRec};
 /// Version 150 (WP-4562) also requires them for deduced array bounds.
 /// Version 151 (WP-4549) requires validation of decltype operands.
 /// Version 152 (WP-4548) carries explicitly defaulted declarator ends.
-pub(crate) const IMAGE_VERSION: u32 = 152;
+/// Version 153 (WP-4626) requires classification of deferred type member
+/// lookup in written-reference patterns.
+/// Version 154 (WP-4529) requires Satisfaction accounts to include constraint
+/// entries that would have been dependent with unknown enclosing arguments.
+/// Version 155 (WP-4618) requires Satisfaction accounts to track resolved
+/// variable rows with value-dependent initializers.
+/// Version 156 (WP-4530) requires written lookup misses for rejected deduction.
+pub(crate) const IMAGE_VERSION: u32 = 156;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

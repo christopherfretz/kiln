@@ -10,7 +10,7 @@
 19:27-19:32  spec-target  'trait' -> trait@16:41 in=trait@19:27
 22:45-22:46  type  'T' -> T@22:17 in=holder@22:62
 22:39-22:44  nns  'trait' -> trait@16:41 in=holder@22:62
-22:49-22:53  type  'type' -> (dependent) q=22:39 in=holder@22:62
+22:49-22:53  type  'type' -> (dependent) q=22:39 in=holder@22:62 dep-lookup=type-member
 22:49-22:53  type  'type' -> trait<n::S>::type@20:9 spec=holder@22:62
 22:49-22:53  type  'type' -> trait<n::S>::type@20:9 key=default:holder@22:62<n::S>#1
 23:3-23:4  type  'U' -> U@22:26 in=holder::u@23:5

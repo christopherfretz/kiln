@@ -25,7 +25,7 @@
 27:11-27:14  nns  'lib' -> lib@12:11 in=c@27:5 routes=ord(::->lib@12:11)
 27:16-27:17  type  'X' -> lib::X@13:8 q=27:11 in=c@27:5 routes=qual(lib@12:11->lib::X@13:8)
 29:42-29:43  nns  'T' -> T@29:17 in=q@29:55
-29:45-29:46  expr  's' -> (dependent) q=29:42 in=q@29:55
+29:45-29:46  expr  's' -> (dependent) q=29:42 in=q@29:55 dep-lookup=type-member
 29:45-29:46  expr  's' -> lib::Y::s@14:24 spec=q@29:55
 29:29-29:32  concept  'Big' -> Big@18:28 in=q@29:55
 29:57-29:58  type  'T' -> T@29:17 in=(anonymous)@29:58

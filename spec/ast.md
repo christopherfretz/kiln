@@ -2898,16 +2898,39 @@ GCC 16.1 checks enclosure against the namespace written in the qualifier.
 An explicit class instantiation through that parent still gives `QualifierUnstable`.
 These checks apply to both direct ownership and ownership through inline
 namespaces (WP-4404).
+For an ordinary class or primary class-template definition, qualifying the
+name with the lexical namespace gives `GccPortability`. For these definitions
+and enum definitions, changing the namespace named by the qualifier gives
+`QualifierUnstable` even if ordinary lookup reaches the same declaration
+through an inline namespace. Clang 19 and 22 can attach the definition to
+the written enclosing namespace and change its symbols (WP-4512).
+
 For a qualifier component of a template directive, a primary function or
 variable template redeclaration, or a friend function template declaration,
 the query also checks the complete proposed name for the same portability
 refusals (WP-4427, WP-4504, WP-4527).
+An edit queried on the prefix of a redeclaration or specialization also
+requires the complete declarator-id check. A member declarator's namespace
+prefix, including one in a friend declaration, may be edited when its first
+class qualifier keeps its binding and the rest of the qualified name
+remains as written. When the view changes, a member's out-of-line
+declaration must still appear in a namespace enclosing the class.
+The query gives `NoEvidence` if the view individually adds or removes the
+class. For a namespace-scope operator or literal operator declarator,
+the check uses the declared name and compares the lookup sets. It can
+reconstruct the original lookup from the written site when the route is
+incomplete (WP-4512).
 
-Dependent names, class-member paths, and source forms without sufficient lookup
-evidence are refused. A recorded associated set can affect a call even
+Dependent names and source forms without sufficient lookup evidence are
+refused. A recorded associated set can affect a call even
 when ordinary lookup supplied the winner. The query also refuses a
 rewrite that could enable ADL and did not originally have an associated
 set.
+An edit gives `NoEvidence` when either spelling relies on unrooted lookup
+inside a reopening with an omitted inline parent, including nested scopes
+in that opening. The written parent can give a different unqualified
+lookup from the semantic parent, as in `namespace A::B` when `B` was
+declared in `A::I` and `I` is inline (WP-4512).
 
 For an unqualified elaborated type, adding a qualifier gives
 `DeclaresTag` if the written use introduced the tag. When all
@@ -5663,7 +5686,7 @@ field `Ast::written_refs`. Built in stages:
 | `role` | `RefRole` (1) | the syntactic role (§18.4) |
 | `flags` | `u8` (1) | `DEPENDENT` (a dependent name in a template pattern: no entity until instantiation), `UNRESOLVED` (lookup or overload resolution failed), `MEMBER` (a member or member template name written after `.` or `->`, §18.7), `REWRITTEN` (8: an operator entry whose function a rewritten comparison candidate selected, [over.match.oper]/3.4), `REVERSED` (16: the reversed synthesized candidate, always with `REWRITTEN`) (§18.13.3), `GROUP` (32: a name of a decl-specifier-seq a declarator group shares, §18.3.1), `INEXACT` (128: the name is not one run of source text in one location space; the range is its first token, §18.2.1) |
 | `how` | `RefLookup` (1) | how lookup found the name (§18.7, WP-2130) |
-| `extra_flags` | `u8` (1) | `REF_WOULD_BE_DEPENDENT` (1, `WrittenRef::would_be_dependent()`, dumped `would-be-dep`, WP-3933): a template-pattern expression or member-initializer (`mem-init`) entry that resolved at definition time (`DEPENDENT` is not set and `entity` is `Some(_)`) whose specialization may still bind to a different entity or specialization — a member of the current instantiation (`this->m`, implicit `m`, `R::m`, `C<T>::m`, constructor member initializer `A() : m(...)`, [temp.dep.type]/1, [temp.dep.expr]/5), a member of a current-instantiation base accessed through the current instantiation, a member of a templated local class ([temp.pre]/8), or a name inside a member template or generic lambda inside a template that depends on an enclosing template's parameters (never a member template's own parameters). Uses the remaining alignment byte so the entry stays 28 bytes |
+| `extra_flags` | `u8` (1) | `REF_WOULD_BE_DEPENDENT` (1, `WrittenRef::would_be_dependent()`, dumped `would-be-dep`, WP-3933): a template-pattern expression or member-initializer (`mem-init`) entry that resolved at definition time (`DEPENDENT` is not set and `entity` is `Some(_)`) whose specialization may still bind to a different entity or specialization — a member of the current instantiation (`this->m`, implicit `m`, `R::m`, `C<T>::m`, constructor member initializer `A() : m(...)`, [temp.dep.type]/1, [temp.dep.expr]/5), a member of a current-instantiation base accessed through the current instantiation, a member of a templated local class ([temp.pre]/8), or a name inside a member template or generic lambda inside a template that depends on an enclosing template's parameters (never a member template's own parameters). `REF_PACK_INDEX_QUALIFIER` (2) identifies a pack named by a pack-index qualifier (§18.4). `REF_DEPENDENT_TYPE_MEMBER` (4) classifies deferred member lookup through a dependent type qualifier (§18.9.1). Uses the remaining alignment byte so the entry stays 28 bytes |
 
 **Failed lookup and dependence (WP-2291).** `UNRESOLVED` and
 `DEPENDENT` never both hold, and an entry with an entity is never
@@ -7025,6 +7048,32 @@ a separate table: the main table keeps one entry per written name.
 
 #### 18.9.1 Contract
 
+A dependent pattern entry with no entity can carry
+`WrittenRef::dependent_lookup_kind() == Some(DependentLookupKind::TypeMember)`.
+This says that its qualifier denotes a dependent type, which an
+instantiation resolves to a class or an enumeration, and that member
+lookup in that scope is deferred to instantiation. The qualifier can be a
+`decltype(...)::` specifier, a dependent type, class or alias template
+specialization, a pack-index-specifier, or a splice of a direct type
+reflection (`[:^^T:]::`). The classification also
+applies to intermediate dependent names looked up in such a scope
+(`T::type::m`) and to member template names
+(`decltype(...)::template tm<int>`). A namespace qualifier or a
+dependent splice whose category is still unknown does not establish
+type member lookup. A name whose definition-time member lookup is
+final does not carry the classification, even if its overload
+resolution or template arguments depend on instantiation. Absence
+of the classification conveys no lookup kind.
+
+The pattern's dump prints `dep-lookup=type-member` after the entry's
+`would-be-dep` flag (when present) and before its rewrite flags,
+`inexact`, `exp=` and lookup provenance. Its qualifier link,
+`how`, found set, routes and per-specialization rows retain their own
+contracts. The pattern classification is carried in PCH snapshots and
+declaration images. A PCH snapshot without the current dependent-lookup
+policy is replayed. Version 153 of the declaration image requires the
+classification for the supported patterns.
+
 - **The table.** `WrittenRefs::specs()` yields the rows (`SpecRef`, 32
   bytes, a `size_of` unit test), keyed by (pattern entry,
   specialization):
@@ -7116,15 +7165,18 @@ a separate table: the main table keeps one entry per written name.
   the template as `spec` (neither has specializations that are
   declarations, §18.9.2), one per distinct resolution. For a
   covered entry, no rows (`specs_of(entry)` empty) means no
-  instantiation of this translation unit substituted it, as long as
-  `spec_misses()` is empty and `unrecorded()` names no source of the
-  entry (§18.10.3). The exceptions, by design: a substitution failure, a
-  check that is not an instantiation (§18.9.2's last paragraph) and an
-  alias specialization reused (§18.9.3) ordinarily record nothing.
-  The first is benign, since a resolution dropped with a failed substitution cannot
-  change that failure (the specialization is not formed), and the
-  last records nothing new (the reused specialization's rows are
-  already there, keyed by the alias template). A partial specialization
+  instantiation of this translation unit substituted it when the
+  entry's occurrence and owning template or specialization have no
+  applicable miss, and `unrecorded()` names no source of the entry
+  (§18.10.3). Check `spec_misses()` for an occurrence at the entry's
+  location or a broader anchor for its template or specialization.
+  A miss at a delegated occurrence can name the template whose decision
+  used it. A miss owned by the translation unit can affect any entry.
+  Some checks are not instantiations (§18.9.2's last
+  paragraph), and an alias specialization reused (§18.9.3) already has
+  its rows keyed by the alias template. Failed partial matches and
+  function deductions report lookups whose evidence they discard
+  (§18.9.3). A partial specialization
   match is a check: its resolutions are covered only with keyed
   written refs on (`-fkiln-written-ref-keys`, §18.14), as rows under its
   `PartialMatch` key (`key=partial:...` in the dump); without keys a
@@ -7193,7 +7245,8 @@ a separate table: the main table keeps one entry per written name.
   written owner. A repeated resolution can reuse its existing row.
   These are the exemptions:
 
-  - A failed substitution (SFINAE or a hard error).
+  - A failed substitution (SFINAE or a hard error). Rejected partial
+    matches and function deductions can still report a miss (§18.9.3).
   - A discarded partial-ordering or pack-sweep trial. A distinct
     instantiation started during a trial still records its resolutions.
   - Temporarily, partial-specialization deduction with substitution
@@ -7249,11 +7302,10 @@ a separate table: the main table keeps one entry per written name.
   location when a dependent name resolves there.
   **Not covered yet.** Member variable template specializations can
   silently drop repeated names from the in-class declaration (WP-4377).
-  A client that relies on "no rows, never substituted" refuses or falls
-  back to a conservative answer when `spec_misses()` is not empty.
-  A miss identifies the affected specialization or written template and
-  the source location, so a client can narrow its refusal. A miss keyed
-  to the translation unit applies to the whole unit.
+  A client that relies on "no rows, never substituted" checks the
+  relevant misses in `spec_misses()`. A miss identifies the affected
+  specialization or written template and a source location. A miss
+  keyed to the translation unit applies to the whole unit.
   **Covered expression & operator sites and "would have been dependent"
   entries (WP-3933):** dependent expression sites
   (`DependentScopeDeclRefExpr`, `CXXDependentScopeMemberExpr`,
@@ -7536,8 +7588,8 @@ in the keyed table, under its `PartialMatch` key (§18.14).
 
 #### 18.9.3 Failures
 
-- **Substitution failure** ([temp.deduct.general]/8) is not an
-  instantiation and records nothing. When the SFINAE frame of a function
+- **Substitution failure** ([temp.deduct.general]/8) produces no
+  specialization rows. When the SFINAE frame of a function
   template `ft`'s deduction ends (`in_sfinae_held`), the rows it
   recorded keyed by `ft` itself are dropped, and when it failed also
   those keyed by the specializations of `ft` it formed; a lookup that
@@ -7562,7 +7614,22 @@ in the keyed table, under its `PartialMatch` key (§18.14).
   real instantiations nested in the deduction recorded stays (a class
   template specialization instantiated while the signature was
   substituted is instantiated, [temp.inst]/2), as do an alias
-  template's rows (§18.9.2). A constraint's substitution
+  template's rows (§18.9.2). A partial match or function deduction that
+  reaches a dependent written lookup and then fails records a `SpecMiss`
+  for each reached occurrence whose attempted deduction evidence was
+  discarded (WP-4530). The misses name the written partial or function
+  template, including for lookups reached through delegated substitutions.
+  A caller's active substitution key counts a miss when the rejected
+  deduction can change its answer and has no miss already accounting for
+  the attempt. When deduction rejects a candidate before any lookup, it
+  produces no such miss. A constraint check with its own Satisfaction
+  evidence is recorded independently under that key. Reusing a class or
+  variable template specialization can bypass partial deduction. Its
+  caller conservatively counts a miss when an unselected partial fits
+  the argument shapes and has an ordinary miss, or when the original
+  selection came from an unrecorded source. The original occurrence
+  misses retain their source owners and anchors.
+  A constraint's substitution
   (`ConstraintSubstitution`, `RequirementInstantiation`) is a SFINAE
   context too, but its frame drops nothing: what the satisfaction check
   resolved is recorded for the constraint's declaration whether or not
@@ -7947,15 +8014,11 @@ in the keyed table, under its `PartialMatch` key (§18.14).
   `written_refs/inst-written-twice.cpp`, `spec-occurrence-scopes.cpp`).
   Types written through a macro have their expansion's location, which
   cannot tell two occurrences of one macro apart: those are guesses
-  (`written_refs/spec-explicit-pch.cpp`, the corpus's only `spec-miss`
-  lines, carried in a PCH snapshot as by an include).
+  (`written_refs/spec-explicit-pch.cpp` exercises such misses through
+  a PCH snapshot and an include).
   A miss is the fail-closed backstop of §18.9.1's completeness: a
   silent drop would let a client read "no rows" as "never substituted".
-  Apart from that macro case (and `written_refs/pch-off.cpp`, which
-  deliberately compiles a PCH with recording off and therefore notes
-  misses for the prefix's unrecorded templates alongside its
-  `unrecorded` line) the corpus has none: no other recorded
-  `written_refs` test's dump has a `spec-miss` line. A table restored
+  Rejected deductions can also report these gaps (§18.9.3). A table restored
   from an unrecorded prefix
   (§18.10.3) may note misses for the prefix's templates, which the
   `unrecorded` line already flags. Misses are carried with the rows
@@ -10668,8 +10731,15 @@ Over-reporting is acceptable; under-reporting is a defect.
   `[lo, hi)` per written template pattern (`Args`, `NttpType`, `TtpParams`,
   `AliasType`, `DefaultArg`, `Constraint`). Primary templates retain their
   written type-constraints and requires-clause spans for satisfaction.
-  Off, nothing is recorded or
-  allocated (`subst_mem() == (0, 0)`). Read APIs: `WrittenRefs::subst_region`
+  A non-template function of a templated class, including a friend or a
+  constructor, owns the span of its trailing requires-clause (WP-4529).
+  Its instantiated satisfaction keys use the written function's region.
+  A satisfaction check can still lack a region for an abbreviated member
+  template (such as the `subrange` constructor at libstdc++ `ranges_util.h:298`),
+  a nongeneric lambda, a deduction guide, or the implicit `operator==`
+  generated by a constrained defaulted `operator<=>`.
+  Off, nothing is recorded or allocated (`subst_mem() == (0, 0)`). Read APIs:
+  `WrittenRefs::subst_region`
   (resolving member partials to their written pattern) and
   `WrittenRefs::subst_region_spans`. `WrittenRefs::truncate` drops regions,
   `outer_bound` records, and keys (including zero-row keys) whose region lost
@@ -10680,7 +10750,31 @@ Over-reporting is acceptable; under-reporting is a defect.
   bytes (keeping `size_of::<SubstKey>() == 24`), with `0xFFFF`
   (`SUBST_NO_ACCOUNT`, `unaccounted=?`) when no region table exists for the
   pattern (e.g. imported from a keys-off prefix or a module image whose span
-  was non-contiguous).
+  was non-contiguous). In a `Constraint` region, both `REF_DEPENDENT`
+  and `REF_WOULD_BE_DEPENDENT` entries need an account (WP-4529).
+  A definition-time binding for a would-be-dependent name, such as
+  `ok` in `requires (ok)` on a member of the current instantiation, is
+  unaccounted when the constraint has no qualifying row for it.
+  A Satisfaction key also counts a miss for a resolved variable row
+  when the variable was instantiated from a value-dependent
+  initializer (WP-4618).
+  For example, a row resolving `Trait<T>::value` records its binding
+  while evaluating that variable's initializer can perform dependent
+  lookup outside the key's region. The miss is charged whether or not
+  the variable's initializer has been instantiated yet.
+  These two rules are the coverage of dependence that a definition-time
+  binding hides: would-be-dependent spellings in constraint regions
+  (WP-4529) and reads of value-dependent variables through resolved
+  dependent references (WP-4618). Other cases are known gaps.
+  A variable template-id with a definition-time binding can have no
+  dependent row, as in `flag<T>` in a constraint. Its initializer's
+  evidence is a separate accounting gap (WP-4629). Value dependence
+  through an enumerator (`enum { value = HasBar<T> }`), a static member
+  function call (`Tr<T>::f()`) or a base clause that selects a class is
+  not charged (WP-4635). The value-dependence charge applies only to
+  Satisfaction keys: an accepted partial-specialization match or an
+  accepted SFINAE default argument that reads such a variable still
+  reports complete (WP-4636); WP-4530 covers only rejected attempts.
   - **Reach counting (multi-reach).** An entry reached once uses the per-entry
     qualifying-row rule (§18.14.2: `entity.is_some()` or
     `SPEC_BUILTIN | SUBST_DEPENDENT | REF_UNRESOLVED`); an entry reached more
@@ -10716,15 +10810,19 @@ Over-reporting is acceptable; under-reporting is a defect.
     has a numeric account. With no target key, a delegation is
     linked when its target's recorded region is provably trivial
     (`linked-trivial`, e.g. `void_t`, `type_identity_t`, `__void_t`,
-    `concept = true`). An unlinked delegation counts as unaccounted.
+    `concept = true`). A `Constraint` region containing a would-be-dependent
+    entry cannot establish triviality. An unlinked delegation counts as
+    unaccounted.
     A consumer certifying completeness must follow the delegation records
     recursively, requiring `unaccounted() == Some(0)` on every reached key.
     It can accept a missing target key only when
     `WrittenRefs::is_delegation_trivial` proves the target trivial. Use the
     key identity to avoid revisiting a key. A parent's numeric zero accounts
     for its own lookups and links, so a delegated key can still have missing
-    rows (WP-4476). Non-trivial
-    alias substitutions commit their own key (§18.14.1), which also
+    rows (WP-4476). The satisfaction cache replays a cached answer to
+    establish a missing non-trivial key. An existing key keeps its account
+    when the cache reuses the answer.
+    Non-trivial alias substitutions commit their own key (§18.14.1), which also
     satisfies any parent delegation.
     A non-trivial dependent default commits a `SubstKind::DefaultArg`
     key after successful substitution and argument checking (§18.14.1).
@@ -10752,13 +10850,16 @@ Over-reporting is acceptable; under-reporting is a defect.
   may record a miss there under its own owner, and a carried key gap
   can leave a miss for an omitted match. The hidden driver flag
   `-fkiln-dump-written-ref-census` and `cargo xtask written-refs census`
-  aggregate completeness counts by kind, role, and reason. The normal
-  written-reference dump names unaccounted region entries by location,
+  aggregate completeness counts by kind, role, and reason. The census
+  also totals ordinary occurrence misses separately from key accounts.
+  The normal written-reference dump names unaccounted region entries by location,
   role, and spelling, and unlinked delegations by target key (WP-4465).
   A count with no recorded occurrence is shown as misses or other.
   The census also counts short-circuited dependent lookups whose written
   ranges are inside skipped atoms. This diagnostic count leaves the
-  completeness account unchanged.
+  completeness account unchanged. In libstdc++, for example, callers of
+  `__unicode::operator==` link to four keys whose accounts include the
+  skipped `!=` in the right-hand requirement (WP-4529).
   The census compares counts against tracked
   baselines in `tests/written_refs_census/` (after WP-4255 and WP-4256,
   `tests/written_refs_census/conformance-written-refs.txt` records

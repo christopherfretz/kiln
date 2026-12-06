@@ -75,6 +75,7 @@ pub(crate) struct KindStats {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct CensusReport {
     pub files: u64,
+    pub spec_misses: u64,
     pub kinds: BTreeMap<String, KindStats>,
 }
 
@@ -83,6 +84,10 @@ impl CensusReport {
     /// `-fkiln-dump-written-ref-census` into `self`.
     pub(crate) fn ingest(&mut self, output: &str) {
         for line in output.lines() {
+            if let Some(count) = line.strip_prefix("census-spec-misses ") {
+                self.spec_misses += count.parse::<u64>().unwrap_or(0);
+                continue;
+            }
             if let Some(rest) = line.strip_prefix("census-unkeyed ")
                 && let Some((kind, count)) = rest.split_once(' ')
             {
@@ -170,6 +175,7 @@ impl CensusReport {
     pub(crate) fn format_text(&self) -> String {
         let mut out = String::new();
         let _ = writeln!(out, "files={}", self.files);
+        let _ = writeln!(out, "spec-misses={}", self.spec_misses);
         for (kind, st) in &self.kinds {
             let _ = writeln!(
                 out,
@@ -219,6 +225,8 @@ impl CensusReport {
             }
             if let Some(v) = line.strip_prefix("files=") {
                 rep.files = v.parse().map_err(|e| format!("bad files count `{v}`: {e}"))?;
+            } else if let Some(v) = line.strip_prefix("spec-misses=") {
+                rep.spec_misses = v.parse().map_err(|e| format!("bad miss count `{v}`: {e}"))?;
             } else if line.starts_with("kind=") {
                 let mut kind = String::new();
                 let mut st = KindStats::default();
@@ -736,9 +744,12 @@ mod tests {
         let raw = "\
 census kind=partial complete=1 no_account=0 unaccounted=0 foreign=0 expanded=0 not_reached=1 misses=0 reach_short=0 unlinked_alias=0 unlinked_sat=0 unlinked_default=0 silent=- ttp_head=- nttp_type=- reach_short_roles=-
 census kind=partial complete=0 no_account=0 unaccounted=3 foreign=1 expanded=0 not_reached=0 misses=1 reach_short=0 unlinked_alias=1 unlinked_sat=0 unlinked_default=0 silent=designator:1 ttp_head=- nttp_type=- reach_short_roles=-
+census-spec-misses 3
+census-spec-misses 2
 ";
         let mut rep = CensusReport { files: 2, ..Default::default() };
         rep.ingest(raw);
+        assert_eq!(rep.spec_misses, 5);
         let text = rep.format_text();
         let back = CensusReport::parse_text(&text).expect("parse");
         assert_eq!(back, rep);

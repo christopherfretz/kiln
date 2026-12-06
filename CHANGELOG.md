@@ -16,6 +16,44 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   exact spelling check supports conversion declarations whose class and
   conversion-type-id are preserved.
 
+### Fixed (WP-4512)
+
+- Require full declarator-id evidence for namespace qualifier edits
+  on redeclaration and specialization prefixes, including member and
+  operator declarators. Refuse edits that change a class or enum
+  definition's nominated namespace or rely on unrooted lookup inside
+  a namespace reopening through an omitted inline parent.
+
+### Added (WP-4626)
+
+- Written reference patterns record when member lookup is deferred through
+  a qualifier that denotes a dependent type. The written-reference dump
+  prints `dep-lookup=type-member` before any instantiation, and PCH
+  snapshots and module declaration images preserve the classification.
+
+### Fixed (WP-4618)
+
+- Count a completeness miss when a constraint resolves a variable
+  instantiated from a value-dependent initializer.
+
+### Fixed (WP-4529)
+
+- Written-reference satisfaction keys account for trailing requires-clauses
+  on non-template functions of class templates, including constrained
+  constructors and hidden friends.
+- Constraint completeness checks now require evidence for would-be-dependent
+  references such as `ok` in `requires (ok)`. A definition-time binding can
+  still depend on lookup during instantiation.
+
+### Fixed (WP-4530)
+
+- Failed partial-specialization matches and rejected function-template
+  deductions preserve each reached dependent lookup as a written-reference
+  miss and charge the caller's substitution key when it used the result.
+  The census reports both occurrence misses and per-key miss counts.
+  PCH replay and the native BMI version gate recompute or reject stale
+  accounting.
+
 ### Added (WP-3872)
 
 - Query C++ qualified declarator-ids in a finished `kiln_driver::FrontEnd`.

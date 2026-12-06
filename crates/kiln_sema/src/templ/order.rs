@@ -142,6 +142,7 @@ impl Sema<'_, '_> {
         let list = *self.ast.templates.param_list(p.params);
         let n = self.ast.lists.len(list.params);
         let ps: Vec<TemplateArg> = self.ast.types.args(p.canonical).to_vec();
+        let caller = self.deduction_caller_mark();
         if !self.push_inst_frame(FrameKind::PartialSpecDeduction, partial, tmpl, poi) {
             return None;
         }
@@ -150,6 +151,7 @@ impl Sema<'_, '_> {
         }
         self.push_sfinae_state();
         let written_attempt = self.begin_written_partial_attempt();
+        let written_lookup = self.begin_written_substitution_attempt(partial, caller);
         let mut d = DeducedArgs::new(list.depth, n);
         d.params = Some(list.params);
         // [temp.deduct.type]/20 (second sentence), [temp.spec.partial.match]/2:
@@ -221,6 +223,9 @@ impl Sema<'_, '_> {
         };
         let failed = self.pop_sfinae_state().errors > 0;
         self.pop_inst_frame();
+        // The constraints have their own Satisfaction evidence, even if
+        // they fail after the partial deduction has matched the arguments.
+        let lookup = self.end_written_substitution_attempt(written_lookup);
         let r = r.filter(|_| !failed);
         let r = match r {
             Some(deduced) => self.partial_constraints_ok(partial, &p, list, deduced, who, poi, key),
@@ -230,6 +235,9 @@ impl Sema<'_, '_> {
             let _ = self.key_scope_close(k, r.is_some());
         }
         self.end_written_partial_attempt(written_attempt, r.is_some());
+        if r.is_none() {
+            self.record_rejected_substitution(lookup);
+        }
         r
     }
 

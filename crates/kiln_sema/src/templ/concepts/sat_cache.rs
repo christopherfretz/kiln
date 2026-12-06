@@ -112,15 +112,16 @@ impl Sema<'_, '_> {
         {
             return false;
         }
-        !refs.is_delegation_linked(
-            &self.ast,
-            SubstDelegation {
-                kind: SubstKind::Satisfaction,
-                template: self.ast.first(key.0),
-                args: key.1,
-                extra: 0,
-            },
-        )
+        let target = SubstDelegation {
+            kind: SubstKind::Satisfaction,
+            template: self.ast.first(key.0),
+            args: key.1,
+            extra: 0,
+        };
+        // An existing key cannot be recorded again. Its account still
+        // governs delegation completeness even when its cached answer is used.
+        refs.subst_delegation_key(target).is_none()
+            && !refs.is_delegation_trivial(&self.ast, target)
     }
 
     /// Records a satisfaction answer from `id` into the active reader's

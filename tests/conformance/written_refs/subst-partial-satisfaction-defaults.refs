@@ -22,12 +22,12 @@
 21:51-21:52  type  'U' -> U@20:25 in=ValueDefault@21:9
 23:52-23:53  type  'T' -> T@23:16 in=TypeCaller@23:27
 23:64-23:65  nns  'T' -> T@23:16 in=TypeCaller@23:27
-23:67-23:74  type  'missing' -> (dependent) q=23:64 in=TypeCaller@23:27
+23:67-23:74  type  'missing' -> (dependent) q=23:64 in=TypeCaller@23:27 dep-lookup=type-member
 23:67-23:74  type  'missing' -> (unresolved) key=sat:TypeCaller@23:27<n1::A>
 23:40-23:51  concept  'TypeDefault' -> TypeDefault@19:9 in=TypeCaller@23:27
 24:54-24:55  type  'T' -> T@24:16 in=ValueCaller@24:27
 24:66-24:67  nns  'T' -> T@24:16 in=ValueCaller@24:27
-24:69-24:76  type  'missing' -> (dependent) q=24:66 in=ValueCaller@24:27
+24:69-24:76  type  'missing' -> (dependent) q=24:66 in=ValueCaller@24:27 dep-lookup=type-member
 24:69-24:76  type  'missing' -> (unresolved) key=sat:ValueCaller@24:27<n1::A>
 24:41-24:53  concept  'ValueDefault' -> ValueDefault@21:9 in=ValueCaller@24:27
 25:57-25:58  type  'T' -> T@25:16 in=Nested@25:36
@@ -35,7 +35,7 @@
 25:45-25:56  concept  'TypeDefault' -> TypeDefault@19:9 in=Nested@25:36
 26:49-26:50  type  'T' -> T@26:16 in=NestedCaller@26:27
 26:61-26:62  nns  'T' -> T@26:16 in=NestedCaller@26:27
-26:64-26:71  type  'missing' -> (dependent) q=26:61 in=NestedCaller@26:27
+26:64-26:71  type  'missing' -> (dependent) q=26:61 in=NestedCaller@26:27 dep-lookup=type-member
 26:64-26:71  type  'missing' -> (unresolved) key=sat:NestedCaller@26:27<n1::A>
 26:42-26:48  concept  'Nested' -> Nested@25:36 in=NestedCaller@26:27
 28:26-28:28  nns  'n1' -> n1@12:11 in=static_assert@28:1 routes=ord(::->n1@12:11)

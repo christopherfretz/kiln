@@ -75,7 +75,7 @@ pub fn respell_out_of_line_in_place(
     }
 
     let original = written_name(session, id, row)?;
-    if original.qualifier.is_empty() || original.terminal != decl.name() {
+    if original.qualifier.is_empty() || original.name != decl.name() {
         return Err(R::DeclaratorId);
     }
     let (kind, _) = lookup_kind(ast, id, row, true)?;
@@ -98,7 +98,7 @@ pub fn respell_out_of_line_in_place(
     }
     let expected = original_found_set(session, id, row, &original, (scopes.first, kind))?;
     let projection = OpeningLookup { session, selected, definition, at: row.range.lo };
-    let found = projection.find(owner, original.terminal, kind)?;
+    let found = projection.find(owner, original.name, kind)?;
     let keys = found_set(ast, lookup, kind, &found).ok_or(R::QualifierUnstable)?;
     if keys != expected || !keys.iter().any(|&(d, _)| d == ast.first(definition)) {
         return Err(R::QualifierUnstable);

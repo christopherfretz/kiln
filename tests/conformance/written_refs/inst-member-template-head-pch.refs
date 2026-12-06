@@ -1,41 +1,41 @@
 member_head_pch.h:5:31-5:32  nns  'T' -> T@member_head_pch.h:5:19 in=mh::M::g@member_head_pch.h:5:61
-member_head_pch.h:5:34-5:35  type  'X' -> (dependent) q=member_head_pch.h:5:31 in=mh::M::g@member_head_pch.h:5:61
+member_head_pch.h:5:34-5:35  type  'X' -> (dependent) q=member_head_pch.h:5:31 in=mh::M::g@member_head_pch.h:5:61 dep-lookup=type-member
 member_head_pch.h:5:34-5:35  type  'X' -> mh::A::X@member_head_pch.h:2:19 spec=mh::M<int>::g<mh::A, nullptr>@member_head_pch.h:5:61
 member_head_pch.h:5:34-5:35  type  'X' -> mh::B::X@member_head_pch.h:3:19 spec=mh::M<int>::g<mh::B, nullptr>@member_head_pch.h:5:61
 member_head_pch.h:5:63-5:64  type  'T' -> T@member_head_pch.h:5:19 in=(anonymous)@member_head_pch.h:5:64
 member_head_pch.h:6:41-6:42  nns  'T' -> T@member_head_pch.h:6:19 in=mh::M::I@member_head_pch.h:6:54
-member_head_pch.h:6:44-6:45  type  'X' -> (dependent) q=member_head_pch.h:6:41 in=mh::M::I@member_head_pch.h:6:54
+member_head_pch.h:6:44-6:45  type  'X' -> (dependent) q=member_head_pch.h:6:41 in=mh::M::I@member_head_pch.h:6:54 dep-lookup=type-member
 member_head_pch.h:6:44-6:45  type  'X' -> mh::A::X@member_head_pch.h:2:19 spec=mh::M<int>::I@member_head_pch.h:6:54
 member_head_pch.h:6:44-6:45  type  'X' -> mh::B::X@member_head_pch.h:3:19 spec=mh::M<int>::I@member_head_pch.h:6:54
 member_head_pch.h:6:58-6:59  type  'U' -> U@member_head_pch.h:6:28 in=mh::M::I::u@member_head_pch.h:6:60
 member_head_pch.h:7:31-7:32  nns  'T' -> T@member_head_pch.h:7:19 in=mh::M::v@member_head_pch.h:7:85
-member_head_pch.h:7:43-7:44  template  'Z' -> (dependent) q=member_head_pch.h:7:31 in=mh::M::v@member_head_pch.h:7:85
+member_head_pch.h:7:43-7:44  template  'Z' -> (dependent) q=member_head_pch.h:7:31 in=mh::M::v@member_head_pch.h:7:85 dep-lookup=type-member
 member_head_pch.h:7:43-7:44  template  'Z' -> mh::A::Z@member_head_pch.h:2:57 spec=mh::M<int>::v@member_head_pch.h:7:85
 member_head_pch.h:7:43-7:44  template  'Z' -> mh::B::Z@member_head_pch.h:3:57 spec=mh::M<int>::v@member_head_pch.h:7:85
 member_head_pch.h:8:50-8:51  nns  'T' -> T@member_head_pch.h:8:19 in=mh::M::J@member_head_pch.h:8:72
-member_head_pch.h:8:62-8:63  template  'Z' -> (dependent) q=member_head_pch.h:8:50 in=mh::M::J@member_head_pch.h:8:72
+member_head_pch.h:8:62-8:63  template  'Z' -> (dependent) q=member_head_pch.h:8:50 in=mh::M::J@member_head_pch.h:8:72 dep-lookup=type-member
 member_head_pch.h:8:62-8:63  template  'Z' -> mh::A::Z@member_head_pch.h:2:57 spec=mh::M<int>::J@member_head_pch.h:8:72
 member_head_pch.h:8:62-8:63  template  'Z' -> mh::B::Z@member_head_pch.h:3:57 spec=mh::M<int>::J@member_head_pch.h:8:72
 member_head_pch.h:8:76-8:78  template  'Tm' -> Tm@member_head_pch.h:8:45 in=mh::M::J::z@member_head_pch.h:8:84
 member_head_pch.h:10:48-10:49  type  'U' -> U@member_head_pch.h:10:26 in=mh::C@member_head_pch.h:10:37
 member_head_pch.h:11:42-11:43  nns  'T' -> T@member_head_pch.h:11:17 in=mh::v@member_head_pch.h:11:53
-member_head_pch.h:11:45-11:46  type  'X' -> (dependent) q=member_head_pch.h:11:42 in=mh::v@member_head_pch.h:11:53
+member_head_pch.h:11:45-11:46  type  'X' -> (dependent) q=member_head_pch.h:11:42 in=mh::v@member_head_pch.h:11:53 dep-lookup=type-member
 member_head_pch.h:11:45-11:46  type  'X' -> mh::A::X@member_head_pch.h:2:19 spec=mh::pf<mh::A>@member_head_pch.h:11:24
 member_head_pch.h:11:45-11:46  type  'X' -> mh::B::X@member_head_pch.h:3:19 spec=mh::pf<mh::B>@member_head_pch.h:11:24
 member_head_pch.h:11:31-11:32  concept  'C' -> mh::C@member_head_pch.h:10:37 in=mh::v@member_head_pch.h:11:53
 member_head_pch.h:11:67-11:68  expr  'v' -> mh::v@member_head_pch.h:11:53 in=mh::pf@member_head_pch.h:11:24
 member_head_pch.h:12:48-12:49  nns  'T' -> T@member_head_pch.h:12:17 in=mh::TA@member_head_pch.h:12:69
-member_head_pch.h:12:60-12:61  template  'Z' -> (dependent) q=member_head_pch.h:12:48 in=mh::TA@member_head_pch.h:12:69
+member_head_pch.h:12:60-12:61  template  'Z' -> (dependent) q=member_head_pch.h:12:48 in=mh::TA@member_head_pch.h:12:69 dep-lookup=type-member
 member_head_pch.h:12:60-12:61  template  'Z' -> mh::A::Z@member_head_pch.h:2:57 spec=mh::TA@member_head_pch.h:12:69
 member_head_pch.h:12:60-12:61  template  'Z' -> mh::B::Z@member_head_pch.h:3:57 spec=mh::TA@member_head_pch.h:12:69
 member_head_pch.h:12:74-12:76  template  'Tm' -> Tm@member_head_pch.h:12:43 in=mh::TA@member_head_pch.h:12:69
 member_head_pch.h:13:48-13:49  nns  'T' -> T@member_head_pch.h:13:17 in=mh::CC@member_head_pch.h:13:71
-member_head_pch.h:13:60-13:61  template  'Z' -> (dependent) q=member_head_pch.h:13:48 in=mh::CC@member_head_pch.h:13:71
+member_head_pch.h:13:60-13:61  template  'Z' -> (dependent) q=member_head_pch.h:13:48 in=mh::CC@member_head_pch.h:13:71 dep-lookup=type-member
 member_head_pch.h:13:60-13:61  template  'Z' -> mh::A::Z@member_head_pch.h:2:57 spec=mh::CC@member_head_pch.h:13:71
 member_head_pch.h:13:60-13:61  template  'Z' -> mh::B::Z@member_head_pch.h:3:57 spec=mh::CC@member_head_pch.h:13:71
 member_head_pch.h:13:83-13:85  template  'Tm' -> Tm@member_head_pch.h:13:43 in=mh::CC@member_head_pch.h:13:71
 member_head_pch.h:14:69-14:70  nns  'T' -> T@member_head_pch.h:14:49 in=mh::lf()::(lambda)::operator()@member_head_pch.h:14:40
-member_head_pch.h:14:72-14:73  type  'X' -> (dependent) q=member_head_pch.h:14:69 in=mh::lf()::(lambda)::operator()@member_head_pch.h:14:40
+member_head_pch.h:14:72-14:73  type  'X' -> (dependent) q=member_head_pch.h:14:69 in=mh::lf()::(lambda)::operator()@member_head_pch.h:14:40 dep-lookup=type-member
 member_head_pch.h:14:72-14:73  type  'X' -> mh::A::X@member_head_pch.h:2:19 spec=mh::lf()::(lambda)::operator()<mh::A, mh::A::X>@member_head_pch.h:14:40
 member_head_pch.h:14:72-14:73  type  'X' -> mh::B::X@member_head_pch.h:3:19 spec=mh::lf()::(lambda)::operator()<mh::B, mh::B::X>@member_head_pch.h:14:40
 member_head_pch.h:14:75-14:76  type  'T' -> T@member_head_pch.h:14:49 in=(anonymous)@member_head_pch.h:14:76

@@ -1,3 +1,4 @@
+spec-miss  52:57 spec=PDepAgg@52:27
 16:3-16:8  type  'Inner' -> Inner@11:8 in=Agg::inner@16:9
 32:10-32:13  type  'Agg' -> Agg@14:8 in=(anonymous)@32:13
 33:11-33:16  type  'Other' -> Other@21:8 in=(anonymous)@33:16
@@ -6,19 +7,19 @@
 41:39-41:40  designator  'a' -> (dependent) in=PDesig@41:8
 41:39-41:40  designator  'a' -> Agg::a@15:7 key=partial:PDesig@41:8<S, void>
 41:43-41:44  nns  'T' -> T@40:17 in=PDesig@41:8
-41:46-41:47  expr  'k' -> (dependent) q=41:43 in=PDesig@41:8
+41:46-41:47  expr  'k' -> (dependent) q=41:43 in=PDesig@41:8 dep-lookup=type-member
 41:46-41:47  expr  'k' -> S::k@29:24 key=partial:PDesig@41:8<S, void>
 41:50-41:55  designator  'inner' -> (dependent) in=PDesig@41:8
 41:50-41:55  designator  'inner' -> Agg::inner@16:9 key=partial:PDesig@41:8<S, void>
 41:60-41:61  designator  'b' -> (dependent) in=PDesig@41:8
 41:60-41:61  designator  'b' -> Inner::b@12:7 key=partial:PDesig@41:8<S, void>
 41:64-41:65  nns  'T' -> T@40:17 in=PDesig@41:8
-41:67-41:68  expr  'k' -> (dependent) q=41:64 in=PDesig@41:8
+41:67-41:68  expr  'k' -> (dependent) q=41:64 in=PDesig@41:8 dep-lookup=type-member
 41:67-41:68  expr  'k' -> S::k@29:24 key=partial:PDesig@41:8<S, void>
 41:72-41:73  designator  'u' -> (dependent) in=PDesig@41:8
 41:72-41:73  designator  'u' -> Agg::(anonymous union at subst-partial-designator.cpp:17:3)::u@18:9 key=partial:PDesig@41:8<S, void>
 41:76-41:77  nns  'T' -> T@40:17 in=PDesig@41:8
-41:79-41:80  expr  'k' -> (dependent) q=41:76 in=PDesig@41:8
+41:79-41:80  expr  'k' -> (dependent) q=41:76 in=PDesig@41:8 dep-lookup=type-member
 41:79-41:80  expr  'k' -> S::k@29:24 key=partial:PDesig@41:8<S, void>
 42:34-42:37  type  'Agg' -> Agg@14:8 in=PDesig@41:8
 42:39-42:44  designator  'inner' -> (dependent) in=PDesig@41:8
@@ -26,7 +27,7 @@
 42:45-42:46  designator  'b' -> (dependent) in=PDesig@41:8
 42:45-42:46  designator  'b' -> Inner::b@12:7 key=partial:PDesig@41:8<S, void>
 42:49-42:50  nns  'T' -> T@40:17 in=PDesig@41:8
-42:52-42:53  expr  'k' -> (dependent) q=42:49 in=PDesig@41:8
+42:52-42:53  expr  'k' -> (dependent) q=42:49 in=PDesig@41:8 dep-lookup=type-member
 42:52-42:53  expr  'k' -> S::k@29:24 key=partial:PDesig@41:8<S, void>
 43:34-43:38  expr  'pick' -> (dependent) in=PDesig@41:8 def=2+adl
 43:34-43:38  expr  'pick' def=pick@32:5
@@ -35,7 +36,7 @@
 43:41-43:42  designator  'b' -> (dependent) in=PDesig@41:8
 43:41-43:42  designator  'b' -> Other::b@22:7 key=partial:PDesig@41:8<S, void>
 43:45-43:46  nns  'T' -> T@40:17 in=PDesig@41:8
-43:48-43:49  expr  'k' -> (dependent) q=43:45 in=PDesig@41:8
+43:48-43:49  expr  'k' -> (dependent) q=43:45 in=PDesig@41:8 dep-lookup=type-member
 43:48-43:49  expr  'k' -> S::k@29:24 key=partial:PDesig@41:8<S, void>
 41:18-41:24  template  'void_t' -> void_t@9:27 in=PDesig@41:8
 41:8-41:14  spec-target  'PDesig' -> PDesig@37:41 in=PDesig@41:8
@@ -50,7 +51,7 @@
 59:49-59:50  designator  'a' -> (dependent) in=var_desig@59:15
 59:49-59:50  designator  'a' -> Agg::a@15:7 key=partial:var_desig@59:15<S, void>
 59:53-59:54  nns  'T' -> T@58:17 in=var_desig@59:15
-59:56-59:57  expr  'k' -> (dependent) q=59:53 in=var_desig@59:15
+59:56-59:57  expr  'k' -> (dependent) q=59:53 in=var_desig@59:15 dep-lookup=type-member
 59:56-59:57  expr  'k' -> S::k@29:24 key=partial:var_desig@59:15<S, void>
 59:28-59:34  template  'void_t' -> void_t@9:27 in=var_desig@59:15
 59:15-59:24  spec-target  'var_desig' -> var_desig@57:48 in=var_desig@59:15
@@ -59,7 +60,7 @@
 62:43-62:44  designator  'a' -> Agg::a@15:7 spec=PReq@62:64
 62:43-62:44  designator  'a' -> Agg::a@15:7 key=default:PReq@62:64<S>#1
 62:47-62:48  nns  'T' -> T@62:17 in=PReq@62:64
-62:50-62:51  expr  'k' -> (dependent) q=62:47 in=PReq@62:64
+62:50-62:51  expr  'k' -> (dependent) q=62:47 in=PReq@62:64 dep-lookup=type-member
 62:50-62:51  expr  'k' -> S::k@29:24 spec=PReq@62:64
 62:50-62:51  expr  'k' -> S::k@29:24 key=default:PReq@62:64<S>#1
 65:32-65:33  type  'T' -> T@65:17 in=PReq@65:27

@@ -5,7 +5,7 @@
 12:15-12:16  using-decl  'N' -> Base::N@9:54 q=12:9 in=C::N@12:15
 15:3-15:5  type  'T0' -> Base::T0@9:21 found=C::T0@11:15 in=C::plain@15:6
 16:12-16:18  nns  'Nested' -> C::Nested@13:10 in=C::nested@16:23
-16:20-16:22  type  'T1' -> (dependent) q=16:12 in=C::nested@16:23
+16:20-16:22  type  'T1' -> (dependent) q=16:12 in=C::nested@16:23 dep-lookup=type-member
 16:20-16:22  type  'T1' -> C<Input>::Nested::T1@13:25 spec=C<Input>@10:26
 17:10-17:12  type  'T0' -> Base::T0@9:21 found=C::T0@11:15 in=C::value@17:13
 18:18-18:19  type  'T' -> T@10:16 in=C::repeated@18:69
@@ -21,7 +21,7 @@
 18:78-18:79  type  'R' -> C::R@14:9 in=(anonymous)@18:79
 19:12-19:13  expr  'N' -> Base::N@9:54 found=C::N@12:15 in=C::expression@19:26 would-be-dep
 19:16-19:17  nns  'T' -> T@10:16 in=C::expression@19:26
-19:19-19:24  expr  'value' -> (dependent) q=19:16 in=C::expression@19:26
+19:19-19:24  expr  'value' -> (dependent) q=19:16 in=C::expression@19:26 dep-lookup=type-member
 19:19-19:24  expr  'value' -> Input::value@8:37 spec=C<Input>@10:26
 19:14-19:15  operator  '+' -> (dependent) in=C::expression@19:26 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 19:14-19:15  operator  '+' -> (builtin) spec=C<Input>@10:26 how=builtin routes=none
@@ -34,7 +34,7 @@
 22:30-22:31  type  'T' -> T@22:16 in=C::nested@22:51
 22:28-22:29  nns  'C' -> C@10:26 in=C::nested@22:51
 22:34-22:40  nns  'Nested' -> C::Nested@13:10 q=22:28 in=C::nested@22:51
-22:42-22:44  type  'T1' -> (dependent) q=22:34 in=C::nested@22:51
+22:42-22:44  type  'T1' -> (dependent) q=22:34 in=C::nested@22:51 dep-lookup=type-member
 22:42-22:44  type  'T1' -> C<Input>::Nested::T1@13:25 spec=C<Input>::nested@22:51
 22:47-22:48  type  'T' -> T@22:16 in=C::nested@22:51
 22:45-22:46  nns  'C' -> C@10:26 in=C::nested@22:51
@@ -65,7 +65,7 @@
 27:28-27:29  nns  'C' -> C@10:26 in=C::expression@27:54
 27:34-27:35  expr  'N' -> Base::N@9:54 found=C::N@12:15 q=27:28 in=C::expression@27:54 would-be-dep
 27:38-27:39  nns  'T' -> T@27:16 in=C::expression@27:54
-27:41-27:46  expr  'value' -> (dependent) q=27:38 in=C::expression@27:54
+27:41-27:46  expr  'value' -> (dependent) q=27:38 in=C::expression@27:54 dep-lookup=type-member
 27:41-27:46  expr  'value' -> Input::value@8:37 spec=C<Input>::expression@27:54
 27:36-27:37  operator  '+' -> (dependent) in=C::expression@27:54 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 27:36-27:37  operator  '+' -> (builtin) spec=C<Input>::expression@27:54 how=builtin routes=none
