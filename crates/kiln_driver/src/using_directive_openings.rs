@@ -12,7 +12,7 @@ use kiln_ast::written_refs::{
 };
 use kiln_lex::{Lexer, Punct, TokKind};
 use kiln_pp::{ImageUnit, IncContext, IncKind, PpRecord, RecordFlags};
-use kiln_source::fx::FxHashMap;
+use kiln_source::fx::{FxHashMap, FxHashSet};
 use kiln_source::{Loc, SourceManager, Span};
 
 /// One lexical opening, including its declaration id and raw source extents.
@@ -30,8 +30,7 @@ impl NamespaceOpening {
     /// be compared across parses of the same source. A nested definition
     /// has a distinct name range for each opening.
     pub fn source_key(&self, sm: &SourceManager) -> Option<(FileIdentity, Range<u32>)> {
-        let (file, lo, hi) = sm.editable_file_range(self.definition.name?)?;
-        Some((file_identity_in_sm(sm, file)?, lo..hi))
+        source_key(sm, self.definition.name?)
     }
 }
 
@@ -59,6 +58,29 @@ pub struct UsingDirectiveOpenings {
     pub qualifier: Vec<WrittenNamespaceOpenings>,
     /// The terminal written name and nominated namespace.
     pub nominated: WrittenNamespaceOpenings,
+    /// The written alias declarations required by the path, including
+    /// aliases in other aliases' targets. Each declaration occurs once.
+    pub aliases: Vec<NamespaceAliasDependency>,
+}
+
+/// An alias declaration and the namespace evidence at its own target site.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NamespaceAliasDependency {
+    /// The alias declaration named by a written path component.
+    pub declaration: DeclId,
+    /// The alias declaration's physical extent.
+    pub extent: DeclExtent,
+    /// The loaded file identity and alias name byte range.
+    pub source_key: (FileIdentity, Range<u32>),
+    /// The innermost lexical namespace opening containing the alias,
+    /// when it is inside one.
+    pub containing_opening: Option<NamespaceOpening>,
+    /// The leading `::` of the target, when present.
+    pub global_colon: Option<Loc>,
+    /// Qualifier components of the alias's target, in source order.
+    pub qualifier: Vec<WrittenNamespaceOpenings>,
+    /// The final written name and the openings reachable at the alias.
+    pub target: WrittenNamespaceOpenings,
 }
 
 /// Why the exact-site query could not provide a complete answer.
@@ -90,6 +112,9 @@ pub enum UsingDirectiveOpeningError {
     UnprovenVisibility(DeclId),
     /// No reachable lexical opening was found for a bound namespace.
     NoReachableOpening(DeclId),
+    /// The alias's written declaration, target, or containing opening
+    /// could not be proved at its own declaration site.
+    UnprovenAlias(DeclId),
 }
 
 /// Index of lexical namespace openings in one parsed translation unit.
@@ -102,6 +127,7 @@ pub struct UsingDirectiveOpeningIndex<'a> {
     sm: &'a SourceManager,
     pp: &'a PpRecord,
     namespaces: FxHashMap<DeclId, Vec<DeclId>>,
+    alias_targets: FxHashMap<DeclId, Option<WrittenRefId>>,
     images: FxHashMap<&'a str, Vec<&'a ImageUnit>>,
 }
 
@@ -121,7 +147,15 @@ impl<'a> UsingDirectiveOpeningIndex<'a> {
         for image in pp.images() {
             images.entry(image.module.as_ref()).or_default().push(image);
         }
-        Self { ast, sm, pp, namespaces, images }
+        let mut alias_targets = FxHashMap::default();
+        for (id, row) in ast.written_refs.iter() {
+            if row.role == RefRole::NamespaceAlias
+                && let Some(alias) = row.enclosing
+            {
+                alias_targets.entry(alias).and_modify(|target| *target = None).or_insert(Some(id));
+            }
+        }
+        Self { ast, sm, pp, namespaces, alias_targets, images }
     }
 
     /// Looks up the opening evidence for a directive's terminal written name.
@@ -146,12 +180,33 @@ impl<'a> UsingDirectiveOpeningIndex<'a> {
             .filter(|&d| self.ast.decls.get(d).kind() == DeclKind::UsingDirective)
             .ok_or(Error::UnresolvedNamespace(id))?;
         let site = self.directive_site(directive, row.range)?;
-        let nominated = self.named_openings(id, row, site)?;
+        let mut resolved = FxHashMap::default();
+        let path = self.lookup_path(directive, id, row, site, &mut resolved)?;
         let target = self.ast.using_target(directive).map(|ns| self.ast.first(ns));
-        if target != Some(nominated.namespace) {
+        if target != Some(path.terminal.namespace) {
             return Err(Error::UnresolvedNamespace(id));
         }
+        self.check_spelling(site.loc, &path, None)?;
+        let aliases = self.alias_dependencies(&path, site, &mut resolved)?;
+        Ok(UsingDirectiveOpenings {
+            directive,
+            global_colon: path.global_colon,
+            qualifier: path.qualifier,
+            nominated: path.terminal,
+            aliases,
+        })
+    }
 
+    fn lookup_path(
+        &self,
+        owner: DeclId,
+        id: WrittenRefId,
+        row: &WrittenRef,
+        site: SourceStream,
+        resolved: &mut FxHashMap<DeclId, DeclId>,
+    ) -> Result<NamespacePath, Error> {
+        let refs = &self.ast.written_refs;
+        let terminal = self.named_openings(id, row, site, resolved)?;
         let mut qualifier = Vec::new();
         let mut current = id;
         let mut link = row.qualifier.link();
@@ -170,19 +225,19 @@ impl<'a> UsingDirectiveOpeningIndex<'a> {
                 QualLink::Entry(part) => {
                     // Links go back to the previously recorded component.
                     let row = self.reference(part).filter(|r| {
-                        part < current && r.role == RefRole::Nns && r.enclosing == Some(directive)
+                        part < current && r.role == RefRole::Nns && r.enclosing == Some(owner)
                     });
                     let row = row.ok_or(Error::UnsupportedQualifier(part))?;
-                    qualifier.push(self.named_openings(part, row, site)?);
+                    qualifier.push(self.named_openings(part, row, site, resolved)?);
                     current = part;
                     link = row.qualifier.link();
                 }
             }
         };
         qualifier.reverse();
-        self.check_spelling(site.loc, global_colon, &qualifier, &nominated)?;
-        self.check_lookup_path(directive, global_colon, &qualifier, &nominated)?;
-        Ok(UsingDirectiveOpenings { directive, global_colon, qualifier, nominated })
+        let path = NamespacePath { global_colon, qualifier, terminal };
+        self.check_lookup_path(owner, &path)?;
+        Ok(path)
     }
 
     fn reference(&self, id: WrittenRefId) -> Option<&WrittenRef> {
@@ -208,27 +263,19 @@ impl<'a> UsingDirectiveOpeningIndex<'a> {
         self.source_stream(site).ok_or(Error::UnprovenSite(directive))
     }
 
-    fn check_lookup_path(
-        &self,
-        directive: DeclId,
-        global_colon: Option<Loc>,
-        qualifier: &[WrittenNamespaceOpenings],
-        nominated: &WrittenNamespaceOpenings,
-    ) -> Result<(), Error> {
+    fn check_lookup_path(&self, owner: DeclId, path: &NamespacePath) -> Result<(), Error> {
         let ast = self.ast;
         let scope_key = |ctx| ast.primary_context(ast.redecl_context(ctx));
-        let mut scope = global_colon.map(|_| ast.tu);
-        for part in qualifier.iter().chain(std::iter::once(nominated)) {
+        let mut scope = path.global_colon.map(|_| ast.tu);
+        for part in path.components() {
             // An alias is found where it is declared. The next component
             // is looked up in the namespace the alias denotes.
             let parent = ast.decls.get(part.written).ctx().map(scope_key);
             let direct = if let Some(scope) = scope {
                 parent == Some(scope)
             } else {
-                std::iter::successors(ast.decls.get(directive).ctx(), |&ctx| {
-                    ast.decls.get(ctx).ctx()
-                })
-                .any(|ctx| Some(scope_key(ctx)) == parent)
+                std::iter::successors(ast.decls.get(owner).ctx(), |&ctx| ast.decls.get(ctx).ctx())
+                    .any(|ctx| Some(scope_key(ctx)) == parent)
             };
             if !direct {
                 return Err(Error::UnwrittenLookupPath(part.reference));
@@ -241,41 +288,134 @@ impl<'a> UsingDirectiveOpeningIndex<'a> {
     fn check_spelling(
         &self,
         site: Loc,
-        global_colon: Option<Loc>,
-        qualifier: &[WrittenNamespaceOpenings],
-        nominated: &WrittenNamespaceOpenings,
+        path: &NamespacePath,
+        alias: Option<(DeclId, Span)>,
     ) -> Result<(), Error> {
         let refs = &self.ast.written_refs;
-        let end = refs.get(nominated.reference).range.hi;
-        let bad = Error::UnsupportedDirectiveSpelling;
+        let end = refs.get(path.terminal.reference).range.hi;
+        let bad = alias
+            .map_or(Error::UnsupportedDirectiveSpelling, |(decl, _)| Error::UnprovenAlias(decl));
         let (file, begin, end) = self.sm.editable_file_range(Span::new(site, end)).ok_or(bad)?;
         let (base, _) = self.sm.entry_bounds(site).ok_or(bad)?;
         let opts = self.ast.placement_lex_options.ok_or(bad)?;
         let symbols = self.ast.symbols();
         let mut lex = Lexer::new_in_range(self.sm, symbols, file, begin..end, base, opts);
         lex.set_keep_comments(false);
-        for keyword in ["using", "namespace"] {
+        let keywords: &[&str] =
+            if alias.is_some() { &["namespace"] } else { &["using", "namespace"] };
+        for &keyword in keywords {
             if !matches!(lex.next().kind, TokKind::Identifier(s) if symbols.as_str(s) == keyword) {
                 return Err(bad);
             }
         }
-        if let Some(colon) = global_colon {
+        if let Some((_, name)) = alias
+            && (lex.next().span != name || lex.next().kind != TokKind::Punct(Punct::Equal))
+        {
+            return Err(bad);
+        }
+        if let Some(colon) = path.global_colon {
             let token = lex.next();
             if token.kind != TokKind::Punct(Punct::ColonColon) || token.span.lo != colon {
                 return Err(bad);
             }
         }
-        for part in qualifier {
+        for part in &path.qualifier {
             if lex.next().span != refs.get(part.reference).range
                 || lex.next().kind != TokKind::Punct(Punct::ColonColon)
             {
                 return Err(bad);
             }
         }
-        if lex.next().span != refs.get(nominated.reference).range || !lex.next().is_eof() {
+        if lex.next().span != refs.get(path.terminal.reference).range || !lex.next().is_eof() {
             return Err(bad);
         }
         Ok(())
+    }
+
+    fn alias_dependencies(
+        &self,
+        path: &NamespacePath,
+        site: SourceStream,
+        resolved: &mut FxHashMap<DeclId, DeclId>,
+    ) -> Result<Vec<NamespaceAliasDependency>, Error> {
+        let ast = self.ast;
+        let aliases_in = |path: &NamespacePath, site| {
+            path.components()
+                .filter_map(|part| {
+                    (ast.decls.get(part.written).kind() == DeclKind::NamespaceAlias)
+                        .then_some((part.written, site))
+                })
+                .collect::<Vec<_>>()
+        };
+        let mut pending = aliases_in(path, site);
+        let mut seen = FxHashSet::default();
+        let mut aliases = Vec::new();
+        while let Some((decl, use_site)) = pending.pop() {
+            let at = ast.decls.get(decl).loc();
+            let bad = Error::UnprovenAlias(decl);
+            if self.visible_before(decl, at, use_site) != Some(true) {
+                return Err(bad);
+            }
+            if !seen.insert(decl) {
+                continue;
+            }
+            let extent = *ast.decl_extent(decl).filter(|e| e.name.lo == at).ok_or(bad)?;
+            if !self.file_span(extent.full) || !self.file_span(extent.name) {
+                return Err(bad);
+            }
+            let source_key = source_key(self.sm, extent.name).ok_or(bad)?;
+            let site = self.source_stream(extent.full.lo).ok_or(bad)?;
+            let target = self.alias_targets.get(&decl).copied().flatten().ok_or(bad)?;
+            let row = self.reference(target).ok_or(bad)?;
+            let path = self.lookup_path(decl, target, row, site, resolved)?;
+            if ast.using_target(decl).map(|d| ast.first(d))
+                != Some(ast.first(path.terminal.written))
+            {
+                return Err(bad);
+            }
+            self.check_spelling(site.loc, &path, Some((decl, extent.name)))?;
+            let containing_opening = self.containing_opening(decl, extent)?;
+            pending.extend(aliases_in(&path, site));
+            aliases.push(NamespaceAliasDependency {
+                declaration: decl,
+                extent,
+                source_key,
+                containing_opening,
+                global_colon: path.global_colon,
+                qualifier: path.qualifier,
+                target: path.terminal,
+            });
+        }
+        Ok(aliases)
+    }
+
+    fn containing_opening(
+        &self,
+        alias: DeclId,
+        extent: DeclExtent,
+    ) -> Result<Option<NamespaceOpening>, Error> {
+        let ast = self.ast;
+        let bad = Error::UnprovenAlias(alias);
+        let scope =
+            std::iter::successors(ast.decls.lexical_ctx(alias), |&ctx| ast.decls.lexical_ctx(ctx))
+                .find(|&ctx| {
+                    matches!(
+                        ast.decls.get(ctx).kind(),
+                        DeclKind::Namespace | DeclKind::TranslationUnit
+                    )
+                })
+                .ok_or(bad)?;
+        if scope == ast.tu {
+            return Ok(None);
+        }
+        let opening = self.namespace_opening(scope, ast.namespace_def(scope))?;
+        let end = opening.definition.rbrace.ok_or(bad)?;
+        if !is_before_in_tu(self.sm, opening.definition.lbrace, extent.full.lo)
+            || (end != extent.full.hi && !is_before_in_tu(self.sm, extent.full.hi, end))
+        {
+            return Err(bad);
+        }
+        Ok(Some(opening))
     }
 
     fn named_openings(
@@ -283,6 +423,7 @@ impl<'a> UsingDirectiveOpeningIndex<'a> {
         reference: WrittenRefId,
         row: &WrittenRef,
         site: SourceStream,
+        resolved: &mut FxHashMap<DeclId, DeclId>,
     ) -> Result<WrittenNamespaceOpenings, Error> {
         if row.range.lo.is_macro() || row.range.hi.is_macro() {
             return Err(Error::MacroSpelling);
@@ -293,11 +434,9 @@ impl<'a> UsingDirectiveOpeningIndex<'a> {
             return Err(Error::UnresolvedNamespace(reference));
         }
         let written = row.entity.ok_or(Error::UnresolvedNamespace(reference))?;
-        let resolved = self.ast.resolve_alias(written);
-        if self.ast.decls.get(resolved).kind() != DeclKind::Namespace {
-            return Err(Error::UnsupportedQualifier(reference));
-        }
-        let namespace = self.ast.first(resolved);
+        let namespace = self
+            .resolve_namespace(written, resolved)
+            .ok_or(Error::UnsupportedQualifier(reference))?;
         let mut openings = Vec::new();
         for &id in self.namespaces.get(&namespace).into_iter().flatten() {
             let definition = self.ast.namespace_def(id);
@@ -308,38 +447,74 @@ impl<'a> UsingDirectiveOpeningIndex<'a> {
             if !self.visible_before(id, point, site).ok_or(Error::UnprovenVisibility(id))? {
                 continue;
             }
-            let definition = definition.ok_or(Error::MissingOpeningExtent(id))?;
-            let extent = *self.ast.decl_extent(id).ok_or(Error::MissingOpeningExtent(id))?;
-            if [definition.namespace_kw, definition.lbrace, point].into_iter().any(Loc::is_macro)
-                || definition.inline_kw.is_some_and(Loc::is_macro)
-                || definition.rbrace.is_some_and(Loc::is_macro)
-            {
-                return Err(Error::MacroOpening(id));
-            }
-            // For a single component, all structural header tokens were
-            // checked above. The parser's broader flag can also be set
-            // by the attribute tokens between them.
-            let attribute_header = definition.component_count == 1
-                && definition.has_attrs
-                && [definition.namespace_kw, point, definition.lbrace]
-                    .into_iter()
-                    .chain(definition.inline_kw)
-                    .all(|loc| {
-                        loc < extent.full.hi
-                            && self.sm.same_entry_distance(extent.full.lo, loc).is_some()
-                    });
-            if definition.not_spelled && !attribute_header
-                || definition.rbrace.is_none()
-                || !self.file_span(extent.full)
-            {
-                return Err(Error::MissingOpeningExtent(id));
-            }
-            openings.push(NamespaceOpening { definition, extent });
+            openings.push(self.namespace_opening(id, definition)?);
         }
         if openings.is_empty() {
             return Err(Error::NoReachableOpening(namespace));
         }
         Ok(WrittenNamespaceOpenings { reference, written, namespace, openings })
+    }
+
+    fn resolve_namespace(
+        &self,
+        decl: DeclId,
+        cache: &mut FxHashMap<DeclId, DeclId>,
+    ) -> Option<DeclId> {
+        let ast = self.ast;
+        match ast.decls.get(decl).kind() {
+            DeclKind::Namespace => return Some(ast.first(decl)),
+            DeclKind::NamespaceAlias => {}
+            _ => return None,
+        }
+        if let Some(&ns) = cache.get(&decl) {
+            return Some(ns);
+        }
+        let mut chain = vec![decl];
+        let ns = ast.alias_chain(decl).find_map(|target| match ast.decls.get(target).kind() {
+            DeclKind::Namespace => Some(ast.first(target)),
+            DeclKind::NamespaceAlias => cache.get(&target).copied().or_else(|| {
+                chain.push(target);
+                None
+            }),
+            _ => None,
+        })?;
+        cache.extend(chain.into_iter().map(|alias| (alias, ns)));
+        Some(ns)
+    }
+
+    fn namespace_opening(
+        &self,
+        id: DeclId,
+        definition: Option<NamespaceDef>,
+    ) -> Result<NamespaceOpening, Error> {
+        let definition = definition.ok_or(Error::MissingOpeningExtent(id))?;
+        let extent = *self.ast.decl_extent(id).ok_or(Error::MissingOpeningExtent(id))?;
+        let point = definition.name.map_or(definition.lbrace, |name| name.lo);
+        if [definition.namespace_kw, definition.lbrace, point].into_iter().any(Loc::is_macro)
+            || definition.inline_kw.is_some_and(Loc::is_macro)
+            || definition.rbrace.is_some_and(Loc::is_macro)
+        {
+            return Err(Error::MacroOpening(id));
+        }
+        // For a single component, all structural header tokens were
+        // checked above. The parser's broader flag can also be set
+        // by the attribute tokens between them.
+        let attribute_header = definition.component_count == 1
+            && definition.has_attrs
+            && [definition.namespace_kw, point, definition.lbrace]
+                .into_iter()
+                .chain(definition.inline_kw)
+                .all(|loc| {
+                    loc < extent.full.hi
+                        && self.sm.same_entry_distance(extent.full.lo, loc).is_some()
+                });
+        if definition.not_spelled && !attribute_header
+            || definition.rbrace.is_none()
+            || !self.file_span(extent.full)
+        {
+            return Err(Error::MissingOpeningExtent(id));
+        }
+        Ok(NamespaceOpening { definition, extent })
     }
 
     fn file_span(&self, span: Span) -> bool {
@@ -412,6 +587,23 @@ impl<'a> UsingDirectiveOpeningIndex<'a> {
         }
         None
     }
+}
+
+struct NamespacePath {
+    global_colon: Option<Loc>,
+    qualifier: Vec<WrittenNamespaceOpenings>,
+    terminal: WrittenNamespaceOpenings,
+}
+
+impl NamespacePath {
+    fn components(&self) -> impl Iterator<Item = &WrittenNamespaceOpenings> {
+        self.qualifier.iter().chain(std::iter::once(&self.terminal))
+    }
+}
+
+fn source_key(sm: &SourceManager, span: Span) -> Option<(FileIdentity, Range<u32>)> {
+    let (file, lo, hi) = sm.editable_file_range(span)?;
+    Some((file_identity_in_sm(sm, file)?, lo..hi))
 }
 
 #[derive(Clone, Copy)]

@@ -73,8 +73,8 @@ mod used_undefined;
 pub use used_undefined::used_but_undefined;
 mod using_directive_openings;
 pub use using_directive_openings::{
-    NamespaceOpening, UsingDirectiveOpeningError, UsingDirectiveOpeningIndex,
-    UsingDirectiveOpenings, WrittenNamespaceOpenings,
+    NamespaceAliasDependency, NamespaceOpening, UsingDirectiveOpeningError,
+    UsingDirectiveOpeningIndex, UsingDirectiveOpenings, WrittenNamespaceOpenings,
 };
 pub mod version;
 pub mod x86_features;

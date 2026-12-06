@@ -42,9 +42,16 @@ fn using_directive_openings_use_the_native_pch_prefix_before_the_consumer() {
     let pch = dir.join("prefix.pch");
     let main = dir.join("main.cpp");
     std::fs::write(dir.join("nested.h"), "namespace legacy::Parent {}\n").unwrap();
-    std::fs::write(&header, "#include \"nested.h\"\nusing namespace legacy::Parent;\n").unwrap();
-    std::fs::write(&main, "using namespace legacy::Parent;\nnamespace legacy::Parent {}\n")
-        .unwrap();
+    std::fs::write(
+        &header,
+        "#include \"nested.h\"\nnamespace Alias = legacy::Parent;\nusing namespace legacy::Parent;\nusing namespace Alias;\n",
+    )
+    .unwrap();
+    std::fs::write(
+        &main,
+        "using namespace legacy::Parent;\nusing namespace Alias;\nnamespace legacy::Parent {}\n",
+    )
+    .unwrap();
     let (header, pch, main) =
         (header.to_str().unwrap(), pch.to_str().unwrap(), main.to_str().unwrap());
     for compat in [19, 22] {
@@ -60,9 +67,19 @@ fn using_directive_openings_use_the_native_pch_prefix_before_the_consumer() {
                 let mut count = 0;
                 for (id, row) in refs {
                     let found = index.query(id).unwrap();
-                    assert_eq!(sm.is_snapshot_prefix_loc(row.range.lo), count == 0);
-                    assert_eq!(found.qualifier.len(), 1);
-                    for part in [&found.qualifier[0], &found.nominated] {
+                    assert_eq!(sm.is_snapshot_prefix_loc(row.range.lo), count < 2);
+                    let qualifier = if count % 2 == 0 {
+                        assert!(found.aliases.is_empty());
+                        &found.qualifier
+                    } else {
+                        let [alias] = found.aliases.as_slice() else { panic!("{found:?}") };
+                        assert!(sm.is_snapshot_prefix_loc(alias.extent.full.lo));
+                        assert_eq!(sm.span_text(alias.extent.name), Some("Alias"));
+                        assert_eq!(alias.target.namespace, found.nominated.namespace);
+                        &alias.qualifier
+                    };
+                    assert_eq!(qualifier.len(), 1);
+                    for part in [&qualifier[0], &found.nominated] {
                         let [opening] = part.openings.as_slice() else { panic!("{part:?}") };
                         assert!(sm.is_snapshot_prefix_loc(opening.definition.namespace_kw));
                         let file = sm.offset_of(opening.definition.namespace_kw).unwrap().0;
@@ -70,7 +87,7 @@ fn using_directive_openings_use_the_native_pch_prefix_before_the_consumer() {
                     }
                     count += 1;
                 }
-                assert_eq!(count, 2);
+                assert_eq!(count, 4);
             },
         );
         let loaded = kiln(

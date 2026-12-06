@@ -2004,16 +2004,27 @@ nested namespace definition. `DeclId`, `Loc`, and `Span` are local to
 the translation unit. `NamespaceOpening::source_key` gives a key for
 the same source across parses, using the loaded file identity and the
 component name's byte offsets. It uses the canonical file identity
-from `kiln_ast::exact_map::file_identity_in_sm`.
+from `kiln_ast::exact_map::file_identity_in_sm`. On Unix, ordinary
+files use device and inode, so replacing a file by atomic save can
+change the key. The same header included twice without a guard can
+give distinct openings with the same key. Use the declaration ID
+when distinguishing opening instances within one translation unit.
 
 The query accepts namespace- and block-scope directives. Every
 qualified name must be declared in the preceding namespace, or in
 global scope when the name follows a leading `::`. The initial
 unqualified name must be declared in an enclosing semantic scope.
 For an alias, the query checks where the alias was declared and
-continues lookup in the namespace it denotes. A lookup that needs
+continues lookup in the namespace it denotes. The alias declaration
+itself is a dependency. The result lists its declaration ID, extent,
+source key, containing lexical namespace opening when present, and
+written target path with the openings established at the alias's
+own declaration site. The same rule applies to aliases used in
+that target path. A lookup that needs
 an unwritten using-directive or inline namespace gives
-`UnwrittenLookupPath` (full path evidence is WP-4683).
+`UnwrittenLookupPath` (full path evidence is WP-4683). When a needed
+alias declaration or target has insufficient provenance, the query
+gives a named refusal.
 
 The site and each opening must have enough source or artifact
 provenance to establish reachability at that point. Textual inclusions

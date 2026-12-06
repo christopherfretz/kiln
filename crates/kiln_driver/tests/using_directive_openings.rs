@@ -180,6 +180,9 @@ fn nested_namespace_openings_keep_written_component_order_and_aliases() {
             assert_eq!(alias.nominated.namespace, child.nominated.namespace);
             assert_eq!(alias.nominated.openings, child.nominated.openings);
             assert_eq!(fe.ast.decls.get(alias.nominated.written).kind(), DeclKind::NamespaceAlias);
+            assert_eq!(alias.aliases.len(), 2);
+            assert!(alias.aliases.iter().any(|dep| dep.declaration == alias.nominated.written));
+            assert!(alias.aliases.iter().any(|dep| dep.declaration == child.qualifier[0].written));
             assert!(child.global_colon.is_some());
             let parts = child.qualifier.iter().chain(std::iter::once(&child.nominated));
             let first_decl = child.qualifier[0].openings[0].definition.decl;
@@ -218,6 +221,98 @@ fn nested_namespace_openings_keep_written_component_order_and_aliases() {
                 })
             );
         });
+    }
+}
+
+#[test]
+fn namespace_alias_depends_on_its_exact_opening_and_earlier_target_openings() {
+    let dir = scratch("using-openings-alias-site");
+    let source = "namespace real { int value() { return 7; } }\n\
+                  namespace outer { int keep; }\n\
+                  namespace outer { namespace A = real; }\n\
+                  namespace real {}\n\
+                  using namespace outer::A;\n\
+                  int main() { return value() != 7; }\n";
+    let moved = source.replace("namespace outer { namespace A", "namespace moved { namespace A");
+    write(&dir, "alias.cpp", source);
+    write(&dir, "alias-moved.cpp", &moved);
+    write(&dir, "alias-respelled.cpp", &moved.replace("outer::A", "moved::A"));
+    let expected_key = u32::try_from(source.find("A =").unwrap()).unwrap();
+    for compat in [19, 22] {
+        for (file, opening_count) in [("alias.cpp", 2), ("alias-respelled.cpp", 1)] {
+            let identity = file_identity_of_path(&dir.join(file));
+            compile(&dir, compat, &["-fsyntax-only", file], 0, move |fe| {
+                let answer = queries(fe).pop().unwrap().unwrap();
+                assert_eq!(answer.qualifier[0].openings.len(), opening_count);
+                assert_eq!(answer.nominated.openings.len(), 2);
+                let [alias] = answer.aliases.as_slice() else { panic!("{answer:?}") };
+                assert_eq!(alias.declaration, answer.nominated.written);
+                assert_eq!(fe.sm.span_text(alias.extent.full), Some("namespace A = real;"));
+                assert_eq!(alias.source_key, (identity, expected_key..expected_key + 1));
+                assert_eq!(line(fe, &alias.containing_opening.unwrap()), 3);
+                assert_eq!(alias.containing_opening, answer.qualifier[0].openings.last().copied());
+                let [target] = alias.target.openings.as_slice() else { panic!("{alias:?}") };
+                assert_eq!(line(fe, target), 1);
+            });
+            clang_case(&dir, compat, file, None);
+        }
+        clang_case(
+            &dir,
+            compat,
+            "alias-moved.cpp",
+            Some("no namespace named 'A' in namespace 'outer'"),
+        );
+    }
+}
+
+#[test]
+fn namespace_alias_target_paths_must_be_written_at_every_hop() {
+    let dir = scratch("using-openings-alias-path");
+    let source = "namespace x::target { int value() { return 7; } }\n\
+                  namespace outer {}\nnamespace outer { using namespace x; }\n\
+                  namespace T = outer::target;\nnamespace U = T;\n\
+                  using namespace T;\nusing namespace U;\n\
+                  int main() { return value() != 7; }\n";
+    let moved = source.replace("namespace outer { using", "namespace moved { using");
+    write(&dir, "alias-path.cpp", source);
+    write(&dir, "alias-path-moved.cpp", &moved);
+    write(&dir, "alias-path-respelled.cpp", &moved.replace("outer::target", "::x::target"));
+    for compat in [19, 22] {
+        compile(&dir, compat, &["-fsyntax-only", "alias-path.cpp"], 0, |fe| {
+            let answers = queries(fe);
+            let [
+                Ok(_),
+                Err(Error::UnwrittenLookupPath(direct)),
+                Err(Error::UnwrittenLookupPath(chain)),
+            ] = answers.as_slice()
+            else {
+                panic!("{answers:?}")
+            };
+            assert_eq!(direct, chain);
+            let target = fe.ast.written_refs.get(*direct);
+            assert_eq!(target.role, RefRole::NamespaceAlias);
+            assert_eq!(fe.sm.span_text(target.range), Some("target"));
+        });
+        compile(&dir, compat, &["-fsyntax-only", "alias-path-respelled.cpp"], 0, |fe| {
+            let answers = queries(fe);
+            let [Ok(_), Ok(direct), Ok(chain)] = answers.as_slice() else { panic!("{answers:?}") };
+            let [t] = direct.aliases.as_slice() else { panic!("{direct:?}") };
+            assert_eq!(t.declaration, direct.nominated.written);
+            assert!(t.global_colon.is_some());
+            assert!(t.containing_opening.is_none());
+            let [u, through_t] = chain.aliases.as_slice() else { panic!("{chain:?}") };
+            assert_eq!(u.declaration, chain.nominated.written);
+            assert_eq!(u.target.written, through_t.declaration);
+            assert_eq!(through_t, t);
+        });
+        clang_case(&dir, compat, "alias-path.cpp", None);
+        clang_case(
+            &dir,
+            compat,
+            "alias-path-moved.cpp",
+            Some("no namespace named 'target' in namespace 'outer'"),
+        );
+        clang_case(&dir, compat, "alias-path-respelled.cpp", None);
     }
 }
 
