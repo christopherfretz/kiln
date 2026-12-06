@@ -456,7 +456,9 @@ Every `-g` flag is implemented, accepted as clang's default, or an error.
   `-gno-record-gcc-switches` wins, off by default): the compile unit's
   `flags:` field holds the command line, as clang's
   `-dwarf-debug-flags`: the executable's path (`kiln` for `kiln++`, then
-  `--driver-mode=g++`, as clang writes `clang --driver-mode=g++`), then
+  `--driver-mode=g++`, as clang writes `clang --driver-mode=g++`, and
+  `-fclang-compat=<major>` when inferred from a versioned clang program
+  name, WP-4725), then
   each argument, a space or backslash escaped with a backslash. clang
   re-renders each argument from its option table (`-DX` as `-D X`,
   `-grecord-gcc-switches` as `-grecord-command-line`); kiln writes them
@@ -3348,7 +3350,9 @@ line per frontend job (`-E`, `-M`, `-fsyntax-only`, each source of `-S`,
 
 which build systems concatenate into `compile_commands.json`. `output` is
 left out under `-fsyntax-only`; a link names each source's temporary
-object; `--driver-mode=g++` only under `kiln++`. The command line is
+object; `--driver-mode=g++` only under `kiln++`; `-fclang-compat=<major>`
+is emitted after it when inferred from a versioned clang program name
+(WP-4725). The command line is
 clang's rendering: without the inputs, `-o`, `-x`, `-MJ` and the other
 dependency options, a joined or separately valued option as two
 strings (`-D`, `X=1`; `-I=inc` as `-I`, `=inc`), an `=`-joined one

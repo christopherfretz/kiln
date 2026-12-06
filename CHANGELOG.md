@@ -8,6 +8,17 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Added (WP-4725)
+
+- Infer `-fclang-compat=<major>` from versioned clang driver names
+  (`clang-NN`, `clang++-NN`, `clang-cpp-NN`, stripping path and `.exe`)
+  when no explicit `-fclang-compat=` flag is present on the command line
+  (unversioned names, non-clang names, and unsupported majors keep `22`
+  silently). Report `Clang compat: <major> (flag|program name|default)`
+  under `-v`, and preserve the inferred `-fclang-compat=<major>` in `-MJ`
+  compilation-database fragments and `-grecord-command-line`
+  (spec/driver.md).
+
 ### Added (WP-4670)
 
 - Record failed alias template substitutions and failed class, variable,

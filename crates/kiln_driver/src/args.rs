@@ -1693,7 +1693,8 @@ impl Args {
     }
 
     /// Parses `argv` (without the program name) for the program `argv0`,
-    /// which sets [`Args::program`] and the default [`Args::mode`].
+    /// which sets [`Args::program`], the default [`Args::mode`], and any
+    /// default `-fclang-compat` inferred from a versioned clang program name.
     pub fn parse_as(argv0: &str, argv: &[String]) -> Args {
         Self::parse_as_impl(argv0, argv, false)
     }

@@ -810,6 +810,10 @@ fn recorded_command_line(args: &Args) -> String {
     if DriverMode::from_program_name(&args.program) == DriverMode::Gxx {
         out.push_str(" --driver-mode=g++");
     }
+    if args.predef.clang_compat_source == crate::args::ClangCompatSource::ProgramName {
+        use std::fmt::Write;
+        let _ = write!(out, " -fclang-compat={}", args.predef.clang_compat.major());
+    }
     for a in &args.argv {
         out.push(' ');
         escaped(&mut out, a);
@@ -3117,5 +3121,24 @@ mod tests {
                 assert!(!hod_planned(&a, &tc));
             }
         }
+    }
+
+    #[test]
+    fn recorded_command_line_preserves_inferred_clang_compat() {
+        let inferred = Args::parse_as("clang++-19", &["-g".to_owned(), "a.cpp".to_owned()]);
+        let line = recorded_command_line(&inferred);
+        assert!(line.contains(" --driver-mode=g++ -fclang-compat=19 -g a.cpp"), "{line}");
+
+        let explicit = Args::parse_as(
+            "clang++-19",
+            &["-fclang-compat=22".to_owned(), "-g".to_owned(), "a.cpp".to_owned()],
+        );
+        let line = recorded_command_line(&explicit);
+        assert!(!line.contains("-fclang-compat=19"), "{line}");
+        assert_eq!(line.matches("-fclang-compat=").count(), 1, "{line}");
+
+        let default = Args::parse_as("kiln++", &["-g".to_owned(), "a.cpp".to_owned()]);
+        let line = recorded_command_line(&default);
+        assert!(!line.contains("-fclang-compat="), "{line}");
     }
 }

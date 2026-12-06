@@ -487,8 +487,9 @@ impl std::error::Error for FrontEndError {
 /// Parses the one input of `command_line` (the arguments after the
 /// program name, GNU `@file`s expanded unless `options.response_files` is
 /// off) as `kiln -fsyntax-only` would and
-/// calls `f` when the AST is final. `argv0` picks the driver mode as the
-/// executable's name does (`kiln++` is C++).
+/// calls `f` when the AST is final. `argv0` picks the driver mode and any
+/// inferred `-fclang-compat` level as the executable's name does
+/// (`kiln++` is C++, `clang++-19` infers `-fclang-compat=19`).
 ///
 /// # Errors
 ///
