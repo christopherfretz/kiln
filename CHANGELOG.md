@@ -75,6 +75,19 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   non-type and template template parameters while preserving class-member
   hiding of enclosing class-template parameters inside class scope.
 
+### Added (WP-4710)
+
+- Support ordered half-open in-place wrap segments (`OpeningWrapSegment`,
+  `SplitSide`, `BoundarySide`, `SplitSegmentRefusal`, and
+  `RequalSession::with_split_segments` / `NamespaceLookupAt::with_split_segments`)
+  for projecting namespace splits that close and reopen a physical lexical
+  opening in place, including an explicit `edited_openings` completeness check,
+  nested openings, C++17 nested namespace definitions, per-side unnamed-namespace
+  edges, refusals for cuts reopening inline or attributed namespaces, and
+  `at_boundary` disambiguation on `AddedUsingDirective`.
+  `RequalSession::with_retained_openings` delegates to the same segmented
+  projection as the single-segment case.
+
 ### Fixed (WP-4655)
 
 - Resolve block-scope using-directives in out-of-line definitions using
