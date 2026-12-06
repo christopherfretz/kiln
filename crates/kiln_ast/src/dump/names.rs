@@ -277,6 +277,7 @@ impl<'a> AstNames<'a> {
     /// Find the friend declaration supplying its stable written origin.
     /// A namespace redeclaration can precede or follow the instantiation.
     /// Only the defining friend takes its scope from the instantiating class.
+    #[expect(clippy::disallowed_methods, reason = "position: substitution key output")]
     pub(crate) fn subst_friend_origin(&self, d: DeclId) -> Option<(DeclId, Option<DeclId>)> {
         let ast = self.ast;
         let n = ast.decls.get(d);
