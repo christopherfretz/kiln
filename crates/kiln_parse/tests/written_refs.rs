@@ -1585,8 +1585,16 @@ fn substitution_headers_keep_local_type_specialization_context() {
             headers.sort_unstable();
             assert_eq!(headers.len(), 4);
             for ty in ["int", "long"] {
-                assert!(headers.iter().any(|s| s.contains(&format!("use<{ty}>()::(lambda"))));
-                assert!(headers.iter().any(|s| s.contains(&format!("use<{ty}>()::Local"))));
+                assert!(
+                    headers
+                        .iter()
+                        .any(|s| s.contains("use@") && s.contains(&format!("<{ty}>::(lambda")))
+                );
+                assert!(
+                    headers
+                        .iter()
+                        .any(|s| s.contains("use@") && s.contains(&format!("<{ty}>::Local")))
+                );
             }
             assert!(headers.iter().all(|s| !s.contains('~')));
             headers
