@@ -1,7 +1,7 @@
 subst-key-friend-order.h:2:44-2:45  nns  'F' -> F@subst-key-friend-order.h:2:24 in=Sel@subst-key-friend-order.h:2:60
 subst-key-friend-order.h:2:47-2:51  type  'Type' -> (dependent) q=subst-key-friend-order.h:2:44 in=Sel@subst-key-friend-order.h:2:60
 subst-key-friend-order.h:2:47-2:51  type  'Type' -> Fixed::Type@subst-key-friend-order.h:1:22 spec=Sel@subst-key-friend-order.h:2:60
-subst-key-friend-order.h:2:47-2:51  type  'Type' -> Fixed::Type@subst-key-friend-order.h:1:22 key=default:Sel@subst-key-friend-order.h:2:60<(unsigned long)(C<int>::h(C<int>)(C<int>{}) + sizeof(type-parameter-0-0)), Fixed>#2
+subst-key-friend-order.h:2:47-2:51  type  'Type' -> Fixed::Type@subst-key-friend-order.h:1:22 key=default:Sel@subst-key-friend-order.h:2:60<(unsigned long)(C<int>::h@subst-key-friend-order.h:8:14(C<int>)(C<int>{}) + sizeof(type-parameter-0-0)), Fixed>#2
 subst-key-friend-order.h:5:7-5:8  template  'C' -> C@subst-key-friend-order.h:3:26 in=(anonymous)@subst-key-friend-order.h:5:13
 subst-key-friend-order.h:7:26-7:27  redecl  'C' -> C@subst-key-friend-order.h:3:26 in=C@subst-key-friend-order.h:7:26
 subst-key-friend-order.h:8:16-8:17  type  'C' -> C@subst-key-friend-order.h:7:26 in=(anonymous)@subst-key-friend-order.h:8:17 how=injected
@@ -11,6 +11,6 @@ subst-key-friend-order.h:14:38-14:39  template  'C' -> C@subst-key-friend-order.
 subst-key-friend-order.h:14:57-14:58  type  'T' -> T@subst-key-friend-order.h:14:16 in=Use@subst-key-friend-order.h:14:25
 subst-key-friend-order.h:14:62-14:67  type  'Fixed' -> Fixed@subst-key-friend-order.h:1:8 in=Use@subst-key-friend-order.h:14:25
 subst-key-friend-order.h:14:31-14:34  template  'Sel' -> Sel@subst-key-friend-order.h:2:60 in=Use@subst-key-friend-order.h:14:25
-keys  key=default:Sel@subst-key-friend-order.h:2:60<(unsigned long)(C<int>::h(C<int>)(C<int>{}) + sizeof(type-parameter-0-0)), Fixed>#2 rows=1 unaccounted=0
-keys  key=default:Sel@subst-key-friend-order.h:2:60<(unsigned long)(C<int>::h(C<int>)(C<int>{}) + sizeof(type-parameter-0-0)), Fixed>#2 root[0]=typename Fixed::Type
+keys  key=default:Sel@subst-key-friend-order.h:2:60<(unsigned long)(C<int>::h@subst-key-friend-order.h:8:14(C<int>)(C<int>{}) + sizeof(type-parameter-0-0)), Fixed>#2 rows=1 unaccounted=0
+keys  key=default:Sel@subst-key-friend-order.h:2:60<(unsigned long)(C<int>::h@subst-key-friend-order.h:8:14(C<int>)(C<int>{}) + sizeof(type-parameter-0-0)), Fixed>#2 root[0]=typename Fixed::Type
 token-less  subst-key-friend-order.h:14:37  builtin-conversion -> (builtin) in=Use@subst-key-friend-order.h:14:25 how=builtin
