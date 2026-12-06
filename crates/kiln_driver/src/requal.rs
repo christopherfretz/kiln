@@ -1,16 +1,17 @@
 //! Exact-site namespace qualifier edits (spec/ast.md §4.3.1).
 
 use std::cell::{OnceCell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 
 use kiln_ast::decl::{DeclFlags, DeclKind, FriendTarget};
 use kiln_ast::exact_map::is_before_in_tu;
 use kiln_ast::lookup::{LookupKind, NsLookupResult};
 use kiln_ast::names::{DeclName, DeclNameKind, DeclNameView};
+pub use kiln_ast::ns_lookup::{BoundarySide, SplitSide};
 use kiln_ast::ns_lookup::{
     DeclarativeOwnership, DeclarativeSpelling, NamespaceLookupAt, NsCounterfactual, NsRef,
-    NsViewError, PositionedLookup, RequalTag, SplitUsingDirective,
+    NsViewError, PositionedLookup, RequalTag,
 };
 use kiln_ast::ns_placement::PlacementIndex;
 use kiln_ast::templates::SpecKind;
@@ -33,6 +34,7 @@ mod namespace_declarator;
 mod position;
 mod scopes;
 mod signature;
+mod split;
 pub use in_place::{
     InPlaceMemberDeclaratorEdit, respell_member_declarator_in_place,
     respell_namespace_declarator_in_place, respell_out_of_line_in_place,
@@ -44,6 +46,7 @@ pub use namespace_declarator::respell_namespace_declarator_admissible;
 use position::Positions;
 use scopes::{Frame, ScopeSet, scope_set};
 use signature::SignaturePositions;
+pub use split::{OpeningWrapSegment, SplitSegmentRefusal};
 
 /// The finished unit and proposed namespace edits for exact-site spelling
 /// queries. All declaration, reference and location IDs belong to this unit.
@@ -134,6 +137,10 @@ impl<'a, 'c> RequalSession<'a, 'c> {
     /// Checks retained declarations against an in-place opening split and
     /// using-directives inserted into the resulting namespace layout.
     /// `openings` and the fresh `new_root` follow [`respell_out_of_line_in_place`].
+    /// Each selected opening (top-level or nested, including a component of a
+    /// nested-namespace-definition) resolves to its enclosing top-level opening,
+    /// lowers to one whole-opening `Moved` segment, and delegates to
+    /// [`Self::with_split_segments`].
     /// At one insertion offset, directives are written in input order.
     /// Other names in an edited declaration and the remaining edits require
     /// their own checks.
@@ -148,40 +155,46 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         new_root: Symbol,
         added: &[AddedUsingDirective<'_>],
     ) -> Result<Self, RequalReason> {
-        use RequalReason as R;
-        let session =
-            Self { opening_split: true, ..Self::new(ast, sm, pp, &NsCounterfactual::NONE) };
-        let first = openings.first().copied().ok_or(R::UnsupportedForm)?;
-        let old = in_place::outer_opening(ast, first)?;
-        let old_root = ast.decls.get(old.decl).name().as_ident().ok_or(R::UnsupportedForm)?;
-        let selected = in_place::selected_openings(&session, openings, old_root, new_root)?;
-        let mut directives = Vec::with_capacity(added.len());
-        for directive in added {
-            let at = directive.at;
-            let (file, offset) = sm.offset_of(at).ok_or(R::DirectiveSite)?;
-            let (base, _) = sm.entry_bounds(at).ok_or(R::DirectiveSite)?;
-            check_source_site(&session, Span::new(at, at), base).map_err(|_| R::DirectiveSite)?;
-            let placement =
-                placement_admissible(ast, sm, pp, file, offset).map_err(|_| R::DirectiveSite)?;
-            for word in [ast.symbols().intern("using"), ast.symbols().intern("namespace")]
-                .into_iter()
-                .chain(directive.written.iter().copied())
-            {
-                member::check_macro(&session, word, at)?;
+        let mut seen = HashSet::new();
+        let mut edited = Vec::with_capacity(openings.len());
+        let mut segments = Vec::with_capacity(openings.len());
+        for &opening in openings {
+            let root = in_place::outer_opening(ast, opening)?;
+            if seen.insert(root.decl) {
+                edited.push(root.decl);
+                segments.push(OpeningWrapSegment {
+                    opening: root.decl,
+                    start: None,
+                    end: None,
+                    side: SplitSide::Moved,
+                });
             }
-            directives.push(SplitUsingDirective {
-                at,
-                opening: placement.opening,
-                written: directive.written,
-                rooted: directive.rooted,
-                target: directive.target,
-            });
         }
-        let lookup =
-            NamespaceLookupAt::with_opening_split(ast, sm, &selected, new_root, &directives);
-        session.edited.set(lookup).expect("new requalification session");
-        session.edited_lookup()?;
-        Ok(session)
+        Self::with_split_segments(ast, sm, pp, &edited, &segments, new_root, added)
+            .map_err(|refusal| refusal.reason)
+    }
+
+    /// Checks declarations against an in-place namespace split partitioned into
+    /// ordered half-open wrap segments `[start, end)` per lexical opening, with
+    /// optional inserted using-directives. Every opening in `edited_openings`
+    /// must be described by `segments` and vice versa; undescribed openings are
+    /// treated as wholly `Retained`.
+    ///
+    /// # Errors
+    /// Returns a [`SplitSegmentRefusal`] naming the offending segment, opening,
+    /// boundary location, and declaration whenever the edited-opening set does
+    /// not match `segments`, or a segment boundary, nesting invariant, macro
+    /// state, or directive site/nomination cannot be certified.
+    pub fn with_split_segments(
+        ast: &'a Ast,
+        sm: &'a SourceManager,
+        pp: &'a PpRecord,
+        edited_openings: &[DeclId],
+        segments: &[OpeningWrapSegment],
+        new_root: Symbol,
+        added: &[AddedUsingDirective<'_>],
+    ) -> Result<Self, SplitSegmentRefusal> {
+        split::build_split_session(ast, sm, pp, edited_openings, segments, new_root, added)
     }
 
     /// Gives the tag-specific refusal at a file-spelled name location.
@@ -289,6 +302,10 @@ pub struct AddedUsingDirective<'a> {
     pub rooted: bool,
     /// Intended projected namespace's canonical path, from global scope.
     pub target: &'a [Symbol],
+    /// Disambiguates an insertion point that coincides with a segment boundary
+    /// inside a split opening. Must be `Some(...)` on a segment boundary and
+    /// `None` away from any segment boundary.
+    pub at_boundary: Option<BoundarySide>,
 }
 
 /// Why a namespace qualifier edit could not be certified at the written site.
@@ -836,15 +853,23 @@ fn check_member_class_placement(
             return Err(R::FriendMemberDeclarator);
         }
         let record = in_place::owning_class(session, owner, at)?;
-        let carries = |d| lookup.in_renamed_opening(d).expect("declaration belongs to this unit");
-        if ast.redecls_of(record.declaration).all(carries) {
+        let mut all_carried = true;
+        let mut any_carried = false;
+        for d in ast.redecls_of(record.declaration) {
+            let carried = lookup.in_renamed_opening(d).map_err(lookup_refusal)?;
+            all_carried &= carried;
+            any_carried |= carried;
+        }
+        if all_carried {
             return Err(R::QualifierUnstable);
         }
-        if ast.redecls_of(record.declaration).any(carries) {
+        if any_carried {
             return Err(R::KeptClassRedeclaration);
         }
-        if record.definitions.iter().copied().any(carries) {
-            return Err(R::QualifierUnstable);
+        for &d in &record.definitions {
+            if lookup.in_renamed_opening(d).map_err(lookup_refusal)? {
+                return Err(R::QualifierUnstable);
+            }
         }
         let namespace = NsRef::Real(record.namespace);
         let lexical = lexical_opening(session, at)?;

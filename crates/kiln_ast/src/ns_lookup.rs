@@ -44,8 +44,8 @@ use crate::written_refs::{
 #[path = "ns_lookup_exact.rs"]
 mod exact;
 pub use exact::{
-    DeclarativeOwnership, DeclarativeSpelling, NamespaceLookupAt, PositionedLookup, RequalTag,
-    SplitUsingDirective,
+    BoundarySide, DeclarativeOwnership, DeclarativeSpelling, NamespaceLookupAt, PositionedLookup,
+    RequalTag, SplitSegment, SplitSide, SplitUsingDirective,
 };
 use exact::{ExactPositions, LookupLimit};
 
