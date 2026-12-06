@@ -1127,15 +1127,18 @@ impl WrittenRefs {
             _ => template,
         };
         let names = names.for_key_arguments();
-        let mut s = String::new();
-        names.write_decl_name(shown, true, &mut s);
-        if s.is_empty() {
-            s.push_str("(anonymous)");
-        }
-        out.push_str(&s);
-        out.push('@');
         let parameter = if kind == SubstKind::DefaultArg { DeclId::try_new(extra) } else { None };
-        out.push_str(&pos(ast.decls.get(names.key_decl_origin(template, parameter)).loc()));
+        if kind == SubstKind::Deduction {
+            names.write_key_function(shown, out);
+        } else {
+            let start = out.len();
+            names.write_decl_name(shown, true, out);
+            if out.len() == start {
+                out.push_str("(anonymous)");
+            }
+            out.push('@');
+            out.push_str(&pos(ast.decls.get(names.key_decl_origin(template, parameter)).loc()));
+        }
         crate::types::write_arg_list_scoped_of(&ast.types, &names, shown, args, out);
         if let Some(p) = parameter {
             let i = ast.template_parm(p).map_or(0, |i| i.index);
@@ -1596,7 +1599,7 @@ mod tests {
     #[test]
     #[allow(clippy::too_many_lines, reason = "one graph pins the attempt dump contract")]
     fn attempt_headers_and_failures() {
-        use crate::types::TemplateArg;
+        use crate::types::{ExcSpec, FuncInfo, TemplateArg};
         use crate::written_refs::{DeductionStep, FailReason};
         use crate::{Ast, DeclHead, QualType};
         use kiln_source::symbol::Interner;
@@ -1606,11 +1609,30 @@ mod tests {
         let file = sm.add_virtual("m.cpp", "type\nS\nEn\nfwd\nX\nother\n".into()).unwrap();
         let mut ast = Ast::new(Arc::new(Interner::new()), crate::types::TypeContext::default());
         let tu = ast.tu;
-        let [partial, alias, fwd, naming] =
-            [("S", 5), ("En", 7), ("fwd", 10), ("X", 14)].map(|(name, offset)| {
-                let name = DeclName::ident(ast.symbols().intern(name));
-                ast.builder().namespace(DeclHead::new(tu, name, sm.loc(file, offset)), false, None)
-            });
+        let [partial, alias, naming] = [("S", 5), ("En", 7), ("X", 14)].map(|(name, offset)| {
+            let name = DeclName::ident(ast.symbols().intern(name));
+            ast.builder().namespace(DeclHead::new(tu, name, sm.loc(file, offset)), false, None)
+        });
+        let at = sm.loc(file, 10);
+        let param = ast.builder().template_type_parm(
+            DeclHead::new(tu, DeclName::EMPTY, at),
+            0,
+            0,
+            false,
+            false,
+        );
+        let input = ast.decls.get(param).ty().unwrap();
+        let ty = ast.types.function(QualType::INT, &[input], FuncInfo::new(), ExcSpec::None);
+        let name = DeclName::ident(ast.symbols().intern("fwd"));
+        let pattern = ast.builder().function(
+            DeclHead::new(tu, name, at),
+            DeclKind::Function,
+            ty,
+            crate::decl::FnSpec::new(),
+            None,
+        );
+        let head = ast.builder().template_param_list(at, at, at, 0, &[param], None);
+        let fwd = ast.builder().template_decl(DeclKind::FunctionTemplate, pattern, head, None);
         let args = ast.types.arg_list(&[TemplateArg::ty(QualType::INT)]);
         let mut t = table(true);
         let mut entry = |lo, hi| {
@@ -1704,7 +1726,10 @@ mod tests {
             "keys  key=partial:S@2:1<int> fail=child child=alias:En@3:1<int>",
             "keys  key=partial:S@2:1<int> not-reached=after-failure at=6:1",
             "keys  key=partial:S@2:1<int> delegation=alias:En@3:1<int>",
-            "keys  key=deduce:fwd@4:1<int>#deduce/e1 rows=1 unaccounted=1 diverged rejected",
+            concat!(
+                "keys  key=deduce:fwd(type-parameter-0-0) -> int ",
+                "template<type-parameter-0-0><int>#deduce/e1 rows=1 unaccounted=1 diverged rejected",
+            ),
         ] {
             assert!(out.lines().any(|line| line == sample), "missing {sample:?}\n{out}");
         }
