@@ -1021,7 +1021,7 @@ impl WrittenRefs {
         }
         out.push_str(&s);
         out.push('@');
-        out.push_str(&pos(ast.decls.get(names.key_decl_origin(template)).loc()));
+        out.push_str(&pos(ast.decls.get(names.key_decl_origin(template, parameter)).loc()));
         crate::types::write_arg_list_scoped_of(&ast.types, &names, shown, args, out);
         if let Some(p) = parameter {
             let i = ast.template_parm(p).map_or(0, |i| i.index);
