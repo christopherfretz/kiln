@@ -900,6 +900,9 @@ impl WrittenRefs {
         let ku16 = (size_of::<(SubstKeyId, u16)>() as u64) * 2;
         let kspan = (size_of::<(SubstKeyId, (u32, u32))>() as u64) * 2;
         let wid = size_of::<WrittenRefId>() as u64;
+        let kfail = (size_of::<(SubstKeyId, SubstFail)>() as u64) * 2;
+        let kafter = (size_of::<(SubstKeyId, u32)>() as u64) * 2;
+        let kdiverged = (size_of::<SubstKeyId>() as u64) * 2;
         let (rlive, rres) = self.regions_mem();
         let live = t.keys.len() as u64 * key
             + t.rows.len() as u64 * row
@@ -917,6 +920,9 @@ impl WrittenRefs {
             + t.key_not_reached.len() as u64 * wid
             + t.key_reach_short_spans.len() as u64 * kspan
             + t.key_reach_short.len() as u64 * wid
+            + t.key_failures.len() as u64 * kfail
+            + t.key_after_failure.len() as u64 * kafter
+            + t.key_diverged.len() as u64 * kdiverged
             + rlive;
         let reserved = t.keys.capacity() as u64 * key
             + t.rows.capacity() as u64 * row
@@ -934,6 +940,9 @@ impl WrittenRefs {
             + t.key_not_reached.capacity() as u64 * wid
             + t.key_reach_short_spans.capacity() as u64 * kspan
             + t.key_reach_short.capacity() as u64 * wid
+            + t.key_failures.capacity() as u64 * kfail
+            + t.key_after_failure.capacity() as u64 * kafter
+            + t.key_diverged.capacity() as u64 * kdiverged
             + rres;
         (live, reserved)
     }
@@ -1363,7 +1372,11 @@ impl WrittenRefs {
             let complete = !no_account && unacc == 0;
             let foreign = self.subst_foreign(id);
             let misses = self.subst_misses(id);
-            let nr = self.subst_not_reached(id);
+            let after_failure = self.subst_after_failure(id).len();
+            let not_reached = self.subst_not_reached(id).len() - after_failure;
+            let failed = u8::from(k.outcome == SubstOutcome::Failed);
+            let rejected = u8::from(k.outcome == SubstOutcome::Rejected);
+            let diverged = u8::from(self.subst_diverged(id));
             let short_circuited: u64 = self
                 .subst_root(id)
                 .iter()
@@ -1375,13 +1388,14 @@ impl WrittenRefs {
             let mut unlinked_alias = 0usize;
             let mut unlinked_sat = 0usize;
             let mut unlinked_default = 0usize;
+            let mut unlinked_attempt = 0usize;
             for &d in self.subst_delegations(id) {
                 if !self.is_delegation_linked(ast, d) {
                     match d.kind {
                         SubstKind::Alias => unlinked_alias += 1,
                         SubstKind::Satisfaction => unlinked_sat += 1,
                         SubstKind::DefaultArg => unlinked_default += 1,
-                        SubstKind::PartialMatch | SubstKind::Deduction => {}
+                        SubstKind::PartialMatch | SubstKind::Deduction => unlinked_attempt += 1,
                     }
                 }
             }
@@ -1414,7 +1428,7 @@ impl WrittenRefs {
             };
             let _ = writeln!(
                 out,
-                "census kind={} rows={} complete={} no_account={} unaccounted={} foreign={} expanded={} not_reached={} short_circuited={short_circuited} misses={} reach_short={} unlinked_alias={} unlinked_sat={} unlinked_default={} silent={} ttp_head={} nttp_type={} reach_short_roles={}",
+                "census kind={} rows={} complete={} no_account={} unaccounted={} foreign={} expanded={} not_reached={} short_circuited={short_circuited} misses={} reach_short={} unlinked_alias={} unlinked_sat={} unlinked_default={} silent={} ttp_head={} nttp_type={} reach_short_roles={} failed={failed} rejected={rejected} diverged={diverged} after_failure={after_failure} unlinked_attempt={unlinked_attempt}",
                 k.kind.spelling(),
                 rows.len(),
                 u8::from(complete),
@@ -1422,7 +1436,7 @@ impl WrittenRefs {
                 unacc,
                 foreign,
                 expanded,
-                nr.len(),
+                not_reached,
                 misses,
                 reach_short.len(),
                 unlinked_alias,

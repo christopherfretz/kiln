@@ -289,7 +289,7 @@ impl WrittenRefs {
             if k.kind == SubstKind::PartialMatch
                 && slots.iter().skip_while(|x| x.tag == RootTag::Args).any(|x| {
                     !matches!(x.tag, RootTag::Type | RootTag::NotReached)
-                        && !(k.outcome == SubstOutcome::Failed && x.tag == RootTag::Failed)
+                        && (x.tag != RootTag::Failed || k.outcome != SubstOutcome::Failed)
                 })
             {
                 return Err(
@@ -1134,8 +1134,7 @@ impl Ast {
         let in_space = |sp: usize, i: u32| i != 0 && i as usize <= bounds[sp];
         let deleg_ok = s.subst_delegations.iter().all(|d| match d.kind {
             SubstKind::DefaultArg => d.extra != 0 && d.extra as usize <= self.decls.len(),
-            SubstKind::Satisfaction | SubstKind::Alias => d.extra == 0,
-            SubstKind::PartialMatch => d.extra == 0,
+            SubstKind::Satisfaction | SubstKind::Alias | SubstKind::PartialMatch => d.extra == 0,
             SubstKind::Deduction => self.check_deduction_extra(d.template, d.deduction()),
         });
         if !deleg_ok {
@@ -2048,6 +2047,175 @@ mod tests {
                 "expected validation failure for {name}"
             );
         }
+    }
+
+    fn with_deduction_template() -> (Ast, crate::ids::ArgListId, DeclId) {
+        let (mut ast, args) = with_args();
+        let head = crate::DeclHead::new(ast.tu, DeclName::EMPTY, Loc::INVALID);
+        let param = ast.builder().template_type_parm(head, 0, 0, false, false);
+        let pattern = ast.builder().function(
+            head,
+            DeclKind::Function,
+            crate::ids::QualType::ERROR,
+            crate::decl::FnSpec::new(),
+            None,
+        );
+        let params = ast.builder().template_param_list(
+            Loc::INVALID,
+            Loc::INVALID,
+            Loc::INVALID,
+            0,
+            &[param],
+            None,
+        );
+        let template =
+            ast.builder().template_decl(DeclKind::FunctionTemplate, pattern, params, None);
+        (ast, args, template)
+    }
+
+    #[test]
+    fn attempt_evidence_pch_round_trip() {
+        use crate::written_refs::{DeductionStep, REF_UNRESOLVED, SubstAccountCommit};
+
+        let (mut ast, args, template) = with_deduction_template();
+        let tu = ast.tu;
+        let refs = &mut ast.written_refs;
+        refs.set_on(true);
+        refs.set_keys_on(true);
+        let dep = WrittenRef { flags: REF_DEPENDENT, ..entry(RefQualifier::NONE) };
+        let failing = refs.push(dep).unwrap();
+        let skipped = refs.push(dep).unwrap();
+        let row = SubstRef {
+            entry: failing,
+            entity: None,
+            found: None,
+            adl: None,
+            routes: None,
+            udir: None,
+            naming_class: Some(tu),
+            how: RefLookup::Qualified,
+            flags: REF_UNRESOLVED,
+        };
+        let leaf_failure = SubstFail {
+            entry: Some(failing),
+            child: SubstFail::NO_CHILD,
+            reason: FailReason::MISMATCH,
+        };
+        let leaf = refs
+            .commit_subst_with_account(
+                SubstKind::Alias,
+                SubstOutcome::Failed,
+                tu,
+                args,
+                0,
+                &[row],
+                &[],
+                SubstAccountCommit {
+                    unaccounted: 0,
+                    after_failure: &[skipped],
+                    failure: Some(leaf_failure),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let edge = SubstDelegation { kind: SubstKind::Alias, template: tu, args, extra: 0 };
+        let partial_failure = SubstFail { entry: None, child: 0, reason: FailReason::CHILD };
+        let root = [RootSlot::args(args), RootSlot::FAILED, RootSlot::NOT_REACHED];
+        let partial = refs
+            .commit_subst_with_account(
+                SubstKind::PartialMatch,
+                SubstOutcome::Failed,
+                tu,
+                args,
+                0,
+                &[],
+                &root,
+                SubstAccountCommit {
+                    unaccounted: 0,
+                    delegations: &[edge],
+                    failure: Some(partial_failure),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let extra = DeductionExtra::new(DeductionStep::Default, 1, 0);
+        let partial_edge =
+            SubstDelegation { kind: SubstKind::PartialMatch, template: tu, args, extra: 0 };
+        let rejected = refs
+            .commit_subst_with_account(
+                SubstKind::Deduction,
+                SubstOutcome::Rejected,
+                template,
+                args,
+                extra.encode(),
+                &[],
+                &[],
+                SubstAccountCommit {
+                    unaccounted: 0,
+                    delegations: &[partial_edge],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        refs.mark_subst_diverged(rejected);
+        refs.mark_subst_diverged(rejected);
+
+        let bytes = put(&ast);
+        let (mut back, _, _) = with_deduction_template();
+        let mut read = Reader::new(&bytes);
+        back.get_written_refs(&mut read, (true, true), 0).unwrap();
+        assert_eq!(read.remaining(), 0);
+        let restored = &back.written_refs;
+        assert_eq!(restored.subst_rows(leaf), &[row]);
+        assert_eq!(restored.subst_fail(leaf), Some(leaf_failure));
+        assert_eq!(restored.subst_not_reached(leaf), &[skipped]);
+        assert_eq!(restored.subst_after_failure(leaf), &[skipped]);
+        assert_eq!(restored.subst_fail(partial), Some(partial_failure));
+        assert_eq!(restored.subst_root(partial), &root);
+        assert_eq!(restored.subst_delegations(partial), &[edge]);
+        assert_eq!(restored.subst_delegation_key(edge), Some(leaf));
+        assert_eq!(restored.subst_delegation_key(partial_edge), Some(partial));
+        assert_eq!(restored.subst_key(rejected).outcome, SubstOutcome::Rejected);
+        assert_eq!(restored.subst_key(rejected).deduction(), Some(extra));
+        assert_eq!(restored.subst_fail(rejected), None);
+        assert!(restored.subst_diverged(rejected));
+        assert_eq!(restored.subst_key(rejected).unaccounted(), Some(1));
+        assert_eq!(put(&back), bytes);
+
+        let section = ast.written_refs.section();
+        corrupt_attempt_evidence(&ast, &section);
+    }
+
+    fn corrupt_attempt_evidence(ast: &Ast, section: &WrittenRefsSection) {
+        type Corrupt = (&'static str, fn(&mut WrittenRefsSection));
+        let cases: &[Corrupt] = &[
+            ("missing failure point", |s| s.subst_key_failures.clear()),
+            ("wrong outcome", |s| s.subst_keys[1].outcome = SubstOutcome::Rejected),
+            ("failing entry past the table", |s| {
+                s.subst_key_failures[0].1.entry = Some(WrittenRefId::from_index(99));
+            }),
+            ("failing entry not dependent", |s| s.entries[0].flags &= !REF_DEPENDENT),
+            ("failed child past its delegations", |s| s.subst_key_failures[1].1.child = 1),
+            ("not-reached suffix too long", |s| s.subst_key_after_failure[0].1 = 2),
+            ("repeated divergence", |s| s.subst_key_diverged.push(s.subst_key_diverged[0])),
+            ("diverged zero account", |s| s.subst_keys[2].unaccounted = 0),
+            ("unknown failure reason", |s| s.subst_key_failures[0].1.reason = FailReason(50_000)),
+            ("deduction missing its account", |s| s.subst_keys[2].unaccounted = u16::MAX),
+        ];
+        for (name, corrupt) in cases {
+            let mut section = section.clone();
+            corrupt(&mut section);
+            assert!(WrittenRefs::from_section(section, true).is_err(), "{name}");
+        }
+
+        for extra in [0, section.subst_keys[2].extra | 1] {
+            let mut bad = section.clone();
+            bad.subst_keys[2].extra = extra;
+            assert!(ast.check_subst_extras(&bad).is_err());
+        }
+        let mut bad = section.clone();
+        bad.subst_keys[2].template = ast.tu;
+        assert!(ast.check_subst_extras(&bad).is_err());
     }
 
     /// §18.14.5: every check of a carried keyed table.
