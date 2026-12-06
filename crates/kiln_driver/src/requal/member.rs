@@ -211,7 +211,11 @@ impl<'a> MemberDeclarator<'a> {
     }
 }
 
-fn check_macro(session: &RequalSession<'_, '_>, name: Symbol, at: Loc) -> Result<(), RequalReason> {
+pub(super) fn check_macro(
+    session: &RequalSession<'_, '_>,
+    name: Symbol,
+    at: Loc,
+) -> Result<(), RequalReason> {
     match session.ast.macro_state_at(name, at) {
         Some(MacroState::Undefined) => Ok(()),
         Some(MacroState::Defined(_)) => Err(RequalReason::QualifierIsMacro(name)),

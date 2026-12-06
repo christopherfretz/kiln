@@ -20,6 +20,11 @@ use crate::names::DeclName;
 use crate::templates::SpecKind;
 use crate::written_refs::{ElaboratedOutcome, ElaboratedUse, NsLayout};
 
+#[path = "ns_lookup_split.rs"]
+mod split;
+use split::OpeningSplit;
+pub use split::SplitUsingDirective;
+
 /// Why changing an elaborated type-specifier to a qualified name is unsafe.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RequalTag {
@@ -129,6 +134,7 @@ impl ExactPositions<'_> {
 /// when it affects the lookup.
 pub struct NamespaceLookupAt<'a, 'c> {
     view: View<'a, 'c>,
+    split: Option<Box<OpeningSplit>>,
     module_visibility: ModuleVisibility,
     source_index: OnceCell<SourceIndex>,
     cuts: OnceCell<CutIndex>,
@@ -305,6 +311,7 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         let view = View::new_with_positions(ast, cf, Some(exact))?;
         Ok(Self {
             view,
+            split: None,
             module_visibility: ast.module_visibility(),
             source_index: OnceCell::new(),
             cuts: OnceCell::new(),
@@ -312,11 +319,32 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         })
     }
 
+    /// Projects an in-place split with a fresh root and directive insertions.
+    /// The caller certifies each opening and insertion boundary in file text.
+    ///
+    /// # Errors
+    /// The lexical partition or a directive's namespace binding is uncertain.
+    pub fn with_opening_split(
+        ast: &'a Ast,
+        sm: &'a SourceManager,
+        openings: &HashSet<DeclId>,
+        new_root: Symbol,
+        directives: &[SplitUsingDirective<'_>],
+    ) -> Result<Self, NsViewError> {
+        let mut lookup = Self::new(ast, sm, &NsCounterfactual::NONE)?;
+        lookup.split = Some(Box::new(OpeningSplit::new(ast, openings, new_root)?));
+        lookup.add_split_directives(sm, directives)?;
+        Ok(lookup)
+    }
+
     /// The canonical namespace of `target`, resolving namespace aliases.
     ///
     /// # Errors
     /// The target is outside the view or its alias binding is uncertain.
     pub fn namespace(&self, target: NsRef) -> Result<NsRef, NsViewError> {
+        if let Some(split) = &self.split {
+            return split.namespace(self, target);
+        }
         self.view.check_ns(target)
     }
 
@@ -325,7 +353,7 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
     /// # Errors
     /// A namespace is outside the view or its alias binding is uncertain.
     pub fn namespace_encloses(&self, scope: NsRef, owner: NsRef) -> Result<bool, NsViewError> {
-        Ok(self.view.encloses_in_view(self.namespace(scope)?, self.namespace(owner)?))
+        Ok(self.encloses(self.namespace(scope)?, self.namespace(owner)?))
     }
 
     /// The nearest existing namespace in which a paste creates `target`.
@@ -354,6 +382,18 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         self.edit_scope(at, enclosing).map(|(namespace, _)| namespace)
     }
 
+    /// Whether a declaration is lexically within a renamed opening.
+    ///
+    /// # Errors
+    /// The declaration does not exist in this unit.
+    pub fn in_renamed_opening(&self, decl: DeclId) -> Result<bool, NsViewError> {
+        self.view.check_decl(decl)?;
+        Ok(self
+            .split
+            .as_ref()
+            .is_some_and(|split| matches!(split.decl_scope(self.view.ast, decl), NsRef::New(_))))
+    }
+
     /// Spells the named namespaces from the translation unit down to
     /// `target`. The translation unit itself gives an empty sequence.
     /// Returns `None` when an unnamed namespace prevents that spelling.
@@ -365,11 +405,12 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         let ast = self.view.ast;
         let mut names = Vec::new();
         while ns != NsRef::Real(ast.tu) {
-            let symbol = match ns {
-                NsRef::Real(d) => ast.decls.get(d).name().as_ident(),
-                NsRef::New(i) => Some(self.view.cf.new_ns[i as usize].name),
+            let symbol = match (ns, &self.split) {
+                (NsRef::Real(d), _) => ast.decls.get(d).name().as_ident(),
+                (NsRef::New(i), Some(split)) => split.name(i),
+                (NsRef::New(i), None) => Some(self.view.cf.new_ns[i as usize].name),
             };
-            let (Some(name), Some(parent)) = (symbol, self.view.parent(ns)) else {
+            let (Some(name), Some(parent)) = (symbol, self.parent(ns)) else {
                 return Ok(None);
             };
             names.push(name);
@@ -393,6 +434,11 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         };
         let ast = view.ast;
         let entity = ast.strip_shadow(found);
+        if let Some(split) = &self.split
+            && ast.redecls_of(entity).any(|d| matches!(split.decl_scope(ast, d), NsRef::New(_)))
+        {
+            return Err(NsViewError::Unanswerable(entity));
+        }
         let edits = view.tag_edits(table);
         let moved_elaborated_decl = |d: DeclId| {
             table.by_name.get(&row.name).into_iter().flatten().any(|&index| {
@@ -651,13 +697,16 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         view.check_decl(entity)?;
         let (scope, at) = self.edit_scope(at, enclosing)?;
         let owner = match namespace {
-            Some(ns) => view.check_ns(ns)?,
+            Some(ns) => self.namespace(ns)?,
             None => scope,
         };
+        if self.split.is_some() && matches!(owner, NsRef::New(_)) {
+            return Ok(Unowned);
+        }
         let enclosed = matches!(
             spelling,
             DeclarativeSpelling::Friend | DeclarativeSpelling::FriendFunctionTemplate
-        ) || view.encloses_in_view(scope, owner);
+        ) || self.encloses(scope, owner);
         if !enclosed
             && !matches!(
                 spelling,
@@ -686,32 +735,44 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         let limit = LookupLimit::Site(at);
         let mut owns = false;
         let mut direct = false;
-        view.own_set(
-            owner,
-            name,
-            Some(limit),
-            &|item| {
-                matches!(item, NsRef::Real(d) if ast.accept_lookup(d, kind, ast.lang_c)
+        if let Some(split) = &self.split {
+            (owns, direct) = split.membership(self, owner, (name, kind), limit, inline, |raw| {
+                let d = ast.first(raw);
+                ast.shadow_using(raw).is_none() && (d == entity || Some(d) == template)
+            });
+        } else {
+            view.own_set(
+                owner,
+                name,
+                Some(limit),
+                &|item| {
+                    matches!(item, NsRef::Real(d) if ast.accept_lookup(d, kind, ast.lang_c)
                 && (ast.first(d) == entity || Some(ast.first(d)) == template))
-            },
-            Friends::Attached,
-            &mut |item, held| {
-                let held_directly = matches!(held, NsHeld::Own);
-                if let NsRef::Real(d) = item
-                    && (held_directly || inline && matches!(held, NsHeld::Inline { .. }))
-                    && view.raw_before(d, limit, &self.module_visibility).is_some()
-                {
-                    owns = true;
-                    direct |= held_directly;
-                }
-            },
-        );
+                },
+                Friends::Attached,
+                &mut |item, held| {
+                    let held_directly = matches!(held, NsHeld::Own);
+                    if let NsRef::Real(d) = item
+                        && (held_directly || inline && matches!(held, NsHeld::Inline { .. }))
+                        && view.raw_before(d, limit, &self.module_visibility).is_some()
+                    {
+                        owns = true;
+                        direct |= held_directly;
+                    }
+                },
+            );
+        }
         let requires_direct = match spelling {
             DeclarativeSpelling::OrdinaryFunctionDefinition => {
                 ast.decls.get(entity).kind() == DeclKind::FunctionTemplate || template.is_some()
             }
             DeclarativeSpelling::FunctionTemplateRedeclaration => {
-                view.holds(owner, scope).is_some()
+                owner == scope
+                    || if let Some(split) = &self.split {
+                        split.inline_set(ast, owner).contains(&scope)
+                    } else {
+                        view.holds(owner, scope).is_some()
+                    }
             }
             DeclarativeSpelling::VariableTemplateRedeclaration
             | DeclarativeSpelling::FriendFunctionTemplate => true,
@@ -727,7 +788,6 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
     }
 
     fn qualifier_scope(&self, matched: ExactMatch) -> Result<Option<NsRef>, NsViewError> {
-        let view = &self.view;
         if !matched.new.is_empty() {
             return Ok(match (&matched.found, matched.new.as_slice()) {
                 (NsLookupResult::NotFound, [ns]) => Some(*ns),
@@ -736,9 +796,15 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         }
         let NsLookupResult::Found(entries) = matched.found else { return Ok(None) };
         let Some(first) = entries.first() else { return Ok(None) };
-        let Ok(next) = view.check_ns(NsRef::Real(first.decl)) else { return Ok(None) };
+        let first_ns = NsRef::Real(first.decl);
+        let next = match self.namespace(first_ns) {
+            Ok(ns) => ns,
+            Err(NsViewError::NotANamespace(_)) => return Ok(None),
+            Err(_) if self.split.is_none() => return Ok(None),
+            Err(error) => return Err(error),
+        };
         for entry in &entries[1..] {
-            if view.check_ns(NsRef::Real(entry.decl))? != next {
+            if self.namespace(NsRef::Real(entry.decl))? != next {
                 return Ok(None);
             }
         }
@@ -772,6 +838,12 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
             || !view.rehomed_around(enclosing).is_empty()
         {
             return Err(NsViewError::Unanswerable(enclosing));
+        }
+        if let Some(split) = &self.split {
+            return Ok((
+                split.site_scope(view.ast, exact.sm, enclosing, at),
+                ExactSite { at, written: at, moved: None, member_owner: None },
+            ));
         }
         // A template and its pattern can supply distinct declaration IDs
         // for one written extent. Use the physical cut to decide whether
@@ -820,6 +892,7 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         let view = &self.view;
         let edges = ExactEdges { lookup: self, kind, limit };
         if let NsRef::Real(d) = ns
+            && self.split.is_none()
             && !view.cf.new_ns.iter().any(|n| DeclName::ident(n.name) == name)
         {
             return ExactMatch {
@@ -839,7 +912,7 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         walk_closure(
             ns,
             ClosureOrder::DepthFirst,
-            |n, out| view.edges(n, Some(limit), &mut |target, _| out.push(target)),
+            |n, out| self.push_edges(n, limit, out),
             |n, _| {
                 let own = edges.own(n, name);
                 let stopped = !own.new.is_empty() || !own.raw.is_empty();
@@ -863,7 +936,7 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         let mut cur = Some(scope);
         while let Some(ns) = cur {
             scopes.push(ns);
-            cur = view.parent(ns);
+            cur = self.parent(ns);
         }
 
         // [namespace.udir]/2: a nomination contributes at the nearest
@@ -873,21 +946,24 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         let mut seen = HashSet::new();
         for (index, &ns) in scopes.iter().enumerate() {
             let mut work = Vec::new();
-            view.edges(ns, Some(limit), &mut |target, _| work.push(target));
+            self.push_edges(ns, limit, &mut work);
             work.reverse();
             while let Some(target) = work.pop() {
                 if !seen.insert(target) {
                     continue;
                 }
-                let Some(ancestor) =
-                    scopes[index..].iter().position(|&s| view.encloses_in_view(s, target))
+                let Some(ancestor) = scopes[index..].iter().position(|&s| self.encloses(s, target))
                 else {
-                    view.refuse(NsViewError::Unanswerable(view.real_above(target)));
+                    let original = self
+                        .split
+                        .as_ref()
+                        .map_or_else(|| view.real_above(target), |split| split.original(target));
+                    view.refuse(NsViewError::Unanswerable(original));
                     break;
                 };
                 nominated[index + ancestor].push(target);
                 let start = work.len();
-                view.edges(target, Some(limit), &mut |edge, _| work.push(edge));
+                self.push_edges(target, limit, &mut work);
                 work[start..].reverse();
             }
         }
@@ -903,6 +979,31 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
             }
         }
         ExactMatch { found: NsLookupResult::NotFound, new: Vec::new() }
+    }
+
+    fn parent(&self, ns: NsRef) -> Option<NsRef> {
+        match &self.split {
+            Some(split) => split.parent(self.view.ast, ns),
+            None => self.view.parent(ns),
+        }
+    }
+
+    fn encloses(&self, scope: NsRef, mut child: NsRef) -> bool {
+        if self.split.is_none() {
+            return self.view.encloses_in_view(scope, child);
+        }
+        while child != scope {
+            let Some(parent) = self.parent(child) else { return false };
+            child = parent;
+        }
+        true
+    }
+
+    fn push_edges(&self, ns: NsRef, limit: LookupLimit, out: &mut Vec<NsRef>) {
+        match &self.split {
+            Some(split) => split.edges(self, ns, limit, out),
+            None => self.view.edges(ns, Some(limit), &mut |target, _| out.push(target)),
+        }
     }
 
     fn prove_no_local_shadow(
@@ -1004,6 +1105,9 @@ struct ExactEdges<'q, 'a, 'c> {
 impl ExactEdges<'_, '_, '_> {
     fn own(&self, ns: NsRef, name: DeclName) -> ExactCandidates {
         let view = &self.lookup.view;
+        if let Some(split) = &self.lookup.split {
+            return split.own(self.lookup, ns, name, self.kind, self.limit, true);
+        }
         if let Err(d) = view.tag_name_stable(name) {
             view.refuse(NsViewError::Unanswerable(d));
             return ExactCandidates::default();

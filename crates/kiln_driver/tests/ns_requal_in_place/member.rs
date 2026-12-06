@@ -65,7 +65,7 @@ fn apply(
     edited
 }
 
-fn clang(sources: &Sources, compat: &str, program: &str, error: Option<&str>) {
+pub(super) fn clang(sources: &Sources, compat: &str, program: &str, error: Option<&str>) {
     let path = sources.0.join("edited.cpp");
     std::fs::write(&path, program).unwrap();
     let exe = path.with_extension("run");

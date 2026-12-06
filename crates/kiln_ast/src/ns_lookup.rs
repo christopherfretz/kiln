@@ -45,6 +45,7 @@ use crate::written_refs::{
 mod exact;
 pub use exact::{
     DeclarativeOwnership, DeclarativeSpelling, NamespaceLookupAt, PositionedLookup, RequalTag,
+    SplitUsingDirective,
 };
 use exact::{ExactPositions, LookupLimit};
 
@@ -558,6 +559,10 @@ pub enum NsViewError {
     /// A new or re-homed namespace collides with a namespace in an
     /// inline namespace set or one of its inline ancestors.
     InlineNamespaceCollision(DeclId),
+    /// The original entity has declarations in both sides of an opening split.
+    SplitRedeclaration(DeclId),
+    /// An inserted using-directive cannot nominate its specified namespace.
+    InvalidAddedDirective(Loc),
     /// Refused: kiln cannot answer exactly under the view, because of
     /// this declaration the lookup met. It is a using-directive, a
     /// using-declaration or a namespace alias whose written name the view
@@ -612,6 +617,12 @@ impl std::fmt::Display for NsViewError {
             NsViewError::MacroStateUnknown => write!(f, "macro-state history is unavailable"),
             NsViewError::InlineNamespaceCollision(d) => {
                 write!(f, "edited namespace overlaps inline namespace member {}", d.index())
+            }
+            NsViewError::SplitRedeclaration(d) => {
+                write!(f, "declaration {} spans both halves of the namespace split", d.index())
+            }
+            NsViewError::InvalidAddedDirective(at) => {
+                write!(f, "using-directive at {at:?} does not name its intended namespace")
             }
             NsViewError::Unanswerable(d) => {
                 write!(f, "declaration {} makes the lookup unanswerable under the view", d.index())
