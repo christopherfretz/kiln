@@ -3077,6 +3077,84 @@ whose spelling stays in place — for example, an unqualified leading return typ
 such as `Local legacy::route::make()` when an added directive makes `::Local`
 and `mason::Local` ambiguous.
 
+###### In-place wrap segments within a namespace split (WP-4710)
+
+`RequalSession::with_split_segments` generalizes `with_retained_openings` when a
+single physical lexical namespace opening is split in place by close/reopen wraps
+into ordered half-open segments `[start, end)`. The caller supplies both
+`edited_openings: &[DeclId]` (the set of physical lexical namespace openings the
+plan edits — renames or splits) and `segments: &[OpeningWrapSegment]`. Each
+`OpeningWrapSegment` names a physical lexical namespace opening (a top-level
+opening of the old root or a nested namespace opening inside one, including
+C++17 nested-namespace-definition components and unnamed namespaces), optional
+`start` (`None` = opening's `{`) and `end` (`None` = opening's `}`) boundary
+locations, and a `SplitSide` (`Retained` or `Moved`).
+
+Completeness obligation: every opening listed in `edited_openings` must be a
+valid namespace opening described in `segments`, and every opening in
+`segments` must either be listed in `edited_openings` or be a nested opening
+whose enclosing top-level opening is listed in `edited_openings`. Construction
+refuses with a `SplitSegmentRefusal` naming `opening: Some(op)` when any
+opening in `edited_openings` is invalid or missing from `segments`, and refuses
+naming both the offending segment index and opening when any opening in
+`segments` is not covered by `edited_openings`. Every opening not listed in
+either set is treated as wholly `Retained`. `with_retained_openings` lowers
+each selected top-level opening to one whole-opening `Moved` segment
+(`start: None, end: None`), passes that deduplicated set as both
+`edited_openings` and `segments`, and delegates to the same projection.
+
+Half-open containment `[start, end)` applies to every segment: a boundary at a
+declaration's `decl_extent.full.lo` places that declaration in the later segment
+`[boundary, ...)`, and a boundary at `decl_extent.full.hi` places it in the
+earlier segment `[..., boundary)`. Gap material (comments and written
+`using namespace` directives) belongs to the segment containing it.
+
+A close/reopen at boundary `loc` closes and reopens the entire root-to-run
+physical brace chain from the top-level opening down to the innermost opening
+containing `loc` (including C++17 nested-namespace-definition prefix components
+sharing that brace group). For a segmented nested opening `C` inside parent `P`,
+both styles of parent tiling are accepted: (i) `P` repeats `C`'s inner boundaries
+with identical offsets and side transitions, or (ii) `P` splits only outside `C`
+while `C`'s initial and final segment sides match `P`'s active side immediately
+before and after `C`. The nested split stack invariant requires `C`'s initial
+segment side to match `P`'s active side at `C`'s entry and `C`'s final segment
+side to match `P`'s active side at `C`'s exit.
+
+The no-straddle rule applies to leaf/text-owning declarations and unsegmented
+nested namespace openings (segmented nested openings may straddle their parent's
+tiling). Any non-namespace declaration or unsegmented nested opening whose
+`decl_extent.full` straddles a boundary, lacks an extent, or cannot be ordered
+against the opening's boundaries is refused. Every boundary is also refused if
+it cuts a declaration, lies inside a macro expansion, lies inside a braced
+linkage-specification (`extern "C" { ... }`) or `export { ... }` block, lies in
+a different source file from the opening, or relies on a macro-expanded
+close/reopen token (`namespace`, `inline`, or any reopened path identifier).
+Every refusal from `RequalSession::with_split_segments` returns a
+`SplitSegmentRefusal` naming the offending segment index, opening `DeclId`,
+boundary `Loc`, and declaration `DeclId` where applicable, together with the
+closed `RequalReason`.
+
+In the projected lookup (`NamespaceLookupAt::with_split_segments`), each
+declaration and written `UsingDirective` resolves in the projected `NsRef`
+(`Real` or `New`) of the unique segment containing its extent while keeping its
+original translation-unit position; splitting redeclarations of one entity
+across `Real` and `New` refuses with `SplitRedeclaration`. A projected namespace
+exists at a lookup limit iff at least one opening or segment of that namespace
+(or of a descendant reopening it along its root-to-run brace chain) starts before
+that limit and is module-visible. Each projected parent carries an implicit
+using-directive edge to its projected unnamed child starting at that side's
+earliest unnamed opening or segment start, and inline namespaces require each
+side's first opening or segment to be written `inline`.
+
+`AddedUsingDirective` carries `at_boundary: Option<BoundarySide>`
+(`EndsSegment` or `StartsSegment`). When `at` coincides with a segment boundary
+inside a split opening, `at_boundary: None` refuses with `DirectiveSite` naming
+the offending segment, `Some(BoundarySide::EndsSegment)` resolves the directive
+in the segment ending at `at` (before the close/reopen takes effect), and
+`Some(BoundarySide::StartsSegment)` resolves it in the segment starting at `at`
+(after the close/reopen takes effect). When `at` is not on a segment boundary,
+any `Some(...)` value refuses with `DirectiveSite`.
+
 ### 4.4 Redeclaration chains
 `RedeclGroup { first: DeclId, latest: DeclId, definition: Option<DeclId> }`
 (12 B), shared by all redeclarations; each redeclarable payload stores
