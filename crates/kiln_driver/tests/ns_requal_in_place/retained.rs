@@ -416,3 +416,198 @@ fn retaining_a_definition_cannot_supply_a_missing_or_split_owner() {
         });
     }
 }
+
+#[test]
+fn unnamed_namespace_renamed_side_carries_its_own_implicit_directive() {
+    // Renaming the second unnamed opening gives the renamed side its own
+    // implicit using-directive, making `sys::g` ambiguous after `using namespace ::mason;`.
+    for (label, source, renamed_needle, renamed_to) in [
+        (
+            "single",
+            "struct T { int n; };
+      namespace legacy { namespace { int pad; } }
+      namespace legacy { namespace { namespace sys { int z; } } }
+      namespace sys { T g(); }
+      T sys::g() { return {1}; }
+    ",
+            "namespace legacy { namespace { namespace sys",
+            "namespace mason { namespace { namespace sys",
+        ),
+        (
+            "nested",
+            "struct T { int n; };
+      namespace legacy { namespace { namespace { int pad; } } }
+      namespace legacy { namespace { namespace { namespace sys { int z; } } } }
+      namespace sys { T g(); }
+      T sys::g() { return {1}; }
+    ",
+            "namespace legacy { namespace { namespace { namespace sys",
+            "namespace mason { namespace { namespace { namespace sys",
+        ),
+    ] {
+        let sources = Sources::new("", source);
+        for compat in ["19", "22"] {
+            sources.check(compat, |fe| {
+                let ast = fe.ast;
+                let legacy = ast.symbols().intern("legacy");
+                let mason = ast.symbols().intern("mason");
+                let tu = NsRef::Real(ast.tu);
+                let roots = ast
+                    .namespace_defs()
+                    .filter(|n| ast.decls.get(n.decl).name().as_ident() == Some(legacy))
+                    .collect::<Vec<_>>();
+                let added = AddedUsingDirective {
+                    at: loc(fe, source, "T sys::g"),
+                    written: &[mason],
+                    rooted: true,
+                    target: &[mason],
+                };
+                let session = retained_session(fe, roots[1].decl, &[added]).unwrap();
+                let g = row(fe, source, "sys::g");
+                assert_eq!(
+                    respell_admissible(&session, g, 0, tu, false),
+                    Err(R::QualifierUnstable),
+                    "{compat}: {label}"
+                );
+                let applied = source
+                    .replacen(renamed_needle, renamed_to, 1)
+                    .replace("T sys::g()", "using namespace ::mason;\nT sys::g()");
+                clang(
+                    &sources,
+                    compat,
+                    &format!("{applied}\nint main() {{ return ::sys::g().n - 1; }}"),
+                    Some("reference to 'sys' is ambiguous"),
+                );
+            });
+        }
+    }
+}
+
+#[test]
+fn unnamed_namespace_renamed_side_propagates_through_qualified_lookup() {
+    let source = "namespace legacy { namespace { int pad; } namespace sys { int g(); } }
+      namespace legacy { namespace { namespace sys { int z; } } }
+      namespace feed { using namespace ::legacy; }
+      namespace feed { int anchor; }
+      int feed::sys::g() { return 1; }
+      int main() { return legacy::sys::g() - 1; }
+    ";
+    let sources = Sources::new("", source);
+    for compat in ["19", "22"] {
+        sources.check(compat, |fe| {
+            let ast = fe.ast;
+            let legacy = ast.symbols().intern("legacy");
+            let mason = ast.symbols().intern("mason");
+            let tu = NsRef::Real(ast.tu);
+            let roots = ast
+                .namespace_defs()
+                .filter(|n| ast.decls.get(n.decl).name().as_ident() == Some(legacy))
+                .collect::<Vec<_>>();
+            let added = AddedUsingDirective {
+                at: loc(fe, source, "int anchor;"),
+                written: &[mason],
+                rooted: true,
+                target: &[mason],
+            };
+            let session = retained_session(fe, roots[1].decl, &[added]).unwrap();
+            let g = row(fe, source, "feed::sys::g");
+            for rooted in [false, true] {
+                assert_eq!(
+                    respell_admissible(&session, g, 0, tu, rooted),
+                    Err(R::QualifierUnstable),
+                    "{compat}: rooted={rooted}"
+                );
+            }
+            let applied = source
+                .replacen(
+                    "namespace legacy { namespace { namespace sys",
+                    "namespace mason { namespace { namespace sys",
+                    1,
+                )
+                .replace("int anchor;", "using namespace ::mason; int anchor;");
+            clang(&sources, compat, &applied, Some("ambiguous"));
+            clang(
+                &sources,
+                compat,
+                &applied.replace("int feed::sys::g()", "int ::feed::sys::g()"),
+                Some("ambiguous"),
+            );
+        });
+    }
+}
+
+#[test]
+fn unnamed_namespace_retained_side_keeps_its_own_implicit_directive() {
+    // Renaming the first unnamed opening must keep the retained side's own
+    // implicit using-directive for its retained unnamed opening.
+    let source = "namespace legacy { namespace { int moved_pad; } }
+      namespace legacy { namespace { struct Impl { void run(); int n = 0; }; } }
+      namespace legacy { void Impl::run() { n = 1; } }
+      namespace legacy { int check() { Impl i; i.run(); return i.n - 1; } }
+    ";
+    let sources = Sources::new("", source);
+    for compat in ["19", "22"] {
+        sources.check(compat, |fe| {
+            let ast = fe.ast;
+            let legacy = ast.symbols().intern("legacy");
+            let tu = NsRef::Real(ast.tu);
+            let roots = ast
+                .namespace_defs()
+                .filter(|n| ast.decls.get(n.decl).name().as_ident() == Some(legacy))
+                .collect::<Vec<_>>();
+            let session = retained_session(fe, roots[0].decl, &[]).unwrap();
+            let run = row(fe, source, "Impl::run");
+            assert_eq!(respell_admissible(&session, run, 0, tu, false), Ok(vec![]), "{compat}");
+            let edit = respell_member_declarator_admissible(&session, run, 0, tu, Unrooted)
+                .unwrap_or_else(|why| panic!("{compat}: {why:?}"));
+            assert!(edit.namespace_prefix.is_empty());
+            let applied = source.replacen(
+                "namespace legacy { namespace { int moved_pad;",
+                "namespace mason { namespace { int moved_pad;",
+                1,
+            );
+            clang(
+                &sources,
+                compat,
+                &format!("{applied}\nint main() {{ return legacy::check(); }}"),
+                None,
+            );
+        });
+    }
+}
+
+#[test]
+fn inline_namespace_template_redeclaration_requires_direct_owner_in_split() {
+    let source = "namespace legacy { inline namespace v1 { inline namespace v2 { template<class T> int f(T); } } }
+      namespace legacy { template<class T> int v1::f(T); }
+      namespace legacy { int moved; }
+      template<class T> int legacy::v1::v2::f(T) { return 0; }
+      int main() { return legacy::f(1); }
+    ";
+    let sources = Sources::new("", source);
+    for compat in ["19", "22"] {
+        sources.check(compat, |fe| {
+            let ast = fe.ast;
+            let legacy = ast.symbols().intern("legacy");
+            let tu = NsRef::Real(ast.tu);
+            let roots = ast
+                .namespace_defs()
+                .filter(|n| ast.decls.get(n.decl).name().as_ident() == Some(legacy))
+                .collect::<Vec<_>>();
+            let redecl = row(fe, source, "v1::f");
+            let plain =
+                RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+            assert_eq!(
+                respell_admissible(&plain, redecl, 0, tu, false),
+                Err(R::GccPortability),
+                "{compat}: plain session"
+            );
+            let split = retained_session(fe, roots[2].decl, &[]).unwrap();
+            assert_eq!(
+                respell_admissible(&split, redecl, 0, tu, false),
+                Err(R::GccPortability),
+                "{compat}: split session"
+            );
+        });
+    }
+}

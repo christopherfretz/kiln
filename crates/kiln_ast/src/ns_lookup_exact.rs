@@ -769,7 +769,7 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
             DeclarativeSpelling::FunctionTemplateRedeclaration => {
                 owner == scope
                     || if let Some(split) = &self.split {
-                        split.inline_set(ast, owner).contains(&scope)
+                        split.inline_set(ast, scope).contains(&owner)
                     } else {
                         view.holds(owner, scope).is_some()
                     }

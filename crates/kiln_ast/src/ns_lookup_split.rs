@@ -364,6 +364,26 @@ impl OpeningSplit {
             let mut written = Vec::new();
             view.directive_decls_of(self.original(holder), &mut written);
             for directive in written {
+                if ast.decls.get(directive).has(DeclFlags::IMPLICIT) {
+                    let Some(target) = ast.using_target(directive) else {
+                        view.refuse(NsViewError::Unanswerable(directive));
+                        continue;
+                    };
+                    let anon = view.ns_primary(target);
+                    let child = match holder {
+                        NsRef::Real(_) => NsRef::Real(anon),
+                        NsRef::New(_) => {
+                            let Some(&child) = self.by_original.get(&anon) else { continue };
+                            child
+                        }
+                    };
+                    if self.parent(ast, child) == Some(holder)
+                        && self.opening_before(lookup, anon, child, limit).is_some()
+                    {
+                        out.push(child);
+                    }
+                    continue;
+                }
                 if self.decl_scope(ast, directive) != holder || !view.before_limit(directive, limit)
                 {
                     continue;
@@ -415,14 +435,7 @@ impl OpeningSplit {
             (view.alias_written(decl), view.ns_primary(decl))
         } else {
             let target = ast.using_target(decl).ok_or(refuse)?;
-            let original = view.ns_primary(target);
-            if ast.decls.get(decl).has(DeclFlags::IMPLICIT) {
-                return match scope {
-                    NsRef::Real(_) => Ok(NsRef::Real(original)),
-                    NsRef::New(_) => self.by_original.get(&original).copied().ok_or(refuse),
-                };
-            }
-            (view.directive_written(decl), original)
+            (view.directive_written(decl), view.ns_primary(target))
         };
         let Written::Known { names, global, .. } = written else { return Err(refuse) };
         let path: Vec<_> = names
