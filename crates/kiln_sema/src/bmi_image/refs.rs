@@ -45,7 +45,7 @@ use kiln_ast::written_refs::{
     TokenLessSelection, UdirChainId, UdirPath, Unrecorded, WrittenRef, WrittenRefId, search_names,
     search_reversible,
 };
-use kiln_ast::written_refs::{LookupMark, MARK_IMPORTED};
+use kiln_ast::written_refs::{LookupMark, MARK_IMPORTED, SubstKey};
 use kiln_ast::{ArgListId, DeclId, QualType, RawId as _};
 use kiln_source::fx::{FxHashMap, FxHashSet};
 use kiln_source::symbol::Symbol;
@@ -76,6 +76,10 @@ const GROUP_BYTES: usize = 1 + 2 * 4;
 const KEY_BYTES: usize = 3 + 2 + 2 + 2 + 4 + 4 + 4 + 4 + 1 + 4 + 4 + 4 + 4 + 4;
 const KEY_DIVERGED: u8 = 1;
 const KEY_FAILED: u8 = 2;
+const KEYS_ON: u8 = 1;
+const KEYS_DIAG_SCHEMA: u8 = 2;
+const DELEG_ACCOUNTED_ATTEMPT: u8 = 0x80;
+const DIAG_SCHEMA_HASH: u64 = <kiln_diag::DiagId as kiln_snap::Snap>::SCHEMA_HASH;
 const KEY_ROW_BYTES: usize = 7 * 4 + 2;
 const REGION_SPAN_BYTES: usize = 4 + 4 + 1 + 2;
 const DELEG_BYTES: usize = 1 + 4 + 4 + 4;
@@ -348,6 +352,8 @@ struct FailureRec {
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(super) struct DelegRec {
     kind: u8,
+    /// The producer had a failed or rejected target with a numeric account.
+    accounted_attempt: bool,
     template: u32,
     args: Vec<ArgRec>,
     extra: u32,
@@ -918,6 +924,7 @@ impl Writer<'_, '_, '_> {
         if !out.keys_on {
             return;
         }
+        let has_attempts = t.subst_keys().any(|(_, key)| accounted_attempt(key));
         for (id, k) in t.subst_keys() {
             let rows = t.subst_rows(id);
             let rec = (|| {
@@ -971,6 +978,9 @@ impl Writer<'_, '_, '_> {
                     };
                     delegations.push(DelegRec {
                         kind: d.kind as u8,
+                        accounted_attempt: has_attempts
+                            && t.subst_delegation_key(d)
+                                .is_some_and(|id| accounted_attempt(t.subst_key(id))),
                         template: self.ref_word(d.template)?,
                         args: self
                             .spec_arg_recs_with_holes(d.args, d.kind == SubstKind::Satisfaction)
@@ -1576,7 +1586,13 @@ fn encode_token_less(b: &mut Wr, rows: &[TokenLessRec]) {
 /// The section's substitution keys and their rows (spec/ast.md §18.14).
 #[allow(clippy::too_many_lines, reason = "encodes keys, delegations, regions and outer_bounds")]
 fn encode_keys(b: &mut Wr, t: &RefsRec) {
-    b.u8(u8::from(t.keys_on));
+    // Diagnostic failure reasons store ordinals in the diagnostic table.
+    let diag_schema = t.keys.iter().any(|key| key.failure.is_some());
+    let flags = if t.keys_on { KEYS_ON } else { 0 };
+    b.u8(flags | if diag_schema { KEYS_DIAG_SCHEMA } else { 0 });
+    if diag_schema {
+        b.u64(DIAG_SCHEMA_HASH);
+    }
     b.len(t.keys.len());
     for k in &t.keys {
         b.u8(k.kind);
@@ -1623,7 +1639,8 @@ fn encode_keys(b: &mut Wr, t: &RefsRec) {
         }
         b.len(k.delegations.len());
         for d in &k.delegations {
-            b.u8(d.kind);
+            let accounted = if d.accounted_attempt { DELEG_ACCOUNTED_ATTEMPT } else { 0 };
+            b.u8(d.kind | accounted);
             b.u32(d.template);
             b.args(&d.args);
             b.u32(d.extra);
@@ -1862,11 +1879,15 @@ pub(super) fn decode_refs(r: &mut Rd, want: bool) -> Res<Refs> {
 /// counts of the keys left out.
 #[allow(clippy::too_many_lines, reason = "decodes keys, delegations, regions and outer_bounds")]
 fn decode_keys(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
-    t.keys_on = match r.u8()? {
-        0 => false,
-        1 => true,
-        _ => return bad("bad written-reference keys"),
-    };
+    let flags = r.u8()?;
+    if flags & !(KEYS_ON | KEYS_DIAG_SCHEMA) != 0 {
+        return bad("bad written-reference keys");
+    }
+    t.keys_on = flags & KEYS_ON != 0;
+    let diag_schema = flags & KEYS_DIAG_SCHEMA != 0;
+    if diag_schema && r.u64()? != DIAG_SCHEMA_HASH {
+        return bad("unsupported diagnostic ids in written-reference keys");
+    }
     for _ in 0..r.count(KEY_BYTES)? {
         let (kind, outcome) = (r.u8()?, r.u8()?);
         let flags = r.u8()?;
@@ -1896,11 +1917,15 @@ fn decode_keys(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
         }
         let mut delegations = Vec::new();
         for _ in 0..r.count(DELEG_BYTES)? {
-            let dk = r.u8()?;
-            let dt = r.u32()?;
-            let da = r.args_with_holes(dk == SubstKind::Satisfaction as u8)?;
-            let de = r.u32()?;
-            delegations.push(DelegRec { kind: dk, template: dt, args: da, extra: de });
+            let word = r.u8()?;
+            let kind = word & !DELEG_ACCOUNTED_ATTEMPT;
+            delegations.push(DelegRec {
+                kind,
+                accounted_attempt: word & DELEG_ACCOUNTED_ATTEMPT != 0,
+                template: r.u32()?,
+                args: r.args_with_holes(kind == SubstKind::Satisfaction as u8)?,
+                extra: r.u32()?,
+            });
         }
         let mut not_reached = Vec::new();
         for _ in 0..r.count(4)? {
@@ -1911,6 +1936,9 @@ fn decode_keys(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
             reach_short.push(r.u32()?);
         }
         let failure = if flags & KEY_FAILED != 0 {
+            if !diag_schema {
+                return bad("missing diagnostic schema for a written-reference failure");
+            }
             Some(FailureRec {
                 entry: r.u32()?,
                 child: r.u16()?,
@@ -2478,7 +2506,8 @@ fn keys_ok(
             }
             && k.delegations.iter().all(|d| {
                 let Some(dk) = SubstKind::from_u8(d.kind) else { return false };
-                word_ok(d.template)
+                (!d.accounted_attempt || SubstOutcome::Failed.allows(dk))
+                    && word_ok(d.template)
                     && list_ok(&d.args, dk == SubstKind::Satisfaction)
                     && key_extra_ok(img, dk, d.template, d.extra, word_ok)
             })
@@ -3055,6 +3084,7 @@ impl Sema<'_, '_> {
         let [mut left_keys, mut left_rows] = t.keys_left_out;
         let mut at = 0usize;
         let mut rows = Vec::new();
+        let mut attempt_callers = Vec::new();
         for k in &t.keys {
             let recs = &t.key_rows[at..at + k.rows as usize];
             at += k.rows as usize;
@@ -3155,7 +3185,7 @@ impl Sema<'_, '_> {
                         how: RefLookup::from_u8(r.how).unwrap_or_default(),
                     });
                 }
-                let _ = self.ast.written_refs.commit_subst_with_account(
+                let id = self.ast.written_refs.commit_subst_with_account(
                     kind,
                     outcome,
                     template,
@@ -3176,11 +3206,35 @@ impl Sema<'_, '_> {
                         reach_short: &reach_short,
                     },
                 );
+                if let Some(id) = id
+                    && k.unaccounted != SUBST_NO_ACCOUNT
+                    && k.delegations.iter().any(|d| d.accounted_attempt)
+                {
+                    attempt_callers.push((id, &k.delegations));
+                }
                 Some(())
             })();
             if ok.is_none() {
                 left_keys += 1;
                 left_rows += k.rows;
+            }
+        }
+        // Resolve these edges after any later target in the image has been imported.
+        let refs = &mut self.ast.written_refs;
+        for (id, records) in attempt_callers {
+            let lost = refs
+                .subst_delegations(id)
+                .iter()
+                .zip(records)
+                .filter(|&(&d, record)| {
+                    record.accounted_attempt
+                        && !refs
+                            .subst_delegation_key(d)
+                            .is_some_and(|id| accounted_attempt(refs.subst_key(id)))
+                })
+                .count();
+            if lost != 0 {
+                refs.note_subst_missing_delegations(id, u16::try_from(lost).unwrap_or(u16::MAX));
             }
         }
         if left_keys != 0 {
@@ -3390,6 +3444,11 @@ impl Sema<'_, '_> {
     }
 }
 
+fn accounted_attempt(key: &SubstKey) -> bool {
+    matches!(key.outcome, SubstOutcome::Failed | SubstOutcome::Rejected)
+        && key.unaccounted().is_some()
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::tests::{sample, template_sample};
@@ -3468,6 +3527,7 @@ mod tests {
                 ],
                 delegations: vec![DelegRec {
                     kind: SubstKind::Alias as u8,
+                    accounted_attempt: false,
                     template: 7,
                     args: vec![ArgRec::Type(int)],
                     extra: 0,
@@ -3605,7 +3665,8 @@ mod tests {
         second.outcome = SubstOutcome::Unsatisfied as u8;
         second.rows = 0;
         table.keys.push(second);
-        table.keys[2].delegations[0] = DelegRec { kind, template: 7, args, extra: 0 };
+        table.keys[2].delegations[0] =
+            DelegRec { kind, accounted_attempt: false, template: 7, args, extra: 0 };
         assert_eq!(decode(&encode(&img)).as_ref(), Ok(&img));
     }
 
@@ -3639,6 +3700,7 @@ mod tests {
             after_failure: 0,
         });
         partial.root[1] = SlotRec::Failed;
+        partial.delegations[0].accounted_attempt = true;
 
         let mut deduction = t.keys[1].clone();
         deduction.kind = SubstKind::Deduction as u8;
@@ -3653,6 +3715,7 @@ mod tests {
         });
         t.keys[1].delegations.push(DelegRec {
             kind: deduction.kind,
+            accounted_attempt: true,
             template: deduction.template,
             args: deduction.args.clone(),
             extra: deduction.extra,
@@ -3665,6 +3728,7 @@ mod tests {
         let partial_args = t.keys[2].args.clone();
         t.keys[1].delegations.push(DelegRec {
             kind: SubstKind::PartialMatch as u8,
+            accounted_attempt: true,
             template: 7,
             args: partial_args,
             extra: 0,
@@ -3676,6 +3740,19 @@ mod tests {
     fn failed_attempt_keys_and_delegations_round_trip() {
         let img = with_attempt_keys();
         assert_eq!(decode(&encode(&img)), Ok(img));
+    }
+
+    #[test]
+    fn failed_keys_require_the_producers_diagnostic_schema() {
+        let mut img = with_attempt_keys();
+        let mut wire = Wr(Vec::new());
+        encode_keys(&mut wire, table(&mut img));
+        assert_ne!(wire.0[0] & KEYS_DIAG_SCHEMA, 0);
+        wire.0[1] ^= 1;
+        assert!(decode_keys(&mut Rd(&wire.0), &mut RefsRec::default()).is_err());
+        wire.0[0] &= !KEYS_DIAG_SCHEMA;
+        wire.0.drain(1..9);
+        assert!(decode_keys(&mut Rd(&wire.0), &mut RefsRec::default()).is_err());
     }
 
     #[test]
@@ -3719,6 +3796,7 @@ mod tests {
         ast: &mut kiln_ast::Ast,
         sm: &kiln_source::SourceManager,
         main: FileId,
+        child_account: Option<u16>,
     ) -> (SubstFail, SubstFail, [RootSlot; 2]) {
         let tu = ast.tu;
         let int = TemplateArg::ty(QualType::INT);
@@ -3756,19 +3834,6 @@ mod tests {
             flags: REF_UNRESOLVED,
             how: RefLookup::Qualified,
         };
-        let child = t
-            .commit_subst_with_account(
-                SubstKind::Alias,
-                SubstOutcome::Failed,
-                tu,
-                args,
-                0,
-                &[row],
-                &[],
-                SubstAccountCommit { unaccounted: 0, failure: Some(failure), ..Default::default() },
-            )
-            .unwrap();
-        t.mark_subst_diverged(child);
         let edge = SubstDelegation { kind: SubstKind::Alias, template: tu, args, extra: 0 };
         let root = [RootSlot::FAILED, RootSlot::NOT_REACHED];
         let parent_failure = SubstFail { entry: None, child: 0, reason: FailReason::CHILD };
@@ -3781,7 +3846,7 @@ mod tests {
             &[],
             &root,
             SubstAccountCommit {
-                unaccounted: 0,
+                unaccounted: u16::from(child_account.is_none_or(|n| n == SUBST_NO_ACCOUNT)),
                 delegations: &[edge],
                 not_reached: &[entries[2]],
                 after_failure: &[entries[3]],
@@ -3790,6 +3855,26 @@ mod tests {
             },
         )
         .unwrap();
+        // Place the target after its caller to exercise a forward reference in the image.
+        if let Some(unaccounted) = child_account {
+            let child = t
+                .commit_subst_with_account(
+                    SubstKind::Alias,
+                    SubstOutcome::Failed,
+                    tu,
+                    args,
+                    0,
+                    &[row],
+                    &[],
+                    SubstAccountCommit {
+                        unaccounted,
+                        failure: Some(failure),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            t.mark_subst_diverged(child);
+        }
         (failure, parent_failure, root)
     }
 
@@ -3812,15 +3897,21 @@ mod tests {
             ast.written_refs.set_keys_on(true);
             Sema::for_target(ast, &diag, target)
         };
-        let mut producer = sema();
         let int = TemplateArg::ty(QualType::INT);
-        let (failure, parent_failure, root) = failed_attempt_keys(&mut producer.ast, &sm, main);
-
-        for preamble in [NONE, 2] {
+        for (child_account, preamble) in [
+            (Some(0), NONE),
+            (Some(0), 2),
+            (Some(SUBST_NO_ACCOUNT), NONE),
+            (Some(SUBST_NO_ACCOUNT), 2),
+            (None, NONE),
+        ] {
+            let mut producer = sema();
+            let (failure, parent_failure, root) =
+                failed_attempt_keys(&mut producer.ast, &sm, main, child_account);
             let mut writer = Writer::new(&producer, main, false).unwrap();
             writer.img.preamble = preamble;
             writer.refs_section().unwrap();
-            let expected_left_out = u32::from(preamble != NONE);
+            let expected_left_out = u32::from(child_account.is_some() && preamble != NONE);
             assert_eq!(table(&mut writer.img).keys_left_out, [expected_left_out; 2]);
             (writer.img.files, writer.img.slocs) = writer.lt.into_inner().finish();
             let mut consumer = sema();
@@ -3836,6 +3927,11 @@ mod tests {
             let args = consumer.ast.types.arg_list(&[int]);
             let t = &consumer.ast.written_refs;
             let caller = t.subst_key_of(SubstKind::PartialMatch, tu, args, 0).unwrap();
+            let child_has_account = child_account == Some(0);
+            assert_eq!(
+                t.subst_key(caller).unaccounted(),
+                Some(u16::from(!child_has_account || preamble != NONE))
+            );
             assert_eq!(t.subst_fail(caller), Some(parent_failure));
             assert_eq!(t.subst_root(caller), &root);
             let offset = |entry| sm.offset_of(t.get(entry).range.lo).unwrap().1;
@@ -3849,11 +3945,11 @@ mod tests {
             );
             let edge = t.subst_delegations(caller)[0];
             assert_eq!(edge, SubstDelegation { template: tu, args, ..edge });
-            if preamble == NONE {
+            if child_account.is_some() && preamble == NONE {
                 let child = t.subst_delegation_key(edge).unwrap();
-                assert!(t.is_delegation_linked(&consumer.ast, edge));
+                assert_eq!(t.is_delegation_linked(&consumer.ast, edge), child_has_account);
                 assert!(t.subst_diverged(child));
-                assert_eq!(t.subst_key(child).unaccounted(), Some(1));
+                assert_eq!(t.subst_key(child).unaccounted(), child_has_account.then_some(1));
                 let restored = t.subst_fail(child).unwrap();
                 assert_eq!(restored.reason, failure.reason);
                 assert_eq!(offset(restored.entry.unwrap()), 0);
@@ -3863,11 +3959,14 @@ mod tests {
             } else {
                 assert!(t.subst_delegation_key(edge).is_none());
                 assert!(!t.is_delegation_linked(&consumer.ast, edge));
-                assert!(t.unrecorded().iter().any(|gap| matches!(
+            }
+            assert_eq!(
+                t.unrecorded().iter().any(|gap| matches!(
                     gap,
                     Unrecorded::ModuleKeysLeftOut { keys: 1, rows: 1, .. }
-                )));
-            }
+                )),
+                expected_left_out != 0
+            );
         }
     }
 
