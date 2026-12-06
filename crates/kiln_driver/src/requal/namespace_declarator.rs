@@ -32,6 +32,7 @@ pub fn respell_namespace_declarator_admissible(
     use RequalReason as R;
 
     let declarator = NamespaceDeclarator::new(session, id)?;
+    let extent = declarator.extent(session)?;
     let original = written_name(session, id, declarator.row)?;
     let lookup = session.edited_lookup()?;
     if lookup.edit_site(original.start, declarator.lexical).map_err(|_| R::NoEvidence)?
@@ -42,7 +43,7 @@ pub fn respell_namespace_declarator_admissible(
 
     declarator_edit(
         session,
-        (declarator.declaration, declarator.row, declarator.extent),
+        (declarator.declaration, declarator.row, extent),
         form,
         || {
             let rooted = form != MemberDeclaratorForm::Unrooted;
@@ -73,7 +74,7 @@ pub fn respell_namespace_declarator_admissible(
                 .map_err(|_| R::TrailingReturnLookup)?
                 .and_then(|found| found.namespace)
                 .ok_or(R::TrailingReturnLookup)?;
-            check_return_type(session, declarator.extent, at, |name, expected| {
+            check_return_type(session, extent, at, |name, expected| {
                 name.verify_reentry(session, (declarator.declaration, owner), at, expected)
             })
         },
@@ -85,7 +86,6 @@ pub(super) struct NamespaceDeclarator<'a> {
     pub(super) owner: DeclId,
     pub(super) lexical: DeclId,
     pub(super) row: &'a WrittenRef,
-    pub(super) extent: DeclExtent,
 }
 
 impl<'a> NamespaceDeclarator<'a> {
@@ -97,23 +97,30 @@ impl<'a> NamespaceDeclarator<'a> {
         let ast = session.ast;
         let refs = &ast.written_refs;
         let row = refs.slice(id.index()..id.index() + 1).first().ok_or(R::NoNameToken)?;
+        if row.role != RefRole::Redecl {
+            return Err(R::DeclarativeRow);
+        }
         let declaration = refs.declared(id).ok_or(R::DeclaratorId)?;
         let decl = ast.decls.get(declaration);
         if decl.kind() == DeclKind::Friend || decl.misc().friend() != FriendKind::None {
             return Err(R::FriendMemberDeclarator);
-        }
-        if row.role != RefRole::Redecl {
-            return Err(R::DeclarativeRow);
         }
         if !matches!(decl.kind(), DeclKind::Function | DeclKind::Var) {
             return Err(R::UnsupportedForm);
         }
         let owner = namespace_parent(ast, declaration, false).ok_or(R::NotNamespaceMember)?;
         let lexical = namespace_parent(ast, declaration, true).ok_or(R::DeclaratorId)?;
-        let extent = *ast.decl_extent(declaration).ok_or(R::NoEvidence)?;
-        if owner == ast.tu || !extent.qual.is_valid() {
+        if owner == ast.tu {
             return Err(R::DeclaratorId);
         }
-        Ok(Self { declaration, owner, lexical, row, extent })
+        Ok(Self { declaration, owner, lexical, row })
+    }
+
+    pub(super) fn extent(
+        &self,
+        session: &RequalSession<'_, '_>,
+    ) -> Result<DeclExtent, RequalReason> {
+        let extent = *session.ast.decl_extent(self.declaration).ok_or(RequalReason::NoEvidence)?;
+        extent.qual.is_valid().then_some(extent).ok_or(RequalReason::DeclaratorId)
     }
 }
