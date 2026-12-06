@@ -449,9 +449,10 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
     }
 
     /// Replays the first class qualifier of a written out-of-line member
-    /// declarator while that class is being moved. The lookup still checks
-    /// partial redeclaration moves and destination conflicts. Only the
-    /// refusal for having out-of-line members is deferred for this owner.
+    /// declarator while that class is being moved. The lookup checks
+    /// partial redeclaration moves and destination conflicts while allowing
+    /// the caller to edit this owner's out-of-line declarator. A member
+    /// specialization exempts only its exact written declaration.
     ///
     /// # Errors
     /// The declarator or its enclosing class is unavailable at this site,
@@ -469,10 +470,15 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         self.view.check_decl(member)?;
         let refuse = NsViewError::Unanswerable(member);
         let extent = ast.decl_extent(member).ok_or(refuse)?;
-        if !extent.qual.is_valid() || at != extent.qual {
+        let decl = ast.decls.get(member);
+        if !(decl.kind().is_function()
+            || matches!(decl.kind(), DeclKind::FunctionTemplate | DeclKind::Var))
+            || !extent.qual.is_valid()
+            || at != extent.qual
+        {
             return Err(refuse);
         }
-        let owner = ast.decls.get(member).ctx().filter(|&d| ast.decls.record(d).is_some());
+        let owner = decl.ctx().filter(|&d| ast.decls.record(d).is_some());
         let mut outer = owner.ok_or(refuse)?;
         while let Some(parent) =
             ast.decls.get(outer).ctx().filter(|&d| ast.decls.record(d).is_some())

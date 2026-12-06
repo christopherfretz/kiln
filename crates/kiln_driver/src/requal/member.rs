@@ -13,8 +13,9 @@ use kiln_source::{Loc, Span};
 use super::scopes::written_parameter_shadow;
 use super::{
     NamespaceSpelling, RequalReason, RequalSession, builtin_type_word,
-    check_member_class_placement, check_namespace_spelling_impl, found_set, lex_written_name,
-    lexical_opening, member_declarator_class, respell_admissible, written_token_neighbors,
+    check_member_class_placement, check_namespace_spelling_impl, found_set,
+    is_member_declarator_kind, lex_written_name, lexical_opening, member_declarator_class,
+    respell_admissible, written_token_neighbors,
 };
 
 /// A spelling of the same qualified out-of-line member declarator.
@@ -71,7 +72,7 @@ pub fn respell_member_declarator_admissible(
         return Err(R::DeclarativeRow);
     }
     let owner = member_decl.ctx().ok_or(R::DeclaratorId)?;
-    if ast.decls.record(owner).is_none() {
+    if !is_member_declarator_kind(member_decl.kind()) || ast.decls.record(owner).is_none() {
         return Err(R::DeclaratorId);
     }
     let class = member_declarator_class(session, id, row)?.ok_or(R::DeclaratorId)?;
