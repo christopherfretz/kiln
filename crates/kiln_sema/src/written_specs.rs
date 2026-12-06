@@ -536,7 +536,12 @@ impl Sema<'_, '_> {
                     let qualifier = nns.or(fallback_nns);
                     let naming =
                         last_naming.or_else(|| qualifier.and_then(|n| self.written_nns_class(n)));
-                    let _ = self.key_scope_unresolved_lookup(w, k, naming, None);
+                    if let Some(i) = self.key_scope_unresolved_lookup(w, k, naming, None)
+                        && naming.is_none()
+                        && let Some(rs) = self.failed_pattern_expr_routes(w, pattern)
+                    {
+                        let _ = self.key_scope_update(k, i, |row| row.routes = Some(rs));
+                    }
                     if self.records_unresolved_prefix(k) {
                         self.note_written_spec_qualifiers(
                             w,
@@ -547,11 +552,29 @@ impl Sema<'_, '_> {
                 }
                 return;
             }
-            Target::Unresolved => {
-                self.push_written_spec(w, keys, None, None, None);
-            }
+            Target::Unresolved => self.push_written_spec_unresolved(w, keys, pattern),
         }
         self.note_written_spec_qualifiers(w, keys, nns);
+    }
+
+    fn failed_pattern_expr_routes(
+        &mut self,
+        w: WrittenRefId,
+        pattern: ExprId,
+    ) -> Option<RouteSetId> {
+        if self.ast.exprs.get(pattern).kind() != ExprKind::UnresolvedLookupExpr {
+            return None;
+        }
+        let name = self.ast.unresolved_name(pattern);
+        self.failed_pattern_call_routes(w, name, None)
+    }
+
+    fn push_written_spec_unresolved(&mut self, w: WrittenRefId, keys: RowKeys, pattern: ExprId) {
+        if let Some(rs) = self.failed_pattern_expr_routes(w, pattern) {
+            self.push_written_spec_with(w, keys, None, None, 0, None, None, None, Some(rs));
+        } else {
+            self.push_written_spec(w, keys, None, None, None);
+        }
     }
 
     /// Records the instantiation-time resolution (or failure) of the dependent
@@ -735,7 +758,7 @@ impl Sema<'_, '_> {
             return;
         }
         let keys = self.written_row_keys(w, Some(PatternNode::Expr(pattern)));
-        self.push_written_spec(w, keys, None, None, None);
+        self.push_written_spec_unresolved(w, keys, pattern);
     }
 
     /// Records an `(unresolved)` keyed row for a dependent expression `pattern`
@@ -1529,6 +1552,7 @@ impl Sema<'_, '_> {
     fn drop_written_spec_pending(
         &mut self,
         x: ExprId,
+        name: DeclName,
         facts: Option<&crate::overload::adl::AdlFacts>,
     ) {
         let _ = self.ast.written_refs.take_spec_outcome(x);
@@ -1538,14 +1562,25 @@ impl Sema<'_, '_> {
                 self.ast.exprs.member_overload(x).map(|m| m.naming_class).or_else(|| {
                     self.written_expr_qualifier(x).and_then(|n| self.written_nns_class(n))
                 });
-            if let Some(i) = self.key_scope_unresolved_lookup(w, k, naming, None)
-                && self.records_failed_attempt_lookup(k)
-                && let Some(facts) = facts
-            {
-                let adl = self.ast.written_refs.intern_adl(AdlSet::from_assoc(&facts.assoc));
+            if let Some(i) = self.key_scope_unresolved_lookup(w, k, naming, None) {
+                let adl =
+                    facts.map(|f| self.ast.written_refs.intern_adl(AdlSet::from_assoc(&f.assoc)));
+                let routes = if naming.is_none() {
+                    self.failed_pattern_call_routes(w, name, facts)
+                } else {
+                    None
+                };
+                let failed_attempt = self.records_failed_attempt_lookup(k);
                 let _ = self.key_scope_update(k, i, |row| {
-                    row.adl = Some(adl);
-                    row.how = RefLookup::Adl;
+                    if let Some(adl) = adl {
+                        row.adl = Some(adl);
+                        if failed_attempt {
+                            row.how = RefLookup::Adl;
+                        }
+                    }
+                    if let Some(rs) = routes {
+                        row.routes = Some(rs);
+                    }
                 });
             }
         }
@@ -1592,7 +1627,7 @@ impl Sema<'_, '_> {
             // Overload resolution failed: the name stays unresolved, but
             // a substitution failure records nothing (§18.9.3).
             if self.inst.stack.is_sfinae() {
-                self.drop_written_spec_pending(x, facts);
+                self.drop_written_spec_pending(x, name, facts);
                 return;
             }
             let Some(q) = self.resolve_written_spec(x, None, None, None) else { return };
@@ -1620,31 +1655,40 @@ impl Sema<'_, '_> {
         let routes = if pat.qualifier.link() == QualLink::None
             && pat.flags & REF_MEMBER == 0
             && name != DeclName::EMPTY
-            && let Some(e) = entity
         {
-            if self.is_member_or_builtin_fn(e) {
-                Some(self.intern_empty_complete_routes(&[name]))
-            } else if self.kind_of(e).is_function() {
-                let winner_key = self.winner_lookup_key(e);
-                let (ord_routes, ord_ok) =
-                    if matches!(eff_how, RefLookup::Unqualified | RefLookup::Both) {
-                        match self.ast.written_refs.pattern_ord_routes(entry, winner_key) {
-                            Some(routes) => (routes.to_vec(), true),
-                            None => (Vec::new(), false),
-                        }
+            if let Some(e) = entity {
+                if self.is_member_or_builtin_fn(e) {
+                    Some(self.intern_empty_complete_routes(&[name]))
+                } else if self.kind_of(e).is_function() {
+                    let winner_key = self.winner_lookup_key(e);
+                    let (ord_routes, ord_ok) =
+                        if matches!(eff_how, RefLookup::Unqualified | RefLookup::Both) {
+                            match self.ast.written_refs.pattern_ord_routes(entry, winner_key) {
+                                Some(routes) => (routes.to_vec(), true),
+                                None => (Vec::new(), false),
+                            }
+                        } else {
+                            (Vec::new(), true)
+                        };
+                    let adl_routes = if matches!(eff_how, RefLookup::Adl | RefLookup::Both) {
+                        facts
+                            .map(|f| self.collect_adl_routes(name, winner_key, &f.assoc))
+                            .unwrap_or_default()
                     } else {
-                        (Vec::new(), true)
+                        Vec::new()
                     };
-                let adl_routes = if matches!(eff_how, RefLookup::Adl | RefLookup::Both) {
-                    facts
-                        .map(|f| self.collect_adl_routes(name, winner_key, &f.assoc))
-                        .unwrap_or_default()
+                    Some(self.intern_nonmember_routes(
+                        eff_how,
+                        &[name],
+                        ord_routes,
+                        ord_ok,
+                        adl_routes,
+                    ))
                 } else {
-                    Vec::new()
-                };
-                Some(self.intern_nonmember_routes(eff_how, &[name], ord_routes, ord_ok, adl_routes))
+                    None
+                }
             } else {
-                None
+                self.failed_pattern_call_routes(entry, name, facts)
             }
         } else {
             None
@@ -1703,7 +1747,12 @@ impl Sema<'_, '_> {
             return;
         };
         let s = self.ovl.single_specs.remove(i);
-        self.ast.written_refs.defer_spec_outcome(s.set, s.entry, s.target);
+        if let Some(target) = s.target {
+            self.ast.written_refs.defer_spec_outcome(s.set, s.entry, target);
+        }
+        if let Some(subst) = s.subst {
+            self.ast.written_refs.defer_subst(s.set, s.entry, subst);
+        }
         if viable {
             let _ = self.resolve_written_spec(s.set, Some(s.func), Some(s.found), s.naming);
         }
@@ -1728,7 +1777,7 @@ impl Sema<'_, '_> {
     pub(crate) fn fail_written_spec(&mut self, x: ExprId) {
         if self.ast.written_refs.has_spec_pending() {
             if self.inst.stack.is_sfinae() {
-                self.drop_written_spec_pending(x, None);
+                self.drop_written_spec_pending(x, DeclName::EMPTY, None);
                 return;
             }
             let _ = self.resolve_written_spec(x, None, None, None);

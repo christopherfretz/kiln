@@ -13442,3 +13442,177 @@ void use(Derived *d, Impl *p) {
         );
     }
 }
+
+/// spec/ast.md §18.16.1 (WP-4730): failed unqualified/ADL call and operator
+/// lookup rows across alias, default-argument, partial, satisfaction, and
+/// specialization tables carry complete route sets (empty when nothing was
+/// found, or populated with every ordinary and ADL candidate found).
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "verifies failed call and operator route sets across alias, default, satisfaction keys"
+)]
+fn failed_lookup_rows_carry_complete_route_sets() {
+    use kiln_ast::written_refs::{
+        REF_UNRESOLVED, RefRole, RouteKind, RouteState, SubstKind, SubstOutcome,
+    };
+
+    const SRC: &str = r"
+namespace legacy {
+struct Empty {};
+struct WithAdl {};
+int pick(double);
+int operator+(WithAdl, int);
+}
+int ord_only(int);
+int pick(int);
+int operator-(legacy::WithAdl);
+template<class T> T* ptr();
+template<class T> T val();
+template<class...> using V = void;
+
+template<class T> using R0 = decltype(resolve(ptr<T>()));
+template<class T> using R1 = decltype(ord_only(ptr<T>()));
+template<class T> using R2 = decltype(pick(ptr<T>()));
+template<class T> using Add = decltype(val<T>() + val<T>());
+template<class T> using Neg = decltype(-val<T>());
+
+template<class T, class = decltype(resolve(ptr<T>()))> struct Def { using type = int; };
+
+template<class T, class = void> struct H0 { static constexpr bool v = false; };
+template<class T> struct H0<T, V<R0<T>>> { static constexpr bool v = true; };
+template<class T, class = void> struct H1 { static constexpr bool v = false; };
+template<class T> struct H1<T, V<R1<T>>> { static constexpr bool v = true; };
+template<class T, class = void> struct H2 { static constexpr bool v = false; };
+template<class T> struct H2<T, V<R2<T>>> { static constexpr bool v = true; };
+template<class T, class = void> struct HAdd { static constexpr bool v = false; };
+template<class T> struct HAdd<T, V<Add<T>>> { static constexpr bool v = true; };
+template<class T, class = void> struct HNeg { static constexpr bool v = false; };
+template<class T> struct HNeg<T, V<Neg<T>>> { static constexpr bool v = true; };
+template<class T, class = void> struct HDef { static constexpr bool v = false; };
+template<class T> struct HDef<T, V<Def<T>>> { static constexpr bool v = true; };
+
+template<class T> concept CanResolve = requires(T* p) { resolve(p); };
+template<class T> concept CanAdd = requires(T a) { a + a; };
+
+static_assert(!H0<legacy::Empty>::v);
+static_assert(!H1<legacy::Empty>::v);
+static_assert(!H2<legacy::WithAdl>::v);
+static_assert(!HAdd<legacy::Empty>::v);
+static_assert(!HAdd<legacy::WithAdl>::v);
+static_assert(!HNeg<legacy::Empty>::v);
+static_assert(!HDef<legacy::Empty>::v);
+static_assert(!CanResolve<legacy::Empty>);
+static_assert(!CanAdd<legacy::WithAdl>);
+";
+
+    for clang_compat in [19, 22] {
+        let opts = ParseOptions {
+            written_refs: true,
+            written_ref_keys: true,
+            verify_written_refs: true,
+            clang_compat,
+            std: kiln_lex::Std::Cxx20,
+            ..ParseOptions::default()
+        };
+        with_ast_options(SRC, &opts, 0, |ast, sm| {
+            let refs = &ast.written_refs;
+            let find_failed = |kind: SubstKind, tmpl_name: &str, spelling: &str, role: RefRole| {
+                let mut hits = Vec::new();
+                for (kid, k) in refs.subst_keys() {
+                    if k.kind != kind
+                        || !matches!(k.outcome, SubstOutcome::Failed | SubstOutcome::Unsatisfied)
+                    {
+                        continue;
+                    }
+                    let dname = ast
+                        .decls
+                        .get(k.template)
+                        .name()
+                        .as_ident()
+                        .map(|s| ast.symbols().as_str(s));
+                    if dname != Some(tmpl_name) {
+                        continue;
+                    }
+                    for row in refs.subst_rows(kid) {
+                        let e = refs.get(row.entry);
+                        if row.entity.is_none()
+                            && row.flags & REF_UNRESOLVED != 0
+                            && e.role == role
+                            && sm.span_text(e.range) == Some(spelling)
+                        {
+                            hits.push((kid, *row));
+                        }
+                    }
+                }
+                hits
+            };
+
+            // R0<legacy::Empty>: empty complete route set.
+            let r0 = find_failed(SubstKind::Alias, "R0", "resolve", RefRole::Expr);
+            assert_eq!(r0.len(), 1, "compat={clang_compat}");
+            assert_eq!(refs.subst_route_state(&r0[0].1), RouteState::Complete);
+            assert!(refs.subst_routes(&r0[0].1).is_empty());
+
+            // R1<legacy::Empty>: ordinary non-viable candidate.
+            let r1 = find_failed(SubstKind::Alias, "R1", "ord_only", RefRole::Expr);
+            assert_eq!(r1.len(), 1, "compat={clang_compat}");
+            assert_eq!(refs.subst_route_state(&r1[0].1), RouteState::Complete);
+            assert_eq!(refs.subst_routes(&r1[0].1).len(), 1);
+            assert!(matches!(refs.subst_routes(&r1[0].1)[0].kind, RouteKind::Ordinary { .. }));
+
+            // R2<legacy::WithAdl>: ordinary + ADL non-viable candidates.
+            let r2 = find_failed(SubstKind::Alias, "R2", "pick", RefRole::Expr);
+            assert_eq!(r2.len(), 1, "compat={clang_compat}");
+            assert_eq!(refs.subst_route_state(&r2[0].1), RouteState::Complete);
+            let r2_routes = refs.subst_routes(&r2[0].1);
+            assert!(r2_routes.iter().any(|rt| matches!(rt.kind, RouteKind::Ordinary { .. })));
+            assert!(r2_routes.iter().any(|rt| matches!(rt.kind, RouteKind::AdlNamespace { .. })));
+
+            // Add: both Empty and WithAdl are in `legacy`, so ADL finds `legacy::operator+`.
+            let adds = find_failed(SubstKind::Alias, "Add", "+", RefRole::Operator);
+            assert_eq!(adds.len(), 2, "compat={clang_compat}");
+            for (_, row) in &adds {
+                assert_eq!(refs.subst_route_state(row), RouteState::Complete);
+                assert!(refs.subst_adl_set(row).is_some());
+                assert!(
+                    refs.subst_routes(row)
+                        .iter()
+                        .any(|rt| matches!(rt.kind, RouteKind::AdlNamespace { .. }))
+                );
+            }
+
+            // Neg<legacy::Empty>: ordinary non-viable unary operator-.
+            let neg = find_failed(SubstKind::Alias, "Neg", "-", RefRole::Operator);
+            assert_eq!(neg.len(), 1, "compat={clang_compat}");
+            assert_eq!(refs.subst_route_state(&neg[0].1), RouteState::Complete);
+            assert!(
+                refs.subst_routes(&neg[0].1)
+                    .iter()
+                    .any(|rt| matches!(rt.kind, RouteKind::Ordinary { .. }))
+            );
+
+            // DefaultArg key: Def<legacy::Empty> failed call.
+            let def = find_failed(SubstKind::DefaultArg, "Def", "resolve", RefRole::Expr);
+            assert_eq!(def.len(), 1, "compat={clang_compat}");
+            assert_eq!(refs.subst_route_state(&def[0].1), RouteState::Complete);
+            assert!(refs.subst_routes(&def[0].1).is_empty());
+
+            // Satisfaction keys: CanResolve (empty complete) & CanAdd (ADL non-viable operator+).
+            let sat_call =
+                find_failed(SubstKind::Satisfaction, "CanResolve", "resolve", RefRole::Expr);
+            assert_eq!(sat_call.len(), 1, "compat={clang_compat}");
+            assert_eq!(refs.subst_route_state(&sat_call[0].1), RouteState::Complete);
+            assert!(refs.subst_routes(&sat_call[0].1).is_empty());
+
+            let sat_op = find_failed(SubstKind::Satisfaction, "CanAdd", "+", RefRole::Operator);
+            assert_eq!(sat_op.len(), 1, "compat={clang_compat}");
+            assert_eq!(refs.subst_route_state(&sat_op[0].1), RouteState::Complete);
+            assert!(
+                refs.subst_routes(&sat_op[0].1)
+                    .iter()
+                    .any(|rt| matches!(rt.kind, RouteKind::AdlNamespace { .. }))
+            );
+        });
+    }
+}

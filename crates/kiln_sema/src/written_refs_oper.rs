@@ -67,8 +67,9 @@ enum OperSel {
     /// mark (spec/ast.md §18.17.1), its lookup routes (WP-3885), and the
     /// operator name searches when overload resolution ran (WP-3849).
     Builtin(Option<(AdlSet, usize)>, Option<RouteSetId>, Option<OperSearch>),
-    /// Overload resolution failed (diagnosed).
-    Unresolved,
+    /// Overload resolution failed (diagnosed or SFINAE), carrying its
+    /// associated set (when ADL ran) and lookup routes (WP-4730).
+    Unresolved(Option<(AdlSet, usize)>, Option<RouteSetId>),
     /// Still dependent (a generic lambda's body rebuilt by the enclosing
     /// template's instantiation): the rebuilt node stands for the entry.
     Dependent,
@@ -128,7 +129,7 @@ impl Sema<'_, '_> {
                     self.ast.written_refs.set_search(id, search);
                 }
             }
-            _ if self.is_err_expr(x) => self.note_written_oper_failure(tok, close, operands),
+            _ if self.is_err_expr(x) => self.note_written_oper_failure(tok, at, close, operands),
             _ => self.note_written_oper_builtin(x, tok, at, close, operands),
         }
     }
@@ -172,7 +173,10 @@ impl Sema<'_, '_> {
             cur = self.ast.lists.iter::<ExprId>(self.ast.exprs.call_args(c)).next();
         }
         if chain.is_empty() {
-            self.push_written_oper_unresolved(tok, Loc::INVALID);
+            if let Some(id) = self.push_written_oper_unresolved(tok, Loc::INVALID) {
+                let rs = self.intern_empty_complete_routes(&[DeclName::operator(OO::Arrow)]);
+                self.ast.written_refs.set_routes(id, rs);
+            }
             return;
         }
         // The outermost call is the last applied.
@@ -223,29 +227,44 @@ impl Sema<'_, '_> {
             Some((d, f)) => (Some(d), f, 0),
             None => (None, None, REF_UNRESOLVED),
         };
-        let last_udl = self.written_walk_prov.last_udl.take().filter(|(ex, _)| *ex == e);
-        let routes = target.and_then(|(d, found)| {
+        let last_udl = self.written_walk_prov.last_udl.take().filter(|(ex, ..)| *ex == e);
+        let routes = if let Some((d, found)) = target {
             let winner_key = self.winner_lookup_key(d);
             let name = self.ast.decls.get(winner_key).name();
             if name == DeclName::EMPTY {
-                return None;
+                None
+            } else {
+                let (ord_routes, ord_ok) = match last_udl.as_ref() {
+                    Some((_, _, _, p)) => {
+                        self.collect_ordinary_routes_from_walk(winner_key, name, p)
+                    }
+                    None => (Vec::new(), false),
+                };
+                let routes = self.intern_nonmember_routes(
+                    RefLookup::Unqualified,
+                    &[name],
+                    ord_routes,
+                    ord_ok,
+                    Vec::new(),
+                );
+                let udir = last_udl.as_ref().map(|(_, _, _, p)| {
+                    self.written_udir_from_walk(winner_key, found.unwrap_or(d), name, p)
+                });
+                Some((routes, udir))
             }
-            let (ord_routes, ord_ok) = match last_udl.as_ref() {
-                Some((_, p)) => self.collect_ordinary_routes_from_walk(winner_key, name, p),
-                None => (Vec::new(), false),
+        } else {
+            let rs = if let Some((_, name, decls, p)) = last_udl.as_ref() {
+                let (ord_routes, ord_ok) = self.collect_walk_failed_ord_routes(*name, decls, p);
+                if ord_ok {
+                    self.ast.written_refs.intern_routes(&[*name], &ord_routes, ROUTES_COMPLETE)
+                } else {
+                    self.ast.written_refs.intern_routes(&[*name], &[], 0)
+                }
+            } else {
+                self.ast.written_refs.intern_routes(&[], &[], 0)
             };
-            let routes = self.intern_nonmember_routes(
-                RefLookup::Unqualified,
-                &[name],
-                ord_routes,
-                ord_ok,
-                Vec::new(),
-            );
-            let udir = last_udl
-                .as_ref()
-                .map(|(_, p)| self.written_udir_from_walk(winner_key, found.unwrap_or(d), name, p));
-            Some((routes, udir))
-        });
+            Some((rs, None))
+        };
         for &range in suffixes {
             let r = self.push_written_ref(
                 range,
@@ -382,7 +401,30 @@ impl Sema<'_, '_> {
                 }
             }
             _ if self.is_err_expr(x) && !kids.iter().any(|&k| self.contains_errors(k)) => {
-                self.push_written_oper_unresolved(tok, Loc::INVALID);
+                if let Some(id) = self.push_written_oper_unresolved(tok, Loc::INVALID) {
+                    let dn = DeclName::operator(OO::Coawait);
+                    let (found, prov) = self.lookup_operator_name_provenance(dn);
+                    let (mut routes, ord_ok) =
+                        self.collect_walk_failed_ord_routes(dn, &found.decls, &prov);
+                    if !self.is_c()
+                        && let Some(&op) = kids.first()
+                        && self.overloadable_operand(op)
+                    {
+                        let assoc = self.adl_associated_set_with_bringers(&[op], tok.lo);
+                        self.ast.written_refs.set_adl(id, AdlSet::from_assoc(&assoc));
+                        for rt in self.collect_all_adl_routes(dn, &assoc) {
+                            if !routes.contains(&rt) {
+                                routes.push(rt);
+                            }
+                        }
+                    }
+                    let rs = if ord_ok {
+                        self.ast.written_refs.intern_routes(&[dn], &routes, ROUTES_COMPLETE)
+                    } else {
+                        self.ast.written_refs.intern_routes(&[dn], &[], 0)
+                    };
+                    self.ast.written_refs.set_routes(id, rs);
+                }
             }
             _ => {}
         }
@@ -700,7 +742,7 @@ impl Sema<'_, '_> {
             let at = self.ast.written_refs.get(w).range.lo;
             self.written_arrow_sels(w, rebuilt, at)
         } else {
-            self.written_oper_sels(w, rebuilt, operands)
+            self.written_oper_sels(w, pattern, rebuilt, operands)
         };
         for (slot, w) in (0u8..).zip(ws) {
             if let Some(w) = w {
@@ -729,7 +771,7 @@ impl Sema<'_, '_> {
         let picks = if self.ast.exprs.get(r).kind() == ExprKind::CXXFoldExpr {
             vec![OperSel::Dependent]
         } else {
-            self.written_oper_sels(w0, r, operands)
+            self.written_oper_sels(w0, pattern, r, operands)
         };
         for (slot, w) in (0u8..).zip(ws) {
             if let Some(w) = w {
@@ -886,13 +928,35 @@ impl Sema<'_, '_> {
                     credited = true;
                     self.finish_written_oper_row(p.spec, adl.as_ref(), search.as_ref());
                 }
-                OperSel::Unresolved if self.inst.stack.is_sfinae() => {
-                    if let Some(k) = keys.key {
-                        self.key_scope_unresolved_or_poison(w, k);
+                OperSel::Unresolved(adl, routes) if self.inst.stack.is_sfinae() => {
+                    if let Some(k) = keys.key
+                        && let Some(i) = self.key_scope_unresolved_lookup(w, k, None, None)
+                    {
+                        let adl_id =
+                            adl.as_ref().map(|a| self.ast.written_refs.intern_adl(a.0.clone()));
+                        let _ = self.key_scope_update(k, i, |row| {
+                            if let Some(a) = adl_id {
+                                row.adl = Some(a);
+                            }
+                            if let Some(rs) = *routes {
+                                row.routes = Some(rs);
+                            }
+                        });
                     }
                 }
-                OperSel::Unresolved => {
-                    self.push_written_spec_with(w, keys, None, None, 0, None, None, None, None);
+                OperSel::Unresolved(adl, routes) => {
+                    let p = self.push_written_spec_with(
+                        w,
+                        keys,
+                        None,
+                        None,
+                        0,
+                        None,
+                        None,
+                        adl.as_ref().map(|a| a.0.clone()),
+                        *routes,
+                    );
+                    self.finish_written_oper_row(p.spec, adl.as_ref(), None);
                 }
                 OperSel::Dependent => {
                     let new = PatternNode::Oper(rebuilt, slot);
@@ -915,13 +979,14 @@ impl Sema<'_, '_> {
     fn written_oper_sels(
         &mut self,
         w: WrittenRefId,
+        pattern: ExprId,
         r: ExprId,
         operands: Option<&[ExprId]>,
     ) -> Vec<OperSel> {
         let x = self.written_oper_peel(r);
         let n = *self.ast.exprs.get(x);
         if self.is_err_expr(x) {
-            return vec![OperSel::Unresolved];
+            return vec![self.written_failed_oper_sel(w, pattern, x, operands)];
         }
         if n.is_type_dependent() {
             return vec![OperSel::Dependent];
@@ -1014,6 +1079,102 @@ impl Sema<'_, '_> {
                 vec![OperSel::Builtin(adl, rs, search)]
             }
         }
+    }
+
+    /// Computes the ADL set and lookup route set for a failed dependent
+    /// operator expression `pattern` rebuilt as error expression `x`
+    /// (spec/ast.md §18.16.1, WP-4730).
+    fn written_failed_oper_sel(
+        &mut self,
+        w: WrittenRefId,
+        pattern: ExprId,
+        x: ExprId,
+        operands: Option<&[ExprId]>,
+    ) -> OperSel {
+        let ex = &self.ast.exprs;
+        let pn = *ex.get(pattern);
+        let (op, is_binary, member_only): (Option<OO>, bool, bool) = match pn.kind() {
+            ExprKind::CXXNewExpr | ExprKind::CXXDeleteExpr => {
+                return OperSel::Unresolved(None, None);
+            }
+            ExprKind::BinaryOperator => {
+                let bop = ex.binary_op(pattern);
+                (
+                    crate::overload::oper::binary_oper(bop),
+                    true,
+                    matches!(bop, BinaryOp::Assign | BinaryOp::PtrMemD),
+                )
+            }
+            ExprKind::CompoundAssignOperator => {
+                (crate::overload::oper::binary_oper(ex.binary_op(pattern)), true, false)
+            }
+            ExprKind::UnaryOperator => {
+                (crate::overload::oper::unary_oper(ex.unary_op(pattern)), false, false)
+            }
+            ExprKind::ArraySubscriptExpr => (Some(OO::Subscript), true, true),
+            ExprKind::CallExpr => (Some(OO::Call), true, true),
+            ExprKind::CXXOperatorCallExpr => {
+                let op = ex.operator_call_op(pattern);
+                let nargs = self.ast.lists.len(ex.call_args(pattern));
+                let is_bin = nargs == 2 && !matches!(op, OO::PlusPlus | OO::MinusMinus);
+                let mem = matches!(op, OO::Equal | OO::Subscript | OO::Call | OO::Arrow);
+                (Some(op), is_bin, mem)
+            }
+            ExprKind::CXXRewrittenBinaryOperator => {
+                let bop = ex.rewritten_written(pattern).0;
+                (crate::overload::oper::binary_oper(bop), true, false)
+            }
+            ExprKind::CXXFoldExpr => {
+                let bop = BinaryOp::from_u8(pn.aux());
+                (
+                    bop.and_then(crate::overload::oper::binary_oper),
+                    true,
+                    matches!(bop, Some(BinaryOp::Assign | BinaryOp::PtrMemD)),
+                )
+            }
+            ExprKind::DependentCoawaitExpr | ExprKind::CoawaitExpr => {
+                (Some(OO::Coawait), false, false)
+            }
+            _ => (None, false, false),
+        };
+        let Some(op) = op else {
+            return OperSel::Unresolved(
+                None,
+                Some(self.ast.written_refs.intern_routes(&[], &[], 0)),
+            );
+        };
+        let names = self.oper_lookup_names(op, is_binary);
+        if member_only {
+            return OperSel::Unresolved(None, Some(self.intern_empty_complete_routes(&names)));
+        }
+        let (mut routes, ord_ok) = self.pattern_failed_ord_routes(w, &names);
+        let mut adl = None;
+        let mut adl_ok = true;
+        if !self.is_c() {
+            if let Some(ops) = operands {
+                if ops.iter().any(|&o| self.overloadable_operand(o)) {
+                    let loc = self.ast.exprs.get(x).loc();
+                    let assoc = self.adl_associated_set_with_bringers(ops, loc);
+                    let decls = self.inst_oper_mark(loc).unwrap_or(self.ast.decls.len());
+                    for &dn in &names {
+                        for rt in self.collect_all_adl_routes(dn, &assoc) {
+                            if !routes.contains(&rt) {
+                                routes.push(rt);
+                            }
+                        }
+                    }
+                    adl = Some((AdlSet::from_assoc(&assoc), decls));
+                }
+            } else {
+                adl_ok = false;
+            }
+        }
+        let rs = if ord_ok && adl_ok {
+            self.ast.written_refs.intern_routes(&names, &routes, ROUTES_COMPLETE)
+        } else {
+            self.ast.written_refs.intern_routes(&names, &[], 0)
+        };
+        OperSel::Unresolved(adl, Some(rs))
     }
 
     /// The associated set, route set, and search record for a dependent operator
@@ -1122,7 +1283,10 @@ impl Sema<'_, '_> {
     ) -> OperSel {
         let n = *self.ast.exprs.get(c);
         let Some(t) = self.written_callee(self.ast.exprs.callee(c)) else {
-            return OperSel::Unresolved;
+            return OperSel::Unresolved(
+                None,
+                Some(self.ast.written_refs.intern_routes(&[], &[], 0)),
+            );
         };
         let fop = self.ast.exprs.operator_call_op(c);
         let is_binary = self.ast.lists.iter::<ExprId>(self.ast.exprs.call_args(c)).count() == 2;
@@ -1313,7 +1477,8 @@ impl Sema<'_, '_> {
         self.ast.exprs.children_into(x, &self.ast.lists, &mut kids);
         match kids.first() {
             Some(&b) if self.ast.types.as_record(self.ety(b)).is_some() => {
-                vec![OperSel::Unresolved]
+                let rs = Some(self.intern_empty_complete_routes(&[DeclName::operator(OO::Arrow)]));
+                vec![OperSel::Unresolved(None, rs)]
             }
             _ => {
                 let rs = Some(self.intern_empty_complete_routes(&[DeclName::operator(OO::Arrow)]));
@@ -1709,7 +1874,7 @@ impl Sema<'_, '_> {
     }
 
     /// An `UNRESOLVED` `operator` entry at `tok`.
-    fn push_written_oper_unresolved(&mut self, tok: Span, close: Loc) {
+    fn push_written_oper_unresolved(&mut self, tok: Span, close: Loc) -> Option<WrittenRefId> {
         let id = self.push_written_ref(
             tok,
             None,
@@ -1717,19 +1882,19 @@ impl Sema<'_, '_> {
             RefRole::Operator,
             RefQualifier::NONE,
             REF_UNRESOLVED,
-        );
-        if let Some(id) = id
-            && close.is_valid()
-        {
+        )?;
+        if close.is_valid() {
             self.ast.written_refs.set_close(id, close);
         }
+        Some(id)
     }
 
     /// An operator expression that failed: `UNRESOLVED` when overload
     /// resolution ran on it, i.e. an operand of class or enumeration type
     /// ([over.match.oper]/1; for `[]` and `()`, the object), none of
     /// them erroneous or dependent.
-    fn note_written_oper_failure(&mut self, tok: Span, close: Loc, operands: &[ExprId]) {
+    fn note_written_oper_failure(&mut self, tok: Span, at: Loc, close: Loc, operands: &[ExprId]) {
+        let failed = self.written_walk_prov.last_failed_oper.take().filter(|f| f.loc == at);
         let mut overloadable = false;
         for (i, &o) in operands.iter().enumerate() {
             if self.ast.exprs.get(o).is_type_dependent() || self.contains_errors(o) {
@@ -1741,9 +1906,66 @@ impl Sema<'_, '_> {
                 overloadable |= self.overloadable_operand(o);
             }
         }
-        if overloadable {
-            self.push_written_oper_unresolved(tok, close);
+        if !overloadable {
+            return;
         }
+        let Some(id) = self.push_written_oper_unresolved(tok, close) else { return };
+        let rs = if let Some(f) = failed {
+            let names = self.oper_lookup_names(f.op, f.is_binary);
+            if f.member_only {
+                self.intern_empty_complete_routes(&names)
+            } else {
+                let mut routes = Vec::new();
+                let mut ord_ok = true;
+                for &dn in &names {
+                    let Some((_, decls, prov)) = f.provs.iter().find(|(n, _, _)| *n == dn) else {
+                        ord_ok = false;
+                        break;
+                    };
+                    let cand_decls: Vec<DeclId> = decls.iter().map(|&(d, _)| d).collect();
+                    let (cand_routes, ok) =
+                        self.collect_walk_failed_ord_routes(dn, &cand_decls, prov);
+                    if !ok {
+                        ord_ok = false;
+                        break;
+                    }
+                    for rt in cand_routes {
+                        if !routes.contains(&rt) {
+                            routes.push(rt);
+                        }
+                    }
+                }
+                if !self.is_c() {
+                    let assoc = self.adl_associated_set_with_bringers(operands, at);
+                    self.ast.written_refs.set_adl(id, AdlSet::from_assoc(&assoc));
+                    for &dn in &names {
+                        for rt in self.collect_all_adl_routes(dn, &assoc) {
+                            if !routes.contains(&rt) {
+                                routes.push(rt);
+                            }
+                        }
+                    }
+                }
+                if ord_ok {
+                    self.ast.written_refs.intern_routes(&names, &routes, ROUTES_COMPLETE)
+                } else {
+                    self.ast.written_refs.intern_routes(&names, &[], 0)
+                }
+            }
+        } else if close.is_valid() {
+            match self.diags.sm().span_text(tok) {
+                Some("[") => {
+                    self.intern_empty_complete_routes(&[DeclName::operator(OO::Subscript)])
+                }
+                Some("(") => self.intern_empty_complete_routes(&[DeclName::operator(OO::Call)]),
+                _ => self.ast.written_refs.intern_routes(&[], &[], 0),
+            }
+        } else if self.diags.sm().span_text(tok) == Some("=") {
+            self.intern_empty_complete_routes(&[DeclName::operator(OO::Equal)])
+        } else {
+            self.ast.written_refs.intern_routes(&[], &[], 0)
+        };
+        self.ast.written_refs.set_routes(id, rs);
     }
 
     /// The entries of the rewritten comparison `x` at `tok`

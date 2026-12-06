@@ -8,6 +8,22 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Added (WP-4730)
+
+- Record route sets (`RouteState::Complete` empty or populated with all
+  ordinary, ADL namespace, and ADL friend candidates found, or
+  `RouteState::Incomplete` when candidate provenance is unavailable) on
+  failed (`REF_UNRESOLVED`) unqualified/ADL call, overloaded operator, and
+  literal-operator written-reference rows across entries, specializations,
+  all substitution key kinds (alias, default-argument, partial-match,
+  deduction, and satisfaction), and in-scope token-less selections
+  (spec/ast.md §18.16.1).
+- Extend presence invariant P (spec/ast.md §18.16.5) to recorded failure
+  rows and in-scope token-less selections in both
+  `written_refs_accounting` and `KILN_VERIFY_WRITTEN_REFS=1` /
+  `cargo xtask written-refs census --verify`. No PCH or BMI format
+  changes (`FORMAT_VERSION` 266, BMI capsule `3`, `IMAGE_VERSION` 172).
+
 ### Added (WP-4725)
 
 - Infer `-fclang-compat=<major>` from versioned clang driver names

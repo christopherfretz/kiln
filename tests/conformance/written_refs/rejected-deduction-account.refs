@@ -52,7 +52,7 @@ spec-miss  23:52 spec=evidence::pick@23:24
 49:60-49:65  expr  'value' -> evidence::Pointers<int>::value@41:73 key=sat:evidence::ViaCachedMismatch@49:27<int> unsatisfied
 52:48-52:49  type  'T' -> T@52:16 in=evidence::matched_value@52:34
 52:67-52:77  expr  'find_value' -> (dependent) in=evidence::matched_value@52:34 def=0+adl
-52:67-52:77  expr  'find_value' -> (unresolved) key=partial:evidence::matched_value@52:34<evidence::X, void> how=adl adl-ns=evidence@9:11 adl-cls=evidence::X@10:8 adl-bring=evidence@9:11<-evidence::X@10:8 failed
+52:67-52:77  expr  'find_value' -> (unresolved) key=partial:evidence::matched_value@52:34<evidence::X, void> how=adl adl-ns=evidence@9:11 adl-cls=evidence::X@10:8 adl-bring=evidence@9:11<-evidence::X@10:8 routes=none failed
 52:78-52:79  type  'T' -> T@52:16 in=evidence::matched_value@52:34
 52:51-52:57  template  'void_t' -> evidence::void_t@27:26 in=evidence::matched_value@52:34
 52:34-52:47  spec-target  'matched_value' -> evidence::matched_value@51:48 in=evidence::matched_value@52:34
@@ -62,7 +62,7 @@ spec-miss  23:52 spec=evidence::pick@23:24
 57:44-57:57  expr  'matched_value' -> evidence::matched_value@51:48 in=evidence::ViaCachedValue@57:27
 60:37-60:38  type  'T' -> T@60:16 in=evidence::Constraints@61:8
 60:44-60:49  expr  'check' -> (dependent) in=evidence::Constraints@61:8 def=0+adl
-60:44-60:49  expr  'check' -> (unresolved) key=sat:evidence::Constraints@61:8@61:8<evidence::X> unsatisfied
+60:44-60:49  expr  'check' -> (unresolved) key=sat:evidence::Constraints@61:8@61:8<evidence::X> adl-ns=evidence@9:11 adl-cls=evidence::X@10:8 adl-bring=evidence@9:11<-evidence::X@10:8 routes=none unsatisfied
 60:50-60:51  expr  't' -> t@60:39 in=evidence::Constraints@61:8
 61:20-61:21  type  'T' -> T@60:16 in=evidence::Constraints@61:8
 61:8-61:19  spec-target  'Constraints' -> evidence::Constraints@59:40 in=evidence::Constraints@61:8

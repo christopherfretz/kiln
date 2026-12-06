@@ -8,7 +8,7 @@
 13:44-13:45  expr  'f' -> n1::f@9:62 spec=CF@13:28 how=adl adl-ns=n1@9:11,:: adl-cls=n1::A@9:23,Base0@7:8 adl-bring=n1@9:11<-n1::A@9:23;::<-Base0@7:8 routes=adl-ns(n1@9:11->n1::f@9:62)
 13:44-13:45  expr  'f' -> n1::f@9:62 spec=CF@13:28 how=adl adl-ns=n1@9:11,:: adl-cls=n1::D@9:44,Base0@7:8 adl-bring=n1@9:11<-n1::D@9:44;::<-Base0@7:8 routes=adl-ns(n1@9:11->n1::f@9:62)
 13:44-13:45  expr  'f' -> n2::f@10:41 spec=CF@13:28 how=adl adl-ns=n2@10:11,:: adl-cls=n2::C@10:23,Base0@7:8 adl-bring=n2@10:11<-n2::C@10:23;::<-Base0@7:8 routes=adl-ns(n2@10:11->n2::f@10:41)
-13:44-13:45  expr  'f' -> (unresolved) key=sat:CF@13:28<n3::NoMatch> unsatisfied
+13:44-13:45  expr  'f' -> (unresolved) key=sat:CF@13:28<n3::NoMatch> adl-ns=n3@11:11 adl-cls=n3::NoMatch@11:23 adl-bring=n3@11:11<-n3::NoMatch@11:23 routes=none unsatisfied
 13:44-13:45  expr  'f' -> n1::f@9:62 key=sat:CF@13:28<n1::A> how=adl adl-ns=n1@9:11,:: adl-cls=n1::A@9:23,Base0@7:8 adl-bring=n1@9:11<-n1::A@9:23;::<-Base0@7:8 routes=adl-ns(n1@9:11->n1::f@9:62)
 13:44-13:45  expr  'f' -> n1::f@9:62 key=sat:CF@13:28<n1::D> how=adl adl-ns=n1@9:11,:: adl-cls=n1::D@9:44,Base0@7:8 adl-bring=n1@9:11<-n1::D@9:44;::<-Base0@7:8 routes=adl-ns(n1@9:11->n1::f@9:62)
 13:44-13:45  expr  'f' -> n2::f@10:41 key=sat:CF@13:28<n2::C> how=adl adl-ns=n2@10:11,:: adl-cls=n2::C@10:23,Base0@7:8 adl-bring=n2@10:11<-n2::C@10:23;::<-Base0@7:8 routes=adl-ns(n2@10:11->n2::f@10:41)

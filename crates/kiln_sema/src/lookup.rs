@@ -144,6 +144,17 @@ pub(crate) struct WalkProvenance {
 /// Cached ordinary-lookup candidates and walk provenance for one operator name.
 pub(crate) type OperWalkEntry = (DeclName, Vec<(DeclId, DeclId)>, WalkProvenance);
 
+/// Ordinary-lookup provenance for a non-dependent operator expression whose
+/// overload resolution failed, consumed by `note_written_oper_failure`.
+#[derive(Debug)]
+pub(crate) struct FailedOperWalk {
+    pub loc: kiln_source::Loc,
+    pub op: kiln_ast::names::OverloadedOperator,
+    pub is_binary: bool,
+    pub member_only: bool,
+    pub provs: Vec<OperWalkEntry>,
+}
+
 /// The recorded lookup for a candidate of a pending overload set.
 #[derive(Debug)]
 pub(crate) struct WrittenNameCandidate {
@@ -211,15 +222,18 @@ pub(crate) struct WrittenWalkScratch {
     /// scope can change and consumed when overload resolution binds it.
     pub name_candidates: FxHashMap<kiln_ast::ExprId, Vec<WrittenNameCandidate>>,
     /// Most recent UDL lookup (`literal_op_forms` -> `udl_call` /
-    /// `udl_template_call`), keyed by the built UDL expression and consumed
-    /// by `note_written_udl`.
-    pub last_udl: Option<(kiln_ast::ExprId, WalkProvenance)>,
+    /// `udl_template_call` or failed UDL), keyed by the built expression and
+    /// consumed by `note_written_udl`.
+    pub last_udl: Option<(kiln_ast::ExprId, DeclName, Vec<DeclId>, WalkProvenance)>,
     /// Most recent dependent operator lookup (`note_dependent_oper`), read
     /// by `note_written_oper_found`.
     pub last_dep_oper: Option<(kiln_ast::ExprId, Vec<(DeclName, WalkProvenance)>)>,
     /// Resolved non-member operator lookups (`oper_set` -> `finish_operator`),
     /// consumed by `note_written_oper_call`.
     pub opers: FxHashMap<kiln_ast::ExprId, Vec<OperWalkEntry>>,
+    /// Most recent failed non-dependent operator lookup, consumed by
+    /// `note_written_oper_failure`.
+    pub last_failed_oper: Option<FailedOperWalk>,
     /// Parse-time destructor type-name lookup provenance, keyed by the built
     /// destructor expression and consumed by written-reference recording
     /// (WP-4668).

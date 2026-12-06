@@ -1613,7 +1613,9 @@ impl Substituter<'_, '_, '_> {
                     .map(|id| self.remap_oper_set(id));
                 let o = ex(self).coawait_operand(e, &self.sema.ast.lists);
                 let o = self.expr(o)?;
-                Ok(self.sema.build_coawait_with_ord(o, loc, ord))
+                let r = self.sema.build_coawait_with_ord(o, loc, ord);
+                self.note_oper_operands(e, &[o]);
+                Ok(r)
             }
             ExprKind::CoyieldExpr => {
                 let ord = self

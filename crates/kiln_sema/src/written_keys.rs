@@ -2430,6 +2430,7 @@ impl Sema<'_, '_> {
         reason
     }
 
+    #[cfg(test)]
     pub(crate) fn key_scope_unresolved_or_poison(&mut self, w: WrittenRefId, scope: ScopeRef) {
         let _ = self.key_scope_unresolved_lookup(w, scope, None, None);
     }
@@ -2459,12 +2460,14 @@ impl Sema<'_, '_> {
                     | DeclKind::ClassTemplatePartialSpecialization
             )
         });
+        let routes =
+            if naming_class.is_none() { self.qualified_pattern_routes(w, None) } else { None };
         let row = SubstRef {
             entry: w,
             entity: None,
             found: found.filter(|_| attempt).map(|d| self.ast.first(d)),
             adl: None,
-            routes: None,
+            routes,
             udir: None,
             naming_class: naming_class.filter(|_| attempt).map(|d| self.ast.first(d)),
             flags: REF_UNRESOLVED,
