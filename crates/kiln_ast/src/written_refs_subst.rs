@@ -26,7 +26,7 @@ use crate::decl::DeclKind;
 use crate::ids::{ArgListId, DeclId};
 use crate::mem::MemRow;
 use crate::names::DeclName;
-use crate::types::TypeNames;
+use crate::types::{TypeFlags, TypeNames};
 
 /// Whether a written entry needs evidence in the account of its region.
 /// A constraint can read a resolved member whose instantiation-dependent
@@ -1122,6 +1122,8 @@ impl WrittenRefs {
         out: &mut String,
     ) {
         let (canon, headers) = keys;
+        let dependent_args = TypeFlags::DEPENDENT_INSTANTIATION | TypeFlags::UNEXPANDED_PACK;
+        let dependent_alias_names = written.for_dependent_alias_root();
         let mut blocks: Vec<(String, String)> = self
             .subst_keys()
             .map(|(id, k)| {
@@ -1142,9 +1144,16 @@ impl WrittenRefs {
                 }
                 l.push('\n');
                 let mut body = String::new();
+                let root_names = if k.kind == SubstKind::Alias
+                    && ast.types.arg_list_flags(k.args).intersects(dependent_args)
+                {
+                    &dependent_alias_names
+                } else {
+                    written
+                };
                 for (i, slot) in self.subst_root(id).iter().enumerate() {
                     let _ = write!(body, "keys  {key} root[{i}]=");
-                    Self::write_root_slot(slot, ast, written, &mut body);
+                    Self::write_root_slot(slot, ast, root_names, &mut body);
                     body.push('\n');
                 }
                 if let Some(count) = k.unaccounted().filter(|&n| n != 0) {

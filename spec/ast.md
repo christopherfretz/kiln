@@ -10219,12 +10219,16 @@ semantic alias substitutions against the committed keys or the trivial
 region proof.
 
 A non-trivial alias substitution with dependent canonical arguments
-also opens an `Alias` scope if the template name is settled. It commits
+opens an `Alias` scope if the template name is settled and no argument
+names a template-template parameter, including inside a pack. It commits
 only when its canonical root agrees with the ordinary substitution, its
 completeness account is zero, no buffered row is `SUBST_DEPENDENT`, and
 it records a qualifying binding or a delegation to a committed key. A
-dependent alias contributes a delegation to its caller only when its
-key exists.
+dependent alias contributes a delegation to its caller when it commits
+or its account is incomplete. A withheld run can omit that edge only
+when every entry in its region is accounted for. The verifier repeats
+recording when dependent arguments match a committed alias identity.
+An uncovered binding on the repeat keeps its ordinary-row mark.
 Bound ordinary rows of a completed run without a key retain or receive
 the `Alias` mark, including when a memo replays those rows (WP-4658).
 Equal ordinary rows from different expansions share one entry. Its
@@ -10650,7 +10654,9 @@ by their key. A slot's text: an `Args` slot's elements as written, not
 canonicalised (an alias template-id with its arguments, a `decltype`
 with its operand), comma-separated, `<empty>` for none; `-` for
 `NotReached`; `failed` for `Failed`; a type as written for `Type`; the
-expression for `Expr`. A root's text has no source position.
+expression for `Expr`. An expression argument with a canonical profile
+in a dependent alias root prints its template parameters by position.
+A root's text has no source position.
 The gaps print first, with §18.10.3's: `unrecorded  precompiled prefix
 keys (<n> files)`, `unrecorded  module <key> keys (<main file's base
 name>, <n> files)`, `unrecorded  module <key> keys left out (<k> keys,
