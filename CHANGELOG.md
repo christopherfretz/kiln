@@ -52,6 +52,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
   substituted default consistent across written-reference recording modes.
   Replay older C++ PCH snapshots that may omit the origin.
 
+### Fixed (WP-4650)
+
+- Preserve the producer's partial specialization deduction results in
+  native module images so import can use them while concept definitions
+  and initializers are still being loaded.
+
 ### Added (WP-3872)
 
 - Query C++ qualified declarator-ids in a finished `kiln_driver::FrontEnd`.

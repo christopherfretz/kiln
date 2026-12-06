@@ -138,7 +138,8 @@ use locs::{FileRec, LocTable, SlocRec};
 /// Version 155 (WP-4618) requires Satisfaction accounts to track resolved
 /// variable rows with value-dependent initializers.
 /// Version 156 (WP-4530) requires written lookup misses for rejected deduction.
-pub(crate) const IMAGE_VERSION: u32 = 156;
+/// Version 157 (WP-4650) carries the deduced arguments of a selected partial.
+pub(crate) const IMAGE_VERSION: u32 = 157;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
@@ -2990,7 +2991,7 @@ fn validate(img: &Image, lookup: &[(u32, u32, u32)]) -> Res<()> {
     fnspec::validate_fn_spec_uses(img)?;
     dedup::validate_dedup(img)?;
     lambdas::validate_lambdas(img, body::param_count(img))?;
-    psel::validate_partial_sels(img)?;
+    psel::validate_partial_sels(img, &qref_at)?;
     fnsugar::validate_fn_sugars(img, &qref_at)?;
     specbase::validate_member_classes(img)?;
     for (i, d) in img.decls.iter().enumerate() {

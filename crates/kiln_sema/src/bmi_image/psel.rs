@@ -1,71 +1,73 @@
 //! Partial specialization selections in the declaration image (WP-1358,
-//! spec/modules.md §11.11, "Forms carried by WP-1358").
+//! WP-4650, spec/modules.md §11.11).
 //!
 //! The importer completes a specialization the unit completed while it
 //! reads the records, before the constraints are patched in (they are
 //! expressions of the bodies, [`super::constraints`]), and before the
-//! bodies a constraint's satisfaction may evaluate (a variable template's
-//! initializer, a `constexpr` function). Matching the partial
-//! specializations of a template with a constrained one
-//! ([temp.spec.partial.match]/2) cannot be repeated then, so the image
-//! keeps the unit's result: per complete specialization reference of such
-//! a template, the partial specialization its definition was instantiated
-//! from, or none (the primary template). The importer's matching for that
-//! specialization deduces the arguments of the recorded partial
-//! specialization only ([temp.spec.partial.match]/1: the arguments
-//! matched it, so deduction succeeds), or takes the primary template.
+//! bodies that substitution into even an unconstrained partial's arguments
+//! can evaluate. The image keeps the selected partial specialization and
+//! its deduced arguments, or the producer's choice of the primary template.
+//! The importer uses that result without repeating partial matching.
 
-use kiln_ast::DeclId;
 use kiln_ast::templates::{SpecInfo, SpecKind};
+use kiln_ast::{ArgListId, DeclId, QualType};
 use kiln_source::fx::FxHashSet;
 
-use super::{Image, NONE, Payload, Rd, Res, W, Wr, bad, classtempl};
+use super::{ArgRec, Image, NONE, Payload, QRef, Rd, Res, W, Wr, bad, classtempl};
 use crate::Sema;
 
-/// The selections: (specialization reference record, partial
-/// specialization record or [`NONE`] for the primary template), the
-/// specialization records ascending.
+/// A selected partial and its deduced arguments. The primary template
+/// uses [`NONE`] and an empty argument list.
+#[derive(Clone, PartialEq, Eq, Debug)]
+struct PartialSel {
+    spec: u32,
+    partial: u32,
+    args: Vec<ArgRec>,
+}
+
+/// The selections in ascending specialization record order.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub(super) struct PartialSels {
-    pub(super) sels: Vec<(u32, u32)>,
+    sels: Vec<PartialSel>,
 }
 
 impl PartialSels {
     /// Drops the entries of records from `n` on (a census rollback).
     pub(super) fn truncate(&mut self, n: u32) {
-        self.sels.retain(|&(r, _)| r < n);
+        self.sels.retain(|r| r.spec < n);
     }
 
     /// The selection recorded for specialization reference `rec`.
-    fn get(&self, rec: u32) -> Option<u32> {
-        self.sels.binary_search_by_key(&rec, |&(r, _)| r).ok().map(|k| self.sels[k].1)
+    fn get(&self, rec: u32) -> Option<&PartialSel> {
+        self.sels.binary_search_by_key(&rec, |r| r.spec).ok().map(|k| &self.sels[k])
     }
 }
 
 pub(super) fn encode_partial_sels(w: &mut Wr, s: &PartialSels) {
     w.len(s.sels.len());
-    for &(r, p) in &s.sels {
-        w.u32(r);
-        w.u32(p);
+    for row in &s.sels {
+        w.u32(row.spec);
+        w.u32(row.partial);
+        w.args(&row.args);
     }
 }
 
 pub(super) fn decode_partial_sels(r: &mut Rd) -> Res<PartialSels> {
-    let n = r.count(8)?;
+    let n = r.count(12)?;
     let mut sels = Vec::with_capacity(n);
     for _ in 0..n {
-        sels.push((r.u32()?, r.u32()?));
+        sels.push(PartialSel { spec: r.u32()?, partial: r.u32()?, args: r.args()? });
     }
     Ok(PartialSels { sels })
 }
 
-/// Each entry names a complete specialization reference of a class
-/// template, once, ascending; its partial specialization, when not
-/// [`NONE`], is a carried partial specialization of that template
-/// recorded before it.
-pub(super) fn validate_partial_sels(img: &Image) -> Res<()> {
+/// Each entry names a completed class or declared variable specialization,
+/// once, ascending. Its selected partial precedes it, belongs to the same
+/// template and has parameters matching the encoded deduction result.
+pub(super) fn validate_partial_sels(img: &Image, qref_at: &dyn Fn(QRef, usize) -> bool) -> Res<()> {
     let mut last = None;
-    for &(r, p) in &img.psels.sels {
+    for row in &img.psels.sels {
+        let (r, p) = (row.spec, row.partial);
         let ok = last.is_none_or(|l| l < r)
             && img.decls.get(r as usize).is_some_and(|d| match d.payload {
                 // A class template's complete specialization, or a
@@ -75,7 +77,17 @@ pub(super) fn validate_partial_sels(img: &Image) -> Res<()> {
                         (img.decls.get(template as usize).map(|t| &t.payload), complete),
                         (Some(Payload::Template { kind: 1, .. }), true)
                             | (Some(Payload::Template { kind: 3, .. }), false)
-                    ) && (p == NONE || p < r && classtempl::partial_of(img, p) == Some(template))
+                    ) && if p == NONE {
+                        row.args.is_empty()
+                    } else {
+                        p < r
+                            && classtempl::partial_of(img, p) == Some(template)
+                            && classtempl::partial_params(img, p).is_some_and(|params| {
+                                super::spec::spec_args_ok(
+                                    img, params, &row.args, r as usize, qref_at,
+                                )
+                            })
+                    }
                 }
                 _ => false,
             });
@@ -84,33 +96,45 @@ pub(super) fn validate_partial_sels(img: &Image) -> Res<()> {
         }
         last = Some(r);
     }
+    let mut with_partials = FxHashSet::default();
+    for (i, d) in img.decls.iter().enumerate() {
+        if let Some(template) = classtempl::partial_of(img, i as u32) {
+            with_partials.insert(template);
+        }
+        if let Payload::Spec { template, complete, .. } = d.payload
+            && with_partials.contains(&template)
+            && (complete
+                || img
+                    .decls
+                    .get(template as usize)
+                    .is_some_and(|t| matches!(t.payload, Payload::Template { kind: 3, .. })))
+            && img.psels.get(i as u32).is_none()
+        {
+            return bad("missing partial specialization selection");
+        }
+    }
     Ok(())
 }
 
 impl super::Writer<'_, '_, '_> {
-    /// Records the selection for complete specialization reference `rec`:
-    /// partial specialization record `partial`, or [`NONE`].
-    pub(super) fn partial_sel_commit(&mut self, rec: u32, partial: u32) {
-        self.img.psels.sels.push((rec, partial));
+    /// Records the producer's result for specialization `spec`.
+    pub(super) fn partial_sel_commit(&mut self, spec: u32, partial: u32, args: Vec<ArgRec>) {
+        self.img.psels.sels.push(PartialSel { spec, partial, args });
     }
 
-    /// The selection to record for variable template specialization
-    /// `si` (WP-1358): the importer declares it, matching the partial
-    /// specializations, while it reads the records ([temp.inst]/7), so
-    /// every specialization of a template with partial specializations
-    /// keeps the unit's result. `Err` when the partial specialization it
-    /// was instantiated from has no record.
-    pub(super) fn var_partial_sel(&self, si: &SpecInfo) -> W<Option<u32>> {
+    /// A specialization built before bodies and constraints are loaded
+    /// needs the producer's result of partial matching.
+    pub(super) fn partial_sel(&mut self, si: &SpecInfo) -> W<Option<(u32, Vec<ArgRec>)>> {
         let ast = &self.s.ast;
         if ast.templates.partials_of(ast.first(si.template)).is_empty() {
             return Ok(None);
         }
-        if si.from_args.is_none() {
-            return Ok(Some(NONE));
-        }
+        let Some(args) = si.from_args else { return Ok(Some((NONE, Vec::new()))) };
         match self.recs.get(&ast.first(si.from)) {
-            Some(&p) if classtempl::partial_of(&self.img, p).is_some() => Ok(Some(p)),
-            _ => Err(super::varspec::VAR_SPEC),
+            Some(&p) if classtempl::partial_of(&self.img, p).is_some() => {
+                Ok(Some((p, self.spec_arg_recs(args)?)))
+            }
+            _ => Err("a specialization of a partial specialization"),
         }
     }
 
@@ -136,10 +160,8 @@ impl super::Writer<'_, '_, '_> {
     /// Writes, before the reference of complete class specialization
     /// `d`, the references of the classes its completion completes in
     /// turn (its bases and the classes of its non-static data members, at
-    /// any depth) that need a selection: the importer completes them
-    /// while it completes `d`, and would match their partial
-    /// specializations without the constraints. Each is then completed
-    /// first, with its selection.
+    /// any depth) that need a selection. Each is completed first using
+    /// the producer's selection and deduced arguments.
     pub(super) fn pre_record_sels(&mut self, d: DeclId) -> W<()> {
         let s = self.s;
         let ast = &s.ast;
@@ -170,7 +192,7 @@ impl super::Writer<'_, '_, '_> {
                 }
                 if ast.spec_info(x).is_some_and(|(_, si)| {
                     matches!(si.kind, SpecKind::ImplicitInstantiation)
-                        && self.constrained_partials(si.template)
+                        && !ast.templates.partials_of(ast.first(si.template)).is_empty()
                 }) {
                     need.push(x);
                 }
@@ -188,58 +210,42 @@ impl super::Writer<'_, '_, '_> {
 
 /// What a declaration image recorded a specialization was instantiated
 /// from.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub(crate) enum PartialChoice {
     /// The primary template.
     Primary,
-    /// The partial specialization (its first declaration).
-    Partial(DeclId),
+    /// The partial specialization and its deduced arguments.
+    Partial(DeclId, ArgListId),
 }
 
 /// The importer's side.
 impl Sema<'_, '_> {
-    /// Notes the selection the image records for reference `rec`, which
-    /// resolved to class specialization `spec`, before the importer
-    /// completes it.
+    /// Notes the producer's decision before completing a class or declaring
+    /// a variable specialization. `owner` is the class specialization or
+    /// variable template.
     pub(super) fn image_partial_sel(
         &mut self,
         img: &Image,
+        tys: &mut Vec<QualType>,
         ids: &[DeclId],
         rec: u32,
-        spec: DeclId,
-    ) {
-        let Some(p) = img.psels.get(rec) else { return };
-        let partial = (p != NONE).then(|| ids.get(p as usize).map(|&d| self.ast.first(d)));
-        let Some(partial) = partial.map_or(Some(None), |x| x.map(Some)) else { return };
-        self.image_texprs.partial_sels.insert(spec, partial);
-    }
-
-    /// Notes the selection the image records for variable template
-    /// specialization reference `rec` of template `tmpl`, for the
-    /// declaration [`Self::image_var_template_spec`] makes next (its
-    /// partial matching names the template); `true` when there is one,
-    /// to drop with [`Self::image_var_sel_done`].
-    pub(super) fn image_var_sel(
-        &mut self,
-        img: &Image,
-        ids: &[DeclId],
-        rec: u32,
-        tmpl: DeclId,
+        owner: DeclId,
     ) -> bool {
-        let Some(p) = img.psels.get(rec) else { return false };
-        let partial = if p == NONE {
-            None
+        let Some(row) = img.psels.get(rec) else { return false };
+        let choice = if row.partial == NONE {
+            PartialChoice::Primary
         } else {
-            match ids.get(p as usize) {
-                Some(&d) => Some(self.ast.first(d)),
-                None => return false,
-            }
+            let Some(&partial) = ids.get(row.partial as usize) else { return false };
+            let Some(args) = self.image_args_with_packs(img, tys, ids, &row.args, false) else {
+                return false;
+            };
+            PartialChoice::Partial(partial, args)
         };
-        self.image_texprs.partial_sels.insert(tmpl, partial);
+        self.image_texprs.partial_sels.insert(owner, choice);
         true
     }
 
-    /// Drops the selection [`Self::image_var_sel`] noted for `tmpl`.
+    /// Drops the selection noted for the variable template `tmpl`.
     pub(super) fn image_var_sel_done(&mut self, tmpl: DeclId) {
         self.image_texprs.partial_sels.remove(&tmpl);
     }
@@ -248,10 +254,7 @@ impl Sema<'_, '_> {
     /// specialization `spec` ([`PartialSels`]); `None` when it recorded
     /// none.
     pub(crate) fn image_partial_choice(&self, spec: DeclId) -> Option<PartialChoice> {
-        self.image_texprs.partial_sels.get(&spec).map(|&p| match p {
-            None => PartialChoice::Primary,
-            Some(p) => PartialChoice::Partial(p),
-        })
+        self.image_texprs.partial_sels.get(&spec).copied()
     }
 }
 
@@ -271,13 +274,14 @@ mod tests {
         type Corrupt = (&'static str, fn(&mut Image));
         // Record 19 is `S<int>`, complete; 16 its template, 15 the pattern.
         let mut img = class_template_sample();
-        img.psels.sels.push((19, NONE));
+        img.psels.sels.push(PartialSel { spec: 19, partial: NONE, args: Vec::new() });
         assert_eq!(decode(&encode(&img)).as_ref(), Ok(&img));
-        let corrupt: [Corrupt; 4] = [
-            ("a member reference", |i| i.psels.sels[0].0 = 20),
-            ("not a partial specialization", |i| i.psels.sels[0].1 = 15),
-            ("a later record", |i| i.psels.sels[0].1 = 21),
-            ("twice", |i| i.psels.sels.push((19, NONE))),
+        let corrupt: [Corrupt; 5] = [
+            ("a member reference", |i| i.psels.sels[0].spec = 20),
+            ("not a partial specialization", |i| i.psels.sels[0].partial = 15),
+            ("a later record", |i| i.psels.sels[0].partial = 21),
+            ("twice", |i| i.psels.sels.push(i.psels.sels[0].clone())),
+            ("deduced arguments for the primary", |i| i.psels.sels[0].args.push(ArgRec::Pack(0))),
         ];
         for (what, f) in corrupt {
             let mut bad = img.clone();

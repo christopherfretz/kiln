@@ -3072,41 +3072,8 @@ impl Sema<'_, '_> {
         recs: &[ArgRec],
         allow_holes: bool,
     ) -> Option<ArgListId> {
-        let mut list = Vec::with_capacity(recs.len());
-        let mut k = 0;
-        while k < recs.len() {
-            if let ArgRec::Pack(n) = recs[k] {
-                let elems = recs[k + 1..].get(..n as usize)?;
-                let mut v = Vec::with_capacity(elems.len());
-                for a in elems {
-                    let ty = self.image_ty(img, tys, ids, a.q());
-                    v.push(self.image_targ(ids, ty, a));
-                }
-                if v.contains(&TemplateArg::NULL) {
-                    return None;
-                }
-                list.push(TemplateArg::pack(self.ast.types.arg_list(&v)));
-                k += 1 + n as usize;
-                continue;
-            }
-            if recs[k] == ArgRec::Hole {
-                if !allow_holes {
-                    return None;
-                }
-                list.push(TemplateArg::NULL);
-                k += 1;
-                continue;
-            }
-            let ty = self.image_ty(img, tys, ids, recs[k].q());
-            let a = self.image_targ(ids, ty, &recs[k]);
-            if a == TemplateArg::NULL {
-                return None;
-            }
-            list.push(a);
-            k += 1;
-        }
-        let sugared = self.ast.types.arg_list(&list);
-        Some(self.ast.types.canonical_args(sugared))
+        let args = self.image_args_with_packs(img, tys, ids, recs, allow_holes)?;
+        Some(self.ast.types.canonical_args(args))
     }
 
     /// Root slot `x` of a carried key (spec/ast.md §18.14.10): an
