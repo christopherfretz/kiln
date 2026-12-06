@@ -34,6 +34,25 @@ int use(Alias<int>& s) { s.f(3); return reveal(s, s.member()); }
 
 const PARTIAL_ARGUMENT_RANGE: &str = include_str!("fixtures/partial_argument_range.hpp");
 
+const DEPENDENT_ALIAS_REQUIRES: &str = r"
+template<bool> struct Pick {
+  template<class T, class> using Type = T;
+};
+template<> struct Pick<false> {
+  template<class, class F> using Type = F;
+};
+template<bool B, class T, class F>
+using Conditional = typename Pick<B>::template Type<T, F>;
+template<class T> struct StaticSignature { using Type = int; };
+template<class T> struct Signature { using Type = char; };
+template<class Fn, class Op>
+using Guide = typename Conditional<requires (Fn& f) { (void) f.operator(); },
+                                   StaticSignature<Op>, Signature<Op>>::Type;
+template<class Fn> struct Function {};
+template<class Fn, class Sig = Guide<Fn, decltype(&Fn::operator())>>
+Function(Fn) -> Function<Sig>;
+";
+
 const STD_HEADERS: &str = r"
 #include <vector>
 #include <map>
@@ -216,6 +235,7 @@ fn declaration_digest_is_independent_of_written_reference_recording() {
     for (file, source) in [
         ("templates.cpp", TEMPLATES),
         ("partial-argument-range.cpp", PARTIAL_ARGUMENT_RANGE),
+        ("dependent-alias-requires.cpp", DEPENDENT_ALIAS_REQUIRES),
         ("std-headers.cpp", STD_HEADERS),
     ] {
         let path = dir.join(file);

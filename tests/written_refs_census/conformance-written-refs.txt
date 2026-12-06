@@ -1,6 +1,6 @@
-files=317
+files=321
 spec-misses=67
-kind=alias keys=54 complete=51 no-account=0 rows=40 unkeyed=1
+kind=alias keys=57 complete=54 no-account=0 rows=44 unkeyed=5
   unaccounted by role:   expr 2  template 1  type 1
   unaccounted by reason: silent 0  miss 0  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 4  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0

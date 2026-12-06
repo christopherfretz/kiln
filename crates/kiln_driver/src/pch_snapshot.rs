@@ -331,7 +331,8 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// Version 261 (WP-4546) adds the transient deduced argument type checks.
 /// Version 262 (WP-4562) adds the transient deduced array-bound checks.
 /// Version 263 (WP-4670) carries failed substitution evidence.
-pub(crate) const FORMAT_VERSION: u32 = 263;
+/// Version 264 (WP-4658) carries complete dependent alias withholding decisions.
+pub(crate) const FORMAT_VERSION: u32 = 264;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
@@ -524,9 +525,9 @@ const SATISFACTION_KEY_POLICY: &str = "11";
 const DEFAULT_ARGUMENT_KEY_ORIGINS: &str = "default argument key origins";
 const DEFAULT_ARGUMENT_KEY_ORIGINS_POLICY: &str = "2";
 
-/// The producer marks bound rows of dependent alias expansions without keys.
+/// The producer keys settled dependent aliases and marks their unkeyed bindings.
 const DEPENDENT_ALIAS_MARKS: &str = "dependent alias coverage marks";
-const DEPENDENT_ALIAS_MARKS_POLICY: &str = "1";
+const DEPENDENT_ALIAS_MARKS_POLICY: &str = "2";
 
 /// Whether partial matching checks the substituted types of deduced NTTPs.
 const PARTIAL_NTTP_TYPES: &str = "partial specialization parameter types";

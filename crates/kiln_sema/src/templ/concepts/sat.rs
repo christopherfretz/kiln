@@ -192,7 +192,7 @@ impl Sema<'_, '_> {
             let sfinae_before = s.sfinae_errors();
             let memo = alias_rows && cacheable && s.begin_alias_written_memo(tmpl);
             let sat = s.satisfy(tmpl, exprs, levels, shown, loc, cacheable.then_some(key));
-            let facts = s.finish_alias_written_memo(memo);
+            let facts = s.finish_alias_written_memo(memo, false);
             if cacheable {
                 s.inst.concepts.checking.pop();
             }
@@ -731,7 +731,7 @@ impl Sema<'_, '_> {
         if let Some(roots) = roots.as_mut() {
             roots.push(root);
         }
-        let facts = self.finish_alias_written_memo(memo);
+        let facts = self.finish_alias_written_memo(memo, false);
         if window.is_some()
             && let Some(k) = &key
         {

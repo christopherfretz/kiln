@@ -10198,10 +10198,13 @@ sorted):
 A key's **identity** is (kind, template, arguments, and the parameter of
 a `DefaultArg` or the `extra` of a `Deduction`). The outcome and a
 `PartialMatch`'s deduced list are payload. One identity has one key.
-The rules below govern completed substitutions, including definition-time
-`DefaultArg` substitutions with dependent prior arguments. A satisfaction
-check that completes unsatisfied has outcome `Unsatisfied`.
-§18.14.12 describes representation for failed or rejected attempts.
+Keys generally use concrete arguments. Default and alias substitutions
+can also record a completed definition-time run with dependent
+arguments; a later concrete substitution records its own key. The rules
+below govern completed substitutions, including those definition-time
+runs. A satisfaction check that completes unsatisfied has outcome
+`Unsatisfied`. §18.14.12 describes representation for failed or
+rejected attempts.
 
 **Which substitutions get a key.** The general rule, for every kind: a
 completed substitution with concrete arguments whose pattern is
@@ -10238,8 +10241,31 @@ relevant to its class.
 A cache entry without a key does not stand in for a key. An alias is
 trivial for this purpose when its recorded region proves it requires
 neither a dependent lookup nor a nested substitution (§18.14.11). The
-differential verifier checks completed semantic alias substitutions
-against the committed keys or the trivial region proof.
+key uses the first declaration's written type-id and region when the
+alias is redeclared. The differential verifier checks completed
+semantic alias substitutions against the committed keys or the trivial
+region proof.
+
+A non-trivial alias substitution with dependent canonical arguments
+opens an `Alias` scope if the template name is settled and no argument
+names a template-template parameter, including inside a pack. It commits
+only when its completeness account is zero, no buffered row is
+`SUBST_DEPENDENT`, and it records a qualifying binding or a delegation
+to a committed key. Its root uses the ordinary substitution's canonical
+result (§18.14.10). A run that converts a dependent class-value argument
+keeps its ordinary-row marks without a key. A dependent alias contributes
+a delegation to its caller when it commits or its account is incomplete.
+A withheld run can omit that edge only
+when every entry in its region is accounted for. A cached result reuses
+the type and replays its written rows and any complete withholding
+decision. Without that decision, a committed key or a region proof of
+triviality, the caller retains a delegation. The verifier repeats
+recording when dependent arguments match a committed alias identity.
+An uncovered binding on the repeat keeps its ordinary-row mark.
+Bound ordinary rows of a completed run without a key retain or receive
+the `Alias` mark, including when a memo replays those rows (WP-4658).
+Equal ordinary rows from different expansions share one entry. Its
+mark persists when any of those expansions leaves the binding unkeyed.
 
 For `DefaultArg`, every completed substitution of a non-trivial
 dependent default template argument of a class, variable or alias
@@ -10430,13 +10456,16 @@ substitution in progress, each with a private row buffer
   the outcome is known. The buffer is committed as the key's run, also
   when empty, when the substitution completed, the scope records, it is
   not poisoned and no error was diagnosed since the open; otherwise the
-  buffer is dropped. A scope with dependent prior arguments withholds
-  its key if any buffered row is `SUBST_DEPENDENT` or if any region
-  entry is silent. Withheld runs have their own parse-local count.
+  buffer is dropped. A default scope with dependent prior arguments
+  withholds its key if any buffered row is `SUBST_DEPENDENT` or if any
+  region entry is silent. These withheld defaults have their own
+  parse-local count.
   The calling key delegates to a dependent child default after the child
   closes. It omits the edge only when the child withholds because it has
   `SUBST_DEPENDENT` rows and its completeness account is zero. A failed
   child or a child with an incomplete account keeps the edge.
+  A dependent alias scope uses the complete-account
+  and binding rules of §18.14.1.
   When a default substitution completes without committing, every
   template-keyed ordinary row that bound under the scope retains or
   receives the `DefaultArg` mark. Skipping key creation for a
@@ -10665,7 +10694,9 @@ by their key. A slot's text: an `Args` slot's elements as written, not
 canonicalised (an alias template-id with its arguments, a `decltype`
 with its operand), comma-separated, `<empty>` for none; `-` for
 `NotReached`; `failed` for `Failed`; a type as written for `Type`; the
-expression for `Expr`. A root's text has no source position.
+expression for `Expr`. An expression argument with a canonical profile
+in a dependent alias root prints its template parameters by position.
+A root's text has no source position.
 The gaps print first, with §18.10.3's: `unrecorded  precompiled prefix
 keys (<n> files)`, `unrecorded  module <key> keys (<main file's base
 name>, <n> files)`, `unrecorded  module <key> keys left out (<k> keys,
@@ -10855,9 +10886,11 @@ a valid declaration, reachable from the root. A root is built from the
 canonical deduced arguments, so it holds nothing of how any use spelled
 its arguments; it keeps the partial specialization's own sugar (an alias
 template-id with its written arguments, a `decltype` with its operand).
-An alias root likewise keeps types and expressions written in the alias's
-type-id. The ordinary alias specialization retains the argument sugar of
-its compatibility mode.
+A concrete alias root likewise keeps types and expressions written in
+the alias's type-id. A definition-time alias root takes the canonical
+type of the ordinary result. Producing that root does not re-substitute
+dependent arguments such as a requires-expression. The ordinary alias
+specialization retains the argument sugar of its compatibility mode.
 The root of a key is that of its first completed run (§18.14.3).
 
 #### 18.14.11 Completeness account (WP-4245)
