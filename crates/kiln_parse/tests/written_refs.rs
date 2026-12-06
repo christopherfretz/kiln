@@ -1530,6 +1530,23 @@ fn substitution_headers_distinguish_resolved_names_inside_expressions() {
 }
 
 #[test]
+fn substitution_headers_distinguish_head_and_trailing_constraints() {
+    let source = "struct Fixed { using type = int; };\n\
+        template<class T, class F, class D = typename F::type> struct Key {};\n\
+        template<class T> requires (sizeof(T) > 1)\n\
+        int f(T) { struct L {}; using X = Key<L, Fixed>; return 0; }\n\
+        template<class T>\n\
+        int f(T) requires (sizeof(T) > 1) { struct L {}; using X = Key<L, Fixed>; return 0; }\n";
+    for compat in [19, 22] {
+        with_keys_in_compat(source, compat, |ast, sm| {
+            let refs = &ast.written_refs;
+            assert_eq!(refs.subst_keys().count(), 2);
+            assert!(refs.duplicate_subst_headers(ast, sm, None).is_empty());
+        });
+    }
+}
+
+#[test]
 fn substitution_headers_keep_instantiated_friend_context() {
     let source = "struct A {}; struct B {};\n\
         namespace n {\n\
@@ -1585,16 +1602,9 @@ fn substitution_headers_keep_local_type_specialization_context() {
             headers.sort_unstable();
             assert_eq!(headers.len(), 4);
             for ty in ["int", "long"] {
-                assert!(
-                    headers
-                        .iter()
-                        .any(|s| s.contains("use@") && s.contains(&format!("<{ty}>::(lambda")))
-                );
-                assert!(
-                    headers
-                        .iter()
-                        .any(|s| s.contains("use@") && s.contains(&format!("<{ty}>::Local")))
-                );
+                let scope = format!("use<{ty}>() -> void template<type-parameter-0-0>::");
+                assert!(headers.iter().any(|s| s.contains(&format!("{scope}(lambda"))));
+                assert!(headers.iter().any(|s| s.contains(&format!("{scope}Local"))));
             }
             assert!(headers.iter().all(|s| !s.contains('~')));
             headers

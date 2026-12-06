@@ -10448,19 +10448,23 @@ key=alias:A@2:26<n::S>
 of an `Unsatisfied` key and a trailing ` expanded` for `SUBST_EXPANDED`.
 Key headers print canonical arguments, including defaulted class
 template arguments. A partial-specialization scope includes both its
-argument pattern and declaration position. Template and function
+argument pattern and definition position. Template and function
 parameters display their depth and index, including references within
 expression arguments. A contract result uses the same name regardless
-of its spelling. Resolved names include
-their semantic scope, with the declaration position for a function.
+of its spelling. Resolved names include their semantic scope. Function
+names include canonical parameter types and cv- and ref-qualifiers.
+A function template also includes its pattern's return type, template
+head and associated requires-clauses, and a specialization includes
+its converted arguments.
 Non-type arguments display their canonical types, and an argument pack
-displays as `pack<...>...`. Unnamed classes and closures carry their
-physical source position, including the replacement and invocation sites of
-their macro expansion. A closure also carries its owner and numbered
-instance when present. Enclosing template specializations include their
-canonical arguments. A friend uses its written friend declaration as a
-position anchor regardless of when its namespace redeclarations appear.
-A definition instantiated from a friend carries its enclosing class
+displays as `pack<...>...`. Unnamed tags and closures carry their full
+physical filename and source position, including the replacement and
+invocation sites of their macro expansion. An unnamed tag includes the
+name of its first declarator or enumerator when available. A closure also
+carries its owner and numbered instance when present. Numbers for closures
+in default arguments follow instantiation order. Enclosing template
+specializations include their canonical arguments. A friend definition
+instantiated from a class template carries its enclosing class
 specialization. The verifier checks that the printed headers of committed
 keys are unique. Every key prints, after the entries,
 in the `keys` block: one line

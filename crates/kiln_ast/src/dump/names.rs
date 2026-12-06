@@ -26,6 +26,13 @@ use crate::types::{
 /// (no stack exhaustion on adversarial input).
 const MAX_DEPTH: u32 = 64;
 
+/// The active function signatures in a substitution-key name.
+#[derive(Debug)]
+pub struct SubstFunctionFrame<'a> {
+    function: DeclId,
+    parent: Option<&'a Self>,
+}
+
 /// The [`TypeNames`] and [`PrintEnv`] of an [`Ast`], optionally with the
 /// [`SourceManager`] its locations refer to (needed only for the
 /// `(unnamed struct at F:L:C)` spelling of unnamed tags; without it they
@@ -81,6 +88,8 @@ pub struct AstNames<'a> {
     /// Positional template parameters and explicit pack boundaries in a
     /// substitution-key header, including names inside expressions.
     pub subst_key_args: bool,
+    /// Recursion guard for a signature that contains one of its own types.
+    pub subst_function_frame: Option<&'a SubstFunctionFrame<'a>>,
     /// The function-name span recorder (spec/ast.md §24.3): with one,
     /// every declaration name and template argument list is written with
     /// in-band markers. Set only by the function-name funnel.
@@ -133,6 +142,7 @@ impl<'a> AstNames<'a> {
             local_scopes: false,
             key: false,
             subst_key_args: false,
+            subst_function_frame: None,
             spans: None,
             plain_ast: false,
             exact_floats: false,
@@ -156,6 +166,7 @@ impl<'a> AstNames<'a> {
             local_scopes: false,
             key: false,
             subst_key_args: false,
+            subst_function_frame: None,
             spans: None,
             plain_ast: false,
             exact_floats: false,
@@ -240,10 +251,22 @@ impl<'a> AstNames<'a> {
     /// [`Self::decl_key`] into `out`.
     pub(crate) fn write_key_decl(&self, d: DeclId, out: &mut String) {
         if self.ast.decls.get(d).kind().is_function() {
-            self.write_key_scope(self.ast.decls.get(d).ctx(), 0, out);
+            self.write_key_scope(self.key_context(d), 0, out);
             self.write_key_function(d, out);
         } else {
             self.write_key_name(d, out);
+        }
+    }
+
+    /// The semantic component of a function or function template key.
+    pub(crate) fn write_subst_function_decl(&self, d: DeclId, out: &mut String) {
+        let names = Self { key: true, ..*self };
+        if let Some((origin, Some(owner))) = self.subst_friend_origin(d) {
+            names.write_key_scope(Some(owner), 0, out);
+            names.write_key_function(origin, out);
+        } else {
+            names.write_key_scope(self.key_context(d), 0, out);
+            names.write_key_function(d, out);
         }
     }
 
@@ -251,11 +274,10 @@ impl<'a> AstNames<'a> {
     /// substitution key. An instantiated friend can belong to a namespace,
     /// with the class supplying its enclosing arguments as its lexical owner.
     pub(crate) fn write_subst_scoped_decl(&self, d: DeclId, out: &mut String) -> bool {
-        if let Some((origin, owner)) = self.subst_friend_origin(d) {
-            let n = self.ast.decls.get(origin);
+        if let Some((origin, Some(owner))) = self.subst_friend_origin(d) {
             let names = AstNames { key: true, ..*self };
-            names.write_key_scope(owner.or(n.ctx()), 0, out);
-            if n.kind().is_function() {
+            names.write_key_scope(Some(owner), 0, out);
+            if self.ast.decls.get(origin).kind().is_function() {
                 names.write_key_function(origin, out);
             } else {
                 names.write_key_component(origin, out);
@@ -327,6 +349,8 @@ impl<'a> AstNames<'a> {
             || matches!(kind, DeclKind::ParmVar | DeclKind::ContractResultName)
         {
             self.write_name(decl, out);
+        } else if kind.is_function() || kind == DeclKind::FunctionTemplate {
+            self.write_subst_function_decl(decl, out);
         } else if !self.write_subst_scoped_decl(decl, out) {
             AstNames { key: true, ..*self }.write_key_decl(decl, out);
         }
@@ -395,7 +419,10 @@ impl<'a> AstNames<'a> {
         if self.subst_key_args && self.ast.partial_spec_info(d).is_some() {
             // Different constrained partial specializations can have
             // identical argument patterns.
-            self.write_key_decl_position(self.ast.first(d), out);
+            self.write_key_decl_position(
+                self.ast.definition(d).unwrap_or_else(|| self.ast.first(d)),
+                out,
+            );
         }
         if tag || self.is_static_local(d) || kind == DeclKind::Label {
             let n = self.local_ordinal(d, tag, kind == DeclKind::Label);
@@ -477,13 +504,7 @@ impl<'a> AstNames<'a> {
         match kind {
             DeclKind::Enum if self.ast.is_transparent(c) => {}
             k if k.is_function() => {
-                if self.subst_key_args {
-                    // A parameter type can contain the closure whose
-                    // enclosing function is being named.
-                    self.write_key_function_head(c, out);
-                } else {
-                    self.write_key_function(c, out);
-                }
+                self.write_key_function(c, out);
                 out.push_str("::");
             }
             DeclKind::Namespace
@@ -527,13 +548,6 @@ impl<'a> AstNames<'a> {
 
     fn write_key_function_head(&self, c: DeclId, out: &mut String) {
         self.write_key_component(c, out);
-        if self.subst_key_args {
-            let anchor = self.ast.spec_info(c).map_or(c, |(_, s)| s.template);
-            let origin = self
-                .subst_friend_origin(anchor)
-                .map_or_else(|| self.ast.first(anchor), |(origin, _)| origin);
-            self.write_key_decl_position(origin, out);
-        }
         if let Some((_, info)) = self.ast.spec_info(c) {
             let args = self.ast.types.canonical_args(info.args);
             crate::types::write_arg_list_scoped_of(&self.ast.types, self, c, args, out);
@@ -544,7 +558,84 @@ impl<'a> AstNames<'a> {
     /// a specialization's canonical arguments, its canonical parameter
     /// types, and its cv- and ref-qualifiers.
     fn write_key_function(&self, c: DeclId, out: &mut String) {
-        let n = self.ast.decls.get(c);
+        if !self.subst_key_args {
+            self.write_key_signature(c, c, out);
+            return;
+        }
+        let ast = self.ast;
+        let c = ast.first(c);
+        let mut parent = self.subst_function_frame;
+        while let Some(frame) = parent {
+            if frame.function == c {
+                out.push_str("(enclosing function)");
+                return;
+            }
+            parent = frame.parent;
+        }
+        let frame = SubstFunctionFrame { function: c, parent: self.subst_function_frame };
+        let names = AstNames {
+            subst_function_frame: Some(&frame),
+            expr_types: PrintOptions::CANONICAL,
+            ..*self
+        };
+        let info = ast.template_info(c).or_else(|| {
+            ast.described_template(c)
+                .or_else(|| ast.spec_info(c).map(|(_, s)| s.template))
+                .and_then(|t| ast.template_info(t))
+        });
+        let pattern = info.and_then(|t| t.pattern).unwrap_or(c);
+        names.write_key_signature(c, pattern, out);
+        if let Some(info) = info {
+            if let Some(proto) = ast.decls.get(pattern).ty().and_then(|t| ast.types.proto(t)) {
+                out.push_str(" -> ");
+                write_type(&ast.types, &names, proto.ret(), PrintOptions::CANONICAL, out);
+            }
+            out.push_str(" template");
+            names.write_key_template_head(info.params, out);
+        }
+        if let Some(&r) = ast.templates.trailing_requires.get(pattern) {
+            out.push_str(" requires(");
+            names.write_expr(r, out);
+            out.push(')');
+        }
+    }
+
+    fn write_key_template_head(&self, params: crate::ids::TemplateParamListId, out: &mut String) {
+        use crate::templates::TtpKind;
+
+        let ast = self.ast;
+        let head = ast.templates.param_list(params);
+        out.push('<');
+        for (index, decl) in ast.lists.iter::<DeclId>(head.params).enumerate() {
+            if index != 0 {
+                out.push_str(", ");
+            }
+            self.write_name(decl, out);
+            let Some(p) = ast.template_parm(decl) else { continue };
+            if let Some(params) = p.params {
+                out.push_str(match p.ttp_kind {
+                    TtpKind::Type => ":class",
+                    TtpKind::Variable => ":auto",
+                    TtpKind::Concept => ":concept",
+                });
+                self.write_key_template_head(params, out);
+            }
+            if let Some(constraint) = p.constraint {
+                out.push_str(" requires(");
+                self.write_expr(constraint, out);
+                out.push(')');
+            }
+        }
+        out.push('>');
+        if let Some(constraint) = head.requires {
+            out.push_str(" head requires(");
+            self.write_expr(constraint, out);
+            out.push(')');
+        }
+    }
+
+    fn write_key_signature(&self, c: DeclId, pattern: DeclId, out: &mut String) {
+        let n = self.ast.decls.get(pattern);
         self.write_key_function_head(c, out);
         out.push('(');
         if let Some(p) = n.ty().and_then(|t| self.ast.types.proto(t)) {
@@ -1203,6 +1294,9 @@ impl<'a> AstNames<'a> {
                 if number > 0 {
                     let _ = write!(out, " #{number}");
                 }
+            } else if let Some(owner) = self.subst_unnamed_tag_owner(d) {
+                out.push_str(" named by ");
+                self.write_key_component(owner, out);
             }
         } else if let Some(sm) = self.sources
             && let Some(p) = sm.presumed_line_col(n.loc())
@@ -1229,13 +1323,51 @@ impl<'a> AstNames<'a> {
         out.push(')');
     }
 
+    /// An enum can take its first enumerator's name. Otherwise look for a
+    /// declarator on the unnamed tag's declaration.
+    fn subst_unnamed_tag_owner(&self, tag: DeclId) -> Option<DeclId> {
+        let ast = self.ast;
+        let node = ast.decls.get(tag);
+        if node.kind() == DeclKind::Enum
+            && let Some(e) =
+                ast.members(tag).find(|&d| ast.decls.get(d).kind() == DeclKind::EnumConstant)
+        {
+            return Some(e);
+        }
+        let lexical = ast.decls.lexical_ctx(tag);
+        let owner = if lexical.is_some_and(|c| ast.decls.get(c).kind().is_function()) {
+            // Function-local declarations do not have a member list.
+            (tag.index() + 1..ast.decls.len() as u32).map(DeclId::new).find(|&d| {
+                ast.decls.lexical_ctx(d) == lexical
+                    && !ast.decls.get(d).flags().contains(DeclFlags::IMPLICIT)
+            })
+        } else {
+            std::iter::successors(node.next(), |&d| ast.decls.get(d).next())
+                .find(|&d| !ast.decls.get(d).flags().contains(DeclFlags::IMPLICIT))
+        }?;
+        let n = ast.decls.get(owner);
+        if n.name().is_empty()
+            || !matches!(
+                n.kind(),
+                DeclKind::Var | DeclKind::Field | DeclKind::Typedef | DeclKind::TypeAlias
+            )
+        {
+            return None;
+        }
+        let mut ty = n.ty()?;
+        while let Some(inner) = ast.types.pointee(ty).or_else(|| ast.types.element(ty)) {
+            ty = inner;
+        }
+        let found = ast.types.as_record(ty).or_else(|| ast.types.as_enum(ty));
+        (found.map(|d| ast.first(d)) == Some(ast.first(tag))).then_some(owner)
+    }
+
     #[expect(clippy::disallowed_methods, reason = "position: substitution key output")]
     fn write_key_location(&self, loc: Loc, prefix: &str, out: &mut String) {
         if let Some(sm) = self.sources
             && let Some(p) = sm.line_col(sm.spelling_loc(loc))
         {
             let file = sm.file_name(p.file);
-            let file = file.rsplit(['/', '\\']).next().unwrap_or(file);
             let _ = write!(out, "{prefix}{file}:{}:{}", p.line, p.col);
         }
     }
