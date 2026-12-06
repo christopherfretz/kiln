@@ -3008,19 +3008,20 @@ WP-4645 and a fresh destination root that exists only in the projection.
 The session uses the empty `NsCounterfactual`. The other openings of the
 source namespace and their declarations keep their original namespace path
 and translation-unit positions. Declarations in the renamed openings contribute
-at the destination path. Each reopening is
-partitioned by its lexical opening, including nested namespace definitions.
+at the destination path. Each reopening is partitioned by its lexical opening,
+including nested namespace definitions.
 Lookup compares the projected candidate set and declarator ownership against
 the original unit's evidence.
 
 The plan can include added namespace-scope using-directives. Each addition
 supplies its insertion site, the path to write, whether the spelling is rooted
-and the intended namespace’s canonical path from global scope. The site must be at a declaration boundary within
-one namespace opening or at file scope. A site within a declaration, a naked
-linkage block, a macro expansion or a different source file from the opening
-is refused. In a renamed opening, look up that path in the destination namespace
-at the directive's site, under the namespace-name lookup rules of
-[namespace.udir]. It must name the specified projected namespace at that point.
+and the intended namespace's canonical path from global scope. The site must
+be at a declaration boundary within one namespace opening or at file scope.
+A site within a declaration, a naked linkage block, a macro expansion or a
+different source file from the opening is refused. Look up the written path at
+the directive's site in its projected lexical namespace under the namespace-name
+lookup rules of [namespace.udir]. In a renamed opening this lookup starts in
+the destination namespace. It must find the specified projected namespace.
 A missing, ambiguous, or differently bound nomination gives
 `DirectiveNomination`. A site whose lexical namespace or translation-unit
 order cannot be established gives `DirectiveSite`.
@@ -3037,13 +3038,14 @@ forms are checked independently at the written site. The projected lexical
 namespace must still enclose the declarator's owner, and an earlier owning
 declaration must remain in the retained namespace ([namespace.memdef]/2,
 [dcl.meaning]). A root-qualified spelling can avoid ambiguity induced by a
-using-directive and still require a
-parenthesized declarator-id or trailing return to separate it from a leading
-type. Trailing return certification also compares the return-type lookup after
-re-entering the projected owner. Macro, source-boundary and declarator-shape
-refusals still apply. An affected lookup or ownership that cannot be proved
-from exact evidence refuses certification. The caller checks the other names
-in the declaration and body and the remaining edits independently.
+using-directive and still require a parenthesized declarator-id or trailing
+return to separate it from a leading type. Trailing return certification also
+compares the return-type lookup after re-entering the projected owner. Macro,
+source-boundary and declarator-shape refusals still apply. An affected lookup
+or ownership that cannot be proved from exact evidence refuses certification.
+The caller checks other names in the declaration and body, the remaining edits
+and any later lookups the added directives can affect, including references
+whose spelling stays in place.
 
 ### 4.4 Redeclaration chains
 `RedeclGroup { first: DeclId, latest: DeclId, definition: Option<DeclId> }`
