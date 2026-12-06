@@ -349,9 +349,9 @@ fn moved_declarators_report_why_their_class_qualifiers_cannot_be_rewritten() {
     for (label, prefix, directive, declaration, declarator, role, keep_forward) in cases {
         let forward = if keep_forward { "struct X; " } else { "" };
         let src = format!(
-            "{prefix}namespace legacy {{ {forward}struct X {{ static int get(); }}; }}\n\
+            "namespace legacy {{ {forward}struct X {{ static int get(); }}; }}\n\
              namespace mason {{ }}\n\
-             using namespace legacy;\n{directive}{declaration}\n\
+             {prefix}using namespace legacy;\n{directive}{declaration}\n\
              int main() {{ return legacy::X::get() != 7; }}\n"
         );
         let scratch = Scratch::new();
